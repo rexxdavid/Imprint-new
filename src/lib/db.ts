@@ -2,7 +2,9 @@ import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
+import { resolveDatabaseConfig } from "./database-config.mjs";
+
+const { runtimeUrl: databaseUrl } = resolveDatabaseConfig();
 const published = Boolean(process.env.CURSOR_APP_ID?.trim() || process.env.VERCEL === "1" || process.env.IMPRINT_REQUIRE_DATABASE === "1");
 const cache = globalThis as unknown as { dbPool?: pg.Pool; dbLocal?: Promise<PGlite> };
 
@@ -17,7 +19,7 @@ export async function sql<T = Record<string, unknown>>(
   const building =
     process.env.npm_lifecycle_event === "build" || process.env.NEXT_PHASE === "phase-production-build";
   if (published && !building) {
-    throw new Error("DATABASE_URL is required in hosted environments; configure a dedicated persistent database");
+    throw new Error("DATABASE_URL or IMPRINT_DATABASE_URL is required in hosted environments; configure a dedicated persistent database");
   }
   cache.dbLocal ??= startLocal().catch((error: unknown) => {
     cache.dbLocal = undefined;
