@@ -5,7 +5,7 @@ import { buildExport, buildText } from "./export";
 import { asVisitor, sha256, type Visitor } from "./http";
 import { extractDetailed } from "./llm";
 import { allow } from "./limits";
-import { invalidateCoverage, reviewItems, reviewGaps, sanitizeReview } from "./review";
+import { invalidateCoverage, reviewItems, reviewGaps, sanitizeReview, validateReviewDraft, reviewMatches } from "./review";
 import { emptyStatus, normalizeStatus, proposeRoute, type BrandStatus } from "./status";
 
 type SessionRow = {
@@ -527,7 +527,11 @@ export async function saveReview(token:string,body:Record<string,unknown>) {
   const answers=await loadAnswers(row.id); if(deriveFor(row,answers).prompt.phase!=="review") return null;
   const evidenceHash=reviewHash(row,answers);
   if(body.evidenceHash!==evidenceHash) return null;
-  const items=sanitizeReview(reviewItems(answers),body.items);
+  const items=validateReviewDraft(reviewItems(answers),body.items);
+  if (!items) return null;
   await sql("insert into discovery_review_drafts(session_id,evidence_hash,draft) values($1,$2,$3::jsonb) on conflict(session_id) do update set evidence_hash=excluded.evidence_hash,draft=excluded.draft,updated_at=now()",[row.id,evidenceHash,JSON.stringify(items)]);
-  return readReview(row,answers);
+  // Read back against freshly loaded evidence, not the pre-write snapshot.
+  const saved = await getReview(token);
+  if (!saved || saved.stale || saved.evidenceHash !== evidenceHash || !reviewMatches(items,saved.items)) return null;
+  return saved;
 }
