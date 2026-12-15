@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { ReviewItem } from "../src/lib/review";
+import { reviewMatches, type ReviewItem } from "../src/lib/review";
 import { PRICE_PLACEHOLDER, CHANNEL_PLACEHOLDER, STATUS_PLACEHOLDERS } from "../src/lib/questions";
 import { ASSET_DEFS, STATUS_HEADING, STATUS_SUB, emptyStatus, proposeRoute, type AssetKey, type BrandStatus, type Disposition } from "../src/lib/status";
 import { INTRO, inputMethod, methodLabel, playSpoken, startCapture, stopSpeaking, watchSpeaking, whenQuiet, type Capture } from "./voice";
@@ -60,7 +60,7 @@ async function api(token: string, path: string, method: string, body?: unknown) 
   const headers: Record<string, string> = {};
   if (token) headers.authorization = `Bearer ${token}`;
   if (body !== undefined) headers["content-type"] = "application/json";
-  const response = await fetch(path, { method, headers, credentials: "include", body: body !== undefined ? JSON.stringify(body) : undefined });
+  const response = await fetch(path, { method, headers, credentials: "include", cache: "no-store", body: body !== undefined ? JSON.stringify(body) : undefined });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || "Something went wrong. Please try again.");
   return data;
@@ -548,9 +548,18 @@ function Review({ view, token, onView, onLine }: { view: View; token: string; on
     setReview(old=>old?{...old,items:old.items.map(item=>item.key===key?{...item,reviewed,status:confirmed?"confirmed":"pending"}:item)}:old);setDirty(true);
   }
   async function saveDraft(){
-    if(!review)return;setReviewBusy(true);
-    try{const data=await api(token,"/api/sessions/current/review","POST",{evidenceHash:review.evidenceHash,items:review.items});setReview(data.review);setDirty(false);onLine("Review draft saved. Your original answers are unchanged. This is not final brand approval.");}
-    catch(error){onLine(error instanceof Error?error.message:"Review could not be saved.");}
+    if(!review || reviewBusy)return;
+    const submitted=review;setReviewBusy(true);
+    try{
+      const data=await api(token,"/api/sessions/current/review","POST",{evidenceHash:submitted.evidenceHash,items:submitted.items});
+      const fresh=await api(token,"/api/sessions/current/review","GET");
+      if(!data.review || !fresh.review || fresh.review.stale || data.review.stale ||
+        data.review.evidenceHash!==submitted.evidenceHash || fresh.review.evidenceHash!==submitted.evidenceHash ||
+        !reviewMatches(submitted.items,data.review.items) || !reviewMatches(submitted.items,fresh.review.items)) {
+        throw new Error("Your draft could not be verified. Your edits are still here; please try saving again.");
+      }
+      setReview(fresh.review);setDirty(false);onLine("Review draft saved and verified. Your original answers are unchanged. This is not final brand approval.");
+    }catch(error){setDirty(true);onLine(error instanceof Error?error.message:"Review could not be saved.");}
     finally{setReviewBusy(false);}
   }
   async function saveNotes() {
@@ -560,16 +569,21 @@ function Review({ view, token, onView, onLine }: { view: View; token: string; on
     if(review){setReview(null);setDirty(false);onLine("Notes changed. Reopen review to use the latest source answers.");}
   }
   async function download(kind: "json" | "txt") {
-    if(dirty){onLine("Save the review draft before exporting.");return;}
+    if(dirty || reviewBusy){onLine("Save the review draft before exporting.");return;}
     const data = await api(token, "/api/sessions/current/export", "GET");
+    if(review && (!data.record?.review_draft || data.record.review_draft.stale || data.record.review_draft.evidenceHash!==review.evidenceHash || !reviewMatches(review.items,data.record.review_draft.items))) {
+      throw new Error("Export does not match the saved review. Reload the review and check it before downloading.");
+    }
     const content = kind === "json" ? JSON.stringify(data.record, null, 2) : data.text;
     const blob = new Blob([content], { type: kind === "json" ? "application/json" : "text/plain" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
     link.download = `IMPRINT_${view.id}_Responses.${kind === "json" ? "json" : "txt"}`;
+    document.body.appendChild(link);
     link.click();
-    URL.revokeObjectURL(url);
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
     onLine("Download started. Your consultant can also read this from their side.");
   }
   return (
@@ -598,8 +612,8 @@ function Review({ view, token, onView, onLine }: { view: View; token: string; on
         </>}
       </div>
       <div className="footer-actions">
-        <button className="primary" type="button" onClick={() => void download("json")}>Download answers (.json)</button>
-        <button type="button" onClick={() => void download("txt")}>Download readable brief (.txt)</button>
+        <button className="primary" type="button" disabled={dirty||reviewBusy} onClick={() => void download("json").catch(error=>onLine(error instanceof Error?error.message:"Download failed."))}>Download answers (.json)</button>
+        <button type="button" disabled={dirty||reviewBusy} onClick={() => void download("txt").catch(error=>onLine(error instanceof Error?error.message:"Download failed."))}>Download readable brief (.txt)</button>
       </div>
     </div>
   );
