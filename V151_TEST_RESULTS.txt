@@ -1,0 +1,217 @@
+Transpiled 29 TypeScript/TSX files; 0 syntax errors
+TAP version 13
+# Subtest: a rich first answer skips what it already covered and bridges the next question
+ok 1 - a rich first answer skips what it already covered and bridges the next question
+  ---
+  duration_ms: 6.361446
+  type: 'test'
+  ...
+# Subtest: when the audience is already known, question 7 acknowledges it instead of repeating it
+ok 2 - when the audience is already known, question 7 acknowledges it instead of repeating it
+  ---
+  duration_ms: 1.825757
+  type: 'test'
+  ...
+# Subtest: a vague audience gets one follow-up and not sure does not
+ok 3 - a vague audience gets one follow-up and not sure does not
+  ---
+  duration_ms: 1.394622
+  type: 'test'
+  ...
+# Subtest: unknown competitors are flagged for Imprint and not followed up
+ok 4 - unknown competitors are flagged for Imprint and not followed up
+  ---
+  duration_ms: 1.517208
+  type: 'test'
+  ...
+# Subtest: a kept brand name asks only if anything else needs naming, then skips the rest
+ok 5 - a kept brand name asks only if anything else needs naming, then skips the rest
+  ---
+  duration_ms: 11.589869
+  type: 'test'
+  ...
+# Subtest: naming a product keeps the later naming questions
+ok 6 - naming a product keeps the later naming questions
+  ---
+  duration_ms: 1.162138
+  type: 'test'
+  ...
+# Subtest: voice splits price and place, and writing can send both
+ok 7 - voice splits price and place, and writing can send both
+  ---
+  duration_ms: 2.434403
+  type: 'test'
+  ...
+# Subtest: creative freedom is its own step and suggestions are not answers
+ok 8 - creative freedom is its own step and suggestions are not answers
+  ---
+  duration_ms: 1.632143
+  type: 'test'
+  ...
+# Subtest: a first answer covering founder, customer and competitors shortens those later questions
+ok 9 - a first answer covering founder, customer and competitors shortens those later questions
+  ---
+  duration_ms: 1.958078
+  type: 'test'
+  ...
+# Subtest: scratch still asks what the new name should cover
+ok 10 - scratch still asks what the new name should cover
+  ---
+  duration_ms: 1.003727
+  type: 'test'
+  ...
+# Subtest: strips json code fences and surrounding prose
+ok 11 - strips json code fences and surrounding prose
+  ---
+  duration_ms: 2.724443
+  type: 'test'
+  ...
+# Subtest: uses Gemini by default and falls back when the first model errors
+ok 12 - uses Gemini by default and falls back when the first model errors
+  ---
+  duration_ms: 3.738908
+  type: 'test'
+  ...
+# Subtest: a custom model is not replaced, and any failure returns no extraction
+ok 13 - a custom model is not replaced, and any failure returns no extraction
+  ---
+  duration_ms: 2.168138
+  type: 'test'
+  ...
+# Subtest: Gemini errors fall through to OpenRouter before the rules
+ok 14 - Gemini errors fall through to OpenRouter before the rules
+  ---
+  duration_ms: 1.115507
+  type: 'test'
+  ...
+# Subtest: missing key does not call the provider
+ok 15 - missing key does not call the provider
+  ---
+  duration_ms: 0.932419
+  type: 'test'
+  ...
+# Subtest: no name and no logo is the full journey
+ok 16 - no name and no logo is the full journey
+  ---
+  duration_ms: 2.162229
+  type: 'test'
+  ...
+# Subtest: starting from scratch is the full journey
+ok 17 - starting from scratch is the full journey
+  ---
+  duration_ms: 0.366167
+  type: 'test'
+  ...
+# Subtest: a kept name skips naming exploration and a kept logo is a review
+ok 18 - a kept name skips naming exploration and a kept logo is a review
+  ---
+  duration_ms: 0.38131
+  type: 'test'
+  ...
+# Subtest: logo without a final name is naming plus logo review
+ok 19 - logo without a final name is naming plus logo review
+  ---
+  duration_ms: 0.333807
+  type: 'test'
+  ...
+# Subtest: name and logo kept without colours or type completes the missing identity
+ok 20 - name and logo kept without colours or type completes the missing identity
+  ---
+  duration_ms: 0.305986
+  type: 'test'
+  ...
+# Subtest: replacing the name and refining the logo is a rebrand route
+ok 21 - replacing the name and refining the logo is a rebrand route
+  ---
+  duration_ms: 0.174887
+  type: 'test'
+  ...
+# Subtest: approved is only true when the client chooses keep
+ok 22 - approved is only true when the client chooses keep
+  ---
+  duration_ms: 1.817615
+  type: 'test'
+  ...
+# ava-play {"kind":"clip","text":"First line."}
+# ava-play {"kind":"clip","text":"Second line."}
+# Subtest: review separates original text from draft and ignores tampered original
+ok 23 - review separates original text from draft and ignores tampered original
+  ---
+  duration_ms: 1.416815
+  type: 'test'
+  ...
+# Subtest: unknown core answers flagged and edited evidence invalidated
+ok 24 - unknown core answers flagged and edited evidence invalidated
+  ---
+  duration_ms: 0.818475
+  type: 'test'
+  ...
+# Subtest: exports contain session IDs and raw evidence, never imply approval
+ok 25 - exports contain session IDs and raw evidence, never imply approval
+  ---
+  duration_ms: 2.394722
+  type: 'test'
+  ...
+# Subtest: audio retries interrupted clip before proceeding, waits for ended
+ok 26 - audio retries interrupted clip before proceeding, waits for ended
+  ---
+  duration_ms: 1.588686
+  type: 'test'
+  ...
+# Subtest: recognition waits for final words delivered after stop
+ok 27 - recognition waits for final words delivered after stop
+  ---
+  duration_ms: 11.587095
+  type: 'test'
+  ...
+# Subtest: a missing platform address is not a visitor bucket
+ok 28 - a missing platform address is not a visitor bucket
+  ---
+  duration_ms: 23.429037
+  type: 'test'
+  ...
+# Subtest: a proxy-set client address stays stable
+ok 29 - a proxy-set client address stays stable
+  ---
+  duration_ms: 1.193335
+  type: 'test'
+  ...
+# Subtest: a visitor-supplied forwarded address is ignored
+ok 30 - a visitor-supplied forwarded address is ignored
+  ---
+  duration_ms: 0.496064
+  type: 'test'
+  ...
+# Subtest: the brand status intro is the heading and the line under it
+ok 31 - the brand status intro is the heading and the line under it
+  ---
+  duration_ms: 1.370414
+  type: 'test'
+  ...
+# Subtest: a joined bubble plays as the clips it is made of
+ok 32 - a joined bubble plays as the clips it is made of
+  ---
+  duration_ms: 5.491704
+  type: 'test'
+  ...
+# Subtest: the opening question uses catalog lines, which is what the bubble shows
+ok 33 - the opening question uses catalog lines, which is what the bubble shows
+  ---
+  duration_ms: 2.052812
+  type: 'test'
+  ...
+# Subtest: every fixed Ava line has af_heart audio for the same text
+ok 34 - every fixed Ava line has af_heart audio for the same text
+  ---
+  duration_ms: 3.281421
+  type: 'test'
+  ...
+1..34
+# tests 34
+# suites 0
+# pass 34
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 201.818202

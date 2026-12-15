@@ -1,0 +1,2 @@
+Live brand-discovery source at commit 746e0b840ed9e33ad558a96182456bc0c8ab87fa (branch cursor/imprint-discovery-33f7).
+This is IMPRINT V151 plus the 121 regenerated Heart voice clips. Every file was checked against the repository and matches.

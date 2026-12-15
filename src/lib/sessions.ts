@@ -1,0 +1,536 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { derive, type Coverage, type Derived, type Followup, type Mode, type SavedAnswer, type Suggestion } from "./adapt";
+import { sql } from "./db";
+import { buildExport, buildText } from "./export";
+import { asVisitor, sha256, type Visitor } from "./http";
+import { extractDetailed } from "./llm";
+import { allow } from "./limits";
+import { invalidateCoverage, reviewItems, reviewGaps, sanitizeReview } from "./review";
+import { emptyStatus, normalizeStatus, proposeRoute, type BrandStatus } from "./status";
+
+type SessionRow = {
+  id: string;
+  link_id: string | null;
+  respondent_name: string;
+  respondent_email: string;
+  identity_notes: string;
+  scope_notes: string;
+  creative_freedom: string;
+  mode: string;
+  phase: string;
+  brand_status: unknown;
+  followups: unknown;
+  suggestions: unknown;
+  llm_used: boolean;
+  llm_coverage: unknown;
+  extraction_source: string;
+  llm_error: string;
+  llm_calls: number;
+  started_at: string;
+  updated_at: string;
+  completed_at: string | null;
+  resolved: unknown;
+  link_label: string | null;
+};
+
+export type FileMeta = { id: string; kind: string; assetKey: string; filename: string; mime: string; questionId: number | null };
+
+function asJson<T>(value: unknown, fallback: T): T {
+  if (value == null) return fallback;
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  return value as T;
+}
+
+function modeOf(value: string): Mode {
+  return value === "voice" ? "voice" : "write";
+}
+
+async function loadRow(token: string): Promise<SessionRow | null> {
+  if (!token) return null;
+  const rows = await sql<SessionRow>(
+    `select s.*, l.label as link_label from sessions s left join links l on l.id = s.link_id where s.resume_token_hash = $1`,
+    [sha256(token)],
+  );
+  return rows[0] ?? null;
+}
+
+async function loadAnswers(sessionId: string): Promise<SavedAnswer[]> {
+  const rows = await sql<{
+    question_id: number;
+    sub_key: string;
+    answer: string;
+    source: string;
+    presented_lead: string;
+    presented_ask: string;
+    raw_transcript: string;
+  }>("select question_id, sub_key, answer, source, presented_lead, presented_ask, raw_transcript from answers where session_id = $1 order by question_id, sub_key", [sessionId]);
+  return rows.map((row) => ({
+    questionId: row.question_id,
+    subKey: row.sub_key,
+    answer: row.answer,
+    source: row.source,
+    presentedLead: row.presented_lead,
+    presentedAsk: row.presented_ask,
+    rawTranscript: row.raw_transcript,
+  }));
+}
+
+async function fileMeta(sessionId: string): Promise<FileMeta[]> {
+  const rows = await sql<{ id: string; kind: string; asset_key: string; filename: string; mime: string; question_id: number | null }>(
+    "select id, kind, asset_key, filename, mime, question_id from files where session_id = $1 order by created_at",
+    [sessionId],
+  );
+  return rows.map((row) => ({ id: row.id, kind: row.kind, assetKey: row.asset_key, filename: row.filename, mime: row.mime, questionId: row.question_id }));
+}
+
+function mergeCoverage(base: Coverage, extra?: Coverage): Coverage {
+  const out: Coverage = { ...base };
+  for (const [key, cell] of Object.entries(extra ?? {})) {
+    const prev = out[key];
+    if (!prev || cell.confidence >= prev.confidence) out[key] = cell;
+  }
+  return out;
+}
+
+function deriveFor(row: SessionRow, answers: SavedAnswer[], boost?: Coverage): Derived {
+  return derive({
+    answers,
+    followups: asJson<Followup[]>(row.followups, []),
+    freedom: row.creative_freedom,
+    mode: modeOf(row.mode),
+    status: normalizeStatus(row.brand_status),
+    suggestions: asJson<Suggestion[]>(row.suggestions, []),
+    coverageBoost: mergeCoverage(asJson<Coverage>(row.llm_coverage, {}), boost),
+  });
+}
+
+export type PublicView = ReturnType<typeof present>;
+
+function present(row: SessionRow, answers: SavedAnswer[], files: FileMeta[], derived: Derived | null) {
+  const status = normalizeStatus(row.brand_status);
+  const route = derived ? proposeRoute(status, { alsoNaming: derived.alsoNaming }) : proposeRoute(status);
+  const phase = row.phase === "status" ? "status" : derived?.prompt.phase ?? "question";
+  return {
+    id: row.id,
+    phase,
+    mode: modeOf(row.mode),
+    respondentName: row.respondent_name,
+    respondentEmail: row.respondent_email,
+    identity: row.identity_notes,
+    scope: row.scope_notes,
+    creativeFreedom: row.creative_freedom,
+    progress: { done: derived?.resolved.length ?? asJson<number[]>(row.resolved, []).length, total: 20 },
+    brandStatus: status,
+    route,
+    history: derived?.history ?? [],
+    prompt: row.phase === "status" ? null : derived?.prompt ?? null,
+    research: derived?.research ?? [],
+    suggestions: derived?.suggestions ?? [],
+    linkLabel: row.link_label ?? "",
+    extractionSource: row.extraction_source || "",
+    files,
+    startedAt: row.started_at,
+    completedAt: row.completed_at,
+  };
+}
+
+async function persist(row: SessionRow, derived: Derived, llmUsed: boolean) {
+  const status = normalizeStatus(row.brand_status);
+  const route = proposeRoute(status, { alsoNaming: derived.alsoNaming });
+  const phase = derived.prompt.phase === "review" ? "review" : "interview";
+  await sql(
+    `update sessions set phase = $2, proposed_route = $3::jsonb, coverage = $4::jsonb, research = $5::jsonb,
+      suggestions = $6::jsonb, followups = $7::jsonb, skips = $8::jsonb, resolved = $9::jsonb,
+      naming_scope = $10, name_locked = $11, llm_used = $12, creative_freedom = $13,
+      llm_coverage = $14::jsonb, extraction_source = $15, llm_error = $16, updated_at = now(),
+      completed_at = case when $2 = 'review' then coalesce(completed_at, now()) else null end
+     where id = $1`,
+    [
+      row.id,
+      phase,
+      JSON.stringify(route),
+      JSON.stringify(derived.coverage),
+      JSON.stringify(derived.research),
+      JSON.stringify(derived.suggestions),
+      JSON.stringify(asJson(row.followups, [])),
+      JSON.stringify(derived.skips),
+      JSON.stringify(derived.resolved),
+      derived.namingScope,
+      derived.nameLocked,
+      llmUsed || row.llm_used,
+      row.creative_freedom,
+      JSON.stringify(asJson(row.llm_coverage, {})),
+      row.extraction_source || "",
+      (row.llm_error || "").slice(0, 500),
+    ],
+  );
+}
+
+export async function createSession(input: { name: string; email: string; mode: Mode; linkCode?: string }, visitor: Visitor | string = "test") {
+  const who = asVisitor(visitor);
+  if (!who.trusted) console.error("session-create has no platform client address; using the global hourly cap");
+  const allowed = who.trusted
+    ? await allow(`session-create:${who.id}`, 20, 10 * 60 * 1000)
+    : await allow("session-create:global", 20, 60 * 60 * 1000);
+  if (!allowed) return null;
+  const token = randomBytes(32).toString("hex");
+  const id = randomUUID();
+  let linkId: string | null = null;
+  if (input.linkCode) {
+    const links = await sql<{ id: string }>("select id from links where code = $1", [input.linkCode.slice(0, 40)]);
+    linkId = links[0]?.id ?? null;
+  }
+  await sql(
+    `insert into sessions (id, resume_token_hash, link_id, respondent_name, respondent_email, mode, phase, brand_status, proposed_route)
+     values ($1, $2, $3, $4, $5, $6, 'status', $7::jsonb, $8::jsonb)`,
+    [id, sha256(token), linkId, input.name.slice(0, 200), input.email.slice(0, 200), input.mode, JSON.stringify(emptyStatus()), JSON.stringify(proposeRoute(emptyStatus()))],
+  );
+  return { token, view: await getSession(token) };
+}
+
+export async function getSession(token: string) {
+  const row = await loadRow(token);
+  if (!row) return null;
+  const answers = await loadAnswers(row.id);
+  const derived = row.phase === "status" ? null : deriveFor(row, answers);
+  return present(row, answers, await fileMeta(row.id), derived);
+}
+
+export async function updateProfile(token: string, input: { name?: string; email?: string; identity?: string; scope?: string; mode?: string }) {
+  const row = await loadRow(token);
+  if (!row) return null;
+  await sql(
+    `update sessions set respondent_name = $2, respondent_email = $3, identity_notes = $4, scope_notes = $5, mode = $6, updated_at = now() where id = $1`,
+    [
+      row.id,
+      input.name !== undefined ? input.name.slice(0, 200) : row.respondent_name,
+      input.email !== undefined ? input.email.slice(0, 200) : row.respondent_email,
+      input.identity !== undefined ? input.identity.slice(0, 4000) : row.identity_notes,
+      input.scope !== undefined ? input.scope.slice(0, 4000) : row.scope_notes,
+      input.mode === "voice" || input.mode === "write" ? input.mode : row.mode,
+    ],
+  );
+  return getSession(token);
+}
+
+export async function saveStatus(token: string, raw: unknown, continueInterview: boolean) {
+  const row = await loadRow(token);
+  if (!row) return null;
+  const status: BrandStatus = normalizeStatus(raw);
+  const route = proposeRoute(status);
+  await sql(
+    `update sessions set brand_status = $2::jsonb, proposed_route = $3::jsonb, phase = $4, updated_at = now(),
+      completed_at = case when $4 = 'status' then null else completed_at end where id = $1`,
+    [row.id, JSON.stringify(status), JSON.stringify(route), continueInterview ? "interview" : "status"],
+  );
+  return getSession(token);
+}
+
+const SOURCES = new Set(["typed", "voice", "voice + edited", "deferred"]);
+
+function sourceOf(value: unknown, fallback = "typed"): string {
+  return typeof value === "string" && SOURCES.has(value) ? value : fallback;
+}
+
+export async function saveAnswer(token: string, body: Record<string, unknown>, visitor: Visitor | string = "test") {
+  const row = await loadRow(token);
+  if (!row || row.phase === "status") return null;
+  const answers = await loadAnswers(row.id);
+  let derived = deriveFor(row, answers);
+  const prompt = derived.prompt;
+
+  if (typeof body.choice === "string") {
+    if (prompt.phase !== "freedom") return getSession(token);
+    row.creative_freedom = body.choice.slice(0, 80);
+    derived = deriveFor(row, answers);
+    await persist(row, derived, false);
+    return getSession(token);
+  }
+
+  const replace = body.replace === true;
+  if (!replace && ((typeof body.questionId === "number" && body.questionId !== prompt.questionId) || (typeof body.subKey === "string" && body.subKey !== prompt.subKey))) return null;
+  if (!replace && prompt.phase === "review") return null;
+  const questionId = replace && typeof body.questionId === "number" ? body.questionId : prompt.questionId;
+  const subKey = replace && typeof body.subKey === "string" ? body.subKey.slice(0, 20) : prompt.subKey;
+  if (questionId < 1 || questionId > 20 || !Number.isInteger(questionId)) return null;
+  if (replace && !answers.some(a => a.questionId === questionId && a.subKey === subKey)) return null;
+  if (replace || (prompt.phase !== "followup" && answers.some(a => a.questionId === questionId && a.subKey === subKey))) {
+    row.llm_coverage = invalidateCoverage(asJson<Coverage>(row.llm_coverage, {}), questionId);
+    const previous = asJson<Followup[]>(row.followups, []);
+    const obsolete = previous.filter(f => f.questionId === questionId);
+    if(obsolete.length) await sql("insert into discovery_followup_history(session_id,question_id,prior_followups) values($1,$2,$3::jsonb)",[row.id,questionId,JSON.stringify(obsolete)]);
+    row.followups = previous.filter(f => f.questionId !== questionId);
+    row.suggestions = [];
+  }
+  const rawTranscript = typeof body.rawTranscript === "string" ? body.rawTranscript.slice(0,8000) : "";
+  const text = typeof body.text === "string" ? body.text.slice(0, 8000) : "";
+  const source = body.defer === true ? "deferred" : sourceOf(body.source);
+
+  if (prompt.phase === "followup" && !replace) {
+    const followups = asJson<Followup[]>(row.followups, []);
+    followups.push({ questionId: prompt.questionId, subKey: prompt.subKey, prompt: prompt.ask, answer: text || "Not sure yet", source, rawTranscript: source.includes("voice") ? rawTranscript : "" });
+    row.followups = followups;
+  } else if (prompt.input === "split10" && !replace) {
+    const price = typeof body.price === "string" ? body.price.slice(0, 4000) : "";
+    const channel = typeof body.channel === "string" ? body.channel.slice(0, 4000) : "";
+    if (body.defer === true || (!price.trim() && !channel.trim())) {
+      await upsertAnswer(row.id, 10, "", "", "deferred", prompt.lead, prompt.ask);
+    } else {
+      if (price.trim()) await upsertAnswer(row.id, 10, "price", price, sourceOf(body.priceSource, source), prompt.lead, prompt.ask);
+      if (channel.trim()) await upsertAnswer(row.id, 10, "channel", channel, sourceOf(body.channelSource, source), prompt.lead, "And where will customers buy from you?");
+    }
+  } else if (source === "deferred") {
+    await upsertAnswer(row.id, questionId, questionId === 10 ? "" : subKey, "", "deferred", prompt.lead, prompt.ask);
+  } else if (!text.trim()) {
+    await sql("delete from answers where session_id = $1 and question_id = $2 and sub_key = $3", [row.id, questionId, subKey]);
+  } else {
+    await upsertAnswer(row.id, questionId, subKey === "freedom" ? "" : subKey, text, source, replace ? "" : prompt.lead, replace ? "" : prompt.ask, source.includes("voice") ? rawTranscript : "");
+  }
+
+  const nextAnswers = await loadAnswers(row.id);
+  const latest = source === "deferred" ? "" : text || String(body.price ?? "") + " " + String(body.channel ?? "");
+  const who = asVisitor(visitor);
+  const calls = Number(row.llm_calls ?? 0);
+  const llmAllowed = Boolean(latest.trim()) && who.trusted && calls < 24 && (await allow(`llm-calls:${who.id}`, 60, 60 * 60 * 1000));
+  if (!who.trusted) console.error(`extraction ${row.id} skipped: no platform client address`);
+  const extracted = llmAllowed
+    ? await extractDetailed(latest, questionId)
+    : { coverage: null, error: "", provider: "rules" as const };
+  if (llmAllowed) await sql("update sessions set llm_calls = llm_calls + 1 where id = $1", [row.id]);
+  if (extracted.coverage) {
+    row.llm_coverage = mergeCoverage(asJson<Coverage>(row.llm_coverage, {}), extracted.coverage);
+    row.extraction_source = extracted.provider;
+    row.llm_error = "";
+  } else {
+    row.extraction_source = "rules";
+    row.llm_error = extracted.error;
+    if (extracted.error) console.error(`extraction ${row.id} ${extracted.provider}: ${extracted.error}`);
+  }
+  derived = deriveFor(row, nextAnswers);
+  await persist(row, derived, Boolean(extracted.coverage));
+  return getSession(token);
+}
+
+async function upsertAnswer(sessionId: string, questionId: number, subKey: string, answer: string, source: string, lead: string, ask: string, rawTranscript = "") {
+  const existing = await sql<{ id: string }>("select id from answers where session_id = $1 and question_id = $2 and sub_key = $3", [sessionId, questionId, subKey]);
+  if (existing[0]) {
+    await sql(
+      "update answers set answer = $2, source = $3, presented_lead = case when $4 = '' then presented_lead else $4 end, presented_ask = case when $5 = '' then presented_ask else $5 end, raw_transcript = $6, updated_at = now() where id = $1",
+      [existing[0].id, answer, source, lead, ask, rawTranscript],
+    );
+    return;
+  }
+  await sql(
+    "insert into answers (id, session_id, question_id, sub_key, answer, source, presented_lead, presented_ask, raw_transcript) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+    [randomUUID(), sessionId, questionId, subKey, answer, source, lead, ask, rawTranscript],
+  );
+}
+
+export async function saveFile(token: string, input: { kind: "asset" | "recording"; assetKey?: string; questionId?: number; subKey?: string; filename: string; mime: string; data: string }, visitor: Visitor | string = "test") {
+  const row = await loadRow(token);
+  if (!row) return null;
+  if (input.kind === "recording") return { error: "Raw audio uploads are disabled; submit the reviewed transcript instead." };
+  const who = asVisitor(visitor);
+  if (!who.trusted) console.error("file-upload has no platform client address; using the global hourly cap");
+  const allowed = who.trusted
+    ? await allow(`file-upload:${who.id}`, 40, 60 * 60 * 1000)
+    : await allow("file-upload:global", 20, 60 * 60 * 1000);
+  if (!allowed) return { error: "Please wait a few minutes before sending another file." };
+  if (input.data.length > 1_600_000) return { error: "That file is too large." };
+  const count = await sql<{ n: string }>("select count(*)::text as n from files where session_id = $1", [row.id]);
+  if (Number(count[0]?.n ?? 0) >= 4) return { error: "Too many files on this interview." };
+  await sql(
+    "insert into files (id, session_id, kind, asset_key, question_id, sub_key, filename, mime, data) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+    [randomUUID(), row.id, input.kind, (input.assetKey ?? "").slice(0, 40), input.questionId ?? null, (input.subKey ?? "").slice(0, 20), input.filename.slice(0, 120), input.mime.slice(0, 80), input.data],
+  );
+  return getSession(token);
+}
+
+export async function exportForToken(token: string) {
+  const row = await loadRow(token);
+  if (!row) return null;
+  const answers = await loadAnswers(row.id);
+  const derived = deriveFor(row, answers);
+  const status = normalizeStatus(row.brand_status);
+  const record = buildExport({
+    sessionId: row.id,
+    revisions: await loadRevisions(row.id),
+    followups: asJson<Followup[]>(row.followups,[]),
+    followupRevisions: await sql("select question_id,prior_followups,recorded_at from discovery_followup_history where session_id=$1 order by id",[row.id]),
+    reviewDraft: await readReview(row, answers),
+    name: row.respondent_name,
+    email: row.respondent_email,
+    identity: row.identity_notes,
+    scope: row.scope_notes,
+    freedom: row.creative_freedom,
+    status,
+    route: proposeRoute(status, { alsoNaming: derived.alsoNaming }),
+    derived,
+    answers,
+  });
+  return { record, text: buildText(record) };
+}
+
+const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+
+export async function createLink(label: string) {
+  const id = randomUUID();
+  let code = "";
+  for (let i = 0; i < 8; i++) code += CODE_ALPHABET[randomBytes(1)[0] % CODE_ALPHABET.length];
+  await sql("insert into links (id, code, label) values ($1, $2, $3)", [id, code, label.slice(0, 120)]);
+  return { id, code, label: label.slice(0, 120), path: `/i/${code}` };
+}
+
+export async function listLinks() {
+  return sql<{ id: string; code: string; label: string; created_at: string }>("select id, code, label, created_at from links order by created_at desc limit 100");
+}
+
+export async function listSessions() {
+  const rows = await sql<{
+    id: string;
+    respondent_name: string;
+    respondent_email: string;
+    started_at: string;
+    updated_at: string;
+    completed_at: string | null;
+    phase: string;
+    resolved: unknown;
+    link_label: string | null;
+  }>(
+    `select s.id, s.respondent_name, s.respondent_email, s.started_at, s.updated_at, s.completed_at, s.phase, s.resolved, l.label as link_label
+     from sessions s left join links l on l.id = s.link_id order by s.started_at desc limit 200`,
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.respondent_name,
+    email: row.respondent_email,
+    startedAt: row.started_at,
+    updatedAt: row.updated_at,
+    completedAt: row.completed_at,
+    phase: row.phase,
+    progress: asJson<number[]>(row.resolved, []).length,
+    total: 20,
+    linkLabel: row.link_label ?? "",
+  }));
+}
+
+export async function adminSession(id: string) {
+  const rows = await sql<SessionRow>(
+    `select s.*, l.label as link_label from sessions s left join links l on l.id = s.link_id where s.id = $1`,
+    [id],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  const answers = await loadAnswers(row.id);
+  const derived = deriveFor(row, answers);
+  const status = normalizeStatus(row.brand_status);
+  const record = buildExport({
+    sessionId: row.id,
+    revisions: await loadRevisions(row.id),
+    followups: asJson<Followup[]>(row.followups,[]),
+    followupRevisions: await sql("select question_id,prior_followups,recorded_at from discovery_followup_history where session_id=$1 order by id",[row.id]),
+    reviewDraft: await readReview(row, answers),
+    name: row.respondent_name,
+    email: row.respondent_email,
+    identity: row.identity_notes,
+    scope: row.scope_notes,
+    freedom: row.creative_freedom,
+    status,
+    route: proposeRoute(status, { alsoNaming: derived.alsoNaming }),
+    derived,
+    answers,
+  });
+  return {
+    session: {
+      id: row.id,
+      name: row.respondent_name,
+      email: row.respondent_email,
+      startedAt: row.started_at,
+      updatedAt: row.updated_at,
+      completedAt: row.completed_at,
+      phase: row.phase,
+      progress: derived.resolved.length,
+      linkLabel: row.link_label ?? "",
+      mode: row.mode,
+      extractionSource: row.extraction_source || "rules",
+      llmError: row.llm_error || "",
+    },
+    record,
+    text: buildText(record),
+    files: await fileMeta(row.id),
+  };
+}
+
+export async function latestExtraction() {
+  const rows = await sql<{
+    id: string;
+    respondent_name: string;
+    extraction_source: string;
+    llm_error: string;
+    updated_at: string;
+  }>(
+    `select id, respondent_name, extraction_source, llm_error, updated_at
+     from sessions where extraction_source <> '' order by updated_at desc limit 1`,
+  );
+  const row = rows[0];
+  if (!row) return { extractionSource: "", llmError: "", sessionId: "", name: "" };
+  return {
+    extractionSource: row.extraction_source,
+    llmError: row.llm_error,
+    sessionId: row.id,
+    name: row.respondent_name,
+  };
+}
+
+export async function deleteOwnSession(token: string): Promise<boolean> {
+  const row = await loadRow(token);
+  if (!row) return false;
+  return deleteSession(row.id);
+}
+
+export async function deleteSession(id: string): Promise<boolean> {
+  const rows = await sql<{ id: string }>("select id from sessions where id = $1", [id]);
+  if (!rows[0]) return false;
+  await sql("delete from files where session_id = $1", [id]);
+  await sql("delete from answers where session_id = $1", [id]);
+  await sql("delete from sessions where id = $1", [id]);
+  return true;
+}
+
+export async function adminFile(id: string) {
+  const rows = await sql<{ mime: string; filename: string; data: string }>("select mime, filename, data from files where id = $1", [id]);
+  return rows[0] ?? null;
+}
+
+async function loadRevisions(id: string) {
+  return sql("select id,question_id,sub_key,answer,source,raw_transcript,presented_lead,presented_ask,event,recorded_at from answer_revisions where session_id=$1 order by id",[id]);
+}
+function reviewHash(row: SessionRow, answers: SavedAnswer[]) {
+  return sha256(JSON.stringify([answers,row.brand_status,row.identity_notes,row.scope_notes,row.creative_freedom,row.followups]));
+}
+async function readReview(row: SessionRow, answers: SavedAnswer[]) {
+  const evidenceHash = reviewHash(row, answers);
+  const [saved] = await sql<{evidence_hash:string;draft:unknown}>("select evidence_hash,draft from discovery_review_drafts where session_id=$1",[row.id]);
+  const items = reviewItems(answers);
+  return {evidenceHash, status: "unapproved draft", stale: Boolean(saved && saved.evidence_hash !== evidenceHash), items: saved?.evidence_hash === evidenceHash ? sanitizeReview(items,asJson(saved.draft,[])) : items, gaps: reviewGaps(answers,deriveFor(row,answers).coverage)};
+}
+export async function getReview(token:string) {
+  const row=await loadRow(token); if(!row) return null;
+  const answers=await loadAnswers(row.id); if(deriveFor(row,answers).prompt.phase!=="review") return null;
+  return readReview(row,answers);
+}
+export async function saveReview(token:string,body:Record<string,unknown>) {
+  const row=await loadRow(token); if(!row) return null;
+  const answers=await loadAnswers(row.id); if(deriveFor(row,answers).prompt.phase!=="review") return null;
+  const evidenceHash=reviewHash(row,answers);
+  if(body.evidenceHash!==evidenceHash) return null;
+  const items=sanitizeReview(reviewItems(answers),body.items);
+  await sql("insert into discovery_review_drafts(session_id,evidence_hash,draft) values($1,$2,$3::jsonb) on conflict(session_id) do update set evidence_hash=excluded.evidence_hash,draft=excluded.draft,updated_at=now()",[row.id,evidenceHash,JSON.stringify(items)]);
+  return readReview(row,answers);
+}

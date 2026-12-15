@@ -1,0 +1,606 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { ReviewItem } from "../src/lib/review";
+import { PRICE_PLACEHOLDER, CHANNEL_PLACEHOLDER, STATUS_PLACEHOLDERS } from "../src/lib/questions";
+import { ASSET_DEFS, STATUS_HEADING, STATUS_SUB, emptyStatus, proposeRoute, type AssetKey, type BrandStatus, type Disposition } from "../src/lib/status";
+import { INTRO, inputMethod, methodLabel, playSpoken, startCapture, stopSpeaking, watchSpeaking, whenQuiet, type Capture } from "./voice";
+
+type Guide = { tips: string[]; example: string };
+type Prompt = {
+  phase: string;
+  questionId: number;
+  subKey: string;
+  chapter: string;
+  lead: string;
+  ask: string;
+  hint: string;
+  steps: { clip?: string; say?: string }[];
+  guide: Guide | null;
+  choices: string[] | null;
+  input: "text" | "split10" | "choice" | "none";
+  aside: string;
+  playIntro: boolean;
+  placeholder?: string;
+};
+type HistoryItem = {
+  questionId: number;
+  lead: string;
+  ask: string;
+  answer: string;
+  source: string;
+  deferred: boolean;
+  followups: { prompt: string; answer: string }[];
+};
+type View = {
+  id: string;
+  phase: string;
+  mode: "write" | "voice";
+  respondentName: string;
+  respondentEmail: string;
+  identity: string;
+  scope: string;
+  creativeFreedom: string;
+  progress: { done: number; total: number };
+  brandStatus: BrandStatus;
+  route: { steps: { id: string; label: string }[]; note: string };
+  history: HistoryItem[];
+  prompt: Prompt | null;
+  suggestions: { text: string }[];
+  linkLabel: string;
+};
+
+const STORE = "imprint-discovery-v146";
+
+function bubbles(prompt: { lead?: string; ask?: string; aside?: string; playIntro?: boolean }, withIntro: boolean): string[] {
+  return [withIntro && prompt.playIntro ? INTRO : "", prompt.lead ?? "", prompt.ask ?? "", prompt.aside ?? ""].filter((line) => line.trim());
+}
+
+async function api(token: string, path: string, method: string, body?: unknown) {
+  const headers: Record<string, string> = {};
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const response = await fetch(path, { method, headers, credentials: "include", body: body !== undefined ? JSON.stringify(body) : undefined });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "Something went wrong. Please try again.");
+  return data;
+}
+
+export function Interview({ linkCode = "" }: { linkCode?: string }) {
+  const [view, setView] = useState<View | null>(null);
+  const [token, setToken] = useState("");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [homeNote, setHomeNote] = useState("");
+  const [draft, setDraft] = useState<BrandStatus>(emptyStatus());
+  const [text, setText] = useState("");
+  const [price, setPrice] = useState("");
+  const [channel, setChannel] = useState("");
+  const [line, setLine] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [voiceOn, setVoiceOn] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [methodNote, setMethodNote] = useState("");
+  const [avaSpeaking, setAvaSpeaking] = useState(false);
+  const capture = useRef<Capture | null>(null);
+  const captureEpoch = useRef(0);
+  const micActive = useRef(false);
+  const sending = useRef(false);
+  const rawTranscript = useRef("");
+  const [micReady, setMicReady] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const speakAfter = useRef(false);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statusSaving = useRef<Promise<unknown>>(Promise.resolve());
+
+  useEffect(() => {
+    setMethodNote(methodLabel());
+    const stop = watchSpeaking(setAvaSpeaking);
+    return () => {
+      stop();
+      captureEpoch.current++;
+      capture.current?.cancel();
+      stopSpeaking();
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORE) || "null") as { token?: string; linkCode?: string } | null;
+      if (saved?.token && (saved.linkCode || "") === linkCode) setToken(saved.token);
+    } catch {
+      /* ignore a broken draft */
+    }
+  }, [linkCode]);
+
+  useEffect(() => {
+    if (!view || view.phase === "status" || view.mode !== "voice" || !speakAfter.current) return;
+    if (!voiceOn) { speakAfter.current = false; return; }
+    speakAfter.current = false;
+    if (view.prompt) void playSpoken(bubbles(view.prompt, true), setLine);
+  }, [view, voiceOn]);
+
+  function remember(next: string) {
+    setToken(next);
+    localStorage.setItem(STORE, JSON.stringify({ token: next, linkCode }));
+  }
+
+  async function begin(mode: "write" | "voice") {
+    setBusy(true);
+    setHomeNote("");
+    try {
+      const data = await api("", "/api/sessions", "POST", { name, email, mode, linkCode });
+      remember(data.token);
+      setView(data.view);
+      setDraft(data.view.brandStatus);
+      setVoiceOn(mode === "voice");
+      if (mode === "voice") {
+        speakAfter.current = false;
+        void playSpoken([STATUS_HEADING, STATUS_SUB], setLine);
+      }
+    } catch (error) {
+      setHomeNote(error instanceof Error ? error.message : "Could not start.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resume() {
+    if (!token) return;
+    setBusy(true);
+    try {
+      const data = await api(token, "/api/sessions/current", "GET");
+      if (!data.view) throw new Error("No saved interview was found on this device.");
+      setView(data.view);
+      setDraft(data.view.brandStatus);
+      setVoiceOn(data.view.mode === "voice");
+    } catch (error) {
+      setHomeNote(error instanceof Error ? error.message : "Could not resume.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function updateDraft(next: BrandStatus) {
+    setDraft(next);
+    if (!token) return;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      statusSaving.current = statusSaving.current.then(() => api(token, "/api/sessions/current/status", "POST", { status: next, continue: false })).catch(() => setLine("Could not save that yet. We'll try again when you continue."));
+    }, 400);
+  }
+
+  function toggleAsset(key: AssetKey | "scratch") {
+    if (key === "scratch") {
+      const next = emptyStatus();
+      next.startingFromScratch = !draft.startingFromScratch;
+      updateDraft(next);
+      return;
+    }
+    const next = emptyStatus();
+    next.startingFromScratch = false;
+    next.assets = draft.assets.map((asset) => {
+      if (asset.key !== key) return { ...asset };
+      const exists = !asset.exists;
+      return { ...asset, exists, disposition: exists ? asset.disposition : null, approved: exists && asset.disposition === "keep", detail: exists ? asset.detail : "" };
+    });
+    updateDraft(next);
+  }
+
+  function setDisposition(key: AssetKey, disposition: Disposition) {
+    updateDraft({
+      ...draft,
+      startingFromScratch: false,
+      assets: draft.assets.map((asset) => (asset.key === key ? { ...asset, exists: true, disposition, approved: disposition === "keep" } : asset)),
+    });
+  }
+
+  function setDetail(key: AssetKey, detail: string) {
+    updateDraft({ ...draft, assets: draft.assets.map((asset) => (asset.key === key ? { ...asset, detail } : asset)) });
+  }
+
+  async function upload(key: AssetKey, file: File) {
+    if (!token) return;
+    const dataUrl = await file.arrayBuffer();
+    const bytes = new Uint8Array(dataUrl);
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    setLine("Saving that file…");
+    try {
+      const data = await api(token, "/api/sessions/current/files", "POST", { kind: "asset", assetKey: key, filename: file.name, mime: file.type, data: btoa(binary) });
+      setView(data.view);
+      setLine("File saved for your consultant.");
+    } catch (error) {
+      setLine(error instanceof Error ? error.message : "The file could not be saved.");
+    }
+  }
+
+  async function continueInterview() {
+    if (avaSpeaking || sending.current) return;
+    stopSpeaking();
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    const missing = draft.assets.filter((asset) => asset.exists && !asset.disposition);
+    if (!draft.startingFromScratch && missing.length) {
+      setLine("For each thing you've already got, choose keep, refine, or replace.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await statusSaving.current;
+      const data = await api(token, "/api/sessions/current/status", "POST", { status: draft, continue: true });
+      if (data.view.mode === "voice" && voiceOn) speakAfter.current = true;
+      setView(data.view);
+    } catch (error) {
+      setLine(error instanceof Error ? error.message : "Could not continue.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function send(extra: Record<string, unknown> = {}) {
+    if (!view?.prompt || sending.current || micActive.current || transcribing || avaSpeaking) return;
+    sending.current = true;
+    setBusy(true);
+    stopSpeaking();
+    capture.current?.cancel();
+    setRecording(false);
+    const source = extra.source || (rawTranscript.current ? (text === rawTranscript.current ? "voice" : "voice + edited") : "typed");
+    try {
+      const data = await api(token, "/api/sessions/current/answers", "POST", { text, price, channel, source, rawTranscript: rawTranscript.current, questionId: view.prompt.questionId, subKey: view.prompt.subKey, ...extra });
+      if (data.view.mode === "voice" && voiceOn) speakAfter.current = true;
+      setView(data.view);
+      rawTranscript.current = "";
+      setText("");
+      setPrice("");
+      setChannel("");
+     
+    } catch (error) {
+      setLine(error instanceof Error ? error.message : "Could not save that answer.");
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function listen(preferRecorder = false) {
+    if (micActive.current || avaSpeaking || sending.current) return;
+    micActive.current = true;
+    const epoch = ++captureEpoch.current;
+    setRecording(true); setMicReady(false);
+    await whenQuiet();
+    if (epoch !== captureEpoch.current) return;
+    const previous = text;
+    try {
+      const session = await startCapture({
+        preferRecorder,
+        onStatus: value => { if (epoch === captureEpoch.current) setLine(value); },
+        onText: (value) => { if (epoch === captureEpoch.current) setText(value); },
+      });
+      if (epoch !== captureEpoch.current) { session.cancel(); return; }
+      capture.current = session; setMicReady(true);
+      rawTranscript.current = "";
+    } catch (error) {
+      if (epoch === captureEpoch.current) {
+        micActive.current = false; setRecording(false); setMicReady(false); setText(previous);
+        setLine(error instanceof Error ? error.message : "The microphone could not start.");
+      }
+    }
+  }
+
+  async function stopListen() {
+    const session = capture.current;
+    if (!session || transcribing) return;
+    const epoch = captureEpoch.current;
+    setMicReady(false); setTranscribing(true);
+    try {
+      const result = await session.stop();
+      if (epoch === captureEpoch.current && result.text) {
+        rawTranscript.current = result.text;
+        setText(result.text);
+      }
+    } catch { if (epoch === captureEpoch.current) setLine("Transcription could not finish. Check the text or try again."); }
+    finally {
+      if (epoch === captureEpoch.current) {
+        capture.current = null; micActive.current = false; setRecording(false); setTranscribing(false);
+      }
+    }
+  }
+
+  function cancelListen() {
+    captureEpoch.current++; capture.current?.cancel(); capture.current = null;
+    micActive.current = false; setRecording(false); setMicReady(false); setTranscribing(false);
+    setLine("Microphone stopped. You can type or try again.");
+  }
+  const inputLocked = busy || recording || transcribing || avaSpeaking;
+
+  const route = proposeRoute(draft);
+  const history = view?.history ?? [];
+  const visible = showAll ? history : history.slice(-3);
+
+  return (
+    <>
+      <header>
+        <div>
+          <div className="wordmark">imprint.</div>
+          <div className="tag">Make your mark</div>
+        </div>
+        <div className="tag">Brand discovery / 01</div>
+      </header>
+      <main className="shell">
+        {!view && (
+          <section>
+            <div className="eyebrow">A little hello from IMPRINT</div>
+            <h1>Let's have a chat about your brand.</h1>
+            <p className="intro">First I'll ask what your brand already has, so we don't start from scratch. Then about 20 easy questions, one at a time, a bit like a conversation over coffee. It takes about 15 minutes, and there are no wrong answers.</p>
+            <ul className="facts">
+              <li>Starts from what you have</li>
+              <li>About 20 questions</li>
+              <li>About 15 minutes</li>
+              <li>Skip anything you like</li>
+            </ul>
+            <div className="review-notes" style={{ marginTop: 22 }}>
+              <label>Your name, if you'd like us to have it<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Optional" /></label>
+              <label>Email, optional<input value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Optional" inputMode="email" /></label>
+            </div>
+            <div className="modes">
+              <button className="mode" disabled={busy} onClick={() => void begin("write")}><span className="num">01 / TYPE</span><strong>I'll type my answers ↗</strong><span>Chat at your own pace. You can still use the microphone later.</span></button>
+              <button className="mode voice" disabled={busy} onClick={() => void begin("voice")}><span className="num">02 / VOICE</span><strong>Let's talk it through ↗</strong><span>Ava reads aloud. You can answer by speaking, edit what she hears, and type any time.</span></button>
+            </div>
+            <div className="notice">Your submitted text is saved as you go, so your Imprint consultant can read them. You can also download a copy. Please don't include secrets you wouldn't want stored. You can type every answer, and speak when your browser allows the microphone. Browser speech services may process your voice; local recording is temporary and not uploaded. When Ava adapts a question, the words you send may be read by AI services (Google Gemini or OpenRouter).</div>
+            <div className="actions">
+              {token && <button className="small" onClick={() => void resume()}>Resume saved interview</button>}
+            </div>
+            <p className="status" aria-live="polite">{homeNote}</p>
+          </section>
+        )}
+
+        {view?.phase === "status" && (
+          <section className="panel">
+            <div className="eyebrow">Before the questions</div>
+            <Bubble text={STATUS_HEADING} />
+            <Bubble text={STATUS_SUB} />
+            {view.linkLabel && <p>This conversation is labelled {view.linkLabel}.</p>}
+            <div className="asset-grid">
+              {ASSET_DEFS.map((item) => {
+                const asset = draft.assets.find((entry) => entry.key === item.key)!;
+                return (
+                  <div key={item.key}>
+                    <button type="button" className={`asset ${asset.exists ? "on" : ""}`} aria-pressed={asset.exists} onClick={() => toggleAsset(item.key)}>{item.label}</button>
+                    {asset.exists && (
+                      <div className="field">
+                        <div className="disposition">
+                          {(["keep", "refine", "replace"] as Disposition[]).map((choice) => (
+                            <button key={choice} type="button" className={`small ${asset.disposition === choice ? "accent" : ""}`} onClick={() => setDisposition(item.key, choice)}>{choice[0].toUpperCase() + choice.slice(1)} it</button>
+                          ))}
+                        </div>
+                        {item.detail === "name" && <input value={asset.detail} placeholder={STATUS_PLACEHOLDERS.name} onChange={(event) => setDetail(item.key, event.target.value)} />}
+                        {item.detail === "url" && <input value={asset.detail} placeholder={item.key === "social" ? STATUS_PLACEHOLDERS.social : STATUS_PLACEHOLDERS.website} onChange={(event) => setDetail(item.key, event.target.value)} />}
+                        {item.detail === "upload" && <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" aria-label={`Upload ${item.label}`} onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(item.key, file); }} />}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              <button type="button" className={`asset scratch ${draft.startingFromScratch ? "on" : ""}`} aria-pressed={draft.startingFromScratch} onClick={() => toggleAsset("scratch")}>I'm starting from scratch</button>
+            </div>
+            <div className="route">
+              <strong>Proposed route</strong>
+              <ol>{route.steps.map((step) => <li key={step.id}>{step.label}</li>)}</ol>
+              <p className="bar-note">{route.note}</p>
+            </div>
+            {line === "Ava is typing" && <p className="typing">Ava is typing</p>}
+            <div className="actions">
+              <button className="primary" disabled={busy || avaSpeaking} onClick={() => void continueInterview()}>Continue →</button>
+              {avaSpeaking && <button type="button" onClick={() => { stopSpeaking(); setLine("Audio skipped by you."); }}>Skip audio</button>}
+              {view.mode === "voice" && <button type="button" disabled={avaSpeaking || busy} onClick={() => void playSpoken([STATUS_HEADING, STATUS_SUB], setLine)}>▶ Hear it again</button>}
+            </div>
+            <p className="status" aria-live="polite">{recording && <span className="rec-dot" />}{line}</p>
+          </section>
+        )}
+
+        {view && view.phase !== "status" && view.prompt && (
+          <div className="layout">
+            <aside className="sidebar">
+              <div className="aside-label"><strong>Our chat so far</strong><span>{view.progress.done} / {view.progress.total}</span></div>
+              <div className="progress"><i style={{ width: `${(view.progress.done / view.progress.total) * 100}%` }} /></div>
+              <p className="muted mobilehide">No perfect answers needed. A rough answer is fine.</p>
+            </aside>
+            <section className="panel chat" aria-label="Conversation">
+              <div className="chat-head">
+                <div>
+                  <span className="eyebrow">{view.prompt.chapter ? `Chapter / ${view.prompt.chapter}` : "Review"}</span>
+                  <div className="qnum">{view.prompt.phase === "review" ? "ALL DONE" : `QUESTION ${String(view.prompt.questionId).padStart(2, "0")} / 20`}</div>
+                </div>
+                <button className="small pill" disabled={inputLocked} onClick={() => void switchMode()}>{view.mode === "voice" ? "Switch to typing" : "Switch to voice"}</button>
+              </div>
+              <div className="thread" role="log">
+                {history.length > 3 && !showAll && <button className="small pill earlier" onClick={() => setShowAll(true)}>Show earlier conversation ({history.length - 3})</button>}
+                {visible.length === history.length && <Bubble text={INTRO} />}
+                {visible.map((item) => (
+                  <div key={item.questionId}>
+                    {item.lead && <Bubble text={item.lead} />}
+                    <Bubble text={item.ask} hint="" strong />
+                    <div className="msg me"><div className={`bub ${item.deferred ? "skipped" : ""}`}>{item.deferred ? "Skipped for now" : item.answer}</div><div className="meta"><span>{item.source}</span></div></div>
+                    {item.followups.map((follow) => (
+                      <div key={follow.prompt}>
+                        <Bubble text={follow.prompt} />
+                        <div className="msg me"><div className="bub">{follow.answer}</div></div>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+                {view.prompt.phase !== "review" && (
+                  <>
+                    {view.prompt.lead && <Bubble text={view.prompt.lead} />}
+                    {view.prompt.ask && <Bubble text={view.prompt.ask} hint={view.prompt.hint} strong />}
+                  </>
+                )}
+                {view.prompt.phase === "review" && (
+                  <>
+                    {view.prompt.lead && <Bubble text={view.prompt.lead} />}
+                    <Bubble text={view.prompt.ask} />
+                  </>
+                )}
+                {view.prompt.aside && <Bubble text={view.prompt.aside} />}
+                {line === "Ava is typing" && <p className="typing">Ava is typing</p>}
+                {view.prompt.guide && view.prompt.phase !== "review" && (
+                  <details className="guide">
+                    <summary>How to answer</summary>
+                    <ul>{view.prompt.guide.tips.map((tip) => <li key={tip}>{tip}</li>)}</ul>
+                    <p className="example"><span className="fictional">Example, fictional brand</span>{view.prompt.guide.example.replace(/^Example, fictional brand Harbour & Clay\. /, "")}</p>
+                  </details>
+                )}
+              </div>
+              {avaSpeaking && view.prompt.input === "choice" && <button type="button" onClick={()=>{stopSpeaking();setLine("Audio skipped by you.");}}>Skip audio</button>}
+              {view.prompt.input !== "none" && (
+                <form className="composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+                  {view.mode === "voice" && view.prompt.input !== "choice" && (
+                    <div className="voicebox">
+                      <label><input type="checkbox" checked={voiceOn} disabled={recording || transcribing || busy} onChange={(event) => { setVoiceOn(event.target.checked); if (event.target.checked && view.prompt) void playSpoken(bubbles(view.prompt, true), setLine); else stopSpeaking(); }} /> <span className="muted">Let Ava read aloud. Speech captions may use the browser's speech service. Audio is used temporarily for transcription and is not uploaded by this version. Local speech models may be downloaded. You can always type.</span></label>
+                      <div className="actions">
+                        <button type="button" disabled={inputLocked} onClick={() => view.prompt && void playSpoken(bubbles(view.prompt, true), setLine)}>▶ Hear it again</button>
+                        <button type="button" className={`accent ${recording ? "recording" : ""}`} onClick={() => void listen(false)} disabled={inputLocked || inputMethod() === "typing"}>{recording ? "Listening…" : "● Speak my answer"}</button>
+                        {inputMethod() === "webspeech" && <button type="button" onClick={() => void listen(true)} disabled={inputLocked}>Record instead</button>}
+                        <button type="button" onClick={() => void stopListen()} disabled={!micReady || transcribing}>Stop</button>
+                        {(recording || transcribing) && <button type="button" onClick={cancelListen}>Cancel mic</button>}
+                        {avaSpeaking && <button type="button" onClick={() => {stopSpeaking(); setLine("Audio skipped by you.");}}>Skip audio</button>}
+                      </div>
+                      <div className="status" aria-live="polite">{recording && <span className="rec-dot" />}{line || methodNote}</div>
+                    </div>
+                  )}
+                  {view.prompt.input === "choice" && (
+                    <div className="choices">
+                      {view.prompt.choices?.map((choice) => <button type="button" key={choice} disabled={inputLocked} className={view.creativeFreedom === choice ? "accent" : ""} onClick={() => void send({ choice })}>{choice}</button>)}
+                    </div>
+                  )}
+                  {view.prompt.input === "split10" && (
+                    <>
+                      <label className="field">Price<input value={price} onChange={(event) => setPrice(event.target.value)} placeholder={PRICE_PLACEHOLDER} /></label>
+                      <label className="field">Where they buy<textarea value={channel} onChange={(event) => setChannel(event.target.value)} placeholder={CHANNEL_PLACEHOLDER} /></label>
+                    </>
+                  )}
+                  {view.prompt.input === "text" && (
+                    <textarea value={text} disabled={recording || transcribing || busy} aria-label={`Your answer to question ${view.prompt.questionId}`} placeholder={view.prompt.placeholder || "e.g. A rough answer is fine."} onChange={(event) => { setText(event.target.value); }} />
+                  )}
+                  {view.prompt.input !== "choice" && (
+                    <div className="actions">
+                      <button className="primary" disabled={inputLocked || (view.prompt.input === "split10" ? !price.trim() && !channel.trim() : !text.trim())}>Send →</button>
+                      <button type="button" className="small" disabled={inputLocked} onClick={() => void send({ text: "Not sure yet", price: price || "Not sure yet", channel: channel || "Not sure yet", source: "typed" })}>Not sure yet</button>
+                      <button type="button" className="small" disabled={inputLocked} onClick={() => void send({ text: "Not applicable", price: price || "Not applicable", channel: channel || "Not applicable", source: "typed" })}>Not applicable</button>
+                      <button type="button" className="small" disabled={inputLocked} onClick={() => void send({ defer: true, source: "deferred" })}>Skip for now</button>
+                    </div>
+                  )}
+                </form>
+              )}
+              {view.prompt.phase === "review" && (
+                <Review view={view} token={token} onView={setView} onLine={setLine} />
+              )}
+              {view.mode === "voice" && view.prompt.phase === "review" && <div className="actions"><button type="button" onClick={() => void playSpoken(bubbles(view.prompt!, false), setLine)}>▶ Hear the wrap-up</button></div>}
+              <p className="status" aria-live="polite">{line}</p>
+            </section>
+          </div>
+        )}
+      </main>
+      <footer>IMPRINT · Client discovery · Your answers are saved for your consultant as you go.</footer>
+    </>
+  );
+
+  async function switchMode() {
+    if (!view || inputLocked) return;
+    const mode = view.mode === "voice" ? "write" : "voice";
+    const data = await api(token, "/api/sessions/current", "PATCH", { mode });
+    setView(data.view);
+    setVoiceOn(mode === "voice");
+    if (mode === "voice" && data.view.prompt) void playSpoken(bubbles(data.view.prompt, true), setLine);
+    else stopSpeaking();
+  }
+}
+
+function Bubble({ text, hint, strong }: { text: string; hint?: string; strong?: boolean }) {
+  return (
+    <div className="msg ai">
+      <div className="av" aria-hidden="true">i.</div>
+      <div>
+        <div className={`bub ${strong ? "q" : ""}`}>{text}</div>
+        {hint && <p className="hint">{hint}</p>}
+      </div>
+    </div>
+  );
+}
+
+function Review({ view, token, onView, onLine }: { view: View; token: string; onView: (view: View) => void; onLine: (line: string) => void }) {
+  const [identity, setIdentity] = useState(view.identity);
+  const [scope, setScope] = useState(view.scope);
+  const [review, setReview] = useState<{evidenceHash:string;status:string;stale:boolean;items:ReviewItem[];gaps:string[]} | null>(null);
+  const [reviewBusy,setReviewBusy] = useState(false);
+  const [dirty,setDirty] = useState(false);
+  async function openReview() {
+    setReviewBusy(true);
+    try { const data = await api(token,"/api/sessions/current/review","GET"); setReview(data.review);setDirty(false); }
+    catch(error){onLine(error instanceof Error?error.message:"Unable to load review.");}
+    finally{setReviewBusy(false);}
+  }
+  function changeItem(key:string,reviewed:string,confirmed=false){
+    setReview(old=>old?{...old,items:old.items.map(item=>item.key===key?{...item,reviewed,status:confirmed?"confirmed":"pending"}:item)}:old);setDirty(true);
+  }
+  async function saveDraft(){
+    if(!review)return;setReviewBusy(true);
+    try{const data=await api(token,"/api/sessions/current/review","POST",{evidenceHash:review.evidenceHash,items:review.items});setReview(data.review);setDirty(false);onLine("Review draft saved. Your original answers are unchanged. This is not final brand approval.");}
+    catch(error){onLine(error instanceof Error?error.message:"Review could not be saved.");}
+    finally{setReviewBusy(false);}
+  }
+  async function saveNotes() {
+    if(dirty){onLine("Save the review draft before changing notes.");return;}
+    const data = await api(token, "/api/sessions/current", "PATCH", { identity, scope });
+    onView(data.view);
+    if(review){setReview(null);setDirty(false);onLine("Notes changed. Reopen review to use the latest source answers.");}
+  }
+  async function download(kind: "json" | "txt") {
+    if(dirty){onLine("Save the review draft before exporting.");return;}
+    const data = await api(token, "/api/sessions/current/export", "GET");
+    const content = kind === "json" ? JSON.stringify(data.record, null, 2) : data.text;
+    const blob = new Blob([content], { type: kind === "json" ? "application/json" : "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `IMPRINT_${view.id}_Responses.${kind === "json" ? "json" : "txt"}`;
+    link.click();
+    URL.revokeObjectURL(url);
+    onLine("Download started. Your consultant can also read this from their side.");
+  }
+  return (
+    <div className="composer">
+      <div className="review-notes">
+        <label>Any existing name, logo or identity notes?<textarea value={identity} onChange={(event) => setIdentity(event.target.value)}  /></label>
+        <label>Anything about scope, or who decides?<textarea value={scope} onChange={(event) => setScope(event.target.value)}  /></label>
+      </div>
+      <button type="button" disabled={dirty || reviewBusy} onClick={()=>void saveNotes().catch(error=>onLine(error instanceof Error?error.message:"Notes could not be saved."))}>Save identity and scope notes</button>
+      <div className="route">
+        <strong>Your brand, in your words.</strong>
+        <p>Review your original submitted answers beside a proposed wording. This first review uses conservative text cleanup and manual confirmation, not AI-generated strategy. No final brief approval is recorded yet.</p>
+        {!review && <button type="button" disabled={reviewBusy} onClick={()=>void openReview()}>{reviewBusy?"Loading…":"Start discovery review"}</button>}
+        {review && <>
+          {review.stale && <p>Source answers changed. This review is based on the latest evidence, not the previous draft.</p>}
+          <p>{review.items.filter(item=>item.status==="confirmed").length} / {review.items.length} answers confirmed in draft</p>
+          {review.items.map(item=><div className="review-notes" key={item.key} style={{marginBottom:18}}>
+            <strong>{item.question}</strong>
+            <div className="bub">Original: {item.original}</div>
+            <label>Proposed wording<textarea value={item.reviewed} disabled={reviewBusy} onChange={event=>changeItem(item.key,event.target.value)}/></label>
+            <p className="muted">{item.note}</p>
+            <div className="actions"><button type="button" disabled={reviewBusy||!item.reviewed.trim()} onClick={()=>changeItem(item.key,item.reviewed,true)}>{item.status==="confirmed"?"Confirmed in draft":"Confirm wording"}</button><button type="button" disabled={reviewBusy} onClick={()=>changeItem(item.key,item.original)}>Restore original</button></div>
+          </div>)}
+          {review.gaps.length>0&&<div><strong>Questions for your consultant to clarify</strong><ul>{review.gaps.map(gap=><li key={gap}>{gap}</li>)}</ul></div>}
+          <div className="actions"><button type="button" disabled={reviewBusy} onClick={()=>void saveDraft()}>Save review draft</button><button type="button" disabled={reviewBusy||dirty} onClick={()=>void openReview()}>Reload review</button></div>
+        </>}
+      </div>
+      <div className="footer-actions">
+        <button className="primary" type="button" onClick={() => void download("json")}>Download answers (.json)</button>
+        <button type="button" onClick={() => void download("txt")}>Download readable brief (.txt)</button>
+      </div>
+    </div>
+  );
+}

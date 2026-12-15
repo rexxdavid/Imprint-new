@@ -1,0 +1,202 @@
+import { type Coverage } from "./adapt";
+import { FIELD_LABELS } from "./questions";
+
+const FIELD_KEYS = Object.keys(FIELD_LABELS);
+const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai";
+const OPENROUTER_BASE = "https://openrouter.ai/api/v1";
+const REFERER = "https://brand-discovery.apps.grok.bot";
+const APP_TITLE = "IMPRINT Discovery";
+
+export const DEFAULT_LLM_BASE = GEMINI_BASE;
+export const DEFAULT_LLM_MODEL = "gemini-2.5-flash";
+export const FALLBACK_LLM_MODEL = "gemini-2.0-flash";
+
+type ChatMessage = { role: "system" | "user"; content: string };
+type Fetcher = (input: string, init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal }) => Promise<{
+  ok: boolean;
+  status: number;
+  json: () => Promise<unknown>;
+  text: () => Promise<string>;
+}>;
+type ProviderName = "gemini" | "openrouter";
+type Attempt = { provider: ProviderName; base: string; model: string; key: string };
+
+export type ExtractionResult = { coverage: Coverage | null; error: string; provider: ProviderName | "rules" };
+
+export function geminiKey(): string {
+  return process.env.IMPRINT_GEMINI_API_KEY?.trim() || process.env.IMPRINT_LLM_API_KEY?.trim() || "";
+}
+
+export function openRouterKey(): string {
+  return process.env.IMPRINT_OPENROUTER_API_KEY?.trim() || "";
+}
+
+export function parseModelJson(raw: string): unknown {
+  let text = raw.trim();
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) text = fenced[1].trim();
+  try {
+    return JSON.parse(text);
+  } catch {
+    const start = text.indexOf("{");
+    const end = text.lastIndexOf("}");
+    if (start >= 0 && end > start) return JSON.parse(text.slice(start, end + 1));
+    throw new Error("not json");
+  }
+}
+
+function messageText(payload: unknown): string {
+  const choice = (payload as { choices?: { message?: { content?: unknown } }[] })?.choices?.[0]?.message?.content;
+  if (typeof choice === "string") return choice;
+  if (Array.isArray(choice)) {
+    return choice
+      .map((part) => (typeof part === "string" ? part : typeof part === "object" && part && "text" in part ? String((part as { text?: unknown }).text ?? "") : ""))
+      .join("");
+  }
+  const parts = (payload as { candidates?: { content?: { parts?: { text?: string }[] } }[] })?.candidates?.[0]?.content?.parts;
+  if (Array.isArray(parts)) return parts.map((part) => part.text ?? "").join("");
+  return "";
+}
+
+function coverageFrom(parsed: unknown, questionId: number, latest: string): Coverage | null {
+  const fields = (parsed as { fields?: { key?: string; confidence?: number; value?: string }[] })?.fields;
+  if (!Array.isArray(fields)) return null;
+  const coverage: Coverage = {};
+  for (const field of fields) {
+    if (!field?.key || !FIELD_LABELS[field.key]) continue;
+    const confidence = typeof field.confidence === "number" ? Math.max(0, Math.min(1, field.confidence)) : 0;
+    if (confidence < 0.4) continue;
+    coverage[field.key] = {
+      confidence,
+      value: String(field.value ?? latest).slice(0, 240),
+      fromQuestion: questionId,
+    };
+  }
+  return coverage;
+}
+
+function redact(text: string, key: string): string {
+  const stripped = key ? text.replaceAll(key, "[redacted]") : text;
+  return stripped.replace(/\s+/g, " ").trim().slice(0, 220);
+}
+
+function explainHttp(status: number, body: string, key: string): string {
+  const detail = redact(body, key);
+  if (/API_KEY_INVALID|API key not valid|API_KEY_INVALID|invalid api key|Incorrect API key/i.test(detail)) {
+    return `HTTP ${status} API_KEY_INVALID`;
+  }
+  if (/SERVICE_DISABLED|has not been used in project|it is disabled|Generative Language API has not been used|accessNotConfigured/i.test(detail)) {
+    return `HTTP ${status} Generative Language API is not enabled for this key`;
+  }
+  if (status === 404 || /is not found|NOT_FOUND|model .* not found|no such model/i.test(detail)) {
+    return `HTTP ${status} model not found`;
+  }
+  if (/response_format|json_schema|unknown name/i.test(detail)) {
+    return `HTTP ${status} ${detail}`;
+  }
+  return `HTTP ${status}${detail ? ` ${detail}` : ""}`;
+}
+
+function attempts(): Attempt[] {
+  const gemini = geminiKey();
+  const openrouter = openRouterKey();
+  const baseOverride = process.env.IMPRINT_LLM_BASE_URL?.trim().replace(/\/$/, "") ?? "";
+  const modelOverride = process.env.IMPRINT_LLM_MODEL?.trim() ?? "";
+  const geminiBase = baseOverride || GEMINI_BASE;
+  const geminiModels = modelOverride ? [modelOverride] : [DEFAULT_LLM_MODEL, FALLBACK_LLM_MODEL];
+  const list: Attempt[] = [];
+  if (gemini) {
+    for (const model of geminiModels) list.push({ provider: "gemini", base: geminiBase, model, key: gemini });
+  }
+  if (openrouter) {
+    for (const model of ["google/gemini-2.5-flash", "openai/gpt-4o-mini"]) {
+      list.push({ provider: "openrouter", base: OPENROUTER_BASE, model, key: openrouter });
+    }
+  }
+  return list;
+}
+
+function headersFor(attempt: Attempt): Record<string, string> {
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${attempt.key}`,
+    "content-type": "application/json",
+  };
+  if (attempt.provider === "gemini") headers["x-goog-api-key"] = attempt.key;
+  if (attempt.provider === "openrouter") {
+    headers["HTTP-Referer"] = REFERER;
+    headers["X-Title"] = APP_TITLE;
+  }
+  return headers;
+}
+
+async function complete(
+  fetcher: Fetcher,
+  attempt: Attempt,
+  messages: ChatMessage[],
+): Promise<{ ok: true; content: string } | { ok: false; error: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetcher(`${attempt.base}/chat/completions`, {
+      method: "POST",
+      headers: headersFor(attempt),
+      signal: controller.signal,
+      body: JSON.stringify({ model: attempt.model, temperature: 0, messages }),
+    });
+    if (response.ok) return { ok: true, content: messageText(await response.json()) };
+    const detail = await response.text().catch(() => "");
+    return { ok: false, error: explainHttp(response.status, detail, attempt.key) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "request failed";
+    const timedOut = /abort|timeout/i.test(message);
+    return { ok: false, error: timedOut ? "timeout" : redact(message, attempt.key) || "request failed" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function extractDetailed(
+  latest: string,
+  questionId: number,
+  fetcher: Fetcher = fetch as Fetcher,
+): Promise<ExtractionResult> {
+  if (!latest.trim()) return { coverage: null, error: "", provider: "rules" };
+  const list = attempts();
+  if (list.length === 0) return { coverage: null, error: "", provider: "rules" };
+  const messages: ChatMessage[] = [
+    {
+      role: "system",
+      content:
+        'You extract brand-discovery fields from a client\'s words. Reply with JSON only: {"fields":[{"key":"audience","confidence":0.8,"value":"short quote"}]}. Keys must be from the allowed list. confidence is 0 to 1. Do not invent facts.',
+    },
+    {
+      role: "user",
+      content: `Allowed keys: ${FIELD_KEYS.join(", ")}. Question ${questionId}. Client said:\n${latest.slice(0, 4000)}`,
+    },
+  ];
+  const errors: string[] = [];
+  for (const attempt of list) {
+    try {
+      const result = await complete(fetcher, attempt, messages);
+      if (!result.ok) {
+        errors.push(`${attempt.provider} ${attempt.model}: ${result.error}`);
+        continue;
+      }
+      if (!result.content.trim()) {
+        errors.push(`${attempt.provider} ${attempt.model}: empty response`);
+        continue;
+      }
+      const coverage = coverageFrom(parseModelJson(result.content), questionId, latest);
+      if (coverage && Object.keys(coverage).length > 0) return { coverage, error: "", provider: attempt.provider };
+      errors.push(`${attempt.provider} ${attempt.model}: no fields`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "failed";
+      errors.push(`${attempt.provider} ${attempt.model}: ${redact(message, attempt.key)}`);
+    }
+  }
+  return { coverage: null, error: errors.join("; ").slice(0, 500), provider: "rules" };
+}
+
+export async function extractWithLlm(latest: string, questionId: number, fetcher: Fetcher = fetch as Fetcher): Promise<Coverage | null> {
+  return (await extractDetailed(latest, questionId, fetcher)).coverage;
+}

@@ -1,0 +1,9 @@
+# V151 — direct patch, 2026-12-14
+
+Exact project-owner feedback: “cant you do the edit yourself?” and “and the recordings also skips”.
+
+Base: user-provided voicefix ZIP (V150 audit). No Lovable or external deployment. Existing visual design, 20-question framework, provider configuration, adaptive rules, client routes and 190 Heart audio files retained. The code identifies likely interruption paths, not proof of the particular hosted-device bug. Changed components/voice.ts and Interview.tsx to serialize playback, retry failed clips, show failures, wait for the microphone's final transcript, avoid duplicate restarts, handle stale callbacks, lock navigation during capture/playback, and disable raw audio uploads. Temporary local audio may use downloaded models; browser speech service may process speech. Device-voice fallback may differ from Heart.
+
+Changed sessions, export, API and review code; migration 004 adds historical answer evidence, raw transcript and draft review storage; invalidate question-specific extracted coverage on edits, archive superseded follow-ups and remove stale suggestions. Session-specific identifiers, raw evidence and review drafts are exported separately. Manual confirmation only, not full intelligent review/approval. No retroactive recovery of overwritten answers. Existing raw audio stays in the database until deleted under the existing session deletion process. No automated client approval, no new brand/client data.
+
+QA: 29 original pure tests + 5 new regression tests passed with local TypeScript transpilation and Node test runner. All 29 TS/TSX files transpiled without syntax errors. npm ci --offline failed because dependencies were not cached; no full typecheck, Next build, DB migration/integration tests, browser/mic or hosted verification. Added integration test for revisions, not run. Read README for staging instructions. Do not promote to production based on mock tests alone.

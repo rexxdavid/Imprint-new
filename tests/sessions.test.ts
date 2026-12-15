@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import test from "node:test";
+import { adminSessionValid, loginAdmin, openAdminSession, signAdminSession } from "../src/lib/auth";
+
+process.env.IMPRINT_ADMIN_KEY = randomBytes(16).toString("hex");
+import { resetLocalDbForTests } from "../src/lib/db";
+import { adminSession, createSession, deleteSession, getSession, latestExtraction, listSessions, saveAnswer, saveStatus } from "../src/lib/sessions";
+import { sql } from "../src/lib/db";
+
+test.beforeEach(async () => {
+  await resetLocalDbForTests();
+});
+
+test("answers are saved and reloaded for the same session only", async () => {
+  const created = await createSession({ name: "Ada", email: "ada@example.com", mode: "write" });
+  if (!created) throw new Error("could not start");
+  assert.ok(created.view);
+  assert.equal(created.view?.phase, "status");
+  const token = created.token;
+  const status = await saveStatus(
+    token,
+    { assets: [{ key: "logo", exists: true, disposition: "keep" }] },
+    true,
+  );
+  assert.equal(status?.phase, "question");
+  assert.equal(status?.brandStatus.assets.find((asset) => asset.key === "logo")?.approved, true);
+  assert.ok(status?.route.steps.some((step) => step.label === "Logo review"));
+  assert.equal(status?.prompt?.questionId, 1);
+
+  const saved = await saveAnswer(token, { text: "A small ceramic studio for everyday tables in Lagos, started at home.", source: "typed" });
+  assert.equal(saved?.history[0]?.answer.includes("ceramic"), true);
+  const again = await getSession(token);
+  assert.equal(again?.history[0]?.answer.includes("ceramic"), true);
+  assert.equal(again?.respondentName, "Ada");
+  assert.equal("llmError" in (again ?? {}), false);
+
+  const stranger = await getSession("not-a-real-token");
+  assert.equal(stranger, null);
+  const listed = await listSessions();
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0]?.name, "Ada");
+});
+
+test("admin sign-in rejects a wrong key and accepts the configured one", async () => {
+  const missingAddress = await loginAdmin("nope", { trusted: false, id: "none" });
+  assert.equal(missingAddress.ok, false);
+  if (!missingAddress.ok) assert.equal(missingAddress.status, 403);
+  const bad = await loginAdmin("nope");
+  assert.equal(bad.ok, false);
+  if (!bad.ok) assert.equal(bad.status, 401);
+  const good = await loginAdmin(process.env.IMPRINT_ADMIN_KEY ?? "");
+  assert.equal(good.ok, true);
+  if (good.ok) {
+    const signed = signAdminSession(good.token);
+    assert.equal(openAdminSession(signed), good.token);
+    assert.equal(openAdminSession(good.token), null);
+    assert.equal(await adminSessionValid(good.token), true);
+    assert.equal(await adminSessionValid("wrong"), false);
+  }
+  const savedKey = process.env.IMPRINT_ADMIN_KEY;
+  process.env.IMPRINT_ADMIN_KEY = "too-short";
+  const short = await loginAdmin("too-short");
+  process.env.IMPRINT_ADMIN_KEY = savedKey;
+  assert.equal(short.ok, false);
+  if (!short.ok) assert.equal(short.status, 503);
+  const created = await createSession({ name: "Nia", email: "", mode: "voice" });
+  if (!created) throw new Error("could not start");
+  await saveStatus(created.token, { startingFromScratch: true }, true);
+  await saveAnswer(created.token, { text: "We are starting a calm tableware brand from scratch in Lagos.", source: "voice" });
+  const detail = await adminSession(created.view!.id);
+  assert.equal(detail?.record.schema, "imprint.discovery.v2");
+  assert.equal((detail?.record.answers as { id: number }[]).length, 20);
+  assert.equal(detail?.record.prototype, "V151");
+  assert.equal((detail?.record.brand_status as { startingFromScratch: boolean }).startingFromScratch, true);
+  const first = (detail?.record.answers as { id: number; answer: string; source: string }[]).find((item) => item.id === 1);
+  assert.match(first?.answer ?? "", /tableware/);
+  assert.equal(first?.source, "voice");
+});
+
+test("stored model fields are applied on the next read, and a session can be deleted", async () => {
+  const created = await createSession({ name: "TEST - delete", email: "", mode: "write" });
+  if (!created?.view) throw new Error("could not start");
+  await saveStatus(created.token, { startingFromScratch: true }, true);
+  await sql("update sessions set llm_coverage = $2::jsonb where id = $1", [
+    created.view!.id,
+    JSON.stringify({
+      founder: { confidence: 0.95, value: "trained as a ceramicist", fromQuestion: 1 },
+      audience: { confidence: 0.95, value: "neighbours in their thirties", fromQuestion: 1 },
+      competitors: { confidence: 0.95, value: "Aesop", fromQuestion: 1 },
+    }),
+  ]);
+  await saveAnswer(created.token, { text: "A small studio.", source: "typed" });
+  const saved = await saveAnswer(created.token, { text: "Not sure yet", source: "typed" });
+  assert.ok(saved?.prompt && saved.prompt.questionId !== 3);
+  const again = await getSession(created.token);
+  assert.equal(again?.prompt?.questionId === 3, false);
+  const diagnostic = await latestExtraction();
+  assert.equal(diagnostic.sessionId, created.view!.id);
+  assert.equal(await deleteSession(created.view!.id), true);
+  assert.equal(await getSession(created.token), null);
+  assert.equal((await listSessions()).some((session) => session.id === created.view!.id), false);
+});
+
+test("V151 preserves historical answers and exports unique session identifiers", async () => {
+  const c = await createSession({name:"Synthetic fixture",email:"",mode:"write"});
+  assert.ok(c?.view); const token=c!.token;
+  await saveStatus(token,{startingFromScratch:true},true);
+  await saveAnswer(token,{text:"An original answer for a fictional business.",source:"voice",rawTranscript:"An original spoken answer."});
+  await saveAnswer(token,{replace:true,questionId:1,subKey:"",text:"A corrected fictional answer.",source:"typed"});
+  const detail=await adminSession(c!.view!.id);
+  assert.equal(detail?.record.client_id,c!.view!.id);
+  const revisions=detail?.record.answer_revisions as {answer:string;raw_transcript:string}[];
+  assert.match(revisions[0].answer,/original answer/);
+  assert.equal(revisions[0].raw_transcript,"An original spoken answer.");
+  assert.match(revisions.at(-1)!.answer,/corrected/);
+});

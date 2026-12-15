@@ -1,0 +1,27 @@
+{
+  "name": "imprint-discovery",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "tsx --test tests/voices.test.ts && next build && node scripts/migrate.mjs",
+    "start": "next start",
+    "test": "env -u DATABASE_URL -u CURSOR_APP_ID NODE_ENV=production tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.2.17",
+    "@huggingface/transformers": "^3.8.1",
+    "kokoro-js": "^1.2.1",
+    "next": "^15.5.29",
+    "pg": "8.13.1",
+    "react": "19.0.0",
+    "react-dom": "19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.5",
+    "@types/pg": "8.11.10",
+    "@types/react": "19.0.2",
+    "@types/react-dom": "19.0.2",
+    "tsx": "4.19.2",
+    "typescript": "5.7.3"
+  }
+}
