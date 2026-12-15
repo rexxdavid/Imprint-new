@@ -1,15 +1,16 @@
 import { readdir, readFile } from "node:fs/promises";
 import pg from "pg";
 
-const url = process.env.DATABASE_URL?.trim() ?? "";
+import { resolveDatabaseConfig } from "../src/lib/database-config.mjs";
+
+const { runtimeUrl, migrationUrl } = resolveDatabaseConfig();
 const files = (await readdir("migrations").catch(() => []))
   .filter((f) => f.endsWith(".sql"))
   .sort();
-if (url === "" || files.length === 0) {
-  console.log("migrate: nothing to do");
-  process.exit(0);
+if (!runtimeUrl || !migrationUrl || files.length === 0) {
+  throw new Error("Migration requires an explicitly configured runtime URL, a matching direct URL and migration files");
 }
-const client = new pg.Client({ connectionString: process.env.DATABASE_URL_UNPOOLED?.trim() || url });
+const client = new pg.Client({ connectionString: migrationUrl });
 await client.connect();
 try {
   await client.query("set lock_timeout = '60s'");
