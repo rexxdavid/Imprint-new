@@ -25,7 +25,31 @@ export function sanitizeReview(items: ReviewItem[], raw: unknown): ReviewItem[] 
   return items.map(item => {
     const found = supplied.find(x => x && typeof x === "object" && x.key === item.key);
     if (!found) return item;
-    const reviewed = typeof found.reviewed === "string" ? found.reviewed.slice(0, 8000) : item.suggested;
+    // Never attach a confirmation to fallback or truncated wording.
+    if (typeof found.reviewed !== "string" || found.reviewed.length > 8000) return item;
+    const reviewed = found.reviewed;
     return {...item, reviewed, status: found.status === "confirmed" && reviewed.trim() ? "confirmed" : "pending"};
+  });
+}
+
+// Validate a complete draft against current source evidence before writing anything.
+export function validateReviewDraft(items: ReviewItem[], raw: unknown): ReviewItem[] | null {
+  if (!Array.isArray(raw) || raw.length !== items.length) return null;
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || typeof entry.key !== "string" || seen.has(entry.key)) return null;
+    const source = items.find(item => item.key === entry.key);
+    if (!source || entry.original !== source.original || typeof entry.reviewed !== "string" || entry.reviewed.length > 8000) return null;
+    if (entry.status !== "pending" && entry.status !== "confirmed") return null;
+    if (entry.status === "confirmed" && !entry.reviewed.trim()) return null;
+    seen.add(entry.key);
+  }
+  return sanitizeReview(items, raw);
+}
+
+export function reviewMatches(expected: ReviewItem[], actual: ReviewItem[]): boolean {
+  return Array.isArray(actual) && expected.length === actual.length && expected.every(item => {
+    const saved = actual.find(entry => entry.key === item.key);
+    return saved && saved.original === item.original && saved.reviewed === item.reviewed && saved.status === item.status;
   });
 }

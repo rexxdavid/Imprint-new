@@ -99,7 +99,7 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     if (request.method === "POST" && key === "sessions/current/review") {
       const body = await readJson(request);
       const review = body ? await saveReview(token,body) : null;
-      return review ? json({review}) : json({error:"The source answers changed. Reload the review before saving."},409);
+      return review ? json({review}) : json({error:"Review could not be verified. Your original answers are unchanged. Check your draft and try again; reload only after preserving your edits."},409);
     }
     if (request.method === "GET" && key === "sessions/current/export") {
       const exported = await exportForToken(token);

@@ -233,35 +233,6 @@ function followupText(q: number, answer: string, coverage: Coverage, all: string
   return null;
 }
 
-function contentWords(text: string): string[] {
-  const stop = new Set("about brand would could their there which where something people really already have from with your this that they them into just like more than then when what your".split(" "));
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of text.split(/[^A-Za-z]+/)) {
-    const word = raw.trim();
-    const key = word.toLowerCase();
-    if (word.length < 4 || stop.has(key) || seen.has(key)) continue;
-    seen.add(key);
-    out.push(word[0].toUpperCase() + word.slice(1).toLowerCase());
-  }
-  return out.slice(0, 4);
-}
-
-function makeSuggestions(text: string, questionId: number): Suggestion {
-  const wordsFound = contentWords(text);
-  if (wordsFound.length < 2) {
-    return {
-      questionId,
-      text: "There isn't enough in the answers yet to combine into rough name ideas. Your consultant will explore names with you. Nothing here is saved as your answer.",
-    };
-  }
-  const [a, b, c] = [wordsFound[0], wordsFound[1], wordsFound[2] ?? wordsFound[0]];
-  return {
-    questionId,
-    text: `Rough combinations only, not a recommendation and not your answer: ${a}, ${a} & ${b}, ${b} ${c}.`,
-  };
-}
-
 function q15Script(status: BrandStatus): { ask: string; hint: string } {
   const name = assetOf(status, "name");
   const detail = name.detail.trim();
@@ -369,15 +340,8 @@ export function derive(input: {
     });
   }
 
-  let suggestions = [...(input.suggestions ?? [])];
-  const askedForIdeas = [...answers.map((row) => row.answer), ...followups.map((item) => item.answer)].some((text) =>
-    /\b(suggest|suggestion|what should (i|we) (call|name)|give me (a |some )?(names|ideas)|you (choose|pick|name))\b/i.test(text),
-  );
-  const q16 = realRow(answers, 16);
-  const surprise = input.freedom === "Surprise me" && q16 && (isSkip(q16.answer) || /^(no|none|nothing|not yet)\b/i.test(q16.answer.trim()));
-  if ((askedForIdeas || surprise) && suggestions.length === 0) {
-    suggestions = [makeSuggestions(all, q16?.questionId ?? 16)];
-  }
+  // Discovery records naming preferences only. Ignore historical generated suggestions.
+  const suggestions: Suggestion[] = [];
 
   const skips: SkipNote[] = [];
   const resolved: number[] = [];
@@ -445,7 +409,7 @@ export function derive(input: {
       guide: GUIDES[questionId] ?? null,
       choices: null,
       input: inputMode,
-      aside: suggestions[0]?.text ?? "",
+      aside: "",
       playIntro: questionId === 1 && !answers.some((row) => row.answer.trim() && row.source !== "deferred"),
     });
   }
@@ -461,7 +425,7 @@ export function derive(input: {
         skips.push({ questionId, reason });
         resolved.push(questionId);
       }
-      if (questionId === 19 && !nameLocked && !input.freedom) prompt = freedomPrompt(suggestions[0]?.text ?? "");
+      if (questionId === 19 && !nameLocked && !input.freedom) prompt = freedomPrompt();
       return;
     }
     if (!real) {
@@ -489,7 +453,7 @@ export function derive(input: {
       return;
     }
     if (questionId === 19 && !input.freedom && !nameLocked) {
-      prompt = freedomPrompt(suggestions[0]?.text ?? "");
+      prompt = freedomPrompt();
       return;
     }
     resolved.push(questionId);
@@ -527,7 +491,7 @@ export function derive(input: {
     return questionPrompt(questionId, "", null, ask, question.hint, scopeNote ? null : question.clip, "text");
   }
 
-  function freedomPrompt(aside: string): Prompt {
+  function freedomPrompt(): Prompt {
     return withSpoken({
       phase: "freedom",
       questionId: 19,
@@ -540,7 +504,7 @@ export function derive(input: {
       guide: null,
       choices: [...FREEDOM_CHOICES],
       input: "choice",
-      aside,
+      aside: "",
       playIntro: false,
     });
   }
@@ -599,7 +563,7 @@ export function derive(input: {
       guide: null,
       choices: null,
       input: "none",
-      aside: suggestions[0]?.text ?? "",
+      aside: "",
       playIntro: false,
     });
   }

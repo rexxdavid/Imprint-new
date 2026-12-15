@@ -378,7 +378,7 @@ export const GUIDES: Record<number, Guide> = {
     tips: [
       "Loose words, sounds, and half-ideas count.",
       "A finished name is not required.",
-      "If you want suggestions, ask. They'll be marked as ideas, not your decision.",
+      "If you have no ideas yet, that's fine. Naming comes after discovery and research.",
     ],
     example: `${EXAMPLE}. "I keep coming back to short words about water and clay. Nothing I'd print yet."`,
   },
