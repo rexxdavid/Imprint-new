@@ -6,7 +6,7 @@
     "build": "tsx --test tests/voices.test.ts && next build",
     "db:migrate": "node scripts/migrate.mjs",
     "start": "next start",
-    "test": "env -u DATABASE_URL -u CURSOR_APP_ID NODE_ENV=production tsx --test tests/*.test.ts"
+    "test": "env -u DATABASE_URL -u DATABASE_URL_UNPOOLED -u IMPRINT_DATABASE_URL -u IMPRINT_DATABASE_URL_UNPOOLED -u CURSOR_APP_ID -u VERCEL -u IMPRINT_REQUIRE_DATABASE NODE_ENV=production tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.2.17",
