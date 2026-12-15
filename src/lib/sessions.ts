@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { derive, type Coverage, type Derived, type Followup, type Mode, type SavedAnswer, type Suggestion } from "./adapt";
+import { derive, type Coverage, type Derived, type Followup, type Mode, type SavedAnswer } from "./adapt";
 import { sql } from "./db";
 import { buildExport, buildText } from "./export";
 import { asVisitor, sha256, type Visitor } from "./http";
@@ -105,7 +105,6 @@ function deriveFor(row: SessionRow, answers: SavedAnswer[], boost?: Coverage): D
     freedom: row.creative_freedom,
     mode: modeOf(row.mode),
     status: normalizeStatus(row.brand_status),
-    suggestions: asJson<Suggestion[]>(row.suggestions, []),
     coverageBoost: mergeCoverage(asJson<Coverage>(row.llm_coverage, {}), boost),
   });
 }
@@ -146,9 +145,9 @@ async function persist(row: SessionRow, derived: Derived, llmUsed: boolean) {
   const phase = derived.prompt.phase === "review" ? "review" : "interview";
   await sql(
     `update sessions set phase = $2, proposed_route = $3::jsonb, coverage = $4::jsonb, research = $5::jsonb,
-      suggestions = $6::jsonb, followups = $7::jsonb, skips = $8::jsonb, resolved = $9::jsonb,
-      naming_scope = $10, name_locked = $11, llm_used = $12, creative_freedom = $13,
-      llm_coverage = $14::jsonb, extraction_source = $15, llm_error = $16, updated_at = now(),
+      followups = $6::jsonb, skips = $7::jsonb, resolved = $8::jsonb,
+      naming_scope = $9, name_locked = $10, llm_used = $11, creative_freedom = $12,
+      llm_coverage = $13::jsonb, extraction_source = $14, llm_error = $15, updated_at = now(),
       completed_at = case when $2 = 'review' then coalesce(completed_at, now()) else null end
      where id = $1`,
     [
@@ -157,7 +156,6 @@ async function persist(row: SessionRow, derived: Derived, llmUsed: boolean) {
       JSON.stringify(route),
       JSON.stringify(derived.coverage),
       JSON.stringify(derived.research),
-      JSON.stringify(derived.suggestions),
       JSON.stringify(asJson(row.followups, [])),
       JSON.stringify(derived.skips),
       JSON.stringify(derived.resolved),
@@ -266,7 +264,6 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
     const obsolete = previous.filter(f => f.questionId === questionId);
     if(obsolete.length) await sql("insert into discovery_followup_history(session_id,question_id,prior_followups) values($1,$2,$3::jsonb)",[row.id,questionId,JSON.stringify(obsolete)]);
     row.followups = previous.filter(f => f.questionId !== questionId);
-    row.suggestions = [];
   }
   const rawTranscript = typeof body.rawTranscript === "string" ? body.rawTranscript.slice(0,8000) : "";
   const text = typeof body.text === "string" ? body.text.slice(0, 8000) : "";
