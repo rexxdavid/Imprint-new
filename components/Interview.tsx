@@ -341,18 +341,20 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
 
   const route = proposeRoute(draft);
   const history = view?.history ?? [];
-  const visible = showAll ? history : [];
+  const focusInterview = !!(view && view.phase !== "status" && view.prompt && view.prompt.phase !== "review");
+  const threadRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (threadRef.current) threadRef.current.scrollTop = 0; }, [navigationKey]);
 
   return (
     <>
-      <header className="client-header">
+      <header className={`client-header${focusInterview ? " focus-header" : ""}`}>
         <div>
           <div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>
           <div className="tag">Make your mark</div>
         </div>
         <div className="client-header-right"><span className="tag">Private discovery</span><span className="client-stage">{!view?"01 / Welcome":view.phase==="status"?"02 / Brand assets":view.prompt?.phase==="review"?"04 / Review":"03 / Interview"}</span></div>
       </header>
-      <main className="shell interview-shell">
+      <main className={`shell interview-shell${focusInterview ? " focus-interview" : ""}`}>
         <div ref={screenStart} tabIndex={-1} className="screen-start" aria-label="Start of current interview step" />
         {!view && (
           <section className="client-welcome interview-enter">
@@ -432,11 +434,14 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
 
         {view && view.phase !== "status" && view.prompt && (
           <div className="layout interview-enter">
-            <aside className="sidebar">
-              <div className="client-side-title">Your discovery</div><div className="aside-label"><strong>Question progress</strong><span>{view.progress.done} / {view.progress.total}</span></div>
-              <div className="progress"><i style={{ width: `${(view.progress.done / view.progress.total) * 100}%` }} /></div>
-              <ol className="client-journey mobilehide"><li className="finished">01 <span>Welcome</span></li><li className="finished">02 <span>Brand assets</span></li><li className={view.prompt.phase==="review"?"finished":"current"}>03 <span>Interview</span></li><li className={view.prompt.phase==="review"?"current":""}>04 <span>Review</span></li></ol><p className="muted mobilehide">No perfect answers needed. A rough answer is fine.</p>
-            </aside>
+            <details className="discovery-menu" key={navigationKey}>
+              <summary>
+                <span className="discovery-label"><strong>Your discovery</strong><span>{view.prompt.phase==="review"?"Review":"Interview"}</span></span>
+                <span className="discovery-count">{view.progress.done} / {view.progress.total} <span className="discovery-chevron" aria-hidden="true">⌄</span></span>
+                <span className="progress" role="progressbar" aria-label="Question progress" aria-valuenow={view.progress.done} aria-valuemin={0} aria-valuemax={view.progress.total}><i style={{width:`${view.progress.total ? view.progress.done / view.progress.total * 100 : 0}%`}} /></span>
+              </summary>
+              <div className="discovery-options"><ol className="client-journey"><li className="finished">01 <span>Welcome</span></li><li className="finished">02 <span>Brand assets</span></li><li className={view.prompt.phase==="review"?"finished":"current"}>03 <span>Interview</span></li><li className={view.prompt.phase==="review"?"current":""}>04 <span>Review</span></li></ol></div>
+            </details>
             <section className="panel chat" aria-label="Conversation">
               <div className="chat-head">
                 <div>
@@ -445,61 +450,56 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
                 </div>
                 <button className="small pill" disabled={inputLocked} onClick={() => void switchMode()}>{view.mode === "voice" ? "Switch to typing" : "Switch to voice"}</button>
               </div>
-              <div className="thread" role="log">
-                {history.length > 0 && <button type="button" className="small pill earlier" aria-expanded={showAll} onClick={() => setShowAll(value => !value)}>{showAll ? "Hide earlier conversation" : `Show earlier conversation (${history.length})`}</button>}
-                {(showAll || history.length === 0) && <Bubble text={INTRO} />}
-                {visible.map((item) => (
-                  <div key={item.questionId}>
-                    {item.lead && <Bubble text={item.lead} />}
-                    <Bubble text={item.ask} hint="" strong />
-                    <div className="msg me"><div className={`bub ${item.deferred ? "skipped" : ""}`}>{item.deferred ? "Skipped for now" : item.answer}</div><div className="meta"><span>{item.source}</span></div></div>
-                    {item.followups.map((follow) => (
-                      <div key={follow.prompt}>
-                        <Bubble text={follow.prompt} />
-                        <div className="msg me"><div className="bub">{follow.answer}</div></div>
-                      </div>
-                    ))}
-                  </div>
-                ))}
+              <div className="thread" ref={threadRef} aria-label="Current question and optional transcript" tabIndex={0}>
                 <div key={navigationKey} className="current-prompt">
-                {view.prompt.phase !== "review" && (
-                  <>
-                    {view.prompt.lead && <Bubble text={view.prompt.lead} />}
-                    {view.prompt.ask && <div className="client-active-question"><div className="client-ava"><ImprintMark decorative/><span>Ava / IMPRINT</span></div><h2>{view.prompt.ask}</h2>{view.prompt.hint&&<p>{view.prompt.hint}</p>}</div>}
-                  </>
-                )}
-                {view.prompt.phase === "review" && (
-                  <>
+                  {view.prompt.phase !== "review" ? (
+                    <div className="client-active-question"><div className="client-ava"><ImprintMark decorative/><span>Ava / IMPRINT</span></div><h2>{view.prompt.ask}</h2>{view.prompt.hint&&<p>{view.prompt.hint}</p>}</div>
+                  ) : <>
                     {view.prompt.lead && <Bubble text={view.prompt.lead} />}
                     <Bubble text={view.prompt.ask} />
-                  </>
-                )}
-                {view.prompt.aside && <Bubble text={view.prompt.aside} />}
+                    {view.prompt.aside && <Bubble text={view.prompt.aside} />}
+                  </>}
                 </div>
-                {line === "Ava is typing" && <p className="typing">Ava is typing</p>}
                 {view.prompt.guide && view.prompt.phase !== "review" && (
-                  <details className="guide">
+                  <details className="guide" key={navigationKey + ":guide"}>
                     <summary>How to answer</summary>
                     <ul>{view.prompt.guide.tips.map((tip) => <li key={tip}>{tip}</li>)}</ul>
                     <p className="example"><span className="fictional">Example, fictional brand</span>{view.prompt.guide.example.replace(/^Example, fictional brand Harbour & Clay\. /, "")}</p>
                   </details>
                 )}
+                <button type="button" className="transcript-toggle small" aria-expanded={showAll} aria-controls="conversation-transcript" onClick={()=>setShowAll(value=>!value)}>{showAll ? "Hide transcript" : "View transcript"}</button>
+                {showAll && <div id="conversation-transcript" className="transcript-content" role="region" aria-label="Conversation transcript">
+                  <Bubble text={INTRO} />
+                  {history.map((item) => (
+                    <div key={item.questionId}>
+                      {item.lead && <Bubble text={item.lead} />}
+                      <Bubble text={item.ask} hint="" strong />
+                      <div className="msg me"><div className={`bub ${item.deferred ? "skipped" : ""}`}>{item.deferred ? "Skipped for now" : item.answer}</div><div className="meta"><span>{item.source}</span></div></div>
+                      {item.followups.map((follow,i) => <div key={i}><Bubble text={follow.prompt} /><div className="msg me"><div className="bub">{follow.answer}</div></div></div>)}
+                    </div>
+                  ))}
+                  {view.prompt.phase !== "review" && <>
+                    {view.prompt.lead && <Bubble text={view.prompt.lead} />}
+                    <Bubble text={view.prompt.ask} />
+                    {view.prompt.aside && <Bubble text={view.prompt.aside} />}
+                  </>}
+                  {rawTranscript.current && <div><span className="eyebrow">Original speech transcript</span><div className="msg me"><div className="bub">{rawTranscript.current}</div></div></div>}
+                </div>}
+                {focusInterview && view.prompt.input !== "choice" && <details className="voice-settings" key={navigationKey + ":voice"}>
+                  <summary>Voice settings</summary>
+                  {view.mode === "voice" && <label><input type="checkbox" checked={voiceOn} disabled={recording || transcribing || busy} onChange={(event) => { setVoiceOn(event.target.checked); if (event.target.checked && view.prompt) void playSpoken(bubbles(view.prompt, true), setLine); else stopSpeaking(); }} /> Let Ava read aloud automatically.</label>}
+                  <p>Speech captions may use your browser's speech service. Audio is temporary and is not uploaded by this version. Local speech models may be downloaded. You can always type.</p>
+                  {inputMethod() === "webspeech" && <button type="button" className="small" onClick={() => void listen(true)} disabled={inputLocked}>Record instead</button>}
+                </details>}
               </div>
               {avaSpeaking && view.prompt.input === "choice" && <button type="button" onClick={()=>{stopSpeaking();setLine("Audio skipped by you.");}}>Skip audio</button>}
               {view.prompt.input !== "none" && (
                 <form className="composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-                  {view.mode === "voice" && view.prompt.input !== "choice" && (
-                    <div className="voicebox">
-                      <label><input type="checkbox" checked={voiceOn} disabled={recording || transcribing || busy} onChange={(event) => { setVoiceOn(event.target.checked); if (event.target.checked && view.prompt) void playSpoken(bubbles(view.prompt, true), setLine); else stopSpeaking(); }} /> <span className="muted">Let Ava read aloud. Speech captions may use the browser's speech service. Audio is used temporarily for transcription and is not uploaded by this version. Local speech models may be downloaded. You can always type.</span></label>
-                      <div className="actions">
-                        <button type="button" disabled={inputLocked} onClick={() => view.prompt && void playSpoken(bubbles(view.prompt, true), setLine)}>▶ Hear it again</button>
-                        <button type="button" className={`accent ${recording ? "recording" : ""}`} onClick={() => void listen(false)} disabled={inputLocked || inputMethod() === "typing"}>{recording ? "Listening…" : "● Speak my answer"}</button>
-                        {inputMethod() === "webspeech" && <button type="button" onClick={() => void listen(true)} disabled={inputLocked}>Record instead</button>}
-                        <button type="button" onClick={() => void stopListen()} disabled={!micReady || transcribing}>Stop</button>
-                        {(recording || transcribing) && <button type="button" onClick={cancelListen}>Cancel mic</button>}
-                        {avaSpeaking && <button type="button" onClick={() => {stopSpeaking(); setLine("Audio skipped by you.");}}>Skip audio</button>}
-                      </div>
-                      <div className="status" aria-live="polite">{recording && <span className="rec-dot" />}{line || methodNote}</div>
+                  {view.prompt.input !== "choice" && (
+                    <div className="voice-controls">
+                      {avaSpeaking ? <button type="button" onClick={()=>{stopSpeaking();setLine("Audio skipped by you.");}}>Skip audio</button> : <button type="button" disabled={inputLocked} onClick={() => view.prompt && void playSpoken(bubbles(view.prompt, true), setLine)}>▶ Hear it again</button>}
+                      {recording || transcribing ? <button type="button" className="accent" onClick={() => void stopListen()} disabled={!micReady || transcribing}>{transcribing?"Transcribing…":micReady?"Stop recording":"Starting mic…"}</button> : <button type="button" className="accent" onClick={() => void listen(false)} disabled={inputLocked || inputMethod() === "typing"}>● Speak my answer</button>}
+                      {(recording || transcribing) && <button type="button" className="voice-cancel" onClick={cancelListen}>Cancel mic</button>}
                     </div>
                   )}
                   {view.prompt.input === "choice" && (
@@ -516,8 +516,9 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
                   {view.prompt.input === "text" && (
                     <textarea value={text} disabled={recording || transcribing || busy} aria-label={`Your answer to question ${view.prompt.questionId}`} placeholder={view.prompt.placeholder || "e.g. A rough answer is fine."} onChange={(event) => { setText(event.target.value); }} />
                   )}
+                  {focusInterview && <p className="compact-status" role="status" aria-live="polite">{recording && <span className="rec-dot" />}{line || (inputMethod()==="typing"?methodNote:"")}</p>}
                   {view.prompt.input !== "choice" && (
-                    <div className="actions">
+                    <div className="response-actions">
                       <button className="primary" disabled={inputLocked || (view.prompt.input === "split10" ? !price.trim() && !channel.trim() : !text.trim())}>Send →</button>
                       <button type="button" className="small" disabled={inputLocked} onClick={() => void send({ text: "Not sure yet", price: price || "Not sure yet", channel: channel || "Not sure yet", source: "typed" })}>Not sure yet</button>
                       <button type="button" className="small" disabled={inputLocked} onClick={() => void send({ text: "Not applicable", price: price || "Not applicable", channel: channel || "Not applicable", source: "typed" })}>Not applicable</button>
@@ -530,7 +531,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
                 <Review view={view} token={token} onView={setView} onLine={setLine} />
               )}
               {view.mode === "voice" && view.prompt.phase === "review" && <div className="actions"><button type="button" onClick={() => void playSpoken(bubbles(view.prompt!, false), setLine)}>▶ Hear the wrap-up</button></div>}
-              <p className="status" aria-live="polite">{line}</p>
+              {!focusInterview && <p className="status" aria-live="polite">{line}</p>}
             </section>
           </div>
         )}
