@@ -105,13 +105,15 @@ function attempts(): Attempt[] {
   const geminiBase = baseOverride || GEMINI_BASE;
   const geminiModels = modelOverride ? [modelOverride] : [DEFAULT_LLM_MODEL, FALLBACK_LLM_MODEL];
   const list: Attempt[] = [];
+  // One configured gateway takes precedence; never silently send client evidence to another gateway.
+  if (openrouter) {
+    const configured = process.env.IMPRINT_OPENROUTER_MODELS?.trim() || "google/gemini-2.5-flash,openai/gpt-4o-mini";
+    const models = [...new Set(configured.split(",").map(model => model.trim()).filter(model => /^[a-z0-9_.-]+\/[a-zA-Z0-9_.:-]+$/.test(model)))].slice(0,2);
+    for (const model of models) list.push({ provider: "openrouter", base: OPENROUTER_BASE, model, key: openrouter });
+    return list;
+  }
   if (gemini) {
     for (const model of geminiModels) list.push({ provider: "gemini", base: geminiBase, model, key: gemini });
-  }
-  if (openrouter) {
-    for (const model of ["google/gemini-2.5-flash", "openai/gpt-4o-mini"]) {
-      list.push({ provider: "openrouter", base: OPENROUTER_BASE, model, key: openrouter });
-    }
   }
   return list;
 }
@@ -141,7 +143,7 @@ async function complete(
       method: "POST",
       headers: headersFor(attempt),
       signal: controller.signal,
-      body: JSON.stringify({ model: attempt.model, ...(attempt.provider === "openrouter" ? { temperature: 0 } : {}), messages }),
+      body: JSON.stringify({ model: attempt.model, ...(attempt.provider === "openrouter" ? { temperature: 0, max_tokens: 4096, provider: { data_collection: "deny", zdr: true } } : {}), messages }),
     });
     if (response.ok) return { ok: true, content: messageText(await response.json()) };
     const detail = await response.text().catch(() => "");
