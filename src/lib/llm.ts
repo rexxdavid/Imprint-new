@@ -107,7 +107,7 @@ function attempts(): Attempt[] {
   const list: Attempt[] = [];
   // One configured gateway takes precedence; never silently send client evidence to another gateway.
   if (openrouter) {
-    const configured = process.env.IMPRINT_OPENROUTER_MODELS?.trim() || "google/gemini-2.5-flash,openai/gpt-4o-mini";
+    const configured = process.env.IMPRINT_OPENROUTER_MODELS?.trim() || "openai/gpt-6.2-sol,google/gemini-3.8-flash";
     const models = [...new Set(configured.split(",").map(model => model.trim()).filter(model => /^[a-z0-9_.-]+\/[a-zA-Z0-9_.:-]+$/.test(model)))].slice(0,2);
     for (const model of models) list.push({ provider: "openrouter", base: OPENROUTER_BASE, model, key: openrouter });
     return list;
