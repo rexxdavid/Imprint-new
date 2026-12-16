@@ -6,11 +6,12 @@ export function interviewEvidence(answers:SavedAnswer[],followups:Followup[]):Ev
  return [...base,...followups.flatMap((f,i)=>f.source==="deferred"||!f.answer.trim()?[]:[{id:"follow:"+i,questionId:f.questionId,subKey:f.subKey,text:f.answer,source:f.source??"typed"}])];
 }
 const normalize=(s:string)=>s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
+const declined=(text:string)=>/^(not sure( yet)?|unsure|i (don['’]t|do not) know|skip|no idea|prefer not to answer|none|n\/?a)[.!]?$/i.test(text.trim());
 // Conservative first release: only clarify the just-answered question; never jump into future topics.
 export function selectInterviewGap(raw:unknown,evidence:Evidence[],current:SavedAnswer,history:Followup[]):Gap|null{
  const gaps=validateAssessment(raw,evidence);
- if(!gaps||current.source==="deferred"||!current.answer.trim()||/^(not sure( yet)?|unsure|i (don't|do not) know|skip|no idea|prefer not to answer)[.!]?$/i.test(current.answer.trim()))return null;
- if(history.length>=6||history.filter(f=>f.questionId===current.questionId).length>=2||history.some(f=>f.questionId===current.questionId&&f.source==="deferred"))return null;
+ if(!gaps||current.source==="deferred"||!current.answer.trim()||declined(current.answer))return null;
+ if(history.length>=6||history.filter(f=>f.questionId===current.questionId).length>=2||history.some(f=>f.questionId===current.questionId&&(f.source==="deferred"||declined(f.answer))))return null;
  const id="answer:"+current.questionId+":"+current.subKey;
  const asked=new Set([...history.map(f=>normalize(f.prompt)),normalize(current.presentedAsk)]);
  return gaps.filter(g=>g.questionId===current.questionId&&g.owner==="client"&&g.question&&g.evidenceIds.includes(id)&&!asked.has(normalize(g.question))&&["partial","unclear","contradictory","unknown"].includes(g.status))
@@ -26,9 +27,9 @@ export function interviewPrompt(base:Prompt,gap:Gap,subKey:string):Prompt{
 // The accepted answer and persisted follow-up history are the source of truth on every reload.
 export function localInterviewClarification(current:SavedAnswer,answers:SavedAnswer[],history:Followup[]):string|null{
  const text=current.answer.trim();
- if(current.source==="deferred"||!text||/^(not sure( yet)?|unsure|i (don't|do not) know|skip|no idea|prefer not to answer|none|n\/?a)[.!]?$/i.test(text))return null;
+ if(current.source==="deferred"||!text||declined(text))return null;
  const prior=history.filter(f=>f.questionId===current.questionId);
- if(history.length>=6||prior.length>=2||prior.some(f=>f.source==="deferred"||/^(not sure|i don't know|skip|prefer not to answer)/i.test(f.answer.trim())))return null;
+ if(history.length>=6||prior.length>=2||prior.some(f=>f.source==="deferred"||declined(f.answer)))return null;
  const combined=[text,...prior.map(f=>f.answer)].join(" ");
  const other=answers.filter(a=>a.questionId!==current.questionId&&a.source!=="deferred").map(a=>a.answer).join(" ");
  let question:string|null=null;
