@@ -49,7 +49,7 @@ test("isolated discovery API: resume, session isolation, review save/readback, e
   assert.match(resumed.view.history[0].answer,/fictional footwear/);
   const other = await call("POST","sessions",{name:"IMPRINT QA ISOLATION",mode:"write"});
   const otherCookie = cookieOf(other);
-  const identityAssets = [{key:"colours",exists:true,disposition:"keep",detail:"#123456, #AABBCC"},{key:"typography",exists:true,disposition:"keep",detail:"Primary: Inter\nBody: Georgia"},{key:"logo",exists:true,disposition:"keep",detail:""}];
+  const identityAssets = [{key:"colours",exists:true,disposition:"keep",detail:"#123456, #AABBCC"},{key:"typography",exists:true,disposition:"keep",detail:"Primary: Example Foundry Custom 27\nBody: Georgia"},{key:"logo",exists:true,disposition:"keep",detail:""}];
   const identitySave = await call("POST","sessions/current/status",{status:{startingFromScratch:false,assets:identityAssets},continue:false},otherCookie);
   assert.equal(identitySave.status,200);
   const logoFixture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X1ZkAAAAASUVORK5CYII=";
@@ -62,7 +62,7 @@ test("isolated discovery API: resume, session isolation, review save/readback, e
   const otherData = await (await call("GET","sessions/current",undefined,otherCookie)).json();
   assert.notEqual(otherData.view.id,id);
   assert.equal(otherData.view.brandStatus.assets.find((a:{key:string})=>a.key==="colours").detail,"#123456, #AABBCC");
-  assert.equal(otherData.view.brandStatus.assets.find((a:{key:string})=>a.key==="typography").detail,"Primary: Inter\nBody: Georgia");
+  assert.equal(otherData.view.brandStatus.assets.find((a:{key:string})=>a.key==="typography").detail,"Primary: Example Foundry Custom 27\nBody: Georgia");
   assert.equal(otherData.view.files[0].id,logoId);
   const originalSession = await (await call("GET","sessions/current",undefined,resume)).json();
   assert.equal(originalSession.view.files.length,0);
@@ -120,7 +120,7 @@ test("isolated discovery API: resume, session isolation, review save/readback, e
   }
   const otherAdmin = await (await call("GET","admin/sessions/"+otherData.view.id,undefined,admin)).json();
   assert.equal(otherAdmin.record.brand_status.assets.find((a:{key:string})=>a.key==="colours").detail,"#123456, #AABBCC");
-  assert.equal(otherAdmin.record.brand_status.assets.find((a:{key:string})=>a.key==="typography").detail,"Primary: Inter\nBody: Georgia");
+  assert.equal(otherAdmin.record.brand_status.assets.find((a:{key:string})=>a.key==="typography").detail,"Primary: Example Foundry Custom 27\nBody: Georgia");
   assert.equal(otherAdmin.files[0].id,logoId);
   // File endpoint returns attachment bytes, unlike the JSON helper responses.
   const attachment=await call("GET","admin/files/"+logoId,undefined,admin);
@@ -134,6 +134,24 @@ test("isolated discovery API: resume, session isolation, review save/readback, e
   const adminText = await (await call("GET","admin/sessions/"+id+"/export?format=txt",undefined,admin)).text();
   assert.ok(adminText.includes(corrected));
   assert.ok(adminText.includes(original));
+  // A named invitation is not itself an interview; each start has its own credentials.
+  const beforeLinks = await (await call("GET","admin/sessions",undefined,admin)).json();
+  const invitation = await (await call("POST","admin/links",{label:"QA invitation only"},admin)).json();
+  assert.equal(invitation.link.label,"QA invitation only");
+  const afterLink = await (await call("GET","admin/sessions",undefined,admin)).json();
+  assert.equal(afterLink.sessions.length,beforeLinks.sessions.length);
+  const invitedA = await call("POST","sessions",{linkCode:invitation.link.code,mode:"write",name:"QA A"});
+  const invitedB = await call("POST","sessions",{linkCode:invitation.link.code,mode:"voice",name:"QA B"});
+  const cookieA = cookieOf(invitedA), cookieB = cookieOf(invitedB);
+  const a = await invitedA.json(), b = await invitedB.json();
+  assert.notEqual(a.view.id,b.view.id);
+  assert.notEqual(cookieA,cookieB);
+  assert.equal(a.view.linkLabel,"QA invitation only");
+  assert.equal(b.view.linkLabel,"QA invitation only");
+  const named = await (await call("GET","admin/sessions",undefined,admin)).json();
+  assert.equal(named.sessions.filter((row:{linkLabel:string})=>row.linkLabel==="QA invitation only").length,2);
+  assert.equal((await call("GET","sessions/current",undefined,cookieA)).status,200);
+  assert.equal((await call("GET","sessions/current",undefined,cookieB)).status,200);
   assert.equal((await call("POST","admin/logout",{},admin)).status,200);
   assert.equal((await call("GET","admin/sessions",undefined,admin)).status,401);
   await resetLocalDbForTests();
