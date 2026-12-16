@@ -168,3 +168,62 @@ html:has(.interview-shell){scroll-behavior:auto;overflow-anchor:none}
 @media(max-width:900px){.client-welcome{grid-template-columns:minmax(0,.83fr) minmax(0,1fr)}.client-welcome-hero{padding:32px 24px}.client-welcome-hero h1{font-size:clamp(52px,7vw,84px)}.client-welcome-form{padding:28px 24px}.client-modes{grid-template-columns:1fr}.client-modes .mode{min-height:95px}}
 @media(max-width:720px){.client-header{padding:16px;min-height:69px}.client-header .wordmark{font-size:28px}.client-header .tag{font-size:9px;letter-spacing:.06em}.client-header-right{gap:3px}.client-stage{font-size:10px}.interview-shell{padding:18px 15px 32px}.client-welcome{display:block;min-height:0}.client-welcome-hero{min-height:0;padding:23px 22px;gap:22px}.client-hero-mark{display:none}.client-welcome-hero h1{font-size:61px;line-height:.9;margin-bottom:12px}.client-welcome-hero p{font-size:13px}.client-hero-bottom{padding-top:13px}.client-welcome-form{padding:26px 20px}.client-welcome-form h2 br{display:none}.client-modes{grid-template-columns:1fr 1fr}.client-modes .mode{min-height:115px;padding:12px}.client-modes .mode strong{font-size:15px}.client-facts{font-size:10px;gap:5px 9px}.client-facts span+span:before{margin-right:6px}.client-step-number{display:none}.client-step-heading h2{font-size:32px}.interview-shell .layout{display:block}.interview-shell .sidebar{position:relative;top:auto;padding:0 0 14px}.client-side-title{font-size:16px;margin-bottom:8px}.interview-shell .chat-head,.interview-shell .thread,.interview-shell .composer{padding:16px}.client-active-question h2{font-size:30px}.client-footer{display:block;padding:16px}.client-footer span{display:block}}
 @media(prefers-reduced-motion:reduce){.client-welcome *,.client-assets *{animation:none!important;transition:none!important}}
+
+/* V193 — focus interview. Only the question/history region scrolls at ordinary viewport heights. */
+.client-header.focus-header{position:relative;min-height:0;height:52px;padding:6px clamp(12px,3vw,28px);box-shadow:none}
+.focus-header .imprint-brand-lockup{gap:7px}.focus-header .imprint-brand-lockup .imprint-mark{width:28px;height:28px;font-size:14px}.focus-header .wordmark{font-size:28px}
+.focus-header>div:first-child>.tag,.focus-header .client-header-right>.tag{display:none}
+.interview-shell.focus-interview{height:calc(100vh - 52px);height:calc(100dvh - 52px);padding:8px clamp(10px,3vw,24px) max(8px,env(safe-area-inset-bottom));max-width:880px;display:flex;flex-direction:column;min-width:0}
+.focus-interview .layout{display:flex;flex:1;flex-direction:column;gap:6px;min-height:0;align-items:stretch}
+.discovery-menu{position:relative;z-index:5;min-width:0;border:1px solid var(--line);background:var(--panel);border-radius:5px}
+.discovery-menu summary{list-style:none;cursor:pointer;padding:8px 12px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 12px;color:var(--ink);min-height:43px}
+.discovery-menu summary::-webkit-details-marker{display:none}
+.discovery-menu summary:focus-visible,.focus-interview summary:focus-visible{outline:2px solid #758c28;outline-offset:-2px}
+.discovery-menu .discovery-label{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:12px;line-height:1.2}
+.discovery-menu .discovery-label strong{font-size:13px}
+.discovery-menu .discovery-count{font-size:12px;white-space:nowrap;line-height:1.2;font-variant-numeric:tabular-nums}
+.discovery-menu .discovery-chevron{display:inline-block;margin-left:7px;transition:transform .2s}
+.discovery-menu[open] .discovery-chevron{transform:rotate(180deg)}
+.discovery-menu .progress{grid-column:1/-1;margin:0;height:3px}
+.discovery-menu .discovery-options{position:absolute;top:100%;left:0;right:0;padding:6px 14px;background:var(--panel);border:1px solid var(--line);box-shadow:0 8px 16px #252a1f12;border-radius:0 0 5px 5px}
+.discovery-menu .client-journey{margin:0}.discovery-menu .client-journey li{padding:8px 0}.discovery-menu .client-journey li:last-child{border:0}
+.focus-interview .panel.chat{display:flex;flex:1;min-height:0;flex-direction:column;overflow:hidden}
+.focus-interview .chat-head{padding:7px 14px;flex:none;gap:5px;flex-wrap:nowrap}
+.focus-interview .chat-head .eyebrow{font-size:10px;letter-spacing:.075em;overflow-wrap:anywhere}
+.focus-interview .chat-head .qnum{font-size:11px;letter-spacing:.04em;margin:0}
+.focus-interview .chat-head button{font-size:12px;padding:7px 9px;min-height:36px;white-space:nowrap}
+.focus-interview .thread{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:10px 16px;gap:7px;display:flex}
+.focus-interview .current-prompt{gap:5px}
+.focus-interview .client-active-question{padding:0}
+.focus-interview .client-ava{font-size:10px;margin-bottom:6px;gap:6px}
+.focus-interview .client-ava .imprint-mark{width:25px;height:25px;font-size:12px}
+.focus-interview .client-active-question h2{font-size:clamp(21px,3.2vw,34px);line-height:1.17;letter-spacing:-.04em;overflow-wrap:anywhere}
+.focus-interview .client-active-question p{font-size:13px;margin:5px 0 0;line-height:1.4}
+.focus-interview .guide{margin:0}
+.focus-interview .guide summary,.focus-interview .transcript-toggle,.focus-interview .voice-settings summary{font-size:12px;line-height:1.25;font-weight:650;color:var(--muted);cursor:pointer}
+.focus-interview .transcript-toggle{padding:4px 0;border:0;background:transparent;align-self:flex-start;text-decoration:underline;text-underline-offset:3px;min-height:26px}
+.focus-interview .transcript-content{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:8px}
+.focus-interview .transcript-content .bub{font-size:13px;padding:8px 10px}
+.focus-interview .transcript-content .msg.ai,.focus-interview .transcript-content .msg.me{max-width:100%}
+.focus-interview .voice-settings{font-size:12px;color:var(--muted)}
+.focus-interview .voice-settings label{display:flex;gap:6px;align-items:flex-start;margin:6px 0}
+.focus-interview .voice-settings p{font-size:12px;line-height:1.4}
+.focus-interview .composer{flex:none;position:relative;bottom:auto;padding:8px 14px;display:grid;gap:6px;z-index:1}
+.focus-interview .composer textarea{height:clamp(65px,13dvh,112px);min-height:60px;max-height:150px;resize:vertical;font-size:16px;padding:8px 10px;line-height:1.35}
+.focus-interview .composer .field{margin:0;font-size:12px;gap:3px}
+.focus-interview .composer .field input{padding:7px 10px;font-size:16px;min-width:0}
+.focus-interview .composer .field textarea{height:55px;min-height:45px}
+.focus-interview .voice-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
+.focus-interview .voice-controls button,.focus-interview .response-actions button{font-size:13px;min-width:0;min-height:42px;padding:6px 5px;line-height:1.15;overflow-wrap:normal}
+.focus-interview .voice-controls .voice-cancel{grid-column:1/-1;min-height:32px}
+.focus-interview .response-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:0}
+.focus-interview .response-actions .primary{min-width:0}
+.focus-interview .compact-status{font-size:11px;line-height:1.25;color:var(--muted);min-height:0;max-height:2.5em;overflow:auto;margin:0;padding:0;overflow-wrap:anywhere}
+.focus-interview .compact-status:empty{display:none}
+.focus-interview .choices{grid-template-columns:repeat(auto-fit,minmax(105px,1fr))}
+.focus-interview .choices button{font-size:13px;padding:8px;min-height:42px}
+.focus-interview+.client-footer{display:none}
+@media(max-width:720px){.focus-interview .chat-head{padding:6px 10px}.focus-interview .thread{padding:8px 11px}.focus-interview .composer{padding:7px 10px}.focus-interview .response-actions button,.focus-interview .voice-controls button{font-size:12px;min-height:44px}.focus-interview .client-active-question h2{font-size:clamp(21px,5.7vw,28px)}.focus-interview .client-ava{margin-bottom:4px}.focus-interview .composer textarea{height:70px;min-height:60px}.focus-interview .choices{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-height:560px){.interview-shell.focus-interview{height:auto;min-height:calc(100dvh - 52px)}.focus-interview .panel.chat{overflow:visible}.focus-interview .thread{flex:none;max-height:185px;min-height:85px}.focus-interview .composer{position:sticky;bottom:0}.focus-interview .composer textarea{height:60px;min-height:55px}.focus-interview .client-active-question h2{font-size:21px}}
+@media(max-width:380px){.focus-interview .response-actions button{font-size:11px}.discovery-menu summary{padding-inline:9px}.discovery-menu .discovery-label{gap:4px}}
+@media(prefers-reduced-motion:reduce){.discovery-chevron{transition:none!important}}
