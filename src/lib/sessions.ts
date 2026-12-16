@@ -1,19 +1,20 @@
 import { continuationRecord } from "./continuation";
-import { readInterviewState, pendingFor, consumeInterviewQuestion } from "./interview-state";
-import { interviewPrompt } from "./interview-intelligence";
+import { readInterviewState, pendingFor, consumeInterviewQuestion, saveInterviewProposal, evidenceHash } from "./interview-state";
+import { interviewPrompt, interviewEvidence } from "./interview-intelligence";
 import { followupExport } from "./followup-session";
 import { randomBytes, randomUUID } from "node:crypto";
 import { derive, type Coverage, type Derived, type Followup, type Mode, type SavedAnswer } from "./adapt";
 import { sql } from "./db";
 import { buildExport, buildText } from "./export";
 import { asVisitor, sha256, type Visitor } from "./http";
-import { extractDetailed } from "./llm";
+import { extractDetailed, assessDiscoveryFollowups } from "./llm";
 import { allow } from "./limits";
 import { invalidateCoverage, reviewItems, reviewGaps, sanitizeReview, validateReviewDraft, reviewMatches } from "./review";
 import { emptyStatus, normalizeStatus, proposeRoute, type BrandStatus } from "./status";
 
 type SessionRow = {
   id: string;
+  semantic_consent?: boolean;
   link_id: string | null;
   respondent_name: string;
   respondent_email: string;
@@ -49,6 +50,10 @@ function asJson<T>(value: unknown, fallback: T): T {
     }
   }
   return value as T;
+}
+
+function semanticAllowed(row: SessionRow): boolean {
+  return process.env.IMPRINT_REALTIME_SEMANTIC === "1" && process.env.IMPRINT_ENABLE_CLIENT_AI === "1" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1" && row.semantic_consent === true;
 }
 
 function modeOf(value: string): Mode {
@@ -123,6 +128,8 @@ function present(row: SessionRow, answers: SavedAnswer[], files: FileMeta[], der
   return {
     id: row.id,
     interviewRevision,
+    semanticAvailable: process.env.IMPRINT_REALTIME_SEMANTIC === "1" && process.env.IMPRINT_ENABLE_CLIENT_AI === "1" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1",
+    semanticConsent: row.semantic_consent === true,
     phase,
     mode: modeOf(row.mode),
     followupEnabled: process.env.IMPRINT_ENABLE_FOLLOWUP === "1",
@@ -215,7 +222,7 @@ export async function getSession(token: string) {
   const answers = await loadAnswers(row.id);
   let derived = row.phase === "status" ? null : deriveFor(row, answers);
   let revision:number|null=null;
-  if(derived && process.env.IMPRINT_REALTIME_SEMANTIC==="1"){
+  if(derived && semanticAllowed(row)){
     const state=await readInterviewState(row.id);
     const pending=pendingFor(state,answers,asJson<Followup[]>(row.followups,[]));
     if(state&&pending){derived={...derived,prompt:interviewPrompt(derived.prompt,pending.gap,pending.subKey)};revision=state.revision;}
@@ -264,7 +271,7 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
   if (!row || row.phase === "status") return null;
   const answers = await loadAnswers(row.id);
   let derived = deriveFor(row, answers);
-  if(process.env.IMPRINT_REALTIME_SEMANTIC==="1"){
+  if(semanticAllowed(row)){
     const state=await readInterviewState(row.id);
     const history=asJson<Followup[]>(row.followups,[]);
     const pending=pendingFor(state,answers,history);
@@ -273,7 +280,9 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
       if(!await consumeInterviewQuestion(row.id,state,answers,history,body))return null;
       const fresh=await loadRow(token);
       if(!fresh)return null;
-      await persist(fresh,deriveFor(fresh,await loadAnswers(fresh.id)),false);
+      const updatedAnswers=await loadAnswers(fresh.id);
+      await persist(fresh,deriveFor(fresh,updatedAnswers),false);
+      if(body.defer!==true) await assessOriginalInterview(token,pending.questionId,pending.subKey,visitor);
       return getSession(token);
     }
   }
@@ -331,7 +340,7 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
   const latest = source === "deferred" ? "" : text || String(body.price ?? "") + " " + String(body.channel ?? "");
   const who = asVisitor(visitor);
   const calls = Number(row.llm_calls ?? 0);
-  const llmAllowed = process.env.IMPRINT_REALTIME_LOCAL !== "1" && Boolean(latest.trim()) && who.trusted && calls < 24 && (await allow(`llm-calls:${who.id}`, 60, 60 * 60 * 1000));
+  const llmAllowed = process.env.IMPRINT_ENABLE_CLIENT_AI === "1" && process.env.IMPRINT_REALTIME_SEMANTIC !== "1" && process.env.IMPRINT_REALTIME_LOCAL !== "1" && Boolean(latest.trim()) && who.trusted && calls < 24 && (await allow(`llm-calls:${who.id}`, 60, 60 * 60 * 1000));
   if (!who.trusted) console.error(`extraction ${row.id} skipped: no platform client address`);
   const extracted = llmAllowed
     ? await extractDetailed(latest, questionId)
@@ -348,6 +357,7 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
   }
   derived = deriveFor(row, nextAnswers);
   await persist(row, derived, Boolean(extracted.coverage));
+  if (!replace && source!=="deferred" && latest.trim()) await assessOriginalInterview(token,questionId,subKey,visitor);
   return getSession(token);
 }
 
@@ -577,4 +587,28 @@ export async function saveReview(token:string,body:Record<string,unknown>) {
   const saved = await getReview(token);
   if (!saved || saved.stale || saved.evidenceHash !== evidenceHash || !reviewMatches(items,saved.items)) return null;
   return saved;
+}
+
+export async function setSemanticConsent(token:string,consent:boolean){
+ const row=await loadRow(token);
+ if(!row||process.env.IMPRINT_REALTIME_SEMANTIC!=="1")return null;
+ if(consent && !(process.env.IMPRINT_ENABLE_CLIENT_AI==="1"&&process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1"))return null;
+ await sql("update sessions set semantic_consent=$2,updated_at=now() where id=$1",[row.id,consent]);
+ return getSession(token);
+}
+async function assessOriginalInterview(token:string,questionId:number,subKey:string,visitor:Visitor|string){
+ const row=await loadRow(token);
+ if(!row||!semanticAllowed(row))return;
+ const who=asVisitor(visitor);
+ if(!who.trusted)return;
+ const answers=await loadAnswers(row.id), history=asJson<Followup[]>(row.followups,[]);
+ const current=answers.find(a=>a.questionId===questionId&&a.subKey===subKey);
+ if(!current||current.source==="deferred"||history.length>=6||history.filter(f=>f.questionId===questionId).length>=2)return;
+ const state=await readInterviewState(row.id),hash=evidenceHash(answers,history);
+ if(!await allow("original-semantic-session:"+row.id,24,3600000)||!await allow("original-semantic-visitor:"+who.id,40,3600000))return;
+ const result=await assessDiscoveryFollowups(interviewEvidence(answers,history));
+ if(!result.gaps)return;
+ const fresh=await loadRow(token);
+ if(!fresh||!semanticAllowed(fresh)||evidenceHash(await loadAnswers(fresh.id),asJson<Followup[]>(fresh.followups,[]))!==hash)return;
+ await saveInterviewProposal(row.id,state?.revision??0,answers,history,current,{fields:result.gaps});
 }
