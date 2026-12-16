@@ -16,18 +16,19 @@ jobs:
         with:
           node-version: '22'
       - name: Resolve candidate overrides
+        id: resolve
         run: |
           npm view postcss@8.5.23 version
           npm view tar@8.0.2 version
           npm view sharp@0.35.6 version
           npm pkg set 'overrides.postcss=8.5.23' 'overrides.tar=8.0.2' 'overrides.sharp=0.35.6'
           npm install --package-lock-only --ignore-scripts --no-audit
-          npm ci
+          npm ci --onnxruntime-node-install-cuda=skip
           npm ls postcss tar sharp --all
       - name: Audit candidate
         run: npm audit --omit=dev --json
       - name: Regression tests
-        if: always()
+        if: success() || failure() && steps.resolve.outcome == 'success'
         run: npm test && npx tsc --noEmit && npm run build
       - name: Preserve candidate manifest
         if: always()
