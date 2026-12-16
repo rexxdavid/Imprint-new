@@ -41,6 +41,8 @@ type View = {
   mode: "write" | "voice";
   followupEnabled?: boolean;
   interviewRevision?: number | null;
+  semanticAvailable?: boolean;
+  semanticConsent?: boolean;
   respondentName: string;
   respondentEmail: string;
   identity: string;
@@ -266,6 +268,18 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
     }
   }
 
+  async function changeSemanticConsent(consent:boolean) {
+    if(!view||busy||sending.current||micActive.current||transcribing||avaSpeaking)return;
+    setBusy(true);
+    try {
+      const data=await api(token,"/api/sessions/current/semantic-consent","POST",{consent});
+      if(!data.view)throw new Error("Could not update your preference.");
+      setView(data.view);
+      setLine(consent?"AI-assisted clarification enabled.":"AI-assisted clarification disabled.");
+    }catch(error){setLine(error instanceof Error?error.message:"Could not update your preference.");}
+    finally{setBusy(false);}
+  }
+
   async function send(extra: Record<string, unknown> = {}) {
     if (!view?.prompt || sending.current || micActive.current || transcribing || avaSpeaking) return;
     sending.current = true;
@@ -384,7 +398,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
               </div>
               </>}
               {linkCode&&<p className="client-invite-note">One invitation, one interview. Return using this browser to resume; the link alone does not unlock saved answers.</p>}
-              <details className="client-privacy"><summary>How your answers are used</summary><p>Your submitted text is saved for your IMPRINT consultant. You can download a copy. Please don't include secrets you wouldn't want stored. Browser speech services may process your voice; local recording is temporary and not uploaded. When Ava adapts a question, submitted words may be processed by Google Gemini or OpenRouter.</p></details>
+              <details className="client-privacy"><summary>How your answers are used</summary><p>Your submitted text is saved for your IMPRINT consultant. You can download a copy. Please don't include secrets you wouldn't want stored. Browser speech services may process your voice; local recording is temporary and not uploaded. Optional AI-assisted clarification may use Google Gemini or OpenRouter when enabled. You can choose whether to enable it before answering.</p></details>
               <p className="status" role="status">{homeNote}</p>
             </div>
           </section>
@@ -425,6 +439,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
               <ol>{route.steps.map((step) => <li key={step.id}>{step.label}</li>)}</ol>
               <p className="bar-note">{route.note}</p>
             </div>
+            {(view.semanticAvailable||view.semanticConsent)&&<div className="client-privacy"><strong>Optional AI-assisted clarification</strong><p>Allow Ava to assess your submitted answers together to ask more relevant questions. Submitted text may be processed by Google Gemini or OpenRouter. You can continue without this and change your preference later. Turning it off stops future semantic assessment; it does not recall text already processed.</p><button type="button" className="small" disabled={busy||uploading||recording||transcribing||avaSpeaking} onClick={()=>void changeSemanticConsent(!view.semanticConsent)}>{view.semanticConsent?"Turn off AI-assisted clarification":"Enable AI-assisted clarification"}</button></div>}
             {line === "Ava is typing" && <p className="typing">Ava is typing</p>}
             <div className="actions">
               <button className="primary" disabled={busy || uploading || avaSpeaking} onClick={() => void continueInterview()}>Continue →</button>
@@ -443,7 +458,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
                 <span className="discovery-count">{view.progress.done} / {view.progress.total} <span className="discovery-chevron" aria-hidden="true">⌄</span></span>
                 <span className="progress" role="progressbar" aria-label="Question progress" aria-valuenow={view.progress.done} aria-valuemin={0} aria-valuemax={view.progress.total}><i style={{width:`${view.progress.total ? view.progress.done / view.progress.total * 100 : 0}%`}} /></span>
               </summary>
-              <div className="discovery-options"><ol className="client-journey"><li className="finished">01 <span>Welcome</span></li><li className="finished">02 <span>Brand assets</span></li><li className={view.prompt.phase==="review"?"finished":"current"}>03 <span>Interview</span></li><li className={view.prompt.phase==="review"?"current":""}>04 <span>Review</span></li></ol></div>
+              <div className="discovery-options">{(view.semanticAvailable||view.semanticConsent)&&<div className="client-privacy"><strong>Optional AI-assisted clarification</strong><p>Allow Ava to assess your submitted answers together to ask more relevant questions. Submitted text may be processed by Google Gemini or OpenRouter. You can continue without this and change your preference later. Turning it off stops future semantic assessment; it does not recall text already processed.</p><button type="button" className="small" disabled={busy||uploading||recording||transcribing||avaSpeaking} onClick={()=>void changeSemanticConsent(!view.semanticConsent)}>{view.semanticConsent?"Turn off AI-assisted clarification":"Enable AI-assisted clarification"}</button></div>}<ol className="client-journey"><li className="finished">01 <span>Welcome</span></li><li className="finished">02 <span>Brand assets</span></li><li className={view.prompt.phase==="review"?"finished":"current"}>03 <span>Interview</span></li><li className={view.prompt.phase==="review"?"current":""}>04 <span>Review</span></li></ol></div>
             </details>
             <section className="panel chat" aria-label="Conversation">
               <div className="chat-head">
