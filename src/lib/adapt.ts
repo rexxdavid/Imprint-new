@@ -306,6 +306,7 @@ export function derive(input: {
   status?: BrandStatus;
   suggestions?: Suggestion[];
   coverageBoost?: Coverage;
+  livePrompt?: { questionId: number; subKey: string; ask: string } | null;
 }): Derived {
   const status = input.status ?? emptyStatus();
   const answers = input.answers;
@@ -433,8 +434,9 @@ export function derive(input: {
       prompt = buildQuestion(questionId);
       return;
     }
-    const follow = followupText(questionId, [real.answer, ...rowsFor(answers, questionId).map((row) => row.answer)].join(" "), coverage, all);
-    if (follow && !hasFollow(questionId, real.subKey) && !hasFollow(questionId, "")) {
+    const live = input.livePrompt?.questionId === questionId && input.livePrompt.subKey === real.subKey ? input.livePrompt : null;
+    const follow = live?.ask ?? followupText(questionId, [real.answer, ...rowsFor(answers, questionId).map((row) => row.answer)].join(" "), coverage, all);
+    if (follow && (live ? !followups.some(item => item.questionId === questionId && item.subKey === real.subKey && item.prompt === follow) : !hasFollow(questionId, real.subKey) && !hasFollow(questionId, ""))) {
       prompt = withSpoken({
         phase: "followup",
         questionId,
