@@ -8,6 +8,7 @@ const saved = {
   openrouter: process.env.IMPRINT_OPENROUTER_API_KEY,
   base: process.env.IMPRINT_LLM_BASE_URL,
   model: process.env.IMPRINT_LLM_MODEL,
+  routerModels: process.env.IMPRINT_OPENROUTER_MODELS,
 };
 
 test.afterEach(() => {
@@ -17,6 +18,7 @@ test.afterEach(() => {
     ["IMPRINT_OPENROUTER_API_KEY", saved.openrouter],
     ["IMPRINT_LLM_BASE_URL", saved.base],
     ["IMPRINT_LLM_MODEL", saved.model],
+    ["IMPRINT_OPENROUTER_MODELS", saved.routerModels],
   ] as const) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
@@ -91,12 +93,13 @@ test("a custom model is not replaced, and any failure returns no extraction", as
   assert.equal(coverage, null);
 });
 
-test("Gemini errors fall through to OpenRouter before the rules", async () => {
+test("OpenRouter takes precedence and falls back only within the gateway", async () => {
   delete process.env.IMPRINT_LLM_BASE_URL;
   delete process.env.IMPRINT_LLM_MODEL;
   delete process.env.IMPRINT_GEMINI_API_KEY;
   process.env.IMPRINT_LLM_API_KEY = "gemini-key";
   process.env.IMPRINT_OPENROUTER_API_KEY = "or-key";
+  process.env.IMPRINT_OPENROUTER_MODELS = "openai/gpt-6.2-sol,google/gemini-3.8-flash";
   const seen: { url: string; model: string; referer?: string; title?: string }[] = [];
   const result = await extractDetailed("A small honey company.", 1, async (url, init) => {
     const body = JSON.parse(init.body) as { model: string };
@@ -104,7 +107,11 @@ test("Gemini errors fall through to OpenRouter before the rules", async () => {
     if (url.includes("generativelanguage.googleapis.com")) {
       return { ok: false, status: 400, json: async () => ({}), text: async () => "API_KEY_INVALID" };
     }
-    if (body.model === "google/gemini-2.5-flash") {
+    const policy = JSON.parse(init.body);
+    assert.deepEqual(policy.provider, { data_collection: "deny", zdr: true });
+    assert.equal(policy.max_tokens, 4096);
+    assert.equal(init.headers.authorization, "Bearer or-key");
+    if (body.model === "google/gemini-3.8-flash") {
       return {
         ok: true,
         status: 200,
@@ -116,8 +123,8 @@ test("Gemini errors fall through to OpenRouter before the rules", async () => {
   });
   assert.equal(result.provider, "openrouter");
   assert.equal(result.coverage?.brand?.confidence, 0.9);
-  assert.equal(seen.filter((call) => call.url.includes("generativelanguage")).length, 2);
-  assert.equal(seen.at(-1)?.model, "google/gemini-2.5-flash");
+  assert.equal(seen.filter((call) => call.url.includes("generativelanguage")).length, 0);
+  assert.deepEqual(seen.map(call => call.model), ["openai/gpt-6.2-sol", "google/gemini-3.8-flash"]);
   assert.equal(seen.at(-1)?.referer, "https://brand-discovery.apps.grok.bot");
   assert.equal(seen.at(-1)?.title, "IMPRINT Discovery");
 });
