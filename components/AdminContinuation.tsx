@@ -1,0 +1,15 @@
+"use client";
+import {useState,useEffect} from "react";
+import {TOPICS} from "../src/lib/followup";
+type Q={field:string;question:string};
+export function AdminContinuation({id}:{id:string}){
+ const [questions,setQuestions]=useState<Q[]>([{field:"audience",question:""}]),[record,setRecord]=useState<any>(null),[url,setUrl]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+ const endpoint="/api/admin/sessions/"+encodeURIComponent(id)+"/continuation";
+ async function load(){const r=await fetch(endpoint,{cache:"no-store"}),d=await r.json();if(!r.ok)throw Error(d.error);setRecord(d.record);}
+ useEffect(()=>{void load().catch(e=>setError(e.message));},[id]);
+ async function create(){setBusy(true);setError("");try{const r=await fetch(endpoint,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({questions})}),d=await r.json();if(!r.ok)throw Error(d.error);setUrl(window.location.origin+d.link.path);await load();}catch(e){setError(e instanceof Error?e.message:"Could not create invitation");}finally{setBusy(false);}}
+ return <div className="studio-card"><div className="studio-card-head"><h2>Client continuation</h2></div><div className="studio-card-body"><p>Review original discovery evidence before selecting questions. Only the questions you approve here will be asked. Competitor research stays with the consultant.</p>
+ {!record&&<>{questions.map((q,i)=><div className="studio-answer" key={i}><label>Topic<select value={q.field} onChange={e=>setQuestions(old=>old.map((x,j)=>j===i?{...x,field:e.target.value}:x))}>{Object.keys(TOPICS).filter(x=>x!=="competitors").map(x=><option key={x}>{x}</option>)}</select></label><label>Question<textarea maxLength={450} value={q.question} onChange={e=>setQuestions(old=>old.map((x,j)=>j===i?{...x,question:e.target.value}:x))}/></label><button disabled={questions.length===1} onClick={()=>setQuestions(old=>old.filter((_,j)=>i!==j))}>Remove</button></div>)}<button disabled={questions.length>=6} onClick={()=>setQuestions(old=>[...old,{field:Object.keys(TOPICS).find(x=>x!=="competitors"&&!old.some(q=>q.field===x))||"offer",question:""}])}>Add question</button><button className="studio-action primary" disabled={busy||questions.some(q=>!q.question.trim())||new Set(questions.map(q=>q.field)).size!==questions.length} onClick={()=>void create()}>Approve questions and create link</button></>}
+ {url&&<div><p>Copy this link now. It is shown only once.</p><input readOnly value={url}/><button onClick={()=>void navigator.clipboard.writeText(url).catch(()=>setError("Select and copy the link manually."))}>Copy link</button></div>}
+ {record&&<div><p>{record.claimed_at?"Invitation claimed":"Awaiting client"} · {record.turns.length}/{record.questions.length} responses</p>{record.questions.map((q:Q,i:number)=><article className="studio-answer" key={i}><strong>{q.question}</strong><p>{record.turns[i]?.deferred?"Deferred":record.turns[i]?.answer??"Pending"}</p></article>)}</div>}<button disabled={busy} onClick={()=>void load().catch(e=>setError(e.message))}>Refresh responses</button><p role="status">{error}</p></div></div>;
+}
