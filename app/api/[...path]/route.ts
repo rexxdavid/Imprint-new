@@ -89,7 +89,7 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       const body = await readJson(request);
       if (!body) return json({ error: "Missing answer." }, 400);
       const view = await saveAnswer(token, body, visitor);
-      if (!view) return json({ error: "Start the interview before answering." }, 409);
+      if (!view) return json({ error: "This answer could not be saved. Your question may have changed; preserve your draft and reload before retrying." }, 409);
       return json({ view });
     }
     if (request.method === "POST" && key === "sessions/current/files") {
