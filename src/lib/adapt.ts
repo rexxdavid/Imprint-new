@@ -1,3 +1,4 @@
+import { localInterviewClarification } from "./interview-intelligence";
 import {
   ANSWER_PLACEHOLDERS,
   CHAPTERS,
@@ -306,6 +307,7 @@ export function derive(input: {
   status?: BrandStatus;
   suggestions?: Suggestion[];
   coverageBoost?: Coverage;
+  realtimeClarification?: boolean;
 }): Derived {
   const status = input.status ?? emptyStatus();
   const answers = input.answers;
@@ -433,8 +435,9 @@ export function derive(input: {
       prompt = buildQuestion(questionId);
       return;
     }
-    const follow = followupText(questionId, [real.answer, ...rowsFor(answers, questionId).map((row) => row.answer)].join(" "), coverage, all);
-    if (follow && !hasFollow(questionId, real.subKey) && !hasFollow(questionId, "")) {
+    const intelligent = input.realtimeClarification ? localInterviewClarification(real, answers, followups) : null;
+    const follow = intelligent ?? followupText(questionId, rowsFor(answers, questionId).map((row) => row.answer).join(" "), coverage, all);
+    if (follow && (intelligent || (!hasFollow(questionId, real.subKey) && !hasFollow(questionId, "")))) {
       prompt = withSpoken({
         phase: "followup",
         questionId,
