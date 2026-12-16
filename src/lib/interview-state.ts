@@ -7,7 +7,7 @@ import {validateAssessment,type Gap} from "./followup";
 export type PendingQuestion={questionId:number;subKey:string;gap:Gap};
 export type InterviewState={revision:number;evidence_hash:string;pending:PendingQuestion|null;assessment:Gap[]};
 export function evidenceHash(answers:SavedAnswer[],followups:Followup[]){
- return sha256(JSON.stringify(interviewEvidence(answers,followups)));
+ return sha256(JSON.stringify([answers.map(({questionId,subKey,answer,source,presentedAsk})=>({questionId,subKey,answer,source,presentedAsk})),followups.map(({questionId,subKey,prompt,answer,source})=>({questionId,subKey,prompt,answer,source}))]));
 }
 export async function readInterviewState(id:string):Promise<InterviewState|null>{
  return (await sql<InterviewState>("select revision,evidence_hash,pending,assessment from discovery_interview_state where session_id=$1",[id]))[0]??null;
