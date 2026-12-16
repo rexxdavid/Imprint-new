@@ -20,6 +20,7 @@ import {
   listLinks,
   listSessions,
   saveAnswer,
+  setSemanticConsent,
   saveFile,
   saveStatus,
   updateProfile,
@@ -84,6 +85,12 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     if (request.method === "POST" && key === "sessions/current/status") {
       const body = (await readJson(request)) ?? {};
       return json({ view: await saveStatus(token, body.status, body.continue === true) });
+    }
+    if (request.method === "POST" && key === "sessions/current/semantic-consent") {
+      const body=await readJson(request);
+      if(typeof body?.consent!=="boolean")return json({error:"Choose whether to enable AI-assisted clarification."},400);
+      const view=await setSemanticConsent(token,body.consent);
+      return view?json({view}):json({error:"AI-assisted clarification is unavailable."},409);
     }
     if (request.method === "POST" && key === "sessions/current/answers") {
       const body = await readJson(request);
