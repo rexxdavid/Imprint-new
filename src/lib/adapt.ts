@@ -280,7 +280,7 @@ function clipSteps(text: string, clip: string | null): VoiceStep[] {
 function stepsForLead(questionId: number, previous: string, customLead: string | null): { lead: string; steps: VoiceStep[] } {
   if (customLead) return { lead: customLead, steps: [{ say: customLead }] };
   const standard = standardLead(questionId, previous);
-  return { lead: standard.text, steps: standard.clips.filter((clip): clip is string => Boolean(clip)).map((clip) => ({ clip })) };
+  return { lead: standard.text, steps: standard.text ? [{ say: standard.text }] : [] };
 }
 
 function withSpoken(prompt: Omit<Prompt, "spoken" | "placeholder"> & { placeholder?: string }): Prompt {
