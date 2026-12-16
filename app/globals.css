@@ -99,3 +99,72 @@ html:has(.interview-shell){scroll-behavior:auto;overflow-anchor:none}
 .asset-font-controls{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}
 .studio-font-research{display:grid;gap:5px;margin-top:7px;font-size:12px}
 .studio-font-research a{color:#465f2d;text-underline-offset:3px;overflow-wrap:anywhere}
+
+/* V192 — client-only editorial experience. Studio layout is not changed. */
+.client-header{padding:22px 28px;min-height:84px}
+.client-header-right{display:flex;align-items:flex-end;flex-direction:column;gap:4px}
+.client-stage{font-size:12px;font-weight:650;letter-spacing:-.01em}
+.client-welcome{display:grid;grid-template-columns:minmax(0,.96fr) minmax(0,1fr);gap:0;align-items:stretch;border:1px solid var(--line);background:var(--panel);min-height:630px}
+.client-welcome-hero{display:flex;flex-direction:column;justify-content:space-between;gap:40px;padding:clamp(26px,4.2vw,55px);background:var(--dark);color:var(--paper);min-width:0;overflow:hidden}
+.client-hero-top,.client-hero-bottom{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:#ccd0c2}
+.client-hero-bottom{border-top:1px solid #ffffff38;padding-top:17px}
+.client-hero-mark .av{width:58px;height:58px;border:1px solid #d6f36a88;font-size:28px;background:var(--accent);color:var(--dark);margin-bottom:30px}
+.client-welcome-hero h1{font-size:clamp(62px,7.6vw,113px);font-weight:680;line-height:.88;letter-spacing:-.075em;margin:0 0 25px}
+.client-welcome-hero h1 span{color:var(--accent)}
+.client-welcome-hero p{font-size:16px;max-width:300px;color:#d3d9cb;line-height:1.6}
+.client-welcome-form{min-width:0;padding:clamp(25px,4.3vw,54px);display:flex;flex-direction:column;justify-content:center}
+.client-welcome-form h2{font-size:clamp(32px,4vw,51px);margin:14px 0 10px;line-height:1.02}
+.client-welcome-form .client-intro{font-size:15px;line-height:1.55;margin:3px 0 18px}
+.client-facts{display:flex;gap:8px 16px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:0 0 18px;color:var(--muted);font-size:11px}
+.client-facts span+span:before{content:"·";margin-right:12px;color:#7c9330}
+.client-details{display:grid;gap:12px;margin:19px 0 22px}
+.client-details label{font-size:12px;font-weight:650;display:block}
+.client-details label small{float:right;color:var(--muted);font-weight:400}
+.client-details input{margin-top:5px;border-radius:5px;padding:11px 12px;font-size:14px}
+.client-mode-label{font-size:12px;font-weight:700;margin-bottom:9px}
+.client-modes{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.client-modes .mode{border-radius:5px;min-height:125px;padding:15px 13px;gap:8px;justify-content:flex-start}
+.client-modes .mode .num{font-size:10px;letter-spacing:.06em}
+.client-modes .mode strong{font-size:17px;line-height:1.15;display:flex;gap:8px;justify-content:space-between;width:100%;letter-spacing:-.02em}
+.client-modes .mode strong span{font-size:14px}
+.client-modes .mode>span:last-child{font-size:12px;color:#53584a;line-height:1.4}
+.client-privacy{font-size:11px;color:var(--muted);margin-top:22px;border-top:1px solid var(--line);padding-top:12px}
+.client-privacy summary{cursor:pointer;font-weight:600}
+.client-privacy p{font-size:12px}
+.client-invite-note{font-size:12px}
+.client-resume{padding:20px 0 4px}
+.client-resume .primary{margin-top:9px;border-radius:5px}
+.client-resume-link{margin:12px 0 0;text-align:left;border-radius:4px;background:#edf3db;font-size:13px}
+.client-welcome-form>.status{min-height:0;font-size:12px;margin:9px 0 0;color:#8a3e2c}
+.client-assets{border-radius:0;padding:clamp(22px,4vw,45px)}
+.client-step-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;padding-bottom:20px;border-bottom:1px solid var(--line)}
+.client-step-heading h2{max-width:740px;font-size:clamp(30px,4.2vw,48px);margin:13px 0 8px}
+.client-step-number{font-size:clamp(40px,7vw,84px);font-weight:540;letter-spacing:-.08em;line-height:1;color:#8c9580}
+.client-step-heading p{margin:0;max-width:630px;font-size:15px}
+.client-assets .asset-card,.client-assets .route{border-radius:5px}
+.client-assets .asset-grid{margin-top:24px}
+.client-assets .route{background:#f2f4e9;border:1px solid #e0e5d3}
+.client-assets .actions>.primary{border-radius:5px;min-width:180px}
+.interview-shell .layout{grid-template-columns:205px minmax(0,1fr);gap:34px}
+.client-side-title{font-size:20px;letter-spacing:-.04em;font-weight:700;margin-bottom:26px}
+.client-journey{list-style:none;margin:24px 0;padding:0;display:grid;gap:0;font-size:11px;color:#777c70}
+.client-journey li{padding:13px 0;border-bottom:1px solid var(--line);display:flex;gap:13px;align-items:center}
+.client-journey li span{font-size:13px}
+.client-journey li.current{color:var(--ink);font-weight:750}
+.client-journey li.finished{color:#4d662b}
+.interview-shell .panel.chat{border-radius:5px;box-shadow:none}
+.interview-shell .chat-head{padding:18px 26px}
+.interview-shell .thread{padding:24px 26px}
+.client-active-question{padding:14px 0 10px;max-width:760px}
+.client-ava{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:11px;letter-spacing:.07em;text-transform:uppercase;font-weight:650;margin-bottom:15px}
+.client-active-question h2{font-size:clamp(27px,3.4vw,43px);line-height:1.12;letter-spacing:-.045em;font-weight:650;margin:0}
+.client-active-question p{font-size:14px;line-height:1.6;margin:12px 0 0;max-width:620px}
+.interview-shell .composer{border-radius:0 0 5px 5px;padding:20px 26px;position:relative}
+.interview-shell .composer textarea{border-radius:5px;min-height:145px;background:#fffefa}
+.interview-shell .composer button,.interview-shell .chat-head button{border-radius:5px}
+.interview-shell .composer .primary{min-width:110px}
+.interview-shell .composer .voicebox{border-radius:5px}
+.client-footer{display:flex;gap:12px;justify-content:space-between;align-items:center;font-size:11px}
+@media(max-width:900px){.client-welcome{grid-template-columns:minmax(0,.83fr) minmax(0,1fr)}.client-welcome-hero{padding:32px 24px}.client-welcome-hero h1{font-size:clamp(52px,7vw,84px)}.client-welcome-form{padding:28px 24px}.client-modes{grid-template-columns:1fr}.client-modes .mode{min-height:95px}}
+@media(max-width:720px){.client-header{padding:16px;min-height:69px}.client-header .wordmark{font-size:28px}.client-header .tag{font-size:9px;letter-spacing:.06em}.client-header-right{gap:3px}.client-stage{font-size:10px}.interview-shell{padding:18px 15px 32px}.client-welcome{display:block;min-height:0}.client-welcome-hero{min-height:0;padding:23px 22px;gap:22px}.client-hero-mark{display:none}.client-welcome-hero h1{font-size:61px;line-height:.9;margin-bottom:12px}.client-welcome-hero p{font-size:13px}.client-hero-bottom{padding-top:13px}.client-welcome-form{padding:26px 20px}.client-welcome-form h2 br{display:none}.client-modes{grid-template-columns:1fr 1fr}.client-modes .mode{min-height:115px;padding:12px}.client-modes .mode strong{font-size:15px}.client-facts{font-size:10px;gap:5px 9px}.client-facts span+span:before{margin-right:6px}.client-step-number{display:none}.client-step-heading h2{font-size:32px}.interview-shell .layout{display:block}.interview-shell .sidebar{position:relative;top:auto;padding:0 0 14px}.client-side-title{font-size:16px;margin-bottom:8px}.interview-shell .chat-head,.interview-shell .thread,.interview-shell .composer{padding:16px}.client-active-question h2{font-size:30px}.client-footer{display:block;padding:16px}.client-footer span{display:block}}
+@media(prefers-reduced-motion:reduce){.client-welcome *,.client-assets *{animation:none!important;transition:none!important}}
