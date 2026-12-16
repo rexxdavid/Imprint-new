@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ImprintMark } from "./ImprintMark";
+import { FollowupPanel } from "./FollowupPanel";
 import { ColourFields, FontFields, UploadFields } from "./AssetFields";
 import { reviewMatches, type ReviewItem } from "../src/lib/review";
 import { PRICE_PLACEHOLDER, CHANNEL_PLACEHOLDER, STATUS_PLACEHOLDERS } from "../src/lib/questions";
@@ -38,6 +39,7 @@ type View = {
   id: string;
   phase: string;
   mode: "write" | "voice";
+  followupEnabled?: boolean;
   respondentName: string;
   respondentEmail: string;
   identity: string;
@@ -624,6 +626,7 @@ function Review({ view, token, onView, onLine }: { view: View; token: string; on
         <label>Anything about scope, or who decides?<textarea value={scope} onChange={(event) => setScope(event.target.value)}  /></label>
       </div>
       <button type="button" disabled={dirty || reviewBusy} onClick={()=>void saveNotes().catch(error=>onLine(error instanceof Error?error.message:"Notes could not be saved."))}>Save identity and scope notes</button>
+      {view.followupEnabled && !dirty && !reviewBusy && <FollowupPanel token={token} mode={view.mode} onChanged={()=>{setReview(null);setDirty(false);}}/>}
       <div className="route">
         <strong>Your brand, in your words.</strong>
         <p>Review your original submitted answers beside a proposed wording. This first review uses conservative text cleanup and manual confirmation, not AI-generated strategy. No final brief approval is recorded yet.</p>
