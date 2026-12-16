@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ColourFields, FontFields, UploadFields } from "./AssetFields";
 import { reviewMatches, type ReviewItem } from "../src/lib/review";
 import { PRICE_PLACEHOLDER, CHANNEL_PLACEHOLDER, STATUS_PLACEHOLDERS } from "../src/lib/questions";
 import { ASSET_DEFS, STATUS_HEADING, STATUS_SUB, emptyStatus, proposeRoute, type AssetKey, type BrandStatus, type Disposition } from "../src/lib/status";
@@ -48,6 +49,7 @@ type View = {
   prompt: Prompt | null;
   suggestions: { text: string }[];
   linkLabel: string;
+  files?: { id: string; assetKey: string; filename: string }[];
 };
 
 const STORE = "imprint-discovery-v146";
@@ -79,6 +81,8 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   const [line, setLine] = useState("");
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const uploadLock = useRef(false);
   const [voiceOn, setVoiceOn] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [methodNote, setMethodNote] = useState("");
@@ -209,23 +213,26 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   }
 
   async function upload(key: AssetKey, file: File) {
-    if (!token) return;
-    const dataUrl = await file.arrayBuffer();
-    const bytes = new Uint8Array(dataUrl);
-    let binary = "";
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    setLine("Saving that file…");
+    if (!token || uploadLock.current || busy) return;
+    if (!["image/jpeg","image/png","image/webp","application/pdf"].includes(file.type)) {setLine("Choose a PNG, JPG, WebP or PDF file.");return;}
+    if (file.size > 1200000 || file.size === 0) {setLine("Choose a non-empty file of no more than 1.2 MB.");return;}
+    if ((view?.files?.length ?? 0) >= 4) {setLine("This interview already has four uploaded files.");return;}
+    uploadLock.current = true;setUploading(true);setLine("Saving "+file.name+"…");
     try {
-      const data = await api(token, "/api/sessions/current/files", "POST", { kind: "asset", assetKey: key, filename: file.name, mime: file.type, data: btoa(binary) });
-      setView(data.view);
-      setLine("File saved for your consultant.");
-    } catch (error) {
-      setLine(error instanceof Error ? error.message : "The file could not be saved.");
-    }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = "";
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      const data = await api(token, "/api/sessions/current/files", "POST", { kind:"asset", assetKey:key, filename:file.name, mime:file.type, data:btoa(binary) });
+      if (!data.view) throw new Error("The upload could not be verified.");
+      setView(current=>current?{...current,files:data.view.files}:current);
+      setLine(file.name+" saved for your consultant.");
+    } catch(error) {
+      setLine(error instanceof Error?error.message:"The file could not be saved.");
+    } finally {uploadLock.current=false;setUploading(false);}
   }
 
   async function continueInterview() {
-    if (avaSpeaking || sending.current) return;
+    if (avaSpeaking || sending.current || uploadLock.current || busy) return;
     stopSpeaking();
     if (saveTimer.current) {
       clearTimeout(saveTimer.current);
@@ -377,24 +384,27 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
               {ASSET_DEFS.map((item) => {
                 const asset = draft.assets.find((entry) => entry.key === item.key)!;
                 return (
-                  <div key={item.key}>
-                    <button type="button" className={`asset ${asset.exists ? "on" : ""}`} aria-pressed={asset.exists} onClick={() => toggleAsset(item.key)}>{item.label}</button>
+                  <div key={item.key} className={`asset-card ${asset.exists ? "selected" : ""}`}>
+                    <button disabled={uploading||busy} type="button" className={`asset ${asset.exists ? "on" : ""}`} aria-pressed={asset.exists} aria-expanded={asset.exists} onClick={() => toggleAsset(item.key)}><span>{item.label}</span><span aria-hidden="true">{asset.exists?"✓":"+"}</span></button>
                     {asset.exists && (
                       <div className="field">
                         <div className="disposition">
                           {(["keep", "refine", "replace"] as Disposition[]).map((choice) => (
-                            <button key={choice} type="button" className={`small ${asset.disposition === choice ? "accent" : ""}`} onClick={() => setDisposition(item.key, choice)}>{choice[0].toUpperCase() + choice.slice(1)} it</button>
+                            <button key={choice} type="button" disabled={uploading||busy} aria-pressed={asset.disposition===choice} className={`small ${asset.disposition === choice ? "accent" : ""}`} onClick={() => setDisposition(item.key, choice)}>{choice[0].toUpperCase() + choice.slice(1)} it</button>
                           ))}
                         </div>
-                        {item.detail === "name" && <input value={asset.detail} placeholder={STATUS_PLACEHOLDERS.name} onChange={(event) => setDetail(item.key, event.target.value)} />}
-                        {item.detail === "url" && <input value={asset.detail} placeholder={item.key === "social" ? STATUS_PLACEHOLDERS.social : STATUS_PLACEHOLDERS.website} onChange={(event) => setDetail(item.key, event.target.value)} />}
-                        {item.detail === "upload" && <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" aria-label={`Upload ${item.label}`} onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(item.key, file); }} />}
+                        {item.detail === "name" && <label>Existing brand name<input value={asset.detail} maxLength={500} disabled={uploading||busy} placeholder={STATUS_PLACEHOLDERS.name} onChange={(event) => setDetail(item.key, event.target.value)} /></label>}
+                        {item.detail === "url" && <label>{item.key==="social"?"Social profile URLs or handles":"Website address"}<textarea rows={2} maxLength={500} disabled={uploading||busy} value={asset.detail} placeholder={item.key === "social" ? STATUS_PLACEHOLDERS.social : STATUS_PLACEHOLDERS.website} onChange={(event) => setDetail(item.key, event.target.value)} /></label>}
+                        {item.key==="colours" && <ColourFields value={asset.detail} onChange={value=>setDetail(item.key,value)} disabled={uploading||busy}/>}
+                        {item.key==="typography" && <FontFields value={asset.detail} onChange={value=>setDetail(item.key,value)} disabled={uploading||busy}/>}
+                        {item.detail==="upload" && <UploadFields assetKey={item.key} files={view.files??[]} onUpload={file=>void upload(item.key,file)} disabled={uploading||busy}/>}
+                        <p className="asset-help">You can continue if you don't have the exact details or files handy.</p>
                       </div>
                     )}
                   </div>
                 );
               })}
-              <button type="button" className={`asset scratch ${draft.startingFromScratch ? "on" : ""}`} aria-pressed={draft.startingFromScratch} onClick={() => toggleAsset("scratch")}>I'm starting from scratch</button>
+              <button disabled={uploading||busy} type="button" className={`asset scratch ${draft.startingFromScratch ? "on" : ""}`} aria-pressed={draft.startingFromScratch} onClick={() => toggleAsset("scratch")}>I'm starting from scratch</button>
             </div>
             <div className="route">
               <strong>Proposed route</strong>
@@ -403,7 +413,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
             </div>
             {line === "Ava is typing" && <p className="typing">Ava is typing</p>}
             <div className="actions">
-              <button className="primary" disabled={busy || avaSpeaking} onClick={() => void continueInterview()}>Continue →</button>
+              <button className="primary" disabled={busy || uploading || avaSpeaking} onClick={() => void continueInterview()}>Continue →</button>
               {avaSpeaking && <button type="button" onClick={() => { stopSpeaking(); setLine("Audio skipped by you."); }}>Skip audio</button>}
               {view.mode === "voice" && <button type="button" disabled={avaSpeaking || busy} onClick={() => void playSpoken([STATUS_HEADING, STATUS_SUB], setLine)}>▶ Hear it again</button>}
             </div>
