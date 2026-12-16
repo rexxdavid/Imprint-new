@@ -4,6 +4,9 @@ on:
     branches: [feature/integrated-discovery-e229]
     paths: ['.github/workflows/refresh-ava-audio.yml', 'src/lib/questions.ts', 'src/lib/voice-lines.ts']
   workflow_dispatch:
+concurrency:
+  group: imprint-ava-audio-refresh
+  cancel-in-progress: true
 permissions:
   contents: write
 jobs:
@@ -13,6 +16,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: feature/integrated-discovery-e229
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
