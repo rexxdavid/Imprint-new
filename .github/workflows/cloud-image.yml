@@ -2,25 +2,17 @@ name: IMPRINT cloud image
 on:
   push:
     branches: [feature/integrated-discovery-e229]
-    paths: ['deploy/**', '.dockerignore', '.github/workflows/cloud-image.yml']
+    paths: ['deploy/**', '.dockerignore', 'package.json', 'package-lock.json', '.github/workflows/cloud-image.yml']
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Retrieve exact tested dependency manifest
-        uses: actions/download-artifact@v4
-        with:
-          name: security-candidate-manifest
-          run-id: 49883487561
-          github-token: ${{ github.token }}
-          path: .
-      - name: Verify candidate dependency overrides
+      - name: Verify committed dependency overrides
         run: |
           node -e 'const p=require("./package.json"); for(const [k,v] of Object.entries({postcss:"8.5.23",tar:"8.0.2",sharp:"0.35.6"})) if(p.overrides?.[k]!==v) throw Error("Unexpected override "+k)'
           npm audit --omit=dev --audit-level=low
