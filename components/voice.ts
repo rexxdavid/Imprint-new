@@ -182,8 +182,8 @@ async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function logPlay(kind: "clip" | "kokoro" | "device", text: string) {
-  console.info("ava-play", JSON.stringify({ kind, text }));
+function logPlay(kind: "clip" | "kokoro" | "device", _text: string) {
+  console.info("ava-play", JSON.stringify({ kind }));
 }
 
 async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T | null> {
