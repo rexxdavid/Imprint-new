@@ -1,0 +1,40 @@
+name: IMPRINT security candidate
+on:
+  push:
+    branches: [feature/integrated-discovery-e229]
+    paths: ['.github/workflows/security-candidate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve candidate overrides
+        run: |
+          npm view postcss@8.5.23 version
+          npm view tar@8.0.2 version
+          npm view sharp@0.35.6 version
+          npm pkg set 'overrides.postcss=8.5.23' 'overrides.tar=8.0.2' 'overrides.sharp=0.35.6'
+          npm install --package-lock-only --ignore-scripts --no-audit
+          npm ci
+          npm ls postcss tar sharp --all
+      - name: Audit candidate
+        run: npm audit --omit=dev --json
+      - name: Regression tests
+        if: always()
+        run: npm test && npx tsc --noEmit && npm run build
+      - name: Preserve candidate manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-candidate-manifest
+          path: |
+            package.json
+            package-lock.json
+          retention-days: 7
