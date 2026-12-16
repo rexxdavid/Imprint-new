@@ -1,9 +1,9 @@
 name: IMPRINT isolated CI
 on:
   push:
-    branches: ['staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210']
+    branches: ['staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210', 'feature/integrated-discovery-e229']
   pull_request:
-    branches: [main]
+    branches: [main, 'feature/discovery-followup-v210']
   workflow_dispatch:
 permissions:
   contents: read
