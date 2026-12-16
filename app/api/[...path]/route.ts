@@ -1,3 +1,4 @@
+import { getFollowupSession, changeFollowupSession } from "../../../src/lib/followup-session";
 import { geminiKey, openRouterKey } from "../../../src/lib/llm";
 import { adminSessionValid, loginAdmin, logoutAdmin, openAdminSession, signAdminSession } from "../../../src/lib/auth";
 import { adminCookie, assertSameOrigin, clientToken, clipText, cookie, json, readCookie, readJson, visitorKey } from "../../../src/lib/http";
@@ -94,6 +95,11 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       const removed = await deleteOwnSession(token);
       if (!removed) return json({ error: "Not found" }, 404);
       return json({ ok: true });
+    }
+    if (key === "sessions/current/followup" && (request.method === "GET" || request.method === "POST")) {
+      if (process.env.IMPRINT_ENABLE_FOLLOWUP !== "1") return json({error:"Follow-up is not enabled yet."},404);
+      const session = request.method === "GET" ? await getFollowupSession(token) : await changeFollowupSession(token,(await readJson(request))??{},visitor);
+      return session ? json({session}) : json({error:"Unable to continue this follow-up. Reload or contact your consultant."},409);
     }
     if (request.method === "GET" && key === "sessions/current/review") {
       const review = await getReview(token);
