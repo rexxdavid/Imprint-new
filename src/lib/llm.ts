@@ -8,8 +8,8 @@ const REFERER = "https://brand-discovery.apps.grok.bot";
 const APP_TITLE = "IMPRINT Discovery";
 
 export const DEFAULT_LLM_BASE = GEMINI_BASE;
-export const DEFAULT_LLM_MODEL = "gemini-2.5-flash";
-export const FALLBACK_LLM_MODEL = "gemini-2.0-flash";
+export const DEFAULT_LLM_MODEL = "gemini-3.5-flash-lite";
+export const FALLBACK_LLM_MODEL = "gemini-3.1-flash-lite";
 
 type ChatMessage = { role: "system" | "user"; content: string };
 type Fetcher = (input: string, init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal }) => Promise<{
@@ -141,7 +141,7 @@ async function complete(
       method: "POST",
       headers: headersFor(attempt),
       signal: controller.signal,
-      body: JSON.stringify({ model: attempt.model, temperature: 0, messages }),
+      body: JSON.stringify({ model: attempt.model, ...(attempt.provider === "openrouter" ? { temperature: 0 } : {}), messages }),
     });
     if (response.ok) return { ok: true, content: messageText(await response.json()) };
     const detail = await response.text().catch(() => "");
