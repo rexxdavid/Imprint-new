@@ -182,8 +182,8 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       if(request.method==="GET")return json({record:await continuationRecord(continuationMatch[1])});
       if(request.method==="DELETE")return json({record:await revokeContinuation(continuationMatch[1])});
       if(request.method==="POST"){
-        const body=await readJson(request),link=await createContinuation(continuationMatch[1],body?.questions);
-        return link?json({link}):json({error:"Invalid questions, incomplete discovery or existing invitation."},409);
+        const body=await readJson(request),link=await createContinuation(continuationMatch[1],body?.questions,body?.evidenceHash);
+        return link?json({link}):json({error:"Invalid questions, changed discovery evidence, incomplete discovery or existing invitation."},409);
       }
     }
     const sessionMatch = key.match(/^admin\/sessions\/([^/]+)$/);
