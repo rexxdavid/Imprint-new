@@ -21,3 +21,57 @@ jobs:
       - run: npm test
       - run: npx tsc --noEmit
       - run: npm run build
+
+  postgres-migration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: imprint_test
+          POSTGRES_PASSWORD: synthetic_ci_only
+          POSTGRES_DB: imprint_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U imprint_test -d imprint_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://imprint_test:synthetic_ci_only@127.0.0.1:5432/imprint_test
+      DATABASE_URL_UNPOOLED: postgresql://imprint_test:synthetic_ci_only@127.0.0.1:5432/imprint_test
+      IMPRINT_ENABLE_CLIENT_AI: '0'
+      IMPRINT_REALTIME_SEMANTIC: '0'
+      IMPRINT_SEMANTIC_PROVIDER_CLEARED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Apply all migrations to disposable PostgreSQL
+        run: npm run db:migrate
+      - name: Verify migration idempotency
+        run: npm run db:migrate
+      - name: Verify schema and migration ledger
+        run: |
+          node --input-type=module <<'JS'
+          import pg from 'pg';
+          import assert from 'node:assert/strict';
+          import {readdir} from 'node:fs/promises';
+          const client = new pg.Client({connectionString:process.env.DATABASE_URL});
+          await client.connect();
+          try {
+            const expected=(await readdir('migrations')).filter(x=>x.endsWith('.sql')).sort();
+            const result=await client.query('select name from schema_migrations order by name');
+            assert.deepEqual(result.rows.map(x=>x.name),expected);
+            for(const table of ['sessions','answers','links','discovery_interview_state','discovery_interview_receipts']){
+              const r=await client.query('select to_regclass($1) as name',[table]);
+              assert.ok(r.rows[0].name,table);
+            }
+            console.log('Verified migration ledger and discovery tables on disposable PostgreSQL');
+          }finally{await client.end();}
+          JS
