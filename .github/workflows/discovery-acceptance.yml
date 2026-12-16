@@ -9,28 +9,34 @@ permissions:
   actions: read
 jobs:
   acceptance:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: security-candidate-manifest
-          run-id: 49883487561
+          name: imprint-cloud-image-95ef24961c48d683d5a74c50abc69a1bcab3e878
+          run-id: 49889534367
           github-token: ${{ github.token }}
-          path: .
-      - name: Build isolated application
-        run: docker build -f deploy/Dockerfile -t imprint-acceptance .
-      - name: Start disposable database and application
+          path: release
+      - name: Verify and load exact deployed image
+        run: |
+          cd release
+          sha256sum -c imprint-image.tar.gz.sha256
+          docker load -i imprint-image.tar.gz
+          docker tag imprint-staging:95ef24961c48d683d5a74c50abc69a1bcab3e878 imprint-acceptance
+      - name: Start isolated native PostgreSQL 16
         run: |
           set -eu
-          docker network create acceptance
-          docker run -d --name db --network acceptance -e POSTGRES_USER=test -e POSTGRES_PASSWORD=synthetic_only -e POSTGRES_DB=test postgres:16
-          for i in {1..60}; do docker exec db pg_isready -U test -d test && break; sleep 2; done
-          export DATABASE_URL=postgresql://test:synthetic_only@db:5432/test
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16
+          sudo pg_ctlcluster 16 main start || sudo pg_ctlcluster 16 main status
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE imprint_acceptance LOGIN PASSWORD 'synthetic_only';"
+          sudo -u postgres createdb -O imprint_acceptance imprint_acceptance
+          export DATABASE_URL=postgresql://imprint_acceptance:synthetic_only@127.0.0.1:5432/imprint_acceptance
           export DATABASE_URL_UNPOOLED="$DATABASE_URL"
-          docker run --rm --network acceptance -e DATABASE_URL -e DATABASE_URL_UNPOOLED imprint-acceptance npm run db:migrate
-          docker run -d --name app --network acceptance -p 127.0.0.1:3000:3000 -e DATABASE_URL -e IMPRINT_ADMIN_KEY=synthetic_acceptance_key_only_123 -e IMPRINT_REALTIME_LOCAL=1 -e IMPRINT_REALTIME_SEMANTIC=0 -e IMPRINT_ENABLE_CLIENT_AI=0 imprint-acceptance
+          docker run --rm --network host -e DATABASE_URL -e DATABASE_URL_UNPOOLED imprint-acceptance npm run db:migrate
+          docker run -d --name app --network host -e DATABASE_URL -e IMPRINT_ADMIN_KEY=synthetic_acceptance_key_only_123 -e IMPRINT_REALTIME_LOCAL=1 -e IMPRINT_REALTIME_SEMANTIC=0 -e IMPRINT_ENABLE_CLIENT_AI=0 imprint-acceptance npm run start -- --hostname 127.0.0.1
           for i in {1..60}; do curl -fsS http://127.0.0.1:3000/ >/dev/null && exit 0; sleep 2; done
           exit 1
       - name: Exercise actual HTTP interview lifecycle
