@@ -79,7 +79,11 @@ export async function answerContinuation(token:string,body:Record<string,unknown
  return rows.length?getContinuation(token):null;
 }
 export async function continuationRecord(id:string){
- const [r]=await sql("select questions,turns,revision,created_at,claimed_at,expires_at,access_expires_at,adaptive,assessment,assessment_state from discovery_continuations where session_id=$1",[id]);return r??null;
+ const [r]=await sql<Row & {created_at:string;claimed_at:string|null;expires_at:string;access_expires_at:string|null}>("select session_id,questions,turns,revision,created_at,claimed_at,expires_at,access_expires_at,adaptive,assessment,assessment_state,evidence_hash from discovery_continuations where session_id=$1",[id]);
+ if(!r)return null;
+ const v=await view(r);
+ const {session_id,evidence_hash,...safe}=r;
+ return {...safe,stale:v.state==="stale",state:v.state,skipped:v.skipped,approved:false};
 }
 
 async function loadContinuationEvidence(id:string){
