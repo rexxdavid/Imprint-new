@@ -200,3 +200,35 @@ export async function extractDetailed(
 export async function extractWithLlm(latest: string, questionId: number, fetcher: Fetcher = fetch as Fetcher): Promise<Coverage | null> {
   return (await extractDetailed(latest, questionId, fetcher)).coverage;
 }
+
+
+// Full-context assessment is intentionally separate from extraction/skip confidence.
+// Caller must enforce consent, scoped session access, and request/usage limits.
+// No raw transcripts, profile/contact fields or resume credentials are accepted here.
+export async function assessDiscoveryFollowups(
+  evidence: import("./followup").Evidence[],
+  fetcher: Fetcher = fetch as Fetcher,
+): Promise<{ gaps: import("./followup").Gap[] | null; provider: ProviderName | "unavailable" }> {
+  const { TOPICS, FOLLOWUP_SYSTEM_PROMPT, validateAssessment } = await import("./followup");
+  if (!evidence.length || evidence.length > 80) return { gaps: null, provider: "unavailable" };
+  // Free-form text may still be identifying; caller must establish consent.
+  const minimized = evidence.map(({id, questionId, subKey, text, source}) => ({
+    id, questionId, subKey, source,
+    text: text.slice(0,8000)
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,"[email removed]")
+      .replace(/(?:\+?\d[\d ().-]{7,}\d)/g,"[number removed]")
+  }));
+  const messages: ChatMessage[] = [
+    {role:"system",content:FOLLOWUP_SYSTEM_PROMPT},
+    {role:"user",content:JSON.stringify({topics:TOPICS,evidence:minimized})}
+  ];
+  for(const attempt of attempts().slice(0,2)){
+    try{
+      const result=await complete(fetcher,attempt,messages);
+      if(!result.ok) continue;
+      const gaps=validateAssessment(parseModelJson(result.content),evidence);
+      if(gaps) return {gaps,provider:attempt.provider};
+    }catch{ /* no client text or provider response logged */ }
+  }
+  return {gaps:null,provider:"unavailable"};
+}
