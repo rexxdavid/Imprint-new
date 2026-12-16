@@ -56,3 +56,12 @@ export async function consumeInterviewQuestion(id:string,state:InterviewState,an
  select id,$2 from saved returning revision`,[id,state.revision,state.evidence_hash,evidenceHash(answers,next),JSON.stringify(history),JSON.stringify(next)]);
  return rows.length===1;
 }
+
+export function discoveryHandover(state:InterviewState|null,answers:SavedAnswer[],history:Followup[]){
+ const fresh=!!state&&state.evidence_hash===evidenceHash(answers,history);
+ const gaps=fresh?state!.assessment:[];
+ return {status:!state?"not_assessed":!fresh?"stale":gaps.length?"assessed":"assessment_required",
+ research:gaps.filter(g=>g.owner==="research").map(g=>({field:g.field,questionId:g.questionId,note:g.reason,evidenceIds:g.evidenceIds,priority:g.priority})),
+ unresolved:gaps.filter(g=>g.owner==="client"&&["partial","unclear","contradictory","unknown"].includes(g.status)),
+ needsConsultant:!fresh||!gaps.length||gaps.some(g=>g.blocking),approved:false as const};
+}
