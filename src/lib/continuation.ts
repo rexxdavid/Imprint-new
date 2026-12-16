@@ -18,9 +18,9 @@ async function sourceHash(id:string){
  const answers=await sql("select question_id,sub_key,answer,source from answers where session_id=$1 order by question_id,sub_key",[id]);
  return sha256(JSON.stringify([s,answers]));
 }
-export async function createContinuation(id:string,raw:unknown){
+export async function createContinuation(id:string,raw:unknown,expectedHash?:unknown){
  const questions=validateQuestions(raw),hash=await sourceHash(id);
- if(!questions||!hash)return null;
+ if(!questions||!hash||(expectedHash!==undefined&&expectedHash!==hash))return null;
  const code=randomBytes(32).toString("hex");
  // Never overwrite a previous invitation or its submitted evidence.
  const rows=await sql("insert into discovery_continuations(session_id,code_hash,expires_at,questions,evidence_hash) values($1,$2,now()+interval '7 days',$3::jsonb,$4) on conflict(session_id) do nothing returning session_id",[id,sha256(code),JSON.stringify(questions),hash]);
