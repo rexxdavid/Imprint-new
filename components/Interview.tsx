@@ -40,6 +40,7 @@ type View = {
   phase: string;
   mode: "write" | "voice";
   followupEnabled?: boolean;
+  interviewRevision?: number | null;
   respondentName: string;
   respondentEmail: string;
   identity: string;
@@ -105,7 +106,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   const statusSaving = useRef<Promise<unknown>>(Promise.resolve());
   const screenStart = useRef<HTMLDivElement>(null);
   // Navigation identity, not the entire view: autosaves, voice toggles and review edits must not move the viewport.
-  const navigationKey = view ? JSON.stringify([view.id, view.phase, view.prompt?.phase, view.prompt?.questionId, view.prompt?.subKey, view.prompt?.ask]) : "home";
+  const navigationKey = view ? JSON.stringify([view.id, view.phase, view.prompt?.phase, view.prompt?.questionId, view.prompt?.subKey, view.prompt?.ask, view.interviewRevision]) : "home";
   useLayoutEffect(() => {
     setShowAll(false);
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
@@ -274,7 +275,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
     setRecording(false);
     const source = extra.source || (rawTranscript.current ? (text === rawTranscript.current ? "voice" : "voice + edited") : "typed");
     try {
-      const data = await api(token, "/api/sessions/current/answers", "POST", { text, price, channel, source, rawTranscript: rawTranscript.current, questionId: view.prompt.questionId, subKey: view.prompt.subKey, ...extra });
+      const data = await api(token, "/api/sessions/current/answers", "POST", { text, price, channel, source, rawTranscript: rawTranscript.current, questionId: view.prompt.questionId, subKey: view.prompt.subKey, ...extra, revision: view.interviewRevision ?? null });
       if (data.view.mode === "voice" && voiceOn) speakAfter.current = true;
       setView(data.view);
       rawTranscript.current = "";
