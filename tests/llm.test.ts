@@ -50,9 +50,10 @@ test("uses Gemini by default and falls back when the first model errors", async 
   process.env.IMPRINT_LLM_API_KEY = "test-key";
   const seen: { url: string; model: string }[] = [];
   const fetcher = async (url: string, init: { body: string }) => {
-    const body = JSON.parse(init.body) as { model: string };
+    const body = JSON.parse(init.body) as { model: string; temperature?: number };
+    assert.equal("temperature" in body, false);
     seen.push({ url, model: body.model });
-    if (body.model === "gemini-2.5-flash") {
+    if (body.model === "gemini-3.5-flash-lite") {
       return { ok: false, status: 404, json: async () => ({}), text: async () => "model not found" };
     }
     return {
@@ -65,9 +66,9 @@ test("uses Gemini by default and falls back when the first model errors", async 
     };
   };
   const coverage = await extractWithLlm("People furnishing a first apartment.", 6, fetcher);
-  assert.equal(seen[0]?.model, "gemini-2.5-flash");
+  assert.equal(seen[0]?.model, "gemini-3.5-flash-lite");
   assert.match(seen[0]?.url ?? "", /generativelanguage\.googleapis\.com\/v1beta\/openai\/chat\/completions$/);
-  assert.equal(seen[1]?.model, "gemini-2.0-flash");
+  assert.equal(seen[1]?.model, "gemini-3.1-flash-lite");
   assert.equal(coverage?.audience?.confidence, 0.91);
 });
 
