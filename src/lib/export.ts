@@ -129,5 +129,18 @@ export function buildText(record: Record<string, unknown>): string {
       ].join("\n"),
     ),
   ];
+  for(const [key,title] of [["discovery_followup","Self-guided clarification"],["discovery_continuation","Consultant-approved continuation"]]){
+    const section=record[key] as {state?:string;stale?:boolean;revision?:number;assessment_state?:string;turns?:{field:string;question:string;answer:string;deferred:boolean;source?:string}[];assessment?:{field:string;status:string;reason:string;owner:string;blocking:boolean;evidenceIds:string[]}[]|null;skipped?:string[];questions?:{field:string;question:string}[]}|null;
+    if(!section)continue;
+    lines.push(title+" (unapproved)", "Revision: "+(section.revision??0), "Status: "+(section.state??"unknown")+(section.stale?" — STALE; verify against current source":""));
+    for(const t of section.turns??[])lines.push(t.question+"\n"+(t.deferred?"[Deferred]":t.answer)+"\nSource: "+(t.source??"unknown"));
+    if(section.skipped?.length)lines.push("AI-proposed skips, not client answers: "+section.skipped.join(", "));
+    const pending=section.questions?.filter(q=>!section.turns?.some(t=>t.field===q.field)&&!section.skipped?.includes(q.field))??[];
+    for(const q of pending)lines.push("Pending approved question: "+q.question);
+    lines.push("AI assessment proposals — not verified facts"+(section.stale?" (historical/stale)":""));
+    if(!section.assessment?.length)lines.push("No validated assessment available; unresolved coverage requires consultant review.");
+    for(const g of section.assessment??[])lines.push(g.field+": "+g.status+" | "+(g.owner==="research"?"Research queue":g.owner==="client"?"Client clarification":"Review")+" | "+g.reason+" | Evidence: "+g.evidenceIds.join(", ")+(g.blocking?" | Blocking":""));
+  }
+  if(record.discovery_followup||record.discovery_continuation)lines.push("Consolidated review is unapproved. Original answers remain unchanged. Do not initiate creative production without explicit brief approval.");
   return lines.join("\n\n");
 }

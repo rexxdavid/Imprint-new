@@ -1,3 +1,6 @@
+import {createContinuation,claimContinuation,getContinuation,answerContinuation,continuationRecord,proposeContinuation,revokeContinuation} from "../../../src/lib/continuation";
+import {allow} from "../../../src/lib/limits";
+import { getFollowupSession, changeFollowupSession } from "../../../src/lib/followup-session";
 import { geminiKey, openRouterKey } from "../../../src/lib/llm";
 import { adminSessionValid, loginAdmin, logoutAdmin, openAdminSession, signAdminSession } from "../../../src/lib/auth";
 import { adminCookie, assertSameOrigin, clientToken, clipText, cookie, json, readCookie, readJson, visitorKey } from "../../../src/lib/http";
@@ -37,6 +40,23 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     if (csrf) return csrf;
   }
 
+  if(key.startsWith("continuation/")){
+    if(process.env.IMPRINT_ENABLE_FOLLOWUP!=="1")return json({error:"Not available."},404);
+    if(key==="continuation/claim"&&request.method==="POST"){
+      if(!await allow("continuation-claim:"+visitor.id,20,3600000))return json({error:"Try again later."},429);
+      const body=await readJson(request),token=await claimContinuation(clipText(body?.code,64));
+      if(!token)return json({error:"Invitation expired or already used."},409);
+      const headers=new Headers();headers.append("set-cookie",cookie("imprint_followup",token,request,30*86400));
+      return json({ok:true},200,headers);
+    }
+    if(key==="continuation/current"){
+      const token=readCookie(request,"imprint_followup");
+      if(!token)return json({error:"Continuation invitation required."},401);
+      const session=request.method==="GET"?await getContinuation(token):request.method==="POST"?await answerContinuation(token,(await readJson(request))??{}):null;
+      return session?json({session}):json({error:"Unable to continue. Reload or contact your consultant."},409);
+    }
+    return json({error:"Not found."},404);
+  }
   if (request.method === "POST" && key === "sessions") {
     const body = await readJson(request);
     const mode = body?.mode === "voice" ? "voice" : "write";
@@ -95,6 +115,11 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       if (!removed) return json({ error: "Not found" }, 404);
       return json({ ok: true });
     }
+    if (key === "sessions/current/followup" && (request.method === "GET" || request.method === "POST")) {
+      if (process.env.IMPRINT_ENABLE_FOLLOWUP !== "1" || process.env.IMPRINT_ENABLE_CLIENT_AI !== "1") return json({error:"AI follow-up is not enabled yet."},404);
+      const session = request.method === "GET" ? await getFollowupSession(token) : await changeFollowupSession(token,(await readJson(request))??{},visitor);
+      return session ? json({session}) : json({error:"Unable to continue this follow-up. Reload or contact your consultant."},409);
+    }
     if (request.method === "GET" && key === "sessions/current/review") {
       const review = await getReview(token);
       return review ? json({review}) : json({error:"Complete the interview before reviewing."},409);
@@ -141,6 +166,25 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     if (request.method === "POST" && key === "admin/links") {
       const body = await readJson(request);
       return json({ link: await createLink(clipText(body?.label, 120)) });
+    }
+    const assessmentMatch=key.match(/^admin\/sessions\/([^/]+)\/followup-assessment$/);
+    if(assessmentMatch&&request.method==="POST"){
+      if(process.env.IMPRINT_ENABLE_FOLLOWUP!=="1"||process.env.IMPRINT_ENABLE_CLIENT_AI!=="1")return json({error:"Client AI analysis is disabled pending provider privacy clearance."},403);
+      const body=await readJson(request);
+      if(body?.consentConfirmed!==true)return json({error:"Confirm documented client permission first."},400);
+      if(!await allow("admin-followup-assessment:"+assessmentMatch[1],8,3600000))return json({error:"Assessment limit reached."},429);
+      const assessment=await proposeContinuation(assessmentMatch[1]);
+      return assessment?json({assessment}):json({error:"Assessment unavailable or evidence changed."},409);
+    }
+    const continuationMatch=key.match(/^admin\/sessions\/([^/]+)\/continuation$/);
+    if(continuationMatch){
+      if(process.env.IMPRINT_ENABLE_FOLLOWUP!=="1")return json({error:"Follow-up is not enabled."},404);
+      if(request.method==="GET")return json({record:await continuationRecord(continuationMatch[1])});
+      if(request.method==="DELETE")return json({record:await revokeContinuation(continuationMatch[1])});
+      if(request.method==="POST"){
+        const body=await readJson(request),link=await createContinuation(continuationMatch[1],body?.questions,body?.evidenceHash,body?.adaptive===true&&process.env.IMPRINT_ENABLE_CLIENT_AI==="1");
+        return link?json({link}):json({error:"Invalid questions, changed discovery evidence, incomplete discovery or existing invitation."},409);
+      }
     }
     const sessionMatch = key.match(/^admin\/sessions\/([^/]+)$/);
     if (request.method === "DELETE" && sessionMatch) {

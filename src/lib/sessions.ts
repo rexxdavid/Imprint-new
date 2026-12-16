@@ -1,3 +1,5 @@
+import { continuationRecord } from "./continuation";
+import { followupExport } from "./followup-session";
 import { randomBytes, randomUUID } from "node:crypto";
 import { derive, type Coverage, type Derived, type Followup, type Mode, type SavedAnswer } from "./adapt";
 import { sql } from "./db";
@@ -119,6 +121,7 @@ function present(row: SessionRow, answers: SavedAnswer[], files: FileMeta[], der
     id: row.id,
     phase,
     mode: modeOf(row.mode),
+    followupEnabled: process.env.IMPRINT_ENABLE_FOLLOWUP === "1",
     respondentName: row.respondent_name,
     respondentEmail: row.respondent_email,
     identity: row.identity_notes,
@@ -381,6 +384,9 @@ export async function exportForToken(token: string) {
     derived,
     answers,
   });
+  record.discovery_followup = await followupExport(row.id);
+  record.discovery_continuation = await continuationRecord(row.id);
+  record.consolidated_review_status = "unapproved evidence; consultant review required";
   return { record, text: buildText(record) };
 }
 
@@ -453,6 +459,9 @@ export async function adminSession(id: string) {
     derived,
     answers,
   });
+  record.discovery_followup = await followupExport(row.id);
+  record.discovery_continuation = await continuationRecord(row.id);
+  record.consolidated_review_status = "unapproved evidence; consultant review required";
   return {
     session: {
       id: row.id,
