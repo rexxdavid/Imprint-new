@@ -49,8 +49,23 @@ test("isolated discovery API: resume, session isolation, review save/readback, e
   assert.match(resumed.view.history[0].answer,/fictional footwear/);
   const other = await call("POST","sessions",{name:"IMPRINT QA ISOLATION",mode:"write"});
   const otherCookie = cookieOf(other);
+  const identityAssets = [{key:"colours",exists:true,disposition:"keep",detail:"#123456, #AABBCC"},{key:"typography",exists:true,disposition:"keep",detail:"Primary: Inter\nBody: Georgia"},{key:"logo",exists:true,disposition:"keep",detail:""}];
+  const identitySave = await call("POST","sessions/current/status",{status:{startingFromScratch:false,assets:identityAssets},continue:false},otherCookie);
+  assert.equal(identitySave.status,200);
+  const logoFixture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X1ZkAAAAASUVORK5CYII=";
+  const upload = await call("POST","sessions/current/files",{kind:"asset",assetKey:"logo",filename:"synthetic-logo.png",mime:"image/png",data:logoFixture},otherCookie);
+  assert.equal(upload.status,200);
+  const uploaded = await upload.json();
+  assert.equal(uploaded.view.files[0].filename,"synthetic-logo.png");
+  const logoId = uploaded.view.files[0].id;
+  assert.equal((await call("GET","admin/files/"+logoId)).status,401);
   const otherData = await (await call("GET","sessions/current",undefined,otherCookie)).json();
   assert.notEqual(otherData.view.id,id);
+  assert.equal(otherData.view.brandStatus.assets.find((a:{key:string})=>a.key==="colours").detail,"#123456, #AABBCC");
+  assert.equal(otherData.view.brandStatus.assets.find((a:{key:string})=>a.key==="typography").detail,"Primary: Inter\nBody: Georgia");
+  assert.equal(otherData.view.files[0].id,logoId);
+  const originalSession = await (await call("GET","sessions/current",undefined,resume)).json();
+  assert.equal(originalSession.view.files.length,0);
   assert.equal((await call("GET","sessions/current/review",undefined,otherCookie)).status,409);
   // Complete only this synthetic fixture in the isolated PGlite database.
   // No claim that this fixture tests every interactive question transition.
@@ -103,6 +118,15 @@ test("isolated discovery API: resume, session isolation, review save/readback, e
       else process.env[name] = previous[index];
     });
   }
+  const otherAdmin = await (await call("GET","admin/sessions/"+otherData.view.id,undefined,admin)).json();
+  assert.equal(otherAdmin.record.brand_status.assets.find((a:{key:string})=>a.key==="colours").detail,"#123456, #AABBCC");
+  assert.equal(otherAdmin.record.brand_status.assets.find((a:{key:string})=>a.key==="typography").detail,"Primary: Inter\nBody: Georgia");
+  assert.equal(otherAdmin.files[0].id,logoId);
+  // File endpoint returns attachment bytes, unlike the JSON helper responses.
+  const attachment=await call("GET","admin/files/"+logoId,undefined,admin);
+  assert.equal(attachment.status,200);
+  assert.match(attachment.headers.get("content-disposition")||"",/attachment/);
+  assert.equal(Buffer.from(await attachment.arrayBuffer()).toString("base64"),logoFixture);
   const listing = await (await call("GET","admin/sessions",undefined,admin)).json();
   assert.ok(listing.sessions.some((session: {id:string})=>session.id===id));
   const adminJson = await (await call("GET","admin/sessions/"+id+"/export",undefined,admin)).json();
