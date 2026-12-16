@@ -6,12 +6,24 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Retrieve exact tested dependency manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: security-candidate-manifest
+          run-id: 49883487561
+          github-token: ${{ github.token }}
+          path: .
+      - name: Verify candidate dependency overrides
+        run: |
+          node -e 'const p=require("./package.json"); for(const [k,v] of Object.entries({postcss:"8.5.23",tar:"8.0.2",sharp:"0.35.6"})) if(p.overrides?.[k]!==v) throw Error("Unexpected override "+k)'
+          npm audit --omit=dev --audit-level=low
       - name: Build image
         run: docker build -f deploy/Dockerfile -t imprint-staging:${GITHUB_SHA} .
       - name: Synthetic PostgreSQL and application smoke test
@@ -35,6 +47,8 @@ jobs:
           done
           docker logs imprint-app
           exit 1
+      - name: Audit installed production container
+        run: docker exec imprint-app npm audit --omit=dev --audit-level=low
       - name: Export tested image
         run: |
           docker save imprint-staging:${GITHUB_SHA} | gzip -1 > imprint-image.tar.gz
