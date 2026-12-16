@@ -134,24 +134,31 @@ test("isolated discovery API: resume, session isolation, review save/readback, e
   const adminText = await (await call("GET","admin/sessions/"+id+"/export?format=txt",undefined,admin)).text();
   assert.ok(adminText.includes(corrected));
   assert.ok(adminText.includes(original));
-  // A named invitation is not itself an interview; each start has its own credentials.
+  // Invitations are consumed exactly once, including simultaneous start requests.
   const beforeLinks = await (await call("GET","admin/sessions",undefined,admin)).json();
-  const invitation = await (await call("POST","admin/links",{label:"QA invitation only"},admin)).json();
-  assert.equal(invitation.link.label,"QA invitation only");
+  const invitation = await (await call("POST","admin/links",{label:"QA single-use invitation"},admin)).json();
+  assert.equal(invitation.link.label,"QA single-use invitation");
   const afterLink = await (await call("GET","admin/sessions",undefined,admin)).json();
   assert.equal(afterLink.sessions.length,beforeLinks.sessions.length);
-  const invitedA = await call("POST","sessions",{linkCode:invitation.link.code,mode:"write",name:"QA A"});
-  const invitedB = await call("POST","sessions",{linkCode:invitation.link.code,mode:"voice",name:"QA B"});
-  const cookieA = cookieOf(invitedA), cookieB = cookieOf(invitedB);
-  const a = await invitedA.json(), b = await invitedB.json();
-  assert.notEqual(a.view.id,b.view.id);
-  assert.notEqual(cookieA,cookieB);
-  assert.equal(a.view.linkLabel,"QA invitation only");
-  assert.equal(b.view.linkLabel,"QA invitation only");
+  const starts = await Promise.all([
+    call("POST","sessions",{linkCode:invitation.link.code,mode:"write",name:"QA A"}),
+    call("POST","sessions",{linkCode:invitation.link.code,mode:"voice",name:"QA B"})
+  ]);
+  assert.deepEqual(starts.map(r=>r.status).sort(),[200,409]);
+  const winner=starts.find(r=>r.status===200)!;
+  const loser=starts.find(r=>r.status===409)!;
+  assert.equal(loser.headers.get("set-cookie"),null);
+  const winnerCookie=cookieOf(winner), firstInvite=await winner.json();
+  assert.equal(firstInvite.view.linkLabel,"QA single-use invitation");
+  assert.equal((await call("POST","sessions",{linkCode:invitation.link.code,mode:"write"},winnerCookie)).status,409);
+  assert.equal((await call("POST","sessions",{linkCode:"not-a-real-code",mode:"write"})).status,409);
   const named = await (await call("GET","admin/sessions",undefined,admin)).json();
-  assert.equal(named.sessions.filter((row:{linkLabel:string})=>row.linkLabel==="QA invitation only").length,2);
-  assert.equal((await call("GET","sessions/current",undefined,cookieA)).status,200);
-  assert.equal((await call("GET","sessions/current",undefined,cookieB)).status,200);
+  assert.equal(named.sessions.filter((row:{linkLabel:string})=>row.linkLabel==="QA single-use invitation").length,1);
+  const resumeInvite=await (await call("GET","sessions/current",undefined,winnerCookie)).json();
+  assert.equal(resumeInvite.view.id,firstInvite.view.id);
+  const {deleteSession}=await import("../src/lib/sessions");
+  assert.equal(await deleteSession(firstInvite.view.id),true);
+  assert.equal((await call("POST","sessions",{linkCode:invitation.link.code,mode:"write"})).status,409);
   assert.equal((await call("POST","admin/logout",{},admin)).status,200);
   assert.equal((await call("GET","admin/sessions",undefined,admin)).status,401);
   await resetLocalDbForTests();
