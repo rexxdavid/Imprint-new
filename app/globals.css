@@ -57,3 +57,34 @@ html:has(.interview-shell){scroll-behavior:auto;overflow-anchor:none}
 @keyframes interview-question{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
 @media(max-width:720px){.interview-shell .thread{padding-top:18px;padding-bottom:18px}.interview-shell .composer{position:relative;bottom:auto}.interview-shell .sidebar{padding-bottom:12px}.interview-shell .current-prompt .msg.ai{max-width:100%}.interview-shell .choices{grid-template-columns:1fr}.interview-shell .chat-head{gap:8px}}
 @media(prefers-reduced-motion:reduce){.interview-shell *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* Existing-identity intake: each selected asset has its own form. */
+.interview-shell .asset-grid{align-items:start;gap:12px;margin:24px 0}
+.interview-shell .asset-card{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fffefa;min-width:0}
+.interview-shell .asset-card.selected{border-color:#8d9b60}
+.interview-shell .asset-card>.asset{border:0;border-radius:0;display:flex;justify-content:space-between;align-items:center;padding:15px;font-size:15px;font-weight:650;text-align:left;min-height:56px}
+.interview-shell .asset-card>.asset.on{background:#edf3db;box-shadow:none}
+.interview-shell .asset-card>.field{padding:14px 15px 16px;margin:0;border-top:1px solid var(--line);display:grid;gap:12px}
+.interview-shell .asset-card .disposition{margin-top:0;gap:6px}
+.interview-shell .asset-card .disposition button{padding:8px 10px;border-radius:6px}
+.interview-shell .asset-card label{display:grid;gap:5px;font-size:13px;font-weight:650}
+.interview-shell .asset-card textarea{min-height:64px;font-size:14px}
+.asset-inputs{display:grid;gap:10px;font-weight:400;min-width:0}
+.asset-help{display:block;font-size:12px;color:var(--muted);font-weight:400;line-height:1.4;margin:0}
+.asset-colour-controls{display:grid;grid-template-columns:42px minmax(0,1fr) auto;gap:7px;align-items:center}
+.asset-colour-controls input[type=color]{width:42px;height:42px;padding:3px;border:1px solid var(--line);background:var(--panel);border-radius:7px;cursor:pointer}
+.asset-colour-controls input[type=text]{min-width:0;padding:9px;font-family:monospace;font-size:14px}
+.asset-swatches{display:grid;grid-template-columns:repeat(auto-fit,minmax(122px,1fr));gap:6px}
+.asset-swatch,.asset-font-list>div{display:flex;align-items:center;justify-content:space-between;gap:7px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px;min-width:0;overflow-wrap:anywhere}
+.asset-swatch>span{width:23px;height:23px;border:1px solid #9996;border-radius:3px;flex:none}
+.asset-swatch button,.asset-font-list button{padding:3px 7px;border:0;background:transparent;font-size:16px}
+.asset-font-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.asset-font-controls select{min-width:0;width:100%;padding:10px 8px;border:1px solid var(--line);border-radius:8px;background:#fbfbf6;color:var(--ink);font:inherit;font-size:14px}
+.asset-font-preview{padding:9px 12px;border:1px solid var(--line);background:#f6f5ef;border-radius:8px;font-size:36px;line-height:1.2}
+.asset-font-preview small{display:block;font:11px/1.4 system-ui;color:var(--muted);margin-top:4px}
+.asset-font-list{display:grid;gap:6px}
+.asset-font-list small{color:#476b32;flex:none}
+.asset-upload{background:#f7f8f2;border:1px dashed #a9b09d;padding:13px;border-radius:8px}
+.asset-upload input{width:100%;max-width:100%;font-size:12px;margin-top:6px}
+.asset-upload input::file-selector-button{font:inherit;border:1px solid var(--line);border-radius:6px;padding:7px;background:#fffefa;margin-right:6px;cursor:pointer}
+@media(max-width:720px){.interview-shell .asset-grid{grid-template-columns:1fr}.asset-colour-controls{grid-template-columns:42px minmax(0,1fr) auto}}
