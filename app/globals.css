@@ -88,3 +88,14 @@ html:has(.interview-shell){scroll-behavior:auto;overflow-anchor:none}
 .asset-upload input{width:100%;max-width:100%;font-size:12px;margin-top:6px}
 .asset-upload input::file-selector-button{font:inherit;border:1px solid var(--line);border-radius:6px;padding:7px;background:#fffefa;margin-right:6px;cursor:pointer}
 @media(max-width:720px){.interview-shell .asset-grid{grid-template-columns:1fr}.asset-colour-controls{grid-template-columns:42px minmax(0,1fr) auto}}
+
+/* V191: original Ava avatar, reused consistently. */
+.imprint-brand-lockup{display:flex;align-items:center;gap:10px}
+.imprint-brand-lockup .imprint-mark{width:36px;height:36px;font-size:17px}
+.studio-login-art .imprint-brand-lockup .imprint-mark{border:1px solid #d6f36a80}
+.studio-brand .imprint-brand-lockup{gap:8px}
+.studio-brand .imprint-brand-lockup .imprint-mark{width:30px;height:30px;font-size:14px}
+.asset-font-controls input{min-width:0;font-size:14px;padding:10px 8px}
+.asset-font-controls{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}
+.studio-font-research{display:grid;gap:5px;margin-top:7px;font-size:12px}
+.studio-font-research a{color:#465f2d;text-underline-offset:3px;overflow-wrap:anywhere}
