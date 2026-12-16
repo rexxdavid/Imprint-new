@@ -7,7 +7,7 @@ import { derive, type Coverage, type Derived, type Followup, type Mode, type Sav
 import { sql } from "./db";
 import { buildExport, buildText } from "./export";
 import { asVisitor, sha256, type Visitor } from "./http";
-import { extractDetailed, assessDiscoveryFollowups } from "./llm";
+import { assessDiscoveryFollowups } from "./llm";
 import { allow } from "./limits";
 import { invalidateCoverage, reviewItems, reviewGaps, sanitizeReview, validateReviewDraft, reviewMatches } from "./review";
 import { emptyStatus, normalizeStatus, proposeRoute, type BrandStatus } from "./status";
@@ -338,25 +338,13 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
 
   const nextAnswers = await loadAnswers(row.id);
   const latest = source === "deferred" ? "" : text || String(body.price ?? "") + " " + String(body.channel ?? "");
-  const who = asVisitor(visitor);
-  const calls = Number(row.llm_calls ?? 0);
-  const llmAllowed = process.env.IMPRINT_ENABLE_CLIENT_AI === "1" && process.env.IMPRINT_REALTIME_SEMANTIC !== "1" && process.env.IMPRINT_REALTIME_LOCAL !== "1" && Boolean(latest.trim()) && who.trusted && calls < 24 && (await allow(`llm-calls:${who.id}`, 60, 60 * 60 * 1000));
-  if (!who.trusted) console.error(`extraction ${row.id} skipped: no platform client address`);
-  const extracted = llmAllowed
-    ? await extractDetailed(latest, questionId)
-    : { coverage: null, error: "", provider: "rules" as const };
-  if (llmAllowed) await sql("update sessions set llm_calls = llm_calls + 1 where id = $1", [row.id]);
-  if (extracted.coverage) {
-    row.llm_coverage = mergeCoverage(asJson<Coverage>(row.llm_coverage, {}), extracted.coverage);
-    row.extraction_source = extracted.provider;
-    row.llm_error = "";
-  } else {
-    row.extraction_source = "rules";
-    row.llm_error = extracted.error;
-    if (extracted.error) console.error(`extraction ${row.id} ${extracted.provider}: ${extracted.error}`);
-  }
+  // External discovery analysis is exclusively routed through the consent-gated
+  // semantic pathway. Keep historical extraction evidence but never call the
+  // legacy provider from a new answer submission.
+  row.extraction_source = "rules";
+  row.llm_error = "";
   derived = deriveFor(row, nextAnswers);
-  await persist(row, derived, Boolean(extracted.coverage));
+  await persist(row, derived, false);
   if (!replace && source!=="deferred" && latest.trim()) await assessOriginalInterview(token,questionId,subKey,visitor);
   return getSession(token);
 }
@@ -594,8 +582,8 @@ export async function saveReview(token:string,body:Record<string,unknown>) {
 
 export async function setSemanticConsent(token:string,consent:boolean){
  const row=await loadRow(token);
- if(!row||process.env.IMPRINT_REALTIME_SEMANTIC!=="1")return null;
- if(consent && !(process.env.IMPRINT_ENABLE_CLIENT_AI==="1"&&process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1"))return null;
+ if(!row)return null;
+ if(consent && !(process.env.IMPRINT_REALTIME_SEMANTIC==="1"&&process.env.IMPRINT_ENABLE_CLIENT_AI==="1"&&process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1"))return null;
  await sql("update sessions set semantic_consent=$2,updated_at=now() where id=$1",[row.id,consent]);
  return getSession(token);
 }
@@ -609,6 +597,8 @@ async function assessOriginalInterview(token:string,questionId:number,subKey:str
  if(!current||current.source==="deferred"||history.length>=6||history.filter(f=>f.questionId===questionId).length>=2)return;
  const state=await readInterviewState(row.id),hash=evidenceHash(answers,history);
  if(!await allow("original-semantic-session:"+row.id,24,3600000)||!await allow("original-semantic-visitor:"+who.id,40,3600000))return;
+ const authorized=await loadRow(token);
+ if(!authorized||!semanticAllowed(authorized))return;
  const result=await assessDiscoveryFollowups(interviewEvidence(answers,history));
  if(!result.gaps)return;
  const fresh=await loadRow(token);
