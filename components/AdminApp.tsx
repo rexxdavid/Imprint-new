@@ -1,225 +1,117 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import "./admin.css";
 
-type SessionRow = { id: string; name: string; email: string; startedAt: string; completedAt: string | null; phase: string; progress: number; total: number; linkLabel: string; extractionSource?: string; llmError?: string };
-type Asset = { label: string; exists: boolean; approved: boolean; disposition: string | null; detail: string };
-type Answer = {
-  id: number;
-  question: string;
-  answer: string;
-  source: string;
-  sub_answers: { price?: string; channel?: string } | null;
-  extracted_fields: { label: string; confidence: number; value: string; fromQuestion: number }[];
-  missing_fields: string[];
-  follow_ups: { prompt: string; answer: string }[];
-  skip_reason: string;
-};
+type SessionRow = { id:string; name:string; email:string; startedAt:string; updatedAt?:string; completedAt:string|null; phase:string; progress:number; total?:number; linkLabel:string; extractionSource?:string; llmError?:string };
+type Asset = {label:string; exists:boolean; approved:boolean; disposition:string|null; detail:string};
+type Answer = {id:number;question:string;answer:string;source:string;sub_answers:{price?:string;channel?:string}|null;extracted_fields:{label:string;confidence:number;value:string;fromQuestion:number}[];missing_fields:string[];follow_ups:{prompt:string;answer:string}[];skip_reason:string};
+type Draft = {status:string;stale:boolean;items:{key:string;question:string;original:string;reviewed:string;status:string}[];gaps:string[]};
 type Detail = {
-  session: SessionRow & { mode: string };
-  record: {
-    schema: string;
-    creative_freedom: string;
-    brand_status: { startingFromScratch: boolean; assets: Asset[] };
-    proposed_route: { label: string }[];
-    route_note: string;
-    research_flags: { topic: string; note: string }[];
-    suggestions: { text: string }[];
-    answers: Answer[];
-    respondent: string;
-    respondent_email: string;
-  };
-  text: string;
-  files: { id: string; kind: string; assetKey: string; filename: string; mime: string; questionId: number | null }[];
+  session:SessionRow & {mode:string};
+  record:{schema:string;creative_freedom:string;identity?:string;scope?:string;brand_status:{startingFromScratch:boolean;assets:Asset[]};proposed_route:{label:string}[];route_note:string;research_flags:{topic:string;note:string}[];suggestions:{text:string}[];answers:Answer[];review_draft?:Draft|null;respondent:string;respondent_email:string};
+  text:string;
+  files:{id:string;kind:string;assetKey:string;filename:string;mime:string;questionId:number|null}[];
 };
-
-async function adminFetch(path: string, method = "GET", body?: unknown) {
-  const response = await fetch(path, {
-    method,
-    credentials: "include",
-    headers: body ? { "content-type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "Request failed");
+type ClientLink = {code:string;label:string;path?:string;created_at?:string};
+type Diagnostic = {extractionSource:string;llmError:string;name:string};
+type Page = "interviews"|"links"|"system";
+type Tab = "overview"|"answers"|"review"|"files";
+type IconName = "grid"|"link"|"activity"|"logout"|"arrow"|"search"|"refresh"|"plus"|"check"|"clock"|"file"|"copy"|"download"|"back"|"shield";
+const paths:Record<IconName,ReactNode> = {
+  grid:<><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
+  link:<><path d="M10 13a4 4 0 0 0 6 .5l4-4a4 4 0 0 0-6-6l-2 2"/><path d="M14 11a4 4 0 0 0-6-.5l-4 4a4 4 0 0 0 6 6l2-2"/></>,
+  activity:<path d="M2 12h5l3-7 4 14 3-7h5"/>,
+  logout:<><path d="M10 17l5-5-5-5m5 5H3"/><path d="M14 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-5"/></>,
+  arrow:<path d="M5 12h14m-6-6 6 6-6 6"/>,
+  search:<><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></>,
+  refresh:<><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 8a7.5 7.5 0 0 1 12.7-3L20 12M4 12l1.8 7A7.5 7.5 0 0 0 18.5 16"/></>,
+  plus:<path d="M12 5v14M5 12h14"/>,
+  check:<path d="m5 12 4 4L19 6"/>,
+  clock:<><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
+  file:<><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/></>,
+  copy:<><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></>,
+  download:<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>,
+  back:<path d="M19 12H5m6-6-6 6 6 6"/>,
+  shield:<><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z"/><path d="m8 12 3 3 5-6"/></>
+};
+function Icon({name}:{name:IconName}) {return <svg className="studio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>}
+class AdminError extends Error { constructor(message:string,public status:number){super(message)} }
+async function adminFetch(path:string,method="GET",body?:unknown){
+  const response=await fetch(path,{method,credentials:"include",cache:"no-store",headers:body!==undefined?{"content-type":"application/json"}:undefined,body:body!==undefined?JSON.stringify(body):undefined});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw new AdminError(data.error||"Request failed.",response.status);
   return data;
 }
+const clientName=(session:SessionRow)=>session.name||session.linkLabel||"Unnamed client";
+const stateOf=(s:SessionRow)=>s.completedAt||s.phase==="review"?"done":s.phase==="status"?"new":"active";
+const statusLabel=(s:SessionRow)=>stateOf(s)==="done"?"Discovery finished":stateOf(s)==="new"?"Not started":"In progress";
+function dateLabel(value:string){const date=new Date(value);return Number.isNaN(date.getTime())?"—":date.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}
+function initials(name:string){return name.trim().split(/\s+/).filter(Boolean).slice(0,2).map(word=>word[0].toUpperCase()).join("")||"I"}
+function Meter({session}:{session:SessionRow}){const total=session.total||20;const progress=Math.max(0,Math.min(session.progress,total));return <div className="studio-progress-cell"><div className="studio-progress-label"><span>{progress}/{total}</span><span>{Math.round(progress/total*100)}%</span></div><div className="studio-meter" role="progressbar" aria-label="Discovery question progress" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={total}><i style={{width:progress/total*100+"%"}}/></div></div>}
+function Status({session}:{session:SessionRow}){return <span className={"studio-state "+stateOf(session)}>{statusLabel(session)}</span>}
+function Metric({label,value,note,icon}:{label:string;value:number;note:string;icon:IconName}){return <div className="studio-metric"><div className="studio-metric-top">{label}<span className="studio-metric-icon"><Icon name={icon}/></span></div><strong>{value}</strong><p>{note}</p></div>}
+function Empty({title,body,icon="file"}:{title:string;body:string;icon?:IconName}){return <div className="studio-empty"><div className="studio-empty-icon"><Icon name={icon}/></div><h3>{title}</h3><p>{body}</p></div>}
 
-export function AdminApp() {
-  const [authed, setAuthed] = useState(false);
-  const [key, setKey] = useState("");
-  const [error, setError] = useState("");
-  const [sessions, setSessions] = useState<SessionRow[]>([]);
-  const [detail, setDetail] = useState<Detail | null>(null);
-  const [links, setLinks] = useState<{ code: string; label: string; path: string }[]>([]);
-  const [label, setLabel] = useState("");
-  const [copied, setCopied] = useState("");
-  const [diagnostic, setDiagnostic] = useState<{ extractionSource: string; llmError: string; name: string } | null>(null);
-
-  async function refresh() {
-    const [sessionData, linkData, diagnosticData] = await Promise.all([
-      adminFetch("/api/admin/sessions"),
-      adminFetch("/api/admin/links"),
-      adminFetch("/api/admin/diagnostic"),
-    ]);
-    setSessions(sessionData.sessions);
-    setLinks(linkData.links);
-    setDiagnostic(diagnosticData);
+export function AdminApp(){
+  const [authed,setAuthed]=useState(false),[checking,setChecking]=useState(true),[busy,setBusy]=useState(false);
+  const [key,setKey]=useState(""),[error,setError]=useState(""),[notice,setNotice]=useState("");
+  const [sessions,setSessions]=useState<SessionRow[]>([]),[links,setLinks]=useState<ClientLink[]>([]);
+  const [diagnostic,setDiagnostic]=useState<Diagnostic|null>(null),[config,setConfig]=useState<{llm:boolean;adminConfigured:boolean}|null>(null);
+  const [page,setPage]=useState<Page>("interviews"),[tab,setTab]=useState<Tab>("overview");
+  const [detail,setDetail]=useState<Detail|null>(null),[search,setSearch]=useState(""),[filter,setFilter]=useState("all"),[label,setLabel]=useState("");
+  const [origin,setOrigin]=useState(""),[copiedUrl,setCopiedUrl]=useState("");
+  const operation=useRef(0);
+  const screenStart=useRef<HTMLDivElement>(null);
+  const screenKey=authed?page+":"+(detail?.session.id||""):"login";
+  useLayoutEffect(()=>{window.scrollTo({top:0,left:0,behavior:"instant"});screenStart.current?.focus({preventScroll:true})},[screenKey]);
+  function clearSession(){operation.current++;setAuthed(false);setSessions([]);setLinks([]);setDiagnostic(null);setConfig(null);setDetail(null);setNotice("");setCopiedUrl("");setPage("interviews")}
+  function handleError(err:unknown,expire=true){if(expire&&err instanceof AdminError&&err.status===401){clearSession();setError("Your studio session expired. Sign in again.");return}setError(err instanceof Error?err.message:"Something went wrong. Try again.")}
+  async function loadData(){
+    const [a,b,c,d]=await Promise.all([adminFetch("/api/admin/sessions"),adminFetch("/api/admin/links"),adminFetch("/api/admin/diagnostic"),adminFetch("/api/admin/config")]);
+    return {sessions:a.sessions as SessionRow[],links:b.links as ClientLink[],diagnostic:c as Diagnostic,config:d as {llm:boolean;adminConfigured:boolean}};
   }
-
-  useEffect(() => {
-    adminFetch("/api/admin/sessions")
-      .then((data) => {
-        setAuthed(true);
-        setSessions(data.sessions);
-        return Promise.all([adminFetch("/api/admin/links"), adminFetch("/api/admin/diagnostic")]);
-      })
-      .then(([linkData, diagnosticData]) => {
-        setLinks(linkData.links);
-        setDiagnostic(diagnosticData);
-      })
-      .catch(() => setAuthed(false));
-  }, []);
-
-  async function login(event: FormEvent) {
-    event.preventDefault();
-    setError("");
-    try {
-      await adminFetch("/api/admin/login", "POST", { key });
-      setKey("");
-      setAuthed(true);
-      await refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not sign in.");
-    }
-  }
-
-  async function openSession(id: string) {
-    setDetail(await adminFetch(`/api/admin/sessions/${id}`));
-  }
-
-  async function makeLink(event: FormEvent) {
-    event.preventDefault();
-    const data = await adminFetch("/api/admin/links", "POST", { label });
-    setLabel("");
-    setLinks((current) => [data.link, ...current]);
-    const url = `${window.location.origin}${data.link.path}`;
-    await navigator.clipboard.writeText(url).catch(() => undefined);
-    setCopied(url);
-  }
-
-  function download(kind: "json" | "txt") {
-    if (!detail) return;
-    const content = kind === "json" ? JSON.stringify(detail.record, null, 2) : detail.text;
-    const blob = new Blob([content], { type: kind === "json" ? "application/json" : "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `IMPRINT_${detail.session.id}.${kind === "json" ? "json" : "txt"}`;
-    link.click();
-    URL.revokeObjectURL(url);
-  }
-
-  async function removeSession(id: string) {
-    if (!confirm("Delete this interview and its answers?")) return;
-    await adminFetch(`/api/admin/sessions/${id}`, "DELETE");
-    setDetail(null);
-    await refresh();
-  }
-
-  async function copyText() {
-    if (!detail) return;
-    await navigator.clipboard.writeText(detail.text);
-    setCopied("Answers copied.");
-  }
-
-  if (!authed) {
-    return (
-      <main className="admin-wrap">
-        <div className="wordmark">imprint.</div>
-        <h1>Studio desk</h1>
-        <p>This page is for Imprint. Clients use the interview link.</p>
-        <form className="panel" onSubmit={login}>
-          <label className="field">Studio key<input type="password" value={key} onChange={(event) => setKey(event.target.value)} autoComplete="current-password" /></label>
-          <button className="primary" type="submit">Open</button>
-          {error && <p className="status">{error}</p>}
-        </form>
-      </main>
-    );
-  }
-
-  return (
-    <main className="admin-wrap">
-      <div className="wordmark">imprint.</div>
-      <h1>Discovery interviews</h1>
-      <p>The open client link is this site's home page. A named link is optional.</p>
-      {diagnostic && (
-        <div className="notice">
-          Last extraction: {diagnostic.extractionSource || "none yet"}
-          {diagnostic.name ? ` · ${diagnostic.name}` : ""}.
-          {diagnostic.llmError ? ` Last model error: ${diagnostic.llmError}` : " No model error stored."}
-        </div>
-      )}
-      <form className="actions" onSubmit={makeLink}>
-        <input value={label} onChange={(event) => setLabel(event.target.value)} placeholder="Client or project label" aria-label="Link label" />
-        <button className="primary" type="submit">Create client link</button>
-      </form>
-      {copied && <p className="status">{copied}</p>}
-      <div className="session-list" style={{ margin: "12px 0 28px" }}>
-        {links.map((link) => <div key={link.code} className="link-row notice">{link.label || "Untitled"} · {link.path || `/i/${link.code}`}</div>)}
-      </div>
-      <div className="layout">
-        <div className="session-list">
-          {sessions.length === 0 && <p>No interviews yet.</p>}
-          {sessions.map((session) => (
-            <button key={session.id} onClick={() => void openSession(session.id)}>
-              <strong>{session.name || session.linkLabel || "Unnamed client"}</strong>
-              <span className="bar-note">{session.progress}/{session.total} · {session.completedAt ? "Completed" : session.phase} · {new Date(session.startedAt).toLocaleString()}</span>
-            </button>
-          ))}
-        </div>
-        {detail && (
-          <section className="panel">
-            <div className="eyebrow">{detail.record.schema}</div>
-            <h2>{detail.session.name || "Unnamed client"}</h2>
-            <p>{detail.session.email} {detail.session.linkLabel && `· ${detail.session.linkLabel}`}</p>
-            <p>Creative freedom: {detail.record.creative_freedom || "Not chosen"}</p>
-            <p>Extraction: {detail.session.extractionSource || "rules"}{detail.session.llmError ? ` · ${detail.session.llmError}` : ""}</p>
-            <h3>Brand status</h3>
-            {detail.record.brand_status.startingFromScratch && <p>Starting from scratch.</p>}
-            <ul>
-              {detail.record.brand_status.assets.map((asset) => (
-                <li key={asset.label}>{asset.label}: {asset.exists ? `exists, ${asset.approved ? "approved" : "not approved"}, ${asset.disposition}` : "not in place"}{asset.detail ? ` — ${asset.detail}` : ""}</li>
-              ))}
-            </ul>
-            <h3>Proposed route</h3>
-            <ol>{detail.record.proposed_route.map((step) => <li key={step.label}>{step.label}</li>)}</ol>
-            <p className="bar-note">{detail.record.route_note}</p>
-            {detail.record.research_flags.length > 0 && <div className="notice">{detail.record.research_flags.map((flag) => flag.note).join(" ")}</div>}
-            {detail.record.suggestions.map((item) => <div key={item.text} className="notice">Suggestion, not a confirmed answer: {item.text}</div>)}
-            {detail.files.length > 0 && (
-              <p>{detail.files.map((file) => <a key={file.id} href={`/api/admin/files/${file.id}`}>{file.filename || file.kind} </a>)}</p>
-            )}
-            <div className="footer-actions">
-              <button className="primary" type="button" onClick={() => download("json")}>Export JSON</button>
-              <button type="button" onClick={() => download("txt")}>Download text</button>
-              <button type="button" onClick={() => void copyText()}>Copy text</button>
-              <button type="button" onClick={() => void removeSession(detail.session.id)}>Delete session</button>
-            </div>
-            {detail.record.answers.map((item) => (
-              <article key={item.id} className="q-card">
-                <div className="qnum">{String(item.id).padStart(2, "0")} · {item.source}{item.skip_reason ? " · not asked" : ""}</div>
-                <h3>{item.question}</h3>
-                <p style={{ color: "var(--ink)" }}>{item.answer || item.skip_reason || "No answer yet"}</p>
-                {item.sub_answers && (item.sub_answers.price || item.sub_answers.channel) && <p>Price: {item.sub_answers.price || "—"} · Where they buy: {item.sub_answers.channel || "—"}</p>}
-                {item.follow_ups.map((follow) => <p key={follow.prompt}>Follow-up: {follow.prompt} — {follow.answer}</p>)}
-                {item.extracted_fields.length > 0 && <p className="bar-note">{item.extracted_fields.map((field) => `${field.label} ${Math.round(field.confidence * 100)}%`).join(" · ")}</p>}
-                {item.missing_fields.length > 0 && <p className="bar-note">Still thin: {item.missing_fields.join(", ")}</p>}
-              </article>
-            ))}
-          </section>
-        )}
-      </div>
-    </main>
-  );
+  function applyData(data:Awaited<ReturnType<typeof loadData>>){setSessions(data.sessions);setLinks(data.links);setDiagnostic(data.diagnostic);setConfig(data.config)}
+  useEffect(()=>{
+    let active=true;setOrigin(window.location.origin);
+    loadData().then(data=>{if(active){applyData(data);setAuthed(true)}}).catch(err=>{if(active&&!(err instanceof AdminError&&err.status===401))setError("Unable to open the studio. "+(err instanceof Error?err.message:"Try again."))}).finally(()=>{if(active)setChecking(false)});
+    return()=>{active=false};
+  },[]);
+  async function run(action:()=>Promise<void>){if(busy)return;const ticket=++operation.current;setBusy(true);setError("");setNotice("");try{await action()}catch(err){if(operation.current===ticket)handleError(err)}finally{setBusy(false)}}
+  async function login(event:FormEvent){event.preventDefault();if(busy||!key.trim())return;setBusy(true);setError("");try{await adminFetch("/api/admin/login","POST",{key});setKey("");const data=await loadData();applyData(data);setAuthed(true)}catch(err){handleError(err,false)}finally{setBusy(false)}}
+  function navigate(next:Page){if(busy)return;operation.current++;setPage(next);setDetail(null);setTab("overview");setError("");setNotice("")}
+  function openSession(id:string){void run(async()=>{const next=await adminFetch("/api/admin/sessions/"+encodeURIComponent(id));setDetail(next);setPage("interviews");setTab("overview")})}
+  function refresh(){void run(async()=>{applyData(await loadData());if(detail)setDetail(await adminFetch("/api/admin/sessions/"+encodeURIComponent(detail.session.id)));setNotice("Workspace refreshed.")})}
+  function logout(){void run(async()=>{await adminFetch("/api/admin/logout","POST",{});clearSession();setError("")})}
+  async function copy(value:string,message:string){try{await navigator.clipboard.writeText(value);setNotice(message)}catch{setError("Clipboard unavailable. Select and copy the text manually.")}}
+  function linkUrl(link:ClientLink){return origin+(link.path||"/i/"+link.code)}
+  function makeLink(event:FormEvent){event.preventDefault();void run(async()=>{const data=await adminFetch("/api/admin/links","POST",{label:label.trim()});setLinks(current=>[data.link,...current]);setLabel("");setCopiedUrl(linkUrl(data.link));setNotice("Client link created. Copy it when you are ready.")})}
+  function download(kind:"json"|"txt"){if(!detail)return;void run(async()=>{const response=await fetch("/api/admin/sessions/"+encodeURIComponent(detail.session.id)+"/export?format="+kind,{credentials:"include",cache:"no-store"});if(!response.ok)throw new AdminError("Export failed. Try again.",response.status);const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="IMPRINT_"+detail.session.id+"."+kind;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);setNotice("Download started.")})}
+  function removeSession(){if(!detail||!window.confirm("Permanently delete this interview and its answers? This cannot be undone."))return;void run(async()=>{await adminFetch("/api/admin/sessions/"+encodeURIComponent(detail.session.id),"DELETE");setDetail(null);applyData(await loadData());setNotice("Interview deleted.")})}
+  const finished=sessions.filter(s=>stateOf(s)==="done").length;
+  const filtered=sessions.filter(s=>(filter==="all"||stateOf(s)===filter)&&[s.name,s.email,s.linkLabel].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
+  const banner=error?<div className="studio-banner error" role="alert">{error}</div>:notice?<div className="studio-banner" role="status">{notice}</div>:null;
+  if(!authed)return <main className="studio-login"><div className="studio-login-art"><div className="wordmark">imprint.</div><div className="studio-art-title">Make<br/>your <em>mark.</em></div><p className="studio-art-caption">The place where discovery becomes direction.</p></div><div className="studio-login-form-area"><form className="studio-login-form studio-enter" onSubmit={login}><span className="studio-kicker">IMPRINT / Studio access</span><h1>{checking?"Opening the studio…":"Welcome back."}</h1><p>Sign in to manage discovery interviews, client links and review drafts.</p>{!checking&&<><label>Studio key<input type="password" value={key} onChange={e=>setKey(e.target.value)} autoComplete="current-password" placeholder="Enter your private key" required/></label><button className="primary studio-action" disabled={busy||!key.trim()}>{busy?"Signing in…":"Enter studio"}<Icon name="arrow"/></button></>}{banner}<a className="studio-return" href="/">Return to client discovery</a></form></div></main>;
+  const navItems: {id:Page;label:string;icon:IconName}[]=[{id:"interviews",label:"Interviews",icon:"grid"},{id:"links",label:"Client links",icon:"link"},{id:"system",label:"System",icon:"activity"}];
+  return <div className="studio-app">
+    <aside className="studio-rail"><div className="studio-brand"><span className="wordmark">imprint.</span><small>Studio workspace</small></div><nav aria-label="Studio navigation"><div className="studio-nav-label">Workspace</div>{navItems.map(item=><button key={item.id} type="button" className={page===item.id?"active":""} aria-current={page===item.id?"page":undefined} disabled={busy} onClick={()=>navigate(item.id)}><Icon name={item.icon}/>{item.label}</button>)}</nav><div className="studio-rail-foot"><div className="studio-environment"><span className="studio-dot"/>Staging workspace</div><button className="studio-logout" disabled={busy} onClick={logout}><Icon name="logout"/>Sign out</button></div></aside>
+    <main className="studio-main" aria-busy={busy}><div className="studio-top"><div className="studio-crumb"><span>Studio</span><span>/</span><strong>{detail?"Interview":navItems.find(item=>item.id===page)?.label}</strong></div><div className="studio-top-actions"><a className="studio-action" href="/" target="_blank" rel="noreferrer">Open discovery <Icon name="arrow"/></a><button className="studio-action" onClick={refresh} disabled={busy}><Icon name="refresh"/>{busy?"Working…":"Refresh"}</button><button className="studio-action studio-mobile-logout" onClick={logout} disabled={busy} aria-label="Sign out"><Icon name="logout"/></button></div></div>
+    <div className="studio-content"><div tabIndex={-1} ref={screenStart} className="screen-start" aria-label="Start of workspace view"/>{banner}
+      {page==="interviews"&&!detail&&<section className="studio-enter" key="interviews"><div className="studio-heading"><div><span className="studio-kicker">Discovery / Workspace</span><h1>Discovery interviews</h1><p>Follow your clients from their first answer to the review draft.</p></div><button className="studio-action accent" disabled={busy} onClick={()=>navigate("links")}><Icon name="plus"/>Create client link</button></div>
+        <div className="studio-metrics"><Metric label="Total interviews" value={sessions.length} note="Latest available records" icon="file"/><Metric label="In progress" value={sessions.length-finished} note="Includes not started" icon="clock"/><Metric label="Discovery finished" value={finished} note="Not final brand approval" icon="check"/></div>
+        <div className="studio-card"><div className="studio-card-head"><div><h2>All interviews</h2><p>Search and open any discovery record.</p></div><span className="studio-note">{filtered.length} shown</span></div><div className="studio-toolbar"><label className="studio-search"><Icon name="search"/><input value={search} onChange={e=>setSearch(e.target.value)} aria-label="Search interviews" placeholder="Search client or project"/></label><select aria-label="Filter by status" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All statuses</option><option value="active">In progress</option><option value="new">Not started</option><option value="done">Discovery finished</option></select></div>
+        {filtered.length===0?<Empty title={sessions.length?"No matching interviews":"No interviews yet"} body={sessions.length?"Try another search or status.":"Create a client link to begin your first discovery."}/>:<table className="studio-table"><thead><tr><th>Client / Project</th><th>Status</th><th>Progress</th><th>Started</th><th><span className="sr-only">Open</span></th></tr></thead><tbody>{filtered.map(s=><tr key={s.id}><td><div className="studio-client"><span className="studio-avatar">{initials(clientName(s))}</span><div className="studio-client-info"><button className="studio-client-button" disabled={busy} onClick={()=>openSession(s.id)}>{clientName(s)}</button><small>{s.email||s.linkLabel||"No email supplied"}</small></div></div></td><td><Status session={s}/></td><td><Meter session={s}/></td><td>{dateLabel(s.startedAt)}</td><td><button className="studio-action" disabled={busy} onClick={()=>openSession(s.id)} aria-label={"Open "+clientName(s)}><Icon name="arrow"/></button></td></tr>)}</tbody></table>}
+        <div className="studio-table-foot">Showing {filtered.length} of {sessions.length} loaded records · Up to 200 recent interviews</div></div></section>}
+      {page==="interviews"&&detail&&<section className="studio-enter" key={detail.session.id}><button className="studio-action" disabled={busy} onClick={()=>navigate("interviews")}><Icon name="back"/>All interviews</button><div className="studio-heading" style={{marginTop:22}}><div><span className="studio-kicker">Client discovery / {detail.session.mode==="voice"?"Voice":"Written"}</span><h1>{clientName(detail.session)}</h1><p>{detail.session.email||"No email supplied"} · Started {dateLabel(detail.session.startedAt)}</p></div><Status session={detail.session}/></div><div className="studio-inline"><button className="studio-action primary" disabled={busy} onClick={()=>download("json")}><Icon name="download"/>Export JSON</button><button className="studio-action" disabled={busy} onClick={()=>download("txt")}><Icon name="download"/>Download text</button><button className="studio-action" disabled={busy} onClick={()=>void copy(detail.text,"Answers copied.")}><Icon name="copy"/>Copy text</button></div><div className="studio-tabs" aria-label="Interview sections">{([["overview","Overview"],["answers","Answers ("+detail.record.answers.length+")"],["review","Review draft"],["files","Files ("+detail.files.length+")"]] as [Tab,string][]).map(([id,label])=><button key={id} className={tab===id?"active":""} aria-pressed={tab===id} onClick={()=>setTab(id)}>{label}</button>)}</div>
+        {tab==="overview"&&<div className="studio-enter"><div className="studio-grid"><div className="studio-card"><div className="studio-card-head"><h2>Brand status</h2></div><div className="studio-card-body"><p className="studio-note">{detail.record.brand_status.startingFromScratch?"Starting from scratch":"Existing brand assets"}</p><div className="studio-list" style={{marginTop:16}}>{detail.record.brand_status.assets.map(asset=><div className="studio-list-row" key={asset.label}><div><strong>{asset.label}</strong>{asset.detail&&<small>{asset.detail}</small>}</div><span className="studio-state new">{asset.exists?(asset.approved?"Approved":asset.disposition||"To review"):"Not in place"}</span></div>)}</div></div></div><div className="studio-card"><div className="studio-card-head"><h2>Proposed route</h2></div><div className="studio-card-body"><div className="studio-list">{detail.record.proposed_route.map((step,i)=><div className="studio-list-row" key={i}><strong>{String(i+1).padStart(2,"0")} / {step.label}</strong></div>)}</div><p className="studio-note">{detail.record.route_note}</p></div></div></div>
+          <div className="studio-grid"><div className="studio-card"><div className="studio-card-head"><h2>Discovery details</h2></div><div className="studio-card-body studio-list"><div className="studio-list-row"><strong>Question progress</strong><Meter session={detail.session}/></div><div className="studio-list-row"><strong>Creative freedom</strong><small>{detail.record.creative_freedom||"Not chosen"}</small></div><div className="studio-list-row"><strong>Extraction source</strong><small>{detail.session.extractionSource||"rules"}</small></div>{detail.session.llmError&&<div className="studio-answer-extra">Last provider error: {detail.session.llmError}</div>}<div className="studio-list-row"><strong>Identity notes</strong><small>{detail.record.identity||"None supplied"}</small></div><div className="studio-list-row"><strong>Scope notes</strong><small>{detail.record.scope||"None supplied"}</small></div></div></div><div className="studio-card"><div className="studio-card-head"><h2>Research notes</h2></div><div className="studio-card-body">{detail.record.research_flags.length===0?<p>No research flags recorded.</p>:detail.record.research_flags.map((flag,i)=><div className="studio-list-row" key={i}><div><strong>{flag.topic}</strong><small>{flag.note}</small></div></div>)}{detail.record.suggestions.map((item,i)=><p className="studio-answer-extra" key={i}>Unconfirmed suggestion: {item.text}</p>)}</div></div></div>
+          <div className="studio-danger"><div><strong>Delete interview</strong><p>This removes the session and its stored answers.</p></div><button disabled={busy} onClick={removeSession}>Delete session</button></div></div>}
+        {tab==="answers"&&<div className="studio-card studio-enter"><div className="studio-card-head"><div><h2>Discovery answers</h2><p>Submitted responses, skips and follow-ups. Not an approved brief.</p></div></div>{detail.record.answers.map(item=><article className="studio-answer" key={item.id}><div className="studio-answer-meta"><span>QUESTION {String(item.id).padStart(2,"0")}</span><span>· {item.source}</span></div><h3>{item.question}</h3><p className="studio-answer-text">{item.answer||item.skip_reason||"No answer yet"}</p>{item.sub_answers&&(item.sub_answers.price||item.sub_answers.channel)&&<p className="studio-note">Price: {item.sub_answers.price||"—"} · Channel: {item.sub_answers.channel||"—"}</p>}{item.follow_ups.map((follow,i)=><div key={i} className="studio-answer-extra">Follow-up: {follow.prompt}<p className="studio-answer-text">{follow.answer}</p></div>)}{item.extracted_fields.length>0&&<p className="studio-note">Extracted: {item.extracted_fields.map(field=>field.label+" "+Math.round(field.confidence*100)+"%").join(" · ")}</p>}{item.missing_fields.length>0&&<p className="studio-note">Still thin: {item.missing_fields.join(", ")}</p>}</article>)}</div>}
+        {tab==="review"&&<div className="studio-card studio-enter"><div className="studio-card-head"><div><h2>Review draft</h2><p>Original wording and review wording remain separate. Not final approval.</p></div>{detail.record.review_draft&&<span className="studio-state new">{detail.record.review_draft.items.filter(item=>item.status==="confirmed").length}/{detail.record.review_draft.items.length} confirmed</span>}</div>{!detail.record.review_draft?<Empty title="No draft available" body="Review wording will appear here when available."/>:<>{detail.record.review_draft.stale&&<div className="studio-card-body"><div className="studio-banner error">Source answers changed. Verify this draft against the latest evidence.</div></div>}{detail.record.review_draft.items.length===0&&<Empty title="No review items yet" body="Client answers will populate this view."/>}{detail.record.review_draft.items.map(item=><article className="studio-answer" key={item.key}><div className="studio-answer-meta"><span className={"studio-state "+(item.status==="confirmed"?"done":"new")}>{item.status==="confirmed"?"Confirmed in draft":"Pending"}</span></div><h3>{item.question}</h3><div className="studio-review-pair"><div><small>Original submission</small><p className="studio-answer-text">{item.original}</p></div><div><small>Review wording</small><p className="studio-answer-text">{item.reviewed}</p></div></div></article>)}{detail.record.review_draft.gaps.length>0&&<div className="studio-answer"><h3>Questions to clarify</h3><ul>{detail.record.review_draft.gaps.map((gap,i)=><li key={i}>{gap}</li>)}</ul></div>}</>}</div>}
+        {tab==="files"&&<div className="studio-card studio-enter"><div className="studio-card-head"><h2>Client files</h2></div>{detail.files.length===0?<Empty title="No files attached" body="Client uploads will appear here."/>:<div className="studio-card-body studio-list">{detail.files.map(file=><div className="studio-list-row" key={file.id}><div><strong>{file.filename||file.kind}</strong><small>{file.mime} · {file.assetKey||file.kind}</small></div><a className="studio-action" href={"/api/admin/files/"+encodeURIComponent(file.id)}><Icon name="download"/>Download</a></div>)}</div>}</div>}
+      </section>}
+      {page==="links"&&<section className="studio-enter" key="links"><div className="studio-heading"><div><span className="studio-kicker">Discovery / Invitations</span><h1>Client links</h1><p>Give each project a named discovery link so you can identify its interview later.</p></div></div><div className="studio-card" style={{marginBottom:16}}><div className="studio-card-head"><h2>Create a link</h2></div><div className="studio-card-body"><form onSubmit={makeLink} className="studio-link-form"><input value={label} onChange={e=>setLabel(e.target.value)} placeholder="Client or project label" aria-label="Client or project label" maxLength={120}/><button className="studio-action primary" disabled={busy}><Icon name="plus"/>Create link</button></form>{copiedUrl&&<div className="studio-answer-extra"><span className="studio-link-url">{copiedUrl}</span><button className="studio-action" type="button" onClick={()=>void copy(copiedUrl,"Link copied.")}><Icon name="copy"/>Copy link</button></div>}</div></div><div className="studio-card"><div className="studio-card-head"><div><h2>Created links</h2><p>{links.length} loaded invitations</p></div></div>{links.length===0?<Empty icon="link" title="No client links yet" body="Create a named invitation above."/>:<div className="studio-card-body studio-list">{links.map(link=><div className="studio-list-row" key={link.code}><div><strong>{link.label||"Untitled link"}</strong><span className="studio-link-url">{linkUrl(link)}</span></div><button className="studio-action" disabled={busy} onClick={()=>void copy(linkUrl(link),"Link copied.")}><Icon name="copy"/>Copy</button></div>)}</div>}</div></section>}
+      {page==="system"&&<section className="studio-enter" key="system"><div className="studio-heading"><div><span className="studio-kicker">Workspace / Configuration</span><h1>System status</h1><p>Configuration and the latest recorded extraction. This is not a continuous health monitor.</p></div></div><div className="studio-grid"><div className="studio-card"><div className="studio-card-head"><h2>Configuration</h2></div><div className="studio-card-body studio-list"><div className="studio-list-row"><strong>Admin access</strong><span className="studio-state done">Signed in</span></div><div className="studio-list-row"><strong>AI provider</strong><span className={"studio-state "+(config?.llm?"done":"new")}>{config?.llm?"Configured":"Not configured"}</span></div><div className="studio-list-row"><strong>Environment</strong><small>Staging workspace</small></div></div></div><div className="studio-card"><div className="studio-card-head"><h2>Latest extraction</h2></div><div className="studio-card-body studio-list"><div className="studio-list-row"><strong>Source</strong><small>{diagnostic?.extractionSource||"None recorded"}</small></div><div className="studio-list-row"><strong>Interview</strong><small>{diagnostic?.name||"—"}</small></div><div className="studio-list-row"><strong>Model error</strong><small>{diagnostic?.llmError||"None recorded"}</small></div></div></div></div></section>}
+    </div></main>
+  </div>
 }
