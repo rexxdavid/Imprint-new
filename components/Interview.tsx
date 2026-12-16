@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { reviewMatches, type ReviewItem } from "../src/lib/review";
 import { PRICE_PLACEHOLDER, CHANNEL_PLACEHOLDER, STATUS_PLACEHOLDERS } from "../src/lib/questions";
 import { ASSET_DEFS, STATUS_HEADING, STATUS_SUB, emptyStatus, proposeRoute, type AssetKey, type BrandStatus, type Disposition } from "../src/lib/status";
@@ -93,6 +93,14 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   const speakAfter = useRef(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const statusSaving = useRef<Promise<unknown>>(Promise.resolve());
+  const screenStart = useRef<HTMLDivElement>(null);
+  // Navigation identity, not the entire view: autosaves, voice toggles and review edits must not move the viewport.
+  const navigationKey = view ? JSON.stringify([view.id, view.phase, view.prompt?.phase, view.prompt?.questionId, view.prompt?.subKey, view.prompt?.ask]) : "home";
+  useLayoutEffect(() => {
+    setShowAll(false);
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    if (navigationKey !== "home") screenStart.current?.focus({ preventScroll: true });
+  }, [navigationKey]);
 
   useEffect(() => {
     setMethodNote(methodLabel());
@@ -319,7 +327,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
 
   const route = proposeRoute(draft);
   const history = view?.history ?? [];
-  const visible = showAll ? history : history.slice(-3);
+  const visible = showAll ? history : [];
 
   return (
     <>
@@ -330,9 +338,10 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
         </div>
         <div className="tag">Brand discovery / 01</div>
       </header>
-      <main className="shell">
+      <main className="shell interview-shell">
+        <div ref={screenStart} tabIndex={-1} className="screen-start" aria-label="Start of current interview step" />
         {!view && (
-          <section>
+          <section className="interview-enter">
             <div className="eyebrow">A little hello from IMPRINT</div>
             <h1>Let's have a chat about your brand.</h1>
             <p className="intro">First I'll ask what your brand already has, so we don't start from scratch. Then about 20 easy questions, one at a time, a bit like a conversation over coffee. It takes about 15 minutes, and there are no wrong answers.</p>
@@ -359,7 +368,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
         )}
 
         {view?.phase === "status" && (
-          <section className="panel">
+          <section className="panel interview-enter">
             <div className="eyebrow">Before the questions</div>
             <Bubble text={STATUS_HEADING} />
             <Bubble text={STATUS_SUB} />
@@ -403,7 +412,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
         )}
 
         {view && view.phase !== "status" && view.prompt && (
-          <div className="layout">
+          <div className="layout interview-enter">
             <aside className="sidebar">
               <div className="aside-label"><strong>Our chat so far</strong><span>{view.progress.done} / {view.progress.total}</span></div>
               <div className="progress"><i style={{ width: `${(view.progress.done / view.progress.total) * 100}%` }} /></div>
@@ -418,8 +427,8 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
                 <button className="small pill" disabled={inputLocked} onClick={() => void switchMode()}>{view.mode === "voice" ? "Switch to typing" : "Switch to voice"}</button>
               </div>
               <div className="thread" role="log">
-                {history.length > 3 && !showAll && <button className="small pill earlier" onClick={() => setShowAll(true)}>Show earlier conversation ({history.length - 3})</button>}
-                {visible.length === history.length && <Bubble text={INTRO} />}
+                {history.length > 0 && <button type="button" className="small pill earlier" aria-expanded={showAll} onClick={() => setShowAll(value => !value)}>{showAll ? "Hide earlier conversation" : `Show earlier conversation (${history.length})`}</button>}
+                {(showAll || history.length === 0) && <Bubble text={INTRO} />}
                 {visible.map((item) => (
                   <div key={item.questionId}>
                     {item.lead && <Bubble text={item.lead} />}
@@ -433,6 +442,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
                     ))}
                   </div>
                 ))}
+                <div key={navigationKey} className="current-prompt">
                 {view.prompt.phase !== "review" && (
                   <>
                     {view.prompt.lead && <Bubble text={view.prompt.lead} />}
@@ -446,6 +456,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
                   </>
                 )}
                 {view.prompt.aside && <Bubble text={view.prompt.aside} />}
+                </div>
                 {line === "Ava is typing" && <p className="typing">Ava is typing</p>}
                 {view.prompt.guide && view.prompt.phase !== "review" && (
                   <details className="guide">
@@ -587,7 +598,7 @@ function Review({ view, token, onView, onLine }: { view: View; token: string; on
     onLine("Download started. Your consultant can also read this from their side.");
   }
   return (
-    <div className="composer">
+    <div className="composer review-composer">
       <div className="review-notes">
         <label>Any existing name, logo or identity notes?<textarea value={identity} onChange={(event) => setIdentity(event.target.value)}  /></label>
         <label>Anything about scope, or who decides?<textarea value={scope} onChange={(event) => setScope(event.target.value)}  /></label>
