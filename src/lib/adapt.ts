@@ -436,7 +436,7 @@ export function derive(input: {
       return;
     }
     const intelligent = input.realtimeClarification ? localInterviewClarification(real, answers, followups) : null;
-    const follow = intelligent ?? followupText(questionId, rowsFor(answers, questionId).map((row) => row.answer).join(" "), coverage, all);
+    const follow = intelligent ?? followupText(questionId, (input.realtimeClarification ? rowsFor(answers, questionId).map((row) => row.answer) : [real.answer, ...rowsFor(answers, questionId).map((row) => row.answer)]).join(" "), coverage, all);
     if (follow && (intelligent || (!hasFollow(questionId, real.subKey) && !hasFollow(questionId, "")))) {
       prompt = withSpoken({
         phase: "followup",
