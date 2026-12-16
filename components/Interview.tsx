@@ -54,6 +54,7 @@ type View = {
 };
 
 const STORE = "imprint-discovery-v146";
+const inviteStore = (code:string) => code ? STORE + ":invite:" + code : STORE;
 
 function bubbles(prompt: { lead?: string; ask?: string; aside?: string; playIntro?: boolean }, withIntro: boolean): string[] {
   return [withIntro && prompt.playIntro ? INTRO : "", prompt.lead ?? "", prompt.ask ?? "", prompt.aside ?? ""].filter((line) => line.trim());
@@ -75,6 +76,8 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [homeNote, setHomeNote] = useState("");
+  const [checkingResume,setCheckingResume]=useState(true);
+  const startLock=useRef(false);
   const [draft, setDraft] = useState<BrandStatus>(emptyStatus());
   const [text, setText] = useState("");
   const [price, setPrice] = useState("");
@@ -120,11 +123,11 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
 
   useEffect(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(STORE) || "null") as { token?: string; linkCode?: string } | null;
-      if (saved?.token && (saved.linkCode || "") === linkCode) setToken(saved.token);
+      const saved = JSON.parse(localStorage.getItem(inviteStore(linkCode)) || localStorage.getItem(STORE) || "null") as { token?: string; linkCode?: string } | null;
+      setToken(saved?.token && (saved.linkCode || "") === linkCode ? saved.token : "");
     } catch {
-      /* ignore a broken draft */
-    }
+      setToken("");
+    } finally {setCheckingResume(false);}
   }, [linkCode]);
 
   useEffect(() => {
@@ -136,10 +139,12 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
 
   function remember(next: string) {
     setToken(next);
-    localStorage.setItem(STORE, JSON.stringify({ token: next, linkCode }));
+    try { localStorage.setItem(inviteStore(linkCode), JSON.stringify({ token: next, linkCode })); } catch { setHomeNote("This browser could not save a resume credential. Keep this interview open."); }
   }
 
   async function begin(mode: "write" | "voice") {
+    if(startLock.current || checkingResume || (linkCode && token)) return;
+    startLock.current=true;
     setBusy(true);
     setHomeNote("");
     try {
@@ -155,6 +160,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
     } catch (error) {
       setHomeNote(error instanceof Error ? error.message : "Could not start.");
     } finally {
+      startLock.current=false;
       setBusy(false);
     }
   }
@@ -339,47 +345,49 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
 
   return (
     <>
-      <header>
+      <header className="client-header">
         <div>
           <div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>
           <div className="tag">Make your mark</div>
         </div>
-        <div className="tag">Brand discovery / 01</div>
+        <div className="client-header-right"><span className="tag">Private discovery</span><span className="client-stage">{!view?"01 / Welcome":view.phase==="status"?"02 / Brand assets":view.prompt?.phase==="review"?"04 / Review":"03 / Interview"}</span></div>
       </header>
       <main className="shell interview-shell">
         <div ref={screenStart} tabIndex={-1} className="screen-start" aria-label="Start of current interview step" />
         {!view && (
-          <section className="interview-enter">
-            <div className="eyebrow">A little hello from IMPRINT</div>
-            <h1>Let's have a chat about your brand.</h1>
-            <p className="intro">First I'll ask what your brand already has, so we don't start from scratch. Then about 20 easy questions, one at a time, a bit like a conversation over coffee. It takes about 15 minutes, and there are no wrong answers.</p>
-            <ul className="facts">
-              <li>Starts from what you have</li>
-              <li>About 20 questions</li>
-              <li>About 15 minutes</li>
-              <li>Skip anything you like</li>
-            </ul>
-            <div className="review-notes" style={{ marginTop: 22 }}>
-              <label>Your name, if you'd like us to have it<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Optional" /></label>
-              <label>Email, optional<input value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Optional" inputMode="email" /></label>
+          <section className="client-welcome interview-enter">
+            <div className="client-welcome-hero">
+              <div className="client-hero-top"><span>IMPRINT / DISCOVERY</span><span>01—04</span></div>
+              <div><div className="client-hero-mark"><ImprintMark decorative/></div><h1>Make your<br/>mark<span>.</span></h1><p>Every distinctive brand begins with understanding what makes it yours.</p></div>
+              <div className="client-hero-bottom"><span>Brand assets</span><span>Interview</span><span>Review</span></div>
             </div>
-            <div className="modes">
-              <button className="mode" disabled={busy} onClick={() => void begin("write")}><span className="num">01 / TYPE</span><strong>I'll type my answers ↗</strong><span>Chat at your own pace. You can still use the microphone later.</span></button>
-              <button className="mode voice" disabled={busy} onClick={() => void begin("voice")}><span className="num">02 / VOICE</span><strong>Let's talk it through ↗</strong><span>Ava reads aloud. You can answer by speaking, edit what she hears, and type any time.</span></button>
+            <div className="client-welcome-form">
+              <div className="eyebrow">{linkCode?"Your personal invitation":"Brand discovery"}</div>
+              <h2>Let's talk about<br/>your brand.</h2>
+              <p className="client-intro">Meet Ava, your discovery guide. We'll explore what you have, what you need and where you want to go.</p>
+              <div className="client-facts"><span>About 15 minutes</span><span>20 question slots</span><span>Save as you go</span></div>
+              {checkingResume?<p role="status">Checking for a saved interview…</p>:token&&linkCode?<div className="client-resume"><h3>Your interview is saved.</h3><p>Continue where you left off. This invitation is for one interview only.</p><button className="primary" disabled={busy} onClick={()=>void resume()}>Resume saved interview →</button></div>:<>
+              {token&&<button className="client-resume-link" disabled={busy} onClick={()=>void resume()}>Resume saved interview →</button>}
+              <div className="client-details">
+                <label>Your name <small>Optional</small><input value={name} maxLength={200} onChange={e=>setName(e.target.value)} placeholder="Your name" autoComplete="name"/></label>
+                <label>Email <small>Optional</small><input type="email" value={email} maxLength={200} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email"/></label>
+              </div>
+              <div className="client-mode-label">Choose how to begin</div>
+              <div className="client-modes">
+                <button className="mode" disabled={busy} onClick={()=>void begin("write")}><span className="num">01 / TYPE</span><strong>Write with Ava <span>↗</span></strong><span>Answer at your own pace.</span></button>
+                <button className="mode voice" disabled={busy} onClick={()=>void begin("voice")}><span className="num">02 / VOICE</span><strong>Speak with Ava <span>↗</span></strong><span>Hear questions and speak or type.</span></button>
+              </div>
+              </>}
+              {linkCode&&<p className="client-invite-note">One invitation, one interview. Return using this browser to resume; the link alone does not unlock saved answers.</p>}
+              <details className="client-privacy"><summary>How your answers are used</summary><p>Your submitted text is saved for your IMPRINT consultant. You can download a copy. Please don't include secrets you wouldn't want stored. Browser speech services may process your voice; local recording is temporary and not uploaded. When Ava adapts a question, submitted words may be processed by Google Gemini or OpenRouter.</p></details>
+              <p className="status" role="status">{homeNote}</p>
             </div>
-            <div className="notice">Your submitted text is saved as you go, so your Imprint consultant can read them. You can also download a copy. Please don't include secrets you wouldn't want stored. You can type every answer, and speak when your browser allows the microphone. Browser speech services may process your voice; local recording is temporary and not uploaded. When Ava adapts a question, the words you send may be read by AI services (Google Gemini or OpenRouter).</div>
-            <div className="actions">
-              {token && <button className="small" onClick={() => void resume()}>Resume saved interview</button>}
-            </div>
-            <p className="status" aria-live="polite">{homeNote}</p>
           </section>
         )}
 
         {view?.phase === "status" && (
-          <section className="panel interview-enter">
-            <div className="eyebrow">Before the questions</div>
-            <Bubble text={STATUS_HEADING} />
-            <Bubble text={STATUS_SUB} />
+          <section className="panel client-assets interview-enter">
+            <div className="client-step-heading"><div><div className="eyebrow">02 / Before the questions</div><h2>{STATUS_HEADING}</h2><p>{STATUS_SUB}</p></div><div className="client-step-number" aria-hidden="true">02</div></div>
             {view.linkLabel && <p>This conversation is labelled {view.linkLabel}.</p>}
             <div className="asset-grid">
               {ASSET_DEFS.map((item) => {
@@ -425,9 +433,9 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
         {view && view.phase !== "status" && view.prompt && (
           <div className="layout interview-enter">
             <aside className="sidebar">
-              <div className="aside-label"><strong>Our chat so far</strong><span>{view.progress.done} / {view.progress.total}</span></div>
+              <div className="client-side-title">Your discovery</div><div className="aside-label"><strong>Question progress</strong><span>{view.progress.done} / {view.progress.total}</span></div>
               <div className="progress"><i style={{ width: `${(view.progress.done / view.progress.total) * 100}%` }} /></div>
-              <p className="muted mobilehide">No perfect answers needed. A rough answer is fine.</p>
+              <ol className="client-journey mobilehide"><li className="finished">01 <span>Welcome</span></li><li className="finished">02 <span>Brand assets</span></li><li className={view.prompt.phase==="review"?"finished":"current"}>03 <span>Interview</span></li><li className={view.prompt.phase==="review"?"current":""}>04 <span>Review</span></li></ol><p className="muted mobilehide">No perfect answers needed. A rough answer is fine.</p>
             </aside>
             <section className="panel chat" aria-label="Conversation">
               <div className="chat-head">
@@ -457,7 +465,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
                 {view.prompt.phase !== "review" && (
                   <>
                     {view.prompt.lead && <Bubble text={view.prompt.lead} />}
-                    {view.prompt.ask && <Bubble text={view.prompt.ask} hint={view.prompt.hint} strong />}
+                    {view.prompt.ask && <div className="client-active-question"><div className="client-ava"><ImprintMark decorative/><span>Ava / IMPRINT</span></div><h2>{view.prompt.ask}</h2>{view.prompt.hint&&<p>{view.prompt.hint}</p>}</div>}
                   </>
                 )}
                 {view.prompt.phase === "review" && (
@@ -527,7 +535,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
           </div>
         )}
       </main>
-      <footer>IMPRINT · Client discovery · Your answers are saved for your consultant as you go.</footer>
+      <footer className="client-footer"><span>IMPRINT / Brand discovery</span><span>Your submitted answers are saved for your consultant.</span></footer>
     </>
   );
 
