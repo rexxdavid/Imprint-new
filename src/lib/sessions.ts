@@ -170,6 +170,10 @@ async function persist(row: SessionRow, derived: Derived, llmUsed: boolean) {
   );
 }
 
+export class InvitationUnavailable extends Error {
+  constructor(){super("This invitation has already been used or is invalid. Resume on the original browser, or contact your IMPRINT consultant for a new link.");}
+}
+
 export async function createSession(input: { name: string; email: string; mode: Mode; linkCode?: string }, visitor: Visitor | string = "test") {
   const who = asVisitor(visitor);
   if (!who.trusted) console.error("session-create has no platform client address; using the global hourly cap");
@@ -183,12 +187,18 @@ export async function createSession(input: { name: string; email: string; mode: 
   if (input.linkCode) {
     const links = await sql<{ id: string }>("select id from links where code = $1", [input.linkCode.slice(0, 40)]);
     linkId = links[0]?.id ?? null;
+    if (!linkId) throw new InvitationUnavailable();
   }
+  try {
   await sql(
     `insert into sessions (id, resume_token_hash, link_id, respondent_name, respondent_email, mode, phase, brand_status, proposed_route)
      values ($1, $2, $3, $4, $5, $6, 'status', $7::jsonb, $8::jsonb)`,
     [id, sha256(token), linkId, input.name.slice(0, 200), input.email.slice(0, 200), input.mode, JSON.stringify(emptyStatus()), JSON.stringify(proposeRoute(emptyStatus()))],
   );
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("IMPRINT_INVITATION_UNAVAILABLE")) throw new InvitationUnavailable();
+    throw error;
+  }
   return { token, view: await getSession(token) };
 }
 
