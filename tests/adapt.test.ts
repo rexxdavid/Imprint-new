@@ -145,5 +145,5 @@ test("scratch still asks what the new name should cover", () => {
   answers.push(answer(10, "Affordable.", "price"), answer(10, "Markets.", "channel"));
   const view = derive({ answers, followups: [], freedom: "", mode: "write", status });
   assert.equal(view.prompt.questionId, 15);
-  assert.match(view.prompt.ask, /We'll create a new name/);
+  assert.equal(view.prompt.ask, "What are we naming: your business, a product, or something else?");
 });
