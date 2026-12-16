@@ -7,6 +7,8 @@ create table discovery_continuations (
  access_expires_at timestamptz,
  claimed_at timestamptz,
  questions jsonb not null,
+ turns jsonb not null default '[]',
+ revision integer not null default 0,
  evidence_hash text not null,
  created_at timestamptz not null default now()
 );
