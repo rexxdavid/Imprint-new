@@ -8,9 +8,9 @@ import type { SavedAnswer, Followup } from "./adapt";
 type Turn = Attempt & { questionId:number; question:string; source:"typed"|"voice"|"voice + edited"|"deferred" };
 type Row = { revision:number; evidence_hash:string; assessment:Gap[]; turns:Turn[]; provider:string; state:string };
 type Context = { id:string; hash:string; evidence:Evidence[] };
-async function context(token:string):Promise<Context|null>{
+async function context(token:string,byId=false):Promise<Context|null>{
   const [s]=await sql<{id:string;phase:string;followups:Followup[];brand_status:unknown;identity_notes:string;scope_notes:string;creative_freedom:string}>(
-    "select id,phase,followups,brand_status,identity_notes,scope_notes,creative_freedom from sessions where resume_token_hash=$1",[sha256(token)]);
+    "select id,phase,followups,brand_status,identity_notes,scope_notes,creative_freedom from sessions where "+(byId?"id":"resume_token_hash")+"=$1",[byId?token:sha256(token)]);
   if(!s||s.phase!=="review")return null;
   const answers=await sql<SavedAnswer>('select question_id as "questionId",sub_key as "subKey",answer,source,presented_lead as "presentedLead",presented_ask as "presentedAsk" from answers where session_id=$1 order by question_id,sub_key',[s.id]);
   const evidence=followupEvidence(answers);
@@ -65,5 +65,5 @@ export async function changeFollowupSession(token:string,body:Record<string,unkn
  return getFollowupSession(token);
 }
 export async function followupExport(id:string){
- const row=await read(id);return row?{...row,approved:false}:null;
+ const row=await read(id);if(!row)return null;const c=await context(id,true);return {...row,stale:!c||c.hash!==row.evidence_hash,approved:false};
 }
