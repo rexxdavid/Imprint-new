@@ -1,4 +1,6 @@
 import { continuationRecord } from "./continuation";
+import { readInterviewState, pendingFor, consumeInterviewQuestion } from "./interview-state";
+import { interviewPrompt } from "./interview-intelligence";
 import { followupExport } from "./followup-session";
 import { randomBytes, randomUUID } from "node:crypto";
 import { derive, type Coverage, type Derived, type Followup, type Mode, type SavedAnswer } from "./adapt";
@@ -114,12 +116,13 @@ function deriveFor(row: SessionRow, answers: SavedAnswer[], boost?: Coverage): D
 
 export type PublicView = ReturnType<typeof present>;
 
-function present(row: SessionRow, answers: SavedAnswer[], files: FileMeta[], derived: Derived | null) {
+function present(row: SessionRow, answers: SavedAnswer[], files: FileMeta[], derived: Derived | null, interviewRevision: number | null = null) {
   const status = normalizeStatus(row.brand_status);
   const route = derived ? proposeRoute(status, { alsoNaming: derived.alsoNaming }) : proposeRoute(status);
   const phase = row.phase === "status" ? "status" : derived?.prompt.phase ?? "question";
   return {
     id: row.id,
+    interviewRevision,
     phase,
     mode: modeOf(row.mode),
     followupEnabled: process.env.IMPRINT_ENABLE_FOLLOWUP === "1",
@@ -210,8 +213,14 @@ export async function getSession(token: string) {
   const row = await loadRow(token);
   if (!row) return null;
   const answers = await loadAnswers(row.id);
-  const derived = row.phase === "status" ? null : deriveFor(row, answers);
-  return present(row, answers, await fileMeta(row.id), derived);
+  let derived = row.phase === "status" ? null : deriveFor(row, answers);
+  let revision:number|null=null;
+  if(derived && process.env.IMPRINT_REALTIME_SEMANTIC==="1"){
+    const state=await readInterviewState(row.id);
+    const pending=pendingFor(state,answers,asJson<Followup[]>(row.followups,[]));
+    if(state&&pending){derived={...derived,prompt:interviewPrompt(derived.prompt,pending.gap,pending.subKey)};revision=state.revision;}
+  }
+  return present(row, answers, await fileMeta(row.id), derived,revision);
 }
 
 export async function updateProfile(token: string, input: { name?: string; email?: string; identity?: string; scope?: string; mode?: string }) {
@@ -255,6 +264,20 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
   if (!row || row.phase === "status") return null;
   const answers = await loadAnswers(row.id);
   let derived = deriveFor(row, answers);
+  if(process.env.IMPRINT_REALTIME_SEMANTIC==="1"){
+    const state=await readInterviewState(row.id);
+    const history=asJson<Followup[]>(row.followups,[]);
+    const pending=pendingFor(state,answers,history);
+    if(state&&pending){
+      if(body.replace===true||typeof body.choice==="string")return null;
+      if(!await consumeInterviewQuestion(row.id,state,answers,history,body))return null;
+      const fresh=await loadRow(token);
+      if(!fresh)return null;
+      await persist(fresh,deriveFor(fresh,await loadAnswers(fresh.id)),false);
+      return getSession(token);
+    }
+  }
+  if(body.revision!==undefined&&body.revision!==null)return null;
   const prompt = derived.prompt;
 
   if (typeof body.choice === "string") {
