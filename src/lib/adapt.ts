@@ -203,14 +203,14 @@ function followupText(q: number, answer: string, coverage: Coverage, all: string
   if (q === 4 || q === 16 || q === 18) return null;
   if (q === 9) {
     if (unknownCompetitors(answer)) return null;
-    if (w < 4) return "Any names, even rough ones? If you're not sure, say so and Imprint will research the field.";
+    if (w < 4) return "Any names come to mind? If not, we can look into it.";
     return null;
   }
   if (q === 3 && w > 0 && w < 4) {
-    return "If you'd like, add a little relevant background. If you'd rather not, say so and we'll leave it.";
+    return "Is there anything else you'd like me to know about you?";
   }
   if (q === 6 && (w < 5 || /^(people|everyone|anyone|customers?|all ages|everybody)\.?$/i.test(answer.trim()))) {
-    return "That's completely fine. You might picture an age group, a neighbourhood, or a kind of business. Is there anyone you can see buying this? If not, we can leave it.";
+    return "Can you picture someone buying from you? It's fine if you're not sure.";
   }
   if (q === 12 && w < 8) {
     const found = ["calm", "bold", "warm", "honest", "playful", "elegant", "modern", "local", "simple", "quiet", "sharp", "kind"].filter((word) =>
@@ -221,16 +221,16 @@ function followupText(q: number, answer: string, coverage: Coverage, all: string
     return `If you had to choose three words for how your brand comes across, what would they be? ${offer} is only a starting point. Use it, change it, or give me three of your own.`;
   }
   if (q === 13 && w < 10 && !/\b(happy|confident|cared|calm|proud|safe|excited|welcome|trusted|special|ease|relaxed|joy|seen|respected|unhurried|before)\b/i.test(answer)) {
-    return "Before they buy, how do you want that experience to feel? A word or two is enough.";
+    return "How should people feel before they buy?";
   }
   if (q === 5) {
     const launch = coverage.launch?.confidence ?? 0;
     const reach = coverage.reach?.confidence ?? 0;
-    if (launch >= 0.8 && reach < 0.55) return "How far would you eventually love it to reach?";
+    if (launch >= 0.8 && reach < 0.55) return "Where else would you love to sell one day?";
     if (reach >= 0.8 && launch < 0.55) return "Where will the brand start?";
   }
-  if (q === 1 && w < 5) return "What do you sell or do, and who is it for? A rough answer is perfect.";
-  if (!question.optional && w < 3) return "Tell me a little more, even if it's rough. Or say not sure yet.";
+  if (q === 1 && w < 5) return "What do you sell or do, and who is it for?";
+  if (!question.optional && w < 3) return "Can you tell me a little more? It's fine if you're not sure.";
   return null;
 }
 
@@ -240,23 +240,23 @@ function q15Script(status: BrandStatus): { ask: string; hint: string } {
   const base = questionById(15);
   if (wantsNewName(status)) {
     return {
-      ask: "We'll create a new name. What should it cover: the whole business, one product, a collection, or something else?",
+      ask: "What are we naming: your business, a product, or something else?",
       hint: "If you're not sure yet, say so. We'll still keep going.",
     };
   }
   if (name.disposition === "keep") {
     return {
       ask: detail
-        ? `We'll keep ${detail}. Do you also need a name for a product, a collection, or anything else?`
-        : "We'll keep your brand name. Do you also need a name for a product, a collection, or anything else?",
+        ? `We'll keep ${detail}. Do you need any other names, perhaps for a product or collection?`
+        : "We'll keep your brand name. Do you need any other names, perhaps for a product or collection?",
       hint: "If this name is the only one you need, say so and we'll leave the naming questions.",
     };
   }
   if (name.disposition === "refine") {
     return {
       ask: detail
-        ? `You'd like to refine ${detail}. Are we renaming the whole brand, or shaping a product or collection around it?`
-        : "You'd like to refine the name you have. Are we working on the whole brand, a product, or a collection?",
+        ? `You'd like to refine ${detail}. Is that for the whole business, a product, or a collection?`
+        : "You want to change your name a little. What are we naming?",
       hint: base.hint,
     };
   }
@@ -265,10 +265,10 @@ function q15Script(status: BrandStatus): { ask: string; hint: string } {
 
 function q6Ask(all: string): string {
   if (/\b(both|as well as|two kinds|another group|and also)\b/i.test(all)) {
-    return "You might be speaking to more than one kind of customer. Who are they, and which matters most right now?";
+    return "Who are your different customers, and who comes first?";
   }
   if (/\b(b2b|businesses|companies|hotels|restaurants|retailers|wholesale|corporate|clients)\b/i.test(all)) {
-    return "Who is the ideal client for your brand? If you serve more than one kind of business or person, describe each.";
+    return "What kind of people or businesses do you want to work with?";
   }
   return questionById(6).ask;
 }
@@ -443,7 +443,7 @@ export function derive(input: {
         questionId,
         subKey: real.subKey,
         chapter: CHAPTERS.find((item) => questionId >= item.start && questionId <= item.end)?.name ?? "",
-        lead: "One more, only if it's useful.",
+        lead: "Just one more thing.",
         ask: follow,
         hint: questionById(questionId).hint,
         steps: [{ say: follow }],
@@ -477,7 +477,7 @@ export function derive(input: {
       return questionPrompt(6, "", null, ask, question.hint, ask === question.ask ? question.clip : null, "text");
     }
     if (questionId === 5 && covered("launch", 0.8) && !covered("reach", 0.55)) {
-      return questionPrompt(5, "", null, "How far would you eventually love it to reach?", question.hint, null, "text");
+      return questionPrompt(5, "", null, "Where else would you love to sell one day?", question.hint, null, "text");
     }
     if (questionId === 5 && covered("reach", 0.8) && !covered("launch", 0.55)) {
       return questionPrompt(5, "", null, "Where will your brand start?", question.hint, null, "text");
@@ -500,10 +500,10 @@ export function derive(input: {
       questionId: 19,
       subKey: "freedom",
       chapter: "Naming",
-      lead: "One last thing about naming.",
-      ask: "How much creative freedom should Imprint have with the name?",
-      hint: "This sits beside the style you described. It doesn't limit you to the examples in the question.",
-      steps: [{ say: "One last thing about naming. How much creative freedom should Imprint have with the name?" }],
+      lead: "A quick one about your name.",
+      ask: "How free should we be with your name ideas?",
+      hint: "You can give us your own ideas too.",
+      steps: [{ say: "A quick one about your name. How free should we be with your name ideas?" }],
       guide: null,
       choices: [...FREEDOM_CHOICES],
       input: "choice",
