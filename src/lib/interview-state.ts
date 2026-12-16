@@ -32,3 +32,27 @@ export async function claimInterviewRevision(id:string,revision:number):Promise<
  const rows=await sql("insert into discovery_interview_receipts(session_id,revision) select $1,$2 where exists(select 1 from discovery_interview_state where session_id=$1 and revision=$2) on conflict do nothing returning revision",[id,revision]);
  return rows.length===1;
 }
+
+// Consume a pending question and append its answer in one SQL statement.
+// Caller supplies the authenticated session id and the exact state and history it displayed.
+export async function consumeInterviewQuestion(id:string,state:InterviewState,answers:SavedAnswer[],history:Followup[],body:Record<string,unknown>):Promise<boolean>{
+ const pending=pendingFor(state,answers,history);
+ if(!pending||!pending.gap.question||body.revision!==state.revision||body.questionId!==pending.questionId||body.subKey!==pending.subKey)return false;
+ const deferred=body.defer===true;
+ const answer=typeof body.text==="string"?body.text:"";
+ if(answer.length>8000||(!deferred&&!answer.trim()))return false;
+ const source=deferred?"deferred":body.source==="voice"?"voice":body.source==="voice + edited"?"voice + edited":"typed";
+ const turn:Followup={questionId:pending.questionId,subKey:pending.subKey,prompt:pending.gap.question,answer:deferred?"":answer,source};
+ const next=[...history,turn];
+ const rows=await sql(`with consumed as (
+ update discovery_interview_state set revision=revision+1,pending=null,evidence_hash=$4,assessment='[]'::jsonb,updated_at=now()
+ where session_id=$1 and revision=$2 and evidence_hash=$3 and pending is not null
+ and exists(select 1 from sessions where id=$1 and followups=$5::jsonb)
+ returning session_id
+ ), saved as (
+ update sessions set followups=$6::jsonb,updated_at=now()
+ where id in (select session_id from consumed) returning id
+ ) insert into discovery_interview_receipts(session_id,revision)
+ select id,$2 from saved returning revision`,[id,state.revision,state.evidence_hash,evidenceHash(answers,next),JSON.stringify(history),JSON.stringify(next)]);
+ return rows.length===1;
+}
