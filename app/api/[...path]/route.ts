@@ -9,6 +9,7 @@ import {
   latestExtraction,
   createLink,
   createSession,
+  InvitationUnavailable,
   exportForToken,
   getSession,
   getReview,
@@ -44,7 +45,8 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       email: clipText(body?.email, 200),
       mode,
       linkCode: clipText(body?.linkCode, 40),
-    }, visitor);
+    }, visitor).catch(error => { if(error instanceof InvitationUnavailable) return "invitation-unavailable" as const; throw error; });
+    if (created === "invitation-unavailable") return json({ error: "This invitation has already been used or is invalid. Resume on the original browser, or ask your IMPRINT consultant for a new link." }, 409);
     if (!created) return json({ error: "Please wait a few minutes and start again." }, 429);
     const headers = new Headers();
     headers.append("set-cookie", cookie("imprint_resume", created.token, request, 60 * 60 * 24 * 30));
