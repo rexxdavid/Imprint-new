@@ -32,3 +32,28 @@ textarea::placeholder,input::placeholder{color:#8a8c80;opacity:1}
 .hint{display:block;margin:6px 0 0;color:var(--muted);font-size:14px}
 .typing{margin:8px 0 0 46px;color:var(--muted);font-size:13px;font-style:italic}
 @media(max-width:720px){.asset-grid{grid-template-columns:1fr}.thread{min-height:0}.voicebox{padding:12px 14px}.voicebox label span{font-size:12px}.panel.chat > .status,.voicebox .status{padding:12px 14px}}
+
+/* V189 — navigation and motion. No scroll resets during typing, autosave or voice toggles. */
+html:has(.interview-shell){scroll-behavior:auto;overflow-anchor:none}
+.screen-start{height:0;width:0;outline:none!important;pointer-events:none}
+.interview-shell .interview-enter{animation:interview-enter .34s cubic-bezier(.2,.75,.25,1) both}
+.interview-shell .current-prompt{display:grid;gap:12px;animation:interview-question .28s cubic-bezier(.2,.75,.25,1) both}
+.interview-shell .current-prompt .msg{animation:none;margin:0}
+.interview-shell .current-prompt .msg.ai{max-width:min(700px,100%)}
+.interview-shell .thread{min-height:0;padding-top:28px;padding-bottom:24px}
+.interview-shell .thread .earlier{align-self:flex-start;margin-bottom:6px;font-size:12px;background:transparent}
+.interview-shell .review-composer{position:relative;bottom:auto;z-index:1}
+.interview-shell button{transition:background-color .2s,border-color .2s,box-shadow .2s,transform .18s}
+.interview-shell button:active:not(:disabled){transform:translateY(1px)}
+.interview-shell .mode{transition:transform .24s cubic-bezier(.2,.75,.25,1),border-color .2s,box-shadow .24s}
+@media(hover:hover){.interview-shell .mode:hover:not(:disabled){transform:translateY(-4px);box-shadow:0 12px 24px rgba(34,36,30,.08)}}
+.interview-shell .progress i{transition:width .45s cubic-bezier(.2,.75,.25,1)}
+.interview-shell .choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}
+.interview-shell .choices button{text-align:left}
+.interview-shell .asset-grid .asset{width:100%}
+.interview-shell .asset-grid .asset.on{box-shadow:inset 0 0 0 1px #9abf40}
+.interview-shell .footer-actions{margin-top:16px}
+@keyframes interview-enter{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes interview-question{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+@media(max-width:720px){.interview-shell .thread{padding-top:18px;padding-bottom:18px}.interview-shell .composer{position:relative;bottom:auto}.interview-shell .sidebar{padding-bottom:12px}.interview-shell .current-prompt .msg.ai{max-width:100%}.interview-shell .choices{grid-template-columns:1fr}.interview-shell .chat-head{gap:8px}}
+@media(prefers-reduced-motion:reduce){.interview-shell *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
