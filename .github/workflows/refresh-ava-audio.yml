@@ -2,7 +2,7 @@ name: IMPRINT refresh Ava audio
 on:
   push:
     branches: [feature/integrated-discovery-e229]
-    paths: ['.github/workflows/refresh-ava-audio.yml']
+    paths: ['.github/workflows/refresh-ava-audio.yml', 'src/lib/questions.ts', 'src/lib/voice-lines.ts']
   workflow_dispatch:
 permissions:
   contents: write
