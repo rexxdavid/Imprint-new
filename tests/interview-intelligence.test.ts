@@ -24,3 +24,22 @@ test("memory excludes deferred replies and raw voice transcripts",()=>{
  const result=interviewEvidence([{...answer,rawTranscript:"private raw audio text"}],[{questionId:6,subKey:"",prompt:"Q",answer:"skip",source:"deferred"},{questionId:6,subKey:"",prompt:"Q",answer:"Office workers",source:"voice"}]);
  assert.equal(result.length,2);assert.equal(result[1].text,"Office workers");assert.ok(!JSON.stringify(result).includes("private raw"));
 });
+
+import {derive} from "../src/lib/adapt";
+import {localInterviewClarification} from "../src/lib/interview-intelligence";
+test("offline clarification distinguishes vague differentiation and refuses deferred answers",()=>{
+ const a={...answer,questionId:8,answer:"Quality"};
+ assert.match(localInterviewClarification(a,[a],[])??"",/customer actually notice/);
+ assert.equal(localInterviewClarification({...a,source:"deferred"},[a],[]),null);
+ assert.equal(localInterviewClarification(a,[a],[{questionId:8,subKey:"",prompt:"Earlier question",answer:"Not sure",source:"typed"}]),null);
+});
+test("original interview derives the same contextual clarification for both modes on reload",()=>{
+ const rows:SavedAnswer[]=[1,2,3,4,5,6,7,8].map(questionId=>({...answer,questionId,source:questionId===8?"typed":"deferred",answer:questionId===8?"Quality":""}));
+ for(const mode of ["voice","write"] as const){
+  const input={answers:rows,followups:[],freedom:"",mode,realtimeClarification:true};
+  const first=derive(input).prompt;const reload=derive(input).prompt;
+  assert.equal(first.phase,"followup");assert.equal(first.questionId,8);
+  assert.match(first.ask,/customer actually notice/);assert.deepEqual(reload,first);
+  assert.notEqual(derive({...input,followups:[{questionId:8,subKey:"",prompt:first.ask,answer:"We provide a two year repair service",source:"typed"}]}).prompt.questionId,8);
+ }
+});
