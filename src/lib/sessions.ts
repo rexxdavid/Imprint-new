@@ -1,5 +1,5 @@
 import { continuationRecord } from "./continuation";
-import { readInterviewState, pendingFor, consumeInterviewQuestion, saveInterviewProposal, evidenceHash } from "./interview-state";
+import { readInterviewState, pendingFor, consumeInterviewQuestion, saveInterviewProposal, evidenceHash, discoveryHandover } from "./interview-state";
 import { interviewPrompt, interviewEvidence } from "./interview-intelligence";
 import { followupExport } from "./followup-session";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -418,6 +418,9 @@ export async function exportForToken(token: string) {
     derived,
     answers,
   });
+  record.discovery_semantic_handover = discoveryHandover(await readInterviewState(row.id),answers,asJson<Followup[]>(row.followups,[]));
+  record.discovery_repeat_history = await sql("select s.id,s.started_at,s.completed_at,s.phase from sessions s join links l on l.id=s.link_id where l.repeat_of_session_id=$1 order by s.started_at desc",[row.id]);
+  record.discovery_repeat_parent = (await sql<{repeat_of_session_id:string|null}>("select repeat_of_session_id from links where id=$1",[row.link_id]))[0]?.repeat_of_session_id??null;
   record.discovery_followup = await followupExport(row.id);
   record.discovery_continuation = await continuationRecord(row.id);
   record.consolidated_review_status = "unapproved evidence; consultant review required";
@@ -611,4 +614,13 @@ async function assessOriginalInterview(token:string,questionId:number,subKey:str
  const fresh=await loadRow(token);
  if(!fresh||!semanticAllowed(fresh)||evidenceHash(await loadAnswers(fresh.id),asJson<Followup[]>(fresh.followups,[]))!==hash)return;
  await saveInterviewProposal(row.id,state?.revision??0,answers,history,current,{fields:result.gaps});
+}
+
+export async function createRepeatInterview(id:string,label:string){
+ const [parent]=await sql<{id:string;phase:string}>("select id,phase from sessions where id=$1",[id]);
+ if(!parent||parent.phase!=="review")return null;
+ const linkId=randomUUID(),code=randomBytes(18).toString("hex");
+ const safeLabel=label.trim().slice(0,120)||"Repeat discovery interview";
+ const inserted=await sql("insert into links(id,code,label,repeat_of_session_id) select $1,$2,$3,id from sessions where id=$4 and phase='review' returning id",[linkId,code,safeLabel,id]);
+ return inserted.length?{id:linkId,code,label:safeLabel,path:"/i/"+code}:null;
 }
