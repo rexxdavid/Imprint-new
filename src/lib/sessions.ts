@@ -307,7 +307,7 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
   const latest = source === "deferred" ? "" : text || String(body.price ?? "") + " " + String(body.channel ?? "");
   const who = asVisitor(visitor);
   const calls = Number(row.llm_calls ?? 0);
-  const llmAllowed = Boolean(latest.trim()) && who.trusted && calls < 24 && (await allow(`llm-calls:${who.id}`, 60, 60 * 60 * 1000));
+  const llmAllowed = process.env.IMPRINT_ENABLE_CLIENT_AI === "1" && Boolean(latest.trim()) && who.trusted && calls < 24 && (await allow(`llm-calls:${who.id}`, 60, 60 * 60 * 1000));
   if (!who.trusted) console.error(`extraction ${row.id} skipped: no platform client address`);
   const extracted = llmAllowed
     ? await extractDetailed(latest, questionId)
