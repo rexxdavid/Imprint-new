@@ -1,3 +1,4 @@
+import { geminiKey, openRouterKey } from "../../../src/lib/llm";
 import { adminSessionValid, loginAdmin, logoutAdmin, openAdminSession, signAdminSession } from "../../../src/lib/auth";
 import { adminCookie, assertSameOrigin, clientToken, clipText, cookie, json, readCookie, readJson, visitorKey } from "../../../src/lib/http";
 import {
@@ -129,7 +130,7 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     if (request.method === "GET" && key === "admin/diagnostic") return json(await latestExtraction());
     if (request.method === "GET" && key === "admin/config") {
       return json({
-        llm: Boolean(process.env.IMPRINT_LLM_API_KEY?.trim()),
+        llm: Boolean(geminiKey() || openRouterKey()),
         adminConfigured: Boolean(process.env.IMPRINT_ADMIN_KEY?.trim()),
       });
     }
