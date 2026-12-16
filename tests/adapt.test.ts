@@ -75,7 +75,7 @@ test("voice splits price and place, and writing can send both", () => {
   const voice = derive({ answers: base, followups: [], freedom: "", mode: "voice" });
   assert.equal(voice.prompt.questionId, 10);
   assert.equal(voice.prompt.subKey, "price");
-  assert.match(voice.prompt.ask, /affordable, high-end/);
+  assert.equal(voice.prompt.ask, "Would your prices be low, high, or somewhere in between?");
   const channel = derive({ answers: [...base, answer(10, "Middle of the market.", "price")], followups: [], freedom: "", mode: "voice" });
   assert.equal(channel.prompt.subKey, "channel");
   const write = derive({ answers: base, followups: [], freedom: "", mode: "write" });
