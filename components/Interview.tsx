@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ImprintMark } from "./ImprintMark";
 import { ColourFields, FontFields, UploadFields } from "./AssetFields";
 import { reviewMatches, type ReviewItem } from "../src/lib/review";
 import { PRICE_PLACEHOLDER, CHANNEL_PLACEHOLDER, STATUS_PLACEHOLDERS } from "../src/lib/questions";
@@ -340,7 +341,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
     <>
       <header>
         <div>
-          <div className="wordmark">imprint.</div>
+          <div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>
           <div className="tag">Make your mark</div>
         </div>
         <div className="tag">Brand discovery / 01</div>
@@ -544,7 +545,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
 function Bubble({ text, hint, strong }: { text: string; hint?: string; strong?: boolean }) {
   return (
     <div className="msg ai">
-      <div className="av" aria-hidden="true">i.</div>
+      <ImprintMark decorative/>
       <div>
         <div className={`bub ${strong ? "q" : ""}`}>{text}</div>
         {hint && <p className="hint">{hint}</p>}
