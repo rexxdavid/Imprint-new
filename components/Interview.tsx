@@ -489,7 +489,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
                   <summary>Voice settings</summary>
                   {view.mode === "voice" && <label><input type="checkbox" checked={voiceOn} disabled={recording || transcribing || busy} onChange={(event) => { setVoiceOn(event.target.checked); if (event.target.checked && view.prompt) void playSpoken(bubbles(view.prompt, true), setLine); else stopSpeaking(); }} /> Let Ava read aloud automatically.</label>}
                   <p>Speech captions may use your browser's speech service. Audio is temporary and is not uploaded by this version. Local speech models may be downloaded. You can always type.</p>
-                  {inputMethod() === "webspeech" && <button type="button" className="small" onClick={() => void listen(true)} disabled={inputLocked}>Record instead</button>}
+                  {view.prompt.input === "text" && inputMethod() === "webspeech" && <button type="button" className="small" onClick={() => void listen(true)} disabled={inputLocked}>Record instead</button>}
                 </details>}
               </div>
               {avaSpeaking && view.prompt.input === "choice" && <button type="button" onClick={()=>{stopSpeaking();setLine("Audio skipped by you.");}}>Skip audio</button>}
@@ -498,7 +498,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
                   {view.prompt.input !== "choice" && (
                     <div className="voice-controls">
                       {avaSpeaking ? <button type="button" onClick={()=>{stopSpeaking();setLine("Audio skipped by you.");}}>Skip audio</button> : <button type="button" disabled={inputLocked} onClick={() => view.prompt && void playSpoken(bubbles(view.prompt, true), setLine)}>▶ Hear it again</button>}
-                      {recording || transcribing ? <button type="button" className="accent" onClick={() => void stopListen()} disabled={!micReady || transcribing}>{transcribing?"Transcribing…":micReady?"Stop recording":"Starting mic…"}</button> : <button type="button" className="accent" onClick={() => void listen(false)} disabled={inputLocked || inputMethod() === "typing"}>● Speak my answer</button>}
+                      {recording || transcribing ? <button type="button" className="accent" onClick={() => void stopListen()} disabled={!micReady || transcribing}>{transcribing?"Transcribing…":micReady?"Stop recording":"Starting mic…"}</button> : <button type="button" className="accent" onClick={() => { if(view.prompt?.input === "split10"){ if(price.trim() || channel.trim()){setLine("Send or clear these drafts before switching to voice.");return;} void switchMode(); } else void listen(false); }} disabled={inputLocked || inputMethod() === "typing"}>{view.prompt.input === "split10"?"● Switch to voice to answer":"● Speak my answer"}</button>}
                       {(recording || transcribing) && <button type="button" className="voice-cancel" onClick={cancelListen}>Cancel mic</button>}
                     </div>
                   )}
