@@ -1,3 +1,6 @@
+import {assessDiscoveryFollowups} from "./llm";
+import {followupEvidence,type Evidence} from "./followup";
+import type {SavedAnswer} from "./adapt";
 import {randomBytes} from "node:crypto";
 import {sql} from "./db";
 import {sha256} from "./http";
@@ -50,4 +53,19 @@ export async function answerContinuation(token:string,body:Record<string,unknown
 }
 export async function continuationRecord(id:string){
  const [r]=await sql("select questions,turns,revision,created_at,claimed_at,expires_at,access_expires_at from discovery_continuations where session_id=$1",[id]);return r??null;
+}
+
+export async function proposeContinuation(id:string){
+ const hash=await sourceHash(id);if(!hash)return null;
+ const rows=await sql<SavedAnswer>('select question_id as "questionId",sub_key as "subKey",answer,source,presented_lead as "presentedLead",presented_ask as "presentedAsk" from answers where session_id=$1 order by question_id,sub_key',[id]);
+ const evidence:Evidence[]=followupEvidence(rows);
+ const [prior]=await sql<{followups:{questionId:number;subKey:string;answer:string;source?:string}[]}>("select followups from sessions where id=$1",[id]);
+ for(const [i,f] of (prior?.followups??[]).entries())if(f.answer.trim()&&f.source!=="deferred")evidence.push({id:"prior:"+i,questionId:f.questionId,subKey:f.subKey,text:f.answer,source:f.source??"typed"});
+ const result=await assessDiscoveryFollowups(evidence);
+ if(await sourceHash(id)!==hash)return null;
+ return {gaps:result.gaps,provider:result.provider,evidenceHash:hash,approved:false};
+}
+export async function revokeContinuation(id:string){
+ await sql("update discovery_continuations set expires_at=now(),access_expires_at=now() where session_id=$1",[id]);
+ return continuationRecord(id);
 }
