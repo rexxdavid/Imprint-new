@@ -2,7 +2,7 @@ name: IMPRINT cloud image
 on:
   push:
     branches: [feature/integrated-discovery-e229]
-    paths: ['deploy/**', '.dockerignore', 'package.json', 'package-lock.json', '.github/workflows/cloud-image.yml']
+    paths-ignore: ['**/*.md']
   workflow_dispatch:
 permissions:
   contents: read
