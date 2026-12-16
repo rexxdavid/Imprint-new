@@ -199,26 +199,86 @@ export const QUESTIONS: QuestionDef[] = [
 ];
 
 export const LEAD: [string, string][] = [
-  ["Great, let's begin!", "I'll start with the basics."],
-  ["Thanks.", "Let's stay with your brand for a moment."],
-  ["Okay, thank you.", "Now let's turn to you for a bit."],
-  ["Lovely.", "Let's stay with you a little longer."],
-  ["Thanks for sharing.", "One more about where your brand is headed."],
-  ["Thank you, that's the foundations done.", "Now let's talk about the people you're doing this for."],
-  ["Okay, thanks.", "Let's stay with your customers a little longer."],
-  ["Lovely.", "Now, a question about what makes you stand out."],
-  ["Thanks.", "Let's look at the other brands around yours for a moment."],
-  ["Okay.", "Now a practical question about price and where people buy."],
-  ["That's the people part done.", "Now for the fun bit: your brand's personality."],
-  ["Thank you.", "Let's look at your brand's personality from another angle."],
-  ["Lovely.", "This one's about the feeling behind it all."],
-  ["Thanks for that.", "Let's look a little further ahead."],
-  ["That's the personality part done.", "Now we're at the final stretch: names!"],
-  ["Okay, thank you.", "Let's get into some ideas."],
-  ["Lovely.", "Let's talk about some inspiration."],
-  ["Thanks.", "This one's about where the name comes from."],
-  ["Okay.", "Nearly there. Two to go."],
-  ["Thank you.", "Last one, I promise."],
+  [
+    "",
+    "Let's get to know your business."
+  ],
+  [
+    "",
+    ""
+  ],
+  [
+    "",
+    "Now a little about you."
+  ],
+  [
+    "",
+    ""
+  ],
+  [
+    "",
+    ""
+  ],
+  [
+    "",
+    "Let's talk about your customers."
+  ],
+  [
+    "",
+    ""
+  ],
+  [
+    "",
+    ""
+  ],
+  [
+    "",
+    ""
+  ],
+  [
+    "",
+    "Now, money and shopping."
+  ],
+  [
+    "",
+    "Here's the fun part."
+  ],
+  [
+    "",
+    ""
+  ],
+  [
+    "",
+    ""
+  ],
+  [
+    "",
+    ""
+  ],
+  [
+    "",
+    "Time to talk names."
+  ],
+  [
+    "",
+    ""
+  ],
+  [
+    "",
+    ""
+  ],
+  [
+    "",
+    ""
+  ],
+  [
+    "",
+    "Nearly there."
+  ],
+  [
+    "",
+    ""
+  ]
 ];
 
 export const SKIP_REPLIES = [
@@ -458,9 +518,9 @@ export function standardLead(id: number, previousAnswer: string): { text: string
   const [ack, line] = LEAD[index];
   const skipAt = SKIP_KEYS.indexOf(previousAnswer.trim());
   if (id > 1 && skipAt >= 0) {
-    return { text: `${SKIP_REPLIES[skipAt]} ${line}`.trim(), clips: [`s${skipAt}`, `l${index}`] };
+    return { text: `${SKIP_REPLIES[skipAt]} ${line}`.trim(), clips: [] };
   }
-  return { text: `${ack} ${line}`.trim(), clips: [`a${index}`, `l${index}`] };
+  return { text: `${ack} ${line}`.trim(), clips: [] };
 }
 
 export function chapterFor(id: number): { name: string; index: number } {
