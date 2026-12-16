@@ -11,6 +11,7 @@ import {
   deleteOwnSession,
   latestExtraction,
   createLink,
+  createRepeatInterview,
   createSession,
   InvitationUnavailable,
   exportForToken,
@@ -192,6 +193,13 @@ async function handle(request: Request, path: string[]): Promise<Response> {
         const body=await readJson(request),link=await createContinuation(continuationMatch[1],body?.questions,body?.evidenceHash,body?.adaptive===true&&process.env.IMPRINT_ENABLE_CLIENT_AI==="1");
         return link?json({link}):json({error:"Invalid questions, changed discovery evidence, incomplete discovery or existing invitation."},409);
       }
+    }
+    const repeatMatch=key.match(/^admin\/sessions\/([^/]+)\/repeat$/);
+    if(repeatMatch&&request.method==="POST"){
+      if(!await allow("admin-repeat:"+repeatMatch[1],6,3600000))return json({error:"Repeat invitation limit reached."},429);
+      const body=await readJson(request);
+      const link=await createRepeatInterview(repeatMatch[1],clipText(body?.label,120));
+      return link?json({link}):json({error:"A completed interview is required."},409);
     }
     const sessionMatch = key.match(/^admin\/sessions\/([^/]+)$/);
     if (request.method === "DELETE" && sessionMatch) {
