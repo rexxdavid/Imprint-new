@@ -2,9 +2,9 @@ FROM node:22-bookworm-slim AS build
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --onnxruntime-node-install-cuda=skip
 COPY . .
-RUN npm run build && npm prune --omit=dev
+RUN npm run build && npm prune --omit=dev --onnxruntime-node-install-cuda=skip
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 IMPRINT_REQUIRE_DATABASE=1 IMPRINT_ENABLE_CLIENT_AI=0 IMPRINT_REALTIME_SEMANTIC=0 IMPRINT_SEMANTIC_PROVIDER_CLEARED=0 PORT=3000
