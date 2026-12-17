@@ -149,7 +149,8 @@ export function interpretNaming(text: string, status: BrandStatus): { locked: bo
   const lockedPhrase = /\b(already (have|has) (a |the )?name|name is (already )?(locked|decided|approved|final)|keeping (the|our) name|not naming|don't need a name|do not need a name|no naming)\b/.test(t);
   const no = /^(no|nope|nothing|none)\b/.test(t);
   if (nameIsKept(status) && product && !nothingElse) return { locked: false, scope: "product", alsoNaming: true };
-  if (nameIsKept(status) && (isSkip(text) || no || nothingElse || !product)) return { locked: true, scope: "none", alsoNaming: false };
+  if (nameIsKept(status) && (no || nothingElse || lockedPhrase) && !product) return { locked: true, scope: "none", alsoNaming: false };
+  if (nameIsKept(status) && !product) return { locked: false, scope: "unconfirmed", alsoNaming: false };
   if (lockedPhrase && !product) return { locked: true, scope: "none", alsoNaming: false };
   if (product) return { locked: false, scope: /\bcollection\b/.test(t) ? "collection" : "product", alsoNaming: nameIsKept(status) };
   if (isSkip(text)) return { locked: false, scope: "", alsoNaming: false };
