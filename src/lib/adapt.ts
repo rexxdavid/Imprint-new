@@ -31,6 +31,7 @@ export type SavedAnswer = {
 };
 
 export type Followup = {
+  evidenceProposal?: import("./followup").Gap;
   questionId: number;
   subKey: string;
   prompt: string;

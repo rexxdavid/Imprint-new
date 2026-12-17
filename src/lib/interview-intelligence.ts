@@ -60,6 +60,7 @@ export function liveDecisionGap(raw:unknown,evidence:Evidence[],current:SavedAns
  if(!Array.isArray(evidenceIds)||!evidenceIds.includes(currentId)||new Set(evidenceIds).size!==evidenceIds.length||evidenceIds.some(id=>!evidence.some(e=>e.id===id)))return null;
  const spans=claims===undefined?[]:validateClaimSpans(claims,evidence,evidenceIds);
  if(!spans)return null;
+ if(status==="contradictory"&&spans.length&&new Set(spans.map(c=>c.evidenceId)).size<2)return null;
  if(status==="contradictory"&&(evidenceIds.length<2||!evidenceIds.some(id=>id!==currentId&&evidence.some(e=>e.id===id&&samePart(q,fieldPart(field),e.questionId,e.subKey)))))return null;
  if(q===10&&current.questionId===10&&status!=="contradictory"&&current.subKey!==fieldPart(field))return null;
  if(q!==current.questionId&&(status!=="contradictory"||!evidence.some(e=>e.questionId===q&&e.id!==currentId)))return null;
@@ -85,7 +86,7 @@ export function validateLiveDecisionShape(raw:unknown,evidence:Evidence[],curren
  const q=TOPICS[field as keyof typeof TOPICS];
  const spans=(g as Partial<Gap>).claims;
  if(spans!==undefined&&!validateClaimSpans(spans,evidence,evidenceIds))return false;
- if(status==="contradictory"&&!evidenceIds.some(id=>id!==currentId&&evidence.some(e=>e.id===id&&e.questionId===q)))return false;
+ if(status==="contradictory"&&!evidenceIds.some(id=>id!==currentId&&evidence.some(e=>e.id===id&&samePart(q,fieldPart(field),e.questionId,e.subKey))))return false;
  if(q!==latest.questionId&&status!=="contradictory")return false;
  if(q===10&&latest.questionId===10&&status!=="contradictory"&&latest.subKey!==(field==="price"?"price":"channel"))return false;
  if(typeof question!=="string"||!question.trim()||question.length>220||question.trim().split(/\s+/).length>25||!question.trim().endsWith("?")||(question.match(/\?/g)||[]).length!==1)return false;

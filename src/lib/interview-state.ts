@@ -1,4 +1,5 @@
 import {sql} from "./db";
+import {liveEvidenceRecord} from "./live-evidence-record";
 import {fieldReadiness,readinessSummary} from "./evidence-readiness";
 import {sha256} from "./http";
 import {interviewEvidence,selectInterviewGap,liveDecisionGap} from "./interview-intelligence";
@@ -43,7 +44,7 @@ export async function consumeInterviewQuestion(id:string,state:InterviewState,an
  const answer=typeof body.text==="string"?body.text:"";
  if(answer.length>8000||(!deferred&&!answer.trim()))return false;
  const source=deferred?"deferred":body.source==="voice"?"voice":body.source==="voice + edited"?"voice + edited":"typed";
- const turn:Followup={questionId:pending.questionId,subKey:pending.subKey,prompt:pending.gap.question,answer:deferred?"":answer,source,rawTranscript:source.includes("voice")&&typeof body.rawTranscript==="string"?body.rawTranscript.slice(0,8000):""};
+ const turn:Followup={questionId:pending.questionId,subKey:pending.subKey,prompt:pending.gap.question,answer:deferred?"":answer,source,rawTranscript:source.includes("voice")&&typeof body.rawTranscript==="string"?body.rawTranscript.slice(0,8000):"",evidenceProposal:pending.gap};
  const next=[...history,turn];
  const rows=await sql(`with consumed as (
  update discovery_interview_state set revision=revision+1,pending=null,evidence_hash=$4,assessment='[]'::jsonb,updated_at=now()
@@ -62,7 +63,7 @@ export function discoveryHandover(state:InterviewState|null,answers:SavedAnswer[
  const fresh=!!state&&state.evidence_hash===evidenceHash(answers,history);
  const gaps=fresh?state!.assessment:[];
  const fields=fieldReadiness(answers,history,gaps,fresh);
- return {fields,deliverables:readinessSummary(fields),status:!state?"not_assessed":!fresh?"stale":gaps.length?"assessed":"assessment_required",
+ return {fields,liveEvidence:liveEvidenceRecord(answers,history),deliverables:readinessSummary(fields),status:!state?"not_assessed":!fresh?"stale":gaps.length?"assessed":"assessment_required",
  research:gaps.filter(g=>g.owner==="research").map(g=>({field:g.field,questionId:g.questionId,note:g.reason,evidenceIds:g.evidenceIds,priority:g.priority})),
  unresolved:gaps.filter(g=>g.owner==="client"&&["partial","unclear","contradictory","unknown"].includes(g.status)),
  needsConsultant:!fresh||!gaps.length||gaps.some(g=>g.blocking),approved:false as const};
