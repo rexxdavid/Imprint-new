@@ -42,7 +42,7 @@ export async function consumeInterviewQuestion(id:string,state:InterviewState,an
  const answer=typeof body.text==="string"?body.text:"";
  if(answer.length>8000||(!deferred&&!answer.trim()))return false;
  const source=deferred?"deferred":body.source==="voice"?"voice":body.source==="voice + edited"?"voice + edited":"typed";
- const turn:Followup={questionId:pending.questionId,subKey:pending.subKey,prompt:pending.gap.question,answer:deferred?"":answer,source};
+ const turn:Followup={questionId:pending.questionId,subKey:pending.subKey,prompt:pending.gap.question,answer:deferred?"":answer,source,rawTranscript:source.includes("voice")&&typeof body.rawTranscript==="string"?body.rawTranscript.slice(0,8000):""};
  const next=[...history,turn];
  const rows=await sql(`with consumed as (
  update discovery_interview_state set revision=revision+1,pending=null,evidence_hash=$4,assessment='[]'::jsonb,updated_at=now()

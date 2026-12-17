@@ -25,3 +25,20 @@ test("E321 regression: new business name is not an extra naming task",()=>{
  assert.deepEqual(interpretNaming("We need a new business name.",normalizeStatus({startingFromScratch:true})),{locked:false,scope:"business",alsoNaming:false});
  assert.equal(interpretNaming("We need a new business name.",emptyStatus()).alsoNaming,false);
 });
+
+for(const mode of ["write","voice"] as const){
+ test("E329 independent Q10 deferrals and legacy combined evidence in "+mode,()=>{
+ const base=[...early,row(6,"People aged 25 to 40 who buy candles after work."),row(7,"They need gentle scents and clear burn-time information."),row(8,"We test burn times and print results on each label."),row(9,"Not sure yet")];
+ const view=(parts:SavedAnswer[])=>derive({answers:[...base,...parts],followups:[],freedom:"",mode,realtimeClarification:false});
+ const deferred=(subKey:string)=>({...row(10,"",subKey),source:"deferred"});
+ assert.equal(view([deferred("price")]).prompt.subKey,"channel");
+ assert.equal(view([deferred("channel")]).prompt.subKey,"price");
+ assert.notEqual(view([deferred("price"),row(10,"Instagram","channel")]).prompt.questionId,10);
+ assert.ok(!view([deferred("price"),row(10,"Instagram","channel")]).resolved.includes(10));
+ assert.notEqual(view([deferred("price"),deferred("channel")]).prompt.questionId,10);
+ assert.equal(view([row(10,"Affordable")]).prompt.questionId,10);
+ assert.equal(view([row(10,"Affordable")]).prompt.subKey,"price");
+ assert.ok(!view([row(10,"Affordable")]).resolved.includes(10));
+ assert.notEqual(view([deferred("")]).prompt.questionId,10);
+ });
+}

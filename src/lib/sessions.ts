@@ -323,13 +323,14 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
     const price = typeof body.price === "string" ? body.price.slice(0, 4000) : "";
     const channel = typeof body.channel === "string" ? body.channel.slice(0, 4000) : "";
     if (body.defer === true || (!price.trim() && !channel.trim())) {
-      await upsertAnswer(row.id, 10, "", "", "deferred", prompt.lead, prompt.ask);
+      await upsertAnswer(row.id, 10, "price", "", "deferred", prompt.lead, prompt.ask);
+      await upsertAnswer(row.id, 10, "channel", "", "deferred", prompt.lead, "And where will customers buy from you?");
     } else {
       if (price.trim()) await upsertAnswer(row.id, 10, "price", price, sourceOf(body.priceSource, source), prompt.lead, prompt.ask);
       if (channel.trim()) await upsertAnswer(row.id, 10, "channel", channel, sourceOf(body.channelSource, source), prompt.lead, "And where will customers buy from you?");
     }
   } else if (source === "deferred") {
-    await upsertAnswer(row.id, questionId, questionId === 10 ? "" : subKey, "", "deferred", prompt.lead, prompt.ask);
+    await upsertAnswer(row.id, questionId, subKey, "", "deferred", prompt.lead, prompt.ask);
   } else if (!text.trim()) {
     await sql("delete from answers where session_id = $1 and question_id = $2 and sub_key = $3", [row.id, questionId, subKey]);
   } else {

@@ -497,19 +497,15 @@ export function derive(input: {
   for (const question of QUESTIONS) {
     if (prompt) break;
     if (question.id === 10) {
-      const priceDone = Boolean(realRow(answers, 10, "price"));
-      const channelDone = Boolean(realRow(answers, 10, "channel"));
+      const partDone = (part: string) => rowsFor(answers, 10, part).some(row => row.source === "deferred" || row.answer.trim() !== "");
+      const priceDone = partDone("price");
+      const channelDone = partDone("channel");
       const whole = rowsFor(answers, 10, "")[0];
-      if (whole?.source === "deferred") continue;
-      if (whole && whole.source !== "deferred" && whole.answer.trim()) {
-        resolved.push(10);
-        continue;
-      }
+      // Historical whole-question deferrals remain respected unless explicit parts exist.
+      if (whole?.source === "deferred" && !priceDone && !channelDone) continue;
+      // A legacy combined answer is preserved but cannot prove either independent part.
       if (priceDone && channelDone) {
-        if (!rowsFor(answers, 10).some((row) => row.source !== "deferred")) {
-          skips.push({ questionId: 10, reason: "Price and where people buy were already covered." });
-        }
-        resolved.push(10);
+        if (realRow(answers, 10, "price") && realRow(answers, 10, "channel")) resolved.push(10);
         continue;
       }
       if (!priceDone && !channelDone && !rowsFor(answers, 10).length) {
