@@ -78,7 +78,7 @@ test("admin sign-in rejects a wrong key and accepts the configured one", async (
   assert.equal(first?.source, "voice");
 });
 
-test("stored model fields are applied on the next read, and a session can be deleted", async () => {
+test("stored model fields cannot bypass explicit questions, and a session can be deleted", async () => {
   const created = await createSession({ name: "TEST - delete", email: "", mode: "write" });
   if (!created?.view) throw new Error("could not start");
   await saveStatus(created.token, { startingFromScratch: true }, true);
@@ -92,9 +92,9 @@ test("stored model fields are applied on the next read, and a session can be del
   ]);
   await saveAnswer(created.token, { text: "A small studio.", source: "typed" });
   const saved = await saveAnswer(created.token, { text: "Not sure yet", source: "typed" });
-  assert.ok(saved?.prompt && saved.prompt.questionId !== 3);
+  assert.equal(saved?.prompt?.questionId, 3);
   const again = await getSession(created.token);
-  assert.equal(again?.prompt?.questionId === 3, false);
+  assert.equal(again?.prompt?.questionId, 3);
   const diagnostic = await latestExtraction();
   assert.equal(diagnostic.sessionId, created.view!.id);
   assert.equal(await deleteSession(created.view!.id), true);
