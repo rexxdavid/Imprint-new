@@ -4,13 +4,13 @@ import {liveDecisionGap,interviewEvidence,interviewPrompt} from "../src/lib/inte
 import {assessLiveDecision} from "../src/lib/llm";
 import type {SavedAnswer} from "../src/lib/adapt";
 const answer=(questionId:number,answer:string):SavedAnswer=>({questionId,subKey:"",answer,source:"typed",presentedAsk:"Tell me more.",presentedLead:""});
-test("live contradiction returns an actionable question on the current turn",()=>{
+test("live contradiction is actionable immediately but attributed to the earlier target field",()=>{
  const a=[answer(1,"Our restaurant opened last year."),answer(4,"We have never opened.")];
  const e=interviewEvidence(a,[]);
  const raw={gap:{field:"offer",status:"contradictory",evidenceIds:["answer:1:","answer:4:"],question:"Have you opened the restaurant yet?"}};
  const gap=liveDecisionGap(raw,e,a[1],[],"answer:4:");
  assert.equal(gap?.question,raw.gap.question);
- assert.equal(gap?.questionId,4);
+ assert.equal(gap?.questionId,1);
  assert.equal(gap?.field,"offer");
  assert.equal(liveDecisionGap({gap:{...raw.gap,evidenceIds:["answer:4:"]}},e,a[1],[],"answer:4:"),null);
  assert.equal(liveDecisionGap({gap:{...raw.gap,status:"partial"}},e,a[1],[],"answer:4:"),null);

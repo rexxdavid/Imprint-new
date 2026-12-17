@@ -20,7 +20,8 @@ async function context(token:string,byId=false):Promise<Context|null>{
 async function read(id:string){return (await sql<Row>("select revision,evidence_hash,assessment,turns,provider,state from discovery_followup_sessions where session_id=$1",[id]))[0]??null;}
 function present(c:Context,r:Row|null){
  if(!r)return {state:"not_started",revision:0,turns:[],next:null,unresolved:[],research:[],approved:false};
- const route=nextFollowup(r.assessment,r.turns);
+ const fresh=r.evidence_hash===c.hash&&r.state!=="assessment_unavailable";
+ const route=nextFollowup(fresh?r.assessment:[],r.turns);
  return {state:r.evidence_hash!==c.hash?"stale":r.state,revision:r.revision,turns:r.turns,
  next:r.evidence_hash===c.hash&&r.state==="active"?route.next:null,unresolved:route.unresolved,research:route.research,approved:false};
 }
@@ -50,7 +51,7 @@ export async function changeFollowupSession(token:string,body:Record<string,unkn
  // Existing consent is scoped to this assessment session. No model request without it.
  if(!visitor.trusted||!(await allow("followup-session:"+c.id,12,60*60*1000))||!(await allow("followup-visitor:"+visitor.id,24,60*60*1000)))return null;
  const result=await assessDiscoveryFollowups(withTurns(c,turns));
- const assessment=result.gaps??old?.assessment??[];
+ const assessment=result.gaps??[];
  const state=!result.gaps?"assessment_unavailable":nextFollowup(assessment,turns).next?"active":"review";
  const fresh=await context(token);if(!fresh||fresh.hash!==c.hash)return null;
  const snapshot={revision:(old?.revision??0)+1,evidence_hash:c.hash,assessment,turns,provider:result.provider,state};

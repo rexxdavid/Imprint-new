@@ -3,13 +3,14 @@ import {TOPICS,validateClaimSpans,type Gap} from "./followup";
 import {interviewEvidence} from "./interview-intelligence";
 export type ResponseState="missing"|"deferred"|"unknown"|"declined"|"collected";
 const unknown=/^(not sure( yet)?|unsure|i (don['’]t|do not) know|no idea)[.!]?$/i;
-const declined=/^(prefer not to answer|skip|i (don['’]t|do not) want to answer)[.!]?$/i;
+const declined=/^(prefer not to answer|skip|i (would rather not|don['’]t want to|do not want to) (say|answer|share)( (that|this))?)[.!]?$/i;
 export function responseState(rows:{answer:string;source?:string}[]):ResponseState{
- const substantive=rows.filter(r=>r.source!=="deferred"&&r.answer.trim());
- if(substantive.some(r=>!unknown.test(r.answer.trim())&&!declined.test(r.answer.trim())))return "collected";
- if(substantive.some(r=>declined.test(r.answer.trim())))return "declined";
- if(substantive.length)return "unknown";
- return rows.some(r=>r.source==="deferred")?"deferred":"missing";
+ const latest=rows.filter(r=>r.source==="deferred"||r.answer.trim()).at(-1);
+ if(!latest)return "missing";
+ if(latest.source==="deferred")return "deferred";
+ if(declined.test(latest.answer.trim()))return "declined";
+ if(unknown.test(latest.answer.trim()))return "unknown";
+ return "collected";
 }
 const scope=(field:string,q:number,sub:string)=>q!==10||sub===(field==="price"?"price":"channel");
 export function fieldReadiness(answers:SavedAnswer[],history:Followup[],assessment:Gap[],fresh:boolean){
