@@ -31,3 +31,18 @@ test("E331 separate durable price and channel work, duplicate claims, expiry and
  assert.equal((await readAnalysisWork(id)).find(w=>w.sub_key==="channel")?.state,"cancelled");
  }finally{await resetLocalDbForTests();}
 });
+
+test("E332 exhausted leases become unavailable and price is ordered before channel",async()=>{
+ await resetLocalDbForTests();
+ try{
+ const c=await createSession({name:"Synthetic exhausted lease",email:"",mode:"write"});assert.ok(c?.view);
+ const id=c.view.id;
+ const price:SavedAnswer={questionId:10,subKey:"price",answer:"Mid-range",source:"typed",presentedAsk:"Price?",presentedLead:""};
+ await sql("update sessions set semantic_consent=true where id=$1",[id]);
+ await enqueueAnalysis(id,{...price,subKey:"channel",answer:"Website"});await enqueueAnalysis(id,price);
+ const work=await readAnalysisWork(id);assert.equal(work[0].sub_key,"price");
+ await sql("update discovery_analysis_work set state='running',attempts=2,lease_until=now()-interval '1 second' where session_id=$1 and sub_key='price'",[id]);
+ assert.equal((await readAnalysisWork(id))[0].state,"unavailable");
+ assert.equal(await claimAnalysis(id,work[1]),1);
+ }finally{await resetLocalDbForTests();}
+});

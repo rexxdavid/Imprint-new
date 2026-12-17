@@ -8,7 +8,7 @@ import { sql } from "./db";
 import { buildExport, buildText } from "./export";
 import { asVisitor, sha256, type Visitor } from "./http";
 import { assessLiveDecision } from "./llm";
-import {answerWorkKey,enqueueAnalysis,readAnalysisWork,claimAnalysis,finishAnalysis,cancelAnalysis} from "./analysis-work";
+import {answerWorkKey,enqueueAnalysis,readAnalysisWork,claimAnalysis,finishAnalysis} from "./analysis-work";
 import { allow } from "./limits";
 import { invalidateCoverage, reviewItems, reviewGaps, sanitizeReview, validateReviewDraft, reviewMatches } from "./review";
 import { emptyStatus, normalizeStatus, proposeRoute, type BrandStatus } from "./status";
@@ -16,6 +16,7 @@ import { emptyStatus, normalizeStatus, proposeRoute, type BrandStatus } from "./
 type SessionRow = {
   id: string;
   semantic_consent?: boolean;
+  semantic_consent_revision: number;
   link_id: string | null;
   respondent_name: string;
   respondent_email: string;
@@ -590,8 +591,15 @@ export async function setSemanticConsent(token:string,consent:boolean){
  const row=await loadRow(token);
  if(!row)return null;
  if(consent && !(process.env.IMPRINT_REALTIME_SEMANTIC==="1"&&process.env.IMPRINT_ENABLE_CLIENT_AI==="1"&&process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1"))return null;
- await sql("update sessions set semantic_consent=$2,updated_at=now() where id=$1",[row.id,consent]);
- if(!consent)await cancelAnalysis(row.id);
+ await sql(`with changed as (
+ update sessions set semantic_consent=$2,semantic_consent_revision=semantic_consent_revision+1,updated_at=now()
+ where id=$1 and semantic_consent is distinct from $2 returning id
+ ), invalidated as (
+ update discovery_interview_state set revision=revision+1,pending=null,assessment='[]'::jsonb,updated_at=now()
+ where session_id in(select id from changed) returning session_id
+ )
+ update discovery_analysis_work set state='cancelled',lease_until=null,updated_at=now()
+ where session_id in(select id from changed) and state in ('pending','running','unavailable')`,[row.id,consent]);
  return getSession(token);
 }
 async function assessOriginalInterview(token:string,questionId:number,subKey:string,visitor:Visitor|string,afterFollowup=false){
@@ -605,7 +613,7 @@ async function assessOriginalInterview(token:string,questionId:number,subKey:str
  const state=await readInterviewState(row.id),hash=evidenceHash(answers,history);
  if(!await allow("original-semantic-session:"+row.id,24,3600000)||!await allow("original-semantic-visitor:"+who.id,40,3600000))return;
  const authorized=await loadRow(token);
- if(!authorized||!semanticAllowed(authorized))return;
+ if(!authorized||!semanticAllowed(authorized)||authorized.semantic_consent_revision!==row.semantic_consent_revision)return;
  const currentId=afterFollowup?"follow:"+(history.length-1):"answer:"+questionId+":"+subKey;
  const evidence=interviewEvidence(answers,history);
  const {liveDecisionGap}=await import("./interview-intelligence");
@@ -613,8 +621,8 @@ async function assessOriginalInterview(token:string,questionId:number,subKey:str
    (decision as {gap:unknown}).gap===null||!!liveDecisionGap(decision,evidence,current,history,currentId));
  if(result.decision===null)return;
  const fresh=await loadRow(token);
- if(!fresh||!semanticAllowed(fresh)||evidenceHash(await loadAnswers(fresh.id),asJson<Followup[]>(fresh.followups,[]))!==hash)return;
- return await saveLiveInterviewProposal(row.id,state?.revision??0,answers,history,current,result.decision,currentId);
+ if(!fresh||!semanticAllowed(fresh)||fresh.semantic_consent_revision!==row.semantic_consent_revision||evidenceHash(await loadAnswers(fresh.id),asJson<Followup[]>(fresh.followups,[]))!==hash)return;
+ return await saveLiveInterviewProposal(row.id,state?.revision??0,answers,history,current,result.decision,currentId,row.semantic_consent_revision);
 }
 
 async function drainOriginalAnalysis(token:string,visitor:Visitor|string){
@@ -625,7 +633,9 @@ async function drainOriginalAnalysis(token:string,visitor:Visitor|string){
  if(pendingFor(await readInterviewState(row.id),answers,history))return;
  const work=await readAnalysisWork(row.id);
  // Bound work per HTTP turn; leave remaining items visible in the persistent ledger.
- for(const w of work.filter(x=>x.state==="pending"||x.state==="running").slice(0,2)){
+ let claimed=0;
+ for(const w of work.filter(x=>x.state==="pending"||x.state==="running")){
+   if(claimed>=2)return;
    const fresh=await loadRow(token);
    if(!fresh||!semanticAllowed(fresh))return;
    const currentAnswers=await loadAnswers(row.id),currentHistory=asJson<Followup[]>(fresh.followups,[]);
@@ -633,6 +643,7 @@ async function drainOriginalAnalysis(token:string,visitor:Visitor|string){
    const a=currentAnswers.find(x=>x.questionId===w.question_id&&x.subKey===w.sub_key&&x.source!=="deferred"&&answerWorkKey(x)===w.evidence_key);
    const attempt=await claimAnalysis(row.id,w);
    if(attempt===null)continue;
+   claimed++;
    if(!a){await finishAnalysis(row.id,w,attempt,"cancelled");continue;}
    try{
      const saved=await assessOriginalInterview(token,a.questionId,a.subKey,visitor);

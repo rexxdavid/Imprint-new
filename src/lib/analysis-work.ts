@@ -11,7 +11,8 @@ export async function enqueueAnalysis(id:string,a:SavedAnswer){
  on conflict do nothing`,[id,a.questionId,a.subKey,answerWorkKey(a)]);
 }
 export async function readAnalysisWork(id:string):Promise<Work[]>{
- return sql<Work>("select question_id,sub_key,evidence_key,state,attempts from discovery_analysis_work where session_id=$1 order by question_id,sub_key,updated_at",[id]);
+ await sql("update discovery_analysis_work set state='unavailable',lease_until=null,updated_at=now() where session_id=$1 and state='running' and attempts>=2 and lease_until<=now()",[id]);
+ return sql<Work>("select question_id,sub_key,evidence_key,state,attempts from discovery_analysis_work where session_id=$1 order by question_id,case sub_key when 'price' then 0 when 'channel' then 1 else 2 end,updated_at",[id]);
 }
 export async function claimAnalysis(id:string,w:Work){
  const rows=await sql<{attempts:number}>(`update discovery_analysis_work set state='running',attempts=attempts+1,lease_until=now()+interval '30 seconds',updated_at=now()
