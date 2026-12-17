@@ -1,6 +1,7 @@
 import type {SavedAnswer,Followup} from "./adapt";
 import {TOPICS,validateClaimSpans,type Gap} from "./followup";
 import {interviewEvidence} from "./interview-intelligence";
+export type Applicability="unconfirmed"|"proposed_applicable"|"proposed_not_applicable"|"explicit_not_applicable";
 export type ResponseState="missing"|"deferred"|"unknown"|"declined"|"collected";
 const unknown=/^(not sure( yet)?|unsure|i (don['’]t|do not) know|no idea)[.!]?$/i;
 const declined=/^(prefer not to answer|skip|i (would rather not|don['’]t want to|do not want to) (say|answer|share)( (that|this))?)[.!]?$/i;
@@ -26,9 +27,18 @@ export function fieldReadiness(answers:SavedAnswer[],history:Followup[],assessme
   const claims=gap?validateClaimSpans(gap.claims??[],evidence,gap.evidenceIds)??[]:[];
   const crossQuestion=claims.filter(c=>{const source=evidence.find(e=>e.id===c.evidenceId);return source&&!(source.questionId===questionId&&scope(field,questionId,source.subKey));});
   const assessmentState=gap?gap.status:"not_assessed";
-  return {field,questionId,response,assessment:assessmentState,applicability:"unconfirmed" as const,
+  // A model proposal is not a confirmed exemption. Explicit exemptions require
+  // a direct, field-specific answer, not an inference from an unrelated field.
+  const latest=rows.filter(r=>r.source==="deferred"||r.answer.trim()).at(-1);
+  const explicit=latest?.source!=="deferred"&&/^(?:not applicable|does not apply|n\/?a)[.!]?$/i.test(latest?.answer.trim()??"");
+  // Multi-field questions cannot establish a separate exemption with a generic N/A.
+  const singleField=Object.values(TOPICS).filter(q=>q===questionId).length===1;
+  const applicability:Applicability=explicit&&singleField?"explicit_not_applicable":
+    assessmentState==="not_applicable"?"proposed_not_applicable":
+    gap&&assessmentState!=="unknown"&&gap.evidenceIds.length?"proposed_applicable":"unconfirmed";
+  return {field,questionId,response,assessment:assessmentState,applicability,
     provenance:"respondent_report" as const,evidenceIds:direct.map(e=>e.id),claims,crossQuestion,
-    proposedSufficient:assessmentState==="sufficient"&&linked&&response==="collected",
+    proposedSufficient:assessmentState==="sufficient"&&linked&&response==="collected"&&applicability!=="explicit_not_applicable",
     confirmed:false as const};
  });
 }
