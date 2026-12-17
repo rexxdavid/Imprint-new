@@ -136,7 +136,7 @@ async function complete(
   attempt: Attempt,
   messages: ChatMessage[],
   options: { timeout?: number; maxTokens?: number } = {},
-): Promise<{ ok: true; content: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; content: string; finishReason?: string } | { ok: false; error: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeout ?? 8000);
   try {
@@ -146,7 +146,11 @@ async function complete(
       signal: controller.signal,
       body: JSON.stringify({ model: attempt.model, ...(attempt.provider === "openrouter" ? { temperature: 0, max_tokens: options.maxTokens ?? 4096, provider: { data_collection: "deny", zdr: true } } : {}), messages }),
     });
-    if (response.ok) return { ok: true, content: messageText(await response.json()) };
+    if (response.ok) {
+      const payload = await response.json();
+      const reason = payload?.choices?.[0]?.finish_reason;
+      return { ok: true, content: messageText(payload), finishReason: typeof reason === "string" ? reason : undefined };
+    }
     const detail = await response.text().catch(() => "");
     return { ok: false, error: explainHttp(response.status, detail, attempt.key) };
   } catch (error) {
@@ -225,13 +229,30 @@ export async function assessDiscoveryFollowups(
     {role:"system",content:FOLLOWUP_SYSTEM_PROMPT},
     {role:"user",content:JSON.stringify({topics:TOPICS,evidence:minimized})}
   ];
-  for(const attempt of attempts().slice(0,2)){
+  // Log only bounded diagnostic categories and timing, never prompts, raw replies,
+  // provider error bodies, identifiers, contact details or credentials.
+  const diagnostic=(provider:string,stage:string,started:number)=>console.warn(JSON.stringify({event:"discovery_assessment",provider,stage,elapsedMs:Date.now()-started}));
+  const list=attempts().slice(0,2);
+  if(!list.length)diagnostic("none","not_configured",Date.now());
+  const deadline=Date.now()+115000;
+  for(const attempt of list){
+    const started=Date.now();
+    const remaining=deadline-started;
+    if(remaining<1000){diagnostic(attempt.provider,"deadline_exhausted",started);break;}
     try{
-      const result=await complete(fetcher,attempt,messages,{timeout:60000,maxTokens:4096});
-      if(!result.ok) continue;
-      const gaps=validateAssessment(parseModelJson(result.content),minimized,true);
-      if(gaps&&validateAssessment({fields:gaps},evidence,true)) return {gaps,provider:attempt.provider};
-    }catch{ /* no client text or provider response logged */ }
+      const result=await complete(fetcher,attempt,messages,{timeout:Math.min(60000,remaining),maxTokens:8192});
+      if(!result.ok){const status=/^HTTP (\\d{3})\\b/.exec(result.error)?.[1];diagnostic(attempt.provider,status?"http_"+status:result.error==="timeout"?"timeout":"transport_error",started);continue;}
+      if(result.finishReason==="length"){diagnostic(attempt.provider,"truncated",started);continue;}
+      if(!result.content.trim()){diagnostic(attempt.provider,"empty_response",started);continue;}
+      let parsed:unknown;
+      try{parsed=parseModelJson(result.content);}catch{diagnostic(attempt.provider,"invalid_json",started);continue;}
+      if(!parsed||typeof parsed!=="object"){diagnostic(attempt.provider,"invalid_json",started);continue;}
+      const gaps=validateAssessment(parsed,minimized,true);
+      if(!gaps){diagnostic(attempt.provider,"schema_or_redacted_evidence_invalid",started);continue;}
+      if(!validateAssessment({fields:gaps},evidence,true)){diagnostic(attempt.provider,"original_evidence_invalid",started);continue;}
+      diagnostic(attempt.provider,"validated",started);
+      return {gaps,provider:attempt.provider};
+    }catch{diagnostic(attempt.provider,"unexpected_error",started);}
   }
   return {gaps:null,provider:"unavailable"};
 }

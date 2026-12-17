@@ -43,6 +43,21 @@ async function main(){
  check(cookie.startsWith('imprint_admin='),'No admin cookie');
  const conf=(await req('admin/config','GET',undefined,200,true)).data;
  check(conf.llm&&conf.adminConfigured,'QA AI unavailable');
+ // Assessment-only recovery deliberately targets an existing synthetic interview,
+ // selected by exact ID and verified by the admin detail response below.
+ const existing=process.argv[5];
+ if(existing){
+  check(/^[a-zA-Z0-9_-]{8,100}$/.test(existing),'Invalid synthetic session identifier');
+  const detail=(await req('admin/sessions/'+existing,'GET',undefined,200,true)).data;
+  const candidate=detail.record??detail.session??detail;
+  const profile=candidate.profile??candidate;
+  check(profile.name==='Synthetic QA '+mode&&profile.email==='qa-'+mode+'@example.com','Not a verified synthetic session; refusing assessment');
+  const full=await req('admin/sessions/'+existing+'/followup-assessment','POST',{consentConfirmed:true},200,true);
+  const a=full.data.assessment;
+  log({assessmentOnly:{seconds:full.seconds,provider:a?.provider,fieldCount:a?.gaps?.length??0,gaps:a?.gaps??null,approved:a?.approved}});
+  log({budgetAfter:await budget()});
+  check(a?.gaps?.length===22&&a.approved===false,'Assessment recovery criteria not met');return;
+ }
  const link=(await req('admin/links','POST',{label:'E319 synthetic '+mode+' '+new Date().toISOString()},200,true)).data.link;
  const created=(await req('sessions','POST',{name:'Synthetic QA '+mode,email:'qa-'+mode+'@example.com',mode,linkCode:link.code})).data;
  token=created.token;let v=created.view;
@@ -61,7 +76,9 @@ async function main(){
   else if(p.phase==='followup'){
    if(v.interviewRevision!==null)body.revision=v.interviewRevision;
    followSeen.add(q);
-   body.text=replies[q]||'Not sure yet';
+   const earlierConflict=q===1&&mainSeen.has(14)&&/shops|offices|launch|selling|served|operat/i.test(p.ask);
+   body.text=(earlierConflict?replies[14]:replies[q])||'Not sure yet';
+   if(earlierConflict)followSeen.add(14);
   }else{
    check(q>=1&&q<=20,'Unexpected main question');
    mainSeen.add(q);
