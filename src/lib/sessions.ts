@@ -4,7 +4,7 @@ import { interviewPrompt, interviewEvidence } from "./interview-intelligence";
 import { followupExport } from "./followup-session";
 import { randomBytes, randomUUID } from "node:crypto";
 import { derive, type Coverage, type Derived, type Followup, type Mode, type SavedAnswer } from "./adapt";
-import { sql } from "./db";
+import { sql, transaction } from "./db";
 import { buildExport, buildText } from "./export";
 import { asVisitor, sha256, type Visitor } from "./http";
 import { assessLiveDecision } from "./llm";
@@ -269,6 +269,9 @@ function sourceOf(value: unknown, fallback = "typed"): string {
 }
 
 export async function saveAnswer(token: string, body: Record<string, unknown>, visitor: Visitor | string = "test") {
+  const accepted=await transaction(async()=>{
+  // Serialize accepted answer turns for this session. No external model calls inside the transaction.
+  await sql("select id from sessions where resume_token_hash=$1 for update",[sha256(token)]);
   const row = await loadRow(token);
   if (!row || row.phase === "status") return null;
   const answers = await loadAnswers(row.id);
@@ -285,20 +288,18 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
       if(!fresh)return null;
       const updatedAnswers=await loadAnswers(fresh.id);
       await persist(fresh,deriveFor(fresh,updatedAnswers),false);
-      if(body.defer!==true) await assessOriginalInterview(token,pending.questionId,pending.subKey,visitor,true);
-      await drainOriginalAnalysis(token,visitor);
-      return getSession(token);
+      return {semantic:true,followup:body.defer!==true?{questionId:pending.questionId,subKey:pending.subKey}:null};
     }
   }
   if(body.revision!==undefined&&body.revision!==null)return null;
   const prompt = derived.prompt;
 
   if (typeof body.choice === "string") {
-    if (prompt.phase !== "freedom") return getSession(token);
+    if (prompt.phase !== "freedom") return {semantic:false,followup:null};
     row.creative_freedom = body.choice.slice(0, 80);
     derived = deriveFor(row, answers);
     await persist(row, derived, false);
-    return getSession(token);
+    return {semantic:false,followup:null};
   }
 
   const replace = body.replace === true;
@@ -349,9 +350,11 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
   row.llm_error = "";
   derived = deriveFor(row, nextAnswers);
   await persist(row, derived, false);
-  if(semanticAllowed(row)){
-    // Reconstruct missing work from accepted answers, including a prior split part.
-    // A crash before enqueue can therefore be repaired on the next accepted turn.
+  return {semantic:semanticAllowed(row),followup:null};
+  });
+  if(!accepted)return null;
+  if(accepted.semantic){
+    if(accepted.followup)await assessOriginalInterview(token,accepted.followup.questionId,accepted.followup.subKey,visitor,true);
     await drainOriginalAnalysis(token,visitor);
   }
   return getSession(token);
