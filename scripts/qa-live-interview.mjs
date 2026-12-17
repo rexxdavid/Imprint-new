@@ -70,6 +70,8 @@ async function main(){
    else if(q===10&&p.subKey==='channel')body.text=mode==='write'?'Customers will order on our website and Instagram':'Customers sign up on our website';
    else body.text=(mode==='write'?home:service)[q-1];
   }
+  // Main questions can also carry a revision-bound semantic confirmation.
+  if(v.interviewRevision!=null)body.revision=v.interviewRevision;
   if(mode==='voice'&&body.text)body.rawTranscript=body.text;
   const answer=await req('sessions/current/answers','POST',body);
   const next=answer.data.view;check(next,'Missing response view');
