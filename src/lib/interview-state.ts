@@ -1,4 +1,6 @@
 import {sql} from "./db";
+import {validateConfirmation,type Confirmation} from "./semantic-confirmation";
+import type {Prompt} from "./adapt";
 import {liveEvidenceRecord} from "./live-evidence-record";
 import {fieldReadiness,readinessSummary} from "./evidence-readiness";
 import {sha256} from "./http";
@@ -6,7 +8,7 @@ import {interviewEvidence,selectInterviewGap,liveDecisionGap} from "./interview-
 import type {SavedAnswer,Followup} from "./adapt";
 import {validateAssessment,type Gap} from "./followup";
 
-export type PendingQuestion={questionId:number;subKey:string;gap:Gap};
+export type PendingQuestion={questionId:number;subKey:string;gap:Gap;confirmation?:Confirmation};
 export type InterviewState={revision:number;evidence_hash:string;pending:PendingQuestion|null;assessment:Gap[]};
 export function evidenceHash(answers:SavedAnswer[],followups:Followup[]){
  return sha256(JSON.stringify([answers.map(({questionId,subKey,answer,source,presentedAsk})=>({questionId,subKey,answer,source,presentedAsk})),followups.map(({questionId,subKey,prompt,answer,source})=>({questionId,subKey,prompt,answer,source}))]));
@@ -71,11 +73,12 @@ export function discoveryHandover(state:InterviewState|null,answers:SavedAnswer[
 
 
 // A live decision is not a comprehensive assessment: keep assessment empty.
-export async function saveLiveInterviewProposal(id:string,expected:number,answers:SavedAnswer[],followups:Followup[],current:SavedAnswer,raw:unknown,currentId:string,consentRevision:number){
+export async function saveLiveInterviewProposal(id:string,expected:number,answers:SavedAnswer[],followups:Followup[],current:SavedAnswer,raw:unknown,currentId:string,consentRevision:number,nextQuestion?:Prompt){
  if(!raw||typeof raw!=="object"||!Object.hasOwn(raw,"gap"))return false;
  const gap=liveDecisionGap(raw,interviewEvidence(answers,followups),current,followups,currentId);
  if((raw as {gap:unknown}).gap!==null&&!gap)return false;
- const pending=gap?{questionId:gap.questionId,subKey:gap.questionId===10?(gap.field==="price"?"price":"channel"):"",gap}:null;
+ const c=nextQuestion?validateConfirmation((raw as {confirmation?:unknown}).confirmation,interviewEvidence(answers,followups),nextQuestion,[...answers.map(a=>a.presentedAsk),...followups.map(f=>f.prompt)]):null;
+ const pending=gap?{questionId:gap.questionId,subKey:gap.questionId===10?(gap.field==="price"?"price":"channel"):"",gap}:c?{questionId:c.questionId,subKey:c.subKey,confirmation:c,gap:{field:c.field,questionId:c.questionId,status:"unclear",evidenceIds:c.claims.map(s=>s.evidenceId),claims:c.claims,reason:"Proposed contextual confirmation",owner:"client",priority:1,blocking:false,question:c.question}}:null;
  const hash=evidenceHash(answers,followups);
  const changed=await sql("insert into discovery_interview_state(session_id,revision,evidence_hash,pending,assessment) select $1,1,$3,$4::jsonb,'[]'::jsonb where exists(select 1 from sessions where id=$1 and semantic_consent=true and semantic_consent_revision=$5) and ($2=0 or exists(select 1 from discovery_interview_state where session_id=$1 and revision=$2)) on conflict(session_id) do update set revision=discovery_interview_state.revision+1,evidence_hash=excluded.evidence_hash,pending=excluded.pending,assessment=excluded.assessment,updated_at=now() where discovery_interview_state.revision=$2 and exists(select 1 from sessions where id=$1 and semantic_consent=true and semantic_consent_revision=$5) returning revision",[id,expected,hash,JSON.stringify(pending),consentRevision]);
  return changed.length===1;

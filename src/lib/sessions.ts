@@ -227,7 +227,7 @@ export async function getSession(token: string) {
   if(derived && semanticAllowed(row)){
     const state=await readInterviewState(row.id);
     const pending=pendingFor(state,answers,asJson<Followup[]>(row.followups,[]));
-    if(state&&pending){derived={...derived,prompt:interviewPrompt(derived.prompt,pending.gap,pending.subKey)};revision=state.revision;}
+    if(state&&pending){if(pending.confirmation){const {applyConfirmation}=await import("./semantic-confirmation");derived={...derived,prompt:applyConfirmation(derived.prompt,pending.confirmation)};}else{derived={...derived,prompt:interviewPrompt(derived.prompt,pending.gap,pending.subKey)};revision=state.revision;}}
   }
   return present(row, answers, await fileMeta(row.id), derived,revision);
 }
@@ -277,7 +277,8 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
     const state=await readInterviewState(row.id);
     const history=asJson<Followup[]>(row.followups,[]);
     const pending=pendingFor(state,answers,history);
-    if(state&&pending){
+    if(state&&pending?.confirmation){const {applyConfirmation}=await import("./semantic-confirmation");derived={...derived,prompt:applyConfirmation(derived.prompt,pending.confirmation)};}
+    if(state&&pending&&!pending.confirmation){
       if(body.replace===true||typeof body.choice==="string")return null;
       if(!await consumeInterviewQuestion(row.id,state,answers,history,body))return null;
       const fresh=await loadRow(token);
@@ -623,12 +624,13 @@ async function assessOriginalInterview(token:string,questionId:number,subKey:str
  const currentId=afterFollowup?"follow:"+(history.length-1):"answer:"+questionId+":"+subKey;
  const evidence=interviewEvidence(answers,history);
  const {liveDecisionGap}=await import("./interview-intelligence");
+ const nextQuestion=deriveFor(row,answers).prompt;
  const result=await assessLiveDecision(evidence,currentId,[...answers.map(a=>a.presentedAsk),...history.map(f=>f.prompt)],undefined,decision=>
-   (decision as {gap:unknown}).gap===null||!!liveDecisionGap(decision,evidence,current,history,currentId));
+   (decision as {gap:unknown}).gap===null||!!liveDecisionGap(decision,evidence,current,history,currentId),nextQuestion);
  if(result.decision===null)return;
  const fresh=await loadRow(token);
  if(!fresh||!semanticAllowed(fresh)||fresh.semantic_consent_revision!==row.semantic_consent_revision||evidenceHash(await loadAnswers(fresh.id),asJson<Followup[]>(fresh.followups,[]))!==hash)return;
- return await saveLiveInterviewProposal(row.id,state?.revision??0,answers,history,current,result.decision,currentId,row.semantic_consent_revision);
+ return await saveLiveInterviewProposal(row.id,state?.revision??0,answers,history,current,result.decision,currentId,row.semantic_consent_revision,nextQuestion);
 }
 
 async function drainOriginalAnalysis(token:string,visitor:Visitor|string){
