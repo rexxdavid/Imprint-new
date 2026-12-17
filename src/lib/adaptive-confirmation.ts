@@ -9,3 +9,17 @@ export function priorAudienceCue(answers:SavedAnswer[],history:Followup[]):boole
 export function adaptiveAudienceAsk(answers:SavedAnswer[],history:Followup[]):string|null {
  return priorAudienceCue(answers,history)?"You mentioned your customers earlier. Who should we focus on first?":null;
 }
+
+// Explicit respondent routing instructions, not inferred sufficiency.
+// Only optional personal/naming topics may be omitted this way.
+const optionalTopics:Record<number,string>={3:"founder (?:story|background)",4:"origin story",16:"name (?:ideas|candidates)",18:"(?:heritage|roots) (?:question|story)"};
+export function explicitOptionalSkip(questionId:number,answers:SavedAnswer[],history:Followup[]):string|null{
+ const topic=optionalTopics[questionId];
+ if(!topic)return null;
+ const rows=[...answers,...history].filter(r=>r.questionId<questionId&&r.source!=="deferred");
+ const exact=new RegExp("^(?:please skip|i prefer to skip|i do not want to discuss) (?:the |my )?(?:"+topic+")[.!]?$","i");
+ // A later substantive response could revise the preference. Only use the
+ // latest earlier response; no historical keyword or model-only exemption.
+ const latest=rows.at(-1);
+ return latest&&exact.test(latest.answer.trim())?"Client explicitly requested omission of this optional topic.":null;
+}

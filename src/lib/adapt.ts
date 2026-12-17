@@ -1,5 +1,5 @@
 import { localInterviewClarification } from "./interview-intelligence";
-import { adaptiveAudienceAsk } from "./adaptive-confirmation";
+import { adaptiveAudienceAsk, explicitOptionalSkip } from "./adaptive-confirmation";
 import {
   ANSWER_PLACEHOLDERS,
   CHAPTERS,
@@ -364,8 +364,8 @@ export function derive(input: {
     if (questionId === 1 || questionId === 15 || questionId === 10) return null;
     if (questionId >= 16 && nameLocked) return "The brand name is settled, and nothing else needs naming.";
     // Keyword-derived coverage is advisory, not proof a client answered a question.
-    // Only explicit naming scope can omit the remaining naming questions.
-    return null;
+    // Explicit respondent omission may also apply to a narrow optional topic.
+    return explicitOptionalSkip(questionId,answers,followups);
   }
 
   function statusBridge(): string | null {
