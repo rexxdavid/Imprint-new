@@ -1,4 +1,5 @@
 import { localInterviewClarification } from "./interview-intelligence";
+import { adaptiveAudienceAsk } from "./adaptive-confirmation";
 import {
   ANSWER_PLACEHOLDERS,
   CHAPTERS,
@@ -468,7 +469,7 @@ export function derive(input: {
       return questionPrompt(15, "", null, script.ask, script.hint, clip, "text");
     }
     if (questionId === 6) {
-      const ask = q6Ask(all);
+      const ask = adaptiveAudienceAsk(answers,followups) ?? q6Ask(all);
       return questionPrompt(6, "", null, ask, question.hint, ask === question.ask ? question.clip : null, "text");
     }
     const scopeNote = alsoNaming && questionId >= 16 ? "For this extra naming task, " : "";

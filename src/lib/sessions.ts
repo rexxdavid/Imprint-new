@@ -418,6 +418,7 @@ export async function exportForToken(token: string) {
     derived,
     answers,
   });
+  record.discovery_semantic_handover = discoveryHandover(await readInterviewState(row.id),answers,asJson<Followup[]>(row.followups,[]));
   record.discovery_followup = await followupExport(row.id);
   record.discovery_continuation = await continuationRecord(row.id);
   record.consolidated_review_status = "unapproved evidence; consultant review required";
