@@ -18,14 +18,15 @@ export function validateConfirmation(raw:unknown,evidence:Evidence[],next:Pick<P
  if(typeof c.question!=="string"||!c.question.trim().endsWith("?")||c.question.length>220||c.question.trim().split(/\s+/).length>30||(c.question.match(/\?/g)||[]).length!==1||asked.some(q=>norm(q)===norm(c.question!)))return null;
  const action=c.action==="confirm_covered"?"confirm_covered":c.action==="confirm_not_applicable"?"confirm_not_applicable":"clarify";
  // Yes/no confirmation is limited to one complete excerpt and single-field topics.
- if(action!=="clarify"&&(spans.length!==1||Object.values(TOPICS).filter(q=>q===next.questionId).length!==1||spans[0].quote.length>160||!["current","unspecified"].includes(spans[0].temporal)))return null;
+ const distinctPart=next.questionId===10&&["price","channel"].includes(next.subKey);
+ if(action!=="clarify"&&(spans.length!==1||(!distinctPart&&Object.values(TOPICS).filter(q=>q===next.questionId).length!==1)||spans[0].quote.length>160||!["current","unspecified"].includes(spans[0].temporal)))return null;
  // Applicability confirmation is restricted to optional personal-history fields.
- if(action==="confirm_not_applicable"&&![3,4].includes(next.questionId))return null;
+ if(action==="confirm_not_applicable"&&![3,4].includes(next.questionId)&&!(next.questionId===10&&next.subKey==="price"))return null;
  return {field:c.field,questionId:c.questionId,subKey:c.subKey,claims:spans,question:c.question.trim(),action};
 }
 export function applyConfirmation(base:Prompt,c:Confirmation):Prompt{
  if(base.phase!=="question"||base.questionId!==c.questionId||base.subKey!==c.subKey||base.input!=="text")return base;
- const ask=c.action==="confirm_covered"?`You said “${c.claims[0].quote}”. Is that your complete answer to this topic, or would you change anything?`:c.action==="confirm_not_applicable"?`You said “${c.claims[0].quote}”. Does this mean the following topic does not apply to your business: ${base.ask}`:c.question;
+ const ask=c.action==="confirm_covered"?`You said “${c.claims[0].quote}”. Is that your complete answer to this topic, or would you change anything?`:c.action==="confirm_not_applicable"?`You said “${c.claims[0].quote}”. Can you confirm this topic does not apply? If it does, answer: ${base.ask}`:c.question;
  return {...base,lead:"",ask,spoken:ask,steps:[{say:ask}]};
 }
 
@@ -33,6 +34,7 @@ export function applyConfirmation(base:Prompt,c:Confirmation):Prompt{
 // reuse the source text. All other responses retain their original meaning.
 export function confirmedAnswer(c:Confirmation,text:string):string|null{
  if((c.action!=="confirm_covered"&&c.action!=="confirm_not_applicable")||c.claims.length!==1)return null;
+ if(c.action==="confirm_not_applicable"&&/^(not applicable|does not apply|n\/a)[.!]?$/i.test(text.trim()))return "Not applicable";
  return /^(yes|yes,? (that is|that's) (correct|right|complete)|correct|exactly|that is correct|that's correct)[.!]?$/i.test(text.trim())?(c.action==="confirm_not_applicable"?"Not applicable":c.claims[0].quote):null;
 }
 
@@ -40,5 +42,5 @@ export function needsOriginalQuestion(c:Confirmation,text:string):boolean{
  if(c.action!=="confirm_covered"&&c.action!=="confirm_not_applicable")return false;
  if(confirmedAnswer(c,text)!==null)return false;
  // Short replies that reject or fail to resolve the proposal must not advance.
- return text.trim().split(/\s+/).length<=4 || /^(?:no|not quite|actually no|i disagree|that is wrong|that's wrong)[.!]?$/i.test(text.trim());
+ return text.trim().split(/\s+/).length<=4 || /^(?:no\b|not quite\b|actually no\b|i disagree\b|that is wrong\b|that's wrong\b)/i.test(text.trim());
 }
