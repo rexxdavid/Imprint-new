@@ -86,7 +86,8 @@ test("voice splits price and place, and writing can send both", () => {
 });
 
 test("creative freedom is its own step and never generates names", () => {
-  const answers = Array.from({ length: 19 }, (_, index) => answer(index + 1));
+  const answers = Array.from({ length: 19 }, (_, index) => answer(index + 1)).filter(a=>a.questionId!==10);
+  answers.push(answer(10,"Mid-range","price"),answer(10,"Website","channel"));
   for (const mode of ["write", "voice"] as const) {
     const choice = derive({ answers, followups: [], freedom: "", mode });
     assert.equal(choice.prompt.phase, "freedom");
