@@ -63,11 +63,11 @@ export function liveDecisionGap(raw:unknown,evidence:Evidence[],current:SavedAns
  if(status==="contradictory"&&(evidenceIds.length<2||!evidenceIds.some(id=>id!==currentId&&evidence.some(e=>e.id===id&&samePart(q,fieldPart(field),e.questionId,e.subKey)))))return null;
  if(q===10&&current.questionId===10&&status!=="contradictory"&&current.subKey!==fieldPart(field))return null;
  if(q!==current.questionId&&(status!=="contradictory"||!evidence.some(e=>e.questionId===q&&e.id!==currentId)))return null;
- if(evidence.some(e=>samePart(q,fieldPart(field),e.questionId,e.subKey)&&declined(e.text))||history.filter(f=>samePart(current.questionId,current.subKey,f.questionId,f.subKey)).length>=2||history.some(f=>(samePart(q,fieldPart(field),f.questionId,f.subKey)||samePart(current.questionId,current.subKey,f.questionId,f.subKey))&&(f.source==="deferred"||declined(f.answer))))return null;
+ if(evidence.some(e=>samePart(q,fieldPart(field),e.questionId,e.subKey)&&declined(e.text))||history.filter(f=>samePart(q,fieldPart(field),f.questionId,f.subKey)).length>=2||history.some(f=>(samePart(q,fieldPart(field),f.questionId,f.subKey)||samePart(current.questionId,current.subKey,f.questionId,f.subKey))&&(f.source==="deferred"||declined(f.answer))))return null;
  if(typeof question!=="string"||!question.trim()||question.length>220||question.trim().split(/\s+/).length>25||!question.trim().endsWith("?")||(question.match(/\?/g)||[]).length!==1)return null;
  if([current.presentedAsk,...history.map(f=>f.prompt)].some(p=>normalize(p)===normalize(question)))return null;
- // Persist/display against the current turn; field identifies the earlier topic when needed.
- return {field,questionId:current.questionId,status,evidenceIds:[...evidenceIds],claims:spans,reason:"Live clarification proposal",owner:"client",priority:1,blocking:status==="contradictory",question:question.trim()};
+ // Attribute clarification to the actual field, not the question that triggered it.
+ return {field,questionId:q,status,evidenceIds:[...evidenceIds],claims:spans,reason:"Live clarification proposal",owner:"client",priority:1,blocking:status==="contradictory",question:question.trim()};
 }
 
 // Validate every provider attempt before allowing fallback to stop. This verifies
