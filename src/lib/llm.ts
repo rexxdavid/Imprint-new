@@ -229,8 +229,8 @@ export async function assessDiscoveryFollowups(
     try{
       const result=await complete(fetcher,attempt,messages,{timeout:60000,maxTokens:4096});
       if(!result.ok) continue;
-      const gaps=validateAssessment(parseModelJson(result.content),evidence);
-      if(gaps) return {gaps,provider:attempt.provider};
+      const gaps=validateAssessment(parseModelJson(result.content),minimized,true);
+      if(gaps&&validateAssessment({fields:gaps},evidence,true)) return {gaps,provider:attempt.provider};
     }catch{ /* no client text or provider response logged */ }
   }
   return {gaps:null,provider:"unavailable"};

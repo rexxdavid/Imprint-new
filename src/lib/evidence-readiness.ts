@@ -1,5 +1,5 @@
 import type {SavedAnswer,Followup} from "./adapt";
-import {TOPICS,type Gap} from "./followup";
+import {TOPICS,validateClaimSpans,type Gap} from "./followup";
 import {interviewEvidence} from "./interview-intelligence";
 export type ResponseState="missing"|"deferred"|"unknown"|"declined"|"collected";
 const unknown=/^(not sure( yet)?|unsure|i (don['’]t|do not) know|no idea)[.!]?$/i;
@@ -22,9 +22,11 @@ export function fieldReadiness(answers:SavedAnswer[],history:Followup[],assessme
   const cited=gap?.evidenceIds.map(id=>evidence.find(e=>e.id===id)).filter(e=>e!==undefined)??[];
   // Cross-topic evidence remains a proposal, not independently verified support.
   const linked=!!gap&&cited.length===gap.evidenceIds.length&&cited.some(e=>e.questionId===questionId&&scope(field,questionId,e.subKey)&&responseState([{answer:e.text,source:e.source}])==="collected");
+  const claims=gap?validateClaimSpans(gap.claims??[],evidence,gap.evidenceIds)??[]:[];
+  const crossQuestion=claims.filter(c=>{const source=evidence.find(e=>e.id===c.evidenceId);return source&&!(source.questionId===questionId&&scope(field,questionId,source.subKey));});
   const assessmentState=gap?gap.status:"not_assessed";
   return {field,questionId,response,assessment:assessmentState,applicability:"unconfirmed" as const,
-    provenance:"respondent_report" as const,evidenceIds:direct.map(e=>e.id),
+    provenance:"respondent_report" as const,evidenceIds:direct.map(e=>e.id),claims,crossQuestion,
     proposedSufficient:assessmentState==="sufficient"&&linked&&response==="collected",
     confirmed:false as const};
  });
