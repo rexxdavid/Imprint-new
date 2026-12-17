@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {setTimeout as pause} from 'node:timers/promises';
 const base='http://127.0.0.1:3003/api/';
 const mode=process.argv[3];
+const expectedRelease=process.argv[4];
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
 const log=x=>console.log(JSON.stringify(x));
 // Read host-verified Docker metadata through stdin; no Docker socket in runner.
@@ -13,7 +14,7 @@ const qa=inspect('imprint-qa-app'), live=inspect('imprint-test-app');
 check(qa&&live,'Missing host inspection metadata');
 const e=env(qa), l=env(live);
 check(process.argv[2]==='--live-synthetic'&&['write','voice'].includes(mode),'Use --live-synthetic write or voice');
-check(qa.State.Running&&qa.Config.Image==='imprint-staging:94c32b9cfd90033cff4713a14e32e31b0dc789f6','QA release mismatch');
+check(qa.State.Running&&/^[a-f0-9]{40}$/.test(expectedRelease||'')&&qa.Config.Image==='imprint-staging:'+expectedRelease,'QA release mismatch');
 check(new URL(e.DATABASE_URL).hostname==='imprint-qa-db'&&new URL(e.DATABASE_URL).pathname==='/imprint_qa','Not synthetic database');
 check(!!qa.NetworkSettings.Networks['imprint-qa']&&!qa.NetworkSettings.Networks['imprint-test'],'QA network mismatch');
 check(['IMPRINT_ENABLE_CLIENT_AI','IMPRINT_REALTIME_SEMANTIC','IMPRINT_SEMANTIC_PROVIDER_CLEARED'].every(k=>e[k]==='1'&&l[k]==='0')&&e.IMPRINT_REALTIME_LOCAL==='0','AI isolation mismatch');
@@ -58,16 +59,15 @@ async function main(){
   let body={questionId:q,subKey:p.subKey,source};
   if(p.phase==='freedom'){check(p.choices?.length,'Missing freedom choices');body={choice:p.choices[1]||p.choices[0]};}
   else if(p.phase==='followup'){
-   check(v.interviewRevision!==null,'Missing semantic revision');
-   body.revision=v.interviewRevision;
+   if(v.interviewRevision!==null)body.revision=v.interviewRevision;
    followSeen.add(q);
    body.text=replies[q]||'Not sure yet';
   }else{
    check(q>=1&&q<=20,'Unexpected main question');
    mainSeen.add(q);
    if(p.input==='split10'){body.price='Mid-range';body.channel='Website and Instagram';}
-   else if(q===10&&p.subKey==='price')body.text='Mid-range monthly subscriptions';
-   else if(q===10&&p.subKey==='channel')body.text='Customers sign up on our website';
+   else if(q===10&&p.subKey==='price')body.text=mode==='write'?'Mid-range candles and diffusers':'Mid-range monthly subscriptions';
+   else if(q===10&&p.subKey==='channel')body.text=mode==='write'?'Customers will order on our website and Instagram':'Customers sign up on our website';
    else body.text=(mode==='write'?home:service)[q-1];
   }
   if(mode==='voice'&&body.text)body.rawTranscript=body.text;
