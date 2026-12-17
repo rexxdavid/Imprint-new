@@ -34,11 +34,12 @@ export async function changeFollowupSession(token:string,body:Record<string,unkn
  const old=await read(c.id);
  if(body.revision!==(old?.revision??0))return null;
  const start=body.action==="start",retry=body.action==="retry";
+ const restart=body.action==="restart"&&!!old&&old.evidence_hash!==c.hash&&body.consent===true;
  if(start&& (old||body.consent!==true))return null;
- if(!start&&(!old||old.evidence_hash!==c.hash))return null;
+ if(!start&&!restart&&(!old||old.evidence_hash!==c.hash))return null;
  if(retry&&old?.state!=="assessment_unavailable")return null;
- let turns:Turn[]=[...(old?.turns??[])];
- if(!start&&!retry){
+ let turns:Turn[]=restart?[]:[...(old?.turns??[])];
+ if(!start&&!retry&&!restart){
    if(body.action!=="answer"||old?.state!=="active")return null;
    const gap=nextFollowup(old.assessment,turns).next;
    if(!gap||body.field!==gap.field)return null;
@@ -53,7 +54,7 @@ export async function changeFollowupSession(token:string,body:Record<string,unkn
  // Persist an accepted answer before calling the external provider. The same
  // existing unavailable state supports retry after a crash or timeout.
  let expected=old?.revision??0;
- if(!start&&!retry){
+ if(!start&&!retry&&!restart){
   const saved=await transaction(async()=>{
    await sql("select id from sessions where id=$1 for update",[c.id]);
    const fresh=await context(token);if(!fresh||fresh.hash!==c.hash)return false;
@@ -71,11 +72,11 @@ export async function changeFollowupSession(token:string,body:Record<string,unkn
  const snapshot={revision:expected+1,evidence_hash:c.hash,assessment,turns,provider:result.provider,state};
  // Single statement CAS + append-only snapshot, so duplicate tabs cannot overwrite a turn.
  const rows=await sql<{revision:number}>(old?
- `with changed as (update discovery_followup_sessions set revision=revision+1,assessment=$3::jsonb,turns=$4::jsonb,provider=$5,state=$6,updated_at=now() where session_id=$1 and revision=$2 and evidence_hash=$7 returning revision)
+ `with changed as (update discovery_followup_sessions set revision=revision+1,assessment=$3::jsonb,turns=$4::jsonb,provider=$5,state=$6,evidence_hash=$7,updated_at=now() where session_id=$1 and revision=$2 and evidence_hash=$9 returning revision)
  insert into discovery_followup_snapshots(session_id,revision,snapshot) select $1,revision,$8::jsonb from changed returning revision`:
  `with changed as (insert into discovery_followup_sessions(session_id,revision,assessment,turns,provider,state,evidence_hash) values($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7) on conflict(session_id) do nothing returning revision)
  insert into discovery_followup_snapshots(session_id,revision,snapshot) select $1,revision,$8::jsonb from changed returning revision`,
- [c.id,old?expected:1,JSON.stringify(assessment),JSON.stringify(turns),result.provider,state,c.hash,JSON.stringify(snapshot)]);
+ [c.id,old?expected:1,JSON.stringify(assessment),JSON.stringify(turns),result.provider,state,c.hash,JSON.stringify(snapshot),...(old?[old.evidence_hash]:[])]);
  if(!rows.length)return null;
  return getFollowupSession(token);
 }
