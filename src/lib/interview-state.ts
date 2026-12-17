@@ -1,4 +1,5 @@
 import {sql} from "./db";
+import {fieldReadiness,readinessSummary} from "./evidence-readiness";
 import {sha256} from "./http";
 import {interviewEvidence,selectInterviewGap,liveDecisionGap} from "./interview-intelligence";
 import type {SavedAnswer,Followup} from "./adapt";
@@ -60,7 +61,8 @@ export async function consumeInterviewQuestion(id:string,state:InterviewState,an
 export function discoveryHandover(state:InterviewState|null,answers:SavedAnswer[],history:Followup[]){
  const fresh=!!state&&state.evidence_hash===evidenceHash(answers,history);
  const gaps=fresh?state!.assessment:[];
- return {status:!state?"not_assessed":!fresh?"stale":gaps.length?"assessed":"assessment_required",
+ const fields=fieldReadiness(answers,history,gaps,fresh);
+ return {fields,deliverables:readinessSummary(fields),status:!state?"not_assessed":!fresh?"stale":gaps.length?"assessed":"assessment_required",
  research:gaps.filter(g=>g.owner==="research").map(g=>({field:g.field,questionId:g.questionId,note:g.reason,evidenceIds:g.evidenceIds,priority:g.priority})),
  unresolved:gaps.filter(g=>g.owner==="client"&&["partial","unclear","contradictory","unknown"].includes(g.status)),
  needsConsultant:!fresh||!gaps.length||gaps.some(g=>g.blocking),approved:false as const};
