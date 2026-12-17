@@ -1,7 +1,7 @@
 import { continuationRecord } from "./continuation";
 import { readInterviewState, pendingFor, consumeInterviewQuestion, saveLiveInterviewProposal, evidenceHash, discoveryHandover } from "./interview-state";
 import { interviewPrompt, interviewEvidence } from "./interview-intelligence";
-import { followupExport } from "./followup-session";
+import { followupExport, finalDiscoveryAssessment } from "./followup-session";
 import { randomBytes, randomUUID } from "node:crypto";
 import { derive, type Coverage, type Derived, type Followup, type Mode, type SavedAnswer } from "./adapt";
 import { sql, transaction } from "./db";
@@ -431,6 +431,7 @@ export async function exportForToken(token: string) {
   });
   record.discovery_semantic_handover = discoveryHandover(await readInterviewState(row.id),answers,asJson<Followup[]>(row.followups,[]));
   record.discovery_followup = await followupExport(row.id);
+  record.discovery_final = await finalDiscoveryAssessment(row.id);
   record.discovery_continuation = await continuationRecord(row.id);
   record.consolidated_review_status = "unapproved evidence; consultant review required";
   return { record, text: buildText(record) };
@@ -509,6 +510,7 @@ export async function adminSession(id: string) {
   record.discovery_repeat_history = await sql("select s.id,s.started_at,s.completed_at,s.phase from sessions s join links l on l.id=s.link_id where l.repeat_of_session_id=$1 order by s.started_at desc",[row.id]);
   record.discovery_repeat_parent = (await sql<{repeat_of_session_id:string|null}>("select repeat_of_session_id from links where id=$1",[row.link_id]))[0]?.repeat_of_session_id??null;
   record.discovery_followup = await followupExport(row.id);
+  record.discovery_final = await finalDiscoveryAssessment(row.id);
   record.discovery_continuation = await continuationRecord(row.id);
   record.consolidated_review_status = "unapproved evidence; consultant review required";
   return {

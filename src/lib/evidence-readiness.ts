@@ -14,8 +14,8 @@ export function responseState(rows:{answer:string;source?:string}[]):ResponseSta
  return "collected";
 }
 const scope=(field:string,q:number,sub:string)=>q!==10||sub===(field==="price"?"price":"channel");
-export function fieldReadiness(answers:SavedAnswer[],history:Followup[],assessment:Gap[],fresh:boolean){
- const evidence=interviewEvidence(answers,history);
+export function fieldReadiness(answers:SavedAnswer[],history:Followup[],assessment:Gap[],fresh:boolean,evidenceOverride?:import("./followup").Evidence[]){
+ const evidence=evidenceOverride??interviewEvidence(answers,history);
  return Object.entries(TOPICS).map(([field,questionId])=>{
   const rows=[...answers,...history].filter(r=>r.questionId===questionId&&scope(field,questionId,r.subKey));
   const response=responseState(rows);

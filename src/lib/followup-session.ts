@@ -1,4 +1,5 @@
 import { sql, transaction } from "./db";
+import {fieldReadiness,readinessSummary} from "./evidence-readiness";
 import { sha256, type Visitor } from "./http";
 import { allow } from "./limits";
 import { assessDiscoveryFollowups } from "./llm";
@@ -7,7 +8,7 @@ import type { SavedAnswer, Followup } from "./adapt";
 
 type Turn = Attempt & { questionId:number; question:string; source:"typed"|"voice"|"voice + edited"|"deferred" };
 type Row = { revision:number; evidence_hash:string; assessment:Gap[]; turns:Turn[]; provider:string; state:string };
-type Context = { id:string; hash:string; evidence:Evidence[] };
+type Context = { id:string; hash:string; evidence:Evidence[]; answers:SavedAnswer[]; history:Followup[] };
 async function context(token:string,byId=false):Promise<Context|null>{
   const [s]=await sql<{id:string;phase:string;followups:Followup[];brand_status:unknown;identity_notes:string;scope_notes:string;creative_freedom:string}>(
     "select id,phase,followups,brand_status,identity_notes,scope_notes,creative_freedom from sessions where "+(byId?"id":"resume_token_hash")+"=$1",[byId?token:sha256(token)]);
@@ -15,7 +16,7 @@ async function context(token:string,byId=false):Promise<Context|null>{
   const answers=await sql<SavedAnswer>('select question_id as "questionId",sub_key as "subKey",answer,source,presented_lead as "presentedLead",presented_ask as "presentedAsk" from answers where session_id=$1 order by question_id,sub_key',[s.id]);
   const evidence=followupEvidence(answers);
   for(const [i,f] of (s.followups??[]).entries())if(f.answer.trim()&&f.source!=="deferred")evidence.push({id:"prior:"+i,questionId:f.questionId,subKey:f.subKey,text:f.answer,source:f.source??"typed"});
-  return {id:s.id,hash:sha256(JSON.stringify([answers,s.followups,s.brand_status,s.identity_notes,s.scope_notes,s.creative_freedom])),evidence};
+  return {id:s.id,hash:sha256(JSON.stringify([answers,s.followups,s.brand_status,s.identity_notes,s.scope_notes,s.creative_freedom])),evidence,answers,history:s.followups??[]};
 }
 async function read(id:string){return (await sql<Row>("select revision,evidence_hash,assessment,turns,provider,state from discovery_followup_sessions where session_id=$1",[id]))[0]??null;}
 function present(c:Context,r:Row|null){
@@ -27,7 +28,7 @@ function present(c:Context,r:Row|null){
 }
 export async function getFollowupSession(token:string){const c=await context(token);return c?present(c,await read(c.id)):null;}
 function withTurns(c:Context,turns:Turn[]):Evidence[]{
- return [...c.evidence,...turns.flatMap((t,i)=>t.deferred?[]:[{id:"turn:"+i,questionId:t.questionId,subKey:t.field,text:t.answer,source:t.source}])];
+ return [...c.evidence,...turns.flatMap((t,i)=>t.deferred?[]:[{id:"turn:"+i,questionId:t.questionId,subKey:t.questionId===10?(t.field==="price"?"price":"channel"):"",text:t.answer,source:t.source}])];
 }
 export async function changeFollowupSession(token:string,body:Record<string,unknown>,visitor:Visitor){
  const c=await context(token);if(!c)return null;
@@ -83,3 +84,25 @@ export async function changeFollowupSession(token:string,body:Record<string,unkn
 export async function followupExport(id:string){
  const row=await read(id);if(!row)return null;const c=await context(id,true);return {...row,stale:!c||c.hash!==row.evidence_hash,approved:false};
 }
+
+ // Canonical final assessment uses the same evidence identifiers the provider saw.
+ // Original and follow-up answers remain distinct, and stale conclusions never
+ // enter the active handover. This is an unapproved respondent report.
+ export async function finalDiscoveryAssessment(id:string){
+  const c=await context(id,true);
+  if(!c)return null;
+  const row=await read(id);
+  const fresh=!!row&&row.evidence_hash===c.hash&&row.state!=="assessment_unavailable";
+  const turns=fresh?row!.turns:[];
+  const gaps=fresh?row!.assessment:[];
+  const history=[...c.history,...turns.map(t=>({questionId:t.questionId,subKey:t.questionId===10?(t.field==="price"?"price":"channel"):"",prompt:t.question,answer:t.answer,source:t.source}))];
+  const evidence=withTurns(c,turns);
+  return buildFinalAssessment(c.hash,row?.revision??0,fresh?row!.state:row&&row.evidence_hash!==c.hash?"stale":"assessment_required",c.answers,history,evidence,gaps);
+ }
+ export function buildFinalAssessment(revision:string,assessmentRevision:number,status:string,answers:SavedAnswer[],history:Followup[],evidence:Evidence[],gaps:Gap[]){
+  const fresh=(status==="review"||status==="active")&&gaps.length===Object.keys(TOPICS).length;
+  const fields=fieldReadiness(answers,history,fresh?gaps:[],fresh,evidence);
+  const deliverables=readinessSummary(fields);
+  const unresolved=fresh?gaps.filter(g=>g.owner==="client"&&["partial","unclear","unknown","contradictory"].includes(g.status)):[];
+  return {schemaVersion:"discovery.final.v1",evidenceRevision:revision,assessmentRevision,status:fresh?status:status==="stale"?"stale":"assessment_required",fields,deliverables,evidence,unresolved,research:fresh?gaps.filter(g=>g.owner==="research"):[],requiresHumanReview:true,approved:false as const};
+ }
