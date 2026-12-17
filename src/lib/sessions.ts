@@ -227,7 +227,7 @@ export async function getSession(token: string) {
   if(derived && semanticAllowed(row)){
     const state=await readInterviewState(row.id);
     const pending=pendingFor(state,answers,asJson<Followup[]>(row.followups,[]));
-    if(state&&pending){if(pending.confirmation){const {applyConfirmation}=await import("./semantic-confirmation");derived={...derived,prompt:applyConfirmation(derived.prompt,pending.confirmation)};}else{derived={...derived,prompt:interviewPrompt(derived.prompt,pending.gap,pending.subKey)};revision=state.revision;}}
+    if(state&&pending){if(pending.confirmation){const {applyConfirmation}=await import("./semantic-confirmation");const prompt=applyConfirmation(derived.prompt,pending.confirmation);if(prompt!==derived.prompt){derived={...derived,prompt};revision=state.revision;}}else{derived={...derived,prompt:interviewPrompt(derived.prompt,pending.gap,pending.subKey)};revision=state.revision;}}
   }
   return present(row, answers, await fileMeta(row.id), derived,revision);
 }
@@ -277,7 +277,7 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
     const state=await readInterviewState(row.id);
     const history=asJson<Followup[]>(row.followups,[]);
     const pending=pendingFor(state,answers,history);
-    if(state&&pending?.confirmation){const {applyConfirmation}=await import("./semantic-confirmation");derived={...derived,prompt:applyConfirmation(derived.prompt,pending.confirmation)};}
+    if(state&&pending?.confirmation&&body.replace!==true){const {applyConfirmation}=await import("./semantic-confirmation");const prompt=applyConfirmation(derived.prompt,pending.confirmation);if(prompt!==derived.prompt){if(body.revision!==state.revision)return null;derived={...derived,prompt};body={...body,revision:null};}}
     if(state&&pending&&!pending.confirmation){
       if(body.replace===true||typeof body.choice==="string")return null;
       if(!await consumeInterviewQuestion(row.id,state,answers,history,body))return null;
