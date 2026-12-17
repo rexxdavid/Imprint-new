@@ -1,5 +1,5 @@
 import { continuationRecord } from "./continuation";
-import { readInterviewState, pendingFor, consumeInterviewQuestion, saveInterviewProposal, evidenceHash, discoveryHandover } from "./interview-state";
+import { readInterviewState, pendingFor, consumeInterviewQuestion, saveLiveInterviewProposal, evidenceHash, discoveryHandover } from "./interview-state";
 import { interviewPrompt, interviewEvidence } from "./interview-intelligence";
 import { followupExport } from "./followup-session";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -7,7 +7,7 @@ import { derive, type Coverage, type Derived, type Followup, type Mode, type Sav
 import { sql } from "./db";
 import { buildExport, buildText } from "./export";
 import { asVisitor, sha256, type Visitor } from "./http";
-import { assessDiscoveryFollowups } from "./llm";
+import { assessLiveDecision } from "./llm";
 import { allow } from "./limits";
 import { invalidateCoverage, reviewItems, reviewGaps, sanitizeReview, validateReviewDraft, reviewMatches } from "./review";
 import { emptyStatus, normalizeStatus, proposeRoute, type BrandStatus } from "./status";
@@ -282,7 +282,7 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
       if(!fresh)return null;
       const updatedAnswers=await loadAnswers(fresh.id);
       await persist(fresh,deriveFor(fresh,updatedAnswers),false);
-      if(body.defer!==true) await assessOriginalInterview(token,pending.questionId,pending.subKey,visitor);
+      if(body.defer!==true) await assessOriginalInterview(token,pending.questionId,pending.subKey,visitor,true);
       return getSession(token);
     }
   }
@@ -587,7 +587,7 @@ export async function setSemanticConsent(token:string,consent:boolean){
  await sql("update sessions set semantic_consent=$2,updated_at=now() where id=$1",[row.id,consent]);
  return getSession(token);
 }
-async function assessOriginalInterview(token:string,questionId:number,subKey:string,visitor:Visitor|string){
+async function assessOriginalInterview(token:string,questionId:number,subKey:string,visitor:Visitor|string,afterFollowup=false){
  const row=await loadRow(token);
  if(!row||!semanticAllowed(row))return;
  const who=asVisitor(visitor);
@@ -599,11 +599,12 @@ async function assessOriginalInterview(token:string,questionId:number,subKey:str
  if(!await allow("original-semantic-session:"+row.id,24,3600000)||!await allow("original-semantic-visitor:"+who.id,40,3600000))return;
  const authorized=await loadRow(token);
  if(!authorized||!semanticAllowed(authorized))return;
- const result=await assessDiscoveryFollowups(interviewEvidence(answers,history));
- if(!result.gaps)return;
+ const currentId=afterFollowup?"follow:"+(history.length-1):"answer:"+questionId+":"+subKey;
+ const result=await assessLiveDecision(interviewEvidence(answers,history),currentId,[...answers.map(a=>a.presentedAsk),...history.map(f=>f.prompt)]);
+ if(result.decision===null)return;
  const fresh=await loadRow(token);
  if(!fresh||!semanticAllowed(fresh)||evidenceHash(await loadAnswers(fresh.id),asJson<Followup[]>(fresh.followups,[]))!==hash)return;
- await saveInterviewProposal(row.id,state?.revision??0,answers,history,current,{fields:result.gaps});
+ await saveLiveInterviewProposal(row.id,state?.revision??0,answers,history,current,result.decision,currentId);
 }
 
 export async function createRepeatInterview(id:string,label:string){
