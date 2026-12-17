@@ -8,6 +8,7 @@ import { sql } from "./db";
 import { buildExport, buildText } from "./export";
 import { asVisitor, sha256, type Visitor } from "./http";
 import { assessLiveDecision } from "./llm";
+import {answerWorkKey,enqueueAnalysis,readAnalysisWork,claimAnalysis,finishAnalysis,cancelAnalysis} from "./analysis-work";
 import { allow } from "./limits";
 import { invalidateCoverage, reviewItems, reviewGaps, sanitizeReview, validateReviewDraft, reviewMatches } from "./review";
 import { emptyStatus, normalizeStatus, proposeRoute, type BrandStatus } from "./status";
@@ -283,6 +284,7 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
       const updatedAnswers=await loadAnswers(fresh.id);
       await persist(fresh,deriveFor(fresh,updatedAnswers),false);
       if(body.defer!==true) await assessOriginalInterview(token,pending.questionId,pending.subKey,visitor,true);
+      await drainOriginalAnalysis(token,visitor);
       return getSession(token);
     }
   }
@@ -338,7 +340,6 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
   }
 
   const nextAnswers = await loadAnswers(row.id);
-  const latest = source === "deferred" ? "" : text || String(body.price ?? "") + " " + String(body.channel ?? "");
   // External discovery analysis is exclusively routed through the consent-gated
   // semantic pathway. Keep historical extraction evidence but never call the
   // legacy provider from a new answer submission.
@@ -346,17 +347,10 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
   row.llm_error = "";
   derived = deriveFor(row, nextAnswers);
   await persist(row, derived, false);
-  if (!replace && source!=="deferred" && latest.trim()) {
-    // Written Q10 saves two distinct evidence rows, not an empty-subkey row.
-    // Analyze each saved part, but do not overwrite an outstanding follow-up.
-    if (prompt.input === "split10") {
-      for (const part of ["price", "channel"]) {
-        if (!nextAnswers.some(a => a.questionId === 10 && a.subKey === part && a.answer.trim() && a.source !== "deferred")) continue;
-        await assessOriginalInterview(token,10,part,visitor);
-        const currentView = await getSession(token);
-        if (currentView?.interviewRevision != null) break;
-      }
-    } else await assessOriginalInterview(token,questionId,subKey,visitor);
+  if(semanticAllowed(row)){
+    // Reconstruct missing work from accepted answers, including a prior split part.
+    // A crash before enqueue can therefore be repaired on the next accepted turn.
+    await drainOriginalAnalysis(token,visitor);
   }
   return getSession(token);
 }
@@ -597,6 +591,7 @@ export async function setSemanticConsent(token:string,consent:boolean){
  if(!row)return null;
  if(consent && !(process.env.IMPRINT_REALTIME_SEMANTIC==="1"&&process.env.IMPRINT_ENABLE_CLIENT_AI==="1"&&process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1"))return null;
  await sql("update sessions set semantic_consent=$2,updated_at=now() where id=$1",[row.id,consent]);
+ if(!consent)await cancelAnalysis(row.id);
  return getSession(token);
 }
 async function assessOriginalInterview(token:string,questionId:number,subKey:string,visitor:Visitor|string,afterFollowup=false){
@@ -619,7 +614,35 @@ async function assessOriginalInterview(token:string,questionId:number,subKey:str
  if(result.decision===null)return;
  const fresh=await loadRow(token);
  if(!fresh||!semanticAllowed(fresh)||evidenceHash(await loadAnswers(fresh.id),asJson<Followup[]>(fresh.followups,[]))!==hash)return;
- await saveLiveInterviewProposal(row.id,state?.revision??0,answers,history,current,result.decision,currentId);
+ return await saveLiveInterviewProposal(row.id,state?.revision??0,answers,history,current,result.decision,currentId);
+}
+
+async function drainOriginalAnalysis(token:string,visitor:Visitor|string){
+ const row=await loadRow(token);
+ if(!row||!semanticAllowed(row)||!asVisitor(visitor).trusted)return;
+ const answers=await loadAnswers(row.id),history=asJson<Followup[]>(row.followups,[]);
+ for(const a of answers)if(!(a.questionId===10&&a.subKey===""))await enqueueAnalysis(row.id,a);
+ if(pendingFor(await readInterviewState(row.id),answers,history))return;
+ const work=await readAnalysisWork(row.id);
+ // Bound work per HTTP turn; leave remaining items visible in the persistent ledger.
+ for(const w of work.filter(x=>x.state==="pending"||x.state==="running").slice(0,2)){
+   const fresh=await loadRow(token);
+   if(!fresh||!semanticAllowed(fresh))return;
+   const currentAnswers=await loadAnswers(row.id),currentHistory=asJson<Followup[]>(fresh.followups,[]);
+   if(pendingFor(await readInterviewState(row.id),currentAnswers,currentHistory))return;
+   const a=currentAnswers.find(x=>x.questionId===w.question_id&&x.subKey===w.sub_key&&x.source!=="deferred"&&answerWorkKey(x)===w.evidence_key);
+   const attempt=await claimAnalysis(row.id,w);
+   if(attempt===null)continue;
+   if(!a){await finishAnalysis(row.id,w,attempt,"cancelled");continue;}
+   try{
+     const saved=await assessOriginalInterview(token,a.questionId,a.subKey,visitor);
+     await finishAnalysis(row.id,w,attempt,saved?"complete":"unavailable");
+   }catch{
+     await finishAnalysis(row.id,w,attempt,"unavailable");
+   }
+   const view=await getSession(token);
+   if(view?.interviewRevision!=null)return;
+ }
 }
 
 export async function createRepeatInterview(id:string,label:string){
