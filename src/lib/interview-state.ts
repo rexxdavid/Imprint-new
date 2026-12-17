@@ -1,6 +1,6 @@
 import {sql} from "./db";
 import {sha256} from "./http";
-import {interviewEvidence,selectInterviewGap} from "./interview-intelligence";
+import {interviewEvidence,selectInterviewGap,liveDecisionGap} from "./interview-intelligence";
 import type {SavedAnswer,Followup} from "./adapt";
 import {validateAssessment,type Gap} from "./followup";
 
@@ -64,4 +64,16 @@ export function discoveryHandover(state:InterviewState|null,answers:SavedAnswer[
  research:gaps.filter(g=>g.owner==="research").map(g=>({field:g.field,questionId:g.questionId,note:g.reason,evidenceIds:g.evidenceIds,priority:g.priority})),
  unresolved:gaps.filter(g=>g.owner==="client"&&["partial","unclear","contradictory","unknown"].includes(g.status)),
  needsConsultant:!fresh||!gaps.length||gaps.some(g=>g.blocking),approved:false as const};
+}
+
+
+// A live decision is not a comprehensive assessment: keep assessment empty.
+export async function saveLiveInterviewProposal(id:string,expected:number,answers:SavedAnswer[],followups:Followup[],current:SavedAnswer,raw:unknown,currentId:string){
+ if(!raw||typeof raw!=="object"||!Object.hasOwn(raw,"gap"))return false;
+ const gap=liveDecisionGap(raw,interviewEvidence(answers,followups),current,followups,currentId);
+ if((raw as {gap:unknown}).gap!==null&&!gap)return false;
+ const pending=gap?{questionId:current.questionId,subKey:current.subKey,gap}:null;
+ const hash=evidenceHash(answers,followups);
+ const changed=await sql("insert into discovery_interview_state(session_id,revision,evidence_hash,pending,assessment) select $1,1,$3,$4::jsonb,'[]'::jsonb where $2=0 or exists(select 1 from discovery_interview_state where session_id=$1 and revision=$2) on conflict(session_id) do update set revision=discovery_interview_state.revision+1,evidence_hash=excluded.evidence_hash,pending=excluded.pending,assessment=excluded.assessment,updated_at=now() where discovery_interview_state.revision=$2 returning revision",[id,expected,hash,JSON.stringify(pending)]);
+ return changed.length===1;
 }
