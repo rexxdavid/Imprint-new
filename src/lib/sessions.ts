@@ -356,19 +356,24 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
   return getSession(token);
 }
 
+// Atomically persist the accepted answer and its analysis intent. Revision history
+// remains maintained by the existing database trigger. No provider call in this write.
 async function upsertAnswer(sessionId: string, questionId: number, subKey: string, answer: string, source: string, lead: string, ask: string, rawTranscript = "") {
-  const existing = await sql<{ id: string }>("select id from answers where session_id = $1 and question_id = $2 and sub_key = $3", [sessionId, questionId, subKey]);
-  if (existing[0]) {
-    await sql(
-      "update answers set answer = $2, source = $3, presented_lead = case when $4 = '' then presented_lead else $4 end, presented_ask = case when $5 = '' then presented_ask else $5 end, raw_transcript = $6, updated_at = now() where id = $1",
-      [existing[0].id, answer, source, lead, ask, rawTranscript],
-    );
-    return;
-  }
-  await sql(
-    "insert into answers (id, session_id, question_id, sub_key, answer, source, presented_lead, presented_ask, raw_transcript) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-    [randomUUID(), sessionId, questionId, subKey, answer, source, lead, ask, rawTranscript],
-  );
+  await sql(`with accepted as (
+    insert into answers (id,session_id,question_id,sub_key,answer,source,presented_lead,presented_ask,raw_transcript)
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+    on conflict(session_id,question_id,sub_key) do update set
+      answer=excluded.answer,source=excluded.source,
+      presented_lead=case when excluded.presented_lead='' then answers.presented_lead else excluded.presented_lead end,
+      presented_ask=case when excluded.presented_ask='' then answers.presented_ask else excluded.presented_ask end,
+      raw_transcript=excluded.raw_transcript,updated_at=now()
+    returning session_id,question_id,sub_key,answer,source,presented_ask
+  ) insert into discovery_analysis_work(session_id,question_id,sub_key,evidence_key,state)
+    select a.session_id,a.question_id,a.sub_key,
+      encode(sha256(convert_to(concat(octet_length(a.question_id::text),':',a.question_id,octet_length(a.sub_key),':',a.sub_key,octet_length(a.answer),':',a.answer,octet_length(a.source),':',a.source,octet_length(a.presented_ask),':',a.presented_ask),'UTF8')),'hex'),'pending'
+    from accepted a join sessions s on s.id=a.session_id
+    where s.semantic_consent=true and a.source<>'deferred' and btrim(a.answer)<>'' and not(a.question_id=10 and a.sub_key='')
+    on conflict do nothing`,[randomUUID(),sessionId,questionId,subKey,answer,source,lead,ask,rawTranscript]);
 }
 
 export async function saveFile(token: string, input: { kind: "asset" | "recording"; assetKey?: string; questionId?: number; subKey?: string; filename: string; mime: string; data: string }, visitor: Visitor | string = "test") {

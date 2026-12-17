@@ -2,7 +2,7 @@ import {sql} from "./db";
 import {sha256} from "./http";
 import type {SavedAnswer} from "./adapt";
 export type Work={question_id:number;sub_key:string;evidence_key:string;state:string;attempts:number};
-export function answerWorkKey(a:SavedAnswer){return sha256(JSON.stringify([a.questionId,a.subKey,a.answer,a.source,a.presentedAsk]));}
+export function answerWorkKey(a:SavedAnswer){return sha256([String(a.questionId),a.subKey,a.answer,a.source,a.presentedAsk].map(v=>Buffer.byteLength(v,"utf8")+":"+v).join(""));}
 // No answer text is duplicated in this ledger. The current accepted answer is reloaded before use.
 export async function enqueueAnalysis(id:string,a:SavedAnswer){
  if(a.source==="deferred"||!a.answer.trim())return;
