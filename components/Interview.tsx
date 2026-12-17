@@ -99,6 +99,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   const capture = useRef<Capture | null>(null);
   const captureEpoch = useRef(0);
   const micActive = useRef(false);
+  const retrySubmission=useRef<{signature:string;id:string}|null>(null);
   const sending = useRef(false);
   const rawTranscript = useRef("");
   const [micReady, setMicReady] = useState(false);
@@ -289,7 +290,12 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
     setRecording(false);
     const source = extra.source || (rawTranscript.current ? (text === rawTranscript.current ? "voice" : "voice + edited") : "typed");
     try {
-      const data = await api(token, "/api/sessions/current/answers", "POST", { text, price, channel, source, rawTranscript: rawTranscript.current, questionId: view.prompt.questionId, subKey: view.prompt.subKey, ...extra, revision: view.interviewRevision ?? null });
+      const payload = { text, price, channel, source, rawTranscript: rawTranscript.current, questionId: view.prompt.questionId, subKey: view.prompt.subKey, ...extra, revision: view.interviewRevision ?? null };
+      // Retain the same submission identity when retrying an unchanged draft.
+      const signature=JSON.stringify(payload);
+      if(retrySubmission.current?.signature!==signature)retrySubmission.current={signature,id:crypto.randomUUID()};
+      const data = await api(token, "/api/sessions/current/answers", "POST", {...payload,submissionId:retrySubmission.current.id});
+      retrySubmission.current=null;
       if (data.view.mode === "voice" && voiceOn) speakAfter.current = true;
       setView(data.view);
       rawTranscript.current = "";

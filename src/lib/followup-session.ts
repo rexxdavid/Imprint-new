@@ -1,4 +1,4 @@
-import { sql } from "./db";
+import { sql, transaction } from "./db";
 import { sha256, type Visitor } from "./http";
 import { allow } from "./limits";
 import { assessDiscoveryFollowups } from "./llm";
@@ -50,18 +50,32 @@ export async function changeFollowupSession(token:string,body:Record<string,unkn
  }
  // Existing consent is scoped to this assessment session. No model request without it.
  if(!visitor.trusted||!(await allow("followup-session:"+c.id,12,60*60*1000))||!(await allow("followup-visitor:"+visitor.id,24,60*60*1000)))return null;
+ // Persist an accepted answer before calling the external provider. The same
+ // existing unavailable state supports retry after a crash or timeout.
+ let expected=old?.revision??0;
+ if(!start&&!retry){
+  const saved=await transaction(async()=>{
+   await sql("select id from sessions where id=$1 for update",[c.id]);
+   const fresh=await context(token);if(!fresh||fresh.hash!==c.hash)return false;
+   const snapshot={revision:expected+1,evidence_hash:c.hash,assessment:[],turns,provider:"unavailable",state:"assessment_unavailable"};
+   const rows=await sql(`with changed as (update discovery_followup_sessions set revision=revision+1,assessment=\'[]\'::jsonb,turns=$3::jsonb,provider=\'unavailable\',state=\'assessment_unavailable\',updated_at=now() where session_id=$1 and revision=$2 and evidence_hash=$4 returning revision) insert into discovery_followup_snapshots(session_id,revision,snapshot) select $1,revision,$5::jsonb from changed returning revision`,[c.id,expected,JSON.stringify(turns),c.hash,JSON.stringify(snapshot)]);
+   return rows.length===1;
+  });
+  if(!saved)return null;
+  expected++;
+ }
  const result=await assessDiscoveryFollowups(withTurns(c,turns));
  const assessment=result.gaps??[];
  const state=!result.gaps?"assessment_unavailable":nextFollowup(assessment,turns).next?"active":"review";
  const fresh=await context(token);if(!fresh||fresh.hash!==c.hash)return null;
- const snapshot={revision:(old?.revision??0)+1,evidence_hash:c.hash,assessment,turns,provider:result.provider,state};
+ const snapshot={revision:expected+1,evidence_hash:c.hash,assessment,turns,provider:result.provider,state};
  // Single statement CAS + append-only snapshot, so duplicate tabs cannot overwrite a turn.
  const rows=await sql<{revision:number}>(old?
  `with changed as (update discovery_followup_sessions set revision=revision+1,assessment=$3::jsonb,turns=$4::jsonb,provider=$5,state=$6,updated_at=now() where session_id=$1 and revision=$2 and evidence_hash=$7 returning revision)
  insert into discovery_followup_snapshots(session_id,revision,snapshot) select $1,revision,$8::jsonb from changed returning revision`:
  `with changed as (insert into discovery_followup_sessions(session_id,revision,assessment,turns,provider,state,evidence_hash) values($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7) on conflict(session_id) do nothing returning revision)
  insert into discovery_followup_snapshots(session_id,revision,snapshot) select $1,revision,$8::jsonb from changed returning revision`,
- [c.id,old?.revision??1,JSON.stringify(assessment),JSON.stringify(turns),result.provider,state,c.hash,JSON.stringify(snapshot)]);
+ [c.id,old?expected:1,JSON.stringify(assessment),JSON.stringify(turns),result.provider,state,c.hash,JSON.stringify(snapshot)]);
  if(!rows.length)return null;
  return getFollowupSession(token);
 }

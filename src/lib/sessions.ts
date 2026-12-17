@@ -269,11 +269,15 @@ function sourceOf(value: unknown, fallback = "typed"): string {
 }
 
 export async function saveAnswer(token: string, body: Record<string, unknown>, visitor: Visitor | string = "test") {
+  const submissionId=typeof body.submissionId==="string"&&/^[a-zA-Z0-9_-]{16,80}$/.test(body.submissionId)?body.submissionId:null;
+  const requestHash=sha256(JSON.stringify(Object.entries(body).filter(([k])=>k!=="submissionId").sort(([a],[b])=>a.localeCompare(b))));
   const accepted=await transaction(async()=>{
   // Serialize accepted answer turns for this session. No external model calls inside the transaction.
   await sql("select id from sessions where resume_token_hash=$1 for update",[sha256(token)]);
   const row = await loadRow(token);
   if (!row || row.phase === "status") return null;
+  if(submissionId){const [receipt]=await sql<{request_hash:string}>("select request_hash from discovery_submission_receipts where session_id=$1 and submission_id=$2",[row.id,submissionId]);if(receipt)return receipt.request_hash===requestHash?{semantic:false,followup:null}:null;}
+  const receipt=async()=>{if(submissionId)await sql("insert into discovery_submission_receipts(session_id,submission_id,request_hash) values($1,$2,$3)",[row.id,submissionId,requestHash]);};
   const answers = await loadAnswers(row.id);
   let derived = deriveFor(row, answers);
   if(semanticAllowed(row)){
@@ -288,6 +292,7 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
       if(!fresh)return null;
       const updatedAnswers=await loadAnswers(fresh.id);
       await persist(fresh,deriveFor(fresh,updatedAnswers),false);
+      await receipt();
       return {semantic:true,followup:body.defer!==true?{questionId:pending.questionId,subKey:pending.subKey}:null};
     }
   }
@@ -299,6 +304,7 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
     row.creative_freedom = body.choice.slice(0, 80);
     derived = deriveFor(row, answers);
     await persist(row, derived, false);
+    await receipt();
     return {semantic:false,followup:null};
   }
 
@@ -350,6 +356,7 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
   row.llm_error = "";
   derived = deriveFor(row, nextAnswers);
   await persist(row, derived, false);
+  await receipt();
   return {semantic:semanticAllowed(row),followup:null};
   });
   if(!accepted)return null;
