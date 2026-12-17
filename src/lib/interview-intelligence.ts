@@ -1,5 +1,5 @@
 import type {SavedAnswer, Followup, Prompt} from "./adapt";
-import {TOPICS,validateAssessment, type Evidence, type Gap} from "./followup";
+import {TOPICS,validateAssessment,validateClaimSpans, type Evidence, type Gap} from "./followup";
 
 export function interviewEvidence(answers:SavedAnswer[],followups:Followup[]):Evidence[]{
  const base=answers.filter(a=>a.source!=="deferred"&&a.answer.trim()).map(a=>({id:"answer:"+a.questionId+":"+a.subKey,questionId:a.questionId,subKey:a.subKey,text:a.answer,source:a.source}));
@@ -14,7 +14,7 @@ const fieldPart=(field:string)=>field==="price"?"price":field==="channels"?"chan
 export function selectInterviewGap(raw:unknown,evidence:Evidence[],current:SavedAnswer,history:Followup[]):Gap|null{
  const gaps=validateAssessment(raw,evidence);
  if(!gaps||current.source==="deferred"||!current.answer.trim()||declined(current.answer))return null;
- if(history.length>=6||history.filter(f=>f.questionId===current.questionId).length>=2||history.some(f=>f.questionId===current.questionId&&(f.source==="deferred"||declined(f.answer))))return null;
+ if(history.length>=6||history.filter(f=>samePart(current.questionId,current.subKey,f.questionId,f.subKey)).length>=2||history.some(f=>samePart(current.questionId,current.subKey,f.questionId,f.subKey)&&(f.source==="deferred"||declined(f.answer))))return null;
  const id="answer:"+current.questionId+":"+current.subKey;
  const asked=new Set([...history.map(f=>normalize(f.prompt)),normalize(current.presentedAsk)]);
  return gaps.filter(g=>g.questionId===current.questionId&&g.owner==="client"&&g.question&&g.evidenceIds.includes(id)&&!asked.has(normalize(g.question))&&["partial","unclear","contradictory","unknown"].includes(g.status))
@@ -31,7 +31,7 @@ export function interviewPrompt(base:Prompt,gap:Gap,subKey:string):Prompt{
 export function localInterviewClarification(current:SavedAnswer,answers:SavedAnswer[],history:Followup[]):string|null{
  const text=current.answer.trim();
  if(current.source==="deferred"||!text||declined(text))return null;
- const prior=history.filter(f=>f.questionId===current.questionId);
+ const prior=history.filter(f=>samePart(current.questionId,current.subKey,f.questionId,f.subKey));
  if(history.length>=6||prior.length>=2||prior.some(f=>f.source==="deferred"||declined(f.answer)))return null;
  const combined=[text,...prior.map(f=>f.answer)].join(" ");
  const other=answers.filter(a=>a.questionId!==current.questionId&&a.source!=="deferred").map(a=>a.answer).join(" ");
@@ -54,10 +54,12 @@ export function liveDecisionGap(raw:unknown,evidence:Evidence[],current:SavedAns
  if(!latest||!samePart(current.questionId,current.subKey,latest.questionId,latest.subKey)||!latest.text.trim()||declined(latest.text))return null;
  const g=(raw as {gap?:unknown}).gap;
  if(!g||typeof g!=="object")return null;
- const {field,status,evidenceIds,question}=g as Partial<Gap>;
+ const {field,status,evidenceIds,question,claims}=g as Partial<Gap>;
  if(typeof field!=="string"||!Object.hasOwn(TOPICS,field)||field==="competitors"||!status||!["partial","unclear","unknown","contradictory"].includes(status))return null;
  const q=TOPICS[field as keyof typeof TOPICS];
  if(!Array.isArray(evidenceIds)||!evidenceIds.includes(currentId)||new Set(evidenceIds).size!==evidenceIds.length||evidenceIds.some(id=>!evidence.some(e=>e.id===id)))return null;
+ const spans=claims===undefined?[]:validateClaimSpans(claims,evidence,evidenceIds);
+ if(!spans)return null;
  if(status==="contradictory"&&(evidenceIds.length<2||!evidenceIds.some(id=>id!==currentId&&evidence.some(e=>e.id===id&&samePart(q,fieldPart(field),e.questionId,e.subKey)))))return null;
  if(q===10&&current.questionId===10&&status!=="contradictory"&&current.subKey!==fieldPart(field))return null;
  if(q!==current.questionId&&(status!=="contradictory"||!evidence.some(e=>e.questionId===q&&e.id!==currentId)))return null;
@@ -65,7 +67,7 @@ export function liveDecisionGap(raw:unknown,evidence:Evidence[],current:SavedAns
  if(typeof question!=="string"||!question.trim()||question.length>220||question.trim().split(/\s+/).length>25||!question.trim().endsWith("?")||(question.match(/\?/g)||[]).length!==1)return null;
  if([current.presentedAsk,...history.map(f=>f.prompt)].some(p=>normalize(p)===normalize(question)))return null;
  // Persist/display against the current turn; field identifies the earlier topic when needed.
- return {field,questionId:current.questionId,status,evidenceIds:[...evidenceIds],reason:"Live clarification proposal",owner:"client",priority:1,blocking:status==="contradictory",question:question.trim()};
+ return {field,questionId:current.questionId,status,evidenceIds:[...evidenceIds],claims:spans,reason:"Live clarification proposal",owner:"client",priority:1,blocking:status==="contradictory",question:question.trim()};
 }
 
 // Validate every provider attempt before allowing fallback to stop. This verifies
@@ -81,6 +83,8 @@ export function validateLiveDecisionShape(raw:unknown,evidence:Evidence[],curren
  if(typeof field!=="string"||!Object.hasOwn(TOPICS,field)||field==="competitors"||!status||!["partial","unclear","unknown","contradictory"].includes(status))return false;
  if(!Array.isArray(evidenceIds)||!evidenceIds.includes(currentId)||new Set(evidenceIds).size!==evidenceIds.length||evidenceIds.some(id=>typeof id!=="string"||!evidence.some(e=>e.id===id)))return false;
  const q=TOPICS[field as keyof typeof TOPICS];
+ const spans=(g as Partial<Gap>).claims;
+ if(spans!==undefined&&!validateClaimSpans(spans,evidence,evidenceIds))return false;
  if(status==="contradictory"&&!evidenceIds.some(id=>id!==currentId&&evidence.some(e=>e.id===id&&e.questionId===q)))return false;
  if(q!==latest.questionId&&status!=="contradictory")return false;
  if(q===10&&latest.questionId===10&&status!=="contradictory"&&latest.subKey!==(field==="price"?"price":"channel"))return false;

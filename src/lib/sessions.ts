@@ -614,7 +614,7 @@ async function assessOriginalInterview(token:string,questionId:number,subKey:str
  if(!who.trusted)return;
  const answers=await loadAnswers(row.id), history=asJson<Followup[]>(row.followups,[]);
  const current=answers.find(a=>a.questionId===questionId&&a.subKey===subKey);
- if(!current||current.source==="deferred"||history.length>=6||history.filter(f=>f.questionId===questionId).length>=2)return;
+ if(!current||current.source==="deferred"||history.length>=6||history.filter(f=>f.questionId===questionId&&(questionId!==10||f.subKey===subKey)).length>=2)return;
  const state=await readInterviewState(row.id),hash=evidenceHash(answers,history);
  if(!await allow("original-semantic-session:"+row.id,24,3600000)||!await allow("original-semantic-visitor:"+who.id,40,3600000))return;
  const authorized=await loadRow(token);
