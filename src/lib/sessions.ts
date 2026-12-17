@@ -345,7 +345,18 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
   row.llm_error = "";
   derived = deriveFor(row, nextAnswers);
   await persist(row, derived, false);
-  if (!replace && source!=="deferred" && latest.trim()) await assessOriginalInterview(token,questionId,subKey,visitor);
+  if (!replace && source!=="deferred" && latest.trim()) {
+    // Written Q10 saves two distinct evidence rows, not an empty-subkey row.
+    // Analyze each saved part, but do not overwrite an outstanding follow-up.
+    if (prompt.input === "split10") {
+      for (const part of ["price", "channel"]) {
+        if (!nextAnswers.some(a => a.questionId === 10 && a.subKey === part && a.answer.trim() && a.source !== "deferred")) continue;
+        await assessOriginalInterview(token,10,part,visitor);
+        const currentView = await getSession(token);
+        if (currentView?.interviewRevision != null) break;
+      }
+    } else await assessOriginalInterview(token,questionId,subKey,visitor);
+  }
   return getSession(token);
 }
 
