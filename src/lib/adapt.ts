@@ -150,9 +150,9 @@ export function interpretNaming(text: string, status: BrandStatus): { locked: bo
   if (nameIsKept(status) && product && !nothingElse) return { locked: false, scope: "product", alsoNaming: true };
   if (nameIsKept(status) && (isSkip(text) || no || nothingElse || !product)) return { locked: true, scope: "none", alsoNaming: false };
   if (lockedPhrase && !product) return { locked: true, scope: "none", alsoNaming: false };
-  if (product) return { locked: false, scope: /\bcollection\b/.test(t) ? "collection" : "product", alsoNaming: true };
+  if (product) return { locked: false, scope: /\bcollection\b/.test(t) ? "collection" : "product", alsoNaming: nameIsKept(status) };
   if (isSkip(text)) return { locked: false, scope: "", alsoNaming: false };
-  return { locked: false, scope: "business", alsoNaming: wantsNewName(status) || nameIsKept(status) === false };
+  return { locked: false, scope: "business", alsoNaming: false };
 }
 
 function rowsFor(answers: SavedAnswer[], questionId: number, subKey?: string): SavedAnswer[] {
@@ -360,10 +360,8 @@ export function derive(input: {
   function skipReason(questionId: number): string | null {
     if (questionId === 1 || questionId === 15 || questionId === 10) return null;
     if (questionId >= 16 && nameLocked) return "The brand name is settled, and nothing else needs naming.";
-    const fields = questionById(questionId).fields;
-    if (fields.length > 0 && fields.every((field) => covered(field))) {
-      return `Already covered: ${fields.map((field) => FIELD_LABELS[field]).join(", ")}.`;
-    }
+    // Keyword-derived coverage is advisory, not proof a client answered a question.
+    // Only explicit naming scope can omit the remaining naming questions.
     return null;
   }
 
@@ -464,30 +462,14 @@ export function derive(input: {
 
   function buildQuestion(questionId: number): Prompt {
     const question = questionById(questionId);
-    if (questionId === 7 && covered("audience") && !realRow(answers, 6)) {
-      return questionPrompt(7, "", AUDIENCE_LEAD, AUDIENCE_ASK, question.hint, null, "text");
-    }
     if (questionId === 15) {
       const script = q15Script(status);
       const clip = script.ask === question.ask ? question.clip : null;
       return questionPrompt(15, "", null, script.ask, script.hint, clip, "text");
     }
-    if (questionId === 6 && !covered("audience", 0.55)) {
+    if (questionId === 6) {
       const ask = q6Ask(all);
       return questionPrompt(6, "", null, ask, question.hint, ask === question.ask ? question.clip : null, "text");
-    }
-    if (questionId === 5 && covered("launch", 0.8) && !covered("reach", 0.55)) {
-      return questionPrompt(5, "", null, "Where else would you love to sell one day?", question.hint, null, "text");
-    }
-    if (questionId === 5 && covered("reach", 0.8) && !covered("launch", 0.55)) {
-      return questionPrompt(5, "", null, "Where will your brand start?", question.hint, null, "text");
-    }
-    const partial = question.fields.find((field) => {
-      const value = coverage[field]?.confidence ?? 0;
-      return value >= 0.55 && value < 0.82;
-    });
-    if (partial && question.fields.length === 1) {
-      return questionPrompt(questionId, "", null, `Is there anything else about ${FIELD_LABELS[partial].toLowerCase()} that I should hear?`, question.hint, null, "text");
     }
     const scopeNote = alsoNaming && questionId >= 16 ? "For this extra naming task, " : "";
     const ask = scopeNote ? `${scopeNote}${question.ask.charAt(0).toLowerCase()}${question.ask.slice(1)}` : question.ask;
@@ -515,8 +497,8 @@ export function derive(input: {
   for (const question of QUESTIONS) {
     if (prompt) break;
     if (question.id === 10) {
-      const priceDone = Boolean(realRow(answers, 10, "price")) || covered("price");
-      const channelDone = Boolean(realRow(answers, 10, "channel")) || covered("channels");
+      const priceDone = Boolean(realRow(answers, 10, "price"));
+      const channelDone = Boolean(realRow(answers, 10, "channel"));
       const whole = rowsFor(answers, 10, "")[0];
       if (whole?.source === "deferred") continue;
       if (whole && whole.source !== "deferred" && whole.answer.trim()) {
