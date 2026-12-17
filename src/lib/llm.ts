@@ -148,7 +148,7 @@ async function complete(
     });
     if (response.ok) {
       const payload = await response.json();
-      const reason = payload?.choices?.[0]?.finish_reason;
+      const reason = (payload as { choices?: Array<{ finish_reason?: unknown }> } | null)?.choices?.[0]?.finish_reason;
       return { ok: true, content: messageText(payload), finishReason: typeof reason === "string" ? reason : undefined };
     }
     const detail = await response.text().catch(() => "");
