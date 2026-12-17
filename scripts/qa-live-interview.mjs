@@ -1,14 +1,17 @@
 // E319: actual HTTP lifecycle; run only on isolated VPS QA, not production.
 import {readFileSync} from 'node:fs';
-import {execFileSync} from 'node:child_process';
 import {setTimeout as pause} from 'node:timers/promises';
 const base='http://127.0.0.1:3003/api/';
 const mode=process.argv[3];
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
 const log=x=>console.log(JSON.stringify(x));
-const inspect=n=>JSON.parse(execFileSync('docker',['inspect',n],{encoding:'utf8'}))[0];
+// Read host-verified Docker metadata through stdin; no Docker socket in runner.
+const metadata=JSON.parse(readFileSync(0,'utf8'));
+const inspect=n=>metadata.find(x=>x.Name==='/'+n);
 const env=x=>Object.fromEntries(x.Config.Env.map(s=>[s.slice(0,s.indexOf('=')),s.slice(s.indexOf('=')+1)]));
-const qa=inspect('imprint-qa-app'), live=inspect('imprint-test-app'), e=env(qa), l=env(live);
+const qa=inspect('imprint-qa-app'), live=inspect('imprint-test-app');
+check(qa&&live,'Missing host inspection metadata');
+const e=env(qa), l=env(live);
 check(process.argv[2]==='--live-synthetic'&&['write','voice'].includes(mode),'Use --live-synthetic write or voice');
 check(qa.State.Running&&qa.Config.Image==='imprint-staging:94c32b9cfd90033cff4713a14e32e31b0dc789f6','QA release mismatch');
 check(new URL(e.DATABASE_URL).hostname==='imprint-qa-db'&&new URL(e.DATABASE_URL).pathname==='/imprint_qa','Not synthetic database');
