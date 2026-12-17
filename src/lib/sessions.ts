@@ -284,7 +284,7 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
     const state=await readInterviewState(row.id);
     const history=asJson<Followup[]>(row.followups,[]);
     const pending=pendingFor(state,answers,history);
-    if(state&&pending?.confirmation&&body.replace!==true){const {applyConfirmation}=await import("./semantic-confirmation");const prompt=applyConfirmation(derived.prompt,pending.confirmation);if(prompt!==derived.prompt){if(body.revision!==state.revision)return null;derived={...derived,prompt};body={...body,revision:null};}}
+    if(state&&pending?.confirmation&&body.replace!==true){const {applyConfirmation,confirmedAnswer}=await import("./semantic-confirmation");const prompt=applyConfirmation(derived.prompt,pending.confirmation);if(prompt!==derived.prompt){if(body.revision!==state.revision)return null;derived={...derived,prompt};const original=typeof body.text==="string"?body.text:"";const reuse=body.defer===true?null:confirmedAnswer(pending.confirmation,original);body={...body,revision:null,...(reuse?{text:reuse,source:"typed",rawTranscript:""}:{})};}}
     if(state&&pending&&!pending.confirmation){
       if(body.replace===true||typeof body.choice==="string")return null;
       if(!await consumeInterviewQuestion(row.id,state,answers,history,body))return null;
