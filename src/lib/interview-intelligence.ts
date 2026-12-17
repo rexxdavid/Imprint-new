@@ -63,3 +63,23 @@ export function liveDecisionGap(raw:unknown,evidence:Evidence[],current:SavedAns
  // Persist/display against the current turn; field identifies the earlier topic when needed.
  return {field,questionId:current.questionId,status,evidenceIds:[...evidenceIds],reason:"Live clarification proposal",owner:"client",priority:1,blocking:status==="contradictory",question:question.trim()};
 }
+
+// Validate every provider attempt before allowing fallback to stop. This verifies
+// structure and evidence linkage, not semantic entailment or strategic sufficiency.
+export function validateLiveDecisionShape(raw:unknown,evidence:Evidence[],currentId:string,asked:string[]):boolean{
+ if(!raw||typeof raw!=="object"||Array.isArray(raw)||!Object.hasOwn(raw,"gap"))return false;
+ const latest=evidence.find(e=>e.id===currentId);
+ if(!latest||!latest.text.trim())return false;
+ const g=(raw as {gap:unknown}).gap;
+ if(g===null)return true;
+ if(!g||typeof g!=="object"||Array.isArray(g)||declined(latest.text))return false;
+ const {field,status,evidenceIds,question}=g as Partial<Gap>;
+ if(typeof field!=="string"||!Object.hasOwn(TOPICS,field)||field==="competitors"||!status||!["partial","unclear","unknown","contradictory"].includes(status))return false;
+ if(!Array.isArray(evidenceIds)||!evidenceIds.includes(currentId)||new Set(evidenceIds).size!==evidenceIds.length||evidenceIds.some(id=>typeof id!=="string"||!evidence.some(e=>e.id===id)))return false;
+ const q=TOPICS[field as keyof typeof TOPICS];
+ if(status==="contradictory"&&!evidenceIds.some(id=>id!==currentId&&evidence.some(e=>e.id===id&&e.questionId===q)))return false;
+ if(q!==latest.questionId&&status!=="contradictory")return false;
+ if(q===10&&latest.questionId===10&&status!=="contradictory"&&latest.subKey!==(field==="price"?"price":"channel"))return false;
+ if(typeof question!=="string"||!question.trim()||question.length>220||question.trim().split(/\s+/).length>25||!question.trim().endsWith("?")||(question.match(/\?/g)||[]).length!==1)return false;
+ return !asked.some(p=>normalize(p)===normalize(question));
+}

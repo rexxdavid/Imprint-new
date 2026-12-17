@@ -244,6 +244,7 @@ export async function assessLiveDecision(
   currentId: string,
   asked: string[],
   fetcher: Fetcher = fetch as Fetcher,
+  accept?: (decision: unknown) => boolean,
 ): Promise<{ decision: unknown; provider: ProviderName | "unavailable" }> {
   const { TOPICS } = await import("./followup");
   if (!evidence.length || evidence.length > 80 || !evidence.some(e=>e.id===currentId)) return {decision:null,provider:"unavailable"};
@@ -257,7 +258,10 @@ export async function assessLiveDecision(
       const result=await complete(fetcher,attempt,messages,{timeout:Math.min(remaining,3500),maxTokens:512});
       if(!result.ok) continue;
       const parsed=parseModelJson(result.content);
-      if(parsed && typeof parsed==="object" && Object.hasOwn(parsed,"gap")) return {decision:parsed,provider:attempt.provider};
+      if(parsed && typeof parsed==="object" && !Array.isArray(parsed) && Object.hasOwn(parsed,"gap")){
+        const {validateLiveDecisionShape}=await import("./interview-intelligence");
+        if(validateLiveDecisionShape(parsed,evidence,currentId,asked)&&(!accept||accept(parsed))) return {decision:parsed,provider:attempt.provider};
+      }
     }catch{}
   }
   return {decision:null,provider:"unavailable"};

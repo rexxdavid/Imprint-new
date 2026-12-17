@@ -34,7 +34,8 @@ export function validateAssessment(raw: unknown, evidence: Evidence[]): Gap[] | 
     if(typeof g.field!=="string" || !Object.hasOwn(TOPICS,g.field) || seen.has(g.field))return null;
     if(g.questionId!==TOPICS[g.field as keyof typeof TOPICS] || !statuses.has(g.status))return null;
     if(!Array.isArray(g.evidenceIds) || g.evidenceIds.some(id=>typeof id!=="string"||!ids.has(id)) || new Set(g.evidenceIds).size!==g.evidenceIds.length)return null;
-    if((g.status==="sufficient"||g.status==="contradictory")&&!g.evidenceIds.length)return null;
+    if(g.status==="sufficient"&&!g.evidenceIds.length)return null;
+    if(g.status==="contradictory"&&g.evidenceIds.length<2)return null;
     if(typeof g.reason!=="string"||!g.reason.trim()||g.reason.length>600||![1,2,3].includes(g.priority)||typeof g.blocking!=="boolean")return null;
     const needsClient=actionable.has(g.status)&&g.owner==="client";
     if(!["client","research","none"].includes(g.owner))return null;

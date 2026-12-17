@@ -612,7 +612,10 @@ async function assessOriginalInterview(token:string,questionId:number,subKey:str
  const authorized=await loadRow(token);
  if(!authorized||!semanticAllowed(authorized))return;
  const currentId=afterFollowup?"follow:"+(history.length-1):"answer:"+questionId+":"+subKey;
- const result=await assessLiveDecision(interviewEvidence(answers,history),currentId,[...answers.map(a=>a.presentedAsk),...history.map(f=>f.prompt)]);
+ const evidence=interviewEvidence(answers,history);
+ const {liveDecisionGap}=await import("./interview-intelligence");
+ const result=await assessLiveDecision(evidence,currentId,[...answers.map(a=>a.presentedAsk),...history.map(f=>f.prompt)],undefined,decision=>
+   (decision as {gap:unknown}).gap===null||!!liveDecisionGap(decision,evidence,current,history,currentId));
  if(result.decision===null)return;
  const fresh=await loadRow(token);
  if(!fresh||!semanticAllowed(fresh)||evidenceHash(await loadAnswers(fresh.id),asJson<Followup[]>(fresh.followups,[]))!==hash)return;
