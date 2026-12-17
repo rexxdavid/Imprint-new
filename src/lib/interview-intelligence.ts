@@ -42,3 +42,24 @@ export function localInterviewClarification(current:SavedAnswer,answers:SavedAns
  if(!question||[current.presentedAsk,...history.map(f=>f.prompt)].some(q=>normalize(q)===normalize(question!)))return null;
  return question;
 }
+
+
+// Validate a compact live decision independently of the comprehensive report.
+export function liveDecisionGap(raw:unknown,evidence:Evidence[],current:SavedAnswer,history:Followup[],currentId:string):Gap|null{
+ if(!raw||typeof raw!=="object"||current.source==="deferred"||history.length>=6)return null;
+ const latest=evidence.find(e=>e.id===currentId);
+ if(!latest||latest.questionId!==current.questionId||!latest.text.trim()||declined(latest.text))return null;
+ const g=(raw as {gap?:unknown}).gap;
+ if(!g||typeof g!=="object")return null;
+ const {field,status,evidenceIds,question}=g as Partial<Gap>;
+ if(typeof field!=="string"||!Object.hasOwn(TOPICS,field)||field==="competitors"||!status||!["partial","unclear","unknown","contradictory"].includes(status))return null;
+ const q=TOPICS[field as keyof typeof TOPICS];
+ if(!Array.isArray(evidenceIds)||!evidenceIds.includes(currentId)||new Set(evidenceIds).size!==evidenceIds.length||evidenceIds.some(id=>!evidence.some(e=>e.id===id)))return null;
+ if(status==="contradictory"&&(evidenceIds.length<2||!evidenceIds.some(id=>id!==currentId&&evidence.find(e=>e.id===id)?.questionId===q)))return null;
+ if(q!==current.questionId&&(status!=="contradictory"||!evidence.some(e=>e.questionId===q&&e.id!==currentId)))return null;
+ if(evidence.some(e=>e.questionId===q&&declined(e.text))||history.filter(f=>f.questionId===current.questionId).length>=2||history.some(f=>(f.questionId===q||f.questionId===current.questionId)&&(f.source==="deferred"||declined(f.answer))))return null;
+ if(typeof question!=="string"||!question.trim()||question.length>220||question.trim().split(/\s+/).length>25||!question.trim().endsWith("?")||(question.match(/\?/g)||[]).length!==1)return null;
+ if([current.presentedAsk,...history.map(f=>f.prompt)].some(p=>normalize(p)===normalize(question)))return null;
+ // Persist/display against the current turn; field identifies the earlier topic when needed.
+ return {field,questionId:current.questionId,status,evidenceIds:[...evidenceIds],reason:"Live clarification proposal",owner:"client",priority:1,blocking:status==="contradictory",question:question.trim()};
+}
