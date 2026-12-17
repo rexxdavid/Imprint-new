@@ -82,3 +82,18 @@ test("E330 pricing response cannot silently substitute for channel clarification
  assert.equal(result.decision,null);
  }finally{keys.forEach((k,i)=>{if(old[i]===undefined)delete process.env[k];else process.env[k]=old[i]})}
 });
+
+test("E335 independent pricing and channel refusals do not block unrelated clarification",()=>{
+ const a=[{...answer(10,"Mid-range"),subKey:"price"},{...answer(10,"Online"),subKey:"channel"}];
+ const history=[{questionId:10,subKey:"channel",prompt:"Which shop?",answer:"",source:"deferred"}];
+ const raw={gap:{field:"price",status:"partial",evidenceIds:["answer:10:price"],question:"What price range do you expect?"}};
+ assert.ok(liveDecisionGap(raw,interviewEvidence(a,history),a[0],history,"answer:10:price"));
+ assert.equal(liveDecisionGap(raw,interviewEvidence(a,history),a[1],history,"answer:10:price"),null);
+ const refusal=[{...a[0],answer:"I would rather not share that."}];
+ assert.equal(liveDecisionGap(raw,interviewEvidence(refusal,[]),refusal[0],[],"answer:10:price"),null);
+});
+test("E335 contradiction must cite correct independent field",()=>{
+ const a=[{...answer(10,"Wholesale"),subKey:"channel"},answer(14,"We plan to grow.")];
+ const raw={gap:{field:"price",status:"contradictory",evidenceIds:["answer:10:channel","answer:14:"],question:"What is your actual price?"}};
+ assert.equal(liveDecisionGap(raw,interviewEvidence(a,[]),a[1],[],"answer:14:"),null);
+});
