@@ -227,7 +227,7 @@ export async function assessDiscoveryFollowups(
   ];
   for(const attempt of attempts().slice(0,2)){
     try{
-      const result=await complete(fetcher,attempt,messages);
+      const result=await complete(fetcher,attempt,messages,{timeout:60000,maxTokens:4096});
       if(!result.ok) continue;
       const gaps=validateAssessment(parseModelJson(result.content),evidence);
       if(gaps) return {gaps,provider:attempt.provider};
