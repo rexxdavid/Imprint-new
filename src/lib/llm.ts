@@ -215,6 +215,7 @@ export async function extractWithLlm(latest: string, questionId: number, fetcher
 export async function assessDiscoveryFollowups(
   evidence: import("./followup").Evidence[],
   fetcher: Fetcher = fetch as Fetcher,
+  checkpoint?: {load:(group:number)=>Promise<unknown>;save:(group:number,gaps:import('./followup').Gap[],provider:ProviderName)=>Promise<void>},
 ): Promise<{ gaps: import("./followup").Gap[] | null; provider: ProviderName | "unavailable" }> {
   const { TOPICS, FOLLOWUP_SYSTEM_PROMPT, validateAssessment } = await import("./followup");
   if (!evidence.length || evidence.length > 80) return { gaps: null, provider: "unavailable" };
@@ -236,6 +237,15 @@ export async function assessDiscoveryFollowups(
   if(!list.length)return {gaps:null,provider:"unavailable"};
   const deadline=Date.now()+115000;
   const runGroup=async(fields:readonly (keyof typeof TOPICS)[],group:number)=>{
+    if(checkpoint){
+      const cached=await checkpoint.load(group);
+      const row=cached as {gaps?:unknown;provider?:ProviderName}|null;
+      const gaps=row&&validateAssessment({fields:row.gaps},evidence,true,fields);
+      if(gaps&&row?.provider&&list.some(a=>a.provider===row.provider)){
+        diagnostic(row.provider,"checkpoint_reused",group,Date.now());
+        return {gaps,provider:row.provider};
+      }
+    }
     const topics=Object.fromEntries(fields.map(field=>[field,TOPICS[field]]));
     const messages:ChatMessage[]=[
       {role:"system",content:FOLLOWUP_SYSTEM_PROMPT+" Assess ONLY the supplied topic subset. Return exactly one row per supplied topic, no other rows. Keep reasons under 180 characters and use concise exact excerpts. Always include claims, including [] when no evidence is cited. Explicit negative naming restrictions and explicit absence of heritage or candidates may be supported by negated evidence from their own question; distinguish these from uncertainty. Check every cited ID and exact quote against the supplied evidence."},
@@ -256,6 +266,7 @@ export async function assessDiscoveryFollowups(
         const gaps=validateAssessment(parsed,minimized,true,fields,report);
         if(!gaps){repair="Previous attempt failed these structural checks: "+issues.join(", ")+". Return the entire requested subset corrected, with exact evidence. Do not invent evidence or change a status just to pass validation.";diagnostic(attempt.provider,"schema_or_redacted_evidence_invalid",group,started);continue;}
         if(!validateAssessment({fields:gaps},evidence,true,fields)){diagnostic(attempt.provider,"original_evidence_invalid",group,started);continue;}
+        if(checkpoint)await checkpoint.save(group,gaps,attempt.provider);
         diagnostic(attempt.provider,"validated",group,started);
         return {gaps,provider:attempt.provider};
       }catch{diagnostic(attempt.provider,"unexpected_error",group,started);}

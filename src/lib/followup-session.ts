@@ -1,3 +1,4 @@
+import {assessmentCheckpoint} from "./assessment-checkpoint";
 import { sql, transaction } from "./db";
 import {fieldReadiness,readinessSummary} from "./evidence-readiness";
 import { sha256, type Visitor } from "./http";
@@ -66,7 +67,8 @@ export async function changeFollowupSession(token:string,body:Record<string,unkn
   if(!saved)return null;
   expected++;
  }
- const result=await assessDiscoveryFollowups(withTurns(c,turns));
+ const evidence=withTurns(c,turns);
+ const result=await assessDiscoveryFollowups(evidence,undefined,assessmentCheckpoint(c.id,'client-consented',c.hash,evidence));
  const assessment=result.gaps??[];
  const state=!result.gaps?"assessment_unavailable":nextFollowup(assessment,turns).next?"active":"review";
  const fresh=await context(token);if(!fresh||fresh.hash!==c.hash)return null;

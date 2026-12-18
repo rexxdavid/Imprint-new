@@ -1,3 +1,4 @@
+import {assessmentCheckpoint} from "./assessment-checkpoint";
 import {assessDiscoveryFollowups} from "./llm";
 import {followupEvidence,type Evidence,type Gap} from "./followup";
 import type {SavedAnswer} from "./adapt";
@@ -96,7 +97,7 @@ async function loadContinuationEvidence(id:string){
 export async function proposeContinuation(id:string){
  const hash=await sourceHash(id);if(!hash)return null;
  const evidence=await loadContinuationEvidence(id);
- const result=await assessDiscoveryFollowups(evidence);
+ const result=await assessDiscoveryFollowups(evidence,undefined,assessmentCheckpoint(id,'admin-confirmed',hash,evidence));
  if(await sourceHash(id)!==hash)return null;
  return {gaps:result.gaps,provider:result.provider,evidenceHash:hash,approved:false};
 }
