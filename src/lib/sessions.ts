@@ -630,7 +630,14 @@ async function assessOriginalInterview(token:string,questionId:number,subKey:str
  const current=answers.find(a=>a.questionId===questionId&&a.subKey===subKey);
  if(!current||current.source==="deferred"||history.length>=6)return;
  const state=await readInterviewState(row.id),hash=evidenceHash(answers,history);
- if(!await allow("original-semantic-session:"+row.id,24,3600000)||!await allow("original-semantic-visitor:"+who.id,40,3600000))return;
+ // Allow a full 21-part interview plus six followups and bounded recovery.
+ // Shared visitor cap accommodates two full interviews without removing abuse protection.
+ if(!await allow("original-semantic-visitor:"+who.id,80,3600000)){
+   console.info(JSON.stringify({event:"discovery_live_analysis",stage:"visitor_budget_exhausted"}));return;
+ }
+ if(!await allow("original-semantic-session:"+row.id,36,3600000)){
+   console.info(JSON.stringify({event:"discovery_live_analysis",stage:"session_budget_exhausted"}));return;
+ }
  const authorized=await loadRow(token);
  if(!authorized||!semanticAllowed(authorized)||authorized.semantic_consent_revision!==row.semantic_consent_revision)return;
  const currentId=afterFollowup?"follow:"+(history.length-1):"answer:"+questionId+":"+subKey;
