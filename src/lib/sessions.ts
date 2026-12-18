@@ -628,7 +628,7 @@ async function assessOriginalInterview(token:string,questionId:number,subKey:str
  if(!who.trusted)return;
  const answers=await loadAnswers(row.id), history=asJson<Followup[]>(row.followups,[]);
  const current=answers.find(a=>a.questionId===questionId&&a.subKey===subKey);
- if(!current||current.source==="deferred"||history.length>=6)return;
+ if(!current||current.source==="deferred")return;
  const state=await readInterviewState(row.id),hash=evidenceHash(answers,history);
  // Allow a full 21-part interview plus six followups and bounded recovery.
  // Shared visitor cap accommodates two full interviews without removing abuse protection.

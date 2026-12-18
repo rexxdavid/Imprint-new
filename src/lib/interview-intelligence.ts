@@ -5,6 +5,10 @@ export function interviewEvidence(answers:SavedAnswer[],followups:Followup[]):Ev
  const base=answers.filter(a=>a.source!=="deferred"&&a.answer.trim()).map(a=>({id:"answer:"+a.questionId+":"+a.subKey,questionId:a.questionId,subKey:a.subKey,text:a.answer,source:a.source}));
  return [...base,...followups.flatMap((f,i)=>f.source==="deferred"||!f.answer.trim()?[]:[{id:"follow:"+i,questionId:f.questionId,subKey:f.subKey,text:f.answer,source:f.source??"typed"}])];
 }
+// Reserve the final question for material contradictions; never exceed six.
+export function liveQuestionAllowed(count:number,status:string):boolean{
+ return count<6&&(count<5||status==="contradictory");
+}
 const normalize=(s:string)=>s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
 const declined=(text:string)=>/^(not sure( yet)?|unsure|i (don['’]t|do not) know|skip|no idea|prefer not to answer|i (would rather not|don['’]t want to|do not want to) (say|answer|share)( (that|this))?|none|n\/?a)[.!]?$/i.test(text.trim());
 const samePart=(q:number,sub:string,otherQ:number,otherSub:string)=>q===otherQ&&(q!==10||sub===otherSub);
@@ -49,7 +53,7 @@ export function localInterviewClarification(current:SavedAnswer,answers:SavedAns
 
 // Validate a compact live decision independently of the comprehensive report.
 export function liveDecisionGap(raw:unknown,evidence:Evidence[],current:SavedAnswer,history:Followup[],currentId:string):Gap|null{
- if(!raw||typeof raw!=="object"||current.source==="deferred"||history.length>=6)return null;
+ if(!raw||typeof raw!=="object"||current.source==="deferred")return null;
  const latest=evidence.find(e=>e.id===currentId);
  if(!latest||!samePart(current.questionId,current.subKey,latest.questionId,latest.subKey)||!latest.text.trim()||declined(latest.text))return null;
  const g=(raw as {gap?:unknown}).gap;
@@ -57,6 +61,7 @@ export function liveDecisionGap(raw:unknown,evidence:Evidence[],current:SavedAns
  const {field,status,evidenceIds,question,claims}=g as Partial<Gap>;
  if(typeof field!=="string"||!Object.hasOwn(TOPICS,field)||field==="competitors"||!status||!["partial","unclear","unknown","contradictory"].includes(status))return null;
  const q=TOPICS[field as keyof typeof TOPICS];
+ if(!liveQuestionAllowed(history.length,status))return null;
  if(!Array.isArray(evidenceIds)||!evidenceIds.includes(currentId)||new Set(evidenceIds).size!==evidenceIds.length||evidenceIds.some(id=>!evidence.some(e=>e.id===id)))return null;
  const spans=claims===undefined?[]:validateClaimSpans(claims,evidence,evidenceIds);
  if(!spans)return null;
