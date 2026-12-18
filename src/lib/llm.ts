@@ -240,7 +240,7 @@ export async function assessDiscoveryFollowups(
     if(checkpoint){
       const cached=await checkpoint.load(group);
       const row=cached as {gaps?:unknown;provider?:ProviderName}|null;
-      const gaps=row&&validateAssessment({fields:row.gaps},evidence,true,fields);
+      const gaps=row&&validateAssessment({fields:row.gaps},minimized,true,fields)&&validateAssessment({fields:row.gaps},evidence,true,fields);
       if(gaps&&row?.provider&&list.some(a=>a.provider===row.provider)){
         diagnostic(row.provider,"checkpoint_reused",group,Date.now());
         return {gaps,provider:row.provider};
