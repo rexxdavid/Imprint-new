@@ -238,20 +238,23 @@ export async function assessDiscoveryFollowups(
   const runGroup=async(fields:readonly (keyof typeof TOPICS)[],group:number)=>{
     const topics=Object.fromEntries(fields.map(field=>[field,TOPICS[field]]));
     const messages:ChatMessage[]=[
-      {role:"system",content:FOLLOWUP_SYSTEM_PROMPT+" Assess ONLY the supplied topic subset. Return exactly one row per supplied topic, no other rows. Keep reasons under 180 characters and use concise exact excerpts. Always include claims, including [] when no evidence is cited. Check every cited ID and exact quote against the supplied evidence."},
+      {role:"system",content:FOLLOWUP_SYSTEM_PROMPT+" Assess ONLY the supplied topic subset. Return exactly one row per supplied topic, no other rows. Keep reasons under 180 characters and use concise exact excerpts. Always include claims, including [] when no evidence is cited. Explicit negative naming restrictions and explicit absence of heritage or candidates may be supported by negated evidence from their own question; distinguish these from uncertainty. Check every cited ID and exact quote against the supplied evidence."},
       {role:"user",content:JSON.stringify({topics,evidence:minimized})}
     ];
+    let repair="";
     for(const attempt of list){
       const started=Date.now(),remaining=deadline-started;
       if(remaining<1000)break;
       try{
-        const result=await complete(fetcher,attempt,messages,{timeout:Math.min(55000,remaining),maxTokens:3072});
+        const result=await complete(fetcher,attempt,repair?[...messages,{role:"user",content:repair}]:messages,{timeout:Math.min(55000,remaining),maxTokens:3072});
         if(!result.ok){const status=/^HTTP (\d{3})\b/.exec(result.error)?.[1];diagnostic(attempt.provider,status?"http_"+status:result.error==="timeout"?"timeout":"transport_error",group,started);continue;}
         if(result.finishReason==="length"){diagnostic(attempt.provider,"truncated",group,started);continue;}
         let parsed:unknown;
         try{parsed=parseModelJson(result.content);}catch{diagnostic(attempt.provider,"invalid_json",group,started);continue;}
-        const gaps=validateAssessment(parsed,minimized,true,fields);
-        if(!gaps){diagnostic(attempt.provider,"schema_or_redacted_evidence_invalid",group,started);continue;}
+        const issues:string[]=[];
+        const report=(field:string,rule:string)=>{issues.push(field+":"+rule);diagnostic(attempt.provider,"validation_"+field+"_"+rule,group,started);};
+        const gaps=validateAssessment(parsed,minimized,true,fields,report);
+        if(!gaps){repair="Previous attempt failed these structural checks: "+issues.join(", ")+". Return the entire requested subset corrected, with exact evidence. Do not invent evidence or change a status just to pass validation.";diagnostic(attempt.provider,"schema_or_redacted_evidence_invalid",group,started);continue;}
         if(!validateAssessment({fields:gaps},evidence,true,fields)){diagnostic(attempt.provider,"original_evidence_invalid",group,started);continue;}
         diagnostic(attempt.provider,"validated",group,started);
         return {gaps,provider:attempt.provider};
