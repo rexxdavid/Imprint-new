@@ -32,3 +32,14 @@ test("E346 subset validation rejects invented quotes and unexpected topics with 
  assert.deepEqual(issues,["audience:claim_spans"]);
  assert.equal(validateAssessment({fields:[row]},e,true,["price"]),null);
 });
+
+test("E348 identical conflict evidence shares followup budget without erasing blockers",()=>{
+ const claims:NonNullable<Gap["claims"]>=[{evidenceId:"1:",quote:"Not open",subject:"opening",temporal:"current",polarity:"negated"},{evidenceId:"14:",quote:"Already selling",subject:"sales",temporal:"current",polarity:"affirmed"}];
+ const base:Gap={field:"offer",questionId:1,status:"contradictory",evidenceIds:["1:","14:"],reason:"Conflict",owner:"client",priority:1,blocking:true,question:"Are you selling?",claims};
+ const other:Gap={...base,field:"channels",questionId:10,question:"Where can people buy?"};
+ assert.equal(nextFollowup([other,base],[]).next?.field,"offer");
+ const r=nextFollowup([other,base],[{field:"offer",answer:"unsure",deferred:true}]);
+ assert.equal(r.next,null);assert.equal(r.unresolved.length,2);assert.equal(r.needsConsultant,true);
+ const distinct:Gap={...other,claims:[claims[0],{...claims[1],evidenceId:"10:channel",quote:"Online only"}]};
+ assert.equal(nextFollowup([distinct,base],[{field:"offer",answer:"",deferred:true}]).next?.field,"channels");
+});

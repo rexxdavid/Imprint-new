@@ -1,7 +1,7 @@
 import {sql} from "./db";
 import {sha256} from "./http";
 import type {Evidence,Gap} from "./followup";
-const VERSION="E345-v1";
+const VERSION="E348-v1";
 export function assessmentCheckpoint(id:string,scope:string,revision:string,evidence:Evidence[]){
  const key=sha256(JSON.stringify([VERSION,scope,revision,evidence]));
  return {
