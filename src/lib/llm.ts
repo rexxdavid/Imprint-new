@@ -225,36 +225,50 @@ export async function assessDiscoveryFollowups(
       .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,"[email removed]")
       .replace(/(?:\+?\d[\d ().-]{7,}\d)/g,"[number removed]")
   }));
-  const messages: ChatMessage[] = [
-    {role:"system",content:FOLLOWUP_SYSTEM_PROMPT},
-    {role:"user",content:JSON.stringify({topics:TOPICS,evidence:minimized})}
-  ];
-  // Log only bounded diagnostic categories and timing, never prompts, raw replies,
-  // provider error bodies, identifiers, contact details or credentials.
-  const diagnostic=(provider:string,stage:string,started:number)=>console.warn(JSON.stringify({event:"discovery_assessment",provider,stage,elapsedMs:Date.now()-started}));
+  const groups = [
+    ["offer","assortment","founder","motive","location","reach"],
+    ["audience","customerNeed","differentiation","competitors","price","channels"],
+    ["values","personality","experience","vision"],
+    ["namingScope","nameCandidate","nameReferences","heritage","nameStyle","nameRestrictions"]
+  ] as const;
   const list=attempts().slice(0,2);
-  if(!list.length)diagnostic("none","not_configured",Date.now());
+  const diagnostic=(provider:string,stage:string,group:number,started:number)=>console.warn(JSON.stringify({event:"discovery_assessment",provider,stage,group,elapsedMs:Date.now()-started}));
+  if(!list.length)return {gaps:null,provider:"unavailable"};
   const deadline=Date.now()+115000;
-  for(const attempt of list){
-    const started=Date.now();
-    const remaining=deadline-started;
-    if(remaining<1000){diagnostic(attempt.provider,"deadline_exhausted",started);break;}
-    try{
-      const result=await complete(fetcher,attempt,messages,{timeout:Math.min(60000,remaining),maxTokens:8192});
-      if(!result.ok){const status=/^HTTP (\\d{3})\\b/.exec(result.error)?.[1];diagnostic(attempt.provider,status?"http_"+status:result.error==="timeout"?"timeout":"transport_error",started);continue;}
-      if(result.finishReason==="length"){diagnostic(attempt.provider,"truncated",started);continue;}
-      if(!result.content.trim()){diagnostic(attempt.provider,"empty_response",started);continue;}
-      let parsed:unknown;
-      try{parsed=parseModelJson(result.content);}catch{diagnostic(attempt.provider,"invalid_json",started);continue;}
-      if(!parsed||typeof parsed!=="object"){diagnostic(attempt.provider,"invalid_json",started);continue;}
-      const gaps=validateAssessment(parsed,minimized,true);
-      if(!gaps){diagnostic(attempt.provider,"schema_or_redacted_evidence_invalid",started);continue;}
-      if(!validateAssessment({fields:gaps},evidence,true)){diagnostic(attempt.provider,"original_evidence_invalid",started);continue;}
-      diagnostic(attempt.provider,"validated",started);
-      return {gaps,provider:attempt.provider};
-    }catch{diagnostic(attempt.provider,"unexpected_error",started);}
+  const runGroup=async(fields:readonly (keyof typeof TOPICS)[],group:number)=>{
+    const topics=Object.fromEntries(fields.map(field=>[field,TOPICS[field]]));
+    const messages:ChatMessage[]=[
+      {role:"system",content:FOLLOWUP_SYSTEM_PROMPT+" Assess ONLY the supplied topic subset. Return exactly one row per supplied topic, no other rows. Keep reasons under 180 characters and use concise exact excerpts. Always include claims, including [] when no evidence is cited. Check every cited ID and exact quote against the supplied evidence."},
+      {role:"user",content:JSON.stringify({topics,evidence:minimized})}
+    ];
+    for(const attempt of list){
+      const started=Date.now(),remaining=deadline-started;
+      if(remaining<1000)break;
+      try{
+        const result=await complete(fetcher,attempt,messages,{timeout:Math.min(55000,remaining),maxTokens:3072});
+        if(!result.ok){const status=/^HTTP (\d{3})\b/.exec(result.error)?.[1];diagnostic(attempt.provider,status?"http_"+status:result.error==="timeout"?"timeout":"transport_error",group,started);continue;}
+        if(result.finishReason==="length"){diagnostic(attempt.provider,"truncated",group,started);continue;}
+        let parsed:unknown;
+        try{parsed=parseModelJson(result.content);}catch{diagnostic(attempt.provider,"invalid_json",group,started);continue;}
+        const gaps=validateAssessment(parsed,minimized,true,fields);
+        if(!gaps){diagnostic(attempt.provider,"schema_or_redacted_evidence_invalid",group,started);continue;}
+        if(!validateAssessment({fields:gaps},evidence,true,fields)){diagnostic(attempt.provider,"original_evidence_invalid",group,started);continue;}
+        diagnostic(attempt.provider,"validated",group,started);
+        return {gaps,provider:attempt.provider};
+      }catch{diagnostic(attempt.provider,"unexpected_error",group,started);}
+    }
+    return null;
+  };
+  // Two concurrent requests at most; keep successful groups in memory during this attempt.
+  const results:Awaited<ReturnType<typeof runGroup>>[]=[];
+  for(let i=0;i<groups.length;i+=2){
+    const pair=await Promise.all(groups.slice(i,i+2).map((fields,j)=>runGroup(fields,i+j+1)));
+    results.push(...pair);
+    if(pair.some(r=>!r))return {gaps:null,provider:"unavailable"};
   }
-  return {gaps:null,provider:"unavailable"};
+  const gaps=validateAssessment({fields:results.flatMap(r=>r?.gaps??[])},evidence,true);
+  if(!gaps)return {gaps:null,provider:"unavailable"};
+  return {gaps,provider:list[0].provider};
 }
 
 

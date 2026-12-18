@@ -38,15 +38,15 @@ export function validateClaimSpans(raw:unknown,evidence:Evidence[],ids:string[])
  }
  return out;
 }
-export function validateAssessment(raw: unknown, evidence: Evidence[], requireClaims=false): Gap[] | null {
+export function validateAssessment(raw: unknown, evidence: Evidence[], requireClaims=false, expectedFields: readonly string[]=Object.keys(TOPICS)): Gap[] | null {
   if (!raw || typeof raw!=="object") return null;
   const fields=(raw as {fields?:unknown}).fields;
-  if (!Array.isArray(fields) || fields.length!==Object.keys(TOPICS).length) return null;
+  if (!Array.isArray(fields) || fields.length!==expectedFields.length) return null;
   const ids=new Set(evidence.map(e=>e.id)); const seen=new Set<string>(); const out:Gap[]=[];
   for(const item of fields){
     if(!item || typeof item!=="object")return null;
     const g=item as Gap;
-    if(typeof g.field!=="string" || !Object.hasOwn(TOPICS,g.field) || seen.has(g.field))return null;
+    if(typeof g.field!=="string" || !Object.hasOwn(TOPICS,g.field) || !expectedFields.includes(g.field) || seen.has(g.field))return null;
     if(g.questionId!==TOPICS[g.field as keyof typeof TOPICS] || !statuses.has(g.status))return null;
     if(!Array.isArray(g.evidenceIds) || g.evidenceIds.some(id=>typeof id!=="string"||!ids.has(id)) || new Set(g.evidenceIds).size!==g.evidenceIds.length)return null;
     if(g.status==="sufficient"&&!g.evidenceIds.length)return null;

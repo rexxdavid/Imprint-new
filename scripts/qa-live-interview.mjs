@@ -49,7 +49,7 @@ async function main(){
  if(existing){
   check(/^[a-zA-Z0-9_-]{8,100}$/.test(existing),'Invalid synthetic session identifier');
   const detail=(await req('admin/sessions/'+existing,'GET',undefined,200,true)).data;
-  const candidate=detail.record??detail.session??detail;
+  const candidate=detail.session??detail.record??detail;
   const profile=candidate.profile??candidate;
   check(profile.name==='Synthetic QA '+mode&&profile.email==='qa-'+mode+'@example.com','Not a verified synthetic session; refusing assessment');
   const full=await req('admin/sessions/'+existing+'/followup-assessment','POST',{consentConfirmed:true},200,true);
