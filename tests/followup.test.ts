@@ -14,3 +14,21 @@ test("E330 a contradiction requires at least two distinct evidence references",(
  const rows=sample();Object.assign(rows.find(x=>x.field==="audience")!,{status:"contradictory"});
  assert.equal(validateAssessment({fields:rows},evidence),null);
 });
+
+test("E346 scoped negative naming evidence is accepted but uncertainty and unrelated negation are rejected",()=>{
+ const e=[{id:"18:",questionId:18,subKey:"",text:"No personal or cultural reference is required.",source:"typed"},{id:"6:",questionId:6,subKey:"",text:"Not sure yet",source:"typed"}];
+ const row:Gap={field:"heritage",questionId:18,status:"sufficient",evidenceIds:["18:"],reason:"Optional reference",owner:"none",priority:3,blocking:false,question:null,claims:[{evidenceId:"18:",quote:e[0].text,subject:"required reference",temporal:"unspecified",polarity:"negated"}]};
+ assert.ok(validateAssessment({fields:[row]},e,true,["heritage"]));
+ assert.equal(validateAssessment({fields:[{...row,claims:[{...row.claims![0],polarity:"uncertain"}]}]},e,true,["heritage"]),null);
+ assert.equal(validateAssessment({fields:[{...row,evidenceIds:["6:"],claims:[{...row.claims![0],evidenceId:"6:",quote:e[1].text}]}]},e,true,["heritage"]),null);
+ assert.equal(validateAssessment({fields:[{...row,field:"audience",questionId:6}]},e,true,["audience"]),null);
+});
+test("E346 subset validation rejects invented quotes and unexpected topics with safe diagnostics",()=>{
+ const e=[{id:"6:",questionId:6,subKey:"",text:"Adults aged 25 to 40",source:"typed"}];
+ const row:Gap={field:"audience",questionId:6,status:"sufficient",evidenceIds:["6:"],reason:"Intended buyers",owner:"none",priority:3,blocking:false,question:null,claims:[{evidenceId:"6:",quote:e[0].text,subject:"intended buyers",temporal:"planned",polarity:"affirmed"}]};
+ assert.ok(validateAssessment({fields:[row]},e,true,["audience"]));
+ const issues:string[]=[];
+ assert.equal(validateAssessment({fields:[{...row,claims:[{...row.claims![0],quote:"Existing paying customers"}]}]},e,true,["audience"],(f,r)=>issues.push(f+":"+r)),null);
+ assert.deepEqual(issues,["audience:claim_spans"]);
+ assert.equal(validateAssessment({fields:[row]},e,true,["price"]),null);
+});
