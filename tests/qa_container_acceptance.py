@@ -30,6 +30,10 @@ RESULT = {'scope':'disposable GitHub runner only', 'fixture':RUN, 'proofs':PROOF
 def run(*args, data=None, timeout=180):
     p = subprocess.run(args, input=data, text=True, capture_output=True, timeout=timeout)
     if p.returncode:
+        RESULT['failed_command']={'program':args[0], 'exit_code':p.returncode,
+                                  'stdout_tail':p.stdout[-4000:], 'stderr_tail':p.stderr[-4000:]}
+        # All inputs are synthetic and the installer never outputs environment values.
+        print(json.dumps({'fixture_command_failure':RESULT['failed_command']}),flush=True)
         raise RuntimeError('Fixture command failed: '+args[0])
     return p.stdout.strip()
 
@@ -106,8 +110,9 @@ try:
         assert broker.inspect(APP)['Id']==qa_before
         run('docker','start',CLIENT)
         wait_for(broker.healthy_pair)
-        PROOFS.append('Failed installer removes only its new program files and preserves old gateway; retry succeeds')
+        RESULT['installation_directory_modes']={str(p):{'uid':p.lstat().st_uid,'mode':oct(p.lstat().st_mode & 0o7777)} for p in map(Path,('/usr/local/lib','/usr/local/sbin','/etc/imprint'))}
         run('bash',str(ROOT/'deploy/install-qa-automation.sh'))
+        PROOFS.append('Failed installer removes only its new program files and preserves old gateway; retry succeeds')
         status=json.loads(run('runuser','-u','imprint-deploy','--','env','SSH_ORIGINAL_COMMAND=status',str(old_gate)))
         assert status['event']=='status' and status['enabled'] is False and status['broker']=='E375'
         assert broker.inspect(APP)['Config']['Image']=='imprint-staging:'+A
@@ -144,7 +149,8 @@ try:
         assert value=='synthetic-only'
         PROOFS.append('Actual pg_dump checksum and restore into separate disposable database; data verified')
         # Shorten only polling delays; Docker operations and HTTP checks remain real.
-        broker.time.sleep=lambda _:None
+        real_sleep=broker.time.sleep
+        broker.time.sleep=lambda seconds:real_sleep(min(seconds,0.2))
         try:
             broker.activate('imprint-staging:'+C,C,good,original_client,d)
         except broker.Blocked:
