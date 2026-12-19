@@ -125,7 +125,7 @@ try:
         run('bash',str(ROOT/'deploy/install-qa-automation.sh'))
         PROOFS.append('Failed installer removes only its new program files and preserves old gateway; retry succeeds')
         status=json.loads(run('runuser','-u','imprint-deploy','--','env','SSH_ORIGINAL_COMMAND=status',str(old_gate)))
-        assert status['event']=='status' and status['enabled'] is False and status['broker']=='E375'
+        assert status['event']=='status' and status['enabled'] is False and status['broker']=='E380-QA'
         assert broker.inspect(APP)['Config']['Image']=='imprint-staging:'+A
         PROOFS.append('Real installer and unprivileged status/sudo route; activation disabled')
         denied=subprocess.run(['runuser','-u','imprint-deploy','--','env','SSH_ORIGINAL_COMMAND=id',str(old_gate)],capture_output=True)

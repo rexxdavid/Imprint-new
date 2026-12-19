@@ -1,7 +1,7 @@
 name: IMPRINT isolated CI
 on:
   push:
-    branches: ['staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210', 'feature/integrated-discovery-e229']
+    branches: ['staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210', 'feature/integrated-discovery-e229', 'qa/release-completion-e380']
   pull_request:
     branches: [main, 'feature/discovery-followup-v210']
   workflow_dispatch:
@@ -12,18 +12,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
           cache: npm
-      - name: Test QA release safety gates
-        run: python3 -m unittest discover -s tests -p 'test_qa_automation.py' -v
+      - name: Test QA and client release safety gates
+        run: |
+          python3 -m unittest discover -s tests -p 'test_qa_automation.py' -v
+          python3 -m unittest discover -s tests -p 'test_client_release.py' -v
       - run: npm ci --onnxruntime-node-install-cuda=skip
       - run: npm test
       - run: npx tsc --noEmit
       - run: npm run build
-
   postgres-migration:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -34,8 +37,10 @@ jobs:
       IMPRINT_REALTIME_SEMANTIC: '0'
       IMPRINT_SEMANTIC_PROVIDER_CLEARED: '0'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
           cache: npm

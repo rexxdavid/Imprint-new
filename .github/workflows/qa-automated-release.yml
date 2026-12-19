@@ -128,7 +128,7 @@ jobs:
           import json,pathlib,sys
           rows=[json.loads(x) for x in pathlib.Path(sys.argv[1]).read_text().splitlines() if x.strip()]
           statuses=[x for x in rows if isinstance(x,dict) and x.get('event')=='status']
-          if len(statuses)!=1 or statuses[0].get('broker')!='E375':
+          if len(statuses)!=1 or statuses[0].get('broker')!='E380-QA':
               raise SystemExit('Unexpected or outdated controller receipt; administrator reconciliation required.')
           # Save only allowlisted non-secret fields.
           allowed=('at','event','broker','enabled','active_image','image_id','free_bytes')

@@ -20,7 +20,7 @@ ENV = ['DATABASE_URL=postgresql://u:p@imprint-qa-db/imprint_qa',
        'DATABASE_URL_UNPOOLED=postgresql://u:p@imprint-qa-db/imprint_qa']
 
 def valid_run(id=1, **changes):
-    r = dict(id=id, head_sha=B, head_branch=b.BRANCH,
+    r = dict(id=id, run_attempt=1, head_sha=B, head_branch=b.BRANCH,
              head_repository={'full_name': b.REPO}, event='push',
              path='.github/workflows/independent-ci.yml', status='completed', conclusion='success')
     r.update(changes)
