@@ -97,7 +97,7 @@ HTTPServer(("0.0.0.0",3000),Handler).serve_forever()
        '-e','POSTGRES_DB='+db,'postgres:16')
    wait_for(lambda:run('docker','exec',name,'pg_isready','-U','imprint_test','-d',db))
   run('docker','exec',b.DB,'psql','-U','imprint_test','-d','imprint_test','-v','ON_ERROR_STOP=1',
-      '-c',"CREATE TABLE preserved_answers(id integer primary key, answer text); INSERT INTO preserved_answers VALUES(1,'synthetic-client-evidence');")
+      '-c',"CREATE TABLE preserved_answers(id integer primary key, answer text); INSERT INTO preserved_answers VALUES(1,'synthetic-client-evidence'); CREATE TABLE schema_migrations(name text primary key); INSERT INTO schema_migrations VALUES ('001_fixture.sql');")
   client_env=['DATABASE_URL=postgresql://imprint_test:synthetic_only@imprint-test-db/imprint_test',
               'IMPRINT_REQUIRE_DATABASE=1','IMPRINT_ADMIN_KEY='+'c'*32,'IMPRINT_ROLE=client',
               'IMPRINT_ENABLE_CLIENT_AI=0','IMPRINT_REALTIME_SEMANTIC=0','IMPRINT_SEMANTIC_PROVIDER_CLEARED=0','IMPRINT_REALTIME_LOCAL=1']
@@ -149,7 +149,8 @@ HTTPServer(("0.0.0.0",3000),Handler).serve_forever()
           'public_domain':b.DOMAIN,'environment_sha256':b.digest(sorted(b.inspect(b.APP)['Config']['Env'])),
           'nginx_sha256':hashlib.sha256(b.PUBLIC_CONFIG.read_bytes()).hexdigest(),'semantic_client_processing_approved':False}
   b.qa.atomic_record(b.POLICY,policy)
-  artifact={'id':123,'digest':'sha256:'+'d'*64,'size_in_bytes':100}
+  artifact={'id':123,'digest':'sha256:'+'d'*64,'size_in_bytes':100,
+            'verified_run_attempts':[{'id':n,'attempt':1} for n in [1,2,3]],'migration_names':['001_fixture.sql']}
   runs=[1,2,3]
   b.qa.verify_release=lambda gh,sha,current:(artifact,runs) # Metadata-only fixture; runtime operations remain real.
   b.qa.record_verified_release(B,artifact,runs)

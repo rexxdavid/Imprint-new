@@ -18,7 +18,8 @@ ENV=['DATABASE_URL=postgresql://u:p@imprint-test-db:5432/imprint_test',
      'IMPRINT_REQUIRE_DATABASE=1','IMPRINT_ADMIN_KEY='+'x'*30,
      'IMPRINT_REALTIME_LOCAL=1','IMPRINT_ENABLE_CLIENT_AI=0','IMPRINT_REALTIME_SEMANTIC=0',
      'IMPRINT_SEMANTIC_PROVIDER_CLEARED=0']
-ART={'id':101,'digest':'sha256:'+'d'*64,'size_in_bytes':500}
+ART={'id':101,'digest':'sha256:'+'d'*64,'size_in_bytes':500,
+     'verified_run_attempts':[{'id':n,'attempt':1} for n in [11,12,13]]}
 RUNS=[11,12,13]
 
 def container(name,network,sha=A,image=IMAGE_A,env=None,port=None):
@@ -38,7 +39,8 @@ def objects():
 def receipt():
  return {'version':1,'scope':'qa-runtime','repository':b.qa.REPO,'branch':b.qa.BRANCH,
          'sha':B,'image_id':IMAGE_B,'qa_container_id':b.QA_APP+'-id','verified_at':1000,
-         'artifact_id':ART['id'],'artifact_digest':ART['digest'],'required_run_ids':RUNS}
+         'artifact_id':ART['id'],'artifact_digest':ART['digest'],'required_run_ids':RUNS,
+         'required_run_attempts':ART['verified_run_attempts']}
 
 class ClientValidation(unittest.TestCase):
  def test_client_environment_accepts_runtime_only(self):self.assertEqual(b.environment(ENV)['IMPRINT_REQUIRE_DATABASE'],'1')
@@ -114,6 +116,12 @@ class ProvenanceTests(unittest.TestCase):
  def test_rerun_overrides_old_receipt(self):
   r=receipt();r['required_run_ids']=[11,12,99]
   with self.assertRaises(b.Blocked):self.check(r)
+ def test_different_attempt_same_run_blocked(self):
+  r=copy.deepcopy(receipt());r['required_run_attempts'][0]['attempt']=2
+  with self.assertRaises(b.Blocked):self.check(r)
+ def test_missing_attempts_blocked(self):
+  r=receipt();r.pop('required_run_attempts')
+  with self.assertRaises(b.Blocked):self.check(r)
  def test_unsigned_time_rejected(self):
   r=receipt();r['verified_at']='1000'
   with self.assertRaises(b.Blocked):self.check(r)
@@ -174,6 +182,23 @@ class ProbeTests(unittest.TestCase):
    self.assertFalse(b.http_check(3000,'/api/sessions/current'))
  def test_unapproved_path_rejected(self):
   with self.assertRaises(b.Blocked):b.http_check(3000,'/private')
+
+
+class LedgerTests(unittest.TestCase):
+ def test_exact_ledger_passes(self):
+  with patch.object(b,'run',return_value='001_initial.sql\n002_followups.sql'):
+   b.verify_client_ledger(['001_initial.sql','002_followups.sql'])
+ def test_missing_migration_blocks(self):
+  with patch.object(b,'run',return_value='001_initial.sql'),self.assertRaises(b.Blocked):
+   b.verify_client_ledger(['001_initial.sql','002_followups.sql'])
+ def test_empty_ledger_blocks(self):
+  with patch.object(b,'run') as call,self.assertRaises(b.Blocked):b.verify_client_ledger([])
+  call.assert_not_called()
+ def test_ledger_read_is_not_migration(self):
+  with patch.object(b,'run',return_value='001_initial.sql') as call:
+   b.verify_client_ledger(['001_initial.sql'])
+   self.assertIn('SELECT name FROM schema_migrations',call.call_args.args[-1])
+   self.assertNotIn('INSERT',call.call_args.args[-1])
 
 class ActivationTests(unittest.TestCase):
  def simulate(self,failure=None):

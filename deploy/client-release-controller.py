@@ -128,7 +128,9 @@ def check_receipt(receipt, sha, active_qa, artifact, runs, now=None):
             receipt.get('qa_container_id') == active_qa['Id'], 'QA runtime differs from verified release')
     require(receipt.get('artifact_id') == artifact['id'] and
             receipt.get('artifact_digest') == artifact['digest'] and
-            receipt.get('required_run_ids') == runs, 'QA provenance differs from latest successful build')
+            receipt.get('required_run_ids') == runs and
+            receipt.get('required_run_attempts') == artifact['verified_run_attempts'],
+            'QA provenance differs from latest successful build')
     return receipt
 
 
@@ -271,6 +273,18 @@ def activate_client(sha, image_id, old, test, db, qdb, directory, revalidate=Non
         raise
 
 
+
+def verify_client_ledger(expected_names):
+    require(isinstance(expected_names, list) and expected_names and
+            all(isinstance(n, str) and re.fullmatch(r'[A-Za-z0-9_-]+\.sql', n) for n in expected_names),
+            'Expected migration ledger unavailable')
+    # Reads schema version metadata only, never interview or client records.
+    output = run('docker', 'exec', DB, 'sh', '-ec',
+        'exec psql -U "$POSTGRES_USER" -d imprint_test -At -v ON_ERROR_STOP=1 '
+        '-c "SELECT name FROM schema_migrations ORDER BY name"')
+    require(output.splitlines() == expected_names, 'Client migration ledger differs; administrator review required')
+
+
 def release(sha, token):
     require(qa.SHA.fullmatch(sha), 'Invalid release SHA')
     old, test, db, qdb = container_snapshot()
@@ -278,6 +292,7 @@ def release(sha, token):
     require(client_health() and public_health() and qa.health(3002), 'Client/public/QA health unavailable')
     gh = qa.GitHub(token)
     artifact, runs = qa.verify_release(gh, sha, old['Config']['Image'].split(':')[1])
+    verify_client_ledger(artifact['migration_names'])
     receipt = check_receipt(safe_json(QA_RECEIPT), sha, test, artifact, runs)
     require(inspect(QA_APP)['Id'] == test['Id'] and run('docker', 'image', 'inspect', '-f', '{{.Id}}',
             'imprint-staging:' + sha) == receipt['image_id'], 'Verified QA image no longer present')
@@ -290,6 +305,7 @@ def release(sha, token):
         fresh = container_snapshot()
         require(all(a['Id'] == b['Id'] for a, b in zip(fresh, (old, test, db, qdb))), 'Runtime changed before promotion')
         read_policy(fresh[0], True)
+        verify_client_ledger(newer_artifact['migration_names'])
         check_receipt(safe_json(QA_RECEIPT), sha, fresh[1], newer_artifact, newer_runs)
         require(newer_artifact['id'] == artifact['id'] and newer_artifact['digest'] == artifact['digest'], 'Build changed before promotion')
         require(client_health() and public_health(), 'Public health changed before promotion')

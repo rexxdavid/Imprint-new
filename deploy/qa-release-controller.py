@@ -210,8 +210,9 @@ def verify_release(gh, sha, current):
     require(branch['commit']['sha'] == sha, 'Release is not the current trusted branch head')
     comparison = gh.get('/compare/' + current + '...' + sha)
     require(comparison.get('status') in ('ahead', 'identical'), 'Release is not a forward update')
+    target_tree = gh.get('/git/trees/' + sha + '?recursive=1')
     require(migration_fingerprint(gh.get('/git/trees/' + current + '?recursive=1')) ==
-            migration_fingerprint(gh.get('/git/trees/' + sha + '?recursive=1')),
+            migration_fingerprint(target_tree),
             'Schema or migration change requires separate administrator review')
     runs = []
     for wf in ('independent-ci.yml', 'cloud-image.yml', 'qa-automation-tests.yml'):
@@ -228,6 +229,14 @@ def verify_release(gh, sha, current):
     provenance = artifact.get('workflow_run', {})
     require(provenance.get('id') == runs[1]['id'] and provenance.get('head_sha') == sha
             and provenance.get('head_branch') == BRANCH, 'Artifact provenance mismatch')
+    artifact = dict(artifact)
+    artifact['verified_run_attempts'] = []
+    for r in runs:
+        attempt = r.get('run_attempt')
+        require(type(attempt) is int and attempt > 0, 'Invalid workflow attempt number')
+        artifact['verified_run_attempts'].append({'id': r['id'], 'attempt': attempt})
+    artifact['migration_names'] = sorted(x['path'].split('/')[-1] for x in target_tree['tree']
+        if x.get('type', 'blob') == 'blob' and x['path'].startswith('migrations/') and x['path'].endswith('.sql'))
     return artifact, [r['id'] for r in runs]
 
 
@@ -378,7 +387,8 @@ def record_verified_release(sha, artifact, runs):
                'branch': BRANCH, 'sha': sha, 'image_id': qa['Image'],
                'qa_container_id': qa['Id'], 'verified_at': int(time.time()),
                'artifact_id': artifact['id'], 'artifact_digest': artifact['digest'],
-               'required_run_ids': runs}
+               'required_run_ids': runs,
+               'required_run_attempts': artifact['verified_run_attempts']}
     atomic_record(STATE / 'verified-release.json', receipt)
     audit('qa_release_verified', sha=sha, image_id=qa['Image'],
           artifact_id=artifact['id'], artifact_digest=artifact['digest'])
@@ -391,6 +401,19 @@ def release(sha, token):
     old, client = state_snapshot()
     current = old['Config']['Image'].split(':')[1]
     if current == sha:
+        existing = STATE / 'verified-release.json'
+        if existing.exists():
+            root_file(existing, 0o600)
+            require(existing.stat().st_size <= 16384, 'Oversized QA receipt')
+            previous = json.loads(existing.read_text())
+            artifact, runs = verify_release(GitHub(token), sha, current)
+            require(previous.get('scope') == 'qa-runtime' and previous.get('repository') == REPO and
+                    previous.get('branch') == BRANCH and previous.get('sha') == sha and
+                    previous.get('qa_container_id') == old['Id'] and previous.get('image_id') == old['Image'] and
+                    previous.get('artifact_id') == artifact['id'] and previous.get('artifact_digest') == artifact['digest'],
+                    'Already-active QA lacks matching artifact provenance')
+            record_verified_release(sha, artifact, runs)
+        # Legacy manually-loaded QA without provenance cannot authorize client promotion.
         audit('already_active', sha=sha)
         return
     gh = GitHub(token)
