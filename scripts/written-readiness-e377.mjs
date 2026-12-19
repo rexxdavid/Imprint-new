@@ -104,7 +104,9 @@ try{
  token=repeated.token;
  assert.notEqual(repeated.view.id,id);assert.equal(repeated.view.semanticConsent,false);
  assert.equal(repeated.view.phase,'status');
- const repeatRecord=(await req('sessions/current/export')).record;assert.equal(repeatRecord.answers.length,0);
+ const repeatRecord=(await req('sessions/current/export')).record;
+ assert.equal(repeatRecord.raw_answers.length,0);assert.equal(repeatRecord.raw_followups.length,0);
+ assert.ok(repeatRecord.answers.every(x=>x.answer===''&&x.source==='unanswered'&&x.follow_ups.length===0));
  ok('Repeat starts separately with no inherited answers or consent');
  token=firstToken;
  assert.equal(JSON.stringify((await req('sessions/current/export')).record.answers),originalAnswers);
