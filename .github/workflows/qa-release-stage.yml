@@ -35,15 +35,24 @@ jobs:
           for workflow in independent-ci.yml cloud-image.yml; do
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$RELEASE_SHA&branch=feature%2Fintegrated-discovery-e229&status=success" | jq -er --arg sha "$RELEASE_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .conclusion=="success")][0].id')
           done
+          echo "Both release workflows verified; image run $run"
           umask 077
           dir=$(mktemp -d)
           trap 'rm -rf -- "$dir"' EXIT
           gh run download "$run" -R "$GITHUB_REPOSITORY" -n "imprint-cloud-image-$RELEASE_SHA" -D "$dir"
+          echo "Artifact downloaded"
           cd "$dir"
+          test -f imprint-image.tar.gz && test -f imprint-image.tar.gz.sha256 || { echo "Expected artifact files missing"; exit 1; }
           digest=$(sha256sum imprint-image.tar.gz | cut -d' ' -f1)
-          test "$(cat imprint-image.tar.gz.sha256)" = "$digest  imprint-image.tar.gz"
+          expected=$(awk 'NR==1 {print $1}' imprint-image.tar.gz.sha256)
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]] && [[ "$digest" == "$expected" ]] || { echo "Artifact checksum mismatch"; exit 1; }
+          if [[ "$RELEASE_SHA" == a42801a357025254f4ec743450cc612367676c19 ]]; then
+            test "$digest" = 6d5123d5b2dd0100767592777aff3cf2eb5c5f04df35e6863c22b9d8705cc9eb || { echo "E353 independent checksum mismatch"; exit 1; }
+          fi
+          echo "Artifact checksum verified"
           bytes=$(stat -c %s imprint-image.tar.gz)
           test "$bytes" -le 800000000
           printf '%s\n' "$QA_SSH_KEY" > key
           printf '%s\n' "$QA_KNOWN_HOSTS" > known_hosts
+          echo "Starting restricted SSH transfer of $bytes bytes"
           ssh -T -i key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20 -o ClearAllForwardings=yes "$QA_SSH_TARGET" "stage $RELEASE_SHA $digest $bytes" < imprint-image.tar.gz
