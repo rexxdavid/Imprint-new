@@ -130,15 +130,16 @@ class ReleaseVerificationTests(unittest.TestCase):
                 sha='changed' if self.changed_schema and B in path else 'unchanged'
                 return {'truncated':False,'tree':[{'path':'migrations/001.sql','sha':sha}]}
             if '/workflows/' in path:
-                wf='cloud-image.yml' if 'cloud-image.yml' in path else 'independent-ci.yml'
-                return {'workflow_runs':[valid_run(2 if wf=='cloud-image.yml' else 1,path='.github/workflows/'+wf)]}
+                wf=path.split('/workflows/')[1].split('/')[0]
+                rid={'independent-ci.yml':1,'cloud-image.yml':2,'qa-automation-tests.yml':3}[wf]
+                return {'workflow_runs':[valid_run(rid,path='.github/workflows/'+wf)]}
             if '/artifacts?' in path:
                 return {'artifacts':[{'id':3,'name':'imprint-cloud-image-'+B,'expired':self.expired,
                     'size_in_bytes':100,'digest':self.digest,
                     'workflow_run':{'id':2,'head_sha':B,'head_branch':b.BRANCH}}]}
             raise AssertionError(path)
     def test_exact_release_verified(self):
-        a,r=b.verify_release(self.API(),B,A);self.assertEqual((a['id'],r),(3,[1,2]))
+        a,r=b.verify_release(self.API(),B,A);self.assertEqual((a['id'],r),(3,[1,2,3]))
     def test_stale_head_blocked(self):
         api=self.API();api.branch=A
         with self.assertRaises(b.Blocked): b.verify_release(api,B,A)
@@ -247,5 +248,20 @@ class ActivationTests(unittest.TestCase):
         objects,events,calls=self.simulate('health')
         self.assertEqual(objects[b.APP]['Id'],'old-container');self.assertIn('rolled_back',events)
         self.assertTrue(any(k.startswith('imprint-qa-app-failed-') for k in objects))
+
+class PolicyTests(unittest.TestCase):
+    def test_absent_policy_is_disabled(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(b,'ENABLED',Path(d)/'absent'):
+            self.assertFalse(b.policy_enabled())
+    def test_file_exists_but_invalid_policy_is_disabled(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'enabled';p.write_text('disabled')
+            with patch.object(b,'ENABLED',p), patch.object(b,'root_file'):
+                self.assertFalse(b.policy_enabled())
+    def test_exact_policy_and_permission_check_required(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'enabled';p.write_text('qa-only\n')
+            with patch.object(b,'ENABLED',p), patch.object(b,'root_file') as check:
+                self.assertTrue(b.policy_enabled());check.assert_called_once_with(p,0o600)
 
 if __name__=='__main__':unittest.main(verbosity=2)

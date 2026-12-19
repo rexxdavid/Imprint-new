@@ -1,7 +1,7 @@
 name: IMPRINT automated QA release
 on:
   workflow_run:
-    workflows: ['IMPRINT isolated CI', 'IMPRINT cloud image']
+    workflows: ['IMPRINT isolated CI', 'IMPRINT cloud image', 'IMPRINT QA automation tests']
     branches: [feature/integrated-discovery-e229]
     types: [completed]
   workflow_dispatch:
@@ -64,7 +64,7 @@ jobs:
             exit 0
           fi
           ready=true
-          for workflow in independent-ci.yml cloud-image.yml; do
+          for workflow in independent-ci.yml cloud-image.yml qa-automation-tests.yml; do
             response=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$sha&branch=feature%2Fintegrated-discovery-e229&per_page=100")
             # A newer failed or incomplete attempt must not be masked by an older success.
             if ! jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" --arg branch "$branch" --arg workflow ".github/workflows/$workflow" '
@@ -78,9 +78,9 @@ jobs:
           done
           echo "ready=$ready" >> "$GITHUB_OUTPUT"
           if [[ "$ready" == true ]]; then
-            echo "Both required workflows passed for exact SHA \`$sha\`." >> "$GITHUB_STEP_SUMMARY"
+            echo "All three required workflows passed for exact SHA \`$sha\`." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo 'Required workflows are not both successful. No server operation.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Required workflows are not all successful. No server operation.' >> "$GITHUB_STEP_SUMMARY"
           fi
   qa:
     needs: verify
@@ -106,7 +106,8 @@ jobs:
           printf 'sha=%s\nmode=%s\nrun=%s\n' "$RELEASE_SHA" "$MODE" "$GITHUB_RUN_ID" > evidence/request.txt
           [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$QA_SSH_TARGET" =~ ^imprint-deploy@[a-zA-Z0-9.-]+$ ]]
-          test -n "$QA_SSH_KEY" && test -n "$QA_KNOWN_HOSTS"
+          test -n "$QA_SSH_KEY" || { echo 'Missing QA SSH key configuration'; exit 1; }
+          test -n "$QA_KNOWN_HOSTS" || { echo 'Missing QA host-key configuration'; exit 1; }
           dir=$(mktemp -d)
           trap 'rm -rf -- "$dir"' EXIT
           printf '%s\n' "$QA_SSH_KEY" > "$dir/key"
@@ -115,10 +116,31 @@ jobs:
                 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts"
                 -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20
                 -o ClearAllForwardings=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3)
+          # Read-only readiness first. Do not send the token to an unavailable broker.
+          status_rc=0
+          ssh "${opts[@]}" "$QA_SSH_TARGET" status > "$dir/status" 2> "$dir/status.err" || status_rc=$?
+          printf 'status_exit=%s\n' "$status_rc" > evidence/connection.txt
+          if [[ "$status_rc" != 0 ]]; then
+            echo 'QA controller status failed. No release was attempted; run connection diagnostics and complete administrator setup.' >&2
+            exit 1
+          fi
+          python3 - "$dir/status" "$MODE" <<'PYREAD'
+          import json,pathlib,sys
+          rows=[json.loads(x) for x in pathlib.Path(sys.argv[1]).read_text().splitlines() if x.strip()]
+          statuses=[x for x in rows if isinstance(x,dict) and x.get('event')=='status']
+          if len(statuses)!=1 or statuses[0].get('broker')!='E375':
+              raise SystemExit('Unexpected or outdated controller receipt; administrator reconciliation required.')
+          # Save only allowlisted non-secret fields.
+          allowed=('at','event','broker','enabled','active_image','image_id','free_bytes')
+          safe={k:statuses[0][k] for k in allowed if k in statuses[0]}
+          pathlib.Path('evidence/status.json').write_text(json.dumps(safe)+'\n')
+          if sys.argv[2]=='release' and statuses[0].get('enabled') is not True:
+              raise SystemExit('Controller is installed but QA activation is disabled. No release was attempted.')
+          PYREAD
           if [[ "$MODE" == status ]]; then
-            ssh "${opts[@]}" "$QA_SSH_TARGET" status | tee evidence/receipt.jsonl
+            cp evidence/status.json evidence/receipt.jsonl
           else
-            # Token is short-lived and read-only; never put it in command arguments or artifacts.
+            # Token is short-lived/read-only and travels on encrypted stdin only.
             python3 -c 'import json,os; print(json.dumps({"token":os.environ["GH_TOKEN"]}))' |
               ssh "${opts[@]}" "$QA_SSH_TARGET" "release $RELEASE_SHA" | tee evidence/receipt.jsonl
           fi
