@@ -1,0 +1,147 @@
+name: IMPRINT automated QA release
+on:
+  workflow_run:
+    workflows: ['IMPRINT isolated CI', 'IMPRINT cloud image']
+    branches: [feature/integrated-discovery-e229]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Status is read-only; release requires server-side enablement
+        type: choice
+        options: [status, release]
+        default: status
+        required: true
+      release_sha:
+        description: Optional exact SHA; empty resolves the trusted branch head
+        type: string
+        required: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: imprint-qa-deployment
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_branch == 'feature/integrated-discovery-e229' &&
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.verify.outputs.ready }}
+      sha: ${{ steps.verify.outputs.sha }}
+      mode: ${{ steps.verify.outputs.mode }}
+    steps:
+      # No checkout or execution of the triggering branch's code in this privileged workflow.
+      - name: Verify exact trusted release
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_SHA: ${{ inputs.release_sha }}
+          EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+          REQUESTED_MODE: ${{ inputs.mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch='feature/integrated-discovery-e229'
+          head=$(gh api "repos/$GITHUB_REPOSITORY/branches/feature%2Fintegrated-discovery-e229" --jq '.commit.sha')
+          mode=${REQUESTED_MODE:-release}
+          [[ "$mode" == status || "$mode" == release ]]
+          sha=${REQUESTED_SHA:-${EVENT_SHA:-$head}}
+          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          printf 'sha=%s\nmode=%s\n' "$sha" "$mode" >> "$GITHUB_OUTPUT"
+          if [[ "$mode" == status ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$sha" != "$head" ]]; then
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            echo 'Superseded release skipped; no server operation.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          ready=true
+          for workflow in independent-ci.yml cloud-image.yml; do
+            response=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$sha&branch=feature%2Fintegrated-discovery-e229&per_page=100")
+            # A newer failed or incomplete attempt must not be masked by an older success.
+            if ! jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" --arg branch "$branch" --arg workflow ".github/workflows/$workflow" '
+              [.workflow_runs[] | select(.head_sha==$sha and .head_branch==$branch and
+                .head_repository.full_name==$repo and (.event=="push" or .event=="workflow_dispatch") and
+                (.path | split("@")[0])==$workflow)] |
+              sort_by(.id, .run_attempt) | last |
+              .status=="completed" and .conclusion=="success"' <<< "$response" >/dev/null; then
+              ready=false
+            fi
+          done
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          if [[ "$ready" == true ]]; then
+            echo "Both required workflows passed for exact SHA \`$sha\`." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Required workflows are not both successful. No server operation.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+  qa:
+    needs: verify
+    if: needs.verify.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    environment: imprint-qa
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_SHA: ${{ needs.verify.outputs.sha }}
+      MODE: ${{ needs.verify.outputs.mode }}
+      QA_SSH_KEY: ${{ secrets.QA_SSH_KEY }}
+      QA_KNOWN_HOSTS: ${{ secrets.QA_KNOWN_HOSTS }}
+      QA_SSH_TARGET: ${{ vars.QA_SSH_TARGET }}
+    steps:
+      - name: Invoke installed QA-only broker
+        id: broker
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p evidence
+          printf 'sha=%s\nmode=%s\nrun=%s\n' "$RELEASE_SHA" "$MODE" "$GITHUB_RUN_ID" > evidence/request.txt
+          [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$QA_SSH_TARGET" =~ ^imprint-deploy@[a-zA-Z0-9.-]+$ ]]
+          test -n "$QA_SSH_KEY" && test -n "$QA_KNOWN_HOSTS"
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          printf '%s\n' "$QA_SSH_KEY" > "$dir/key"
+          printf '%s\n' "$QA_KNOWN_HOSTS" > "$dir/known_hosts"
+          opts=(-T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes
+                -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts"
+                -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20
+                -o ClearAllForwardings=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3)
+          if [[ "$MODE" == status ]]; then
+            ssh "${opts[@]}" "$QA_SSH_TARGET" status | tee evidence/receipt.jsonl
+          else
+            # Token is short-lived and read-only; never put it in command arguments or artifacts.
+            python3 -c 'import json,os; print(json.dumps({"token":os.environ["GH_TOKEN"]}))' |
+              ssh "${opts[@]}" "$QA_SSH_TARGET" "release $RELEASE_SHA" | tee evidence/receipt.jsonl
+          fi
+      - name: Record outcome
+        if: always()
+        env:
+          OUTCOME: ${{ steps.broker.outcome }}
+        shell: bash
+        run: |
+          mkdir -p evidence
+          printf 'broker_outcome=%s\n' "$OUTCOME" > evidence/outcome.txt
+          {
+            echo '## IMPRINT automated QA release'
+            printf 'Exact SHA: `%s`\n\nBroker outcome: **%s**\n\n' "$RELEASE_SHA" "$OUTCOME"
+            echo 'Server receipt is the evidence of activation. CI success alone is not deployment.'
+            echo 'Missing broker, disabled policy, schema changes or insufficient storage stop the release.'
+            echo 'No production deployment, paid model tests, data restore or destructive cleanup is permitted.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain non-secret release evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-qa-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 90
+          if-no-files-found: error

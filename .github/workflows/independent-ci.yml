@@ -17,6 +17,8 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Test QA release safety gates
+        run: python3 -m unittest discover -s tests -p 'test_qa_automation.py' -v
       - run: npm ci --onnxruntime-node-install-cuda=skip
       - run: npm test
       - run: npx tsc --noEmit
