@@ -2,13 +2,7 @@ name: IMPRINT QA automation tests
 on:
   push:
     branches: [main, feature/integrated-discovery-e229]
-    paths:
-      - 'deploy/qa-release-controller.py'
-      - 'deploy/qa-ssh-gate-v3.sh'
-      - 'deploy/install-qa-automation.sh'
-      - 'tests/test_qa_automation.py'
-      - '.github/workflows/qa-automated-release.yml'
-      - '.github/workflows/qa-automation-tests.yml'
+    paths-ignore: ['**/*.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,3 +16,21 @@ jobs:
           persist-credentials: false
       - name: Run offline release-controller regressions
         run: python3 -m unittest discover -s tests -p 'test_qa_automation.py' -v
+
+  container-acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Real disposable container activation, rollback and database restore
+        run: sudo env GITHUB_ACTIONS=true IMPRINT_DISPOSABLE_QA_ACCEPTANCE=1 python3 tests/qa_container_acceptance.py
+      - name: Retain non-secret disposable acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-qa-container-acceptance-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/container-acceptance.json
+          retention-days: 90
+          if-no-files-found: error

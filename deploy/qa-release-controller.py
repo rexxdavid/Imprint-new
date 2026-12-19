@@ -35,6 +35,8 @@ MAX_IMAGE = 800_000_000
 GIB = 1024**3
 SHA = re.compile(r'[a-f0-9]{40}')
 
+BROKER_VERSION = 'E375'
+
 class Blocked(RuntimeError):
     pass
 
@@ -57,6 +59,13 @@ def root_file(path, mode=None):
     if mode is not None:
         require(stat.S_IMODE(s.st_mode) == mode, 'Unsafe file permissions')
     return p
+
+def policy_enabled():
+    """A file's existence alone is not release authorization."""
+    if not ENABLED.exists():
+        return False
+    root_file(ENABLED, 0o600)
+    return ENABLED.read_text().strip() == 'qa-only'
 
 def inspect(name):
     return json.loads(run('docker', 'container', 'inspect', name))[0]
@@ -205,7 +214,7 @@ def verify_release(gh, sha, current):
             migration_fingerprint(gh.get('/git/trees/' + sha + '?recursive=1')),
             'Schema or migration change requires separate administrator review')
     runs = []
-    for wf in ('independent-ci.yml', 'cloud-image.yml'):
+    for wf in ('independent-ci.yml', 'cloud-image.yml', 'qa-automation-tests.yml'):
         q = urllib.parse.urlencode({'head_sha': sha, 'branch': BRANCH, 'per_page': 100})
         runs.append(latest_run(gh.get('/actions/workflows/' + wf + '/runs?' + q), sha, wf))
     items = gh.get('/actions/runs/' + str(runs[1]['id']) + '/artifacts?per_page=100')
@@ -392,7 +401,7 @@ def main():
             qa, _ = state_snapshot()
             audit('status', active_image=qa['Config']['Image'],
                   image_id=qa['Image'], free_bytes=shutil.disk_usage(STATE).free,
-                  enabled=ENABLED.exists(), broker='E373')
+                  enabled=policy_enabled(), broker=BROKER_VERSION)
             return
         raw = sys.stdin.buffer.read(8193)
         require(len(raw) <= 8192, 'Token envelope too large')
