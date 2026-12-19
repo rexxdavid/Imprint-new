@@ -58,7 +58,7 @@ const replies={6:'Adults aged 25 to 40 buying candles for their homes.',8:'Teste
   }
   assert.equal(view.phase,'review');report.checks.push('Full written journey reached review using visible controls');
   await page.getByRole('button',{name:'Start discovery review',exact:true}).click();
-  const draftText=page.getByLabel('Proposed wording',{exact:true}).first();
+  const draftText=page.locator('.review-composer .route .review-notes textarea').first();
   await draftText.waitFor();const original=await draftText.inputValue();const revised=original+' This is a synthetic browser test.';
   await draftText.fill(revised);
   await page.getByRole('button',{name:'Confirm wording',exact:true}).first().click();
