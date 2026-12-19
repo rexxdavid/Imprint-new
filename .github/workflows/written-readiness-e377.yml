@@ -1,0 +1,71 @@
+name: IMPRINT written interview readiness
+on:
+  push:
+    branches: [qa/doshima-readiness-e377]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-entry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Read-only public entry check
+        run: python3 scripts/public-readiness-e377.py
+      - name: Preserve public entry evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-e377-public-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/public-readiness.json
+          retention-days: 30
+          if-no-files-found: error
+  written-journey:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgresql://imprint_acceptance:synthetic_only@127.0.0.1:5432/imprint_acceptance
+      DATABASE_URL_UNPOOLED: postgresql://imprint_acceptance:synthetic_only@127.0.0.1:5432/imprint_acceptance
+      IMPRINT_ADMIN_KEY: synthetic_acceptance_key_only_123
+      IMPRINT_REALTIME_LOCAL: '1'
+      IMPRINT_REALTIME_SEMANTIC: '0'
+      IMPRINT_ENABLE_CLIENT_AI: '0'
+      IMPRINT_SEMANTIC_PROVIDER_CLEARED: '0'
+      IMPRINT_REQUIRE_DATABASE: '1'
+      IMPRINT_ACCEPTANCE_SYNTHETIC: '1'
+      SOURCE_SHA: 128937eb660abc54c63f5a23c9ffbbc25d0dd1d0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --onnxruntime-node-install-cuda=skip
+      - run: npm run build
+      - name: Start disposable database and application
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql-16
+          sudo pg_ctlcluster 16 main start || sudo pg_ctlcluster 16 main status
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE imprint_acceptance LOGIN PASSWORD 'synthetic_only';"
+          sudo -u postgres createdb -O imprint_acceptance imprint_acceptance
+          npm run db:migrate
+          nohup npm run start -- --hostname 127.0.0.1 > /tmp/imprint-e377-app.log 2>&1 &
+          for i in {1..60}; do
+            if curl -fsS --max-time 3 http://127.0.0.1:3000/ -o /dev/null; then exit 0; fi
+            sleep 1
+          done
+          echo 'Disposable app failed to start'; exit 1
+      - name: Complete written interview, saved review and repeat invitation
+        run: node scripts/written-readiness-e377.mjs
+      - name: Preserve synthetic interview evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-e377-written-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/written-http.json
+          retention-days: 30
+          if-no-files-found: error
