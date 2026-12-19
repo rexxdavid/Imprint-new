@@ -184,6 +184,19 @@ class ProbeTests(unittest.TestCase):
   with self.assertRaises(b.Blocked):b.http_check(3000,'/private')
 
 
+
+class BackupCapacityTests(unittest.TestCase):
+ def test_sufficient_headroom(self):
+  with patch.object(b,'run',return_value='1000'),patch.object(b.qa.shutil,'disk_usage',return_value=type('U',(),{'free':5*b.qa.GIB})()):
+   b.require_backup_capacity(Path('/synthetic'))
+ def test_large_backup_stops_before_writing(self):
+  with patch.object(b,'run',return_value=str(3*b.qa.GIB)),patch.object(b.qa.shutil,'disk_usage',return_value=type('U',(),{'free':5*b.qa.GIB})()),self.assertRaises(b.Blocked):
+   b.require_backup_capacity(Path('/synthetic'))
+ def test_missing_estimate_stops(self):
+  with patch.object(b,'run',return_value=''),self.assertRaises(b.Blocked):b.require_backup_capacity(Path('/synthetic'))
+ def test_invalid_estimate_stops(self):
+  with patch.object(b,'run',return_value='-1'),self.assertRaises(b.Blocked):b.require_backup_capacity(Path('/synthetic'))
+
 class LedgerTests(unittest.TestCase):
  def test_exact_ledger_passes(self):
   with patch.object(b,'run',return_value='001_initial.sql\n002_followups.sql'):

@@ -194,11 +194,23 @@ def client_run_args(old, sha, envfile):
     return args
 
 
+
+def require_backup_capacity(directory):
+    size = run('docker', 'exec', DB, 'sh', '-ec',
+        'exec psql -U "$POSTGRES_USER" -d imprint_test -At -v ON_ERROR_STOP=1 '
+        '-c "SELECT pg_database_size(current_database())"')
+    require(re.fullmatch(r'[0-9]+', size), 'Cannot establish client backup capacity')
+    # Estimate is metadata, not client contents. Keep headroom for concurrent growth.
+    require(qa.shutil.disk_usage(directory).free >= 4 * qa.GIB + 2 * int(size),
+            'Insufficient space for client backup and reserve; administrator required')
+
+
 def backup_database():
     directory = Path('/opt/imprint-backups')
     st = directory.lstat()
     require(stat.S_ISDIR(st.st_mode) and st.st_uid == 0 and stat.S_IMODE(st.st_mode) == 0o700,
             'Unsafe backup directory')
+    require_backup_capacity(directory)
     path = directory / ('client-auto-' + uuid.uuid4().hex + '.dump')
     with path.open('xb') as out:
         p = subprocess.run(['docker', 'exec', DB, 'sh', '-ec',
