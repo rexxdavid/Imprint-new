@@ -1,7 +1,7 @@
 name: IMPRINT QA automation tests
 on:
   push:
-    branches: [main, feature/integrated-discovery-e229]
+    branches: [main, feature/integrated-discovery-e229, qa/release-completion-e380]
     paths-ignore: ['**/*.md']
   workflow_dispatch:
 permissions:
@@ -15,7 +15,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Run offline release-controller regressions
-        run: python3 -m unittest discover -s tests -p 'test_qa_automation.py' -v
+        run: |
+          python3 -m unittest discover -s tests -p 'test_qa_automation.py' -v
+          python3 -m unittest discover -s tests -p 'test_client_release.py' -v
 
   container-acceptance:
     runs-on: ubuntu-24.04
@@ -32,5 +34,23 @@ jobs:
         with:
           name: imprint-qa-container-acceptance-${{ github.sha }}-${{ github.run_attempt }}
           path: evidence/container-acceptance.json
+          retention-days: 90
+          if-no-files-found: error
+
+  client-container-acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Real disposable client replacement, backup, restore and rollback
+        run: sudo env GITHUB_ACTIONS=true IMPRINT_DISPOSABLE_CLIENT_ACCEPTANCE=1 python3 tests/client_container_acceptance.py
+      - name: Retain non-secret client fixture evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-client-container-acceptance-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/client-container-acceptance.json
           retention-days: 90
           if-no-files-found: error

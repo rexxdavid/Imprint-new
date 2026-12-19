@@ -35,7 +35,7 @@ MAX_IMAGE = 800_000_000
 GIB = 1024**3
 SHA = re.compile(r'[a-f0-9]{40}')
 
-BROKER_VERSION = 'E375'
+BROKER_VERSION = 'E380-QA'
 
 class Blocked(RuntimeError):
     pass
@@ -349,6 +349,41 @@ def activate(image, sha, old, client_id, directory):
         raise
 
 
+
+def atomic_record(path, data):
+    """Root-only atomic receipts; never write caller-provided paths."""
+    destination = Path(path)
+    fd, name = tempfile.mkstemp(prefix='.receipt-', dir=destination.parent)
+    try:
+        with os.fdopen(fd, 'w') as out:
+            json.dump(data, out, sort_keys=True)
+            out.write('\n')
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(name, destination)
+        directory = os.open(destination.parent, os.O_DIRECTORY)
+        try: os.fsync(directory)
+        finally: os.close(directory)
+    finally:
+        if os.path.exists(name): os.unlink(name)
+
+
+def record_verified_release(sha, artifact, runs):
+    qa, _ = state_snapshot()
+    require(qa['Config']['Image'] == 'imprint-staging:' + sha,
+            'Verified QA image changed before receipt')
+    require(qa['Image'] == run('docker', 'image', 'inspect', '-f', '{{.Id}}',
+                               'imprint-staging:' + sha), 'Verified QA image ID changed')
+    receipt = {'version': 1, 'scope': 'qa-runtime', 'repository': REPO,
+               'branch': BRANCH, 'sha': sha, 'image_id': qa['Image'],
+               'qa_container_id': qa['Id'], 'verified_at': int(time.time()),
+               'artifact_id': artifact['id'], 'artifact_digest': artifact['digest'],
+               'required_run_ids': runs}
+    atomic_record(STATE / 'verified-release.json', receipt)
+    audit('qa_release_verified', sha=sha, image_id=qa['Image'],
+          artifact_id=artifact['id'], artifact_digest=artifact['digest'])
+
+
 def release(sha, token):
     require(SHA.fullmatch(sha), 'Invalid release SHA')
     root_file(ENABLED, 0o600)
@@ -378,6 +413,7 @@ def release(sha, token):
         # Recheck branch head and trusted runs after slow download/load.
         verify_release(gh, sha, current)
         activate(image, sha, old, client['Id'], directory)
+        record_verified_release(sha, artifact, runs)
 
 
 def main():
@@ -392,7 +428,7 @@ def main():
     s = STATE.lstat()
     require(stat.S_ISDIR(s.st_mode) and s.st_uid == 0 and
             stat.S_IMODE(s.st_mode) == 0o700, 'Unsafe state directory')
-    with open('/run/lock/imprint-qa-deploy.lock', 'a') as lock:
+    with open('/run/lock/imprint-release.lock', 'a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "enabled": false,
+  "repository": "rexxdavid/Imprint-new",
+  "branch": "feature/integrated-discovery-e229",
+  "target": "imprint-test-app",
+  "database": "imprint-test-db",
+  "public_domain": "imprintstudio.duckdns.org",
+  "environment_sha256": "ADMIN_REVIEWED_CLIENT_ENVIRONMENT_DIGEST",
+  "nginx_sha256": "ADMIN_REVIEWED_PUBLIC_CONFIGURATION_DIGEST",
+  "semantic_client_processing_approved": false
+}

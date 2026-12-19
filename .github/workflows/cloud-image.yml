@@ -1,7 +1,7 @@
 name: IMPRINT cloud image
 on:
   push:
-    branches: [feature/integrated-discovery-e229]
+    branches: [feature/integrated-discovery-e229, qa/release-completion-e380]
     paths-ignore: ['**/*.md']
   workflow_dispatch:
 permissions:
@@ -10,15 +10,24 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      IMPRINT_ADMIN_KEY: synthetic_acceptance_key_only_123
+      IMPRINT_ACCEPTANCE_SYNTHETIC: '1'
+      SOURCE_SHA: ${{ github.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
       - name: Verify committed dependency overrides
         run: |
           node -e 'const p=require("./package.json"); for(const [k,v] of Object.entries({postcss:"8.5.23",tar:"8.0.2",sharp:"0.35.6"})) if(p.overrides?.[k]!==v) throw Error("Unexpected override "+k)'
           npm audit --omit=dev --audit-level=low
-      - name: Build image
+      - name: Build exact candidate image
         run: docker build -f deploy/Dockerfile -t imprint-staging:${GITHUB_SHA} .
-      - name: Synthetic PostgreSQL and application smoke test
+      - name: Start exact image against isolated PostgreSQL
         shell: bash
         run: |
           set -euo pipefail
@@ -32,21 +41,37 @@ jobs:
           export DATABASE_URL=postgresql://imprint_test:synthetic_ci_only@imprint-db:5432/imprint_test
           export DATABASE_URL_UNPOOLED="$DATABASE_URL"
           docker run --rm --network imprint-ci -e DATABASE_URL -e DATABASE_URL_UNPOOLED imprint-staging:${GITHUB_SHA} npm run db:migrate
-          docker run -d --name imprint-app --network imprint-ci -p 127.0.0.1:3000:3000 -e DATABASE_URL imprint-staging:${GITHUB_SHA}
+          docker run -d --name imprint-app --network imprint-ci -p 127.0.0.1:3000:3000 \
+            -e DATABASE_URL -e IMPRINT_ADMIN_KEY -e IMPRINT_REQUIRE_DATABASE=1 \
+            -e IMPRINT_REALTIME_LOCAL=1 -e IMPRINT_REALTIME_SEMANTIC=0 \
+            -e IMPRINT_ENABLE_CLIENT_AI=0 -e IMPRINT_SEMANTIC_PROVIDER_CLEARED=0 \
+            imprint-staging:${GITHUB_SHA}
           for i in {1..60}; do
             if curl -fsS --max-time 5 http://127.0.0.1:3000/ -o /dev/null; then exit 0; fi
             sleep 2
           done
-          docker logs imprint-app
-          exit 1
+          echo 'Candidate app failed to start'; exit 1
+      - name: Required complete written HTTP journey on exact candidate image
+        run: node scripts/written-readiness-e377.mjs
+      - name: Install isolated browser test tooling
+        run: |
+          npm install --prefix /tmp/imprint-browser --no-audit --no-fund playwright@1.57.0
+          /tmp/imprint-browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Required full browser journey, reload, review and downloads
+        env:
+          PLAYWRIGHT_MODULE: /tmp/imprint-browser/node_modules/playwright
+        run: node scripts/written-browser-e377.cjs
       - name: Audit installed production container
         run: docker exec imprint-app npm audit --omit=dev --audit-level=low
-      - name: Export tested image
+      - name: Export the tested image without rebuilding
         run: |
+          set -euo pipefail
           docker save imprint-staging:${GITHUB_SHA} | gzip -1 > imprint-image.tar.gz
           sha256sum imprint-image.tar.gz > imprint-image.tar.gz.sha256
-          du -h imprint-image.tar.gz
-      - uses: actions/upload-artifact@v4
+          mkdir -p evidence
+          docker image inspect -f '{{.Id}}' imprint-staging:${GITHUB_SHA} > evidence/tested-image-id.txt
+          printf '%s\n' "$GITHUB_SHA" > evidence/tested-source-sha.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: imprint-cloud-image-${{ github.sha }}
           path: |
@@ -54,3 +79,11 @@ jobs:
             imprint-image.tar.gz.sha256
           retention-days: 3
           compression-level: 0
+      - name: Preserve non-secret exact-image interview evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-written-image-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 90
+          if-no-files-found: warn
