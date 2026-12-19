@@ -1,0 +1,91 @@
+name: IMPRINT QA connection diagnostics
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/qa-connection-diagnostics.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: imprint-qa-deployment
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    environment: imprint-qa
+    timeout-minutes: 5
+    env:
+      QA_SSH_KEY: ${{ secrets.QA_SSH_KEY }}
+      QA_KNOWN_HOSTS: ${{ secrets.QA_KNOWN_HOSTS }}
+      QA_SSH_TARGET: ${{ vars.QA_SSH_TARGET }}
+    steps:
+      - name: Check restricted connection without changing the server
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p evidence
+          python3 - <<'PY'
+          import json,os,re
+          checks={"target_valid": bool(re.fullmatch(r"imprint-deploy@[a-zA-Z0-9.-]+",os.getenv("QA_SSH_TARGET",""))),
+                  "private_key_present": bool(os.getenv("QA_SSH_KEY")),
+                  "host_keys_present": bool(os.getenv("QA_KNOWN_HOSTS"))}
+          open("evidence/configuration.json","w").write(json.dumps(checks)+"\n")
+          if not all(checks.values()):
+              print("QA connection configuration incomplete; only boolean checks retained.")
+              raise SystemExit(1)
+          PY
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          printf '%s\n' "$QA_SSH_KEY" > "$dir/key"
+          printf '%s\n' "$QA_KNOWN_HOSTS" > "$dir/known_hosts"
+          ssh-keygen -y -P '' -f "$dir/key" >/dev/null 2>&1 || { echo 'Stored private key format invalid or encrypted'; exit 1; }
+          opts=(-T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes
+                -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts"
+                -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20
+                -o ClearAllForwardings=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=2)
+          for command in preflight status; do
+            rc=0
+            timeout 75 ssh "${opts[@]}" "$QA_SSH_TARGET" "$command" > "$dir/$command.out" 2> "$dir/$command.err" || rc=$?
+            python3 - "$dir" "$command" "$rc" <<'PY'
+          import json,pathlib,re,sys
+          root=pathlib.Path(sys.argv[1]); cmd=sys.argv[2]; rc=int(sys.argv[3])
+          out=(root/(cmd+".out")).read_text(errors="replace")[:65536]
+          err=(root/(cmd+".err")).read_text(errors="replace")[:65536]
+          record={"command":cmd,"exit_code":rc,"server_receipt":False}
+          m=re.search(r"Available KiB: ([0-9]+)",out)
+          if m: record["available_kib"]=int(m.group(1)); record["remote_preflight_observed"]=True
+          allowed=("event","broker","enabled","active_image","image_id","free_bytes")
+          for line in out.splitlines():
+              try: value=json.loads(line)
+              except (ValueError,TypeError): continue
+              if isinstance(value,dict) and value.get("event")=="status":
+                  record["receipt"]={k:value[k] for k in allowed if k in value}
+                  record["server_receipt"]=True
+          signatures={"authentication_failed":"Permission denied","host_key_failed":"Host key verification failed",
+                      "connection_refused":"Connection refused","connection_timeout":"Connection timed out",
+                      "unsupported_command":"outside the QA deployment allowlist"}
+          record["classification"]=next((k for k,v in signatures.items() if v in err),
+              "success" if rc==0 else "no_diagnostic_returned" if not out.strip() and not err.strip() else "remote_check_failed")
+          pathlib.Path("evidence",cmd+".json").write_text(json.dumps(record,sort_keys=True)+"\n")
+          print(json.dumps(record,sort_keys=True))
+          PY
+          done
+          python3 - <<'PY'
+          import json
+          p=json.load(open("evidence/preflight.json"));s=json.load(open("evidence/status.json"))
+          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              f.write("## Read-only QA connection diagnostic\n")
+              f.write("Preflight exit: "+str(p["exit_code"])+"; status exit: "+str(s["exit_code"])+"\n")
+              f.write("Controller receipt observed: "+str(s["server_receipt"])+"\n")
+              f.write("No activation, upload, database changes, secret export or cleanup performed.\n")
+          if not s["server_receipt"] or s["exit_code"]!=0: raise SystemExit(1)
+          PY
+      - name: Retain non-secret connection evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-qa-connection-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 90
+          if-no-files-found: error
