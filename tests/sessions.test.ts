@@ -78,7 +78,7 @@ test("admin sign-in rejects a wrong key and accepts the configured one", async (
   assert.equal(first?.source, "voice");
 });
 
-test("stored model fields are applied on the next read, and a session can be deleted", async () => {
+test("stored model fields cannot bypass explicit questions, and a session can be deleted", async () => {
   const created = await createSession({ name: "TEST - delete", email: "", mode: "write" });
   if (!created?.view) throw new Error("could not start");
   await saveStatus(created.token, { startingFromScratch: true }, true);
@@ -92,9 +92,9 @@ test("stored model fields are applied on the next read, and a session can be del
   ]);
   await saveAnswer(created.token, { text: "A small studio.", source: "typed" });
   const saved = await saveAnswer(created.token, { text: "Not sure yet", source: "typed" });
-  assert.ok(saved?.prompt && saved.prompt.questionId !== 3);
+  assert.equal(saved?.prompt?.questionId, 3);
   const again = await getSession(created.token);
-  assert.equal(again?.prompt?.questionId === 3, false);
+  assert.equal(again?.prompt?.questionId, 3);
   const diagnostic = await latestExtraction();
   assert.equal(diagnostic.sessionId, created.view!.id);
   assert.equal(await deleteSession(created.view!.id), true);
@@ -122,7 +122,8 @@ test("completed review persists exact edited text and exports it without changin
   assert.ok(c?.view); const id=c.view.id, token=c.token;
   await saveStatus(token,{startingFromScratch:true},true);
   // Seed only a synthetic, completed discovery fixture in the isolated test database.
-  for (let q=1;q<=20;q++) await sql("insert into answers(id,session_id,question_id,sub_key,answer,source) values($1,$2,$3,$4,$5,$6)",[`${id}-${q}`,id,q,"",`This is a sufficiently detailed fictional answer for question ${q}.`,"typed"]);
+  for (let q=1;q<=20;q++) if(q!==10) await sql("insert into answers(id,session_id,question_id,sub_key,answer,source) values($1,$2,$3,$4,$5,$6)",[`${id}-${q}`,id,q,"",`This is a sufficiently detailed fictional answer for question ${q}.`,"typed"]);
+  for(const [part,value] of [["price","Mid-range"],["channel","Website"]]) await sql("insert into answers(id,session_id,question_id,sub_key,answer,source) values($1,$2,$3,$4,$5,$6)",[id+"-10-"+part,id,10,part,value,"typed"]);
   await sql("update sessions set creative_freedom=$2,phase='review' where id=$1",[id,"Surprise me"]);
   const review=await getReview(token);assert.ok(review);
   const first=review.items[0];assert.ok(first);

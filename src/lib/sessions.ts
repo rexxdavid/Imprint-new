@@ -1,17 +1,22 @@
 import { continuationRecord } from "./continuation";
-import { followupExport } from "./followup-session";
+import { readInterviewState, pendingFor, consumeInterviewQuestion, saveLiveInterviewProposal, evidenceHash, discoveryHandover } from "./interview-state";
+import { interviewPrompt, interviewEvidence } from "./interview-intelligence";
+import { followupExport, finalDiscoveryAssessment } from "./followup-session";
 import { randomBytes, randomUUID } from "node:crypto";
 import { derive, type Coverage, type Derived, type Followup, type Mode, type SavedAnswer } from "./adapt";
-import { sql } from "./db";
+import { sql, transaction } from "./db";
 import { buildExport, buildText } from "./export";
 import { asVisitor, sha256, type Visitor } from "./http";
-import { extractDetailed } from "./llm";
+import { assessLiveDecision } from "./llm";
+import {answerWorkKey,enqueueAnalysis,readAnalysisWork,claimAnalysis,finishAnalysis} from "./analysis-work";
 import { allow } from "./limits";
 import { invalidateCoverage, reviewItems, reviewGaps, sanitizeReview, validateReviewDraft, reviewMatches } from "./review";
 import { emptyStatus, normalizeStatus, proposeRoute, type BrandStatus } from "./status";
 
 type SessionRow = {
   id: string;
+  semantic_consent?: boolean;
+  semantic_consent_revision: number;
   link_id: string | null;
   respondent_name: string;
   respondent_email: string;
@@ -47,6 +52,10 @@ function asJson<T>(value: unknown, fallback: T): T {
     }
   }
   return value as T;
+}
+
+function semanticAllowed(row: SessionRow): boolean {
+  return process.env.IMPRINT_REALTIME_SEMANTIC === "1" && process.env.IMPRINT_ENABLE_CLIENT_AI === "1" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1" && row.semantic_consent === true;
 }
 
 function modeOf(value: string): Mode {
@@ -108,17 +117,21 @@ function deriveFor(row: SessionRow, answers: SavedAnswer[], boost?: Coverage): D
     mode: modeOf(row.mode),
     status: normalizeStatus(row.brand_status),
     coverageBoost: mergeCoverage(asJson<Coverage>(row.llm_coverage, {}), boost),
+    realtimeClarification: process.env.IMPRINT_REALTIME_LOCAL === "1",
   });
 }
 
 export type PublicView = ReturnType<typeof present>;
 
-function present(row: SessionRow, answers: SavedAnswer[], files: FileMeta[], derived: Derived | null) {
+function present(row: SessionRow, answers: SavedAnswer[], files: FileMeta[], derived: Derived | null, interviewRevision: number | null = null) {
   const status = normalizeStatus(row.brand_status);
   const route = derived ? proposeRoute(status, { alsoNaming: derived.alsoNaming }) : proposeRoute(status);
   const phase = row.phase === "status" ? "status" : derived?.prompt.phase ?? "question";
   return {
     id: row.id,
+    interviewRevision,
+    semanticAvailable: process.env.IMPRINT_REALTIME_SEMANTIC === "1" && process.env.IMPRINT_ENABLE_CLIENT_AI === "1" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1",
+    semanticConsent: row.semantic_consent === true,
     phase,
     mode: modeOf(row.mode),
     followupEnabled: process.env.IMPRINT_ENABLE_FOLLOWUP === "1",
@@ -209,8 +222,14 @@ export async function getSession(token: string) {
   const row = await loadRow(token);
   if (!row) return null;
   const answers = await loadAnswers(row.id);
-  const derived = row.phase === "status" ? null : deriveFor(row, answers);
-  return present(row, answers, await fileMeta(row.id), derived);
+  let derived = row.phase === "status" ? null : deriveFor(row, answers);
+  let revision:number|null=null;
+  if(derived && semanticAllowed(row)){
+    const state=await readInterviewState(row.id);
+    const pending=pendingFor(state,answers,asJson<Followup[]>(row.followups,[]));
+    if(state&&pending){if(pending.confirmation){const {applyConfirmation}=await import("./semantic-confirmation");const prompt=applyConfirmation(derived.prompt,pending.confirmation);if(prompt!==derived.prompt){derived={...derived,prompt};revision=state.revision;}}else{derived={...derived,prompt:interviewPrompt(derived.prompt,pending.gap,pending.subKey)};revision=state.revision;}}
+  }
+  return present(row, answers, await fileMeta(row.id), derived,revision);
 }
 
 export async function updateProfile(token: string, input: { name?: string; email?: string; identity?: string; scope?: string; mode?: string }) {
@@ -250,18 +269,43 @@ function sourceOf(value: unknown, fallback = "typed"): string {
 }
 
 export async function saveAnswer(token: string, body: Record<string, unknown>, visitor: Visitor | string = "test") {
+  const submissionId=typeof body.submissionId==="string"&&/^[a-zA-Z0-9_-]{16,80}$/.test(body.submissionId)?body.submissionId:null;
+  const requestHash=sha256(JSON.stringify(Object.entries(body).filter(([k])=>k!=="submissionId").sort(([a],[b])=>a.localeCompare(b))));
+  const accepted=await transaction(async()=>{
+  // Serialize accepted answer turns for this session. No external model calls inside the transaction.
+  await sql("select id from sessions where resume_token_hash=$1 for update",[sha256(token)]);
   const row = await loadRow(token);
   if (!row || row.phase === "status") return null;
+  if(submissionId){const [receipt]=await sql<{request_hash:string}>("select request_hash from discovery_submission_receipts where session_id=$1 and submission_id=$2",[row.id,submissionId]);if(receipt)return receipt.request_hash===requestHash?{semantic:false,followup:null}:null;}
+  const receipt=async()=>{if(submissionId)await sql("insert into discovery_submission_receipts(session_id,submission_id,request_hash) values($1,$2,$3)",[row.id,submissionId,requestHash]);};
   const answers = await loadAnswers(row.id);
   let derived = deriveFor(row, answers);
+  if(semanticAllowed(row)){
+    const state=await readInterviewState(row.id);
+    const history=asJson<Followup[]>(row.followups,[]);
+    const pending=pendingFor(state,answers,history);
+    if(state&&pending?.confirmation&&body.replace!==true){const {applyConfirmation,confirmedAnswer,needsOriginalQuestion}=await import("./semantic-confirmation");const prompt=applyConfirmation(derived.prompt,pending.confirmation);if(prompt!==derived.prompt){if(body.revision!==state.revision)return null;derived={...derived,prompt};const original=typeof body.text==="string"?body.text:"";const reuse=body.defer===true?null:confirmedAnswer(pending.confirmation,original);if(body.defer!==true&&needsOriginalQuestion(pending.confirmation,original)){await sql("update discovery_interview_state set revision=revision+1,pending=null,updated_at=now() where session_id=$1 and revision=$2",[row.id,state.revision]);return {semantic:false,followup:null};}body={...body,revision:null,...(reuse?{text:reuse}:{})};}}
+    if(state&&pending&&!pending.confirmation){
+      if(body.replace===true||typeof body.choice==="string")return null;
+      if(!await consumeInterviewQuestion(row.id,state,answers,history,body))return null;
+      const fresh=await loadRow(token);
+      if(!fresh)return null;
+      const updatedAnswers=await loadAnswers(fresh.id);
+      await persist(fresh,deriveFor(fresh,updatedAnswers),false);
+      await receipt();
+      return {semantic:true,followup:body.defer!==true?{questionId:pending.questionId,subKey:pending.subKey}:null};
+    }
+  }
+  if(body.revision!==undefined&&body.revision!==null)return null;
   const prompt = derived.prompt;
 
   if (typeof body.choice === "string") {
-    if (prompt.phase !== "freedom") return getSession(token);
+    if (prompt.phase !== "freedom") return {semantic:false,followup:null};
     row.creative_freedom = body.choice.slice(0, 80);
     derived = deriveFor(row, answers);
     await persist(row, derived, false);
-    return getSession(token);
+    await receipt();
+    return {semantic:false,followup:null};
   }
 
   const replace = body.replace === true;
@@ -290,13 +334,14 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
     const price = typeof body.price === "string" ? body.price.slice(0, 4000) : "";
     const channel = typeof body.channel === "string" ? body.channel.slice(0, 4000) : "";
     if (body.defer === true || (!price.trim() && !channel.trim())) {
-      await upsertAnswer(row.id, 10, "", "", "deferred", prompt.lead, prompt.ask);
+      await upsertAnswer(row.id, 10, "price", "", "deferred", prompt.lead, prompt.ask);
+      await upsertAnswer(row.id, 10, "channel", "", "deferred", prompt.lead, "And where will customers buy from you?");
     } else {
       if (price.trim()) await upsertAnswer(row.id, 10, "price", price, sourceOf(body.priceSource, source), prompt.lead, prompt.ask);
       if (channel.trim()) await upsertAnswer(row.id, 10, "channel", channel, sourceOf(body.channelSource, source), prompt.lead, "And where will customers buy from you?");
     }
   } else if (source === "deferred") {
-    await upsertAnswer(row.id, questionId, questionId === 10 ? "" : subKey, "", "deferred", prompt.lead, prompt.ask);
+    await upsertAnswer(row.id, questionId, subKey, "", "deferred", prompt.lead, prompt.ask);
   } else if (!text.trim()) {
     await sql("delete from answers where session_id = $1 and question_id = $2 and sub_key = $3", [row.id, questionId, subKey]);
   } else {
@@ -304,42 +349,42 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
   }
 
   const nextAnswers = await loadAnswers(row.id);
-  const latest = source === "deferred" ? "" : text || String(body.price ?? "") + " " + String(body.channel ?? "");
-  const who = asVisitor(visitor);
-  const calls = Number(row.llm_calls ?? 0);
-  const llmAllowed = Boolean(latest.trim()) && who.trusted && calls < 24 && (await allow(`llm-calls:${who.id}`, 60, 60 * 60 * 1000));
-  if (!who.trusted) console.error(`extraction ${row.id} skipped: no platform client address`);
-  const extracted = llmAllowed
-    ? await extractDetailed(latest, questionId)
-    : { coverage: null, error: "", provider: "rules" as const };
-  if (llmAllowed) await sql("update sessions set llm_calls = llm_calls + 1 where id = $1", [row.id]);
-  if (extracted.coverage) {
-    row.llm_coverage = mergeCoverage(asJson<Coverage>(row.llm_coverage, {}), extracted.coverage);
-    row.extraction_source = extracted.provider;
-    row.llm_error = "";
-  } else {
-    row.extraction_source = "rules";
-    row.llm_error = extracted.error;
-    if (extracted.error) console.error(`extraction ${row.id} ${extracted.provider}: ${extracted.error}`);
-  }
+  // External discovery analysis is exclusively routed through the consent-gated
+  // semantic pathway. Keep historical extraction evidence but never call the
+  // legacy provider from a new answer submission.
+  row.extraction_source = "rules";
+  row.llm_error = "";
   derived = deriveFor(row, nextAnswers);
-  await persist(row, derived, Boolean(extracted.coverage));
+  await persist(row, derived, false);
+  await receipt();
+  return {semantic:semanticAllowed(row),followup:null};
+  });
+  if(!accepted)return null;
+  if(accepted.semantic){
+    if(accepted.followup)await assessOriginalInterview(token,accepted.followup.questionId,accepted.followup.subKey,visitor,true);
+    await drainOriginalAnalysis(token,visitor);
+  }
   return getSession(token);
 }
 
+// Atomically persist the accepted answer and its analysis intent. Revision history
+// remains maintained by the existing database trigger. No provider call in this write.
 async function upsertAnswer(sessionId: string, questionId: number, subKey: string, answer: string, source: string, lead: string, ask: string, rawTranscript = "") {
-  const existing = await sql<{ id: string }>("select id from answers where session_id = $1 and question_id = $2 and sub_key = $3", [sessionId, questionId, subKey]);
-  if (existing[0]) {
-    await sql(
-      "update answers set answer = $2, source = $3, presented_lead = case when $4 = '' then presented_lead else $4 end, presented_ask = case when $5 = '' then presented_ask else $5 end, raw_transcript = $6, updated_at = now() where id = $1",
-      [existing[0].id, answer, source, lead, ask, rawTranscript],
-    );
-    return;
-  }
-  await sql(
-    "insert into answers (id, session_id, question_id, sub_key, answer, source, presented_lead, presented_ask, raw_transcript) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-    [randomUUID(), sessionId, questionId, subKey, answer, source, lead, ask, rawTranscript],
-  );
+  await sql(`with accepted as (
+    insert into answers (id,session_id,question_id,sub_key,answer,source,presented_lead,presented_ask,raw_transcript)
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+    on conflict(session_id,question_id,sub_key) do update set
+      answer=excluded.answer,source=excluded.source,
+      presented_lead=case when excluded.presented_lead='' then answers.presented_lead else excluded.presented_lead end,
+      presented_ask=case when excluded.presented_ask='' then answers.presented_ask else excluded.presented_ask end,
+      raw_transcript=excluded.raw_transcript,updated_at=now()
+    returning session_id,question_id,sub_key,answer,source,presented_ask
+  ) insert into discovery_analysis_work(session_id,question_id,sub_key,evidence_key,state)
+    select a.session_id,a.question_id,a.sub_key,
+      encode(sha256(convert_to(concat(octet_length(a.question_id::text),':',a.question_id,octet_length(a.sub_key),':',a.sub_key,octet_length(a.answer),':',a.answer,octet_length(a.source),':',a.source,octet_length(a.presented_ask),':',a.presented_ask),'UTF8')),'hex'),'pending'
+    from accepted a join sessions s on s.id=a.session_id
+    where s.semantic_consent=true and a.source<>'deferred' and btrim(a.answer)<>'' and not(a.question_id=10 and a.sub_key='')
+    on conflict do nothing`,[randomUUID(),sessionId,questionId,subKey,answer,source,lead,ask,rawTranscript]);
 }
 
 export async function saveFile(token: string, input: { kind: "asset" | "recording"; assetKey?: string; questionId?: number; subKey?: string; filename: string; mime: string; data: string }, visitor: Visitor | string = "test") {
@@ -384,7 +429,9 @@ export async function exportForToken(token: string) {
     derived,
     answers,
   });
+  record.discovery_semantic_handover = discoveryHandover(await readInterviewState(row.id),answers,asJson<Followup[]>(row.followups,[]));
   record.discovery_followup = await followupExport(row.id);
+  record.discovery_final = await finalDiscoveryAssessment(row.id);
   record.discovery_continuation = await continuationRecord(row.id);
   record.consolidated_review_status = "unapproved evidence; consultant review required";
   return { record, text: buildText(record) };
@@ -459,7 +506,11 @@ export async function adminSession(id: string) {
     derived,
     answers,
   });
+  record.discovery_semantic_handover = discoveryHandover(await readInterviewState(row.id),answers,asJson<Followup[]>(row.followups,[]));
+  record.discovery_repeat_history = await sql("select s.id,s.started_at,s.completed_at,s.phase from sessions s join links l on l.id=s.link_id where l.repeat_of_session_id=$1 order by s.started_at desc",[row.id]);
+  record.discovery_repeat_parent = (await sql<{repeat_of_session_id:string|null}>("select repeat_of_session_id from links where id=$1",[row.link_id]))[0]?.repeat_of_session_id??null;
   record.discovery_followup = await followupExport(row.id);
+  record.discovery_final = await finalDiscoveryAssessment(row.id);
   record.discovery_continuation = await continuationRecord(row.id);
   record.consolidated_review_status = "unapproved evidence; consultant review required";
   return {
@@ -553,4 +604,90 @@ export async function saveReview(token:string,body:Record<string,unknown>) {
   const saved = await getReview(token);
   if (!saved || saved.stale || saved.evidenceHash !== evidenceHash || !reviewMatches(items,saved.items)) return null;
   return saved;
+}
+
+export async function setSemanticConsent(token:string,consent:boolean){
+ const row=await loadRow(token);
+ if(!row)return null;
+ if(consent && !(process.env.IMPRINT_REALTIME_SEMANTIC==="1"&&process.env.IMPRINT_ENABLE_CLIENT_AI==="1"&&process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1"))return null;
+ await sql(`with changed as (
+ update sessions set semantic_consent=$2,semantic_consent_revision=semantic_consent_revision+1,updated_at=now()
+ where id=$1 and semantic_consent is distinct from $2 returning id
+ ), invalidated as (
+ update discovery_interview_state set revision=revision+1,pending=null,assessment='[]'::jsonb,updated_at=now()
+ where session_id in(select id from changed) returning session_id
+ )
+ update discovery_analysis_work set state='cancelled',lease_until=null,updated_at=now()
+ where session_id in(select id from changed) and state in ('pending','running','unavailable')`,[row.id,consent]);
+ return getSession(token);
+}
+async function assessOriginalInterview(token:string,questionId:number,subKey:string,visitor:Visitor|string,afterFollowup=false){
+ const row=await loadRow(token);
+ if(!row||!semanticAllowed(row))return;
+ const who=asVisitor(visitor);
+ if(!who.trusted)return;
+ const answers=await loadAnswers(row.id), history=asJson<Followup[]>(row.followups,[]);
+ const current=answers.find(a=>a.questionId===questionId&&a.subKey===subKey);
+ if(!current||current.source==="deferred")return;
+ const state=await readInterviewState(row.id),hash=evidenceHash(answers,history);
+ // Allow a full 21-part interview plus six followups and bounded recovery.
+ // Shared visitor cap accommodates two full interviews without removing abuse protection.
+ if(!await allow("original-semantic-visitor:"+who.id,80,3600000)){
+   console.info(JSON.stringify({event:"discovery_live_analysis",stage:"visitor_budget_exhausted"}));return;
+ }
+ if(!await allow("original-semantic-session:"+row.id,36,3600000)){
+   console.info(JSON.stringify({event:"discovery_live_analysis",stage:"session_budget_exhausted"}));return;
+ }
+ const authorized=await loadRow(token);
+ if(!authorized||!semanticAllowed(authorized)||authorized.semantic_consent_revision!==row.semantic_consent_revision)return;
+ const currentId=afterFollowup?"follow:"+(history.length-1):"answer:"+questionId+":"+subKey;
+ const evidence=interviewEvidence(answers,history);
+ const {liveDecisionGap}=await import("./interview-intelligence");
+ const nextQuestion=deriveFor(row,answers).prompt;
+ const result=await assessLiveDecision(evidence,currentId,[...answers.map(a=>a.presentedAsk),...history.map(f=>f.prompt)],undefined,decision=>
+   (decision as {gap:unknown}).gap===null||!!liveDecisionGap(decision,evidence,current,history,currentId),nextQuestion);
+ if(result.decision===null)return;
+ const fresh=await loadRow(token);
+ if(!fresh||!semanticAllowed(fresh)||fresh.semantic_consent_revision!==row.semantic_consent_revision||evidenceHash(await loadAnswers(fresh.id),asJson<Followup[]>(fresh.followups,[]))!==hash)return;
+ return await saveLiveInterviewProposal(row.id,state?.revision??0,answers,history,current,result.decision,currentId,row.semantic_consent_revision,nextQuestion);
+}
+
+async function drainOriginalAnalysis(token:string,visitor:Visitor|string){
+ const row=await loadRow(token);
+ if(!row||!semanticAllowed(row)||!asVisitor(visitor).trusted)return;
+ const answers=await loadAnswers(row.id),history=asJson<Followup[]>(row.followups,[]);
+ for(const a of answers)if(!(a.questionId===10&&a.subKey===""))await enqueueAnalysis(row.id,a);
+ if(pendingFor(await readInterviewState(row.id),answers,history))return;
+ const work=await readAnalysisWork(row.id);
+ // Bound work per HTTP turn; leave remaining items visible in the persistent ledger.
+ let claimed=0;
+ for(const w of work.filter(x=>x.state==="pending"||x.state==="running")){
+   if(claimed>=2)return;
+   const fresh=await loadRow(token);
+   if(!fresh||!semanticAllowed(fresh))return;
+   const currentAnswers=await loadAnswers(row.id),currentHistory=asJson<Followup[]>(fresh.followups,[]);
+   if(pendingFor(await readInterviewState(row.id),currentAnswers,currentHistory))return;
+   const a=currentAnswers.find(x=>x.questionId===w.question_id&&x.subKey===w.sub_key&&x.source!=="deferred"&&answerWorkKey(x)===w.evidence_key);
+   const attempt=await claimAnalysis(row.id,w);
+   if(attempt===null)continue;
+   claimed++;
+   if(!a){await finishAnalysis(row.id,w,attempt,"cancelled");continue;}
+   try{
+     const saved=await assessOriginalInterview(token,a.questionId,a.subKey,visitor);
+     await finishAnalysis(row.id,w,attempt,saved?"complete":"unavailable");
+   }catch{
+     await finishAnalysis(row.id,w,attempt,"unavailable");
+   }
+   const view=await getSession(token);
+   if(view?.interviewRevision!=null)return;
+ }
+}
+
+export async function createRepeatInterview(id:string,label:string){
+ const [parent]=await sql<{id:string;phase:string}>("select id,phase from sessions where id=$1",[id]);
+ if(!parent||parent.phase!=="review")return null;
+ const linkId=randomUUID(),code=randomBytes(18).toString("hex");
+ const safeLabel=label.trim().slice(0,120)||"Repeat discovery interview";
+ const inserted=await sql("insert into links(id,code,label,repeat_of_session_id) select $1,$2,$3,id from sessions where id=$4 and phase='review' returning id",[linkId,code,safeLabel,id]);
+ return inserted.length?{id:linkId,code,label:safeLabel,path:"/i/"+code}:null;
 }

@@ -1,9 +1,9 @@
 name: IMPRINT isolated CI
 on:
   push:
-    branches: ['staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210']
+    branches: ['staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210', 'feature/integrated-discovery-e229']
   pull_request:
-    branches: [main]
+    branches: [main, 'feature/discovery-followup-v210']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,7 +17,58 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci
+      - name: Test QA release safety gates
+        run: python3 -m unittest discover -s tests -p 'test_qa_automation.py' -v
+      - run: npm ci --onnxruntime-node-install-cuda=skip
       - run: npm test
       - run: npx tsc --noEmit
       - run: npm run build
+
+  postgres-migration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: postgresql://imprint_test:synthetic_ci_only@127.0.0.1:5432/imprint_test
+      DATABASE_URL_UNPOOLED: postgresql://imprint_test:synthetic_ci_only@127.0.0.1:5432/imprint_test
+      IMPRINT_ENABLE_CLIENT_AI: '0'
+      IMPRINT_REALTIME_SEMANTIC: '0'
+      IMPRINT_SEMANTIC_PROVIDER_CLEARED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Start disposable native PostgreSQL 16
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16
+          sudo pg_ctlcluster 16 main start || sudo pg_ctlcluster 16 main status
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE imprint_test LOGIN PASSWORD 'synthetic_ci_only';"
+          sudo -u postgres createdb -O imprint_test imprint_test
+          pg_isready -h 127.0.0.1 -p 5432
+      - run: npm ci --onnxruntime-node-install-cuda=skip
+      - name: Apply all migrations to disposable PostgreSQL
+        run: npm run db:migrate
+      - name: Verify migration idempotency
+        run: npm run db:migrate
+      - name: Verify schema and migration ledger
+        run: |
+          node --input-type=module <<'JS'
+          import pg from 'pg';
+          import assert from 'node:assert/strict';
+          import {readdir} from 'node:fs/promises';
+          const client = new pg.Client({connectionString:process.env.DATABASE_URL});
+          await client.connect();
+          try {
+            const expected=(await readdir('migrations')).filter(x=>x.endsWith('.sql')).sort();
+            const result=await client.query('select name from schema_migrations order by name');
+            assert.deepEqual(result.rows.map(x=>x.name),expected);
+            for(const table of ['sessions','answers','links','discovery_interview_state','discovery_interview_receipts']){
+              const r=await client.query('select to_regclass($1) as name',[table]);
+              assert.ok(r.rows[0].name,table);
+            }
+            console.log('Verified migration ledger and discovery tables on disposable PostgreSQL');
+          }finally{await client.end();}
+          JS

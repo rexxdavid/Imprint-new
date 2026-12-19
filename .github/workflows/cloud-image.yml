@@ -1,0 +1,56 @@
+name: IMPRINT cloud image
+on:
+  push:
+    branches: [feature/integrated-discovery-e229]
+    paths-ignore: ['**/*.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify committed dependency overrides
+        run: |
+          node -e 'const p=require("./package.json"); for(const [k,v] of Object.entries({postcss:"8.5.23",tar:"8.0.2",sharp:"0.35.6"})) if(p.overrides?.[k]!==v) throw Error("Unexpected override "+k)'
+          npm audit --omit=dev --audit-level=low
+      - name: Build image
+        run: docker build -f deploy/Dockerfile -t imprint-staging:${GITHUB_SHA} .
+      - name: Synthetic PostgreSQL and application smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker network create imprint-ci
+          docker run -d --name imprint-db --network imprint-ci -e POSTGRES_USER=imprint_test -e POSTGRES_PASSWORD=synthetic_ci_only -e POSTGRES_DB=imprint_test postgres:16
+          for i in {1..60}; do
+            if docker exec imprint-db pg_isready -U imprint_test -d imprint_test; then break; fi
+            sleep 2
+          done
+          docker exec imprint-db pg_isready -U imprint_test -d imprint_test
+          export DATABASE_URL=postgresql://imprint_test:synthetic_ci_only@imprint-db:5432/imprint_test
+          export DATABASE_URL_UNPOOLED="$DATABASE_URL"
+          docker run --rm --network imprint-ci -e DATABASE_URL -e DATABASE_URL_UNPOOLED imprint-staging:${GITHUB_SHA} npm run db:migrate
+          docker run -d --name imprint-app --network imprint-ci -p 127.0.0.1:3000:3000 -e DATABASE_URL imprint-staging:${GITHUB_SHA}
+          for i in {1..60}; do
+            if curl -fsS --max-time 5 http://127.0.0.1:3000/ -o /dev/null; then exit 0; fi
+            sleep 2
+          done
+          docker logs imprint-app
+          exit 1
+      - name: Audit installed production container
+        run: docker exec imprint-app npm audit --omit=dev --audit-level=low
+      - name: Export tested image
+        run: |
+          docker save imprint-staging:${GITHUB_SHA} | gzip -1 > imprint-image.tar.gz
+          sha256sum imprint-image.tar.gz > imprint-image.tar.gz.sha256
+          du -h imprint-image.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: imprint-cloud-image-${{ github.sha }}
+          path: |
+            imprint-image.tar.gz
+            imprint-image.tar.gz.sha256
+          retention-days: 3
+          compression-level: 0

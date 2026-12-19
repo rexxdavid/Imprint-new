@@ -11,6 +11,7 @@ import {
   deleteOwnSession,
   latestExtraction,
   createLink,
+  createRepeatInterview,
   createSession,
   InvitationUnavailable,
   exportForToken,
@@ -20,6 +21,7 @@ import {
   listLinks,
   listSessions,
   saveAnswer,
+  setSemanticConsent,
   saveFile,
   saveStatus,
   updateProfile,
@@ -85,11 +87,17 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       const body = (await readJson(request)) ?? {};
       return json({ view: await saveStatus(token, body.status, body.continue === true) });
     }
+    if (request.method === "POST" && key === "sessions/current/semantic-consent") {
+      const body=await readJson(request);
+      if(typeof body?.consent!=="boolean")return json({error:"Choose whether to enable AI-assisted clarification."},400);
+      const view=await setSemanticConsent(token,body.consent);
+      return view?json({view}):json({error:"AI-assisted clarification is unavailable."},409);
+    }
     if (request.method === "POST" && key === "sessions/current/answers") {
       const body = await readJson(request);
       if (!body) return json({ error: "Missing answer." }, 400);
       const view = await saveAnswer(token, body, visitor);
-      if (!view) return json({ error: "Start the interview before answering." }, 409);
+      if (!view) return json({ error: "This answer could not be saved. Your question may have changed; preserve your draft and reload before retrying." }, 409);
       return json({ view });
     }
     if (request.method === "POST" && key === "sessions/current/files") {
@@ -185,6 +193,13 @@ async function handle(request: Request, path: string[]): Promise<Response> {
         const body=await readJson(request),link=await createContinuation(continuationMatch[1],body?.questions,body?.evidenceHash,body?.adaptive===true&&process.env.IMPRINT_ENABLE_CLIENT_AI==="1");
         return link?json({link}):json({error:"Invalid questions, changed discovery evidence, incomplete discovery or existing invitation."},409);
       }
+    }
+    const repeatMatch=key.match(/^admin\/sessions\/([^/]+)\/repeat$/);
+    if(repeatMatch&&request.method==="POST"){
+      if(!await allow("admin-repeat:"+repeatMatch[1],6,3600000))return json({error:"Repeat invitation limit reached."},429);
+      const body=await readJson(request);
+      const link=await createRepeatInterview(repeatMatch[1],clipText(body?.label,120));
+      return link?json({link}):json({error:"A completed interview is required."},409);
     }
     const sessionMatch = key.match(/^admin\/sessions\/([^/]+)$/);
     if (request.method === "DELETE" && sessionMatch) {
