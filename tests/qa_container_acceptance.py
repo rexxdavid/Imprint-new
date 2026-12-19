@@ -30,6 +30,9 @@ RESULT = {'scope':'disposable GitHub runner only', 'fixture':RUN, 'proofs':PROOF
 def run(*args, data=None, timeout=180):
     p = subprocess.run(args, input=data, text=True, capture_output=True, timeout=timeout)
     if p.returncode:
+        RESULT['failed_command']={'program':args[0], 'exit_code':p.returncode,
+                                  'stdout_tail':p.stdout[-4000:], 'stderr_tail':p.stderr[-4000:]}
+        # All inputs are synthetic and the installer never outputs environment values.
         raise RuntimeError('Fixture command failed: '+args[0])
     return p.stdout.strip()
 
@@ -39,7 +42,9 @@ def exists(kind, name):
 def wait_for(fn):
     for _ in range(60):
         try:
-            if fn(): return
+            if fn():
+                RESULT.pop('failed_command',None)
+                return
         except (RuntimeError, KeyError): pass
         time.sleep(1)
     raise RuntimeError('Fixture readiness timed out')
@@ -60,6 +65,15 @@ broker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(broker)
 
 try:
+    # Hosted-runner sudoers permissions differ from the real host. Tighten only
+    # this synthetic runner fixture; do not weaken the installer's visudo check.
+    runner_sudoers=Path('/etc/sudoers.d/runner')
+    if runner_sudoers.exists():
+        assert runner_sudoers.is_file() and not runner_sudoers.is_symlink()
+        assert runner_sudoers.stat().st_uid==0
+        RESULT['fixture_sudoers_mode_before']=oct(runner_sudoers.stat().st_mode & 0o777)
+        runner_sudoers.chmod(0o440)
+        RESULT['fixture_sudoers_mode_after']='0o440'
     run('docker','pull','python:3.12-alpine')
     run('docker','pull','postgres:16')
     RESULT['fixture_image_ids']={name:run('docker','image','inspect','-f','{{.Id}}',name)
@@ -100,14 +114,16 @@ try:
         run('docker','stop',CLIENT)
         rejected=subprocess.run(['bash',str(ROOT/'deploy/install-qa-automation.sh')],capture_output=True)
         assert rejected.returncode!=0 and old_gate.read_text()=='#!/bin/bash\nexit 1\n'
+        assert b'Required container is not running' in rejected.stderr, 'First failure must exercise the intended running-state gate'
         assert not Path('/usr/local/sbin/imprint-qa-controller').exists()
         assert not Path('/usr/local/lib/imprint-qa-automation').exists()
         assert not Path('/etc/sudoers.d/imprint-qa-automation').exists()
         assert broker.inspect(APP)['Id']==qa_before
         run('docker','start',CLIENT)
         wait_for(broker.healthy_pair)
-        PROOFS.append('Failed installer removes only its new program files and preserves old gateway; retry succeeds')
+        RESULT['installation_directory_modes']={str(p):{'uid':p.lstat().st_uid,'mode':oct(p.lstat().st_mode & 0o7777)} for p in map(Path,('/usr/local/lib','/usr/local/sbin','/etc/imprint'))}
         run('bash',str(ROOT/'deploy/install-qa-automation.sh'))
+        PROOFS.append('Failed installer removes only its new program files and preserves old gateway; retry succeeds')
         status=json.loads(run('runuser','-u','imprint-deploy','--','env','SSH_ORIGINAL_COMMAND=status',str(old_gate)))
         assert status['event']=='status' and status['enabled'] is False and status['broker']=='E375'
         assert broker.inspect(APP)['Config']['Image']=='imprint-staging:'+A
@@ -144,7 +160,8 @@ try:
         assert value=='synthetic-only'
         PROOFS.append('Actual pg_dump checksum and restore into separate disposable database; data verified')
         # Shorten only polling delays; Docker operations and HTTP checks remain real.
-        broker.time.sleep=lambda _:None
+        real_sleep=broker.time.sleep
+        broker.time.sleep=lambda seconds:real_sleep(min(seconds,0.2))
         try:
             broker.activate('imprint-staging:'+C,C,good,original_client,d)
         except broker.Blocked:
@@ -163,6 +180,7 @@ try:
 except BaseException as exc:
     RESULT['result']='failed'
     RESULT['failure_class']=type(exc).__name__
+    print(json.dumps({'fixture_failure':RESULT.get('failed_command',{'class':type(exc).__name__})}),flush=True)
     raise
 finally:
     (EVIDENCE/'container-acceptance.json').write_text(json.dumps(RESULT,indent=2)+'\n')
