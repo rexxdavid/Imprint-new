@@ -13,6 +13,7 @@ import type { CoreRecord } from "../src/lib/imprint-core.js";
 
 export async function verifyOriginalSourcePglite(
   manifestPath:string, sourcePath:string,
+  migrationPath="migrations/017_core_memory.sql",
 ):Promise<{verified:number; rejected:number; crossBrandLeaks:number; approvedMisclassifications:number}> {
   const manifest=JSON.parse(await readFile(manifestPath,"utf8")) as {
     source_sha256:string; source_size_bytes:number; entries:ArchiveEntry[]
@@ -30,7 +31,7 @@ export async function verifyOriginalSourcePglite(
   }
   const db=new PGlite();
   try {
-    await db.exec(await readFile("migrations/017_core_memory.sql","utf8"));
+    await db.exec(await readFile(migrationPath,"utf8"));
     for(const record of imported.records){
       await db.query(`insert into imprint_core_memory
         (id,brand_id,scope,kind,revision,status,source_id,source_sha256,

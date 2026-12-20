@@ -1,7 +1,7 @@
 import { sql, transaction } from "./db.js";
 import { retrieveCoreRecords, type CoreRecord } from "./imprint-core.js";
-import { importArchiveEntries, type ArchiveEntry } from "./imprint-archive.js";
-import { verifyArchiveSourceBytes } from "./imprint-source-integrity.js";
+import type { ArchiveEntry } from "./imprint-archive.js";
+import { prepareVerifiedArchiveBatch } from "./imprint-archive-verification.js";
 import { queryBrandMemory, type MemoryHit, type MemoryQuery } from "./imprint-memory-query.js";
 
 /**
@@ -13,32 +13,33 @@ export async function appendVerifiedArchiveMemory(
   originalSourceBytes: Uint8Array,
   authorizedBrandId: string,
 ): Promise<void> {
-  if (!verifyArchiveSourceBytes(originalSourceBytes, entry.sourceSha256)) {
-    throw new Error("Core source bytes failed SHA-256 verification");
-  }
-  const sourceText = new TextDecoder("utf-8", { fatal: true }).decode(originalSourceBytes);
-  if (!sourceText.includes(entry.text)) {
-    throw new Error("Core excerpt not found in verified source bytes");
-  }
-  if (entry.scope !== "brand" || entry.brandId !== authorizedBrandId) {
-    throw new Error("Core memory brand authorization mismatch");
-  }
-  const result = importArchiveEntries([entry]);
-  if (result.quarantined.length || result.records.length !== 1) {
-    throw new Error("Core archive entry failed provenance validation");
-  }
-  const record = result.records[0];
+  await appendVerifiedArchiveMemoryBatch([entry], originalSourceBytes, authorizedBrandId);
+}
+
+/** Validate the whole batch first, then append all rows in one transaction.
+ * Existing IDs are conflicts, never silent overwrites or inferred approvals.
+ * No public endpoint, background import, or remote database selection is added.
+ */
+export async function appendVerifiedArchiveMemoryBatch(
+  entries: readonly ArchiveEntry[],
+  originalSourceBytes: Uint8Array,
+  authorizedBrandId: string,
+): Promise<{ inserted: number; recordIds: string[] }> {
+  const records = prepareVerifiedArchiveBatch(entries, originalSourceBytes, authorizedBrandId);
   await transaction(async () => {
-    await sql(
-      `insert into imprint_core_memory
-       (id,brand_id,scope,kind,revision,status,source_id,source_sha256,
-        approval_evidence_id,supersedes,body)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-      [record.id, authorizedBrandId, record.scope, record.kind,
-       record.revision, record.status, record.sourceId, record.sourceSha256,
-       record.approvalEvidenceId ?? null, record.supersedes ?? null, record.text],
-    );
+    for (const record of records) {
+      await sql(
+        `insert into imprint_core_memory
+         (id,brand_id,scope,kind,revision,status,source_id,source_sha256,
+          approval_evidence_id,supersedes,body)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [record.id, authorizedBrandId, record.scope, record.kind,
+         record.revision, record.status, record.sourceId, record.sourceSha256,
+         record.approvalEvidenceId ?? null, record.supersedes ?? null, record.text],
+      );
+    }
   });
+  return { inserted: records.length, recordIds: records.map(record => record.id) };
 }
 
 /** Explicit brand-filtered retrieval; no cross-brand search or write APIs. */
