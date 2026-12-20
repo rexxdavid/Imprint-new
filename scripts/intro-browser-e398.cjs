@@ -20,10 +20,10 @@ function fresh(mode='write') { return { id: 'e398-synthetic', phase:'status', mo
       c.on('page', p => p.on('pageerror', e => errors.push(e.message)));
       return c;
     }
-    async function shot(name) { await page.screenshot({path:'evidence/'+name,fullPage:true});report.screenshots.push(name); }
+    async function shot(name) { if(!name.startsWith('01-')&&!name.startsWith('02-'))await page.waitForTimeout(400);await page.screenshot({path:'evidence/'+name,fullPage:false});report.screenshots.push(name); }
     function check(name) { report.checks.push(name); }
     async function noOverflow() { assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth+2), false, 'horizontal overflow'); }
-    const c=await context(); page=await c.newPage(); page.setDefaultTimeout(12000);
+    const c=await context({recordVideo:{dir:'/tmp/imprint-e398-video',size:{width:1365,height:900}}}); page=await c.newPage(); page.setDefaultTimeout(12000);
     let posts=0;
     await page.route('**/api/**', route => { posts++;return route.fulfill({status:500,json:{error:'Unexpected API request before choosing mode'}}); });
     await page.goto(base, {waitUntil:'domcontentloaded'});
@@ -32,7 +32,7 @@ function fresh(mode='write') { return { id: 'e398-synthetic', phase:'status', mo
     await shot('01-fullscreen-introduction.png');
     assert.ok(await page.locator('.imprint-intro-veil').evaluate(el => el.getBoundingClientRect().height >= innerHeight-1));
     await page.locator('[data-intro-phase="dissolving"]').waitFor();
-    await page.waitForTimeout(570);
+    await page.waitForTimeout(280);
     await shot('02-bubble-transition.png');
     assert.equal(await page.locator('.intro-bubbles i').count(),48);
     assert.equal(await page.locator('.intro-bubbles i').first().evaluate(el=>getComputedStyle(el).animationName),'imprint-bubble-exit');
@@ -72,7 +72,8 @@ function fresh(mode='write') { return { id: 'e398-synthetic', phase:'status', mo
       if(width===390)await shot('06-brand-discovery-phone.png');
     }
     check('Discovery screen fits 390px/320px mobile and 844px landscape viewports without horizontal overflow');
-    await c.close();
+    const motionVideo=page.video();await c.close();
+    if(motionVideo)await motionVideo.saveAs('evidence/entry-motion.webm');
 
     const reduced=await context({reducedMotion:'reduce',viewport:{width:390,height:844}});
     page=await reduced.newPage();await page.goto(base,{waitUntil:'networkidle'});
@@ -94,7 +95,7 @@ function fresh(mode='write') { return { id: 'e398-synthetic', phase:'status', mo
     check('Blocked animation storage cannot prevent entering discovery');await blocked.close();
 
     const returning=await context();const invite='e398demo';
-    await returning.addInitScript(({invite})=>localStorage.setItem('imprint-discovery-v146:invite:'+invite,JSON.stringify({token:'synthetic-resume',linkCode:invite})),{invite});
+    await returning.addInitScript(({invite,base})=>{ if(location.origin===base) localStorage.setItem('imprint-discovery-v146:invite:'+invite,JSON.stringify({token:'synthetic-resume',linkCode:invite})); },{invite,base});
     page=await returning.newPage();let resumed=0,creates=0;
     await page.route('**/api/**',async route=>{
       const req=route.request();

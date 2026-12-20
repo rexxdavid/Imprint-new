@@ -25,7 +25,7 @@
 .intro-message p{max-width:390px;font-size:clamp(15px,1.5vw,19px);color:#d3d9cb;line-height:1.6;margin:0}
 .intro-skip{position:absolute;right:clamp(20px,4vw,60px);top:22px;z-index:3;background:transparent;border:1px solid #ffffff4d;border-radius:100px;color:var(--paper);font-size:12px;padding:10px 16px;min-height:44px}
 .intro-skip:hover{border-color:var(--accent)}.intro-skip:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
-.intro-bubbles{position:absolute;inset:0;display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(6,1fr);pointer-events:none;overflow:visible}
+.intro-bubbles{position:absolute;inset:0;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(6,minmax(0,1fr));pointer-events:none;overflow:visible}
 .intro-bubbles i{display:block;position:relative;left:50%;top:50%;width:max(18vw,25vh);aspect-ratio:1;background:var(--dark);border-radius:50%;transform:translate(-50%,-50%) scale(1.55)}
 .imprint-intro-veil.is-dissolving{background:transparent;pointer-events:none}
 .is-dissolving .intro-bubbles i{animation:imprint-bubble-exit .86s cubic-bezier(.4,0,.2,1) var(--bubble-delay) both}
