@@ -2,6 +2,9 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ImprintMark } from "./ImprintMark";
+import { ClientIntro } from "./ClientIntro";
+import { DISCOVERY_ENTRY_LABEL } from "../src/lib/client-intro";
+import "./client-intro.css";
 import { FollowupPanel } from "./FollowupPanel";
 import { ColourFields, FontFields, UploadFields } from "./AssetFields";
 import { reviewMatches, type ReviewItem } from "../src/lib/review";
@@ -77,6 +80,8 @@ async function api(token: string, path: string, method: string, body?: unknown) 
 
 export function Interview({ linkCode = "" }: { linkCode?: string }) {
   const [view, setView] = useState<View | null>(null);
+  const [discoveryStarted, setDiscoveryStarted] = useState(false);
+  const discoveryHeading = useRef<HTMLHeadingElement>(null);
   const [token, setToken] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -109,11 +114,12 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   const statusSaving = useRef<Promise<unknown>>(Promise.resolve());
   const screenStart = useRef<HTMLDivElement>(null);
   // Navigation identity, not the entire view: autosaves, voice toggles and review edits must not move the viewport.
-  const navigationKey = view ? JSON.stringify([view.id, view.phase, view.prompt?.phase, view.prompt?.questionId, view.prompt?.subKey, view.prompt?.ask, view.interviewRevision]) : "home";
+  const navigationKey = view ? JSON.stringify([view.id, view.phase, view.prompt?.phase, view.prompt?.questionId, view.prompt?.subKey, view.prompt?.ask, view.interviewRevision]) : discoveryStarted ? "discovery-entry" : "home";
   useLayoutEffect(() => {
     setShowAll(false);
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-    if (navigationKey !== "home") screenStart.current?.focus({ preventScroll: true });
+    if (navigationKey === "discovery-entry") discoveryHeading.current?.focus({ preventScroll: true });
+    else if (navigationKey !== "home") screenStart.current?.focus({ preventScroll: true });
   }, [navigationKey]);
 
   useEffect(() => {
@@ -130,7 +136,10 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(inviteStore(linkCode)) || localStorage.getItem(STORE) || "null") as { token?: string; linkCode?: string } | null;
-      setToken(saved?.token && (saved.linkCode || "") === linkCode ? saved.token : "");
+      const matchedToken = saved?.token && (saved.linkCode || "") === linkCode ? saved.token : "";
+      setToken(matchedToken);
+      // A returning interview keeps its existing explicit Resume flow; no intro delay.
+      if (matchedToken) setDiscoveryStarted(true);
     } catch {
       setToken("");
     } finally {setCheckingResume(false);}
@@ -368,27 +377,32 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   const threadRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (threadRef.current) threadRef.current.scrollTop = 0; }, [navigationKey]);
 
+  if (!view && !discoveryStarted) {
+    return <ClientIntro invitation={Boolean(linkCode)} onStart={() => setDiscoveryStarted(true)} />;
+  }
+
   return (
     <>
-      <header className={`client-header${focusInterview ? " focus-header" : ""}`}>
+      <header className={`client-header${focusInterview ? " focus-header" : ""}${!view ? " entry-header" : ""}`}>
         <div>
           <div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>
           <div className="tag">Make your mark</div>
         </div>
-        <div className="client-header-right"><span className="tag">Private discovery</span><span className="client-stage">{!view?"01 / Welcome":view.phase==="status"?"02 / Brand assets":view.prompt?.phase==="review"?"04 / Review":"03 / Interview"}</span></div>
+        <div className="client-header-right"><span className="tag">Private discovery</span><span className="client-stage">{!view?DISCOVERY_ENTRY_LABEL:view.phase==="status"?"02 / Brand assets":view.prompt?.phase==="review"?"04 / Review":"03 / Interview"}</span></div>
       </header>
-      <main className={`shell interview-shell${focusInterview ? " focus-interview" : ""}`}>
+      <main className={`shell interview-shell${focusInterview ? " focus-interview" : ""}${!view ? " client-entry-shell" : ""}`}>
         <div ref={screenStart} tabIndex={-1} className="screen-start" aria-label="Start of current interview step" />
         {!view && (
-          <section className="client-welcome interview-enter">
-            <div className="client-welcome-hero">
+          <section className="client-welcome client-entry-layout" aria-labelledby="brand-discovery-title">
+            <div className="client-welcome-hero client-entry-hero" aria-label="Brand introduction">
               <div className="client-hero-top"><span>IMPRINT / DISCOVERY</span><span>01—04</span></div>
-              <div><div className="client-hero-mark"><ImprintMark decorative/></div><h1>Make your<br/>mark<span>.</span></h1><p>Every distinctive brand begins with understanding what makes it yours.</p></div>
+              <div><div className="client-hero-mark"><ImprintMark decorative/></div><h2 className="client-hero-title">Make your<br/>mark<span>.</span></h2><p>Every distinctive brand begins with understanding what makes it yours.</p></div>
               <div className="client-hero-bottom"><span>Brand assets</span><span>Interview</span><span>Review</span></div>
             </div>
             <div className="client-welcome-form">
-              <div className="eyebrow">{linkCode?"Your personal invitation":"Brand discovery"}</div>
-              <h2>Let's talk about<br/>your brand.</h2>
+              <button type="button" className="entry-back" onClick={() => setDiscoveryStarted(false)}>← Back to welcome</button>
+              <div className="eyebrow">{DISCOVERY_ENTRY_LABEL}{linkCode ? " / Your personal invitation" : ""}</div>
+              <h1 id="brand-discovery-title" ref={discoveryHeading} tabIndex={-1}>Brand discovery<span>.</span></h1>
               <p className="client-intro">Meet Ava, your discovery guide. We'll explore what you have, what you need and where you want to go.</p>
               <div className="client-facts"><span>About 15 minutes</span><span>20 question slots</span><span>Save as you go</span></div>
               {checkingResume?<p role="status">Checking for a saved interview…</p>:token&&linkCode?<div className="client-resume"><h3>Your interview is saved.</h3><p>Continue where you left off. This invitation is for one interview only.</p><button className="primary" disabled={busy} onClick={()=>void resume()}>Resume saved interview →</button></div>:<>
@@ -399,8 +413,8 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
               </div>
               <div className="client-mode-label">Choose how to begin</div>
               <div className="client-modes">
-                <button className="mode" disabled={busy} onClick={()=>void begin("write")}><span className="num">01 / TYPE</span><strong>Write with Ava <span>↗</span></strong><span>Answer at your own pace.</span></button>
-                <button className="mode voice" disabled={busy} onClick={()=>void begin("voice")}><span className="num">02 / VOICE</span><strong>Speak with Ava <span>↗</span></strong><span>Hear questions and speak or type.</span></button>
+                <button className="mode" disabled={busy} onClick={()=>void begin("write")}><span className="num">TYPE YOUR ANSWERS</span><strong>Write with Ava <span>↗</span></strong><span>Answer at your own pace.</span></button>
+                <button className="mode voice" disabled={busy} onClick={()=>void begin("voice")}><span className="num">USE YOUR VOICE</span><strong>Speak with Ava <span>↗</span></strong><span>Hear questions and speak or type.</span></button>
               </div>
               </>}
               {linkCode&&<p className="client-invite-note">One invitation, one interview. Return using this browser to resume; the link alone does not unlock saved answers.</p>}
@@ -464,7 +478,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
                 <span className="discovery-count">{view.progress.done} / {view.progress.total} <span className="discovery-chevron" aria-hidden="true">⌄</span></span>
                 <span className="progress" role="progressbar" aria-label="Question progress" aria-valuenow={view.progress.done} aria-valuemin={0} aria-valuemax={view.progress.total}><i style={{width:`${view.progress.total ? view.progress.done / view.progress.total * 100 : 0}%`}} /></span>
               </summary>
-              <div className="discovery-options">{(view.semanticAvailable||view.semanticConsent)&&<div className="client-privacy"><strong>Optional AI-assisted clarification</strong><p>Allow Ava to assess your submitted answers together to ask more relevant questions. Submitted text may be processed by Google Gemini or OpenRouter. You can continue without this and change your preference later. Turning it off stops future semantic assessment; it does not recall text already processed.</p><button type="button" className="small" disabled={busy||uploading||recording||transcribing||avaSpeaking} onClick={()=>void changeSemanticConsent(!view.semanticConsent)}>{view.semanticConsent?"Turn off AI-assisted clarification":"Enable AI-assisted clarification"}</button></div>}<ol className="client-journey"><li className="finished">01 <span>Welcome</span></li><li className="finished">02 <span>Brand assets</span></li><li className={view.prompt.phase==="review"?"finished":"current"}>03 <span>Interview</span></li><li className={view.prompt.phase==="review"?"current":""}>04 <span>Review</span></li></ol></div>
+              <div className="discovery-options">{(view.semanticAvailable||view.semanticConsent)&&<div className="client-privacy"><strong>Optional AI-assisted clarification</strong><p>Allow Ava to assess your submitted answers together to ask more relevant questions. Submitted text may be processed by Google Gemini or OpenRouter. You can continue without this and change your preference later. Turning it off stops future semantic assessment; it does not recall text already processed.</p><button type="button" className="small" disabled={busy||uploading||recording||transcribing||avaSpeaking} onClick={()=>void changeSemanticConsent(!view.semanticConsent)}>{view.semanticConsent?"Turn off AI-assisted clarification":"Enable AI-assisted clarification"}</button></div>}<ol className="client-journey"><li className="finished">01 <span>Brand discovery</span></li><li className="finished">02 <span>Brand assets</span></li><li className={view.prompt.phase==="review"?"finished":"current"}>03 <span>Interview</span></li><li className={view.prompt.phase==="review"?"current":""}>04 <span>Review</span></li></ol></div>
             </details>
             <section className="panel chat" aria-label="Conversation">
               <div className="chat-head">

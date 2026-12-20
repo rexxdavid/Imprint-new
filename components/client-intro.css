@@ -1,0 +1,70 @@
+/* E398: brand introduction is outside the numbered discovery journey. */
+.imprint-entry{position:relative;isolation:isolate;min-height:100vh;min-height:100svh;background:var(--paper);overflow:hidden}
+.imprint-entry-ready{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;justify-content:space-between;padding:28px clamp(24px,5vw,84px) 26px}
+.entry-topline,.entry-bottomline{display:flex;align-items:center;justify-content:space-between;gap:20px}
+.entry-topline .wordmark{font-size:34px}.entry-caption,.entry-bottomline,.entry-eyebrow,.entry-next{font-size:11px;letter-spacing:.13em;text-transform:uppercase}
+.entry-caption,.entry-bottomline{color:var(--muted)}
+.entry-ready-content{width:100%;max-width:900px;margin:48px auto;text-align:center;display:flex;align-items:center;flex-direction:column}
+.entry-eyebrow{font-weight:700;color:#5b614e}
+.entry-ready-content h1{font-size:clamp(46px,7.4vw,108px);line-height:.99;font-weight:680;letter-spacing:-.065em;margin:27px 0 22px;max-width:900px}
+.entry-ready-content h1 span{color:#6f812e}
+.entry-ready-content p{font-size:clamp(16px,1.5vw,20px);line-height:1.55;margin:0 0 30px}
+.entry-start{display:inline-flex;align-items:center;justify-content:space-between;gap:42px;min-height:60px;min-width:224px;border:1px solid var(--dark);border-radius:100px;background:var(--dark);color:var(--paper);font-size:16px;padding:16px 25px;transition:background .2s,box-shadow .2s}
+.entry-start span{font-size:24px;line-height:1}.entry-start:hover{background:#39402c;box-shadow:0 8px 28px #252a1f15}
+.entry-start:focus-visible{outline:3px solid #7c9330;outline-offset:6px}
+.entry-next{margin-top:19px;letter-spacing:.07em;color:var(--muted);font-size:10px}
+.entry-bottomline{border-top:1px solid var(--line);padding-top:18px;font-size:10px}
+.imprint-intro-veil{position:absolute;inset:0;z-index:2;overflow:hidden;background:var(--dark);color:var(--paper)}
+.intro-brand-content{position:relative;z-index:1;height:100%;min-height:100svh;display:flex;flex-direction:column;justify-content:space-between;padding:34px clamp(28px,8vw,126px) 38px}
+.intro-overline,.intro-baseline{display:flex;justify-content:space-between;gap:18px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#ccd0c2}
+.intro-overline{padding-right:156px}.intro-baseline{border-top:1px solid #ffffff38;padding-top:20px;max-width:680px}
+.intro-message{margin:30px 0;max-width:1000px}
+.intro-original-mark .imprint-mark{width:60px;height:60px;font-size:29px;background:var(--accent);color:var(--dark);margin-bottom:26px}
+.intro-message h1{font-size:clamp(72px,12vw,176px);line-height:.87;letter-spacing:-.075em;font-weight:680;margin:0 0 25px;color:var(--paper)}
+.intro-message h1 span{color:var(--accent)}
+.intro-message p{max-width:390px;font-size:clamp(15px,1.5vw,19px);color:#d3d9cb;line-height:1.6;margin:0}
+.intro-skip{position:absolute;right:clamp(20px,4vw,60px);top:22px;z-index:3;background:transparent;border:1px solid #ffffff4d;border-radius:100px;color:var(--paper);font-size:12px;padding:10px 16px;min-height:44px}
+.intro-skip:hover{border-color:var(--accent)}.intro-skip:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+.intro-bubbles{position:absolute;inset:0;display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(6,1fr);pointer-events:none;overflow:visible}
+.intro-bubbles i{display:block;position:relative;left:50%;top:50%;width:max(18vw,25vh);aspect-ratio:1;background:var(--dark);border-radius:50%;transform:translate(-50%,-50%) scale(1.55)}
+.imprint-intro-veil.is-dissolving{background:transparent;pointer-events:none}
+.is-dissolving .intro-bubbles i{animation:imprint-bubble-exit .86s cubic-bezier(.4,0,.2,1) var(--bubble-delay) both}
+.is-dissolving .intro-brand-content{animation:imprint-intro-copy-out .48s ease both}
+.is-dissolving .intro-skip{pointer-events:auto;background:var(--dark)}
+@keyframes imprint-bubble-exit{0%{transform:translate(-50%,-50%) scale(1.55);opacity:1}75%{opacity:.9}100%{transform:translate(-50%,-50%) scale(0);opacity:0}}
+@keyframes imprint-intro-copy-out{to{opacity:0;transform:translateY(-10px)}}
+
+/* Pin only the brand panel; the right-hand content remains normal scrollable flow.
+   No transformed/animated ancestor: otherwise fixed positioning becomes local. */
+.client-header.entry-header{height:84px;min-height:84px}
+.interview-shell.client-entry-shell{max-width:none;padding:0}
+.client-entry-shell .client-entry-layout{display:block;border:0;min-height:calc(100vh - 84px);min-height:calc(100dvh - 84px);background:var(--panel)}
+.client-entry-shell .client-entry-hero{position:fixed;top:84px;bottom:0;left:0;width:44%;padding:clamp(28px,4vw,66px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;gap:24px}
+.client-entry-hero .client-hero-top{font-size:10px}
+.client-entry-hero .client-hero-title{font-size:clamp(64px,7.2vw,110px);font-weight:680;line-height:.89;letter-spacing:-.075em;margin:0 0 24px;color:var(--paper)}
+.client-hero-title span{color:var(--accent)}
+.client-entry-shell .client-welcome-form{width:56%;margin-left:44%;min-height:calc(100vh - 84px);min-height:calc(100dvh - 84px);padding:36px clamp(30px,5vw,80px) 40px;justify-content:flex-start;animation:imprint-form-in .3s ease both}
+.client-entry-shell .client-welcome-form h1{font-size:clamp(38px,4.4vw,66px);margin:16px 0 18px;line-height:1.04;letter-spacing:-.055em;outline:none}
+.entry-back{align-self:flex-start;background:transparent;border:0;border-radius:4px;padding:4px 0;min-height:36px;font-size:12px;font-weight:550;color:var(--muted);margin:0 0 18px;text-decoration:underline;text-underline-offset:4px}
+.client-entry-shell .client-details{margin-top:22px}
+.client-entry-shell .client-details input{font-size:16px}
+.client-entry-shell .client-modes{grid-template-columns:1fr 1fr}
+.client-entry-shell .client-privacy{line-height:1.6}
+.client-entry-shell .client-welcome-form .status{padding-bottom:0}
+.client-entry-shell+.client-footer{margin-left:44%;width:56%;padding:18px clamp(30px,5vw,80px);font-size:10px;max-width:none}
+@keyframes imprint-form-in{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+@media(min-width:801px) and (max-height:720px){.client-entry-hero .client-hero-mark .av{width:42px;height:42px;font-size:21px;margin-bottom:16px}.client-entry-hero .client-hero-title{font-size:clamp(60px,7vw,90px);margin-bottom:16px}.client-entry-hero p{font-size:14px}.client-entry-shell .client-entry-hero{padding:24px 32px}.intro-original-mark .imprint-mark{width:44px;height:44px;font-size:22px;margin-bottom:18px}.intro-message h1{font-size:clamp(70px,10vw,130px)}}
+@media(max-width:800px){
+ .imprint-entry-ready{padding:22px 22px 20px}.entry-caption{font-size:9px}.entry-ready-content{margin:42px auto}.entry-ready-content h1{font-size:clamp(45px,10.5vw,76px)}
+ .entry-topline .wordmark{font-size:30px}.entry-bottomline{font-size:8px;letter-spacing:.08em}.entry-start{min-height:56px}
+ .intro-brand-content{padding:28px 26px 30px}.intro-overline{padding-right:0}.intro-overline span+span{display:none}.intro-skip{top:16px;right:18px;font-size:11px}
+ .intro-message{margin:70px 0 42px}.intro-message h1{font-size:clamp(76px,16vw,130px)}.intro-message p{max-width:300px;font-size:16px}.intro-baseline{font-size:9px}
+ .client-header.entry-header{height:70px;min-height:70px;padding:15px 20px}.entry-header .wordmark{font-size:28px}.entry-header .client-header-right>.tag{display:none}
+ .client-entry-shell .client-entry-hero{position:relative;top:auto;bottom:auto;left:auto;width:100%;padding:25px;gap:18px;overflow:visible;min-height:0}
+ .client-entry-hero .client-hero-mark,.client-entry-hero .client-hero-bottom{display:none}.client-entry-hero .client-hero-title{font-size:52px;margin:0}.client-entry-hero .client-hero-title br{display:none}.client-entry-hero p{font-size:13px;max-width:470px;margin-bottom:0}
+ .client-entry-shell .client-welcome-form{width:100%;margin:0;min-height:0;padding:23px 24px 32px}.client-entry-shell .client-welcome-form h1{font-size:39px}.entry-back{margin-bottom:14px}
+ .client-entry-shell+.client-footer{margin:0;width:100%;padding:16px 24px}.client-entry-shell .client-entry-layout{min-height:calc(100svh - 70px)}
+}
+@media(max-width:370px){.client-entry-shell .client-modes{grid-template-columns:1fr}.entry-topline .imprint-mark{width:30px;height:30px}.entry-caption{display:none}.intro-message h1{font-size:74px}.intro-message p{font-size:14px}.intro-baseline{gap:10px}}
+@media(max-height:540px){.imprint-entry-ready{min-height:100svh}.entry-ready-content{margin:22px auto}.entry-ready-content h1{font-size:clamp(38px,6vw,66px);margin:15px 0}.entry-ready-content p{margin-bottom:18px}.intro-brand-content{padding-top:24px;padding-bottom:20px}.intro-original-mark{display:none}.intro-message{margin:46px 0 22px}.intro-message h1{font-size:clamp(58px,10vw,90px)}.intro-message p{font-size:13px;max-width:370px}}
+@media(prefers-reduced-motion:reduce){.imprint-entry *,.client-entry-shell *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
