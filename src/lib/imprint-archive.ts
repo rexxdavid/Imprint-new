@@ -55,7 +55,8 @@ export function importArchiveEntries(entries: readonly ArchiveEntry[]): ArchiveI
     records.push({
       id: entry.id, scope: entry.scope, brandId: entry.brandId,
       kind: entry.kind, revision: entry.revision, status: entry.status,
-      text: entry.text, sourceId: entry.sourceId, supersedes: entry.supersedes
+      text: entry.text, sourceId: entry.sourceId, sourceSha256: entry.sourceSha256,
+      approvalEvidenceId: entry.approvalEvidenceId, supersedes: entry.supersedes
     });
   }
   return { records, quarantined };
