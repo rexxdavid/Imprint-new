@@ -5,7 +5,7 @@ policy enablement, historical cleanup or restore over a live database.
 """
 from __future__ import annotations
 import argparse, contextlib, fcntl, hashlib, importlib.util, json, os, re
-import secrets, shutil, signal, stat, subprocess, sys, time, uuid, ipaddress
+import secrets, shutil, signal, stat, subprocess, sys, time, uuid, ipaddress, io, tarfile
 from pathlib import Path
 
 TARGET_SHA = 'a42801a357025254f4ec743450cc612367676c19'
@@ -22,6 +22,8 @@ GIB=1024**3
 RESERVE=4*GIB
 MAX_DB=384*1024**2
 LABEL='imprint.initial-upgrade-e389'
+CONFIG_TS='import type { NextConfig } from "next";\n\nconst nextConfig: NextConfig = {\n  serverExternalPackages: ["@electric-sql/pglite", "pg"],\n  poweredByHeader: false,\n  webpack: (config, { isServer }) => {\n    if (!isServer) {\n      config.resolve.alias = { ...config.resolve.alias, "onnxruntime-node": false };\n      config.resolve.fallback = { ...(config.resolve.fallback ?? {}), fs: false, path: false, crypto: false };\n    }\n    return config;\n  },\n};\n\nexport default nextConfig;\n'
+CONFIG_MJS='const nextConfig = {\n  serverExternalPackages: ["@electric-sql/pglite", "pg"],\n  poweredByHeader: false,\n  webpack: (config, { isServer }) => {\n    if (!isServer) {\n      config.resolve.alias = { ...config.resolve.alias, "onnxruntime-node": false };\n      config.resolve.fallback = { ...(config.resolve.fallback ?? {}), fs: false, path: false, crypto: false };\n    }\n    return config;\n  },\n};\n\nexport default nextConfig;\n'
 # Source blobs from E353, equal to the latest tested application migration set.
 MIGRATION_BLOBS = {
   "001_init.sql": "ccf91eff75ad744cc4674045591d95bc345c9a14",
@@ -212,6 +214,37 @@ class Upgrade:
         for name,encoded in raw.items():
             b=base64.b64decode(encoded,validate=True);require(blob(b)==MIGRATION_BLOBS[name],'image_migration_content_changed')
             self.migrations[name]=b.decode()
+    def config_read(self,cid,name,optional=False):
+        require(re.fullmatch(r'[a-f0-9]{64}',cid) and name in ('next.config.ts','next.config.mjs','next.config.js'),'invalid_fixed_config_target')
+        p=subprocess.run(['docker','cp',cid+':/app/'+name,'-'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
+        if p.returncode:
+            # Docker's fixed-path missing-file message is not disclosed. Any other error stops.
+            require(optional and b'Could not find the file' in p.stderr,'runtime_config_read_failed')
+            return None
+        require(len(p.stdout)<=32768,'runtime_config_archive_oversized')
+        with tarfile.open(fileobj=io.BytesIO(p.stdout),mode='r:*') as t:
+            members=t.getmembers()
+            require(len(members)==1 and members[0].isreg() and members[0].name==name and members[0].size<=8192,'runtime_config_not_regular')
+            return t.extractfile(members[0]).read()
+    def runtime_config(self,cid):
+        obj=inspect('container',cid)
+        require(not obj['State']['Running'] and not obj['Mounts'],'runtime_config_requires_stopped_unmounted_app')
+        require(obj['Image'] in {TARGET_IMAGE,self.base['test']['Image']},'runtime_config_image_not_approved')
+        ts=self.config_read(cid,'next.config.ts')
+        require(ts==CONFIG_TS.encode() and blob(ts)=='6b16ed37a9655f1e93fb81ac737807a0b90b1efb','runtime_typescript_config_changed')
+        require(self.config_read(cid,'next.config.js',True) is None,'unexpected_higher_priority_config')
+        prior=self.config_read(cid,'next.config.mjs',True)
+        require(prior in (None,CONFIG_MJS.encode()),'unexpected_runtime_module_config')
+        if prior is None:
+            # Add the equivalent JavaScript config to this stopped container only. Keep TS original.
+            # Never install packages or follow a container path on the host.
+            stream=io.BytesIO()
+            with tarfile.open(fileobj=stream,mode='w') as t:
+                member=tarfile.TarInfo('next.config.mjs');member.size=len(CONFIG_MJS.encode());member.mode=0o644;member.uid=0;member.gid=0
+                t.addfile(member,io.BytesIO(CONFIG_MJS.encode()))
+            run('docker','cp','-',cid+':/app/',data=stream.getvalue())
+        require(self.config_read(cid,'next.config.mjs')==CONFIG_MJS.encode() and self.config_read(cid,'next.config.ts')==ts,'runtime_config_copy_verification_failed')
+        private_json(self.path/('runtime-config-'+cid[:12]+'.json'),{'container_id':cid,'typescript_original_blob':blob(ts),'module_blob':blob(CONFIG_MJS.encode()),'existing_module_identical':prior is not None,'no_environment_change':True})
     def create_scratch(self):
         self.path.mkdir(mode=0o700)
         private_json(self.path/'original-roles-private.json',self.base)
@@ -248,11 +281,12 @@ class Upgrade:
         env.write_text('DATABASE_URL='+dburl+'\nDATABASE_URL_UNPOOLED='+dburl+'\nIMPRINT_REQUIRE_DATABASE=1\nIMPRINT_ADMIN_KEY='+key+
            '\nIMPRINT_ENABLE_CLIENT_AI=0\nIMPRINT_REALTIME_SEMANTIC=0\nIMPRINT_SEMANTIC_PROVIDER_CLEARED=0\nIMPRINT_REALTIME_LOCAL=1\nIMPRINT_ENABLE_FOLLOWUP=0\nIMPRINT_UPGRADE_SYNTHETIC=1\nIMPRINT_ACCEPTANCE_SYNTHETIC=1\nSOURCE_SHA='+TARGET_SHA+'\n')
         env.chmod(0o600)
-        cid=run('docker','run','-d','--name',name,'--label',LABEL+'='+self.runid,'--network',self.network,
+        cid=run('docker','create','--name',name,'--label',LABEL+'='+self.runid,'--network',self.network,
             '--env-file',str(env),'--restart=no','--memory','512m','--memory-swap','1024m','--pids-limit','256','--cap-drop=ALL',
             '--security-opt=no-new-privileges',image,timeout=90)
         self.scratch.append(cid)
         try:
+            self.runtime_config(cid);run('docker','start',cid)
             current=inspect('container',cid)
             networks=current['NetworkSettings']['Networks']
             require(len(networks)==1,'scratch_application_has_extra_network')
@@ -385,8 +419,11 @@ class Upgrade:
                 # This is explicitly authorized bootstrap, not a fake automated promotion receipt.
                 args=self.client.client_run_args(old,TARGET_SHA,envfile)
                 args[-1:-1]=['--label',LABEL+'='+self.runid]
-                newid=run(*args,timeout=90)
+                require(args[:3]==['docker','run','-d'],'unexpected_client_creation_contract')
+                newid=run('docker','create',*args[3:],timeout=90)
+                self.runtime_config(newid);run('docker','start',newid)
             else:
+                self.runtime_config(old['Id'])
                 run('docker','update','--restart='+restart,old['Id']);run('docker','start',old['Id']);newid=old['Id']
             healthy=False
             for _ in range(40):

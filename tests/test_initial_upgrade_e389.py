@@ -105,5 +105,22 @@ class Offline(unittest.TestCase):
  def test_no_wildcard_cleanup(self):
   txt=(ROOT/'deploy/initial-upgrade-e389.py').read_text()
   for bad in ["'prune'","'--force'","'--volumes'","'system','prune'"]:self.assertNotIn(bad,txt)
+ def test_equivalent_runtime_config(self):
+  self.assertEqual(m.CONFIG_MJS,m.CONFIG_TS.replace('import type { NextConfig } from "next";\n\n','').replace('const nextConfig: NextConfig =','const nextConfig ='))
+  self.assertEqual(m.blob(m.CONFIG_TS.encode()),'6b16ed37a9655f1e93fb81ac737807a0b90b1efb')
+ def test_config_write_requires_stopped(self):
+  u=m.Upgrade()
+  with patch.object(m,'inspect',return_value={'State':{'Running':True},'Mounts':[]}),self.assertRaises(m.Blocked):u.runtime_config('a'*64)
+ def test_config_write_requires_no_mounts(self):
+  u=m.Upgrade()
+  with patch.object(m,'inspect',return_value={'State':{'Running':False},'Mounts':[{}]}),self.assertRaises(m.Blocked):u.runtime_config('a'*64)
+ def test_config_invalid_target_is_refused(self):
+  with self.assertRaises(m.Blocked):m.Upgrade().config_read('other','secret.env')
+ def test_conflicting_module_config_blocks(self):
+  u=m.Upgrade();u.base={'test':{'Image':'old'}}
+  with patch.object(m,'inspect',return_value={'State':{'Running':False},'Mounts':[],'Image':m.TARGET_IMAGE}),patch.object(u,'config_read',side_effect=[m.CONFIG_TS.encode(),None,b'bad']),self.assertRaises(m.Blocked):u.runtime_config('a'*64)
+ def test_changed_original_typescript_config_blocks(self):
+  u=m.Upgrade();u.base={'test':{'Image':'old'}}
+  with patch.object(m,'inspect',return_value={'State':{'Running':False},'Mounts':[],'Image':m.TARGET_IMAGE}),patch.object(u,'config_read',return_value=b'changed'),self.assertRaises(m.Blocked):u.runtime_config('a'*64)
  def test_source_syntax(self):compile((ROOT/'deploy/initial-upgrade-e389.py').read_text(),'initial','exec')
 if __name__=='__main__':unittest.main()

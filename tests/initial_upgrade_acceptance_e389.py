@@ -54,7 +54,7 @@ m.TARGET_IMAGE=json.loads(run('docker','image','inspect','imprint-staging:'+m.TA
 oldimage=json.loads(run('docker','image','inspect','imprint-staging:'+m.CLIENT_OLD_SHA))[0]['Id']
 assert m.TARGET_IMAGE!=oldimage,'Two real distinct application builds required'
 run('docker','pull','postgres:16')
-u=m.Upgrade()
+u=m.Upgrade();u.path.mkdir(mode=0o700);u.base={'test':{'Image':oldimage}}
 for role,last in [('qa',15),('test',11)]:
  net='imprint-'+role;db='imprint_'+role
  run('docker','network','create',net)
@@ -75,10 +75,10 @@ for role,last in [('qa',15),('test',11)]:
       'DATABASE_URL_UNPOOLED=postgresql://postgres:fixture_only@'+net+'-db/'+db,
       'IMPRINT_REQUIRE_DATABASE=1','IMPRINT_ADMIN_KEY='+('q' if role=='qa' else 'c')*32,
       'IMPRINT_ENABLE_CLIENT_AI=0','IMPRINT_REALTIME_SEMANTIC=0','IMPRINT_SEMANTIC_PROVIDER_CLEARED=0','IMPRINT_REALTIME_LOCAL=1']
- args=['docker','run','-d','--name',net+'-app','--network',net,'--restart','unless-stopped','--memory','384m','--pids-limit','256','-p','127.0.0.1:'+('3002' if role=='qa' else '3000')+':3000']
+ args=['docker','create','--name',net+'-app','--network',net,'--restart','unless-stopped','--memory','384m','--pids-limit','256','-p','127.0.0.1:'+('3002' if role=='qa' else '3000')+':3000']
  for v in env:args+=['-e',v]
  args+=['imprint-staging:'+(m.TARGET_SHA if role=='qa' else m.CLIENT_OLD_SHA)]
- run(*args)
+ cid=run(*args);u.runtime_config(cid);run('docker','start',cid)
 wait(lambda: m.load_helpers().qa.healthy_pair())
 original={n:m.inspect('container',n)['Id'] for n in ['imprint-qa-app','imprint-test-app','imprint-qa-db','imprint-test-db']}
 # A forced post-migration integrity guard must roll back all pending client SQL.
@@ -125,7 +125,8 @@ assert u.sql('imprint-qa-db','imprint_qa','SELECT state FROM discovery_analysis_
 assert not m.QA_POLICY.exists() and not m.CLIENT_POLICY.exists()
 assert m.PUBLIC_CONFIG.read_text()=='# preserved synthetic public placeholder\n'
 assert all((good.path/(r+'.dump')).stat().st_mode&0o777==0o600 for r in ['qa','test'])
-PROOFS += ['Actual PostgreSQL 16 backups restored in isolated network; before and after record/sequence fingerprints matched',
+PROOFS += ['Equivalent checked JavaScript configuration permits original and candidate apps to start on an internal network without a TypeScript download',
+ 'Actual PostgreSQL 16 backups restored in isolated network; before and after record/sequence fingerprints matched',
  'Actual pinned application completed all 20 questions, clarifications, reload/readback, review/export and repeat isolation on a fresh synthetic database with AI disabled',
  'Compatible pre-existing unrecorded QA migration016 was verified and reconciled by the pinned migration transaction',
  'QA migration/health passed before any client maintenance; client012-016 transaction preserved original answers, transcripts, reviews and changed only intended pending-work states',
