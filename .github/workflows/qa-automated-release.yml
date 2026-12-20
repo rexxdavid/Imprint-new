@@ -1,15 +1,12 @@
 name: IMPRINT automated QA release
 on:
-  workflow_run:
-    workflows: ['IMPRINT isolated CI', 'IMPRINT cloud image', 'IMPRINT QA automation tests']
-    branches: [feature/integrated-discovery-e229]
-    types: [completed]
+  # E391: routine releases use the coordinated, proof-gated paired workflow.
   workflow_dispatch:
     inputs:
       mode:
         description: Status is read-only; release requires server-side enablement
         type: choice
-        options: [status, release]
+        options: [status]
         default: status
         required: true
       release_sha:
@@ -49,8 +46,8 @@ jobs:
           set -euo pipefail
           branch='feature/integrated-discovery-e229'
           head=$(gh api "repos/$GITHUB_REPOSITORY/branches/feature%2Fintegrated-discovery-e229" --jq '.commit.sha')
-          mode=${REQUESTED_MODE:-release}
-          [[ "$mode" == status || "$mode" == release ]]
+          mode=${REQUESTED_MODE:-status}
+          [[ "$mode" == status ]]
           sha=${REQUESTED_SHA:-${EVENT_SHA:-$head}}
           [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
           printf 'sha=%s\nmode=%s\n' "$sha" "$mode" >> "$GITHUB_OUTPUT"

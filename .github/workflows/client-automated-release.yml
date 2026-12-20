@@ -1,14 +1,12 @@
 name: IMPRINT automated client release
 on:
-  workflow_run:
-    workflows: ['IMPRINT automated QA release']
-    types: [completed]
+  # E391: routine releases use the coordinated, proof-gated paired workflow.
   workflow_dispatch:
     inputs:
       mode:
         description: Status is read-only. Release also requires root-owned client enablement.
         type: choice
-        options: [status, release]
+        options: [status]
         default: status
         required: true
 permissions:
@@ -41,8 +39,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mode=${REQUEST_MODE:-release}
-          [[ "$mode" == status || "$mode" == release ]]
+          mode=${REQUEST_MODE:-status}
+          [[ "$mode" == status ]]
           if [[ "$EVENT" != workflow_dispatch ]]; then
             [[ "$UPSTREAM_RUN" =~ ^[0-9]+$ ]]
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN")
