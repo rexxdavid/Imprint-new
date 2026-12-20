@@ -1,0 +1,31 @@
+name: IMPRINT E405 reviewed admin repair guards
+on:
+  push:
+    branches: [ops/admin-repair-e405]
+permissions:
+  contents: read
+jobs:
+  repair-safety:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Reviewed-failure reconciliation and rollback tests only
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo python3 -m unittest discover -s tests -p 'test_admin_repair_e405.py' -v 2>&1 | tee evidence/repair-unit.txt
+      - name: Preserve proxy security and throttling on disposable TLS fixture
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y nginx-light openssl
+          sudo python3 tests/nginx_admin_acceptance_e404.py | tee evidence/repair-proxy.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: imprint-e405-repair-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 90
