@@ -1,0 +1,27 @@
+name: IMPRINT E391 publication and paired-release acceptance
+on:
+  push:
+    branches: [ops/publication-e391]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Publication parser and release-proof safety regressions
+        run: python3 -I -B -m unittest discover -s tests -p test_publication_e391.py -v
+      - name: Actual Nginx Docker PostgreSQL publication and promotion fixture
+        env:
+          IMPRINT_E391_FIXTURE: '1'
+        run: sudo -E python3 -I -B tests/publication_acceptance_e391.py
+      - name: Preserve only non-secret synthetic summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-publication-e391-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/publication-acceptance-e391.json
+          retention-days: 90
+          if-no-files-found: warn
