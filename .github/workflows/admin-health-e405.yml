@@ -1,0 +1,58 @@
+name: IMPRINT E405 exact-image admin health
+on:
+  push:
+    branches: [ops/admin-health-e405]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-admin-routing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch immutable already-tested app, no rebuild
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence /tmp/e405-image
+          gh api repos/rexxdavid/Imprint-new/actions/artifacts/17381646612 > evidence/image-artifact.json
+          python3 - <<'PY'
+          import json
+          a=json.load(open('evidence/image-artifact.json'))
+          assert a['workflow_run']['head_sha']=='c292a12c58b6701e8f747c2927f1f0074c6ba15f' and a['workflow_run']['id']==50664141368 and not a['expired']
+          assert a['digest']=='sha256:686c6d263eaf43bc44d1e4e23334dfd40ecc794fa49480c7beadb1f6960f6d7e'
+          PY
+          gh api repos/rexxdavid/Imprint-new/actions/artifacts/17381646612/zip > /tmp/e405-image/verified.zip
+          printf '%s  %s\n' '686c6d263eaf43bc44d1e4e23334dfd40ecc794fa49480c7beadb1f6960f6d7e' /tmp/e405-image/verified.zip | sha256sum -c -
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0,'deploy')
+          import importlib.util
+          spec=importlib.util.spec_from_file_location('qa','deploy/qa-release-controller.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+          path=m.unpack(Path('/tmp/e405-image/verified.zip'),Path('/tmp/e405-image'))
+          m.validate_image_archive(path,'c292a12c58b6701e8f747c2927f1f0074c6ba15f')
+          PY
+          docker load --input /tmp/e405-image/imprint-image.tar.gz
+      - name: Run exact app and compare old/fixed proxy with anonymous GETs
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y nginx-light openssl
+          docker run -d --name imprint-e405-readonly -p 127.0.0.1:39040:3000 \
+            -e IMPRINT_ADMIN_KEY=synthetic_e405_unused_key_only_12345 \
+            -e IMPRINT_ENABLE_CLIENT_AI=0 -e IMPRINT_REALTIME_SEMANTIC=0 -e IMPRINT_SEMANTIC_PROVIDER_CLEARED=0 \
+            imprint-staging:c292a12c58b6701e8f747c2927f1f0074c6ba15f
+          for i in {1..60}; do curl -fsS http://127.0.0.1:39040/ >/dev/null && break; sleep 1; done
+          E405_APP_PORT=39040 python3 tests/admin_exact_image_e405.py
+      - name: Preserve exact-probe evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: imprint-e405-exact-admin-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 90

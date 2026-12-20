@@ -86,7 +86,7 @@ ADMIN_PROXY = PROXY + '        add_header X-Frame-Options "DENY" always;\n'
 LIMIT = 'limit_req_zone $binary_remote_addr zone=imprint_admin_login_e404:10m rate=5r/m;\n'
 NEW_SNIPPET = "# E404: authenticated public administrator access; QA remains private.\n" + (
     '    location ~ /\\. { access_log off; return 404; }\n'
-    '    location = /admin {\n' + ADMIN_PROXY + '    }\n'
+    '    location = /admin {\n' + ADMIN_PROXY.replace('proxy_pass http://127.0.0.1:3000;', 'proxy_pass http://127.0.0.1:3000/admin;') + '    }\n'
     '    location = /admin/ { access_log off; return 308 https://imprintstudio.duckdns.org/admin; }\n'
     '    location = /api/admin/login {\n'
     '        limit_req zone=imprint_admin_login_e404 burst=5 nodelay;\n'
