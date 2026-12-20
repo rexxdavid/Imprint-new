@@ -138,8 +138,8 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
       const saved = JSON.parse(localStorage.getItem(inviteStore(linkCode)) || localStorage.getItem(STORE) || "null") as { token?: string; linkCode?: string } | null;
       const matchedToken = saved?.token && (saved.linkCode || "") === linkCode ? saved.token : "";
       setToken(matchedToken);
-      // A returning interview keeps its existing explicit Resume flow; no intro delay.
-      if (matchedToken) setDiscoveryStarted(true);
+      // Restore the credential only. Every visit still requires Get started
+      // before displaying Brand discovery; Resume remains an explicit action.
     } catch {
       setToken("");
     } finally {setCheckingResume(false);}
@@ -394,11 +394,6 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
         <div ref={screenStart} tabIndex={-1} className="screen-start" aria-label="Start of current interview step" />
         {!view && (
           <section className="client-welcome client-entry-layout" aria-labelledby="brand-discovery-title">
-            <div className="client-welcome-hero client-entry-hero" aria-label="Brand introduction">
-              <div className="client-hero-top"><span>IMPRINT / DISCOVERY</span><span>01—04</span></div>
-              <div><div className="client-hero-mark"><ImprintMark decorative/></div><h2 className="client-hero-title">Make your<br/> mark<span>.</span></h2><p>Every distinctive brand begins with understanding what makes it yours.</p></div>
-              <div className="client-hero-bottom"><span>Brand assets</span><span>Interview</span><span>Review</span></div>
-            </div>
             <div className="client-welcome-form">
               <button type="button" className="entry-back" onClick={() => setDiscoveryStarted(false)}>← Back to welcome</button>
               <div className="eyebrow">{DISCOVERY_ENTRY_LABEL}{linkCode ? " / Your personal invitation" : ""}</div>

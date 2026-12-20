@@ -35,10 +35,12 @@ test("E398 presentation module cannot create sessions, consume invitations or in
   assert.match(source, /clearTimeout\(timer\)/);
   assert.match(source, /removeEventListener\("change", changed\)/);
 });
-test("E398 fixed brand panel has no animated ancestor and existing start/resume locks remain", () => {
+test("E399 discovery has no side panel and Get started remains required with saved credentials", () => {
   const source = readFileSync("components/Interview.tsx", "utf8");
   assert.match(source, /className="client-welcome client-entry-layout"/);
   assert.doesNotMatch(source, /client-entry-layout interview-enter/);
   assert.match(source, /if\(startLock\.current \|\| checkingResume \|\| \(linkCode && token\)\) return/);
-  assert.match(source, /if \(matchedToken\) setDiscoveryStarted\(true\)/);
+  assert.doesNotMatch(source, /if \(matchedToken\) setDiscoveryStarted\(true\)/);
+  assert.doesNotMatch(source, /className="client-welcome-hero client-entry-hero"/);
+  assert.match(source, /onStart=\{\(\) => setDiscoveryStarted\(true\)\}/);
 });
