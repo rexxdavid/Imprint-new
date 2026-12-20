@@ -35,7 +35,7 @@ MAX_IMAGE = 800_000_000
 GIB = 1024**3
 SHA = re.compile(r'[a-f0-9]{40}')
 
-BROKER_VERSION = 'E375'
+BROKER_VERSION = 'E380-QA'
 
 class Blocked(RuntimeError):
     pass
@@ -210,8 +210,9 @@ def verify_release(gh, sha, current):
     require(branch['commit']['sha'] == sha, 'Release is not the current trusted branch head')
     comparison = gh.get('/compare/' + current + '...' + sha)
     require(comparison.get('status') in ('ahead', 'identical'), 'Release is not a forward update')
+    target_tree = gh.get('/git/trees/' + sha + '?recursive=1')
     require(migration_fingerprint(gh.get('/git/trees/' + current + '?recursive=1')) ==
-            migration_fingerprint(gh.get('/git/trees/' + sha + '?recursive=1')),
+            migration_fingerprint(target_tree),
             'Schema or migration change requires separate administrator review')
     runs = []
     for wf in ('independent-ci.yml', 'cloud-image.yml', 'qa-automation-tests.yml'):
@@ -228,6 +229,14 @@ def verify_release(gh, sha, current):
     provenance = artifact.get('workflow_run', {})
     require(provenance.get('id') == runs[1]['id'] and provenance.get('head_sha') == sha
             and provenance.get('head_branch') == BRANCH, 'Artifact provenance mismatch')
+    artifact = dict(artifact)
+    artifact['verified_run_attempts'] = []
+    for r in runs:
+        attempt = r.get('run_attempt')
+        require(type(attempt) is int and attempt > 0, 'Invalid workflow attempt number')
+        artifact['verified_run_attempts'].append({'id': r['id'], 'attempt': attempt})
+    artifact['migration_names'] = sorted(x['path'].split('/')[-1] for x in target_tree['tree']
+        if x.get('type', 'blob') == 'blob' and x['path'].startswith('migrations/') and x['path'].endswith('.sql'))
     return artifact, [r['id'] for r in runs]
 
 
@@ -349,6 +358,42 @@ def activate(image, sha, old, client_id, directory):
         raise
 
 
+
+def atomic_record(path, data):
+    """Root-only atomic receipts; never write caller-provided paths."""
+    destination = Path(path)
+    fd, name = tempfile.mkstemp(prefix='.receipt-', dir=destination.parent)
+    try:
+        with os.fdopen(fd, 'w') as out:
+            json.dump(data, out, sort_keys=True)
+            out.write('\n')
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(name, destination)
+        directory = os.open(destination.parent, os.O_DIRECTORY)
+        try: os.fsync(directory)
+        finally: os.close(directory)
+    finally:
+        if os.path.exists(name): os.unlink(name)
+
+
+def record_verified_release(sha, artifact, runs):
+    qa, _ = state_snapshot()
+    require(qa['Config']['Image'] == 'imprint-staging:' + sha,
+            'Verified QA image changed before receipt')
+    require(qa['Image'] == run('docker', 'image', 'inspect', '-f', '{{.Id}}',
+                               'imprint-staging:' + sha), 'Verified QA image ID changed')
+    receipt = {'version': 1, 'scope': 'qa-runtime', 'repository': REPO,
+               'branch': BRANCH, 'sha': sha, 'image_id': qa['Image'],
+               'qa_container_id': qa['Id'], 'verified_at': int(time.time()),
+               'artifact_id': artifact['id'], 'artifact_digest': artifact['digest'],
+               'required_run_ids': runs,
+               'required_run_attempts': artifact['verified_run_attempts']}
+    atomic_record(STATE / 'verified-release.json', receipt)
+    audit('qa_release_verified', sha=sha, image_id=qa['Image'],
+          artifact_id=artifact['id'], artifact_digest=artifact['digest'])
+
+
 def release(sha, token):
     require(SHA.fullmatch(sha), 'Invalid release SHA')
     root_file(ENABLED, 0o600)
@@ -356,6 +401,19 @@ def release(sha, token):
     old, client = state_snapshot()
     current = old['Config']['Image'].split(':')[1]
     if current == sha:
+        existing = STATE / 'verified-release.json'
+        if existing.exists():
+            root_file(existing, 0o600)
+            require(existing.stat().st_size <= 16384, 'Oversized QA receipt')
+            previous = json.loads(existing.read_text())
+            artifact, runs = verify_release(GitHub(token), sha, current)
+            require(previous.get('scope') == 'qa-runtime' and previous.get('repository') == REPO and
+                    previous.get('branch') == BRANCH and previous.get('sha') == sha and
+                    previous.get('qa_container_id') == old['Id'] and previous.get('image_id') == old['Image'] and
+                    previous.get('artifact_id') == artifact['id'] and previous.get('artifact_digest') == artifact['digest'],
+                    'Already-active QA lacks matching artifact provenance')
+            record_verified_release(sha, artifact, runs)
+        # Legacy manually-loaded QA without provenance cannot authorize client promotion.
         audit('already_active', sha=sha)
         return
     gh = GitHub(token)
@@ -378,6 +436,7 @@ def release(sha, token):
         # Recheck branch head and trusted runs after slow download/load.
         verify_release(gh, sha, current)
         activate(image, sha, old, client['Id'], directory)
+        record_verified_release(sha, artifact, runs)
 
 
 def main():
@@ -392,7 +451,7 @@ def main():
     s = STATE.lstat()
     require(stat.S_ISDIR(s.st_mode) and s.st_uid == 0 and
             stat.S_IMODE(s.st_mode) == 0o700, 'Unsafe state directory')
-    with open('/run/lock/imprint-qa-deploy.lock', 'a') as lock:
+    with open('/run/lock/imprint-release.lock', 'a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

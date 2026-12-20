@@ -1,0 +1,31 @@
+name: IMPRINT E404 public admin route safety
+on:
+  push:
+    branches: [ops/public-admin-e404]
+permissions:
+  contents: read
+jobs:
+  route-safety:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check publication and recovery guards only
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo python3 -m unittest discover -s tests -p 'test_public_admin_e404.py' -v 2>&1 | tee evidence/admin-route-unit.txt
+      - name: Real disposable TLS proxy and authentication-boundary checks
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y nginx-light openssl
+          sudo python3 tests/nginx_admin_acceptance_e404.py | tee evidence/admin-nginx-acceptance.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: imprint-e404-route-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 90

@@ -54,6 +54,7 @@ jobs:
           done
           if [[ "$ready" != true ]]; then
             echo 'ready=false' >> "$GITHUB_OUTPUT"
+            printf '{"event":"required_checks_pending","release_attempted":false}\n' > evidence/preflight.json
             echo 'Required exact-version tests are not all successful; no host release.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -79,9 +80,13 @@ jobs:
           if len(rows)!=1:raise SystemExit('Unexpected status')
           r=rows[0]
           if r.get('event')!='paired_status' or r.get('broker')!='E391-PAIR' or r.get('scope')!='qa-to-client':raise SystemExit('Unexpected coordinator')
-          fields=('at','event','broker','scope','mode','automatic_releases_enabled','trial_sha','qa_image','client_image','public_healthy','free_bytes')
+          fields=('at','event','broker','scope','mode','automatic_releases_enabled','trial_sha','qa_image','client_image','public_healthy','free_bytes','admin_access')
           safe={k:r[k] for k in fields if k in r}
           pathlib.Path('evidence/preflight.json').write_text(json.dumps(safe)+'\n')
+          if r.get('admin_access')!='authenticated-public':
+              with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('ready=false\n')
+              print('Authenticated admin publication setup pending; no release attempted')
+              raise SystemExit(0)
           ready=r.get('public_healthy') is True and (r.get('mode')=='automatic' or
               (r.get('mode') in ('supervised','awaiting_confirmation') and r.get('trial_sha')==sys.argv[2]))
           with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('ready='+str(ready).lower()+'\n')
@@ -117,17 +122,24 @@ jobs:
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self,*args):return None
           opener=urllib.request.build_opener(NoRedirect());checks=[]
-          for path in ('/','/api/sessions/current','/admin','/api/admin/sessions','/ADMIN','/%61dmin','/api/%61dmin/sessions'):
-              row={'path':path,'passed':False}
+          probes={'/':'client','/api/sessions/current':'session','/admin':'login','/%61dmin':'login',
+              '/api/admin/sessions':'protected','/api/admin/links':'protected','/api/admin/config':'protected',
+              '/api/admin/diagnostic':'protected','/api/admin/files/e404-probe':'protected',
+              '/api/admin/sessions/e404-probe/export':'protected','/api/%61dmin/sessions':'protected',
+              '/ADMIN':'denied','/api/ADMIN/sessions':'denied','/.env':'denied'}
+          for path,expected in probes.items():
+              row={'path':path,'expected':expected,'passed':False}
               try:
                   try:r=opener.open('https://imprintstudio.duckdns.org'+path,timeout=15)
                   except urllib.error.HTTPError as e:r=e
-                  with r: body=r.read(262145);code=r.code;kind=r.headers.get_content_type()
+                  with r:body=r.read(262145);code=r.code;kind=r.headers.get_content_type()
                   row.update(status=code,content_type=kind)
                   if len(body)>262144:raise ValueError('Oversized response')
-                  if path=='/': row['passed']=code==200 and kind=='text/html' and b'/_next/' in body and b'Secure connection established' not in body
-                  elif path=='/api/sessions/current':row['passed']=code in (401,403) and kind=='application/json'
-                  else:row['passed']=code in (403,404)
+                  if expected=='client':row['passed']=code==200 and kind=='text/html' and b'/_next/' in body and b'Secure connection established' not in body
+                  elif expected=='login':row['passed']=code==200 and kind=='text/html' and b'studio-login' in body and b'/_next/' in body
+                  elif expected=='protected':row['passed']=code==401 and kind=='application/json' and json.loads(body)=={'error':'Sign in required.'}
+                  elif expected=='session':row['passed']=code in (401,403) and kind=='application/json'
+                  else:row['passed']=code==404
               except Exception as e:row['error_class']=type(e).__name__
               checks.append(row)
           result={'scope':'external unauthenticated GETs only','passed':all(x['passed'] for x in checks),'checks':checks}
