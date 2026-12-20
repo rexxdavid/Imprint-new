@@ -72,6 +72,17 @@ for role,last in [('qa',15),('test',11)]:
  run(*args)
 wait(lambda: m.load_helpers().qa.healthy_pair())
 original={n:m.inspect('container',n)['Id'] for n in ['imprint-qa-app','imprint-test-app','imprint-qa-db','imprint-test-db']}
+# A forced post-migration integrity guard must roll back all pending client SQL.
+client_schema_before=u.schema('imprint-test-db','imprint_test')
+client_data_before=u.fingerprints('imprint-test-db','imprint_test')
+try:
+ u.sql('imprint-test-db','imprint_test','BEGIN;'+m.migration_sql(scripts,list(scripts)[11:])+u.guard_sql("SELECT 'observed'",'wrong','E389_FIXTURE_ROLLBACK')+'COMMIT',False)
+ raise AssertionError('failed transaction guard unexpectedly committed')
+except m.Blocked:
+ assert u.schema('imprint-test-db','imprint_test')==client_schema_before
+ assert u.fingerprints('imprint-test-db','imprint_test')==client_data_before
+ assert u.ledger('imprint-test-db','imprint_test')==list(m.MIGRATION_BLOBS)[:11]
+ PROOFS.append('Actual PostgreSQL integrity-guard failure rolls back all pending client migrations and ledger inserts')
 # First exercise the known unrecorded-016 risk using an incompatible real table.
 u.sql('imprint-qa-db','imprint_qa','CREATE TABLE discovery_assessment_groups(unexpected integer)',False)
 qa_before=u.fingerprints('imprint-qa-db','imprint_qa')

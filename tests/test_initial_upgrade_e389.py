@@ -60,27 +60,35 @@ class Offline(unittest.TestCase):
   out=m.migration_sql({'x.sql':'CREATE TABLE x(id int);'},['x.sql'])
   self.assertIn('CREATE TABLE x',out);self.assertIn('INSERT INTO public.schema_migrations',out)
  def test_order_qa_then_client(self):
-  u=m.Upgrade();events=[]
+  u=m.Upgrade();events=[];u.base={'qa':{'Id':'fixed-qa'}};u.client=Mock();u.client.restart_policy.return_value='unless-stopped';u.memory_capacity=lambda *a:None
   for name in ['preflight','read_migrations','create_scratch','cleanup_scratch','final_checks']:setattr(u,name,lambda n=name:events.append(n))
   u.scratch_app=lambda *a:events.append('synthetic');u.emit=lambda *a,**kw:None
   def role(x):events.append(x);u.done.append(x)
   u.role=role
-  with patch.object(m.shutil,'disk_usage',return_value=Mock(free=9*m.GIB)):u.execute()
+  with patch.object(m.shutil,'disk_usage',return_value=Mock(free=9*m.GIB)),patch.object(m,'run',return_value=''):u.execute()
   self.assertLess(events.index('synthetic'),events.index('qa'));self.assertLess(events.index('qa'),events.index('test'))
  def test_qa_failure_does_not_touch_client(self):
-  u=m.Upgrade();calls=[]
+  u=m.Upgrade();calls=[];u.base={'qa':{'Id':'fixed-qa'}};u.client=Mock();u.client.restart_policy.return_value='unless-stopped';u.memory_capacity=lambda *a:None;u.emit=lambda *a,**kw:None
   for name in ['preflight','read_migrations','create_scratch']:setattr(u,name,lambda:None)
   u.scratch_app=lambda *a:None
   def role(x):calls.append(x);raise m.Blocked('qa-failed')
   u.role=role
-  with self.assertRaises(m.Blocked):u.execute()
+  with patch.object(m,'run',return_value=''),self.assertRaises(m.Blocked):u.execute()
   self.assertEqual(calls,['qa'])
  def test_unverified_qa_cannot_fallthrough(self):
-  u=m.Upgrade();calls=[]
+  u=m.Upgrade();calls=[];u.base={'qa':{'Id':'fixed-qa'}};u.client=Mock();u.client.restart_policy.return_value='unless-stopped';u.memory_capacity=lambda *a:None;u.emit=lambda *a,**kw:None
   for name in ['preflight','read_migrations','create_scratch']:setattr(u,name,lambda:None)
   u.scratch_app=lambda *a:None;u.role=lambda x:calls.append(x)
-  with self.assertRaises(m.Blocked):u.execute()
+  with patch.object(m,'run',return_value=''),self.assertRaises(m.Blocked):u.execute()
   self.assertEqual(calls,['qa'])
+ def test_existing_swap_permits_small_host_rehearsal(self):
+  with patch.object(pathlib.Path,'read_text',return_value='MemAvailable: 240000 kB\nSwapFree: 2500000 kB\n'):
+   m.Upgrade().memory_capacity()
+ def test_rehearsal_requires_ram_and_swap_capacity(self):
+  for info in ['MemAvailable: 100000 kB\nSwapFree: 3000000 kB\n','MemAvailable: 200000 kB\nSwapFree: 0 kB\n','MemAvailable: 1000000 kB\n']:
+   with patch.object(pathlib.Path,'read_text',return_value=info),self.assertRaises(m.Blocked):m.Upgrade().memory_capacity()
+ def test_ram_without_swap_is_supported_when_sufficient(self):
+  with patch.object(pathlib.Path,'read_text',return_value='MemAvailable: 1500000 kB\nSwapFree: 0 kB\n'):m.Upgrade().memory_capacity()
  def test_full_written_runner_is_not_faked_GITHUB_ACTIONS(self):
   self.assertNotIn("process.env.GITHUB_ACTIONS",m.SYNTHETIC_JS)
   self.assertIn('IMPRINT_UPGRADE_SYNTHETIC',m.SYNTHETIC_JS)

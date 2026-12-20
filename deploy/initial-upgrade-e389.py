@@ -129,13 +129,21 @@ class Upgrade:
         self.phase='preflight'; self.done=[];self.scratch=[];self.network=None;self.volume=None
         self.migrations={};self.ref_schema=None;self.client=None;self.base={};self.pg=None
     def emit(self,event,**fields):
-        safe={'event':event,'phase':self.phase,'run':self.runid,**fields}
+        safe={'at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'event':event,'phase':self.phase,'run':self.runid,**fields}
         if self.path.exists():
             with (self.path/'events.jsonl').open('a') as f:
                 f.write(json.dumps(safe,sort_keys=True)+'\n');f.flush();os.fsync(f.fileno())
         print(json.dumps(safe,sort_keys=True),flush=True)
     def space(self,extra=0):
         require(shutil.disk_usage(BACKUPS).free>=RESERVE+extra,'insufficient_space_stop_without_cleanup')
+    def memory_capacity(self,minimum_ram=160*1024**2):
+        info=Path('/proc/meminfo').read_text()
+        ram=re.search(r'^MemAvailable:\s+(\d+) kB$',info,re.M)
+        swap=re.search(r'^SwapFree:\s+(\d+) kB$',info,re.M)
+        require(ram is not None and swap is not None,'memory_metadata_unavailable')
+        free_ram,free_swap=int(ram.group(1))*1024,int(swap.group(1))*1024
+        require(free_ram>=minimum_ram and free_ram+free_swap>=768*1024**2,
+                'insufficient_existing_memory_or_swap_no_resize')
     def sql(self,container,dbname,query,readonly=True,timeout=90):
         ident(dbname)
         opts='-c statement_timeout=60000 -c lock_timeout=5000'+(' -c default_transaction_read_only=on' if readonly else '')
@@ -184,8 +192,7 @@ class Upgrade:
         require(self.client.qa.healthy_pair(),'initial_application_health_failed')
         total=sum(self.pgsize('imprint-'+role+'-db','imprint_'+role) for role in ('qa','test'))
         self.space(6*total+384*1024**2)
-        available=re.search(r'^MemAvailable:\s+(\d+) kB$',Path('/proc/meminfo').read_text(),re.M)
-        require(available and int(available.group(1))*1024>=768*1024**2,'insufficient_rehearsal_memory_no_live_change')
+        self.memory_capacity(128*1024**2)
         secure(PUBLIC_CONFIG);self.routehash=sha(PUBLIC_CONFIG)
         self.volumes=set(run('docker','volume','ls','-q').splitlines())
         self.originals={}
@@ -216,7 +223,7 @@ class Upgrade:
         name=self.runid+'_pg'
         cid=run('docker','run','-d','--name',name,'--label',LABEL+'='+self.runid,'--network',self.network,
             '--env-file',str(env),'--mount','type=volume,src='+self.volume+',dst=/var/lib/postgresql/data',
-            '--memory','256m','--pids-limit','256','--restart=no',self.pgimage,
+            '--memory','256m','--memory-swap','512m','--pids-limit','256','--restart=no',self.pgimage,
             '-c','max_connections=30','-c','shared_buffers=32MB',timeout=90)
         self.scratch.append(cid);self.pg=name
         for _ in range(40):
@@ -233,7 +240,7 @@ class Upgrade:
     def full_schema(self):
         return "BEGIN; CREATE TABLE public.schema_migrations(name text primary key,applied_at timestamptz not null default now());\n"+migration_sql(self.migrations,list(MIGRATION_BLOBS))+"\nCOMMIT"
     def scratch_app(self,image,dbname,full=False):
-        self.space(128*1024**2)
+        self.space(128*1024**2);self.memory_capacity()
         name=self.runid+'_app_'+secrets.token_hex(4)
         env=self.path/(name+'.env')
         key=secrets.token_hex(24)
@@ -242,7 +249,7 @@ class Upgrade:
            '\nIMPRINT_ENABLE_CLIENT_AI=0\nIMPRINT_REALTIME_SEMANTIC=0\nIMPRINT_SEMANTIC_PROVIDER_CLEARED=0\nIMPRINT_REALTIME_LOCAL=1\nIMPRINT_ENABLE_FOLLOWUP=0\nIMPRINT_UPGRADE_SYNTHETIC=1\nIMPRINT_ACCEPTANCE_SYNTHETIC=1\nSOURCE_SHA='+TARGET_SHA+'\n')
         env.chmod(0o600)
         cid=run('docker','run','-d','--name',name,'--label',LABEL+'='+self.runid,'--network',self.network,
-            '--env-file',str(env),'--restart=no','--memory','384m','--pids-limit','256','--cap-drop=ALL',
+            '--env-file',str(env),'--restart=no','--memory','384m','--memory-swap','768m','--pids-limit','256','--cap-drop=ALL',
             '--security-opt=no-new-privileges',image,timeout=90)
         self.scratch.append(cid)
         try:
@@ -361,7 +368,7 @@ class Upgrade:
                 run('docker','update','--restart='+restart,old['Id']);run('docker','start',old['Id']);newid=old['Id']
             healthy=False
             for _ in range(40):
-                if self.client.qa.health(3002 if role=='qa' else 3000):healthy=True;break
+                if all(self.client.http_check(3002 if role=='qa' else 3000,p) for p in ('/','/api/sessions/current')):healthy=True;break
                 time.sleep(1)
             require(healthy,'post_upgrade_application_health_failed')
             actual=inspect('container',app)
@@ -405,15 +412,29 @@ class Upgrade:
             require(self.stable(inspect('container',cid))==old,'unrelated_container_changed')
         require(self.client.qa.healthy_pair(),'final_application_health_failed')
     def execute(self):
-        self.preflight();self.read_migrations();self.create_scratch()
-        self.phase='synthetic_image_acceptance';self.scratch_app(TARGET_IMAGE,'synthetic',True)
-        # QA must fully pass before any client maintenance or backup reads.
-        self.role('qa');require(self.done==['qa'],'qa_acceptance_required_before_client');self.role('test')
-        self.phase='finish';self.cleanup_scratch();self.final_checks()
-        self.emit('initial_upgrade_complete',qa_passed=True,client_passed=True,through_migration=16,
-                  target_sha=TARGET_SHA,backups=str(self.path),free_bytes=shutil.disk_usage(BACKUPS).free,
-                  public_route_changed=False,automatic_releases_enabled=False,external_ai_calls=0,
-                  live_data_restored_over=False,acceptance='database_integrity_and_local_health_plus_isolated_synthetic_HTTP')
+        self.preflight();self.read_migrations()
+        # This small VPS cannot keep two live apps plus a rehearsal app comfortably
+        # resident. Pause only QA first; the client stays running until QA has passed.
+        qa=self.base['qa'];restart=self.client.restart_policy(qa);qa_paused=False
+        try:
+            run('docker','update','--restart=no',qa['Id']);qa_paused=True
+            run('docker','stop','-t','30',qa['Id'],timeout=45)
+            self.emit('qa_maintenance_for_isolated_rehearsal',client_running=True)
+            self.memory_capacity();self.create_scratch()
+            self.phase='synthetic_image_acceptance';self.scratch_app(TARGET_IMAGE,'synthetic',True)
+            self.role('qa');require(self.done==['qa'],'qa_acceptance_required_before_client');self.role('test')
+            self.phase='finish';self.cleanup_scratch();self.final_checks()
+            self.emit('initial_upgrade_complete',qa_passed=True,client_passed=True,through_migration=16,
+                      target_sha=TARGET_SHA,backups=str(self.path),free_bytes=shutil.disk_usage(BACKUPS).free,
+                      public_route_changed=False,automatic_releases_enabled=False,external_ai_calls=0,
+                      live_data_restored_over=False,acceptance='database_integrity_and_local_health_plus_isolated_synthetic_HTTP')
+        except BaseException:
+            if qa_paused and 'qa' not in self.done:
+                try:
+                    run('docker','update','--restart='+restart,qa['Id']);run('docker','start',qa['Id'])
+                    self.emit('qa_application_restored_after_preparation_failure',original_container_retained=True)
+                except BaseException:self.emit('qa_recovery_requires_administrator')
+            raise
 
 def main():
     parser=argparse.ArgumentParser(description='One-time approved initial upgrade; no live-data restore.')
