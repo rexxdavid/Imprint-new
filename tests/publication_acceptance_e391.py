@@ -4,6 +4,7 @@ import contextlib,gzip,hashlib,importlib.util,io,json,os,shutil,subprocess,sys,t
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 assert os.geteuid()==0 and os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('IMPRINT_E391_FIXTURE')=='1'
+os.umask(0o077)  # Match the real administrator handoff, not the runner default umask.
 NAMES=('imprint-test-app','imprint-qa-app','imprint-test-db','imprint-qa-db')
 for name in NAMES:assert subprocess.run(['docker','container','inspect',name],capture_output=True).returncode!=0
 for name in ('/etc/imprint','/opt/imprint-backups','/usr/local/lib/imprint-release-e380','/var/lib/imprint-paired-release','/etc/nginx/conf.d/imprint-public.conf'):
