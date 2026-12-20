@@ -1,0 +1,29 @@
+name: IMPRINT E394 helper reconciliation acceptance
+on:
+  push:
+    branches: [ops/release-repair-e394]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Bounded image proof and helper repair regressions
+        run: python3 -I -B -m unittest discover -s tests -p test_repair_e394.py -v
+      - name: Real Docker export and PostgreSQL backup fixture
+        env:
+          IMPRINT_E394_FIXTURE: '1'
+        run: sudo -E python3 -I -B tests/acceptance_e394.py
+      - name: Preserve only synthetic summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-helper-repair-e394-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/helper-repair-e394.json
+          retention-days: 90
+          if-no-files-found: warn
