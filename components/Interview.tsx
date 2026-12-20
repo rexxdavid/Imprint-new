@@ -5,6 +5,7 @@ import { ImprintMark } from "./ImprintMark";
 import { ClientIntro } from "./ClientIntro";
 import { DISCOVERY_ENTRY_LABEL } from "../src/lib/client-intro";
 import "./client-intro.css";
+import { readClientLocation, saveClientLocation, reviewWasOpen, rememberReviewOpen } from "../src/lib/client-navigation";
 import { FollowupPanel } from "./FollowupPanel";
 import { ColourFields, FontFields, UploadFields } from "./AssetFields";
 import { reviewMatches, type ReviewItem } from "../src/lib/review";
@@ -68,11 +69,11 @@ function bubbles(prompt: { lead?: string; ask?: string; aside?: string; playIntr
   return [withIntro && prompt.playIntro ? INTRO : "", prompt.lead ?? "", prompt.ask ?? "", prompt.aside ?? ""].filter((line) => line.trim());
 }
 
-async function api(token: string, path: string, method: string, body?: unknown) {
+async function api(token: string, path: string, method: string, body?: unknown, signal?: AbortSignal) {
   const headers: Record<string, string> = {};
   if (token) headers.authorization = `Bearer ${token}`;
   if (body !== undefined) headers["content-type"] = "application/json";
-  const response = await fetch(path, { method, headers, credentials: "include", cache: "no-store", body: body !== undefined ? JSON.stringify(body) : undefined });
+  const response = await fetch(path, { signal, method, headers, credentials: "include", cache: "no-store", body: body !== undefined ? JSON.stringify(body) : undefined });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || "Something went wrong. Please try again.");
   return data;
@@ -134,16 +135,56 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   }, []);
 
   useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(inviteStore(linkCode)) || localStorage.getItem(STORE) || "null") as { token?: string; linkCode?: string } | null;
-      const matchedToken = saved?.token && (saved.linkCode || "") === linkCode ? saved.token : "";
+    let active = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    setCheckingResume(true);
+    setView(null);
+    setDiscoveryStarted(false);
+    async function restoreLocation() {
+      let matchedToken = "";
+      try {
+        const saved = JSON.parse(localStorage.getItem(inviteStore(linkCode)) || localStorage.getItem(STORE) || "null") as { token?: unknown; linkCode?: unknown } | null;
+        if (typeof saved?.token === "string" && (saved.linkCode || "") === linkCode) matchedToken = saved.token;
+      } catch { /* A screen marker never replaces a valid resume credential. */ }
+      if (!active) return;
       setToken(matchedToken);
-      // Restore the credential only. Every visit still requires Get started
-      // before displaying Brand discovery; Resume remains an explicit action.
-    } catch {
-      setToken("");
-    } finally {setCheckingResume(false);}
+      const location = readClientLocation(linkCode);
+      if (location) setDiscoveryStarted(true);
+      if (location?.screen === "session" && matchedToken) {
+        try {
+          const data = await api(matchedToken, "/api/sessions/current", "GET", undefined, controller.signal);
+          if (!data.view || data.view.id !== location.sessionId) throw new Error("Saved session no longer matches this page.");
+          if (!active) return;
+          setView(data.view);
+          setDraft(data.view.brandStatus);
+          // Reload may restore a voice screen, never automatically play or record.
+          setVoiceOn(false);
+          speakAfter.current = false;
+        } catch {
+          if (!active) return;
+          setHomeNote("We couldn't restore your saved interview. Use Resume saved interview to try again.");
+          saveClientLocation(linkCode, { screen: "discovery" });
+        }
+      } else if (location?.screen === "session") {
+        saveClientLocation(linkCode, { screen: "discovery" });
+      }
+      if (active) setCheckingResume(false);
+      window.clearTimeout(timeout);
+    }
+    void restoreLocation();
+    return () => { active = false; controller.abort(); window.clearTimeout(timeout); };
   }, [linkCode]);
+
+  function enterDiscovery() {
+    saveClientLocation(linkCode, { screen: "discovery" });
+    setDiscoveryStarted(true);
+  }
+  function backToWelcome() {
+    saveClientLocation(linkCode, null);
+    setDiscoveryStarted(false);
+  }
+
 
   useEffect(() => {
     if (!view || view.phase === "status" || view.mode !== "voice" || !speakAfter.current) return;
@@ -167,6 +208,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
       remember(data.token);
       setView(data.view);
       setDraft(data.view.brandStatus);
+      saveClientLocation(linkCode, { screen: "session", sessionId: data.view.id });
       setVoiceOn(mode === "voice");
       if (mode === "voice") {
         speakAfter.current = false;
@@ -188,6 +230,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
       if (!data.view) throw new Error("No saved interview was found on this device.");
       setView(data.view);
       setDraft(data.view.brandStatus);
+      saveClientLocation(linkCode, { screen: "session", sessionId: data.view.id });
       setVoiceOn(data.view.mode === "voice");
     } catch (error) {
       setHomeNote(error instanceof Error ? error.message : "Could not resume.");
@@ -377,8 +420,11 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   const threadRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (threadRef.current) threadRef.current.scrollTop = 0; }, [navigationKey]);
 
+  if (checkingResume) {
+    return <main className="client-restoring" aria-busy="true"><ImprintMark decorative /><p role="status">Loading your page…</p></main>;
+  }
   if (!view && !discoveryStarted) {
-    return <ClientIntro invitation={Boolean(linkCode)} onStart={() => setDiscoveryStarted(true)} />;
+    return <ClientIntro invitation={Boolean(linkCode)} onStart={enterDiscovery} />;
   }
 
   return (
@@ -395,7 +441,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
         {!view && (
           <section className="client-welcome client-entry-layout" aria-labelledby="brand-discovery-title">
             <div className="client-welcome-form">
-              <button type="button" className="entry-back" onClick={() => setDiscoveryStarted(false)}>← Back to welcome</button>
+              <button type="button" className="entry-back" onClick={backToWelcome}>← Back to welcome</button>
               <div className="eyebrow">{DISCOVERY_ENTRY_LABEL}{linkCode ? " / Your personal invitation" : ""}</div>
               <h1 id="brand-discovery-title" ref={discoveryHeading} tabIndex={-1}>Brand discovery<span>.</span></h1>
               <p className="client-intro">Meet Ava, your discovery guide. We'll explore what you have, what you need and where you want to go.</p>
@@ -602,9 +648,10 @@ function Review({ view, token, onView, onLine }: { view: View; token: string; on
   const [review, setReview] = useState<{evidenceHash:string;status:string;stale:boolean;items:ReviewItem[];gaps:string[]} | null>(null);
   const [reviewBusy,setReviewBusy] = useState(false);
   const [dirty,setDirty] = useState(false);
+  useEffect(() => { if (reviewWasOpen(view.id)) void openReview(); }, [view.id]);
   async function openReview() {
     setReviewBusy(true);
-    try { const data = await api(token,"/api/sessions/current/review","GET"); setReview(data.review);setDirty(false); }
+    try { const data = await api(token,"/api/sessions/current/review","GET"); setReview(data.review);setDirty(false);rememberReviewOpen(view.id, true); }
     catch(error){onLine(error instanceof Error?error.message:"Unable to load review.");}
     finally{setReviewBusy(false);}
   }
@@ -630,7 +677,7 @@ function Review({ view, token, onView, onLine }: { view: View; token: string; on
     if(dirty){onLine("Save the review draft before changing notes.");return;}
     const data = await api(token, "/api/sessions/current", "PATCH", { identity, scope });
     onView(data.view);
-    if(review){setReview(null);setDirty(false);onLine("Notes changed. Reopen review to use the latest source answers.");}
+    if(review){setReview(null);setDirty(false);rememberReviewOpen(view.id, false);onLine("Notes changed. Reopen review to use the latest source answers.");}
   }
   async function download(kind: "json" | "txt") {
     if(dirty || reviewBusy){onLine("Save the review draft before exporting.");return;}
@@ -657,7 +704,7 @@ function Review({ view, token, onView, onLine }: { view: View; token: string; on
         <label>Anything about scope, or who decides?<textarea value={scope} onChange={(event) => setScope(event.target.value)}  /></label>
       </div>
       <button type="button" disabled={dirty || reviewBusy} onClick={()=>void saveNotes().catch(error=>onLine(error instanceof Error?error.message:"Notes could not be saved."))}>Save identity and scope notes</button>
-      {view.followupEnabled && !dirty && !reviewBusy && <FollowupPanel token={token} mode={view.mode} onChanged={()=>{setReview(null);setDirty(false);}}/>}
+      {view.followupEnabled && !dirty && !reviewBusy && <FollowupPanel token={token} mode={view.mode} onChanged={()=>{setReview(null);setDirty(false);rememberReviewOpen(view.id, false);}}/>}
       <div className="route">
         <strong>Your brand, in your words.</strong>
         <p>Review your original submitted answers beside a proposed wording. This first review uses conservative text cleanup and manual confirmation, not AI-generated strategy. No final brief approval is recorded yet.</p>

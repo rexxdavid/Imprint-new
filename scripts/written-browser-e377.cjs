@@ -51,13 +51,11 @@ const replies={6:'Adults aged 25 to 40 buying candles for their homes.',8:'Teste
    report.journey.push({phase:p.phase,questionId:p.questionId,nextPhase:view.phase});
    if(i===8){
     const expected=view.prompt;
-    await page.reload({waitUntil:'networkidle'});
-    // E399 requires explicit entry after reload; Get started does not resume or create a session.
-    await page.getByRole('button',{name:/^Get started/}).click();
+    // E402: reload restores this tab's active interview with an authenticated read only.
     const resuming=page.waitForResponse(r=>r.url().endsWith('/sessions/current')&&r.request().method()==='GET');
-    await page.getByRole('button',{name:/Resume saved interview/}).click();
+    await page.reload({waitUntil:'networkidle'});
     view=(await (await resuming).json()).view;assert.deepEqual(view.prompt,expected);
-    report.checks.push('Actual page reload and Resume preserved interview progress');
+    report.checks.push('Actual page reload automatically restored interview progress');
    }
   }
   assert.equal(view.phase,'review');report.checks.push('Full written journey reached review using visible controls');
