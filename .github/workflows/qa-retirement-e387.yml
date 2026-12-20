@@ -1,0 +1,26 @@
+name: IMPRINT E387 targeted retirement tests
+on:
+  push:
+    branches: [ops/qa-retirement-e387]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Offline scope and preservation regressions
+        run: python3 -I -B -m unittest discover -s tests -p 'test_qa_retirement_e387.py' -v
+      - name: Real Docker retirement in a disposable runner only
+        run: sudo env GITHUB_ACTIONS=true IMPRINT_DISPOSABLE_RETIREMENT_TEST=1 python3 -I -B tests/retirement_container_acceptance_e387.py
+      - name: Retain only synthetic non-secret summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-retirement-e387-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/retirement-acceptance-e387.json
+          if-no-files-found: warn
+          retention-days: 90
