@@ -80,6 +80,31 @@ jobs:
               out.update(receipt_verified=True, receipt=safe)
           except (OSError, ValueError, TypeError, UnicodeError):
               out["classification"] = "status_unavailable_or_invalid"
+              # E400: report only fixed, reviewed categories; never expose raw stderr.
+              categories = {
+                  "Required container is not running": "application_container_not_running",
+                  "QA database unavailable": "qa_database_unavailable",
+                  "Database isolation mismatch": "database_state_or_isolation_mismatch",
+                  "Client or QA health check failed": "application_health_failed",
+                  "Command failed: docker": "docker_command_failed",
+                  "Another deployment operation is active": "release_lock_busy",
+                  "Another release operation is active": "release_lock_busy",
+                  "Client settings changed; re-approval required": "client_configuration_changed",
+                  "Public routing changed; re-approval required": "public_configuration_changed",
+              }
+              try:
+                  with (folder / (command + ".err")).open("rb") as source:
+                      error_raw = source.read(16385)
+                  if code != 0 and len(error_raw) <= 16384:
+                      error_rows = [json.loads(line) for line in error_raw.decode().splitlines() if line.strip()]
+                      error_event = "blocked_or_failed" if command == "status" else "client_blocked_or_failed"
+                      if len(error_rows) == 1 and isinstance(error_rows[0], dict):
+                          error = error_rows[0]
+                          if (set(error) == {"event", "reason"} and error.get("event") == error_event
+                                  and isinstance(error.get("reason"), str) and error["reason"] in categories):
+                              out["failure_category"] = categories[error["reason"]]
+              except (OSError, ValueError, TypeError, UnicodeError):
+                  pass
           pathlib.Path("evidence", command + ".json").write_text(json.dumps(out, sort_keys=True) + "\n")
           print(json.dumps(out, sort_keys=True))
           PY_RECEIPT
