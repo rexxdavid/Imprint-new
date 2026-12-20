@@ -61,3 +61,20 @@ test("fabricated excerpt is rejected even when source hash matches",async()=>{
   /excerpt not found/
  );
 });
+
+test("historical rejection text survives a disposable database round trip",async()=>{
+ const excerpt="you went off the design like the other story the header is too big the poll looks tight i dont even think there shoild be a poll in the image because it is supposed to be clickable this is 6";
+ // Test bytes deliberately contain the exact historical excerpt, but are NOT
+ // the original 564,439-byte V220 source. Do not claim this tests original-source ingestion.
+ const testSource=Buffer.from("Synthetic test source: "+excerpt);
+ const testSha=createHash("sha256").update(testSource).digest("hex");
+ const brand="chop-yard-"+randomUUID(),id="v107-"+randomUUID();
+ await appendVerifiedArchiveMemory({
+  id,sourceId:"synthetic-e414",sourceSha256:testSha,revision:"v107",
+  scope:"brand",brandId:brand,kind:"feedback",status:"rejected",text:excerpt
+ },testSource,brand);
+ const retrieved=await searchPersistedBrandMemory({brandId:brand,statuses:["rejected"]});
+ assert.equal(retrieved.find(x=>x.record.id===id)?.record.text,excerpt);
+ assert.equal(retrieved.find(x=>x.record.id===id)?.evidence.sourceSha256,testSha);
+ assert.equal((await searchPersistedBrandMemory({brandId:brand,statuses:["approved"]})).some(x=>x.record.id===id),false);
+});
