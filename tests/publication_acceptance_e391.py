@@ -90,6 +90,7 @@ location / { default_type text/plain; return 200 "IMPRINT Studio - Secure connec
  record=s.BACKUPS/'e389_fixture';record.mkdir(mode=0o700)
  (record/'events.jsonl').write_text(json.dumps({'event':'initial_upgrade_complete','target_sha':A,'qa_passed':True,'client_passed':True,'through_migration':16,'live_data_restored_over':False})+'\n')
  before={name:c.inspect(name)['Id'] for name in NAMES};oldgate=gate.read_bytes()
+ s.preflight(c)
  # Real Nginx reload followed by injected late failure must restore placeholder/gateway.
  original_run=s.run
  def injected(*args,**kw):
@@ -97,7 +98,8 @@ location / { default_type text/plain; return 200 "IMPRINT Studio - Secure connec
   return original_run(*args,**kw)
  s.run=injected
  try:s.setup();raise AssertionError('Injected setup failure did not stop')
- except s.Blocked:pass
+ except s.Blocked as error:
+  assert str(error)=='synthetic_restricted_status_failure','Unexpected publication guard: '+str(error)
  finally:s.run=original_run
  assert s.PUBLIC.read_text()==original and gate.read_bytes()==oldgate
  assert all(c.inspect(name)['Id']==before[name] for name in NAMES)
