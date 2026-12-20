@@ -396,7 +396,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
           <section className="client-welcome client-entry-layout" aria-labelledby="brand-discovery-title">
             <div className="client-welcome-hero client-entry-hero" aria-label="Brand introduction">
               <div className="client-hero-top"><span>IMPRINT / DISCOVERY</span><span>01—04</span></div>
-              <div><div className="client-hero-mark"><ImprintMark decorative/></div><h2 className="client-hero-title">Make your<br/>mark<span>.</span></h2><p>Every distinctive brand begins with understanding what makes it yours.</p></div>
+              <div><div className="client-hero-mark"><ImprintMark decorative/></div><h2 className="client-hero-title">Make your<br/> mark<span>.</span></h2><p>Every distinctive brand begins with understanding what makes it yours.</p></div>
               <div className="client-hero-bottom"><span>Brand assets</span><span>Interview</span><span>Review</span></div>
             </div>
             <div className="client-welcome-form">

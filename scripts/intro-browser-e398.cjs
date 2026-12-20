@@ -69,6 +69,7 @@ function fresh(mode='write') { return { id: 'e398-synthetic', phase:'status', mo
     check('Back to welcome and Get started preserve entered details without replaying the introduction');
     for(const [width,height] of [[390,844],[320,568],[844,390]]) {
       await page.setViewportSize({width,height});await page.evaluate(()=>scrollTo(0,0));await noOverflow();
+      if(width<=800)assert.equal((await page.locator('.client-hero-title').innerText()).replace(/\s+/g,' ').trim(),'Make your mark.');
       if(width===390)await shot('06-brand-discovery-phone.png');
     }
     check('Discovery screen fits 390px/320px mobile and 844px landscape viewports without horizontal overflow');
