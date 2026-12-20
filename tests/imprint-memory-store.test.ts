@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID, createHash } from "node:crypto";
-import { appendVerifiedArchiveMemory, readBrandCoreMemory } from "../src/lib/imprint-memory-store.js";
+import { appendVerifiedArchiveMemory, readBrandCoreMemory, searchPersistedBrandMemory } from "../src/lib/imprint-memory-store.js";
 import type { ArchiveEntry } from "../src/lib/imprint-archive.js";
 
 const source=Buffer.from("IMPRINT E411 synthetic archive source");
@@ -43,4 +43,13 @@ test("duplicate record ID cannot overwrite historical record",async()=>{
   await appendVerifiedArchiveMemory(entry,source,brand);
   await assert.rejects(appendVerifiedArchiveMemory(entry,source,brand));
   assert.equal((await readBrandCoreMemory(brand)).filter(x=>x.id===id).length,1);
+});
+
+test("persisted memory query returns original provenance and enforces brand boundary",async()=>{
+ const brand="test-"+randomUUID(),other="test-"+randomUUID(),id="record-"+randomUUID();
+ await appendVerifiedArchiveMemory(fixture(brand,id),source,brand);
+ const hits=await searchPersistedBrandMemory({brandId:brand,kinds:["feedback"]});
+ assert.equal(hits.find(x=>x.record.id===id)?.evidence.sourceSha256,sha);
+ assert.equal((await searchPersistedBrandMemory({brandId:other})).some(x=>x.record.id===id),false);
+ await assert.rejects(searchPersistedBrandMemory({brandId:brand,includeGlobalMethods:true}),/separately authorized/);
 });
