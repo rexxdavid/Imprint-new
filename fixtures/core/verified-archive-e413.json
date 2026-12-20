@@ -1,0 +1,24 @@
+{
+  "revision": "E413",
+  "source_filename": "Imprint_Studio_Training_Addendum_V220.md",
+  "source_sha256": "d45a2dfa72df9b77cab74545739c5dcb50f7268f2c70bb2fd9ce1dcbe16c7721",
+  "source_size_bytes": 564439,
+  "entries": [
+    {
+      "id": "chop-yard-v107-rejected-feedback",
+      "sourceId": "studio-training-v220",
+      "sourceSha256": "d45a2dfa72df9b77cab74545739c5dcb50f7268f2c70bb2fd9ce1dcbe16c7721",
+      "revision": "v107",
+      "kind": "feedback",
+      "scope": "brand",
+      "brandId": "chop-yard",
+      "text": "you went off the design like the other story the header is too big the poll looks tight i dont even think there shoild be a poll in the image because it is supposed to be clickable this is 6",
+      "status": "rejected"
+    }
+  ],
+  "notes": [
+    "Verbatim user feedback located once in original source bytes.",
+    "No approval is asserted or inferred.",
+    "Offline verified candidate manifest; not imported to live database."
+  ]
+}
