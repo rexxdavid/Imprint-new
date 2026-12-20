@@ -14,6 +14,8 @@ export type CoreRecord = Readonly<{
   status: CoreStatus;
   text: string;
   sourceId: string;
+  sourceSha256?: string;
+  approvalEvidenceId?: string;
   supersedes?: string;
 }>;
 export type CoreRequest = Readonly<{
