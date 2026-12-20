@@ -14,7 +14,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Bounded image proof and helper repair regressions
-        run: python3 -I -B -m unittest discover -s tests -p test_repair_e394.py -v
+        run: sudo python3 -I -B -m unittest discover -s tests -p test_repair_e394.py -v
       - name: Real Docker export and PostgreSQL backup fixture
         env:
           IMPRINT_E394_FIXTURE: '1'
