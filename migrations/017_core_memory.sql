@@ -13,7 +13,7 @@ create table if not exists imprint_core_memory (
   supersedes text,
   body text not null,
   created_at timestamptz not null default now(),
-  constraint imprint_core_memory_scope_check check (
+  constraint imprint_core_memory_tenant_scope_check check (
     (scope = 'brand' and brand_id is not null and length(brand_id) > 0) or
     (scope = 'global-method' and brand_id is null and kind = 'method')
   ),
