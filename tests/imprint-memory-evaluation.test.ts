@@ -47,3 +47,14 @@ test("Orange Room proposed brief is visible only under its own status and brand"
  ]);
  assert.ok(results.every(x=>x.passed),JSON.stringify(results));
 });
+
+test("Rova selection remains proposed, never a Chop Yard or Orange Room approval",async()=>{
+ const manifest=JSON.parse(await readFile("fixtures/core/verified-archive-e413.json","utf8")) as {entries:ArchiveEntry[]};
+ const records=importArchiveEntries(manifest.entries).records;
+ const cases=[
+  {name:"Rova proposed",brandId:"rova",statuses:["proposed"] as const,expectedIds:["rova-v137-selected-direction"]},
+  {name:"Rova approved",brandId:"rova",statuses:["approved"] as const,expectedIds:[]},
+  {name:"Chop Yard proposed",brandId:"chop-yard",statuses:["proposed"] as const,expectedIds:[]}
+ ];
+ assert.ok(evaluateMemoryRecall(records,cases).every(x=>x.passed));
+});
