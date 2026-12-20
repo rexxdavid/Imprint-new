@@ -36,3 +36,11 @@ test("unapproved method is not silently approved", () => {
     kind:"method",status:"proposed"}]);
   assert.equal(out.records[0].status,"proposed");
 });
+
+test("source hash and approval provenance survive import", () => {
+  const entry={...sample,id:"approved-with-source",status:"approved" as const,
+    approvalEvidenceId:"signed-revision-01"};
+  const out=importArchiveEntries([entry]);
+  assert.equal(out.records[0].sourceSha256,"a".repeat(64));
+  assert.equal(out.records[0].approvalEvidenceId,"signed-revision-01");
+});
