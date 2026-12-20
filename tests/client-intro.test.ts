@@ -42,5 +42,5 @@ test("E399 discovery has no side panel and Get started remains required with sav
   assert.match(source, /if\(startLock\.current \|\| checkingResume \|\| \(linkCode && token\)\) return/);
   assert.doesNotMatch(source, /if \(matchedToken\) setDiscoveryStarted\(true\)/);
   assert.doesNotMatch(source, /className="client-welcome-hero client-entry-hero"/);
-  assert.match(source, /onStart=\{\(\) => setDiscoveryStarted\(true\)\}/);
+  assert.match(source, /onStart=\{enterDiscovery\}/);
 });
