@@ -50,8 +50,10 @@ class ClientValidation(unittest.TestCase):
   with self.assertRaises(b.Blocked):b.environment([x.replace('/imprint_test','/other') for x in ENV])
  def test_query_override_rejected(self):
   with self.assertRaises(b.Blocked):b.environment([ENV[0]+'?host=attacker']+ENV[1:])
- def test_duplicate_env(self):
-  with self.assertRaises(b.Blocked):b.environment(ENV+[ENV[0]])
+ def test_identical_database_duplicate_accepted(self):
+  self.assertEqual(b.environment(ENV+[ENV[0]]),b.environment(ENV))
+ def test_conflicting_database_duplicate_rejected(self):
+  with self.assertRaises(b.Blocked):b.environment(ENV+[ENV[0].replace('imprint-test-db','imprint-qa-db')])
  def test_newline_env(self):
   with self.assertRaises(b.Blocked):b.environment(ENV+['INJECT=x\nDATABASE_URL=x'])
  def test_unpooled_must_not_target_qa(self):
@@ -151,6 +153,16 @@ class PolicyTests(unittest.TestCase):
  def test_route_change_blocks(self):
   self.config.write_text('changed')
   with self.assertRaises(b.Blocked):self.read()
+ def test_identical_repeats_do_not_invalidate_unique_policy(self):
+  self.client['Config']['Env']+=['IMPRINT_ENABLE_CLIENT_AI=0','IMPRINT_REALTIME_SEMANTIC=0']
+  self.assertFalse(self.read()['enabled'])
+ def test_conflicting_repeats_fail_before_hash_can_authorize(self):
+  self.client['Config']['Env']+=['IMPRINT_ENABLE_CLIENT_AI=1']
+  with self.assertRaises(b.Blocked):self.read()
+ def test_identical_ai_enabled_repeats_do_not_grant_permission(self):
+  self.client['Config']['Env']=[v.replace('IMPRINT_ENABLE_CLIENT_AI=0','IMPRINT_ENABLE_CLIENT_AI=1') for v in ENV]+['IMPRINT_ENABLE_CLIENT_AI=1']
+  self.data['environment_sha256']=b.environment_fingerprint(self.client['Config']['Env'])
+  with self.assertRaises(b.Blocked):self.read()
  def test_wrong_target_rejected(self):
   self.data['target']='imprint-qa-app'
   with self.assertRaises(b.Blocked):self.read()
@@ -214,8 +226,10 @@ class LedgerTests(unittest.TestCase):
    self.assertNotIn('INSERT',call.call_args.args[-1])
 
 class ActivationTests(unittest.TestCase):
- def simulate(self,failure=None):
-  data=objects();old=copy.deepcopy(data[b.APP]);events=[];calls=[]
+ def simulate(self,failure=None,entries=None):
+  data=objects()
+  if entries is not None:data[b.APP]['Config']['Env']=list(entries)
+  old=copy.deepcopy(data[b.APP]);events=[];calls=[]
   def run(*args,**kw):
    calls.append(args)
    if args[:2]==('docker','update'):return ''
@@ -224,6 +238,9 @@ class ActivationTests(unittest.TestCase):
    if args[:2]==('docker','run'):
     if failure=='create':raise b.Blocked('Create failed')
     new=copy.deepcopy(old);new['Id']='new-client';new['Image']=IMAGE_B;new['Config']['Image']='imprint-staging:'+B
+    envfile=Path(args[args.index('--env-file')+1])
+    self.assertEqual(envfile.stat().st_mode & 0o777,0o600)
+    new['Config']['Env']=envfile.read_text().splitlines()
     data[b.APP]=new;return 'new-client'
    if args[:2]==('docker','start'):return ''
    raise AssertionError(args)
@@ -246,7 +263,20 @@ class ActivationTests(unittest.TestCase):
  def test_success_preserves_databases_and_qa(self):
   data,events,calls=self.simulate();self.assertIn('client_activated',events)
   for n in (b.QA_APP,b.DB,b.QA_DB):self.assertEqual(data[n]['Id'],n+'-id')
-  self.assertEqual(data[b.APP]['Config']['Env'],ENV)
+  self.assertEqual(b.environment(data[b.APP]['Config']['Env']),b.environment(ENV))
+ def test_duplicate_flags_copied_once_without_value_change(self):
+  entries=ENV+['IMPRINT_ENABLE_CLIENT_AI=0','IMPRINT_REALTIME_SEMANTIC=0']
+  before=list(entries)
+  data,events,calls=self.simulate(entries=entries)
+  self.assertIn('client_activated',events)
+  self.assertEqual(entries,before)
+  self.assertEqual(data[b.APP]['Config']['Env'],b.canonical_environment(ENV))
+  self.assertEqual(b.environment_fingerprint(data[b.APP]['Config']['Env']),b.environment_fingerprint(entries))
+ def test_rollback_preserves_original_duplicate_metadata(self):
+  entries=ENV+['IMPRINT_ENABLE_CLIENT_AI=0','IMPRINT_REALTIME_SEMANTIC=0']
+  data,events,calls=self.simulate('health',entries=entries)
+  self.assertIn('client_rolled_back',events)
+  self.assertEqual(data[b.APP]['Config']['Env'],entries)
  def test_crashing_candidate_restores_previous(self):
   data,events,calls=self.simulate('health');self.assertIn('client_rolled_back',events);self.assertEqual(data[b.APP]['Id'],b.APP+'-id')
  def test_failed_container_creation_restores_previous(self):
@@ -257,5 +287,46 @@ class ActivationTests(unittest.TestCase):
   data,events,calls=self.simulate('changed');self.assertFalse(any(c[:2]==('docker','stop') for c in calls))
  def test_no_migration_or_database_restore_commands(self):
   data,events,calls=self.simulate();self.assertFalse(any('db:migrate' in c or 'pg_restore' in c for c in calls))
+
+
+class DuplicateEnvironmentTests(unittest.TestCase):
+ def test_observed_duplicate_flag_names(self):
+  entries=ENV+['IMPRINT_ENABLE_CLIENT_AI=0','IMPRINT_REALTIME_SEMANTIC=0']
+  original=list(entries)
+  self.assertEqual(b.environment(entries),b.environment(ENV));self.assertEqual(entries,original)
+ def test_triple_identical_duplicate(self):
+  self.assertEqual(b.environment(ENV+['IMPRINT_ENABLE_CLIENT_AI=0']*3),b.environment(ENV))
+ def test_conflicting_feature_flag_blocked(self):
+  with self.assertRaises(b.Blocked):b.environment(ENV+['IMPRINT_ENABLE_CLIENT_AI=1'])
+ def test_conflict_in_middle_never_hidden_by_equal_last(self):
+  with self.assertRaises(b.Blocked):b.environment(ENV+['IMPRINT_ENABLE_CLIENT_AI=1','IMPRINT_ENABLE_CLIENT_AI=0'])
+ def test_exact_whitespace_not_normalized(self):
+  with self.assertRaises(b.Blocked):b.environment(ENV+['OTHER=value','OTHER=value '])
+ def test_exact_case_not_normalized(self):
+  with self.assertRaises(b.Blocked):b.environment(ENV+['OTHER=value','OTHER=VALUE'])
+ def test_identical_empty_optional_values(self):
+  self.assertEqual(b.environment(ENV+['OPTIONAL=','OPTIONAL='])['OPTIONAL'],'')
+ def test_empty_versus_nonempty_conflict(self):
+  with self.assertRaises(b.Blocked):b.environment(ENV+['OPTIONAL=','OPTIONAL=x'])
+ def test_embedded_equals_preserved(self):
+  self.assertEqual(b.environment(ENV+['OPTIONAL=a=b=c','OPTIONAL=a=b=c'])['OPTIONAL'],'a=b=c')
+ def test_conflicting_secret_never_in_error(self):
+  with self.assertRaises(b.Blocked) as e:b.environment(ENV+['IMPRINT_ADMIN_KEY=private_fixture_do_not_print'])
+  self.assertEqual(str(e.exception),'Conflicting client environment key')
+ def test_canonical_input_unchanged(self):
+  entries=list(reversed(ENV))+[ENV[4]];before=list(entries)
+  self.assertEqual(b.canonical_environment(entries),sorted(ENV));self.assertEqual(entries,before)
+ def test_unique_policy_hash_backward_compatible(self):
+  self.assertEqual(b.environment_fingerprint(ENV),b.digest(sorted(ENV)))
+ def test_duplicate_policy_hash_stable(self):
+  self.assertEqual(b.environment_fingerprint(ENV+[ENV[4],ENV[5]]),b.environment_fingerprint(ENV))
+ def test_changed_value_changes_policy_hash(self):
+  changed=[v.replace('IMPRINT_REALTIME_LOCAL=1','IMPRINT_REALTIME_LOCAL=0') for v in ENV]
+  self.assertNotEqual(b.environment_fingerprint(changed),b.environment_fingerprint(ENV))
+ def test_conflicts_rejected_even_for_fingerprint(self):
+  with self.assertRaises(b.Blocked):b.environment_fingerprint(ENV+['IMPRINT_REALTIME_SEMANTIC=1'])
+ def test_bad_entries_still_rejected(self):
+  for invalid in [None,'MALFORMED','A=x\nB=y','A=x\rB=y','A=x\x00']:
+   with self.subTest(invalid_type=type(invalid).__name__),self.assertRaises(b.Blocked):b.environment(ENV+[invalid])
 
 if __name__=='__main__':unittest.main()

@@ -51,9 +51,14 @@ def safe_json(path):
 def environment(env):
     require(isinstance(env, list) and all(isinstance(x, str) and '=' in x and
             not any(c in x for c in ('\r', '\n', '\x00')) for x in env), 'Unsafe client environment')
-    pairs = [v.split('=', 1) for v in env]
-    require(len({p[0] for p in pairs}) == len(pairs), 'Duplicate client environment key')
-    values = dict(pairs)
+    # Equal repeated values are unambiguous. Never choose first/last when they differ.
+    # Compare exact strings: whitespace, case and embedded '=' are significant.
+    values = {}
+    for entry in env:
+        key, value = entry.split('=', 1)
+        require(key not in values or values[key] == value,
+                'Conflicting client environment key')
+        values[key] = value
     require(values.get('IMPRINT_REQUIRE_DATABASE') == '1', 'Client must require persistent database')
     require(len(values.get('IMPRINT_ADMIN_KEY', '').strip()) >= 24, 'Client administrator key unavailable')
     for key in ('DATABASE_URL', 'DATABASE_URL_UNPOOLED'):
@@ -68,6 +73,17 @@ def environment(env):
         require(not values.get(key) or values[key] == values.get(key.removeprefix('IMPRINT_')),
                 'Conflicting client database alias')
     return values
+
+
+def canonical_environment(env):
+    """Unique sorted entries for policy/copying, without mutating running metadata."""
+    values = environment(env)
+    return [key + '=' + values[key] for key in sorted(values)]
+
+
+def environment_fingerprint(env):
+    # Identical to the E380 fingerprint for unique entries; stable across exact repeats.
+    return digest(canonical_environment(env))
 
 
 def container_snapshot():
@@ -104,7 +120,7 @@ def read_policy(client, require_enabled=False):
             'Client release policy target mismatch')
     require(re.fullmatch(r'[a-f0-9]{64}', p['environment_sha256']) and
             re.fullmatch(r'[a-f0-9]{64}', p['nginx_sha256']), 'Unpinned client policy')
-    require(digest(sorted(client['Config']['Env'])) == p['environment_sha256'], 'Client settings changed; re-approval required')
+    require(environment_fingerprint(client['Config']['Env']) == p['environment_sha256'], 'Client settings changed; re-approval required')
     config = qa.root_file(PUBLIC_CONFIG)
     require(hashlib.sha256(config.read_bytes()).hexdigest() == p['nginx_sha256'], 'Public routing changed; re-approval required')
     values = environment(client['Config']['Env'])
@@ -231,8 +247,10 @@ def backup_database():
 def activate_client(sha, image_id, old, test, db, qdb, directory, revalidate=None):
     """No migrations and no database restore. Old/failed application containers retained."""
     envfile = directory / 'client.env'
-    environment(old['Config']['Env'])
-    envfile.write_text('\n'.join(old['Config']['Env']) + '\n'); envfile.chmod(0o600)
+    # Collapse only byte-identical duplicates in the NEW container's private env file.
+    # Existing container configuration and all values remain untouched.
+    envfile.write_text('\n'.join(canonical_environment(old['Config']['Env'])) + '\n')
+    envfile.chmod(0o600)
     backup = backup_database()
     require(qa.shutil.disk_usage(STATE).free >= 4 * qa.GIB, 'Storage reserve breached after client backup')
     if revalidate is not None: revalidate()

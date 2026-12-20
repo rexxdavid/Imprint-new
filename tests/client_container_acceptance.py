@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -23,7 +24,7 @@ LABEL='imprint.client.acceptance='+RUN
 NAMES=('imprint-test-app','imprint-test-db','imprint-qa-app','imprint-qa-db')
 NETWORKS=[]
 RESULT={'scope':'disposable GitHub runner only','live_host_test':False,
-        'github_metadata_fixture':True,'external_model_calls':0,'fixture':RUN,'proofs':[]}
+        'github_metadata_fixture':True,'external_model_calls':0,'fixture':RUN,'identical_duplicate_environment_fixture':True,'proofs':[]}
 PROOFS=RESULT['proofs']
 EVIDENCE=ROOT/'evidence';EVIDENCE.mkdir(exist_ok=True)
 
@@ -104,7 +105,24 @@ HTTPServer(("0.0.0.0",3000),Handler).serve_forever()
   qa_env=['DATABASE_URL=postgresql://imprint_test:synthetic_only@imprint-qa-db/imprint_qa',
           'DATABASE_URL_UNPOOLED=postgresql://imprint_test:synthetic_only@imprint-qa-db/imprint_qa',
           'IMPRINT_REQUIRE_DATABASE=1','IMPRINT_ADMIN_KEY='+'q'*32,'IMPRINT_ROLE=qa']
+  # Create exact repeated Env entries through the local Engine API, rather than
+  # relying on docker CLI flag normalization. Synthetic data and guarded runner only.
+  client_env += ['IMPRINT_ENABLE_CLIENT_AI=0','IMPRINT_REALTIME_SEMANTIC=0']
   def start(name,network,port,sha,env):
+   if name == b.APP:
+    version=run('docker','version','--format','{{.Server.APIVersion}}')
+    assert re.fullmatch(r'[0-9]+\.[0-9]+',version),'Unexpected Engine API version'
+    payload={'Image':'imprint-staging:'+sha,'Env':env,'Labels':dict([LABEL.split('=',1)]),
+       'ExposedPorts':{'3000/tcp':{}},
+       'HostConfig':{'NetworkMode':network,'RestartPolicy':{'Name':'unless-stopped'},
+          'Memory':384*1024*1024,'MemorySwap':768*1024*1024,'PidsLimit':256,
+          'PortBindings':{'3000/tcp':[{'HostIp':'127.0.0.1','HostPort':str(port)}]}}}
+    result=json.loads(run('curl','--fail','--silent','--show-error','--unix-socket','/var/run/docker.sock',
+       '-H','Content-Type: application/json','--data-binary','@-',
+       'http://localhost/v'+version+'/containers/create?name='+name,data=json.dumps(payload)))
+    assert re.fullmatch(r'[a-f0-9]{64}',result.get('Id','')),'Missing synthetic container ID'
+    run('docker','start',result['Id'])
+    return
    args=['docker','run','-d','--name',name,'--label',LABEL,'--network',network,
          '--restart','unless-stopped','--memory','384m','--memory-swap','768m','--pids-limit','256',
          '-p','127.0.0.1:'+str(port)+':3000']
@@ -113,6 +131,11 @@ HTTPServer(("0.0.0.0",3000),Handler).serve_forever()
   start(b.APP,'imprint-test',3000,A,client_env)
   start(b.QA_APP,'imprint-qa',3002,B,qa_env)
   wait_for(b.client_health);wait_for(lambda:b.qa.health(3002))
+  original_client_env=list(b.inspect(b.APP)['Config']['Env'])
+  for setting in ('IMPRINT_ENABLE_CLIENT_AI=0','IMPRINT_REALTIME_SEMANTIC=0'):
+   assert original_client_env.count(setting)==2,'Fixture did not retain exact duplicates'
+  assert b.environment(original_client_env)['IMPRINT_ENABLE_CLIENT_AI']=='0'
+  PROOFS.append('Actual Docker client configuration contains both observed flag names twice with identical synthetic values')
   # Real localhost TLS proxy with a fixture-only trusted certificate.
   cert=d/'fixture.crt';key=d/'fixture.key'
   run('openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
@@ -138,6 +161,7 @@ HTTPServer(("0.0.0.0",3000),Handler).serve_forever()
   status=json.loads(run('runuser','-u','imprint-deploy','--','env','SSH_ORIGINAL_COMMAND=client-status',str(gate)))
   assert status['broker']=='E380-CLIENT' and status['enabled'] is False and status['public_healthy'] is True
   assert all(b.inspect(n)['Id']==before[n] for n in NAMES)
+  assert b.inspect(b.APP)['Config']['Env']==original_client_env,'Installer changed running client environment'
   PROOFS.append('Real consolidated installer and unprivileged client-status route; both policies remain disabled; containers unchanged')
   blocked=subprocess.run(['runuser','-u','imprint-deploy','--','env','SSH_ORIGINAL_COMMAND=client-release '+B,str(gate)],
     input=json.dumps({'token':'synthetic_only_token'}),capture_output=True,text=True)
@@ -146,7 +170,7 @@ HTTPServer(("0.0.0.0",3000),Handler).serve_forever()
   assert denied.returncode!=0
   PROOFS.append('Disabled client release and arbitrary forced command rejected without changes')
   policy={'version':1,'enabled':True,'repository':b.qa.REPO,'branch':b.qa.BRANCH,'target':b.APP,'database':b.DB,
-          'public_domain':b.DOMAIN,'environment_sha256':b.digest(sorted(b.inspect(b.APP)['Config']['Env'])),
+          'public_domain':b.DOMAIN,'environment_sha256':b.environment_fingerprint(b.inspect(b.APP)['Config']['Env']),
           'nginx_sha256':hashlib.sha256(b.PUBLIC_CONFIG.read_bytes()).hexdigest(),'semantic_client_processing_approved':False}
   b.qa.atomic_record(b.POLICY,policy)
   artifact={'id':123,'digest':'sha256:'+'d'*64,'size_in_bytes':100,
@@ -160,6 +184,12 @@ HTTPServer(("0.0.0.0",3000),Handler).serve_forever()
   assert b.inspect(b.QA_APP)['Id']==before[b.QA_APP]
   assert all(b.inspect(n)['Id']==before[n] for n in (b.DB,b.QA_DB))
   PROOFS.append('Actual client promotion to exact QA image with real TLS checks; QA and both database containers unchanged')
+  for setting in ('IMPRINT_ENABLE_CLIENT_AI=0','IMPRINT_REALTIME_SEMANTIC=0'):
+   assert good['Config']['Env'].count(setting)==1,'New client must not repeat identical flags'
+  assert b.environment(good['Config']['Env'])==b.environment(original_client_env)
+  assert b.inspect(before[b.APP])['Config']['Env']==original_client_env
+  assert b.read_policy(good,True)['enabled'] is True
+  PROOFS.append('Promotion collapses only identical repeats; exact settings and policy fingerprint remain stable; original container metadata retained')
   b.release(B,'synthetic_only_token');assert b.inspect(b.APP)['Id']==good['Id']
   PROOFS.append('Exact already-active client promotion is idempotent after provenance checks')
   dump=next(Path('/opt/imprint-backups').glob('client-auto-*.dump'))
