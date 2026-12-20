@@ -104,5 +104,8 @@ report={'record':'E386','scope':'disposable GitHub runner; synthetic data only',
         'external_ai_calls':0,'real_database_migration_or_restore':False}
 (ROOT/'evidence').mkdir(exist_ok=True)
 (ROOT/'evidence/retirement-acceptance-e386.json').write_text(json.dumps(report,indent=2)+'\n')
+# Only the synthetic, non-secret summary is readable by the artifact-upload account.
+os.chmod(ROOT/'evidence',0o755)
+os.chmod(ROOT/'evidence/retirement-acceptance-e386.json',0o644)
 print(json.dumps(report))
 # Runner lifecycle disposes fixtures. No cleanup command is directed at a real host.
