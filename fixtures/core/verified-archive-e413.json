@@ -1,5 +1,5 @@
 {
-  "revision": "E418",
+  "revision": "E420",
   "source_filename": "Imprint_Studio_Training_Addendum_V220.md",
   "source_sha256": "d45a2dfa72df9b77cab74545739c5dcb50f7268f2c70bb2fd9ce1dcbe16c7721",
   "source_size_bytes": 564439,
@@ -38,11 +38,23 @@
       "text": "| V106 | Ofada is calling. | **10/10, approved** | Raised spoon makes food part of the idea, not just product display; integrated photo, clear price, native shopping link. |",
       "status": "approved",
       "approvalEvidenceId": "studio-training-v220-review-table-v106"
+    },
+    {
+      "id": "orange-room-v214-proposed-brief",
+      "sourceId": "studio-training-v220",
+      "sourceSha256": "d45a2dfa72df9b77cab74545739c5dcb50f7268f2c70bb2fd9ce1dcbe16c7721",
+      "revision": "v214",
+      "kind": "brief",
+      "scope": "brand",
+      "brandId": "orange-room",
+      "text": "Target brand remains The Orange Room, emotional relationship to home fragrance and atmosphere; use original brand wordmark, established colour/typographic roles, no compulsory signature mask.",
+      "status": "proposed"
     }
   ],
   "notes": [
     "Exact review-table excerpts in original V220 source; approval evidence IDs locate those source entries, not independent signed client receipts.",
     "V107 rejection retained verbatim.",
-    "No production import or live approval performed."
+    "No production import or live approval performed.",
+    "The Orange Room V214 is a source-backed proposed brief, NOT an approved visual identity or approved output."
   ]
 }
