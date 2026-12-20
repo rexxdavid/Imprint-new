@@ -11,7 +11,7 @@ ORIGINAL_RUN=subprocess.run
 def diagnostic_run(*args,**kwargs):
  p=ORIGINAL_RUN(*args,**kwargs)
  if p.returncode and kwargs.get('stderr')==subprocess.PIPE:
-  print(json.dumps({'fixture_command_exit':p.returncode,'synthetic_stderr':(p.stderr or b'').decode(errors='replace')[-1500:]}),flush=True)
+  print(json.dumps({'fixture_command_exit':p.returncode,'synthetic_stderr':(p.stderr if isinstance(p.stderr,str) else (p.stderr or b'').decode(errors='replace'))[-1500:]}),flush=True)
  return p
 subprocess.run=diagnostic_run
 ORIGINAL_REMOVE=m.Upgrade.remove_scratch_container
