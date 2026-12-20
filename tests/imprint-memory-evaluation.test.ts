@@ -35,3 +35,15 @@ test("recall evaluation detects contaminated approvals",()=>{
  assert.equal(result.passed,false);
  assert.deepEqual(result.unexpected,["leak"]);
 });
+
+test("Orange Room proposed brief is visible only under its own status and brand",async()=>{
+ const manifest=JSON.parse(await readFile("fixtures/core/verified-archive-e413.json","utf8")) as {entries:ArchiveEntry[]};
+ const records=importArchiveEntries(manifest.entries).records;
+ const results=evaluateMemoryRecall(records,[
+  {name:"Orange Room proposed",brandId:"orange-room",statuses:["proposed"],
+   expectedIds:["orange-room-v214-proposed-brief"]},
+  {name:"Chop Yard proposed",brandId:"chop-yard",statuses:["proposed"],expectedIds:[]},
+  {name:"Orange Room approved",brandId:"orange-room",statuses:["approved"],expectedIds:[]}
+ ]);
+ assert.ok(results.every(x=>x.passed),JSON.stringify(results));
+});
