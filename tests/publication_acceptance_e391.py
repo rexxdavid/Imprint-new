@@ -90,6 +90,11 @@ location / { default_type text/plain; return 200 "IMPRINT Studio - Secure connec
  s.ACTIVE_SHA=A;s.ACTIVE_IMAGE=run('docker','image','inspect','-f','{{.Id}}','imprint-staging:'+A);s.TARGET_SHA=B
  record=s.BACKUPS/'e389_fixture';record.mkdir(mode=0o700)
  (record/'events.jsonl').write_text(json.dumps({'event':'initial_upgrade_complete','target_sha':A,'qa_passed':True,'client_passed':True,'through_migration':16,'live_data_restored_over':False})+'\n')
+ (record/'events.jsonl').chmod(0o600)
+ for d in s.BACKUPS.glob('e389_*'):
+  f=d/'events.jsonl'
+  if f.exists():
+   st=f.lstat();print(json.dumps({'fixture_receipt_metadata':{'name':d.name,'uid':st.st_uid,'mode':oct(st.st_mode),'size':st.st_size}}),flush=True)
  before={name:c.inspect(name)['Id'] for name in NAMES};oldgate=gate.read_bytes()
  s.preflight(c)
  # Real Nginx reload followed by injected late failure must restore placeholder/gateway.
