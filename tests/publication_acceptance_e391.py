@@ -37,6 +37,9 @@ from http.server import BaseHTTPRequestHandler,HTTPServer
 if __import__('pathlib').Path('/crash-client').exists() and os.getenv('IMPRINT_ROLE')=='client':raise SystemExit(19)
 class H(BaseHTTPRequestHandler):
  def do_GET(self):
+  if self.path=='/fixture-headers':
+   self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers()
+   self.wfile.write(__import__('json').dumps(dict(self.headers)).encode());return
   root=self.path=='/'
   self.send_response(200 if root else 401);self.send_header('Content-Type','text/html' if root else 'application/json');self.end_headers()
   self.wfile.write(b'<html><script src="/_next/mock.js"></script>IMPRINT</html>' if root else b'{"error":"Unauthorized"}')
@@ -50,7 +53,7 @@ HTTPServer(('0.0.0.0',3000),H).serve_forever()
  for role,port in [('test',3000),('qa',3002)]:
   network='imprint-'+role;run('docker','network','create',network)
   run('docker','run','-d','--name',network+'-db','--network',network,'-e','POSTGRES_USER=imprint_test','-e','POSTGRES_PASSWORD=synthetic_only','-e','POSTGRES_DB=imprint_'+role,'postgres:16')
-  wait(lambda:run('docker','exec',network+'-db','pg_isready','-U','imprint_test','-d','imprint_'+role))
+  wait(lambda:run('docker','exec',network+'-db','pg_isready','-h','127.0.0.1','-U','imprint_test','-d','imprint_'+role))
   sql='CREATE TABLE schema_migrations(name text primary key); INSERT INTO schema_migrations VALUES '+','.join("('"+n+"')" for n in s.MIGRATIONS)+"; CREATE TABLE preserved_answers(id integer primary key,answer text); INSERT INTO preserved_answers VALUES(1,'synthetic-only-original');"
   run('docker','exec',network+'-db','psql','-U','imprint_test','-d','imprint_'+role,'-v','ON_ERROR_STOP=1','-c',sql)
   env={'DATABASE_URL':'postgresql://imprint_test:synthetic_only@'+network+'-db/imprint_'+role,
@@ -112,6 +115,14 @@ location / { default_type text/plain; return 200 "IMPRINT Studio - Secure connec
   code=run('curl','--silent','--show-error','--noproxy','*','--resolve','imprintstudio.duckdns.org:443:127.0.0.1','--path-as-is','-o','/dev/null','-w','%{http_code}','https://imprintstudio.duckdns.org'+path)
   assert code in ('403','404'),path
  result['proofs'].append('Actual TLS proxy denied encoded/case/double-slash/traversal administrator paths and hidden files')
+ header_args=[]
+ for name in ('CF-Connecting-IP','Fly-Client-IP','True-Client-IP','Fastly-Client-IP','Forwarded','X-Real-IP','X-Forwarded-For'):
+  header_args+=['-H',name+': 203.0.113.99']
+ got=json.loads(run('curl','--silent','--show-error','--noproxy','*','--resolve','imprintstudio.duckdns.org:443:127.0.0.1',*header_args,'https://imprintstudio.duckdns.org/fixture-headers'))
+ got={k.lower():v for k,v in got.items()}
+ assert got['x-real-ip']==got['x-forwarded-for']=='127.0.0.1'
+ assert not any(k.lower() in got for k in ('CF-Connecting-IP','Fly-Client-IP','True-Client-IP','Fastly-Client-IP','Forwarded'))
+ result['proofs'].append('Actual proxy replaces client-IP headers and strips all supported spoofable alternate forwarding headers')
  p=mod('installed_pair',s.PAIR);c=p.load_helpers();q=c.qa
  # Actual artifact unpack/load/activation; only GitHub network metadata is a fixture.
  artifacts={};runs=[11,12,13]
