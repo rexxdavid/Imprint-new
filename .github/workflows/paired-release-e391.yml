@@ -1,0 +1,165 @@
+name: IMPRINT verified QA-to-client release
+on:
+  workflow_run:
+    workflows: ['IMPRINT isolated CI', 'IMPRINT cloud image', 'IMPRINT QA automation tests']
+    branches: [feature/integrated-discovery-e229]
+    types: [completed]
+  push:
+    branches: [main]
+    paths: ['.github/workflows/paired-release-e391.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: imprint-qa-deployment
+  cancel-in-progress: false
+jobs:
+  release:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    environment: imprint-qa
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEPLOY_KEY: ${{ secrets.QA_SSH_KEY }}
+      DEPLOY_HOSTS: ${{ secrets.QA_KNOWN_HOSTS }}
+      DEPLOY_TARGET: ${{ vars.QA_SSH_TARGET }}
+    steps:
+      # No checkout or execution of candidate files in this privileged workflow.
+      # The pre-existing restricted identity already reaches both root-owned controllers.
+      - name: Verify exact tested head and paired server policy
+        id: prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p evidence
+          [[ "$DEPLOY_TARGET" =~ ^imprint-deploy@[A-Za-z0-9.-]+$ ]]
+          test -n "$DEPLOY_KEY" && test -n "$DEPLOY_HOSTS"
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/branches/feature%2Fintegrated-discovery-e229" --jq '.commit.sha')
+          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+          ready=true
+          for wf in independent-ci.yml cloud-image.yml qa-automation-tests.yml; do
+            if ! gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?head_sha=$sha&branch=feature%2Fintegrated-discovery-e229&per_page=100" |
+              jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" --arg path ".github/workflows/$wf" '
+                [.workflow_runs[] | select(.head_sha==$sha and .head_branch=="feature/integrated-discovery-e229" and
+                  .head_repository.full_name==$repo and (.event=="push" or .event=="workflow_dispatch") and
+                  (.path|split("@")[0])==$path)] | sort_by(.id,.run_attempt) | last |
+                .status=="completed" and .conclusion=="success"' >/dev/null; then ready=false; fi
+          done
+          if [[ "$ready" != true ]]; then
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            echo 'Required exact-version tests are not all successful; no host release.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          dir=$(mktemp -d);trap 'rm -rf -- "$dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$dir/key"
+          printf '%s\n' "$DEPLOY_HOSTS" > "$dir/hosts"
+          opts=(-T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$dir/hosts" -o GlobalKnownHostsFile=/dev/null -o ClearAllForwardings=yes
+            -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=3)
+          rc=0
+          ssh "${opts[@]}" "$DEPLOY_TARGET" paired-status > "$dir/out" 2> "$dir/error" || rc=$?
+          if [[ "$rc" != 0 ]]; then
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            printf '{"event":"paired_status_unavailable","release_attempted":false,"exit_code":%s}\n' "$rc" > evidence/preflight.json
+            echo 'Paired coordinator not ready; complete the approved administrator publication setup. No release attempted.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 - "$dir/out" "$sha" <<'PY'
+          import json,os,pathlib,re,sys
+          raw=pathlib.Path(sys.argv[1]).read_bytes()
+          if len(raw)>16384: raise SystemExit('Oversized status')
+          rows=[json.loads(x) for x in raw.splitlines() if x.strip()]
+          if len(rows)!=1:raise SystemExit('Unexpected status')
+          r=rows[0]
+          if r.get('event')!='paired_status' or r.get('broker')!='E391-PAIR' or r.get('scope')!='qa-to-client':raise SystemExit('Unexpected coordinator')
+          fields=('at','event','broker','scope','mode','automatic_releases_enabled','trial_sha','qa_image','client_image','public_healthy','free_bytes')
+          safe={k:r[k] for k in fields if k in r}
+          pathlib.Path('evidence/preflight.json').write_text(json.dumps(safe)+'\n')
+          ready=r.get('public_healthy') is True and (r.get('mode')=='automatic' or
+              (r.get('mode') in ('supervised','awaiting_confirmation') and r.get('trial_sha')==sys.argv[2]))
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('ready='+str(ready).lower()+'\n')
+          if not ready:raise SystemExit('Publication/trial policy is not ready; no release attempted')
+          PY
+      - name: Supervised exact-image QA then client release
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          RELEASE_SHA: ${{ steps.prepare.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir=$(mktemp -d);trap 'rm -rf -- "$dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$dir/key";printf '%s\n' "$DEPLOY_HOSTS" > "$dir/hosts"
+          opts=(-T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$dir/hosts" -o GlobalKnownHostsFile=/dev/null -o ClearAllForwardings=yes
+            -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=3)
+          python3 -c 'import os,json;print(json.dumps({"token":os.environ["GH_TOKEN"],"run_id":int(os.environ["GITHUB_RUN_ID"]),"run_attempt":int(os.environ["GITHUB_RUN_ATTEMPT"])}))' |
+            ssh "${opts[@]}" "$DEPLOY_TARGET" "paired-release $RELEASE_SHA" | tee evidence/release.jsonl
+          python3 - <<'PY'
+          import json,os,pathlib
+          rows=[json.loads(x) for x in pathlib.Path('evidence/release.jsonl').read_text().splitlines() if x.strip()]
+          if not any(r.get('event')=='paired_release_awaiting_confirmation' and r.get('sha')==os.environ['RELEASE_SHA'] for r in rows):
+              raise SystemExit('No matching paired runtime receipt')
+          PY
+      - name: Verify external public HTTPS and access controls
+        if: steps.prepare.outputs.ready == 'true'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json,pathlib,urllib.request,urllib.error
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args):return None
+          opener=urllib.request.build_opener(NoRedirect());checks=[]
+          for path in ('/','/api/sessions/current','/admin','/api/admin/sessions','/ADMIN','/%61dmin','/api/%61dmin/sessions'):
+              row={'path':path,'passed':False}
+              try:
+                  try:r=opener.open('https://imprintstudio.duckdns.org'+path,timeout=15)
+                  except urllib.error.HTTPError as e:r=e
+                  with r: body=r.read(262145);code=r.code;kind=r.headers.get_content_type()
+                  row.update(status=code,content_type=kind)
+                  if len(body)>262144:raise ValueError('Oversized response')
+                  if path=='/': row['passed']=code==200 and kind=='text/html' and b'/_next/' in body and b'Secure connection established' not in body
+                  elif path=='/api/sessions/current':row['passed']=code in (401,403) and kind=='application/json'
+                  else:row['passed']=code in (403,404)
+              except Exception as e:row['error_class']=type(e).__name__
+              checks.append(row)
+          result={'scope':'external unauthenticated GETs only','passed':all(x['passed'] for x in checks),'checks':checks}
+          pathlib.Path('evidence/external-public.json').write_text(json.dumps(result,indent=2)+'\n');print(json.dumps(result))
+          if not result['passed']:raise SystemExit('External checks failed; automatic release authorization remains locked')
+          PY
+      - name: Confirm external proof and unlock routine paired releases
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          RELEASE_SHA: ${{ steps.prepare.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir=$(mktemp -d);trap 'rm -rf -- "$dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$dir/key";printf '%s\n' "$DEPLOY_HOSTS" > "$dir/hosts"
+          opts=(-T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$dir/hosts" -o GlobalKnownHostsFile=/dev/null -o ClearAllForwardings=yes
+            -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=3)
+          python3 -c 'import os,json;print(json.dumps({"token":os.environ["GH_TOKEN"],"run_id":int(os.environ["GITHUB_RUN_ID"]),"run_attempt":int(os.environ["GITHUB_RUN_ATTEMPT"])}))' |
+            ssh "${opts[@]}" "$DEPLOY_TARGET" "paired-confirm $RELEASE_SHA" | tee evidence/confirmation.jsonl
+          python3 - <<'PY'
+          import json,os,pathlib
+          rows=[json.loads(x) for x in pathlib.Path('evidence/confirmation.jsonl').read_text().splitlines() if x.strip()]
+          if not any(r.get('event')=='paired_automation_enabled' and r.get('automatic_releases_enabled') is True and r.get('sha')==os.environ['RELEASE_SHA'] for r in rows):
+              raise SystemExit('No verified automation-enablement receipt')
+          PY
+      - name: Preserve non-secret release evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-paired-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 90
+          if-no-files-found: error

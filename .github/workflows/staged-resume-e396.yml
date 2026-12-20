@@ -1,0 +1,32 @@
+name: IMPRINT E396 staged resume batch acceptance
+on:
+  push:
+    branches: [ops/release-batch-e396]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check bundled sources and staged-resume safety gates
+        run: |
+          sudo python3 -I -B -m unittest discover -s tests -p test_staged_e396.py -v
+          sudo python3 -I -B -m unittest discover -s tests -p test_repair_e394.py -v
+          sudo python3 -I -B -m unittest discover -s tests -p test_publication_e391.py -v
+      - name: Actual cached release and installation rollback fixture
+        env:
+          IMPRINT_E396_FIXTURE: '1'
+        run: sudo -E python3 -I -B tests/staged_acceptance_e396.py
+      - name: Preserve synthetic acceptance evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-staged-e396-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/staged-acceptance-e396.json
+          retention-days: 90
+          if-no-files-found: warn
