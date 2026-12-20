@@ -22,6 +22,8 @@ const replies={6:'Adults aged 25 to 40 buying candles for their homes.',8:'Teste
   // No provider calls or cross-origin resources are needed by the written fixture.
   await context.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
   await page.goto(base+link.path,{waitUntil:'networkidle'});
+  // E398 presentation step does not create or consume an interview.
+  await page.getByRole('button',{name:/^Get started/}).click();
   await page.getByPlaceholder('Your name',{exact:true}).fill('E377 Browser Synthetic');
   await page.getByPlaceholder('you@example.com').fill('browser@example.invalid');
   const started=page.waitForResponse(r=>r.url()===base+'/api/sessions'&&r.request().method()==='POST');
@@ -50,6 +52,8 @@ const replies={6:'Adults aged 25 to 40 buying candles for their homes.',8:'Teste
    if(i===8){
     const expected=view.prompt;
     await page.reload({waitUntil:'networkidle'});
+    // E399 requires explicit entry after reload; Get started does not resume or create a session.
+    await page.getByRole('button',{name:/^Get started/}).click();
     const resuming=page.waitForResponse(r=>r.url().endsWith('/sessions/current')&&r.request().method()==='GET');
     await page.getByRole('button',{name:/Resume saved interview/}).click();
     view=(await (await resuming).json()).view;assert.deepEqual(view.prompt,expected);
