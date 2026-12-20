@@ -2,6 +2,7 @@ import { sql, transaction } from "./db.js";
 import { retrieveCoreRecords, type CoreRecord } from "./imprint-core.js";
 import { importArchiveEntries, type ArchiveEntry } from "./imprint-archive.js";
 import { verifyArchiveSourceBytes } from "./imprint-source-integrity.js";
+import { queryBrandMemory, type MemoryHit, type MemoryQuery } from "./imprint-memory-query.js";
 
 /**
  * E411 internal persistence. Trusted server callers must authorize brandId
@@ -61,4 +62,14 @@ export async function readBrandCoreMemory(authorizedBrandId: string): Promise<Co
     supersedes:row.supersedes ?? undefined,text:row.body,
   }));
   return retrieveCoreRecords(records,authorizedBrandId);
+}
+
+/** Query persisted brand records through the same strict in-memory filters. */
+export async function searchPersistedBrandMemory(query: MemoryQuery): Promise<MemoryHit[]> {
+  const records = await readBrandCoreMemory(query.brandId);
+  // Global methods are deliberately not retrieved by this tenant-only store.
+  if (query.includeGlobalMethods) {
+    throw new Error("Global methodology requires a separately authorized review");
+  }
+  return queryBrandMemory(records, query);
 }
