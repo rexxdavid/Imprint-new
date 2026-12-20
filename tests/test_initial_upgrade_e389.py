@@ -97,6 +97,11 @@ class Offline(unittest.TestCase):
   import inspect
   code=inspect.getsource(m.Upgrade.restore)
   self.assertIn("self.pg",code);self.assertNotIn('imprint-test-db',code)
+ def test_driver_is_separate_from_application(self):
+  import inspect
+  s=inspect.getsource(m.Upgrade.scratch_app)
+  self.assertIn("'--entrypoint','node'",s);self.assertIn('IMPRINT_SYNTHETIC_BASE=http://',s)
+  self.assertNotIn("run('docker','exec','-i',cid,'node'",s)
  def test_no_wildcard_cleanup(self):
   txt=(ROOT/'deploy/initial-upgrade-e389.py').read_text()
   for bad in ["'prune'","'--force'","'--volumes'","'system','prune'"]:self.assertNotIn(bad,txt)

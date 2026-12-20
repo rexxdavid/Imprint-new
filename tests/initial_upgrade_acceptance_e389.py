@@ -14,6 +14,15 @@ def diagnostic_run(*args,**kwargs):
   print(json.dumps({'fixture_command_exit':p.returncode,'synthetic_stderr':(p.stderr or b'').decode(errors='replace')[-1500:]}),flush=True)
  return p
 subprocess.run=diagnostic_run
+ORIGINAL_REMOVE=m.Upgrade.remove_scratch_container
+
+def fixture_remove(self,cid):
+ meta=m.inspect('container',cid)
+ if meta['State'].get('OOMKilled') or not meta['State']['Running']:
+  logs=ORIGINAL_RUN(['docker','logs','--tail','40',cid],capture_output=True)
+  print(json.dumps({'synthetic_app_state':meta['State'],'synthetic_app_log':(logs.stdout+logs.stderr).decode(errors='replace')[-3000:]}),flush=True)
+ return ORIGINAL_REMOVE(self,cid)
+m.Upgrade.remove_scratch_container=fixture_remove
 
 def run(*args,data=None,timeout=240):
  p=subprocess.run(args,input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)
