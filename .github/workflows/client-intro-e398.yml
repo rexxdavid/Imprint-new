@@ -1,0 +1,66 @@
+name: IMPRINT E398 client intro validation
+on:
+  push:
+    branches: [feature/client-intro-e398]
+permissions:
+  contents: read
+jobs:
+  snapshot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Preserve exact application sources for UI review
+        run: git archive --format=tar.gz -o ui-source.tar.gz HEAD app components src tests scripts migrations package.json package-lock.json tsconfig.json next-env.d.ts next.config.ts .github
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-e398-source-${{ github.sha }}
+          path: ui-source.tar.gz
+          retention-days: 14
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      IMPRINT_ENABLE_CLIENT_AI: '0'
+      IMPRINT_REALTIME_SEMANTIC: '0'
+      IMPRINT_SEMANTIC_PROVIDER_CLEARED: '0'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Detect UI implementation
+        id: ui
+        run: |
+          if [ -f scripts/intro-browser-e398.cjs ]; then echo "ready=true" >> "$GITHUB_OUTPUT"; else echo "ready=false" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: steps.ui.outputs.ready == 'true'
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install and validate application
+        if: steps.ui.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          npm ci --onnxruntime-node-install-cuda=skip
+          npm test 2>&1 | tee evidence/tests.txt
+          npx tsc --noEmit 2>&1 | tee evidence/typecheck.txt
+          npm run build 2>&1 | tee evidence/build.txt
+      - name: Real-browser UI and interaction tests
+        if: steps.ui.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/imprint-e398-browser --no-save --package-lock=false playwright@1.57.0
+          /tmp/imprint-e398-browser/node_modules/.bin/playwright install --with-deps chromium
+          npm run start -- --hostname 127.0.0.1 > /tmp/imprint-e398-server.log 2>&1 &
+          for i in {1..60}; do curl -fsS http://127.0.0.1:3000/ >/dev/null && break; sleep 1; done
+          PLAYWRIGHT_MODULE=/tmp/imprint-e398-browser/node_modules/playwright IMPRINT_ACCEPTANCE_SYNTHETIC=1 node scripts/intro-browser-e398.cjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && steps.ui.outputs.ready == 'true'
+        with:
+          name: imprint-e398-ui-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 30
