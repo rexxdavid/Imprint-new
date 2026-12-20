@@ -5,6 +5,7 @@ import "./admin.css";
 import {ConsolidatedReview,type ReviewSection} from "./ConsolidatedReview";
 import {AdminContinuation} from "./AdminContinuation";
 import { ImprintMark } from "./ImprintMark";
+import { publicClientLink } from "../src/lib/public-client-links";
 
 type SessionRow = { id:string; name:string; email:string; startedAt:string; updatedAt?:string; completedAt:string|null; phase:string; progress:number; total?:number; linkLabel:string; extractionSource?:string; llmError?:string };
 type Asset = {label:string; exists:boolean; approved:boolean; disposition:string|null; detail:string};
@@ -63,7 +64,7 @@ export function AdminApp(){
   const [diagnostic,setDiagnostic]=useState<Diagnostic|null>(null),[config,setConfig]=useState<{llm:boolean;adminConfigured:boolean}|null>(null);
   const [page,setPage]=useState<Page>("interviews"),[tab,setTab]=useState<Tab>("overview");
   const [detail,setDetail]=useState<Detail|null>(null),[search,setSearch]=useState(""),[filter,setFilter]=useState("all"),[label,setLabel]=useState("");
-  const [origin,setOrigin]=useState(""),[copiedUrl,setCopiedUrl]=useState("");
+  const [copiedUrl,setCopiedUrl]=useState("");
   const operation=useRef(0);
   const screenStart=useRef<HTMLDivElement>(null);
   const screenKey=authed?page+":"+(detail?.session.id||""):"login";
@@ -76,7 +77,7 @@ export function AdminApp(){
   }
   function applyData(data:Awaited<ReturnType<typeof loadData>>){setSessions(data.sessions);setLinks(data.links);setDiagnostic(data.diagnostic);setConfig(data.config)}
   useEffect(()=>{
-    let active=true;setOrigin(window.location.origin);
+    let active=true;
     loadData().then(data=>{if(active){applyData(data);setAuthed(true)}}).catch(err=>{if(active&&!(err instanceof AdminError&&err.status===401))setError("Unable to open the studio. "+(err instanceof Error?err.message:"Try again."))}).finally(()=>{if(active)setChecking(false)});
     return()=>{active=false};
   },[]);
@@ -87,7 +88,7 @@ export function AdminApp(){
   function refresh(){void run(async()=>{applyData(await loadData());if(detail)setDetail(await adminFetch("/api/admin/sessions/"+encodeURIComponent(detail.session.id)));setNotice("Workspace refreshed.")})}
   function logout(){void run(async()=>{await adminFetch("/api/admin/logout","POST",{});clearSession();setError("")})}
   async function copy(value:string,message:string){try{await navigator.clipboard.writeText(value);setNotice(message)}catch{setError("Clipboard unavailable. Select and copy the text manually.")}}
-  function linkUrl(link:ClientLink){return origin+(link.path||"/i/"+link.code)}
+  function linkUrl(link:ClientLink){return publicClientLink(link.path||"/i/"+link.code)}
   function makeRepeat(id:string){void run(async()=>{const data=await adminFetch("/api/admin/sessions/"+encodeURIComponent(id)+"/repeat","POST",{});setLinks(current=>[data.link,...current]);setCopiedUrl(linkUrl(data.link));setPage("links");setDetail(null);setNotice("Fresh linked invitation created; original interview preserved.")})}
   function makeLink(event:FormEvent){event.preventDefault();void run(async()=>{const data=await adminFetch("/api/admin/links","POST",{label:label.trim()});setLinks(current=>[data.link,...current]);setLabel("");setCopiedUrl(linkUrl(data.link));setNotice("Single-interview invitation created. An interview will appear when the client starts.")})}
   function download(kind:"json"|"txt"){if(!detail)return;void run(async()=>{const response=await fetch("/api/admin/sessions/"+encodeURIComponent(detail.session.id)+"/export?format="+kind,{credentials:"include",cache:"no-store"});if(!response.ok)throw new AdminError("Export failed. Try again.",response.status);const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="IMPRINT_"+detail.session.id+"."+kind;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);setNotice("Download started.")})}
