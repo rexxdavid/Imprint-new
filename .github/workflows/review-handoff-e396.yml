@@ -1,0 +1,41 @@
+name: IMPRINT E396 discovery review handoff
+on:
+  push:
+    branches: ['feature/review-handoff-e396']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      IMPRINT_ENABLE_CLIENT_AI: '0'
+      IMPRINT_REALTIME_SEMANTIC: '0'
+      IMPRINT_SEMANTIC_PROVIDER_CLEARED: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --onnxruntime-node-install-cuda=skip
+      - name: Full existing and new test suite
+        run: |
+          mkdir -p evidence
+          set -o pipefail
+          npm test 2>&1 | tee evidence/review-suite.txt
+      - name: Typecheck and production build
+        run: |
+          set -o pipefail
+          npx tsc --noEmit 2>&1 | tee evidence/review-typecheck.txt
+          npm run build 2>&1 | tee evidence/review-build.txt
+      - name: Preserve synthetic test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-review-handoff-e396-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 14

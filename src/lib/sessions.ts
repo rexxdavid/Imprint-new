@@ -6,6 +6,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { derive, type Coverage, type Derived, type Followup, type Mode, type SavedAnswer } from "./adapt";
 import { sql, transaction } from "./db";
 import { buildExport, buildText } from "./export";
+import {buildReviewHandoff} from "./review-handoff";
 import { asVisitor, sha256, type Visitor } from "./http";
 import { assessLiveDecision } from "./llm";
 import {answerWorkKey,enqueueAnalysis,readAnalysisWork,claimAnalysis,finishAnalysis} from "./analysis-work";
@@ -434,6 +435,7 @@ export async function exportForToken(token: string) {
   record.discovery_final = await finalDiscoveryAssessment(row.id);
   record.discovery_continuation = await continuationRecord(row.id);
   record.consolidated_review_status = "unapproved evidence; consultant review required";
+  record.discovery_review_handoff = buildReviewHandoff(record);
   return { record, text: buildText(record) };
 }
 
@@ -513,6 +515,7 @@ export async function adminSession(id: string) {
   record.discovery_final = await finalDiscoveryAssessment(row.id);
   record.discovery_continuation = await continuationRecord(row.id);
   record.consolidated_review_status = "unapproved evidence; consultant review required";
+  record.discovery_review_handoff = buildReviewHandoff(record);
   return {
     session: {
       id: row.id,
