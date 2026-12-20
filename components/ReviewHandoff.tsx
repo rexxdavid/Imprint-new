@@ -1,3 +1,4 @@
+import * as React from "react";
 import type {ReviewHandoff as Packet} from "../src/lib/review-handoff";
 
 export function ReviewHandoff({packet}: {packet?: Packet}) {
