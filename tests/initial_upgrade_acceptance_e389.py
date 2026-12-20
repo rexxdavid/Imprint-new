@@ -6,6 +6,14 @@ assert os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('IMPRINT_E389
 assert os.geteuid()==0
 spec=importlib.util.spec_from_file_location('upgrade',ROOT/'deploy/initial-upgrade-e389.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 PROOFS=[]
+ORIGINAL_RUN=subprocess.run
+
+def diagnostic_run(*args,**kwargs):
+ p=ORIGINAL_RUN(*args,**kwargs)
+ if p.returncode and kwargs.get('stderr')==subprocess.PIPE:
+  print(json.dumps({'fixture_command_exit':p.returncode,'synthetic_stderr':(p.stderr or b'').decode(errors='replace')[-1500:]}),flush=True)
+ return p
+subprocess.run=diagnostic_run
 
 def run(*args,data=None,timeout=240):
  p=subprocess.run(args,input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)

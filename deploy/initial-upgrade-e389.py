@@ -56,7 +56,7 @@ def run(*args, data=None, timeout=60, output=None):
     except (OSError,subprocess.SubprocessError):
         raise Blocked('command_unavailable_or_timed_out') from None
     require(p.returncode==0,'command_failed_private_output_withheld')
-    return (p.stdout or b'').decode() if output is None else ''
+    return (p.stdout or b'').decode().strip() if output is None else ''
 
 def inspect(kind,name): return json.loads(run('docker',kind,'inspect',name))[0]
 def blob(data): return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
@@ -282,7 +282,10 @@ class Upgrade:
               '--exit-on-error','--single-transaction','--no-owner','--no-privileges'],stdin=source,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=240)
         require(p.returncode==0,'isolated_backup_restore_failed')
     def guard_sql(self,query,expected,code):
-        return "DO $e389$ BEGIN IF ("+query+") IS DISTINCT FROM "+literal(expected)+" THEN RAISE EXCEPTION '"+code+"'; END IF; END $e389$;"
+        require(re.fullmatch(r'E389_[A-Z_]+',code), 'invalid_guard_code')
+        tag='$e389_'+hashlib.sha256((query+'\0'+expected).encode()).hexdigest()+'$'
+        require(tag not in query and tag not in expected, 'guard_delimiter_collision')
+        return "DO "+tag+" BEGIN IF ("+query+") IS DISTINCT FROM "+literal(expected)+" THEN RAISE EXCEPTION '"+code+"'; END IF; END "+tag+";"
     def fingerprint_sql(self,container,dbname):
         out={}
         for tab in self.tables(container,dbname):

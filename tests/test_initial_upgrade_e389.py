@@ -29,6 +29,9 @@ class Offline(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    p=pathlib.Path(d)/'a';m.private_json(p,{'x':'secret'});self.assertEqual(p.stat().st_mode&0o777,0o600)
    with self.assertRaises(FileExistsError):m.private_json(p,{})
+ def test_docker_identifier_output_is_trimmed(self):
+  with patch.object(subprocess,'run',return_value=Mock(returncode=0,stdout=b'volume-id\n',stderr=b'')):
+   self.assertEqual(m.run('docker','volume','create','fixture'),'volume-id')
  def test_redacted_subprocess(self):
   with patch.object(subprocess,'run',return_value=Mock(returncode=1,stdout=b'secret',stderr=b'password')),self.assertRaises(m.Blocked) as c:m.run('false','password')
   self.assertNotIn('password',str(c.exception));self.assertNotIn('secret',str(c.exception))
@@ -48,6 +51,11 @@ class Offline(unittest.TestCase):
   with self.assertRaises(m.Blocked):u.restore(None,'imprint_test')
  def test_guard_sql_escapes_values(self):
   u=m.Upgrade();self.assertIn("'a''b'",u.guard_sql('SELECT value',"a'b",'E389_CODE'))
+ def test_guard_delimiter_cannot_be_closed_by_schema_text(self):
+  u=m.Upgrade();text=u.guard_sql('SELECT value',"$e389$ ; secret",'E389_TEST')
+  delimiter=text.split(' ')[1];self.assertNotEqual(delimiter,'$e389$');self.assertEqual(text.count(delimiter),2)
+ def test_guard_code_is_not_executable_input(self):
+  with self.assertRaises(m.Blocked):m.Upgrade().guard_sql('SELECT 1','1',"bad';DROP TABLE answers")
  def test_migration_sql_not_forged_ledger_only(self):
   out=m.migration_sql({'x.sql':'CREATE TABLE x(id int);'},['x.sql'])
   self.assertIn('CREATE TABLE x',out);self.assertIn('INSERT INTO public.schema_migrations',out)
