@@ -1,7 +1,7 @@
 name: IMPRINT isolated CI
 on:
   push:
-    branches: ['staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210', 'feature/integrated-discovery-e229', 'qa/release-completion-e380']
+    branches: ['staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210', 'feature/integrated-discovery-e229', 'feature/core-foundation-e408', 'qa/release-completion-e380']
   pull_request:
     branches: [main, 'feature/discovery-followup-v210']
   workflow_dispatch:
@@ -27,6 +27,16 @@ jobs:
       - run: npm test
       - run: npx tsc --noEmit
       - run: npm run build
+      - name: Build and smoke-test private offline Core acceptance runner
+        run: node scripts/package-core-private-acceptance.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-core-private-acceptance-${{ github.sha }}
+          path: |
+            evidence/core-private-acceptance.tgz
+            evidence/core-private-acceptance-build.json
+          retention-days: 14
+          if-no-files-found: error
   postgres-migration:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -77,3 +87,7 @@ jobs:
             console.log('Verified migration ledger and discovery tables on disposable PostgreSQL');
           }finally{await client.end();}
           JS
+      - name: Verify atomic Core batches on disposable PostgreSQL
+        run: |
+          node --input-type=module -e "import assert from 'node:assert/strict'; const u=new URL(process.env.DATABASE_URL); assert.equal(u.hostname,'127.0.0.1'); assert.equal(u.pathname,'/imprint_test');"
+          NODE_ENV=production npx tsx --test tests/imprint-memory-batch.test.ts

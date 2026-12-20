@@ -1,0 +1,72 @@
+{
+  "revision": "E421",
+  "source_filename": "Imprint_Studio_Training_Addendum_V220.md",
+  "source_sha256": "d45a2dfa72df9b77cab74545739c5dcb50f7268f2c70bb2fd9ce1dcbe16c7721",
+  "source_size_bytes": 564439,
+  "entries": [
+    {
+      "id": "chop-yard-v107-rejected-feedback",
+      "sourceId": "studio-training-v220",
+      "sourceSha256": "d45a2dfa72df9b77cab74545739c5dcb50f7268f2c70bb2fd9ce1dcbe16c7721",
+      "revision": "v107",
+      "kind": "feedback",
+      "scope": "brand",
+      "brandId": "chop-yard",
+      "text": "you went off the design like the other story the header is too big the poll looks tight i dont even think there shoild be a poll in the image because it is supposed to be clickable this is 6",
+      "status": "rejected"
+    },
+    {
+      "id": "chop-yard-v104-approved-story",
+      "sourceId": "studio-training-v220",
+      "sourceSha256": "d45a2dfa72df9b77cab74545739c5dcb50f7268f2c70bb2fd9ce1dcbe16c7721",
+      "revision": "v104",
+      "kind": "feedback",
+      "scope": "brand",
+      "brandId": "chop-yard",
+      "text": "| V104 | One lunch. Two contenders. | **10/10, approved** | Two meals photographed in one cohesive scene; clear native poll and original identity. |",
+      "status": "approved",
+      "approvalEvidenceId": "studio-training-v220-review-table-v104"
+    },
+    {
+      "id": "chop-yard-v106-approved-story",
+      "sourceId": "studio-training-v220",
+      "sourceSha256": "d45a2dfa72df9b77cab74545739c5dcb50f7268f2c70bb2fd9ce1dcbe16c7721",
+      "revision": "v106",
+      "kind": "feedback",
+      "scope": "brand",
+      "brandId": "chop-yard",
+      "text": "| V106 | Ofada is calling. | **10/10, approved** | Raised spoon makes food part of the idea, not just product display; integrated photo, clear price, native shopping link. |",
+      "status": "approved",
+      "approvalEvidenceId": "studio-training-v220-review-table-v106"
+    },
+    {
+      "id": "orange-room-v214-proposed-brief",
+      "sourceId": "studio-training-v220",
+      "sourceSha256": "d45a2dfa72df9b77cab74545739c5dcb50f7268f2c70bb2fd9ce1dcbe16c7721",
+      "revision": "v214",
+      "kind": "brief",
+      "scope": "brand",
+      "brandId": "orange-room",
+      "text": "Target brand remains The Orange Room, emotional relationship to home fragrance and atmosphere; use original brand wordmark, established colour/typographic roles, no compulsory signature mask.",
+      "status": "proposed"
+    },
+    {
+      "id": "rova-v137-selected-direction",
+      "sourceId": "studio-training-v220",
+      "sourceSha256": "d45a2dfa72df9b77cab74545739c5dcb50f7268f2c70bb2fd9ce1dcbe16c7721",
+      "revision": "v137",
+      "kind": "feedback",
+      "scope": "brand",
+      "brandId": "rova",
+      "text": "Rova In Good Hands mood and Delivery Trail V137 selected. Handoff V132 10/10 preserved but not selected; Parcel Stack V138 8/10 archived.",
+      "status": "proposed"
+    }
+  ],
+  "notes": [
+    "Exact review-table excerpts in original V220 source; approval evidence IDs locate those source entries, not independent signed client receipts.",
+    "V107 rejection retained verbatim.",
+    "No production import or live approval performed.",
+    "The Orange Room V214 is a source-backed proposed brief, NOT an approved visual identity or approved output.",
+    "Rova selection is evidenced in V220; status proposed because selection is not automatically final approval of an identity or asset."
+  ]
+}
