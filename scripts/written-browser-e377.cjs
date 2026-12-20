@@ -52,6 +52,8 @@ const replies={6:'Adults aged 25 to 40 buying candles for their homes.',8:'Teste
    if(i===8){
     const expected=view.prompt;
     await page.reload({waitUntil:'networkidle'});
+    // E399 requires explicit entry after reload; Get started does not resume or create a session.
+    await page.getByRole('button',{name:/^Get started/}).click();
     const resuming=page.waitForResponse(r=>r.url().endsWith('/sessions/current')&&r.request().method()==='GET');
     await page.getByRole('button',{name:/Resume saved interview/}).click();
     view=(await (await resuming).json()).view;assert.deepEqual(view.prompt,expected);
