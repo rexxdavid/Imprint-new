@@ -1,0 +1,106 @@
+name: IMPRINT installed controller status
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/installed-controller-status-e383.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: imprint-qa-deployment
+  cancel-in-progress: false
+jobs:
+  status:
+    runs-on: ubuntu-24.04
+    environment: imprint-qa
+    timeout-minutes: 5
+    env:
+      QA_SSH_KEY: ${{ secrets.QA_SSH_KEY }}
+      QA_KNOWN_HOSTS: ${{ secrets.QA_KNOWN_HOSTS }}
+      QA_SSH_TARGET: ${{ vars.QA_SSH_TARGET }}
+    steps:
+      - name: Verify installed controllers without requesting a release
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p evidence
+          [[ "$QA_SSH_TARGET" =~ ^imprint-deploy@[a-zA-Z0-9.-]+$ ]]
+          test -n "$QA_SSH_KEY" && test -n "$QA_KNOWN_HOSTS"
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          printf '%s\n' "$QA_SSH_KEY" > "$dir/key"
+          printf '%s\n' "$QA_KNOWN_HOSTS" > "$dir/known_hosts"
+          ssh-keygen -y -P '' -f "$dir/key" >/dev/null 2>&1
+          opts=(-T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes
+                -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts"
+                -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20
+                -o ClearAllForwardings=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=2)
+          for command in status client-status; do
+            rc=0
+            timeout 80 ssh "${opts[@]}" "$QA_SSH_TARGET" "$command" > "$dir/$command.out" 2> "$dir/$command.err" || rc=$?
+            python3 - "$dir" "$command" "$rc" <<'PY_RECEIPT'
+          import json, pathlib, re, sys
+          folder, command, code = pathlib.Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+          out = {"command": command, "exit_code": code, "receipt_verified": False}
+          expected = {"status": ("status", "E380-QA"), "client-status": ("client_status", "E380-CLIENT")}
+          event, broker = expected[command]
+          try:
+              raw = (folder / (command + ".out")).read_bytes()
+              if code != 0 or len(raw) > 16384:
+                  raise ValueError("No bounded successful receipt")
+              rows = [json.loads(line) for line in raw.decode().splitlines() if line.strip()]
+              if len(rows) != 1 or not isinstance(rows[0], dict):
+                  raise ValueError("Unexpected receipt")
+              row = rows[0]
+              if row.get("event") != event or row.get("broker") != broker:
+                  raise ValueError("Unexpected controller")
+              if type(row.get("enabled")) is not bool:
+                  raise ValueError("Missing policy state")
+              image, image_id = row.get("active_image"), row.get("image_id")
+              if not isinstance(image, str) or not re.fullmatch(r"imprint-staging:[a-f0-9]{40}", image):
+                  raise ValueError("Invalid release identity")
+              if not isinstance(image_id, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
+                  raise ValueError("Invalid image identity")
+              if type(row.get("free_bytes")) is not int or row["free_bytes"] < 0:
+                  raise ValueError("Invalid capacity")
+              stamp = row.get("at")
+              if not isinstance(stamp, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", stamp):
+                  raise ValueError("Invalid time")
+              keys = ("at", "event", "broker", "enabled", "active_image", "image_id", "free_bytes")
+              safe = {key: row[key] for key in keys}
+              if command == "client-status":
+                  for key in ("policy_configured", "public_healthy"):
+                      if type(row.get(key)) is not bool:
+                          raise ValueError("Missing client check")
+                      safe[key] = row[key]
+                  if row.get("scope") != "client-runtime":
+                      raise ValueError("Wrong scope")
+                  safe["scope"] = "client-runtime"
+              out.update(receipt_verified=True, receipt=safe)
+          except (OSError, ValueError, TypeError, UnicodeError):
+              out["classification"] = "status_unavailable_or_invalid"
+          pathlib.Path("evidence", command + ".json").write_text(json.dumps(out, sort_keys=True) + "\n")
+          print(json.dumps(out, sort_keys=True))
+          PY_RECEIPT
+          done
+          python3 - <<'PY_RESULT'
+          import json, os
+          results = [json.load(open("evidence/" + name + ".json")) for name in ("status", "client-status")]
+          ok = all(row["receipt_verified"] for row in results)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("## Read-only controller connection check\n")
+              f.write("Both remote receipts verified: " + str(ok) + "\n")
+              f.write("No release, enablement, migration, configuration change or provider call requested.\n")
+              f.write("Controllers may append their normal status audit records.\n")
+          if not ok:
+              raise SystemExit(1)
+          PY_RESULT
+      - name: Retain allowlisted non-secret status receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-installed-status-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 90
+          if-no-files-found: error
