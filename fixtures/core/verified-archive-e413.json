@@ -1,5 +1,5 @@
 {
-  "revision": "E413",
+  "revision": "E418",
   "source_filename": "Imprint_Studio_Training_Addendum_V220.md",
   "source_sha256": "d45a2dfa72df9b77cab74545739c5dcb50f7268f2c70bb2fd9ce1dcbe16c7721",
   "source_size_bytes": 564439,
@@ -14,11 +14,35 @@
       "brandId": "chop-yard",
       "text": "you went off the design like the other story the header is too big the poll looks tight i dont even think there shoild be a poll in the image because it is supposed to be clickable this is 6",
       "status": "rejected"
+    },
+    {
+      "id": "chop-yard-v104-approved-story",
+      "sourceId": "studio-training-v220",
+      "sourceSha256": "d45a2dfa72df9b77cab74545739c5dcb50f7268f2c70bb2fd9ce1dcbe16c7721",
+      "revision": "v104",
+      "kind": "feedback",
+      "scope": "brand",
+      "brandId": "chop-yard",
+      "text": "| V104 | One lunch. Two contenders. | **10/10, approved** | Two meals photographed in one cohesive scene; clear native poll and original identity. |",
+      "status": "approved",
+      "approvalEvidenceId": "studio-training-v220-review-table-v104"
+    },
+    {
+      "id": "chop-yard-v106-approved-story",
+      "sourceId": "studio-training-v220",
+      "sourceSha256": "d45a2dfa72df9b77cab74545739c5dcb50f7268f2c70bb2fd9ce1dcbe16c7721",
+      "revision": "v106",
+      "kind": "feedback",
+      "scope": "brand",
+      "brandId": "chop-yard",
+      "text": "| V106 | Ofada is calling. | **10/10, approved** | Raised spoon makes food part of the idea, not just product display; integrated photo, clear price, native shopping link. |",
+      "status": "approved",
+      "approvalEvidenceId": "studio-training-v220-review-table-v106"
     }
   ],
   "notes": [
-    "Verbatim user feedback located once in original source bytes.",
-    "No approval is asserted or inferred.",
-    "Offline verified candidate manifest; not imported to live database."
+    "Exact review-table excerpts in original V220 source; approval evidence IDs locate those source entries, not independent signed client receipts.",
+    "V107 rejection retained verbatim.",
+    "No production import or live approval performed."
   ]
 }
