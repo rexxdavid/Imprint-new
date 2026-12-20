@@ -16,6 +16,10 @@ export async function appendVerifiedArchiveMemory(
   if (!verifyArchiveSourceBytes(originalSourceBytes, entry.sourceSha256)) {
     throw new Error("Core source bytes failed SHA-256 verification");
   }
+  const sourceText = new TextDecoder("utf-8", { fatal: true }).decode(originalSourceBytes);
+  if (!sourceText.includes(entry.text)) {
+    throw new Error("Core excerpt not found in verified source bytes");
+  }
   if (entry.scope !== "brand" || entry.brandId !== authorizedBrandId) {
     throw new Error("Core memory brand authorization mismatch");
   }
