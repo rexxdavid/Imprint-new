@@ -9,7 +9,7 @@ const sha=createHash("sha256").update(source).digest("hex");
 function fixture(brandId:string,id:string):ArchiveEntry {
   return {id,sourceId:"synthetic-e411",sourceSha256:sha,revision:"v1",
     scope:"brand",brandId,kind:"feedback",status:"rejected",
-    text:"Synthetic rejected output: preserve feedback"};
+    text:"IMPRINT E411 synthetic archive source"};
 }
 test("verified records persist, survive read, and remain tenant-isolated",async()=>{
   const brandA="test-a-"+randomUUID();
@@ -52,4 +52,12 @@ test("persisted memory query returns original provenance and enforces brand boun
  assert.equal(hits.find(x=>x.record.id===id)?.evidence.sourceSha256,sha);
  assert.equal((await searchPersistedBrandMemory({brandId:other})).some(x=>x.record.id===id),false);
  await assert.rejects(searchPersistedBrandMemory({brandId:brand,includeGlobalMethods:true}),/separately authorized/);
+});
+
+test("fabricated excerpt is rejected even when source hash matches",async()=>{
+ const brand="test-"+randomUUID(),id="record-"+randomUUID();
+ await assert.rejects(
+  appendVerifiedArchiveMemory({...fixture(brand,id),text:"invented approval"},source,brand),
+  /excerpt not found/
+ );
 });
