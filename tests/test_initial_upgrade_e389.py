@@ -1,0 +1,88 @@
+import importlib.util,pathlib,unittest,tempfile,json,subprocess,copy
+from unittest.mock import patch,Mock
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+s=importlib.util.spec_from_file_location('initial',ROOT/'deploy/initial-upgrade-e389.py')
+m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+class Offline(unittest.TestCase):
+ def test_only_pinned_image(self):
+  self.assertEqual(m.TARGET_SHA,'a42801a357025254f4ec743450cc612367676c19');self.assertRegex(m.TARGET_IMAGE,r'^sha256:[a-f0-9]{64}$')
+ def test_migration_set(self):
+  self.assertEqual(len(m.MIGRATION_BLOBS),16)
+  for i,n in enumerate(m.MIGRATION_BLOBS,1):self.assertTrue(n.startswith(f'{i:03d}_'));self.assertRegex(m.MIGRATION_BLOBS[n],r'^[a-f0-9]{40}$')
+ def test_valid_ident(self):self.assertEqual(m.ident('imprint_qa'),'"imprint_qa"')
+ def test_reject_ident(self):
+  for val in ['x;drop table answers','a.b','UPPER','',None,'a'*64]:
+   with self.subTest(val=val),self.assertRaises(m.Blocked):m.ident(val)
+ def test_literal(self):self.assertEqual(m.literal("O'Brien"),"'O''Brien'")
+ def test_blob(self):self.assertEqual(m.blob(b'hello\n'),'ce013625030ba8dba906f756967f9e9ca394464a')
+ def test_disabled_absent(self):
+  with tempfile.TemporaryDirectory() as d,patch.object(m,'QA_POLICY',pathlib.Path(d)/'qa'),patch.object(m,'CLIENT_POLICY',pathlib.Path(d)/'client'):m.disabled()
+ def test_present_policy_blocks(self):
+  with tempfile.TemporaryDirectory() as d:
+   q=pathlib.Path(d)/'qa';q.write_text('qa-only')
+   with patch.object(m,'QA_POLICY',q),self.assertRaises(m.Blocked):m.disabled()
+ def test_dangling_policy_blocks(self):
+  with tempfile.TemporaryDirectory() as d:
+   q=pathlib.Path(d)/'qa';q.symlink_to(pathlib.Path(d)/'missing')
+   with patch.object(m,'QA_POLICY',q),self.assertRaises(m.Blocked):m.disabled()
+ def test_private_json_no_overwrite(self):
+  with tempfile.TemporaryDirectory() as d:
+   p=pathlib.Path(d)/'a';m.private_json(p,{'x':'secret'});self.assertEqual(p.stat().st_mode&0o777,0o600)
+   with self.assertRaises(FileExistsError):m.private_json(p,{})
+ def test_redacted_subprocess(self):
+  with patch.object(subprocess,'run',return_value=Mock(returncode=1,stdout=b'secret',stderr=b'password')),self.assertRaises(m.Blocked) as c:m.run('false','password')
+  self.assertNotIn('password',str(c.exception));self.assertNotIn('secret',str(c.exception))
+ def test_redacted_timeout(self):
+  with patch.object(subprocess,'run',side_effect=subprocess.TimeoutExpired('secret',1)),self.assertRaises(m.Blocked) as c:m.run('bad')
+  self.assertNotIn('secret',str(c.exception))
+ def test_space_bound(self):
+  u=m.Upgrade()
+  with patch.object(m.shutil,'disk_usage',return_value=Mock(free=m.RESERVE+9)):
+   u.space(9)
+   with self.assertRaises(m.Blocked):u.space(10)
+ def test_restore_isolated_only(self):
+  u=m.Upgrade();u.pg='imprint-test-db'
+  with self.assertRaises(m.Blocked):u.restore(None,'imprint_test')
+ def test_restore_live_database_refused(self):
+  u=m.Upgrade();u.pg=u.runid+'_pg'
+  with self.assertRaises(m.Blocked):u.restore(None,'imprint_test')
+ def test_guard_sql_escapes_values(self):
+  u=m.Upgrade();self.assertIn("'a''b'",u.guard_sql('SELECT value',"a'b",'E389_CODE'))
+ def test_migration_sql_not_forged_ledger_only(self):
+  out=m.migration_sql({'x.sql':'CREATE TABLE x(id int);'},['x.sql'])
+  self.assertIn('CREATE TABLE x',out);self.assertIn('INSERT INTO public.schema_migrations',out)
+ def test_order_qa_then_client(self):
+  u=m.Upgrade();events=[]
+  for name in ['preflight','read_migrations','create_scratch','cleanup_scratch','final_checks']:setattr(u,name,lambda n=name:events.append(n))
+  u.scratch_app=lambda *a:events.append('synthetic');u.emit=lambda *a,**kw:None
+  def role(x):events.append(x);u.done.append(x)
+  u.role=role
+  with patch.object(m.shutil,'disk_usage',return_value=Mock(free=9*m.GIB)):u.execute()
+  self.assertLess(events.index('synthetic'),events.index('qa'));self.assertLess(events.index('qa'),events.index('test'))
+ def test_qa_failure_does_not_touch_client(self):
+  u=m.Upgrade();calls=[]
+  for name in ['preflight','read_migrations','create_scratch']:setattr(u,name,lambda:None)
+  u.scratch_app=lambda *a:None
+  def role(x):calls.append(x);raise m.Blocked('qa-failed')
+  u.role=role
+  with self.assertRaises(m.Blocked):u.execute()
+  self.assertEqual(calls,['qa'])
+ def test_unverified_qa_cannot_fallthrough(self):
+  u=m.Upgrade();calls=[]
+  for name in ['preflight','read_migrations','create_scratch']:setattr(u,name,lambda:None)
+  u.scratch_app=lambda *a:None;u.role=lambda x:calls.append(x)
+  with self.assertRaises(m.Blocked):u.execute()
+  self.assertEqual(calls,['qa'])
+ def test_full_written_runner_is_not_faked_GITHUB_ACTIONS(self):
+  self.assertNotIn("process.env.GITHUB_ACTIONS",m.SYNTHETIC_JS)
+  self.assertIn('IMPRINT_UPGRADE_SYNTHETIC',m.SYNTHETIC_JS)
+  self.assertIn("mainSeen.size,20",m.SYNTHETIC_JS)
+ def test_live_restore_command_not_present(self):
+  import inspect
+  code=inspect.getsource(m.Upgrade.restore)
+  self.assertIn("self.pg",code);self.assertNotIn('imprint-test-db',code)
+ def test_no_wildcard_cleanup(self):
+  txt=(ROOT/'deploy/initial-upgrade-e389.py').read_text()
+  for bad in ["'prune'","'--force'","'--volumes'","'system','prune'"]:self.assertNotIn(bad,txt)
+ def test_source_syntax(self):compile((ROOT/'deploy/initial-upgrade-e389.py').read_text(),'initial','exec')
+if __name__=='__main__':unittest.main()

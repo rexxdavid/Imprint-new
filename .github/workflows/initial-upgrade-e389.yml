@@ -1,0 +1,38 @@
+name: IMPRINT E389 initial upgrade acceptance
+on:
+  push:
+    branches: [ops/initial-upgrade-e389]
+    paths:
+      - 'deploy/initial-upgrade-e389.py'
+      - 'tests/*initial_upgrade*e389.py'
+      - '.github/workflows/initial-upgrade-e389.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Offline safety and scope tests
+        run: python3 -I -B -m unittest discover -s tests -p 'test_initial_upgrade_e389.py' -v
+      - name: Build exact equivalent candidate runtime
+        run: docker build -f deploy/Dockerfile -t imprint-staging:a42801a357025254f4ec743450cc612367676c19 .
+      - name: Obtain pinned legacy source for compatibility test
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 94c32b9cfd90033cff4713a14e32e31b0dc789f6
+          path: legacy-fixture
+      - name: Build actual legacy client runtime
+        run: docker build -f legacy-fixture/deploy/Dockerfile -t imprint-staging:94c32b9cfd90033cff4713a14e32e31b0dc789f6 legacy-fixture
+      - name: Real isolated backup restore migration and application upgrade
+        run: sudo env GITHUB_ACTIONS=true IMPRINT_E389_FIXTURE=1 python3 -I -B tests/initial_upgrade_acceptance_e389.py
+      - name: Preserve non-secret fixture summary only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: imprint-initial-upgrade-e389-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/initial-upgrade-e389.json
+          if-no-files-found: warn
+          retention-days: 90
