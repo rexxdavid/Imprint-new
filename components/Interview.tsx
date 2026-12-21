@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import AvaConsultation from "./AvaConsultation";
+import AvaConsultation, { AvaWelcome } from "./AvaConsultation";
 import { ImprintMark } from "./ImprintMark";
 import { ClientIntro } from "./ClientIntro";
 import { DISCOVERY_ENTRY_LABEL } from "../src/lib/client-intro";
@@ -434,29 +434,9 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
       enterDiscovery();
     }} />;
   }
-  if (avaInvitation && !view && discoveryStarted) {
-    return <>
-      <header className="client-header entry-header">
-        <div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>
-        <span className="tag">Private discovery</span>
-      </header>
-      <main className="shell interview-shell client-entry-shell">
-        <section className="client-welcome client-entry-layout" aria-labelledby="ava-title">
-          <div className="client-welcome-form">
-            <button type="button" className="entry-back" onClick={backToWelcome}>← Back to welcome</button>
-            <div className="eyebrow">Brand discovery · Fictional QA only</div>
-            <h1 id="ava-title" ref={discoveryHeading} tabIndex={-1}>Meet Ava<span>.</span></h1>
-            <p className="client-intro">Tell Ava what you’re building. She’ll follow your story and turn it into a first draft of your Brand DNA.</p>
-            <div className="client-facts"><span>Up to 20 minutes</span><span>Voice or text</span><span>Saved as you go</span></div>
-            <button className="accent" data-testid="ava-start" disabled={busy} onClick={() => void (token ? resume() : begin("write"))}>
-              {token ? "Resume with Ava" : "Start with Ava"} →
-            </button>
-            <p className="client-invite-note">Use a fictional brand only. Leave out personal details and client information. Return in this browser to resume.</p>
-            <p className="status" role="status">{homeNote}</p>
-          </div>
-        </section>
-      </main>
-    </>;
+  if (avaInvitation && !view) {
+    return <AvaWelcome resume={Boolean(token)} busy={busy} notice={homeNote}
+      onStart={() => void (token ? resume() : begin("write"))} />;
   }
   if (!view && !discoveryStarted) {
     return <ClientIntro invitation={Boolean(linkCode)} onStart={enterDiscovery} />;

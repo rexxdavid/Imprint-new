@@ -109,6 +109,7 @@ jobs:
       - run: npm ci --onnxruntime-node-install-cuda=skip
       - run: cd scripts/ava-e440 && python3 -I -B test_host.py && node --test *.test.mjs
       - run: node --test scripts/ava-e441/*.test.cjs
+      - run: python3 -I -B scripts/ava-e441/test_launcher.py
       - run: npm test
       - run: npx tsc --noEmit
   speech-fixture:

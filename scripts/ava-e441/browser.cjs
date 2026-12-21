@@ -284,11 +284,18 @@ function verifyReceipts(records) {
 
     step = 'start a fictional written interview via invitation';
     await page.goto(url, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: /^Get started/ }).click();
     await ui('start').waitFor();
     check('Fictional invitation has a single entry and no identity fields or questionnaire counts',
       (await ui('start').innerText()).includes('Start with Ava') && !await page.locator('input').count()
       && !/question slots|Write with Ava|Speak with Ava/.test(await page.locator('main').innerText()));
+    check('First landing is light and legible without a legacy welcome overlay',
+      await ui('welcome').evaluate(el => {
+        const style = getComputedStyle(el);
+        const button = el.querySelector('button');
+        return style.backgroundColor === 'rgb(255, 254, 250)' && style.color === 'rgb(34, 36, 30)' &&
+          getComputedStyle(button).backgroundColor === 'rgb(214, 243, 106)' &&
+          button.checkVisibility({ opacityProperty: true }) && !document.querySelector('.imprint-intro-veil');
+      }));
     await screenshot('entry');
     await click('start');
     await open();
@@ -460,7 +467,6 @@ function verifyReceipts(records) {
       if (new URL(res.url()).pathname.startsWith('/api/') && !res.ok()) ++hands.errors;
     });
     await page.goto(await invitation(), { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: /^Get started/ }).click();
     await click('start');
     await open();
     await ui('semantic-consent').check();

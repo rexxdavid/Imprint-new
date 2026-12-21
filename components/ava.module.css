@@ -83,6 +83,13 @@
 .conversation, .privacy, .dna { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: clamp(18px, 2.6vh, 32px); }
 .conversation { width: min(100%, 640px); }
 .overline { font-size: 11px; font-weight: 680; text-transform: uppercase; letter-spacing: .15em; color: var(--ava-muted); }
+.welcome { display: grid; gap: 20px; justify-items: start; max-width: 570px; }
+.welcome h1 { font-size: clamp(45px, 5.45vw, 86px); font-weight: 680; letter-spacing: -.064em; line-height: 1.02; }
+.welcome p { font-size: clamp(17px, 1.35vw, 20px); max-width: 46ch; color: var(--ink); }
+.welcome .boundary { font-size: 14px; color: var(--muted); max-width: 56ch; border-top: 1px solid var(--line); padding-top: 18px; }
+.welcome button { display: inline-flex; gap: 36px; align-items: center; padding: 16px 25px; background: var(--accent); border-color: transparent; font-weight: 660; font-size: 17px; }
+.welcome button span { font-size: 22px; }
+.welcome button:hover:enabled { color: white; background: var(--ink); }
 .privacy { gap: 18px; }
 .privacy label { display: flex; align-items: flex-start; gap: 12px; font-size: 15px; cursor: pointer; }
 .privacy input { flex: none; width: 19px; height: 19px; margin: 2px 0; accent-color: var(--ink); cursor: pointer; }
@@ -131,13 +138,15 @@
   .bar button { padding-inline: 12px; }
   .bar .actions { gap: 2px; }
   .layout { display: grid; grid-template-columns: minmax(0, 1fr); min-height: auto; padding: 12px 0; gap: 18px; max-width: 590px; }
-  .presence { position: relative; top: auto; display: flex; justify-content: center; text-align: left; gap: 12px; }
+  .presence { position: relative; top: auto; display: flex; justify-content: center; align-items: center; text-align: left; gap: 12px; }
   .orbit { width: clamp(108px, 20svh, 204px); }
   .identity { justify-items: start; }
   .identity strong { font-size: 25px; }
   .identity span { font-size: 14px; }
   .status { margin-top: 7px; }
   .page h1 { font-size: clamp(26px, 6.7vw, 35px); }
+  .welcome { gap: 16px; }
+  .welcome h1 { font-size: clamp(41px, 11vw, 60px); }
   .conversation, .privacy { gap: 17px; }
   .privacy p, .conversation p { font-size: 15px; }
   .modes button { padding-inline: 14px; }

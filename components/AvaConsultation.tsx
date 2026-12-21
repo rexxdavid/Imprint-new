@@ -8,6 +8,37 @@ import { AvaAudio, AUDIO_LIMIT_SECONDS, type AudioPhase } from "./ava-audio";
 import { AvaSphere } from "./AvaSphere";
 import styles from "./ava.module.css";
 
+export function AvaWelcome({ resume, busy, notice, onStart }: {
+  resume: boolean; busy: boolean; notice: string; onStart: () => void;
+}) {
+  const level = useRef(0);
+  return <main className={styles.page} data-testid="ava-welcome">
+    <div className={styles.bar}>
+      <div className="imprint-brand-lockup"><ImprintMark decorative /><span className="wordmark">imprint.</span></div>
+      <span className={styles.overline}>Make your mark</span>
+    </div>
+    <div className={styles.layout}>
+      <div className={styles.presence} data-state="idle">
+        <div className={styles.orbit}><AvaSphere phase="idle" level={level} /></div>
+      </div>
+      <section className={styles.welcome} aria-labelledby="ava-title">
+        <div className={styles.overline}>Brand discovery · Fictional QA only</div>
+        <h1 id="ava-title">{resume ? "Welcome back." : "Let’s talk about your brand."}</h1>
+        <p>{resume ? "Your conversation is saved. Pick up where you left off, in voice or text." :
+          "I’m Ava, IMPRINT’s AI brand strategist. Tell me what you’re building, and we’ll shape your first Brand DNA draft together."}</p>
+        <div className={styles.actions}>
+          <button data-testid="ava-start" disabled={busy} onClick={onStart}>
+            {busy ? "Opening…" : resume ? "Resume with Ava" : "Start with Ava"} <span aria-hidden="true">↗</span>
+          </button>
+        </div>
+        <small>Voice or text · Up to 20 minutes · Saved as you go</small>
+        <p className={styles.boundary}>Use a fictional brand only. Leave out personal details and client information. Return in this browser to resume.</p>
+        {notice && <div className={styles.notice} role="status">{notice}</div>}
+      </section>
+    </div>
+  </main>;
+}
+
 type Session = {
   revision: number;
   mode: AvaMode;
@@ -113,8 +144,8 @@ function Consent({ session, voice, disabled, save, close }: {
   return (
     <section className={styles.privacy}>
       <div className={styles.overline}>Fictional QA only</div>
-      <h1>{voice ? "Before we speak" : session.semantic ? "Your privacy" : "Let’s talk about your brand."}</h1>
-      <p>Welcome to IMPRINT. I’m Ava, your AI brand strategist. Use an invented brand and fictional details only. You can skip any topic.</p>
+      <h1>{voice ? "Before we speak" : session.semantic ? "Your privacy" : "Before we begin."}</h1>
+      <p>Use an invented brand and fictional details only. You can skip any topic.</p>
       <p>IMPRINT saves your transcript and analysis. Providers may retain information for safety. Exact retention terms are still under review.</p>
       <label>
         <input type="checkbox" data-testid="ava-semantic-consent" checked={semantic}
