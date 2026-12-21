@@ -140,7 +140,7 @@ function mergeEvidence(memory: AvaMemory, turn: AvaTurn, updates: Update[]): Ava
     if (!item || old.status === "declined" || old.status === "not_applicable") return old;
     let status = conservativeStatus(item, turn.answer);
     if (old.status === "contradiction" && status !== "corrected" && status !== "declined") status = "contradiction";
-    const append = status === "contradiction" || (status === old.status && status !== "declined" && status !== "corrected");
+    const append = status === "contradiction" || (status === old.status && status !== "corrected");
     const evidence = [...(append ? old.evidence : []), { turn: turn.id, quote: item.quote }];
     return { ...old, status, evidence };
   });

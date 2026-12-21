@@ -65,7 +65,10 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/ -o /dev/null
           result=0
+          node scripts/ava-e441/guards.cjs || result=1
           node scripts/ava-e441/browser.cjs || result=1
+          node scripts/ava-e441/live.mjs >evidence/interviews.json || result=1
+          node -e 'const d=require("./evidence/interviews.json");console.log("E441 summary",JSON.stringify([d.status,d.failures,d.usage]));for (const test of d.cases||[]) { for(const turn of test.turns||[]) console.log("E441 turn",test.id,JSON.stringify(turn));console.log("E441 review",test.id,JSON.stringify({...test,turns:undefined,inputs:undefined,requests:undefined,receipts:undefined}));console.log("E441 accounting",test.id,JSON.stringify([test.receipts,test.requests]));}'
           exit "$result"
       - name: Save fictional evidence
         if: always()
