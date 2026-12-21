@@ -58,7 +58,7 @@ function fixture(t: TestContext) {
     const body = JSON.parse(String(init?.body));
     assert.equal(body.model, "openai/gpt-transcribe");
     assert.equal(body.input_audio.format, "wav");
-    assert.deepEqual(body.provider, { only: ["OpenAI"], order: ["OpenAI"], data_collection: "deny" });
+    assert.deepEqual(body.provider, { data_collection: "deny" });
     posted.push(Buffer.from(body.input_audio.data, "base64"));
     return stt instanceof Response ? stt : Response.json(stt);
   };
@@ -144,7 +144,7 @@ test("native audio remains in the supervised turn, with a measured Marin respons
   assert.equal(r.usage.upstreamModel, model);
   assert.equal(r.usage.requestedProvider, "azure");
   assert.equal(r.usage.upstreamProvider, null);
-  assert.equal(r.usage.transcriptionRequestedProvider, "OpenAI");
+  assert.equal(r.usage.transcriptionExpectedProvider, "OpenAI");
   assert.equal(r.usage.transcriptionProvider, null);
   assert.equal(r.usage.transcriptionModel, "openai/gpt-transcribe");
   assert.equal(r.usage.transcriptionCostUsd, 0.000075);
@@ -166,7 +166,7 @@ test("the Azure speech route and OpenAI transcription have independent provider 
   const { usage } = await result;
   assert.equal(usage.requestedProvider, "azure");
   assert.equal(usage.upstreamProvider, "Azure");
-  assert.equal(usage.transcriptionRequestedProvider, "OpenAI");
+  assert.equal(usage.transcriptionExpectedProvider, "OpenAI");
   assert.equal(usage.transcriptionProvider, "OpenAI");
 });
 
@@ -317,7 +317,7 @@ test("STT rejects model, provider, spend and malformed responses without retry",
   for (const bad of cases) {
     const pending = f.start();
     await f.commit(bad);
-    await assert.rejects(pending, { message: "realtime_transcription" });
+    await assert.rejects(pending, { message: bad instanceof Response ? "realtime_transcription_http_403" : "realtime_transcription" });
   }
   assert.equal(f.posted.length, cases.length);
   assert.equal(f.reviews.length, 0);

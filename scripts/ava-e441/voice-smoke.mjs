@@ -9,7 +9,7 @@ async function runSyntheticVoice() {
   const result = {
     check: 'E447', scope: 'One fixed synthetic Morrow Skin voice turn', status: 'blocked',
     route: 'OpenRouter', model: 'openai/gpt-realtime-2.1', requestedProvider: 'azure', voice: 'marin',
-    transcriptionModel: 'openai/gpt-transcribe', transcriptionRequestedProvider: 'OpenAI',
+    transcriptionModel: 'openai/gpt-transcribe', transcriptionExpectedProvider: 'OpenAI',
     meterReads: 0, keyGuardVerified: false, turnAttempts: 0, transfersAuthorized: 0,
     maxEstimatedUSD: 0.06, transcriptMatches: false, replyMatches: false,
     replyBytes: 0, peakPCM16: 0, firstAudioMs: null, playbackTested: false, microphoneTested: false,
@@ -125,7 +125,7 @@ async function runSyntheticVoice() {
     requireSafe(result.transfersAuthorized === 3 && result.transcriptMatches && recognized(turn.transcript) &&
       u.provider === 'openrouter' && u.transport === 'realtime-alpha' && u.model === result.model &&
       u.voice === 'marin' && u.requestedProvider === 'azure' && [null, 'Azure'].includes(u.upstreamProvider) &&
-      u.transcriptionModel === result.transcriptionModel && u.transcriptionRequestedProvider === 'OpenAI' &&
+      u.transcriptionModel === result.transcriptionModel && u.transcriptionExpectedProvider === 'OpenAI' &&
       [null, 'OpenAI'].includes(u.transcriptionProvider) && u.inputTokens > 0 && u.outputTokens > 0 &&
       u.transcriptionSeconds > 0 && u.estimatedUsd > 0 && u.estimatedUsd <= result.maxEstimatedUSD);
     result.upstreamProvider = u.upstreamProvider;
@@ -148,6 +148,6 @@ async function runSyntheticVoice() {
   } catch (error) {
     const known = ['realtime_connection', 'realtime_timeout', 'realtime_aborted', 'realtime_transcription',
       'realtime_disconnected', 'realtime_provider_error', 'invalid_realtime_event', 'realtime_unavailable'];
-    finish(stage === 'native_turn_failed' && known.includes(error?.message) ? error.message : stage);
+    finish(stage === 'native_turn_failed' && (known.includes(error?.message) || /^realtime_transcription_http_[45][0-9]{2}$/.test(error?.message)) ? error.message : stage);
   }
 }

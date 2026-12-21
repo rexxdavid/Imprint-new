@@ -41,7 +41,7 @@ async function simulate(opts = {}) {
     assert.equal(url, 'https://openrouter.ai/api/v1/audio/transcriptions');
     ++asr;
     const body = JSON.parse(init.body);
-    assert.deepEqual(body.provider.only, ['OpenAI']);
+    assert.deepEqual(body.provider, { data_collection:'deny' });
     assert.equal(body.model, 'openai/gpt-transcribe');
     assert.deepEqual(Buffer.from(body.input_audio.data, 'base64').subarray(44), Buffer.concat(pcm));
     return Response.json({ provider: 'OpenAI', text: opts.text ?? 'Morrow skin is a prelaunch skin care brand in Lagos.',

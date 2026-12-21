@@ -15,7 +15,7 @@ const started = performance.now();
 const secrets = [env.IMPRINT_ADMIN_KEY, env.IMPRINT_OPENROUTER_API_KEY].filter(Boolean);
 const seen = new Set();
 const report = {
-  suite: "E443", startedAt: now(), scope: "unverified", status: "blocked", automatedPassed: false,
+  suite: "E447", startedAt: now(), scope: "unverified", status: "blocked", automatedPassed: false,
   excluded: ["client records", "microphone", "voice playback", "consultant approval"],
   limits: { sessions: 3, attemptsPerSession: 19, attempts: 39, maxBillableOperations: 41, maxNativeTurns: 1, maxTranscriptions: 1, maxNativeEstimateUSD: 0.06, maxUSDPerCall: 0.10, maxRouterUSD: 1.50, maxKeyUSD: 5, elapsedMinutes: 35 },
   usage: { provider:"openrouter", attempts: 0, verifiedReceipts: 0, inputTokens: 0, outputTokens: 0, reportedCostUSD: 0, complete: false },
@@ -449,7 +449,7 @@ async function probe() {
     report.usage.reportedCostUSD=Number((report.usage.reportedCostUSD+semantic.costUSD).toFixed(12));
     requireThat(voice?.provider==="openrouter" && voice.model==="openai/gpt-realtime-2.1" &&
       voice.transport==="realtime-alpha" && voice.requestedProvider==="azure" && (!voice.upstreamProvider || voice.upstreamProvider==="Azure") &&
-      voice.transcriptionRequestedProvider==="OpenAI" && (!voice.transcriptionProvider || voice.transcriptionProvider==="OpenAI") &&
+      voice.transcriptionExpectedProvider==="OpenAI" && (!voice.transcriptionProvider || voice.transcriptionProvider==="OpenAI") &&
       voice.voice==="marin" && voice.inputTokens>0 && voice.outputTokens>0 &&
       voice.transcriptionModel==="openai/gpt-transcribe" && voice.transcriptionSeconds>0 && voice.estimatedUsd>0 && voice.estimatedUsd<=0.06 &&
       row.reply && (!result.text || row.reply===result.text),"audio_provider_receipt");

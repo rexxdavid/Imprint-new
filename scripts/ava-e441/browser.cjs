@@ -196,10 +196,10 @@ function verifyReceipts(records) {
     revision, mode, outcome, started_at, ended_at,
     usage: usage.map(({ provider, model, latencyMs, inputTokens, outputTokens, costUSD, voice, estimatedUsd,
       inputAudio, outputAudio, transcriptionModel, transcriptionSeconds, transcriptionCostUsd, transcriptionTokens,
-      transport, requestedProvider, upstreamProvider, transcriptionRequestedProvider, transcriptionProvider, matchedScript }) => ({
+      transport, requestedProvider, upstreamProvider, transcriptionExpectedProvider, transcriptionProvider, matchedScript }) => ({
       provider, model, latencyMs, inputTokens, outputTokens, costUSD, voice, estimatedUsd,
       inputAudio, outputAudio, transcriptionModel, transcriptionSeconds, transcriptionCostUsd, transcriptionTokens,
-      transport, requestedProvider, upstreamProvider, transcriptionRequestedProvider, transcriptionProvider, matchedScript,
+      transport, requestedProvider, upstreamProvider, transcriptionExpectedProvider, transcriptionProvider, matchedScript,
     })),
   }));
   const usage = report.receipts.flatMap(item => item.usage);
@@ -212,7 +212,7 @@ function verifyReceipts(records) {
   const voice = usage.find(item => item.transport === 'realtime-alpha');
   check('The simulated receipt distinguishes requested routes from Azure voice metadata and unreported transcription metadata',
     voice.requestedProvider === 'azure' && voice.upstreamProvider === 'Azure' &&
-    voice.transcriptionRequestedProvider === 'OpenAI' && voice.transcriptionProvider === null);
+    voice.transcriptionExpectedProvider === 'OpenAI' && voice.transcriptionProvider === null);
   const names = report.protocol.map(event => event.type);
   check('Streaming reply included the simulated input transcript, PCM playback and one completion',
     names.includes('heard') && names.at(-1) === 'done' && names.filter(name => name === 'done').length === 1

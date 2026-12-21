@@ -198,7 +198,7 @@ function Consent({ session, voice, disabled, save, close }: {
         <label>
           <input type="checkbox" data-testid="ava-audio-consent" checked={audio} disabled={!semantic}
             onChange={event => setAudio(event.target.checked)} />
-          I agree to send my audio through OpenRouter to Microsoft Azure for Ava’s voice replies and to OpenAI for transcription.
+          I agree to send my audio through OpenRouter to Microsoft Azure for Ava’s voice replies and to OpenAI’s GPT Transcribe for the transcript.
         </label>
       )}
       {prepare ? <p>We’ll start in text. Your microphone stays off. You can switch to voice later.</p>

@@ -2,7 +2,7 @@ import { approvedQaRuntime } from "./ava-runtime";
 // Server only. The route grants consent, session access and a spend reservation before calling.
 const MODEL = "openai/gpt-realtime-2.1";
 // E447 approves Azure only for native QA speech. Transcription remains
-// independently pinned to OpenAI. Never infer the serving host from the model.
+// on GPT Transcribe, currently listed only under OpenAI. STT does not support routing pins. Never infer the serving host from the model.
 const SPEECH_PROVIDER = "azure";
 const STT_PROVIDER = "OpenAI";
 const ROUTING = { only: [SPEECH_PROVIDER], order: [SPEECH_PROVIDER], allow_fallbacks: false };
@@ -115,10 +115,16 @@ async function transcribe(wav: Buffer, size: number, key: string, signal: AbortS
     body: JSON.stringify({
       model: TRANSCRIBE,
       input_audio: { format: "wav", data: encodeWave(wav, size) },
-      provider: { only: [STT_PROVIDER], order: [STT_PROVIDER], data_collection: "deny" },
+      // The transcription endpoint accepts data policy, not provider selection.
+      // https://openrouter.ai/blog/tutorials/transcription-on-openrouter/
+      provider: { data_collection: "deny" },
     }),
   });
-  check(response.ok && response.body);
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
+    throw new Error("realtime_transcription_http_" + response.status);
+  }
+  check(response.body);
   const reader = response.body.getReader();
   const data = Buffer.alloc(16_384);
   let used = 0;
@@ -136,6 +142,7 @@ async function transcribe(wav: Buffer, size: number, key: string, signal: AbortS
   const body = object(JSON.parse(data.toString("utf8", 0, used)));
   check(!body.error && (body.model == null || body.model === TRANSCRIBE || body.model === "gpt-transcribe"));
   const transcriptionProvider = sttProvider(body.provider);
+  sttProvider(body.provider_slug);
   const transcript = content(body.text, 1200);
   check(!transcript.includes(key) && !/sk-(?:or-v1|proj)-[\w-]+/i.test(transcript));
   const usage = object(body.usage ?? {});
@@ -146,7 +153,7 @@ async function transcribe(wav: Buffer, size: number, key: string, signal: AbortS
     Math.ceil(Math.max(transcriptionSeconds, size / SECOND)) * 0.000075);
   check(transcriptionEstimatedUsd <= 0.002);
   return { transcript, usage: {
-    transcriptionModel: TRANSCRIBE, transcriptionRequestedProvider: STT_PROVIDER, transcriptionProvider,
+    transcriptionModel: TRANSCRIBE, transcriptionExpectedProvider: STT_PROVIDER, transcriptionProvider,
     transcriptionSeconds, transcriptionCostUsd,
     transcriptionEstimatedUsd, transcriptionTokens: usage.total_tokens == null ? null : tokens(usage.total_tokens),
     transcriptionInputTokens: usage.input_tokens == null ? null : tokens(usage.input_tokens),
@@ -319,7 +326,10 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
             if (finished) return;
             transcript = result.transcript;
             asr = result.usage;
-          } catch { return finish("realtime_transcription"); }
+          } catch (err) {
+            return finish(err instanceof Error && /^realtime_transcription_http_[45][0-9]{2}$/.test(err.message)
+              ? err.message : "realtime_transcription");
+          }
           finally { wav.fill(0); }
           phase = "review";
           try { script = content(await turn.supervise(transcript), 480); }

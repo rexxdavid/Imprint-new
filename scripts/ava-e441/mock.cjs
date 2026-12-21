@@ -45,8 +45,7 @@ globalThis.fetch = async (resource, init) => {
     const wav = Buffer.from(request.input_audio.data, 'base64');
     const policy = request.provider;
     if (request.model !== 'openai/gpt-transcribe' || request.input_audio.format !== 'wav' ||
-        policy.data_collection !== 'deny' || !isDeepStrictEqual(policy.only,['OpenAI']) ||
-        !isDeepStrictEqual(policy.order,['OpenAI']) ||
+        !isDeepStrictEqual(policy,{data_collection:'deny'}) ||
         wav.length < 4844 || wav.length > 1200044 || wav.toString('ascii', 0, 4) !== 'RIFF' ||
         wav.readUInt32LE(24) !== 24000 || wav.readUInt32LE(40) !== wav.length - 44) {
       throw Error('Unexpected acceptance transcription request');
