@@ -1,8 +1,12 @@
+import { randomUUID } from "node:crypto";
+import { attachMaterial, MaterialError, MAX_MATERIAL_BYTES, parseMaterialFile, parseMaterials, type AvaMaterialFile } from "./ava-materials";
+import { materialStatus } from "./ava-material-status";
+import { normalizeStatus, proposeRoute } from "./status";
 import { sql, transaction } from "./db";
 import { json, sha256, type Visitor } from "./http";
 import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
-import { AVA_AUDIO_SCOPE, audioGranted, avaJobs as jobs, fictional, qaEnabled, type Identity } from "./ava-gate";
+import { AVA_AUDIO_SCOPE, audioGranted, avaJobs as jobs, fictional, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
 import { initialMemory, supervise, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeTurn } from "./ava-realtime";
 
@@ -15,30 +19,29 @@ type Row = {
 };
 type Snapshot = { owner: Owner; row: Row };
 type Body = Record<string, unknown>;
-class Problem extends Error {
+export class Problem extends Error {
   constructor(readonly code: string, readonly status = 409) { super(code); }
 }
-const bad = (code: string, status = 409): never => { throw new Problem(code, status); };
+export const bad = (code: string, status = 409): never => { throw new Problem(code, status); };
 const day = 86400000;
-const cleared = () => process.env.IMPRINT_ENABLE_CLIENT_AI === "1" &&
+export const cleared = () => process.env.IMPRINT_ENABLE_CLIENT_AI === "1" &&
   process.env.IMPRINT_REALTIME_SEMANTIC === "1" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1" &&
   process.env.IMPRINT_OPENROUTER_MODELS?.trim() === AVA_MODEL &&
   process.env.IMPRINT_OPENROUTER_RETENTION === "approved_safety_retention" &&
   Boolean(process.env.IMPRINT_OPENROUTER_API_KEY?.trim());
 const voiceAvailable = () => qaEnabled() && cleared();
-const consented = ({owner,row}: Snapshot) => owner.semantic_consent &&
+export const consented = ({owner,row}: Snapshot) => owner.semantic_consent &&
   owner.semantic_consent_revision === row.consent_revision;
 const voiceConsented = (s: Snapshot) => consented(s) && audioGranted(s.row.audio, s.row.audit);
 const effectiveMode = (s: Snapshot) => voiceConsented(s) && voiceAvailable() ? s.row.mode : "write";
-const deadline = (row: Row) => row.expires_at?.getTime() ?? 0;
+export const deadline = (row: Row) => row.expires_at?.getTime() ?? 0;
 
-async function snapshot(token: string, lock = false, create = false): Promise<Snapshot> {
+export async function snapshot(token: string, lock = false, create = false): Promise<Snapshot> {
   const [owner] = await sql<Owner>(`select s.id,s.respondent_name,s.respondent_email,s.semantic_consent,
     s.semantic_consent_revision,l.label as link_label from sessions s join links l on s.link_id=l.id
     where resume_token_hash=$1 and s.phase='status' and l.repeat_of_session_id is null
-    and not exists(select 1 from answers where session_id=s.id)
-    and not exists(select 1 from files where session_id=s.id)` + (lock ? " for update of s" : ""), [sha256(token)]);
-  if (!owner || !fictional(owner)) return bad("unavailable",404);
+    and not exists(select 1 from answers where session_id=s.id)` + (lock ? " for update of s" : ""), [sha256(token)]);
+  if (!owner || !fictional(owner) || !await onlyMaterialFiles(owner.id)) return bad("unavailable",404);
   if (create) await sql(`insert into ava_consultations(session_id,memory) values($1,$2::jsonb)
     on conflict(session_id) do nothing`,[owner.id, JSON.stringify(initialMemory())]);
   const [row] = await sql<Row>(`select *,coalesce(lease_until>now(),false) as busy
@@ -47,7 +50,7 @@ async function snapshot(token: string, lock = false, create = false): Promise<Sn
     attempts:0, voice_attempts:0, lease:null, busy:false, spoken:{}, expires_at:null, audit:[] } };
 }
 
-async function state(s: Snapshot) {
+export async function state(s: Snapshot) {
   const {owner,row} = s;
   const semantic = consented(s);
   const receipts = await sql(`select revision,mode,outcome,usage,started_at,ended_at
@@ -145,12 +148,13 @@ async function settle(a:Attempt, usage:unknown[], outcome:string, memory?:AvaMem
 
 function sanitized(error:unknown): Problem {
   if (error instanceof Problem) return error;
+  if (error instanceof MaterialError) return new Problem(error.code,error.status);
   if (error instanceof AvaSupervisorError) return new Problem(error.code,502);
   if (error instanceof Error && /^(realtime_[a-z_]+|invalid_realtime_event)$/.test(error.message)) return new Problem(error.message,502);
   return new Problem("consultation_unavailable",503);
 }
 
-async function bounded(request:Request, max:number) {
+export async function bounded(request:Request, max:number) {
   const reader = request.body?.getReader();
   if (!reader) return bad("empty",400);
   const chunks:Uint8Array[] = [];
@@ -165,16 +169,66 @@ async function bounded(request:Request, max:number) {
   return Buffer.concat(chunks);
 }
 
-export async function handleAva(request:Request, token:string, visitor:Visitor, voice:boolean) {
+function intakeOpen(s: Snapshot) {
+  if (!consented(s) || !cleared()) return bad("consent_required", 403);
+  if (s.row.busy) return bad("busy");
+  if (s.row.memory.done || s.row.memory.turns.length) return bad("materials_closed");
+  if (Date.now() >= deadline(s.row)) return bad("time_limit");
+}
+
+async function saveMaterials(token: string, visitor: Visitor, revision: unknown, context: unknown, file?: AvaMaterialFile) {
+  return transaction(async () => {
+    const s = await snapshot(token, true);
+    const { owner, row } = s;
+    intakeOpen(s);
+    if (revision !== row.revision) return bad("stale_revision");
+    const previous = row.memory.materials;
+    const materials = file ? attachMaterial(previous, file) : parseMaterials(context, previous);
+    if (file) {
+      const bucket = visitor.trusted ? "file-upload:" + visitor.id : "file-upload:global";
+      if (!await allow(bucket, visitor.trusted ? 40 : 20, 3600000)) return bad("upload_limit", 429);
+      const id = randomUUID();
+      await sql("insert into files (id,session_id,kind,asset_key,question_id,sub_key,filename,mime,data) " +
+        "values ($1,$2,'asset',$3,null,$4,$5,$6,$7)", [id, owner.id, file.upload.kind, "ava-" + id.slice(0,16),
+        materialName(materials.uploads.length - 1, file.upload), file.upload.type, file.bytes.toString("base64")]);
+    }
+    // Replacing notes can never replace a file, add a review or erase its provenance.
+    // Preserve the existing consent audit and the attempt ledger.
+    const memory = initialMemory(materials);
+    const status = normalizeStatus(materialStatus(materials));
+    await sql("update sessions set brand_status=$2::jsonb,proposed_route=$3::jsonb,updated_at=now() where id=$1",
+      [owner.id, JSON.stringify(status), JSON.stringify(proposeRoute(status))]);
+    await sql("update ava_consultations set memory=$2::jsonb,revision=revision+1,updated_at=now() where session_id=$1",
+      [owner.id, JSON.stringify(memory)]);
+    return state(await snapshot(token));
+  });
+}
+
+export async function handleAva(request:Request, token:string, visitor:Visitor, voice:boolean, material=false) {
   try {
     if (!qaEnabled()) return bad("unavailable",404);
-    if (request.method==="GET" && !voice) {
+    if (request.method==="GET" && !voice && !material) {
       // Read the epoch, lease, transcript and receipts at one consistent revision.
       const current = await transaction(async () => state(await snapshot(token,true)));
       return json({state:current});
     }
     if (request.method!=="POST") return bad("method",405);
     const contentType = request.headers.get("content-type")?.split(";")[0];
+    if (material) {
+      if (contentType !== "multipart/form-data") return bad("format", 415);
+      intakeOpen(await snapshot(token));
+      // Bound the entire request before allowing the multipart parser to allocate.
+      // Recheck consent, revision and lease under lock after reading the bytes.
+      const data = await bounded(request, MAX_MATERIAL_BYTES + 16384);
+      let form: FormData;
+      try {
+        form = await new Response(new Uint8Array(data), {
+          headers: { "content-type": request.headers.get("content-type")! },
+        }).formData();
+      } catch { return bad("invalid_material", 400); }
+      const file = await parseMaterialFile(form);
+      return json({ state: await saveMaterials(token, visitor, file.revision, null, file) });
+    }
     let audio:Uint8Array|undefined;
     let body:Body;
     if (voice) {
@@ -188,9 +242,13 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       if (audio.length<12000 || audio.length%2) return bad("audio_length",400);
     } else {
       if (contentType!=="application/json") return bad("format",415);
-      const bytes = await bounded(request,8192);
+      const bytes = await bounded(request,16384);
       try { body = JSON.parse(bytes.toString("utf8")); } catch { return bad("json",400); }
       if (!body || !Number.isSafeInteger(body.revision)) return bad("revision",400);
+      if (body.action === "materials") {
+        return json({ state: await saveMaterials(token, visitor, body.revision, body.context) });
+      }
+      if (bytes.length > 8192) return bad("too_large",413);
       if (body.action==="mode" || body.action==="consent") {
         return json({state:await preferences(token,body)});
       }

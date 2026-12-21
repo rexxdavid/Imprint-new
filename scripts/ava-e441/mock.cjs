@@ -1,12 +1,18 @@
 'use strict';
 // CI-only upstream protocol simulators. Use the production Next bundle unmodified.
 const { appendFileSync } = require('node:fs');
+const { isDeepStrictEqual } = require('node:util');
+const { createHash } = require('node:crypto');
 const env = process.env;
 if (env.GITHUB_ACTIONS !== 'true' || env.IMPRINT_ACCEPTANCE_SYNTHETIC !== '1' ||
     env.IMPRINT_OPENROUTER_API_KEY !== 'e441-fixture-only' ||
     env.DATABASE_URL !== 'postgresql://ava:synthetic@127.0.0.1:5432/ava_qa') throw Error('Not the acceptance job');
 require('./socket.cjs');
 const realFetch = globalThis.fetch;
+const visual = {
+  observations:['Two indigo rings sit side by side on a pale background.'],
+  question:'What should the paired rings help regular customers recognise?',
+};
 const questions = {
   audience:'Who would you most love to reach first?',
   need:'What happens on a difficult day that sends them looking for help?',
@@ -49,16 +55,59 @@ globalThis.fetch = async (resource, init) => {
     return Response.json({text:'Morrow Skin is a pre-launch skincare brand in Lagos.',
       usage:{seconds,cost:seconds * 0.000075}});
   }
-  if (url.href !== 'https://openrouter.ai/api/v1/chat/completions') throw Error('external fetch blocked');
-  appendFileSync('/tmp/e441-provider-calls.log','router\n');
+  if (url.href !== 'https://openrouter.ai/api/v1/chat/completions') {
+    if (url.hostname === 'layouts.example.invalid') appendFileSync('/tmp/e441-provider-calls.log','reference-fetch\n');
+    throw Error('external fetch blocked');
+  }
   const request = JSON.parse(init?.body || await resource.text());
-  const { turns, coverage, focus, finish, hasNewAnswer } = JSON.parse(request.messages[1].content);
+  const parts = request.messages[1].content;
+  if (Array.isArray(parts)) {
+    const image = parts[1]?.image_url;
+    // Only the two explicitly selected categories may be reviewed. The
+    // photography fixture is deliberately unreadable. Packaging stays local.
+    const unreadable = parts[0]?.text === 'Fictional reference category: photography';
+    if (request.model !== 'openai/gpt-6.2-sol' || request.messages.length !== 2 || parts.length !== 2 ||
+        parts[0]?.type !== 'text' || (!unreadable && parts[0].text !== 'Fictional reference category: logo') ||
+        parts[1]?.type !== 'image_url' || image?.detail !== 'high' ||
+        !/^data:image\/png;base64,[\w+/]+=*$/.test(image.url) ||
+        /Tidewheel|layouts\.example\.invalid|carton labels|brass bell/i.test(JSON.stringify(request))) {
+      throw Error('Unexpected visual review input');
+    }
+    const digest = createHash('sha256').update(Buffer.from(image.url.split(',')[1],'base64')).digest('hex');
+    appendFileSync('/tmp/e441-provider-calls.log','review-' + digest + '\n');
+    return Response.json({model:request.model,provider:'OpenAI',
+      usage:{prompt_tokens:80,completion_tokens:31,cost:0.001},
+      choices:[{finish_reason:'stop',message:{content:JSON.stringify(unreadable ? {observations:[],question:''} : visual)}}]});
+  }
+  const { turns, coverage, focus, finish, hasNewAnswer, materials } = JSON.parse(request.messages[1].content);
   const answer = turns.at(-1)?.answer || '';
+  const established = answer === 'Our paired rings let bicycle commuters recognise our replacement parts before work.';
+  if (established) {
+    // Compare what actually crossed the provider boundary, including the
+    // upload description but excluding the attachment and reference location.
+    const expected = {
+      stage:'established', business:'Tidewheel Cycles repairs bicycles and sells replacement parts in Lagos.',
+      keep:'The brass bell above the door is familiar.', change:'The green cartons are hard to read.',
+      references:[{admire:'The spacing makes parts easy to compare.',avoid:'Avoid long blocks of grey copy.'}],
+      assets:[
+        {kind:'logo',disposition:'keep',note:'Preserve the twin wheel symbol.',review:visual},
+        {kind:'packaging',disposition:'refine',note:'Give the carton labels more space.'},
+        {kind:'photography',disposition:'replace',note:'Replace our old shop photos with workshop portraits.',reviewFailed:true},
+      ],
+    };
+    const assets = materials?.assets?.slice().sort((a,b) => a.kind.localeCompare(b.kind));
+    const blocked = /layouts\.example\.invalid|tidewheel-private|image\/png|iVBORw0KGgo|137,80,78,71,13,10,26,10/i;
+    if (blocked.test(JSON.stringify(request)) || !isDeepStrictEqual({...materials,assets},expected)) {
+      throw Error('Unexpected provider material disclosure or missing founder notes');
+    }
+  }
+  appendFileSync('/tmp/e441-provider-calls.log', established ? (finish ? 'notes-finish\n' : 'notes-answer\n') : 'router\n');
   await new Promise(r=>setTimeout(r,350));
   if (answer==='Fixture simulate outage.') return new Response('',{status:503});
   const status = /rather not share/i.test(answer) ? 'declined' : /not sure yet/i.test(answer) ? 'unknown'
     : /we (assume|might)/i.test(answer) ? 'assumption' : 'confirmed';
   const updates = hasNewAnswer ? [{field:focus,status,quote:answer.slice(0,180)}] : [];
+  if (established && hasNewAnswer) updates.push({field:'audience',status:'confirmed',quote:'bicycle commuters'});
   if (hasNewAnswer && focus==='brand' && /cleanser|collections/i.test(answer)) {
     updates.push({field:'offer',status:'confirmed',quote:answer.slice(0,180)});
   }
@@ -82,7 +131,14 @@ globalThis.fetch = async (resource, init) => {
     'For those bookshop returns, who chooses a collection service?' :
     'For your skincare launch, who would you most love to reach first?';
   const available = field => coverage.some(r => r.field===field && ['confirmed','corrected','planned'].includes(r.status));
-  const strategy = b2b ? [
+  if (established && !finish) {
+    options.splice(0,options.length,
+      {field:'need',question:'What still slows these commuters down when choosing parts before work?'},
+      {field:'offer',question:'Which bicycle parts are most important to commuters?'});
+  }
+  const strategy = established ? [
+    {title:'Positioning',proposal:'Test clearer carton labels for bicycle commuters before work.',fields:['audience','difference']},
+  ] : b2b ? [
     {title:'Positioning',proposal:'Test traceable returns for independent bookshops.',fields:['offer','values']},
     {title:'Proof',proposal:'Show the numbered receipt that the shop keeps after pickup.',fields:['difference']},
   ] : available('difference') ? [

@@ -1,4 +1,4 @@
-import { fictional, appendAva, avaJobs, hasAvaLabel } from "./ava-gate";
+import { fictional, appendAva, avaJobs, hasAvaLabel, onlyMaterialFiles } from "./ava-gate";
 import { initialMemory } from "./ava-supervisor";
 import { continuationRecord } from "./continuation";
 import { readInterviewState, pendingFor, consumeInterviewQuestion, saveLiveInterviewProposal, evidenceHash, discoveryHandover } from "./interview-state";
@@ -256,7 +256,11 @@ export async function getSession(token: string) {
     const pending=pendingFor(state,answers,asJson<Followup[]>(row.followups,[]));
     if(state&&pending){if(pending.confirmation){const {applyConfirmation}=await import("./semantic-confirmation");const prompt=applyConfirmation(derived.prompt,pending.confirmation);if(prompt!==derived.prompt){derived={...derived,prompt};revision=state.revision;}}else{derived={...derived,prompt:interviewPrompt(derived.prompt,pending.gap,pending.subKey)};revision=state.revision;}}
   }
-  return present(row, answers, await fileMeta(row.id), derived,revision);
+  const files = await fileMeta(row.id);
+  // The participant gets notes via the consultation. Private original files
+  // remain listed only in the authorized consultant's existing attachment view.
+  const privateMaterials = files.length && fictional(row) && await onlyMaterialFiles(row.id);
+  return present(row, answers, privateMaterials ? [] : files, derived,revision);
 }
 
 export async function updateProfile(token: string, input: { name?: string; email?: string; identity?: string; scope?: string; mode?: string }) {

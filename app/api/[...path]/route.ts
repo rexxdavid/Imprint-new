@@ -1,4 +1,5 @@
 import { handleAva } from "../../../src/lib/ava-api";
+import { handleReview } from "../../../src/lib/ava-review-api";
 import {createContinuation,claimContinuation,getContinuation,answerContinuation,continuationRecord,proposeContinuation,revokeContinuation} from "../../../src/lib/continuation";
 import {allow} from "../../../src/lib/limits";
 import { getFollowupSession, changeFollowupSession } from "../../../src/lib/followup-session";
@@ -89,8 +90,9 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
   if (key === "sessions/current" || key.startsWith("sessions/current/")) {
     const token = clientToken(request);
     if (!token) return json({ error: "This interview link isn't open on this device yet." }, 401);
-    if (key === "sessions/current/ava" || key === "sessions/current/ava/audio") {
-      return handleAva(request, token, visitor, key.endsWith("/audio"));
+    if (key === "sessions/current/ava/review") return handleReview(request, token, visitor);
+    if (key === "sessions/current/ava" || key === "sessions/current/ava/audio" || key === "sessions/current/ava/material") {
+      return handleAva(request, token, visitor, key.endsWith("/audio"), key.endsWith("/material"));
     }
     if (request.method === "GET" && key === "sessions/current") return json({ view: await getSession(token) });
     if (request.method === "PATCH" && key === "sessions/current") {

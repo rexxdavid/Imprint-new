@@ -1,4 +1,4 @@
-# Ava conversational discovery in IMPRINT · E443
+# Ava conversational discovery in IMPRINT · E445
 
 The existing interview owns the invitation, resume token, semantic consent and Studio export. The consultation is a mode for fictional QA sessions. Migration 017 adds two tables keyed to the existing session and cascades removal on session deletion. It does not import historical answers, files, invitation history or profiles. The legacy interview and its review process remain available.
 
@@ -15,6 +15,14 @@ After an authorized release, the existing QA database identity, direct binding a
 - One Realtime connection per utterance bounds history and exposure. The interview persists in PostgreSQL. This is a turn-based conversation. It does not implement always-open duplex or simultaneous interruption. Recording stops on a 2.5 second quiet tail or at 25 seconds. Optional hands-free checks fresh consent and waits for the reply to finish before listening again. The browser may require another gesture. Hidden tabs suspend capture. Manual recording and text remain available.
 - Each turn maps evidence onto 22 fields across the existing 20 areas. The supervisor keeps plans, facts, hypotheses, unanswered questions, refusals and research separate. An explicit correction supersedes a contradiction without deleting the transcript. Final proposals must cite eligible excerpts and share vocabulary with a source. Review semantic relevance manually. No automatic approval or creative handoff occurs. Existing exports include `ava_consultation`.
 - A session allows 18 answers, a 20-minute clock, 60 seconds to finish a thought, and a separate closing action. Allow up to 20 submission attempts plus a final summary slot, including failures. At most 12 audio attempts per session. Shared 24-hour limits are 64 supervisor reservations and 16 voice turns, including their 16 separate transcription requests. There is no silent local fallback. The current creative and Studio engines are unchanged.
+
+## Existing brands and reference links
+
+On a fresh eligible invitation choose to prepare materials first. The microphone stays off. Save business context, change goals, up to six asset notes and the qualities to admire or avoid in public HTTPS references. References stay with this interview and are never fetched. Select Keep, Refine or Replace individually, or leave undecided. Conflicting instructions remain unresolved. Confirm the founder's intent before acting. No automatic approval of creative work.
+
+Before the first answer the server accepts up to three validated PNG, JPEG, WebP or simple PDF files, up to 1,000,000 bytes each. Files stay with their session. A specific additional grant (`openrouter-file-v1`) is required for each visual review. The review endpoint accepts an index and revision only with that consent and uses the stored bytes. It sends only that single fictional attachment and its category to OpenAI via OpenRouter GPT-6.2 Sol. Native PDF review is limited to three simple pages. No external OCR. An unreadable response leaves the note, decision and a review gap. Material evidence given to the strategist excludes filenames, source URLs and raw bytes. Observations are provisional and never confirm founder facts.
+
+Each review attempt has a dedicated file receipt. No automatic retry. The daily visual limit is eight requests across QA and reviews count against the overall limit of 64. Each response is checked against $0.10 after processing. This check does not guarantee a provider billing ceiling. Chromium uses synthetic artwork with mocked upstream responses. Actual model perception requires a separate live test.
 
 ## Verification and cost
 

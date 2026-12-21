@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import type { AvaMaterials } from "../src/lib/ava-materials";
 import { AVA_MODEL, AvaSupervisorError, initialMemory, MAX_AVA_TURNS, supervise } from "../src/lib/ava-supervisor";
 
 const env = {
@@ -247,4 +248,133 @@ test("late-session signal reaches the same model, injection and ungrounded metri
   const end = await supervise(state, "", "write", true);
   assert.equal(end.dna?.proposals.length, 1);
   assert.deepEqual(end.dna?.proposals[0].evidence, [{ turn: 1, quote: brand }]);
+});
+
+function refresh(): AvaMaterials {
+  return {
+    stage:"established", business:"Tidewheel Cycles repairs bikes and sells replacement parts.",
+    keep:"The brass bell and our name.", change:"Make the cartons easier to read.",
+    references:[{url:"https://layouts.example.invalid/private-path",admire:"Generous spacing",avoid:"Grey body text"}],
+    assets:[{kind:"packaging",disposition:"refine",note:"Give the labels more space."},
+      {kind:"website",disposition:"replace",note:"Old store pages."}],
+    uploads:[{kind:"logo",note:"Keep the wheel symbol.",disposition:"keep",type:"image/png",bytes:654321}],
+  };
+}
+const commuters = "Our regulars are bicycle commuters who need replacement parts before work.";
+const relevant = {field:"need",question:"What slows these commuters down before work?"};
+const direction = {title:"Recognition",proposal:"Try clearer labels for bicycle commuters.",fields:["audience"]};
+const reviewResult = {
+  observations:["Two wheel shapes sit above the wordmark."],
+  question:"What should the two wheel shapes mean to customers?",
+  usage:{provider:"openrouter" as const,model:AVA_MODEL,latencyMs:42,inputTokens:58,outputTokens:22,costUSD:0.002},
+};
+
+test("open on the missing refresh decision and keep the established and new paths distinct", () => {
+  const m=refresh();
+  const state=initialMemory(m);
+  assert.equal(state.focus,"audience");
+  assert.match(state.question,/refresh/);
+  assert.ok(state.coverage.every(r=>r.evidence.length===0));
+  assert.equal(state.coverage.filter(r=>r.status==="not_applicable").length,5);
+  const empty={...m,assets:[],uploads:[],keep:"",change:""};
+  assert.match(initialMemory(empty).question,/recognise/);
+  assert.match(initialMemory({...empty,keep:"Our name"}).question,/fall short/);
+  assert.match(initialMemory({...empty,stage:"new"}).question,/reach first/);
+  assert.equal(initialMemory({...m,business:"We serve bicycle commuters."}).focus,"need");
+  assert.match(initialMemory().question,/What are you building/);
+  assert.equal(initialMemory().materials,undefined);
+});
+
+test("preserve original materials locally, send descriptions only and reject repeats, imitation and imaginary inspections",async t=>{
+  const {reply,request}=gateway(t);
+  const m=refresh();
+  Object.assign(m.uploads[0],{id:"file-fictitious",filename:"private-wheel.png",data:"PRIVATE_IMAGE_CONTENT"});
+  reply({updates:[update("audience","bicycle commuters")],questions:[
+    {field:"offer",question:"What does your business do?"},
+    {field:"difference",question:"What should change?"},
+    {field:"difference",question:"I saw your logo. Should we replace it?"},
+    {field:"difference",question:"Would you like to copy their layout?"},relevant,
+  ]});
+  const one=await supervise(initialMemory(m),commuters,"voice");
+  assert.equal(one.question,relevant.question);
+  assert.deepEqual(one.materials,m);
+  const payload=JSON.parse(request(0).messages[1].content);
+  assert.deepEqual(payload.materials.references,[{admire:"Generous spacing",avoid:"Grey body text"}]);
+  assert.deepEqual(payload.materials.assets.at(-1),{kind:"logo",note:"Keep the wheel symbol.",disposition:"keep"});
+  assert.equal(payload.materials.keep,m.keep);
+  assert.equal(payload.materials.change,m.change);
+  assert.ok(payload.assetQuestions.some((s:string)=>s.includes("current packaging must stay recognisable")));
+  assert.ok(payload.assetQuestions.some((s:string)=>s.includes("no longer works about the current website")));
+  reply({strategy:[{...direction,proposal:"Replace the logo for bicycle commuters."},
+    {...direction,proposal:"Copy their design for bicycle commuters."},direction]});
+  const end=await supervise(one,"","write",true);
+  assert.deepEqual(end.dna?.proposals.map(p=>p.proposal),[direction.proposal]);
+  assert.deepEqual(end.dna?.facts.map(f=>f.field),["audience"]);
+  assert.equal(end.turns[0].answer,commuters);
+  assert.deepEqual(end.materials,m);
+  assert.match(end.dna!.materialAttribution!,/founder/);
+  assert.deepEqual(end.dna?.assetDecisions?.map(d=>[d.disposition,d.reviewStatus]),
+    [["refine","notes_only"],["replace","notes_only"],["keep","not_reviewed"]]);
+  assert.doesNotMatch(JSON.stringify([request(0),request(1),end.dna]),
+    /layouts\.example|file-fictitious|private-wheel|PRIVATE_IMAGE_CONTENT|654321|image\/png/);
+});
+
+test("only the separately reviewed upload can inform a visual opening, never establish a fact or mission",async t=>{
+  const {reply,request}=gateway(t);
+  const m=refresh();
+  m.uploads[0].review=reviewResult;
+  m.uploads.push({kind:"guidelines",type:"application/pdf",bytes:500,note:"Use clear headers.",
+    review:{...reviewResult,question:"How should the headers help readers?"}});
+  const start=initialMemory(m,0);
+  assert.ok(start.question.endsWith(reviewResult.question));
+  assert.ok(initialMemory(m).question.endsWith("How should the headers help readers?"));
+  assert.equal(start.focus,"difference");
+  assert.ok(start.coverage.every(r=>!r.evidence.length));
+  reply({updates:[update("difference",reviewResult.observations[0])]});
+  await assert.rejects(supervise(start,commuters,"voice"),fault("unsupported_evidence"));
+  reply({updates:[update("audience","bicycle commuters")],strategy:[direction]});
+  const result=await supervise(start,commuters,"write",true);
+  const approvedNotes=JSON.parse(request(1).messages[1].content).materials;
+  assert.deepEqual(approvedNotes.assets[2].review,{observations:reviewResult.observations,question:reviewResult.question});
+  assert.doesNotMatch(JSON.stringify(approvedNotes),/usage|latencyMs|costUSD|image\/png|application\/pdf/);
+  assert.equal(result.dna?.assetDecisions?.[2].reviewStatus,"provisional");
+  assert.match(result.dna!.materialAttribution!,/provisional/);
+  assert.deepEqual(result.dna?.proposals[0].evidence,[{turn:1,quote:"bicycle commuters"}]);
+  assert.deepEqual(result.dna?.facts.map(f=>f.field),["audience"]);
+  assert.equal(result.dna?.approved,false);
+});
+
+test("review failure excludes stale model observations and defers the asset to manual review",async t=>{
+  const {reply,request}=gateway(t);
+  const m=refresh();
+  Object.assign(m.uploads[0],{review:reviewResult,reviewFailed:true});
+  m.assets[1].note="Customers find it confusing.";
+  const start=initialMemory(m);
+  assert.equal(start.focus,"audience");
+  reply({updates:[update("audience","bicycle commuters")],strategy:[direction]});
+  const result=await supervise(start,commuters,"voice",true);
+  assert.doesNotMatch(request(0).messages[1].content,/Two wheel shapes/);
+  assert.match(result.dna!.assetDecisions![1].openQuestion!,/new website do better/);
+  assert.equal(result.dna!.assetDecisions![2].reviewStatus,"failed");
+  assert.match(result.dna!.assetDecisions![2].action,/manual check/);
+});
+
+test("pasted links, file identifiers and filenames stay out of the consultation provider",async t=>{
+  const {calls}=gateway(t);
+  for (const answer of ["See https://example.invalid", "Use this file-abcdefghij", "Check newer.pdf"]) {
+    await assert.rejects(supervise(initialMemory(refresh()),answer,"write"),fault("unsafe_answer"));
+  }
+  assert.equal(calls.length,0);
+});
+
+test("conflicting instructions remain visible and cannot silently authorise a replacement",async t=>{
+  const {reply,request}=gateway(t);
+  const m=refresh();
+  m.assets.push({kind:"logo",disposition:"replace",note:"Explore another symbol."});
+  reply({updates:[update("audience","bicycle commuters")],strategy:[direction]});
+  const {dna}=await supervise(initialMemory(m),commuters,"write",true);
+  const logos=dna!.assetDecisions!.filter(d=>d.kind==="logo");
+  assert.deepEqual(logos.map(d=>d.disposition),["replace","keep"]);
+  assert.ok(logos.every(d=>d.action.startsWith("Pause changes")));
+  assert.equal(JSON.parse(request(0).messages[1].content).assetQuestions.filter((q:string)=>/different instructions/.test(q)).length,1);
 });

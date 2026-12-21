@@ -3,7 +3,8 @@
 // Disposable CI only. Native Chromium media capture and rendering against the
 // built application. The microphone is virtual and both providers are fixtures.
 const assert = require('node:assert/strict');
-const { mkdirSync, mkdtempSync, writeFileSync, rmSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } = require('node:fs');
+const { createHash } = require('node:crypto');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const env = process.env;
@@ -26,7 +27,7 @@ let step = 'startup';
 const check = (name, ok) => { assert.ok(ok, name); report.checks.push(name); };
 
 // Exercise normal invitation handling. Keep the admin cookie out of Chromium.
-async function invitation() {
+async function invitations(...brands) {
   const headers = { 'content-type': 'application/json', origin, 'sec-fetch-site': 'same-origin', 'x-real-ip': '127.0.0.1' };
   const post = async (path, body) => {
     const response = await fetch(origin + '/api/admin/' + path, {
@@ -39,9 +40,13 @@ async function invitation() {
   headers.cookie = login.headers.get('set-cookie')?.split(';')[0];
   assert.ok(headers.cookie?.startsWith('imprint_admin='));
   try {
-    const { link } = await (await post('links', { label: 'E441 fictional Morrow' })).json();
-    assert.ok(/^[A-Za-z0-9]{8}$/.test(link.code));
-    return origin + '/i/' + link.code;
+    const urls = [];
+    for (const brand of brands) {
+      const { link } = await (await post('links', { label: 'E441 fictional ' + brand })).json();
+      assert.ok(/^[A-Za-z0-9]{8}$/.test(link.code));
+      urls.push(origin + '/i/' + link.code);
+    }
+    return urls;
   } finally {
     await post('logout', {});
   }
@@ -72,7 +77,7 @@ function observeMedia() {
     trackStates: () => tracks.map(track => track.readyState) };
   // CDP may evict a streamed, no-store response before response.text() runs.
   // Observe a second reader in Chromium without consuming or replacing the one
-  // used by the application. The harness never captures cookies or headers.
+  // used by the application. This observer never captures cookies or headers.
   const browserFetch = window.fetch.bind(window);
   window.fetch = async (...args) => {
     const response = await browserFetch(...args);
@@ -214,7 +219,7 @@ function verifyReceipts(records) {
   try {
     mkdirSync('evidence', { recursive: true });
     step = 'create disposable invitation';
-    const url = await invitation();
+    const [url] = await invitations('Morrow');
     const file = join(temp, 'virtual.wav');
     writeTone(file);
     step = 'start Chromium';
@@ -257,9 +262,9 @@ function verifyReceipts(records) {
     const click = id => ui(id).click();
     const phase = value => page.locator('[data-testid="ava-sphere"][data-state="' + value + '"]').waitFor();
     const mode = value => page.locator('[data-testid="ava-consultation"][data-mode="' + value + '"]').waitFor();
-    const screenshot = async name => {
+    const screenshot = async (name, fullPage = false) => {
       const path = 'evidence/browser-' + name + '.png';
-      await page.screenshot({ path });
+      await page.screenshot({ path, fullPage });
       report.screenshots.push(path);
     };
     const noCapture = () => page.evaluate(() => window.e441.requests === 0);
@@ -466,7 +471,8 @@ function verifyReceipts(records) {
     page.on('response', res => {
       if (new URL(res.url()).pathname.startsWith('/api/') && !res.ok()) ++hands.errors;
     });
-    await page.goto(await invitation(), { waitUntil: 'domcontentloaded' });
+    const [handsURL, establishedURL] = await invitations('Morrow', 'Tidewheel');
+    await page.goto(handsURL, { waitUntil: 'domcontentloaded' });
     await click('start');
     await open();
     await ui('semantic-consent').check();
@@ -521,6 +527,231 @@ function verifyReceipts(records) {
     await open();
     await persisted(speech);
     check('Explicit resume retains transcript without recording', await noCapture() && !await page.locator('.client-assets').count());
+    await second.close();
+
+    // A third isolated invitation covers successful, unrequested and
+    // unreadable visual review paths before the first interview question.
+    step = 'established brand invitation';
+    const established = report.established = { errors: 0, attachments: 0, reviews: 0, unreadable: 0, outbound: 0 };
+    const markers = () => readFileSync('/tmp/e441-provider-calls.log', 'utf8');
+    const beforeFiles = markers().length;
+    const calls = () => markers().slice(beforeFiles).trim().split('\n').filter(Boolean);
+    const third = await browser.newContext({ viewport: { width: 1365, height: 1050 },
+      serviceWorkers: 'block', extraHTTPHeaders: { 'x-real-ip': '127.0.0.1' } });
+    await third.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.origin === origin && !url.href.includes('layouts.example.invalid')) return route.continue();
+      ++established.outbound;
+      return route.abort();
+    });
+    await third.routeWebSocket('**/*', socket => { ++established.outbound; return socket.close(); });
+    await third.addInitScript(observeMedia);
+    await third.addInitScript(() => {
+      // Catch a question briefly mounted and then hidden during a transition.
+      window.earlyQuestion = false;
+      const selector = '[data-testid="ava-question"], [data-testid="ava-answer"], [data-testid="ava-mic"]';
+      new MutationObserver(records => {
+        for (const change of records) for (const node of change.addedNodes) {
+          if (node instanceof Element && (node.matches(selector) || node.querySelector(selector))) window.earlyQuestion = true;
+        }
+      }).observe(document, { subtree:true, childList:true });
+    });
+    page = await third.newPage();
+    page.setDefaultTimeout(15000);
+    await page.exposeFunction('observeAva', (path, action, body) => {
+      if (!body || body.includes(env.IMPRINT_ADMIN_KEY) || body.includes('e441-fixture-only')) ++established.errors;
+    });
+    page.on('pageerror', () => { ++established.errors; });
+    page.on('response', response => {
+      const path = new URL(response.url()).pathname;
+      if (path === sessionPath + '/review' && response.status() === 502) ++established.unreadable;
+      else if (path.startsWith('/api/') && !response.ok()) ++established.errors;
+      if (path === sessionPath + '/material') ++established.attachments;
+      if (path === sessionPath + '/review') ++established.reviews;
+    });
+    await page.goto(establishedURL, { waitUntil: 'domcontentloaded' });
+    await click('start');
+    await open();
+    await ui('semantic-consent').check();
+    await ui('prepare').check();
+    await click('save-consent');
+    await ui('stage').waitFor();
+    const beforeInterview = () => page.evaluate(() => !window.earlyQuestion &&
+      !window.e441.requests && !window.e441.states.some(state => ['listening','speaking'].includes(state)));
+    check('Preparation opens before the interview, microphone and first provider request',
+      await beforeInterview() && !calls().length);
+    step = 'add established business, reference and asset decisions';
+    const business = 'Tidewheel Cycles repairs bicycles and sells replacement parts in Lagos.';
+    const keep = 'The brass bell above the door is familiar.';
+    const change = 'The green cartons are hard to read.';
+    const reference = { url:'https://layouts.example.invalid/catalogue',
+      admire:'The spacing makes parts easy to compare.', avoid:'Avoid long blocks of grey copy.' };
+    await ui('stage').selectOption('established');
+    await ui('business').fill(business);
+    await ui('keep').fill(keep);
+    await ui('change').fill(change);
+    await click('add-reference');
+    await ui('reference-url-0').fill(reference.url);
+    await ui('admire-0').fill(reference.admire);
+    await ui('avoid-0').fill(reference.avoid);
+    const sharp = require('sharp');
+    const logo = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' +
+      '<rect width="64" height="64" fill="ivory"/><g stroke="indigo" stroke-width="4" fill="none">' +
+      '<circle cx="17" cy="32" r="12"/><circle cx="47" cy="32" r="12"/></g></svg>')).png().toBuffer();
+    const carton = await sharp({create:{width:96,height:64,channels:3,background:'#356658'}}).png().toBuffer();
+    const blank = await sharp({create:{width:80,height:80,channels:3,background:'#ededed'}}).png().toBuffer();
+    const assets = [
+      {kind:'logo',disposition:'keep',note:'Preserve the twin wheel symbol.',buffer:logo},
+      {kind:'packaging',disposition:'refine',note:'Give the carton labels more space.',buffer:carton},
+      {kind:'photography',disposition:'replace',note:'Replace our old shop photos with workshop portraits.',buffer:blank},
+    ];
+    for (const [index, asset] of assets.entries()) {
+      await click('add-asset');
+      await ui('kind-' + index).selectOption(asset.kind);
+      await ui('disposition-' + index).selectOption(asset.disposition);
+      await ui('note-' + index).fill(asset.note);
+      await ui('file-' + index).setInputFiles({name:'tidewheel-private-' + index + '.png',
+        mimeType:'image/png',buffer:asset.buffer});
+    }
+    const [submission] = await Promise.all([
+      page.waitForRequest(req => req.url() === origin + sessionPath && req.method() === 'POST'),
+      click('save-materials'),
+    ]);
+    await ui('save-materials').waitFor({state:'hidden'});
+    await ui('review-consent-0').waitFor();
+    const api = origin + sessionPath;
+    // Reuse only this fictional session's authorization for negative probes.
+    // The fixed loopback endpoint never redirects, logs or exports the value.
+    const headers = {origin,'sec-fetch-site':'same-origin','x-real-ip':'127.0.0.1'};
+    const authorization = await submission.headerValue('authorization');
+    if (authorization) headers.authorization = authorization;
+    const snapshot = async () => {
+      const response = await page.request.get(api, {headers,maxRedirects:0});
+      assert.equal(response.status(),200);
+      const body = await response.text();
+      assert.ok(!/tidewheel-private|iVBORw0KGgo|e441-fixture-only/.test(body) && !body.includes(env.IMPRINT_ADMIN_KEY));
+      return JSON.parse(body).state;
+    };
+    const probe = async (revision, granted) => {
+      const data = {revision,index:0,...(granted && {reviewConsent:'openrouter-file-v1'})};
+      const response = await page.request.post(api + '/review',{headers,data,maxRedirects:0});
+      const {error} = await response.json();
+      return granted ? response.status() === 409 && error === 'review_attempted'
+        : response.status() === 403 && error === 'file_consent_required';
+    };
+    const saved = await snapshot();
+    assert.deepEqual(saved.memory.materials, {
+      stage:'established',business,keep,change,references:[reference],assets:[],
+      uploads:assets.map(({buffer,...note}) => ({...note,bytes:buffer.length,type:'image/png'})),
+    });
+    const details = ui('saved-materials');
+    const visible = await details.innerText();
+    check('Established brand notes, three asset decisions and a reference were saved without inference',
+      established.attachments === 3 && !saved.receipts.length && !calls().length &&
+      [business,keep,change,reference.admire,reference.avoid,'Keep','Refine','Replace',...assets.map(x=>x.note)].every(value=>visible.includes(value))
+      && await details.locator('a').getAttribute('href') === reference.url);
+    established.preparedOpening = saved.memory.question;
+    check('The pending audience question stays hidden while the founder prepares their materials',
+      established.preparedOpening.includes('Who should benefit most from this refresh?') &&
+      saved.memory.focus === 'audience' && await beforeInterview());
+    step = 'verify per-file consent, actual visual payload and provisional opening';
+    check('File reviews default to off and an unconsented API review is denied before inference',
+      !await ui('review-consent-0').isChecked() && !await ui('review-consent-1').isChecked() &&
+      await ui('review-file-0').isDisabled() && await ui('review-file-1').isDisabled() &&
+      !await ui('review-consent-2').isChecked() && await ui('review-file-2').isDisabled() &&
+      await probe(saved.revision,false) && !calls().length);
+    await ui('review-consent-0').check();
+    await click('review-file-0');
+    await ui('observations-0').waitFor();
+    const reviewed = await snapshot();
+    const logoMarker = 'review-' + createHash('sha256').update(logo).digest('hex');
+    const result = reviewed.memory.materials.uploads[0].review;
+    check('Only the selected logo reached simulated visual review, byte for byte, with no packaging or website',
+      calls().length === 1 && calls()[0] === logoMarker && established.reviews === 1 &&
+      reviewed.receipts.length === 1 && reviewed.receipts[0].mode === 'file:0' &&
+      reviewed.receipts[0].usage[0].scope === 'openrouter-file-v1' && reviewed.receipts[0].usage[0].index === 0 &&
+      !reviewed.memory.materials.uploads[1].review && !await ui('review-consent-1').isChecked());
+    const interpretation = await ui('observations-0').innerText();
+    established.observations = result.observations;
+    check('The founder can review provisional observations before answering and cannot repeat the same file request',
+      result.observations[0] === 'Two indigo rings sit side by side on a pale background.' &&
+      interpretation.includes(result.observations[0]) && /provisional|to confirm/i.test(interpretation) &&
+      !interpretation.includes(result.question) && await beforeInterview() &&
+      result.question.includes('paired rings') && await probe(reviewed.revision,true) && calls().length === 1);
+    step = 'separate opt-in for an unreadable image';
+    await ui('review-consent-2').check();
+    await click('review-file-2');
+    await ui('review-failed-2').waitFor();
+    const prepared = await snapshot();
+    const failed = prepared.memory.materials.uploads[2];
+    const blankMarker = 'review-' + createHash('sha256').update(blank).digest('hex');
+    assert.deepEqual(calls(),[logoMarker,blankMarker]);
+    check('Unreadable photography retains the founder’s replacement decision and note without inventing observations',
+      established.unreadable === 1 && established.reviews === 2 && prepared.receipts[1].mode === 'file:2' &&
+      prepared.receipts[1].outcome === 'asset_unreadable' && failed.reviewFailed && !failed.review &&
+      failed.disposition === 'replace' && failed.note === assets[2].note &&
+      (await details.innerText()).includes(failed.note) && !await ui('observations-2').count() && await beforeInterview());
+    step = 'recover established materials and review';
+    await page.reload({waitUntil:'domcontentloaded'});
+    await open();
+    await ui('observations-0').waitFor();
+    const recovered = await snapshot();
+    assert.deepEqual(recovered.memory.materials, prepared.memory.materials);
+    assert.deepEqual(recovered.receipts, prepared.receipts);
+    await ui('start-conversation').waitFor();
+    check('Reload restored preparation with all three decisions and no automatic retry, question or microphone',
+      recovered.revision === prepared.revision && calls().length === 2 && await beforeInterview() &&
+      await ui('review-failed-2').isVisible() && !await ui('review-consent-1').isChecked());
+    await page.evaluate(() => window.scrollTo(0,0));
+    await screenshot('preparation', true);
+    await click('start-conversation');
+    established.question = await ui('question').innerText();
+    check('The explicit start reveals the approved logo question with no review of the packaging or microphone activity',
+      established.question.includes(result.question) && calls().length === 2 && await noCapture() &&
+      !await ui('review-consent-1').isVisible());
+    await page.evaluate(() => window.scrollTo(0,0));
+    await screenshot('established', true);
+    step = 'continue from visual question and finish with grounded strategy';
+    established.answer = 'Our paired rings let bicycle commuters recognise our replacement parts before work.';
+    await ui('answer').fill(established.answer);
+    await click('send');
+    await persisted(established.answer);
+    established.followUp = await ui('question').innerText();
+    check('Simulated supervisor linked the answer to a remaining customer problem',
+      established.followUp === 'What still slows these commuters down when choosing parts before work?');
+    await click('review');
+    await click('finish');
+    await ui('dna').waitFor();
+    const final = await snapshot();
+    const {dna:brief,turns} = final.memory;
+    assert.deepEqual(calls(),[logoMarker,blankMarker,'notes-answer','notes-finish']);
+    established.receipts = final.receipts.map(({mode,outcome,usage}) => ({mode,outcome,
+      usage:usage.map(({provider,model,inputTokens,outputTokens,latencyMs,costUSD}) =>
+        ({provider,model,inputTokens,outputTokens,latencyMs,costUSD})),
+    }));
+    check('Both supervisor requests contained only approved descriptions and provisional text, without URLs, filenames or binaries',
+      established.receipts.length === 4 && established.receipts.every(item =>
+        item.outcome === (item.mode === 'file:2' ? 'asset_unreadable' : 'complete') &&
+        item.usage.length === 1 && item.usage[0].model === 'openai/gpt-6.2-sol' && item.usage[0].inputTokens > 0) &&
+      turns.length === 1 && turns[0].question === established.question && turns[0].answer === established.answer);
+    const [mark,packaging,photo] = brief.assetDecisions;
+    check('Brand DNA separates the provisional logo, unreviewed packaging and failed photography review',
+      mark.kind === 'logo' && mark.disposition === 'keep' && mark.reviewStatus === 'provisional' &&
+      packaging.kind === 'packaging' && packaging.disposition === 'refine' && packaging.reviewStatus === 'not_reviewed' &&
+      photo.kind === 'photography' && photo.disposition === 'replace' && photo.reviewStatus === 'failed' &&
+      photo.note === assets[2].note && (await details.innerText()).includes(photo.action) &&
+      !JSON.stringify(brief).includes('layouts.example.invalid') &&
+      (await details.innerText()).includes(mark.action) && (await details.innerText()).includes(packaging.action));
+    established.assetDecisions = brief.assetDecisions;
+    established.proposals = brief.proposals;
+    check('The draft cites the founder’s answer and keeps the unverified observation out of confirmed facts',
+      !brief.approved && brief.proposals.length > 0 && brief.proposals.every(p=>p.evidence.length &&
+        p.evidence.every(e=>e.quote && established.answer.includes(e.quote))) &&
+      brief.facts.every(f=>f.evidence.every(e=>e.quote && established.answer.includes(e.quote))) &&
+      (await ui('dna').innerText()).includes('clearer carton labels'));
+    check('No external requests, site navigation, microphone activity or browser errors in the established session',
+      !established.errors && !established.outbound && third.pages().length === 1 &&
+      new URL(page.url()).origin === origin && await noCapture());
     report.passed = true;
   } catch (error) {
     // Never include exception text, request headers, invitation URL or the browser trace.

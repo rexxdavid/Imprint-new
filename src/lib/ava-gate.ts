@@ -1,6 +1,7 @@
 import { approvedQaRuntime } from "./ava-runtime";
 import { resolveDatabaseConfig } from "./database-config.mjs";
 import { sql } from "./db";
+import { materialExtension, validMaterialBytes, type AvaMaterials } from "./ava-materials";
 
 export type Identity = {
   id: string; link_label: string | null; respondent_name: string; respondent_email: string;
@@ -52,6 +53,34 @@ export function fictional(row: Identity) {
   return qaEnabled() && !row.repeat_of_session_id && hasAvaLabel(row.link_label) &&
     /^Fictional [a-z0-9 -]{1,60}$/i.test(row.respondent_name) &&
     /^[a-z0-9.+_-]{1,80}@example\.invalid$/i.test(row.respondent_email);
+}
+
+// Files supplied through the legacy path never qualify. The server binds a
+// per-file marker to the generated UUID and checks the persisted upload ledger.
+export async function onlyMaterialFiles(sessionId: string): Promise<boolean> {
+  const [row] = await sql<{ ok: boolean }>(
+    "select count(*)=0 or (count(*)<=3 and bool_and((kind='asset' and sub_key='ava-'||left(id::text,16)) is true) " +
+    "and count(*)=(select jsonb_array_length(memory->'materials'->'uploads') from ava_consultations where session_id=$1)) as ok " +
+    "from files where session_id=$1", [sessionId]);
+  return row?.ok === true;
+}
+
+export function materialName(index: number, upload: AvaMaterials["uploads"][number]) {
+  return "ava-" + (index + 1) + "-" + upload.kind + "." + materialExtension(upload.type);
+}
+
+// Never look up a file by a user-supplied identifier. Both session and ledger
+// come from the consent-checked server snapshot, and the index is zero-based.
+export async function storedMaterial(sessionId: string, index: number, materials?: AvaMaterials) {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= 3 || !materials?.uploads[index]) return null;
+  const entry = materials.uploads[index];
+  const rows = await sql<{ id: string; mime: string; data: string }>(
+    "select id,mime,data from files where session_id=$1 and kind='asset' and asset_key=$2 " +
+    "and sub_key='ava-'||left(id::text,16) and filename=$3 and mime=$4 limit 2",
+    [sessionId, entry.kind, materialName(index, entry), entry.type]);
+  if (rows.length !== 1) return null;
+  const bytes = Buffer.from(rows[0].data, "base64");
+  return bytes.length === entry.bytes && validMaterialBytes(entry.type, bytes) ? rows[0] : null;
 }
 
 export async function avaReport(row: Identity) {
