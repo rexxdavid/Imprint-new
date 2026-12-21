@@ -372,6 +372,37 @@ class TransactionTests(unittest.TestCase):
                 self.utility.apply()
         self.assertEqual(self.docker.actions,[])
 
+    def test_only_default_oom_false_normalization_is_equivalent(self):
+        old=copy.deepcopy(self.old);old['HostConfig']['OomKillDisable']=None
+        new=copy.deepcopy(old);new['HostConfig']['OomKillDisable']=False
+        m.equivalent(new,old,old['Config']['Env'])
+        new['HostConfig']['OomKillDisable']=True
+        with self.assertRaisesRegex(m.Blocked,'security_or_resources'):
+            m.equivalent(new,old,old['Config']['Env'])
+
+    def test_unallocated_stopped_network_only(self):
+        obj=copy.deepcopy(self.old)
+        obj['NetworkSettings']['Networks']['imprint-qa']['NetworkID']=''
+        with self.assertRaisesRegex(m.Blocked,'network_identity'):
+            m.equivalent(obj,self.old,self.old['Config']['Env'])
+        obj['State']['Running']=False
+        m.equivalent(obj,self.old,self.old['Config']['Env'])
+        obj['NetworkSettings']['Networks']['imprint-qa']['NetworkID']='wrong'
+        with self.assertRaisesRegex(m.Blocked,'network_identity'):
+            m.equivalent(obj,self.old,self.old['Config']['Env'])
+
+    def test_rejected_candidate_before_switch_preserves_running_original(self):
+        original_create=self.docker.create
+        def corrupt(name,body):
+            cid=original_create(name,body)
+            self.docker.objects[cid]['HostConfig']['ReadonlyRootfs']=False
+            return cid
+        with patch.object(self.docker,'create',corrupt):
+            with self.assertRaisesRegex(m.Blocked,'original_restored'):
+                self.utility.apply()
+        self.assert_original()
+        self.assertEqual([a[0] for a in self.docker.actions],['create'])
+
     def test_before_and_after_failure_at_each_docker_mutation(self):
         # Seven apply mutations: create, update restart, stop, rename old,
         # rename new, start (six), followed by receipt reconciliation.

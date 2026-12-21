@@ -305,16 +305,31 @@ def payload(old, env):
             'NetworkingConfig': {'EndpointsConfig': {'imprint-qa': network_settings(old)}}}
 
 
+def host_settings(host):
+    # Docker can materialize an omitted/default OOM-killer flag as false on
+    # create. Both mean OOM killing remains enabled. No other field is elided.
+    result = copy.deepcopy(host)
+    if 'OomKillDisable' in result and result['OomKillDisable'] is None:
+        result['OomKillDisable'] = False
+    return result
+
+
 def equivalent(actual, old, env):
     require(actual['Image'] == old['Image'], 'qa_image_changed')
     expected = copy.deepcopy(old['Config'])
     expected['Env'] = env
     require(actual['Config'] == expected, 'qa_configuration_not_preserved')
-    require(actual['HostConfig'] == old['HostConfig'], 'qa_security_or_resources_changed')
+    require(host_settings(actual['HostConfig']) == host_settings(old['HostConfig']),
+            'qa_security_or_resources_changed')
     require(actual.get('Mounts') == old.get('Mounts') and
             network_settings(actual) == network_settings(old), 'qa_isolation_changed')
-    require(actual['NetworkSettings']['Networks']['imprint-qa'].get('NetworkID') ==
-            old['NetworkSettings']['Networks']['imprint-qa'].get('NetworkID'), 'qa_network_identity_changed')
+    network_id = actual['NetworkSettings']['Networks']['imprint-qa'].get('NetworkID')
+    expected_id = old['NetworkSettings']['Networks']['imprint-qa'].get('NetworkID')
+    # Created/stopped containers have no allocated endpoint yet. The requested
+    # network name is checked above; require the exact network ID when running.
+    require(network_id == expected_id or
+            (actual['State']['Running'] is False and network_id == ''),
+            'qa_network_identity_changed')
 
 
 def file_binding():
@@ -500,6 +515,23 @@ class Utility:
                     'rolled_back_runtime_changed')
             self.wait_health()
             return {'event': 'qa_config_already_rolled_back', 'transaction': tx}
+        if j['status'] == 'prepared':
+            # Creation/validation failed before a switch. The exact original
+            # is still serving. Retain any rejected, never-started candidate;
+            # do not mutate an object that failed the clone validation.
+            require(current and current['Id'] == j['old_id'] and current['State']['Running']
+                    and (candidate is None or candidate['State']['Running'] is False)
+                    and read_bytes(QA_RECEIPT, private=True) == old_raw,
+                    'pre_switch_abort_runtime_changed')
+            equivalent(current, before['old'], before['old']['Config']['Env'])
+            self.wait_health()
+            self.unchanged(before)
+            j.update(status='rolled_back', original_untouched=True,
+                     rollback_verified_at=int(time.time()))
+            journal(directory / 'journal.json', j)
+            return {'event': 'qa_config_rolled_back', 'transaction': tx,
+                    'health_verified': True, 'original_container_restored': True,
+                    'original_untouched': True, 'paired_policy_unchanged': True}
         # Validate candidate before changing anything. A stopped retained failed candidate
         # may already have restart=no after an interrupted recovery.
         if candidate:
