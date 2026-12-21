@@ -98,3 +98,14 @@ jobs:
       - run: cd scripts/ava-e440 && python3 -I -B test_host.py && node --test *.test.mjs
       - run: npm test
       - run: npx tsc --noEmit
+  speech-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng
+          python3 -I scripts/ava-e441/fixture.py
