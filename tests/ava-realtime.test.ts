@@ -50,6 +50,10 @@ function fixture(t: TestContext) {
   }
   globalThis.WebSocket = Double as unknown as typeof WebSocket;
   globalThis.fetch = async (url, init) => {
+    if (url === "https://openrouter.ai/api/v1/models/openai/gpt-transcribe/endpoints") {
+      assert.equal(init?.method, "GET");
+      return Response.json({data:{id:"openai/gpt-transcribe",endpoints:[{provider_name:"OpenAI",tag:"openai"}]}});
+    }
     assert.equal(url, "https://openrouter.ai/api/v1/audio/transcriptions");
     assert.equal(init?.method, "POST");
     assert.equal(init?.cache, "no-store");
@@ -397,4 +401,18 @@ test("Node's native handshake uses only the authorization header for credentials
   assert.match(captured, /authorization/i);
   assert.match(captured, /Bearer fictional/);
   assert.doesNotMatch(captured, /sec-websocket-protocol/i);
+});
+
+test("missing, mixed or ambiguous transcription routes stop before either audio transfer", async t => {
+  const f = fixture(t);
+  const ok = {provider_name:"OpenAI",tag:"openai"};
+  for (const endpoints of [[], [ok,{provider_name:"Other",tag:"other"}], [{provider_name:"OpenAI"}], null]) {
+    let transfer = false;
+    globalThis.fetch = async () => Response.json({data:{id:"openai/gpt-transcribe",endpoints}});
+    const pending = f.start({beforeTransfer:async () => { transfer = true; }});
+    f.emit({ type: "session.updated", session: f.open() });
+    await assert.rejects(pending, /realtime_transcription_catalog/);
+    assert.equal(transfer,false);
+    assert.ok(f.sent().every(e=>e.type==="session.update"));
+  }
 });

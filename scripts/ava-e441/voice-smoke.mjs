@@ -1,6 +1,6 @@
 // E447 single synthetic, owner-authorized probe. Append only the verified QA
 // runtime, production adapter and fixed fixture before calling this function.
-async function runSyntheticVoice() {
+async function runSyntheticVoice(catalogueOnly = false) {
   const env = process.env;
   const start = Date.now();
   const utterance = 'Morrow Skin is a pre-launch skincare brand in Lagos.';
@@ -15,6 +15,7 @@ async function runSyntheticVoice() {
     replyBytes: 0, peakPCM16: 0, firstAudioMs: null, playbackTested: false, microphoneTested: false,
     actualBillingVerified: false, adaptiveInterviewTested: false,
   };
+  if (catalogueOnly) result.scope = 'Transcription catalogues only';
   let input, stage = 'qa_only', done = false;
   const timeout = setTimeout(() => finish('wall_clock_limit', true), 78000);
   function finish(reason, force = false) {
@@ -23,7 +24,7 @@ async function runSyntheticVoice() {
     clearTimeout(timeout);
     input?.fill(0);
     if (reason) result.reason = reason;
-    else result.status = 'voice_turn_verified';
+    else result.status = catalogueOnly ? 'catalogues_verified' : 'voice_turn_verified';
     result.elapsedMs = Date.now() - start;
     process.exitCode = reason ? 2 : 0;
     process.stdout.write(JSON.stringify(result) + '\n', () => { if (force) process.exit(2); });
@@ -94,23 +95,15 @@ async function runSyntheticVoice() {
     // STT does not support per-request provider selection. Re-check the
     // model catalogue before any transfer. Never treat a listing as access.
     stage = 'transcription_catalog_unavailable';
-    const catalogue = await fetch('https://openrouter.ai/api/v1/models/openai/gpt-transcribe/endpoints',{
-      method:'GET', headers:{ Authorization:'Bearer '+env.IMPRINT_OPENROUTER_API_KEY },
-      signal:AbortSignal.timeout(8000),redirect:'error',cache:'no-store',
-    });
-    result.transcriptionCatalogHttp = catalogue.status;
-    requireSafe(catalogue.status===200 && catalogue.body && !catalogue.redirected);
-    let n=0;
-    for await (const part of catalogue.body) {
-      requireSafe(n+part.length<=data.length);
-      data.set(part,n); n+=part.length;
+    const signal = AbortSignal.timeout(18000);
+    const detail = await transcriptionRoute(env.IMPRINT_OPENROUTER_API_KEY,signal);
+    result.modelLookup = detail;
+    if (catalogueOnly) {
+      result.transcriptionList = await transcriptionRoute(env.IMPRINT_OPENROUTER_API_KEY,signal,true);
+      return finish(detail.verified && result.transcriptionList.verified ? null : 'transcription_catalog_mismatch');
     }
-    const item=JSON.parse(data.toString('utf8',0,n)).data;
-    data.fill(0);
-    stage='transcription_catalog_mismatch';
-    requireSafe(item?.id===TRANSCRIBE && Array.isArray(item.endpoints) && item.endpoints.length>0);
-    result.onlyOpenAIListed = item.endpoints.every(e=>e?.tag==='openai' && e.provider_name==='OpenAI');
-    requireSafe(result.onlyOpenAIListed);
+    stage = 'transcription_catalog_mismatch';
+    requireSafe(detail.verified);
     stage = 'native_turn_failed';
     const turnStart = Date.now();
     ++result.turnAttempts;
@@ -167,7 +160,7 @@ async function runSyntheticVoice() {
     finish();
   } catch (error) {
     const known = ['realtime_connection', 'realtime_timeout', 'realtime_aborted', 'realtime_transcription',
-      'realtime_disconnected', 'realtime_provider_error', 'invalid_realtime_event', 'realtime_unavailable'];
+      'realtime_transcription_catalog', 'realtime_disconnected', 'realtime_provider_error', 'invalid_realtime_event', 'realtime_unavailable'];
     finish(stage === 'native_turn_failed' && (known.includes(error?.message) || /^realtime_transcription_http_[45][0-9]{2}(?:_(?:privacy|workspace|region|route|model|unknown))?$/.test(error?.message)) ? error.message : stage);
   }
 }

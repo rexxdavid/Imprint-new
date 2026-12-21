@@ -38,6 +38,10 @@ async function simulate(opts = {}) {
       assert.equal(init.method, 'GET');
       return Response.json({ data: { limit: 5, usage: 1, limit_remaining: 4, limit_reset: null, ...opts.meter } });
     }
+    if (url === 'https://openrouter.ai/api/v1/audio/transcriptions/models') {
+      assert.equal(init.method,'GET');
+      return Response.json({data:opts.list ?? [{id:'openai/gpt-transcribe',endpoints:[{provider_slug:'openai',provider_name:'OpenAI'}]}]});
+    }
     if (url === 'https://openrouter.ai/api/v1/models/openai/gpt-transcribe/endpoints') {
       assert.equal(init.method,'GET');
       return Response.json({data:{id:'openai/gpt-transcribe',endpoints:opts.endpoints ?? [{tag:'openai',provider_name:'OpenAI'}]}});
@@ -89,13 +93,13 @@ async function simulate(opts = {}) {
       }
     }
   }
-  await runInNewContext('(async()=>{\n' + source + '\nawait runSyntheticVoice();\n})()', {
+  await runInNewContext('(async()=>{\n' + source + '\nawait runSyntheticVoice(' + (opts.catalogueOnly === true) + ');\n})()', {
     process: fakeProcess, fetch, WebSocket, syntheticFixture: () => opts.fixture ?? fixture,
     AbortSignal, AbortController, Uint8Array, Buffer, URL, setTimeout, clearTimeout, queueMicrotask,
   });
   assert.ok(output && !output.includes(key) && !output.includes(db) && !output.includes('PRIVATE'));
   const report = JSON.parse(output);
-  assert.equal(fakeProcess.exitCode, report.status === 'voice_turn_verified' ? 0 : 2);
+  assert.equal(fakeProcess.exitCode, ['voice_turn_verified','catalogues_verified'].includes(report.status) ? 0 : 2);
   assert.ok([reads, sockets, asr, responses, committed].every(count => count <= 1));
   return { report, reads, sockets, asr, responses, sent, committed };
 }
@@ -155,4 +159,14 @@ test('unexpected transcription host stops before transfer and a policy failure r
   const refused = await simulate({denied:true});
   assert.equal(refused.responses,0);
   assert.equal(refused.report.reason,'realtime_transcription_http_404_privacy');
+});
+
+test('read-only transcription diagnosis distinguishes a filtered host from a missing listing without media', async () => {
+  for (const options of [{}, {endpoints:[]}, {list:[]}, {list:[{id:'openai/gpt-transcribe',endpoints:[{provider_slug:'other',provider_name:'Other'}]}]}]) {
+    const {report,reads,sockets,asr,responses} = await simulate({...options,catalogueOnly:true});
+    assert.deepEqual([reads,sockets,asr,responses,report.turnAttempts,report.transfersAuthorized],[1,0,0,0,0,0]);
+    assert.equal(report.modelLookup.endpointCount,options.endpoints ? 0 : 1);
+    assert.equal(report.transcriptionList.idMatches,options.list?.length ?? 1);
+    assert.equal(report.status,options.endpoints || options.list ? 'blocked' : 'catalogues_verified');
+  }
 });

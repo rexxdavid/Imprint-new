@@ -6,10 +6,10 @@ umask 077
 verify() {
   sha256sum --check --strict <<'SOURCES'
 5f829d953dc469df754aed914be33d653f74cbfe7c051e3b03cdd27e225ca645  access.mjs
-9d3e248eeb5b56bf177eca6d4200e76104e046597133b7c75a5e4ffe2c6d62ad  voice-smoke.mjs
+c83205789c4d65bff35de1f40a677ab9b7313b09a4af56b69310ba4940c51ac9  voice-smoke.mjs
 4e555a7523ec29af3d9e7479479ff857d4a6737266111af3a90f3eeb6dd39347  morrow.b64
 40ce4bb3d4a695f49fc8632d2ec51b1e0cfe7cfac72b5b9ad8a1a1c04ac1fcbd  ava-runtime.ts
-6bdc6ac0eebd146d3058907e3795be0c5678f22458034d3217ba637a78e12a60  ava-realtime.ts
+07629da00c8ed7a3dc87f349a7b1273270748ba2f0bfd68c9b7a62268e63e73a  ava-realtime.ts
 SOURCES
 }
 bundle() {
@@ -26,7 +26,8 @@ if [[ $# == 1 && "$1" == --verify-only ]]; then
   bundle | node --experimental-strip-types --input-type=module-typescript - check
   exit 0
 fi
-[[ $# == 1 && $EUID == 0 && "$1" =~ ^[0-9a-f]{40}$ ]] || exit 2
+[[ $# == 1 || ( $# == 2 && "$2" == --catalog-only ) ]] || exit 2
+[[ $EUID == 0 && "$1" =~ ^[0-9a-f]{40}$ ]] || exit 2
 export PATH=/usr/bin:/bin
 cd "$(mktemp -d /root/imprint-ava-voice.XXXXXXXX)"
 exec 9>/run/imprint-ava-voice.lock
@@ -41,6 +42,13 @@ id=$(docker inspect --type container --format '{{.Id}}' imprint-qa-app)
 run=(docker exec -i -u node -w /app -e NODE_OPTIONS= -e NODE_PATH= -e NODE_DEBUG= -e NODE_DEBUG_NATIVE= "$id" node)
 bundle | "${run[@]}" --experimental-strip-types --input-type=module-typescript - check
 rc=0
+if [[ $# == 2 ]]; then
+  { bundle; echo 'await runSyntheticVoice(true);'; } | "${run[@]}" --experimental-strip-types --input-type=module-typescript - >catalog.json || rc=$?
+  test -s catalog.json
+  cat catalog.json
+  sha256sum "$PWD/catalog.json"
+  exit "$rc"
+fi
 "${run[@]}" --input-type=module - <access.mjs >access.json || rc=$?
 test -s access.json
 cat access.json

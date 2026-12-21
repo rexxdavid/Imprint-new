@@ -107,6 +107,44 @@ function sttProvider(value: unknown) {
   return "OpenAI" as const;
 }
 
+// Confirm the expected transcript route before transmitting any audio.
+// The metadata is a prerequisite, never evidence of which host served a turn.
+async function transcriptionRoute(key: string, parent: AbortSignal, list = false) {
+  const url = list ? "https://openrouter.ai/api/v1/audio/transcriptions/models" :
+    "https://openrouter.ai/api/v1/models/openai/gpt-transcribe/endpoints";
+  const response = await fetch(url, {
+    method: "GET", cache: "no-store", redirect: "error",
+    headers: { Authorization: `Bearer ${key}` },
+    signal: AbortSignal.any([parent, AbortSignal.timeout(8_000)]),
+  });
+  const status = response.status;
+  if (status !== 200 || !response.body || response.redirected) {
+    void response.body?.cancel().catch(() => {});
+    return { status, verified: false };
+  }
+  const reader = response.body.getReader();
+  const bytes = Buffer.alloc(list ? 262_144 : 16_384);
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (size + value.length > bytes.length) {
+      await reader.cancel();
+      return { status, verified: false, tooLarge: true };
+    }
+    bytes.set(value, size);
+    size += value.length;
+  }
+  const data = JSON.parse(bytes.toString("utf8", 0, size))?.data;
+  const shape = list ? Array.isArray(data) : !!data && typeof data === "object" && !Array.isArray(data);
+  const matches = !shape ? [] : (list ? data : [data]).filter((m: Fields) => m?.id === TRANSCRIBE);
+  const endpoints = matches.length === 1 ? matches[0]?.endpoints : null;
+  const count = Array.isArray(endpoints) ? endpoints.length : null;
+  const verified = count !== null && count > 0 && endpoints.every((e: Fields) =>
+    e?.provider_name === STT_PROVIDER && e[list ? "provider_slug" : "tag"] === "openai");
+  return { status, shape, idMatches: matches.length, endpointCount: count, verified: !!verified };
+}
+
 async function transcribe(wav: Buffer, size: number, key: string, signal: AbortSignal) {
   signal.throwIfAborted();
   const response = await fetch("https://openrouter.ai/api/v1/audio/transcriptions", {
@@ -278,6 +316,11 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
       socket.send(JSON.stringify(data));
     }
     async function upload() {
+      try {
+        const route = await transcriptionRoute(key, AbortSignal.any([turn.signal, stopped.signal]));
+        if (!route.verified) return finish("realtime_transcription_catalog");
+      } catch { return finish("realtime_transcription_catalog"); }
+      if (finished || turn.signal.aborted) return;
       const source = turn.audio instanceof Uint8Array ? [turn.audio] : turn.audio;
       await turn.beforeTransfer?.();
       const frameSize = SECOND / 10;
