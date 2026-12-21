@@ -17,6 +17,8 @@ const MAX_OUTPUT = 384;
 export type RealtimeInput = {
   audio: AsyncIterable<Uint8Array> | Uint8Array;
   signal: AbortSignal;
+  // Only the server can supply opted-in spelling context. Never ingest it from a voice request.
+  recognitionTerms?: readonly string[];
   beforeTransfer?: () => Promise<void>;
   supervise: (transcript: string) => Promise<string>;
   onAudio: (base64: string) => void;
@@ -145,13 +147,16 @@ async function transcriptionRoute(key: string, parent: AbortSignal, list = false
   return { status, shape, idMatches: matches.length, endpointCount: count, verified: !!verified };
 }
 
-async function transcribe(wav: Buffer, size: number, key: string, signal: AbortSignal) {
+async function transcribe(wav: Buffer, size: number, key: string, signal: AbortSignal, terms: readonly string[] = []) {
   signal.throwIfAborted();
+  check(Array.isArray(terms) && terms.length <= 20 && terms.every(t =>
+    typeof t === "string" && /^[\p{L}][\p{L} .’-]{0,47}$/u.test(t) && !t.includes(key)));
   const response = await fetch("https://openrouter.ai/api/v1/audio/transcriptions", {
     method: "POST", cache: "no-store", redirect: "error", signal,
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: TRANSCRIBE,
+      ...(terms.length ? {keyterms:terms} : {}),
       input_audio: { format: "wav", data: encodeWave(wav, size) },
       // The transcription endpoint accepts data policy, not provider selection.
       // https://openrouter.ai/blog/tutorials/transcription-on-openrouter/
@@ -381,7 +386,7 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
           try {
             await turn.beforeTransfer?.();
             const signal = AbortSignal.any([turn.signal, stopped.signal, AbortSignal.timeout(15_000)]);
-            const result = await transcribe(wav, inputBytes, key, signal);
+            const result = await transcribe(wav, inputBytes, key, signal, turn.recognitionTerms);
             if (finished) return;
             transcript = result.transcript;
             asr = result.usage;

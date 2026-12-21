@@ -18,12 +18,12 @@ dbc6dd387edc12e0928253e123eeec69aa5a5d1b3e0302017fadeeec76742774  nigeria5.b64
 51185f87cab7b734917cdf87dc60401a7847a0251f75564be5ef11b189fcb8d1  phrase5.b64
 88987e3446b6ebb0bb0abef792cb547112b9c15e3ecc38dfbae967413b236d83  phrase6.b64
 5ac345eba005ac42ff81aaba74311f4df406565bdc2e33c7eedf180b18f2f756  grade448.mjs
-444cc453297ccc21224ed42fcbf03e7ad26c15759218c530e2db1a4273d50d86  samples448.mjs
+ca479957ca2878c17319429997250567fbeecdb9e356a598aa24a380b9e842d9  samples448.mjs
 5f829d953dc469df754aed914be33d653f74cbfe7c051e3b03cdd27e225ca645  access.mjs
-a38e1b2cd04300780e52271cdeef9ed9f66627b889a5f45dffe3f095a2fa3e87  voice-smoke.mjs
+496b6025f6c974531fe0b10f8031f8f4f24831aa5c8144a282fa3b7931f3e6a1  voice-smoke.mjs
 4e555a7523ec29af3d9e7479479ff857d4a6737266111af3a90f3eeb6dd39347  morrow.b64
 40ce4bb3d4a695f49fc8632d2ec51b1e0cfe7cfac72b5b9ad8a1a1c04ac1fcbd  ava-runtime.ts
-5e6bc45072505cbdadae2be3057fb0677f53dc036cbe8acd28090fcfdaa54452  ava-realtime.ts
+e0eae0539d5c4b1445cdc9336246f2f5de452dc8b9ab696353547a6afdd1a686  ava-realtime.ts
 SOURCES
 }
 bundle() {
@@ -46,7 +46,7 @@ if [[ $# == 1 && "$1" == --verify-only ]]; then
   bundle | node --experimental-strip-types --input-type=module-typescript - check
   exit 0
 fi
-[[ $# == 1 || ( $# == 2 && "$2" =~ ^--(catalog-only|trial|comparison)$ ) ]] || exit 2
+[[ $# == 1 || ( $# == 2 && "$2" =~ ^--(catalog-only|trial|comparison|context)$ ) ]] || exit 2
 [[ $EUID == 0 && "$1" =~ ^[0-9a-f]{40}$ ]] || exit 2
 export PATH=/usr/bin:/bin
 cd "$(mktemp -d /root/imprint-ava-voice.XXXXXXXX)"
@@ -78,8 +78,10 @@ sha256sum "$PWD/access.json"
 mode=false
 compare=false
 if [[ $# == 2 ]]; then mode=true; fi
-if [[ $# == 2 && $2 == --comparison ]]; then compare=true; fi
-{ bundle; echo "await runSyntheticVoice(false,$mode,$compare);"; } | "${run[@]}" --experimental-strip-types --input-type=module-typescript - >voice.json || rc=$?
+context=false
+if [[ $# == 2 && ( $2 == --comparison || $2 == --context ) ]]; then compare=true; fi
+if [[ $# == 2 && $2 == --context ]]; then context=true; fi
+{ bundle; echo "await runSyntheticVoice(false,$mode,$compare,$context);"; } | "${run[@]}" --experimental-strip-types --input-type=module-typescript - >voice.json || rc=$?
 test -s voice.json
 if [[ $compare == true ]]; then
   # A compact console view, only the fixed test outputs. Full record stays on QA.
@@ -88,7 +90,7 @@ import json
 d=json.load(open("voice.json"))
 for row in d.pop("samples", []):
     bad=",".join(k for k,v in row['checks'].items() if not v)
-    print(row['id'], row['ms'], row['cost'], row['seconds'], row['provider'], "ok" if row['match'] else "miss", bad, "|", row['text'])
+    print("            ",row['id'], row['ms'], int(round(row['cost']*1e9)) if row['cost'] is not None else None, row['seconds'], row['provider'], "ok" if row['match'] else "miss", bad, "|", ascii(row['text']))
     if any(row[k] is not None for k in ('tokens','input','output')):
         print("tokens",row['id'],row['tokens'],row['input'],row['output'])
 print(json.dumps(d,separators=(',',':')))

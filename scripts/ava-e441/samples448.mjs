@@ -1,6 +1,6 @@
 // Only immutable, independently rebuilt synthetic speech. Never accept paths,
-// prompts or recordings from an operator. No answer words go to the service.
-async function phrases448({guard, result, requireSafe, compare}) {
+// prompts or recordings from an operator. The optional, fixed spelling glossary is identical across the trial.
+async function phrases448({guard, result, requireSafe, compare, terms}) {
   const identities = [["e596500b29fd6ff0d643d7adf97ceec2198698b73b7570142ac5dd72648ef47f",26948],["1a879fad4940af20bb5c41364ba7495126f3044c55d3d96c3ed15b9327f55199",50171],["c9789adb09bf5719d64ed2b9abdd36162fa37bcc4ac39e6658290586f76077c8",51537],["518fedcc55196d0f730a2c042cec9cd906bfd7962b68d6333c3e3b44eee22955",44697],["d4b4a411d699bdcc5569cad3e7261003b45a0e24a36e9e3aaf93d9c0e5ca54ab",35996],["602d7d0dc6ee8525baa09330fa079988e80726b9e84187d78d17f81d8d3174d9",49972]];
   const blobs = phraseFixtures();
   if (compare) {
@@ -39,7 +39,7 @@ async function phrases448({guard, result, requireSafe, compare}) {
     const start = Date.now();
     try {
       ++result.sampleAttempts;
-      const {transcript,usage:u}=await transcribe(wav,n,key,signal);
+      const {transcript,usage:u}=await transcribe(wav,n,key,signal,terms);
       requireSafe(u.transcriptionModel===TRANSCRIBE && u.transcriptionExpectedProvider==='Azure' &&
         [null,'Azure'].includes(u.transcriptionProvider) && u.transcriptionEstimatedUsd>0 &&
         u.transcriptionEstimatedUsd<=.002);

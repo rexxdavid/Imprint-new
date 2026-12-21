@@ -49,11 +49,13 @@ async function simulate(opts = {}) {
     assert.equal(url, 'https://openrouter.ai/api/v1/audio/transcriptions');
     ++asr;
     const body = JSON.parse(init.body);
+    if (opts.context) assert.deepEqual(body.keyterms,["Morrow Skin","Parcel Relay","Abeokuta","Abuja","Benin City","Calabar","Enugu","Ibadan","Ilorin","Jos","Kaduna","Kano","Lagos","Port Harcourt","Uyo","Warri"]);
+    else assert.equal(body.keyterms,undefined);
     assert.deepEqual(body.provider, { data_collection:'deny' });
     assert.equal(body.model, 'microsoft/mai-transcribe-2.5');
     if (opts.trial && asr <= (opts.compare ? 12 : 6)) {
       assert.equal(sockets,0);
-      assert.deepEqual(Object.keys(body).sort(),['input_audio','model','provider']);
+      assert.deepEqual(Object.keys(body).sort(),opts.context?['input_audio','keyterms','model','provider']:['input_audio','model','provider']);
       const line = ["Morrow Skin has not launched yet.","We want three shops in five years. We have none today.","Parcel Relay charges forty-five thousand naira a month in Ibadan.","We start in Lagos. Ilorin is only a possibility.","I would rather not discuss the founder's background.","Keep the name, refine the logo and replace the packaging."][(asr-1)%6];
       return Response.json({text:opts.badPrice && asr===3 ? line.replace('forty-five','fifty-five') : line,
         usage:{seconds:4,cost:.00011}});
@@ -100,7 +102,7 @@ async function simulate(opts = {}) {
       }
     }
   }
-  await runInNewContext('(async()=>{\n' + source + '\nawait runSyntheticVoice(' + (opts.catalogueOnly === true) + ',' + (opts.trial === true) + ',' + (opts.compare === true) + ');\n})()', {
+  await runInNewContext('(async()=>{\n' + source + '\nawait runSyntheticVoice(' + (opts.catalogueOnly === true) + ',' + (opts.trial === true) + ',' + (opts.compare === true) + ',' + (opts.context === true) + ');\n})()', {
     process: fakeProcess, fetch, WebSocket,
     nigeriaFixtures: () => Array.from({length:6},(_,i) => read('nigeria'+(i+1)+'.b64').trim()),
     phraseFixtures: () => Array.from({length:6},(_,i) => i===0 && opts.badHash ? 'bad' : read('phrase'+(i+1)+'.b64').trim()),
@@ -204,4 +206,13 @@ test('the accent comparison adds six hash-checked recordings with the same blind
   assert.equal(r.report.samples[8].match,true);
   assert.deepEqual(r.report.samples.map(x=>x.group),[...Array(6).fill('control'),...Array(6).fill('ng')]);
   assert.equal(r.responses,1);
+});
+
+test('context comparison supplies one glossary for all clips with no price, decision, date or sentence',async()=>{
+  const r=await simulate({trial:true,compare:true,context:true,badPrice:true});
+  assert.equal(r.asr,13);
+  assert.equal(r.report.glossary.length,16);
+  assert.equal(r.report.samples[2].match,false);
+  assert.equal(r.report.phraseStatus,'review_required');
+  assert.equal(r.report.status,'voice_turn_verified');
 });

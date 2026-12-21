@@ -1,6 +1,6 @@
 // E448 single synthetic, owner-authorized probe. Append only the verified QA
 // runtime, production adapter and fixed fixture before calling this function.
-async function runSyntheticVoice(catalogueOnly = false, trial = false, compare = false) {
+async function runSyntheticVoice(catalogueOnly = false, trial = false, compare = false, context = false) {
   const env = process.env;
   const start = Date.now();
   const utterance = 'Morrow Skin is a pre-launch skincare brand in Lagos.';
@@ -18,6 +18,8 @@ async function runSyntheticVoice(catalogueOnly = false, trial = false, compare =
   if (trial) result.scope = 'Six fixed speech samples and one Morrow turn';
   if (trial && compare) result.scope = 'Twelve fixed samples and one Morrow turn';
   if (catalogueOnly) result.scope = 'Transcription catalogues only';
+  const terms = context ? ["Morrow Skin","Parcel Relay","Abeokuta","Abuja","Benin City","Calabar","Enugu","Ibadan","Ilorin","Jos","Kaduna","Kano","Lagos","Port Harcourt","Uyo","Warri"] : [];
+  if (context) result.glossary = terms;
   let input, stage = 'qa_only', done = false;
   const timeout = setTimeout(() => finish('wall_clock_limit', true), 260000);
   function finish(reason, force = false) {
@@ -59,6 +61,7 @@ async function runSyntheticVoice(catalogueOnly = false, trial = false, compare =
   const recognized = text => /^morrow ?skin is a pre ?launch skin ?care brand in lagos$/.test(canonical(text));
   try {
     guard();
+    requireSafe(!context || (compare && trial && !catalogueOnly));
     stage = 'fixture_integrity';
     const blob = syntheticFixture().trim();
     requireSafe(process.getBuiltinModule('node:crypto').createHash('sha256').update(blob).digest('hex') === digest);
@@ -111,7 +114,7 @@ async function runSyntheticVoice(catalogueOnly = false, trial = false, compare =
       result.transcriptionList = await transcriptionRoute(env.IMPRINT_OPENROUTER_API_KEY,signal,true);
       requireSafe(result.transcriptionList.verified);
       stage = 'sample_test_failed';
-      await phrases448({guard,result,requireSafe,compare});
+      await phrases448({guard,result,requireSafe,compare,terms});
       stage = 'budget_recheck';
       guard();
       ++result.meterReads;
@@ -138,7 +141,7 @@ async function runSyntheticVoice(catalogueOnly = false, trial = false, compare =
     const turnStart = Date.now();
     ++result.turnAttempts;
     const turn = await realtimeTurn({
-      audio: input, signal: AbortSignal.timeout(66000),
+      audio: input, recognitionTerms:terms, signal: AbortSignal.timeout(66000),
       beforeTransfer: async () => {
         guard();
         requireSafe(!done && result.keyGuardVerified && result.transfersAuthorized < 3 &&

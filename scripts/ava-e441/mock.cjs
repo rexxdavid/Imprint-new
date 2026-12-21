@@ -41,7 +41,7 @@ globalThis.fetch = async (resource, init) => {
   if (['127.0.0.1','localhost','[::1]'].includes(url.hostname)) return realFetch(resource,init);
   if (url.href === 'https://openrouter.ai/api/v1/models/microsoft/mai-transcribe-2.5/endpoints') {
     if ((init?.method || resource.method) !== 'GET') throw Error('Unexpected catalogue mutation');
-    return Response.json({data:{id:'microsoft/mai-transcribe-2.5',endpoints:[{provider_name:'OpenAI',tag:'openai'}]}});
+    return Response.json({data:{id:'microsoft/mai-transcribe-2.5',endpoints:[{provider_name:'Azure',tag:'azure'}]}});
   }
   if (url.href === 'https://openrouter.ai/api/v1/audio/transcriptions') {
     appendFileSync('/tmp/e441-provider-calls.log','transcription\n');
