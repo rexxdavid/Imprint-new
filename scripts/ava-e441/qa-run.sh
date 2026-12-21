@@ -17,7 +17,7 @@ else
   curl -qfsS --proto '=https' --connect-timeout 10 --max-time 30 --max-filesize 16384 \
     'https://raw.githubusercontent.com/rexxdavid/Imprint-new/qa/ava-conversation-e441/scripts/ava-e441/access.mjs' -o access.mjs
 fi
-echo 'd118beed19ee148624ae9729e8ee4d9bda6c6cc4e5c887ac4289b1178884c9f4  access.mjs' | sha256sum --check --strict
+echo 'e63d3cfc1d7409719a8c964c1aed6b5a0d6307c202ddfe851c05cc1c58aaa49f  access.mjs' | sha256sum --check --strict
 suite=0
 if "${qa[@]}" "$id" test -f scripts/ava-e441/live.mjs; then
   "${qa[@]}" "$id" cat scripts/ava-e441/live.mjs >suite.mjs

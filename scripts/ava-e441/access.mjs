@@ -202,6 +202,15 @@ function connect(headers) {
       receipt.realtimeSession = session?.type === 'realtime';
       if (![frame.provider, frame.provider_slug, session?.provider, session?.provider_slug].every(value => value == null || value === 'Azure' || value === 'azure'))
         return finish('provider_mismatch');
+      // A relay may send informational control frames before session.created.
+      // They are never authorization. Wait for the exact session handshake.
+      if (!receipt.sessionCreated && frame.type !== 'session.created' && frame.type !== 'session.updated' &&
+          !session && !frame.model && !frame.response && !frame.error && !frame.delta &&
+          !frame.item && typeof frame.type === 'string' && !/error|fail|audio|response|close/i.test(frame.type)) {
+        receipt.introFrames = (receipt.introFrames ?? 0) + 1;
+        if (receipt.introFrames > 3) return finish('unexpected_session_event');
+        return;
+      }
       if (typeof session?.model !== 'string' ||
           !/^(?:openai\/)?gpt-realtime-2\.1(?:-\d{4}-\d{2}-\d{2})?$/.test(session.model))
         return finish('model_mismatch');

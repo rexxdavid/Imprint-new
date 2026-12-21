@@ -54,6 +54,7 @@ async function simulate(options = {}) {
         if (options.error) return this.onerror({ message: credential });
         this.onopen();
         if (options.rawEvent) return this.onmessage({ data: options.rawEvent });
+        for (const frame of (options.intro || [])) this.emit(frame);
         this.emit(options.created ?? { type: 'session.created', session: { model } });
       });
     }
@@ -251,5 +252,19 @@ test('model mismatch exposes only safe classification, no deployment name or key
     assert.equal(report.modelEcho,expected);
     assert.equal(report.reason,'model_mismatch');
     assert.equal(sent.length,0);
+  }
+});
+
+test('an informational relay frame cannot substitute for or invalidate the required handshake', async () => {
+  const first = { type:'relay.connected', metadata:credential };
+  const ok = await simulate({intro:[first]});
+  assert.equal(ok.report.status,'session_verified');
+  assert.equal(ok.report.introFrames,1);
+  assert.equal(ok.report.updates,1);
+  for (const intro of [[{...first,provider:'openai'}],[{...first,model:'unknown'}],
+    [{type:'response.created'}], [first,first,first,first]]) {
+    const result = await simulate({intro});
+    assert.equal(result.report.status,'blocked');
+    assert.equal(result.report.updates,0);
   }
 });

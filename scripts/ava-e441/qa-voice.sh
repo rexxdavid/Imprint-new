@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 verify() {
   sha256sum --check --strict <<'SOURCES'
-d118beed19ee148624ae9729e8ee4d9bda6c6cc4e5c887ac4289b1178884c9f4  access.mjs
+e63d3cfc1d7409719a8c964c1aed6b5a0d6307c202ddfe851c05cc1c58aaa49f  access.mjs
 3335ef65c92e3796e7e52f4690ed50f0f125585f08cf02f1de5888e180126af4  voice-smoke.mjs
 4e555a7523ec29af3d9e7479479ff857d4a6737266111af3a90f3eeb6dd39347  morrow.b64
 40ce4bb3d4a695f49fc8632d2ec51b1e0cfe7cfac72b5b9ad8a1a1c04ac1fcbd  ava-runtime.ts
