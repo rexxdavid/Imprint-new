@@ -57,7 +57,7 @@ const morrow = {
     7: 'They want to see the order of the steps right on the bottles.',
     8: 'We plan to print large numbered steps on the bottles so you can see the order at a glance.',
     9: 'Not sure yet',
-    11: 'If we cannot support a claim, we leave it off the label.',
+    11: 'I check the copy myself before printing. If we cannot support a claim, I leave it off.',
     12: 'Warm, quiet and practical are the three words I would use.',
     13: 'Before buying, I want them to feel confident that two steps are manageable.',
     15: 'The business name is final and there is nothing else to name.',
@@ -114,7 +114,7 @@ const relay = {
     7: 'Shop staff cannot tell which driver accepted a return, so the owner ends up paying twice for missing parcels.',
     8: 'At pickup, both the driver and the shop sign a numbered receipt. The shop keeps a copy.',
     9: 'Not sure yet',
-    11: 'The shop should always be able to check who last held a parcel.',
+    11: 'The shop can match its receipt number to our weekly driver log. I check unmatched numbers myself on Fridays.',
     12: 'Brisk, friendly and dependable. A shop owner should hear a person on the phone.',
     13: 'I want them to feel relieved when the weekly pickup is done.',
     14: 'Same-day receipts for every return are a goal. We cannot promise that yet.',
@@ -163,7 +163,7 @@ export function answerFor(scenario, prompt, history = []) {
   // Only endorse a complete known excerpt. A partial or inaccurate suggestion
   // gets the substantive answer, never a blanket yes or the provider's wording.
   if (!follow && q === scenario.probes.overlap &&
-      ask === 'You said “' + scenario.confirmation + '”. Is that your complete answer to this topic, or would you change anything?') {
+      ['”','”.'].some(end=>ask === 'You said “' + scenario.confirmation + end + ' Is that your complete answer to this topic, or would you change anything?')) {
     return { text: "Yes, that's correct." };
   }
   const text = follow ? scenario.replies[q] ?? scenario.answers[q] : scenario.answers[q];

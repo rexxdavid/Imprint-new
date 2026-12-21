@@ -60,10 +60,12 @@ function group({topics, evidence}) {
       claims:[span(row,field,row.text,'unspecified','negated')],reason:'Personal answer declined.'};
     if (field === 'reach') return {...gap,status:'partial',claims:[span(row,field,row.text,'planned','uncertain')],
       reason:'Expansion is only a possibility.'};
+    if (field === 'price' && skin) return {...gap,status:'partial',
+      claims:[span(row,field,row.text,'planned','uncertain')],reason:'Only the intended price tier is known.'};
     if (field === 'vision') gap.claims = [span(row,field,row.text,'planned')];
     if (field === 'values' && !rows.some(e => e.id.startsWith('turn:'))) {
       return {...gap,status:'partial',owner:'client',priority:1,reason:'Ask for one practical example.',
-        question:skin ? 'What would you leave off a skincare label?' : 'How can a bookshop check who last held a parcel?'};
+        question:skin ? 'Who checks skincare claims before the label is printed?' : 'How does a bookshop use the receipt if a return goes missing?'};
     }
     return gap;
   })};

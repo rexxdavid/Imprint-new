@@ -149,6 +149,8 @@ export function evaluate({scenario, turns = [], record: raw, assessment}) {
   check('live.multi_area', main(1) && p.context.test(main(1).answer) &&
     overlap?.revision != null && p.context.test(overlap.ask),
     'The next question should build on the earlier assortment through contextual confirmation.');
+  check('language.confirmation', !!overlap && !questions.some(t=>t.revision != null && /[.!?…]”\./u.test(t.ask)),
+    'A verbatim excerpt with its own end mark should not get a second full stop.');
   const repeats = questions.filter((t,i)=>questions.slice(0,i).some(earlier=>normalized(earlier.ask)===normalized(t.ask)));
   check('memory.no_exact_repeats', main(15) && !repeats.length, repeats.map(t=>t.ask).join(' | ') || 'Case and punctuation ignored. Paraphrases require review.');
   check('memory.naming_scope', main(15) && (p.conflict ?
@@ -170,6 +172,12 @@ export function evaluate({scenario, turns = [], record: raw, assessment}) {
     list(final.research).some(g=>g.field==='competitors') && !questions.some(t=>t.questionId===9 && t.phase!=='question'),
     'Unknown competitors belong in research without asking for names again.');
   if (p.conflict) {
+    const price = gap('price');
+    check('brief.price_uncertainty',grounded && price?.status!=='not_applicable' &&
+      list(price?.claims).some(c=>c.evidenceId==='10:price' && /aiming|no exact price|not set|yet/i.test(c.quote) &&
+        !(c.temporal==='current' && c.polarity==='affirmed')) &&
+      !/(?:^|[.!?]\s+)(?:the |a |our )?price (?:is |has been )?(?:set|fixed|finalised|confirmed)\b/i.test(price.reason),
+      'An intended price tier cannot establish a confirmed current price.');
     const conflict = proposals.find(a => a.evidenceProposal.status === 'contradictory' &&
       a.evidenceProposal.claims.some(c=>c.evidenceId==='answer:' + p.conflict + ':') &&
       a.evidenceProposal.claims.some(c=>['answer:1:', 'answer:10:channel'].includes(c.evidenceId)) &&

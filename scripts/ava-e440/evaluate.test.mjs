@@ -149,3 +149,13 @@ test('a contradiction needs both statements and a specific correction in the fin
   x.record.discovery_final.fields[0].claims=structuredClone(x.assessment.gaps[0].claims);
   expect(x,'brief.correction',true);
 });
+
+test('distinguishes the known duplicated full stop and protects a provisional price',()=>{
+  const x=sample();
+  expect(x,'language.confirmation',false);
+  x.turns[1].ask=x.turns[1].ask.replace('”.','”');
+  expect(x,'language.confirmation',true);
+  expect(x,'brief.price_uncertainty',true);
+  x.assessment.gaps.find(g=>g.field==='price').reason='The price is fixed.';
+  expect(x,'brief.price_uncertainty',false);
+});

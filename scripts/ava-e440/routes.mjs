@@ -74,7 +74,7 @@ try {
     if (baseline) {
       assert.equal(report.status,'failed');
       const failed=report.cases.flatMap(c=>c.assertions.filter(a=>!a.pass).map(a=>c.id+'/'+a.id));
-      assert.deepEqual(failed,['relay/memory.operating_market']);
+      assert.deepEqual(failed,['morrow/language.confirmation','morrow/language.confirmation','relay/language.confirmation','relay/memory.operating_market']);
       console.log('E440 baseline',JSON.stringify(failed));
     } else assert.equal(report.status,'review_required');
     assert.equal(report.cases.length,3);
