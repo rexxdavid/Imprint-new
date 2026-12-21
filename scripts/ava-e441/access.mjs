@@ -189,6 +189,17 @@ function connect(headers) {
         return finish(known.includes(frame.error?.code) ? frame.error.code : 'configuration_rejected');
       }
       const session = frame.session;
+      // Classify a noncanonical session without printing private deployment
+      // identifiers, untrusted event text, provider errors or account data.
+      receipt.phase = ['session.created','session.updated','conversation.created','openrouter.session.created',
+        'session.started','session.welcome','openrouter.metadata','session.ready','session.configured'].includes(frame.type)
+        ? frame.type : 'other';
+      const label = session?.model;
+      receipt.modelEcho = label == null ? 'missing' : typeof label !== 'string' ? 'invalid' :
+        /^(?:(?:azure|openai)\/)?gpt-(?:realtime|live)(?:[-.](?:mini|preview|audio|realtime|latest|[0-9]{1,4})){0,8}$/i.test(label)
+        ? label.toLowerCase() : /gpt[-_.]?realtime[-_.]?2[._-]1(?![0-9])/i.test(label) ? 'deployment_contains_2_1' : 'unrecognized';
+      receipt.modelAtRoot = frame.model === model || frame.model === 'gpt-realtime-2.1';
+      receipt.realtimeSession = session?.type === 'realtime';
       if (![frame.provider, frame.provider_slug, session?.provider, session?.provider_slug].every(value => value == null || value === 'Azure' || value === 'azure'))
         return finish('provider_mismatch');
       if (typeof session?.model !== 'string' ||
@@ -203,7 +214,16 @@ function connect(headers) {
       }
       if (!receipt.sessionCreated || frame.type !== 'session.updated') return finish('unexpected_session_event');
       if (session.model !== firstModel) return finish('model_mismatch');
-      if (!checkAudio(session)) return finish('configuration_mismatch');
+      if (!checkAudio(session)) {
+        receipt.formatMatches = [session.audio?.input,session.audio?.output].every(side =>
+          side?.format?.type === pcm.type && side?.format?.rate === pcm.rate);
+        receipt.marin = session.audio?.output?.voice === 'marin';
+        receipt.outputCap = session.max_output_tokens === 384;
+        receipt.noTranscription = session.audio?.input?.transcription == null;
+        receipt.manualTurns = session.audio?.input?.turn_detection === null;
+        receipt.audioOnly = session.output_modalities?.length === 1 && session.output_modalities[0] === 'audio';
+        return finish('configuration_mismatch');
+      }
       receipt.settingsVerified = true;
       socket.close(1000);
     } catch { finish('invalid_session_event'); }

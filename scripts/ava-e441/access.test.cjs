@@ -242,3 +242,14 @@ test('catalog-only never upgrades, distinguishes no route, variant, Azure and mi
     assert.equal(report.settingsVerified,false);
   }
 });
+
+test('model mismatch exposes only safe classification, no deployment name or key', async () => {
+  for (const [name,expected] of [[credential,'unrecognized'],['gpt-realtime-2.1-mini','gpt-realtime-2.1-mini'],
+    [credential+'-gpt-realtime-2-1','deployment_contains_2_1'],[null,'missing']]) {
+    const {report,sent} = await simulate({created:{type:'session.created',session:{model:name,type:'realtime'}}});
+    assert.equal(report.phase,'session.created');
+    assert.equal(report.modelEcho,expected);
+    assert.equal(report.reason,'model_mismatch');
+    assert.equal(sent.length,0);
+  }
+});

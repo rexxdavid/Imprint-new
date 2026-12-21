@@ -2,11 +2,10 @@
 # QA operator only. One checked model session then at most one pre-recorded
 # fictional speech probe. No access to the application database or microphone.
 set -euo pipefail
-export PATH=/usr/bin:/bin
 umask 077
 verify() {
   sha256sum --check --strict <<'SOURCES'
-b9a0664f887b899ffb5ed8be15d1ee6791d64bcdf78b5d9121563ff2ef7bce3e  access.mjs
+d118beed19ee148624ae9729e8ee4d9bda6c6cc4e5c887ac4289b1178884c9f4  access.mjs
 3335ef65c92e3796e7e52f4690ed50f0f125585f08cf02f1de5888e180126af4  voice-smoke.mjs
 4e555a7523ec29af3d9e7479479ff857d4a6737266111af3a90f3eeb6dd39347  morrow.b64
 40ce4bb3d4a695f49fc8632d2ec51b1e0cfe7cfac72b5b9ad8a1a1c04ac1fcbd  ava-runtime.ts
@@ -28,6 +27,7 @@ if [[ $# == 1 && "$1" == --verify-only ]]; then
   exit 0
 fi
 [[ $# == 1 && $EUID == 0 && "$1" =~ ^[0-9a-f]{40}$ ]] || exit 2
+export PATH=/usr/bin:/bin
 cd "$(mktemp -d /root/imprint-ava-voice.XXXXXXXX)"
 exec 9>/run/imprint-ava-voice.lock
 flock -n 9 || exit 2
