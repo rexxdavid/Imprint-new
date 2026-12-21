@@ -69,7 +69,7 @@ globalThis.WebSocket = class SyntheticSocket {
     }
     if (this.phase === 'supervise' && event.type === 'response.create') {
       const line = JSON.parse(event.response.instructions.split('\n').at(-1));
-      if (typeof line !== 'string' || !line.trim() || event.response.input !== undefined) {
+      if (typeof line !== 'string' || !line.trim() || Object.keys(event.response).join() !== 'instructions') {
         throw new Error('Expected a supervised reply to the existing audio item');
       }
       this.phase = 'responding';

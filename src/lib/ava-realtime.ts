@@ -76,6 +76,8 @@ function verifyAudio(session: Fields) {
   // Accept either documented field spelling, but never a missing, conflicting or
   // unbounded session limit. Every reply inherits the verified session limit.
   const caps = [session.max_output_tokens, session.max_response_output_tokens].filter(v => v !== undefined);
+  check(Array.isArray(session.output_modalities) && session.output_modalities.length === 1 &&
+    session.output_modalities[0] === "audio");
   check(output.voice === VOICE && caps.length > 0 && caps.every(v => v === MAX_OUTPUT || v === String(MAX_OUTPUT)));
 }
 
@@ -415,9 +417,10 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
           await turn.beforeTransfer?.();
           if (finished) return;
           phase = "request";
+          // The Azure route rejects a per-response output_modalities override.
+          // Inherit audio-only output, Marin and the cap verified above.
           return send({ type: "response.create", response: {
             instructions: persona + "\n" + JSON.stringify(script),
-            output_modalities: ["audio"],
           } });
         case "response.created":
           check(phase === "request");

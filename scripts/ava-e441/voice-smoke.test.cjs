@@ -83,7 +83,8 @@ async function simulate(opts = {}) {
       if (event.type === 'session.update') {
         assert.equal(event.session.audio.output.voice, 'marin');
         assert.equal(event.session.max_output_tokens,384);
-        this.emit('session.updated', { session: { model: 'gpt-realtime-2.1', ...event.session } });
+        assert.deepEqual(event.session.output_modalities, ['audio']);
+        this.emit('session.updated', { session: { model: 'gpt-realtime-2.1', ...event.session, ...opts.session } });
       } else if (event.type === 'input_audio_buffer.append') pcm.push(Buffer.from(event.audio, 'base64'));
       else if (event.type === 'input_audio_buffer.commit') {
         ++committed;
@@ -91,7 +92,7 @@ async function simulate(opts = {}) {
       } else {
         assert.equal(event.type, 'response.create');
         ++responses;
-        assert.deepEqual(Object.keys(event.response).sort(), ['instructions','output_modalities']);
+        assert.deepEqual(Object.keys(event.response).sort(), ['instructions']);
         if (opts.error) return this.emit('error', { error: opts.error });
         const line = JSON.parse(event.response.instructions.split('\n').at(-1));
         assert.equal(line, 'Who do you hope will reach for Morrow Skin first?');
@@ -235,5 +236,13 @@ test('request errors are classified without leaking upstream content or retrying
     assert.equal(r.responses,1);
     assert.deepEqual(r.report.issue,{phase:'request',code:trusted?'unknown_parameter':'unknown',
       field:trusted?'response.instructions':'unknown'});
+  }
+});
+
+test('the session must confirm audio-only before an instructions-only reply can be requested', async () => {
+  for (const output_modalities of [undefined, [], ['audio','text'], ['text'], 'audio']) {
+    const r=await simulate({context:true,session:{output_modalities}});
+    assert.equal(r.report.status,'blocked');
+    assert.deepEqual([r.asr,r.committed,r.responses],[0,0,0]);
   }
 });
