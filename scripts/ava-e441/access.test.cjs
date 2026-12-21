@@ -81,7 +81,7 @@ async function simulate(options = {}) {
   if (options.timeout) timers.find(t => t.ms === 16000).fn();
   assert.ok(output && !output.includes(credential) && !output.includes(db) && !output.includes('Bearer'));
   const report = JSON.parse(output);
-  assert.equal(code, report.status === 'session_verified' ? 0 : 2);
+  assert.equal(code, ['session_verified','catalog_verified'].includes(report.status) ? 0 : 2);
   assert.ok(gets.length <= 2 && sockets.length <= 1 && sent.length <= 1);
   assert.equal(report.keyReads, Math.min(gets.length, 1));
   assert.equal(report.connections, sockets.length);
@@ -220,4 +220,24 @@ test('HTTP rejection and transport failure are separable without emitting secret
   const { report } = await simulate({ error:true, transportCode:'ECONNRESET' });
   assert.equal(report.transportCode,'ECONNRESET');
   assert.equal(report.upgradeHttp,null);
+});
+
+test('catalog-only never upgrades, distinguishes no route, variant, Azure and missing metadata', async () => {
+  for (const [endpoints, reason, variant, azure] of [
+    [[], 'catalog_no_routes', false, false],
+    [[{provider_slug:'openai/fast'}], 'catalog_variant_only', true, false],
+    [[{provider_slug:'azure'},{provider_slug:credential}], 'catalog_openai_unavailable', false, true],
+    [[{provider_slug:'openai'}], undefined, false, false],
+    [[{}], 'catalog_routes_unknown', undefined, undefined],
+  ]) {
+    const {report,sockets} = await simulate({runtime:{argv:['node','-','--catalog-only']},catalog:{data:{id:model,endpoints}}});
+    assert.equal(report.scope, 'Catalog only');
+    assert.equal(report.reason, reason);
+    assert.equal(report.openaiVariant, variant);
+    assert.equal(report.azureListed, azure);
+    assert.equal(report.connections,0);
+    assert.equal(sockets.length,0);
+    assert.equal(report.sessionCreated,false);
+    assert.equal(report.settingsVerified,false);
+  }
 });

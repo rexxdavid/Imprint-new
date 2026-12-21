@@ -14,8 +14,9 @@ const update = JSON.stringify({ type: 'session.update', session: {
     output: { format: pcm, voice: 'marin' },
   },
 } });
+const catalogueOnly = process.argv.length === 3 && process.argv[2] === '--catalog-only';
 const receipt = {
-  check: 'E444 OpenRouter QA voice access', scope: 'Session configuration only',
+  check: 'E444 OpenRouter QA voice access', scope: catalogueOnly ? 'Catalog only' : 'Session configuration only',
   model, voice: 'marin', route: 'OpenAI only', status: 'blocked',
   catalogHttp: null, listed: null, openaiListed: null, upgradeHttp: null, opened: false,
   transportCode: null, node: process.versions.node, undici: process.versions.undici ?? null,
@@ -33,7 +34,7 @@ function finish(reason) {
   clearTimeout(timer);
   try { if (socket && socket.readyState < 2) socket.close(); } catch {}
   if (reason) receipt.reason = reason;
-  else receipt.status = 'session_verified';
+  else receipt.status = catalogueOnly ? 'catalog_verified' : 'session_verified';
   receipt.elapsedMs = Date.now() - started;
   // Emit only allowlisted fields. Never log provider payloads, errors, IDs or credentials.
   process.stdout.write(JSON.stringify(receipt) + '\n', () => process.exit(reason ? 2 : 0));
@@ -43,7 +44,7 @@ process.once('unhandledRejection', () => finish('runtime_error'));
 
 function qaOnly() {
   if (process.platform !== 'linux' || !(process.getuid() > 0) || process.cwd() !== '/app' ||
-      process.argv.length !== 2 || process.argv[1] !== '-' || Number(process.versions.node.split('.')[0]) < 22 ||
+      (!catalogueOnly && process.argv.length !== 2) || process.argv[1] !== '-' || Number(process.versions.node.split('.')[0]) < 22 ||
       typeof WebSocket !== 'function' || typeof fetch !== 'function' ||
       env.NODE_ENV !== 'production' || env.GITHUB_ACTIONS || env.IMPRINT_ACCEPTANCE_SYNTHETIC ||
       env.NODE_OPTIONS || env.NODE_PATH || env.NODE_USE_ENV_PROXY === '1' || env.NODE_TLS_REJECT_UNAUTHORIZED === '0' ||
@@ -133,10 +134,15 @@ async function discover(headers) {
   const exact = candidates.find(item => item?.id === model);
   receipt.listed = Boolean(exact);
   if (!exact) return 'catalog_model_missing';
-  if (Array.isArray(exact.endpoints) && exact.endpoints.every(e => typeof e?.provider_slug === 'string')) {
-    receipt.openaiListed = exact.endpoints.some(e => e.provider_slug.toLowerCase() === 'openai');
-    if (!receipt.openaiListed) return 'catalog_openai_unavailable';
-  }
+  if (!Array.isArray(exact.endpoints) || !exact.endpoints.every(e => typeof e?.provider_slug === 'string'))
+    return 'catalog_routes_unknown';
+  const slugs = exact.endpoints.map(e => e.provider_slug.toLowerCase());
+  receipt.endpointCount = slugs.length;
+  receipt.openaiListed = slugs.includes('openai');
+  receipt.openaiVariant = slugs.some(s => s.startsWith('openai/'));
+  receipt.azureListed = slugs.some(s => s === 'azure' || s.startsWith('azure/'));
+  if (!slugs.length) return 'catalog_no_routes';
+  if (!receipt.openaiListed) return receipt.openaiVariant ? 'catalog_variant_only' : 'catalog_openai_unavailable';
 }
 
 // Listen only in this short-lived probe after the two HTTP reads have ended.
@@ -212,6 +218,7 @@ else {
   else if (!finished) {
     const error = await discover(headers).catch(() => 'catalog_unavailable');
     if (error) finish(error);
+    else if (catalogueOnly) finish();
     else if (!finished) connect(headers);
   }
 }
