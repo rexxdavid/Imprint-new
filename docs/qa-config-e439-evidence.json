@@ -1,0 +1,140 @@
+{
+  "artifacts": [
+    {
+      "bytes": 933,
+      "id": 17464852315,
+      "role": "disposable acceptance",
+      "sha256": "6437933472963e7ae8fa78a1b97dcb081b64ba06bc26035d74cb60172c50d65c"
+    },
+    {
+      "bytes": 3654,
+      "id": 17464652248,
+      "role": "regression logs",
+      "sha256": "77993db4b1ac9d90207712b3f7a2120d3abc9c17dd9054e04f5a51ae010574a0"
+    }
+  ],
+  "branch": "ops/qa-config-e439",
+  "client_modified": false,
+  "completed_at_utc": "2026-12-21T18:00:23Z",
+  "conclusion": "success",
+  "fixture_result": {
+    "fictional_data_only": true,
+    "fixture_apply_exception": {
+      "reason": "fictional_post_switch_health_failure",
+      "type": "Blocked"
+    },
+    "health_before_fixture_ca": {
+      "client": true,
+      "public": true,
+      "qa": true
+    },
+    "live_vultr_activation": false,
+    "proofs": [
+      {
+        "allowed_keys": [
+          "IMPRINT_OPENROUTER_MODELS",
+          "IMPRINT_OPENROUTER_RETENTION"
+        ],
+        "changes_applied": false,
+        "client_ai_enabled": false,
+        "configuration_already_matches": false,
+        "event": "qa_config_check_passed",
+        "paired_policy_mode": "automatic",
+        "record": "E439"
+      },
+      {
+        "changed_keys": [
+          "IMPRINT_OPENROUTER_MODELS",
+          "IMPRINT_OPENROUTER_RETENTION"
+        ],
+        "changes_applied": true,
+        "client_unchanged": true,
+        "controllers_unchanged": true,
+        "databases_unchanged": true,
+        "environment_sha256": "aa7b3db1c5e8c3e3062d10685c3a66e5bc12bbda64f51f6a7a7834500dff783f",
+        "event": "qa_config_updated",
+        "health_verified": true,
+        "paired_policy_mode": "automatic",
+        "paired_policy_unchanged": true,
+        "provenance_refreshed": false,
+        "record": "E439",
+        "rollback": "--rollback 26fe5b4e0e6c4854b186bca85005b455",
+        "transaction": "26fe5b4e0e6c4854b186bca85005b455"
+      },
+      {
+        "event": "existing_e391_boundaries_accept_configuration",
+        "provenance": "fictional metadata only"
+      },
+      {
+        "changes_applied": false,
+        "event": "qa_config_already_matches",
+        "health_verified": true,
+        "paired_policy_unchanged": true
+      },
+      {
+        "event": "qa_config_rolled_back",
+        "health_verified": true,
+        "original_container_restored": true,
+        "paired_policy_unchanged": true,
+        "transaction": "26fe5b4e0e6c4854b186bca85005b455"
+      },
+      {
+        "event": "post_switch_failure_automatically_rolled_back",
+        "old_id_restored": true
+      },
+      {
+        "event": "fictional_rows_preserved_in_both_databases",
+        "rows": 2
+      },
+      {
+        "changed_keys": [
+          "IMPRINT_OPENROUTER_MODELS",
+          "IMPRINT_OPENROUTER_RETENTION"
+        ],
+        "changes_applied": true,
+        "client_unchanged": true,
+        "controllers_unchanged": true,
+        "databases_unchanged": true,
+        "environment_sha256": "aa7b3db1c5e8c3e3062d10685c3a66e5bc12bbda64f51f6a7a7834500dff783f",
+        "event": "qa_config_updated",
+        "health_verified": true,
+        "paired_policy_mode": "automatic",
+        "paired_policy_unchanged": true,
+        "provenance_refreshed": false,
+        "record": "E439",
+        "rollback": "--rollback 2bc2f2e8718e4bb4bdda95bb05ca46de",
+        "transaction": "2bc2f2e8718e4bb4bdda95bb05ca46de"
+      }
+    ],
+    "provider_calls": 0,
+    "record": "E439",
+    "scope": "disposable Docker/PostgreSQL/Nginx only",
+    "success": true
+  },
+  "jobs": [
+    {
+      "conclusion": "success",
+      "id": 156991557219,
+      "name": "offline",
+      "test_methods": {
+        "qa_configuration": 40,
+        "unchanged_E380_QA": 43,
+        "unchanged_E380_client": 80
+      }
+    },
+    {
+      "conclusion": "success",
+      "id": 156991556523,
+      "name": "disposable"
+    }
+  ],
+  "live_vultr_activation": false,
+  "main_or_integration_advanced": false,
+  "provider_calls": 0,
+  "record": "E439",
+  "tested_source_commit": "8096427d7ea7ff8690553e400dc5f321816345b4",
+  "utility_git_blob": "b62ac04b117331466f3265e2bea398c2df144f2a",
+  "utility_sha256": "f5bf07d791cea94d61af85bc1a73e4f9c8608510a56c5682f5a8b5256c1826c1",
+  "workflow_attempt": 1,
+  "workflow_run_id": 50863581271
+}
