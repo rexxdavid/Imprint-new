@@ -1,0 +1,38 @@
+name: Ava conversational upgrade E442
+on:
+  push:
+    branches: [qa/ava-upgrade-e442]
+permissions:
+  contents: read
+concurrency:
+  group: ava-e442-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npx tsc --noEmit
+      - run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Archive exact source (no credentials or live data)
+        if: always()
+        run: |
+          mkdir -p /tmp/e442-evidence
+          git archive HEAD | gzip > /tmp/e442-evidence/source.tar.gz
+          printf '%s\n' "$GITHUB_SHA" > /tmp/e442-evidence/commit.txt
+          sha256sum /tmp/e442-evidence/source.tar.gz > /tmp/e442-evidence/sha256.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e442-baseline-source
+          path: /tmp/e442-evidence/
+          retention-days: 14
