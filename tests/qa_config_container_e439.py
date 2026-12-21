@@ -36,7 +36,9 @@ def run(*args,timeout=180):
 def wait(fn):
     for _ in range(60):
         try:
-            if fn():return
+            if fn():
+                result.pop('fixture_failure',None)
+                return
         except (RuntimeError,Exception):pass
         time.sleep(1)
     raise RuntimeError('Fictional fixture readiness failed')
@@ -95,7 +97,11 @@ HTTPServer(('0.0.0.0',3000),H).serve_forever()
             run('docker','run','-d','--name',db,'--network','imprint-'+role,
                 '-e','POSTGRES_USER=fictional','-e','POSTGRES_PASSWORD=fictional-only',
                 '-e','POSTGRES_DB=imprint_'+role,'postgres:16-alpine')
-            wait(lambda db=db:run('docker','exec',db,'pg_isready','-U','fictional','-d','imprint_'+role))
+            # TCP starts only after the image's temporary initialization server exits.
+            # Also require the actual fictional database, not just pg_isready.
+            wait(lambda db=db,role=role:run('docker','exec','-e','PGPASSWORD=fictional-only',
+                db,'psql','-h','127.0.0.1','-U','fictional','-d','imprint_'+role,
+                '-Atqc','SELECT 1')=='1')
             run('docker','exec',db,'psql','-U','fictional','-d','imprint_'+role,'-v','ON_ERROR_STOP=1',
                 '-c',"CREATE TABLE e439_fixture(id integer PRIMARY KEY, answer text); INSERT INTO e439_fixture VALUES(1,'Fictional Cedar Cafe');")
             uri='postgresql://fictional:fictional-only@'+db+':5432/imprint_'+role
