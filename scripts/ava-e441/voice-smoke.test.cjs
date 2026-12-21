@@ -82,6 +82,7 @@ async function simulate(opts = {}) {
       sent.push(event.type);
       if (event.type === 'session.update') {
         assert.equal(event.session.audio.output.voice, 'marin');
+        assert.equal(event.session.max_output_tokens,384);
         this.emit('session.updated', { session: { model: 'gpt-realtime-2.1', ...event.session } });
       } else if (event.type === 'input_audio_buffer.append') pcm.push(Buffer.from(event.audio, 'base64'));
       else if (event.type === 'input_audio_buffer.commit') {
@@ -90,6 +91,8 @@ async function simulate(opts = {}) {
       } else {
         assert.equal(event.type, 'response.create');
         ++responses;
+        assert.deepEqual(Object.keys(event.response).sort(), ['instructions','output_modalities']);
+        if (opts.error) return this.emit('error', { error: opts.error });
         const line = JSON.parse(event.response.instructions.split('\n').at(-1));
         assert.equal(line, 'Who do you hope will reach for Morrow Skin first?');
         assert.ok(!event.response.input && !raw.includes(key));
@@ -215,4 +218,22 @@ test('context comparison supplies one glossary for all clips with no price, deci
   assert.equal(r.report.samples[2].match,false);
   assert.equal(r.report.phraseStatus,'review_required');
   assert.equal(r.report.status,'voice_turn_verified');
+});
+
+test('single context retry uses one clip, one verified session cap and no extra spend on the comparison', async () => {
+  const r=await simulate({context:true});
+  assert.deepEqual([r.reads,r.asr,r.sockets,r.responses],[1,1,1,1]);
+  assert.equal(r.report.status,'voice_turn_verified');
+  assert.equal(r.report.samples,undefined);
+  assert.ok(r.report.transcriptMatches);
+});
+test('request errors are classified without leaking upstream content or retrying', async () => {
+  for (const trusted of [true,false]) {
+    const r=await simulate({context:true,error:{
+      code:trusted?'unknown_parameter':key,param:trusted?'response.instructions':'PRIVATE',message:key}});
+    assert.equal(r.report.reason,'realtime_provider_error');
+    assert.equal(r.responses,1);
+    assert.deepEqual(r.report.issue,{phase:'request',code:trusted?'unknown_parameter':'unknown',
+      field:trusted?'response.instructions':'unknown'});
+  }
 });

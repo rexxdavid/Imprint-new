@@ -61,7 +61,7 @@ async function runSyntheticVoice(catalogueOnly = false, trial = false, compare =
   const recognized = text => /^morrow ?skin is a pre ?launch skin ?care brand in lagos$/.test(canonical(text));
   try {
     guard();
-    requireSafe(!context || (compare && trial && !catalogueOnly));
+    requireSafe(!context || (!catalogueOnly && (trial === compare)));
     stage = 'fixture_integrity';
     const blob = syntheticFixture().trim();
     requireSafe(process.getBuiltinModule('node:crypto').createHash('sha256').update(blob).digest('hex') === digest);
@@ -149,7 +149,7 @@ async function runSyntheticVoice(catalogueOnly = false, trial = false, compare =
         ++result.transfersAuthorized;
       },
       supervise: async transcript => {
-        if (trial) result.heard = printable448(transcript,env.IMPRINT_OPENROUTER_API_KEY);
+        if (trial || context) result.heard = printable448(transcript,env.IMPRINT_OPENROUTER_API_KEY);
         if (result.transcriptMatches || !recognized(transcript)) {
           stage = 'fixture_transcript_mismatch';
           throw new Error('blocked');
@@ -159,6 +159,7 @@ async function runSyntheticVoice(catalogueOnly = false, trial = false, compare =
         result.transcriptMs = Date.now() - turnStart;
         return prompt;
       },
+      onIssue: issue => { result.issue = issue; },
       onAudio: chunk => {
         const pcm = Buffer.from(chunk, 'base64');
         result.firstAudioMs ??= Date.now() - turnStart;

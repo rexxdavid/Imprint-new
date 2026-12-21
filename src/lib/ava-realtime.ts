@@ -23,6 +23,8 @@ export type RealtimeInput = {
   supervise: (transcript: string) => Promise<string>;
   onAudio: (base64: string) => void;
   onText?: (delta: string) => void;
+  // Synthetic QA only. Never pass through raw errors, arbitrary strings or IDs.
+  onIssue?: (issue: { phase: string; code: string; field: string }) => void;
 };
 
 type Socket = Pick<WebSocket, "send" | "close" | "onmessage" | "onerror" | "onclose">;
@@ -72,7 +74,7 @@ function verifyAudio(session: Fields) {
   }
   check(input.turn_detection === null && input.transcription == null);
   // Accept either documented field spelling, but never a missing, conflicting or
-  // unbounded session limit. The same numeric limit goes on response.create.
+  // unbounded session limit. Every reply inherits the verified session limit.
   const caps = [session.max_output_tokens, session.max_response_output_tokens].filter(v => v !== undefined);
   check(output.voice === VOICE && caps.length > 0 && caps.every(v => v === MAX_OUTPUT || v === String(MAX_OUTPUT)));
 }
@@ -359,6 +361,17 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
       switch (event.type) {
         case "error":
         case "conversation.item.input_audio_transcription.failed":
+          if (turn.onIssue) {
+            const error = (event.error ?? {}) as Fields;
+            const codes = ["unsupported_option", "unpriced_option", "unknown_parameter", "session_option_ignored",
+              "invalid_value", "invalid_request_error", "invalid_type", "client_frame_rejected", "provider_unavailable",
+              "relay_error", "authorization_unavailable", "budget_exhausted", "rate_limited", "rate_limit_exceeded",
+              "server_error", "invalid_model", "conversation_already_has_active_response", "invalid_event"];
+            const fields = ["response", "response.instructions", "response.output_modalities", "response.max_output_tokens",
+              "response.modalities", "response.audio", "response.audio.output.voice", "response.voice", "session.max_output_tokens"];
+            turn.onIssue({ phase, code: codes.find(c => c === error.code) ?? "unknown",
+              field: fields.find(f => f === error.param) ?? "unknown" });
+          }
           return finish("realtime_provider_error");
         case "session.created":
           check(phase === "created");
@@ -404,7 +417,7 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
           phase = "request";
           return send({ type: "response.create", response: {
             instructions: persona + "\n" + JSON.stringify(script),
-            max_output_tokens: MAX_OUTPUT, output_modalities: ["audio"],
+            output_modalities: ["audio"],
           } });
         case "response.created":
           check(phase === "request");

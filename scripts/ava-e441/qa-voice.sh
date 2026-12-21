@@ -1,5 +1,6 @@
 #!/bin/bash
 # QA only. --trial 6 STT or --comparison 12 STT, then one Morrow turn.
+# --context-turn runs just the single Morrow turn with the controlled glossary.
 # Requires one settings handshake and renewed route checks. No access to the application database or microphone.
 set -euo pipefail
 umask 077
@@ -20,10 +21,10 @@ dbc6dd387edc12e0928253e123eeec69aa5a5d1b3e0302017fadeeec76742774  nigeria5.b64
 5ac345eba005ac42ff81aaba74311f4df406565bdc2e33c7eedf180b18f2f756  grade448.mjs
 ca479957ca2878c17319429997250567fbeecdb9e356a598aa24a380b9e842d9  samples448.mjs
 5f829d953dc469df754aed914be33d653f74cbfe7c051e3b03cdd27e225ca645  access.mjs
-496b6025f6c974531fe0b10f8031f8f4f24831aa5c8144a282fa3b7931f3e6a1  voice-smoke.mjs
+d6aa34731bb491c14466b56ddf7c8f3c17985c8be86176cee8a69fa79aef978a  voice-smoke.mjs
 4e555a7523ec29af3d9e7479479ff857d4a6737266111af3a90f3eeb6dd39347  morrow.b64
 40ce4bb3d4a695f49fc8632d2ec51b1e0cfe7cfac72b5b9ad8a1a1c04ac1fcbd  ava-runtime.ts
-e0eae0539d5c4b1445cdc9336246f2f5de452dc8b9ab696353547a6afdd1a686  ava-realtime.ts
+377edc5d8a8ef938c1aa37d8850c17af704e24703b7cb24445e621d9739cd78e  ava-realtime.ts
 SOURCES
 }
 bundle() {
@@ -46,7 +47,7 @@ if [[ $# == 1 && "$1" == --verify-only ]]; then
   bundle | node --experimental-strip-types --input-type=module-typescript - check
   exit 0
 fi
-[[ $# == 1 || ( $# == 2 && "$2" =~ ^--(catalog-only|trial|comparison|context)$ ) ]] || exit 2
+[[ $# == 1 || ( $# == 2 && "$2" =~ ^--(catalog-only|trial|comparison|context|context-turn)$ ) ]] || exit 2
 [[ $EUID == 0 && "$1" =~ ^[0-9a-f]{40}$ ]] || exit 2
 export PATH=/usr/bin:/bin
 cd "$(mktemp -d /root/imprint-ava-voice.XXXXXXXX)"
@@ -77,10 +78,10 @@ sha256sum "$PWD/access.json"
 [[ "$(docker inspect --type container --format '{{.Id}}' imprint-qa-app)" == "$id" ]] || exit 2
 mode=false
 compare=false
-if [[ $# == 2 ]]; then mode=true; fi
+if [[ $# == 2 && $2 != --context-turn ]]; then mode=true; fi
 context=false
 if [[ $# == 2 && ( $2 == --comparison || $2 == --context ) ]]; then compare=true; fi
-if [[ $# == 2 && $2 == --context ]]; then context=true; fi
+if [[ $# == 2 && ( $2 == --context || $2 == --context-turn ) ]]; then context=true; fi
 { bundle; echo "await runSyntheticVoice(false,$mode,$compare,$context);"; } | "${run[@]}" --experimental-strip-types --input-type=module-typescript - >voice.json || rc=$?
 test -s voice.json
 if [[ $compare == true ]]; then
