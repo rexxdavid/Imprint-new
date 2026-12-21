@@ -1,6 +1,6 @@
 // E448 single synthetic, owner-authorized probe. Append only the verified QA
 // runtime, production adapter and fixed fixture before calling this function.
-async function runSyntheticVoice(catalogueOnly = false, trial = false) {
+async function runSyntheticVoice(catalogueOnly = false, trial = false, compare = false) {
   const env = process.env;
   const start = Date.now();
   const utterance = 'Morrow Skin is a pre-launch skincare brand in Lagos.';
@@ -16,9 +16,10 @@ async function runSyntheticVoice(catalogueOnly = false, trial = false) {
     actualBillingVerified: false, adaptiveInterviewTested: false,
   };
   if (trial) result.scope = 'Six fixed speech samples and one Morrow turn';
+  if (trial && compare) result.scope = 'Twelve fixed samples and one Morrow turn';
   if (catalogueOnly) result.scope = 'Transcription catalogues only';
   let input, stage = 'qa_only', done = false;
-  const timeout = setTimeout(() => finish('wall_clock_limit', true), 180000);
+  const timeout = setTimeout(() => finish('wall_clock_limit', true), 260000);
   function finish(reason, force = false) {
     if (done) return;
     done = true;
@@ -26,6 +27,7 @@ async function runSyntheticVoice(catalogueOnly = false, trial = false) {
     input?.fill(0);
     if (reason) result.reason = reason;
     else result.status = catalogueOnly ? 'catalogues_verified' : 'voice_turn_verified';
+    if (trial) result.phraseStatus = result.sampleMatches === (compare?12:6) ? 'matched' : result.sampleAttempts === (compare?12:6) && result.samples?.length === result.sampleAttempts ? 'review_required' : 'incomplete';
     result.elapsedMs = Date.now() - start;
     process.exitCode = reason ? 2 : 0;
     process.stdout.write(JSON.stringify(result) + '\n', () => { if (force) process.exit(2); });
@@ -109,7 +111,7 @@ async function runSyntheticVoice(catalogueOnly = false, trial = false) {
       result.transcriptionList = await transcriptionRoute(env.IMPRINT_OPENROUTER_API_KEY,signal,true);
       requireSafe(result.transcriptionList.verified);
       stage = 'sample_test_failed';
-      await phrases448({guard,result,requireSafe});
+      await phrases448({guard,result,requireSafe,compare});
       stage = 'budget_recheck';
       guard();
       ++result.meterReads;
@@ -128,7 +130,7 @@ async function runSyntheticVoice(catalogueOnly = false, trial = false) {
       requireSafe(current.limit===key.limit && current.limit_reset===null && !current.is_free_tier &&
         !current.disabled && !current.is_management_key && !current.is_provisioning_key &&
         [current.usage,current.limit_remaining].every(Number.isFinite) &&
-        current.usage>=key.usage && current.usage-key.usage<=.012 && current.limit_remaining>=1 &&
+        current.usage>=key.usage && current.usage-key.usage<=result.maxSampleEstimateUSD && current.limit_remaining>=1 &&
         current.limit_remaining<=key.limit_remaining && current.usage+current.limit_remaining<=current.limit+.000001);
       result.budgetRechecked=true;
     }

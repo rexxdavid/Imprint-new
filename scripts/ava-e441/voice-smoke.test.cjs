@@ -51,10 +51,10 @@ async function simulate(opts = {}) {
     const body = JSON.parse(init.body);
     assert.deepEqual(body.provider, { data_collection:'deny' });
     assert.equal(body.model, 'microsoft/mai-transcribe-2.5');
-    if (opts.trial && asr <= 6) {
+    if (opts.trial && asr <= (opts.compare ? 12 : 6)) {
       assert.equal(sockets,0);
       assert.deepEqual(Object.keys(body).sort(),['input_audio','model','provider']);
-      const line = ["Morrow Skin has not launched yet.","We want three shops in five years. We have none today.","Parcel Relay charges forty-five thousand naira a month in Ibadan.","We start in Lagos. Ilorin is only a possibility.","I would rather not discuss the founder's background.","Keep the name, refine the logo and replace the packaging."][asr-1];
+      const line = ["Morrow Skin has not launched yet.","We want three shops in five years. We have none today.","Parcel Relay charges forty-five thousand naira a month in Ibadan.","We start in Lagos. Ilorin is only a possibility.","I would rather not discuss the founder's background.","Keep the name, refine the logo and replace the packaging."][(asr-1)%6];
       return Response.json({text:opts.badPrice && asr===3 ? line.replace('forty-five','fifty-five') : line,
         usage:{seconds:4,cost:.00011}});
     }
@@ -100,8 +100,9 @@ async function simulate(opts = {}) {
       }
     }
   }
-  await runInNewContext('(async()=>{\n' + source + '\nawait runSyntheticVoice(' + (opts.catalogueOnly === true) + ',' + (opts.trial === true) + ');\n})()', {
+  await runInNewContext('(async()=>{\n' + source + '\nawait runSyntheticVoice(' + (opts.catalogueOnly === true) + ',' + (opts.trial === true) + ',' + (opts.compare === true) + ');\n})()', {
     process: fakeProcess, fetch, WebSocket,
+    nigeriaFixtures: () => Array.from({length:6},(_,i) => read('nigeria'+(i+1)+'.b64').trim()),
     phraseFixtures: () => Array.from({length:6},(_,i) => i===0 && opts.badHash ? 'bad' : read('phrase'+(i+1)+'.b64').trim()),
     syntheticFixture: () => opts.fixture ?? fixture,
     AbortSignal, AbortController, Uint8Array, Buffer, URL, setTimeout, clearTimeout, queueMicrotask,
@@ -109,7 +110,7 @@ async function simulate(opts = {}) {
   assert.ok(output && !output.includes(key) && !output.includes(db) && !output.includes('PRIVATE'));
   const report = JSON.parse(output);
   assert.equal(fakeProcess.exitCode, ['voice_turn_verified','catalogues_verified'].includes(report.status) ? 0 : 2);
-  assert.ok(reads<=(opts.trial?2:1) && asr<=(opts.trial?7:1) && [sockets,responses,committed].every(count => count <= 1));
+  assert.ok(reads<=(opts.trial?2:1) && asr<=(opts.trial?(opts.compare?13:7):1) && [sockets,responses,committed].every(count => count <= 1));
   return { report, reads, sockets, asr, responses, sent, committed };
 }
 
@@ -191,4 +192,16 @@ test('six fixed clips use no expected-word hints and a wrong price stays failed 
   const bad=await simulate({trial:true,badHash:true});
   assert.equal(bad.asr,0);
   assert.equal(bad.sockets,0);
+});
+
+test('the accent comparison adds six hash-checked recordings with the same blind content test', async () => {
+  const r=await simulate({trial:true,compare:true,badPrice:true});
+  assert.equal(r.asr,13);
+  assert.equal(r.report.sampleAttempts,12);
+  assert.equal(r.report.sampleMatches,11);
+  assert.equal(r.report.phraseStatus,'review_required');
+  assert.equal(r.report.samples[2].match,false);
+  assert.equal(r.report.samples[8].match,true);
+  assert.deepEqual(r.report.samples.map(x=>x.group),[...Array(6).fill('control'),...Array(6).fill('ng')]);
+  assert.equal(r.responses,1);
 });
