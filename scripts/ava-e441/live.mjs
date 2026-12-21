@@ -1,7 +1,9 @@
 // E441. Run once inside the released QA application container. No command-line
 // configuration, remote application targets, pre-existing links, files or respondent inputs.
 import { createServer } from "node:net";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
+import { inflateSync } from "node:zlib";
+import { readFileSync } from "node:fs";
 import { isDeepStrictEqual as same } from "node:util";
 
 const env = process.env;
@@ -14,9 +16,9 @@ const secrets = [env.IMPRINT_ADMIN_KEY, env.IMPRINT_OPENROUTER_API_KEY, env.IMPR
 const seen = new Set();
 const report = {
   suite: "E441", startedAt: now(), scope: "unverified", status: "blocked", automatedPassed: false,
-  excluded: ["client records", "microphone", "speech recognition", "voice playback", "consultant approval"],
-  limits: { sessions: 2, attemptsPerSession: 19, attempts: 38, maxUSDPerCall: 0.10, maxUSD: 1.50, maxKeyUSD: 5, elapsedMinutes: 35 },
-  usage: { attempts: 0, verifiedReceipts: 0, inputTokens: 0, outputTokens: 0, reportedCostUSD: 0, complete: false },
+  excluded: ["client records", "microphone", "voice playback", "consultant approval"],
+  limits: { sessions: 3, attemptsPerSession: 19, attempts: 39, maxNativeTurns: 1, maxNativeEstimateUSD: 0.06, maxUSDPerCall: 0.10, maxRouterUSD: 1.50, maxKeyUSD: 5, elapsedMinutes: 35 },
+  usage: { provider:"openrouter", attempts: 0, verifiedReceipts: 0, inputTokens: 0, outputTokens: 0, reportedCostUSD: 0, complete: false },
   cases: [], failures: [],
 };
 class Halt extends Error {}
@@ -56,7 +58,7 @@ let baseline, previous, reads = 0;
 const lock = createServer(socket => socket.destroy());
 async function meter(final=false) {
   if (report.simulated) return;
-  requireThat(++reads <= 41, "meter_limit");
+  requireThat(++reads <= 42, "meter_limit");
   const response = await fetch("https://openrouter.ai/api/v1/key",{
     headers:{Authorization:"Bearer "+env.IMPRINT_OPENROUTER_API_KEY.trim()},
     redirect:"error",signal:AbortSignal.timeout(12000),
@@ -146,16 +148,23 @@ function http(row) {
     const admin = route.startsWith("admin/");
     const headers = { origin, "sec-fetch-site": "same-origin", "x-real-ip": "127.0.0.1", "content-type": "application/json" };
     if (admin && cookie) headers.cookie = cookie;
-    if (route === path && token) headers.authorization = "Bearer " + token;
+    const audio = route === path + "/audio";
+    if (audio) {
+      headers["content-type"]="application/octet-stream";
+      headers["x-ava-id"]=randomUUID();
+      headers["x-ava-revision"]=String(body.revision);
+    }
+    if ((route === path || audio) && token) headers.authorization = "Bearer " + token;
     const event = { route, action: body?.action ?? (body ? "POST" : "GET"), at: now(), status: null };
     const start = performance.now();
     row.requests.push(event);
     try {
       const response = await fetch(origin + "/api/" + route, {
-        method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined,
-        redirect: "error", signal: AbortSignal.timeout(route === path ? 85000 : 15000),
+        method: body ? "POST" : "GET", headers, body: audio ? body.pcm : body ? JSON.stringify(body) : undefined,
+        redirect: "error", signal: AbortSignal.timeout(route === path || audio ? 85000 : 15000),
       });
       event.status = response.status;
+      if (audio && response.ok) return await parseAudio(response,start);
       const data = await response.json();
       if (!response.ok) {
         const reason = route === path && /^[a-z_][a-z_0-9]{1,48}$/.test(data?.error) ? "_" + data.error : "";
@@ -233,7 +242,7 @@ function verifyStep(row, before, after, text) {
   total.inputTokens += usage.inputTokens;
   total.outputTokens += usage.outputTokens;
   total.reportedCostUSD = Number((total.reportedCostUSD + usage.costUSD).toFixed(12));
-  requireThat(total.reportedCostUSD <= report.limits.maxUSD, "cost_limit");
+  requireThat(total.reportedCostUSD <= report.limits.maxRouterUSD, "cost_limit");
   const old = before.memory.turns;
   const last = memory.turns.at(-1);
   requireThat(same(memory.turns.slice(0, old.length), old) && memory.turns.length === old.length + Number(!!text) &&
@@ -351,6 +360,113 @@ async function interview(id, bank) {
   }
 }
 
+const utterance = "Morrow Skin is a pre-launch skincare brand in Lagos.";
+function sampleAudio() {
+  // Fixed public, synthetic utterance only. The operator cannot pass an audio
+  // file, provider prompt, invitation, respondent, session or application URL.
+  const value = readFileSync("/app/scripts/ava-e441/morrow.b64".replace(/^\/app\//,
+    report.simulated ? "./" : "/app/"),"ascii").trim();
+  requireThat(createHash("sha256").update(value).digest("hex")==="d342d2d8886e187bb7f60aafaed3d32d414cdaea8b46fc73f19624f0cd8f1583","fixture_digest");
+  const source = inflateSync(Buffer.from(value,"base64"),{maxOutputLength:43554});
+  requireThat(source.length===43554,"fixture_length");
+  const pcm = Buffer.alloc(source.length*4);
+  const decode = x => Math.round(Math.sign(x)*32767*(256**(Math.abs(x)/127)-1)/255);
+  for(let i=0;i<source.length;++i) {
+    const a = decode(source[i]-128), b = decode((source[i+1] ?? source[i])-128);
+    pcm.writeInt16LE(a,4*i);
+    pcm.writeInt16LE(Math.round((a+b)/2),4*i+2);
+  }
+  return pcm;
+}
+
+async function parseAudio(response,start) {
+  requireThat(response.headers.get("content-type")?.includes("application/x-ndjson"),"audio_protocol");
+  let state,heard="",text="",bytes=0,total=0,firstAudioMs;
+  const decoder = new TextDecoder();
+  let pending="";
+  for await (const chunk of response.body) {
+    total+=chunk.length;
+    requireThat(total<=4000000,"audio_response_bound");
+    pending+=decoder.decode(chunk,{stream:true});
+    const events=pending.split("\n");
+    pending=events.pop();
+    for(const raw of events.filter(Boolean)) {
+      const event=JSON.parse(raw);
+      requireThat(!state,"duplicate_completion");
+      if(event.type==="error") throw new Halt("audio_"+(/^[a-z0-9_]{1,48}$/.test(event.code)?event.code:"unknown"));
+      if(event.type==="audio") {
+        firstAudioMs??=Math.round(performance.now()-start);
+        bytes+=Buffer.byteLength(event.data,"base64");
+      } else if(event.type==="text") text+=event.delta;
+      else if(event.type==="heard") heard=event.transcript;
+      else if(event.type==="done") state=event.state;
+      else throw new Halt("unknown_audio_event");
+    }
+  }
+  requireThat(!pending.trim() && state && heard && bytes>0 && bytes<=1200000 && bytes%2===0,"audio_incomplete");
+  return {state,heard,text,bytes,firstAudioMs};
+}
+
+async function probe() {
+  const row = report.voice = { id:"spoken", source:utterance, status:"blocked", requests:[],
+    excluded:["browser playback","human microphone","naturalness judgment"] };
+  if (!env.IMPRINT_OPENAI_API_KEY?.trim()) {
+    row.reason="direct_openai_key_unavailable";
+    return;
+  }
+  const pcm=sampleAudio();
+  await meter();
+  const request=http(row);
+  let state=await open(row,request);
+  try {
+    requireThat(state.voiceAvailable,"audio_unavailable");
+    state=(await request(path,{action:"consent",revision:state.revision,semantic:true,audio:true})).state;
+    requireThat(state.semantic && state.audio,"audio_consent");
+    state=(await request(path,{action:"mode",mode:"voice",revision:state.revision})).state;
+    requireThat(state.mode==="voice" && state.audio,"audio_mode");
+    requireThat(report.usage.attempts<report.limits.attempts && performance.now()-started<report.limits.elapsedMinutes*60000,"attempt_or_time_limit");
+    report.usage.attempts++;
+    const result=await request(path+"/audio",{action:"voice",revision:state.revision,pcm});
+    const next=result.state;
+    const receipt=next.receipts.at(-1);
+    const [semantic,voice]=receipt.usage;
+    row.receipt={...receipt,usage:receipt.usage.map(({responseId,...usage})=>usage)};
+    row.transcript=result.heard;
+    row.reply=next.spoken["1"];
+    row.question=next.memory.turns[0]?.question;
+    row.followup=next.memory.question;
+    row.assessment=next.memory.turns[0]?.assessment;
+    row.firstAudioMs=result.firstAudioMs;
+    row.replyPcmBytes=result.bytes;
+    row.transcriptMatches=result.heard.toLowerCase().replace(/[^a-z]/g,"")===utterance.toLowerCase().replace(/[^a-z]/g,"");
+    requireThat(receipt.mode==="voice" && next.revision===state.revision+1 && next.memory.turns.length===1 &&
+      next.memory.turns[0].mode==="voice" && next.memory.turns[0].answer===result.heard &&
+      same(next.memory.usage[0],semantic) && semantic?.provider==="openrouter" && semantic.model===model &&
+      semantic.inputTokens>0 && semantic.outputTokens>0 && Number.isFinite(semantic.costUSD) && semantic.costUSD<=0.1,"audio_supervisor_receipt");
+    report.usage.verifiedReceipts++;
+    report.usage.inputTokens+=semantic.inputTokens;
+    report.usage.outputTokens+=semantic.outputTokens;
+    report.usage.reportedCostUSD=Number((report.usage.reportedCostUSD+semantic.costUSD).toFixed(12));
+    requireThat(voice?.provider==="openai" && /^gpt-realtime-2\.1(?:-\d{4}-\d\d-\d\d)?$/.test(voice.model) &&
+      voice.voice==="marin" && voice.inputTokens>0 && voice.outputTokens>0 &&
+      voice.transcriptionModel==="gpt-transcribe" && voice.estimatedUsd>0 && voice.estimatedUsd<=0.06 &&
+      row.reply && (!result.text || row.reply===result.text),"audio_provider_receipt");
+    const resumed=(await request(path,{action:"mode",mode:"write",revision:next.revision})).state;
+    const restored=(await request(path)).state;
+    requireThat(restored.mode==="write" && same(restored.memory,next.memory) && same(restored.spoken,next.spoken) &&
+      same(restored.receipts,next.receipts) && resumed.revision===restored.revision,"audio_recovery_mismatch");
+    row.continuity=true;
+    requireThat(row.transcriptMatches,"speech_recognition_mismatch");
+    requireThat(receipt.outcome==="complete" && voice.matchedScript,"speech_drift");
+    row.status="review_required";
+  } finally {
+    const current=(await request(path)).state;
+    const off=(await request(path,{action:"consent",revision:current.revision,semantic:false,audio:false})).state;
+    row.consentWithdrawn=!off.semantic && !off.audio;
+    requireThat(row.consentWithdrawn,"audio_withdrawal_failed");
+  }
+}
+
 try {
   verifyEnvironment();
   await new Promise((resolve,reject)=>{
@@ -361,11 +477,14 @@ try {
   await meter();
   await interview("morrow", morrow);
   await interview("relay", relay);
+  await probe();
   await meter(true);
   report.usage.complete = report.usage.verifiedReceipts === report.usage.attempts;
   report.automatedPassed = !report.failures.length && report.usage.complete && report.cases.every(row => row.completed);
-  report.status = report.automatedPassed ? "review_required" : "failed";
+  report.status = report.automatedPassed ? (report.voice.status==="blocked" ? "voice_blocked" : "review_required") : "failed";
+  if(report.status==="voice_blocked") report.automatedPassed=false;
 } catch (error) {
+  if (report.usage.attempts) report.status="failed";
   report.failures.push(error instanceof Halt ? error.message : "transport_or_response_failure");
 }
 if (lock.listening) lock.close();

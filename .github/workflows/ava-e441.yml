@@ -67,8 +67,21 @@ jobs:
           result=0
           node scripts/ava-e441/guards.cjs || result=1
           node scripts/ava-e441/browser.cjs || result=1
-          node scripts/ava-e441/live.mjs >evidence/interviews.json || result=1
-          node -e 'const d=require("./evidence/interviews.json");console.log("E441 summary",JSON.stringify([d.status,d.failures,d.usage]));for (const test of d.cases||[]) { for(const turn of test.turns||[]) console.log("E441 turn",test.id,JSON.stringify(turn));console.log("E441 review",test.id,JSON.stringify({...test,turns:undefined,inputs:undefined,requests:undefined,receipts:undefined}));console.log("E441 accounting",test.id,JSON.stringify([test.receipts,test.requests]));}'
+          node --input-type=module - <scripts/ava-e441/live.mjs >evidence/interviews.json || result=1
+          node -e 'const d=require("./evidence/interviews.json");console.log("E441 summary",JSON.stringify([d.status,d.failures,d.usage]));console.log("E441 probe",JSON.stringify(d.voice??null));for (const test of d.cases||[]) { for(const turn of test.turns||[]) console.log("E441 turn",test.id,JSON.stringify(turn));console.log("E441 review",test.id,JSON.stringify({...test,turns:undefined,inputs:undefined,requests:undefined,receipts:undefined}));console.log("E441 accounting",test.id,JSON.stringify([test.receipts,test.requests]));}'
+          if test "$result" = 0; then
+            node <<'NODE'
+            const sharp = require("sharp");
+            (async () => {
+              for (const name of ["speaking","mobile-dna"]) {
+                const bytes = await sharp("evidence/browser-"+name+".png").resize({width:920,withoutEnlargement:true}).jpeg({quality:83}).toBuffer();
+                const digest = require("node:crypto").createHash("sha256").update(bytes).digest("hex");
+                console.log("E441 capture",name,digest,bytes.length);
+                for (const data of bytes.toString("base64").match(/.{1,3200}/g)) console.log("E441 image",name,data);
+              }
+            })().catch(()=>{ process.exitCode=1; });
+          NODE
+          fi
           exit "$result"
       - name: Save fictional evidence
         if: always()
@@ -96,6 +109,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_client_release.py'
       - run: npm ci --onnxruntime-node-install-cuda=skip
       - run: cd scripts/ava-e440 && python3 -I -B test_host.py && node --test *.test.mjs
+      - run: node --test scripts/ava-e441/meter.test.cjs
       - run: npm test
       - run: npx tsc --noEmit
   speech-fixture:

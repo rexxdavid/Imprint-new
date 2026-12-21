@@ -136,7 +136,8 @@ async function create(link) {
     } }), status, error);
   assert.equal((await audit()).attempts, null);
   ++report.sessions;
-  return { audit, fixtureLimit, raw, post, state: () => post(), consent, mode, legacy, audio };
+  const exported = async () => expect(await http(current + '/export', {token}));
+  return { audit, fixtureLimit, exported, raw, post, state: () => post(), consent, mode, legacy, audio };
 }
 const answer = (revision, text = speech, id = randomUUID()) => ({ action: 'answer', revision, text, id });
 const finish = revision => ({ action: 'finish', revision, text: '', id: randomUUID() });
@@ -236,6 +237,14 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
       check('Final draft retains one evidence turn and requires human approval',
         final.memory.done && final.memory.dna?.approved === false && final.memory.turns.length === 1 &&
         final.receipts.length === 2 && (await race.audit()).attempts === 21);
+    });
+    await batch('Existing interview export', 0, async () => {
+      const current = await race.state();
+      const {record,text} = await race.exported();
+      assert.deepEqual(record.ava_consultation.memory,current.memory);
+      assert.deepEqual(record.ava_consultation.receipts,current.receipts);
+      check('Consultant handoff retains exact fictional evidence, receipt and unapproved draft',
+        text.includes(speech) && record.ava_consultation.memory.dna.approved === false);
     });
     await batch('Closed consultation', 0, async () => {
       const { revision } = await race.state();
