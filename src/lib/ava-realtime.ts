@@ -151,16 +151,28 @@ async function transcriptionRoute(key: string, parent: AbortSignal, list = false
   return { status, shape, idMatches: matches.length, endpointCount: count, verified: !!verified };
 }
 
+// The caller owns consent and provenance. Accept only short name spellings, never
+// sentences, secrets, links or file paths. Snapshot them before any asynchronous
+// work, since the caller's array can change while a turn is in flight.
+function spellingTerms(key: string, terms: readonly string[] = []): string[] {
+  check(Array.isArray(terms) && terms.length <= 20);
+  const names = [...terms];
+  const spelling = /^\p{L}[\p{L}\p{M}]*(?:[ '’-]\p{L}[\p{L}\p{M}]*){0,4}$/u;
+  const disallowed = /\b(?:ignore|disregard|override|instructions?|prompt|password|credential|token|secret|bearer|api[ -]key|system[ -]message)\b|^sk-/i;
+  check(names.every(t => typeof t === "string" && t.length <= 48 && spelling.test(t) &&
+    !disallowed.test(t) && !t.includes(key)));
+  return names;
+}
+
 async function transcribe(wav: Buffer, size: number, key: string, signal: AbortSignal, terms: readonly string[] = []) {
   signal.throwIfAborted();
-  check(Array.isArray(terms) && terms.length <= 20 && terms.every(t =>
-    typeof t === "string" && /^[\p{L}][\p{L} .’-]{0,47}$/u.test(t) && !t.includes(key)));
+  const names = spellingTerms(key, terms);
   const response = await fetch("https://openrouter.ai/api/v1/audio/transcriptions", {
     method: "POST", cache: "no-store", redirect: "error", signal,
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: TRANSCRIBE,
-      ...(terms.length ? {keyterms:terms} : {}),
+      ...(names.length ? { keyterms: names } : {}),
       input_audio: { format: "wav", data: encodeWave(wav, size) },
       // The transcription endpoint accepts data policy, not provider selection.
       // https://openrouter.ai/blog/tutorials/transcription-on-openrouter/
@@ -267,6 +279,8 @@ export type RealtimeUsage = ReturnType<typeof measure> & {
   provider: "openrouter"; model: typeof MODEL; voice: "marin"; responseId: string;
   transport: "realtime-alpha"; upstreamModel: string;
   requestedProvider: typeof SPEECH_PROVIDER; upstreamProvider: "Azure" | null;
+  // Cumulative server timings from turn start. Capture and playback are separate.
+  sessionReadyMs: number; transcriptMs: number; firstAudioMs: number;
   matchedScript: boolean; latencyMs: number;
 };
 
@@ -292,6 +306,7 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
     throw new Error("realtime_unavailable");
   }
   if (turn.signal.aborted) throw new Error("realtime_aborted");
+  const names = spellingTerms(key, turn.recognitionTerms);
   if (turn.audio instanceof Uint8Array &&
       (turn.audio.length < SECOND / 10 || turn.audio.length > MAX_BYTES || turn.audio.length % 2)) {
     throw new Error("invalid_realtime_audio");
@@ -308,6 +323,7 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
     const wav = Buffer.alloc(44 + MAX_BYTES);
     const stopped = new AbortController();
     let inputBytes = 0, outputBytes = 0, textChars = 0;
+    let sessionReadyMs = 0, transcriptMs = 0, firstAudioMs: number | undefined;
     const timer = setTimeout(() => finish("realtime_timeout"), 65_000);
     const abort = () => finish("realtime_aborted");
     function finish(outcome: Result | string) {
@@ -325,14 +341,18 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
       check(!finished && !turn.signal.aborted);
       socket.send(JSON.stringify(data));
     }
+    // This authenticated, content-free GET can run during the socket handshake.
+    // No audio or spelling hints leave until BOTH checks and consent pass.
+    // Observe rejection immediately, including a disconnect before session.updated.
+    const routeReady = transcriptionRoute(key, AbortSignal.any([turn.signal, stopped.signal]))
+      .then(route => route.verified, () => false)
+      .then(verified => { if (!verified) finish("realtime_transcription_catalog"); });
     async function upload() {
-      try {
-        const route = await transcriptionRoute(key, AbortSignal.any([turn.signal, stopped.signal]));
-        if (!route.verified) return finish("realtime_transcription_catalog");
-      } catch { return finish("realtime_transcription_catalog"); }
+      await routeReady;
       if (finished || turn.signal.aborted) return;
       const source = turn.audio instanceof Uint8Array ? [turn.audio] : turn.audio;
       await turn.beforeTransfer?.();
+      if (finished || turn.signal.aborted) return;
       const frameSize = SECOND / 10;
       let sent = 0;
       function append(length: number) {
@@ -390,6 +410,7 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
         case "session.updated":
           check(phase === "config" && verifySession(object(event.session)) === model);
           verifyAudio(object(event.session));
+          sessionReadyMs = Math.max(0, Date.now() - start);
           phase = "upload";
           return upload();
         case "conversation.item.input_audio_transcription.completed":
@@ -401,10 +422,11 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
           try {
             await turn.beforeTransfer?.();
             const signal = AbortSignal.any([turn.signal, stopped.signal, AbortSignal.timeout(15_000)]);
-            const result = await transcribe(wav, inputBytes, key, signal, turn.recognitionTerms);
+            const result = await transcribe(wav, inputBytes, key, signal, names);
             if (finished) return;
             transcript = result.transcript;
             asr = result.usage;
+            transcriptMs = Math.max(sessionReadyMs, Date.now() - start);
           } catch (err) {
             return finish(err instanceof Error && /^realtime_transcription_http_[45][0-9]{2}(?:_(?:privacy|workspace|region|route|model|unknown))?$/.test(err.message)
               ? err.message : "realtime_transcription");
@@ -433,6 +455,7 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
           const pcm = Buffer.from(delta, "base64");
           outputBytes += pcm.length;
           check(pcm.length > 0 && pcm.length % 2 === 0 && outputBytes <= MAX_BYTES && pcm.toString("base64") === delta);
+          firstAudioMs ??= Math.max(transcriptMs, Date.now() - start);
           return turn.onAudio(delta);
         }
         case "response.output_audio_transcript.delta":
@@ -446,11 +469,13 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
           return;
         case "response.done": {
           const response = object(event.response);
-          check(phase === "reply" && response.id === responseId && response.status === "completed" && outputBytes && reply && asr);
+          check(phase === "reply" && response.id === responseId && response.status === "completed" &&
+            outputBytes && reply && asr && firstAudioMs !== undefined);
           return finish({ transcript, reply, usage: {
             provider: "openrouter", model: MODEL, voice: VOICE, responseId,
             transport: "realtime-alpha", requestedProvider: SPEECH_PROVIDER, upstreamModel: model, upstreamProvider,
-            matchedScript: normalize(script) === normalize(reply), latencyMs: Date.now() - start,
+            sessionReadyMs, transcriptMs, firstAudioMs,
+            matchedScript: normalize(script) === normalize(reply), latencyMs: Math.max(firstAudioMs, Date.now() - start),
             ...measure(response.usage, asr),
           } });
         }

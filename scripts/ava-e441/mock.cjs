@@ -49,6 +49,7 @@ globalThis.fetch = async (resource, init) => {
     const wav = Buffer.from(request.input_audio.data, 'base64');
     const policy = request.provider;
     if (request.model !== 'microsoft/mai-transcribe-2.5' || request.input_audio.format !== 'wav' ||
+        (request.keyterms !== undefined && !isDeepStrictEqual(request.keyterms,['Morrow Skin','Ilorin'])) ||
         !isDeepStrictEqual(policy,{data_collection:'deny'}) ||
         wav.length < 4844 || wav.length > 1200044 || wav.toString('ascii', 0, 4) !== 'RIFF' ||
         wav.readUInt32LE(24) !== 24000 || wav.readUInt32LE(40) !== wav.length - 44) {

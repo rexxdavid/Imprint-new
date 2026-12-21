@@ -9,6 +9,7 @@ import { setSemanticConsent } from "./sessions";
 import { AVA_AUDIO_SCOPE, audioGranted, avaJobs as jobs, fictional, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
 import { initialMemory, supervise, hasImportantGap, hasMeaningfulAnswer, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeTurn } from "./ava-realtime";
+import { readSpellingHeader } from "./ava-spelling";
 
 // Locks are only held for local checks and receipts. Never hold a connection across inference.
 type Owner = Identity & { semantic_consent: boolean; semantic_consent_revision: number };
@@ -230,6 +231,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
   const submittedAt = Date.now();
   try {
     if (!qaEnabled()) return bad("unavailable",404);
+    if (!voice && request.headers.has("x-ava-terms")) return bad("invalid_spelling",400);
     if (request.method==="GET" && !voice && !material) {
       // Read the epoch, lease, transcript and receipts at one consistent revision.
       const current = await transaction(async () => state(await snapshot(token,true)));
@@ -253,6 +255,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       return json({ state: await saveMaterials(token, visitor, file.revision, null, file) });
     }
     let audio:Uint8Array|undefined;
+    let recognitionTerms: string[] | undefined;
     let body:Body;
     if (voice) {
       if (contentType!=="application/octet-stream") return bad("format",415);
@@ -264,6 +267,9 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       body = {action:"answer",revision:Number(version),id:request.headers.get("x-ava-id")};
       audio = await bounded(request,1200000);
       if (audio.length<12000 || audio.length%2) return bad("audio_length",400);
+      const names = readSpellingHeader(request.headers.get("x-ava-terms"));
+      if (names === null) return bad("invalid_spelling",400);
+      if (names.length) recognitionTerms = names;
     } else {
       if (contentType!=="application/json") return bad("format",415);
       const bytes = await bounded(request,16384);
@@ -309,7 +315,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
         };
         if (audio) {
           await recheck(a);
-          const result = await realtimeTurn({audio,signal,
+          const result = await realtimeTurn({audio,signal,recognitionTerms,
             beforeTransfer: async () => { await recheck(a); signal.throwIfAborted(); },
             supervise: async transcript => {
               send({type:"heard",transcript});

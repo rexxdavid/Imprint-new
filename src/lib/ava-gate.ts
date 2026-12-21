@@ -1,3 +1,4 @@
+import { reportText, type AvaReport } from "./ava-report";
 import { approvedQaRuntime } from "./ava-runtime";
 import { resolveDatabaseConfig } from "./database-config.mjs";
 import { sql } from "./db";
@@ -85,15 +86,15 @@ export async function storedMaterial(sessionId: string, index: number, materials
 
 export async function avaReport(row: Identity) {
   if (!fictional(row)) return null;
-  const [report] = await sql(`select memory, spoken, audit, attempts, voice_attempts, updated_at from ava_consultations where session_id=$1`,[row.id]);
+  const [report] = await sql<Omit<AvaReport, "receipts" | "approval">>(`select memory, spoken, audit, attempts, voice_attempts, updated_at from ava_consultations where session_id=$1`,[row.id]);
   if (!report) return null;
-  const receipts = await sql(`select revision,mode,outcome,usage,started_at,ended_at from ava_receipts where session_id=$1 order by started_at`, [row.id]);
-  return { ...report, receipts, approval: "Fictional QA only · consultant review required" };
+  const receipts = await sql<AvaReport["receipts"][number]>(`select revision,mode,outcome,usage,started_at,ended_at from ava_receipts where session_id=$1 order by started_at`, [row.id]);
+  return { ...report, receipts, simulated: process.env.IMPRINT_ACCEPTANCE_SYNTHETIC === "1", approval: "Fictional QA only · consultant review required" };
 }
 
 export async function appendAva(row: Identity, record: Record<string, unknown>) {
   const report = await avaReport(row);
   if (!report) return "";
   record.ava_consultation = report;
-  return "\n\nAVA · FICTIONAL QA · UNAPPROVED\n" + JSON.stringify(report, null, 2);
+  return reportText(report);
 }

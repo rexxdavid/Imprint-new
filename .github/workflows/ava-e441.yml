@@ -1,4 +1,4 @@
-name: Ava consultation acceptance E448
+name: Ava consultation acceptance E449
 on:
   push:
     branches: [qa/ava-conversation-e441]
@@ -72,7 +72,7 @@ jobs:
             node <<'NODE'
             const sharp = require("sharp");
             (async () => {
-              for (const name of ["preparation","established","entry","rich","mobile-dna","speaking","consent"]) {
+              for (const name of ["admin","admin-mobile","preparation","established","entry","rich","mobile-dna","speaking","consent"]) {
                 const bytes = await sharp("evidence/browser-"+name+".png").resize({width:920,withoutEnlargement:true}).jpeg({quality:83}).toBuffer();
                 const digest = require("node:crypto").createHash("sha256").update(bytes).digest("hex");
                 console.log("E441 capture",name,digest,bytes.length);
@@ -108,6 +108,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_client_release.py'
       - run: npm ci --onnxruntime-node-install-cuda=skip
       - run: cd scripts/ava-e440 && bash run.sh --verify-only && python3 -I -B test_host.py && node --test *.test.mjs
+      - run: bash scripts/ava-e441/qa-strategy.sh --verify-only
       - run: bash scripts/ava-e441/qa-voice.sh --verify-only
       - run: node --test scripts/ava-e441/*.test.cjs
       - run: python3 -I -B scripts/ava-e441/test_launcher.py

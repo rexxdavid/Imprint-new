@@ -94,6 +94,13 @@
 .privacy label { display: flex; align-items: flex-start; gap: 12px; font-size: 15px; cursor: pointer; }
 .privacy input { flex: none; width: 19px; height: 19px; margin: 2px 0; accent-color: var(--ink); cursor: pointer; }
 .privacy p:last-of-type { font-size: 14px; }
+.spelling .privacy { padding: 2px 4px 14px; gap: 12px; }
+.spelling label.spellingNames { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-weight: 580; }
+.spelling .spellingNames input {
+  width: 100%; min-width: 0; height: auto; box-sizing: border-box;
+  border: 1px solid var(--ava-line); border-radius: 12px;
+  padding: 12px; font-size: 16px; color: var(--ava-text); background: white; cursor: text;
+}
 .modes { border-radius: 99px; border: 1px solid var(--ava-line); padding: 3px; gap: 0; }
 .modes button { color: var(--ava-muted); min-height: 38px; font-size: 14px; border-color: transparent; padding: 8px 20px; }
 .modes button[aria-pressed="true"] { color: var(--ava-text); background: var(--accent); opacity: 1; }

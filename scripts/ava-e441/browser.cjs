@@ -26,7 +26,7 @@ const report = {
 let step = 'startup';
 const check = (name, ok) => { assert.ok(ok, name); report.checks.push(name); };
 
-// Exercise normal invitation handling. Keep the admin cookie out of Chromium.
+// Exercise normal invitation handling. No founder context receives the admin cookie.
 async function invitations(...brands) {
   const headers = { 'content-type': 'application/json', origin, 'sec-fetch-site': 'same-origin', 'x-real-ip': '127.0.0.1' };
   const post = async (path, body) => {
@@ -196,10 +196,12 @@ function verifyReceipts(records) {
     revision, mode, outcome, started_at, ended_at,
     usage: usage.map(({ provider, model, latencyMs, inputTokens, outputTokens, costUSD, voice, estimatedUsd,
       inputAudio, outputAudio, transcriptionModel, transcriptionSeconds, transcriptionCostUsd, transcriptionTokens,
-      transport, requestedProvider, upstreamProvider, transcriptionExpectedProvider, transcriptionProvider, matchedScript }) => ({
+      transport, requestedProvider, upstreamProvider, transcriptionExpectedProvider, transcriptionProvider, matchedScript,
+      sessionReadyMs, transcriptMs, firstAudioMs }) => ({
       provider, model, latencyMs, inputTokens, outputTokens, costUSD, voice, estimatedUsd,
       inputAudio, outputAudio, transcriptionModel, transcriptionSeconds, transcriptionCostUsd, transcriptionTokens,
       transport, requestedProvider, upstreamProvider, transcriptionExpectedProvider, transcriptionProvider, matchedScript,
+      sessionReadyMs, transcriptMs, firstAudioMs,
     })),
   }));
   const usage = report.receipts.flatMap(item => item.usage);
@@ -210,6 +212,9 @@ function verifyReceipts(records) {
       item.transcriptionModel === 'microsoft/mai-transcribe-2.5').length === 1 &&
     usage.every(item => item.inputTokens > 0 && item.outputTokens > 0 && item.latencyMs >= 0));
   const voice = usage.find(item => item.transport === 'realtime-alpha');
+  check('The voice receipt separates connection, transcription, first audio and full-turn timing',
+    0 <= voice.sessionReadyMs && voice.sessionReadyMs <= voice.transcriptMs &&
+    voice.transcriptMs <= voice.firstAudioMs && voice.firstAudioMs <= voice.latencyMs);
   check('The simulated receipt distinguishes requested routes from Azure voice metadata and unreported transcription metadata',
     voice.requestedProvider === 'azure' && voice.upstreamProvider === 'Azure' &&
     voice.transcriptionExpectedProvider === 'Azure' && voice.transcriptionProvider === null);
@@ -217,6 +222,168 @@ function verifyReceipts(records) {
   check('Streaming reply included the simulated input transcript, PCM playback and one completion',
     names.includes('heard') && names.at(-1) === 'done' && names.filter(name => name === 'done').length === 1
     && report.protocol.some(event => event.pcmBytes > 0));
+}
+
+// E449. Exercise the real admin login, API and report UI in a new, disposable
+// context. No cookie copying, report mocking, trace files or URL logging.
+async function checkAdmin(browser, rich, established, assets, reference) {
+  const providerLog = () => readFileSync('/tmp/e441-provider-calls.log', 'utf8');
+  const before = providerLog();
+  const studio = await browser.newContext({ viewport:{width:1440,height:1020},
+    colorScheme:'dark', reducedMotion:'reduce', serviceWorkers:'block', extraHTTPHeaders:{'x-real-ip':'127.0.0.1'} });
+  let unexpected = 0;
+  try {
+    await studio.route('**/*', route => {
+      if (new URL(route.request().url()).origin === origin) return route.continue();
+      ++unexpected;
+      return route.abort();
+    });
+    await studio.routeWebSocket('**/*', socket => { ++unexpected; return socket.close(); });
+    const screen = await studio.newPage();
+    screen.setDefaultTimeout(12000);
+    screen.on('pageerror', () => { ++unexpected; });
+    const root = screen.getByTestId('ava-admin-report');
+    const section = id => screen.getByTestId('ava-report-' + id);
+    const selector = screen.getByLabel('Search interviews', {exact:true});
+    const fits = () => root.evaluate(el => document.documentElement.scrollWidth <= innerWidth + 2 &&
+      el.getBoundingClientRect().right <= innerWidth + 2 && el.getBoundingClientRect().left >= -2);
+    const safe = text => !text.includes(env.IMPRINT_ADMIN_KEY) &&
+      !/e441-fixture-only|imprint_(?:admin|resume)=|Bearer |postgres(?:ql)?:\/\/|sk-(?:or-v1|proj)-|iVBORw0KGgo/.test(text);
+    const capture = async name => {
+      const visible = await screen.locator('body').innerText();
+      assert.ok(!await screen.locator('input[type=password]').count() && safe(visible) &&
+        !/E441 fictional|@example\.invalid|\/i\/[A-Za-z0-9]{8}\b/i.test(visible) &&
+        await root.getByRole('heading',{name:'Harbour Oats',exact:true}).isVisible());
+      await root.evaluate(el => {
+        if (innerWidth < 600) el.scrollIntoView({block:'start',behavior:'instant'});
+        else window.scrollTo(0, 0);
+      });
+      const path = 'evidence/browser-' + name + '.png';
+      await screen.screenshot({path,animations:'disabled'});
+      report.screenshots.push(path);
+    };
+    const back = async () => {
+      await screen.getByRole('button',{name:'All interviews',exact:true}).click();
+      await selector.waitFor();
+    };
+    const tab = async (name,id) => {
+      step = 'studio section ' + id;
+      await screen.getByRole('button',{name:new RegExp('^' + name + '(?:\\b|$)','i')}).first().click();
+      await section(id).waitFor();
+      return section(id).textContent();
+    };
+    const open = async (brand, mixed = false) => {
+      step = 'studio list ' + brand;
+      await selector.fill('E441 fictional ' + brand);
+      let row = screen.getByTestId('ava-session-row').filter({hasText:/Draft ready/i});
+      if (mixed) row = row.filter({hasText:/Voice and text/i});
+      await row.waitFor();
+      check(brand + ' displays a finished Ava draft in the interview list',
+        await row.count() === 1 && !/not started/i.test(await row.innerText()));
+      step = 'open studio report ' + brand;
+      const [detail] = await Promise.all([
+        screen.waitForResponse(res => new URL(res.url()).origin === origin &&
+          /^\/api\/admin\/sessions\/[a-f0-9-]{36}$/.test(new URL(res.url()).pathname)),
+        row.getByRole('button',{name:/^Open /}).click(),
+      ]);
+      assert.ok(detail.ok() && detail.headers()['cache-control']?.includes('no-store'));
+      const raw = await detail.text();
+      assert.ok(safe(raw));
+      const data = JSON.parse(raw);
+      assert.ok(data.session.linkLabel === 'E441 fictional ' + brand &&
+        data.record.ava_consultation.memory.dna.approved === false);
+      await root.waitFor();
+      await section('dna').waitFor();
+      return detail.url();
+    };
+    step = 'sign in to disposable studio';
+    await screen.goto(origin + '/admin', {waitUntil:'domcontentloaded'});
+    const password = screen.getByLabel('Studio key');
+    await password.waitFor();
+    assert.equal(new URL(screen.url()).origin,origin);
+    const [list] = await Promise.all([
+      screen.waitForResponse(res => res.url() === origin + '/api/admin/sessions' && res.ok()),
+      (async () => {
+        await password.fill(env.IMPRINT_ADMIN_KEY);
+        await screen.getByRole('button',{name:/Enter studio/i}).click();
+      })(),
+    ]);
+    const listing = await list.text();
+    check('Studio listing omits answers and private asset notes',
+      safe(listing) && [speech,typed,rich.answer,established.answer,assets[0].note].every(s=>!listing.includes(s)));
+    const richUrl = await open('Harbour Oats');
+    step = 'anonymous report and export isolation';
+    for (const suffix of ['', '/export?format=json', '/export?format=txt']) {
+      const denied = await fetch(richUrl + suffix,{redirect:'error',signal:AbortSignal.timeout(8000)});
+      assert.ok(denied.status === 401 && !(await denied.text()).includes(rich.answer));
+    }
+    report.checks.push('Unauthenticated requests cannot read reports or either export');
+    step = 'authorized consultant exports';
+    const exportsMatch = await screen.evaluate(async ({url,question,answer,proposal}) => {
+      const read = format => fetch(url + '/export?format=' + format,{cache:'no-store',redirect:'error'});
+      const [human,machine] = await Promise.all([read('txt'),read('json')]);
+      if (![human,machine].every(response => response.ok && response.headers.get('cache-control')?.includes('no-store'))) return false;
+      const text = await human.text();
+      const record = (await machine.json()).ava_consultation;
+      return text.includes('Brand DNA') && text.includes(question) && text.includes(answer) && text.includes(proposal) &&
+        record.memory.turns.length === 1 && record.memory.turns[0].question === question &&
+        record.memory.turns[0].answer === answer && !record.memory.dna.approved &&
+        record.memory.dna.proposals.some(row => row.proposal === proposal) && record.receipts.length === 1;
+    }, {url:richUrl,question:rich.question,answer:rich.answer,proposal:rich.proposals[0].proposal});
+    check('The text handoff and machine export retain matching questions, quoted evidence and draft direction',exportsMatch);
+    step = 'inspect one-answer strategy';
+    const dna = await section('dna').textContent();
+    check('The default Studio report shows the saved strategic direction for a one-answer interview',
+      rich.proposals.some(p=>dna.includes(p.proposal)) && await fits());
+    await capture('admin');
+    await screen.setViewportSize({width:390,height:844});
+    check('The Studio Brand DNA report fits a mobile viewport',await fits());
+    await capture('admin-mobile');
+    const evidence = await tab('Evidence','evidence');
+    check('Studio evidence shows a direct founder quotation',
+      rich.proposals.some(p=>p.evidence.some(e=>evidence.includes(e.quote))));
+    step = 'navigate from an evidence quote to its original answer';
+    await section('evidence').getByRole('button',{name:/View answer 1\b/i}).first().click();
+    await section('turn-1').waitFor();
+    const first = await section('turn-1').textContent();
+    check('Mobile evidence navigation highlights the full question and exact answer',
+      await section('turn-1').getAttribute('data-selected') === 'true' &&
+      first.includes(rich.question) && first.includes(rich.answer) && await fits());
+    await tab('Brand DNA','dna');
+    await screen.setViewportSize({width:1440,height:1020});
+    await back();
+    await open('Morrow',true);
+    const transcript = await tab('Transcript','transcript');
+    check('The Studio transcript contains the original audio transcript and typed continuation in order',
+      transcript.includes(speech) && transcript.indexOf(speech) < transcript.indexOf(typed) &&
+      (await section('turn-1').textContent()).includes(speech) && (await section('turn-2').textContent()).includes(typed));
+    const activity = await tab('Activity','activity');
+    check('The Studio report distinguishes simulated usage and shows token evidence',
+      /token/i.test(activity) && /simulat/i.test(await root.textContent()));
+    await back();
+    await open('Tidewheel');
+    const materials = await tab('Materials','materials');
+    check('Studio preserves asset notes, instructions, provisional observations and the reference preference',
+      assets.every(x=>materials.includes(x.note) && materials.toLowerCase().includes(x.disposition)) &&
+      materials.includes(reference.admire) && materials.includes(reference.avoid) &&
+      materials.includes(established.observations[0]) && /unreadable|couldn.t|failed|unable|unavailable/i.test(materials));
+    if (JSON.parse(listing).sessions.some(s=>s.linkLabel === 'E441 control only')) {
+      step = 'legacy interview remains available';
+      await back();
+      await selector.fill('E441 control only');
+      await screen.locator('.studio-table').getByRole('button',{name:/^Open /}).click();
+      await screen.getByRole('heading',{name:'Discovery details'}).waitFor();
+      check('The original interview still opens in its existing view', !await root.count());
+    }
+    step = 'studio logout';
+    await screen.getByRole('button',{name:'Sign out',exact:true}).first().click();
+    await password.waitFor();
+    const status = await screen.evaluate(async url => (await fetch(url,{cache:'no-store'})).status,richUrl);
+    check('Logging out clears report access without making any new provider calls',
+      status === 401 && !await root.count() && !unexpected && providerLog() === before);
+  } finally {
+    await studio.close();
+  }
 }
 
 (async () => {
@@ -372,6 +539,26 @@ function verifyReceipts(records) {
     await phase('idle');
     check('Cancel ends the track without uploading', report.uploads.length === 0);
 
+    step = 'opt in to spelling context for one voice session';
+    await click('spelling-toggle');
+    await ui('spelling').fill('Morrow Skin, Ilorin');
+    check('Entering spellings grants no permission and sends no audio',
+      !await ui('spelling-optin').isChecked() && !report.uploads.length);
+    await ui('spelling-optin').check();
+    await ui('spelling').fill('Morrow Skin, Lagos');
+    check('Editing the selected spelling terms resets permission',!await ui('spelling-optin').isChecked());
+    await ui('spelling').fill('Morrow Skin, Ilorin');
+    await ui('spelling-optin').check();
+    await click('spelling-toggle');
+    let permittedSpelling = false, leakedSpelling = false;
+    page.on('request',req => {
+      const header = req.headers()['x-ava-terms'];
+      if (!header) return;
+      if (req.url() !== origin + audioPath || req.method() !== 'POST' || permittedSpelling) leakedSpelling = true;
+      else permittedSpelling = header === encodeURIComponent(JSON.stringify({
+        scope:'openrouter-mai-names-v1',names:['Morrow Skin','Ilorin'],
+      }));
+    });
     step = 'capture and play a complete voice turn';
     const opening = await ui('question').innerText();
     await click('mic');
@@ -477,6 +664,7 @@ function verifyReceipts(records) {
     check('Same-origin traffic, clean API statuses and no unhandled page exceptions',
       !report.blockedRequests && !report.pageErrors && report.apiStatuses.length > 0
       && report.apiStatuses.every(status => status >= 200 && status < 300));
+    check('Only the opted-in voice request received spelling context', permittedSpelling && !leakedSpelling);
     // Separate invitation and browser storage. Hands-free is optional and
     // starts only after a fresh preflight, explicit opt-in and user gesture.
     step = 'hands-free opt-in';
@@ -499,6 +687,7 @@ function verifyReceipts(records) {
     page.on('pageerror', () => { ++hands.errors; });
     page.on('request', req => {
       if (new URL(req.url()).pathname === audioPath && req.method() === 'POST') ++hands.uploads;
+      if (req.headers()['x-ava-terms']) ++hands.errors;
     });
     page.on('response', res => {
       if (new URL(res.url()).pathname.startsWith('/api/') && !res.ok()) ++hands.errors;
@@ -862,6 +1051,8 @@ function verifyReceipts(records) {
     rich.proposals = complete.memory.dna.proposals;
     check('Inspected consultation screens omit internal labels and the superseded twenty-minute estimate',
       publicScreens.length >= 12);
+    await fourth.close();
+    await checkAdmin(browser,rich,established,assets,reference);
     report.passed = true;
   } catch (error) {
     // Never include exception text, request headers, invitation URL or the browser trace.

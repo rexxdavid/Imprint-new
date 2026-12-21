@@ -457,3 +457,101 @@ test("unknowns and acknowledgements alone cannot unlock additional questioning",
     assert.equal(hasImportantGap(m),false);
   }
 });
+
+const ambiguousAssets = "Keep the name, refine the logo or replace the packaging.";
+const packagingPlan = { title: "Design", proposal: "Replace skincare packaging immediately.", fields: ["brand"] };
+
+test("a disputed voice choice prevents early completion and survives a text correction without rewriting the audio turn", async t => {
+  const {reply, request, calls}=gateway(t);
+  reply({updates:[...complete,update("vision","replace the packaging"),update("style","refine")],strategy});
+  const first=await supervise(initialMemory(),detailed+" "+ambiguousAssets,"voice");
+  assert.ok(!first.done && hasImportantGap(first));
+  assert.deepEqual(first.voiceChecks?.[0].kinds,["logo","packaging"]);
+  assert.equal(first.voiceChecks?.[0].status,"pending");
+  assert.match(first.question,/logo and packaging\?$/);
+  assert.equal(first.coverage.find(c=>c.field==="naming")?.status,"confirmed");
+  assert.equal(first.coverage.find(c=>c.field==="vision")?.status,"missing");
+  assert.doesNotMatch(JSON.stringify(first.turns[0].assessment), /refine|replace/);
+  const correction="Refine the logo and replace the packaging.";
+  reply({updates:[update("difference",correction,"corrected")],strategy});
+  const end=await supervise(JSON.parse(JSON.stringify(first)),correction,"write");
+  assert.equal(calls.length,2);
+  assert.equal(end.turns[0].answer,detailed+" "+ambiguousAssets);
+  assert.equal(end.turns[1].question,first.question);
+  assert.equal(end.dna?.voiceChecks?.[0].status,"clarified");
+  assert.equal(end.dna?.voiceChecks?.[0].replyTurn,2);
+  assert.deepEqual(end.dna?.facts.find(f=>f.field==="difference")?.evidence,[{turn:2,quote:correction}]);
+  assert.doesNotMatch(request(1).messages[1].content,/logo or replace/);
+});
+
+test("a refusal, unknown, vague reply or ambiguous repetition leaves a voice decision unsettled without another probe",async t=>{
+  const {reply, request, calls}=gateway(t);
+  reply({updates:[update("brand",brand),update("difference","refine the logo")],questions:[audience]});
+  const first=await supervise(initialMemory(),brand+" "+ambiguousAssets,"voice");
+  for(const answer of ["Skip","I would rather not share.","Not sure yet","Yes.",ambiguousAssets]){
+    const declined=answer==="Skip"||answer.startsWith("I would");
+    reply({updates:[update("difference",answer)],questions:[
+      {field:"difference",question:"What part of the logo do we keep?"},audience,
+    ]});
+    const next=await supervise(first,answer,"write");
+    assert.equal(next.voiceChecks?.length,1);
+    assert.equal(next.voiceChecks?.[0].status,declined?"declined":"unresolved");
+    assert.equal(next.question,audience.question);
+    assert.equal(next.coverage.find(c=>c.field==="difference")?.status,"missing");
+    reply({strategy:[packagingPlan,...strategy]});
+    const end=await supervise(next,"","write",true);
+    assert.deepEqual(end.dna?.proposals.map(x=>x.title),["Positioning"]);
+    assert.equal(end.dna?.voiceChecks?.[0].status,declined?"declined":"unresolved");
+    if(declined)assert.equal(JSON.parse(request(calls.length-1).messages[1].content).turns[1].answer,"[declined]");
+  }
+});
+
+test("time limits never force disputed instructions into the brief or silently change an existing asset choice",async t=>{
+  const {reply}=gateway(t);
+  reply({updates:[update("brand",brand),update("vision","replace the packaging")],strategy:[packagingPlan]});
+  const m=await supervise(initialMemory(refresh()),brand+" "+ambiguousAssets,"voice",true);
+  assert.ok(m.done && !m.question && !hasImportantGap(m));
+  assert.equal(m.dna?.voiceChecks?.[0].status,"unresolved");
+  assert.equal(m.dna?.proposals.length,0);
+  assert.equal(m.dna?.assetDecisions?.[0].disposition,"refine");
+  assert.match(m.dna!.assetDecisions![0].action,/Pause changes/);
+  assert.deepEqual(m.dna?.facts.map(f=>f.field),["brand","naming"]);
+  reply({updates:[update("brand",brand)]});
+  const first=await supervise(initialMemory(),brand+" Keep or replace the name.","voice");
+  assert.match(first.question,/name\?$/);
+  assert.equal(first.coverage.find(c=>c.field==="naming")?.status,"missing");
+  reply({strategy});
+  const end=await supervise(first,"","write",true);
+  assert.equal(end.dna?.voiceChecks?.[0].status,"unresolved");
+  assert.equal(end.dna?.voiceChecks?.[0].replyTurn,undefined);
+});
+
+test("ambiguous growth language needs the founder's words, with no suggested replacement and no invented premises",async t=>{
+  const {reply}=gateway(t);
+  const words="We want three shots in five years. We have none today.";
+  reply({updates:[update("brand",brand),update("vision","three shots","planned"),update("channels","three")],questions:[audience]});
+  const first=await supervise(initialMemory(),brand+" "+words,"voice");
+  assert.equal(first.focus,"vision");
+  assert.doesNotMatch(first.question,/shops|shots|stores/i);
+  assert.deepEqual(first.turns[0].assessment.map(r=>r.field),["brand"]);
+  const goal="We want three shops in five years.";
+  reply({updates:[update("vision",goal,"corrected")],strategy});
+  const end=await supervise(first,goal,"voice",true);
+  assert.equal(end.dna?.voiceChecks?.[0].status,"clarified");
+  assert.deepEqual(end.dna?.plans.find(f=>f.field==="vision")?.evidence,[{turn:2,quote:goal}]);
+  assert.doesNotMatch(JSON.stringify(end.dna),/shots/);
+});
+
+test("a clear conjunction, alternative typed independently and legitimate photography terms do not trigger the speech guard",async t=>{
+  const {reply}=gateway(t);
+  for(const [answer,mode] of [
+    [ambiguousAssets.replace(" or "," and "),"voice"],
+    [ambiguousAssets,"write"],
+    ["We took three shots in five years with a film camera.","voice"],
+  ] as const){
+    reply({updates:[update("brand",brand)],questions:[audience]});
+    const m=await supervise(initialMemory(),brand+" "+answer,mode);
+    assert.equal(m.question,audience.question);
+    assert.equal(m.voiceChecks,undefined);
+  }
+});

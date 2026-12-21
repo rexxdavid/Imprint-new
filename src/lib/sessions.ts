@@ -1,3 +1,4 @@
+import { avaSummary, type AvaReport } from "./ava-report";
 import { fictional, appendAva, avaJobs, hasAvaLabel, onlyMaterialFiles } from "./ava-gate";
 import { initialMemory } from "./ava-supervisor";
 import { continuationRecord } from "./continuation";
@@ -468,7 +469,7 @@ export async function exportForToken(token: string) {
   record.discovery_continuation = await continuationRecord(row.id);
   const avaText = await appendAva(row, record);
   record.consolidated_review_status = "unapproved evidence; consultant review required";
-  return { record, text: buildText(record) + avaText };
+  return { record, text: avaText || buildText(record) };
 }
 
 const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
@@ -496,12 +497,24 @@ export async function listSessions() {
     phase: string;
     resolved: unknown;
     link_label: string | null;
+    repeat_of_session_id: string | null;
   }>(
-    `select s.id, s.respondent_name, s.respondent_email, s.started_at, s.updated_at, s.completed_at, s.phase, s.resolved, l.label as link_label
+    `select l.repeat_of_session_id, s.id, s.respondent_name, s.respondent_email, s.started_at, s.updated_at, s.completed_at, s.phase, s.resolved, l.label as link_label
      from sessions s left join links l on l.id = s.link_id order by s.started_at desc limit 200`,
   );
+  // Only eligible Ava rows get a summary. Keep all quotes and answers out of the index.
+  const ids = rows.filter(fictional).map(row=>row.id);
+  const reports = ids.length ? await sql<{
+    id:string; outline:Parameters<typeof avaSummary>[0];
+  }>(`select session_id as id, jsonb_build_object(
+      'done', memory->'done',
+      'turns', coalesce((select jsonb_agg(jsonb_build_object('mode',t->'mode')) from jsonb_array_elements(memory->'turns') t),'[]'::jsonb),
+      'coverage', coalesce((select jsonb_agg(jsonb_build_object('area',c->'area','status',c->'status')) from jsonb_array_elements(memory->'coverage') c),'[]'::jsonb)
+    ) as outline from ava_consultations where session_id=any($1::text[])`,[ids]) : [];
+  const summaries = new Map(reports.map(r=>[r.id,avaSummary(r.outline)]));
   return rows.map((row) => ({
     id: row.id,
+    ava: summaries.get(row.id),
     name: row.respondent_name,
     email: row.respondent_email,
     startedAt: row.started_at,
@@ -516,7 +529,7 @@ export async function listSessions() {
 
 export async function adminSession(id: string) {
   const rows = await sql<SessionRow>(
-    `select s.*, l.label as link_label from sessions s left join links l on l.id = s.link_id where s.id = $1`,
+    `select s.*, l.label as link_label, l.repeat_of_session_id from sessions s left join links l on l.id = s.link_id where s.id = $1`,
     [id],
   );
   const row = rows[0];
@@ -548,6 +561,7 @@ export async function adminSession(id: string) {
   record.discovery_continuation = await continuationRecord(row.id);
   const avaText = await appendAva(row, record);
   record.consolidated_review_status = "unapproved evidence; consultant review required";
+  const ava = record.ava_consultation as AvaReport | undefined;
   return {
     session: {
       id: row.id,
@@ -558,13 +572,14 @@ export async function adminSession(id: string) {
       completedAt: row.completed_at,
       phase: row.phase,
       progress: derived.resolved.length,
+      ava: ava && avaSummary(ava.memory),
       linkLabel: row.link_label ?? "",
       mode: row.mode,
       extractionSource: row.extraction_source || "rules",
       llmError: row.llm_error || "",
     },
     record,
-    text: buildText(record) + avaText,
+    text: avaText || buildText(record),
     files: await fileMeta(row.id),
   };
 }

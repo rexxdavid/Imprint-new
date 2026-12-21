@@ -182,7 +182,7 @@ async function runSyntheticVoice(catalogueOnly = false, trial = false, compare =
     for (const name of ['inputTokens', 'outputTokens', 'inputAudio', 'outputAudio', 'inputText', 'outputText',
       'cachedTokens', 'transcriptionSeconds', 'transcriptionTokens', 'transcriptionInputTokens',
       'transcriptionOutputTokens', 'transcriptionCostUsd', 'transcriptionEstimatedUsd', 'realtimeCostUsd',
-      'estimatedUsd', 'latencyMs']) {
+      'estimatedUsd', 'latencyMs', 'sessionReadyMs', 'transcriptMs', 'firstAudioMs']) {
       requireSafe(u[name] == null || (Number.isFinite(u[name]) && u[name] >= 0 && u[name] <= 10000000));
       result.usage[name] = u[name] ?? null;
     }

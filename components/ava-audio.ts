@@ -12,7 +12,7 @@ type Hooks<State> = {
   onEvent: (event: AudioEvent<State>) => void;
   onError: (message: string) => void;
 };
-type Options = { consent: boolean; revision: number; token?: string | null };
+type Options = { consent: boolean; revision: number; token?: string | null; spelling?: string };
 const RATE = 24000;
 export const AUDIO_LIMIT_SECONDS = 25;
 const INPUT_BYTES = AUDIO_LIMIT_SECONDS * RATE * 2;
@@ -169,6 +169,7 @@ export class AvaAudio<State = unknown> {
         headers: {
           "Content-Type": "application/octet-stream",
           "x-ava-id": crypto.randomUUID(), "x-ava-revision": String(revision),
+          ...(turn.options.spelling ? { "x-ava-terms": turn.options.spelling } : {}),
           ...(token ? { Authorization: "Bearer " + token } : {}),
         },
         body: turn.input.slice(0, turn.length), signal: turn.abort.signal,

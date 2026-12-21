@@ -5,6 +5,7 @@ import type { AvaMemory, AvaMode } from "../src/lib/ava-supervisor";
 import type { AvaMaterialContext } from "../src/lib/ava-materials";
 import { MaterialsEditor, SavedMaterials, type Upload } from "./AvaMaterials";
 import { FIELD_LABELS } from "../src/lib/questions";
+import { spellingHeader } from "../src/lib/ava-spelling";
 import { ImprintMark } from "./ImprintMark";
 import { AvaAudio, AUDIO_LIMIT_SECONDS, type AudioPhase } from "./ava-audio";
 import { AvaSphere } from "./AvaSphere";
@@ -145,6 +146,18 @@ function BrandDNA({ memory }: { memory: AvaMemory }) {
       <h1>Brand DNA</h1>
       <p>We touched on {addressed.size} of 20 discovery areas. Each quote points to an answer in your transcript. These proposals still need your consultant’s review.</p>
       {memory.materials && <SavedMaterials value={memory.materials} dna={dna} />}
+      {!!dna.voiceChecks?.length && <details open data-testid="ava-voice-clarifications">
+        <summary>Voice clarifications <span>{dna.voiceChecks.length}</span></summary>
+        {dna.voiceChecks.map(check => (
+          <article key={check.turn}>
+            <h3>Answer #{check.turn} <small>{check.status}</small></h3>
+            <p>{check.question}</p>
+            <p>{check.status === "clarified" && check.replyTurn ? "Clarified in answer #" + check.replyTurn + "."
+              : check.status === "declined" ? "Skipped. We left this out."
+              : "This detail is still open. No decision was assumed."}</p>
+          </article>
+        ))}
+      </details>}
       {dna.proposals.length > 0 && <h2>Strategic proposals</h2>}
       {dna.proposals.map((item, i) => (
         <article key={i}>
@@ -236,6 +249,14 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const [now, setNow] = useState(Date.now());
   const [recordUntil, setRecordUntil] = useState(0);
   const [handsFree, setHandsFree] = useState(false);
+  // A spelling grant applies only to this exact list during the current voice
+  // visit. Editing the list clears it even if the prior spelling is restored.
+  const [spellings, setSpellings] = useState("");
+  const [shareSpellings, setShareSpellings] = useState(false);
+  const forgetSpellings = useCallback(() => {
+    setSpellings("");
+    setShareSpellings(false);
+  }, []);
   const [continuing, setContinuing] = useState(false);
   const continuation = useRef<AbortController | null>(null);
   const restart = useRef(0);
@@ -341,9 +362,11 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   }, [token]);
 
   useEffect(() => {
+    forgetSpellings();
     void sync();
     function suspend() {
       pauseAuto();
+      forgetSpellings();
       micCheck.current++;
       setOpening(false);
       recorder.current?.cancel();
@@ -368,7 +391,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       recorder.current = null;
       audio?.cancel();
     };
-  }, [sync, pauseAuto]);
+  }, [sync, pauseAuto, forgetSpellings]);
 
   useEffect(() => {
     if (session?.memory.done || (!session?.expiresAt && audioPhase !== "listening")) return;
@@ -388,6 +411,10 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const expired = left <= 0;
   const extraTime = standardLeft <= 0 && !expired;
   const audioAllowed = session?.semantic && session.audio && session.voiceAvailable;
+  useEffect(() => {
+    if (!audioAllowed || session?.mode !== "voice" || session.memory.done || expired || panel) forgetSpellings();
+  }, [audioAllowed, session?.mode, session?.memory.done, expired, panel, forgetSpellings]);
+  const validSpelling = Boolean(spellingHeader(spellings, true));
   const capped = session && voiceLimit(session);
   const attemptsUsed = session && answerAttempts(session) >= 20;
   const canStart = !waiting && !activeAudio && !continuing && !expired && !session?.memory.done && !attemptsUsed;
@@ -414,6 +441,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   function mode(next: AvaMode) {
     if (!session || waiting) return;
     stop(false);
+    forgetSpellings();
     setReady(false);
     if (next === "voice" && !session.audio) setPanel("voice");
     else void sync({ action: "mode", mode: next }, session.revision, false, submittingAudio);
@@ -518,7 +546,8 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       },
     });
     recorder.current = audio;
-    void audio.start({ token, revision: current.revision, consent: true });
+    void audio.start({ token, revision: current.revision, consent: true,
+      spelling: spellingHeader(spellings, shareSpellings) });
   }
 
   function submit() {
@@ -758,6 +787,32 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                         : recording ? "Send when ready. A pause of 2.5 seconds or the time limit sends your answer automatically."
                         : activeAudio ? "Microphone off."
                         : `Microphone ready. Your answer sends after a 2.5-second pause or ${AUDIO_LIMIT_SECONDS} seconds, whichever comes first.`}</p>}
+                      {!capped && !attemptsUsed && !expired && (
+                        <details className={styles.spelling}>
+                          <summary data-testid="ava-spelling-toggle">Help Ava spell names
+                            <span>{shareSpellings ? "Sharing with voice answers" : "Optional"}</span>
+                          </summary>
+                          <div className={styles.privacy}>
+                            <label className={styles.spellingNames}>
+                              Brand or city names
+                              <input type="text" data-testid="ava-spelling" autoComplete="off" autoCorrect="off" spellCheck={false}
+                                maxLength={1000} placeholder="Separate names with commas"
+                                disabled={!canStart} value={spellings} aria-describedby="ava-spelling-help"
+                                aria-invalid={!!spellings.trim() && !validSpelling}
+                                onChange={event => { setSpellings(event.target.value); setShareSpellings(false); }} />
+                            </label>
+                            <small id="ava-spelling-help">{spellings.trim() && !validSpelling
+                              ? "Check the list. Use up to 20 different names, each up to five words and 48 letters. Leave out numbers, links and instructions."
+                              : "Use public names only. You can continue without sharing. Leaving voice clears this list."}</small>
+                            <label>
+                              <input type="checkbox" data-testid="ava-spelling-optin"
+                                checked={shareSpellings} disabled={!validSpelling || !canStart}
+                                onChange={event => setShareSpellings(event.target.checked)} />
+                              Send these spellings to Microsoft through OpenRouter with each voice answer, including hands-free answers, to help transcribe names.
+                            </label>
+                          </div>
+                        </details>
+                      )}
                     </>
                   )}
                   {turns > 0 && (

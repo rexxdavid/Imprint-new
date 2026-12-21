@@ -1,0 +1,113 @@
+import type { AvaCoverage, AvaMemory, AvaTurn } from "./ava-supervisor";
+import { FIELD_LABELS } from "./questions";
+
+// Projection of the saved consultation. No new inference or database writes during review.
+type Reading = {
+  model?: string; provider?: string; requestedProvider?: string; upstreamProvider?: string | null;
+  transport?: string; voice?: string; transcriptionModel?: string; transcriptionProvider?: string | null;
+  inputTokens?: number | null; outputTokens?: number | null;
+  latencyMs?: number; firstAudioMs?: number; transcriptMs?: number; sessionReadyMs?: number;
+  estimatedUsd?: number | null; costUSD?: number | null; transcriptionCostUsd?: number | null;
+  realtimeCostUsd?: number | null; transcriptionSeconds?: number; matchedScript?: boolean;
+};
+export type AvaReceipt = {
+  mode: string; outcome: string; revision: number; started_at: string; ended_at: string | null; usage: Reading[];
+};
+export type AvaReport = {
+  memory: AvaMemory; receipts: AvaReceipt[]; spoken: Record<string,string>;
+  attempts: number; voice_attempts: number; updated_at: string; approval: string;
+  audit: { time: string; semantic: boolean; audio: boolean; audioScope?: string | null }[];
+  simulated?: boolean;
+};
+
+type Outline = {
+  done: boolean; turns: Pick<AvaTurn,"mode">[];
+  coverage: Pick<AvaCoverage,"area"|"status">[];
+};
+export function avaSummary(memory: Outline) {
+  // A discovery area can have several fields. Count it once, and distinguish
+  // an answered question from a fully resolved strategic decision.
+  const supported = new Set(memory.coverage.filter(c => ["confirmed","planned","corrected","founder_note"].includes(c.status)).map(c=>c.area));
+  const applicable = new Set(memory.coverage.filter(c=>c.status!=="not_applicable").map(c=>c.area));
+  const voices = memory.turns.filter(t=>t.mode==="voice").length;
+  return {
+    turns: memory.turns.length, voices, done: memory.done, supported: supported.size,
+    applicable: applicable.size, areas: new Set(memory.coverage.map(c=>c.area)).size,
+    channel: voices ? voices===memory.turns.length ? "Voice" : "Voice and text" : memory.turns.length ? "Text" : "Preparation",
+  };
+}
+export type AvaSummary = ReturnType<typeof avaSummary>;
+export const fieldName = (field: string) => Object.hasOwn(FIELD_LABELS,field) ? FIELD_LABELS[field] : field.replaceAll("_"," ");
+export const readingLabel = (s: string) => ({
+  missing:"Not discussed", partial:"Needs detail", contradiction:"Conflicting answers", declined:"Declined",
+  assumption:"Assumption", confirmed:"Confirmed", planned:"Planned", corrected:"Corrected",
+  founder_note:"Founder note", not_applicable:"Outside scope", unknown:"Unknown", research:"To research",
+} as Record<string,string>)[s] || s.replaceAll("_"," ");
+export function supportedQuote(memory: AvaMemory, turn: number, quote: string) {
+  return typeof quote==="string" && !!quote.trim() && memory.turns.some(t=>t.id===turn && t.answer.includes(quote));
+}
+const present = (value: unknown): value is number => typeof value==="number" && Number.isFinite(value) && value>=0;
+export const money = (value: number) => "$" + value.toFixed(6);
+export function activity(receipts: AvaReceipt[]) {
+  let subtotal = 0, estimates = 0, priced = 0, unpriced = 0, input = 0, output = 0, incompleteTokens = false;
+  const rows = receipts.flatMap(receipt=>{
+    if (!receipt.usage.length || receipt.outcome!=="complete") {
+      unpriced++; incompleteTokens=true;
+    }
+    return receipt.usage.map(reading=>{
+      // Voice estimate already includes transcription. Do not add its component cost again.
+      const audio = !!reading.transcriptionModel || reading.transport==="realtime-alpha";
+      const cost = audio ? reading.estimatedUsd : reading.costUSD;
+      if (present(cost)) { subtotal+=cost; priced++; if (audio) estimates++; } else unpriced++;
+      if (present(reading.inputTokens)) input+=reading.inputTokens;
+      if (present(reading.outputTokens)) output+=reading.outputTokens;
+      if (!present(reading.inputTokens) || !present(reading.outputTokens)) incompleteTokens=true;
+      return { reading, receipt, audio, cost: present(cost)?cost:null };
+    });
+  });
+  return {rows,subtotal,estimates,priced,unpriced,input,output,incompleteTokens};
+}
+
+// The TXT export uses the same evidence as the screen. Keep machine receipts
+// in the separate JSON export. No raw audio is stored or offered as playback.
+export function reportText(report: AvaReport) {
+  const { memory:m }=report, summary=avaSummary(m), dna=m.dna;
+  const lines = ["IMPRINT  /  AVA","Brand DNA  ·  "+(m.done?"Draft for consultant review":"Interview in progress"),
+    summary.channel+"  ·  "+summary.turns+" answers  ·  "+summary.supported+" of "+summary.applicable+" relevant areas with evidence"];
+  if (report.simulated) lines.push("Simulated providers. No billable activity.");
+  if (dna) for (const p of dna.proposals) {
+    lines.push("",p.title,p.proposal);
+    for (const e of p.evidence) lines.push(supportedQuote(m,e.turn,e.quote) ? "Answer "+e.turn+"  “"+e.quote+"”" : "Source needs review");
+  }
+  lines.push("", "DISCOVERY EVIDENCE");
+  for (const row of m.coverage) {
+    lines.push(fieldName(row.field)+"  ·  "+readingLabel(row.status));
+    if (row.status !== "declined") for (const e of row.evidence) {
+      lines.push(supportedQuote(m,e.turn,e.quote)?"  #"+e.turn+"  “"+e.quote+"”":"  Source needs review");
+    }
+  }
+  for (const c of m.voiceChecks??[]) lines.push("Voice check #"+c.turn+"  ·  "+c.status+"  ·  "+c.question+(c.replyTurn?"  See #"+c.replyTurn:""));
+  const materials=m.materials;
+  if (materials) {
+    lines.push("", "MATERIALS",materials.business,"Keep  ·  "+materials.keep,"Change  ·  "+materials.change);
+    const list=[...materials.assets,...materials.uploads];
+    for(const [i,a] of list.entries()){
+      const decision=dna?.assetDecisions?.[i];
+      const file=materials.uploads[i-materials.assets.length];
+      lines.push(a.kind+"  ·  "+(decision?.disposition??a.disposition??"undecided")+"  ·  "+a.note);
+      if(decision)lines.push(decision.action,decision.openQuestion??"");
+      if(file)lines.push(file.reviewFailed?"Review failed":file.review?"Provisional observations  ·  "+file.review.observations.join(" "):"File not reviewed");
+    }
+    for(const ref of materials.references)lines.push("Reference only  ·  "+ref.url,"Admire  ·  "+ref.admire,"Avoid  ·  "+ref.avoid);
+  }
+  lines.push("", "TRANSCRIPT");
+  for(const t of m.turns){
+    lines.push("", "#"+t.id+"  ·  "+t.mode+"  "+(t.timestamp??""),"Ava  ·  "+t.question,"Founder  ·  "+t.answer);
+    if(report.spoken[t.id])lines.push("Spoken reply  ·  "+report.spoken[t.id]);
+  }
+  if(!m.done && m.question)lines.push("Next question  ·  "+m.question);
+  const meter=activity(report.receipts);
+  lines.push("", "ACTIVITY",meter.priced? (meter.unpriced?"Partial ":"")+(meter.estimates?"estimate ":"reported subtotal ")+money(meter.subtotal):"Cost unavailable");
+  for (const r of report.receipts) lines.push([r.started_at,r.mode,r.outcome,...r.usage.map(u=>u.model??"")].join("  ·  "));
+  return lines.join("\n")+"\n";
+}
