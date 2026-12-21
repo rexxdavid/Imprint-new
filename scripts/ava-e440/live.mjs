@@ -26,9 +26,11 @@ async function main() {
     async readBudget() {
       const response = await fetch('https://openrouter.ai/api/v1/key',{
         headers:{Authorization:'Bearer '+env.IMPRINT_OPENROUTER_API_KEY.trim()},
-        redirect:'error',signal:AbortSignal.timeout(12_000)});
-      if (!response.ok) return null;
-      const {limit,limit_remaining,usage,limit_reset}=(await response.json()).data;
+        redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12_000)});
+      if (!response.ok) return {httpStatus:response.status};
+      const data = (await response.json().catch(() => null))?.data;
+      if (!data) return null;
+      const {limit,limit_remaining,usage,limit_reset}=data;
       return {limit,limit_remaining,usage,limit_reset};
     }});
 }

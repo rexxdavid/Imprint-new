@@ -1,0 +1,153 @@
+// E447 single synthetic, owner-authorized probe. Append only the verified QA
+// runtime, production adapter and fixed fixture before calling this function.
+async function runSyntheticVoice() {
+  const env = process.env;
+  const start = Date.now();
+  const utterance = 'Morrow Skin is a pre-launch skincare brand in Lagos.';
+  const prompt = 'Who do you hope will reach for Morrow Skin first?';
+  const digest = 'd342d2d8886e187bb7f60aafaed3d32d414cdaea8b46fc73f19624f0cd8f1583';
+  const result = {
+    check: 'E447', scope: 'One fixed synthetic Morrow Skin voice turn', status: 'blocked',
+    route: 'OpenRouter', model: 'openai/gpt-realtime-2.1', requestedProvider: 'azure', voice: 'marin',
+    transcriptionModel: 'openai/gpt-transcribe', transcriptionRequestedProvider: 'OpenAI',
+    meterReads: 0, keyGuardVerified: false, turnAttempts: 0, transfersAuthorized: 0,
+    maxEstimatedUSD: 0.06, transcriptMatches: false, replyMatches: false,
+    replyBytes: 0, peakPCM16: 0, firstAudioMs: null, playbackTested: false, microphoneTested: false,
+    actualBillingVerified: false, adaptiveInterviewTested: false,
+  };
+  let input, stage = 'qa_only', done = false;
+  const timeout = setTimeout(() => finish('wall_clock_limit', true), 78000);
+  function finish(reason, force = false) {
+    if (done) return;
+    done = true;
+    clearTimeout(timeout);
+    input?.fill(0);
+    if (reason) result.reason = reason;
+    else result.status = 'voice_turn_verified';
+    result.elapsedMs = Date.now() - start;
+    process.exitCode = reason ? 2 : 0;
+    process.stdout.write(JSON.stringify(result) + '\n', () => { if (force) process.exit(2); });
+  }
+  const abort = () => finish('runtime_error', true);
+  process.once('uncaughtException', abort);
+  process.once('unhandledRejection', abort);
+  function requireSafe(ok) { if (!ok) throw new Error('blocked'); }
+  function guard() {
+    requireSafe(process.platform === 'linux' && process.getuid() > 0 && process.cwd() === '/app' &&
+      process.argv.length === 2 && process.argv[1] === '-' && Number(process.versions.node.split('.')[0]) >= 22 &&
+      env.NODE_ENV === 'production' && typeof WebSocket === 'function' && typeof fetch === 'function' &&
+      !env.GITHUB_ACTIONS && !env.IMPRINT_ACCEPTANCE_SYNTHETIC && !env.NODE_OPTIONS && !env.NODE_PATH &&
+      !env.NODE_DEBUG && !env.NODE_DEBUG_NATIVE && !env.NODE_EXTRA_CA_CERTS && !env.SSLKEYLOGFILE &&
+      env.NODE_USE_ENV_PROXY !== '1' && env.NODE_TLS_REJECT_UNAUTHORIZED !== '0' &&
+      /^[!-~]{24,256}$/.test(env.IMPRINT_OPENROUTER_API_KEY ?? '') &&
+      (env.IMPRINT_REALTIME_LOCAL ?? '0') === '0' && approvedQaRuntime(env) &&
+      approvedQaRuntime({ ...env, IMPRINT_AVA_QA: undefined }));
+    for (const key of ['DATABASE_URL', 'DATABASE_URL_UNPOOLED']) {
+      requireSafe(!env['IMPRINT_' + key] || env['IMPRINT_' + key] === env[key]);
+    }
+    requireSafe(MODEL === result.model && VOICE === 'marin' && TRANSCRIBE === result.transcriptionModel &&
+      SPEECH_PROVIDER === 'azure' && STT_PROVIDER === 'OpenAI' && MAX_OUTPUT === 384 &&
+      ROUTING.allow_fallbacks === false && ['only', 'order'].every(k =>
+        ROUTING[k].length === 1 && ROUTING[k][0] === 'azure'));
+  }
+  const canonical = text => typeof text === 'string' && /^[a-zA-Z\s.,!?'’-]+$/.test(text)
+    ? text.toLowerCase().replace(/[.,!?'’]/g, '').replace(/[-\s]+/g, ' ').trim() : '';
+  const recognized = text => /^morrow ?skin is a pre ?launch skin ?care brand in lagos$/.test(canonical(text));
+  try {
+    guard();
+    stage = 'fixture_integrity';
+    const blob = syntheticFixture().trim();
+    requireSafe(process.getBuiltinModule('node:crypto').createHash('sha256').update(blob).digest('hex') === digest);
+    const source = process.getBuiltinModule('node:zlib').inflateSync(Buffer.from(blob, 'base64'), { maxOutputLength: 43554 });
+    requireSafe(source.length === 43554);
+    input = Buffer.alloc(source.length * 4);
+    const decode = x => Math.round(Math.sign(x) * 32767 * (256 ** (Math.abs(x) / 127) - 1) / 255);
+    for (let i = 0; i < source.length; ++i) {
+      const a = decode(source[i] - 128), b = decode((source[i + 1] ?? source[i]) - 128);
+      input.writeInt16LE(a, i * 4);
+      input.writeInt16LE(Math.round((a + b) / 2), i * 4 + 2);
+    }
+    result.fixtureVerified = true;
+    result.inputBytes = input.length;
+    stage = 'key_meter_unavailable';
+    ++result.meterReads;
+    const response = await fetch('https://openrouter.ai/api/v1/key', {
+      method: 'GET', headers: { Authorization: 'Bearer ' + env.IMPRINT_OPENROUTER_API_KEY },
+      signal: AbortSignal.timeout(8000), redirect: 'error', cache: 'no-store',
+    });
+    requireSafe(response.status === 200 && !response.redirected && response.body);
+    const data = Buffer.alloc(16384);
+    let used = 0;
+    for await (const chunk of response.body) {
+      requireSafe(used + chunk.length <= data.length);
+      data.set(chunk, used);
+      used += chunk.length;
+    }
+    const key = JSON.parse(data.toString('utf8', 0, used)).data;
+    data.fill(0);
+    stage = 'unsafe_key_limit';
+    requireSafe(key && key.limit_reset === null && !key.disabled && !key.is_management_key && !key.is_provisioning_key &&
+      !key.is_free_tier && [key.limit, key.usage, key.limit_remaining].every(Number.isFinite) &&
+      key.limit > 0 && key.limit <= 5 && key.usage >= 0 && key.limit_remaining >= 1 &&
+      key.usage + key.limit_remaining <= key.limit + 0.000001);
+    result.keyGuardVerified = true;
+    stage = 'native_turn_failed';
+    const turnStart = Date.now();
+    ++result.turnAttempts;
+    const turn = await realtimeTurn({
+      audio: input, signal: AbortSignal.timeout(66000),
+      beforeTransfer: async () => {
+        guard();
+        requireSafe(!done && result.keyGuardVerified && result.transfersAuthorized < 3 &&
+          (result.transfersAuthorized < 2 || result.transcriptMatches));
+        ++result.transfersAuthorized;
+      },
+      supervise: async transcript => {
+        if (result.transcriptMatches || !recognized(transcript)) {
+          stage = 'fixture_transcript_mismatch';
+          throw new Error('blocked');
+        }
+        result.transcriptMatches = true;
+        result.canonicalAnswer = utterance;
+        result.transcriptMs = Date.now() - turnStart;
+        return prompt;
+      },
+      onAudio: chunk => {
+        const pcm = Buffer.from(chunk, 'base64');
+        result.firstAudioMs ??= Date.now() - turnStart;
+        result.replyBytes += pcm.length;
+        for (let i = 0; i < pcm.length; i += 2) result.peakPCM16 = Math.max(result.peakPCM16, Math.abs(pcm.readInt16LE(i)));
+        pcm.fill(0);
+      },
+    });
+    const u = turn.usage;
+    stage = 'invalid_receipt';
+    requireSafe(result.transfersAuthorized === 3 && result.transcriptMatches && recognized(turn.transcript) &&
+      u.provider === 'openrouter' && u.transport === 'realtime-alpha' && u.model === result.model &&
+      u.voice === 'marin' && u.requestedProvider === 'azure' && [null, 'Azure'].includes(u.upstreamProvider) &&
+      u.transcriptionModel === result.transcriptionModel && u.transcriptionRequestedProvider === 'OpenAI' &&
+      [null, 'OpenAI'].includes(u.transcriptionProvider) && u.inputTokens > 0 && u.outputTokens > 0 &&
+      u.transcriptionSeconds > 0 && u.estimatedUsd > 0 && u.estimatedUsd <= result.maxEstimatedUSD);
+    result.upstreamProvider = u.upstreamProvider;
+    result.transcriptionProvider = u.transcriptionProvider;
+    result.usage = {};
+    for (const name of ['inputTokens', 'outputTokens', 'inputAudio', 'outputAudio', 'inputText', 'outputText',
+      'cachedTokens', 'transcriptionSeconds', 'transcriptionTokens', 'transcriptionInputTokens',
+      'transcriptionOutputTokens', 'transcriptionCostUsd', 'transcriptionEstimatedUsd', 'realtimeCostUsd',
+      'estimatedUsd', 'latencyMs']) {
+      requireSafe(u[name] == null || (Number.isFinite(u[name]) && u[name] >= 0 && u[name] <= 10000000));
+      result.usage[name] = u[name] ?? null;
+    }
+    stage = 'silent_or_short_reply';
+    requireSafe(result.replyBytes >= 12000 && result.peakPCM16 > 64);
+    stage = 'speech_drift';
+    requireSafe(u.matchedScript && canonical(turn.reply) === canonical(prompt));
+    result.replyMatches = true;
+    result.canonicalQuestion = prompt;
+    finish();
+  } catch (error) {
+    const known = ['realtime_connection', 'realtime_timeout', 'realtime_aborted', 'realtime_transcription',
+      'realtime_disconnected', 'realtime_provider_error', 'invalid_realtime_event', 'realtime_unavailable'];
+    finish(stage === 'native_turn_failed' && known.includes(error?.message) ? error.message : stage);
+  }
+}

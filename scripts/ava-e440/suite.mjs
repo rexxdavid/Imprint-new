@@ -21,25 +21,65 @@ function check(row, id, pass, detail) {
 // Per POST: up to 2 work claims plus one after a semantic follow-up, OR 4 assessment groups.
 // Never retry or resend an ambiguous POST. Reserve assessment attempts even on failure.
 export function budget(read, metrics) {
-  let initial, last, groups = 0;
+  let initial, highUsage, lowRemaining, halted, groups = 0;
   const start = performance.now();
   Object.assign(metrics, { maxKeyLimitUSD: 5, stopObservedUSD: 1.50, minRemainingUSD: 0.25,
     maxLiveAuthorizations: 80, maxAssessmentAttempts: 84, maxChatRequests: 164,
-    maxKeyReads: 160, keyReads: 0, reservedAssessmentAttempts: 0, tokenUsage: null, exactCostUSD: null,
+    maxKeyReads: 160, keyReads: 0, meterRechecks: 0, meterRecoveries: 0, reservedAssessmentAttempts: 0, tokenUsage: null, exactCostUSD: null,
     attribution: 'Key-wide usage delta may include other traffic or billing lag. No generation receipt returned by this API.' });
-  async function sample(finish = false) {
-    requireThat(++metrics.keyReads <= 160, 'key_read_cap');
-    const r = await read();
-    requireThat(r && [r.limit, r.limit_remaining, r.usage].every(Number.isFinite) &&
-      r.limit > 0 && r.limit <= 5 && r.usage >= 0 && r.limit_remaining >= 0 &&
-      r.limit_remaining <= r.limit && !r.limit_reset && (!initial ||
-      (r.limit === initial.limit && r.usage >= last.usage && r.limit_remaining <= last.limit_remaining)), 'unbounded_or_changed_key');
-    initial ??= r;
-    last = r;
+  // A reversed reading is ambiguous. Freeze paid work and require two successive
+  // GETs consistent with the most conservative values observed in this run.
+  // Invalid limits, resets, HTTP errors and spend boundaries never get retries.
+  async function reading(recheck) {
+    requireThat(metrics.keyReads < 160, 'key_read_cap');
+    if (recheck) {
+      await new Promise(resolve => setTimeout(resolve, 450));
+      ++metrics.meterRechecks;
+    }
+    requireThat(performance.now() - start < 30 * 60_000, 'elapsed_limit');
+    ++metrics.keyReads;
+    let r;
+    try { r = await read(); } catch { throw new Stop('meter_transport_error'); }
+    if (Number.isInteger(r?.httpStatus) && r.httpStatus >= 100 && r.httpStatus <= 599)
+      throw new Stop('meter_http_' + r.httpStatus);
+    requireThat(r && typeof r === 'object', 'meter_invalid');
+    requireThat(Number.isFinite(r.limit) && r.limit > 0 && r.limit <= 5, 'meter_unbounded');
+    requireThat(r.limit_reset === null, 'meter_reset_or_missing');
+    requireThat(!initial || r.limit === initial.limit, 'meter_limit_changed');
+    requireThat(Number.isFinite(r.usage) && Number.isFinite(r.limit_remaining) &&
+      r.usage >= 0 && r.limit_remaining >= 0 && r.limit_remaining <= r.limit, 'meter_invalid');
+    initial ??= {...r};
+    highUsage ??= initial.usage;
+    lowRemaining ??= initial.limit_remaining;
+    const reversed = r.usage < highUsage ? 'meter_usage_reversed' :
+      r.limit_remaining > lowRemaining ? 'meter_remaining_increased' : null;
+    highUsage = Math.max(highUsage, r.usage);
+    lowRemaining = Math.min(lowRemaining, r.limit_remaining);
     metrics.keyLimitUSD = r.limit;
-    metrics.observedDeltaUSD = Number((r.usage - initial.usage).toFixed(9));
-    if (!finish) requireThat(r.limit_remaining >= 0.25 && metrics.observedDeltaUSD < 1.50, 'spend_stop');
-    return metrics.observedDeltaUSD;
+    metrics.observedDeltaUSD = Number((highUsage - initial.usage).toFixed(9));
+    const exposure = Math.max(metrics.observedDeltaUSD, highUsage - initial.usage, initial.limit_remaining - lowRemaining);
+    requireThat(lowRemaining >= 0.25 && exposure < 1.50, 'spend_stop');
+    requireThat(performance.now() - start < 30 * 60_000, 'elapsed_limit');
+    return reversed;
+  }
+  async function sample() {
+    if (halted) throw halted;
+    try {
+      const reversal = await reading(false);
+      if (reversal) {
+        metrics.lastReversal = reversal;
+        for (let i=0; i<2; ++i) {
+          const again = await reading(true);
+          if (again) throw new Stop(again);
+        }
+        ++metrics.meterRecoveries;
+      }
+      return metrics.observedDeltaUSD;
+    } catch (error) {
+      halted = error instanceof Stop ? error : new Stop('meter_unavailable');
+      metrics.meterStop = halted.message;
+      throw halted;
+    }
   }
   return { sample, async before(kind, seen) {
     requireThat(performance.now() - start < 30 * 60_000, 'elapsed_limit');
@@ -184,8 +224,10 @@ async function exercise(ctx, scenario, row) {
     t.rawTranscript = body.rawTranscript;
     t.promptOrigin = revision != null ? 'semantic' : 'application';
     if (revision != null) t.proposal = prior.pending;
-    row.turns.push(t);
+    row.unsent = t;
     if (!input.choice) t.keyDeltaBeforeUSD = await ctx.guard.before('live',ctx.priorHits + prior.hits);
+    row.turns.push(t);
+    delete row.unsent;
     const next = verify((await req(current+'/answers',body)).view,true);
     t.ms = row.requests.at(-1).ms;
     const s = await state();
@@ -266,11 +308,12 @@ async function exercise(ctx, scenario, row) {
         subKey:g.field==='price'?'price':g.field==='channels'?'channel':''};
       const input = answerFor(scenario,p,row.turns);
       t = trace(p,session.revision,input,source);
-      row.turns.push(t);
+      row.unsent = t;
       Object.assign(body,{field:g.field,text:input.text,source});
     }
     await state();
     const keyDeltaBeforeUSD = await ctx.guard.before('assessment');
+    if (t) { row.turns.push(t); delete row.unsent; }
     session = (await req(path,body)).session;
     const ms = row.requests.at(-1).ms;
     if (t) t.ms = ms;
@@ -334,7 +377,7 @@ export async function runSuite({fetcher,query,adminKey,readBudget,live=false}) {
       report.cases.push(item);
       const before = report.usage.observedDeltaUSD;
       await exercise(ctx,scenario,item);
-      item.keyDeltaAtEndUSD = await guard.sample(true);
+      item.keyDeltaAtEndUSD = await guard.sample();
       if (live) {
         item.observedKeyIncreaseUSD = Number((item.keyDeltaAtEndUSD-before).toFixed(9));
         check(item,'provider.key_activity',item.observedKeyIncreaseUSD>0,
@@ -349,11 +392,12 @@ export async function runSuite({fetcher,query,adminKey,readBudget,live=false}) {
     report.failure = e instanceof Stop ? e.message : 'unexpected_transport_or_contract_error';
   }
   try {
-    if (report.usage.keyLimitUSD) await guard.sample(true);
+    if (report.usage.keyLimitUSD && !report.usage.meterStop) await guard.sample();
     if (live && !(report.usage.observedDeltaUSD>0) && report.status==='review_required') {
       report.status='failed'; report.failure='provider_billing_unconfirmed';
     }
-  } catch { report.status='blocked'; report.meterFailure=true; }
+  } catch { report.status='blocked'; report.failure ??= report.usage.meterStop ?? 'meter_unavailable'; }
+  if (report.usage.meterStop) report.meterFailure=true;
   report.finished=now();
   report.usage.lastObservedLiveAuthorizations = report.cases.reduce((n,c)=>n+(c.analysis?.authorizations??0),0);
   for(const c of report.cases) {

@@ -1,0 +1,144 @@
+'use strict';
+// Run the exact production adapter against deterministic, in-memory transports.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { stripTypeScriptTypes } = require('node:module');
+const { runInNewContext } = require('node:vm');
+const read = path => readFileSync(__dirname + '/' + path, 'utf8');
+const strip = name => stripTypeScriptTypes(read('../../src/lib/' + name + '.ts')
+  .replace(/^import \{ approvedQaRuntime \} from "\.\/ava-runtime";/m, '')).replace(/^export /gm, '');
+const source = [read('voice-smoke.mjs'), strip('ava-runtime'), strip('ava-realtime')].join('\n');
+const fixture = read('morrow.b64').trim();
+const key = 'synthetic-only-credential-do-not-print';
+const db = 'postgres://fixture:example@imprint-qa-db:5432/imprint_qa';
+const env = {
+  NODE_ENV: 'production', DATABASE_URL: db, DATABASE_URL_UNPOOLED: db, IMPRINT_REQUIRE_DATABASE: '1',
+  IMPRINT_ENABLE_CLIENT_AI: '1', IMPRINT_REALTIME_SEMANTIC: '1', IMPRINT_SEMANTIC_PROVIDER_CLEARED: '1',
+  IMPRINT_ENABLE_FOLLOWUP: '1', IMPRINT_OPENROUTER_MODELS: 'openai/gpt-6.2-sol',
+  IMPRINT_OPENROUTER_RETENTION: 'approved_safety_retention', IMPRINT_OPENROUTER_API_KEY: key,
+};
+async function simulate(opts = {}) {
+  let output = '', reads = 0, sockets = 0, responses = 0, asr = 0, committed = 0;
+  const pcm = [], sent = [];
+  const fakeProcess = {
+    env: { ...env, ...opts.env }, getuid: () => 1000, platform: 'linux', cwd: () => '/app',
+    argv: ['node', '-'], versions: { node: '22.20.0' }, once() {}, ...opts.runtime,
+    stdout: { write(line, cb) { output += line; cb(); } },
+    getBuiltinModule(name) {
+      assert.ok(['node:zlib','node:crypto'].includes(name));
+      return require(name);
+    },
+  };
+  const fetch = async (url, init) => {
+    assert.equal(init.headers.Authorization, 'Bearer ' + key);
+    assert.equal(init.redirect, 'error');
+    if (url === 'https://openrouter.ai/api/v1/key') {
+      ++reads;
+      assert.equal(init.method, 'GET');
+      return Response.json({ data: { limit: 5, usage: 1, limit_remaining: 4, limit_reset: null, ...opts.meter } });
+    }
+    assert.equal(url, 'https://openrouter.ai/api/v1/audio/transcriptions');
+    ++asr;
+    const body = JSON.parse(init.body);
+    assert.deepEqual(body.provider.only, ['OpenAI']);
+    assert.equal(body.model, 'openai/gpt-transcribe');
+    assert.deepEqual(Buffer.from(body.input_audio.data, 'base64').subarray(44), Buffer.concat(pcm));
+    return Response.json({ provider: 'OpenAI', text: opts.text ?? 'Morrow skin is a prelaunch skin care brand in Lagos.',
+      usage: { seconds: 4, cost: 0.0003 }, id: key });
+  };
+  class WebSocket {
+    constructor(url, init) {
+      ++sockets;
+      const target = new URL(url);
+      assert.equal(target.origin + target.pathname, 'wss://openrouter.ai/api/alpha/realtime');
+      assert.deepEqual(JSON.parse(target.searchParams.get('provider')), { only: ['azure'], order: ['azure'], allow_fallbacks: false });
+      assert.equal(init.headers.Authorization, 'Bearer ' + key);
+      queueMicrotask(() => this.emit('session.created', { session: { model: 'gpt-realtime-2.1' },
+        provider: opts.provider === undefined ? 'Azure' : opts.provider }));
+    }
+    emit(type, fields) { this.onmessage({ data: JSON.stringify({ type, ...fields }) }); }
+    close() {}
+    send(raw) {
+      const event = JSON.parse(raw);
+      sent.push(event.type);
+      if (event.type === 'session.update') {
+        assert.equal(event.session.audio.output.voice, 'marin');
+        this.emit('session.updated', { session: { model: 'gpt-realtime-2.1', ...event.session } });
+      } else if (event.type === 'input_audio_buffer.append') pcm.push(Buffer.from(event.audio, 'base64'));
+      else if (event.type === 'input_audio_buffer.commit') {
+        ++committed;
+        this.emit('input_audio_buffer.committed', { item_id: key });
+      } else {
+        assert.equal(event.type, 'response.create');
+        ++responses;
+        const line = JSON.parse(event.response.instructions.split('\n').at(-1));
+        assert.equal(line, 'Who do you hope will reach for Morrow Skin first?');
+        assert.ok(!event.response.input && !raw.includes(key));
+        this.emit('response.created', { response: { id: key } });
+        this.emit('response.output_audio.delta', { response_id: key,
+          delta: Buffer.alloc(16000, opts.silent ? 0 : 9).toString('base64') });
+        this.emit('response.output_audio_transcript.done', { response_id: key, transcript: opts.reply ?? line });
+        this.emit('response.done', { response: { id: key, status: 'completed',
+          usage: { input_tokens: 40, output_tokens: 55, cost: opts.cost ?? .004 } } });
+      }
+    }
+  }
+  await runInNewContext('(async()=>{\n' + source + '\nawait runSyntheticVoice();\n})()', {
+    process: fakeProcess, fetch, WebSocket, syntheticFixture: () => opts.fixture ?? fixture,
+    AbortSignal, AbortController, Uint8Array, Buffer, URL, setTimeout, clearTimeout, queueMicrotask,
+  });
+  assert.ok(output && !output.includes(key) && !output.includes(db) && !output.includes('PRIVATE'));
+  const report = JSON.parse(output);
+  assert.equal(fakeProcess.exitCode, report.status === 'voice_turn_verified' ? 0 : 2);
+  assert.ok([reads, sockets, asr, responses, committed].every(count => count <= 1));
+  return { report, reads, sockets, asr, responses, sent, committed };
+}
+
+test('one native Azure-routed reply uses the identical original PCM for explicit OpenAI transcription', async () => {
+  const { report, reads, sockets, responses, asr, committed } = await simulate();
+  assert.equal(report.status, 'voice_turn_verified', report.reason);
+  assert.deepEqual([reads, sockets, asr, committed, responses], [1, 1, 1, 1, 1]);
+  assert.equal(report.inputBytes, 174216);
+  assert.equal(report.upstreamProvider, 'Azure');
+  assert.equal(report.transcriptionProvider, 'OpenAI');
+  assert.ok(report.transcriptMatches && report.replyMatches && !report.playbackTested && !report.microphoneTested);
+  assert.equal(report.usage.inputTokens, 40);
+  assert.ok(report.usage.estimatedUsd <= .06);
+});
+test('misbound environments, explicit overrides and any substituted fixture fail before a key read', async () => {
+  for (const bad of [{ fixture: fixture.slice(1) }, { runtime: { getuid: () => 0 } },
+    { runtime: { argv: ['node', '-', 'option'] } }, { env: { NODE_OPTIONS: '--require=mock' } },
+    { env: { GITHUB_ACTIONS: 'true' } }, { env: { IMPRINT_DATABASE_URL: 'postgres://client' } },
+    { env: { IMPRINT_AVA_QA: '1', DATABASE_URL: 'postgresql://client/client' } },
+    { env: { IMPRINT_OPENROUTER_RETENTION: 'none' } }, { env: { IMPRINT_ENABLE_CLIENT_AI: '0' } }]) {
+    const result = await simulate(bad);
+    assert.equal(result.reads, 0);
+    assert.equal(result.report.status, 'blocked');
+  }
+});
+test('resetting, unbounded, inconsistent and depleted key limits prevent the connection', async () => {
+  for (const meter of [{ limit: null }, { limit: 6 }, { limit_reset: 'daily' }, { limit_reset: undefined },
+    { usage: 2 }, { limit_remaining: .99 }, { is_management_key: true }]) {
+    const result = await simulate({ meter });
+    assert.equal(result.sockets, 0);
+    assert.equal(result.reads, 1);
+  }
+});
+test('unexpected transcript or provider cannot trigger a spoken response', async () => {
+  for (const bad of [{ text: 'Morrow Skin is a pre-launch skincare brand in Lagos. PRIVATE' },
+    { text: 'Morrow Skin makes shoes.' }, { provider: 'OpenAI' }]) {
+    const result = await simulate(bad);
+    assert.equal(result.responses, 0);
+    assert.equal(result.report.status, 'blocked');
+  }
+});
+test('silence, drift, or excessive cost cannot pass and no arbitrary output is disclosed', async () => {
+  for (const bad of [{ silent: true }, { reply: 'PRIVATE' }, { cost: .061 }]) {
+    const result = await simulate(bad);
+    assert.equal(result.responses, 1);
+    assert.equal(result.report.status, 'blocked');
+  }
+  const unknown = await simulate({ provider: null });
+  assert.equal(unknown.report.upstreamProvider, null);
+});

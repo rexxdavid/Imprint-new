@@ -108,6 +108,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_client_release.py'
       - run: npm ci --onnxruntime-node-install-cuda=skip
       - run: cd scripts/ava-e440 && bash run.sh --verify-only && python3 -I -B test_host.py && node --test *.test.mjs
+      - run: bash scripts/ava-e441/qa-voice.sh --verify-only
       - run: node --test scripts/ava-e441/*.test.cjs
       - run: python3 -I -B scripts/ava-e441/test_launcher.py
       - run: npm test
