@@ -64,6 +64,26 @@ for path in ('/etc/imprint','/var/lib/imprint-qa-automation','/var/lib/imprint-c
 
 spec=importlib.util.spec_from_file_location('config',ROOT/'scripts/qa-config-e439.py')
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+# Capture bounded Docker daemon error bodies in this FICTIONAL fixture only.
+# Production diagnostics remain redacted and production validation is unchanged.
+OriginalHTTP=m.UnixHTTP
+class FixtureHTTP(OriginalHTTP):
+    def request(self,method,url,*args,**kwargs):
+        self.fixture_request=(method,url)
+        return super().request(method,url,*args,**kwargs)
+    def getresponse(self):
+        response=super().getresponse()
+        if response.status>=400:
+            original_read=response.read
+            def read(*args,**kwargs):
+                raw=original_read(*args,**kwargs)
+                result.setdefault('fixture_docker_errors',[]).append({
+                    'request':self.fixture_request,'status':response.status,
+                    'body':raw.decode(errors='replace')[:1500]})
+                return raw
+            response.read=read
+        return response
+m.UnixHTTP=FixtureHTTP
 
 try:
     # Install unmodified reviewed controllers into the disposable runner, not a VPS.
@@ -161,6 +181,16 @@ HTTPServer(('0.0.0.0',3000),H).serve_forever()
     m.atomic(m.QA_RECEIPT,m.encoded(receipt))
     original_receipt=m.QA_RECEIPT.read_bytes()
     utility=m.Utility(m.Context(),m.Docker())
+    original_rollback=utility.rollback
+    def trace_rollback(tx):
+        cause=sys.exception()
+        if cause is not None:
+            result['fixture_apply_exception']={'type':type(cause).__name__,'reason':str(cause)}
+        try:return original_rollback(tx)
+        except BaseException as error:
+            result['fixture_rollback_exception']={'type':type(error).__name__,'reason':str(error)}
+            raise
+    utility.rollback=trace_rollback
     before=utility.preflight()
     qa=before['old']  # same negotiated Docker API representation as the utility
     result['proofs'].append(utility.check())
@@ -225,7 +255,7 @@ except BaseException as e:
     try:
         old=qa
         objs=json.loads(run('docker','ps','-aq','--filter','name=imprint-qa-config-e439','--format','{{json .}}')) if False else []
-        ids=run('docker','ps','-aq','--filter','name=imprint-qa-config-e439').splitlines()
+        ids=run('docker','ps','-aq','--no-trunc','--filter','name=imprint-qa-config-e439').splitlines()
         result['clone_diagnostics']=[]
         for cid in ids:
             obj=m.Docker().inspect(cid)
