@@ -162,10 +162,11 @@ HTTPServer(('0.0.0.0',3000),H).serve_forever()
     original_receipt=m.QA_RECEIPT.read_bytes()
     utility=m.Utility(m.Context(),m.Docker())
     before=utility.preflight()
+    qa=before['old']  # same negotiated Docker API representation as the utility
     result['proofs'].append(utility.check())
     out=utility.apply();result['proofs'].append(out)
     tx=out['transaction']
-    new=inspect(m.APP)
+    new=utility.docker.inspect(m.APP)
     m.equivalent(new,qa,m.updated_environment(qa['Config']['Env']))
     assert m.fingerprint(new['Config']['Env'])==c.digest(sorted(new['Config']['Env']))
     assert json.loads(m.QA_RECEIPT.read_bytes())['verified_at']==receipt['verified_at']
@@ -227,8 +228,10 @@ except BaseException as e:
         ids=run('docker','ps','-aq','--filter','name=imprint-qa-config-e439').splitlines()
         result['clone_diagnostics']=[]
         for cid in ids:
-            obj=inspect(cid)
+            obj=m.Docker().inspect(cid)
             result['clone_diagnostics'].append({'name':obj['Name'],
+                'network_settings':obj['NetworkSettings']['Networks'],
+                'old_network_settings':old['NetworkSettings']['Networks'],
                 'config_differing_keys':[k for k in set(obj['Config'])|set(old['Config']) if obj['Config'].get(k)!=old['Config'].get(k) and k!='Env'],
                 'host_differences':{k:{'old':old['HostConfig'].get(k),'new':obj['HostConfig'].get(k)} for k in set(obj['HostConfig'])|set(old['HostConfig']) if obj['HostConfig'].get(k)!=old['HostConfig'].get(k)}})
     except Exception:pass

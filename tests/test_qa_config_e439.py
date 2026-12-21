@@ -356,6 +356,22 @@ class TransactionTests(unittest.TestCase):
             with self.subTest(target=target),self.assertRaises(m.Blocked):docker.inspect(target)
         with self.assertRaises(m.Blocked):docker.change('imprint-test-app','stop?t=30')
 
+    def test_qa_inspection_uses_same_engine_api_for_snapshot_and_clone(self):
+        # E380's newer CLI can render default/deprecated values differently.
+        self.docker.objects[self.old['Id']]['HostConfig']['OomKillDisable']=False
+        cli=copy.deepcopy(self.old);cli['HostConfig']['OomKillDisable']=None
+        with patch.object(self.context,'snapshot',return_value=[None,cli,None,None]):
+            before=self.utility.preflight()
+            self.assertIs(before['old']['HostConfig']['OomKillDisable'],False)
+            self.assertEqual(self.utility.apply()['event'],'qa_config_updated')
+
+    def test_qa_identity_race_between_controller_and_engine_inspection_refused(self):
+        cli=copy.deepcopy(self.old);cli['Id']='9'*64
+        with patch.object(self.context,'snapshot',return_value=[None,cli,None,None]):
+            with self.assertRaisesRegex(m.Blocked,'identity_changed_between_inspections'):
+                self.utility.apply()
+        self.assertEqual(self.docker.actions,[])
+
     def test_before_and_after_failure_at_each_docker_mutation(self):
         # Seven apply mutations: create, update restart, stop, rename old,
         # rename new, start (six), followed by receipt reconciliation.

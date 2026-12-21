@@ -357,7 +357,12 @@ class Utility:
                 j = read_json(STATE / current['transaction'] / 'journal.json')
                 require(j.get('status') in TERMINAL, 'unfinished_transaction_use_explicit_rollback')
         objects = self.context.snapshot()
-        old = copy.deepcopy(objects[1])
+        # Compare and clone through ONE negotiated Engine API version. The CLI
+        # used by E380 may render newer/deprecated fields differently (e.g.
+        # OomKillDisable null versus false); do not mix its representation.
+        old = copy.deepcopy(self.docker.inspect(APP))
+        require(old['Id'] == objects[1]['Id'] and old['Image'] == objects[1]['Image'],
+                'qa_identity_changed_between_inspections')
         require(ID.fullmatch(old['Id']) and old['State']['Running'], 'qa_not_running')
         env = updated_environment(old['Config']['Env'])
         payload(old, env)
