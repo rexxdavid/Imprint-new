@@ -132,6 +132,11 @@ HTTPServer(('0.0.0.0',3000),H).serve_forever()
             '-v',str(certdir)+':/tls:ro','-v',str(m.PUBLIC)+':/etc/nginx/conf.d/default.conf:ro','nginx:alpine')
     c_spec=importlib.util.spec_from_file_location('fixture_client',m.HELPERS/'client-release-controller.py')
     c=importlib.util.module_from_spec(c_spec);c_spec.loader.exec_module(c)
+    # The hosted runner's curl may use a separately installed CA bundle.
+    # Preserve normal TLS verification; explicitly trust ONLY this fixture's CA.
+    result['health_before_fixture_ca'] = {'client':c.client_health(),
+        'public':c.public_health(),'qa':c.qa.health(3002)}
+    os.environ['CURL_CA_BUNDLE']='/root/e439-tls/cert.pem'
     wait(lambda:c.client_health() and c.public_health() and c.qa.health(3002))
     client,qa,db,qdb=c.container_snapshot()
     cp={'version':1,'enabled':False,'repository':c.qa.REPO,'branch':c.qa.BRANCH,
@@ -196,6 +201,19 @@ except BaseException as e:
     result['success']=False
     result['failure_type']=type(e).__name__
     result['failure_reason']=str(e) if isinstance(e,m.Blocked) else 'fixture_failure'
+    # Isolated synthetic diagnostics only; never run these on the real host.
+    result['fixture_health_diagnostics'] = {}
+    for name in ('imprint-qa-app','imprint-test-app','e439-fictional-proxy'):
+        probe=subprocess.run(['docker','logs','--tail','12',name],capture_output=True,text=True,timeout=10)
+        result['fixture_health_diagnostics'][name]={'stdout':probe.stdout[-2000:],'stderr':probe.stderr[-2000:]}
+    for label,url,extra in [('client','http://127.0.0.1:3000/',[]),
+                           ('qa','http://127.0.0.1:3002/',[]),
+                           ('tls','https://imprintstudio.duckdns.org/',
+                            ['--resolve','imprintstudio.duckdns.org:443:127.0.0.1'])]:
+        probe=subprocess.run(['curl','--silent','--show-error','--noproxy','*','--max-time','5',
+                             '-D','-',*extra,url],capture_output=True,text=True,timeout=8)
+        result['fixture_health_diagnostics'][label]={'code':probe.returncode,
+            'stdout':probe.stdout[-2000:],'stderr':probe.stderr[-2000:]}
     # Only fictional metadata: useful for diagnosing clone round-trip mismatches.
     try:
         old=qa
