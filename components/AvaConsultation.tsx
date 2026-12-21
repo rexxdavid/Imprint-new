@@ -21,7 +21,7 @@ type Session = {
   receipts: { mode: string; outcome: string }[];
 };
 type Intent =
-  | { action: "consent"; semantic: boolean; audio: boolean }
+  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-realtime-v1" }
   | { action: "mode"; mode: AvaMode }
   | { action: "answer" | "finish"; text: string; id: string };
 type Panel = "privacy" | "voice" | "review" | null;
@@ -125,14 +125,14 @@ function Consent({ session, voice, disabled, save, close }: {
         <label>
           <input type="checkbox" data-testid="ava-audio-consent" checked={audio} disabled={!semantic}
             onChange={event => setAudio(event.target.checked)} />
-          I also agree to send microphone audio and interview context to OpenAI for transcription and AI-generated voice replies.
+          I also agree to send microphone audio and interview context through OpenRouter to OpenAI for transcription and AI-generated voice replies.
         </label>
       )}
       <p>Voice is optional. You start recording manually unless you choose hands-free follow-ups. Send when ready, or it sends automatically after a 2.5-second pause or {AUDIO_LIMIT_SECONDS} seconds. You can withdraw permission here for future turns.</p>
       <div className={styles.actions}>
         <button className={styles.primary} data-testid="ava-save-consent"
           disabled={disabled || (!session.semantic && !semantic) || (voice && !audio)}
-          onClick={() => save({ action: "consent", semantic, audio: semantic && audio })}>
+          onClick={() => save({ action: "consent", semantic, audio: semantic && audio, audioScope: semantic && audio ? "openrouter-realtime-v1" : undefined })}>
           {voice ? "Continue with voice" : session.semantic ? "Save choices" : "Continue"}
         </button>
         {session.semantic && <button disabled={disabled} onClick={close}>Cancel</button>}

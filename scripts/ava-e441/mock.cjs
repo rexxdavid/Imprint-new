@@ -33,6 +33,22 @@ const questions = {
 globalThis.fetch = async (resource, init) => {
   const url = new URL(resource.url || String(resource));
   if (['127.0.0.1','localhost','[::1]'].includes(url.hostname)) return realFetch(resource,init);
+  if (url.href === 'https://openrouter.ai/api/v1/audio/transcriptions') {
+    appendFileSync('/tmp/e441-provider-calls.log','transcription\n');
+    const request = JSON.parse(init?.body || await resource.text());
+    const wav = Buffer.from(request.input_audio.data, 'base64');
+    const policy = request.provider;
+    if (request.model !== 'openai/gpt-transcribe' || request.input_audio.format !== 'wav' ||
+        policy.data_collection !== 'deny' || policy.only.length !== 1 || policy.only[0] !== 'OpenAI' ||
+        wav.length < 4844 || wav.length > 1200044 || wav.toString('ascii', 0, 4) !== 'RIFF' ||
+        wav.readUInt32LE(24) !== 24000 || wav.readUInt32LE(40) !== wav.length - 44) {
+      throw Error('Unexpected acceptance transcription request');
+    }
+    await new Promise(r => setTimeout(r, 300));
+    const seconds = (wav.length - 44) / 48000;
+    return Response.json({text:'Morrow Skin is a pre-launch skincare brand in Lagos.',
+      usage:{seconds,cost:seconds * 0.000075}});
+  }
   if (url.href !== 'https://openrouter.ai/api/v1/chat/completions') throw Error('external fetch blocked');
   appendFileSync('/tmp/e441-provider-calls.log','router\n');
   const request = JSON.parse(init?.body || await resource.text());

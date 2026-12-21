@@ -1,0 +1,175 @@
+'use strict';
+// No child processes, inherited environment, network or production settings.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { runInNewContext } = require('node:vm');
+const source = readFileSync(__dirname + '/access.mjs', 'utf8');
+const db = 'postgresql://fixture:example@imprint-qa-db:5432/imprint_qa';
+const credential = 'fictional-credential-for-unit-tests-only';
+const env = {
+  NODE_ENV: 'production', DATABASE_URL: db, DATABASE_URL_UNPOOLED: db, IMPRINT_REQUIRE_DATABASE: '1',
+  IMPRINT_ENABLE_CLIENT_AI: '1', IMPRINT_REALTIME_SEMANTIC: '1', IMPRINT_SEMANTIC_PROVIDER_CLEARED: '1',
+  IMPRINT_ENABLE_FOLLOWUP: '1', IMPRINT_OPENROUTER_MODELS: 'openai/gpt-6.2-sol',
+  IMPRINT_OPENROUTER_RETENTION: 'approved_safety_retention', IMPRINT_OPENROUTER_API_KEY: credential,
+};
+const model = 'openai/gpt-realtime-2.1';
+const valid = { limit: 5, limit_remaining: 3, usage: 2, limit_reset: null, label: credential };
+
+async function simulate(options = {}) {
+  const gets = [], sockets = [], sent = [], closes = [], timers = [];
+  let output = '', code;
+  const process = {
+    env: { ...env, ...options.env }, argv: ['node', '-'], cwd: () => '/app', platform: 'linux',
+    getuid: () => 1000, versions: { node: '22.20.0' }, once: () => {},
+    stdout: { write(text, callback) { output += text; callback(); } },
+    exit(value) { code = value; }, ...options.runtime,
+  };
+  const fetch = async (url, init) => {
+    gets.push({ url, ...init });
+    if (options.networkError) throw new Error(credential);
+    if (options.raw !== undefined) return new Response(options.raw);
+    return Response.json({ data: { ...valid, ...options.meter } }, { status: options.status || 200 });
+  };
+  class Socket {
+    readyState = 1;
+    constructor(url, init) {
+      sockets.push({ url, ...init });
+      if (options.constructionError) throw new Error(credential);
+      queueMicrotask(() => {
+        if (options.timeout) return;
+        if (options.error) return this.onerror({ message: credential });
+        if (options.rawEvent) return this.onmessage({ data: options.rawEvent });
+        this.emit(options.created ?? { type: 'session.created', session: { model } });
+      });
+    }
+    emit(frame) { this.onmessage({ data: JSON.stringify(frame) }); }
+    send(data) {
+      sent.push(JSON.parse(data));
+      const session = { ...JSON.parse(data).session, model };
+      options.modify?.(session);
+      this.emit(options.updated ?? { type: 'session.updated', session });
+    }
+    close(value) {
+      closes.push(value);
+      this.readyState = 3;
+      this.onclose?.({ code: options.unclean ? 1006 : value, wasClean: !options.unclean, reason: credential });
+    }
+  }
+  // Supplying browser/network primitives explicitly ensures no real environment
+  // or sockets are reachable even when modeling a successful QA runtime.
+  await runInNewContext('(async()=>{\n' + source + '\n})()', {
+    process, fetch, WebSocket: Socket, URL, TextDecoder,
+    AbortSignal: { timeout: delay => ({ delay }) },
+    setTimeout(fn, ms) { const t = { fn, ms }; timers.push(t); return t; },
+    clearTimeout(t) { t.cleared = true; },
+  });
+  if (options.timeout) timers.find(t => t.ms === 16000).fn();
+  assert.ok(output && !output.includes(credential) && !output.includes(db) && !output.includes('Bearer'));
+  const report = JSON.parse(output);
+  assert.equal(code, report.status === 'session_verified' ? 0 : 2);
+  assert.ok(gets.length <= 1 && sockets.length <= 1 && sent.length <= 1);
+  assert.equal(report.keyReads, gets.length);
+  assert.equal(report.connections, sockets.length);
+  assert.equal(report.updates, sent.length);
+  return { report, gets, sockets, sent, closes };
+}
+
+test('exactly one meter read, one authenticated scoped socket and one settings-only event', async () => {
+  const { report, gets, sockets, sent, closes } = await simulate();
+  assert.equal(report.status, 'session_verified');
+  assert.ok(report.keyGuardVerified && report.sessionCreated && report.settingsVerified && report.cleanClose);
+  assert.ok(!report.contentSent && !report.transcriptionTested && !report.playbackTested &&
+    !report.accountBalanceVerified && !report.actualCostVerified);
+  assert.equal(gets[0].url, 'https://openrouter.ai/api/v1/key');
+  assert.equal(gets[0].method, 'GET');
+  assert.equal(gets[0].redirect, 'error');
+  assert.equal(gets[0].signal.delay, 8000);
+  const url = new URL(sockets[0].url);
+  assert.equal(url.origin + url.pathname, 'wss://openrouter.ai/api/alpha/realtime');
+  assert.deepEqual([...url.searchParams.keys()], ['model', 'provider']);
+  assert.equal(url.searchParams.get('model'), model);
+  assert.deepEqual(JSON.parse(url.searchParams.get('provider')),
+    { only: ['OpenAI'], order: ['OpenAI'], allow_fallbacks: false });
+  for (const req of [gets[0], sockets[0]]) {
+    assert.ok(!req.url.includes(credential) && !req.body);
+    assert.equal(req.headers.Authorization, 'Bearer ' + credential);
+  }
+  const format = { type: 'audio/pcm', rate: 24000 };
+  assert.deepEqual(sent, [{ type: 'session.update', session: {
+    type: 'realtime', output_modalities: ['audio'], max_output_tokens: 384,
+    audio: { input: { format, turn_detection: null, transcription: null }, output: { format, voice: 'marin' } },
+  } }]);
+  assert.deepEqual(closes, [1000]);
+});
+
+test('client, local, invalid QA, fixture and unsafe runtime bindings stop before the meter', async () => {
+  for (const key of Object.keys(env)) {
+    const { gets, report } = await simulate({ env: { [key]: '' } });
+    assert.equal(gets.length, 0);
+    assert.equal(report.reason, 'qa_only');
+  }
+  for (const bad of [
+    { IMPRINT_DATABASE_URL: 'postgresql://other/client' }, { DATABASE_URL_UNPOOLED: db + '?sslmode=disable' },
+    { DATABASE_URL: db.replace('imprint-qa-db', 'imprint-test-db') }, { DATABASE_URL: db.replace('5432', '3456') },
+    { IMPRINT_AVA_QA: '0' }, { IMPRINT_REALTIME_LOCAL: '1' }, { NODE_TLS_REJECT_UNAUTHORIZED: '0' },
+    { GITHUB_ACTIONS: 'true' }, { IMPRINT_ACCEPTANCE_SYNTHETIC: '1' }, { NODE_OPTIONS: '--require=mock' },
+    { NODE_USE_ENV_PROXY: '1' }, { NODE_DEBUG: 'http' },
+  ]) assert.equal((await simulate({ env: bad })).gets.length, 0);
+  for (const runtime of [{ getuid: () => 0 }, { cwd: () => '/tmp' }, { argv: ['node', '-', 'option'] },
+    { platform: 'darwin' }, { versions: { node: '20.0.0' } }]) {
+    assert.equal((await simulate({ runtime })).gets.length, 0);
+  }
+});
+
+test('unfunded, inconsistent, resetting and unlimited keys stop before the socket', async () => {
+  for (const meter of [
+    { limit: null }, { limit: 5.01 }, { limit: '5' }, { limit_reset: 'daily' }, { limit_reset: undefined },
+    { limit_remaining: 0 }, { limit_remaining: .99 }, { limit_remaining: 6 }, { usage: -1 }, { usage: 4 },
+    { usage: null }, { disabled: true }, { is_management_key: true }, { is_free_tier: true },
+  ]) {
+    const result = await simulate({ meter });
+    assert.equal(result.sockets.length, 0);
+    assert.equal(result.report.status, 'blocked');
+  }
+  const edge = await simulate({ meter: { limit: 1, usage: 0, limit_remaining: 1 } });
+  assert.equal(edge.report.status, 'session_verified');
+});
+
+test('failed, oversized and malformed meter responses never open a socket', async () => {
+  for (const options of [{ status: 401 }, { status: 429 }, { networkError: true }, { raw: credential },
+    { raw: ' '.repeat(17000) + JSON.stringify({ data: valid }) }]) {
+    const result = await simulate(options);
+    assert.ok(result.gets.length === 1 && !result.sockets.length);
+  }
+});
+
+test('wrong provider, model, event order, malformed frames, timeouts and decline messages fail closed', async () => {
+  for (const options of [
+    { created: { type: 'session.updated', session: { model } } },
+    { created: { type: 'session.created', session: { model: 'openai/realtime-mini' } } },
+    { created: { type: 'session.created', session: { model, provider: 'other' } } },
+    { updated: { type: 'session.created', session: { model } } },
+    { updated: { type: 'error', error: { code: credential, message: credential } } },
+    { rawEvent: credential }, { rawEvent: 'x'.repeat(65537) }, { timeout: true }, { error: true },
+    { constructionError: true }, { unclean: true },
+  ]) {
+    const result = await simulate(options);
+    assert.equal(result.report.status, 'blocked');
+    if (!options.constructionError) assert.equal(result.closes.length, 1);
+  }
+});
+
+test('a stable exact model or dated echo is accepted only with matching audio settings', async () => {
+  const dated = 'gpt-realtime-2.1-2026-12-01';
+  const good = await simulate({
+    created: { type: 'session.created', session: { model: dated, provider: 'openai' } }, modify: s => { s.model = dated; },
+  });
+  assert.equal(good.report.status, 'session_verified');
+  for (const modify of [
+    s => { s.model = dated; }, s => { s.audio.input.transcription = { model: 'other' }; },
+    s => { s.audio.input.turn_detection = {}; }, s => { s.audio.output.voice = 'other'; },
+    s => { s.audio.output.format.rate = 16000; }, s => { s.audio.input.format.type = 'audio/opus'; },
+    s => { s.max_output_tokens = 4096; }, s => { s.output_modalities = ['text']; },
+  ]) assert.equal((await simulate({ modify })).report.status, 'blocked');
+});

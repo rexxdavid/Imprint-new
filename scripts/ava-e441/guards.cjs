@@ -12,7 +12,7 @@ const database = 'postgresql://ava:synthetic@127.0.0.1:5432/ava_qa';
 const fixture = 'e441-fixture-only';
 assert.ok(env.GITHUB_ACTIONS === 'true' && env.IMPRINT_ACCEPTANCE_SYNTHETIC === '1' &&
   env.IMPRINT_AVA_QA === '1' && env.IMPRINT_ADMIN_KEY &&
-  env.IMPRINT_OPENROUTER_API_KEY === fixture && env.IMPRINT_OPENAI_API_KEY === fixture &&
+  env.IMPRINT_OPENROUTER_API_KEY === fixture &&
   env.DATABASE_URL === database && env.DATABASE_URL_UNPOOLED === database &&
   !env.IMPRINT_DATABASE_URL && !env.IMPRINT_DATABASE_URL_UNPOOLED, 'Disposable E441 fixture required');
 
@@ -47,10 +47,10 @@ async function batch(label, expected, run) {
   assert.equal(observed, expected);
 }
 
-async function http(path, { token, body, headers = {} } = {}) {
+async function http(path, { token, body, method, headers = {} } = {}) {
   const binary = Buffer.isBuffer(body);
   const response = await fetch(origin + path, {
-    method: body === undefined ? 'GET' : 'POST',
+    method: method ?? (body === undefined ? 'GET' : 'POST'),
     headers: {
       origin, 'sec-fetch-site': 'same-origin', 'x-real-ip': '127.0.0.1',
       ...(token && { authorization: 'Bearer ' + token }),
@@ -124,7 +124,7 @@ async function create(link) {
   };
   const raw = (body, headers) => http(ava, { token, body, headers });
   const post = async (body, status, error) => expect(await raw(body), status, error).state;
-  const consent = (revision, semantic, audio) => post({ action: 'consent', revision, semantic, audio });
+  const consent = (revision, semantic, audio) => post({ action: 'consent', revision, semantic, audio, ...(audio ? { audioScope: 'openrouter-realtime-v1' } : {}) });
   const mode = (revision, mode) => post({ action: 'mode', revision, mode });
   const legacy = async consent => {
     const { view } = expect(await http(current + '/semantic-consent', { token, body: { consent } }));
@@ -137,7 +137,44 @@ async function create(link) {
   assert.equal((await audit()).attempts, null);
   ++report.sessions;
   const exported = async () => expect(await http(current + '/export', {token}));
-  return { audit, fixtureLimit, exported, raw, post, state: () => post(), consent, mode, legacy, audio };
+  const legacyWrites = async () => {
+    const load = async () => expect(await http(current, { token })).view;
+    const before = await load();
+    const writes = [
+      ['', 'PATCH', { name: 'Fictional Alternate', email: 'alternate@example.invalid', mode: 'voice' }],
+      ['/status', 'POST', { status: { startingFromScratch: true }, continue: false }],
+      ['/status', 'POST', { status: { startingFromScratch: true }, continue: true }],
+      ['/files', 'POST', { kind: 'asset', assetKey: 'logo', filename: 'morrow.png', mime: 'image/png',
+        data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=' }],
+      ['/answers', 'POST', { questionId: 1, subKey: '', source: 'typed', text: speech, submissionId: randomUUID() }],
+    ];
+    for (const [suffix, method, body] of writes) {
+      expect(await http(current + suffix, { token, method, body }), 409, 'ava_exclusive');
+    }
+    assert.deepEqual(await load(), before);
+    assert.ok(before.avaAvailable && before.phase === 'status' && !before.history.length && !before.files.length);
+  };
+  const removeDuringWork = async () => {
+    // Restrict the destructive check to this invocation's consent fixture.
+    // audit() matches all six identity attributes, including the resume hash.
+    assert.equal(link.label, 'E441 fictional consent');
+    const active = await audit();
+    assert.ok(!active.released && active.receipts === 1);
+    assert.equal(expect(await http(current, { token, method: 'DELETE' })).ok, true);
+  };
+  const verifyDeleted = async () => {
+    expect(await raw(), 404, 'unavailable');
+    expect(await http(current + '/export', { token }), 404);
+    const { rows } = await db.query(`
+      select (select count(*) from sessions where id=$1)
+           + (select count(*) from ava_consultations where session_id=$1)
+           + (select count(*) from ava_receipts where session_id=$1)
+           + (select count(*) from answers where session_id=$1)
+           + (select count(*) from files where session_id=$1) as remaining`, [view.id]);
+    assert.equal(Number(rows[0].remaining), 0);
+  };
+  return { audit, fixtureLimit, exported, raw, post, state: () => post(), consent, mode, legacy, audio,
+    legacyWrites, removeDuringWork, verifyDeleted };
 }
 const answer = (revision, text = speech, id = randomUUID()) => ({ action: 'answer', revision, text, id });
 const finish = revision => ({ action: 'finish', revision, text: '', id: randomUUID() });
@@ -155,12 +192,20 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
       check('No consultation attached to the non-enrolled fictional control', (await control.audit()).attempts === null);
     });
     const gate = await create(permissions);
+    await batch('Fresh fictional invitation cannot enter two interview paths', 0, async () => {
+      await gate.legacyWrites();
+      check('No legacy write can divert the invitation before Ava consent', (await gate.audit()).attempts === null);
+    });
     await batch('Separate consent, validation and epoch invalidation', 0, async () => {
       const state = await gate.state();
       assert.ok(!state.semantic && !state.audio && !state.busy && state.revision === 0);
       expect(await gate.raw(answer(0), { 'sec-fetch-site': 'cross-site' }), 403);
       await gate.post(answer(0), 403, 'consent_required');
       await gate.audio(0, 403, 'audio_consent_required');
+      for (const audioScope of [undefined, 'old-direct-audio']) {
+        await gate.post({ action: 'consent', revision: 0, semantic: true, audio: true, audioScope }, 403, 'audio_consent_required');
+      }
+      check('Prior direct audio consent cannot authorize OpenRouter audio', !(await gate.state()).audio);
       await gate.post({ action: 'consent', revision: 0, semantic: false, audio: true }, 400, 'invalid_consent');
       await gate.post({ action: 'consent', revision: 0, semantic: 'yes', audio: false }, 400, 'invalid_consent');
       await gate.post(answer('0'), 400, 'revision');
@@ -172,7 +217,7 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
       await gate.post(finish(text.revision), 400, 'answer_required');
       await gate.post({ action: 'mode', mode: 'voice', revision: text.revision }, 403, 'audio_consent_required');
       await gate.audio(text.revision, 403, 'audio_consent_required');
-      await gate.post({ action: 'consent', revision: 0, semantic: true, audio: true }, 409, 'stale_revision');
+      await gate.post({ action: 'consent', revision: 0, semantic: true, audio: true, audioScope: 'openrouter-realtime-v1' }, 409, 'stale_revision');
       const both = await gate.consent(text.revision, true, true);
       const voice = await gate.mode(both.revision, 'voice');
       await gate.post(answer(voice.revision), 409, 'switch_mode');
@@ -187,8 +232,16 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
       await gate.audio(withdrawn.revision, 403, 'audio_consent_required');
       const renewed = await gate.consent(withdrawn.revision, true, true);
       await gate.legacy(false);
+      const revoked = await gate.state();
+      assert.ok(revoked.revision > renewed.revision && !revoked.semantic && !revoked.audio);
+      const grant = revision => ({ action: 'consent', revision, semantic: true, audio: true, audioScope: 'openrouter-realtime-v1' });
+      await gate.post(grant(renewed.revision), 409, 'stale_revision');
       await gate.legacy(true);
       const stale = await gate.state();
+      await gate.post(grant(revoked.revision), 409, 'stale_revision');
+      await gate.post(grant(renewed.revision), 409, 'stale_revision');
+      check('Both legacy changes invalidate stale grants from previously open screens',
+        stale.revision > revoked.revision && (await gate.state()).revision === stale.revision);
       const snapshot = await gate.audit();
       check('Legacy revoke and regrant do not reactivate earlier Ava permissions',
         !stale.semantic && !stale.audio && snapshot.consent_revision !== snapshot.semantic_consent_revision);
@@ -198,7 +251,10 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
         snapshot.attempts === 0 && snapshot.receipts === 0 && snapshot.audit_events === 4);
     });
     await batch('Voice attempt ceiling', 0, async () => {
-      const renewed = await gate.consent((await gate.state()).revision, true, true);
+      const fresh = await gate.state();
+      const renewed = await gate.consent(fresh.revision, true, true);
+      check('Only a fresh grant restores semantic and audio consent',
+        renewed.semantic && renewed.audio && renewed.revision > fresh.revision);
       const voice = await gate.mode(renewed.revision, 'voice');
       await gate.fixtureLimit('audio');
       await gate.audio(voice.revision, 429, 'spend_limit');
@@ -222,6 +278,17 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
         saved.memory.turns.length === 1 && saved.memory.turns[0].answer === speech &&
         saved.receipts.length === 1 && saved.receipts[0].outcome === 'complete' && !saved.busy);
     });
+    await batch('Legacy profile, status, asset and answer isolation', 0, async () => {
+      const before = await race.state();
+      await race.legacyWrites();
+      const restored = await race.state();
+      assert.deepEqual(restored, before);
+      const { record, text } = await race.exported();
+      assert.deepEqual(record.ava_consultation.memory, restored.memory);
+      assert.deepEqual(record.ava_consultation.receipts, restored.receipts);
+      check('Blocked legacy writes preserve the original session, exact Ava evidence and active export',
+        text.includes(speech) && !restored.memory.done && restored.memory.turns.length === 1);
+    });
     await batch('Stale revision, duplicate request and summary reservation', 0, async () => {
       const { revision } = await race.state();
       await race.post(accepted, 409, 'stale_revision');
@@ -240,6 +307,8 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
     });
     await batch('Existing interview export', 0, async () => {
       const current = await race.state();
+      await race.legacyWrites();
+      assert.deepEqual(await race.state(), current);
       const {record,text} = await race.exported();
       assert.deepEqual(record.ava_consultation.memory,current.memory);
       assert.deepEqual(record.ava_consultation.receipts,current.receipts);
@@ -294,6 +363,26 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
     await batch('Finish after expiry', 1, async () => {
       const final = await recovery.post(finish(active.revision));
       check('Expired interviews can still produce an unapproved draft', final.memory.done && final.memory.dna?.approved === false);
+    });
+    await batch('Participant deletion while a provider request is pending', 1, async () => {
+      const raceBefore = await race.state(), recoveryBefore = await recovery.state();
+      const ready = await gate.mode((await gate.state()).revision, 'write');
+      const before = markers();
+      const inFlight = gate.raw(answer(ready.revision));
+      const end = Date.now() + 3000;
+      while (markers() === before && Date.now() < end) await wait(10);
+      assert.equal(markers(), before + 1);
+      await gate.removeDuringWork();
+      const result = await inFlight;
+      check('A deleted participant cannot receive or commit a late provider reply',
+        (result.status === 404 && result.data.error === 'unavailable') ||
+        (result.status === 403 && result.data.error === 'consent_changed') ||
+        (result.status === 502 && result.data.error === 'cancelled'));
+      await gate.verifyDeleted();
+      assert.deepEqual(await race.state(), raceBefore);
+      assert.deepEqual(await recovery.state(), recoveryBefore);
+      assert.deepEqual((await race.exported()).record.ava_consultation.memory, raceBefore.memory);
+      report.checks.push('Deletion removed the participant and consultation receipts, preserving both unrelated interviews');
     });
     report.passed = true;
   } catch (error) {

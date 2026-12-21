@@ -14,6 +14,7 @@ import {
   createLink,
   createRepeatInterview,
   createSession,
+  AvaExclusiveSession,
   InvitationUnavailable,
   exportForToken,
   getSession,
@@ -35,6 +36,15 @@ const AUDIO = /^audio\//i;
 const DOCS = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 
 async function handle(request: Request, path: string[]): Promise<Response> {
+  try {
+    return await dispatch(request, path);
+  } catch (error) {
+    if (error instanceof AvaExclusiveSession) return json({ error: "ava_exclusive" }, 409);
+    throw error;
+  }
+}
+
+async function dispatch(request: Request, path: string[]): Promise<Response> {
   const key = path.join("/");
   const visitor = visitorKey(request);
 

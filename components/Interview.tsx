@@ -81,8 +81,7 @@ async function api(token: string, path: string, method: string, body?: unknown, 
   return data;
 }
 
-export function Interview({ linkCode = "" }: { linkCode?: string }) {
-  const [consulting, setConsulting] = useState(false);
+export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?: string; avaInvitation?: boolean }) {
   const [view, setView] = useState<View | null>(null);
   const [discoveryStarted, setDiscoveryStarted] = useState(false);
   const discoveryHeading = useRef<HTMLHeadingElement>(null);
@@ -207,7 +206,10 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
     setBusy(true);
     setHomeNote("");
     try {
-      const data = await api("", "/api/sessions", "POST", { name, email, mode, linkCode });
+      const identity = avaInvitation
+        ? { name: "Fictional Founder", email: "ava-" + crypto.randomUUID() + "@example.invalid" }
+        : { name, email };
+      const data = await api("", "/api/sessions", "POST", { ...identity, mode, linkCode });
       remember(data.token);
       setView(data.view);
       setDraft(data.view.brandStatus);
@@ -426,11 +428,35 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   if (checkingResume) {
     return <main className="client-restoring" aria-busy="true"><ImprintMark decorative /><p role="status">Loading your page…</p></main>;
   }
-  if (view?.avaAvailable && consulting) {
+  if (view?.avaAvailable) {
     return <AvaConsultation token={token} onExit={() => {
-      setConsulting(false);
-      void api(token, "/api/sessions/current", "GET").then(data => setView(data.view)).catch(() => setLine("Reopen the invitation to refresh."));
+      setView(null);
+      enterDiscovery();
     }} />;
+  }
+  if (avaInvitation && !view && discoveryStarted) {
+    return <>
+      <header className="client-header entry-header">
+        <div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>
+        <span className="tag">Private discovery</span>
+      </header>
+      <main className="shell interview-shell client-entry-shell">
+        <section className="client-welcome client-entry-layout" aria-labelledby="ava-title">
+          <div className="client-welcome-form">
+            <button type="button" className="entry-back" onClick={backToWelcome}>← Back to welcome</button>
+            <div className="eyebrow">Brand discovery · Fictional QA only</div>
+            <h1 id="ava-title" ref={discoveryHeading} tabIndex={-1}>Meet Ava<span>.</span></h1>
+            <p className="client-intro">Tell Ava what you’re building. She’ll follow your story and turn it into a first draft of your Brand DNA.</p>
+            <div className="client-facts"><span>Up to 20 minutes</span><span>Voice or text</span><span>Saved as you go</span></div>
+            <button className="accent" data-testid="ava-start" disabled={busy} onClick={() => void (token ? resume() : begin("write"))}>
+              {token ? "Resume with Ava" : "Start with Ava"} →
+            </button>
+            <p className="client-invite-note">Use a fictional brand only. Leave out personal details and client information. Return in this browser to resume.</p>
+            <p className="status" role="status">{homeNote}</p>
+          </div>
+        </section>
+      </main>
+    </>;
   }
   if (!view && !discoveryStarted) {
     return <ClientIntro invitation={Boolean(linkCode)} onStart={enterDiscovery} />;
@@ -468,16 +494,12 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
               </div>
               </>}
               {linkCode&&<p className="client-invite-note">One invitation, one interview. Return using this browser to resume; the link alone does not unlock saved answers.</p>}
-              <details className="client-privacy"><summary>How your answers are used</summary><p>Your submitted text is saved for your IMPRINT consultant. You can download a copy. Please don't include secrets you wouldn't want stored. In standard discovery, browser speech services may process your voice. Local recording is temporary and not uploaded. The optional fictional QA consultation requires separate permission before sending microphone audio to OpenAI. Optional AI-assisted clarification may use Google Gemini or OpenRouter when enabled. You can choose whether to enable it before answering.</p></details>
+              <details className="client-privacy"><summary>How your answers are used</summary><p>Your submitted text is saved for your IMPRINT consultant. You can download a copy. Please don't include secrets you wouldn't want stored. In standard discovery, browser speech services may process your voice. Local recording is temporary and not uploaded. Optional AI-assisted clarification may use Google Gemini or OpenRouter when enabled. You can choose whether to enable it before answering.</p></details>
               <p className="status" role="status">{homeNote}</p>
             </div>
           </section>
         )}
 
-        {view?.avaAvailable && <section className="actions" aria-label="Fictional QA">
-          <button className="primary" type="button" data-testid="ava-open" onClick={() => { captureEpoch.current++; capture.current?.cancel(); stopSpeaking(); setConsulting(true); }}>Open Ava consultation</button>
-          <span>Fictional QA only · resume with this invitation</span>
-        </section>}
         {view?.phase === "status" && (
           <section className="panel client-assets interview-enter">
             <div className="client-step-heading"><div><div className="eyebrow">02 / Before the questions</div><h2>{STATUS_HEADING}</h2><p>{STATUS_SUB}</p></div><div className="client-step-number" aria-hidden="true">02</div></div>

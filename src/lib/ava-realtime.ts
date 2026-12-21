@@ -1,8 +1,10 @@
 import { approvedQaRuntime } from "./ava-runtime";
 // Server only. The route grants consent, session access and a spend reservation before calling.
-const MODEL = "gpt-realtime-2.1";
+const MODEL = "openai/gpt-realtime-2.1";
+const ROUTING = { only: ["OpenAI"], order: ["OpenAI"], allow_fallbacks: false };
+const ENDPOINT = `wss://openrouter.ai/api/alpha/realtime?model=${MODEL}&provider=${encodeURIComponent(JSON.stringify(ROUTING))}`;
 const VOICE = "marin";
-const TRANSCRIBE = "gpt-transcribe";
+const TRANSCRIBE = "openai/gpt-transcribe";
 const FORMAT = { type: "audio/pcm", rate: 24_000 };
 const SECOND = FORMAT.rate * 2; // signed 16-bit little-endian, mono
 const MAX_BYTES = SECOND * 25;
@@ -11,6 +13,7 @@ const MAX_OUTPUT = 384;
 export type RealtimeInput = {
   audio: AsyncIterable<Uint8Array> | Uint8Array;
   signal: AbortSignal;
+  beforeTransfer?: () => Promise<void>;
   supervise: (transcript: string) => Promise<string>;
   onAudio: (base64: string) => void;
   onText?: (delta: string) => void;
@@ -42,14 +45,14 @@ function tokens(value: unknown): number {
 // server-side headers overload. Never put a permanent key in a URL or subprotocol.
 function connect(key: string): Socket {
   const NodeSocket = WebSocket as unknown as new (url: string, init: { headers: HeadersInit }) => WebSocket;
-  return new NodeSocket(`wss://api.openai.com/v1/realtime?model=${MODEL}`, {
+  return new NodeSocket(ENDPOINT, {
     headers: { Authorization: `Bearer ${key}` },
   });
 }
 
 function verifySession(session: Fields) {
   const model = content(session.model, 64);
-  check(/^gpt-realtime-2\.1(?:-\d{4}-\d{2}-\d{2})?$/.test(model));
+  check(/^(?:openai\/)?gpt-realtime-2\.1(?:-\d{4}-\d{2}-\d{2})?$/.test(model));
   return model;
 }
 
@@ -61,14 +64,88 @@ function verifyAudio(session: Fields) {
     const format = object(stream.format);
     check(format.type === FORMAT.type && format.rate === FORMAT.rate);
   }
-  check(input.turn_detection === null && object(input.transcription).model === TRANSCRIBE);
+  check(input.turn_detection === null && input.transcription == null);
   check(output.voice === VOICE && session.max_output_tokens === MAX_OUTPUT);
 }
 
-// https://developers.openai.com/api/docs/pricing and /api/docs/models/gpt-transcribe
+// https://openrouter.ai/docs/guides/overview/multimodal/realtime
+// The alpha relay rejects input transcription. Send the same, already-consented
+// audio once to OpenRouter STT. Never substitute a caller transcript for native
+// audio in the live conversation. The WAV exists only for the duration of a turn.
+function encodeWave(wav: Buffer, size: number) {
+  wav.write("RIFF", 0); wav.writeUInt32LE(36 + size, 4);
+  wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(FORMAT.rate, 24); wav.writeUInt32LE(SECOND, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write("data", 36); wav.writeUInt32LE(size, 40);
+  return wav.toString("base64", 0, 44 + size);
+}
+
+function reportedCost(raw: unknown) {
+  if (raw == null) return null;
+  check(typeof raw === "number" && Number.isFinite(raw) && raw >= 0);
+  return raw;
+}
+
+function verifyProvider(value: unknown) {
+  if (value == null) return null;
+  check(value === "OpenAI" || value === "openai");
+  return "OpenAI" as const;
+}
+
+async function transcribe(wav: Buffer, size: number, key: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const response = await fetch("https://openrouter.ai/api/v1/audio/transcriptions", {
+    method: "POST", cache: "no-store", redirect: "error", signal,
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: TRANSCRIBE,
+      input_audio: { format: "wav", data: encodeWave(wav, size) },
+      provider: { only: ROUTING.only, order: ROUTING.order, data_collection: "deny" },
+    }),
+  });
+  check(response.ok && response.body);
+  const reader = response.body.getReader();
+  const data = Buffer.alloc(16_384);
+  let used = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (used + value.length > data.length) {
+      await reader.cancel();
+      throw new Error("realtime_transcription");
+    }
+    data.set(value, used);
+    used += value.length;
+  }
+  signal.throwIfAborted();
+  const body = object(JSON.parse(data.toString("utf8", 0, used)));
+  check(!body.error && (body.model == null || body.model === TRANSCRIBE || body.model === "gpt-transcribe"));
+  const transcriptionProvider = verifyProvider(body.provider);
+  const transcript = content(body.text, 1200);
+  check(!transcript.includes(key) && !/sk-(?:or-v1|proj)-[\w-]+/i.test(transcript));
+  const usage = object(body.usage ?? {});
+  const transcriptionSeconds = usage.seconds ?? size / SECOND;
+  check(typeof transcriptionSeconds === "number" && transcriptionSeconds > 0 && transcriptionSeconds <= 25);
+  const transcriptionCostUsd = reportedCost(usage.cost);
+  const transcriptionEstimatedUsd = Math.max(transcriptionCostUsd ?? 0,
+    Math.ceil(Math.max(transcriptionSeconds, size / SECOND)) * 0.000075);
+  check(transcriptionEstimatedUsd <= 0.002);
+  return { transcript, usage: {
+    transcriptionModel: TRANSCRIBE, transcriptionProvider, transcriptionSeconds, transcriptionCostUsd,
+    transcriptionEstimatedUsd, transcriptionTokens: usage.total_tokens == null ? null : tokens(usage.total_tokens),
+    transcriptionInputTokens: usage.input_tokens == null ? null : tokens(usage.input_tokens),
+    transcriptionOutputTokens: usage.output_tokens == null ? null : tokens(usage.output_tokens),
+  } };
+}
+
+type Transcription = Awaited<ReturnType<typeof transcribe>>["usage"];
+
+// https://openrouter.ai/openai/gpt-realtime-2.1 and /openai/gpt-transcribe
 // Estimates use reported modalities and cache hits, with full audio pricing for
-// unclassified tokens. Transcription is billed separately by duration.
-function measure(raw: unknown, asr: Fields, bytes: number) {
+// unclassified tokens. A receipt is not a substitute for the key's hard limit.
+function measure(raw: unknown, asr: Transcription) {
   const usage = object(raw);
   const inputTokens = tokens(usage.input_tokens);
   const outputTokens = tokens(usage.output_tokens);
@@ -91,20 +168,20 @@ function measure(raw: unknown, asr: Fields, bytes: number) {
     (inputTokens - inputText - cachedAudio) * 32 + (inputText - cachedText) * 4 +
     (cachedText + cachedAudio) * 0.4 + (outputTokens - outputText) * 64 + outputText * 24
   ) / 1e6;
-  const transcriptionSeconds = asr.type === "duration" ? asr.seconds : bytes / SECOND;
-  check(typeof transcriptionSeconds === "number" && transcriptionSeconds > 0 && transcriptionSeconds <= 25);
+  const realtimeCostUsd = reportedCost(usage.cost);
+  const estimatedUsd = Math.max(realtimeUsd, realtimeCostUsd ?? 0) + asr.transcriptionEstimatedUsd;
+  check(estimatedUsd <= 0.06);
   return {
     inputTokens, outputTokens, inputAudio, outputAudio, cachedTokens,
     inputText: input.text_tokens == null ? null : inputText,
     outputText: output.text_tokens == null ? null : outputText,
-    transcriptionModel: TRANSCRIBE, transcriptionSeconds,
-    transcriptionTokens: asr.type === "tokens" ? tokens(asr.total_tokens) : null,
-    estimatedUsd: realtimeUsd + transcriptionSeconds * 0.0045 / 60,
+    ...asr, realtimeCostUsd, estimatedUsd,
   };
 }
 
 export type RealtimeUsage = ReturnType<typeof measure> & {
-  provider: "openai"; model: string; voice: "marin"; responseId: string;
+  provider: "openrouter"; model: typeof MODEL; voice: "marin"; responseId: string;
+  transport: "realtime-alpha"; upstreamModel: string; upstreamProvider: "OpenAI" | null;
   matchedScript: boolean; latencyMs: number;
 };
 
@@ -121,8 +198,12 @@ type Result = { transcript: string; reply: string; usage: RealtimeUsage };
 // A new socket per supervised turn bounds both spend and retained context.
 // The committed user audio stays in the native conversation for the reply.
 export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
-  const key = process.env.IMPRINT_OPENAI_API_KEY?.trim();
-  if (typeof window !== "undefined" || !approvedQaRuntime() || !key) {
+  const key = process.env.IMPRINT_OPENROUTER_API_KEY?.trim() ?? "";
+  if (typeof window !== "undefined" || !approvedQaRuntime() || !key ||
+      process.env.IMPRINT_OPENROUTER_RETENTION !== "approved_safety_retention" ||
+      process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED !== "1" ||
+      process.env.IMPRINT_REALTIME_SEMANTIC !== "1" || process.env.IMPRINT_ENABLE_CLIENT_AI !== "1" ||
+      process.env.IMPRINT_OPENROUTER_MODELS?.trim() !== "openai/gpt-6.2-sol") {
     throw new Error("realtime_unavailable");
   }
   if (turn.signal.aborted) throw new Error("realtime_aborted");
@@ -136,8 +217,11 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
   return new Promise<Result>((resolve, reject) => {
     let phase: "created" | "config" | "upload" | "commit" | "asr" | "review" | "request" | "reply" = "created";
     let finished = false;
-    let model = "", itemId = "", transcript = "", script = "", responseId = "", reply = "";
-    let asr: Fields = {};
+    let model = "", transcript = "", script = "", responseId = "", reply = "";
+    let asr: Transcription | undefined;
+    let upstreamProvider: "OpenAI" | null = null;
+    const wav = Buffer.alloc(44 + MAX_BYTES);
+    const stopped = new AbortController();
     let inputBytes = 0, outputBytes = 0, textChars = 0;
     const timer = setTimeout(() => finish("realtime_timeout"), 65_000);
     const abort = () => finish("realtime_aborted");
@@ -145,6 +229,8 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      stopped.abort();
+      wav.fill(0);
       turn.signal.removeEventListener("abort", abort);
       try { socket.close(); } catch { /* preserve the sanitized result */ }
       if (typeof outcome === "string") reject(new Error(outcome));
@@ -156,30 +242,31 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
     }
     async function upload() {
       const source = turn.audio instanceof Uint8Array ? [turn.audio] : turn.audio;
-      const frame = Buffer.alloc(SECOND / 10);
-      let used = 0;
+      await turn.beforeTransfer?.();
+      const frameSize = SECOND / 10;
+      let sent = 0;
+      function append(length: number) {
+        send({ type: "input_audio_buffer.append", audio: wav.toString("base64", 44 + sent, 44 + sent + length) });
+        sent += length;
+      }
       for await (const chunk of source) {
         check(!finished && chunk instanceof Uint8Array && chunk.length > 0);
+        check(inputBytes + chunk.length <= MAX_BYTES);
+        wav.set(chunk, 44 + inputBytes);
         inputBytes += chunk.length;
-        check(inputBytes <= MAX_BYTES);
-        for (let pos = 0; pos < chunk.length;) {
-          const n = Math.min(frame.length - used, chunk.length - pos);
-          frame.set(chunk.subarray(pos, pos + n), used);
-          pos += n;
-          used += n;
-          if (used === frame.length) {
-            send({ type: "input_audio_buffer.append", audio: frame.toString("base64") });
-            used = 0;
-          }
-        }
+        while (inputBytes - sent >= frameSize) append(frameSize);
       }
-      check(inputBytes >= frame.length && inputBytes % 2 === 0);
-      if (used) send({ type: "input_audio_buffer.append", audio: frame.toString("base64", 0, used) });
+      check(inputBytes >= frameSize && inputBytes % 2 === 0);
+      if (sent < inputBytes) append(inputBytes - sent);
       phase = "commit";
       send({ type: "input_audio_buffer.commit" });
     }
     async function receive(event: Fields) {
       if (finished) return;
+      const detail = object(event.session ?? event.response ?? {});
+      upstreamProvider = verifyProvider(event.provider) ?? upstreamProvider;
+      upstreamProvider = verifyProvider(detail.provider) ?? upstreamProvider;
+      if (detail.model != null) verifySession(detail);
       switch (event.type) {
         case "error":
         case "conversation.item.input_audio_transcription.failed":
@@ -190,9 +277,9 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
           phase = "config";
           return send({ type: "session.update", session: {
             type: "realtime", instructions: persona, output_modalities: ["audio"],
-            max_output_tokens: MAX_OUTPUT, reasoning: { effort: "minimal" },
+            max_output_tokens: MAX_OUTPUT,
             audio: {
-              input: { format: FORMAT, turn_detection: null, transcription: { model: TRANSCRIBE } },
+              input: { format: FORMAT, turn_detection: null, transcription: null },
               output: { format: FORMAT, voice: VOICE },
             },
           } });
@@ -201,18 +288,26 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
           verifyAudio(object(event.session));
           phase = "upload";
           return upload();
+        case "conversation.item.input_audio_transcription.completed":
+          return finish("invalid_realtime_event");
         case "input_audio_buffer.committed":
           check(phase === "commit");
-          itemId = content(event.item_id, 200);
+          content(event.item_id, 200);
           phase = "asr";
-          return;
-        case "conversation.item.input_audio_transcription.completed":
-          check(phase === "asr" && event.item_id === itemId);
-          transcript = content(event.transcript);
-          asr = object(event.usage ?? {});
+          try {
+            await turn.beforeTransfer?.();
+            const signal = AbortSignal.any([turn.signal, stopped.signal, AbortSignal.timeout(15_000)]);
+            const result = await transcribe(wav, inputBytes, key, signal);
+            if (finished) return;
+            transcript = result.transcript;
+            asr = result.usage;
+          } catch { return finish("realtime_transcription"); }
+          finally { wav.fill(0); }
           phase = "review";
           try { script = content(await turn.supervise(transcript), 480); }
           catch { return finish("realtime_supervision"); }
+          if (finished) return;
+          await turn.beforeTransfer?.();
           if (finished) return;
           phase = "request";
           return send({ type: "response.create", response: {
@@ -243,11 +338,12 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
           return;
         case "response.done": {
           const response = object(event.response);
-          check(phase === "reply" && response.id === responseId && response.status === "completed" && outputBytes && reply);
+          check(phase === "reply" && response.id === responseId && response.status === "completed" && outputBytes && reply && asr);
           return finish({ transcript, reply, usage: {
-            provider: "openai", model, voice: VOICE, responseId,
+            provider: "openrouter", model: MODEL, voice: VOICE, responseId,
+            transport: "realtime-alpha", upstreamModel: model, upstreamProvider,
             matchedScript: normalize(script) === normalize(reply), latencyMs: Date.now() - start,
-            ...measure(response.usage, asr, inputBytes),
+            ...measure(response.usage, asr),
           } });
         }
       }

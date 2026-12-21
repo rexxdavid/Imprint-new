@@ -1,4 +1,5 @@
-import { fictional, appendAva } from "./ava-gate";
+import { fictional, appendAva, avaJobs, hasAvaLabel } from "./ava-gate";
+import { initialMemory } from "./ava-supervisor";
 import { continuationRecord } from "./continuation";
 import { readInterviewState, pendingFor, consumeInterviewQuestion, saveLiveInterviewProposal, evidenceHash, discoveryHandover } from "./interview-state";
 import { interviewPrompt, interviewEvidence } from "./interview-intelligence";
@@ -39,6 +40,7 @@ type SessionRow = {
   completed_at: string | null;
   resolved: unknown;
   link_label: string | null;
+  repeat_of_session_id?: string | null;
 };
 
 export type FileMeta = { id: string; kind: string; assetKey: string; filename: string; mime: string; questionId: number | null };
@@ -63,13 +65,36 @@ function modeOf(value: string): Mode {
   return value === "voice" ? "voice" : "write";
 }
 
-async function loadRow(token: string): Promise<SessionRow | null> {
+async function loadRow(token: string, lock = false): Promise<SessionRow | null> {
   if (!token) return null;
   const rows = await sql<SessionRow>(
-    `select s.*, l.label as link_label from sessions s left join links l on l.id = s.link_id where s.resume_token_hash = $1`,
+    `select s.*, l.label as link_label, l.repeat_of_session_id from sessions s left join links l on l.id = s.link_id where s.resume_token_hash = $1` +
+      (lock ? " for update of s" : ""),
     [sha256(token)],
   );
   return rows[0] ?? null;
+}
+
+export class AvaExclusiveSession extends Error {}
+
+// Caller holds the sessions row lock. Protect an existing consultation even
+// during a provider shutdown. Never convert a historical interview or a repeat.
+async function exclusiveAva(row: SessionRow) {
+  if (!hasAvaLabel(row.link_label) || row.repeat_of_session_id) return false;
+  const [flags] = await sql<{ enrolled: boolean; fresh: boolean }>(
+    "select exists(select 1 from ava_consultations where session_id=$1) as enrolled, " +
+    "not exists(select 1 from answers where session_id=$1) and not exists(select 1 from files where session_id=$1) as fresh",
+    [row.id]);
+  return flags.enrolled || (flags.fresh && row.phase === "status" && fictional(row));
+}
+
+async function legacyWrite<T>(token: string, work: (row: SessionRow) => Promise<T>) {
+  return transaction(async () => {
+    const row = await loadRow(token, true);
+    if (!row) return null;
+    if (await exclusiveAva(row)) throw new AvaExclusiveSession();
+    return work(row);
+  });
 }
 
 async function loadAnswers(sessionId: string): Promise<SavedAnswer[]> {
@@ -235,33 +260,33 @@ export async function getSession(token: string) {
 }
 
 export async function updateProfile(token: string, input: { name?: string; email?: string; identity?: string; scope?: string; mode?: string }) {
-  const row = await loadRow(token);
-  if (!row) return null;
-  await sql(
-    `update sessions set respondent_name = $2, respondent_email = $3, identity_notes = $4, scope_notes = $5, mode = $6, updated_at = now() where id = $1`,
-    [
-      row.id,
-      input.name !== undefined ? input.name.slice(0, 200) : row.respondent_name,
-      input.email !== undefined ? input.email.slice(0, 200) : row.respondent_email,
-      input.identity !== undefined ? input.identity.slice(0, 4000) : row.identity_notes,
-      input.scope !== undefined ? input.scope.slice(0, 4000) : row.scope_notes,
-      input.mode === "voice" || input.mode === "write" ? input.mode : row.mode,
-    ],
-  );
-  return getSession(token);
+  return legacyWrite(token, async row => {
+    await sql(
+      `update sessions set respondent_name = $2, respondent_email = $3, identity_notes = $4, scope_notes = $5, mode = $6, updated_at = now() where id = $1`,
+      [
+        row.id,
+        input.name !== undefined ? input.name.slice(0, 200) : row.respondent_name,
+        input.email !== undefined ? input.email.slice(0, 200) : row.respondent_email,
+        input.identity !== undefined ? input.identity.slice(0, 4000) : row.identity_notes,
+        input.scope !== undefined ? input.scope.slice(0, 4000) : row.scope_notes,
+        input.mode === "voice" || input.mode === "write" ? input.mode : row.mode,
+      ],
+    );
+    return getSession(token);
+  });
 }
 
 export async function saveStatus(token: string, raw: unknown, continueInterview: boolean) {
-  const row = await loadRow(token);
-  if (!row) return null;
-  const status: BrandStatus = normalizeStatus(raw);
-  const route = proposeRoute(status);
-  await sql(
-    `update sessions set brand_status = $2::jsonb, proposed_route = $3::jsonb, phase = $4, updated_at = now(),
-      completed_at = case when $4 = 'status' then null else completed_at end where id = $1`,
-    [row.id, JSON.stringify(status), JSON.stringify(route), continueInterview ? "interview" : "status"],
-  );
-  return getSession(token);
+  return legacyWrite(token, async row => {
+    const status: BrandStatus = normalizeStatus(raw);
+    const route = proposeRoute(status);
+    await sql(
+      `update sessions set brand_status = $2::jsonb, proposed_route = $3::jsonb, phase = $4, updated_at = now(),
+        completed_at = case when $4 = 'status' then null else completed_at end where id = $1`,
+      [row.id, JSON.stringify(status), JSON.stringify(route), continueInterview ? "interview" : "status"],
+    );
+    return getSession(token);
+  });
 }
 
 const SOURCES = new Set(["typed", "voice", "voice + edited", "deferred"]);
@@ -277,7 +302,9 @@ export async function saveAnswer(token: string, body: Record<string, unknown>, v
   // Serialize accepted answer turns for this session. No external model calls inside the transaction.
   await sql("select id from sessions where resume_token_hash=$1 for update",[sha256(token)]);
   const row = await loadRow(token);
-  if (!row || row.phase === "status") return null;
+  if (!row) return null;
+  if (await exclusiveAva(row)) throw new AvaExclusiveSession();
+  if (row.phase === "status") return null;
   if(submissionId){const [receipt]=await sql<{request_hash:string}>("select request_hash from discovery_submission_receipts where session_id=$1 and submission_id=$2",[row.id,submissionId]);if(receipt)return receipt.request_hash===requestHash?{semantic:false,followup:null}:null;}
   const receipt=async()=>{if(submissionId)await sql("insert into discovery_submission_receipts(session_id,submission_id,request_hash) values($1,$2,$3)",[row.id,submissionId,requestHash]);};
   const answers = await loadAnswers(row.id);
@@ -390,23 +417,23 @@ async function upsertAnswer(sessionId: string, questionId: number, subKey: strin
 }
 
 export async function saveFile(token: string, input: { kind: "asset" | "recording"; assetKey?: string; questionId?: number; subKey?: string; filename: string; mime: string; data: string }, visitor: Visitor | string = "test") {
-  const row = await loadRow(token);
-  if (!row) return null;
-  if (input.kind === "recording") return { error: "Raw audio uploads are disabled; submit the reviewed transcript instead." };
-  const who = asVisitor(visitor);
-  if (!who.trusted) console.error("file-upload has no platform client address; using the global hourly cap");
-  const allowed = who.trusted
-    ? await allow(`file-upload:${who.id}`, 40, 60 * 60 * 1000)
-    : await allow("file-upload:global", 20, 60 * 60 * 1000);
-  if (!allowed) return { error: "Please wait a few minutes before sending another file." };
-  if (input.data.length > 1_600_000) return { error: "That file is too large." };
-  const count = await sql<{ n: string }>("select count(*)::text as n from files where session_id = $1", [row.id]);
-  if (Number(count[0]?.n ?? 0) >= 4) return { error: "Too many files on this interview." };
-  await sql(
-    "insert into files (id, session_id, kind, asset_key, question_id, sub_key, filename, mime, data) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-    [randomUUID(), row.id, input.kind, (input.assetKey ?? "").slice(0, 40), input.questionId ?? null, (input.subKey ?? "").slice(0, 20), input.filename.slice(0, 120), input.mime.slice(0, 80), input.data],
-  );
-  return getSession(token);
+  return legacyWrite(token, async row => {
+    if (input.kind === "recording") return { error: "Raw audio uploads are disabled; submit the reviewed transcript instead." };
+    const who = asVisitor(visitor);
+    if (!who.trusted) console.error("file-upload has no platform client address; using the global hourly cap");
+    const allowed = who.trusted
+      ? await allow(`file-upload:${who.id}`, 40, 60 * 60 * 1000)
+      : await allow("file-upload:global", 20, 60 * 60 * 1000);
+    if (!allowed) return { error: "Please wait a few minutes before sending another file." };
+    if (input.data.length > 1_600_000) return { error: "That file is too large." };
+    const count = await sql<{ n: string }>("select count(*)::text as n from files where session_id = $1", [row.id]);
+    if (Number(count[0]?.n ?? 0) >= 4) return { error: "Too many files on this interview." };
+    await sql(
+      "insert into files (id, session_id, kind, asset_key, question_id, sub_key, filename, mime, data) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+      [randomUUID(), row.id, input.kind, (input.assetKey ?? "").slice(0, 40), input.questionId ?? null, (input.subKey ?? "").slice(0, 20), input.filename.slice(0, 120), input.mime.slice(0, 80), input.data],
+    );
+    return getSession(token);
+  });
 }
 
 export async function exportForToken(token: string) {
@@ -566,12 +593,16 @@ export async function deleteOwnSession(token: string): Promise<boolean> {
 }
 
 export async function deleteSession(id: string): Promise<boolean> {
-  const rows = await sql<{ id: string }>("select id from sessions where id = $1", [id]);
-  if (!rows[0]) return false;
-  await sql("delete from files where session_id = $1", [id]);
-  await sql("delete from answers where session_id = $1", [id]);
-  await sql("delete from sessions where id = $1", [id]);
-  return true;
+  return transaction(async () => {
+    const rows = await sql<{ id: string }>("select id from sessions where id = $1 for update", [id]);
+    if (!rows[0]) return false;
+    avaJobs.get(id)?.abort();
+    await sql("delete from files where session_id = $1", [id]);
+    await sql("delete from answers where session_id = $1", [id]);
+    // Both Ava tables use ON DELETE CASCADE. A failed delete rolls everything back.
+    await sql("delete from sessions where id = $1", [id]);
+    return true;
+  });
 }
 
 export async function adminFile(id: string) {
@@ -610,20 +641,33 @@ export async function saveReview(token:string,body:Record<string,unknown>) {
   return saved;
 }
 
-export async function setSemanticConsent(token:string,consent:boolean){
- const row=await loadRow(token);
- if(!row)return null;
- if(consent && !(process.env.IMPRINT_REALTIME_SEMANTIC==="1"&&process.env.IMPRINT_ENABLE_CLIENT_AI==="1"&&process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1"))return null;
- await sql(`with changed as (
- update sessions set semantic_consent=$2,semantic_consent_revision=semantic_consent_revision+1,updated_at=now()
- where id=$1 and semantic_consent is distinct from $2 returning id
- ), invalidated as (
- update discovery_interview_state set revision=revision+1,pending=null,assessment='[]'::jsonb,updated_at=now()
- where session_id in(select id from changed) returning session_id
- )
- update discovery_analysis_work set state='cancelled',lease_until=null,updated_at=now()
- where session_id in(select id from changed) and state in ('pending','running','unavailable')`,[row.id,consent]);
- return getSession(token);
+export async function setSemanticConsent(token:string, consent:boolean, source:"legacy"|"ava"="legacy") {
+  return transaction(async () => {
+    const row = await loadRow(token, true);
+    if(!row)return null;
+    if(consent && !(process.env.IMPRINT_REALTIME_SEMANTIC==="1"&&process.env.IMPRINT_ENABLE_CLIENT_AI==="1"&&process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1"))return null;
+    await sql(`with changed as (
+    update sessions set semantic_consent=$2,semantic_consent_revision=semantic_consent_revision+1,updated_at=now()
+    where id=$1 and semantic_consent is distinct from $2 returning id
+    ), invalidated as (
+    update discovery_interview_state set revision=revision+1,pending=null,assessment='[]'::jsonb,updated_at=now()
+    where session_id in(select id from changed) returning session_id
+    )
+    update discovery_analysis_work set state='cancelled',lease_until=null,updated_at=now()
+    where session_id in(select id from changed) and state in ('pending','running','unavailable')`,[row.id,consent]);
+    // The Ava endpoint handles its own lease and revision within this transaction.
+    // A legacy withdrawal must also defeat an older tab's stale positive consent.
+    if (source === "legacy" && (!consent || row.semantic_consent !== consent) && await exclusiveAva(row)) {
+      avaJobs.get(row.id)?.abort();
+      // Match settle's lock order, including the failed or cancelled request path.
+      await sql("insert into ava_consultations(session_id,memory,revision) values($1,$2::jsonb,1) " +
+        "on conflict(session_id) do update set revision=ava_consultations.revision+1,consent_revision=null," +
+        "audio=false,mode='write',lease=null,lease_until=null,updated_at=now()",
+        [row.id, JSON.stringify(initialMemory())]);
+      await sql("update ava_receipts set outcome='cancelled',ended_at=now() where session_id=$1 and outcome='reserved'", [row.id]);
+    }
+    return getSession(token);
+  });
 }
 async function assessOriginalInterview(token:string,questionId:number,subKey:string,visitor:Visitor|string,afterFollowup=false){
  const row=await loadRow(token);

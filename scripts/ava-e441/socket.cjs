@@ -5,12 +5,12 @@
 const { randomUUID } = require('node:crypto');
 const env = process.env;
 if (env.GITHUB_ACTIONS !== 'true' || env.IMPRINT_ACCEPTANCE_SYNTHETIC !== '1' ||
-    env.IMPRINT_OPENAI_API_KEY !== 'e441-fixture-only') {
+    env.IMPRINT_OPENROUTER_API_KEY !== 'e441-fixture-only') {
   throw new Error('Synthetic socket requires the isolated acceptance fixture');
 }
 
 const model = 'gpt-realtime-2.1';
-const transcript = 'Morrow Skin is a pre-launch skincare brand in Lagos.';
+const routing = encodeURIComponent(JSON.stringify({ only: ['OpenAI'], order: ['OpenAI'], allow_fallbacks: false }));
 const frame = Buffer.alloc(4800); // 100 ms, 24 kHz signed PCM16 mono
 for (let i = 0; i < 2400; ++i) {
   frame.writeInt16LE(Math.round(7600 * Math.sin(2 * Math.PI * 660 * i / 24000)), i * 2);
@@ -23,7 +23,7 @@ globalThis.WebSocket = class SyntheticSocket {
   timer = null;
 
   constructor(url, options) {
-    if (String(url) !== 'wss://api.openai.com/v1/realtime?model=' + model ||
+    if (String(url) !== 'wss://openrouter.ai/api/alpha/realtime?model=openai/' + model + '&provider=' + routing ||
         options?.headers?.Authorization !== 'Bearer e441-fixture-only') {
       throw new Error('Unexpected WebSocket request in acceptance test');
     }
@@ -44,7 +44,7 @@ globalThis.WebSocket = class SyntheticSocket {
     if (this.phase === 'configure' && event.type === 'session.update') {
       const { audio, output_modalities, max_output_tokens } = event.session;
       const pcm = fmt => fmt?.type === 'audio/pcm' && fmt.rate === 24000;
-      if (audio.input.turn_detection !== null || audio.input.transcription.model !== 'gpt-transcribe' ||
+      if (audio.input.turn_detection !== null || audio.input.transcription !== null ||
           !pcm(audio.input.format) || !pcm(audio.output.format) || audio.output.voice !== 'marin' ||
           output_modalities?.[0] !== 'audio' || max_output_tokens !== 384) {
         throw new Error('Invalid acceptance session configuration');
@@ -63,14 +63,8 @@ globalThis.WebSocket = class SyntheticSocket {
     }
     if (this.phase === 'upload' && event.type === 'input_audio_buffer.commit' && this.bytes >= 4800) {
       const item_id = 'fixture-' + randomUUID();
-      this.phase = 'transcribing';
+      this.phase = 'supervise';
       this.emit('input_audio_buffer.committed', { item_id });
-      this.timer = setTimeout(() => {
-        this.phase = 'supervise';
-        this.emit('conversation.item.input_audio_transcription.completed', {
-          item_id, transcript, usage: { type: 'duration', seconds: this.bytes / 48000 },
-        });
-      }, 300);
       return;
     }
     if (this.phase === 'supervise' && event.type === 'response.create') {

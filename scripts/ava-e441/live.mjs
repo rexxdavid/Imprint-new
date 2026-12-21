@@ -1,4 +1,4 @@
-// E441. Run once inside the released QA application container. No command-line
+// E443. Run once inside the released QA application container. No command-line
 // configuration, remote application targets, pre-existing links, files or respondent inputs.
 import { createServer } from "node:net";
 import { randomUUID, createHash } from "node:crypto";
@@ -12,12 +12,12 @@ const path = "sessions/current/ava";
 const model = "openai/gpt-6.2-sol";
 const now = () => new Date().toISOString();
 const started = performance.now();
-const secrets = [env.IMPRINT_ADMIN_KEY, env.IMPRINT_OPENROUTER_API_KEY, env.IMPRINT_OPENAI_API_KEY].filter(Boolean);
+const secrets = [env.IMPRINT_ADMIN_KEY, env.IMPRINT_OPENROUTER_API_KEY].filter(Boolean);
 const seen = new Set();
 const report = {
-  suite: "E441", startedAt: now(), scope: "unverified", status: "blocked", automatedPassed: false,
+  suite: "E443", startedAt: now(), scope: "unverified", status: "blocked", automatedPassed: false,
   excluded: ["client records", "microphone", "voice playback", "consultant approval"],
-  limits: { sessions: 3, attemptsPerSession: 19, attempts: 39, maxNativeTurns: 1, maxNativeEstimateUSD: 0.06, maxUSDPerCall: 0.10, maxRouterUSD: 1.50, maxKeyUSD: 5, elapsedMinutes: 35 },
+  limits: { sessions: 3, attemptsPerSession: 19, attempts: 39, maxBillableOperations: 41, maxNativeTurns: 1, maxTranscriptions: 1, maxNativeEstimateUSD: 0.06, maxUSDPerCall: 0.10, maxRouterUSD: 1.50, maxKeyUSD: 5, elapsedMinutes: 35 },
   usage: { provider:"openrouter", attempts: 0, verifiedReceipts: 0, inputTokens: 0, outputTokens: 0, reportedCostUSD: 0, complete: false },
   cases: [], failures: [],
 };
@@ -29,7 +29,7 @@ function verifyEnvironment() {
   const direct = env.DATABASE_URL_UNPOOLED?.trim(), alternate = env.IMPRINT_DATABASE_URL_UNPOOLED?.trim();
   requireThat(!(canonical && alias && canonical !== alias) && !(direct && alternate && direct !== alternate), "conflicting_database_aliases");
   const ci = env.GITHUB_ACTIONS === "true" && env.IMPRINT_ACCEPTANCE_SYNTHETIC === "1" &&
-    env.IMPRINT_OPENROUTER_API_KEY === "e441-fixture-only" && env.IMPRINT_OPENAI_API_KEY === "e441-fixture-only";
+    env.IMPRINT_OPENROUTER_API_KEY === "e441-fixture-only";
   requireThat(ci || (!env.GITHUB_ACTIONS && env.IMPRINT_ACCEPTANCE_SYNTHETIC !== "1" &&
     env.IMPRINT_OPENROUTER_API_KEY !== "e441-fixture-only"), "fixture_boundary");
   const urls = [canonical || alias, canonical && alias ? direct || alternate : canonical ? direct : alternate];
@@ -48,7 +48,7 @@ function verifyEnvironment() {
     env.IMPRINT_OPENROUTER_MODELS?.trim() === model && env.IMPRINT_OPENROUTER_RETENTION === "approved_safety_retention" &&
     env.IMPRINT_OPENROUTER_API_KEY?.trim() && env.IMPRINT_ADMIN_KEY?.trim(), "qa_provider_or_access_disabled");
   requireThat(env.NODE_USE_ENV_PROXY !== "1", "loopback_only");
-  report.scope = ci ? "disposable CI • simulated provider and billing" : "QA • OpenRouter text via integrated application";
+  report.scope = ci ? "disposable CI • simulated provider and billing" : "QA • OpenRouter text, voice and transcription via integrated application";
   report.simulated = ci;
 }
 
@@ -56,7 +56,7 @@ function verifyEnvironment() {
 // An independent key-wide meter is corroboration, not exact attribution.
 let baseline, previous, reads = 0;
 const lock = createServer(socket => socket.destroy());
-async function meter(final=false) {
+async function meter(final=false, voice=false) {
   if (report.simulated) return;
   requireThat(++reads <= 42, "meter_limit");
   const response = await fetch("https://openrouter.ai/api/v1/key",{
@@ -74,9 +74,13 @@ async function meter(final=false) {
   previous = current;
   const delta = Number((current.usage-baseline.usage).toFixed(9));
   report.meter = {reads, observedIncreaseUSD:delta, attribution:"Shared key. Activity may be unrelated or delayed."};
-  if (!final) requireThat(current.limit_remaining>=0.25 && delta<1.50 &&
-    report.usage.reportedCostUSD+report.limits.maxUSDPerCall<=1.50,"spend_stop");
-  else requireThat(delta>0,"no_observed_provider_activity");
+  const reservation = report.limits.maxUSDPerCall + (voice ? report.limits.maxNativeEstimateUSD : 0);
+  if (!final) requireThat(current.limit_remaining >= (voice ? 1 : 0.25) &&
+    Math.max(delta,report.usage.reportedCostUSD)+reservation<=report.limits.maxRouterUSD,"spend_stop");
+  else {
+    requireThat(delta>0,"no_observed_provider_activity");
+    requireThat(delta<=report.limits.maxRouterUSD,"observed_shared_key_limit");
+  }
 }
 
 // Fictional E440 respondent material, now selected by the live supervisor's
@@ -410,17 +414,13 @@ async function parseAudio(response,start) {
 async function probe() {
   const row = report.voice = { id:"spoken", source:utterance, status:"blocked", requests:[],
     excluded:["browser playback","human microphone","naturalness judgment"] };
-  if (!env.IMPRINT_OPENAI_API_KEY?.trim()) {
-    row.reason="direct_openai_key_unavailable";
-    return;
-  }
   const pcm=sampleAudio();
-  await meter();
+  await meter(false,true);
   const request=http(row);
   let state=await open(row,request);
   try {
     requireThat(state.voiceAvailable,"audio_unavailable");
-    state=(await request(path,{action:"consent",revision:state.revision,semantic:true,audio:true})).state;
+    state=(await request(path,{action:"consent",revision:state.revision,semantic:true,audio:true,audioScope:"openrouter-realtime-v1"})).state;
     requireThat(state.semantic && state.audio,"audio_consent");
     state=(await request(path,{action:"mode",mode:"voice",revision:state.revision})).state;
     requireThat(state.mode==="voice" && state.audio,"audio_mode");
@@ -447,10 +447,14 @@ async function probe() {
     report.usage.inputTokens+=semantic.inputTokens;
     report.usage.outputTokens+=semantic.outputTokens;
     report.usage.reportedCostUSD=Number((report.usage.reportedCostUSD+semantic.costUSD).toFixed(12));
-    requireThat(voice?.provider==="openai" && /^gpt-realtime-2\.1(?:-\d{4}-\d\d-\d\d)?$/.test(voice.model) &&
+    requireThat(voice?.provider==="openrouter" && voice.model==="openai/gpt-realtime-2.1" &&
+      voice.transport==="realtime-alpha" && (!voice.upstreamProvider || voice.upstreamProvider==="OpenAI") &&
       voice.voice==="marin" && voice.inputTokens>0 && voice.outputTokens>0 &&
-      voice.transcriptionModel==="gpt-transcribe" && voice.estimatedUsd>0 && voice.estimatedUsd<=0.06 &&
+      voice.transcriptionModel==="openai/gpt-transcribe" && voice.transcriptionSeconds>0 && voice.estimatedUsd>0 && voice.estimatedUsd<=0.06 &&
       row.reply && (!result.text || row.reply===result.text),"audio_provider_receipt");
+    report.usage.nativeAndTranscriptionEstimateUSD=voice.estimatedUsd;
+    report.usage.totalWithEstimateUSD=Number((report.usage.reportedCostUSD + voice.estimatedUsd).toFixed(12));
+    requireThat(report.usage.totalWithEstimateUSD<=report.limits.maxRouterUSD,"spend_stop");
     const resumed=(await request(path,{action:"mode",mode:"write",revision:next.revision})).state;
     const restored=(await request(path)).state;
     requireThat(restored.mode==="write" && same(restored.memory,next.memory) && same(restored.spoken,next.spoken) &&
@@ -491,7 +495,7 @@ if (lock.listening) lock.close();
 report.finishedAt = now();
 const output = JSON.stringify(report);
 if (secrets.some(s => output.includes(s)) || /imprint_(?:admin|resume)=|Bearer |postgres(?:ql)?:\/\/|sk-(?:or-v1|proj)-[\w-]+/i.test(output)) {
-  process.stdout.write('{"suite":"E441","status":"blocked","failures":["unsafe_output"]}\n');
+  process.stdout.write('{"suite":"E443","status":"blocked","failures":["unsafe_output"]}\n');
   process.exitCode = 1;
 } else {
   process.stdout.write(output + "\n");

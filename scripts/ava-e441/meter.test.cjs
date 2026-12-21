@@ -14,7 +14,11 @@ const env = {
 };
 const good = {limit:5,limit_remaining:3,usage:2};
 function run(meter,override={}) {
-  const pre = 'globalThis.fetch=async (url)=>{if(url!=="https://openrouter.ai/api/v1/key")process.exit(86);return Response.json({data:'+JSON.stringify(meter)+'})};\n';
+  // Production uses a Linux abstract socket. On macOS simulate only the
+  // process lock for these meter-only negative tests. Linux CI uses the real lock.
+  const platform = process.platform === 'linux' ? '' :
+    'import { Server } from "node:net"; Server.prototype.listen=function(_,resolve){ resolve(); return this; };\n';
+  const pre = platform + 'globalThis.fetch=async (url)=>{if(url!=="https://openrouter.ai/api/v1/key")process.exit(86);return Response.json({data:'+JSON.stringify(meter)+'})};\n';
   const p=spawnSync(process.execPath,['--input-type=module','-'],{
     input:pre+source,env:{...env,...override},encoding:'utf8',timeout:6000});
   assert.equal(p.status,1);

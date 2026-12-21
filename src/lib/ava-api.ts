@@ -2,7 +2,7 @@ import { sql, transaction } from "./db";
 import { json, sha256, type Visitor } from "./http";
 import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
-import { fictional, qaEnabled, type Identity } from "./ava-gate";
+import { AVA_AUDIO_SCOPE, audioGranted, avaJobs as jobs, fictional, qaEnabled, type Identity } from "./ava-gate";
 import { initialMemory, supervise, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeTurn } from "./ava-realtime";
 
@@ -11,7 +11,7 @@ type Owner = Identity & { semantic_consent: boolean; semantic_consent_revision: 
 type Row = {
   revision: number; consent_revision: number | null; mode: AvaMode; audio: boolean; memory: AvaMemory;
   attempts: number; voice_attempts: number; lease: string | null; busy: boolean;
-  spoken: Record<string, string>; expires_at: Date | null;
+  spoken: Record<string, string>; expires_at: Date | null; audit: unknown;
 };
 type Snapshot = { owner: Owner; row: Row };
 type Body = Record<string, unknown>;
@@ -19,16 +19,17 @@ class Problem extends Error {
   constructor(readonly code: string, readonly status = 409) { super(code); }
 }
 const bad = (code: string, status = 409): never => { throw new Problem(code, status); };
-const jobs = new Map<string, AbortController>();
 const day = 86400000;
-const voiceAvailable = () => Boolean(process.env.IMPRINT_OPENAI_API_KEY?.trim());
 const cleared = () => process.env.IMPRINT_ENABLE_CLIENT_AI === "1" &&
   process.env.IMPRINT_REALTIME_SEMANTIC === "1" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1" &&
   process.env.IMPRINT_OPENROUTER_MODELS?.trim() === AVA_MODEL &&
   process.env.IMPRINT_OPENROUTER_RETENTION === "approved_safety_retention" &&
   Boolean(process.env.IMPRINT_OPENROUTER_API_KEY?.trim());
+const voiceAvailable = () => qaEnabled() && cleared();
 const consented = ({owner,row}: Snapshot) => owner.semantic_consent &&
   owner.semantic_consent_revision === row.consent_revision;
+const voiceConsented = (s: Snapshot) => consented(s) && audioGranted(s.row.audio, s.row.audit);
+const effectiveMode = (s: Snapshot) => voiceConsented(s) && voiceAvailable() ? s.row.mode : "write";
 const deadline = (row: Row) => row.expires_at?.getTime() ?? 0;
 
 async function snapshot(token: string, lock = false, create = false): Promise<Snapshot> {
@@ -43,7 +44,7 @@ async function snapshot(token: string, lock = false, create = false): Promise<Sn
   const [row] = await sql<Row>(`select *,coalesce(lease_until>now(),false) as busy
     from ava_consultations where session_id=$1` + (lock ? " for update" : ""), [owner.id]);
   return { owner, row: row ?? { revision:0, consent_revision:null, mode:"write", audio:false, memory:initialMemory(),
-    attempts:0, voice_attempts:0, lease:null, busy:false, spoken:{}, expires_at:null } };
+    attempts:0, voice_attempts:0, lease:null, busy:false, spoken:{}, expires_at:null, audit:[] } };
 }
 
 async function state(s: Snapshot) {
@@ -51,8 +52,8 @@ async function state(s: Snapshot) {
   const semantic = consented(s);
   const receipts = await sql(`select revision,mode,outcome,usage,started_at,ended_at
     from ava_receipts where session_id=$1 order by started_at`, [owner.id]);
-  return { revision:row.revision, mode:semantic && row.audio && voiceAvailable() ? row.mode : "write",
-    semantic, audio:semantic && row.audio, voiceAvailable:voiceAvailable(), busy:row.busy, memory:row.memory,
+  return { revision:row.revision, mode:effectiveMode(s),
+    semantic, audio:voiceConsented(s), voiceAvailable:voiceAvailable(), busy:row.busy, memory:row.memory,
     spoken:row.spoken, expiresAt:row.expires_at, receipts };
 }
 
@@ -64,9 +65,10 @@ async function preferences(token: string, body: Body) {
     if (body.action === "consent") {
       const {semantic,audio} = body;
       if (typeof semantic !== "boolean" || typeof audio !== "boolean" || (!semantic && audio)) return bad("invalid_consent",400);
+      if (audio && body.audioScope !== AVA_AUDIO_SCOPE) return bad("audio_consent_required",403);
       if ((semantic && !cleared() && !consented(s)) || (audio && !voiceAvailable())) return bad("provider_disabled",403);
       // Use the existing epoch and invalidation path, including on withdrawal.
-      if (!await setSemanticConsent(token,semantic)) return bad("consent_disabled",403);
+      if (!await setSemanticConsent(token,semantic,"ava")) return bad("consent_disabled",403);
       const current = await snapshot(token);
       if (row.lease) {
         jobs.get(owner.id)?.abort();
@@ -75,12 +77,13 @@ async function preferences(token: string, body: Body) {
       await sql(`update ava_consultations set revision=revision+1, consent_revision=$2,audio=$3,
         mode=case when $3 then mode else 'write' end, lease=null,lease_until=null,
         expires_at=case when $2::integer is null then expires_at else coalesce(expires_at,now()+interval '20 minutes') end,
-        audit=audit || jsonb_build_array(jsonb_build_object('time',now(),'semantic',$4::boolean,'audio',$3::boolean)),
-        updated_at=now() where session_id=$1`, [owner.id,semantic ? current.owner.semantic_consent_revision : null,audio,semantic]);
+        audit=audit || jsonb_build_array(jsonb_build_object('time',now(),'semantic',$4::boolean,'audio',$3::boolean,'audioScope',$5::text)),
+        updated_at=now() where session_id=$1`, [owner.id,semantic ? current.owner.semantic_consent_revision : null,
+          audio,semantic,audio ? AVA_AUDIO_SCOPE : null]);
     } else {
       if (row.busy) return bad("busy");
       if (body.mode !== "write" && body.mode !== "voice") return bad("invalid_mode",400);
-      if (body.mode === "voice" && (!consented(s) || !row.audio || !voiceAvailable())) return bad("audio_consent_required",403);
+      if (body.mode === "voice" && (!voiceConsented(s) || !voiceAvailable())) return bad("audio_consent_required",403);
       await sql("update ava_consultations set mode=$2,revision=revision+1,updated_at=now() where session_id=$1", [owner.id,body.mode]);
     }
     return state(await snapshot(token));
@@ -95,12 +98,12 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor)
     const s = await snapshot(token,true);
     const {owner,row} = s;
     if (!consented(s) || !cleared()) return bad("consent_required",403);
-    if (voice && (!row.audio || !voiceAvailable())) return bad("audio_consent_required",403);
+    if (voice && (!voiceConsented(s) || !voiceAvailable())) return bad("audio_consent_required",403);
     if (row.revision !== body.revision || row.busy) return bad(row.busy ? "busy" : "stale_revision");
     if (row.memory.done) return bad("session_closed");
     const finish = body.action === "finish";
     if (finish && !row.memory.turns.length) return bad("answer_required",400);
-    if (!finish && row.mode !== (voice ? "voice" : "write")) return bad("switch_mode");
+    if (!finish && effectiveMode(s) !== (voice ? "voice" : "write")) return bad("switch_mode");
     if (!finish && Date.now() >= deadline(row)+60000) return bad("time_limit");
     if (row.lease) await sql("update ava_receipts set outcome='interrupted',ended_at=now() where session_id=$1 and attempt_id=$2",[owner.id,row.lease]);
     if (!(await sql(`insert into ava_receipts(session_id,attempt_id,revision,mode) values($1,$2,$3,$4)
@@ -118,7 +121,7 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor)
 
 async function recheck(a:Attempt, lock=false) {
   const s = await snapshot(a.token,lock);
-  if (s.owner.id!==a.session || !consented(s) || !cleared() || (a.voice && !s.row.audio) ||
+  if (s.owner.id!==a.session || !consented(s) || !cleared() || (a.voice && !voiceConsented(s)) ||
       !s.row.busy || s.row.lease!==a.id || s.row.revision!==a.revision) return bad("consent_changed",403);
   return s;
 }
@@ -165,7 +168,11 @@ async function bounded(request:Request, max:number) {
 export async function handleAva(request:Request, token:string, visitor:Visitor, voice:boolean) {
   try {
     if (!qaEnabled()) return bad("unavailable",404);
-    if (request.method==="GET" && !voice) return json({state:await state(await snapshot(token))});
+    if (request.method==="GET" && !voice) {
+      // Read the epoch, lease, transcript and receipts at one consistent revision.
+      const current = await transaction(async () => state(await snapshot(token,true)));
+      return json({state:current});
+    }
     if (request.method!=="POST") return bad("method",405);
     const contentType = request.headers.get("content-type")?.split(";")[0];
     let audio:Uint8Array|undefined;
@@ -173,7 +180,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
     if (voice) {
       if (contentType!=="application/octet-stream") return bad("format",415);
       const s = await snapshot(token);
-      if (!consented(s) || !s.row.audio || !voiceAvailable()) return bad("audio_consent_required",403);
+      if (!voiceConsented(s) || !voiceAvailable()) return bad("audio_consent_required",403);
       const version = request.headers.get("x-ava-revision");
       if (!version || !/^\d+$/.test(version)) return bad("revision",400);
       body = {action:"answer",revision:Number(version),id:request.headers.get("x-ava-id")};
@@ -219,6 +226,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
         if (audio) {
           await recheck(a);
           const result = await realtimeTurn({audio,signal,
+            beforeTransfer: async () => { await recheck(a); signal.throwIfAborted(); },
             supervise: async transcript => {
               send({type:"heard",transcript});
               return evaluate(transcript);

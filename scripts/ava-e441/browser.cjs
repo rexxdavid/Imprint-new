@@ -3,7 +3,6 @@
 // Disposable CI only. Native Chromium media capture and rendering against the
 // built application. The microphone is virtual and both providers are fixtures.
 const assert = require('node:assert/strict');
-const { randomUUID } = require('node:crypto');
 const { mkdirSync, mkdtempSync, writeFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -191,15 +190,17 @@ function verifyReceipts(records) {
   report.receipts = receipts.map(({ revision, mode, outcome, usage, started_at, ended_at }) => ({
     revision, mode, outcome, started_at, ended_at,
     usage: usage.map(({ provider, model, latencyMs, inputTokens, outputTokens, costUSD, voice, estimatedUsd,
-      inputAudio, outputAudio, transcriptionModel, transcriptionSeconds, matchedScript }) => ({
+      inputAudio, outputAudio, transcriptionModel, transcriptionSeconds, transcriptionCostUsd, transcriptionTokens, transport, upstreamProvider, matchedScript }) => ({
       provider, model, latencyMs, inputTokens, outputTokens, costUSD, voice, estimatedUsd,
-      inputAudio, outputAudio, transcriptionModel, transcriptionSeconds, matchedScript,
+      inputAudio, outputAudio, transcriptionModel, transcriptionSeconds, transcriptionCostUsd, transcriptionTokens, transport, upstreamProvider, matchedScript,
     })),
   }));
   const usage = report.receipts.flatMap(item => item.usage);
   check('Mock supervisor accounted for voice, text and final analysis plus one Marin audio turn',
-    usage.filter(item => item.provider === 'openrouter').length === 3 &&
-    usage.filter(item => item.provider === 'openai' && item.voice === 'marin').length === 1 &&
+    usage.filter(item => item.provider === 'openrouter' && item.model === 'openai/gpt-6.2-sol').length === 3 &&
+    usage.filter(item => item.provider === 'openrouter' && item.voice === 'marin' &&
+      item.transport === 'realtime-alpha' && item.model === 'openai/gpt-realtime-2.1' &&
+      item.transcriptionModel === 'openai/gpt-transcribe').length === 1 &&
     usage.every(item => item.inputTokens > 0 && item.outputTokens > 0 && item.latencyMs >= 0));
   const names = report.protocol.map(event => event.type);
   check('Streaming reply included the simulated input transcript, PCM playback and one completion',
@@ -222,7 +223,7 @@ function verifyReceipts(records) {
       '--use-file-for-fake-audio-capture=' + file,
     ] });
     report.chromium = browser.version();
-    const context = await browser.newContext({ viewport: { width: 1365, height: 900 },
+    const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1365, height: 900 },
       serviceWorkers: 'block', extraHTTPHeaders: { 'x-real-ip': '127.0.0.1' } });
     await context.grantPermissions(['microphone'], { origin });
     await context.route('**/*', route => {
@@ -266,10 +267,17 @@ function verifyReceipts(records) {
       const tracks = window.e441.trackStates();
       return tracks.length === expected && tracks.every(status => status === 'ended');
     }, count);
-    const open = async () => {
-      await ui('open').or(ui('consultation')).first().waitFor();
-      if (!await ui('consultation').isVisible()) await click('open');
-      await ui('consultation').waitFor();
+    const open = () => ui('consultation').waitFor();
+    const theme = async (name, selected) => {
+      const palette = await ui('consultation').evaluate(el => {
+        const style = getComputedStyle(el);
+        const mode = el.querySelector('button[aria-pressed=true]');
+        return [style.colorScheme, style.backgroundColor, style.color, style.backgroundImage,
+          mode && getComputedStyle(mode).backgroundColor, el.scrollWidth <= innerWidth + 2];
+      });
+      check(name + ' uses IMPRINT white and ink even under OS dark mode',
+        palette[0] === 'light' && palette[1] === 'rgb(255, 254, 250)' && palette[2] === 'rgb(34, 36, 30)' &&
+        palette[3] === 'none' && palette[5] && (!selected || palette[4] === 'rgb(214, 243, 106)'));
     };
     const persisted = text => page.waitForFunction(sentence =>
       document.querySelector('[data-testid="ava-transcript"]')?.textContent.includes(sentence), text);
@@ -277,13 +285,18 @@ function verifyReceipts(records) {
     step = 'start a fictional written interview via invitation';
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: /^Get started/ }).click();
-    await page.getByPlaceholder('Your name', { exact: true }).fill('Fictional Morrow Skin');
-    await page.getByPlaceholder('you@example.com').fill('morrow-' + randomUUID() + '@example.invalid');
-    await page.getByRole('button', { name: /Write with Ava/ }).click();
+    await ui('start').waitFor();
+    check('Fictional invitation has a single entry and no identity fields or questionnaire counts',
+      (await ui('start').innerText()).includes('Start with Ava') && !await page.locator('input').count()
+      && !/question slots|Write with Ava|Speak with Ava/.test(await page.locator('main').innerText()));
+    await screenshot('entry');
+    await click('start');
     await open();
 
     step = 'semantic consent';
     await ui('semantic-consent').waitFor();
+    await theme('Consent', false);
+    await screenshot('consent');
     check('Semantic permission starts unchecked and does not record', !await ui('semantic-consent').isChecked() && await noCapture());
     await ui('semantic-consent').check();
     await click('save-consent');
@@ -325,6 +338,7 @@ function verifyReceipts(records) {
     check('A pause ended the turn automatically before the time limit', report.captureMs >= 2300 && report.captureMs < 15000);
     await phase('speaking');
     await screenshot('speaking');
+    await theme('Speaking', true);
     await phase('idle');
     await persisted(speech);
     report.media = await page.evaluate(() => {
@@ -358,6 +372,7 @@ function verifyReceipts(records) {
     const revision = await ui('consultation').getAttribute('data-revision');
     const summary = ui('transcript').locator('summary');
     if (!await ui('transcript').evaluate(el => el.open)) await summary.click();
+    await theme('Text', true);
     await screenshot('mixed-transcript');
     check('Text continuation did not reactivate audio', await page.evaluate(() => window.e441.requests) === before + 2
       && report.uploads.length === 1);
@@ -376,6 +391,7 @@ function verifyReceipts(records) {
       && transcript.indexOf(speech) < transcript.indexOf(typed) && question === await ui('question').innerText());
     check('Mobile layout fits without horizontal scrolling',
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
+    await theme('Mobile recovery', true);
     await screenshot('mobile-recovered');
 
     step = 'withdraw audio consent';
@@ -404,6 +420,7 @@ function verifyReceipts(records) {
     check('Every Brand DNA citation is verbatim and both modes provide evidence',
       [1, 2].every(turn => sources.some(item => item.turn === turn)) && sources.every(item =>
         !!item.text && [speech, typed][item.turn - 1]?.includes(item.text)));
+    await theme('Mobile Brand DNA', false);
     await screenshot('mobile-dna');
     step = 'verify protocol, fiction-only evidence and synthetic receipts';
     assert.ok(observed > 0 && observed === replies.length, 'Every Ava API response must be inspected');
@@ -444,9 +461,7 @@ function verifyReceipts(records) {
     });
     await page.goto(await invitation(), { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: /^Get started/ }).click();
-    await page.getByPlaceholder('Your name', { exact: true }).fill('Fictional Morrow Skin');
-    await page.getByPlaceholder('you@example.com').fill('morrow-' + randomUUID() + '@example.invalid');
-    await page.getByRole('button', { name: /Write with Ava/ }).click();
+    await click('start');
     await open();
     await ui('semantic-consent').check();
     await ui('audio-consent').check();
@@ -492,6 +507,14 @@ function verifyReceipts(records) {
     check('Reload restores the saved voice answer without hands-free permission or fresh capture',
       await noCapture() && hands.uploads === 1 && !hands.errors &&
       await ui('consultation').getAttribute('data-hands-free') === 'false');
+    step = 'exit and resume without an old status form';
+    await click('exit');
+    await ui('start').waitFor();
+    check('Exit preserves one resume path', (await ui('start').innerText()).includes('Resume with Ava'));
+    await click('start');
+    await open();
+    await persisted(speech);
+    check('Explicit resume retains transcript without recording', await noCapture() && !await page.locator('.client-assets').count());
     report.passed = true;
   } catch (error) {
     // Never include exception text, request headers, invitation URL or the browser trace.

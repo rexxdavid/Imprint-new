@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { qaEnabled } from "../src/lib/ava-gate";
+import { AVA_AUDIO_SCOPE, audioGranted, qaEnabled } from "../src/lib/ava-gate";
 
 const db = "postgresql://fake:synthetic@imprint-qa-db:5432/imprint_qa";
 const approved = {
@@ -32,15 +32,29 @@ test("wrong client, credentials namespace and URL overrides cannot pass either g
   assert.equal(qaEnabled({...approved,IMPRINT_DATABASE_URL:"postgresql://other/client"}),false);
 });
 
-test("synthetic CI requires both fixture keys, exact disposable bindings and explicit gates", () => {
+test("synthetic CI requires the shared OpenRouter fixture key, exact disposable bindings and explicit gates", () => {
   const url = "postgresql://ava:synthetic@127.0.0.1:5432/ava_qa";
   const ci = {...approved, DATABASE_URL:url, DATABASE_URL_UNPOOLED:url, GITHUB_ACTIONS:"true",
     IMPRINT_AVA_QA:"1", IMPRINT_ACCEPTANCE_SYNTHETIC:"1",
-    IMPRINT_OPENROUTER_API_KEY:"e441-fixture-only", IMPRINT_OPENAI_API_KEY:"e441-fixture-only" };
+    IMPRINT_OPENROUTER_API_KEY:"e441-fixture-only" };
   assert.ok(qaEnabled(ci));
   for (const key of ["GITHUB_ACTIONS","IMPRINT_AVA_QA","IMPRINT_ACCEPTANCE_SYNTHETIC",
-    "IMPRINT_OPENROUTER_API_KEY","IMPRINT_OPENAI_API_KEY"]) {
+    "IMPRINT_OPENROUTER_API_KEY"]) {
     assert.equal(qaEnabled({...ci,[key]:undefined}),false,key);
   }
   assert.equal(qaEnabled({...ci,DATABASE_URL:db}),false);
+  assert.equal(qaEnabled({...ci,IMPRINT_OPENROUTER_API_KEY:"wrong-fixture"}),false);
+  assert.equal(qaEnabled({...approved,IMPRINT_OPENROUTER_API_KEY:"e441-fixture-only"}),false);
+});
+
+test("audio requires the latest recorded consent to cover this gateway explicitly", () => {
+  const old = { semantic:true, audio:true };
+  const current = { ...old, audioScope:"openrouter-realtime-v1" };
+  assert.equal(AVA_AUDIO_SCOPE, current.audioScope);
+  assert.ok(audioGranted(true, [old,current]));
+  assert.equal(audioGranted(false, [current]),false);
+  for (const audit of [null, {}, [], [old], [current,old], [{ ...current, audioScope:"direct" }],
+    [current,{ ...current, audio:false }], [current,{ ...current, semantic:false }]]) {
+    assert.equal(audioGranted(true,audit),false);
+  }
 });

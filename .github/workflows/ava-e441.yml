@@ -1,4 +1,4 @@
-name: Ava consultation acceptance E441
+name: Ava consultation acceptance E443
 on:
   push:
     branches: [qa/ava-conversation-e441]
@@ -53,7 +53,6 @@ jobs:
           IMPRINT_OPENROUTER_MODELS: openai/gpt-6.2-sol
           IMPRINT_OPENROUTER_RETENTION: approved_safety_retention
           IMPRINT_OPENROUTER_API_KEY: e441-fixture-only
-          IMPRINT_OPENAI_API_KEY: e441-fixture-only
           PLAYWRIGHT_MODULE: /tmp/e441-browser/node_modules/playwright
         run: |
           set -eu
@@ -73,7 +72,7 @@ jobs:
             node <<'NODE'
             const sharp = require("sharp");
             (async () => {
-              for (const name of ["speaking","mobile-dna"]) {
+              for (const name of ["entry","speaking","mobile-dna","mixed-transcript","consent"]) {
                 const bytes = await sharp("evidence/browser-"+name+".png").resize({width:920,withoutEnlargement:true}).jpeg({quality:83}).toBuffer();
                 const digest = require("node:crypto").createHash("sha256").update(bytes).digest("hex");
                 console.log("E441 capture",name,digest,bytes.length);
@@ -109,7 +108,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_client_release.py'
       - run: npm ci --onnxruntime-node-install-cuda=skip
       - run: cd scripts/ava-e440 && python3 -I -B test_host.py && node --test *.test.mjs
-      - run: node --test scripts/ava-e441/meter.test.cjs
+      - run: node --test scripts/ava-e441/*.test.cjs
       - run: npm test
       - run: npx tsc --noEmit
   speech-fixture:
@@ -123,3 +122,130 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq espeak-ng
           python3 -I scripts/ava-e441/fixture.py
+
+  candidate-upgrade:
+    name: Production image and disposable 016 to 017 upgrade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build the unmodified production Dockerfile locally
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          docker build -f deploy/Dockerfile -t "ava-upgrade:$GITHUB_SHA" .
+          docker image inspect --format '{{.Id}}' "ava-upgrade:$GITHUB_SHA"
+      # Fetch the previously released migration set only AFTER the image build.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ea5d460d592e4ce2397b8c415b8bf5e5ed9a62a0
+          path: baseline-016
+          sparse-checkout: |
+            /migrations/
+            /scripts/migrate.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Rehearse the ledger upgrade and resume a fictional legacy interview
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ava-upgrade:$GITHUB_SHA"
+          delta=017_ava_consultations.sql
+          cmp baseline-016/scripts/migrate.mjs scripts/migrate.mjs
+          diff -qr --exclude="$delta" baseline-016/migrations migrations
+          test -f "migrations/$delta"
+          test ! -e "baseline-016/migrations/$delta"
+          test "$(find baseline-016/migrations -type f -name '*.sql' | wc -l)" -eq 16
+          test "$(find migrations -type f -name '*.sql' | wc -l)" -eq 17
+          # No published ports. Application and migrator have no external route.
+          docker network create --internal ava-upgrade-net >/dev/null
+          POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          export POSTGRES_PASSWORD
+          export DATABASE_URL="postgresql://ava:$POSTGRES_PASSWORD@ava-upgrade-db:5432/ava_qa"
+          export DATABASE_URL_UNPOOLED="$DATABASE_URL"
+          docker run -d --name ava-upgrade-db --network ava-upgrade-net \
+            --tmpfs /var/lib/postgresql/data:rw,size=512m \
+            -e POSTGRES_USER=ava -e POSTGRES_PASSWORD -e POSTGRES_DB=ava_qa postgres:16
+          ready() { docker exec ava-upgrade-db pg_isready -q -h 127.0.0.1 -U ava -d ava_qa; }
+          for attempt in {1..60}; do ready && break; sleep 1; done
+          ready
+          sql() { docker exec -i ava-upgrade-db psql -X -qAt -v ON_ERROR_STOP=1 -U ava -d ava_qa "$@"; }
+          args=(--network ava-upgrade-net -e DATABASE_URL -e DATABASE_URL_UNPOOLED)
+          migrate() { docker run --rm "${args[@]}" "$@" "$image" node scripts/migrate.mjs; }
+          migrate --mount "type=bind,src=$PWD/baseline-016/migrations,dst=/app/migrations,readonly"
+          sql -c 'SELECT name FROM schema_migrations ORDER BY name' > "$RUNNER_TEMP/before.txt"
+          diff -u <(cd baseline-016/migrations && printf '%s\n' *.sql) "$RUNNER_TEMP/before.txt"
+          sql <<'SQL'
+          BEGIN;
+          INSERT INTO links(id,code,label) VALUES ('fixture-link','morrow16','Fictional legacy invitation');
+          INSERT INTO sessions(id,link_id,resume_token_hash,respondent_name,respondent_email,phase)
+          VALUES ('fixture-session','fixture-link',encode(sha256(convert_to(repeat('a',64),'UTF8')),'hex'),
+                  'Fictional Morrow','morrow@example.invalid','question');
+          INSERT INTO answers(id,session_id,question_id,answer,source)
+          VALUES ('fixture-answer','fixture-session',1,'We are preparing to launch Morrow Skin.','typed');
+          INSERT INTO discovery_assessment_groups(session_id,evidence_key,group_no,payload)
+          VALUES ('fixture-session','fixture-evidence',1,'{"stage":"pre-launch"}');
+          COMMIT;
+          SQL
+          test "$(sql -c 'SELECT count(*) FROM links WHERE claimed_at IS NOT NULL')" = 1
+          test "$(sql -c 'SELECT count(*) FROM answer_revisions')" = 1
+          snapshot() {
+            sql -c "TABLE links; TABLE sessions; TABLE answers; TABLE answer_revisions; TABLE discovery_assessment_groups;
+              SELECT * FROM schema_migrations WHERE name <> '$delta' ORDER BY name;" | sha256sum
+          }
+          before="$(snapshot)"
+          for pass in 1 2; do
+            applied="$(migrate)"
+            if [[ "$pass" = 1 ]]; then
+              test "$applied" = "migrate: applied $delta"
+            else
+              test -z "$applied"
+            fi
+            sql -c 'SELECT name FROM schema_migrations ORDER BY name' > "$RUNNER_TEMP/after.txt"
+            diff -u <(cd migrations && printf '%s\n' *.sql) "$RUNNER_TEMP/after.txt"
+            test "$(snapshot)" = "$before"
+            test "$(sql -c 'SELECT (SELECT count(*) FROM ava_consultations) + (SELECT count(*) FROM ava_receipts)')" = 0
+            stamp="$(sql -c "SELECT applied_at FROM schema_migrations WHERE name='$delta'")"
+            if [[ "$pass" = 1 ]]; then first="$stamp"; else test "$first" = "$stamp"; fi
+            echo "Pass $pass verified all 17 ledger entries, unchanged legacy records and no automatic enrollment"
+          done
+          docker run -d --name ava-upgrade-app "${args[@]}" --cap-drop ALL --security-opt no-new-privileges "$image"
+          docker exec -i ava-upgrade-app node --input-type=module - <<'NODE'
+          import assert from 'node:assert/strict';
+          import {setTimeout as delay} from 'node:timers/promises';
+          const request = (path, headers = {}) => fetch('http://127.0.0.1:3000' + path,
+            { headers, signal: AbortSignal.timeout(4000), redirect:'error' });
+          let ready = false;
+          for (let attempt = 0; attempt < 40; attempt++) {
+            const response = await request('/').catch(() => null);
+            if (response?.status === 200) { ready = true; break; }
+            await delay(1000);
+          }
+          assert.ok(ready, 'Production application did not start');
+          const current = '/api/sessions/current';
+          const headers = {authorization:'Bearer ' + 'a'.repeat(64)};
+          assert.equal((await request(current)).status, 401);
+          const response = await request(current, headers);
+          assert.equal(response.status, 200);
+          const {view} = await response.json();
+          assert.equal(view.id, 'fixture-session');
+          assert.equal(view.respondentName, 'Fictional Morrow');
+          assert.equal(view.linkLabel, 'Fictional legacy invitation');
+          assert.equal(view.semanticConsent, false);
+          assert.equal(view.semanticAvailable, false);
+          assert.ok(!view.avaAvailable);
+          assert.equal((await request(current + '/ava', headers)).status, 404);
+          console.log('HTTP ready, legacy resume verified, unauthorized access refused, AI disabled');
+          NODE
+          test "$(snapshot)" = "$before"
+      - name: Remove disposable containers and isolated bridge
+        if: always()
+        shell: bash
+        run: |
+          docker rm -fv ava-upgrade-app ava-upgrade-db >/dev/null 2>&1 || true
+          docker network rm ava-upgrade-net >/dev/null 2>&1 || true
