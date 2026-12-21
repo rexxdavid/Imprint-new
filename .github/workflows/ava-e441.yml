@@ -1,4 +1,4 @@
-name: Ava consultation acceptance E447
+name: Ava consultation acceptance E448
 on:
   push:
     branches: [qa/ava-conversation-e441]
@@ -125,6 +125,30 @@ jobs:
           sudo apt-get install -y -qq espeak-ng
           python3 -I scripts/ava-e441/fixture.py
           python3 -I scripts/ava-e441/phrases448.py
+
+  nigerian-speech:
+    name: Generate synthetic Nigerian English challenge
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 12
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      HF_HUB_DISABLE_XET: '1'
+      HF_HUB_DOWNLOAD_TIMEOUT: '75'
+      TORCH_FORCE_WEIGHTS_ONLY_LOAD: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ava-e441
+      - name: Synthesize six fixed sentences with a CPU model
+        run: |
+          python3 -m venv /tmp/ng-speech
+          /tmp/ng-speech/bin/pip -q install --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu torch==2.8.0
+          /tmp/ng-speech/bin/pip -q install --only-binary=:all: transformers==4.57.3 sentencepiece==0.2.1
+          /tmp/ng-speech/bin/python -I scripts/ava-e441/nigeria448.py
 
   candidate-upgrade:
     name: Production image and disposable 016 to 017 upgrade
