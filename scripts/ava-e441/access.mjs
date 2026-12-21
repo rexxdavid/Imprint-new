@@ -3,7 +3,7 @@
 // https://openrouter.ai/docs/guides/overview/multimodal/realtime
 const env = process.env;
 const model = 'openai/gpt-realtime-2.1';
-const route = { only: ['OpenAI'], order: ['OpenAI'], allow_fallbacks: false };
+const route = { only: ['azure'], order: ['azure'], allow_fallbacks: false };
 const endpoint = 'wss://openrouter.ai/api/alpha/realtime?model=' + model +
   '&provider=' + encodeURIComponent(JSON.stringify(route));
 const pcm = { type: 'audio/pcm', rate: 24000 };
@@ -16,8 +16,8 @@ const update = JSON.stringify({ type: 'session.update', session: {
 } });
 const catalogueOnly = process.argv.length === 3 && process.argv[2] === '--catalog-only';
 const receipt = {
-  check: 'E444 OpenRouter QA voice access', scope: catalogueOnly ? 'Catalog only' : 'Session configuration only',
-  model, voice: 'marin', route: 'OpenAI only', status: 'blocked',
+  check: 'E447 OpenRouter QA voice access', scope: catalogueOnly ? 'Catalog only' : 'Session configuration only',
+  model, voice: 'marin', route: 'Azure only', status: 'blocked',
   catalogHttp: null, listed: null, openaiListed: null, upgradeHttp: null, opened: false,
   transportCode: null, node: process.versions.node, undici: process.versions.undici ?? null,
   keyReads: 0, keyGuardVerified: false, connections: 0, sessionCreated: false,
@@ -140,9 +140,9 @@ async function discover(headers) {
   receipt.endpointCount = slugs.length;
   receipt.openaiListed = slugs.includes('openai');
   receipt.openaiVariant = slugs.some(s => s.startsWith('openai/'));
-  receipt.azureListed = slugs.some(s => s === 'azure' || s.startsWith('azure/'));
+  receipt.azureListed = slugs.includes('azure');
   if (!slugs.length) return 'catalog_no_routes';
-  if (!receipt.openaiListed) return receipt.openaiVariant ? 'catalog_variant_only' : 'catalog_openai_unavailable';
+  if (!receipt.azureListed) return 'catalog_azure_unavailable';
 }
 
 // Listen only in this short-lived probe after the two HTTP reads have ended.
@@ -189,7 +189,7 @@ function connect(headers) {
         return finish(known.includes(frame.error?.code) ? frame.error.code : 'configuration_rejected');
       }
       const session = frame.session;
-      if (![frame.provider, session?.provider].every(value => value == null || value === 'OpenAI' || value === 'openai'))
+      if (![frame.provider, frame.provider_slug, session?.provider, session?.provider_slug].every(value => value == null || value === 'Azure' || value === 'azure'))
         return finish('provider_mismatch');
       if (typeof session?.model !== 'string' ||
           !/^(?:openai\/)?gpt-realtime-2\.1(?:-\d{4}-\d{2}-\d{2})?$/.test(session.model))

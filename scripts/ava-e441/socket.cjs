@@ -10,7 +10,7 @@ if (env.GITHUB_ACTIONS !== 'true' || env.IMPRINT_ACCEPTANCE_SYNTHETIC !== '1' ||
 }
 
 const model = 'gpt-realtime-2.1';
-const routing = encodeURIComponent(JSON.stringify({ only: ['OpenAI'], order: ['OpenAI'], allow_fallbacks: false }));
+const routing = encodeURIComponent(JSON.stringify({ only: ['azure'], order: ['azure'], allow_fallbacks: false }));
 const frame = Buffer.alloc(4800); // 100 ms, 24 kHz signed PCM16 mono
 for (let i = 0; i < 2400; ++i) {
   frame.writeInt16LE(Math.round(7600 * Math.sin(2 * Math.PI * 660 * i / 24000)), i * 2);
@@ -31,7 +31,7 @@ globalThis.WebSocket = class SyntheticSocket {
     queueMicrotask(() => {
       if (this.phase !== 'connecting') return;
       this.phase = 'configure';
-      this.emit('session.created', { session: { model } });
+      this.emit('session.created', { provider: 'Azure', session: { model } });
     });
   }
 

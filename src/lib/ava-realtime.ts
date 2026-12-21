@@ -1,7 +1,11 @@
 import { approvedQaRuntime } from "./ava-runtime";
 // Server only. The route grants consent, session access and a spend reservation before calling.
 const MODEL = "openai/gpt-realtime-2.1";
-const ROUTING = { only: ["OpenAI"], order: ["OpenAI"], allow_fallbacks: false };
+// E447 approves Azure only for native QA speech. Transcription remains
+// independently pinned to OpenAI. Never infer the serving host from the model.
+const SPEECH_PROVIDER = "azure";
+const STT_PROVIDER = "OpenAI";
+const ROUTING = { only: [SPEECH_PROVIDER], order: [SPEECH_PROVIDER], allow_fallbacks: false };
 const ENDPOINT = `wss://openrouter.ai/api/alpha/realtime?model=${MODEL}&provider=${encodeURIComponent(JSON.stringify(ROUTING))}`;
 const VOICE = "marin";
 const TRANSCRIBE = "openai/gpt-transcribe";
@@ -88,7 +92,13 @@ function reportedCost(raw: unknown) {
   return raw;
 }
 
-function verifyProvider(value: unknown) {
+function speechProvider(value: unknown) {
+  if (value == null) return null;
+  check(value === "Azure" || value === SPEECH_PROVIDER);
+  return "Azure" as const;
+}
+
+function sttProvider(value: unknown) {
   if (value == null) return null;
   check(value === "OpenAI" || value === "openai");
   return "OpenAI" as const;
@@ -102,7 +112,7 @@ async function transcribe(wav: Buffer, size: number, key: string, signal: AbortS
     body: JSON.stringify({
       model: TRANSCRIBE,
       input_audio: { format: "wav", data: encodeWave(wav, size) },
-      provider: { only: ROUTING.only, order: ROUTING.order, data_collection: "deny" },
+      provider: { only: [STT_PROVIDER], order: [STT_PROVIDER], data_collection: "deny" },
     }),
   });
   check(response.ok && response.body);
@@ -122,7 +132,7 @@ async function transcribe(wav: Buffer, size: number, key: string, signal: AbortS
   signal.throwIfAborted();
   const body = object(JSON.parse(data.toString("utf8", 0, used)));
   check(!body.error && (body.model == null || body.model === TRANSCRIBE || body.model === "gpt-transcribe"));
-  const transcriptionProvider = verifyProvider(body.provider);
+  const transcriptionProvider = sttProvider(body.provider);
   const transcript = content(body.text, 1200);
   check(!transcript.includes(key) && !/sk-(?:or-v1|proj)-[\w-]+/i.test(transcript));
   const usage = object(body.usage ?? {});
@@ -133,7 +143,8 @@ async function transcribe(wav: Buffer, size: number, key: string, signal: AbortS
     Math.ceil(Math.max(transcriptionSeconds, size / SECOND)) * 0.000075);
   check(transcriptionEstimatedUsd <= 0.002);
   return { transcript, usage: {
-    transcriptionModel: TRANSCRIBE, transcriptionProvider, transcriptionSeconds, transcriptionCostUsd,
+    transcriptionModel: TRANSCRIBE, transcriptionRequestedProvider: STT_PROVIDER, transcriptionProvider,
+    transcriptionSeconds, transcriptionCostUsd,
     transcriptionEstimatedUsd, transcriptionTokens: usage.total_tokens == null ? null : tokens(usage.total_tokens),
     transcriptionInputTokens: usage.input_tokens == null ? null : tokens(usage.input_tokens),
     transcriptionOutputTokens: usage.output_tokens == null ? null : tokens(usage.output_tokens),
@@ -181,7 +192,8 @@ function measure(raw: unknown, asr: Transcription) {
 
 export type RealtimeUsage = ReturnType<typeof measure> & {
   provider: "openrouter"; model: typeof MODEL; voice: "marin"; responseId: string;
-  transport: "realtime-alpha"; upstreamModel: string; upstreamProvider: "OpenAI" | null;
+  transport: "realtime-alpha"; upstreamModel: string;
+  requestedProvider: typeof SPEECH_PROVIDER; upstreamProvider: "Azure" | null;
   matchedScript: boolean; latencyMs: number;
 };
 
@@ -219,7 +231,7 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
     let finished = false;
     let model = "", transcript = "", script = "", responseId = "", reply = "";
     let asr: Transcription | undefined;
-    let upstreamProvider: "OpenAI" | null = null;
+    let upstreamProvider: "Azure" | null = null;
     const wav = Buffer.alloc(44 + MAX_BYTES);
     const stopped = new AbortController();
     let inputBytes = 0, outputBytes = 0, textChars = 0;
@@ -264,8 +276,11 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
     async function receive(event: Fields) {
       if (finished) return;
       const detail = object(event.session ?? event.response ?? {});
-      upstreamProvider = verifyProvider(event.provider) ?? upstreamProvider;
-      upstreamProvider = verifyProvider(detail.provider) ?? upstreamProvider;
+      // Keep requested routing separate from optional per-event evidence.
+      // Check every disclosed value, including conflicting or late reports.
+      for (const reported of [event.provider, event.provider_slug, detail.provider, detail.provider_slug]) {
+        upstreamProvider = speechProvider(reported) ?? upstreamProvider;
+      }
       if (detail.model != null) verifySession(detail);
       switch (event.type) {
         case "error":
@@ -341,7 +356,7 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
           check(phase === "reply" && response.id === responseId && response.status === "completed" && outputBytes && reply && asr);
           return finish({ transcript, reply, usage: {
             provider: "openrouter", model: MODEL, voice: VOICE, responseId,
-            transport: "realtime-alpha", upstreamModel: model, upstreamProvider,
+            transport: "realtime-alpha", requestedProvider: SPEECH_PROVIDER, upstreamModel: model, upstreamProvider,
             matchedScript: normalize(script) === normalize(reply), latencyMs: Date.now() - start,
             ...measure(response.usage, asr),
           } });

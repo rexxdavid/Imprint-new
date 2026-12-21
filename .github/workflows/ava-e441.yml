@@ -1,4 +1,4 @@
-name: Ava consultation acceptance E446
+name: Ava consultation acceptance E447
 on:
   push:
     branches: [qa/ava-conversation-e441]
@@ -107,7 +107,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_qa_automation.py'
           python3 -m unittest discover -s tests -p 'test_client_release.py'
       - run: npm ci --onnxruntime-node-install-cuda=skip
-      - run: cd scripts/ava-e440 && python3 -I -B test_host.py && node --test *.test.mjs
+      - run: cd scripts/ava-e440 && bash run.sh --verify-only && python3 -I -B test_host.py && node --test *.test.mjs
       - run: node --test scripts/ava-e441/*.test.cjs
       - run: python3 -I -B scripts/ava-e441/test_launcher.py
       - run: npm test

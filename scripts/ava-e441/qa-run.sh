@@ -1,10 +1,10 @@
 #!/bin/bash
-# E444. Run as a checksum-verified script on the existing QA host only.
+# E447. Run as a checksum-verified script on the existing QA host only.
 set -euo pipefail
 export PATH=/usr/bin:/bin
 umask 077
 [[ $EUID == 0 && $# == 0 ]] || exit 2
-cd "$(mktemp -d /root/imprint-ava-e444.XXXXXXXX)"
+cd "$(mktemp -d /root/imprint-ava-e447.XXXXXXXX)"
 id="$(docker inspect --type container --format '{{.Id}}' imprint-qa-app)"
 [[ "$id" =~ ^[a-f0-9]{64}$ ]] || exit 2
 qa=(docker exec -u node -w /app)
@@ -17,11 +17,11 @@ else
   curl -qfsS --proto '=https' --connect-timeout 10 --max-time 30 --max-filesize 16384 \
     'https://raw.githubusercontent.com/rexxdavid/Imprint-new/qa/ava-conversation-e441/scripts/ava-e441/access.mjs' -o access.mjs
 fi
-echo '306da72af6efa0286c6680fdc922f21311d496d36a4f4d4f2d01a7516ec4fbac  access.mjs' | sha256sum --check --strict
+echo 'b9a0664f887b899ffb5ed8be15d1ee6791d64bcdf78b5d9121563ff2ef7bce3e  access.mjs' | sha256sum --check --strict
 suite=0
 if "${qa[@]}" "$id" test -f scripts/ava-e441/live.mjs; then
   "${qa[@]}" "$id" cat scripts/ava-e441/live.mjs >suite.mjs
-  echo '4218e8f6923ea94496997026a5df71be799b0d64199b114321d5a75b073d5d68  suite.mjs' | sha256sum --check --strict
+  echo '45039bb5b453b1f556ffd924eae6616b231168ae314914f09fd5ae82697d50fc  suite.mjs' | sha256sum --check --strict
   suite=1
 fi
 rc=0
@@ -31,7 +31,7 @@ cat access.json
 sha256sum "$PWD/access.json"
 [[ "$rc" == 0 ]] || exit "$rc"
 if [[ "$suite" != 1 ]]; then
-  echo 'Access check only. E444 is not installed. No interviews started.'
+  echo 'Access check only. E447 is not installed. No interviews started.'
   exit 3
 fi
 [[ "$(docker inspect --type container --format '{{.Id}}' imprint-qa-app)" == "$id" ]] || exit 2

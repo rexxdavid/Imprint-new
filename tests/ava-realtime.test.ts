@@ -40,7 +40,7 @@ function fixture(t: TestContext) {
       assert.deepEqual([...endpoint.searchParams.keys()], ["model", "provider"]);
       assert.equal(endpoint.searchParams.get("model"), "openai/gpt-realtime-2.1");
       assert.deepEqual(JSON.parse(endpoint.searchParams.get("provider")!), {
-        order: ["OpenAI"], only: ["OpenAI"], allow_fallbacks: false,
+        order: ["azure"], only: ["azure"], allow_fallbacks: false,
       });
       assert.equal(new Headers(init.headers).get("Authorization"), "Bearer fictional");
       socket = this;
@@ -142,7 +142,10 @@ test("native audio remains in the supervised turn, with a measured Marin respons
   assert.equal(r.usage.provider, "openrouter");
   assert.equal(r.usage.transport, "realtime-alpha");
   assert.equal(r.usage.upstreamModel, model);
+  assert.equal(r.usage.requestedProvider, "azure");
   assert.equal(r.usage.upstreamProvider, null);
+  assert.equal(r.usage.transcriptionRequestedProvider, "OpenAI");
+  assert.equal(r.usage.transcriptionProvider, null);
   assert.equal(r.usage.transcriptionModel, "openai/gpt-transcribe");
   assert.equal(r.usage.transcriptionCostUsd, 0.000075);
   assert.equal(r.usage.responseId, "r1");
@@ -152,6 +155,41 @@ test("native audio remains in the supervised turn, with a measured Marin respons
   assert.equal(r.usage.transcriptionTokens, null);
   assert.equal(r.usage.cachedTokens, 4);
   assert.equal(r.usage.estimatedUsd, (7 * 32 + 9 * 4 + 4 * 0.4 + 20 * 64 + 2 * 24) / 1e6 + 0.0045 / 60);
+});
+
+test("the Azure speech route and OpenAI transcription have independent provider evidence", async t => {
+  const f = fixture(t);
+  const result = f.start();
+  await f.respond({ ...transcript, provider: "OpenAI" });
+  f.speak();
+  f.emit({ ...done, response: { ...done.response, provider: "Azure", provider_slug: "azure" } });
+  const { usage } = await result;
+  assert.equal(usage.requestedProvider, "azure");
+  assert.equal(usage.upstreamProvider, "Azure");
+  assert.equal(usage.transcriptionRequestedProvider, "OpenAI");
+  assert.equal(usage.transcriptionProvider, "OpenAI");
+});
+
+test("a conflicting speech provider stops before microphone data leaves the socket", async t => {
+  const f = fixture(t);
+  const result = f.start();
+  f.emit({ type: "session.created", provider: "azure", session: { model, provider: "OpenAI" } });
+  await assert.rejects(result, /invalid_realtime_event/);
+  assert.equal(f.sent().length, 0);
+  assert.equal(f.posted.length, 0);
+  assert.ok(f.closed());
+});
+
+test("a late fallback cannot be recorded as a successful Azure turn", async t => {
+  const f = fixture(t);
+  const result = f.start();
+  await f.respond();
+  f.speak();
+  f.emit({ ...done, provider: "Azure", response: { ...done.response, provider_slug: "openai" } });
+  await assert.rejects(result, /invalid_realtime_event/);
+  assert.equal(f.posted.length, 1);
+  assert.equal(f.sent().filter(event => event.type === "response.create").length, 1);
+  assert.ok(f.closed());
 });
 
 test("spoken drift and separately reported transcription tokens stay visible", async t => {
@@ -195,7 +233,7 @@ test("unsafe model, voice, VAD or token cap fails before upload", async t => {
     const pending = f.start();
     const session = f.open();
     if (field === "transcript") session.audio.input.transcription = { model: "gpt-transcribe" };
-    if (field === "unexpected-provider") session.provider = "Azure";
+    if (field === "unexpected-provider") session.provider = "OpenAI";
     if (field === "voice") session.audio.output.voice = "other";
     if (field === "vad") session.audio.input.turn_detection = {};
     if (field === "cap") session.max_output_tokens = "inf";

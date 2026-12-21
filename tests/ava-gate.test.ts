@@ -49,11 +49,11 @@ test("synthetic CI requires the shared OpenRouter fixture key, exact disposable 
 
 test("audio requires the latest recorded consent to cover this gateway explicitly", () => {
   const old = { semantic:true, audio:true };
-  const current = { ...old, audioScope:"openrouter-realtime-v1" };
+  const current = { ...old, audioScope:"openrouter-azure-realtime-v1" };
   assert.equal(AVA_AUDIO_SCOPE, current.audioScope);
   assert.ok(audioGranted(true, [old,current]));
   assert.equal(audioGranted(false, [current]),false);
-  for (const audit of [null, {}, [], [old], [current,old], [{ ...current, audioScope:"direct" }],
+  for (const audit of [null, {}, [], [{ ...current, audioScope:"openrouter-realtime-v1" }], [old], [current,old], [{ ...current, audioScope:"direct" }],
     [current,{ ...current, audio:false }], [current,{ ...current, semantic:false }]]) {
     assert.equal(audioGranted(true,audit),false);
   }

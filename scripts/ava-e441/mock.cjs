@@ -45,13 +45,16 @@ globalThis.fetch = async (resource, init) => {
     const wav = Buffer.from(request.input_audio.data, 'base64');
     const policy = request.provider;
     if (request.model !== 'openai/gpt-transcribe' || request.input_audio.format !== 'wav' ||
-        policy.data_collection !== 'deny' || policy.only.length !== 1 || policy.only[0] !== 'OpenAI' ||
+        policy.data_collection !== 'deny' || !isDeepStrictEqual(policy.only,['OpenAI']) ||
+        !isDeepStrictEqual(policy.order,['OpenAI']) ||
         wav.length < 4844 || wav.length > 1200044 || wav.toString('ascii', 0, 4) !== 'RIFF' ||
         wav.readUInt32LE(24) !== 24000 || wav.readUInt32LE(40) !== wav.length - 44) {
       throw Error('Unexpected acceptance transcription request');
     }
     await new Promise(r => setTimeout(r, 300));
     const seconds = (wav.length - 44) / 48000;
+    // Deliberately omit provider metadata. The requested route is known but
+    // the receipt must leave the observed transcription provider empty.
     return Response.json({text:'Morrow Skin is a pre-launch skincare brand in Lagos.',
       usage:{seconds,cost:seconds * 0.000075}});
   }
@@ -60,6 +63,9 @@ globalThis.fetch = async (resource, init) => {
     throw Error('external fetch blocked');
   }
   const request = JSON.parse(init?.body || await resource.text());
+  if (!isDeepStrictEqual(request.provider?.only,['OpenAI']) || request.provider.allow_fallbacks !== false) {
+    throw Error('Text and file review must stay on the OpenAI route');
+  }
   const parts = request.messages[1].content;
   if (Array.isArray(parts)) {
     const image = parts[1]?.image_url;
@@ -136,7 +142,11 @@ globalThis.fetch = async (resource, init) => {
   if (hasNewAnswer && focus==='brand' && /in Ibadan/.test(answer)) updates.push({field:'launch',status:'confirmed',quote:'in Ibadan'});
   const fields = new Set(coverage.filter(x=>x.status!=='missing').map(x=>x.field));
   for (const u of updates) fields.add(u.field);
+  if (fields.has('values')) { fields.add('personality'); fields.add('feeling'); }
   const options = Object.entries(questions).filter(([key])=>!fields.has(key)).map(([field,question])=>({field,question}));
+  if (!fields.has('values') && ['brand','offer','audience','need','difference','price','channels','launch'].every(key=>fields.has(key))) {
+    options.sort((a,b) => Number(b.field === 'values') - Number(a.field === 'values'));
+  }
   const b2b = turns.some(t=>/Parcel Relay/.test(t.answer));
   if (/We already run three shops/.test(answer) && hasNewAnswer) {
     updates.splice(0,updates.length,{field:'brand',status:'contradiction',quote:answer});
@@ -167,7 +177,10 @@ globalThis.fetch = async (resource, init) => {
     {title:'Positioning',proposal:'Explore a short skincare routine for shift workers with sensitive skin.',fields:['audience','offer']},
     {title:'Customer promise',proposal:'Test whether numbered steps on the bottles make the order clear at a glance.',fields:['difference','need']},
   ] : [{title:'Positioning',proposal:'Explore a simpler skincare routine as the starting point.',fields:available('audience')?['brand','audience']:['brand']}];
-  const content = JSON.stringify({updates,questions:finish?[]:options.slice(0,3),strategy:finish?strategy:[]});
+  // The two long regression scenarios include uncertainty and naming scope.
+  // Supply the grounded draft with the last answer, without a filler turn.
+  const wrap = finish || (fields.has('values') && fields.has('competitors') && fields.has('naming'));
+  const content = JSON.stringify({updates,questions:wrap?[]:options.slice(0,3),strategy:wrap?strategy:[]});
   return Response.json({model:answer==='Fixture simulate fallback.'?'local/rules':request.model,provider:'OpenAI',
     usage:{prompt_tokens:21,completion_tokens:22,cost:0.001},
     choices:[{finish_reason:'stop',message:{content}}]});

@@ -125,7 +125,7 @@ async function create(link) {
   };
   const raw = (body, headers) => http(ava, { token, body, headers });
   const post = async (body, status, error) => expect(await raw(body), status, error).state;
-  const consent = (revision, semantic, audio) => post({ action: 'consent', revision, semantic, audio, ...(audio ? { audioScope: 'openrouter-realtime-v1' } : {}) });
+  const consent = (revision, semantic, audio) => post({ action: 'consent', revision, semantic, audio, ...(audio ? { audioScope: 'openrouter-azure-realtime-v1' } : {}) });
   const mode = (revision, mode) => post({ action: 'mode', revision, mode });
   const legacy = async consent => {
     const { view } = expect(await http(current + '/semantic-consent', { token, body: { consent } }));
@@ -203,7 +203,7 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
       expect(await gate.raw(answer(0), { 'sec-fetch-site': 'cross-site' }), 403);
       await gate.post(answer(0), 403, 'consent_required');
       await gate.audio(0, 403, 'audio_consent_required');
-      for (const audioScope of [undefined, 'old-direct-audio']) {
+      for (const audioScope of [undefined, 'old-direct-audio', 'openrouter-realtime-v1']) {
         await gate.post({ action: 'consent', revision: 0, semantic: true, audio: true, audioScope }, 403, 'audio_consent_required');
       }
       check('Prior direct audio consent cannot authorize OpenRouter audio', !(await gate.state()).audio);
@@ -218,7 +218,7 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
       await gate.post(finish(text.revision), 400, 'answer_required');
       await gate.post({ action: 'mode', mode: 'voice', revision: text.revision }, 403, 'audio_consent_required');
       await gate.audio(text.revision, 403, 'audio_consent_required');
-      await gate.post({ action: 'consent', revision: 0, semantic: true, audio: true, audioScope: 'openrouter-realtime-v1' }, 409, 'stale_revision');
+      await gate.post({ action: 'consent', revision: 0, semantic: true, audio: true, audioScope: 'openrouter-azure-realtime-v1' }, 409, 'stale_revision');
       const both = await gate.consent(text.revision, true, true);
       const voice = await gate.mode(both.revision, 'voice');
       await gate.post(answer(voice.revision), 409, 'switch_mode');
@@ -235,7 +235,7 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
       await gate.legacy(false);
       const revoked = await gate.state();
       assert.ok(revoked.revision > renewed.revision && !revoked.semantic && !revoked.audio);
-      const grant = revision => ({ action: 'consent', revision, semantic: true, audio: true, audioScope: 'openrouter-realtime-v1' });
+      const grant = revision => ({ action: 'consent', revision, semantic: true, audio: true, audioScope: 'openrouter-azure-realtime-v1' });
       await gate.post(grant(renewed.revision), 409, 'stale_revision');
       await gate.legacy(true);
       const stale = await gate.state();

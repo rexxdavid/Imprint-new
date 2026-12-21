@@ -34,7 +34,7 @@ async function simulate(options = {}) {
     gets.push({ url, ...init });
     if (gets.length === 2) {
       if (options.catalogError) throw new Error(credential);
-      return Response.json(options.catalog ?? { data: { id: model, endpoints: [{provider_slug:'openai'}] } },
+      return Response.json(options.catalog ?? { data: { id: model, endpoints: [{provider_slug:'azure'}] } },
         { status: options.catalogHttp || 200 });
     }
     if (options.networkError) throw new Error(credential);
@@ -104,11 +104,11 @@ test('exactly one meter read, one model lookup, one authenticated scoped socket 
   assert.deepEqual([...url.searchParams.keys()], ['model', 'provider']);
   assert.equal(url.searchParams.get('model'), model);
   assert.deepEqual(JSON.parse(url.searchParams.get('provider')),
-    { only: ['OpenAI'], order: ['OpenAI'], allow_fallbacks: false });
+    { only: ['azure'], order: ['azure'], allow_fallbacks: false });
   assert.equal(gets[1].url, 'https://openrouter.ai/api/alpha/realtime/models/' + model);
   assert.equal(gets[1].redirect, 'error');
   assert.equal(report.catalogHttp, 200);
-  assert.ok(report.listed && report.openaiListed && report.opened);
+  assert.ok(report.listed && report.azureListed && !report.openaiListed && report.opened);
   for (const req of [...gets, sockets[0]]) {
     assert.ok(!req.url.includes(credential) && !req.body);
     assert.equal(req.headers.Authorization, 'Bearer ' + credential);
@@ -167,6 +167,7 @@ test('wrong provider, model, event order, malformed frames, timeouts and decline
     { created: { type: 'session.updated', session: { model } } },
     { created: { type: 'session.created', session: { model: 'openai/realtime-mini' } } },
     { created: { type: 'session.created', session: { model, provider: 'other' } } },
+    { created: { type:'session.created', provider_slug:'openai',session:{model,provider:'azure'} } },
     { updated: { type: 'session.created', session: { model } } },
     { updated: { type: 'error', error: { code: credential, message: credential } } },
     { rawEvent: credential }, { rawEvent: 'x'.repeat(65537) }, { timeout: true }, { error: true },
@@ -181,7 +182,7 @@ test('wrong provider, model, event order, malformed frames, timeouts and decline
 test('a stable exact model or dated echo is accepted only with matching audio settings', async () => {
   const dated = 'gpt-realtime-2.1-2026-12-01';
   const good = await simulate({
-    created: { type: 'session.created', session: { model: dated, provider: 'openai' } }, modify: s => { s.model = dated; },
+    created: { type: 'session.created', session: { model: dated, provider: 'azure' } }, modify: s => { s.model = dated; },
   });
   assert.equal(good.report.status, 'session_verified');
   for (const modify of [
@@ -192,7 +193,7 @@ test('a stable exact model or dated echo is accepted only with matching audio se
   ]) assert.equal((await simulate({ modify })).report.status, 'blocked');
 });
 
-test('catalog refusal and missing OpenAI route stop without connecting or printing upstream data', async () => {
+test('catalog refusal and missing Azure route stop without connecting or printing upstream data', async () => {
   for (const [options, reason] of [
     [{catalogHttp:403,catalog:{error:{message:'Realtime is not enabled ' + credential}}},'catalog_access_restricted'],
     [{catalogHttp:403,catalog:{message:'region ' + credential}},'catalog_region_restriction'],
@@ -201,7 +202,7 @@ test('catalog refusal and missing OpenAI route stop without connecting or printi
     [{catalogHttp:404,catalog:{message:credential}},'catalog_http_404'],
     [{catalogError:true},'catalog_unavailable'],
     [{catalog:{data:{id:'wrong-model'}}},'catalog_model_missing'],
-    [{catalog:{data:{id:model,endpoints:[{provider_slug:'azure'}]}}},'catalog_openai_unavailable'],
+    [{catalog:{data:{id:model,endpoints:[{provider_slug:'openai'}]}}},'catalog_azure_unavailable'],
     [{catalog:{data:credential.repeat(2000)}},'catalog_oversize'],
   ]) {
     const { report, sockets } = await simulate(options);
@@ -225,9 +226,9 @@ test('HTTP rejection and transport failure are separable without emitting secret
 test('catalog-only never upgrades, distinguishes no route, variant, Azure and missing metadata', async () => {
   for (const [endpoints, reason, variant, azure] of [
     [[], 'catalog_no_routes', false, false],
-    [[{provider_slug:'openai/fast'}], 'catalog_variant_only', true, false],
-    [[{provider_slug:'azure'},{provider_slug:credential}], 'catalog_openai_unavailable', false, true],
-    [[{provider_slug:'openai'}], undefined, false, false],
+    [[{provider_slug:'openai/fast'}], 'catalog_azure_unavailable', true, false],
+    [[{provider_slug:'azure'},{provider_slug:credential}], undefined, false, true],
+    [[{provider_slug:'openai'}], 'catalog_azure_unavailable', false, false],
     [[{}], 'catalog_routes_unknown', undefined, undefined],
   ]) {
     const {report,sockets} = await simulate({runtime:{argv:['node','-','--catalog-only']},catalog:{data:{id:model,endpoints}}});

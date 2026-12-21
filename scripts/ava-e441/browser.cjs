@@ -195,9 +195,11 @@ function verifyReceipts(records) {
   report.receipts = receipts.map(({ revision, mode, outcome, usage, started_at, ended_at }) => ({
     revision, mode, outcome, started_at, ended_at,
     usage: usage.map(({ provider, model, latencyMs, inputTokens, outputTokens, costUSD, voice, estimatedUsd,
-      inputAudio, outputAudio, transcriptionModel, transcriptionSeconds, transcriptionCostUsd, transcriptionTokens, transport, upstreamProvider, matchedScript }) => ({
+      inputAudio, outputAudio, transcriptionModel, transcriptionSeconds, transcriptionCostUsd, transcriptionTokens,
+      transport, requestedProvider, upstreamProvider, transcriptionRequestedProvider, transcriptionProvider, matchedScript }) => ({
       provider, model, latencyMs, inputTokens, outputTokens, costUSD, voice, estimatedUsd,
-      inputAudio, outputAudio, transcriptionModel, transcriptionSeconds, transcriptionCostUsd, transcriptionTokens, transport, upstreamProvider, matchedScript,
+      inputAudio, outputAudio, transcriptionModel, transcriptionSeconds, transcriptionCostUsd, transcriptionTokens,
+      transport, requestedProvider, upstreamProvider, transcriptionRequestedProvider, transcriptionProvider, matchedScript,
     })),
   }));
   const usage = report.receipts.flatMap(item => item.usage);
@@ -207,6 +209,10 @@ function verifyReceipts(records) {
       item.transport === 'realtime-alpha' && item.model === 'openai/gpt-realtime-2.1' &&
       item.transcriptionModel === 'openai/gpt-transcribe').length === 1 &&
     usage.every(item => item.inputTokens > 0 && item.outputTokens > 0 && item.latencyMs >= 0));
+  const voice = usage.find(item => item.transport === 'realtime-alpha');
+  check('The simulated receipt distinguishes requested routes from Azure voice metadata and unreported transcription metadata',
+    voice.requestedProvider === 'azure' && voice.upstreamProvider === 'Azure' &&
+    voice.transcriptionRequestedProvider === 'OpenAI' && voice.transcriptionProvider === null);
   const names = report.protocol.map(event => event.type);
   check('Streaming reply included the simulated input transcript, PCM playback and one completion',
     names.includes('heard') && names.at(-1) === 'done' && names.filter(name => name === 'done').length === 1
@@ -333,8 +339,19 @@ function verifyReceipts(records) {
     await ui('audio-consent').waitFor();
     await inspectScreen('audio-consent');
     check('Audio permission is separate and opt-in', !await ui('audio-consent').isChecked() && await noCapture());
+    const audioDisclosure = await ui('audio-consent').locator('xpath=ancestor::label').innerText();
+    check('Before opt-in, the audio permission names Microsoft Azure, OpenAI and OpenRouter',
+      ['Microsoft Azure','OpenAI','OpenRouter'].every(name => audioDisclosure.includes(name)) &&
+      /transcri/i.test(audioDisclosure) && /voice|speech/i.test(audioDisclosure) && await noCapture());
     await ui('audio-consent').check();
-    await click('save-consent');
+    const [voiceGrant] = await Promise.all([
+      page.waitForRequest(req => req.url() === origin + sessionPath && req.method() === 'POST'),
+      click('save-consent'),
+    ]);
+    const grant = voiceGrant.postDataJSON();
+    check('The browser grants only the versioned Azure audio scope before recording',
+      grant.action === 'consent' && grant.semantic === true && grant.audio === true &&
+      grant.audioScope === 'openrouter-azure-realtime-v1' && await noCapture());
     await mode('voice');
     await ui('preflight').waitFor();
     check('Granting consent does not start the microphone', await noCapture() && report.uploads.length === 0);
