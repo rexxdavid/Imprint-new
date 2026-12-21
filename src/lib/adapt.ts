@@ -180,7 +180,11 @@ function absorbAnswer(coverage: Coverage, row: SavedAnswer) {
   const question = questionById(row.questionId);
   const confidence = words(row.answer) >= 12 ? 0.9 : words(row.answer) >= 5 ? 0.72 : 0.45;
   if (row.questionId === 5) {
-    const launch = /\b(start|starting|launch|based|first|locally|neighbourhood|neighborhood|city|lagos|online)\b/i.test(row.answer);
+    // A possible later market (even Lagos) does not establish a current base.
+    const present = row.answer.replace(/\b(?:we|i)\s+(?:might|may|could)\s+(?:work|operate)\s+(?:in|from)\s+[^.!?,;]+?\blater\b/gi, "");
+    // Require a direct statement, a place-like name and an explicit present cue.
+    const operating = /(?:^|[.!?])\s*(?:[Ww]e|I)\s+(?:work|operate)\s+(?:in|from)(?:\s+\p{Lu}[\p{L}'’-]*){1,4}\s+(?:now|today)\b/u.test(present);
+    const launch = operating || /\b(start|starting|launch|based|first|locally|neighbourhood|neighborhood|city|lagos|online)\b/i.test(present);
     const reach = /\b(eventually|world|global|international|everywhere|expand|countries|later|one day|far|cities)\b/i.test(row.answer);
     if (launch) put(coverage, "launch", 0.88, row.answer, 5);
     if (reach) put(coverage, "reach", 0.88, row.answer, 5);
