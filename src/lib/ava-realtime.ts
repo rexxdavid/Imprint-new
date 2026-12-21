@@ -1,14 +1,14 @@
 import { approvedQaRuntime } from "./ava-runtime";
 // Server only. The route grants consent, session access and a spend reservation before calling.
 const MODEL = "openai/gpt-realtime-2.1";
-// E447 approves Azure only for native QA speech. Transcription remains
-// on GPT Transcribe, currently listed only under OpenAI. STT does not support routing pins. Never infer the serving host from the model.
+// E448 fictional QA only. The Azure transcription service has a separate consent scope.
+// STT does not support provider selection. Confirm the authenticated listing before transfer.
 const SPEECH_PROVIDER = "azure";
-const STT_PROVIDER = "OpenAI";
+const STT_PROVIDER = "Azure";
 const ROUTING = { only: [SPEECH_PROVIDER], order: [SPEECH_PROVIDER], allow_fallbacks: false };
 const ENDPOINT = `wss://openrouter.ai/api/alpha/realtime?model=${MODEL}&provider=${encodeURIComponent(JSON.stringify(ROUTING))}`;
 const VOICE = "marin";
-const TRANSCRIBE = "openai/gpt-transcribe";
+const TRANSCRIBE = "microsoft/mai-transcribe-2.5";
 const FORMAT = { type: "audio/pcm", rate: 24_000 };
 const SECOND = FORMAT.rate * 2; // signed 16-bit little-endian, mono
 const MAX_BYTES = SECOND * 25;
@@ -103,15 +103,15 @@ function speechProvider(value: unknown) {
 
 function sttProvider(value: unknown) {
   if (value == null) return null;
-  check(value === "OpenAI" || value === "openai");
-  return "OpenAI" as const;
+  check(value === "Azure" || value === "azure");
+  return "Azure" as const;
 }
 
 // Confirm the expected transcript route before transmitting any audio.
 // The metadata is a prerequisite, never evidence of which host served a turn.
 async function transcriptionRoute(key: string, parent: AbortSignal, list = false) {
   const url = list ? "https://openrouter.ai/api/v1/audio/transcriptions/models" :
-    "https://openrouter.ai/api/v1/models/openai/gpt-transcribe/endpoints";
+    "https://openrouter.ai/api/v1/models/microsoft/mai-transcribe-2.5/endpoints";
   const response = await fetch(url, {
     method: "GET", cache: "no-store", redirect: "error",
     headers: { Authorization: `Bearer ${key}` },
@@ -141,7 +141,7 @@ async function transcriptionRoute(key: string, parent: AbortSignal, list = false
   const endpoints = matches.length === 1 ? matches[0]?.endpoints : null;
   const count = Array.isArray(endpoints) ? endpoints.length : null;
   const verified = count !== null && count > 0 && endpoints.every((e: Fields) =>
-    e?.provider_name === STT_PROVIDER && e[list ? "provider_slug" : "tag"] === "openai");
+    e?.provider_name === STT_PROVIDER && e[list ? "provider_slug" : "tag"] === "azure");
   return { status, shape, idMatches: matches.length, endpointCount: count, verified: !!verified };
 }
 
@@ -193,9 +193,10 @@ async function transcribe(wav: Buffer, size: number, key: string, signal: AbortS
   }
   signal.throwIfAborted();
   const body = object(JSON.parse(data.toString("utf8", 0, used)));
-  check(!body.error && (body.model == null || body.model === TRANSCRIBE || body.model === "gpt-transcribe"));
-  const transcriptionProvider = sttProvider(body.provider);
-  sttProvider(body.provider_slug);
+  check(!body.error && (body.model == null || body.model === TRANSCRIBE || body.model === "mai-transcribe-2.5"));
+  const host = sttProvider(body.provider);
+  const slug = sttProvider(body.provider_slug);
+  const transcriptionProvider = host ?? slug;
   const transcript = content(body.text, 1200);
   check(!transcript.includes(key) && !/sk-(?:or-v1|proj)-[\w-]+/i.test(transcript));
   const usage = object(body.usage ?? {});
@@ -203,7 +204,7 @@ async function transcribe(wav: Buffer, size: number, key: string, signal: AbortS
   check(typeof transcriptionSeconds === "number" && transcriptionSeconds > 0 && transcriptionSeconds <= 25);
   const transcriptionCostUsd = reportedCost(usage.cost);
   const transcriptionEstimatedUsd = Math.max(transcriptionCostUsd ?? 0,
-    Math.ceil(Math.max(transcriptionSeconds, size / SECOND)) * 0.000075);
+    Math.ceil(Math.max(transcriptionSeconds, size / SECOND)) * (0.10 / 3600));
   check(transcriptionEstimatedUsd <= 0.002);
   return { transcript, usage: {
     transcriptionModel: TRANSCRIBE, transcriptionExpectedProvider: STT_PROVIDER, transcriptionProvider,
@@ -216,7 +217,7 @@ async function transcribe(wav: Buffer, size: number, key: string, signal: AbortS
 
 type Transcription = Awaited<ReturnType<typeof transcribe>>["usage"];
 
-// https://openrouter.ai/openai/gpt-realtime-2.1 and /openai/gpt-transcribe
+// https://openrouter.ai/openai/gpt-realtime-2.1 and /microsoft/mai-transcribe-2.5
 // Estimates use reported modalities and cache hits, with full audio pricing for
 // unclassified tokens. A receipt is not a substitute for the key's hard limit.
 function measure(raw: unknown, asr: Transcription) {

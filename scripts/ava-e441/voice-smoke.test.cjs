@@ -8,7 +8,7 @@ const { runInNewContext } = require('node:vm');
 const read = path => readFileSync(__dirname + '/' + path, 'utf8');
 const strip = name => stripTypeScriptTypes(read('../../src/lib/' + name + '.ts')
   .replace(/^import \{ approvedQaRuntime \} from "\.\/ava-runtime";/m, '')).replace(/^export /gm, '');
-const source = [read('voice-smoke.mjs'), strip('ava-runtime'), strip('ava-realtime')].join('\n');
+const source = [read('voice-smoke.mjs'), read('samples448.mjs'), read('grade448.mjs'), strip('ava-runtime'), strip('ava-realtime')].join('\n');
 const fixture = read('morrow.b64').trim();
 const key = 'synthetic-only-credential-do-not-print';
 const db = 'postgres://fixture:example@imprint-qa-db:5432/imprint_qa';
@@ -40,20 +40,27 @@ async function simulate(opts = {}) {
     }
     if (url === 'https://openrouter.ai/api/v1/audio/transcriptions/models') {
       assert.equal(init.method,'GET');
-      return Response.json({data:opts.list ?? [{id:'openai/gpt-transcribe',endpoints:[{provider_slug:'openai',provider_name:'OpenAI'}]}]});
+      return Response.json({data:opts.list ?? [{id:'microsoft/mai-transcribe-2.5',endpoints:[{provider_slug:'azure',provider_name:'Azure'}]}]});
     }
-    if (url === 'https://openrouter.ai/api/v1/models/openai/gpt-transcribe/endpoints') {
+    if (url === 'https://openrouter.ai/api/v1/models/microsoft/mai-transcribe-2.5/endpoints') {
       assert.equal(init.method,'GET');
-      return Response.json({data:{id:'openai/gpt-transcribe',endpoints:opts.endpoints ?? [{tag:'openai',provider_name:'OpenAI'}]}});
+      return Response.json({data:{id:'microsoft/mai-transcribe-2.5',endpoints:opts.endpoints ?? [{tag:'azure',provider_name:'Azure'}]}});
     }
     assert.equal(url, 'https://openrouter.ai/api/v1/audio/transcriptions');
     ++asr;
     const body = JSON.parse(init.body);
     assert.deepEqual(body.provider, { data_collection:'deny' });
-    assert.equal(body.model, 'openai/gpt-transcribe');
+    assert.equal(body.model, 'microsoft/mai-transcribe-2.5');
+    if (opts.trial && asr <= 6) {
+      assert.equal(sockets,0);
+      assert.deepEqual(Object.keys(body).sort(),['input_audio','model','provider']);
+      const line = ["Morrow Skin has not launched yet.","We want three shops in five years. We have none today.","Parcel Relay charges forty-five thousand naira a month in Ibadan.","We start in Lagos. Ilorin is only a possibility.","I would rather not discuss the founder's background.","Keep the name, refine the logo and replace the packaging."][asr-1];
+      return Response.json({text:opts.badPrice && asr===3 ? line.replace('forty-five','fifty-five') : line,
+        usage:{seconds:4,cost:.00011}});
+    }
     assert.deepEqual(Buffer.from(body.input_audio.data, 'base64').subarray(44), Buffer.concat(pcm));
     if (opts.denied) return Response.json({error:{message:'No endpoints match your data policy PRIVATE '+key}},{status:404});
-    return Response.json({ provider: 'OpenAI', text: opts.text ?? 'Morrow skin is a prelaunch skin care brand in Lagos.',
+    return Response.json({ provider: 'Azure', text: opts.text ?? 'Morrow skin is a prelaunch skin care brand in Lagos.',
       usage: { seconds: 4, cost: 0.0003 }, id: key });
   };
   class WebSocket {
@@ -93,24 +100,26 @@ async function simulate(opts = {}) {
       }
     }
   }
-  await runInNewContext('(async()=>{\n' + source + '\nawait runSyntheticVoice(' + (opts.catalogueOnly === true) + ');\n})()', {
-    process: fakeProcess, fetch, WebSocket, syntheticFixture: () => opts.fixture ?? fixture,
+  await runInNewContext('(async()=>{\n' + source + '\nawait runSyntheticVoice(' + (opts.catalogueOnly === true) + ',' + (opts.trial === true) + ');\n})()', {
+    process: fakeProcess, fetch, WebSocket,
+    phraseFixtures: () => Array.from({length:6},(_,i) => i===0 && opts.badHash ? 'bad' : read('phrase'+(i+1)+'.b64').trim()),
+    syntheticFixture: () => opts.fixture ?? fixture,
     AbortSignal, AbortController, Uint8Array, Buffer, URL, setTimeout, clearTimeout, queueMicrotask,
   });
   assert.ok(output && !output.includes(key) && !output.includes(db) && !output.includes('PRIVATE'));
   const report = JSON.parse(output);
   assert.equal(fakeProcess.exitCode, ['voice_turn_verified','catalogues_verified'].includes(report.status) ? 0 : 2);
-  assert.ok([reads, sockets, asr, responses, committed].every(count => count <= 1));
+  assert.ok(reads<=(opts.trial?2:1) && asr<=(opts.trial?7:1) && [sockets,responses,committed].every(count => count <= 1));
   return { report, reads, sockets, asr, responses, sent, committed };
 }
 
-test('one native Azure-routed reply uses the identical original PCM for explicit OpenAI transcription', async () => {
+test('one native Azure-routed reply uses the identical original PCM for Microsoft transcription', async () => {
   const { report, reads, sockets, responses, asr, committed } = await simulate();
   assert.equal(report.status, 'voice_turn_verified', report.reason);
   assert.deepEqual([reads, sockets, asr, committed, responses], [1, 1, 1, 1, 1]);
   assert.equal(report.inputBytes, 174216);
   assert.equal(report.upstreamProvider, 'Azure');
-  assert.equal(report.transcriptionProvider, 'OpenAI');
+  assert.equal(report.transcriptionProvider, 'Azure');
   assert.ok(report.transcriptMatches && report.replyMatches && !report.playbackTested && !report.microphoneTested);
   assert.equal(report.usage.inputTokens, 40);
   assert.ok(report.usage.estimatedUsd <= .06);
@@ -162,11 +171,24 @@ test('unexpected transcription host stops before transfer and a policy failure r
 });
 
 test('read-only transcription diagnosis distinguishes a filtered host from a missing listing without media', async () => {
-  for (const options of [{}, {endpoints:[]}, {list:[]}, {list:[{id:'openai/gpt-transcribe',endpoints:[{provider_slug:'other',provider_name:'Other'}]}]}]) {
+  for (const options of [{}, {endpoints:[]}, {list:[]}, {list:[{id:'microsoft/mai-transcribe-2.5',endpoints:[{provider_slug:'other',provider_name:'Other'}]}]}]) {
     const {report,reads,sockets,asr,responses} = await simulate({...options,catalogueOnly:true});
     assert.deepEqual([reads,sockets,asr,responses,report.turnAttempts,report.transfersAuthorized],[1,0,0,0,0,0]);
     assert.equal(report.modelLookup.endpointCount,options.endpoints ? 0 : 1);
     assert.equal(report.transcriptionList.idMatches,options.list?.length ?? 1);
     assert.equal(report.status,options.endpoints || options.list ? 'blocked' : 'catalogues_verified');
   }
+});
+
+test('six fixed clips use no expected-word hints and a wrong price stays failed independently from Marin',async()=>{
+  for (const badPrice of [false,true]) {
+    const r=await simulate({trial:true,badPrice});
+    assert.equal(r.report.sampleMatches,badPrice?5:6);
+    assert.equal(r.report.samples[2].checks.charge,!badPrice);
+    assert.equal(r.report.status,'voice_turn_verified');
+    assert.deepEqual([r.asr,r.responses,r.sockets,r.reads],[7,1,1,2]);
+  }
+  const bad=await simulate({trial:true,badHash:true});
+  assert.equal(bad.asr,0);
+  assert.equal(bad.sockets,0);
 });

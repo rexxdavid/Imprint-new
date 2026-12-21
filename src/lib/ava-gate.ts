@@ -15,7 +15,7 @@ const label = /^E441 fictional [a-z0-9 -]{1,64}$/i;
 
 // Both the current checkbox and the latest saved consent event must name the
 // gateway. A previous direct audio grant cannot authorize a change in recipient.
-export const AVA_AUDIO_SCOPE = "openrouter-azure-realtime-v1";
+export const AVA_AUDIO_SCOPE = "openrouter-azure-mai-v2";
 export function audioGranted(audio: boolean, audit: unknown): boolean {
   const event = Array.isArray(audit) ? audit.at(-1) : undefined;
   return audio === true && event?.semantic === true && event.audio === true &&

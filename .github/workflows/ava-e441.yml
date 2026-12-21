@@ -127,6 +127,7 @@ jobs:
           python3 -I scripts/ava-e441/phrases448.py
 
   nigerian-speech:
+    if: contains(github.event.head_commit.message, '[ng-synthesis]')
     name: Generate synthetic Nigerian English challenge
     runs-on: ubuntu-24.04
     permissions:

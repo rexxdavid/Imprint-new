@@ -55,7 +55,7 @@ type Session = {
   receipts: { mode: string; outcome: string }[];
 };
 type Intent =
-  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-azure-realtime-v1"; prepare?: true }
+  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-azure-mai-v2"; prepare?: true }
   | { action: "begin" }
   | { action: "mode"; mode: AvaMode }
   | { action: "materials"; context: AvaMaterialContext; uploads: Upload[] }
@@ -198,7 +198,7 @@ function Consent({ session, voice, disabled, save, close }: {
         <label>
           <input type="checkbox" data-testid="ava-audio-consent" checked={audio} disabled={!semantic}
             onChange={event => setAudio(event.target.checked)} />
-          I agree to send my audio through OpenRouter to Microsoft Azure for Ava’s voice replies and to OpenAI’s GPT Transcribe for the transcript.
+          I agree to send my audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript.
         </label>
       )}
       {prepare ? <p>We’ll start in text. Your microphone stays off. You can switch to voice later.</p>
@@ -208,7 +208,7 @@ function Consent({ session, voice, disabled, save, close }: {
           disabled={disabled || (!session.semantic && !semantic) || (voice && !audio)}
           onClick={() => save({
             action: "consent", semantic, audio: semantic && audio,
-            audioScope: semantic && audio ? "openrouter-azure-realtime-v1" : undefined,
+            audioScope: semantic && audio ? "openrouter-azure-mai-v2" : undefined,
             prepare: prepare || (session.semantic && !session.expiresAt) ? true : undefined,
           }, prepare)}>
           {prepare ? "Prepare my materials" : voice ? "Continue with voice" : session.semantic ? "Save choices" : "Continue"}

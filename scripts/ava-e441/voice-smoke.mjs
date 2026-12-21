@@ -1,23 +1,24 @@
-// E447 single synthetic, owner-authorized probe. Append only the verified QA
+// E448 single synthetic, owner-authorized probe. Append only the verified QA
 // runtime, production adapter and fixed fixture before calling this function.
-async function runSyntheticVoice(catalogueOnly = false) {
+async function runSyntheticVoice(catalogueOnly = false, trial = false) {
   const env = process.env;
   const start = Date.now();
   const utterance = 'Morrow Skin is a pre-launch skincare brand in Lagos.';
   const prompt = 'Who do you hope will reach for Morrow Skin first?';
   const digest = 'd342d2d8886e187bb7f60aafaed3d32d414cdaea8b46fc73f19624f0cd8f1583';
   const result = {
-    check: 'E447', scope: 'One fixed synthetic Morrow Skin voice turn', status: 'blocked',
+    check: 'E448', scope: 'One fixed synthetic Morrow Skin voice turn', status: 'blocked',
     route: 'OpenRouter', model: 'openai/gpt-realtime-2.1', requestedProvider: 'azure', voice: 'marin',
-    transcriptionModel: 'openai/gpt-transcribe', transcriptionExpectedProvider: 'OpenAI',
+    transcriptionModel: 'microsoft/mai-transcribe-2.5', transcriptionExpectedProvider: 'Azure',
     meterReads: 0, keyGuardVerified: false, turnAttempts: 0, transfersAuthorized: 0,
     maxEstimatedUSD: 0.06, transcriptMatches: false, replyMatches: false,
     replyBytes: 0, peakPCM16: 0, firstAudioMs: null, playbackTested: false, microphoneTested: false,
     actualBillingVerified: false, adaptiveInterviewTested: false,
   };
+  if (trial) result.scope = 'Six fixed speech samples and one Morrow turn';
   if (catalogueOnly) result.scope = 'Transcription catalogues only';
   let input, stage = 'qa_only', done = false;
-  const timeout = setTimeout(() => finish('wall_clock_limit', true), 78000);
+  const timeout = setTimeout(() => finish('wall_clock_limit', true), 180000);
   function finish(reason, force = false) {
     if (done) return;
     done = true;
@@ -47,7 +48,7 @@ async function runSyntheticVoice(catalogueOnly = false) {
       requireSafe(!env['IMPRINT_' + key] || env['IMPRINT_' + key] === env[key]);
     }
     requireSafe(MODEL === result.model && VOICE === 'marin' && TRANSCRIBE === result.transcriptionModel &&
-      SPEECH_PROVIDER === 'azure' && STT_PROVIDER === 'OpenAI' && MAX_OUTPUT === 384 &&
+      SPEECH_PROVIDER === 'azure' && STT_PROVIDER === 'Azure' && MAX_OUTPUT === 384 &&
       ROUTING.allow_fallbacks === false && ['only', 'order'].every(k =>
         ROUTING[k].length === 1 && ROUTING[k][0] === 'azure'));
   }
@@ -104,6 +105,33 @@ async function runSyntheticVoice(catalogueOnly = false) {
     }
     stage = 'transcription_catalog_mismatch';
     requireSafe(detail.verified);
+    if (trial) {
+      result.transcriptionList = await transcriptionRoute(env.IMPRINT_OPENROUTER_API_KEY,signal,true);
+      requireSafe(result.transcriptionList.verified);
+      stage = 'sample_test_failed';
+      await phrases448({guard,result,requireSafe});
+      stage = 'budget_recheck';
+      guard();
+      ++result.meterReads;
+      const again=await fetch('https://openrouter.ai/api/v1/key',{
+        method:'GET', headers:{Authorization:'Bearer '+env.IMPRINT_OPENROUTER_API_KEY},
+        signal:AbortSignal.timeout(8000),redirect:'error',cache:'no-store',
+      });
+      requireSafe(again.status===200 && again.body && !again.redirected);
+      let n=0;
+      for await (const bytes of again.body) {
+        requireSafe(n+bytes.length<=data.length);
+        data.set(bytes,n); n+=bytes.length;
+      }
+      const current=JSON.parse(data.toString('utf8',0,n)).data;
+      data.fill(0);
+      requireSafe(current.limit===key.limit && current.limit_reset===null && !current.is_free_tier &&
+        !current.disabled && !current.is_management_key && !current.is_provisioning_key &&
+        [current.usage,current.limit_remaining].every(Number.isFinite) &&
+        current.usage>=key.usage && current.usage-key.usage<=.012 && current.limit_remaining>=1 &&
+        current.limit_remaining<=key.limit_remaining && current.usage+current.limit_remaining<=current.limit+.000001);
+      result.budgetRechecked=true;
+    }
     stage = 'native_turn_failed';
     const turnStart = Date.now();
     ++result.turnAttempts;
@@ -116,6 +144,7 @@ async function runSyntheticVoice(catalogueOnly = false) {
         ++result.transfersAuthorized;
       },
       supervise: async transcript => {
+        if (trial) result.heard = printable448(transcript,env.IMPRINT_OPENROUTER_API_KEY);
         if (result.transcriptMatches || !recognized(transcript)) {
           stage = 'fixture_transcript_mismatch';
           throw new Error('blocked');
@@ -138,8 +167,8 @@ async function runSyntheticVoice(catalogueOnly = false) {
     requireSafe(result.transfersAuthorized === 3 && result.transcriptMatches && recognized(turn.transcript) &&
       u.provider === 'openrouter' && u.transport === 'realtime-alpha' && u.model === result.model &&
       u.voice === 'marin' && u.requestedProvider === 'azure' && [null, 'Azure'].includes(u.upstreamProvider) &&
-      u.transcriptionModel === result.transcriptionModel && u.transcriptionExpectedProvider === 'OpenAI' &&
-      [null, 'OpenAI'].includes(u.transcriptionProvider) && u.inputTokens > 0 && u.outputTokens > 0 &&
+      u.transcriptionModel === result.transcriptionModel && u.transcriptionExpectedProvider === 'Azure' &&
+      [null, 'Azure'].includes(u.transcriptionProvider) && u.inputTokens > 0 && u.outputTokens > 0 &&
       u.transcriptionSeconds > 0 && u.estimatedUsd > 0 && u.estimatedUsd <= result.maxEstimatedUSD);
     result.upstreamProvider = u.upstreamProvider;
     result.transcriptionProvider = u.transcriptionProvider;
@@ -161,6 +190,6 @@ async function runSyntheticVoice(catalogueOnly = false) {
   } catch (error) {
     const known = ['realtime_connection', 'realtime_timeout', 'realtime_aborted', 'realtime_transcription',
       'realtime_transcription_catalog', 'realtime_disconnected', 'realtime_provider_error', 'invalid_realtime_event', 'realtime_unavailable'];
-    finish(stage === 'native_turn_failed' && (known.includes(error?.message) || /^realtime_transcription_http_[45][0-9]{2}(?:_(?:privacy|workspace|region|route|model|unknown))?$/.test(error?.message)) ? error.message : stage);
+    finish(['sample_test_failed','native_turn_failed'].includes(stage) && (known.includes(error?.message) || /^realtime_transcription_http_[45][0-9]{2}(?:_(?:privacy|workspace|region|route|model|unknown))?$/.test(error?.message)) ? error.message : stage);
   }
 }

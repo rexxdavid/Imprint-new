@@ -39,16 +39,16 @@ const questions = {
 globalThis.fetch = async (resource, init) => {
   const url = new URL(resource.url || String(resource));
   if (['127.0.0.1','localhost','[::1]'].includes(url.hostname)) return realFetch(resource,init);
-  if (url.href === 'https://openrouter.ai/api/v1/models/openai/gpt-transcribe/endpoints') {
+  if (url.href === 'https://openrouter.ai/api/v1/models/microsoft/mai-transcribe-2.5/endpoints') {
     if ((init?.method || resource.method) !== 'GET') throw Error('Unexpected catalogue mutation');
-    return Response.json({data:{id:'openai/gpt-transcribe',endpoints:[{provider_name:'OpenAI',tag:'openai'}]}});
+    return Response.json({data:{id:'microsoft/mai-transcribe-2.5',endpoints:[{provider_name:'OpenAI',tag:'openai'}]}});
   }
   if (url.href === 'https://openrouter.ai/api/v1/audio/transcriptions') {
     appendFileSync('/tmp/e441-provider-calls.log','transcription\n');
     const request = JSON.parse(init?.body || await resource.text());
     const wav = Buffer.from(request.input_audio.data, 'base64');
     const policy = request.provider;
-    if (request.model !== 'openai/gpt-transcribe' || request.input_audio.format !== 'wav' ||
+    if (request.model !== 'microsoft/mai-transcribe-2.5' || request.input_audio.format !== 'wav' ||
         !isDeepStrictEqual(policy,{data_collection:'deny'}) ||
         wav.length < 4844 || wav.length > 1200044 || wav.toString('ascii', 0, 4) !== 'RIFF' ||
         wav.readUInt32LE(24) !== 24000 || wav.readUInt32LE(40) !== wav.length - 44) {
@@ -59,7 +59,7 @@ globalThis.fetch = async (resource, init) => {
     // Deliberately omit provider metadata. The requested route is known but
     // the receipt must leave the observed transcription provider empty.
     return Response.json({text:'Morrow Skin is a pre-launch skincare brand in Lagos.',
-      usage:{seconds,cost:seconds * 0.000075}});
+      usage:{seconds,cost:seconds * (0.10/3600)}});
   }
   if (url.href !== 'https://openrouter.ai/api/v1/chat/completions') {
     if (url.hostname === 'layouts.example.invalid') appendFileSync('/tmp/e441-provider-calls.log','reference-fetch\n');

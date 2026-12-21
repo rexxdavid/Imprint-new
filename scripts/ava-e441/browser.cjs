@@ -207,12 +207,12 @@ function verifyReceipts(records) {
     usage.filter(item => item.provider === 'openrouter' && item.model === 'openai/gpt-6.2-sol').length === 3 &&
     usage.filter(item => item.provider === 'openrouter' && item.voice === 'marin' &&
       item.transport === 'realtime-alpha' && item.model === 'openai/gpt-realtime-2.1' &&
-      item.transcriptionModel === 'openai/gpt-transcribe').length === 1 &&
+      item.transcriptionModel === 'microsoft/mai-transcribe-2.5').length === 1 &&
     usage.every(item => item.inputTokens > 0 && item.outputTokens > 0 && item.latencyMs >= 0));
   const voice = usage.find(item => item.transport === 'realtime-alpha');
   check('The simulated receipt distinguishes requested routes from Azure voice metadata and unreported transcription metadata',
     voice.requestedProvider === 'azure' && voice.upstreamProvider === 'Azure' &&
-    voice.transcriptionExpectedProvider === 'OpenAI' && voice.transcriptionProvider === null);
+    voice.transcriptionExpectedProvider === 'Azure' && voice.transcriptionProvider === null);
   const names = report.protocol.map(event => event.type);
   check('Streaming reply included the simulated input transcript, PCM playback and one completion',
     names.includes('heard') && names.at(-1) === 'done' && names.filter(name => name === 'done').length === 1
@@ -341,7 +341,7 @@ function verifyReceipts(records) {
     check('Audio permission is separate and opt-in', !await ui('audio-consent').isChecked() && await noCapture());
     const audioDisclosure = await ui('audio-consent').locator('xpath=ancestor::label').innerText();
     check('Before opt-in, the audio permission names Microsoft Azure, OpenAI and OpenRouter',
-      ['Microsoft Azure','OpenAI','OpenRouter'].every(name => audioDisclosure.includes(name)) &&
+      ['Microsoft Azure','OpenAI','OpenRouter','MAI-Transcribe 2.5'].every(name => audioDisclosure.includes(name)) &&
       /transcri/i.test(audioDisclosure) && /voice|speech/i.test(audioDisclosure) && await noCapture());
     await ui('audio-consent').check();
     const [voiceGrant] = await Promise.all([
@@ -351,7 +351,7 @@ function verifyReceipts(records) {
     const grant = voiceGrant.postDataJSON();
     check('The browser grants only the versioned Azure audio scope before recording',
       grant.action === 'consent' && grant.semantic === true && grant.audio === true &&
-      grant.audioScope === 'openrouter-azure-realtime-v1' && await noCapture());
+      grant.audioScope === 'openrouter-azure-mai-v2' && await noCapture());
     await mode('voice');
     await ui('preflight').waitFor();
     check('Granting consent does not start the microphone', await noCapture() && report.uploads.length === 0);

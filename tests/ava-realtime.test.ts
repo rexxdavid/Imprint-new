@@ -50,9 +50,9 @@ function fixture(t: TestContext) {
   }
   globalThis.WebSocket = Double as unknown as typeof WebSocket;
   globalThis.fetch = async (url, init) => {
-    if (url === "https://openrouter.ai/api/v1/models/openai/gpt-transcribe/endpoints") {
+    if (url === "https://openrouter.ai/api/v1/models/microsoft/mai-transcribe-2.5/endpoints") {
       assert.equal(init?.method, "GET");
-      return Response.json({data:{id:"openai/gpt-transcribe",endpoints:[{provider_name:"OpenAI",tag:"openai"}]}});
+      return Response.json({data:{id:"microsoft/mai-transcribe-2.5",endpoints:[{provider_name:"Azure",tag:"azure"}]}});
     }
     assert.equal(url, "https://openrouter.ai/api/v1/audio/transcriptions");
     assert.equal(init?.method, "POST");
@@ -60,7 +60,7 @@ function fixture(t: TestContext) {
     assert.equal(init?.redirect, "error");
     assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer fictional");
     const body = JSON.parse(String(init?.body));
-    assert.equal(body.model, "openai/gpt-transcribe");
+    assert.equal(body.model, "microsoft/mai-transcribe-2.5");
     assert.equal(body.input_audio.format, "wav");
     assert.deepEqual(body.provider, { data_collection: "deny" });
     posted.push(Buffer.from(body.input_audio.data, "base64"));
@@ -148,9 +148,9 @@ test("native audio remains in the supervised turn, with a measured Marin respons
   assert.equal(r.usage.upstreamModel, model);
   assert.equal(r.usage.requestedProvider, "azure");
   assert.equal(r.usage.upstreamProvider, null);
-  assert.equal(r.usage.transcriptionExpectedProvider, "OpenAI");
+  assert.equal(r.usage.transcriptionExpectedProvider, "Azure");
   assert.equal(r.usage.transcriptionProvider, null);
-  assert.equal(r.usage.transcriptionModel, "openai/gpt-transcribe");
+  assert.equal(r.usage.transcriptionModel, "microsoft/mai-transcribe-2.5");
   assert.equal(r.usage.transcriptionCostUsd, 0.000075);
   assert.equal(r.usage.responseId, "r1");
   assert.equal(r.usage.model, "openai/" + model);
@@ -161,17 +161,17 @@ test("native audio remains in the supervised turn, with a measured Marin respons
   assert.equal(r.usage.estimatedUsd, (7 * 32 + 9 * 4 + 4 * 0.4 + 20 * 64 + 2 * 24) / 1e6 + 0.0045 / 60);
 });
 
-test("the Azure speech route and OpenAI transcription have independent provider evidence", async t => {
+test("the Azure speech route and Microsoft transcription have independent provider evidence", async t => {
   const f = fixture(t);
   const result = f.start();
-  await f.respond({ ...transcript, provider: "OpenAI" });
+  await f.respond({ ...transcript, provider: "Azure" });
   f.speak();
   f.emit({ ...done, response: { ...done.response, provider: "Azure", provider_slug: "azure" } });
   const { usage } = await result;
   assert.equal(usage.requestedProvider, "azure");
   assert.equal(usage.upstreamProvider, "Azure");
-  assert.equal(usage.transcriptionExpectedProvider, "OpenAI");
-  assert.equal(usage.transcriptionProvider, "OpenAI");
+  assert.equal(usage.transcriptionExpectedProvider, "Azure");
+  assert.equal(usage.transcriptionProvider, "Azure");
 });
 
 test("a conflicting speech provider stops before microphone data leaves the socket", async t => {
@@ -315,7 +315,8 @@ test("withdrawal after review prevents speaking", async t => {
 test("STT rejects model, provider, spend and malformed responses without retry", async t => {
   const f = fixture(t);
   const cases = [new Response("sensitive details", {status: 403}), { text: " " },
-    { ...transcript, model: "other" }, { ...transcript, provider: "Azure" },
+    { ...transcript, model: "other" }, { ...transcript, provider: "OpenAI" },
+    { ...transcript, provider: "Azure", provider_slug: "openai" },
     { ...transcript, usage: { cost: 1 } }, { ...transcript, usage: { seconds: 26 } },
     { text: "a".repeat(17000) }];
   for (const bad of cases) {
@@ -336,7 +337,7 @@ test("conservative estimate bounds missing STT cost and detects excess realtime 
   f.emit(done);
   const { usage } = await pending;
   assert.equal(usage.transcriptionCostUsd, null);
-  assert.equal(usage.transcriptionEstimatedUsd, 25 * 0.000075);
+  assert.equal(usage.transcriptionEstimatedUsd, 25 * (0.10 / 3600));
   const excessive = f.start();
   await f.respond();
   f.speak();
@@ -405,10 +406,10 @@ test("Node's native handshake uses only the authorization header for credentials
 
 test("missing, mixed or ambiguous transcription routes stop before either audio transfer", async t => {
   const f = fixture(t);
-  const ok = {provider_name:"OpenAI",tag:"openai"};
+  const ok = {provider_name:"Azure",tag:"azure"};
   for (const endpoints of [[], [ok,{provider_name:"Other",tag:"other"}], [{provider_name:"OpenAI"}], null]) {
     let transfer = false;
-    globalThis.fetch = async () => Response.json({data:{id:"openai/gpt-transcribe",endpoints}});
+    globalThis.fetch = async () => Response.json({data:{id:"microsoft/mai-transcribe-2.5",endpoints}});
     const pending = f.start({beforeTransfer:async () => { transfer = true; }});
     f.emit({ type: "session.updated", session: f.open() });
     await assert.rejects(pending, /realtime_transcription_catalog/);

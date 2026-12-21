@@ -420,7 +420,7 @@ async function probe() {
   let state=await open(row,request);
   try {
     requireThat(state.voiceAvailable,"audio_unavailable");
-    state=(await request(path,{action:"consent",revision:state.revision,semantic:true,audio:true,audioScope:"openrouter-azure-realtime-v1"})).state;
+    state=(await request(path,{action:"consent",revision:state.revision,semantic:true,audio:true,audioScope:"openrouter-azure-mai-v2"})).state;
     requireThat(state.semantic && state.audio,"audio_consent");
     state=(await request(path,{action:"mode",mode:"voice",revision:state.revision})).state;
     requireThat(state.mode==="voice" && state.audio,"audio_mode");
@@ -449,9 +449,9 @@ async function probe() {
     report.usage.reportedCostUSD=Number((report.usage.reportedCostUSD+semantic.costUSD).toFixed(12));
     requireThat(voice?.provider==="openrouter" && voice.model==="openai/gpt-realtime-2.1" &&
       voice.transport==="realtime-alpha" && voice.requestedProvider==="azure" && (!voice.upstreamProvider || voice.upstreamProvider==="Azure") &&
-      voice.transcriptionExpectedProvider==="OpenAI" && (!voice.transcriptionProvider || voice.transcriptionProvider==="OpenAI") &&
+      voice.transcriptionExpectedProvider==="Azure" && (!voice.transcriptionProvider || voice.transcriptionProvider==="Azure") &&
       voice.voice==="marin" && voice.inputTokens>0 && voice.outputTokens>0 &&
-      voice.transcriptionModel==="openai/gpt-transcribe" && voice.transcriptionSeconds>0 && voice.estimatedUsd>0 && voice.estimatedUsd<=0.06 &&
+      voice.transcriptionModel==="microsoft/mai-transcribe-2.5" && voice.transcriptionSeconds>0 && voice.estimatedUsd>0 && voice.estimatedUsd<=0.06 &&
       row.reply && (!result.text || row.reply===result.text),"audio_provider_receipt");
     report.usage.nativeAndTranscriptionEstimateUSD=voice.estimatedUsd;
     report.usage.totalWithEstimateUSD=Number((report.usage.reportedCostUSD + voice.estimatedUsd).toFixed(12));
