@@ -1,3 +1,4 @@
+import { fictional, appendAva } from "./ava-gate";
 import { continuationRecord } from "./continuation";
 import { readInterviewState, pendingFor, consumeInterviewQuestion, saveLiveInterviewProposal, evidenceHash, discoveryHandover } from "./interview-state";
 import { interviewPrompt, interviewEvidence } from "./interview-intelligence";
@@ -131,6 +132,7 @@ function present(row: SessionRow, answers: SavedAnswer[], files: FileMeta[], der
     id: row.id,
     interviewRevision,
     semanticAvailable: process.env.IMPRINT_REALTIME_SEMANTIC === "1" && process.env.IMPRINT_ENABLE_CLIENT_AI === "1" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1",
+    ...(fictional(row) && row.phase === "status" && !answers.length && !files.length ? { avaAvailable: true } : {}),
     semanticConsent: row.semantic_consent === true,
     phase,
     mode: modeOf(row.mode),
@@ -433,8 +435,9 @@ export async function exportForToken(token: string) {
   record.discovery_followup = await followupExport(row.id);
   record.discovery_final = await finalDiscoveryAssessment(row.id);
   record.discovery_continuation = await continuationRecord(row.id);
+  const avaText = await appendAva(row, record);
   record.consolidated_review_status = "unapproved evidence; consultant review required";
-  return { record, text: buildText(record) };
+  return { record, text: buildText(record) + avaText };
 }
 
 const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
@@ -512,6 +515,7 @@ export async function adminSession(id: string) {
   record.discovery_followup = await followupExport(row.id);
   record.discovery_final = await finalDiscoveryAssessment(row.id);
   record.discovery_continuation = await continuationRecord(row.id);
+  const avaText = await appendAva(row, record);
   record.consolidated_review_status = "unapproved evidence; consultant review required";
   return {
     session: {
@@ -529,7 +533,7 @@ export async function adminSession(id: string) {
       llmError: row.llm_error || "",
     },
     record,
-    text: buildText(record),
+    text: buildText(record) + avaText,
     files: await fileMeta(row.id),
   };
 }

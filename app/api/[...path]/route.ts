@@ -1,3 +1,4 @@
+import { handleAva } from "../../../src/lib/ava-api";
 import {createContinuation,claimContinuation,getContinuation,answerContinuation,continuationRecord,proposeContinuation,revokeContinuation} from "../../../src/lib/continuation";
 import {allow} from "../../../src/lib/limits";
 import { getFollowupSession, changeFollowupSession } from "../../../src/lib/followup-session";
@@ -78,6 +79,9 @@ async function handle(request: Request, path: string[]): Promise<Response> {
   if (key === "sessions/current" || key.startsWith("sessions/current/")) {
     const token = clientToken(request);
     if (!token) return json({ error: "This interview link isn't open on this device yet." }, 401);
+    if (key === "sessions/current/ava" || key === "sessions/current/ava/audio") {
+      return handleAva(request, token, visitor, key.endsWith("/audio"));
+    }
     if (request.method === "GET" && key === "sessions/current") return json({ view: await getSession(token) });
     if (request.method === "PATCH" && key === "sessions/current") {
       const body = (await readJson(request)) ?? {};

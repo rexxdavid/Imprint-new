@@ -1,0 +1,97 @@
+name: Ava consultation acceptance E441
+on:
+  push:
+    branches: [qa/ava-conversation-e441]
+permissions:
+  contents: read
+jobs:
+  interview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ava
+          POSTGRES_PASSWORD: synthetic
+          POSTGRES_DB: ava_qa
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U ava -d ava_qa" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ava:synthetic@127.0.0.1:5432/ava_qa
+      DATABASE_URL_UNPOOLED: postgresql://ava:synthetic@127.0.0.1:5432/ava_qa
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --onnxruntime-node-install-cuda=skip
+      - run: npm run db:migrate && npm run db:migrate
+      - name: Recheck original discovery, semantic consent and outage detection
+        env:
+          E440_FIXTURE: '1'
+          TEST_BUILD: candidate
+        run: |
+          node --import tsx scripts/ava-e440/routes.mjs --unavailable
+          node --import tsx scripts/ava-e440/routes.mjs
+      - run: npm run build
+      - name: Install browser outside the application
+        run: |
+          npm install --prefix /tmp/e441-browser --no-save --package-lock=false playwright@1.57.0
+          /tmp/e441-browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Exercise invitation, consent, supervisor, audio, resume and report in Chromium
+        env:
+          IMPRINT_AVA_QA: '1'
+          IMPRINT_ACCEPTANCE_SYNTHETIC: '1'
+          IMPRINT_ENABLE_CLIENT_AI: '1'
+          IMPRINT_REALTIME_SEMANTIC: '1'
+          IMPRINT_SEMANTIC_PROVIDER_CLEARED: '1'
+          IMPRINT_OPENROUTER_MODELS: openai/gpt-6.2-sol
+          IMPRINT_OPENROUTER_RETENTION: approved_safety_retention
+          IMPRINT_OPENROUTER_API_KEY: e441-fixture-only
+          IMPRINT_OPENAI_API_KEY: e441-fixture-only
+          PLAYWRIGHT_MODULE: /tmp/e441-browser/node_modules/playwright
+        run: |
+          set -eu
+          export IMPRINT_ADMIN_KEY="$(openssl rand -hex 32)"
+          mkdir -p evidence
+          : > /tmp/e441-provider-calls.log
+          NODE_OPTIONS="--require=$PWD/scripts/ava-e441/mock.cjs" ./node_modules/.bin/next start --hostname 127.0.0.1 >/tmp/next-e441.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/ -o /dev/null
+          result=0
+          node scripts/ava-e441/browser.cjs || result=1
+          exit "$result"
+      - name: Save fictional evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ava-e441-disposable
+          path: |
+            evidence/
+            ava-disposable.json
+            ava-unavailable.json
+          retention-days: 14
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: |
+          python3 -m unittest discover -s tests -p 'test_qa_automation.py'
+          python3 -m unittest discover -s tests -p 'test_client_release.py'
+      - run: npm ci --onnxruntime-node-install-cuda=skip
+      - run: cd scripts/ava-e440 && python3 -I -B test_host.py && node --test *.test.mjs
+      - run: npm test
+      - run: npx tsc --noEmit
