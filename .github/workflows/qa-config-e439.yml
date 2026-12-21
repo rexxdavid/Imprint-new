@@ -1,0 +1,48 @@
+name: QA configuration E439 isolated tests
+on:
+  push:
+    branches: [ops/qa-config-e439]
+    paths:
+      - 'scripts/qa-config-e439.py'
+      - 'tests/test_qa_config_e439.py'
+      - 'tests/qa_config_container_e439.py'
+      - 'tests/fixtures/e439/**'
+      - '.github/workflows/qa-config-e439.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: QA config and unchanged E380 regressions
+        run: |
+          mkdir -p evidence
+          set -o pipefail
+          sudo python3 -B -m unittest discover -s tests -p test_qa_config_e439.py -v 2>&1 | tee evidence/e439-unit.log
+          python3 -B -m unittest discover -s tests -p test_qa_automation.py -v 2>&1 | tee evidence/e380-qa.log
+          python3 -B -m unittest discover -s tests -p test_client_release.py -v 2>&1 | tee evidence/e380-client.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: e439-offline-${{ github.sha }}
+          path: evidence/*.log
+          if-no-files-found: error
+  disposable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Actual Docker config update, receipt binding and rollback with fictional databases
+        run: sudo env GITHUB_ACTIONS=true IMPRINT_DISPOSABLE_CONFIG_E439=1 python3 -B tests/qa_config_container_e439.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: e439-disposable-${{ github.sha }}
+          path: evidence/e439-container-result.json
+          if-no-files-found: error
