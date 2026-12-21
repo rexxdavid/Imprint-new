@@ -206,6 +206,26 @@ def run(source):
     return report
 
 
+def summary(report):
+    # No provider text, environment, prompt, answer, session identifier or free-form error on the console.
+    safe = {'status': report['status'], 'cases': []}
+    for k in ('hostFailure', 'failure'):
+        value = report.get(k)
+        if isinstance(value, str) and re.fullmatch('[a-z0-9_/]{1,90}', value):
+            safe[k] = value
+    for row in report['cases']:
+        if row.get('id') not in ('morrow', 'relay') or row.get('mode') not in ('voice', 'write'):
+            continue
+        failures = [a['id'] for a in row.get('assertions', []) if a.get('pass') is False
+                    and re.fullmatch(r'[a-z0-9_.]{1,60}', str(a.get('id', '')))]
+        safe['cases'].append(dict(id=row['id'], mode=row['mode'], completed=row.get('completed') is True,
+                                  turns=len(row.get('turns', [])), failed=failures))
+    delta = report.get('usage', {}).get('observedDeltaUSD')
+    if isinstance(delta, (int, float)):
+        safe['observedKeyDeltaUSD'] = delta
+    return safe
+
+
 def main():
     os.umask(0o077)
     directory = Path(__file__).absolute().parent
@@ -229,10 +249,7 @@ def main():
         output.write(raw)
         output.flush()
         os.fsync(output.fileno())
-    safe = {k: report[k] for k in ('status', 'hostFailure') if k in report}
-    if 'hostVerification' in report and safe.get('hostFailure') not in ('postflight_mismatch', 'runner_exit'):
-        safe.pop('hostFailure', None)
-    print(json.dumps(dict(safe, cases=len(report['cases']), report=str(path), sha256=digest(raw))))
+    print(json.dumps(dict(summary(report), report=str(path), sha256=digest(raw))))
     return EXIT[report['status']]
 
 

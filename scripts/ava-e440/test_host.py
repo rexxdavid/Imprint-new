@@ -107,6 +107,13 @@ class HostTest(unittest.TestCase):
             with self.assertRaises(host.Blocked):
                 host.report_from(host.encoded(dict(self.output, leak=leak)), {'fictional-only'})
 
+    def test_console_excludes_answers_and_errors(self):
+        case = dict(id='morrow', mode='voice', turns=[{'answer':'private'}], completed=True,
+                    assertions=[dict(id='live.vague', **{'pass': False}, detail='private')])
+        result = host.summary(dict(status='failed', cases=[case], failure='private value!'))
+        self.assertNotIn('private', str(result))
+        self.assertEqual(result['cases'][0]['failed'], ['live.vague'])
+
     def test_modules(self):
         sources = {'live': "import pg from 'pg'; import {run} from './suite.mjs';",
                    'suite': "import {a} from './scenarios.mjs'; import {b} from './evaluate.mjs';",

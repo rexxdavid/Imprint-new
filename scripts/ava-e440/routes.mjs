@@ -23,6 +23,7 @@ Object.assign(env,{
   IMPRINT_ENABLE_CLIENT_AI:'1', IMPRINT_ENABLE_FOLLOWUP:'1', IMPRINT_REQUIRE_DATABASE:'1'
 });
 const fetcher=globalThis.fetch, mock=mockGateway();
+const baseline = env.TEST_BUILD === 'baseline';
 const negative = process.argv[2] === '--unavailable';
 let attempts=0;
 globalThis.fetch=async (...args)=>{
@@ -56,7 +57,7 @@ try {
   assert.ok(!serialized.includes(adminKey) && !serialized.includes('e440-fixture-only') &&
     !/imprint_(admin|resume)=|Bearer |postgresql:\/\/|"(cookie|token|linkCode|authorization)":/i.test(serialized));
   const counts={live:mock.calls.filter(c=>c.kind==='live').length,assessment:mock.calls.filter(c=>c.kind==='assessment').length};
-  report.ci={sha:env.GITHUB_SHA, negative, attempts, mockValidated:counts};
+  report.ci={runnerSha:env.GITHUB_SHA,appSha:baseline ? report.release : env.GITHUB_SHA,negative, attempts, mockValidated:counts};
   writeFileSync(negative?'ava-unavailable.json':'ava-disposable.json',JSON.stringify(report,null,2)+'\n');
   console.log('E440 result',JSON.stringify({status:report.status,failure:report.failure,attempts,counts,
     control:report.control.completed,pair:report.paired?.pass,cases:report.cases.map(r=>({
@@ -70,7 +71,12 @@ try {
     assert.equal(attempts,3);
     assert.equal(report.cases[0].analysis.work.filter(w=>w.state==='unavailable').length,3);
   } else {
-    assert.equal(report.status,'review_required');
+    if (baseline) {
+      assert.equal(report.status,'failed');
+      const failed=report.cases.flatMap(c=>c.assertions.filter(a=>!a.pass).map(a=>c.id+'/'+a.id));
+      assert.deepEqual(failed,['relay/memory.operating_market']);
+      console.log('E440 baseline',JSON.stringify(failed));
+    } else assert.equal(report.status,'review_required');
     assert.equal(report.cases.length,3);
     assert.equal(attempts,mock.calls.length);
     assert.equal(counts.live,report.usage.liveAuthorizations);
@@ -79,6 +85,10 @@ try {
     assert.ok(mock.calls.every(c=>c.model===model));
     assert.deepEqual(report.paired.differentAssessments,[]);
     for (const row of report.cases) {
+      // Only fictional data from this CI-only gateway. No raw request bodies, session IDs or credentials.
+      console.log('E440 evidence',JSON.stringify({id:row.id,mode:row.mode,latencyMs:row.turnLatencyMs,
+        turns:row.turns.map(t=>[t.phase,t.questionId,t.ask,t.answer,t.ms,t.promptOrigin]),
+        fields:row.final.fields.map(f=>[f.field,f.assessment]),approved:row.final.approved}));
       assert.ok(row.completed && row.assertions.length>=25 && row.qualitative.length);
       assert.equal(row.assessments[0].state,'active');
       assert.equal(row.assessments[1].state,'review');

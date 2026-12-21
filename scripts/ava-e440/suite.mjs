@@ -332,8 +332,14 @@ export async function runSuite({fetcher,query,adminKey,readBudget,live=false}) {
     for (const [scenario,mode] of matrix) {
       const item = row(scenario.id,mode);
       report.cases.push(item);
+      const before = report.usage.observedDeltaUSD;
       await exercise(ctx,scenario,item);
       item.keyDeltaAtEndUSD = await guard.sample(true);
+      if (live) {
+        item.observedKeyIncreaseUSD = Number((item.keyDeltaAtEndUSD-before).toFixed(9));
+        check(item,'provider.key_activity',item.observedKeyIncreaseUSD>0,
+          'Observed key-level activity during this case. A zero delta is inconclusive, including delayed billing.');
+      }
     }
     report.paired = paired(report.cases);
     report.usage.liveAuthorizations = ctx.priorHits;
@@ -349,6 +355,12 @@ export async function runSuite({fetcher,query,adminKey,readBudget,live=false}) {
     }
   } catch { report.status='blocked'; report.meterFailure=true; }
   report.finished=now();
+  report.usage.lastObservedLiveAuthorizations = report.cases.reduce((n,c)=>n+(c.analysis?.authorizations??0),0);
+  for(const c of report.cases) {
+    const times = c.turns.map(t=>t.ms).filter(Number.isFinite).sort((a,b)=>a-b);
+    c.turnLatencyMs = times.length ? {count:times.length, median:times[Math.ceil(times.length/2)-1],
+      p95:times[Math.ceil(times.length*0.95)-1], max:times.at(-1)} : null;
+  }
   if (!live) report.usage.observedDeltaUSD = null;
   const raw = JSON.stringify(report);
   if (secrets.some(secret=>secret && raw.includes(secret))) return {schema:report.schema,status:'blocked',cases:[],failure:'secret_in_report'};
