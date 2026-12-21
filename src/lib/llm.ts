@@ -109,13 +109,25 @@ function attempts(): Attempt[] {
   if (openrouter) {
     const configured = process.env.IMPRINT_OPENROUTER_MODELS?.trim() || "openai/gpt-6.2-sol,google/gemini-3.8-flash";
     const models = [...new Set(configured.split(",").map(model => model.trim()).filter(model => /^[a-z0-9_.-]+\/[a-zA-Z0-9_.:-]+$/.test(model)))].slice(0,2);
-    for (const model of models) list.push({ provider: "openrouter", base: OPENROUTER_BASE, model, key: openrouter });
+    const safetyRetention = process.env.IMPRINT_OPENROUTER_RETENTION === "approved_safety_retention" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1";
+    for (const model of models) {
+      if (safetyRetention && !model.startsWith("openai/")) continue;
+      list.push({ provider: "openrouter", base: OPENROUTER_BASE, model, key: openrouter });
+    }
     return list;
   }
   if (gemini) {
     for (const model of geminiModels) list.push({ provider: "gemini", base: geminiBase, model, key: gemini });
   }
   return list;
+}
+
+// Strict ZDR remains the default. Relaxation requires explicit deployment configuration and clearance.
+export function openRouterProviderPolicy() {
+  const approved = process.env.IMPRINT_OPENROUTER_RETENTION === "approved_safety_retention" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1";
+  return approved
+    ? { data_collection: "deny", zdr: false, only: ["OpenAI"], allow_fallbacks: false }
+    : { data_collection: "deny", zdr: true };
 }
 
 function headersFor(attempt: Attempt): Record<string, string> {
@@ -144,7 +156,7 @@ async function complete(
       method: "POST",
       headers: headersFor(attempt),
       signal: controller.signal,
-      body: JSON.stringify({ model: attempt.model, ...(attempt.provider === "openrouter" ? { temperature: 0, max_tokens: options.maxTokens ?? 4096, provider: { data_collection: "deny", zdr: true } } : {}), messages }),
+      body: JSON.stringify({ model: attempt.model, ...(attempt.provider === "openrouter" ? { temperature: 0, max_tokens: options.maxTokens ?? 4096, provider: openRouterProviderPolicy() } : {}), messages }),
     });
     if (response.ok) {
       const payload = await response.json();
