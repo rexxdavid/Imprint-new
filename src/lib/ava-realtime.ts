@@ -1,3 +1,4 @@
+import { approvedQaRuntime } from "./ava-runtime";
 // Server only. The route grants consent, session access and a spend reservation before calling.
 const MODEL = "gpt-realtime-2.1";
 const VOICE = "marin";
@@ -121,7 +122,7 @@ type Result = { transcript: string; reply: string; usage: RealtimeUsage };
 // The committed user audio stays in the native conversation for the reply.
 export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
   const key = process.env.IMPRINT_OPENAI_API_KEY?.trim();
-  if (typeof window !== "undefined" || process.env.IMPRINT_AVA_QA !== "1" || !key) {
+  if (typeof window !== "undefined" || !approvedQaRuntime() || !key) {
     throw new Error("realtime_unavailable");
   }
   if (turn.signal.aborted) throw new Error("realtime_aborted");

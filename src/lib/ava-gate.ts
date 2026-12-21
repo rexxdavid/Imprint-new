@@ -1,3 +1,4 @@
+import { approvedQaRuntime } from "./ava-runtime";
 import { resolveDatabaseConfig } from "./database-config.mjs";
 import { sql } from "./db";
 
@@ -8,13 +9,14 @@ export type Identity = {
 // A client deployment, an arbitrary invitation and a pre-existing interview
 // must each be insufficient, even if a provider key is accidentally present.
 export function qaEnabled(env = process.env): boolean {
-  if (env.IMPRINT_AVA_QA !== "1") return false;
+  if (!approvedQaRuntime(env)) return false;
   try {
     const { runtimeUrl, migrationUrl } = resolveDatabaseConfig(env);
+    if (!runtimeUrl || !migrationUrl || new URL(runtimeUrl).hostname !== new URL(migrationUrl).hostname) return false;
     return [runtimeUrl, migrationUrl].every(value => {
       const u = new URL(value);
       if (!/^postgres(ql)?:$/.test(u.protocol) || u.search || u.hash || (u.port && u.port !== "5432")) return false;
-      return (u.hostname === "imprint-qa-db" && u.pathname === "/imprint_qa") ||
+      return (!env.GITHUB_ACTIONS && !env.IMPRINT_ACCEPTANCE_SYNTHETIC && u.hostname === "imprint-qa-db" && u.pathname === "/imprint_qa") ||
         (u.hostname === "127.0.0.1" && u.pathname === "/ava_qa" && env.GITHUB_ACTIONS === "true" &&
          env.IMPRINT_ACCEPTANCE_SYNTHETIC === "1" && env.IMPRINT_OPENROUTER_API_KEY === "e441-fixture-only" &&
          env.IMPRINT_OPENAI_API_KEY === "e441-fixture-only");

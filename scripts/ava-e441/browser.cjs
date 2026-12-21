@@ -416,6 +416,82 @@ function verifyReceipts(records) {
     check('Same-origin traffic, clean API statuses and no unhandled page exceptions',
       !report.blockedRequests && !report.pageErrors && report.apiStatuses.length > 0
       && report.apiStatuses.every(status => status >= 200 && status < 300));
+    // Separate invitation and browser storage. Hands-free is optional and
+    // starts only after a fresh preflight, explicit opt-in and user gesture.
+    step = 'hands-free opt-in';
+    await context.close();
+    const hands = report.handsFree = { uploads: 0, errors: 0 };
+    const second = await browser.newContext({ serviceWorkers: 'block', extraHTTPHeaders: { 'x-real-ip': '127.0.0.1' } });
+    await second.grantPermissions(['microphone'], { origin });
+    await second.route('**/*', route => {
+      if (new URL(route.request().url()).origin === origin) return route.continue();
+      ++hands.errors;
+      return route.abort();
+    });
+    await second.routeWebSocket('**/*', socket => { ++hands.errors; return socket.close(); });
+    await second.addInitScript(observeMedia);
+    page = await second.newPage();
+    page.setDefaultTimeout(15000);
+    await page.exposeFunction('observeAva', (path, action, body) => {
+      if (!body || body.includes(env.IMPRINT_ADMIN_KEY) || body.includes('e441-fixture-only')) ++hands.errors;
+    });
+    page.on('pageerror', () => { ++hands.errors; });
+    page.on('request', req => {
+      if (new URL(req.url()).pathname === audioPath && req.method() === 'POST') ++hands.uploads;
+    });
+    page.on('response', res => {
+      if (new URL(res.url()).pathname.startsWith('/api/') && !res.ok()) ++hands.errors;
+    });
+    await page.goto(await invitation(), { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: /^Get started/ }).click();
+    await page.getByPlaceholder('Your name', { exact: true }).fill('Fictional Morrow Skin');
+    await page.getByPlaceholder('you@example.com').fill('morrow-' + randomUUID() + '@example.invalid');
+    await page.getByRole('button', { name: /Write with Ava/ }).click();
+    await open();
+    await ui('semantic-consent').check();
+    await ui('audio-consent').check();
+    await click('save-consent');
+    await click('mode-voice');
+    await click('preflight');
+    await ui('hands-free').waitFor();
+    const preflight = await page.evaluate(() => window.e441.requests);
+    await released(preflight);
+    check('Hands-free starts unchecked after preflight', !await ui('hands-free').isChecked() && hands.uploads === 0);
+    await ui('hands-free').check();
+    check('Opting in still requires the first microphone gesture',
+      await ui('consultation').getAttribute('data-hands-free') === 'true' &&
+      await page.evaluate(() => window.e441.requests) === preflight);
+    step = 'hands-free automatic next turn';
+    await click('mic');
+    await phase('listening');
+    await phase('speaking');
+    await phase('listening');
+    await click('pause');
+    await released(preflight + 2);
+    await phase('idle');
+    await ui('mic').waitFor();
+    await persisted(speech);
+    await page.waitForTimeout(1500); // Beyond the automatic restart delay.
+    hands.media = await page.evaluate(() => {
+      const { requests, timeline, renderedFrames, trackStates } = window.e441;
+      return { requests, timeline, renderedFrames, tracks: trackStates() };
+    });
+    const phases = hands.media.timeline.map(item => item.state).join(',');
+    check('Hands-free waited for playback to finish before reopening the microphone',
+      /listening,thinking,speaking(?:,thinking,speaking)*(?:,thinking)?,idle,listening,idle/.test(phases)
+      && hands.media.renderedFrames > 1 && hands.uploads === 1);
+    check('Pause cancels the second capture, clears opt-in and prevents a second upload',
+      hands.media.requests === preflight + 2 && hands.media.tracks.every(state => state === 'ended')
+      && await ui('consultation').getAttribute('data-hands-free') === 'false' && !await ui('hands-free').isChecked());
+    step = 'hands-free reload';
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await open();
+    await persisted(speech);
+    await ui('preflight').waitFor();
+    await page.waitForTimeout(1500);
+    check('Reload restores the saved voice answer without hands-free permission or fresh capture',
+      await noCapture() && hands.uploads === 1 && !hands.errors &&
+      await ui('consultation').getAttribute('data-hands-free') === 'false');
     report.passed = true;
   } catch (error) {
     // Never include exception text, request headers, invitation URL or the browser trace.

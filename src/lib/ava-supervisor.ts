@@ -1,3 +1,4 @@
+import { approvedQaRuntime } from "./ava-runtime";
 import { openRouterKey, openRouterProviderPolicy } from "./llm";
 import { FIELD_LABELS, QUESTIONS } from "./questions";
 
@@ -273,7 +274,7 @@ export async function supervise(
     throw new AvaSupervisorError("invalid_answer");
   }
   const key = openRouterKey();
-  if (process.env.IMPRINT_AVA_QA !== "1" || process.env.IMPRINT_REALTIME_SEMANTIC !== "1" ||
+  if (!approvedQaRuntime() || process.env.IMPRINT_REALTIME_SEMANTIC !== "1" ||
       process.env.IMPRINT_ENABLE_CLIENT_AI !== "1" || process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED !== "1" ||
       process.env.IMPRINT_OPENROUTER_MODELS?.trim() !== AVA_MODEL || !key) {
     throw new AvaSupervisorError("provider_disabled");

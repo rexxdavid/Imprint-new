@@ -1,5 +1,6 @@
 // E441. Run once inside the released QA application container. No command-line
-// configuration, remote targets, pre-existing links, files or respondent inputs.
+// configuration, remote application targets, pre-existing links, files or respondent inputs.
+import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual as same } from "node:util";
 
@@ -14,7 +15,7 @@ const seen = new Set();
 const report = {
   suite: "E441", startedAt: now(), scope: "unverified", status: "blocked", automatedPassed: false,
   excluded: ["client records", "microphone", "speech recognition", "voice playback", "consultant approval"],
-  limits: { sessions: 2, attemptsPerSession: 19, attempts: 38, maxUSDPerCall: 0.10, maxUSD: 3.80, elapsedMinutes: 35 },
+  limits: { sessions: 2, attemptsPerSession: 19, attempts: 38, maxUSDPerCall: 0.10, maxUSD: 1.50, maxKeyUSD: 5, elapsedMinutes: 35 },
   usage: { attempts: 0, verifiedReceipts: 0, inputTokens: 0, outputTokens: 0, reportedCostUSD: 0, complete: false },
   cases: [], failures: [],
 };
@@ -38,13 +39,42 @@ function verifyEnvironment() {
         : url.hostname === "imprint-qa-db" && url.pathname === "/imprint_qa"), "qa_only");
     secrets.push(value);
   }
-  requireThat(env.IMPRINT_AVA_QA === "1" && env.IMPRINT_REALTIME_SEMANTIC === "1" &&
+  requireThat((env.IMPRINT_AVA_QA === "1" || (!ci && env.IMPRINT_AVA_QA === undefined &&
+    env.IMPRINT_REQUIRE_DATABASE === "1" && env.IMPRINT_ENABLE_FOLLOWUP === "1" && env.IMPRINT_REALTIME_LOCAL !== "1")) &&
+    env.IMPRINT_REALTIME_SEMANTIC === "1" &&
     env.IMPRINT_ENABLE_CLIENT_AI === "1" && env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1" &&
     env.IMPRINT_OPENROUTER_MODELS?.trim() === model && env.IMPRINT_OPENROUTER_RETENTION === "approved_safety_retention" &&
     env.IMPRINT_OPENROUTER_API_KEY?.trim() && env.IMPRINT_ADMIN_KEY?.trim(), "qa_provider_or_access_disabled");
   requireThat(env.NODE_USE_ENV_PROXY !== "1", "loopback_only");
   report.scope = ci ? "disposable CI • simulated provider and billing" : "QA • OpenRouter text via integrated application";
   report.simulated = ci;
+}
+
+// Keep E440's key-level guard in addition to the per-turn server reservations.
+// An independent key-wide meter is corroboration, not exact attribution.
+let baseline, previous, reads = 0;
+const lock = createServer(socket => socket.destroy());
+async function meter(final=false) {
+  if (report.simulated) return;
+  requireThat(++reads <= 41, "meter_limit");
+  const response = await fetch("https://openrouter.ai/api/v1/key",{
+    headers:{Authorization:"Bearer "+env.IMPRINT_OPENROUTER_API_KEY.trim()},
+    redirect:"error",signal:AbortSignal.timeout(12000),
+  });
+  requireThat(response.ok,"meter_unavailable");
+  const current = (await response.json()).data;
+  requireThat(current && [current.limit,current.limit_remaining,current.usage].every(Number.isFinite) &&
+    !current.limit_reset && current.limit>0 && current.limit<=5 && current.usage>=0 &&
+    current.limit_remaining>=0 && current.limit_remaining<=current.limit &&
+    (!previous || (current.limit===previous.limit && current.limit_remaining<=previous.limit_remaining &&
+      current.usage>=previous.usage)), "unbounded_or_changed_key");
+  baseline ??= current;
+  previous = current;
+  const delta = Number((current.usage-baseline.usage).toFixed(9));
+  report.meter = {reads, observedIncreaseUSD:delta, attribution:"Shared key. Activity may be unrelated or delayed."};
+  if (!final) requireThat(current.limit_remaining>=0.25 && delta<1.50 &&
+    report.usage.reportedCostUSD+report.limits.maxUSDPerCall<=1.50,"spend_stop");
+  else requireThat(delta>0,"no_observed_provider_activity");
 }
 
 // Fictional E440 respondent material, now selected by the live supervisor's
@@ -288,6 +318,7 @@ async function interview(id, bank) {
       const text = finish ? "" : respond(bank, memory);
       requireThat(row.attempts < report.limits.attemptsPerSession && report.usage.attempts < report.limits.attempts &&
         performance.now() - started < report.limits.elapsedMinutes * 60000, "attempt_or_time_limit");
+      await meter();
       const action = finish ? "finish" : "answer";
       row.inputs.push({ revision, action, focus: memory.focus, question: memory.question, answer: text });
       // Reserve before dispatch. Never retry an ambiguous request, even after a timeout.
@@ -322,14 +353,22 @@ async function interview(id, bank) {
 
 try {
   verifyEnvironment();
+  await new Promise((resolve,reject)=>{
+    lock.once("error",()=>reject(new Halt("already_active")));
+    lock.listen("\0imprint-ava-e441",resolve);
+  });
+  lock.unref();
+  await meter();
   await interview("morrow", morrow);
   await interview("relay", relay);
+  await meter(true);
   report.usage.complete = report.usage.verifiedReceipts === report.usage.attempts;
   report.automatedPassed = !report.failures.length && report.usage.complete && report.cases.every(row => row.completed);
   report.status = report.automatedPassed ? "review_required" : "failed";
 } catch (error) {
   report.failures.push(error instanceof Halt ? error.message : "transport_or_response_failure");
 }
+if (lock.listening) lock.close();
 report.finishedAt = now();
 const output = JSON.stringify(report);
 if (secrets.some(s => output.includes(s)) || /imprint_(?:admin|resume)=|Bearer |postgres(?:ql)?:\/\/|sk-(?:or-v1|proj)-[\w-]+/i.test(output)) {
