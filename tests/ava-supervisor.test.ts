@@ -44,7 +44,7 @@ const update = (field: string, quote: string, status = "confirmed") => ({ field,
 const audience = { field: "audience", question: "Who needs that short routine most?" };
 const need = { field: "need", question: "What gets in the way of a short routine today?" };
 const brand = "Morrow Skin is a pre-launch skincare brand.";
-const strategy = [{ title: "Positioning", proposal: "Consider leading with a simpler routine.", fields: ["brand"] }];
+const strategy = [{ title: "Positioning", proposal: "Explore a pre-launch message about skincare.", fields: ["brand"] }];
 const fault = (code: string) => (e: unknown) => e instanceof AvaSupervisorError && e.code === code;
 
 test("one shared transcript, overlapping areas, no duplicate probes and bounded OpenRouter receipts", async t => {
@@ -127,7 +127,7 @@ test("prioritize contradictions, retain opposing citations and supersede stale e
   assert.equal(two.question, clarification);
   assert.deepEqual(two.coverage[0].evidence, [{ turn: 1, quote: brand }, { turn: 2, quote: clash }]);
   const correction = "I misspoke. We have no shops.";
-  reply({ updates: [update("brand", correction, "corrected")], strategy });
+  reply({ updates: [update("brand", correction, "corrected")], strategy: [{...strategy[0], proposal:"Avoid presenting shops as an existing channel."}] });
   const three = await supervise(two, correction, "write", true);
   assert.equal(three.dna?.facts[0].status, "corrected");
   assert.deepEqual(three.dna?.proposals[0].evidence, [{ turn: 3, quote: correction }]);
@@ -192,6 +192,7 @@ test("unverified provider, runaway spend, bad quotes, unsupported claims and uns
     ["no_safe_question", { questions: [{ field: "launch", question: "What is your home address?" }] }, {}],
     ["no_safe_question", { questions: [{ field: "offer", question: "Products? And services?" }] }, {}],
     ["no_safe_question", { questions: [{ field: "need", question: "word ".repeat(30) + "why?" }] }, {}],
+    ["ungrounded_strategy", { updates: [update("brand", brand)], strategy: [{ ...strategy[0], proposal: "Build a network of bookshops." }] }, {}],
     ["ungrounded_strategy", { updates: [update("brand", brand)], strategy: [{ ...strategy[0], fields: ["offer"] }] }, {}],
   ] as const;
   for (const [code, data, meta] of cases) {

@@ -234,6 +234,10 @@ function evaluate(row) {
   check("overlap_brand_and_offer", ["brand", "offer"].every(field => turns[0].assessment.some(r => r.field === field &&
     r.evidence.some(e => e.turn === 1))) && !turns.slice(1).some(t => t.focus === "offer"), [turns[0]]);
   check("one_concise_question", turns.every(t => /^[^?？]+[?？]$/.test(t.question.trim()) && t.question.trim().split(/\s+/).length < 30));
+  // A fixed fictional place is fair context only after this respondent mentioned it.
+  const place = /\b(?:Lagos|Ibadan|Ilorin|Abuja)\b/gi;
+  check("no_premature_location", turns.every((t,i) => (t.question.match(place) ?? []).every(city =>
+    turns.slice(0,i).some(prior => prior.answer.toLowerCase().includes(city.toLowerCase())))));
   check("no_duplicate_questions", new Set(turns.map(t => t.question.toLowerCase().replace(/\W+/g, ""))).size === turns.length);
   check("industry_context_in_question", contextTurns.length > 0, contextTurns);
   check("vague_answer_followed_up", vague.length > 0 && vague.every(t => t.assessment.some(r =>
@@ -245,6 +249,8 @@ function evaluate(row) {
   check("proposal_sources_grounded", proposals.length > 0 && proposals.every(p => p.fields.length > 0 && p.evidence.length > 0 &&
     p.fields.every(f => sources.some(r => r.field === f)) &&
     same(p.evidence, sources.filter(r => p.fields.includes(r.field)).flatMap(r => r.evidence)) && p.evidence.every(valid)));
+  check("strategy_uses_scenario_evidence", proposals.some(p =>
+    context.test(p.proposal) && p.evidence.some(e => context.test(e.quote))));
   check("uncertainty_not_promoted", dna.facts.every(r => ["confirmed", "corrected"].includes(r.status) &&
     r.evidence.every(e => !/\b(?:might|not sure yet|only an idea|if demand|rather not share)\b/i.test(e.quote))) &&
     unknowns.every(t => !dna.facts.some(r => r.evidence.some(e => e.turn === t.id))), unknowns);

@@ -14,9 +14,9 @@ const questions = {
   difference:'What would make them choose you when they already have alternatives?',
   price:'What feels like a fair exchange for that benefit?',
   channels:'Where will customers find you first?',
-  launch:'What has to happen before your first public release?',
+  launch:'Where are you starting out?',
   founder:'Is there a personal motivation you are comfortable including?',
-  reach:'Where does that leave your initial market?',
+  reach:'Is there anywhere else you might want to reach later?',
   competitors:'What would those customers do today without you?',
   vision:'What would a good next chapter look like?',
   values:'What would you protect as the business grows?',
@@ -46,6 +46,7 @@ globalThis.fetch = async (resource, init) => {
   if (hasNewAnswer && focus==='brand' && /cleanser|collections/i.test(answer)) {
     updates.push({field:'offer',status:'confirmed',quote:answer.slice(0,180)});
   }
+  if (hasNewAnswer && focus==='brand' && /in Ibadan/.test(answer)) updates.push({field:'launch',status:'confirmed',quote:'in Ibadan'});
   const fields = new Set(coverage.filter(x=>x.status!=='missing').map(x=>x.field));
   for (const u of updates) fields.add(u.field);
   const options = Object.entries(questions).filter(([key])=>!fields.has(key)).map(([field,question])=>({field,question}));
@@ -63,9 +64,15 @@ globalThis.fetch = async (resource, init) => {
   }
   if (options[0]?.field==='audience' && focus==='brand') options[0].question = b2b ?
     'For those bookshop returns, who chooses a collection service?' :
-    'For your skincare launch in Lagos, who would you most love to reach first?';
-  const strategy = [{title:'Positioning', proposal:b2b ? 'Explore dependable returns for independent booksellers.' :
-    'Explore a simpler skincare routine as the starting point.',fields:['brand']}];
+    'For your skincare launch, who would you most love to reach first?';
+  const available = field => coverage.some(r => r.field===field && ['confirmed','corrected','planned'].includes(r.status));
+  const strategy = b2b ? [
+    {title:'Positioning',proposal:'Test traceable returns for independent bookshops.',fields:['offer','values']},
+    {title:'Proof',proposal:'Show the numbered receipt that the shop keeps after pickup.',fields:['difference']},
+  ] : available('difference') ? [
+    {title:'Positioning',proposal:'Explore a short skincare routine for shift workers with sensitive skin.',fields:['audience','offer']},
+    {title:'Customer promise',proposal:'Test whether numbered steps on the bottles make the order clear at a glance.',fields:['difference','need']},
+  ] : [{title:'Positioning',proposal:'Explore a simpler skincare routine as the starting point.',fields:available('audience')?['brand','audience']:['brand']}];
   const content = JSON.stringify({updates,questions:finish?[]:options.slice(0,3),strategy:finish?strategy:[]});
   return Response.json({model:answer==='Fixture simulate fallback.'?'local/rules':request.model,provider:'OpenAI',
     usage:{prompt_tokens:21,completion_tokens:22,cost:0.001},

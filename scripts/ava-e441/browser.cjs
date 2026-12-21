@@ -71,6 +71,21 @@ function observeMedia() {
   const tracks = [], states = [];
   const probe = window.e441 = { requests: 0, states, timeline: [], renderedFrames: 0, peakRms: 0, outputHz: 0,
     trackStates: () => tracks.map(track => track.readyState) };
+  // CDP may evict a streamed, no-store response before response.text() runs.
+  // Observe a second reader in Chromium without consuming or replacing the one
+  // used by the application. The harness never captures cookies or headers.
+  const browserFetch = window.fetch.bind(window);
+  window.fetch = async (...args) => {
+    const response = await browserFetch(...args);
+    const path = new URL(response.url).pathname;
+    if (path === '/api/sessions/current/ava' || path === '/api/sessions/current/ava/audio') {
+      const action = path.endsWith('/audio') ? 'audio' :
+        args[1]?.body ? JSON.parse(args[1].body).action : 'restore';
+      response.clone().text().then(body => window.observeAva(path,action,body))
+        .catch(() => window.observeAva(path,action,''));
+    }
+    return response;
+  };
   const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
   navigator.mediaDevices.getUserMedia = async constraints => {
     ++probe.requests;
@@ -144,8 +159,7 @@ function inspectUpload(req) {
 
 // Keep only fictional evidence and metrics. No response IDs, transport
 // headers, cookies, raw provider bodies or encoded audio leave the process.
-async function readReply(response, path) {
-  const body = await response.text();
+function readReply(body, path, action) {
   if (body.includes('e441-fixture-only') || body.includes(env.IMPRINT_ADMIN_KEY)) throw new Error();
   if (path === audioPath) {
     const events = body.trim().split('\n').map(line => JSON.parse(line));
@@ -156,8 +170,7 @@ async function readReply(response, path) {
     return { action: 'audio', state: events.at(-1).state };
   }
   if (path === sessionPath) {
-    const req = response.request();
-    return { action: req.method() === 'GET' ? 'restore' : req.postDataJSON().action, state: JSON.parse(body).state };
+    return { action, state: JSON.parse(body).state };
   }
   return {};
 }
@@ -226,11 +239,16 @@ function verifyReceipts(records) {
       if (new URL(req.url()).pathname === audioPath && req.method() === 'POST') inspectUpload(req);
     });
     const replies = [];
+    let observed = 0;
+    await page.exposeFunction('observeAva', (path, action, body) => {
+      try { replies.push(readReply(body, path, action)); }
+      catch { replies.push(null); }
+    });
     page.on('response', response => {
       const path = new URL(response.url()).pathname;
       if (path.startsWith('/api/')) {
         report.apiStatuses.push(response.status());
-        replies.push(readReply(response, path).catch(() => null));
+        if (path === sessionPath || path === audioPath) observed++;
       }
     });
 
@@ -388,7 +406,8 @@ function verifyReceipts(records) {
         !!item.text && [speech, typed][item.turn - 1]?.includes(item.text)));
     await screenshot('mobile-dna');
     step = 'verify protocol, fiction-only evidence and synthetic receipts';
-    const records = await Promise.all(replies);
+    assert.ok(observed > 0 && observed === replies.length, 'Every Ava API response must be inspected');
+    const records = replies;
     check('API replies are readable and omit server credentials', records.every(Boolean));
     verifyReceipts(records);
     check('No interview content or large audio payloads in Web Storage', await page.evaluate(([a, b]) =>

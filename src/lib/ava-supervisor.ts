@@ -71,9 +71,9 @@ const instructions = [
   '{"updates":[{"field":"field key","status":"one allowed status","quote":"verbatim, contiguous substring of latest answer, 1-180 characters"}],"questions":[{"field":"field key","question":"a short contextual question ending in ?"}],"strategy":[{"title":"strategic dimension","proposal":"one proposed direction, clearly tentative","fields":["source field key"]}]}',
   "updates: cover ALL fields volunteered in the latest answer, one update per field. Do not extract from Ava's words. Include negation and uncertainty in quotes. If hasNewAnswer is false, updates must be empty.",
   "Allowed statuses: confirmed for explicitly stated present facts or preferences, planned for intentions, partial for vague or incomplete evidence, assumption for hypotheses, unknown for an acknowledged unknown, declined for boundaries, research for a question needing external evidence. Use contradiction for statements at odds with earlier evidence on that field. Only corrected can settle a conflict when the founder explicitly clarifies a fact. Mark future goals separately as planned. A refusal must close its field.",
-  "questions: offer 2 or 3 alternatives in priority order on different open fields. Each must be under 30 words and at most 220 characters. Acknowledge their answer briefly. One gentle follow-up at most after a brief answer. First clarify a contradiction neutrally, then a material ambiguity. Also offer a fresh strategic gap. Never probe an answered, declined or unknown field. Never solicit contact details, medical history, religion, finances or family history. No question if finish is true.",
+  "questions: offer 2 or 3 alternatives in priority order on different open fields. Each must be under 30 words and at most 220 characters. Acknowledge their answer briefly. One gentle follow-up at most after a brief answer. First clarify a contradiction neutrally, then a material ambiguity. Also offer a fresh strategic gap. Do not introduce a city, number or other detail unless the founder supplied it. Never probe an answered, declined or unknown field. Never solicit contact details, medical history, religion, finances or family history. No question if finish is true.",
   "If nearEnd is true, acknowledge that we are wrapping up and offer only the highest-value remaining clarification or strategic gap. If finish is true, close with analysis and no further question. Never imply that a consultant has approved a proposal.",
-  "strategy: on finish, or when no valuable question remains, suggest up to four concise directions for positioning, customer promise, voice or proof. Support EACH direction with field keys that now have confirmed, corrected or planned evidence. No invented competitors, claims, performance, prices or statistics. Never use a hypothesis as proof. Leave empty while interviewing or if there is no supporting evidence.",
+  "strategy: on finish, or when no valuable question remains, suggest up to four concise directions for positioning, customer promise, voice or proof. Reuse at least one specific content word from the cited evidence in the proposal. Support EACH direction with field keys that now have confirmed, corrected or planned evidence. No invented competitors, claims, performance, prices or statistics. Never use a hypothesis as proof. Leave empty while interviewing or if there is no supporting evidence.",
   "Field keys and internal meanings: " + JSON.stringify(FIELD_LABELS),
 ].join("\n");
 
@@ -199,6 +199,13 @@ function draft(coverage: AvaCoverage[], directions: Direction[]): AvaDNA {
     const citations = evidence.map(e => e.quote).join(" ");
     // No invented metrics or fabricated direct speech, even in a draft.
     const claims = [...item.proposal.matchAll(/(?:\d+(?:[.,]\d+)*%?|["“]([^"”]+)["”])/g)];
+    // A valid field ID alone can mask a completely unrelated proposal. Require
+    // overlap on a content word in addition to all numeric and quoted claims.
+    // This catches mismatches, it cannot prove the interpretation is correct.
+    const keywords = (s:string) => (s.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])
+      .filter(w=>!['this','that','there','their','they','them','have','will','from','into','with','would','about','what','when','your','only','been'].includes(w));
+    const support = new Set(keywords(citations));
+    if (support.size && !keywords(item.proposal).some(w=>support.has(w))) continue;
     if (!evidence.length || claims.some(match => !citations.includes(match[1] ?? match[0]))) continue;
     proposals.push({ title: item.title, proposal: item.proposal, fields, evidence });
   }
