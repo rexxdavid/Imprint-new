@@ -268,3 +268,14 @@ test('an informational relay frame cannot substitute for or invalidate the requi
     assert.equal(result.report.updates,0);
   }
 });
+
+test('Azure output cap must be present, exactly 384 and consistent under every disclosed name', async () => {
+  for (const [primary,alternate,verified] of [
+    ['384',undefined,true],[undefined,384,true],[384,'384',true],
+    [384,'inf',false],[undefined,undefined,false],['inf',384,false],[null,384,false],[4096,384,false],
+    ['384 ',undefined,false],[credential,undefined,false],
+  ]) {
+    const {report} = await simulate({modify:s=>{s.max_output_tokens=primary;s.max_response_output_tokens=alternate;}});
+    assert.equal(report.settingsVerified,verified);
+  }
+});

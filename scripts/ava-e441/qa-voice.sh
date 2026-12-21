@@ -5,11 +5,11 @@ set -euo pipefail
 umask 077
 verify() {
   sha256sum --check --strict <<'SOURCES'
-e63d3cfc1d7409719a8c964c1aed6b5a0d6307c202ddfe851c05cc1c58aaa49f  access.mjs
+5f829d953dc469df754aed914be33d653f74cbfe7c051e3b03cdd27e225ca645  access.mjs
 3335ef65c92e3796e7e52f4690ed50f0f125585f08cf02f1de5888e180126af4  voice-smoke.mjs
 4e555a7523ec29af3d9e7479479ff857d4a6737266111af3a90f3eeb6dd39347  morrow.b64
 40ce4bb3d4a695f49fc8632d2ec51b1e0cfe7cfac72b5b9ad8a1a1c04ac1fcbd  ava-runtime.ts
-5c133580d5d77083964ab51bcbdf760eb659a7200454655359bbe61807aa680d  ava-realtime.ts
+28fc4f83ce6a52714f523c24298bb26462cb1581b64070d726f55340dca4deb1  ava-realtime.ts
 SOURCES
 }
 bundle() {

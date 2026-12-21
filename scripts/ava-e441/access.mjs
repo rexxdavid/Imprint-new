@@ -95,9 +95,20 @@ async function meter(headers) {
   receipt.keyGuardVerified = true;
 }
 
+function capKind(value) {
+  if (value === undefined) return 'absent';
+  if (value === null || value === 'inf') return 'unbounded';
+  if (Number.isInteger(value) && value >= 0 && value <= 65536) return value;
+  if (value === '384') return '384';
+  return 'other';
+}
+function capVerified(session) {
+  const caps = [session.max_output_tokens, session.max_response_output_tokens].filter(v => v !== undefined);
+  return caps.length > 0 && caps.every(v => v === 384 || v === '384');
+}
 function checkAudio(session) {
   const input = session.audio?.input, output = session.audio?.output;
-  return session.type === 'realtime' && session.max_output_tokens === 384 &&
+  return session.type === 'realtime' && capVerified(session) &&
     session.output_modalities?.length === 1 && session.output_modalities[0] === 'audio' &&
     [input, output].every(side => side?.format?.type === pcm.type && side.format.rate === pcm.rate) &&
     input.turn_detection === null && input.transcription == null && output.voice === 'marin';
@@ -223,11 +234,13 @@ function connect(headers) {
       }
       if (!receipt.sessionCreated || frame.type !== 'session.updated') return finish('unexpected_session_event');
       if (session.model !== firstModel) return finish('model_mismatch');
+      receipt.cap = capKind(session.max_output_tokens);
+      receipt.alternateCap = capKind(session.max_response_output_tokens);
       if (!checkAudio(session)) {
         receipt.formatMatches = [session.audio?.input,session.audio?.output].every(side =>
           side?.format?.type === pcm.type && side?.format?.rate === pcm.rate);
         receipt.marin = session.audio?.output?.voice === 'marin';
-        receipt.outputCap = session.max_output_tokens === 384;
+        receipt.outputCap = capVerified(session);
         receipt.noTranscription = session.audio?.input?.transcription == null;
         receipt.manualTurns = session.audio?.input?.turn_detection === null;
         receipt.audioOnly = session.output_modalities?.length === 1 && session.output_modalities[0] === 'audio';

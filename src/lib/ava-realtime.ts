@@ -69,7 +69,10 @@ function verifyAudio(session: Fields) {
     check(format.type === FORMAT.type && format.rate === FORMAT.rate);
   }
   check(input.turn_detection === null && input.transcription == null);
-  check(output.voice === VOICE && session.max_output_tokens === MAX_OUTPUT);
+  // Accept either documented field spelling, but never a missing, conflicting or
+  // unbounded session limit. The same numeric limit goes on response.create.
+  const caps = [session.max_output_tokens, session.max_response_output_tokens].filter(v => v !== undefined);
+  check(output.voice === VOICE && caps.length > 0 && caps.every(v => v === MAX_OUTPUT || v === String(MAX_OUTPUT)));
 }
 
 // https://openrouter.ai/docs/guides/overview/multimodal/realtime

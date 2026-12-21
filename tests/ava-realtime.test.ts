@@ -229,7 +229,7 @@ test("unsafe model, voice, VAD or token cap fails before upload", async t => {
   const badModel = f.start();
   f.emit({ type: "session.created", session: { model: "other" } });
   await assert.rejects(badModel, /invalid_realtime_event/);
-  for (const field of ["voice", "vad", "cap", "transcript", "unexpected-provider"]) {
+  for (const field of ["voice", "vad", "cap", "conflicting-cap", "missing-cap", "transcript", "unexpected-provider"]) {
     const pending = f.start();
     const session = f.open();
     if (field === "transcript") session.audio.input.transcription = { model: "gpt-transcribe" };
@@ -237,6 +237,8 @@ test("unsafe model, voice, VAD or token cap fails before upload", async t => {
     if (field === "voice") session.audio.output.voice = "other";
     if (field === "vad") session.audio.input.turn_detection = {};
     if (field === "cap") session.max_output_tokens = "inf";
+    if (field === "conflicting-cap") session.max_response_output_tokens = 4096;
+    if (field === "missing-cap") delete session.max_output_tokens;
     f.emit({ type: "session.updated", session });
     await assert.rejects(pending, /invalid_realtime_event/);
   }
