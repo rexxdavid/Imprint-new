@@ -38,12 +38,17 @@ async function simulate(opts = {}) {
       assert.equal(init.method, 'GET');
       return Response.json({ data: { limit: 5, usage: 1, limit_remaining: 4, limit_reset: null, ...opts.meter } });
     }
+    if (url === 'https://openrouter.ai/api/v1/models/openai/gpt-transcribe/endpoints') {
+      assert.equal(init.method,'GET');
+      return Response.json({data:{id:'openai/gpt-transcribe',endpoints:opts.endpoints ?? [{tag:'openai',provider_name:'OpenAI'}]}});
+    }
     assert.equal(url, 'https://openrouter.ai/api/v1/audio/transcriptions');
     ++asr;
     const body = JSON.parse(init.body);
     assert.deepEqual(body.provider, { data_collection:'deny' });
     assert.equal(body.model, 'openai/gpt-transcribe');
     assert.deepEqual(Buffer.from(body.input_audio.data, 'base64').subarray(44), Buffer.concat(pcm));
+    if (opts.denied) return Response.json({error:{message:'No endpoints match your data policy PRIVATE '+key}},{status:404});
     return Response.json({ provider: 'OpenAI', text: opts.text ?? 'Morrow skin is a prelaunch skin care brand in Lagos.',
       usage: { seconds: 4, cost: 0.0003 }, id: key });
   };
@@ -141,4 +146,13 @@ test('silence, drift, or excessive cost cannot pass and no arbitrary output is d
   }
   const unknown = await simulate({ provider: null });
   assert.equal(unknown.report.upstreamProvider, null);
+});
+
+test('unexpected transcription host stops before transfer and a policy failure reveals only a reason',async()=>{
+  const wrong = await simulate({endpoints:[{provider_name:'Other',tag:'other'}]});
+  assert.equal(wrong.sockets,0);
+  assert.equal(wrong.report.reason,'transcription_catalog_mismatch');
+  const refused = await simulate({denied:true});
+  assert.equal(refused.responses,0);
+  assert.equal(refused.report.reason,'realtime_transcription_http_404_privacy');
 });

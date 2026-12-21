@@ -121,8 +121,23 @@ async function transcribe(wav: Buffer, size: number, key: string, signal: AbortS
     }),
   });
   if (!response.ok) {
+    // Classify an admission refusal without ever forwarding arbitrary provider
+    // text, audio, identifiers, or credentials to the app or operator.
+    const code = "realtime_transcription_http_" + response.status;
+    if (response.status === 404 && response.body) {
+      const reader = response.body.getReader();
+      const piece = await reader.read();
+      void reader.cancel().catch(() => {});
+      const body = Buffer.from(piece.value?.subarray(0,8192) ?? []).toString("utf8");
+      const kind = /data[ _-]?(?:policy|collection|retention)|privacy|zdr|zero data|require.*retention/i.test(body) ? "privacy" :
+        /guardrail|allowed providers|model restriction|workspace|allowlist/i.test(body) ? "workspace" :
+        /region|residency|geographic/i.test(body) ? "region" :
+        /no endpoint|provider.*unavailable|routing/i.test(body) ? "route" :
+        /model|slug/i.test(body) ? "model" : "unknown";
+      throw new Error(code + "_" + kind);
+    }
     void response.body?.cancel().catch(() => {});
-    throw new Error("realtime_transcription_http_" + response.status);
+    throw new Error(code);
   }
   check(response.body);
   const reader = response.body.getReader();
@@ -327,7 +342,7 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
             transcript = result.transcript;
             asr = result.usage;
           } catch (err) {
-            return finish(err instanceof Error && /^realtime_transcription_http_[45][0-9]{2}$/.test(err.message)
+            return finish(err instanceof Error && /^realtime_transcription_http_[45][0-9]{2}(?:_(?:privacy|workspace|region|route|model|unknown))?$/.test(err.message)
               ? err.message : "realtime_transcription");
           }
           finally { wav.fill(0); }

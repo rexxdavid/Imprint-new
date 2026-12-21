@@ -6,10 +6,10 @@ umask 077
 verify() {
   sha256sum --check --strict <<'SOURCES'
 5f829d953dc469df754aed914be33d653f74cbfe7c051e3b03cdd27e225ca645  access.mjs
-d9f478e698d1bd8f17ba9b683b43a442db687d922ff07c9cf5437f0f69eebf67  voice-smoke.mjs
+9d3e248eeb5b56bf177eca6d4200e76104e046597133b7c75a5e4ffe2c6d62ad  voice-smoke.mjs
 4e555a7523ec29af3d9e7479479ff857d4a6737266111af3a90f3eeb6dd39347  morrow.b64
 40ce4bb3d4a695f49fc8632d2ec51b1e0cfe7cfac72b5b9ad8a1a1c04ac1fcbd  ava-runtime.ts
-f47dc62d802d215cfe0036ea0f31f868c300e7471832a024d2865f5dc184dec2  ava-realtime.ts
+6bdc6ac0eebd146d3058907e3795be0c5678f22458034d3217ba637a78e12a60  ava-realtime.ts
 SOURCES
 }
 bundle() {

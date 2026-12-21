@@ -91,6 +91,26 @@ async function runSyntheticVoice() {
       key.limit > 0 && key.limit <= 5 && key.usage >= 0 && key.limit_remaining >= 1 &&
       key.usage + key.limit_remaining <= key.limit + 0.000001);
     result.keyGuardVerified = true;
+    // STT does not support per-request provider selection. Re-check the
+    // model catalogue before any transfer. Never treat a listing as access.
+    stage = 'transcription_catalog_unavailable';
+    const catalogue = await fetch('https://openrouter.ai/api/v1/models/openai/gpt-transcribe/endpoints',{
+      method:'GET', headers:{ Authorization:'Bearer '+env.IMPRINT_OPENROUTER_API_KEY },
+      signal:AbortSignal.timeout(8000),redirect:'error',cache:'no-store',
+    });
+    result.transcriptionCatalogHttp = catalogue.status;
+    requireSafe(catalogue.status===200 && catalogue.body && !catalogue.redirected);
+    let n=0;
+    for await (const part of catalogue.body) {
+      requireSafe(n+part.length<=data.length);
+      data.set(part,n); n+=part.length;
+    }
+    const item=JSON.parse(data.toString('utf8',0,n)).data;
+    data.fill(0);
+    stage='transcription_catalog_mismatch';
+    requireSafe(item?.id===TRANSCRIBE && Array.isArray(item.endpoints) && item.endpoints.length>0);
+    result.onlyOpenAIListed = item.endpoints.every(e=>e?.tag==='openai' && e.provider_name==='OpenAI');
+    requireSafe(result.onlyOpenAIListed);
     stage = 'native_turn_failed';
     const turnStart = Date.now();
     ++result.turnAttempts;
@@ -148,6 +168,6 @@ async function runSyntheticVoice() {
   } catch (error) {
     const known = ['realtime_connection', 'realtime_timeout', 'realtime_aborted', 'realtime_transcription',
       'realtime_disconnected', 'realtime_provider_error', 'invalid_realtime_event', 'realtime_unavailable'];
-    finish(stage === 'native_turn_failed' && (known.includes(error?.message) || /^realtime_transcription_http_[45][0-9]{2}$/.test(error?.message)) ? error.message : stage);
+    finish(stage === 'native_turn_failed' && (known.includes(error?.message) || /^realtime_transcription_http_[45][0-9]{2}(?:_(?:privacy|workspace|region|route|model|unknown))?$/.test(error?.message)) ? error.message : stage);
   }
 }
