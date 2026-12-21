@@ -7,7 +7,7 @@ import { json, sha256, type Visitor } from "./http";
 import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
 import { AVA_AUDIO_SCOPE, audioGranted, avaJobs as jobs, fictional, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
-import { initialMemory, supervise, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
+import { initialMemory, supervise, hasImportantGap, hasMeaningfulAnswer, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeTurn } from "./ava-realtime";
 
 // Locks are only held for local checks and receipts. Never hold a connection across inference.
@@ -34,7 +34,15 @@ export const consented = ({owner,row}: Snapshot) => owner.semantic_consent &&
   owner.semantic_consent_revision === row.consent_revision;
 const voiceConsented = (s: Snapshot) => consented(s) && audioGranted(s.row.audio, s.row.audit);
 const effectiveMode = (s: Snapshot) => voiceConsented(s) && voiceAvailable() ? s.row.mode : "write";
-export const deadline = (row: Row) => row.expires_at?.getTime() ?? 0;
+// Preparing materials takes no interview time. A null expiry permits intake,
+// but it never authorizes an answer until the session clock starts.
+export const deadline = (row: Row) => row.expires_at?.getTime() ?? Infinity;
+const wrapWindow = 120_000;
+function hardDeadline(row: Row) {
+  const { memory } = row;
+  const extend = !memory.done && (!hasMeaningfulAnswer(memory) || hasImportantGap(memory));
+  return deadline(row) + (extend ? wrapWindow : 0);
+}
 
 export async function snapshot(token: string, lock = false, create = false): Promise<Snapshot> {
   const [owner] = await sql<Owner>(`select s.id,s.respondent_name,s.respondent_email,s.semantic_consent,
@@ -57,7 +65,7 @@ export async function state(s: Snapshot) {
     from ava_receipts where session_id=$1 order by started_at`, [owner.id]);
   return { revision:row.revision, mode:effectiveMode(s),
     semantic, audio:voiceConsented(s), voiceAvailable:voiceAvailable(), busy:row.busy, memory:row.memory,
-    spoken:row.spoken, expiresAt:row.expires_at, receipts };
+    spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
 }
 
 async function preferences(token: string, body: Body) {
@@ -65,9 +73,18 @@ async function preferences(token: string, body: Body) {
     const s = await snapshot(token,true,true);
     const {owner,row} = s;
     if (body.revision !== row.revision) return bad("stale_revision");
-    if (body.action === "consent") {
-      const {semantic,audio} = body;
-      if (typeof semantic !== "boolean" || typeof audio !== "boolean" || (!semantic && audio)) return bad("invalid_consent",400);
+    if (body.action === "begin") {
+      if (!consented(s) || !cleared()) return bad("consent_required",403);
+      if (row.busy) return bad("busy");
+      if (row.memory.done) return bad("session_closed");
+      if (!row.expires_at) {
+        await sql("update ava_consultations set expires_at=clock_timestamp()+interval '5 minutes'," +
+          "revision=revision+1,updated_at=now() where session_id=$1 and expires_at is null", [owner.id]);
+      }
+    } else if (body.action === "consent") {
+      const {semantic,audio,prepare=false} = body;
+      if (typeof semantic !== "boolean" || typeof audio !== "boolean" || typeof prepare !== "boolean" ||
+          (!semantic && audio)) return bad("invalid_consent",400);
       if (audio && body.audioScope !== AVA_AUDIO_SCOPE) return bad("audio_consent_required",403);
       if ((semantic && !cleared() && !consented(s)) || (audio && !voiceAvailable())) return bad("provider_disabled",403);
       // Use the existing epoch and invalidation path, including on withdrawal.
@@ -79,10 +96,11 @@ async function preferences(token: string, body: Body) {
       }
       await sql(`update ava_consultations set revision=revision+1, consent_revision=$2,audio=$3,
         mode=case when $3 then mode else 'write' end, lease=null,lease_until=null,
-        expires_at=case when $2::integer is null then expires_at else coalesce(expires_at,now()+interval '20 minutes') end,
+        expires_at=case when $2::integer is null or $6::boolean then expires_at
+          else coalesce(expires_at,clock_timestamp()+interval '5 minutes') end,
         audit=audit || jsonb_build_array(jsonb_build_object('time',now(),'semantic',$4::boolean,'audio',$3::boolean,'audioScope',$5::text)),
         updated_at=now() where session_id=$1`, [owner.id,semantic ? current.owner.semantic_consent_revision : null,
-          audio,semantic,audio ? AVA_AUDIO_SCOPE : null]);
+          audio,semantic,audio ? AVA_AUDIO_SCOPE : null,prepare]);
     } else {
       if (row.busy) return bad("busy");
       if (body.mode !== "write" && body.mode !== "voice") return bad("invalid_mode",400);
@@ -94,7 +112,7 @@ async function preferences(token: string, body: Body) {
 }
 
 type Attempt = { token:string; session:string; id:string; revision:number; voice:boolean };
-async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor) {
+async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor, submittedAt:number) {
   const id = body.id;
   if (typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) return bad("request_id",400);
   return transaction(async () => {
@@ -105,9 +123,11 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor)
     if (row.revision !== body.revision || row.busy) return bad(row.busy ? "busy" : "stale_revision");
     if (row.memory.done) return bad("session_closed");
     const finish = body.action === "finish";
+    if (!row.expires_at) return bad("session_not_started");
     if (finish && !row.memory.turns.length) return bad("answer_required",400);
     if (!finish && effectiveMode(s) !== (voice ? "voice" : "write")) return bad("switch_mode");
-    if (!finish && Date.now() >= deadline(row)+60000) return bad("time_limit");
+    const hardEnd = hardDeadline(row);
+    if (!finish && submittedAt >= hardEnd) return bad("time_limit");
     if (row.lease) await sql("update ava_receipts set outcome='interrupted',ended_at=now() where session_id=$1 and attempt_id=$2",[owner.id,row.lease]);
     if (!(await sql(`insert into ava_receipts(session_id,attempt_id,revision,mode) values($1,$2,$3,$4)
       on conflict do nothing returning revision`, [owner.id,id,row.revision,voice?"voice":finish?"finish":"write"])).length) return bad("duplicate");
@@ -118,7 +138,7 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor)
     await sql(`update ava_consultations set attempts=attempts+1, voice_attempts=voice_attempts+$2,
       lease=$3,lease_until=now()+interval '90 seconds',updated_at=now() where session_id=$1`, [owner.id,voice?1:0,id]);
     const attempt: Attempt = {token,session:owner.id,id,revision:row.revision,voice};
-    return { attempt, memory:row.memory, close:finish || Date.now()>=deadline(row), nearEnd:deadline(row)-Date.now() <= 60000 };
+    return { attempt, memory:row.memory, finish, softEnd:deadline(row), hardEnd };
   });
 }
 
@@ -205,6 +225,9 @@ async function saveMaterials(token: string, visitor: Visitor, revision: unknown,
 }
 
 export async function handleAva(request:Request, token:string, visitor:Visitor, voice:boolean, material=false) {
+  // Use server receipt time, never a client timestamp. An audio request that
+  // arrived in time remains eligible while its bytes and transcription arrive.
+  const submittedAt = Date.now();
   try {
     if (!qaEnabled()) return bad("unavailable",404);
     if (request.method==="GET" && !voice && !material) {
@@ -235,6 +258,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       if (contentType!=="application/octet-stream") return bad("format",415);
       const s = await snapshot(token);
       if (!voiceConsented(s) || !voiceAvailable()) return bad("audio_consent_required",403);
+      if (!s.row.expires_at) return bad("session_not_started");
       const version = request.headers.get("x-ava-revision");
       if (!version || !/^\d+$/.test(version)) return bad("revision",400);
       body = {action:"answer",revision:Number(version),id:request.headers.get("x-ava-id")};
@@ -249,7 +273,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
         return json({ state: await saveMaterials(token, visitor, body.revision, body.context) });
       }
       if (bytes.length > 8192) return bad("too_large",413);
-      if (body.action==="mode" || body.action==="consent") {
+      if (body.action==="mode" || body.action==="consent" || body.action==="begin") {
         return json({state:await preferences(token,body)});
       }
       if (body.action==="finish") {
@@ -258,7 +282,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           body.text.length>MAX_AVA_ANSWER) return bad("invalid_answer",400);
     }
 
-    const {attempt:a,memory,close,nearEnd} = await reserve(token,body,voice,visitor);
+    const {attempt:a,memory,finish,softEnd,hardEnd} = await reserve(token,body,voice,visitor,submittedAt);
     const cancel = new AbortController();
     const signal = AbortSignal.any([request.signal,cancel.signal,AbortSignal.timeout(75000)]);
     jobs.set(a.session,cancel);
@@ -272,7 +296,9 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
         const evaluate = async (answer:string) => {
           await recheck(a);
           try {
-            next = await supervise(memory,answer,voice?"voice":"write",close,signal,nearEnd);
+            const now = Date.now();
+            next = await supervise(memory,answer,voice?"voice":"write",finish || now >= hardEnd,signal,
+              now >= softEnd - wrapWindow,now >= softEnd);
           } catch (error) {
             if (error instanceof AvaSupervisorError) supervisorFailure = error;
             throw error;

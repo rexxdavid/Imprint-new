@@ -271,7 +271,7 @@ function evaluate(row) {
   const fixes = relevant(t => t.answer === correction);
   const proposals = dna?.proposals ?? [];
   const sources = [...(dna?.facts ?? []), ...(dna?.plans ?? [])];
-  check("complete_unapproved_draft", turns.length >= 5 && dna?.approved === false && proposals.length > 0);
+  check("complete_unapproved_draft", turns.length > 0 && dna?.approved === false && proposals.length > 0);
   check("all_discovery_areas_accounted_for", coverage.length === 22 && new Set(coverage.map(r => r.area)).size === 20 &&
     new Set(coverage.map(r => r.field)).size === 22);
   check("overlap_brand_and_offer", ["brand", "offer"].every(field => turns[0].assessment.some(r => r.field === field &&

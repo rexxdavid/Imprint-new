@@ -262,7 +262,15 @@ function verifyReceipts(records) {
     const click = id => ui(id).click();
     const phase = value => page.locator('[data-testid="ava-sphere"][data-state="' + value + '"]').waitFor();
     const mode = value => page.locator('[data-testid="ava-consultation"][data-mode="' + value + '"]').waitFor();
+    const publicScreens = report.publicScreens = [];
+    const inspectScreen = async name => {
+      const text = await page.locator('body').innerText();
+      assert.ok(text.trim() && !/\b(?:QA|fictional|testing|test (?:only|mode|environment|brand)|20\s*(?:minutes?|mins?))\b/i.test(text),
+        'Unexpected internal label or outdated timing on ' + name);
+      publicScreens.push(name);
+    };
     const screenshot = async (name, fullPage = false) => {
+      await inspectScreen(name);
       const path = 'evidence/browser-' + name + '.png';
       await page.screenshot({ path, fullPage });
       report.screenshots.push(path);
@@ -290,6 +298,8 @@ function verifyReceipts(records) {
     step = 'start a fictional written interview via invitation';
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await ui('start').waitFor();
+    check('Welcome sets a three-to-five-minute expectation',
+      /3\s*[–-]\s*5 minutes/i.test(await ui('time-hint').innerText()));
     check('Fictional invitation has a single entry and no identity fields or questionnaire counts',
       (await ui('start').innerText()).includes('Start with Ava') && !await page.locator('input').count()
       && !/question slots|Write with Ava|Speak with Ava/.test(await page.locator('main').innerText()));
@@ -309,6 +319,10 @@ function verifyReceipts(records) {
     await ui('semantic-consent').waitFor();
     await theme('Consent', false);
     await screenshot('consent');
+    const privacyCopy = await ui('consultation').innerText();
+    check('Privacy and provider disclosures remain visible with the opt-in',
+      /OpenRouter/.test(privacyCopy) && /retain|retention/i.test(privacyCopy) &&
+      /agree|consent/i.test(privacyCopy) && await ui('save-consent').isDisabled());
     check('Semantic permission starts unchecked and does not record', !await ui('semantic-consent').isChecked() && await noCapture());
     await ui('semantic-consent').check();
     await click('save-consent');
@@ -317,6 +331,7 @@ function verifyReceipts(records) {
     step = 'audio consent';
     await click('mode-voice');
     await ui('audio-consent').waitFor();
+    await inspectScreen('audio-consent');
     check('Audio permission is separate and opt-in', !await ui('audio-consent').isChecked() && await noCapture());
     await ui('audio-consent').check();
     await click('save-consent');
@@ -471,7 +486,7 @@ function verifyReceipts(records) {
     page.on('response', res => {
       if (new URL(res.url()).pathname.startsWith('/api/') && !res.ok()) ++hands.errors;
     });
-    const [handsURL, establishedURL] = await invitations('Morrow', 'Tidewheel');
+    const [handsURL, establishedURL, richURL] = await invitations('Morrow', 'Tidewheel', 'Harbour Oats');
     await page.goto(handsURL, { waitUntil: 'domcontentloaded' });
     await click('start');
     await open();
@@ -481,6 +496,7 @@ function verifyReceipts(records) {
     await click('mode-voice');
     await click('preflight');
     await ui('hands-free').waitFor();
+    await inspectScreen('hands-free');
     const preflight = await page.evaluate(() => window.e441.requests);
     await released(preflight);
     check('Hands-free starts unchecked after preflight', !await ui('hands-free').isChecked() && hands.uploads === 0);
@@ -574,8 +590,12 @@ function verifyReceipts(records) {
     await open();
     await ui('semantic-consent').check();
     await ui('prepare').check();
-    await click('save-consent');
+    const [preparation] = await Promise.all([
+      page.waitForRequest(req => req.url() === origin + sessionPath && req.method() === 'POST'),
+      click('save-consent'),
+    ]);
     await ui('stage').waitFor();
+    await inspectScreen('materials-editor');
     const beforeInterview = () => page.evaluate(() => !window.earlyQuestion &&
       !window.e441.requests && !window.e441.states.some(state => ['listening','speaking'].includes(state)));
     check('Preparation opens before the interview, microphone and first provider request',
@@ -698,14 +718,29 @@ function verifyReceipts(records) {
     const recovered = await snapshot();
     assert.deepEqual(recovered.memory.materials, prepared.memory.materials);
     assert.deepEqual(recovered.receipts, prepared.receipts);
+    check('Preparing files and restoring a reviewed session consumes no interview time',
+      preparation.postDataJSON().action === 'consent' && preparation.postDataJSON().prepare === true &&
+      [saved,reviewed,prepared,recovered].every(s => s.expiresAt === null && s.hardEndsAt === null));
     await ui('start-conversation').waitFor();
     check('Reload restored preparation with all three decisions and no automatic retry, question or microphone',
       recovered.revision === prepared.revision && calls().length === 2 && await beforeInterview() &&
       await ui('review-failed-2').isVisible() && !await ui('review-consent-1').isChecked());
     await page.evaluate(() => window.scrollTo(0,0));
     await screenshot('preparation', true);
-    await click('start-conversation');
+    const startTime = Date.now();
+    const [begin] = await Promise.all([
+      page.waitForRequest(req => req.url() === api && req.method() === 'POST'),
+      click('start-conversation'),
+    ]);
     established.question = await ui('question').innerText();
+    const started = await snapshot();
+    const expires = Date.parse(started.expiresAt);
+    const extension = Date.parse(started.hardEndsAt) - expires;
+    established.timing = { observedStartMs:startTime, expiresAt:started.expiresAt, hardEndsAt:started.hardEndsAt };
+    check('Starting opens a five-minute interview with at most two extra minutes for missing core information',
+      begin.postDataJSON().action === 'begin' && begin.postDataJSON().revision === recovered.revision &&
+      expires >= startTime + 299000 && expires <= Date.now() + 301000 && extension > 0 && extension <= 120000 &&
+      started.memory.coverage.some(row => row.field === 'audience' && row.status === 'missing'));
     check('The explicit start reveals the approved logo question with no review of the packaging or microphone activity',
       established.question.includes(result.question) && calls().length === 2 && await noCapture() &&
       !await ui('review-consent-1').isVisible());
@@ -722,6 +757,7 @@ function verifyReceipts(records) {
     await click('review');
     await click('finish');
     await ui('dna').waitFor();
+    await inspectScreen('established-dna');
     const final = await snapshot();
     const {dna:brief,turns} = final.memory;
     assert.deepEqual(calls(),[logoMarker,blankMarker,'notes-answer','notes-finish']);
@@ -752,6 +788,63 @@ function verifyReceipts(records) {
     check('No external requests, site navigation, microphone activity or browser errors in the established session',
       !established.errors && !established.outbound && third.pages().length === 1 &&
       new URL(page.url()).origin === origin && await noCapture());
+    await third.close();
+
+    step = 'one complete answer without a filler question or manual finish';
+    const rich = report.rich = {errors:0};
+    const fourth = await browser.newContext({serviceWorkers:'block',extraHTTPHeaders:{'x-real-ip':'127.0.0.1'}});
+    await fourth.route('**/*', route => {
+      if (new URL(route.request().url()).origin === origin) return route.continue();
+      ++rich.errors;
+      return route.abort();
+    });
+    await fourth.routeWebSocket('**/*', socket => { ++rich.errors; return socket.close(); });
+    await fourth.addInitScript(observeMedia);
+    page = await fourth.newPage();
+    page.setDefaultTimeout(15000);
+    const richReplies = [];
+    await page.exposeFunction('observeAva', (path,action,body) => {
+      try { richReplies.push(readReply(body,path,action)); }
+      catch { ++rich.errors; }
+    });
+    page.on('pageerror', () => { ++rich.errors; });
+    page.on('response', response => {
+      if (new URL(response.url()).pathname.startsWith('/api/') && !response.ok()) ++rich.errors;
+    });
+    await page.goto(richURL, {waitUntil:'domcontentloaded'});
+    await click('start');
+    await ui('semantic-consent').check();
+    const consentTime = Date.now();
+    await click('save-consent');
+    rich.question = await ui('question').innerText();
+    rich.answer = 'Harbour Oats is our breakfast stall in Bristol. We make oat bowls for ferry commuters who miss breakfast before early sailings. A separate fruit pot keeps the oats warm. Each bowl costs four pounds. Customers order at the pier kiosk. Our voice is warm and uncomplicated, like breakfast at home.';
+    await ui('answer').fill(rich.answer);
+    const richBefore = markers().length;
+    await click('send');
+    await ui('dna').waitFor();
+    await screenshot('rich');
+    const direct = richReplies.find(row => row.action === 'consent')?.state;
+    const complete = richReplies.find(row => row.action === 'answer')?.state;
+    check('With the important gaps closed, no extension remains and the original deadline is unchanged',
+      complete.expiresAt === direct.expiresAt && complete.hardEndsAt === complete.expiresAt);
+    check('A direct interview starts on consent and closes on eight core fields plus brand personality in one answer',
+      Date.parse(direct.expiresAt) >= consentTime + 299000 && Date.parse(direct.expiresAt) <= Date.now() + 301000 &&
+      complete.memory.done && complete.memory.turns.length === 1 && complete.memory.turns[0].answer === rich.answer &&
+      complete.memory.dna.approved === false && complete.memory.dna.facts.length >= 9 &&
+      complete.memory.dna.proposals.some(p => p.fields.includes('personality') &&
+        p.evidence.some(e => e.quote === 'Our voice is warm and uncomplicated, like breakfast at home.')) &&
+      complete.memory.dna.proposals.every(p =>
+        p.evidence.length && p.evidence.every(e => e.turn === 1 && rich.answer.includes(e.quote))));
+    check('The supervisor suppressed the simulated filler question without an extra summary call or microphone request',
+      !rich.errors && await noCapture() && !await ui('question').count() &&
+      !(await ui('consultation').innerText()).includes('What about your values?') &&
+      !richReplies.some(row => row.action === 'finish') && complete.receipts.length === 1 &&
+      complete.receipts[0].mode === 'write' && complete.receipts[0].outcome === 'complete' &&
+      markers().slice(richBefore) === 'rich-answer\n');
+    rich.assessment = complete.memory.turns[0].assessment;
+    rich.proposals = complete.memory.dna.proposals;
+    check('Inspected consultation screens omit internal labels and the superseded twenty-minute estimate',
+      publicScreens.length >= 12);
     report.passed = true;
   } catch (error) {
     // Never include exception text, request headers, invitation URL or the browser trace.

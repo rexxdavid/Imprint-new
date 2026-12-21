@@ -76,7 +76,7 @@ function FileReview({ item, index, more, question, preparing, disabled, receipts
       <label>
         <input type="checkbox" data-testid={`ava-review-consent-${index}`} checked={consent} disabled={disabled}
           onChange={event => setConsent(event.target.checked)} />
-        I agree to send this fictional file to OpenAI through OpenRouter for visual review. Providers may retain data for safety.
+        I agree to send this file to OpenAI through OpenRouter for visual review. Providers may retain data for safety.
       </label>
       <div className={styles.actions}>
         <button type="button" disabled={disabled || !consent} data-testid={`ava-review-file-${index}`}
@@ -171,9 +171,9 @@ export function MaterialsEditor({ initial, busy, cancel, save }: Props) {
 
   return (
     <form className={styles.materials} autoComplete="off" onSubmit={event => { event.preventDefault(); void submit(); }}>
-      <div className={styles.overline}>Optional · Fictional QA only</div>
+      <div className={styles.overline}>Optional · Brand discovery</div>
       <h1>Existing brand &amp; references</h1>
-      <p>Give me a little context before we talk. I’ll use your descriptions. IMPRINT saves your links without visiting them or sending them to the model. A saved file goes to the model only if you separately request a visual review.</p>
+      <p>Give me a little context before we talk. I’ll use your descriptions. IMPRINT saves links without visiting them or sending them to Ava. Files are sent to OpenAI through OpenRouter only when you separately authorise a visual review.</p>
       <fieldset disabled={busy}>
         <label>Brand stage
           <select required data-testid="ava-stage" value={stage} onChange={event => setStage(event.target.value as typeof stage)}>
@@ -224,7 +224,7 @@ export function MaterialsEditor({ initial, busy, cancel, save }: Props) {
           onClick={() => setRefs(items => [...items, { url: "", admire: "", avoid: "" }])}>+ Add a reference</button>}
 
         <h2>Brand assets</h2>
-        <p>Describe up to six items and attach up to three additional files. Use fictional PNG, JPEG, WebP or PDF files up to 1 MB each. Remove private details and metadata first.</p>
+        <p>Describe up to six items and attach up to three additional files. Choose PNG, JPEG, WebP or PDF files up to 1 MB each. Remove private details and metadata first.</p>
         {attached.length > 0 && <div className={styles.savedMaterials}>
           <strong>Already attached</strong>
           {attached.map((item, i) => <AssetNote key={i} item={item} />)}
@@ -269,7 +269,7 @@ export function MaterialsEditor({ initial, busy, cancel, save }: Props) {
         }}>+ Add an asset</button>}
       </fieldset>
       {message && <p role="alert" className={styles.notice}>{message}</p>}
-      <small>You can edit notes until your first answer. Once saved, attached files and their descriptions stay with the QA session.</small>
+      <small>You can edit notes until your first answer. Once saved, attached files and their descriptions stay with this conversation.</small>
       <div className={styles.actions}>
         <button type="submit" className={styles.primary} data-testid="ava-save-materials" disabled={busy}>
           {busy ? "Saving…" : "Save & check materials"}

@@ -81,6 +81,28 @@ globalThis.fetch = async (resource, init) => {
   }
   const { turns, coverage, focus, finish, hasNewAnswer, materials } = JSON.parse(request.messages[1].content);
   const answer = turns.at(-1)?.answer || '';
+  // One coherent answer with the core evidence already present. Submit a
+  // lower-priority question as well so the application must decide to wrap.
+  if (answer.startsWith('Harbour Oats is our breakfast stall')) {
+    appendFileSync('/tmp/e441-provider-calls.log','rich-answer\n');
+    if (turns.length !== 1 || !hasNewAnswer || finish) throw Error('Unexpected rich interview request');
+    const fields = {
+      brand:'Harbour Oats is our breakfast stall',launch:'in Bristol',offer:'We make oat bowls',
+      audience:'ferry commuters',need:'miss breakfast before early sailings',
+      difference:'A separate fruit pot keeps the oats warm.',price:'Each bowl costs four pounds.',
+      channels:'Customers order at the pier kiosk.',
+      personality:'Our voice is warm and uncomplicated, like breakfast at home.',
+    };
+    const content = JSON.stringify({
+      updates:Object.entries(fields).map(([field,quote])=>({field,status:'confirmed',quote})),
+      questions:[{field:'values',question:'What about your values?'}],
+      strategy:[{title:'Positioning',proposal:'Explore warm oat bowls for ferry commuters before early sailings.',
+        fields:['audience','offer','need','difference']},
+        {title:'Voice',proposal:'Use warm, uncomplicated language on the pier kiosk menu.',fields:['personality','channels']}],
+    });
+    return Response.json({model:request.model,provider:'OpenAI',usage:{prompt_tokens:88,completion_tokens:40,cost:0.001},
+      choices:[{finish_reason:'stop',message:{content}}]});
+  }
   const established = answer === 'Our paired rings let bicycle commuters recognise our replacement parts before work.';
   if (established) {
     // Compare what actually crossed the provider boundary, including the

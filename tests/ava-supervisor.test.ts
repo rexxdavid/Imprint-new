@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { AvaMaterials } from "../src/lib/ava-materials";
-import { AVA_MODEL, AvaSupervisorError, initialMemory, MAX_AVA_TURNS, supervise } from "../src/lib/ava-supervisor";
+import { AVA_MODEL, AvaSupervisorError, hasImportantGap, hasMeaningfulAnswer, initialMemory, MAX_AVA_TURNS, supervise } from "../src/lib/ava-supervisor";
 
 const env = {
   IMPRINT_AVA_QA: "1", IMPRINT_ENABLE_CLIENT_AI: "1", IMPRINT_SEMANTIC_PROVIDER_CLEARED: "1",
@@ -377,4 +377,83 @@ test("conflicting instructions remain visible and cannot silently authorise a re
   assert.deepEqual(logos.map(d=>d.disposition),["replace","keep"]);
   assert.ok(logos.every(d=>d.action.startsWith("Pause changes")));
   assert.equal(JSON.parse(request(0).messages[1].content).assetQuestions.filter((q:string)=>/different instructions/.test(q)).length,1);
+});
+
+const complete = [
+  update("brand",brand), update("offer","Two cleanser sizes"), update("audience","Shift workers"),
+  update("need","Short routines"), update("difference","Numbered bottles"), update("launch","Lagos"),
+  update("price","Mid-range"), update("channels","Our website"), update("personality","Our voice is calm and practical."),
+];
+const detailed = complete.map(c=>c.quote).join(" ");
+
+test("one rich answer can close immediately even with an optional question",async t=>{
+  const {reply,calls}=gateway(t);
+  for (const mode of ["voice","write"] as const) {
+    reply({updates:complete,questions:[{field:"values",question:"What about your values?"}],strategy});
+    const m=await supervise(initialMemory(),detailed,mode);
+    assert.equal(m.turns.length,1);
+    assert.equal(m.done,true);
+    assert.equal(m.question,"");
+    assert.equal(m.dna?.proposals.length,1);
+    assert.ok(m.dna?.unresolved.some(r=>r.field==="values"));
+    assert.equal(hasMeaningfulAnswer(m),true);
+    assert.equal(hasImportantGap(m),false);
+  }
+  assert.equal(calls.length,2);
+});
+
+test("commercial detail alone warrants one natural identity question and no pressure after refusal",async t=>{
+  const {reply}=gateway(t);
+  const commercial=complete.filter(x=>x.field!=="personality");
+  const moment={field:"feeling",question:"After a long shift, how should that short routine make someone feel?"};
+  reply({updates:commercial,questions:[{field:"founder",question:"Where did you study?"},moment],strategy});
+  const first=await supervise(initialMemory(),commercial.map(x=>x.quote).join(" "),"write");
+  assert.equal(first.question,moment.question);
+  assert.ok(!first.done && hasImportantGap(first));
+  for (const answer of ["Calm and cared for.", "I would rather not share."]) {
+    reply({updates:[update("feeling",answer)],questions:[{field:"personality",question:"How would you describe the brand's personality?"}],strategy});
+    const end=await supervise(first,answer,"voice",false,undefined,true,true);
+    assert.ok(end.done && !hasImportantGap(end));
+    assert.equal(end.coverage.find(r=>r.field==="feeling")?.status,answer.startsWith("Calm")?"confirmed":"declined");
+  }
+});
+
+test("extension admits a relevant clarification, then closes on refusal with the gap visible",async t=>{
+  const {reply,request}=gateway(t);
+  assert.equal(hasMeaningfulAnswer(initialMemory()),false);
+  assert.equal(hasImportantGap(initialMemory()),false);
+  reply({updates:complete.filter(x=>!["audience","need"].includes(x.field)),questions:[audience],strategy});
+  const first=await supervise(initialMemory(),detailed.replace("Shift workers Short routines",""),"write");
+  assert.ok(hasImportantGap(first));
+  reply({updates:[update("audience","Shift workers")],questions:[
+    {field:"vision",question:"What does success look like in five years?"},
+    {field:"need",question:"Can you tell me more?"},need],strategy});
+  const next=await supervise(first,"Shift workers","voice",false,undefined,false,true);
+  const p=JSON.parse(request(1).messages[1].content);
+  assert.ok(p.inExtension && p.nearEnd);
+  assert.equal(next.question,need.question);
+  reply({questions:[need,{field:"founder",question:"What inspired you?"}],strategy});
+  const end=await supervise(next,"I would rather not share.","voice",false,undefined,true,true);
+  assert.ok(end.done && !hasImportantGap(end));
+  assert.equal(end.dna?.unresolved.find(x=>x.field==="need")?.status,"declined");
+});
+
+test("extension closes without optional padding and cannot waive grounding",async t=>{
+  const {reply}=gateway(t);
+  const data={updates:[update("brand",brand)],questions:[{field:"style",question:"Which name style appeals to you?"}]};
+  reply({...data,strategy});
+  const m=await supervise(initialMemory(),brand,"write",false,undefined,true,true);
+  assert.ok(m.done && m.dna?.unresolved.some(r=>r.field==="audience"));
+  reply(data);
+  await assert.rejects(supervise(initialMemory(),brand,"write",false,undefined,true,true),fault("ungrounded_strategy"));
+});
+
+test("unknowns and acknowledgements alone cannot unlock additional questioning",async t=>{
+  const {reply}=gateway(t);
+  for (const answer of ["Not sure yet","I would rather not share.","Okay."]) {
+    reply({updates:[update("brand",answer)],questions:[audience]});
+    const m=await supervise(initialMemory(),answer,"voice");
+    assert.equal(hasMeaningfulAnswer(m),false);
+    assert.equal(hasImportantGap(m),false);
+  }
 });

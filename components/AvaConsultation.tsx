@@ -24,7 +24,7 @@ export function AvaWelcome({ resume, busy, notice, onStart }: {
         <div className={styles.orbit}><AvaSphere phase="idle" level={level} /></div>
       </div>
       <section className={styles.welcome} aria-labelledby="ava-title">
-        <div className={styles.overline}>Brand discovery · Fictional QA only</div>
+        <div className={styles.overline}>Brand discovery</div>
         <h1 id="ava-title">{resume ? "Welcome back." : "Let’s talk about your brand."}</h1>
         <p>{resume ? "Your conversation is saved. Pick up where you left off, in voice or text." :
           "I’m Ava, IMPRINT’s AI brand strategist. Tell me what you’re building, and we’ll shape your first Brand DNA draft together."}</p>
@@ -33,8 +33,8 @@ export function AvaWelcome({ resume, busy, notice, onStart }: {
             {busy ? "Opening…" : resume ? "Resume with Ava" : "Start with Ava"} <span aria-hidden="true">↗</span>
           </button>
         </div>
-        <small>Voice or text · Up to 20 minutes · Saved as you go</small>
-        <p className={styles.boundary}>Use a fictional brand only. Leave out personal details and client information. Return in this browser to resume.</p>
+        <small data-testid="ava-time-hint">Usually 3–5 minutes · Voice or text · Saved as you go</small>
+        <p className={styles.boundary}>Finish whenever you’re ready. If key details are missing, we can take up to two extra minutes. Return in this browser to resume.</p>
         {notice && <div className={styles.notice} role="status">{notice}</div>}
       </section>
     </div>
@@ -48,13 +48,15 @@ type Session = {
   audio: boolean;
   voiceAvailable: boolean;
   expiresAt: string | null;
+  hardEndsAt: string | null;
   busy: boolean;
   memory: AvaMemory;
   spoken: Record<string, string>;
   receipts: { mode: string; outcome: string }[];
 };
 type Intent =
-  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-realtime-v1" }
+  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-realtime-v1"; prepare?: true }
+  | { action: "begin" }
   | { action: "mode"; mode: AvaMode }
   | { action: "materials"; context: AvaMaterialContext; uploads: Upload[] }
   | { action: "review"; index: number; reviewConsent: "openrouter-file-v1" }
@@ -64,9 +66,12 @@ const phaseLabels = { idle: "Ready", listening: "Listening", thinking: "Thinking
 const limit = 1200;
 const voiceLimit = (s: Session) => s.receipts.filter(r => r.mode === "voice").length >= 12;
 const answerAttempts = (s: Session) => s.receipts.filter(r => r.mode === "voice" || r.mode === "write").length;
+function deadline(s: Session) {
+  return s.expiresAt ? Date.parse(s.hardEndsAt || s.expiresAt) : Infinity;
+}
 function voiceOpen(s: Session) {
   return s.semantic && s.audio && s.voiceAvailable && s.mode === "voice" && !s.memory.done &&
-    !s.busy && !voiceLimit(s) && answerAttempts(s) < 20 && !!s.expiresAt && Date.parse(s.expiresAt) > Date.now();
+    !s.busy && !voiceLimit(s) && answerAttempts(s) < 20 && !!s.expiresAt && deadline(s) > Date.now();
 }
 
 async function request(token: string, signal: AbortSignal, intent?: Intent | { action: "material"; upload: Upload }, revision?: number): Promise<Session> {
@@ -171,14 +176,14 @@ function Consent({ session, voice, disabled, save, close }: {
   const [prepare, setPrepare] = useState(false);
   return (
     <section className={styles.privacy}>
-      <div className={styles.overline}>Fictional QA only</div>
+      <div className={styles.overline}>Privacy &amp; permissions</div>
       <h1>{voice ? "Before we speak" : session.semantic ? "Your privacy" : "Before we begin."}</h1>
-      <p>Use an invented brand and fictional details only. You can skip any topic.</p>
+      <p>You can skip any topic. Leave out personal details, confidential information and client files.</p>
       <p>IMPRINT saves your transcript and analysis. Providers may retain information for safety. Exact retention terms are still under review.</p>
       <label>
         <input type="checkbox" data-testid="ava-semantic-consent" checked={semantic}
           onChange={event => { setSemantic(event.target.checked); if (!event.target.checked) setAudio(false); }} />
-        I confirm my answers are fictional and agree to send this conversation to GPT through OpenRouter for questions and analysis.
+        I agree to send my answers and brand notes to OpenAI through OpenRouter for questions and analysis.
       </label>
       {!session.semantic && !session.memory.turns.length && !session.memory.done && (
         <label className={styles.prepareOption}>
@@ -201,7 +206,11 @@ function Consent({ session, voice, disabled, save, close }: {
       <div className={styles.actions}>
         <button className={styles.primary} data-testid="ava-save-consent"
           disabled={disabled || (!session.semantic && !semantic) || (voice && !audio)}
-          onClick={() => save({ action: "consent", semantic, audio: semantic && audio, audioScope: semantic && audio ? "openrouter-realtime-v1" : undefined }, prepare)}>
+          onClick={() => save({
+            action: "consent", semantic, audio: semantic && audio,
+            audioScope: semantic && audio ? "openrouter-realtime-v1" : undefined,
+            prepare: prepare || (session.semantic && !session.expiresAt) ? true : undefined,
+          }, prepare)}>
           {prepare ? "Prepare my materials" : voice ? "Continue with voice" : session.semantic ? "Save choices" : "Continue"}
         </button>
         {session.semantic && <button disabled={disabled} onClick={close}>Cancel</button>}
@@ -214,7 +223,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const [session, setSession] = useState<Session | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   // Restoring saved materials never resumes recording or replays a file review.
-  const [prepareFirst, setPrepareFirst] = useState<boolean | null>(null);
+  const [prepareFirst, setPrepareFirst] = useState(false);
   const [operation, setOperation] = useState<Intent["action"] | "restore" | null>("restore");
   const [offline, setOffline] = useState(false);
   const [notice, setNotice] = useState("");
@@ -224,12 +233,14 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const [ready, setReady] = useState(false);
   const [opening, setOpening] = useState(false);
   const [audioPhase, setAudioPhase] = useState<AudioPhase>("idle");
-  const [now, setNow] = useState(0);
+  const [now, setNow] = useState(Date.now());
   const [recordUntil, setRecordUntil] = useState(0);
   const [handsFree, setHandsFree] = useState(false);
   const [continuing, setContinuing] = useState(false);
   const continuation = useRef<AbortController | null>(null);
   const restart = useRef(0);
+  const finishRequested = useRef(false);
+  const audioInFlight = useRef(false);
   const pauseAuto = useCallback(() => {
     continuation.current?.abort();
     continuation.current = null;
@@ -246,6 +257,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   // Failed writes are reconciled against the server. Never automatically spend on a retry.
   const sync = useCallback(async (intent?: Intent, revision?: number, enterVoice = false, refreshFirst = false) => {
     if (active.current) return 0;
+    if (intent?.action === "finish") finishRequested.current = true;
     let accepted = 0;
     const controller = new AbortController();
     active.current = controller;
@@ -288,6 +300,10 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       if (sent && next.memory.turns[sent.count]?.answer === sent.text) {
         pending.current = null;
         setText(draft => draft.trim() === sent.text ? "" : draft);
+        failure = "";
+      }
+      if (intent?.action === "begin" && next.expiresAt && next.semantic) {
+        setPrepareFirst(false);
         failure = "";
       }
       setSession(next);
@@ -367,19 +383,21 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const recording = audioPhase === "listening";
   const activeAudio = opening || audioPhase !== "idle";
   const submittingAudio = audioPhase === "thinking" || audioPhase === "speaking";
-  const left = session?.expiresAt ? Date.parse(session.expiresAt) - now : Infinity;
+  const standardLeft = session?.expiresAt ? Date.parse(session.expiresAt) - now : Infinity;
+  const left = session ? deadline(session) - now : Infinity;
   const expired = left <= 0;
+  const extraTime = standardLeft <= 0 && !expired;
   const audioAllowed = session?.semantic && session.audio && session.voiceAvailable;
   const capped = session && voiceLimit(session);
   const attemptsUsed = session && answerAttempts(session) >= 20;
   const canStart = !waiting && !activeAudio && !continuing && !expired && !session?.memory.done && !attemptsUsed;
   useEffect(() => {
-    if (handsFree && (expired || capped || attemptsUsed || session?.memory.done)) {
-      pauseAuto();
-      if (recording || opening) {
-        setOpening(false);
-        recorder.current?.cancel();
-      }
+    if (handsFree && (expired || capped || attemptsUsed || session?.memory.done)) pauseAuto();
+    // Do not interrupt a submitted audio response or ongoing playback.
+    if (expired && !audioInFlight.current && (recording || opening)) {
+      micCheck.current++;
+      setOpening(false);
+      recorder.current?.cancel();
     }
   }, [handsFree, expired, capped, attemptsUsed, session?.memory.done, recording, opening, pauseAuto]);
   const turns = session?.memory.turns.length || 0;
@@ -471,6 +489,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       onPhase: next => {
         if (recorder.current !== audio) return;
         setOpening(false);
+        audioInFlight.current = next === "thinking" || next === "speaking";
         setAudioPhase(next);
         if (next === "listening") {
           setNow(Date.now());
@@ -514,8 +533,27 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const privacy = session && (!session.semantic || panel === "privacy" || panel === "voice");
   const reviewing = panel === "review";
   const completed = session?.memory.done;
-  const preparing = !turns && !completed && (prepareFirst ?? !!session?.memory.materials);
+  const preparing = !turns && !completed && (prepareFirst || (session?.semantic && session.expiresAt === null));
   const editing = !turns && !completed && (panel === "materials" || (preparing && !session?.memory.materials));
+  function beginConversation() {
+    if (!session?.semantic || waiting) return;
+    setNotice("");
+    if (session.expiresAt === null) {
+      void sync({ action: "begin" }, session.revision);
+    } else {
+      setPanel(null);
+      setPrepareFirst(false);
+    }
+  }
+
+  // The server sets the deadline. Never auto-submit drafts, retry a failed
+  // finish, or race a pending text answer, audio receipt or consent change.
+  useEffect(() => {
+    if (!expired || !session?.semantic || !turns || completed || privacy || waiting || activeAudio || continuing ||
+        active.current || audioInFlight.current || document.hidden || finishRequested.current || session.receipts.some(r => r.mode === "finish")) return;
+    void sync({ action: "finish", text: "", id: crypto.randomUUID() }, session.revision);
+  }, [expired, session, turns, completed, privacy, waiting, activeAudio, continuing, sync]);
+
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [editing, preparing, session?.semantic]);
@@ -564,20 +602,20 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
             <Consent session={session} disabled={waiting} voice={panel === "voice"}
               close={() => setPanel(null)}
               save={(intent, prepare) => {
-                if (!session.semantic) setPrepareFirst(prepare || !!session.memory.materials);
+                if (!session.semantic) setPrepareFirst(prepare);
                 void sync(intent, session.revision, panel === "voice");
               }} />
           ) : editing ? (
             <MaterialsEditor initial={session.memory.materials} busy={waiting}
               cancel={() => {
-                if (!session.memory.materials) setPrepareFirst(false);
+                if (!session.memory.materials) return beginConversation();
                 setNotice("");
                 setPanel(null);
               }}
               save={(context, uploads) => sync({ action: "materials", context, uploads }, session.revision)} />
           ) : preparing && session.memory.materials ? (
             <section className={styles.preparation} data-testid="ava-preparation">
-              <div className={styles.overline}>Before we begin · Fictional QA only</div>
+              <div className={styles.overline}>Before we begin</div>
               <h1>Your brand materials</h1>
               <p>{session.memory.materials.uploads.length
                 ? "Choose each file you’d like Ava to review. You can also begin with your notes alone. Nothing is sent for visual review without your permission."
@@ -591,7 +629,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
               </p>}
               <div className={styles.actions}>
                 <button className={styles.primary} data-testid="ava-start-conversation" disabled={!canStart}
-                  onClick={() => { setNotice(""); setPrepareFirst(false); }}>
+                  onClick={beginConversation}>
                   Start with what’s ready
                 </button>
                 <button data-testid="ava-materials" disabled={!canStart} onClick={() => { setNotice(""); setPanel("materials"); }}>
@@ -602,7 +640,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
           ) : (
             <>
               <div className={styles.tools}>
-                <div className={styles.overline}>Fictional QA only</div>
+                <div className={styles.overline}>Brand discovery</div>
                 {!completed && !reviewing && (
                   <div role="group" aria-label="How to answer" className={styles.modes}>
                     <button data-testid="ava-mode-write" aria-pressed={session.mode === "write"}
@@ -618,10 +656,14 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                     : "The voice limit is reached. Continue in text or review your saved answers."}
                 </p>
               )}
-              {!completed && left <= 60000 && (
-                <p role="status" className={styles.notice}>
-                  {expired ? "Our time is up. You can review any saved answers and exit."
-                    : "We have less than a minute left. There’s room for one last thought."}
+              {!completed && (standardLeft <= 60000 || expired) && (
+                <p role="status" className={styles.notice} data-testid="ava-timing">
+                  {expired ? operation === "finish" ? "Thank you. I’m preparing your Brand DNA from the answers you shared."
+                    : activeAudio || operation === "answer" ? "I’ll let this answer finish before I wrap up."
+                    : turns ? "We’ve reached the end. You can still review and finish with your saved answers."
+                    : "Our time is up. There are no saved answers to summarise."
+                    : extraTime ? "A few details are still open. We can take up to two extra minutes, or finish now."
+                    : "We’re nearly there. You can add one last detail or finish now."}
                 </p>
               )}
               {completed ? (
@@ -645,7 +687,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                   <h1 data-testid="ava-question" aria-live="polite" aria-busy={submittingAudio}>
                     {reply || questionAt(session, turns)}
                   </h1>
-                  {turns === 0 && (
+                  {turns === 0 && !expired && (
                     <>
                       <button data-testid="ava-materials" className={styles.materialEntry} disabled={!canStart}
                         onClick={() => { stop(false); setReady(false); setPrepareFirst(true); setNotice(""); setPanel("materials"); }}>

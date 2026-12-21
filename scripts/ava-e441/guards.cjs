@@ -114,7 +114,8 @@ async function create(link) {
   const fixtureLimit = async kind => {
     const assignment = {
       audio: 'attempts=12, voice_attempts=12', text: 'attempts=20',
-      expiry: "expires_at=now()-interval '2 minutes'",
+      expiry: "expires_at=now()-interval '121 seconds'",
+      extension: "expires_at=now()-interval '30 seconds'",
     }[kind];
     assert.ok(assignment && link.label.startsWith('E441 fictional '));
     const result = await db.query(`
@@ -322,7 +323,22 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
     });
 
     const recovery = await create(failures);
-    let active = await recovery.consent(0, true, false);
+    let active, originalEnd;
+    await batch('A deferred interview starts once after material preparation', 0, async () => {
+      const setup = await recovery.post({action:'consent', semantic:true, audio:false, prepare:true, revision:0});
+      check('Preparing a brand carries no deadline',setup.expiresAt === null && setup.hardEndsAt === null);
+      await recovery.post(answer(setup.revision),409,'session_not_started');
+      const before = Date.now();
+      active = await recovery.post({action:'begin',revision:setup.revision});
+      originalEnd = active.expiresAt;
+      const stop = Date.parse(originalEnd);
+      check('Clock is five minutes with a bounded two-minute allowance',
+        stop >= before + 299000 && stop <= Date.now() + 301000 && Date.parse(active.hardEndsAt) === stop + 120000);
+      await recovery.post({action:'begin',revision:setup.revision},409,'stale_revision');
+      const again = await recovery.post({action:'begin',revision:active.revision});
+      check('Beginning again cannot reset or extend the timer',
+        again.revision === active.revision && again.expiresAt === originalEnd);
+    });
     await batch('Unavailable and mismatched simulated providers', 2, async () => {
       await recovery.post(answer(active.revision, 'Fixture simulate outage.'), 502, 'provider_http_503');
       active = await recovery.state();
@@ -353,7 +369,11 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
     });
     await batch('Fresh consent and retry', 1, async () => {
       active = await recovery.consent(active.revision, true, false);
+      check('Withdrawal and fresh consent preserve the original deadline', active.expiresAt === originalEnd);
+      await recovery.fixtureLimit('extension');
       active = await recovery.post(answer(active.revision));
+      check('During extra time a useful initial answer survives',Date.parse(active.expiresAt) < Date.now() &&
+        Date.parse(active.hardEndsAt) > Date.now());
       check('A fresh authorized answer succeeds once', active.memory.turns.length === 1 && active.memory.turns[0].answer === speech);
     });
     await batch('Expiry beyond the grace period', 0, async () => {

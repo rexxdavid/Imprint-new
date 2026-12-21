@@ -21,7 +21,7 @@ echo '306da72af6efa0286c6680fdc922f21311d496d36a4f4d4f2d01a7516ec4fbac  access.m
 suite=0
 if "${qa[@]}" "$id" test -f scripts/ava-e441/live.mjs; then
   "${qa[@]}" "$id" cat scripts/ava-e441/live.mjs >suite.mjs
-  echo 'd908aa35aaf2644adddb5e260425820e48ada4b40f36d16fd62b6448162ad595  suite.mjs' | sha256sum --check --strict
+  echo '4218e8f6923ea94496997026a5df71be799b0d64199b114321d5a75b073d5d68  suite.mjs' | sha256sum --check --strict
   suite=1
 fi
 rc=0
