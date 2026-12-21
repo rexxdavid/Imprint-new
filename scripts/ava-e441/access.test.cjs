@@ -19,7 +19,12 @@ const valid = { limit: 5, limit_remaining: 3, usage: 2, limit_reset: null, label
 async function simulate(options = {}) {
   const gets = [], sockets = [], sent = [], closes = [], timers = [];
   let output = '', code;
+  const listeners = new Map();
   const process = {
+    getBuiltinModule(name) {
+      assert.equal(name, 'node:diagnostics_channel');
+      return { subscribe: (topic, listener) => listeners.set(topic, listener) };
+    },
     env: { ...env, ...options.env }, argv: ['node', '-'], cwd: () => '/app', platform: 'linux',
     getuid: () => 1000, versions: { node: '22.20.0' }, once: () => {},
     stdout: { write(text, callback) { output += text; callback(); } },
@@ -27,6 +32,11 @@ async function simulate(options = {}) {
   };
   const fetch = async (url, init) => {
     gets.push({ url, ...init });
+    if (gets.length === 2) {
+      if (options.catalogError) throw new Error(credential);
+      return Response.json(options.catalog ?? { data: { id: model, endpoints: [{provider_slug:'openai'}] } },
+        { status: options.catalogHttp || 200 });
+    }
     if (options.networkError) throw new Error(credential);
     if (options.raw !== undefined) return new Response(options.raw);
     return Response.json({ data: { ...valid, ...options.meter } }, { status: options.status || 200 });
@@ -38,7 +48,11 @@ async function simulate(options = {}) {
       if (options.constructionError) throw new Error(credential);
       queueMicrotask(() => {
         if (options.timeout) return;
+        if (options.upgradeHttp) listeners.get('undici:request:headers')({
+          response: { statusCode: options.upgradeHttp, headers: { label: credential } } });
+        if (options.transportCode) listeners.get('undici:request:error')({ error: { code: options.transportCode, message: credential } });
         if (options.error) return this.onerror({ message: credential });
+        this.onopen();
         if (options.rawEvent) return this.onmessage({ data: options.rawEvent });
         this.emit(options.created ?? { type: 'session.created', session: { model } });
       });
@@ -68,14 +82,14 @@ async function simulate(options = {}) {
   assert.ok(output && !output.includes(credential) && !output.includes(db) && !output.includes('Bearer'));
   const report = JSON.parse(output);
   assert.equal(code, report.status === 'session_verified' ? 0 : 2);
-  assert.ok(gets.length <= 1 && sockets.length <= 1 && sent.length <= 1);
-  assert.equal(report.keyReads, gets.length);
+  assert.ok(gets.length <= 2 && sockets.length <= 1 && sent.length <= 1);
+  assert.equal(report.keyReads, Math.min(gets.length, 1));
   assert.equal(report.connections, sockets.length);
   assert.equal(report.updates, sent.length);
   return { report, gets, sockets, sent, closes };
 }
 
-test('exactly one meter read, one authenticated scoped socket and one settings-only event', async () => {
+test('exactly one meter read, one model lookup, one authenticated scoped socket and one settings-only event', async () => {
   const { report, gets, sockets, sent, closes } = await simulate();
   assert.equal(report.status, 'session_verified');
   assert.ok(report.keyGuardVerified && report.sessionCreated && report.settingsVerified && report.cleanClose);
@@ -91,7 +105,11 @@ test('exactly one meter read, one authenticated scoped socket and one settings-o
   assert.equal(url.searchParams.get('model'), model);
   assert.deepEqual(JSON.parse(url.searchParams.get('provider')),
     { only: ['OpenAI'], order: ['OpenAI'], allow_fallbacks: false });
-  for (const req of [gets[0], sockets[0]]) {
+  assert.equal(gets[1].url, 'https://openrouter.ai/api/alpha/realtime/models/' + model);
+  assert.equal(gets[1].redirect, 'error');
+  assert.equal(report.catalogHttp, 200);
+  assert.ok(report.listed && report.openaiListed && report.opened);
+  for (const req of [...gets, sockets[0]]) {
     assert.ok(!req.url.includes(credential) && !req.body);
     assert.equal(req.headers.Authorization, 'Bearer ' + credential);
   }
@@ -172,4 +190,34 @@ test('a stable exact model or dated echo is accepted only with matching audio se
     s => { s.audio.output.format.rate = 16000; }, s => { s.audio.input.format.type = 'audio/opus'; },
     s => { s.max_output_tokens = 4096; }, s => { s.output_modalities = ['text']; },
   ]) assert.equal((await simulate({ modify })).report.status, 'blocked');
+});
+
+test('catalog refusal and missing OpenAI route stop without connecting or printing upstream data', async () => {
+  for (const [options, reason] of [
+    [{catalogHttp:403,catalog:{error:{message:'Realtime is not enabled ' + credential}}},'catalog_access_restricted'],
+    [{catalogHttp:403,catalog:{message:'region ' + credential}},'catalog_region_restriction'],
+    [{catalogHttp:403,catalog:{message:'required preset ' + credential}},'catalog_preset_required'],
+    [{catalogHttp:403,catalog:{message:'guardrail ' + credential}},'catalog_policy_restriction'],
+    [{catalogHttp:404,catalog:{message:credential}},'catalog_http_404'],
+    [{catalogError:true},'catalog_unavailable'],
+    [{catalog:{data:{id:'wrong-model'}}},'catalog_model_missing'],
+    [{catalog:{data:{id:model,endpoints:[{provider_slug:'azure'}]}}},'catalog_openai_unavailable'],
+    [{catalog:{data:credential.repeat(2000)}},'catalog_oversize'],
+  ]) {
+    const { report, sockets } = await simulate(options);
+    assert.equal(report.reason,reason);
+    assert.equal(sockets.length,0);
+  }
+});
+
+test('HTTP rejection and transport failure are separable without emitting secret errors or headers', async () => {
+  for (const n of [400,401,402,403,404,429,502,504]) {
+    const { report } = await simulate({ error:true,upgradeHttp:n,transportCode:credential });
+    assert.equal(report.reason, 'upgrade_http_' + n);
+    assert.ok(!report.opened && !report.settingsVerified && !report.contentSent);
+    assert.equal(report.transportCode,null);
+  }
+  const { report } = await simulate({ error:true, transportCode:'ECONNRESET' });
+  assert.equal(report.transportCode,'ECONNRESET');
+  assert.equal(report.upgradeHttp,null);
 });

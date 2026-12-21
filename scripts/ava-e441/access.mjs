@@ -1,4 +1,4 @@
-// Stdin-only E439 QA preflight. One key meter read and at most one ephemeral
+// Stdin-only E439 QA preflight. One key meter read, one model lookup and at most one ephemeral
 // OpenRouter connection. No conversation events, media, inference or retries.
 // https://openrouter.ai/docs/guides/overview/multimodal/realtime
 const env = process.env;
@@ -15,8 +15,10 @@ const update = JSON.stringify({ type: 'session.update', session: {
   },
 } });
 const receipt = {
-  check: 'E443 OpenRouter QA voice access', scope: 'Session configuration only',
+  check: 'E444 OpenRouter QA voice access', scope: 'Session configuration only',
   model, voice: 'marin', route: 'OpenAI only', status: 'blocked',
+  catalogHttp: null, listed: null, openaiListed: null, upgradeHttp: null, opened: false,
+  transportCode: null, node: process.versions.node, undici: process.versions.undici ?? null,
   keyReads: 0, keyGuardVerified: false, connections: 0, sessionCreated: false,
   updates: 0, settingsVerified: false, cleanClose: false,
   contentSent: false, transcriptionTested: false, playbackTested: false,
@@ -24,7 +26,7 @@ const receipt = {
 };
 const started = Date.now();
 let finished = false, socket;
-const timer = setTimeout(() => finish('wall_clock_limit'), 28000);
+const timer = setTimeout(() => finish('wall_clock_limit'), 36000);
 function finish(reason) {
   if (finished) return;
   finished = true;
@@ -100,13 +102,69 @@ function checkAudio(session) {
     input.turn_detection === null && input.transcription == null && output.voice === 'marin';
 }
 
+// A successful key check cannot establish whether this key may use Realtime.
+// Do not leak a catalog, error message, link, provider payload or raw headers.
+async function discover(headers) {
+  const response = await fetch('https://openrouter.ai/api/alpha/realtime/models/' + model, {
+    method: 'GET', headers, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(8000),
+  });
+  receipt.catalogHttp = response.status;
+  if (!response.body || response.redirected) return 'catalog_unavailable';
+  const bytes = new Uint8Array(65536);
+  let used = 0;
+  for await (const part of response.body) {
+    if (used + part.length > bytes.length) return 'catalog_oversize';
+    bytes.set(part, used);
+    used += part.length;
+  }
+  if (response.status !== 200) {
+    // Only fixed diagnostic labels, never a verbatim server response.
+    const body = new TextDecoder().decode(bytes.subarray(0,used));
+    if (response.status === 403) {
+      if (/required.preset|preset.required/i.test(body)) return 'catalog_preset_required';
+      if (/region|residency/i.test(body)) return 'catalog_region_restriction';
+      if (/guardrail|moderation|workspace policy/i.test(body)) return 'catalog_policy_restriction';
+      if (/not enabled|no access|early access|not have access|not available to|preview access|not yet allowed|allowlist|waitlist/i.test(body)) return 'catalog_access_restricted';
+    }
+    return 'catalog_http_' + response.status;
+  }
+  const json = JSON.parse(new TextDecoder().decode(bytes.subarray(0, used)));
+  const candidates = Array.isArray(json.data) ? json.data : [json.data ?? json];
+  const exact = candidates.find(item => item?.id === model);
+  receipt.listed = Boolean(exact);
+  if (!exact) return 'catalog_model_missing';
+  if (Array.isArray(exact.endpoints) && exact.endpoints.every(e => typeof e?.provider_slug === 'string')) {
+    receipt.openaiListed = exact.endpoints.some(e => e.provider_slug.toLowerCase() === 'openai');
+    if (!receipt.openaiListed) return 'catalog_openai_unavailable';
+  }
+}
+
+// Listen only in this short-lived probe after the two HTTP reads have ended.
+// Node's WebSocket error event normally hides the HTTP upgrade status.
+function watchUpgrade() {
+  const diagnostics = process.getBuiltinModule('node:diagnostics_channel');
+  diagnostics.subscribe('undici:request:headers', ({ response }) => {
+    const n = response?.statusCode;
+    if (Number.isInteger(n) && n >= 100 && n <= 599) receipt.upgradeHttp = n;
+  });
+  diagnostics.subscribe('undici:request:error', ({ error }) => {
+    const code = error?.code ?? error?.cause?.code;
+    if (['ENOTFOUND','EAI_AGAIN','ECONNREFUSED','ECONNRESET','ETIMEDOUT','EHOSTUNREACH',
+      'UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET','CERT_HAS_EXPIRED','ERR_TLS_CERT_ALTNAME_INVALID',
+      'UNABLE_TO_VERIFY_LEAF_SIGNATURE'].includes(code)) receipt.transportCode = code;
+  });
+}
+
 function connect(headers) {
+  watchUpgrade();
   ++receipt.connections;
   try { socket = new WebSocket(endpoint, { headers }); }
-  catch { return finish('socket_unavailable'); }
+  catch { return finish('socket_constructor'); }
   let seen = 0, firstModel;
   const expiry = setTimeout(() => finish('socket_timeout'), 16000);
-  socket.onerror = () => finish('socket_unavailable');
+  socket.onopen = () => { receipt.opened = true; };
+  socket.onerror = () => finish(receipt.upgradeHttp && receipt.upgradeHttp !== 101 ?
+    'upgrade_http_' + receipt.upgradeHttp : receipt.opened ? 'socket_after_open' : 'socket_unavailable');
   socket.onclose = event => {
     clearTimeout(expiry);
     if (finished) return;
@@ -151,5 +209,9 @@ else {
   const headers = { Authorization: 'Bearer ' + env.IMPRINT_OPENROUTER_API_KEY };
   const blocked = await meter(headers).catch(() => 'key_meter_unavailable');
   if (blocked) finish(blocked);
-  else if (!finished) connect(headers);
+  else if (!finished) {
+    const error = await discover(headers).catch(() => 'catalog_unavailable');
+    if (error) finish(error);
+    else if (!finished) connect(headers);
+  }
 }
