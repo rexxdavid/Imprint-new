@@ -69,7 +69,8 @@ globalThis.WebSocket = class SyntheticSocket {
     }
     const intro = this.phase === 'upload' && !this.bytes;
     if ((intro || this.phase === 'supervise') && event.type === 'response.create') {
-      const line = JSON.parse(event.response.instructions.split('\n').at(-1));
+      const proposal = JSON.parse(event.response.instructions.split('\n').at(-1));
+      const line = Array.isArray(proposal) ? proposal[0] : proposal;
       if (typeof line !== 'string' || !line.trim() || Object.keys(event.response).join() !== 'instructions') {
         throw new Error('Expected a supervised reply to the existing audio item');
       }
@@ -86,6 +87,8 @@ globalThis.WebSocket = class SyntheticSocket {
           return;
         }
         this.emit('response.output_audio_transcript.done', { response_id: id, transcript: line });
+        this.phase='upload';
+        this.bytes=0;
         // Simulated accounting fields exercise the parser only.
         this.emit('response.done', { response: { id, status: 'completed', usage: {
           input_tokens: 20, output_tokens: 22,

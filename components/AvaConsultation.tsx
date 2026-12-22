@@ -7,7 +7,7 @@ import { MaterialsEditor, SavedMaterials, type Upload } from "./AvaMaterials";
 import { FIELD_LABELS } from "../src/lib/questions";
 import { spellingHeader } from "../src/lib/ava-spelling";
 import { ImprintMark } from "./ImprintMark";
-import { AvaAudio, ConversationAudio, AUDIO_LIMIT_SECONDS, PAUSE_SECONDS, type AudioPhase } from "./ava-audio";
+import { AvaAudio, ConversationAudio, AUDIO_LIMIT_SECONDS, type AudioPhase } from "./ava-audio";
 import { AvaSphere } from "./AvaSphere";
 import styles from "./ava.module.css";
 
@@ -297,7 +297,7 @@ function Consent({ session, voice, disabled, save, close }: {
     <section className={styles.permission} aria-labelledby="voice-title">
       <h1 id="voice-title">Speak with Ava</h1>
       <p id="voice-terms">Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
-      <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} Your microphone opens after each reply. Ava takes her turn after a {PAUSE_SECONDS}-second pause. Each spoken answer is limited to {AUDIO_LIMIT_SECONDS} seconds. You can pause or switch to text anytime.</p>
+      <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers. Each spoken answer is limited to {AUDIO_LIMIT_SECONDS} seconds. You can pause or switch to text anytime.</p>
       <small>Turn voice off anytime in Privacy. You can always use text.</small>
       <div className={styles.choices}>
         <button className={styles.primary} data-testid="ava-audio-consent" aria-describedby="voice-terms"

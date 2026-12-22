@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { makeVoiceGate, PAUSE_SECONDS, transcriptionNotice } from "../components/ava-audio";
-import { realtimeOpening, realtimeTurn, type RealtimeInput } from "../src/lib/ava-realtime";
+import { closeConversation, realtimeOpening, realtimeTurn, type RealtimeInput } from "../src/lib/ava-realtime";
 
 const answer = "Morrow Skin is still pre-launch.";
 const line = "Which part of your routine did you want to change?";
@@ -585,12 +585,12 @@ test("speech, a short hesitation, more speech and a natural pause in a room", ()
   assert.equal(gate.detected, false);
   frames(.06, 40);
   assert.equal(gate.detected, true);
-  frames(.006, 97);
+  frames(.006, 45);
   frames(.025, 40);
-  frames(.006, 70);
+  frames(.006, 30);
   frames(.04, 1);
-  frames(.006, 79);
-  assert.equal(PAUSE_SECONDS, 1.5);
+  frames(.006, 34);
+  assert.equal(PAUSE_SECONDS, .65);
   assert.equal(gate.frame(.006, 480), true);
 });
 
@@ -601,7 +601,7 @@ test("ignore 200ms startup noise, retain the lead-in to speech after thinking", 
   for (let i=0; i<30; i++) assert.equal(gate.frame(.04, 480), false);
   assert.equal(gate.detected, true);
   assert.equal(gate.startByte, 5 * 48000 - 26400);
-  for (let i=0; i<149; i++) assert.equal(gate.frame(.001,480),false);
+  for (let i=0; i<64; i++) assert.equal(gate.frame(.001,480),false);
   assert.equal(gate.frame(.001,480),true);
 });
 
@@ -671,4 +671,78 @@ test("incomplete native output keeps validated usage and the safe cause without 
   assert.equal(reading.outputTokens, 22);
   assert.ok(!JSON.stringify(reading).includes("sensitive"));
   assert.equal(f.sent().filter(m=>m.type==="response.create").length,1);
+});
+
+test("a longer answer leaves room for a breath", () => {
+  const gate=makeVoiceGate();
+  for (let i=0;i<700;i++) assert.equal(gate.frame(.04,480),false);
+  for (let i=0;i<94;i++) assert.equal(gate.frame(.001,480),false);
+  assert.equal(gate.frame(.001,480),true);
+});
+
+const direct = {questions:[line,"What would you love people to try first?"],allow:()=>true};
+test("native question starts in parallel, plays before slow assessment, then waits for the receipt", async t=>{
+  const f=fixture(t);
+  let release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  let assessed=false;
+  const turn=f.start({direct,supervise:async () => {await pending; assessed=true; return "A later follow-up?";}});
+  await f.respond();
+  assert.deepEqual(JSON.parse(f.sent().at(-1).response.instructions.split("\n").at(-1)),direct.questions);
+  f.speak();
+  assert.deepEqual(f.audio,[audioDelta.delta]);
+  assert.deepEqual(f.text,[line]);
+  f.emit(done);
+  assert.equal(assessed,false);
+  release();
+  const result=await turn;
+  assert.equal(assessed,true);
+  assert.equal(result.reply,line);
+  assert.equal(result.usage.matchedScript,true);
+  assert.equal(result.usage.directSpeech,true);
+});
+
+for (const denied of [true,false]) test("mute unapproved speech or an answer requiring review, denied="+denied,async t=>{
+  const f=fixture(t);
+  const turn=f.start({direct:{...direct,allow:()=>!denied}});
+  await f.respond();
+  f.speak(denied?line:"What is your home address?");
+  f.emit(done);
+  await assert.rejects(turn,/realtime_unapproved_line/);
+  assert.deepEqual(f.audio,[]);
+  assert.deepEqual(f.text,[]);
+});
+
+for (const revision of [1,2]) test("verified greeting connection only resumes at the next revision "+revision,async t=>{
+  const f=fixture(t),session="private-reuse";
+  t.after(()=>closeConversation(session));
+  const greeting=realtimeOpening(line,f.controller.signal,async()=>{}, {session,revision:0});
+  f.emit({type:"session.updated",session:f.open()});
+  await new Promise<void>(r=>setImmediate(r));
+  f.emit({type:"response.created",response:{id:"r1"}});
+  f.speak();
+  const complete=structuredClone(done);
+  const input=complete.response.usage.input_token_details;
+  input.audio_tokens=input.cached_tokens_details.audio_tokens=0;
+  f.emit(complete);
+  await greeting;
+  assert.equal(f.closed(),false);
+  const turn=f.start({binding:{session,revision}});
+  if (revision===1) {
+    await new Promise<void>(r=>setImmediate(r));
+    assert.equal(f.sent().at(-1).type,"input_audio_buffer.commit");
+    f.emit({type:"input_audio_buffer.committed",item_id:"i1"});
+    await new Promise<void>(r=>setImmediate(r));
+    f.emit({type:"response.created",response:{id:"r1"}});
+  } else {
+    assert.equal(f.closed(),true);
+    await f.respond();
+  }
+  f.speak();
+  f.emit(done);
+  const result=await turn;
+  assert.equal(result.usage.reusedSocket,revision===1);
+  assert.equal(f.sent().filter(s=>s.type==="session.update").length,revision);
+  closeConversation(session);
+  assert.equal(f.closed(),true);
 });

@@ -16,7 +16,7 @@ type Options = { consent: boolean; greeting?: boolean; revision: number; token?:
 const RATE = 24000;
 export const AUDIO_LIMIT_SECONDS = 25;
 const INPUT_BYTES = AUDIO_LIMIT_SECONDS * RATE * 2;
-export const PAUSE_SECONDS = 1.5;
+export const PAUSE_SECONDS = 0.65;
 const BYTES_PER_SECOND = RATE * 2;
 const QUIET_BYTES = PAUSE_SECONDS * BYTES_PER_SECOND;
 
@@ -57,7 +57,9 @@ export function makeVoiceGate() {
         resumed += bytes;
         if (resumed >= .04 * BYTES_PER_SECOND) quiet = 0;
       }
-      return quiet >= QUIET_BYTES && resumed === 0;
+      // Leave room for a breath during a longer answer.
+      const pause = elapsed - start > 6 * BYTES_PER_SECOND ? .95 * BYTES_PER_SECOND : QUIET_BYTES;
+      return quiet >= pause && resumed === 0;
     },
   };
 }
@@ -256,7 +258,7 @@ export class AvaAudio<State = unknown> {
         this.hooks.onLevel(Math.min(1, data.rms * 6));
         if (turn.gate.frame(data.rms, data.bytes.length)) {
           // Keep a short tail for final consonants without uploading the full pause.
-          turn.length -= QUIET_BYTES - .4 * BYTES_PER_SECOND;
+          turn.length -= QUIET_BYTES - .25 * BYTES_PER_SECOND;
           void this.finishAnswer();
         } else if (turn.length === INPUT_BYTES) void this.finishAnswer();
       };

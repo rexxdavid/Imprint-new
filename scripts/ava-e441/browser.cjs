@@ -646,7 +646,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     const captureStart = Date.now();
     await released(before + 2); // No send click. The real silent tail must end the recording.
     report.captureMs = Date.now() - captureStart;
-    check('A pause ended the turn automatically before the time limit', report.captureMs >= 2300 && report.captureMs < 15000);
+    check('A pause ended the turn automatically before the time limit', report.captureMs >= 2000 && report.captureMs < 5500);
     await phase('speaking');
     await screenshot('speaking');
     await theme('Speaking', true);
@@ -1036,6 +1036,14 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       check(turns + ' matching completed voice receipts and no extra conversation attempts',
         state.receipts.length === requests && state.memory.turns.length === turns &&
         state.receipts.every((r,i) => r.mode === (greeting && !i ? 'opening' : 'voice') && r.outcome === 'complete'));
+      if (greeting) {
+        const replies = state.receipts.slice(1).map(r=>r.usage.find(u=>u.voice==='marin'));
+        check('Greeting and both replies share an authenticated audio connection with a fresh receipt per turn',
+          replies.every(r=>r?.reusedSocket && r.matchedScript && r.sessionReadyMs===0));
+        check('The native voice model can choose an approved next question from audio before the full review',
+          replies[0].directSpeech && Number.isFinite(replies[0].firstPacketMs) &&
+          replies[0].firstPacketMs<=replies[0].firstAudioMs);
+      }
       const extra = await page.request.post(api,{headers:h,maxRedirects:0,data:{
         action:'answer',revision:state.revision,id:randomUUID(),text:'No extra request is authorized.'
       }});
