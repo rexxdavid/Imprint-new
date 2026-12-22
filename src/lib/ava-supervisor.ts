@@ -202,6 +202,7 @@ const instructions = [
   "For brand direction, look for ONE grounded identity signal: personality, a desired customer feeling or a value that guides a decision. Commercial facts alone do not establish identity. When missing, use one real customer moment to ask how the brand should come across. Do not ask each variation. Respect a refusal or uncertainty and move on when the gap is out of scope or unproductive.",
   "importantBeforeAnswer lists the gaps before this answer. Reassess them now. If any core area is still missing, include a valid question about it. Ask one immediate, specific follow-up on a vague answer before changing topic. Keep the field key of that answer. Distinguish a broad price tier from an undecided exact price. Never ask for an exact amount if the tier is clear. When two descriptions of present business status conflict, mark brand as contradiction and clarify current status. After an explicit retraction mark that SAME field corrected. Never carry retracted evidence into strategy. Absence of a sales outlet does not identify the buying route. Mark channels partial if only an exclusion is known.",
   "clarification: When the latest answer leaves the current focus partial, supply one short contextual question here, directly clarifying that focus before changing topic. Do this even if the same answer also hints at other gaps. A broad audience needs a specific kind of buyer, a generic quality claim needs a tangible difference and an unclear problem needs an example. Use the same safety and brevity rules as questions. Otherwise return an empty string. Do not press a refusal.",
+  "Use launch for the starting or current market and reach for later expansion. Quote only the relevant place and its context. A future destination excluded from current service does not establish the starting market. Correct the withdrawn location, keep the future goal in reach and ask where the business operates now if that remains unclear. When an answer gives the current base and a later goal, cite each separately.",
   "questions: while discovery is still needed, supply THREE different independently usable alternatives or as many open topics as remain. Only one will be spoken. First target the most urgent gap. Include other still-missing importantBeforeAnswer fields, especially after corrections. A field you just marked confirmed, corrected, planned, unknown or declined cannot be asked again. Use each alternative's actual topic for its field key. Each is ONE natural question of 12–22 words including acknowledgement, ending in ?. A specific customer moment can reveal the buyer, need and difference together. Do not stack questions. Briefly acknowledge their words. Clarify a real contradiction first, then the highest-impact ambiguity. One gentle follow-up at most per detail. Never introduce unsupported names, places or figures. Never pursue answered, declined or unknown areas. Avoid contact details, medical history, religion, finances and family history.",
   "If nearEnd is true, prioritise the most valuable remaining gap. inExtension means at most two extra minutes, only for important actionable gaps. Ask just one productive question or close. If finish is true, close with no further question. Never imply approval.",
   "strategy: when there is support, include a concise closing proposal even if you suggest a question, so the interview can end now. On completion suggest up to four directions for positioning, customer promise, voice or proof. Reuse at least one specific content word from the cited evidence. Support EACH direction with confirmed, corrected or planned field keys. No invented competitors, claims, performance, prices or statistics. Never use a hypothesis as proof. Leave empty without supporting evidence.",
@@ -412,6 +413,20 @@ function conservativeStatus(update: Update, answer: string): Claim {
   return status;
 }
 
+// A future destination explicitly excluded from service cannot establish
+// where the business starts. Include the rest of the sentence so a short
+// quote cannot omit a trailing exclusion. Never infer a replacement city.
+function excludesLaunch(item: Update, answer: string) {
+  if (item.field !== "launch" || !["confirmed", "planned", "corrected", "partial"].includes(item.status)) return false;
+  const start = answer.indexOf(item.quote);
+  const end = start + item.quote.length;
+  const prefix = answer.slice(0, start).split(/[.!?;\n]/).pop() ?? "";
+  const suffix = /[.!?;]\s*$/.test(item.quote) ? "" : answer.slice(end).split(/[.!?;\n]/)[0];
+  const sentence = prefix + item.quote + suffix;
+  return plan.test(sentence) &&
+    /\b(?:not (?:an? |our )?(?:current |active |operating |launch |existing )+(?:route|market|location|city|area|base)|(?:we )?(?:do not|don['’]t|aren['’]t|are not) (?:currently )?(?:serve|operate|operating|serving) (?:there|here|it))\b/i.test(sentence);
+}
+
 function mergeEvidence(memory: AvaMemory, turn: AvaTurn, updates: Update[], review: ReturnType<typeof voiceReview>): AvaCoverage[] {
   const incoming = new Map(updates.map(item => [item.field, item]));
   // The spoken boundary itself wins even if the semantic model missed it.
@@ -429,11 +444,12 @@ function mergeEvidence(memory: AvaMemory, turn: AvaTurn, updates: Update[], revi
   const coverage = memory.coverage.map((old): AvaCoverage => {
     const item = incoming.get(old.field);
     if (!item || old.status === "declined" || old.status === "not_applicable") return old;
-    let status = conservativeStatus(item, turn.answer);
+    const excluded = excludesLaunch(item, turn.answer);
+    let status: Claim = excluded ? "partial" : conservativeStatus(item, turn.answer);
     // Correction provenance and the replacement's certainty are different.
     // "No shops" can resolve a conflict without proving a buying route;
     // a retracted current claim can become a plan, never remain a stale fact.
-    const corrected = item.status === "corrected";
+    const corrected = item.status === "corrected" || excluded;
     if (old.status === "contradiction" && !corrected && status !== "declined") status = "contradiction";
     const append = !corrected && (status === "contradiction" || status === old.status);
     const evidence = [...(append ? old.evidence : []), { turn: turn.id, quote: item.quote }];

@@ -757,3 +757,43 @@ test("E451: invalid evidence retains bounded diagnostics and failed usage withou
   });
   assert.equal(JSON.parse(request(calls.length - 1).messages[1].content).latestAnswer, null);
 });
+
+for (const mode of ["write", "voice"] as const) {
+  test(`E451 R6: an excluded future route leaves the current base open in ${mode}`, async t => {
+    const { reply, calls } = gateway(t);
+    const service = "We handle weekly parcel collections and returns for independent bookshops in Ibadan.";
+    const former = "We operate in Ilorin.";
+    const current = { field: "launch", question: "Where do you currently collect parcels from bookshops?" };
+    reply({ updates: [update("offer", service), update("launch", service + " " + former, "partial")],
+      questions: [current] });
+    const one = await supervise(initialMemory(), service + " " + former, mode);
+    const future = "Ilorin is a five-year goal, not an operating route.";
+    const clarify = { field: "launch", question: "Which city can a bookshop book a collection in today?" };
+    reply({ updates: [update("launch", mode === "write" ? future : "Ilorin", "corrected"),
+      update("reach", "Ilorin is a five-year goal", "planned")], questions: [clarify, audience] });
+    const two = await supervise(one, "I misspoke. " + future, mode);
+    const base = two.coverage.find(r => r.field === "launch")!;
+    assert.equal(base.status, "partial");
+    assert.deepEqual(base.evidence.map(e => e.turn), [2]);
+    assert.equal(two.question, clarify.question);
+    assert.equal(two.turns[0].answer, service + " " + former);
+    const city = "We work in Ibadan now.";
+    reply({ updates: [update("launch", city, "confirmed")],
+      strategy: [{ title: "Service", proposal: "Explore weekly parcel collections in Ibadan.", fields: ["offer", "launch"] }] });
+    const three = await supervise(two, city, mode, true);
+    assert.deepEqual(three.dna?.facts.find(r => r.field === "launch")?.evidence, [{ turn: 3, quote: city }]);
+    assert.equal(three.dna?.plans.find(r => r.field === "reach")?.evidence[0].turn, 2);
+    assert.ok(!JSON.stringify(three.dna?.facts).includes("Ilorin"));
+    assert.equal(calls.length, 3);
+  });
+}
+
+test("E451 R6: a distinct planned launch survives a separate expansion exclusion", async t => {
+  const { reply } = gateway(t);
+  const first = "We will launch in Ibadan.";
+  const later = "Ilorin is a five-year goal, not an operating route.";
+  reply({ updates: [update("launch", first, "planned"), update("reach", later, "planned")],
+    strategy: [{ title: "Market", proposal: "Plan the launch in Ibadan.", fields: ["launch"] }] });
+  const result = await supervise(initialMemory(), first + " " + later, "write", true);
+  assert.deepEqual(result.dna?.plans.find(r => r.field === "launch")?.evidence, [{ turn: 1, quote: first }]);
+});
