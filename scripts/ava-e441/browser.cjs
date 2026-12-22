@@ -72,8 +72,9 @@ function writeTone(path) {
 // Observe, don't replace, the browser devices, processing nodes or output.
 // Tap only signals that the application's own graph connects to its destination.
 function observeMedia() {
-  const tracks = [], states = [];
+  const tracks = [], states = [], outputs = new Set();
   const probe = window.e441 = { requests: 0, states, timeline: [], renderedFrames: 0, peakRms: 0, outputHz: 0,
+    outputStates: () => [...outputs].map(context => context.state),
     trackStates: () => tracks.map(track => track.readyState) };
   // CDP may evict a streamed, no-store response before response.text() runs.
   // Observe a second reader in Chromium without consuming or replacing the one
@@ -97,12 +98,13 @@ function observeMedia() {
     tracks.push(...stream.getAudioTracks());
     return stream;
   };
-  const phase = () => document.querySelector('[data-testid="ava-sphere"]')?.dataset.state;
+  const phase = () => document.querySelector('[data-testid="ava-sphere"]')?.dataset.state ??
+    (document.querySelector('[data-testid="ava-closing"]') ? 'closed' : undefined);
   new MutationObserver(() => {
     const current = phase();
     if (current && states.at(-1) !== current) {
       states.push(current);
-      probe.timeline.push({ state: current, ms: Math.round(performance.now()), tracks: probe.trackStates() });
+      probe.timeline.push({ state: current, ms: Math.round(performance.now()), frames: probe.renderedFrames, tracks: probe.trackStates() });
     }
   }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state'] });
   const connect = AudioNode.prototype.connect;
@@ -110,6 +112,7 @@ function observeMedia() {
     const result = connect.apply(this, args);
     const context = this.context;
     if (args[0] === context.destination) {
+      outputs.add(context);
       const tap = context.createAnalyser();
       connect.call(this, tap);
       const samples = new Float32Array(tap.fftSize);
@@ -287,6 +290,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       await row.waitFor();
       check(brand + ' displays a finished Ava draft in the interview list',
         await row.count() === 1 && !/not started/i.test(await row.innerText()));
+      const briefScore = await row.getByTestId('ava-brief-score').textContent();
       step = 'open studio report ' + brand;
       const [detail] = await Promise.all([
         screen.waitForResponse(res => new URL(res.url()).origin === origin &&
@@ -300,6 +304,10 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       assert.ok(data.session.linkLabel === 'E441 fictional ' + brand &&
         data.record.ava_consultation.memory.dna.approved === false);
       await root.waitFor();
+      const detailScore = await root.getByTestId('ava-brief-score').innerText();
+      check(brand + ' has the same evidence-based score in the list and detail', /^\d{1,3}\/100$/.test(detailScore) &&
+        briefScore.endsWith('· ' + detailScore) && (brand !== 'Harbour Oats' || detailScore === '100/100') &&
+        (await root.getByTestId('ava-readiness').textContent()).includes('How the score works'));
       await section('dna').waitFor();
       return detail.url();
     };
@@ -591,6 +599,10 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     step = 'cancel first recording';
     await phase('listening');
     check('Native input track is live while listening', await page.evaluate(() => window.e441.trackStates().includes('live')));
+    check('A conversation needs no Send control while the microphone is live',
+      !await ui('send-voice').count() && !await ui('send').count() &&
+      !await page.getByRole('button',{name:/^send answer$/i}).count() &&
+      await ui('stop').isEnabled() && await ui('mode-write').isEnabled());
     await screenshot('listening');
     await click('stop');
     await released(before + 1);
@@ -656,6 +668,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('The typed draft survives a switch to voice without becoming an answer',
       await ui('answer').inputValue() === 'Unsent draft');
     await ui('answer').fill(typed);
+    check('Only typing requires Send answer', await ui('send').isEnabled() &&
+      await ui('send').innerText() === 'Send answer' && !await ui('send-voice').count());
     await click('send');
     await persisted(typed);
     await persisted(speech);
@@ -708,6 +722,24 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     step = 'finish and inspect Brand DNA';
     await click('review');
     await click('finish');
+    await ui('closing').waitFor();
+    step = 'download the participant transcript';
+    const closingCopy = await ui('closing').innerText();
+    check('Closing page previews the Naming Engine without an interview composer, microphone or active naming link',
+      closingCopy.includes('Your brand starts here.') && closingCopy.includes('Naming Engine') &&
+      closingCopy.includes('Coming soon') && !await ui('answer').count() && !await ui('mic').count() &&
+      !await ui('sphere').count() && !await ui('closing').locator('a').count());
+    await screenshot('closing-mobile');
+    const downloadBefore = observed;
+    const [transcriptFile] = await Promise.all([page.waitForEvent('download'),click('download-transcript')]);
+    const copy = readFileSync(await transcriptFile.path(),'utf8');
+    check('Local transcript download preserves both answers once in order and excludes private metadata',
+      transcriptFile.suggestedFilename() === 'IMPRINT-Conversation-with-Ava.txt' &&
+      copy.split(speech).length === 2 && copy.split(typed).length === 2 && copy.indexOf(speech) < copy.indexOf(typed) &&
+      !/e441-fixture-only|Brand DNA|Bearer |IMPRINT_ADMIN|https?:|openrouter|[a-f0-9]{64}/i.test(copy) &&
+      observed === downloadBefore && await noCapture());
+    await transcriptFile.delete();
+    await click('show-dna');
     await ui('dna').waitFor();
     const dna = await ui('dna').textContent();
     check('Finished analysis exposes coverage, strategic proposals and unresolved information',
@@ -771,8 +803,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     page.on('response', res => {
       if (new URL(res.url()).pathname.startsWith('/api/') && !res.ok()) ++hands.errors;
     });
-    const [handsURL, establishedURL, richURL, followURL] = await invitations(
-      'Morrow', 'Tidewheel', 'Harbour Oats', 'microphone resume ' + randomUUID());
+    const [handsURL, establishedURL, richURL, followURL, autoURL, onceURL] = await invitations(
+      'Morrow', 'Tidewheel', 'Harbour Oats', 'microphone resume ' + randomUUID(),
+      'microphone resume ' + randomUUID(), 'microphone resume once ' + randomUUID());
     await page.goto(handsURL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: /Skip introduction/ }).click();
     check('Skipping the opening leaves one visible Start action and no microphone request',
@@ -794,9 +827,14 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await released(preflight);
     check('Ava introduces herself before the first answer', preflight === 1 && hands.uploads === 0);
     await phase('listening');
+    const greetingFrames = await page.evaluate(() => window.e441.renderedFrames);
     await phase('speaking');
     await phase('listening');
     await click('stop');
+    check('The greeting and follow-up each rendered through one unlocked audio context',
+      greetingFrames > 1 && await page.evaluate(n => window.e441.renderedFrames > n + 1 &&
+        window.e441.outputStates().length === 1, greetingFrames));
+    await page.waitForFunction(() => window.e441.outputStates().every(state => state === 'closed'));
     await released(preflight + 2);
     await phase('idle');
     await ui('mic').waitFor();
@@ -896,9 +934,98 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('Two responses close the exercise without an extra greeting, summary or microphone',
       !greetingCount && continuationUploads === 1 && !await ui('review').count() &&
       !await ui('mic').count() && !await ui('mode-write').count() && !await ui('mode-voice').count());
+    // Recreate the two-saved-answers interruption on a read-only restore. No new upstream call.
+    step = 'interrupted second voice reply';
+    const fallback = 'What would you like people to notice first?';
+    await page.route(origin + sessionPath, async route => {
+      if (route.request().method() !== 'GET') return route.abort();
+      const response = await route.fetch();
+      const json = await response.json();
+      const saved = json.state;
+      saved.mode = 'voice';
+      saved.memory.question = fallback;
+      saved.memory.turns.at(-1).mode = 'voice';
+      Object.assign(saved.receipts.at(-1), {mode:'voice', outcome:'audio_interrupted'});
+      await route.fulfill({response,json});
+    });
+    await page.reload({waitUntil:'domcontentloaded'});
+    await ui('voice-problem').waitFor();
+    check('Interrupted audio keeps the saved prompt without a success claim, retry or recording',
+      (await ui('saved-reply').innerText()).includes(fallback) && await ui('status').textContent() === 'Voice paused' &&
+      !/check complete|both voice answers/i.test(await ui('consultation').innerText()) &&
+      await noCapture() && !await ui('mic').count() && continuationUploads === 1);
     await continuation.close();
 
-    // A third isolated invitation covers successful, unrequested and
+    for (const [address, turns] of [[autoURL,2],[onceURL,1]]) {
+      step = 'automatic conversation with ' + turns + ' spoken answers';
+      // Each of these additional disposable participants has its own loopback identity.
+      const testVisitor = '127.0.0.' + (turns + 1);
+      const automatic = await browser.newContext({serviceWorkers:'block',extraHTTPHeaders:{'x-real-ip':testVisitor}});
+      await automatic.grantPermissions(['microphone'],{origin});
+      await automatic.route('**/*', route => new URL(route.request().url()).origin === origin ?
+        route.continue() : route.abort());
+      await automatic.addInitScript(observeMedia);
+      page = await automatic.newPage();
+      page.setDefaultTimeout(15000);
+      await page.exposeFunction('observeAva', () => {});
+      let uploads = 0, intros = 0;
+      page.on('request', req => {
+        if (req.method() !== 'POST') return;
+        if (req.url() === origin + audioPath) uploads++;
+        if (req.url() === origin + sessionPath && req.postDataJSON().action === 'opening') intros++;
+      });
+      await page.goto(address,{waitUntil:'domcontentloaded'});
+      await click('start');
+      await ui('semantic-consent').check();
+      const [grantRequest] = await Promise.all([
+        page.waitForRequest(req => req.url() === origin + sessionPath && req.method() === 'POST'),
+        click('save-consent')
+      ]);
+      await click('mode-voice');
+      await click('audio-consent');
+      await click('mic');
+      // Poll the recorded transitions, since idle between replies may be shorter
+      // than the browser locator's retry interval. Verify each separate playback.
+      await page.waitForFunction(n => window.e441.requests === n &&
+        window.e441.outputStates().join() === 'closed' && window.e441.states.at(-1) === 'closed', turns, {timeout:30000});
+      await released(turns);
+      const timeline = await page.evaluate(() => window.e441.timeline);
+      const intervals = timeline.filter(m => m.state === 'listening');
+      assert.equal(intervals.length, turns);
+      for (let i=0; i<turns; i++) {
+        const clip = timeline.slice(timeline.indexOf(intervals[i]),
+          i+1 < turns ? timeline.indexOf(intervals[i+1]) : timeline.length);
+        assert.equal(clip.at(-1).state, i+1 < turns ? 'idle' : 'closed');
+        assert.match(clip.slice(0,-1).map(m => m.state).join(','), /^listening,thinking,speaking(?:,thinking,speaking)*(?:,thinking)?$/);
+        assert.ok(clip.at(-1).frames > clip[0].frames + 1);
+        assert.ok(clip.slice(1).every(m => m.tracks.every(state => state === 'ended')));
+      }
+      (report.automatic ??= []).push({turns,timeline});
+      await page.waitForTimeout(750);
+      check(turns + ' automatic voice reply count verified after one Start and no other clicks',
+        !intros && uploads === turns && !await ui('mic').count() && !await ui('voice-problem').count() &&
+        !await ui('stop').count() && !await ui('mode-write').count() &&
+        await page.evaluate(n => window.e441.requests === n, turns));
+      check('Auto-ended exercise opens the download page with the microphone off for ' + turns + ' answers',
+        await ui('download-transcript').isEnabled() && await ui('closing').isVisible() && !await ui('sphere').count());
+      const h = {origin,'sec-fetch-site':'same-origin','x-real-ip':testVisitor};
+      const auth = await grantRequest.headerValue('authorization');
+      if (auth) h.authorization = auth;
+      const api = origin + sessionPath;
+      const read = await page.request.get(api,{headers:h,maxRedirects:0});
+      const {state} = await read.json();
+      check(turns + ' matching completed voice receipts and no extra conversation attempts',
+        state.receipts.length === turns && state.memory.turns.length === turns &&
+        state.receipts.every(r => r.mode === 'voice' && r.outcome === 'complete'));
+      const extra = await page.request.post(api,{headers:h,maxRedirects:0,data:{
+        action:'answer',revision:state.revision,id:randomUUID(),text:'No extra request is authorized.'
+      }});
+      check('Server stops a further answer after ' + turns + ' allocated voice turns',
+        extra.status() === 429 && (await extra.json()).error === 'spend_limit');
+      await automatic.close();
+    }
+
+    // A separate isolated invitation covers successful, unrequested and
     // unreadable visual review paths before the first interview question.
     step = 'established brand invitation';
     const established = report.established = { errors: 0, attachments: 0, reviews: 0, unreadable: 0, outbound: 0 };
@@ -1109,6 +1236,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       established.followUp === 'What still slows these commuters down when choosing parts before work?');
     await click('review');
     await click('finish');
+    await click('show-dna');
     await ui('dna').waitFor();
     await inspectScreen('established-dna');
     const final = await snapshot();
@@ -1175,8 +1303,10 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await ui('answer').fill(rich.answer);
     const richBefore = markers().length;
     await click('send');
-    await ui('dna').waitFor();
+    await ui('closing').waitFor();
     await screenshot('rich');
+    await click('show-dna');
+    await ui('dna').waitFor();
     const direct = richReplies.find(row => row.action === 'consent')?.state;
     const complete = richReplies.find(row => row.action === 'answer')?.state;
     check('With the important gaps closed, no extension remains and the original deadline is unchanged',

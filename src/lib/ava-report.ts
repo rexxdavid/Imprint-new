@@ -36,7 +36,46 @@ export function avaSummary(memory: Outline) {
     channel: voices ? voices===memory.turns.length ? "Voice" : "Voice and text" : memory.turns.length ? "Text" : "Preparation",
   };
 }
-export type AvaSummary = ReturnType<typeof avaSummary>;
+type ScoreRow = Pick<AvaCoverage,"field"|"status"> & { verified?: boolean; evidence?: AvaCoverage["evidence"] };
+type ScoreInput = {
+  turns: (Pick<AvaTurn,"mode"> & Partial<Pick<AvaTurn,"id"|"answer">>)[];
+  coverage: ScoreRow[];
+};
+
+// Same eight practical fields and one identity signal as Ava's discovery review.
+// One answer can cover many fields. Repeats never add points.
+export function briefReadiness(memory: ScoreInput) {
+  const practical = ["brand","offer","audience","need","difference","launch","price","channels"];
+  const identity = ["personality","feeling","values"];
+  const groups = [...practical.map(key=>[key]),identity];
+  const backed = (row: ScoreRow) => row.verified ?? !!row.evidence?.some(e=>
+    typeof e.quote === "string" && e.quote.trim() && memory.turns.some(t=>t.id===e.turn && t.answer?.includes(e.quote)));
+  const conflict = memory.coverage.some(row=>row.status==="contradiction");
+  const gaps: string[] = [], plans: string[] = [];
+  let confirmed=0;
+  for (const keys of groups) {
+    const label = keys.length>1 ? "Brand character" : fieldName(keys[0]);
+    const rows = memory.coverage.filter(row=>keys.includes(row.field));
+    if (!rows.some(r=>r.status==="contradiction") && memory.turns.length) {
+      if (rows.some(r=>(r.status==="confirmed" || r.status==="corrected") && backed(r))) {
+        confirmed++;
+        continue;
+      }
+      if (rows.some(r=>r.status==="planned" && backed(r))) {
+        plans.push(label);
+        continue;
+      }
+    }
+    gaps.push(label);
+  }
+  const score = memory.turns.length ? Math.round(100 * (confirmed + .5*plans.length) / groups.length) : null;
+  return {score,confirmed,plans,gaps,conflict};
+}
+export function studioSummary(memory: Outline & ScoreInput) {
+  const {score}=briefReadiness(memory);
+  return {...avaSummary(memory),score};
+}
+export type AvaSummary = ReturnType<typeof studioSummary>;
 export const fieldName = (field: string) => Object.hasOwn(FIELD_LABELS,field) ? FIELD_LABELS[field] : field.replaceAll("_"," ");
 export const readingLabel = (s: string) => ({
   missing:"Not discussed", partial:"Needs detail", contradiction:"Conflicting answers", declined:"Declined",
@@ -74,6 +113,11 @@ export function reportText(report: AvaReport) {
   const { memory:m }=report, summary=avaSummary(m), dna=m.dna;
   const lines = ["IMPRINT  /  AVA","Brand DNA  ·  "+(m.done?"Draft for consultant review":"Interview in progress"),
     summary.channel+"  ·  "+summary.turns+" answers  ·  "+summary.supported+" of "+summary.applicable+" relevant areas with evidence"];
+  const readiness=briefReadiness(m);
+  lines.push("Brand brief readiness  ·  "+(readiness.score===null?"Not assessed":readiness.score+"/100"));
+  if (readiness.plans.length) lines.push("Planned  ·  "+readiness.plans.join(", "));
+  if (readiness.gaps.length) lines.push("Missing support  ·  "+readiness.gaps.join(", "));
+  if (readiness.conflict) lines.push("Resolve conflicting answers before using the draft.");
   if (report.simulated) lines.push("Simulated providers. No billable activity.");
   if (dna) for (const p of dna.proposals) {
     lines.push("",p.title,p.proposal);

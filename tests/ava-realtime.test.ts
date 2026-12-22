@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { makeVoiceGate, PAUSE_SECONDS } from "../components/ava-audio";
 import { realtimeOpening, realtimeTurn, type RealtimeInput } from "../src/lib/ava-realtime";
 
 const answer = "Morrow Skin is still pre-launch.";
@@ -548,4 +549,92 @@ test("missing, mixed or ambiguous transcription routes stop before either audio 
     assert.equal(transfer,false);
     assert.ok(f.sent().every(e=>e.type==="session.update"));
   }
+});
+
+test("speech, a short hesitation, more speech and a natural pause in a room", () => {
+  const gate = makeVoiceGate();
+  const frames = (level: number, n: number) => {
+    for (let i=0; i<n; i++) assert.equal(gate.frame(level, 480), false);
+  };
+  frames(.006, 200);
+  frames(.08, 2);
+  frames(.006, 100);
+  assert.equal(gate.detected, false);
+  frames(.06, 40);
+  assert.equal(gate.detected, true);
+  frames(.006, 97);
+  frames(.025, 40);
+  frames(.006, 70);
+  frames(.04, 1);
+  frames(.006, 79);
+  assert.equal(PAUSE_SECONDS, 1.5);
+  assert.equal(gate.frame(.006, 480), true);
+});
+
+test("silence and isolated taps do not qualify for an automatic upload", () => {
+  const gate = makeVoiceGate();
+  for (let i=0; i<2500; i++) assert.equal(gate.frame(i%100 === 0 ? .12 : .001, 480), false);
+  assert.equal(gate.detected, false);
+});
+
+const spokenItem = (transcript: string) => ({
+  type: "message", role: "assistant", status: "completed", content: [{ type: "output_audio", transcript }],
+});
+
+test("audio with one completed assistant transcript can finish without a separate transcript event", async t => {
+  const f = fixture(t);
+  const turn = f.start();
+  await f.respond();
+  f.emit(audioDelta);
+  f.emit({ ...done, response: { ...done.response, output: [spokenItem(line)] } });
+  assert.equal((await turn).usage.matchedScript, true);
+});
+
+test("conflicting, ambiguous or unfinished transcripts cannot confirm speech", async t => {
+  const f = fixture(t);
+  for (const output of [[spokenItem(line),spokenItem(line)], [{...spokenItem(line),status:"in_progress"}], [spokenItem("other")]]) {
+    const turn = f.start();
+    await f.respond();
+    if (output[0].content[0].transcript === "other") f.speak();
+    else f.emit(audioDelta);
+    f.emit({ ...done, response: { ...done.response, output } });
+    await assert.rejects(turn, /invalid_realtime_event/);
+  }
+});
+
+test("an interrupted reply keeps known ASR cost and holds unknown speech spend privately", async t => {
+  const f = fixture(t);
+  const readings: unknown[] = [];
+  const turn = f.start({ onInterrupted: item => readings.push(item) });
+  await f.respond();
+  f.emit(audioDelta);
+  f.disconnect();
+  await assert.rejects(turn, /realtime_disconnected/);
+  assert.equal(readings.length, 1);
+  assert.ok(!JSON.stringify(readings).includes(answer));
+  assert.ok(!JSON.stringify(readings).includes(audioDelta.delta));
+  assert.ok(!JSON.stringify(readings).includes("responseId"));
+  assert.ok(!JSON.stringify(readings).includes("fictional"));
+  const partial = readings[0] as Record<string,unknown>;
+  assert.equal(partial.transcriptionCostUsd, transcript.usage.cost);
+  assert.equal(partial.audioReceived, true);
+  assert.equal(partial.incomplete, true);
+  assert.equal(partial.reservedUsd, .06);
+  assert.equal(partial.reason, "realtime_disconnected");
+});
+
+test("incomplete native output keeps validated usage and the safe cause without a repeat call", async t => {
+  const f = fixture(t);
+  let reading: Record<string,unknown> = {};
+  const turn = f.start({ onInterrupted: item => { reading = {...item}; } });
+  await f.respond();
+  f.speak();
+  f.emit({ ...done, response: { ...done.response, status:"incomplete",
+    status_details:{reason:"max_output_tokens",message:"sensitive"} } });
+  await assert.rejects(turn, /invalid_realtime_event/);
+  assert.equal(reading.incomplete, true);
+  assert.equal(reading.reason, "max_output_tokens");
+  assert.equal(reading.outputTokens, 22);
+  assert.ok(!JSON.stringify(reading).includes("sensitive"));
+  assert.equal(f.sent().filter(m=>m.type==="response.create").length,1);
 });

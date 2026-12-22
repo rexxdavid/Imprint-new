@@ -1,5 +1,5 @@
 import * as store from "./ava-store";
-import { avaSummary, type AvaReport } from "./ava-report";
+import { studioSummary, type AvaReport } from "./ava-report";
 import { fictional, appendAva, avaJobs, hasAvaLabel, onlyMaterialFiles } from "./ava-gate";
 import { initialMemory } from "./ava-supervisor";
 import { continuationRecord } from "./continuation";
@@ -506,14 +506,22 @@ export async function listSessions() {
   // Only eligible Ava rows get a summary. Keep all quotes and answers out of the index.
   const ids = rows.filter(fictional).map(row=>row.id);
   const reports = ids.length ? await sql<{
-    id:string; outline:Parameters<typeof avaSummary>[0];
+    id:string; outline:Parameters<typeof studioSummary>[0];
   }>(`select session_id as id, jsonb_build_object(
       'done', memory->'done',
       'turns', coalesce((select jsonb_agg(jsonb_build_object('mode',t->'mode')) from jsonb_array_elements(memory->'turns') t),'[]'::jsonb),
-      'coverage', coalesce((select jsonb_agg(jsonb_build_object('area',c->'area','status',c->'status')) from jsonb_array_elements(memory->'coverage') c),'[]'::jsonb)
+      'coverage', coalesce((select jsonb_agg(jsonb_build_object(
+        'area',c->'area','field',c->'field','status',c->'status',
+        'verified',exists (
+          select 1 from jsonb_array_elements(c->'evidence') e
+          join jsonb_array_elements(memory->'turns') t on t->'id'=e->'turn'
+          where jsonb_typeof(e->'quote')='string' and (e->>'quote') ~ '[^[:space:]]'
+            and strpos(t->>'answer',e->>'quote')>0
+        )
+      )) from jsonb_array_elements(memory->'coverage') c),'[]'::jsonb)
     ) as outline from (select session_id,payload->'memory' as memory from discovery_assessment_groups
       where session_id=any($1::text[]) and ${store.stateKey}) ava`,[ids]) : [];
-  const summaries = new Map(reports.map(r=>[r.id,avaSummary(r.outline)]));
+  const summaries = new Map(reports.map(r=>[r.id,studioSummary(r.outline)]));
   return rows.map((row) => ({
     id: row.id,
     ava: summaries.get(row.id),
@@ -574,7 +582,7 @@ export async function adminSession(id: string) {
       completedAt: row.completed_at,
       phase: row.phase,
       progress: derived.resolved.length,
-      ava: ava && avaSummary(ava.memory),
+      ava: ava && studioSummary(ava.memory),
       linkLabel: row.link_label ?? "",
       mode: row.mode,
       extractionSource: row.extraction_source || "rules",

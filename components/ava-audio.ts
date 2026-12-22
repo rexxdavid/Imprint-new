@@ -16,16 +16,83 @@ type Options = { consent: boolean; greeting?: boolean; revision: number; token?:
 const RATE = 24000;
 export const AUDIO_LIMIT_SECONDS = 25;
 const INPUT_BYTES = AUDIO_LIMIT_SECONDS * RATE * 2;
-const QUIET_BYTES = 2.5 * RATE * 2;
+export const PAUSE_SECONDS = 1.5;
+const BYTES_PER_SECOND = RATE * 2;
+const QUIET_BYTES = PAUSE_SECONDS * BYTES_PER_SECOND;
 
-function createTurn(options: Options) {
-  const context = new AudioContext();
+// The worklet emits 10 ms of PCM per frame. Track a local noise estimate and
+// a slowly falling speech level so ordinary room noise needn't be silence.
+export function makeVoiceGate() {
+  let floor = .002, peak = 0, onset = 0, quiet = 0, resumed = 0, speaking = false;
+  return {
+    get detected() { return speaking; },
+    frame(rms: number, bytes: number) {
+      const level = Number.isFinite(rms) ? Math.max(0, rms) : 0;
+      const threshold = Math.max(.008, floor * 2.4);
+      if (!speaking) {
+        if (level >= threshold) onset += bytes;
+        else {
+          floor += (level - floor) * (level < floor ? .12 : .025);
+          onset = Math.max(0, onset - bytes);
+        }
+        if (onset < .12 * BYTES_PER_SECOND) return false;
+        speaking = true;
+      }
+      peak = Math.max(peak * .997, level);
+      const quietLevel = Math.max(.004, Math.min(.025, Math.max(floor * 1.7, peak * .1)));
+      if (level < quietLevel) {
+        quiet += bytes;
+        resumed = 0;
+      } else {
+        // A click during a pause should neither start nor extend a turn.
+        resumed += bytes;
+        if (resumed >= .04 * BYTES_PER_SECOND) quiet = 0;
+      }
+      return quiet >= QUIET_BYTES && resumed === 0;
+    },
+  };
+}
+
+// Reuse the audio output unlocked by the Start gesture. Microphone tracks,
+// input bytes, abort handlers and playback nodes remain private to each turn.
+export class ConversationAudio {
+  private context?: AudioContext;
+  private module?: Promise<void>;
+  private active = false;
+  private ended = false;
+  acquire() {
+    if (this.ended || this.active) throw new Error("audio_session_closed");
+    const context = this.context ??= new AudioContext();
+    this.active = true;
+    return context;
+  }
+  async ready(context: AudioContext) {
+    if (this.module) return context.state === "running";
+    this.module = context.audioWorklet.addModule("/ava-processor.js");
+    await Promise.all([context.resume(), this.module]);
+    return context.state === "running";
+  }
+  release() {
+    this.active = false;
+    if (this.ended) this.close();
+  }
+  close() {
+    this.ended = true;
+    // A server limit may be reached before the last spoken reply drains.
+    if (this.active) return;
+    void this.context?.close().catch(() => {});
+    this.context = undefined;
+    this.module = undefined;
+  }
+}
+
+function createTurn(options: Options, context: AudioContext) {
   return {
     options: { ...options }, context, abort: new AbortController(),
     mic: undefined as MediaStream | undefined,
     recorder: undefined as AudioWorkletNode | undefined,
     source: undefined as MediaStreamAudioSourceNode | undefined,
-    input: new Uint8Array(INPUT_BYTES), length: 0, peak: 0,
+    input: new Uint8Array(INPUT_BYTES), length: 0, gate: makeVoiceGate(),
     output: context.createAnalyser(), samples: 0, next: 0,
     scheduled: new Set<AudioBufferSourceNode>(),
     drained: undefined as (() => void) | undefined,
@@ -48,7 +115,7 @@ export class AvaAudio<State = unknown> {
   private readonly hooks: Hooks<State>;
   private turn?: Turn;
 
-  constructor(hooks: Hooks<State>) {
+  constructor(hooks: Hooks<State>, private readonly playback: ConversationAudio) {
     this.hooks = hooks;
   }
 
@@ -76,7 +143,7 @@ export class AvaAudio<State = unknown> {
     turn.scheduled.clear();
     turn.drained?.();
     turn.output.disconnect();
-    void turn.context.close().catch(() => {});
+    this.playback.release();
     this.hooks.onLevel(0);
     this.hooks.onPhase("idle");
   }
@@ -95,8 +162,9 @@ export class AvaAudio<State = unknown> {
     }
     let turn: Turn;
     try {
-      turn = createTurn(options);
+      turn = createTurn(options, this.playback.acquire());
     } catch {
+      this.playback.release();
       return this.hooks.onError("This browser couldn't start audio. You can continue in text.");
     }
     this.turn = turn;
@@ -105,10 +173,17 @@ export class AvaAudio<State = unknown> {
     window.addEventListener("pagehide", () => this.cancel(), { signal });
     document.addEventListener("visibilitychange", () => { if (document.hidden) this.cancel(); }, { signal });
     const unavailable = () => this.fail(turn, "The microphone is unavailable. Check permissions or continue in text.");
-    turn.timeout = window.setTimeout(unavailable, 45_000);
+    const interrupted = () => this.fail(turn, "Audio paused. Resume the conversation to reconnect your sound.");
+    turn.timeout = window.setTimeout(interrupted, 8000);
     try {
-      await Promise.all([context.resume(), context.audioWorklet.addModule("/ava-processor.js")]);
+      const playing = await this.playback.ready(context);
       if (signal.aborted) return;
+      if (!playing) return interrupted();
+      context.addEventListener("statechange", () => {
+        if (context.state !== "running") interrupted();
+      }, { signal });
+      window.clearTimeout(turn.timeout);
+      turn.timeout = window.setTimeout(unavailable, 45_000);
       const request = navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: false }, video: false,
       }).then(stream => {
@@ -154,37 +229,32 @@ export class AvaAudio<State = unknown> {
         channelCount: 1, channelCountMode: "explicit", processorOptions: { samples: INPUT_BYTES / 2 },
       });
       recorder.onprocessorerror = unavailable;
-      let voiced = 0, quiet = 0;
       recorder.port.onmessage = ({ data }) => {
         if (this.turn !== turn || turn.phase !== "listening") return;
         turn.input.set(data.bytes, turn.length);
         turn.length += data.bytes.length;
-        turn.peak = Math.max(turn.peak, data.rms);
         this.hooks.onLevel(Math.min(1, data.rms * 6));
-        // An energy gate, not speech recognition. Ignore isolated clicks and
-        // leave the manual send button available in noisier surroundings.
-        if (data.rms >= .01) voiced += data.bytes.length;
-        quiet = data.rms < .005 ? quiet + data.bytes.length : 0;
-        if (voiced >= .12 * RATE * 2 && quiet >= QUIET_BYTES) {
-          turn.length -= quiet - .4 * RATE * 2;
-          void this.send();
-        } else if (turn.length === INPUT_BYTES) void this.send();
+        if (turn.gate.frame(data.rms, data.bytes.length)) {
+          // Keep a short tail for final consonants without uploading the full pause.
+          turn.length -= QUIET_BYTES - .4 * BYTES_PER_SECOND;
+          void this.finishAnswer();
+        } else if (turn.length === INPUT_BYTES) void this.finishAnswer();
       };
       turn.source.connect(recorder).connect(context.destination);
       window.clearTimeout(turn.timeout);
-      turn.timeout = window.setTimeout(() => { if (this.turn === turn) void this.send(); }, AUDIO_LIMIT_SECONDS * 1000);
+      turn.timeout = window.setTimeout(() => { if (this.turn === turn) void this.finishAnswer(); }, AUDIO_LIMIT_SECONDS * 1000);
       this.phase(turn, "listening");
     } catch {
       unavailable();
     }
   }
 
-  async send(): Promise<void> {
+  private async finishAnswer(): Promise<void> {
     const turn = this.turn;
     if (!turn || turn.phase !== "listening") return;
     window.clearTimeout(turn.timeout);
     releaseMic(turn);
-    if (turn.length < RATE / 2 || turn.peak < .002) {
+    if (turn.length < RATE / 2 || !turn.gate.detected) {
       return this.fail(turn, "I couldn't hear enough audio. Please try again or continue in text.");
     }
     this.phase(turn, "thinking");

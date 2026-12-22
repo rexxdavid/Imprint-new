@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { AvaCoverage, AvaEvidence } from "../src/lib/ava-supervisor";
-import { activity, avaSummary, fieldName, money, readingLabel, supportedQuote, type AvaReport } from "../src/lib/ava-report";
+import { activity, avaSummary, briefReadiness, fieldName, money, readingLabel, supportedQuote, type AvaReport } from "../src/lib/ava-report";
 import s from "./ava-report.module.css";
 
 type Props = {
@@ -24,7 +24,7 @@ export function AvaAdminReport({report,name,started,files,busy,back,download,cop
   const [filter,setFilter]=useState("all");
   const target=useRef<HTMLElement>(null);
   const {memory:m,receipts}=report, {dna,materials}=m;
-  const summary=avaSummary(m), meter=activity(receipts);
+  const summary=avaSummary(m), meter=activity(receipts), readiness=briefReadiness(m);
   const needs=m.coverage.filter(gap);
   const voiceChecks=m.voiceChecks??[];
   const unresolved=voiceChecks.filter(v=>v.status==="pending" || v.status==="unresolved");
@@ -87,6 +87,23 @@ export function AvaAdminReport({report,name,started,files,busy,back,download,cop
       onClick={()=>navigate(p)}>{p}</button>)}</nav>
 
     {page==="Brand DNA" && <div data-testid="ava-report-dna">
+      <section className={s.readiness} data-testid="ava-readiness">
+        <div>
+          <small>BRAND BRIEF READINESS</small>
+          <strong data-testid="ava-brief-score">{readiness.score===null?"Not assessed":readiness.score+"/100"}</strong>
+        </div>
+        <div>
+          <h2>{readiness.score===null?"Waiting for the first answer":readiness.conflict?"Resolve conflicting answers":
+            unresolved.length?"Check the voice clarifications":readiness.gaps.length?"The brief has gaps":
+            readiness.plans.length?"Confirm the plans":"Ready for strategist review"}</h2>
+          <p>{readiness.confirmed} confirmed · {readiness.plans.length} planned · {readiness.gaps.length} without enough evidence</p>
+          {readiness.gaps.length>0 && <p><b>Missing support</b> · {readiness.gaps.join(", ")}</p>}
+          {readiness.plans.length>0 && <p><b>Planned</b> · {readiness.plans.join(", ")}</p>}
+          <details><summary>How the score works</summary>
+            <p>Nine essentials count equally. We check the brand, offer, audience, need, difference, launch, price, channels and one sign of brand character. A confirmed or corrected answer with a matching quote earns full credit. A documented plan earns half. Missing, declined or conflicting details earn none. Respect skipped topics. A strategist still reviews the brief.</p>
+          </details>
+        </div>
+      </section>
       <div className={s.stats}>
         <div><small>Discovery areas with evidence</small><strong>{summary.supported} <span>of {summary.applicable}</span></strong>
           <p>{summary.areas-summary.applicable? (summary.areas-summary.applicable)+" outside scope":"Each area counts once"}</p></div>

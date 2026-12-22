@@ -23,6 +23,7 @@ export type RealtimeInput = {
   supervise: (transcript: string) => Promise<string>;
   onAudio: (base64: string) => void;
   onText?: (delta: string) => void;
+  onInterrupted?: (receipt: InterruptedSpeech) => void;
   // Synthetic QA only. Never pass through raw errors, arbitrary strings or IDs.
   onIssue?: (issue: { phase: string; code: string; field: string }) => void;
 };
@@ -294,6 +295,26 @@ function normalize(s: string) {
 
 type Result = { transcript: string; reply: string; usage: RealtimeUsage };
 
+type InterruptedSpeech = {
+  model: typeof MODEL; provider: "openrouter"; voice: "marin"; transport: "realtime-alpha";
+  incomplete: true; phase: string; reason: string; transcriptMs: number;
+  firstAudioMs?: number; audioReceived: boolean; finalTranscript: boolean; latencyMs: number;
+  requestedProvider: "azure"; upstreamProvider: "Azure" | null;
+  reservedUsd: number;
+} & Partial<ReturnType<typeof measure>>;
+
+// Some relays put the final spoken transcript only on the completed item.
+// Never infer a transcript from partial deltas, or combine several outputs.
+function completedSpeech(response: Fields) {
+  check(Array.isArray(response.output) && response.output.length === 1);
+  const item = object(response.output[0]);
+  check(item.type === "message" && item.role === "assistant" && item.status === "completed" &&
+    Array.isArray(item.content) && item.content.length === 1);
+  const part = object(item.content[0]);
+  check(part.type === "output_audio" || part.type === "audio");
+  return content(part.transcript);
+}
+
 // A new socket per supervised turn bounds both spend and retained context.
 // The committed user audio stays in the native conversation for the reply.
 export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
@@ -336,6 +357,8 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
     let finished = false;
     let model = "", transcript = "", script = "", responseId = "", reply = "";
     let asr: Transcription | undefined;
+    let finalUsage: ReturnType<typeof measure> | undefined;
+    let terminal = "";
     let upstreamProvider: "Azure" | null = null;
     const wav = Buffer.alloc(44 + MAX_BYTES);
     const stopped = new AbortController();
@@ -351,8 +374,16 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
       wav.fill(0);
       turn.signal.removeEventListener("abort", abort);
       try { socket.close(); } catch { /* preserve the sanitized result */ }
-      if (typeof outcome === "string") reject(new Error(outcome));
-      else resolve(outcome);
+      if (typeof outcome !== "string") return resolve(outcome);
+      // Only server-selected codes and validated usage. No speech, IDs or provider messages.
+      if (asr) turn.onInterrupted?.({
+        provider: "openrouter", model: MODEL, voice: VOICE, transport: "realtime-alpha",
+        requestedProvider: SPEECH_PROVIDER, upstreamProvider, incomplete: true,
+        phase, reason: terminal || outcome, transcriptMs, firstAudioMs,
+        audioReceived: outputBytes > 0, finalTranscript: !!reply, latencyMs: Math.max(0,Date.now()-start),
+        ...asr, ...finalUsage, reservedUsd: finalUsage ? 0 : .06,
+      });
+      reject(new Error(outcome));
     }
     function send(data: Fields) {
       check(!finished && !turn.signal.aborted);
@@ -495,14 +526,27 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
           return;
         case "response.done": {
           const response = object(event.response);
-          check(phase === "reply" && response.id === responseId && response.status === "completed" &&
-            outputBytes && reply && (opening ? !asr : !!asr) && firstAudioMs !== undefined);
+          check(phase === "reply" && response.id === responseId && (opening ? !asr : !!asr));
+          if (response.status !== "completed") {
+            terminal = response.status === "incomplete" ? "incomplete" : response.status === "cancelled" ? "cancelled" : "failed";
+            if ((response.status_details as Fields | undefined)?.reason === "max_output_tokens") terminal = "max_output_tokens";
+          }
+          finalUsage = measure(response.usage, asr ?? null);
+          check(response.status === "completed" && outputBytes && firstAudioMs !== undefined);
+          if (!reply) reply = completedSpeech(response);
+          else if (Array.isArray(response.output) && response.output.length === 1) {
+            const item = response.output[0] as Fields | null;
+            if (Array.isArray(item?.content) && item.content.length === 1) {
+              const spoken = (item.content[0] as Fields | null)?.transcript;
+              if (spoken != null) check(normalize(content(spoken)) === normalize(reply));
+            }
+          }
           return finish({ transcript, reply, usage: {
             provider: "openrouter", model: MODEL, voice: VOICE, responseId,
             transport: "realtime-alpha", requestedProvider: SPEECH_PROVIDER, upstreamModel: model, upstreamProvider,
             sessionReadyMs, transcriptMs, firstAudioMs,
             matchedScript: normalize(script) === normalize(reply), latencyMs: Math.max(firstAudioMs, Date.now() - start),
-            ...measure(response.usage, asr ?? null),
+            ...finalUsage,
           } });
         }
       }

@@ -35,9 +35,13 @@ const voiceAvailable = () => qaEnabled() && cleared();
 export const consented = ({owner,row}: Snapshot) => owner.semantic_consent &&
   owner.semantic_consent_revision === row.consent_revision;
 const voiceConsented = (s: Snapshot) => consented(s) && audioGranted(s.row.audio, s.row.audit);
-// A disconnected hardware exercise can continue on a new QA-only entry
-// with its remaining two answers, without buying the prior greeting again.
-const followUpCheck = (s: Snapshot) => /^E441 fictional microphone resume [a-f0-9-]{36}$/i.test(s.owner.link_label ?? "");
+// A follow-up exercise cannot buy the prior greeting again. Bound any
+// individual hardware retry to a single attempt, including failures.
+const remainingSlots = (s: Snapshot) => {
+  const check = /^E441 fictional microphone resume (once )?[a-f0-9-]{36}$/i.exec(s.owner.link_label ?? "");
+  return check ? (check[1] ? 1 : 2) : 0;
+};
+const followUpCheck = (s: Snapshot) => remainingSlots(s) > 0;
 const micCheck = (s: Snapshot) => followUpCheck(s) || /^E441 fictional microphone [a-f0-9-]+$/i.test(s.owner.link_label ?? "");
 const effectiveMode = (s: Snapshot) => voiceConsented(s) && voiceAvailable() ? s.row.mode : "write";
 // Preparing materials takes no interview time. A null expiry permits intake,
@@ -66,7 +70,7 @@ export async function state(s: Snapshot) {
   const {owner,row} = s;
   const semantic = consented(s);
   const receipts = await store.receiptsFor(owner.id);
-  return { revision:row.revision, mode:effectiveMode(s), voiceCheck:micCheck(s), followUpCheck:followUpCheck(s),
+  return { revision:row.revision, mode:effectiveMode(s), voiceCheck:micCheck(s), followUpCheck:followUpCheck(s), checkSlots:remainingSlots(s),
     semantic, audio:voiceConsented(s), voiceAvailable:voiceAvailable(), busy:row.busy, memory:row.memory,
     spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
 }
@@ -125,7 +129,7 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
       const records = await store.receiptsFor(owner.id);
       // Each typed answer replaces a voice slot. Failed requests count too.
       const resume = followUpCheck(s);
-      const max = resume ? 2 : 3;
+      const max = remainingSlots(s) || 3;
       if (finish || (resume && intro) || row.attempts >= max || records.length >= max ||
           records.some(r => r.outcome !== "complete") ||
           (!resume && !intro && records[0]?.mode !== "opening")) return bad("spend_limit",429);
@@ -348,6 +352,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           await recheck(a);
           const result = await realtimeTurn({audio,signal,recognitionTerms,
             beforeTransfer: async () => { await recheck(a); signal.throwIfAborted(); },
+            onInterrupted: receipt => { usage.push(receipt); },
             supervise: async transcript => {
               send({type:"heard",transcript});
               return evaluate(transcript);
