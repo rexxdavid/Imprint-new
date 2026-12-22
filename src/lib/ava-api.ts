@@ -126,7 +126,15 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
     if (row.memory.done) return bad("session_closed");
     const finish = body.action === "finish";
     const intro = body.action === "opening";
-    if (intro && (!voice || row.memory.turns.length || row.attempts || !row.memory.question)) return bad("opening_closed");
+    if (intro && (!voice || row.memory.turns.length || !row.memory.question)) return bad("opening_closed");
+    if (intro && row.attempts) {
+      // A client may explicitly restart a failed opening once. Never repeat a delivered
+      // greeting, retry a QA exercise or reset any count or spending limit.
+      const prior = await store.receiptsFor(owner.id);
+      const openings = prior.filter(item => item.mode === "opening");
+      if (!owner.live_ava || row.attempts !== 1 || openings.length !== 1 ||
+          ["complete","reserved"].includes(openings[0].outcome)) return bad("opening_closed");
+    }
     if (micCheck(s)) {
       const records = await store.receiptsFor(owner.id);
       // Each typed answer replaces a voice slot. Failed requests count too.

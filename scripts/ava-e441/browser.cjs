@@ -650,8 +650,12 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await phase('speaking');
     await screenshot('speaking');
     await theme('Speaking', true);
-    await phase('idle');
+    // The mic can re-open before a locator ever samples the idle transition.
+    // Stop during the next listening interval and require zero further uploads.
+    await phase('listening');
     await click('stop');
+    await released(before + 3);
+    await phase('idle');
     await persisted(speech);
     report.media = await page.evaluate(() => {
       const { requests, states, timeline, peakRms, outputHz, renderedFrames, trackStates } = window.e441;
@@ -690,7 +694,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     if (!await ui('transcript').evaluate(el => el.open)) await summary.click();
     await theme('Text', true);
     await screenshot('mixed-transcript');
-    check('Text continuation did not reactivate audio', await page.evaluate(() => window.e441.requests) === before + 2
+    check('Text continuation did not reactivate audio', await page.evaluate(() => window.e441.requests) === before + 3
       && report.uploads.length === 1);
 
     step = 'restore server transcript after reload';
@@ -815,7 +819,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     });
     const [handsURL, establishedURL, richURL, followURL, autoURL, onceURL] = await invitations(
       'Morrow', 'Tidewheel', 'Harbour Oats', 'microphone resume ' + randomUUID(),
-      'microphone resume ' + randomUUID(), 'microphone resume once ' + randomUUID());
+      'microphone ' + randomUUID(), 'microphone resume once ' + randomUUID());
     await page.goto(handsURL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: /Skip introduction/ }).click();
     check('Skipping the opening leaves one visible Start action and no microphone request',
@@ -968,6 +972,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await continuation.close();
 
     for (const [address, turns] of [[autoURL,2],[onceURL,1]]) {
+      const greeting = turns === 2 ? 1 : 0, requests = turns + greeting;
       step = 'automatic conversation with ' + turns + ' spoken answers';
       // Each of these additional disposable participants has its own loopback identity.
       const testVisitor = '127.0.0.' + (turns + 1);
@@ -998,11 +1003,14 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       // Poll the recorded transitions, since idle between replies may be shorter
       // than the browser locator's retry interval. Verify each separate playback.
       await page.waitForFunction(n => window.e441.requests === n &&
-        window.e441.outputStates().join() === 'closed' && window.e441.states.at(-1) === 'closed', turns, {timeout:30000});
-      await released(turns);
+        window.e441.outputStates().join() === 'closed' && window.e441.states.at(-1) === 'closed', requests, {timeout:40000});
+      await released(requests);
       const timeline = await page.evaluate(() => window.e441.timeline);
       const intervals = timeline.filter(m => m.state === 'listening');
       assert.equal(intervals.length, turns);
+      if (greeting) check('Introduction renders before listening and the mic is released during speech',
+        intervals[0].frames > 1 && timeline.slice(0,timeline.indexOf(intervals[0]))
+          .some(m => m.state === 'speaking' && m.tracks.every(t => t === 'ended')));
       for (let i=0; i<turns; i++) {
         const clip = timeline.slice(timeline.indexOf(intervals[i]),
           i+1 < turns ? timeline.indexOf(intervals[i+1]) : timeline.length);
@@ -1014,9 +1022,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       (report.automatic ??= []).push({turns,timeline});
       await page.waitForTimeout(750);
       check(turns + ' automatic voice reply count verified after one Start and no other clicks',
-        !intros && uploads === turns && !await ui('mic').count() && !await ui('voice-problem').count() &&
+        intros === greeting && uploads === turns && !await ui('mic').count() && !await ui('voice-problem').count() &&
         !await ui('stop').count() && !await ui('mode-write').count() &&
-        await page.evaluate(n => window.e441.requests === n, turns));
+        await page.evaluate(n => window.e441.requests === n, requests));
       check('Auto-ended exercise opens the download page with the microphone off for ' + turns + ' answers',
         await ui('download-transcript').isEnabled() && await ui('closing').isVisible() && !await ui('sphere').count());
       const h = {origin,'sec-fetch-site':'same-origin','x-real-ip':testVisitor};
@@ -1026,8 +1034,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       const read = await page.request.get(api,{headers:h,maxRedirects:0});
       const {state} = await read.json();
       check(turns + ' matching completed voice receipts and no extra conversation attempts',
-        state.receipts.length === turns && state.memory.turns.length === turns &&
-        state.receipts.every(r => r.mode === 'voice' && r.outcome === 'complete'));
+        state.receipts.length === requests && state.memory.turns.length === turns &&
+        state.receipts.every((r,i) => r.mode === (greeting && !i ? 'opening' : 'voice') && r.outcome === 'complete'));
       const extra = await page.request.post(api,{headers:h,maxRedirects:0,data:{
         action:'answer',revision:state.revision,id:randomUUID(),text:'No extra request is authorized.'
       }});

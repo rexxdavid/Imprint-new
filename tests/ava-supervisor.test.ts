@@ -95,7 +95,7 @@ test("one gentle follow-up, then leave uncertainty unresolved and respect a refu
   let state = await supervise(initialMemory(), brand, "write");
   reply({
     updates: [update("audience", "Anyone", "partial")],
-    questions: [need, { field: "audience", question: "Could you picture one person using the cleanser?" }],
+    questions: [{ field: "audience", question: "Could you picture one person using the cleanser?" }, need],
   });
   state = await supervise(state, "Anyone, really.", "write");
   assert.equal(state.focus, "audience");
@@ -575,14 +575,45 @@ test("a grounded draft preserves a partial price tier without demanding an exact
   }
 });
 
-test("clarify the immediate vague reply before returning to an older ambiguity",async t=>{
+test("the next question can return to an earlier ambiguity while the latest answer stays partial",async t=>{
   const {reply}=gateway(t);
   reply({updates:[update("brand",brand),update("need","A simpler routine","partial")],questions:[audience],strategy});
   const first=await supervise(initialMemory(),brand+" A simpler routine","write");
   const q={field:"audience",question:"Who most struggles to make time for a routine?"};
   reply({updates:[update("audience","Anyone really","partial")],questions:[need,q],strategy});
   const m=await supervise(first,"Anyone really","write");
-  assert.equal(m.question,q.question);
+  assert.equal(m.question,need.question);
+  assert.equal(m.coverage.find(c=>c.field==="audience")?.status,"partial");
+  reply({updates:[update("need","Too many steps")],questions:[q],strategy});
+  assert.equal((await supervise(m,"Too many steps","voice")).question,q.question);
+});
+
+test("return to question two at question seven across voice and text, unless already answered", async t => {
+  const {reply,request}=gateway(t);
+  reply({updates:[update("brand",brand)],questions:[audience]});
+  let m=await supervise(initialMemory(),brand,"voice");
+  const follow={field:"audience",question:"You mentioned busy mornings. Whose mornings are you picturing?"};
+  const path=[
+    ["audience","Anyone with busy mornings","need",need.question],
+    ["need","Long routines take too much time","offer","What are you making to save time?"],
+    ["offer","A single cleanser","price","What price tier are you targeting?"],
+    ["price","Affordable","channels","How will customers order it?"]
+  ];
+  for (const [field,answer,next,question] of path) {
+    reply({updates:[update(field,answer,field==="audience"?"partial":"confirmed")],
+      clarification:"",questions:[{field:next,question},...(field==="audience"?[follow]:[])]});
+    m=await supervise(m,answer,field==="offer"?"write":"voice");
+    assert.equal(m.focus,next);
+  }
+  const alternatives=[follow,{field:"difference",question:"How does this differ from other cleansers?"}];
+  reply({updates:[update("channels","Our website")],questions:alternatives});
+  const seventh=await supervise(m,"Our website","write");
+  assert.equal(seventh.turns.length,6);
+  assert.equal(seventh.question,follow.question);
+  const prompt=JSON.parse(request(5).messages[1].content);
+  assert.ok(prompt.coverage.some((c:{field:string; evidence:{turn:number}[]})=>c.field==="audience" && c.evidence[0].turn===2));
+  reply({updates:[update("channels","Our website"),update("audience","Early shift nurses")],questions:alternatives});
+  assert.equal((await supervise(m,"Early shift nurses order on Our website","voice")).focus,"difference");
 });
 
 test("correcting a nonexistent outlet does not establish where customers can buy",async t=>{
