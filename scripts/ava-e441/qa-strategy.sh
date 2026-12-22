@@ -9,7 +9,7 @@ verify() {
 from hashlib import sha256
 from pathlib import Path
 pins = """
-09378de9043e1c054511080dfebe10e10a160c08242da18d1032c62d998b81d5  scripts/ava-e441/strategy.mjs
+80f9e6e506484affc65b884953aaad17c499f9149dc0c8b966ad110d2042320e  scripts/ava-e441/strategy.mjs
 6d9b31d3e7e92cc684755258689a99c87b7d9e7b5c00c297ba0c2a38b4ce1824  scripts/ava-e441/live.mjs
 40ce4bb3d4a695f49fc8632d2ec51b1e0cfe7cfac72b5b9ad8a1a1c04ac1fcbd  src/lib/ava-runtime.ts
 9594dc4339a856c212072d745b2ec32c37d1fd98f78c8ccad967b131ba9b91bc  src/lib/ava-materials.ts
@@ -87,7 +87,7 @@ python3 -I - <<'PY'
 import json
 from pathlib import Path
 r=json.loads(Path("strategy.json").read_text())
-summary={k:r.get(k) for k in ["suite","status","reason","model","catalogue","attempts","verified","inputTokens","outputTokens","reportedUSD","elapsedMs","failures"]}
+summary={k:r.get(k) for k in ["suite","status","reason","model","catalogue","meterReads","staleReads","attempts","verified","inputTokens","outputTokens","reportedUSD","elapsedMs","failures"]}
 summary["cases"]=[dict(id=c["id"],complete=c["completed"],turns=len(c["turns"]),checks=len(c["assertions"]),proposals=len((c.get("dna") or {}).get("proposals",[]))) for c in r.get("cases",[])]
 print(json.dumps(summary,separators=(",",":")))
 PY

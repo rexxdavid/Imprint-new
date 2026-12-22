@@ -11,7 +11,7 @@ async function runStrategy(two = false, catalogueOnly = false) {
   const report = {
     suite:'E449', startedAt:new Date().toISOString(), status:'blocked',
     scope:'QA in-memory supervisor with fixed fictional answers only. No application session, database, audio or browser.',
-    model, requestedProvider:'OpenAI', limits, meterReads:0, attempts:0, verified:0,
+    model, requestedProvider:'OpenAI', limits, meterReads:0, staleReads:0, attempts:0, verified:0,
     reportedUSD:0, inputTokens:0, outputTokens:0, cases:[], failures:[], approval:null,
   };
   let previous, baseline, active, gate, candidate, emitted = false;
@@ -67,19 +67,27 @@ async function runStrategy(two = false, catalogueOnly = false) {
     requireThat(response.status===200,path==='key'?'key_meter_unavailable':'catalogue_unavailable');
     return (await read(response,max)).data;
   }
-  async function meter(final=false) {
-    requireThat(++report.meterReads<=limits.maxCalls+2,'meter_limit');
+  async function meter(final=false,rechecks=0) {
+    requireThat(++report.meterReads<=limits.maxCalls+8,'meter_limit');
     const k=await get('key',16384);
     requireThat(k && k.limit_reset===null && !k.disabled && !k.is_management_key &&
       !k.is_provisioning_key && !k.is_free_tier &&
       [k.limit,k.limit_remaining,k.usage].every(Number.isFinite) && k.limit>0 && k.limit<=5 &&
       k.limit_remaining>=0 && k.usage>=0 && k.usage+k.limit_remaining<=k.limit+0.000001 &&
-      (!previous || (k.limit===previous.limit && k.usage>=previous.usage && k.limit_remaining<=previous.limit_remaining)),
-      'unsafe_or_changed_meter');
+      (!previous || k.limit===previous.limit), 'unsafe_or_changed_meter');
+    // A delayed key snapshot never authorizes a request. Pause paid work,
+    // re-read only the meter and require its previous high-water mark. No
+    // retries of chat completions. Six spare reads across the entire run.
+    if (previous && (k.usage<previous.usage || k.limit_remaining>previous.limit_remaining)) {
+      requireThat(rechecks<2 && report.staleReads<6,'meter_regression');
+      report.staleReads++;
+      await new Promise(resolve=>setTimeout(resolve,1200*(rechecks+1)));
+      return meter(final,rechecks+1);
+    }
     previous=k; baseline??=k;
     const delta=Number((k.usage-baseline.usage).toFixed(9));
     report.sharedKeyIncreaseUSD=delta;
-    requireThat((final || k.limit_remaining>=.25) &&
+    requireThat((final || Math.min(k.limit_remaining,baseline.limit_remaining-report.reportedUSD)>=.25) &&
       Math.max(delta,report.reportedUSD)+(final?0:limits.reservationUSD)<=limits.maxUSD+1e-9,'budget_limit');
     if (final) requireThat(delta>0,'shared_key_usage_unconfirmed');
   }

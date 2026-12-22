@@ -36,7 +36,9 @@ async function simulate(options={}) {
     assert.equal(init.headers.Authorization||init.headers.authorization,'Bearer '+key);
     if (url===base+'key') {
       ++meters;
-      const usage=options.stale?1:1+posts*(options.cost??.001);
+      const old=options.regress && (meters===4 || (options.regress==='always' && meters>4));
+      const usage=old?0.99:options.stale?1:1+posts*(options.cost??.001);
+      if (options.changed && meters===4) return Response.json({data:{limit:4,limit_reset:null,limit_remaining:4-usage,usage}});
       return Response.json({data:{limit:5,limit_reset:null,limit_remaining:5-usage,usage,...options.meter}});
     }
     if (url===base+'models/'+model+'/endpoints') {
@@ -77,7 +79,7 @@ async function simulate(options={}) {
     return Response.json(payload);
   };
   await runInNewContext(source+'\nrunStrategy('+!!options.both+','+!!options.catalogue+');',{
-    process:fakeProcess,fetch,AbortSignal,Buffer,URL,
+    process:fakeProcess,fetch,AbortSignal,Buffer,URL,setTimeout:cb=>queueMicrotask(cb),
   });
   assert.ok(!output.includes(key) && !output.includes(db) && !output.includes('PRIVATE'));
   const report=JSON.parse(output);
@@ -158,4 +160,21 @@ test('rejected assessment retains only counts and recognized framework field nam
   assert.deepEqual(report.cases[0].receipts[0].rejectedDecision,{
     updates:{count:1,fields:['brand']},questions:{count:2,fields:['audience']},strategies:0,
   });
+});
+
+test('a stale meter can only trigger bounded billing reads, never a paid retry',async()=>{
+  const reference=await simulate();
+  const transient=await simulate({regress:true});
+  assert.equal(transient.report.status,'review_required');
+  assert.equal(transient.posts,reference.posts);
+  assert.equal(transient.meters,reference.meters+1);
+  assert.equal(transient.report.staleReads,1);
+  const persistent=await simulate({regress:'always'});
+  assert.equal(persistent.report.reason,'meter_regression');
+  assert.equal(persistent.posts,2);
+  assert.equal(persistent.meters,6);
+  const changed=await simulate({changed:true});
+  assert.equal(changed.report.reason,'unsafe_or_changed_meter');
+  assert.equal(changed.posts,2);
+  assert.equal(changed.meters,4);
 });
