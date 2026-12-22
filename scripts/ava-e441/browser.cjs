@@ -779,8 +779,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     page.on('response', res => {
       if (new URL(res.url()).pathname.startsWith('/api/') && !res.ok()) ++hands.errors;
     });
-    const [handsURL, establishedURL, richURL, followURL] = await invitations(
-      'Morrow', 'Tidewheel', 'Harbour Oats', 'microphone resume ' + randomUUID());
+    const [handsURL, establishedURL, richURL, followURL, autoURL, onceURL] = await invitations(
+      'Morrow', 'Tidewheel', 'Harbour Oats', 'microphone resume ' + randomUUID(),
+      'microphone resume ' + randomUUID(), 'microphone resume once ' + randomUUID());
     await page.goto(handsURL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: /Skip introduction/ }).click();
     check('Skipping the opening leaves one visible Start action and no microphone request',
@@ -931,7 +932,66 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       await noCapture() && !await ui('mic').count() && continuationUploads === 1);
     await continuation.close();
 
-    // A third isolated invitation covers successful, unrequested and
+    for (const [address, turns] of [[autoURL,2],[onceURL,1]]) {
+      step = 'automatic conversation with ' + turns + ' spoken answers';
+      const automatic = await browser.newContext({serviceWorkers:'block',extraHTTPHeaders:{'x-real-ip':'127.0.0.1'}});
+      await automatic.grantPermissions(['microphone'],{origin});
+      await automatic.route('**/*', route => new URL(route.request().url()).origin === origin ?
+        route.continue() : route.abort());
+      await automatic.addInitScript(observeMedia);
+      page = await automatic.newPage();
+      page.setDefaultTimeout(15000);
+      await page.exposeFunction('observeAva', () => {});
+      let uploads = 0, intros = 0;
+      page.on('request', req => {
+        if (req.method() !== 'POST') return;
+        if (req.url() === origin + audioPath) uploads++;
+        if (req.url() === origin + sessionPath && req.postDataJSON().action === 'opening') intros++;
+      });
+      await page.goto(address,{waitUntil:'domcontentloaded'});
+      await click('start');
+      await ui('semantic-consent').check();
+      const [grantRequest] = await Promise.all([
+        page.waitForRequest(req => req.url() === origin + sessionPath && req.method() === 'POST'),
+        click('save-consent')
+      ]);
+      await click('mode-voice');
+      await click('audio-consent');
+      await click('mic');
+      let frames = 0;
+      for (let i=0; i<turns; i++) {
+        await phase('listening');
+        await phase('speaking');
+        await phase('idle');
+        const rendered = await page.evaluate(() => window.e441.renderedFrames);
+        assert.ok(rendered > frames + 1);
+        frames = rendered;
+      }
+      await released(turns);
+      await page.waitForFunction(() => window.e441.outputStates().join() === 'closed');
+      await page.waitForTimeout(750);
+      check(turns + ' automatic voice reply count verified after one Start and no other clicks',
+        !intros && uploads === turns && !await ui('mic').count() && !await ui('voice-problem').count() &&
+        !await ui('stop').count() && !await ui('mode-write').count() &&
+        await page.evaluate(n => window.e441.requests === n, turns));
+      const h = {origin,'sec-fetch-site':'same-origin','x-real-ip':'127.0.0.1'};
+      const auth = await grantRequest.headerValue('authorization');
+      if (auth) h.authorization = auth;
+      const api = origin + sessionPath;
+      const read = await page.request.get(api,{headers:h,maxRedirects:0});
+      const {state} = await read.json();
+      check(turns + ' matching completed voice receipts and no extra conversation attempts',
+        state.receipts.length === turns && state.memory.turns.length === turns &&
+        state.receipts.every(r => r.mode === 'voice' && r.outcome === 'complete'));
+      const extra = await page.request.post(api,{headers:h,maxRedirects:0,data:{
+        action:'answer',revision:state.revision,id:randomUUID(),text:'No extra request is authorized.'
+      }});
+      check('Server stops a further answer after ' + turns + ' allocated voice turns',
+        extra.status() === 429 && (await extra.json()).error === 'spend_limit');
+      await automatic.close();
+    }
+
+    // A separate isolated invitation covers successful, unrequested and
     // unreadable visual review paths before the first interview question.
     step = 'established brand invitation';
     const established = report.established = { errors: 0, attachments: 0, reviews: 0, unreadable: 0, outbound: 0 };

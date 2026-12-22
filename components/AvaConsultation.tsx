@@ -50,6 +50,7 @@ type Session = {
   voiceAvailable: boolean;
   voiceCheck?: boolean;
   followUpCheck?: boolean;
+  checkSlots?: number;
   expiresAt: string | null;
   hardEndsAt: string | null;
   busy: boolean;
@@ -68,7 +69,7 @@ type Panel = "privacy" | "voice" | "review" | "materials" | null;
 const phaseLabels = { idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking" };
 const limit = 1200;
 const answerAttempts = (s: Session) => s.receipts.filter(r => ["opening", "voice", "write"].includes(r.mode)).length;
-const checkOver = (s: Session) => !!s.voiceCheck && (s.receipts.length >= (s.followUpCheck ? 2 : 3)
+const checkOver = (s: Session) => !!s.voiceCheck && (s.receipts.length >= (s.checkSlots || (s.followUpCheck ? 2 : 3))
   || s.receipts.some(r => r.outcome !== "complete"));
 const voiceLimit = (s: Session) => checkOver(s) ||
   s.receipts.filter(r => r.mode === "voice" || r.mode === "opening").length >= 12;
@@ -745,7 +746,8 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
               )}
               {!completed && !offline && !activeAudio && !voiceProblem && (attemptsUsed || capped) && (
                 <p role="status" className={styles.notice}>
-                  {session.voiceCheck ? (voiceCheckPassed ? "Both voice answers are saved. Your microphone is off." :
+                  {session.voiceCheck ? (session.checkSlots === 1 && turns === 1 ? "Your answer is saved. Your microphone is off." :
+                    voiceCheckPassed ? "Both voice answers are saved. Your microphone is off." :
                     turns === 2 ? "Both answers are saved. Your microphone is off." : "Voice check stopped. Your microphone is off.")
                     : attemptsUsed ? "The answer limit is reached. Review your saved answers to finish."
                     : "The voice limit is reached. Continue in text or review your saved answers."}
