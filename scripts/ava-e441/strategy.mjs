@@ -7,7 +7,7 @@ async function runStrategy(two = false, catalogueOnly = false) {
   const base = 'https://openrouter.ai/api/v1/';
   const key = env.IMPRINT_OPENROUTER_API_KEY;
   const start = Date.now();
-  const limits = { maxUSD: 1.20, reservationUSD: 0.10, maxCalls: two ? 36 : 18, maxPerCase: 18 };
+  const limits = { maxUSD: 0.65, reservationUSD: 0.10, maxCalls: two ? 36 : 18, maxPerCase: 18 };
   const report = {
     suite:'E449', startedAt:new Date().toISOString(), status:'blocked',
     scope:'QA in-memory supervisor with fixed fictional answers only. No application session, database, audio or browser.',
@@ -214,7 +214,9 @@ async function runStrategy(two = false, catalogueOnly = false) {
       report.status='catalogue_only';
     } else {
       await interview('morrow',morrow);
-      if (two && !report.failures.length) await interview('relay',relay);
+      // A late question is a quality finding. It cannot authorize a pass but
+      // does not invalidate the independent second case or the spend guard.
+      if (two && report.failures.every(f=>f==='morrow/vague_answer_followed_up')) await interview('relay',relay);
       await meter(true);
       report.status=report.failures.length?'assertions_failed':'review_required';
     }

@@ -9,13 +9,13 @@ verify() {
 from hashlib import sha256
 from pathlib import Path
 pins = """
-80f9e6e506484affc65b884953aaad17c499f9149dc0c8b966ad110d2042320e  scripts/ava-e441/strategy.mjs
+62bebe1a4f4c8db89b5a44284612ec8f598ef1c06a38cdb8d08c801ded1f7629  scripts/ava-e441/strategy.mjs
 6d9b31d3e7e92cc684755258689a99c87b7d9e7b5c00c297ba0c2a38b4ce1824  scripts/ava-e441/live.mjs
 40ce4bb3d4a695f49fc8632d2ec51b1e0cfe7cfac72b5b9ad8a1a1c04ac1fcbd  src/lib/ava-runtime.ts
 9594dc4339a856c212072d745b2ec32c37d1fd98f78c8ccad967b131ba9b91bc  src/lib/ava-materials.ts
 997c2a2452f9d1485778d204ff9b17b8c9e7a77c6cb332c55fb03e84fc3c62b9  src/lib/questions.ts
 680c0ce08d3b9b8c7bd7c7f8f1551f15b79d10f8a32410b2a0e8b954a8737bb3  src/lib/llm.ts
-ae9642bd91796cbae21b0b7d16ed2c1e7737ce45842f8f0d6aac8667a6ed5a47  src/lib/ava-supervisor.ts
+6703ca56f0433dd23f7e2f8988e50460efc725db24dcde198252a749504454c1  src/lib/ava-supervisor.ts
 """.strip().splitlines()
 if len(pins)!=7: raise SystemExit("Incomplete manifest")
 for pin in pins:

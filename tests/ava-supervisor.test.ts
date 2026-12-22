@@ -621,3 +621,23 @@ test("an explored need may remain a hypothesis in a draft but cannot support a p
   reply({updates:[...complete.filter(r=>r.field!=="need"),...updates],strategy});
   await assert.rejects(supervise(initialMemory(),detailed+" "+answer,"write"),fault("no_safe_question"));
 });
+
+test("a provider clarification belongs to the latest partial field even if alternatives cover other gaps",async t=>{
+  const {reply}=gateway(t);
+  reply({updates:[update("brand",brand)],questions:[audience]});
+  const first=await supervise(initialMemory(),brand,"write");
+  const clarification="Who would miss a simpler routine most on a busy night?";
+  const vague={updates:[update("audience","Anyone who wants a simpler routine","partial"),
+    update("need","a simpler routine","partial")],questions:[need],clarification};
+  const second=(answer:string,mode:"write"|"voice")=>supervise(first,answer,mode);
+  reply(vague);
+  const m=await second("Anyone who wants a simpler routine","voice");
+  assert.equal(m.question,clarification);
+  assert.equal(m.focus,"audience");
+  reply({...vague,clarification:"What is your home address?"});
+  assert.equal((await second("Anyone who wants a simpler routine","write")).question,need.question);
+  reply({updates:[],questions:[need],clarification});
+  assert.equal((await second("I would rather not share.","write")).question,need.question);
+  reply({...vague,clarification:"Which other person would buy first?"});
+  assert.equal((await supervise(m,"Anyone who wants a simpler routine","write")).question,need.question);
+});

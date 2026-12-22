@@ -137,8 +137,8 @@ test('hard limits on the QA key, aggregate spending and unauditable shared activ
   }
   const r=await simulate({cost:.1,both:true});
   assert.equal(r.report.reason,'budget_limit');
-  assert.equal(r.posts,12);
-  assert.equal(r.report.reportedUSD,1.2);
+  assert.equal(r.posts,6);
+  assert.equal(r.report.reportedUSD,.6);
   assert.equal((await simulate({stale:true})).report.reason,'shared_key_usage_unconfirmed');
 });
 
