@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { makeVoiceGate, PAUSE_SECONDS, transcriptionNotice } from "../components/ava-audio";
+import { makeQuietCue, makeVoiceGate, PAUSE_SECONDS, transcriptionNotice } from "../components/ava-audio";
 import { closeConversation, realtimeOpening, realtimeTurn, type RealtimeInput } from "../src/lib/ava-realtime";
 
 const answer = "Morrow Skin is still pre-launch.";
@@ -145,6 +145,7 @@ test("native audio remains in the supervised turn, with a measured Marin respons
   const [update, ...rest] = f.sent();
   assert.equal(update.type, "session.update");
   assert.equal(update.session.audio.input.turn_detection, null);
+  assert.equal(update.session.reasoning, undefined);
   assert.equal(update.session.audio.input.transcription, null);
   assert.equal(f.posted.length, 1);
   assert.deepEqual(f.keyterms, [undefined]);
@@ -799,7 +800,9 @@ for (const safe of [true,false]) test("streamed speech starts one response befor
   const result=f.start({audio:input(),binding:{session:"private-vad",revision:7,streaming:true},
     direct:{...direct,allow:()=>safe},onDetection:state=>states.push(state),endAfterReply:true});
   const config=f.open();
-  assert.deepEqual(config.audio.input.turn_detection,{type:"semantic_vad",eagerness:"high",interrupt_response:false,create_response:false});
+  assert.deepEqual(config.audio.input.turn_detection,{type:"server_vad",threshold:0.5,silence_duration_ms:320,
+    prefix_padding_ms:300,interrupt_response:false,create_response:false});
+  assert.deepEqual(config.reasoning,{effort:"minimal"});
   f.emit({type:"session.updated",session:config});
   await new Promise<void>(r=>setImmediate(r));
   assert.ok(f.sent().some(e=>e.type==="input_audio_buffer.append"));
@@ -836,4 +839,38 @@ test("a server that enables automatic responses receives no stream",async t=>{
   await assert.rejects(result,/invalid_realtime_event/);
   assert.equal(f.sent().length,1);
   assert.equal(f.posted.length,0);
+});
+
+for (const option of ["silence","idle","effort","interrupt"]) {
+  test("QA rejects changed " + option + " before the microphone can leave the server",async t=>{
+    const f=fixture(t);
+    const result=f.start({audio:(async function*(){yield pcm;})(),onDetection:()=>assert.fail(),
+      binding:{session:"bad-timing-"+option,revision:0,streaming:true}});
+    const config=f.open();
+    const vad=config.audio.input.turn_detection;
+    if (option==="silence") vad.silence_duration_ms=100;
+    if (option==="idle") vad.idle_timeout_ms=4000;
+    if (option==="effort") config.reasoning.effort="high";
+    if (option==="interrupt") vad.interrupt_response=true;
+    f.emit({type:"session.updated",session:config});
+    await assert.rejects(result,/invalid_realtime_event/);
+    assert.deepEqual(f.sent().map(s=>s.type),["session.update"]);
+    assert.equal(f.posted.length,0);
+  });
+}
+
+test("four seconds of uninterrupted local silence give one cue, reset by speech or playback",()=>{
+  const updates:boolean[]=[];
+  const sample=makeQuietCue(value=>updates.push(value));
+  for (let n=0;n<399;n++) sample(480);
+  assert.deepEqual(updates,[]);
+  sample(0);
+  for (let n=0;n<399;n++) sample(480);
+  assert.deepEqual(updates,[]);
+  sample(480);
+  sample(480);
+  assert.deepEqual(updates,[true]);
+  sample(0);
+  sample(0);
+  assert.deepEqual(updates,[true,false]);
 });

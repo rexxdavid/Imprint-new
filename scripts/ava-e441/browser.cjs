@@ -1105,7 +1105,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await live.addInitScript(observeMedia);
     page=await live.newPage();
     page.setDefaultTimeout(14000);
-    let answers=0, overlap=false, failures=0;
+    let answers=0, overlap=false, failures=0, spelled=0;
+    const namesHeader=encodeURIComponent(JSON.stringify({scope:'openrouter-mai-names-v1',names:['Morrow Skin','Ilorin']}));
     const packets=[[],[]];
     await page.exposeFunction('observeAva',(_path,_action,body)=>{
       if (body.includes('e441-fixture-only')) failures++;
@@ -1114,6 +1115,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     page.on('request',r=>{
       if (r.url()!==origin+audioPath) return;
       const frame=r.headers()['x-ava-stream'];
+      const terms=r.headers()['x-ava-terms'];
+      if (frame==='open' && terms===namesHeader) spelled++;
+      else if (terms) failures++;
       if (frame==='open') answers++;
       else if (answers && packets[answers-1]) packets[answers-1].push(Number(frame));
       else failures++;
@@ -1138,6 +1142,10 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('The stream discloses pauses, overlapping voice and an explicit control before access',
       await ui('audio-consent').innerText()==='Enable continuous voice' && (await page.locator('#voice-terms').innerText()).includes('while Ava speaks'));
     await click('audio-consent');
+    await click('spelling-toggle');
+    await ui('spelling').fill('Morrow Skin, Ilorin');
+    await ui('spelling-optin').check();
+    await click('spelling-toggle');
     await click('mic');
     try { await ui('closing').waitFor({timeout:27000}); } catch {
       const state=await stateAt();
@@ -1154,6 +1162,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     const audible=sample.timeline.filter(e=>e.state==='speaking');
     check('Each streamed question rendered a distinct interval of non-silent Web Audio',
       audible.length===3 && audible.every((event,i)=>(audible[i+1]?.frames ?? sample.frames)>event.frames+1));
+    check('Each stream opening carries opted-in spellings once and no PCM frame repeats them',spelled===2 && failures===0);
     check('Both answers arrived as ordered short frames within one reservation each',
       packets.every(group=>group.length>=4 && group.every((number,i)=>number===i)) &&
       checkStream.receipts.length===3 && checkStream.memory.turns.length===2 && checkStream.receipts.every(r=>r.outcome==='complete'));
