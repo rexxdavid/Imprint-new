@@ -4,7 +4,7 @@
 // built application. The microphone is virtual and both providers are fixtures.
 const assert = require('node:assert/strict');
 const { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } = require('node:fs');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const env = process.env;
@@ -464,7 +464,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     const theme = async (name, selected) => {
       const palette = await ui('consultation').evaluate(el => {
         const style = getComputedStyle(el);
-        const mode = el.querySelector('button[aria-pressed=true]');
+        const mode = el.querySelector('[data-testid="ava-status"]');
         return [style.colorScheme, style.backgroundColor, style.color, style.backgroundImage,
           mode && getComputedStyle(mode).backgroundColor, el.scrollWidth <= innerWidth + 2];
       });
@@ -549,6 +549,15 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       textGrant.postDataJSON().audio === false && !textGrant.postDataJSON().audioScope && await noCapture());
     await ui('mode-voice').waitFor();
     await phase('idle');
+    step = 'inline answer choice';
+    check('Voice leads one conversation and typing is an inline action',
+      !await ui('answer').count() && !await page.getByRole('group',{name:'How to answer'}).count() &&
+      await ui('mode-voice').innerText() === 'Speak with Ava' && await ui('mode-write').innerText() === 'Type instead');
+    const originalQuestion = await ui('question').innerText();
+    await click('mode-write');
+    await ui('answer').fill('Unsent draft');
+    check('Typing needs no microphone permission and preserves the first question',
+      await ui('question').innerText() === originalQuestion && await noCapture());
     step = 'audio consent';
     await click('mode-voice');
     await ui('audio-consent').waitFor();
@@ -644,6 +653,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     step = 'switch to text and continue the same conversation';
     await click('mode-write');
     await mode('write');
+    check('The typed draft survives a switch to voice without becoming an answer',
+      await ui('answer').inputValue() === 'Unsent draft');
     await ui('answer').fill(typed);
     await click('send');
     await persisted(typed);
@@ -760,7 +771,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     page.on('response', res => {
       if (new URL(res.url()).pathname.startsWith('/api/') && !res.ok()) ++hands.errors;
     });
-    const [handsURL, establishedURL, richURL] = await invitations('Morrow', 'Tidewheel', 'Harbour Oats');
+    const [handsURL, establishedURL, richURL, followURL] = await invitations(
+      'Morrow', 'Tidewheel', 'Harbour Oats', 'microphone resume ' + randomUUID());
     await page.goto(handsURL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: /Skip introduction/ }).click();
     check('Skipping the opening leaves one visible Start action and no microphone request',
@@ -801,10 +813,30 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('Pause cancels the second capture, clears opt-in and prevents a second upload',
       hands.media.requests === preflight + 2 && hands.media.tracks.every(state => state === 'ended')
       && await ui('consultation').getAttribute('data-hands-free') === 'false' && !await ui('hands-free').count());
-    step = 'hands-free reload';
+    step = 'recover the same saved question after connection loss';
+    const savedRevision = await ui('consultation').getAttribute('data-revision');
+    const savedPrompt = await ui('question').innerText();
+    let outage = true, recoveryWrites = 0;
+    const disconnect = route => {
+      if (route.request().method() !== 'GET') ++recoveryWrites;
+      return outage ? route.abort('connectionfailed') : route.continue();
+    };
+    await page.route(origin + sessionPath, disconnect);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await open();
+    await ui('reconnect').waitFor();
+    check('A disconnected restore offers a working retry without capture', await noCapture() && await ui('reconnect').isEnabled());
+    await click('reconnect');
+    await page.waitForFunction(() => document.querySelector('[data-testid="ava-reconnect"]')?.disabled === false);
+    outage = false;
+    await click('reconnect');
     await persisted(speech);
+    await ui('connection').waitFor({state:'hidden'});
+    check('Reconnect restores exactly the same question and revision without speech or writes',
+      !recoveryWrites && await ui('question').innerText() === savedPrompt &&
+      await ui('consultation').getAttribute('data-revision') === savedRevision && await noCapture());
+    await page.unroute(origin + sessionPath, disconnect);
+    step = 'hands-free reload';
     await ui('mic').waitFor();
     await page.waitForTimeout(1500);
     check('Reload restores the saved voice answer without hands-free permission or fresh capture',
@@ -820,6 +852,51 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await persisted(speech);
     check('Explicit resume retains transcript without recording', await noCapture() && !await page.locator('.client-assets').count());
     await second.close();
+
+    step = 'two remaining answers without replaying a greeting';
+    const continuation = await browser.newContext({serviceWorkers:'block',extraHTTPHeaders:{'x-real-ip':'127.0.0.1'}});
+    await continuation.grantPermissions(['microphone'], {origin});
+    await continuation.route('**/*', route => new URL(route.request().url()).origin === origin ?
+      route.continue() : route.abort());
+    await continuation.addInitScript(observeMedia);
+    page = await continuation.newPage();
+    page.setDefaultTimeout(15000);
+    let greetingCount = 0, continuationUploads = 0;
+    await page.exposeFunction('observeAva', () => {});
+    page.on('request', request => {
+      if (request.method() !== 'POST') return;
+      if (request.url() === origin + sessionPath && request.postDataJSON().action === 'opening') greetingCount++;
+      if (request.url() === origin + audioPath) continuationUploads++;
+    });
+    await page.goto(followURL, {waitUntil:'domcontentloaded'});
+    await click('start');
+    await ui('semantic-consent').check();
+    check('The continuation cannot request paid visual reviews', !await ui('prepare').count());
+    await click('save-consent');
+    await click('mode-voice');
+    await click('audio-consent');
+    await ui('mic').waitFor();
+    check('The continuation waits for explicit microphone permission without replaying the opening',
+      await ui('mic').innerText() === 'Start listening' && await noCapture() && !greetingCount);
+    await click('mic');
+    await phase('listening');
+    await phase('speaking');
+    await phase('listening');
+    const nextPrompt = await ui('question').innerText();
+    await click('mode-write');
+    await released(2);
+    await ui('answer').waitFor();
+    check('Type instead releases the active mic and keeps the same follow-up',
+      await ui('question').innerText() === nextPrompt && continuationUploads === 1);
+    await ui('answer').fill(typed);
+    await click('send');
+    await persisted(speech);
+    await persisted(typed);
+    await ui('answer').waitFor({state:'hidden'});
+    check('Two responses close the exercise without an extra greeting, summary or microphone',
+      !greetingCount && continuationUploads === 1 && !await ui('review').count() &&
+      !await ui('mic').count() && !await ui('mode-write').count() && !await ui('mode-voice').count());
+    await continuation.close();
 
     // A third isolated invitation covers successful, unrequested and
     // unreadable visual review paths before the first interview question.
@@ -1023,6 +1100,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await screenshot('established', true);
     step = 'continue from visual question and finish with grounded strategy';
     established.answer = 'Our paired rings let bicycle commuters recognise our replacement parts before work.';
+    await click('mode-write');
     await ui('answer').fill(established.answer);
     await click('send');
     await persisted(established.answer);
@@ -1093,6 +1171,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await click('save-consent');
     rich.question = await ui('question').innerText();
     rich.answer = 'Harbour Oats is our breakfast stall in Bristol. We make oat bowls for ferry commuters who miss breakfast before early sailings. A separate fruit pot keeps the oats warm. Each bowl costs four pounds. Customers order at the pier kiosk. Our voice is warm and uncomplicated, like breakfast at home.';
+    await click('mode-write');
     await ui('answer').fill(rich.answer);
     const richBefore = markers().length;
     await click('send');
