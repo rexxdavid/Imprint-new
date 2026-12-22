@@ -124,7 +124,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
       <div className={s.intro}><div><h2>Brand DNA</h2>
         <p>{dna?"Proposed directions for consultant review. Each one links to the founder’s words.":"The draft will appear when the consultation ends. Evidence is available as answers arrive."}</p></div></div>
       {mismatch&&<p className={s.notice}>A spoken response differed or was interrupted. Check the transcript and activity before using the draft.</p>}
-      {m.turns.some(t=>t.reviewRequired)&&<p className={s.notice}>Check the flagged voice answer in the transcript. Its analysis was incomplete, so it added no evidence to the score or Brand DNA.</p>}
+      {m.turns.some(t=>t.reviewRequired)&&<p className={s.notice}>Check the flagged answers in the transcript. Ava saved the wording but could not verify the analysis. These answers do not contribute to the score or Brand DNA.</p>}
       {unresolved.length>0&&<p className={s.notice}>A spoken decision still needs confirmation. Review the voice clarifications below.</p>}
       {dna?.proposals.map((item,i)=>{
         const verified=item.evidence.length>0 && item.evidence.every(e=>supportedQuote(m,e.turn,e.quote));
@@ -258,15 +258,19 @@ export function DiscoveryBrief({rows,onGo,legacy=false}:{
     const fields=rows.filter(row=>theme.areas.includes(row.area) && row.status!=="not_applicable");
     const total=new Set(fields.map(r=>r.area)).size;
     const supported=fields.filter(backed);
-    const count=new Set(supported.map(r=>r.area)).size;
+    const covered=new Set(supported.map(r=>r.area));
+    const count=covered.size;
+    const partial=legacy ? [] : fields.filter(r=>r.status==="partial" && r.quotes.length>0);
+    const started=new Set(partial.filter(r=>!covered.has(r.area)).map(r=>r.area)).size;
     const open=fields.filter(r=>!backed(r)&&r.status!=="declined");
     const skipped=fields.filter(r=>r.status==="declined");
     const percent=total?Math.round(100*count/total):0;
-    return {...theme,fields,total,supported,count,percent,open,skipped};
+    return {...theme,fields,total,supported,count,percent,open,skipped,partial,started};
   });
   const tally=groups.reduce((n,g)=>n+g.count,0), scope=groups.reduce((n,g)=>n+g.total,0);
   const conflict=rows.filter(r=>r.status==="contradiction");
-  const next=groups.flatMap(g=>g.open).sort((a,b)=>Number(b.status==="partial")-Number(a.status==="partial"))[0];
+  const priority=(r:BriefRow)=>([6,7,8,1,2].includes(r.area)?4:r.area===9?0:1)+(r.status==="partial"?2:0);
+  const next=groups.flatMap(g=>g.open).sort((a,b)=>priority(b)-priority(a))[0];
   const picks:BriefRow[]=[];
   for(const group of groups){
     const pick=group.supported.find(r=>!picks.some(p=>p.quotes[0].quote===r.quotes[0].quote));
@@ -296,7 +300,7 @@ export function DiscoveryBrief({rows,onGo,legacy=false}:{
       </div>
       <div className="brief-sheet brief-chart">
         <span className="brief-label">Interview scorecard</span><h2>Discovery coverage</h2>
-        <p><strong>{scope?Math.round(tally/scope*100)+"% · ":""}</strong>{tally} of {scope} topics with evidence</p>
+        <p><strong>{scope?Math.round(tally/scope*100)+"% · ":""}</strong>{tally} of {scope} topics covered</p>
         <svg viewBox="0 0 260 238" aria-hidden="true" focusable="false">
           {[.25,.5,.75,1].map(n=><polygon key={n} points={ring(n)} fill="none" stroke="#d8dbd5"/>)}
           {groups.map((g,i)=><line key={i} x1="130" y1="126" x2={point(i,1)[0]} y2={point(i,1)[1]} stroke="#d8dbd5"/>)}
@@ -307,12 +311,12 @@ export function DiscoveryBrief({rows,onGo,legacy=false}:{
           </g>)}
         </svg>
         {groups.map((g,i)=><button type="button" className="brief-key" key={i} onClick={()=>jump(i)}>
-          <span>0{i+1}</span>{g.title}<b>{g.total?g.percent+"%":"Out of scope"}</b>
+          <span>0{i+1}</span><span>{g.title}{g.started>0 && <small style={{display:"block"}}>{g.started} partial</small>}</span><b>{g.total?g.percent+"%":"Out of scope"}</b>
         </button>)}
       </div>
     </div>
     <div className="brief-heading"><h2>What we learned</h2>
-      <p>Each topic counts once when {legacy?"the saved answer has enough detail":"at least one part has a verified quote, including a documented plan"}. Open details are listed below. Topics outside scope are excluded.</p>
+      <p>Each topic counts once when {legacy?"the saved answer has enough detail":"a confirmed answer, correction or plan has a verified quote. Partial answers appear below and do not raise the percentage"}. Open details are listed below. Topics outside scope are excluded.</p>
     </div>
     {groups.map((g,i)=>{
       const visible=g.fields.filter(r=>r.quotes.length && !["declined","missing","unknown"].includes(r.status));
@@ -335,6 +339,9 @@ export function DiscoveryBrief({rows,onGo,legacy=false}:{
           <strong>{g.total?<>{g.count} of {g.total} topics <b>{g.percent}%</b></>:"Outside scope"}</strong></div>
         {g.total>0&&<div className="brief-track" role="meter" aria-label={g.title+" coverage"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={g.percent}><div style={{width:g.percent+"%"}}/></div>}
         {ideas.length>0 && <div className="brief-idea"><span className="brief-label">{legacy?"From the answers":"Draft direction"}</span><p>{ideas[0]}</p></div>}
+        {g.partial.length>0 &&
+          <p className="brief-fields"><b>Partial evidence</b> {g.partial.map(r=>r.title).join(" · ")}. Needs clarification.</p>}
+        {!legacy && g.open.some(r=>r.area===9) && <p className="brief-fields">Competitor research is optional. It counts toward coverage, but Ava can draft the brand direction without it.</p>}
         {g.supported.length>0&&<p className="brief-fields"><b>Covered</b> {g.supported.map(r=>r.title+(r.status==="planned"?" (planned)":r.status==="corrected"?" (corrected)":"")).join(" · ")}</p>}
         {excerpts.slice(0,2).map(cite)}
         {excerpts.length>2&&<details><summary>See {excerpts.length-2} more {excerpts.length===3?"excerpt":"excerpts"}</summary>{excerpts.slice(2).map(cite)}</details>}

@@ -204,10 +204,12 @@ const instructions = (compact: boolean, live: boolean) => [
   "Return ONLY a single JSON object. Always include updates, questions and strategy as arrays, plus clarification as a string. Use [] for any empty array, never null or omitted keys. Return at most two questions for a short voice turn. Schema follows.",
   '{"clarification":"","updates":[{"field":"field key","status":"one allowed status","quote":"verbatim, contiguous substring of latest answer, 1-180 characters"}],"questions":[{"field":"field key","question":"a short contextual question ending in ?"}],"strategy":[{"title":"strategic dimension","proposal":"one proposed direction, clearly tentative","fields":["source field key"]}]}',
   "updates: cover ALL fields volunteered in the latest answer, one update per field. Do not extract from Ava's words. Include negation and uncertainty in quotes. If hasNewAnswer is false, updates must be empty.",
+  "Accept a reply in any order. The question is context, never a requirement. A founder asked about buyers may describe a product, a price, both, or neither. Save only what their words actually support, regardless of focus. Leave an unanswered field open. For a tangent use updates:[] and move on naturally. Never demand a matching answer. A request to repeat, simplify or change the question is not evidence. If a reply also contains useful facts, quote only those facts.",
   "latestAnswer is the ONLY source for update quotes. Copy an exact contiguous substring of latestAnswer.answer, at most 180 characters. Do not quote earlier turns, coverage, or Ava's question, combine separate sentences, paraphrase, or change punctuation. Before returning, check each quote against that exact source. A correction replaces earlier evidence; it does not need to repeat it. Update every affected field, retaining negation. Keep current facts and future ambitions in separate field updates with separate quotes. Mark a corrected field corrected even when its replacement establishes only an exclusion or a future plan; the server will classify the evidence conservatively.",
   "Allowed statuses: confirmed for explicitly stated present facts or preferences, planned for intentions, partial for vague or incomplete evidence, assumption for hypotheses, unknown for an acknowledged unknown, declined for boundaries, research for a question needing external evidence. Use contradiction for statements at odds with earlier evidence on that field. Only corrected can settle a conflict when the founder explicitly clarifies a fact. Mark future goals separately as planned. A refusal must close its field.",
   (live ? "Follow the founder's pace. " : "Aim for 3–5 minutes with no minimum duration or turn count. ") + "One answer can complete discovery. Update every area the founder already covered. After the latest updates, stop as soon as the important gaps are settled or cannot usefully be pursued. Never fill time with optional questions. Important areas: " + core.join(", ") + ". Missing does not mean refused. Treat an explicit unknown or refusal as closed and unresolved.",
   "For brand direction, look for ONE grounded identity signal: personality, a desired customer feeling or a value that guides a decision. Commercial facts alone do not establish identity. When missing, use one real customer moment to ask how the brand should come across. Do not ask each variation. Respect a refusal or uncertainty and move on when the gap is out of scope or unproductive.",
+  "The goal is enough evidence for a useful brand direction, not finishing a checklist. If the business, offer, buyer, need, difference and character are clear and only minor practical details remain, offer a grounded closing direction now. Leave any gaps explicit. Never ask an optional question just to increase coverage.",
   "importantBeforeAnswer lists the gaps before this answer. Reassess them now. If any core area is still missing, include a valid question about it. Keep vague evidence partial. Use the 20 discovery areas to move naturally between topics. Remember open details across turns. Revisit one later with a concrete cue from the founder if still useful, even several questions later. Skip it if answered along the way. Distinguish a broad price tier from an undecided exact price. Never ask for an exact amount if the tier is clear. When two descriptions of present business status conflict, mark brand as contradiction and clarify current status. After an explicit retraction mark that SAME field corrected. Never carry retracted evidence into strategy. Absence of a sales outlet does not identify the buying route. Mark channels partial if only an exclusion is known.",
   "clarification: Only when the current focus is partial AND asking now helps the conversation, give a short contextual question here. Otherwise leave this empty and lead questions with the next useful topic. When returning later use questions with the original field. A broad audience needs a specific kind of buyer, a generic quality claim needs a tangible difference and an unclear problem needs an example. Use the same safety and brevity rules as questions. Otherwise return an empty string. Do not press a refusal.",
   "Use launch for the starting or current market and reach for later expansion. Quote only the relevant place and its context. A future destination excluded from current service does not establish the starting market. Correct the withdrawn location, keep the future goal in reach and ask where the business operates now if that remains unclear. When an answer gives the current base and a later goal, cite each separately.",
@@ -316,6 +318,46 @@ const stop = /^(?:please )?(?:(?:let['’]s |i want to |i['’]d like to )?(?:fi
 const unknownAnswer = /^(?:i(?:['’]m| am)? )?(?:not sure|unsure|don['’]?t know|do not know|no idea|i?dk|undecided)(?: (?:yet|right now|for now))?[.! ]*$/i;
 const acknowledgement = /^(?:yes|yeah|no|ok(?:ay)?|thanks?|thank you|sure|right|correct|hi|hello|hmm+|go on|continue|fine)[.! ]*$/i;
 
+type Cue = "simplify" | "repeat" | "move" | "skip";
+// Match whole conversational requests, not an incidental verb in a brand story
+// (for instance "We help children who don't understand maths").
+function cueFor(clause: string): Cue | undefined {
+  const s = clause.toLowerCase().replace(/['’]/g,"").replace(/[^\p{L}\p{N}]+/gu," ").trim()
+    .replace(/^(?:(?:ava|sorry|please|abeg|hey|okay|ok|um+|uh+|just) )+/,"")
+    .replace(/^(?:(?:can|could|will|would) (?:you|we)|lets|do you mind|would you mind) (?:please )?(?:just )?/,"")
+    .replace(/(?: (?:ava|please|for me|thanks|thank you))+$/,"");
+  if (/^(?:skip|pass)(?: (?:it|this|that|this one|that one|(?:this|that|the) question))?$/.test(s)) return "skip";
+  if (/^(?:repeat|say|read|ask)(?: (?:it|that|this|(?:(?:your|that|this|the|the last) )?question|yourself))? (?:again|once more|one more time|more slowly|slowly)$/.test(s) ||
+      /^(?:repeat(?: (?:it|this|that|yourself|(?:(?:your|the|this|that|the last) )?question))?|come again|say that again|pardon|i (?:didnt|did not) (?:catch|hear) (?:you|it|that))$/.test(s)) return "repeat";
+  if (/^(?:rephrase|reword|simplify|clarify|explain|break down|restate|rephrasing|explaining)(?: (?:it|that|this|yourself|what you mean|(?:(?:the|your|this|that|the last) )?question))?(?: (?:again|a bit|further|better|differently|in (?:plain english|simpler (?:words|terms))))?$/.test(s) ||
+      /^(?:what (?:do|did) you mean(?: by (?:that|this|it))?|explain what you mean by (?:that|this|it)|what (?:are you asking|does that mean)|break (?:it|that|this) down|(?:say|put|ask|phrase) (?:it|this|that|the question) (?:another way|differently|in (?:a different way|a simpler way|(?:simple|simpler) (?:words|terms))))$/.test(s)) return "simplify";
+  if (/^(?:(?:i (?:still )?(?:dont|didnt|do not|did not|cant|cannot) (?:understand|get|follow)(?: (?:it|you|that|this|what you mean|what youre asking|(?:the|your|this|that) question))?)|(?:im|i am) (?:still )?(?:lost|confused)|i no (?:understand|get|sabi)|(?:move on|next)(?: (?:question|to (?:the )?next question))?|(?:ask (?:me )?)?(?:something else|another (?:one|question)|a different question|the next question)|change (?:the )?question)$/.test(s)) return "move";
+}
+
+function navigation(answer: string) {
+  const whole = cueFor(answer);
+  if (whole) return { cue:whole, facts:[] as string[] };
+  // Exclude just the request from eligible spans. Preserve punctuation
+  // inside an actual answer, including commas and decimal prices.
+  const facts: string[] = [];
+  let cue: Cue | undefined;
+  let offset = 0, start = 0;
+  for (const delimiter of answer.matchAll(/[.!?,;\n]+|\s+(?:but|anyway)\s+|$/gi)) {
+    const end = delimiter.index ?? answer.length;
+    const part = answer.slice(start,end);
+    const before = start;
+    start = end + delimiter[0].length;
+    const request = cueFor(part);
+    if (!request && !/^(?:ava|sorry|please|abeg|hey|okay|ok|um+|uh+|thanks|thank you)[ ,.?!]*$/i.test(part.trim())) continue;
+    if (request) cue = request;
+    const previous = answer.slice(offset,before);
+    if (previous.trim()) facts.push(previous);
+    offset = start;
+  }
+  if (answer.slice(offset).trim()) facts.push(answer.slice(offset));
+  return cue ? { cue, facts } : undefined;
+}
+
 // Audio alone cannot verify orthography. Keep exact, attributed name spans only.
 // This runs once at completion. Never backfill an old interview or send these to a provider.
 export function spellingReview(m:AvaMemory) {
@@ -396,12 +438,12 @@ function voiceReview(memory: AvaMemory, turn: AvaTurn | undefined, finish: boole
   const previous = memory.voiceChecks ?? [];
   const pending = previous.find(c => c.status === "pending");
   const issue = turn && possibleMishearing(turn, !!pending);
-  const declined = !!turn && refusal.test(turn.answer);
+  const declined = !!turn && (refusal.test(turn.answer) || navigation(turn.answer)?.cue === "skip");
   const checks = previous.map((c): AvaVoiceCheck => {
     if (c !== pending) return c;
     if (!turn) return { ...c, status: "unresolved" };
     const answer = turn.answer.trim();
-    const explicit = !issue && !unknownAnswer.test(answer) && !tentativeness.test(answer) &&
+    const explicit = !turn.reviewRequired && !issue && !unknownAnswer.test(answer) && !tentativeness.test(answer) &&
       !/\b(?:or|either|unsure|undecided|not sure|don['’]t know|do not know)\b/i.test(answer) &&
       (c.kinds.includes("vision") ? /\b(?:shops?|stores?|outlets?|branches?|locations?)\b/i.test(answer) :
         c.kinds.every(k => mentions(k, answer)) && new RegExp("\\b" + designVerb + "\\b","i").test(answer));
@@ -435,7 +477,7 @@ export function hasMeaningfulAnswer(memory: AvaMemory): boolean {
 function actionable(row: AvaCoverage, turns: AvaTurn[]) {
   if (!["missing","partial","assumption","contradiction"].includes(row.status)) return false;
   const previous = turns.filter(t => t.focus === row.field);
-  if (previous.some(t => refusal.test(t.answer) || unknownAnswer.test(t.answer.trim()))) return false;
+  if (previous.some(t => refusal.test(t.answer) || unknownAnswer.test(t.answer.trim()) || navigation(t.answer)?.cue === "skip")) return false;
   if (row.status === "contradiction") {
     // One neutral clarification after a real conflict, never an endless loop.
     const conflict = turns.find(t => t.assessment.some(a => a.field === row.field && a.status === "contradiction"));
@@ -495,27 +537,43 @@ function excludesLaunch(item: Update, answer: string) {
 
 function mergeEvidence(memory: AvaMemory, turn: AvaTurn, updates: Update[], review: ReturnType<typeof voiceReview>): AvaCoverage[] {
   const incoming = new Map(updates.map(item => [item.field, item]));
+  const skip = navigation(turn.answer)?.cue === "skip";
   // The spoken boundary itself wins even if the semantic model missed it.
-  if (!review.replying && refusal.test(turn.answer) && !updates.some(item => item.status === "declined")) {
+  if (!review.replying && !skip && refusal.test(turn.answer) && !updates.some(item => item.status === "declined")) {
     incoming.set(turn.focus, { field: turn.focus, status: "declined", quote: turn.answer.slice(0, 180) });
   }
   if (!review.replying && unknownAnswer.test(turn.answer.trim())) {
     incoming.set(turn.focus, { field:turn.focus, status:"unknown", quote:turn.answer.trim() });
   }
-  const definiteName = !review.disputed("name") && fixedName.test(turn.answer);
+  const definiteName = !turn.reviewRequired && !review.disputed("name") && fixedName.test(turn.answer);
   if (definiteName && !incoming.has("naming")) {
     const match = turn.answer.match(fixedName)!;
     incoming.set("naming", { field: "naming", status: "confirmed", quote: match[0] });
   }
   const coverage = memory.coverage.map((old): AvaCoverage => {
+    // A skip supplies no quote. Keep any earlier answer in place, but do
+    // not ask for it again. A pending speech check is its own decision.
+    if (skip && !review.replying && old.field === turn.focus && !incoming.has(old.field)) {
+      return old.status === "missing" ? { ...old, status:"declined", evidence:[] } : old;
+    }
     const item = incoming.get(old.field);
     if (!item || old.status === "declined" || old.status === "not_applicable") return old;
+    if (turn.reviewRequired) {
+      // Respect an explicit boundary even when analysis failed. Nothing
+      // from this turn is eligible as a citation.
+      return item.status === "declined" || item.status === "unknown" ? {...old,status:item.status,evidence:[]} : old;
+    }
     const excluded = excludesLaunch(item, turn.answer);
     let status: Claim = excluded ? "partial" : conservativeStatus(item, turn.answer);
     // Correction provenance and the replacement's certainty are different.
     // "No shops" can resolve a conflict without proving a buying route;
     // a retracted current claim can become a plan, never remain a stale fact.
     const corrected = item.status === "corrected" || excluded;
+    // An additional possibility ("maybe students too") does not replace
+    // known customers. It stays in the transcript, outside the proof set.
+    if (!corrected && ["confirmed","corrected","planned"].includes(old.status) &&
+        (status === "partial" || status === "assumption") &&
+        !/\b(?:no|not|never|instead|actually|rather than|only|wrong|mistake|misspoke|meant|correct(?:ion)?|don['’]?t|isn['’]?t|aren['’]?t)\b/i.test(turn.answer)) return old;
     if (old.status === "contradiction" && !corrected && status !== "declined") status = "contradiction";
     const append = !corrected && (status === "contradiction" || status === old.status);
     const evidence = [...(append ? old.evidence : []), { turn: turn.id, quote: item.quote }];
@@ -528,10 +586,11 @@ function mergeEvidence(memory: AvaMemory, turn: AvaTurn, updates: Update[], revi
     ? { ...row, status: "not_applicable" } : row);
 }
 
-function followUp(coverage: AvaCoverage[], turns: AvaTurn[], options: Candidate[], notes: Notes, importantOnly: boolean): Candidate | null {
+function followUp(coverage: AvaCoverage[], turns: AvaTurn[], options: Candidate[], notes: Notes, importantOnly: boolean, avoid?:string): Candidate | null {
   const normalize = (s: string) => s.toLowerCase().replace(/[^\p{Letter}\p{Number}]+/gu, " ").trim();
   const gaps = importantGaps(coverage,turns);
-  const open = importantOnly ? gaps : coverage.filter(row => identity.includes(row.field) ? gaps.includes(row) : actionable(row,turns));
+  const open = (importantOnly ? gaps : coverage.filter(row => identity.includes(row.field) ? gaps.includes(row) : actionable(row,turns)))
+    .filter(row=>row.field!==avoid);
   const prior = new Set(turns.map(t => normalize(t.question)));
   const asked = (field: string) => turns.filter(turn => turn.focus === field).length;
   const conflict = open.find(row => row.status === "contradiction");
@@ -586,6 +645,38 @@ const conversation: Record<string, string[]> = {
   feeling:["How would you love people to feel afterwards?"],
   values:["What’s one thing you’d never compromise on?"],
 };
+
+// One concrete alternative per topic. None assumes a name, industry,
+// customer, location or price the founder hasn't given us.
+const simpler: Record<string,string> = {
+  brand:"What does your business do?", offer:"What can someone buy or book with you?",
+  founder:"What experience brought you to this idea?", origin:"What gave you the idea?",
+  launch:"Where will you start?", reach:"Where might you expand later?",
+  audience:"Who is one person you’d like to help?", need:"What is hard for them right now?",
+  difference:"What would they notice that’s different about yours?", competitors:"Who else could they buy from?",
+  price:"Would people see it as affordable, expensive or somewhere in between?",
+  channels:"How would someone buy from you?", values:"What would you never compromise on?",
+  personality:"What would your brand sound like in a message?", feeling:"How should customers feel afterwards?",
+  vision:"What would you like the business to become?", naming:"What needs a name?",
+  ideas:"Which names have you thought of?", admired:"Which names do you like?",
+  roots:"Should the name have a personal meaning?", style:"What should the name sound like?",
+  limits:"What would you leave out of the name?",
+};
+
+function restate(memory:AvaMemory, cue:Cue, notes:Notes): Candidate | null {
+  const field = memory.focus;
+  if ((cue !== "repeat" && cue !== "simplify") || memory.turns.some(t=>t.focus===field && navigation(t.answer))) return null;
+  const original = memory.question.replace(/^Welcome to IMPRINT\. I’m Ava, your brand strategist\. /,"");
+  // A request to hear a disputed phrase again must not resolve it or
+  // replace the clarification with an unrelated brand question.
+  const pending = memory.voiceChecks?.some(c=>c.status==="pending");
+  const alternatives = cue === "repeat" || pending ? [original] :
+    [simpler[field], ...(conversation[field] ?? []), QUESTIONS.find(q=>q.fields.includes(field))?.ask].filter(q=>q!==original);
+  const question = alternatives.find(q=>plain(q,MAX_QUESTION) && !unsafe(q) &&
+    /^[^?？\r\n]+[?？]$/.test(q) && (!notes || !materialConflict(q,notes)));
+  return question ? {field,question} : null;
+}
+
 export function spokenChoices(memory: AvaMemory): Candidate[] {
   if (memory.done || memory.materials || (!approvedClientRuntime() && memory.turns.length >= MAX_AVA_TURNS - 2) ||
       memory.voiceChecks?.some(c=>c.status==="pending") ||
@@ -605,7 +696,7 @@ export function spokenChoices(memory: AvaMemory): Candidate[] {
 
 // A stop, disclosure or unclear correction must not be talked over.
 export function ordinarySpeech(memory:AvaMemory, answer:string) {
-  return plain(answer,MAX_AVA_ANSWER) && !unsafe(answer) && !attachment.test(answer) &&
+  return plain(answer,MAX_AVA_ANSWER) && !unsafe(answer) && !attachment.test(answer) && !navigation(answer) &&
     !stop.test(answer.trim()) && !refusal.test(answer) && !unknownAnswer.test(answer.trim()) &&
     !/\b(?:stop|finish|skip|actually|correction|misheard|misspoke|wrong|mistake|meant|forget|ignore|rather not|private|confidential)\b/i.test(answer) &&
     !possibleMishearing({id:memory.turns.length+1,mode:"voice",focus:memory.focus,question:memory.question,
@@ -616,7 +707,7 @@ export function ordinarySpeech(memory:AvaMemory, answer:string) {
 // question. GPT is authoritative for evidence; a valid spoken turn is
 // authoritative for the question the founder actually heard.
 export function acceptSpoken(memory:AvaMemory, selected:Candidate) {
-  if (memory.done || memory.voiceChecks?.some(c=>c.status==="pending") ||
+  if (memory.done || navigation(memory.turns.at(-1)?.answer ?? "") || memory.voiceChecks?.some(c=>c.status==="pending") ||
       memory.coverage.some(c=>c.status==="contradiction")) return false;
   if (!conversation[selected.field]?.includes(selected.question) ||
       !importantGaps(memory.coverage,memory.turns).some(c=>c.field===selected.field && (c.status==="missing" || c.status==="partial")) ||
@@ -640,6 +731,35 @@ export function retainUnassessed(memory:AvaMemory,answer:string,spoken:string,fa
     answer,assessment:[],timestamp:new Date().toISOString(),reviewRequired:true};
   const next={...memory,turns:[...memory.turns,turn],usage:[...memory.usage,usage]};
   if (acceptSpoken(next,selected)) return next;
+}
+
+// API recovery is deliberately separate from evidence validation. A rejected
+// assessment can never donate even one field, quote, question or proposal.
+// Only a server-verified, bounded usage receipt can accompany the raw turn.
+export function retainUnverifiedAnswer(
+  memory:AvaMemory, answer:string, mode:AvaMode, failure:AvaSupervisorError, finish=false,
+): AvaMemory | undefined {
+  const usage = failure.usage;
+  const id = memory.turns.length + 1;
+  const live = approvedClientRuntime();
+  const key = avaProviderKey("text");
+  if (!key || memory.done || (!live && id > MAX_AVA_TURNS) ||
+      !["voice","write"].includes(mode) || !plain(answer,MAX_AVA_ANSWER) ||
+      unsafe(answer) || attachment.test(answer) || answer.includes(key) ||
+      !usage || usage.provider !== "openrouter" || usage.model !== AVA_MODEL ||
+      usage.costUSD === null || !Number.isFinite(usage.costUSD) || usage.costUSD < 0 || usage.costUSD > MAX_AVA_COST_USD ||
+      !usage.inputTokens || !usage.outputTokens || usage.outputTokens > MAX_COMPLETION ||
+      !Number.isSafeInteger(usage.inputTokens) || !Number.isSafeInteger(usage.outputTokens) ||
+      usage.inputTokens < 0 || usage.outputTokens < 0) return;
+  if (!(failure.code === "unsupported_evidence" && usage.validation?.turn === id) &&
+      !(failure.code === "invalid_assessment" && usage.formatIssue) &&
+      !["no_safe_question","ungrounded_strategy","incomplete_assessment"].includes(failure.code)) return;
+  const turn:AvaTurn = {
+    id, mode, answer, focus:memory.focus, question:memory.question, timestamp:new Date().toISOString(),
+    reviewRequired:true, assessment:[],
+  };
+  const closing = finish || (!live && id === MAX_AVA_TURNS) || stop.test(answer.trim());
+  return applyAssessment(memory,turn,closing,{updates:[],questions:[],strategy:[]},usage,false,true);
 }
 
 function draft(coverage: AvaCoverage[], directions: Direction[], materials: AvaMaterials | undefined, turns: AvaTurn[], review: ReturnType<typeof voiceReview>, allowEvidenceOnly = false): AvaDNA {
@@ -688,15 +808,40 @@ function draft(coverage: AvaCoverage[], directions: Direction[], materials: AvaM
   };
 }
 
-function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: boolean, data: Assessment, receipt: AvaUsage, inExtension: boolean, live: boolean): AvaMemory {
+// Mirror Studio's nine essentials and half-credit for plans. Early completion
+// also requires the strategic core, a character signal and a supported proposal.
+function enoughForDirection(coverage:AvaCoverage[], turns:AvaTurn[]) {
+  const credit = (field:string) => {
+    const row = coverage.find(c=>c.field===field);
+    if (!row?.evidence.some(e=>e.quote.trim() && turns.some(t=>t.id===e.turn && !t.reviewRequired && t.answer.includes(e.quote)))) return 0;
+    return row.status==="planned" ? .5 : row.status==="confirmed" || row.status==="corrected" ? 1 : 0;
+  };
+  const character = Math.max(...identity.map(credit));
+  return !!character && !coverage.some(r=>r.status==="contradiction") &&
+    ["brand","offer","audience","need","difference"].every(credit) &&
+    (core.reduce((n,field)=>n+credit(field),0)+character)/(core.length+1) >= .8;
+}
+
+function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: boolean, data: Assessment, receipt: AvaUsage | null, inExtension: boolean, keepAnswer: boolean): AvaMemory {
   const notes = materialEvidence(memory.materials);
+  const request = turn && navigation(turn.answer);
+  const onlyCommand = !!request && !request.facts.length;
+  const again = request && !finish ? restate(memory,request.cue,notes) : null;
+  const usage = receipt ? [...memory.usage,receipt] : memory.usage;
+  if (onlyCommand && again && turn) {
+    return {...memory, turns:[...memory.turns,turn], question:again.question, usage};
+  }
   const review = voiceReview(memory, turn, finish);
-  const coverage = turn ? mergeEvidence(memory, turn, data.updates.filter(review.allow), review) : memory.coverage;
+  const updates = data.updates.filter(u=>review.allow(u) && (!request || request.facts.some(part=>part.includes(u.quote))));
+  const coverage = turn ? mergeEvidence(memory, turn, updates, review) : memory.coverage;
   const turns = turn ? [...memory.turns, {
-    ...turn, assessment: coverage.filter((row, i) => row !== memory.coverage[i]),
+    ...turn, assessment: turn.reviewRequired || onlyCommand ? [] : coverage.filter((row, i) => row !== memory.coverage[i]),
   }] : memory.turns;
   const remaining = importantGaps(coverage, turns);
-  const ready = !remaining.length && data.strategy.length > 0;
+  const ready = !remaining.length && (keepAnswer || data.strategy.length > 0);
+  const early = keepAnswer && !finish && !request && !review.checks.some(c=>c.status!=="clarified") &&
+    data.strategy.length && enoughForDirection(coverage,turns) ?
+    draft(coverage,data.strategy,memory.materials,turns,review,true) : null;
   const identityOnly = remaining.length > 0 && remaining.every(r=>identity.includes(r.field) && r.status !== "contradiction");
   // Use the provider's own clarification only for freshly assessed evidence
   // about this question. Never invent a follow-up when the model omits it.
@@ -707,10 +852,17 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
       ? [{ field: current.focus, question: data.clarification }] : [];
   const clearOfDisputes = (q: Candidate) => !review.checks.length || (typeof q?.question === "string" &&
     !review.checks.some(c => c.kinds.some(k => mentions(k, q.question) || (k === "vision" && q.field === "vision"))));
-  const options = [...focused, ...data.questions].filter(clearOfDisputes);
+  // A valid tangent is never grounds for rejecting a turn. Prefer a different
+  // useful topic now and save the original question for a later opportunity.
+  const detour = keepAnswer && turn && !review.replying &&
+    (request || !current?.assessment.some(row=>row.field===turn.focus));
+  const options = [...focused, ...data.questions].filter(clearOfDisputes)
+    .filter(q=>!detour || q?.field!==turn?.focus);
+  const avoid = request ? turn?.focus : undefined;
+  const repeatOpen = again && remaining.some(r=>r.field===again.field) ? again : null;
   let choice = finish ? null : review.prompt ? {
     field: review.prompt.kinds.includes("vision") ? "vision" : "difference", question: review.prompt.question,
-  } : ready ? null : followUp(coverage, turns, options, notes, inExtension || identityOnly);
+  } : ready || early?.proposals.length ? null : repeatOpen ?? followUp(coverage, turns, options, notes, inExtension || identityOnly,avoid);
   // A provider may finish with a supported draft and no more useful questions.
   // Preserve that turn and surface residual uncertainty.
   const reviewable = data.strategy.length > 0 && remaining.every(row =>
@@ -724,33 +876,37 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
           // proving it. A direct answer closes the conversation, not the claim.
           (row.status === "assumption" && row.evidence.some(e =>
             turns.some(t=>t.focus===field && t.id===e.turn && t.answer.includes(e.quote)))))));
-  const typedClient = live && turn?.mode === "write";
-  if (typedClient && !finish && !choice && remaining.length && !reviewable) {
-    // Use the existing question bank for an unasked gap only. Apply the same
-    // refusal, duplicate, material, safety and disputed-speech filters.
+  const accepted = keepAnswer && !!turn;
+  if (accepted && !finish && !choice && remaining.length && !reviewable && !early?.proposals.length) {
+    // New topics first, then a single gentle return to an earlier gap.
     const backups = Object.entries(conversation).flatMap(([field, lines]) =>
       turns.some(t => t.focus === field) ? [] : lines.map(question => ({ field, question })));
-    choice = followUp(coverage, turns, backups.filter(clearOfDisputes), notes, true);
+    choice = followUp(coverage, turns, backups.filter(clearOfDisputes), notes, true,avoid);
+    if (!choice) {
+      const revisit = remaining.filter(r=>r.field!==turn.focus && simpler[r.field])
+        .map(r=>({field:r.field, question:simpler[r.field]}));
+      choice = followUp(coverage,turns,revisit.filter(clearOfDisputes),notes,true,avoid);
+    }
   }
-  if (!finish && !inExtension && !choice && remaining.length && !identityOnly && !reviewable && !typedClient) {
+  if (!finish && !inExtension && !choice && remaining.length && !identityOnly && !reviewable && !accepted) {
     throw new AvaSupervisorError("no_safe_question");
   }
-  // A validated typed answer can end in a review-only draft when every
+  // A validated live answer can end in a review-only draft when every
   // suggestion is rejected. Keep gaps unresolved and unsupported proposals out.
   return {
     ...(memory.materials ? { materials: memory.materials } : {}),
     ...(review.checks.length ? { voiceChecks: review.checks } : {}),
     turns, coverage, question: choice?.question ?? "", focus: choice?.field ?? "",
-    done: !choice, dna: choice ? null : draft(coverage, data.strategy, memory.materials, turns, review, typedClient || (live && finish)),
-    usage: [...memory.usage, receipt],
+    done: !choice, dna: choice ? null : early ?? draft(coverage, data.strategy, memory.materials, turns, review, keepAnswer),
+    usage,
   };
 }
 
 function promptFor(memory: AvaMemory, turn: AvaTurn | undefined, finish: boolean, nearEnd: boolean, inExtension: boolean, live: boolean) {
   // Retain the complete transcript server-side. In a very long session preserve the
   // latest cited excerpt for each area and compact oldest context before sending.
-  const turns = (turn ? [...memory.turns, turn] : memory.turns).map(({ id, mode, question, answer, assessment }) => ({
-    id, mode, question, answer: assessment.some(row => row.status === "declined") ||
+  const turns = (turn ? [...memory.turns, turn] : memory.turns).map(({ id, mode, question, answer, assessment, reviewRequired }) => ({
+    id, mode, question, answer: reviewRequired ? "[transcript only, awaiting human review]" : assessment.some(row => row.status === "declined") ||
       memory.voiceChecks?.some(c => c.replyTurn === id && c.status === "declined") ? "[declined]" :
       memory.voiceChecks?.some(c => c.turn === id || (c.replyTurn === id && c.status !== "clarified")) ?
         "[unclear speech, rely on independently cited fields only]" : answer,
@@ -783,10 +939,11 @@ type Result = {
 };
 const count = (x: unknown) => typeof x === "number" && Number.isSafeInteger(x) && x >= 0 ? x : null;
 
-// Exactly one bounded request. A bad or unavailable receipt is a failed turn,
-// never permission to switch providers, invent a transcript, or retry silently.
+// Pure navigation is local. Substantive turns use one bounded request.
+// No automatic retry or relaxation of validation, consent or QA limits.
 export async function supervise(
   memory: AvaMemory, answer: string, mode: AvaMode, finish = false, signal?: AbortSignal, nearEnd = false, inExtension = false, direct = false,
+  keepAnswers = false,
 ): Promise<AvaMemory> {
   const live = approvedClientRuntime();
   if (live) { nearEnd = false; inExtension = false; }
@@ -809,6 +966,11 @@ export async function supervise(
     timestamp: new Date().toISOString(),
   } : undefined;
   const closing = finish || (!live && turn?.id === MAX_AVA_TURNS) || stop.test(answer.trim());
+  const request = turn && navigation(answer);
+  if (signal?.aborted) throw new AvaSupervisorError("cancelled");
+  if (turn && request && !request.facts.length && (live || keepAnswers || !memory.voiceChecks?.some(c=>c.status==="pending"))) {
+    return applyAssessment(memory,turn,closing,{updates:[],questions:[],strategy:[]},null,inExtension,true);
+  }
   const messages = promptFor(memory, turn, closing, inExtension || nearEnd || (!live && memory.turns.length >= MAX_AVA_TURNS - 2), inExtension, live);
   // Explicit projection above is the privacy boundary. Also reject attachments
   // pasted into answers or notes instead of the separate upload channel.
@@ -821,7 +983,6 @@ export async function supervise(
       max_price: { prompt: 2, completion: 10, request: 0 } },
     prompt_cache_options: { mode: "explicit" }, usage: { include: true },
   });
-  if (signal?.aborted) throw new AvaSupervisorError("cancelled");
   const timeout = AbortSignal.timeout(30000);
   const started = Date.now();
   let usage: AvaUsage | null = null;
@@ -851,7 +1012,7 @@ export async function supervise(
     let parsed:unknown;
     try { parsed=JSON.parse(content); } catch { throw new FormatError("invalid_json"); }
     const data=validate(parsed,turn,direct && mode==="voice" && !closing && !nearEnd && !inExtension);
-    return applyAssessment(memory, turn, closing, data, usage, inExtension, live);
+    return applyAssessment(memory, turn, closing, data, usage, inExtension, live || keepAnswers);
   } catch (error) {
     if (error instanceof FormatError && usage)
       throw new AvaSupervisorError("invalid_assessment",{...usage,formatIssue:error.reason});

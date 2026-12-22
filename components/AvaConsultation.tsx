@@ -97,7 +97,7 @@ type Session = {
   receipts: { mode: string; outcome: string }[];
 };
 type Intent =
-  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-azure-mai-v2" | "openrouter-azure-mai-continuous-client-v1" | "openrouter-azure-mai-continuous-qa-v1"; prepare?: true }
+  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-azure-mai-v2" | "openrouter-azure-mai-continuous-client-v2" | "openrouter-azure-mai-continuous-qa-v2"; prepare?: true }
   | { action: "begin" }
   | { action: "spellings"; values: string[] }
   | { action: "mode"; mode: AvaMode }
@@ -163,6 +163,9 @@ async function request(token: string, signal: AbortSignal, intent?: Intent | { a
 // Audio replies follow an answer. The next turn's prompt is what Ava actually said.
 function questionAt(session: Session, index: number) {
   const { turns, question } = session.memory;
+  // A drift receipt records what was heard. The saved follow-up is the only
+  // question we should show as current when the two disagree.
+  if (index===turns.length && question && session.receipts.at(-1)?.outcome==="speech_drift") return question;
   const prior = turns[index - 1];
   return (index === 0 && session.spoken["0"]) || (prior && session.spoken[prior.id]) || turns[index]?.question || question;
 }
@@ -355,7 +358,7 @@ function Consent({ session, voice, disabled, save, close }: {
     if (audio && !session.audio && (!voice || !allowVoice || deadline(session) <= Date.now())) return;
     save({
       action: "consent", semantic, audio: semantic && audio,
-      audioScope: semantic && audio ? (session.streamExercise ? (session.voiceCheck ? "openrouter-azure-mai-continuous-qa-v1" : "openrouter-azure-mai-continuous-client-v1") : "openrouter-azure-mai-v2") : undefined,
+      audioScope: semantic && audio ? (session.streamExercise ? (session.voiceCheck ? "openrouter-azure-mai-continuous-qa-v2" : "openrouter-azure-mai-continuous-client-v2") : "openrouter-azure-mai-v2") : undefined,
       prepare: prepare || (session.semantic && !session.expiresAt) ? true : undefined,
     }, prepare);
   }
@@ -364,7 +367,7 @@ function Consent({ session, voice, disabled, save, close }: {
   if (voice && session.semantic && !session.audio) return (
     <section className={styles.permission} aria-labelledby="voice-title">
       <h1 id="voice-title">Speak with Ava</h1>
-      <p id="voice-terms">{session.streamExercise && <>Your microphone stays on while Ava speaks. IMPRINT discards that audio on your device. When you answer, it streams your voice, including pauses and possible background sounds. Use headphones and a quiet room. </>}Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
+      <p id="voice-terms">{session.streamExercise && <>Your microphone stays on while Ava speaks. You can interrupt her. Your device listens for speech and briefly holds the start of your answer. When it detects speech, it streams your answer, including interruptions, pauses and possible background voices or speaker audio. Use headphones and a quiet room. </>}Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
       <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} {session.streamExercise ? (session.voiceCheck ? "Start once for a greeting and two listening windows. Pause or type to stop the microphone." : "Take your time before answering. Speak in short turns and pause for two seconds when you’re done. Pause, type or leave to stop your microphone.") : "Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers."} {!session.streamExercise && <>Each spoken answer is limited to {AUDIO_LIMIT_SECONDS} seconds. You can pause or switch to text anytime.</>}</p>
       <small>Turn voice off anytime in Privacy. You can always use text.</small>
       <div className={styles.choices}>
@@ -756,7 +759,13 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       clientStream: !!current.liveInterview && !!current.streamExercise && !current.voiceCheck,
       stream: current.streamExercise ? s => {
         const next = s as Session;
-        return next.streamExercise && !!next.voiceCheck===!!current.voiceCheck && voiceOpen(next) && next.receipts.at(-1)?.outcome==="complete" ? next.revision : null;
+        if (!next.streamExercise || !!next.voiceCheck!==!!current.voiceCheck ||
+            !!next.liveInterview!==!!current.liveInterview || !voiceOpen(next)) return null;
+        const last=next.receipts.at(-1);
+        const savedDrift=next.liveInterview && !next.voiceCheck && last?.mode==="voice" &&
+          last.outcome==="speech_drift" && next.memory.question.trim() &&
+          next.memory.turns.length===(completedTurn ?? current).memory.turns.length+1;
+        return last?.outcome==="complete" || savedDrift ? next.revision : null;
       } : undefined,
       spelling: spellingHeader(spellings, shareSpellings) });
   }
@@ -957,6 +966,9 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
               ) : (
                 <>
                   {heard && <p className={styles.heard}>You · {heard}</p>}
+                  {handsFree && !reply && lastAudio?.outcome==="speech_drift" && (
+                    <p className={styles.heard} role="status">Your answer is saved. Please use the question below.</p>
+                  )}
                   <h1 className={styles.question} data-testid="ava-question" aria-live="polite" aria-busy={submittingAudio}>
                     {reply || questionAt(session, turns)}
                   </h1>
@@ -1013,8 +1025,8 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                         <p id="ava-conversation">{opening ? "Waiting for microphone permission…"
                           : session.streamExercise ? handsFree ? quiet && recording
                             ? "Take your time. A quick example is enough. Pause turns off the microphone."
-                            : audioPhase === "speaking" ? "I’ll listen when I finish speaking."
-                            : recording ? "I’m listening. Pause for two seconds when you’re done." : "I’m thinking…" : "Ava will wait for you to answer."
+                            : audioPhase === "speaking" ? "You can interrupt me or ask me to rephrase."
+                            : recording ? "I’m listening. Pause for two seconds when you’re done." : "I’m thinking…" : "Your microphone stays on while Ava speaks. You can interrupt her. Your spoken interruptions are sent with your answers."
                           : recording ? "Take your time. I’ll respond when you pause."
                           : continuing ? "I’ll listen again in a moment."
                           : audioPhase === "thinking" ? "I’m thinking…" : activeAudio ? "Your microphone is off while I speak."

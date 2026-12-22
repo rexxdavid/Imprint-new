@@ -235,3 +235,16 @@ test("public Ava creates one private resume credential, spends nothing before co
     await resetLocalDbForTests();
   }
 });
+
+test("old playback-exclusion grants cannot authorize speech during Ava's reply", () => {
+  for (const [oldScope,scope] of [
+    ["openrouter-azure-mai-continuous-client-v1",AVA_CLIENT_STREAM_SCOPE],
+    ["openrouter-azure-mai-continuous-qa-v1",AVA_STREAM_SCOPE],
+  ]) {
+    const old = {semantic:true, audio:true, audioScope:oldScope};
+    const fresh = {...old, audioScope:scope};
+    assert.equal(audioGranted(true,[old],scope),false);
+    assert.equal(audioGranted(true,[old,fresh],scope),true);
+    assert.equal(audioGranted(true,[fresh,old],scope),false);
+  }
+});

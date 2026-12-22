@@ -19,8 +19,10 @@ const label = /^E441 fictional [a-z0-9 -]{1,64}$/i;
 // Both the current checkbox and the latest saved consent event must name the
 // gateway. A previous direct audio grant cannot authorize a change in recipient.
 export const AVA_AUDIO_SCOPE = "openrouter-azure-mai-v2";
-export const AVA_STREAM_SCOPE = "openrouter-azure-mai-continuous-qa-v1";
-export const AVA_CLIENT_STREAM_SCOPE = "openrouter-azure-mai-continuous-client-v1";
+// Playback used to exclude all mic input. Hearing a new utterance during
+// playback requires a new grant, even for an existing voice interview.
+export const AVA_STREAM_SCOPE = "openrouter-azure-mai-continuous-qa-v2";
+export const AVA_CLIENT_STREAM_SCOPE = "openrouter-azure-mai-continuous-client-v2";
 export function clientStream(owner: Identity,env=process.env) {
   return clientIdentity(owner) && approvedClientRuntime(env) && Boolean(avaProviderKey("voice",env));
 }

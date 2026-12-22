@@ -59,7 +59,8 @@ globalThis.fetch = async (resource, init) => {
     const seconds = (wav.length - 44) / 48000;
     // Deliberately omit provider metadata. The requested route is known but
     // the receipt must leave the observed transcription provider empty.
-    return Response.json({text:'Morrow Skin is a pre-launch skincare brand in Lagos.',
+    const interruption=request.keyterms && require('./barge-in.cjs').isInterruptedSample(wav);
+    return Response.json({text:interruption ? 'Can you rephrase the question?' : 'Morrow Skin is a pre-launch skincare brand in Lagos.',
       usage:{seconds,cost:seconds * (0.10/3600)}});
   }
   if (url.href !== 'https://openrouter.ai/api/v1/chat/completions') {
@@ -91,6 +92,18 @@ globalThis.fetch = async (resource, init) => {
   }
   const { turns, coverage, focus, finish, hasNewAnswer, materials } = JSON.parse(request.messages[1].content);
   const answer = turns.at(-1)?.answer || '';
+  if (hasNewAnswer && !finish && ['The football match starts at six.','Our first customers are ferry commuters in Bristol.'].includes(answer)) {
+    const detour=answer.startsWith('The football');
+    appendFileSync('/tmp/e441-provider-calls.log',detour ? 'detour\n' : 'returned\n');
+    const content=JSON.stringify({
+      updates:detour ? [] : [{field:'audience',status:'confirmed',quote:'ferry commuters in Bristol'}],
+      questions:detour ? [] : [{field:'need',question:'What would make a crossing easier for those commuters?'},
+        {field:'difference',question:'Why would commuters choose you over other options?'}],
+      strategy:[],
+    });
+    return Response.json({model:request.model,provider:'OpenAI',usage:{prompt_tokens:46,completion_tokens:31,cost:0.001},
+      choices:[{finish_reason:'stop',message:{content}}]});
+  }
   // One coherent answer with the core evidence already present. Submit a
   // lower-priority question as well so the application must decide to wrap.
   if (answer.startsWith('Harbour Oats is our breakfast stall')) {
@@ -187,9 +200,11 @@ globalThis.fetch = async (resource, init) => {
     {title:'Positioning',proposal:'Explore a short skincare routine for shift workers with sensitive skin.',fields:['audience','offer']},
     {title:'Customer promise',proposal:'Test whether numbered steps on the bottles make the order clear at a glance.',fields:['difference','need']},
   ] : [{title:'Positioning',proposal:'Explore a simpler skincare routine as the starting point.',fields:available('audience')?['brand','audience']:['brand']}];
-  // The two long regression scenarios include uncertainty and naming scope.
-  // Supply the grounded draft with the last answer, without a filler turn.
-  const wrap = finish || (fields.has('values') && fields.has('competitors') && fields.has('naming'));
+  // Provide a grounded direction as soon as the scenarios have covered the
+  // practical questions and one character signal. A refusal is still a gap.
+  // Never make the mock wait for optional naming or competitor questions.
+  const wrap = finish || ['brand','offer','audience','need','difference','price','channels','launch','values']
+    .every(key=>fields.has(key));
   const content = JSON.stringify({updates,questions:wrap?[]:options.slice(0,3),strategy:wrap?strategy:[]});
   return Response.json({model:answer==='Fixture simulate fallback.'?'local/rules':request.model,provider:'OpenAI',
     usage:{prompt_tokens:21,completion_tokens:22,cost:0.001},
