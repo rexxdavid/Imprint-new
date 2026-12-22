@@ -221,7 +221,7 @@ export class InvitationUnavailable extends Error {
   constructor(){super("This invitation has already been used or is invalid. Resume on the original browser, or contact your IMPRINT consultant for a new link.");}
 }
 
-export async function createSession(input: { name: string; email: string; mode: Mode; linkCode?: string }, visitor: Visitor | string = "test") {
+export async function createSession(input: { name: string; email: string; mode: Mode; linkCode?: string; publicAva?: boolean }, visitor: Visitor | string = "test") {
   const who = asVisitor(visitor);
   if (!who.trusted) console.error("session-create has no platform client address; using the global hourly cap");
   const allowed = who.trusted
@@ -231,7 +231,12 @@ export async function createSession(input: { name: string; email: string; mode: 
   const token = randomBytes(32).toString("hex");
   const id = randomUUID();
   let linkId: string | null = null;
-  if (input.linkCode) {
+  if (input.publicAva) {
+    // The public page can only start fresh consultations on a cleared live runtime.
+    // No caller-provided code, label or prior interview can grant access here.
+    if (input.linkCode || !approvedClientRuntime() || !await clientBudget(32)) throw new InvitationUnavailable();
+    linkId = "public:" + id;
+  } else if (input.linkCode) {
     const live = clientCode.test(input.linkCode);
     if (input.linkCode.length > 40 || (live && !approvedClientRuntime())) throw new InvitationUnavailable();
     const links = await sql<{ id: string }>("select id from links where code = $1" +
@@ -240,12 +245,22 @@ export async function createSession(input: { name: string; email: string; mode: 
     linkId = links[0]?.id ?? null;
     if (!linkId) throw new InvitationUnavailable();
   }
+  const insert = async () => {
+    if (input.publicAva) {
+      // Claim the internal marker with the existing single-use trigger in the
+      // same transaction. Its random code never needs to leave the server.
+      await sql("insert into links (id, code, label) values ($1, $2, $3)",
+        [linkId, "ava1" + randomBytes(16).toString("hex"), "Public interview"]);
+    }
+    await sql(
+      `insert into sessions (id, resume_token_hash, link_id, respondent_name, respondent_email, mode, phase, brand_status, proposed_route)
+       values ($1, $2, $3, $4, $5, $6, 'status', $7::jsonb, $8::jsonb)`,
+      [id, sha256(token), linkId, input.name.slice(0, 200), input.email.slice(0, 200), input.mode, JSON.stringify(emptyStatus()), JSON.stringify(proposeRoute(emptyStatus()))],
+    );
+  };
   try {
-  await sql(
-    `insert into sessions (id, resume_token_hash, link_id, respondent_name, respondent_email, mode, phase, brand_status, proposed_route)
-     values ($1, $2, $3, $4, $5, $6, 'status', $7::jsonb, $8::jsonb)`,
-    [id, sha256(token), linkId, input.name.slice(0, 200), input.email.slice(0, 200), input.mode, JSON.stringify(emptyStatus()), JSON.stringify(proposeRoute(emptyStatus()))],
-  );
+    if (input.publicAva) await transaction(insert);
+    else await insert();
   } catch (error) {
     if (error instanceof Error && error.message.includes("IMPRINT_INVITATION_UNAVAILABLE")) throw new InvitationUnavailable();
     throw error;
@@ -495,7 +510,7 @@ export async function createLink(label: string) {
 }
 
 export async function listLinks() {
-  return sql<{ id: string; code: string; label: string; created_at: string }>("select id, code, label, created_at from links order by created_at desc limit 100");
+  return sql<{ id: string; code: string; label: string; created_at: string }>("select id, code, label, created_at from links where id not like 'public:%' order by created_at desc limit 100");
 }
 
 export async function listSessions() {

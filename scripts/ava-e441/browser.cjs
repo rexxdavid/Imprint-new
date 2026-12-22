@@ -254,6 +254,14 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     screen.on('pageerror', () => { ++unexpected; });
     const root = screen.getByTestId('ava-admin-report');
     const section = id => screen.getByTestId('ava-report-' + id);
+    const brief = screen.locator('.studio-brief');
+    const groups = brief.locator('[data-discovery-section]');
+    const briefFits = () => brief.evaluate(el =>
+      document.documentElement.scrollWidth <= innerWidth + 2 &&
+      [el, ...el.querySelectorAll('[data-discovery-section]')].every(node => {
+        const box = node.getBoundingClientRect();
+        return box.left >= -2 && box.right <= innerWidth + 2 && node.scrollWidth <= node.clientWidth + 2;
+      }));
     const selector = screen.getByLabel('Search interviews', {exact:true});
     const fits = () => root.evaluate(el => document.documentElement.scrollWidth <= innerWidth + 2 &&
       el.getBoundingClientRect().right <= innerWidth + 2 && el.getBoundingClientRect().left >= -2);
@@ -350,10 +358,43 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     const dna = await section('dna').textContent();
     check('The default Studio report shows the saved strategic direction for a one-answer interview',
       rich.proposals.some(p=>dna.includes(p.proposal)) && await fits());
+    step = 'inspect the saved discovery breakdown';
+    await brief.waitFor();
+    const summary = await brief.textContent();
+    check('Opening a completed interview shows the key takeaways and discovery coverage',
+      /key takeaways/i.test(summary) && /discovery coverage/i.test(summary));
+    const categories = await groups.allTextContents();
+    check('Studio separates the findings into five distinct discovery sections',
+      categories.length === 5 && new Set(categories).size === 5 && categories.every(text => text.trim()));
+    const coverageRows = await groups.evaluateAll(nodes=>nodes.map(node=>({
+      label:node.querySelector('h3').textContent, count:node.querySelector('strong').textContent,
+      value:node.querySelector('[role=meter]')?.getAttribute('aria-valuenow')
+    })));
+    check('The Studio scorecard matches all five topic counts and excludes inapplicable sections',
+      /interview scorecard/i.test(summary) && coverageRows.every(({label,count,value},i)=>{
+        if (!label.includes(['Brand foundations','Audience & positioning','Market & growth','Brand character','Naming direction'][i])) return false;
+        const hit=count.match(/(\d+) of (\d+) topics (\d+)%/);
+        return hit ? Number(value)===Math.round(100*Number(hit[1])/Number(hit[2])) && value===hit[3]
+          : count==='Outside scope' && value==null;
+      }));
+    check('A section quotes saved founder evidence from the selected interview',
+      rich.proposals.some(p=>p.evidence.some(({quote}) =>
+        quote.length && rich.answer.includes(quote) && categories.some(text => text.includes(quote.slice(0,32))))));
+    check('Desktop interview sections fit without horizontal overflow', await briefFits());
     await capture('admin');
     await screen.setViewportSize({width:390,height:844});
-    check('The Studio Brand DNA report fits a mobile viewport',await fits());
+    check('The Studio Brand DNA report fits a mobile viewport',await fits() && await briefFits());
     await capture('admin-mobile');
+    await screen.setViewportSize({width:320,height:568});
+    check('All five discovery sections fit the narrowest phone layout',await fits() && await briefFits());
+    step = 'follow a discovery section to the selected answer';
+    await brief.getByRole('button',{name:/^View answer 1\b/i}).first().click();
+    await section('turn-1').waitFor();
+    check('A discovery citation opens its original answer in the transcript',
+      (await section('turn-1').textContent()).includes(rich.answer) &&
+      await section('turn-1').getAttribute('data-selected') === 'true' && await fits());
+    await tab('Brand DNA','dna');
+    await screen.setViewportSize({width:390,height:844});
     const evidence = await tab('Evidence','evidence');
     check('Studio evidence shows a direct founder quotation',
       rich.proposals.some(p=>p.evidence.some(e=>evidence.includes(e.quote))));
@@ -368,6 +409,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await screen.setViewportSize({width:1440,height:1020});
     await back();
     await open('Morrow',true);
+    check('Switching interviews replaces the previous founder’s findings',
+      await groups.count() === 5 && !/Harbour Oats|ferry commuters/.test(await brief.textContent()));
     const transcript = await tab('Transcript','transcript');
     check('The Studio transcript contains the original audio transcript and typed continuation in order',
       transcript.includes(speech) && transcript.indexOf(speech) < transcript.indexOf(typed) &&
@@ -391,6 +434,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       await screen.locator('.studio-table').getByRole('button',{name:/^Open /}).click();
       await screen.getByRole('heading',{name:'Discovery details'}).waitFor();
       check('The original interview still opens in its existing view', !await root.count());
+      check('A legacy interview never inherits the previous Ava evidence',
+        !/Harbour Oats|ferry commuters|Tidewheel/.test(await screen.locator('body').innerText()));
     }
     step = 'studio logout';
     await screen.getByRole('button',{name:'Sign out',exact:true}).first().click();

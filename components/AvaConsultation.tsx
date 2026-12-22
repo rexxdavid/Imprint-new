@@ -18,8 +18,10 @@ function VoiceMark({pause=false}:{pause?:boolean}) {
   </svg>;
 }
 
-export function AvaWelcome({ resume, busy, notice, onStart, sample, contact }: {
+export function AvaWelcome({ resume, busy, notice, onStart, sample, contact, resumePrevious, switchStart }: {
   sample: boolean;
+  resumePrevious?: () => void;
+  switchStart?: () => void;
   contact: { name:string; email:string; setName:(value:string)=>void; setEmail:(value:string)=>void };
   resume: boolean; busy: boolean; notice: string; onStart: () => void;
 }) {
@@ -63,6 +65,12 @@ export function AvaWelcome({ resume, busy, notice, onStart, sample, contact }: {
             {busy ? "Opening…" : resume ? "Resume with Ava" : "Start with Ava"} <span aria-hidden="true">→</span>
           </button>
         </form>
+        {switchStart && <button className="client-resume-link" type="button" disabled={busy} onClick={switchStart}>
+          {resume ? "Start a new interview" : "Return to your saved interview"} →
+        </button>}
+        {resumePrevious && <button className="client-resume-link" type="button" disabled={busy} onClick={resumePrevious}>
+          Resume your earlier interview →
+        </button>}
         <p className={styles.boundary}>Saved as you go. Return in this browser to resume. You can finish early or take up to two extra minutes.</p>
         {notice && <div className={styles.notice} role="status">{notice}</div>}
       </section>

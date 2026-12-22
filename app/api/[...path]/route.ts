@@ -76,7 +76,10 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
   if (request.method === "POST" && key === "sessions") {
     const body = await readJson(request);
     if (typeof body?.linkCode === "string" && body.linkCode.length > 40) return json({error:"Invalid invitation."},400);
-    if (clientCode.test(clipText(body?.linkCode,40)) && !validClientContact(body?.name,body?.email)) {
+    const publicAva = body?.publicAva === true;
+    if (publicAva && body?.linkCode !== undefined && body.linkCode !== "") return json({error:"Use one interview entry point."},400);
+    if (publicAva && !approvedClientRuntime()) return json({error:"Ava is unavailable right now."},503);
+    if ((publicAva || clientCode.test(clipText(body?.linkCode,40))) && !validClientContact(body?.name,body?.email)) {
       return json({error:"Check your name and email address, or leave them blank."},400);
     }
     const mode = body?.mode === "voice" ? "voice" : "write";
@@ -84,8 +87,10 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
       name: clipText(body?.name, 200),
       email: clipText(body?.email, 200),
       mode,
+      publicAva,
       linkCode: clipText(body?.linkCode, 40),
     }, visitor).catch(error => { if(error instanceof InvitationUnavailable) return "invitation-unavailable" as const; throw error; });
+    if (created === "invitation-unavailable" && publicAva) return json({ error: "Ava is unavailable right now. Please try again later." }, 503);
     if (created === "invitation-unavailable") return json({ error: "This invitation has already been used or is invalid. Resume on the original browser, or ask your IMPRINT consultant for a new link." }, 409);
     if (!created) return json({ error: "Please wait a few minutes and start again." }, 429);
     const headers = new Headers();
