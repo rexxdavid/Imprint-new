@@ -8,7 +8,7 @@ import { json, sha256, type Visitor } from "./http";
 import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
-import { clientBudget, clientProjection, AVA_AUDIO_SCOPE, audioGranted, avaJobs as jobs, eligible, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
+import { clientBudget, clientProjection, AVA_AUDIO_SCOPE, AVA_STREAM_SCOPE, streamExercise, audioGranted, avaJobs as jobs, eligible, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
 import { initialMemory, supervise, retainUnassessed, spokenChoices, ordinarySpeech, acceptSpoken, hasImportantGap, hasMeaningfulAnswer, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeOpening, realtimeTurn, closeConversation } from "./ava-realtime";
 import { readSpellingHeader } from "./ava-spelling";
@@ -35,7 +35,8 @@ export const cleared = () => process.env.IMPRINT_ENABLE_CLIENT_AI === "1" &&
 const voiceAvailable = () => (qaEnabled() || approvedClientRuntime()) && cleared() && Boolean(avaProviderKey("voice"));
 export const consented = ({owner,row}: Snapshot) => owner.semantic_consent &&
   owner.semantic_consent_revision === row.consent_revision;
-const voiceConsented = (s: Snapshot) => consented(s) && audioGranted(s.row.audio, s.row.audit);
+const scopeOf = (s:Snapshot) => streamExercise(s.owner) ? AVA_STREAM_SCOPE : AVA_AUDIO_SCOPE;
+const voiceConsented = (s: Snapshot) => consented(s) && audioGranted(s.row.audio, s.row.audit,scopeOf(s));
 // A follow-up exercise cannot buy the prior greeting again. Bound any
 // individual hardware retry to a single attempt, including failures.
 const remainingSlots = (s: Snapshot) => {
@@ -44,7 +45,7 @@ const remainingSlots = (s: Snapshot) => {
   return check ? (check[1] ? 1 : 2) : 0;
 };
 const followUpCheck = (s: Snapshot) => remainingSlots(s) > 0;
-const micCheck = (s: Snapshot) => followUpCheck(s) || !s.owner.live_ava && /^E441 fictional microphone [a-f0-9-]+$/i.test(s.owner.link_label ?? "");
+const micCheck = (s: Snapshot) => streamExercise(s.owner) || followUpCheck(s) || !s.owner.live_ava && /^E441 fictional microphone [a-f0-9-]+$/i.test(s.owner.link_label ?? "");
 const effectiveMode = (s: Snapshot) => voiceConsented(s) && voiceAvailable() ? s.row.mode : "write";
 // Preparing materials takes no interview time. A null expiry permits intake,
 // but it never authorizes an answer until the session clock starts.
@@ -72,7 +73,7 @@ export async function state(s: Snapshot) {
   const {owner,row} = s;
   const semantic = consented(s);
   const receipts = await store.receiptsFor(owner.id);
-  return { revision:row.revision, mode:effectiveMode(s), voiceCheck:micCheck(s), followUpCheck:followUpCheck(s), checkSlots:remainingSlots(s),
+  return { revision:row.revision, mode:effectiveMode(s), voiceCheck:micCheck(s), streamExercise:streamExercise(owner), followUpCheck:followUpCheck(s), checkSlots:remainingSlots(s),
     semantic, audio:voiceConsented(s), voiceAvailable:voiceAvailable(), busy:row.busy, memory:row.memory,
     spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
 }
@@ -92,7 +93,7 @@ async function preferences(token: string, body: Body) {
       if (typeof semantic !== "boolean" || typeof audio !== "boolean" || typeof prepare !== "boolean" ||
           (!semantic && audio)) return bad("invalid_consent",400);
       if (prepare && micCheck(s)) return bad("materials_closed");
-      if (audio && body.audioScope !== AVA_AUDIO_SCOPE) return bad("audio_consent_required",403);
+      if (audio && body.audioScope !== scopeOf(s)) return bad("audio_consent_required",403);
       if ((semantic && !cleared() && !consented(s)) || (audio && !voiceAvailable())) return bad("provider_disabled",403);
       // Use the existing epoch and invalidation path, including on withdrawal.
       closeConversation(owner.id);
@@ -103,7 +104,7 @@ async function preferences(token: string, body: Body) {
         await store.endReceipt(owner.id,row.lease,"cancelled");
       }
       await store.setGrant(owner.id,semantic ? current.owner.semantic_consent_revision : null,
-        audio,semantic,audio ? AVA_AUDIO_SCOPE : null,prepare);
+        audio,semantic,audio ? scopeOf(s) : null,prepare);
     } else {
       if (row.busy) return bad("busy");
       if (body.mode !== "write" && body.mode !== "voice") return bad("invalid_mode",400);
@@ -128,6 +129,8 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
     if (row.memory.done) return bad("session_closed");
     const finish = body.action === "finish";
     const intro = body.action === "opening";
+    const streaming = voice && streamExercise(owner);
+    if (voice && !intro && streaming !== (body.stream===true)) return bad("audio_consent_required",403);
     if (intro && (!voice || row.memory.turns.length || !row.memory.question)) return bad("opening_closed");
     if (intro && row.attempts) {
       // A client may explicitly restart a failed opening once. Never repeat a delivered
@@ -160,7 +163,7 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
     await store.lease(owner.id,id,voice?"voice":"write");
     const attempt: Attempt = {token,session:owner.id,id,revision:row.revision,voice};
     const lastCheck=micCheck(s) && row.attempts+1 >= (remainingSlots(s)||3);
-    return { attempt, memory:row.memory, finish, softEnd:deadline(row), hardEnd, lastCheck };
+    return { attempt, memory:row.memory, streaming, finish, softEnd:deadline(row), hardEnd, lastCheck };
   });
 }
 
@@ -241,12 +244,66 @@ async function saveMaterials(token: string, visitor: Visitor, revision: unknown,
   });
 }
 
+// The private proxy is HTTP/1.1. One open response carries events back to the
+// browser. Ordered finite POSTs feed that answer's one authenticated socket.
+// No frame can create a reservation or select a different provider.
+function microphone(a:Attempt, signal:AbortSignal, cancel:AbortController, expires:number) {
+  let sequence=0, total=0, ended=false, wake:(()=>void)|undefined;
+  const queue:Buffer[]=[];
+  const started=Date.now();
+  let watchdog=setTimeout(()=>cancel.abort(),6000);
+  function close() {
+    ended=true;
+    clearTimeout(watchdog);
+    for (const b of queue.splice(0)) b.fill(0);
+    wake?.();
+    wake=undefined;
+  }
+  signal.addEventListener("abort",close,{once:true});
+  return {
+    id:a.id, revision:a.revision, close,
+    push(seq:number,data:Buffer) {
+      if (ended) { data.fill(0); return false; }
+      const now=Date.now();
+      if (signal.aborted || now>=expires || now-started>31000 || seq!==sequence ||
+          data.length<960 || data.length%480 || total+data.length>1200000 || queue.length>=80 ||
+          total+data.length > (now-started+8000)*48) {
+        data.fill(0); cancel.abort(); return bad("invalid_frame",409);
+      }
+      sequence++;
+      total+=data.length;
+      queue.push(data);
+      clearTimeout(watchdog);
+      watchdog=setTimeout(()=>cancel.abort(),5000);
+      wake?.();
+      wake=undefined;
+      return true;
+    },
+    async *read() {
+      while (!ended) {
+        if (!queue.length) await new Promise<void>(resolve=>{wake=resolve;});
+        if (ended) break;
+        const b=queue.shift()!;
+        try {
+          if (Date.now()>=expires) return bad("time_limit");
+          await recheck(a);
+          if (!ended && !signal.aborted) yield b;
+        } finally { b.fill(0); }
+      }
+      signal.throwIfAborted();
+    }
+  };
+}
+const feeds=new Map<string,ReturnType<typeof microphone>>();
+
 export async function handleAva(request:Request, token:string, visitor:Visitor, voice:boolean, material=false) {
   // Use server receipt time, never a client timestamp. An audio request that
   // arrived in time remains eligible while its bytes and transcription arrive.
   const submittedAt = Date.now();
   try {
     if (!qaEnabled() && !approvedClientRuntime()) return bad("unavailable",404);
+    const frame = request.headers.get("x-ava-stream");
+    if (frame!==null && (!voice || !qaEnabled())) return bad("unavailable",404);
     if (!voice && request.headers.has("x-ava-terms")) return bad("invalid_spelling",400);
     if (request.method==="GET" && !voice && !material) {
       // Read the epoch, lease, transcript and receipts at one consistent revision.
@@ -281,8 +338,23 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       const version = request.headers.get("x-ava-revision");
       if (!version || !/^\d+$/.test(version)) return bad("revision",400);
       body = {action:"answer",revision:Number(version),id:request.headers.get("x-ava-id")};
-      audio = await bounded(request,1200000);
-      if (audio.length<12000 || audio.length%2) return bad("audio_length",400);
+      if (streamExercise(s.owner) !== (frame!==null)) return bad("audio_consent_required",403);
+      if (frame!==null) {
+        if (frame!=="open") {
+          if (!/^(0|[1-9][0-9]{0,3})$/.test(frame) || request.headers.has("x-ava-terms")) return bad("invalid_frame",400);
+          const entry=feeds.get(s.owner.id);
+          if (!entry || entry.id!==body.id || entry.revision!==body.revision ||
+              s.row.lease!==entry.id || s.row.revision!==entry.revision || !s.row.busy ||
+              effectiveMode(s)!=="voice") return bad("stale_revision");
+          const bytes=await bounded(request,48000);
+          return json({listening:entry.push(Number(frame),bytes)});
+        }
+        if (request.body && (await bounded(request,1)).length) return bad("invalid_frame",400);
+        body.stream=true;
+      } else {
+        audio = await bounded(request,1200000);
+        if (audio.length<12000 || audio.length%2) return bad("audio_length",400);
+      }
       const names = readSpellingHeader(request.headers.get("x-ava-terms"));
       if (names === null) return bad("invalid_spelling",400);
       if (names.length) recognitionTerms = names;
@@ -300,7 +372,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       }
       if (body.action === "opening") {
         if (Object.keys(body).some(k => !["action","revision","id"].includes(k))) return bad("invalid_opening",400);
-        const {attempt:a,memory,hardEnd} = await reserve(token,body,true,visitor,submittedAt);
+        const {attempt:a,memory,hardEnd,streaming} = await reserve(token,body,true,visitor,submittedAt);
         const cancel = new AbortController();
         const signal = AbortSignal.any([request.signal,cancel.signal,AbortSignal.timeout(75000)]);
         jobs.set(a.session,cancel);
@@ -316,7 +388,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           };
           await gate();
           closeConversation(a.session);
-          const result = await realtimeOpening(script,signal,gate,{session:a.session,revision:a.revision});
+          const result = await realtimeOpening(script,signal,gate,{session:a.session,revision:a.revision,streaming});
           usage.push(result.usage);
           await gate();
           if (!result.usage.matchedScript || !result.pcm) return bad("speech_drift",502);
@@ -339,11 +411,12 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           body.text.length>MAX_AVA_ANSWER) return bad("invalid_answer",400);
     }
 
-    const {attempt:a,memory,finish,softEnd,hardEnd,lastCheck} = await reserve(token,body,voice,visitor,submittedAt);
+    const {attempt:a,memory,finish,softEnd,hardEnd,lastCheck,streaming} = await reserve(token,body,voice,visitor,submittedAt);
     const cancel = new AbortController();
     const signal = AbortSignal.any([request.signal,cancel.signal,AbortSignal.timeout(75000)]);
     jobs.set(a.session,cancel);
     const usage:unknown[] = [];
+    const feed=streaming ? microphone(a,signal,cancel,hardEnd) : undefined;
     const execute = async (send:(data:Body)=>void) => {
       let next:AvaMemory | undefined;
       let reply:string|undefined;
@@ -372,13 +445,24 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           await recheck(a);
           return next.question || "Thank you for sharing this with me. Your draft is ready to review together.";
         };
-        if (audio) {
+        if (audio || feed) {
           await recheck(a);
           const options = Date.now()<softEnd-wrapWindow ? spokenChoices(memory) : [];
-          const result = await realtimeTurn({audio,signal,recognitionTerms,endAfterReply:lastCheck,
-            binding: {session:a.session,revision:a.revision},
+          if (feed) {
+            feeds.set(a.session,feed);
+            send({type:"ready"});
+          }
+          const result = await realtimeTurn({audio:feed ? feed.read() : audio!,signal,recognitionTerms,endAfterReply:lastCheck,
+            binding: {session:a.session,revision:a.revision,streaming},
+            onDetection:feed ? state=>{
+              if (state==="stopped") feed.close();
+              send({type:state});
+            } : undefined,
             direct: options.length ? {questions:options.map(q=>q.question),allow:t=>ordinarySpeech(memory,t)} : undefined,
-            beforeTransfer: async () => { await recheck(a); signal.throwIfAborted(); },
+            beforeTransfer: async () => {
+              await recheck(a); signal.throwIfAborted();
+              if (streaming && Date.now()>=hardEnd) return bad("time_limit");
+            },
             onDelivered: lastCheck || request.headers.get("x-ava-local")!=="1" ? undefined : async () => {
               const checked = await recheck(a);
               if (!signal.aborted && effectiveMode(checked)==="voice" && checked.row.voice_attempts<12 &&
@@ -432,6 +516,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
         await settle(a,usage,problem.code).catch(()=>undefined);
         throw problem;
       } finally {
+        if (feed && feeds.get(a.session)===feed) feeds.delete(a.session);
         cancel.abort();
         if (jobs.get(a.session)===cancel) jobs.delete(a.session);
       }

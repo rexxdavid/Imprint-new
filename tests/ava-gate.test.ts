@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { approvedClientRuntime, avaProviderKey } from "../src/lib/ava-runtime";
-import { validClientContact, clientCode, clientIdentity, withinClientLimit, AVA_AUDIO_SCOPE, audioGranted, qaEnabled } from "../src/lib/ava-gate";
+import { validClientContact, clientCode, clientIdentity, withinClientLimit, AVA_STREAM_SCOPE, AVA_AUDIO_SCOPE, audioGranted, qaEnabled } from "../src/lib/ava-gate";
 
 const db = "postgresql://fake:synthetic@imprint-qa-db:5432/imprint_qa";
 const approved = {
@@ -121,4 +121,14 @@ test("contact details remain optional and malformed requests fail before an invi
     assert.equal(validClientContact("Name",bad),false);
   }
   for (const bad of ["x".repeat(201), "two\nlines", false, []]) assert.equal(validClientContact(bad,""),false);
+});
+
+test("continuous QA audio requires the exact newest grant and cannot grant standard audio",()=>{
+  const event={semantic:true,audio:true,audioScope:AVA_STREAM_SCOPE};
+  const prior={...event,audioScope:AVA_AUDIO_SCOPE};
+  assert.equal(audioGranted(true,[event]),false);
+  assert.equal(audioGranted(true,[prior],AVA_STREAM_SCOPE),false);
+  assert.equal(audioGranted(true,[prior,event],AVA_STREAM_SCOPE),true);
+  assert.equal(audioGranted(true,[event,prior],AVA_STREAM_SCOPE),false);
+  assert.equal(audioGranted(true,[event,{...event,audio:false}],AVA_STREAM_SCOPE),false);
 });

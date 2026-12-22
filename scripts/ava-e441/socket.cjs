@@ -44,7 +44,9 @@ globalThis.WebSocket = class SyntheticSocket {
     if (this.phase === 'configure' && event.type === 'session.update') {
       const { audio, output_modalities, max_output_tokens } = event.session;
       const pcm = fmt => fmt?.type === 'audio/pcm' && fmt.rate === 24000;
-      if (audio.input.turn_detection !== null || audio.input.transcription !== null ||
+      const vad=audio.input.turn_detection;
+      this.streaming=vad?.type==='semantic_vad' && vad.eagerness==='high' && vad.create_response===false && vad.interrupt_response===false;
+      if ((!this.streaming && vad!==null) || audio.input.transcription !== null ||
           !pcm(audio.input.format) || !pcm(audio.output.format) || audio.output.voice !== 'marin' ||
           output_modalities?.[0] !== 'audio' || max_output_tokens !== 384) {
         throw new Error('Invalid acceptance session configuration');
@@ -59,9 +61,19 @@ globalThis.WebSocket = class SyntheticSocket {
       if (!pcm.length || pcm.length % 2 || this.bytes > 1200000 || pcm.toString('base64') !== event.audio) {
         throw new Error('Invalid acceptance audio frame');
       }
+      if (this.streaming && this.bytes===38400) {
+        this.item_id='vad-'+randomUUID();
+        this.emit('input_audio_buffer.speech_started',{item_id:this.item_id});
+      }
+      if (this.streaming && this.bytes===67200) {
+        this.phase='supervise';
+        this.emit('input_audio_buffer.speech_stopped',{item_id:this.item_id});
+        this.emit('input_audio_buffer.committed',{item_id:this.item_id});
+      }
       return;
     }
-    if (this.phase === 'upload' && event.type === 'input_audio_buffer.commit' && this.bytes >= 4800) {
+    if (this.streaming && event.type==='input_audio_buffer.clear') return this.emit('input_audio_buffer.cleared',{});
+    if (!this.streaming && this.phase === 'upload' && event.type === 'input_audio_buffer.commit' && this.bytes >= 4800) {
       const item_id = 'fixture-' + randomUUID();
       this.phase = 'supervise';
       this.emit('input_audio_buffer.committed', { item_id });
