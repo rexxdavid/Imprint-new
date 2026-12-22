@@ -85,7 +85,8 @@ export class AvaSupervisorError extends Error {
 }
 
 class FormatError extends Error {
-  constructor(readonly reason: NonNullable<AvaUsage["formatIssue"]>) { super("invalid_assessment"); }
+  readonly reason: NonNullable<AvaUsage["formatIssue"]>;
+  constructor(reason: NonNullable<AvaUsage["formatIssue"]>) { super("invalid_assessment"); this.reason=reason; }
 }
 type Notes = ReturnType<typeof materialEvidence>;
 const actions = {
