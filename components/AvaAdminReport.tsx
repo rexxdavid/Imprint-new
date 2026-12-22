@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { AvaCoverage, AvaEvidence } from "../src/lib/ava-supervisor";
-import { activity, avaSummary, briefReadiness, fieldName, money, readingLabel, supportedQuote, type AvaReport } from "../src/lib/ava-report";
+import { activity, discoveryReach, avaSummary, briefReadiness, fieldName, money, readingLabel, supportedQuote, type AvaReport } from "../src/lib/ava-report";
 import s from "./ava-report.module.css";
 
 type Props = {
@@ -25,7 +25,10 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
   const target=useRef<HTMLElement>(null);
   const {memory:m,receipts}=report, {dna,materials}=m;
   const summary=avaSummary(m), meter=activity(receipts), readiness=briefReadiness(m);
-  const needs=m.coverage.filter(gap);
+  const reach=discoveryReach(m);
+  const intake=(r:AvaCoverage)=>reach.intakeNaming && r.field==="naming";
+  const open=(r:AvaCoverage)=>!intake(r) && !reach.conditional.has(r.field) && gap(r);
+  const needs=m.coverage.filter(open);
   const voiceChecks=m.voiceChecks??[];
   const unresolved=voiceChecks.filter(v=>v.status==="pending" || v.status==="unresolved");
   const withheld = m.coverage.filter(row=>row.status==="declined");
@@ -45,9 +48,17 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
       <button type="button" className={s.line} onClick={()=>navigate("Transcript",e.turn)}>View answer {e.turn}</button>
     </div>;
   }
+  const supplement = !!m.topUp?.length && <section className={s.section} data-testid="ava-report-topup">
+    <h2>Details added after the interview</h2>
+    <p>Review these notes alongside the original answers before revising the draft. The score reflects the interview alone.</p>
+    <div className={s.grid}>{m.topUp.map(item=><article key={item.field} className={s.entry}>
+      <header><h3>{fieldName(item.field)}</h3><span className={s.flag}>For review</span></header>
+      <p>{item.question}</p><blockquote style={{overflowWrap:"anywhere",whiteSpace:"pre-wrap"}}>{item.answer}</blockquote>
+    </article>)}</div>
+  </section>;
   function entry(row:AvaCoverage) {
     return <article key={row.field} className={s.entry}>
-      <header><h3>{fieldName(row.field)}</h3><span className={gap(row)?s.flag:s.tag}>{readingLabel(row.status)}</span></header>
+      <header><h3>{fieldName(row.field)}</h3><span className={open(row)?s.flag:s.tag}>{intake(row)?"Requested at intake":reach.conditional.has(row.field)?"Only if naming is requested":row.status==="missing" && reach.invited.has(row.field)?"Asked, no recorded detail":readingLabel(row.status)}</span></header>
       {row.status==="declined"?<p>Respect this boundary. No follow-up.</p>:row.evidence.map(quote)}
     </article>;
   }
@@ -59,7 +70,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
     ["all","All fields"],["facts","Confirmed and corrected"],["planned","Plans"],["assumption","Assumptions"],
     ["research","Research"],["open","Needs review"],["declined","Declined"],["not_applicable","Outside scope"],
   ];
-  const rows=m.coverage.filter(r=>filter==="all" || (filter==="open"?gap(r):filter==="facts"?["confirmed","corrected"].includes(r.status):r.status===filter));
+  const rows=m.coverage.filter(r=>filter==="all" || (filter==="open"?open(r):filter==="facts"?["confirmed","corrected"].includes(r.status):r.status===filter));
   const assets=materials?[...materials.assets,...materials.uploads]:[];
   const review = voiceChecks.length>0 && <section className={s.section}><h2>Voice clarifications</h2>
     {voiceChecks.map(v=><article key={v.turn} className={s.entry}>
@@ -108,18 +119,28 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
           <p>{readiness.confirmed} confirmed · {readiness.plans.length} planned · {readiness.gaps.length} without enough evidence</p>
           {readiness.gaps.length>0 && <p><b>Missing support</b> · {readiness.gaps.join(", ")}</p>}
           {readiness.plans.length>0 && <p><b>Planned</b> · {readiness.plans.join(", ")}</p>}
+          {m.startingFromScratch && <p><b>Starting brief</b> · The client initially requested help finding a name. Check for later decisions.</p>}
+          <p data-testid="ava-reach"><b>{reach.explored} of {reach.total} topics explored</b> through questions or details the founder volunteered.</p>
+          {!!reach.conditional.size && <details><summary>Only if a new name is needed</summary>
+            <p>{[...reach.conditional].map(fieldName).join(" · ")}</p>
+          </details>}
+          {!!reach.untouched.length && <details><summary>Topics not explored</summary>
+            <p>{reach.untouched.map(fieldName).join(" · ")}</p>
+          </details>}
           <details><summary>How the score works</summary>
+            <p>Asking a question counts as exploring the topic. Only evidence earns credit toward readiness.</p>
             <p>Nine essentials count equally. We check the brand, offer, audience, need, difference, launch, price, channels and one sign of brand character. A confirmed or corrected answer with a matching quote earns full credit. A documented plan earns half. Missing, declined or conflicting details earn none. Respect skipped topics. A strategist still reviews the brief.</p>
           </details>
         </div>
       </section>
-      <DiscoveryBrief onGo={turn=>navigate("Transcript",turn)} rows={m.coverage.map(row=>{
+      {supplement}
+      <DiscoveryBrief onGo={turn=>navigate("Transcript",turn)} rows={m.coverage.filter(r=>!reach.conditional.has(r.field)).map(row=>{
         const quotes=row.status==="declined"?[]:row.evidence.filter(e=>supportedQuote(m,e.turn,e.quote) &&
           !m.turns.find(t=>t.id===e.turn)?.reviewRequired).map(e=>({...e,stamp:time(m.turns.find(t=>t.id===e.turn)?.timestamp)}));
         const finding=dna?.proposals.find(p=>p.fields.includes(row.field) && p.evidence.length>0 &&
           p.evidence.every(e=>supportedQuote(m,e.turn,e.quote)) &&
           p.evidence.some(e=>quotes.some(q=>q.turn===e.turn && q.quote===e.quote)))?.proposal;
-        return {area:row.area,title:fieldName(row.field),status:row.status,quotes,finding};
+        return {area:row.area,title:fieldName(row.field),status:row.status,quotes,finding,fromIntake:intake(row),unexplored:reach.untouched.includes(row.field),invited:reach.invited.has(row.field)};
       })}/>
       <div className={s.intro}><div><h2>Brand DNA</h2>
         <p>{dna?"Proposed directions for consultant review. Each one links to the founder’s words.":"The draft will appear when the consultation ends. Evidence is available as answers arrive."}</p></div></div>
@@ -150,6 +171,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
 
     {page==="Evidence" && <div data-testid="ava-report-evidence" className={s.section}>
       <h2>Discovery evidence</h2><p>Several fields can belong to one discovery area. An answer can support more than one field.</p>
+      {supplement}
       <label className={s.filter}>Show <select value={filter} onChange={e=>setFilter(e.target.value)}>{filters.map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
       <div className={s.grid}>{rows.map(entry)}</div>{!rows.length&&<p className={s.empty}>No entries in this group.</p>}
       {review}
@@ -166,6 +188,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
         {t.reviewRequired&&<p>Transcript only · review this answer before using it in the brief.</p>}
         {t.mode==="voice"&&<p>Spoken reply &nbsp;·&nbsp; {report.spoken[t.id]||"No verified reply saved"}</p>}
       </article>)}
+      {supplement}
       {!m.done&&m.question&&<div className={s.entry}><small>AWAITING AN ANSWER</small><h3>{m.question}</h3></div>}
     </div>}
 
@@ -228,7 +251,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
 }
 
 type BriefRow = {
-  area:number; title:string; status:string; finding?:string;
+  area:number; title:string; status:string; finding?:string; unexplored?:boolean; invited?:boolean; fromIntake?:boolean;
   quotes:(AvaEvidence & {stamp?:string})[];
 };
 const themes = [
@@ -262,15 +285,15 @@ export function DiscoveryBrief({rows,onGo,legacy=false}:{
     const count=covered.size;
     const partial=legacy ? [] : fields.filter(r=>r.status==="partial" && r.quotes.length>0);
     const started=new Set(partial.filter(r=>!covered.has(r.area)).map(r=>r.area)).size;
-    const open=fields.filter(r=>!backed(r)&&r.status!=="declined");
+    const open=fields.filter(r=>!backed(r)&&!r.fromIntake&&r.status!=="declined");
     const skipped=fields.filter(r=>r.status==="declined");
     const percent=total?Math.round(100*count/total):0;
     return {...theme,fields,total,supported,count,percent,open,skipped,partial,started};
   });
   const tally=groups.reduce((n,g)=>n+g.count,0), scope=groups.reduce((n,g)=>n+g.total,0);
   const conflict=rows.filter(r=>r.status==="contradiction");
-  const priority=(r:BriefRow)=>([6,7,8,1,2].includes(r.area)?4:r.area===9?0:1)+(r.status==="partial"?2:0);
-  const next=groups.flatMap(g=>g.open).sort((a,b)=>priority(b)-priority(a))[0];
+  const priority=(r:BriefRow)=>(r.unexplored?8:0)+([6,7,8,1,2].includes(r.area)?4:r.area===9?0:1)+(r.status==="partial"?2:0);
+  const next=groups.flatMap(g=>g.open).filter(r=>legacy || !["unknown","research"].includes(r.status)).sort((a,b)=>priority(b)-priority(a))[0];
   const picks:BriefRow[]=[];
   for(const group of groups){
     const pick=group.supported.find(r=>!picks.some(p=>p.quotes[0].quote===r.quotes[0].quote));
@@ -311,7 +334,7 @@ export function DiscoveryBrief({rows,onGo,legacy=false}:{
           </g>)}
         </svg>
         {groups.map((g,i)=><button type="button" className="brief-key" key={i} onClick={()=>jump(i)}>
-          <span>0{i+1}</span><span>{g.title}{g.started>0 && <small style={{display:"block"}}>{g.started} partial</small>}</span><b>{g.total?g.percent+"%":"Out of scope"}</b>
+          <span>0{i+1}</span><span style={{color:"inherit",fontWeight:"inherit"}}>{g.title}{g.started>0 && <small style={{display:"block"}}>{g.started} partial</small>}</span><b>{g.total?g.percent+"%":"Out of scope"}</b>
         </button>)}
       </div>
     </div>
@@ -342,10 +365,11 @@ export function DiscoveryBrief({rows,onGo,legacy=false}:{
         {g.partial.length>0 &&
           <p className="brief-fields"><b>Partial evidence</b> {g.partial.map(r=>r.title).join(" · ")}. Needs clarification.</p>}
         {!legacy && g.open.some(r=>r.area===9) && <p className="brief-fields">Competitor research is optional. It counts toward coverage, but Ava can draft the brand direction without it.</p>}
+        {g.fields.some(r=>r.fromIntake) && <p className="brief-fields"><b>Requested at intake</b> Help finding a name. The selection carries no evidence points.</p>}
         {g.supported.length>0&&<p className="brief-fields"><b>Covered</b> {g.supported.map(r=>r.title+(r.status==="planned"?" (planned)":r.status==="corrected"?" (corrected)":"")).join(" · ")}</p>}
         {excerpts.slice(0,2).map(cite)}
         {excerpts.length>2&&<details><summary>See {excerpts.length-2} more {excerpts.length===3?"excerpt":"excerpts"}</summary>{excerpts.slice(2).map(cite)}</details>}
-        {!!g.open.length && <p className="brief-fields"><b>Still open</b> {g.open.map(r=>r.title+(r.status==="missing"?"":" ("+(["confirmed","planned","corrected","founder_note"].includes(r.status)?"check source":readingLabel(r.status))+")")).join(" · ")}</p>}
+        {!!g.open.length && <p className="brief-fields"><b>Still open</b> {g.open.map(r=>r.title+(r.status==="missing"?(r.invited?" (asked)":r.unexplored?" (not explored)":""):" ("+(["confirmed","planned","corrected","founder_note"].includes(r.status)?"check source":readingLabel(r.status))+")")).join(" · ")}</p>}
         {!!g.skipped.length && <p className="brief-fields"><b>Declined · leave out</b> {g.skipped.map(r=>r.title).join(" · ")}</p>}
       </section>;
     })}

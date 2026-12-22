@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activity, avaSummary, briefReadiness, studioSummary, reportText, supportedQuote, type AvaReport, type AvaReceipt } from "../src/lib/ava-report";
+import { activity, discoveryReach, avaSummary, briefReadiness, studioSummary, reportText, supportedQuote, type AvaReport, type AvaReceipt } from "../src/lib/ava-report";
 
 import { confirmSpellings, spellingReview } from "../src/lib/ava-supervisor";
 
@@ -118,4 +118,61 @@ test("Spelling check ignores refusals, ordinary replies, duplicates and unsuppor
   assert.deepEqual(spellingReview(m).map(s=>s.heard),["Èkó","Lagos","Ilorin","Ibadan","Kano"]);
   m.turns[0].reviewRequired=true;
   assert.deepEqual(spellingReview(m),[]);
+});
+
+test("Studio distinguishes an unanswered invitation from a skipped, volunteered or untouched topic without adding readiness",()=>{
+  const m=structuredClone(report.memory);
+  m.turns[0].focus="need";
+  m.coverage.push({field:"need",area:7,status:"missing",evidence:[]},
+    {field:"values",area:11,status:"missing",evidence:[]},
+    {field:"personality",area:12,status:"unknown",evidence:[]});
+  const before=briefReadiness(m);
+  const reach=discoveryReach(m);
+  assert.equal(reach.total,6);
+  assert.equal(reach.explored,5);
+  assert.deepEqual(reach.untouched,["values"]);
+  assert.ok(reach.invited.has("need"));
+  const txt=reportText({...report,memory:m});
+  assert.match(txt,/5 of 6 topics explored/);
+  assert.match(txt,/Asked, no recorded detail/);
+  assert.match(txt,/Not explored · What the brand stands for/);
+  assert.deepEqual(briefReadiness(m),before);
+});
+
+test("supplementary answers appear separately in Studio exports and never change the original score",()=>{
+  const memory=structuredClone(report.memory);
+  memory.topUp=[{field:"values",question:"What matters most?",answer:"Repairing what we sell."}];
+  const txt=reportText({...report,memory});
+  assert.match(txt,/AFTER THE INTERVIEW · FOUNDER NOTES/);
+  assert.match(txt,/What matters most[?]/);
+  assert.equal(txt.split("Repairing what we sell.").length,2);
+  assert.deepEqual(briefReadiness(memory),briefReadiness(report.memory));
+  assert.deepEqual(memory.turns,report.memory.turns);
+});
+
+test("a missing naming decision is a gap, while its five follow-ups depend on the brief",()=>{
+  const m=structuredClone(report.memory);
+  const naming=m.coverage.find(r=>r.field==="naming")!;
+  naming.status="missing";
+  naming.area=15;
+  const fields=["ideas","admired","roots","style","limits"];
+  fields.forEach((field,i)=>m.coverage.push({field,area:i+16,status:"missing",evidence:[]}));
+  const reach=discoveryReach(m);
+  assert.deepEqual(reach.untouched,["naming"]);
+  assert.deepEqual([...reach.conditional],fields);
+  assert.equal(reach.total,4);
+  const scratch={...m,startingFromScratch:true};
+  const withName=discoveryReach(scratch);
+  assert.equal(withName.total,9);
+  assert.equal(withName.explored,4);
+  assert.equal(withName.invited.has("naming"),false);
+  assert.deepEqual(withName.untouched,fields);
+  assert.deepEqual(briefReadiness(scratch),briefReadiness(m));
+  assert.match(reportText({...report,memory:scratch}),/New name requested at intake/);
+  assert.match(reportText({...report,memory:m}),/Only if a new name is needed/);
+  naming.status="confirmed";
+  m.turns[1].answer="We need a new name.";
+  naming.evidence=[{turn:2,quote:m.turns[1].answer}];
+  assert.deepEqual(discoveryReach(m).untouched,fields);
+  assert.equal(discoveryReach(m).total,9);
 });

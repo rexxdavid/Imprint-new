@@ -211,9 +211,20 @@ test("public Ava creates one private resume credential, spends nothing before co
     assert.equal(grant.status,200);
     const {state}=await grant.json();
     assert.equal(state.liveInterview,true);
-    assert.equal(state.hardEndsAt,null);
+    assert.ok(Math.abs(Date.parse(state.expiresAt)-Date.now()-300_000)<5000);
+    assert.equal(Date.parse(state.hardEndsAt)-Date.parse(state.expiresAt),120_000);
+    // At seven minutes no new live answer may spend, even on a fresh revision.
     await sql(`update discovery_assessment_groups set payload=payload ||
-      jsonb_build_object('attempts',23,'voice_attempts',16,'expires_at',now()-interval '2 hours')
+      jsonb_build_object('expires_at',now()-interval '121 seconds')
+      where session_id=$1 and evidence_key='ava:v1:state' and group_no=1`,[view.id]);
+    const late=await post({action:"answer",text:"We make hats",revision:state.revision,
+      id:"11111111-2222-4333-8444-555555555557"},token);
+    assert.equal(late.status,409);
+    assert.equal((await late.json()).error,"time_limit");
+    assert.equal(calls.length,1);
+    // Minute six is available with unanswered topics, beyond QA test caps.
+    await sql(`update discovery_assessment_groups set payload=payload ||
+      jsonb_build_object('attempts',23,'voice_attempts',16,'expires_at',now()-interval '1 minute')
       where session_id=$1 and evidence_key='ava:v1:state' and group_no=1`,[view.id]);
     // The only denial should come from the finite provider key after a receipt.
     remaining=0.01;
