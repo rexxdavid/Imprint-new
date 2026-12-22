@@ -67,6 +67,7 @@ type Session = {
   audio: boolean;
   voiceAvailable: boolean;
   voiceCheck?: boolean;
+  streamExercise?: boolean;
   followUpCheck?: boolean;
   checkSlots?: number;
   expiresAt: string | null;
@@ -77,7 +78,7 @@ type Session = {
   receipts: { mode: string; outcome: string }[];
 };
 type Intent =
-  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-azure-mai-v2"; prepare?: true }
+  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-azure-mai-v2" | "openrouter-azure-mai-continuous-qa-v1"; prepare?: true }
   | { action: "begin" }
   | { action: "mode"; mode: AvaMode }
   | { action: "materials"; context: AvaMaterialContext; uploads: Upload[] }
@@ -88,7 +89,7 @@ const phaseLabels = { idle: "Ready", listening: "Listening", thinking: "Thinking
 const limit = 1200;
 const answerAttempts = (s: Session) => s.receipts.filter(r => ["opening", "voice", "write"].includes(r.mode)).length;
 const checkOver = (s: Session) => !!s.voiceCheck && (s.receipts.length >= (s.checkSlots || (s.followUpCheck ? 2 : 3))
-  || s.receipts.some(r => r.outcome !== "complete"));
+  || s.receipts.some(r => r.outcome !== "complete" && !(s.streamExercise && r.outcome==="listening_cancelled")));
 const voiceLimit = (s: Session) => checkOver(s) ||
   s.receipts.filter(r => r.mode === "voice" || r.mode === "opening").length >= 12;
 const needsGreeting = (s: Session) => !s.followUpCheck && !s.memory.turns.length &&
@@ -287,7 +288,7 @@ function Consent({ session, voice, disabled, save, close }: {
     if (audio && !session.audio && (!voice || !allowVoice || deadline(session) <= Date.now())) return;
     save({
       action: "consent", semantic, audio: semantic && audio,
-      audioScope: semantic && audio ? "openrouter-azure-mai-v2" : undefined,
+      audioScope: semantic && audio ? (session.streamExercise ? "openrouter-azure-mai-continuous-qa-v1" : "openrouter-azure-mai-v2") : undefined,
       prepare: prepare || (session.semantic && !session.expiresAt) ? true : undefined,
     }, prepare);
   }
@@ -296,12 +297,12 @@ function Consent({ session, voice, disabled, save, close }: {
   if (voice && session.semantic && !session.audio) return (
     <section className={styles.permission} aria-labelledby="voice-title">
       <h1 id="voice-title">Speak with Ava</h1>
-      <p id="voice-terms">Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
-      <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers. Each spoken answer is limited to {AUDIO_LIMIT_SECONDS} seconds. You can pause or switch to text anytime.</p>
+      <p id="voice-terms">{session.streamExercise && <>This private test streams your microphone continuously during each listening window, including pauses and while Ava speaks. Background voices may be captured. Use headphones and a quiet room. </>}Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
+      <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} {session.streamExercise ? "Start once for a greeting and two listening windows. Each lasts up to 25 seconds including playback and pauses. Pausing or typing stops the mic and uses the current window." : "Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers."} {!session.streamExercise && <>Each spoken answer is limited to {AUDIO_LIMIT_SECONDS} seconds. You can pause or switch to text anytime.</>}</p>
       <small>Turn voice off anytime in Privacy. You can always use text.</small>
       <div className={styles.choices}>
         <button className={styles.primary} data-testid="ava-audio-consent" aria-describedby="voice-terms"
-          disabled={disabled || !allowVoice} onClick={() => submit(true)}>Enable voice</button>
+          disabled={disabled || !allowVoice} onClick={() => submit(true)}>{session.streamExercise ? "Enable continuous voice" : "Enable voice"}</button>
         <button disabled={disabled} onClick={close}>Cancel</button>
       </div>
     </section>
@@ -574,7 +575,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     setOpening(false);
     recorder.current?.cancel();
     recorder.current = null;
-    if (refresh && submittingAudio) void sync();
+    if (refresh && (submittingAudio || session?.streamExercise)) void sync();
   }
 
   function mode(next: AvaMode) {
@@ -584,7 +585,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     setNotice("");
     if (next === "write") setTyping(true);
     if (next === "voice" && !session.audio) setPanel("voice");
-    else if (next !== session.mode) void sync({ action: "mode", mode: next }, session.revision, false, submittingAudio);
+    else if (next !== session.mode) void sync({ action: "mode", mode: next }, session.revision, false, submittingAudio || !!session.streamExercise);
     else setTyping(next === "write");
   }
 
@@ -645,18 +646,19 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     setNotice("");
     const audio: AvaAudio<Session> = new AvaAudio<Session>({
       onLevel: value => { if (recorder.current === audio) level.current = value; },
+      onWindow: remaining => { if (recorder.current === audio) setRecordUntil(Date.now()+remaining); },
       onPhase: next => {
         if (recorder.current !== audio) return;
         setOpening(false);
         audioInFlight.current = next === "thinking" || next === "speaking";
-        if (next !== "idle") setLocalCapture(next==="listening" && played);
+        if (next !== "idle") setLocalCapture(!current.streamExercise && next==="listening" && played);
         setAudioPhase(next);
         if (next === "listening") {
           setNow(Date.now());
-          setRecordUntil(Date.now() + AUDIO_LIMIT_SECONDS * 1000);
+          if (!current.streamExercise) setRecordUntil(Date.now() + AUDIO_LIMIT_SECONDS * 1000);
         }
         if (next === "speaking") played = true;
-        if (next === "idle") { setHeard(""); setReply(""); afterPlayback(audio); }
+        if (next === "idle") { setHeard(""); setReply(""); if (current.streamExercise) pauseAuto(); else afterPlayback(audio); }
       },
       onEvent: event => {
         if (recorder.current !== audio) return;
@@ -679,6 +681,10 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     }, playback);
     recorder.current = audio;
     void audio.start({ token, greeting, revision: current.revision, consent: true,
+      stream: current.streamExercise ? s => {
+        const next = s as Session;
+        return next.streamExercise && voiceOpen(next) ? next.revision : null;
+      } : undefined,
       spelling: spellingHeader(spellings, shareSpellings) });
   }
 
@@ -737,6 +743,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
         <button data-testid="ava-stop" onClick={() => stop()}>
           Pause conversation
         </button>
+        {session?.streamExercise && handsFree && !opening && <small>Continuous microphone on</small>}
         {recording && secondsLeft <= 5 && <small>{secondsLeft}s left</small>}
       </div>
   );
@@ -925,6 +932,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                       )}
                       {!capped && !attemptsUsed && !expired && (
                         <p id="ava-conversation">{opening ? "Waiting for microphone permission…"
+                          : session.streamExercise ? handsFree ? "Speak naturally. Pause to turn off the microphone." : "Ava will listen while she speaks, including pauses."
                           : recording ? "Take your time. I’ll respond when you pause."
                           : continuing ? "I’ll listen again in a moment."
                           : audioPhase === "thinking" ? "I’m thinking…" : activeAudio ? "Your microphone is off while I speak."

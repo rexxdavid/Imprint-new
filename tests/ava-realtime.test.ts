@@ -784,3 +784,56 @@ for (const revision of [1,2]) test("verified greeting connection only resumes at
   closeConversation(session);
   assert.equal(f.closed(),true);
 });
+
+for (const safe of [true,false]) test("streamed speech starts one response before MAI and gates playback, ordinary="+safe,async t=>{
+  const f=fixture(t);
+  const real=globalThis.fetch;
+  let release!:()=>void;
+  const wait=new Promise<void>(resolve=>release=resolve);
+  globalThis.fetch=async (url,init)=>{
+    if (init?.method==="POST") await wait;
+    return real(url,init);
+  };
+  const states:string[]=[];
+  const input=async function*(){yield pcm;};
+  const result=f.start({audio:input(),binding:{session:"private-vad",revision:7,streaming:true},
+    direct:{...direct,allow:()=>safe},onDetection:state=>states.push(state),endAfterReply:true});
+  const config=f.open();
+  assert.deepEqual(config.audio.input.turn_detection,{type:"semantic_vad",eagerness:"high",interrupt_response:false,create_response:false});
+  f.emit({type:"session.updated",session:config});
+  await new Promise<void>(r=>setImmediate(r));
+  assert.ok(f.sent().some(e=>e.type==="input_audio_buffer.append"));
+  assert.equal(f.sent().some(e=>e.type==="input_audio_buffer.commit"),false);
+  for (const suffix of ["speech_started","speech_stopped","committed"])
+    f.emit({type:"input_audio_buffer."+suffix,item_id:"input1"});
+  await new Promise<void>(r=>setImmediate(r));
+  assert.deepEqual(states,["started","stopped"]);
+  assert.equal(f.sent().filter(e=>e.type==="response.create").length,1);
+  assert.equal(f.reviews.length,0);
+  f.emit({type:"response.created",response:{id:"r1"}});
+  f.speak();
+  f.emit(done);
+  assert.deepEqual(f.audio,[]);
+  release();
+  if (safe) {
+    assert.equal((await result).reply,line);
+    assert.deepEqual(f.audio,[audioDelta.delta]);
+  } else {
+    await assert.rejects(result,/realtime_guided_text/);
+    assert.deepEqual(f.audio,[]);
+  }
+  assert.deepEqual(f.reviews,[answer]);
+  assert.equal(f.posted.length,1);
+});
+
+test("a server that enables automatic responses receives no stream",async t=>{
+  const f=fixture(t);
+  const result=f.start({audio:(async function*(){yield pcm;})(),onDetection:()=>assert.fail(),
+    binding:{session:"wrong-vad",revision:1,streaming:true}});
+  const config=f.open();
+  config.audio.input.turn_detection.create_response=true;
+  f.emit({type:"session.updated",session:config});
+  await assert.rejects(result,/invalid_realtime_event/);
+  assert.equal(f.sent().length,1);
+  assert.equal(f.posted.length,0);
+});

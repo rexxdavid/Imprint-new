@@ -8,11 +8,12 @@ export type AudioEvent<State> =
 
 type Hooks<State> = {
   onPhase: (phase: AudioPhase) => void;
+  onWindow?: (remaining:number)=>void;
   onLevel: (level: number) => void;
   onEvent: (event: AudioEvent<State>) => void;
   onError: (message: string) => void;
 };
-type Options = { consent: boolean; greeting?: boolean; revision: number; token?: string | null; spelling?: string };
+type Options = { consent: boolean; stream?:(state:unknown)=>number|null; greeting?: boolean; revision: number; token?: string | null; spelling?: string };
 const RATE = 24000;
 export const AUDIO_LIMIT_SECONDS = 25;
 const INPUT_BYTES = AUDIO_LIMIT_SECONDS * RATE * 2;
@@ -160,9 +161,9 @@ export class ConversationAudio {
 const micOptions = {
   audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false,
 };
-function makeRecorder(context:AudioContext) {
+function makeRecorder(context:AudioContext,samples=INPUT_BYTES/2) {
   return new AudioWorkletNode(context,"ava-recorder",{
-    channelCount:1, channelCountMode:"explicit",processorOptions:{samples:INPUT_BYTES/2},
+    channelCount:1, channelCountMode:"explicit",processorOptions:{samples},
   });
 }
 
@@ -173,7 +174,7 @@ function createTurn(options: Options, context: AudioContext) {
     recorder: undefined as AudioWorkletNode | undefined,
     source: undefined as MediaStreamAudioSourceNode | undefined,
     input: new Uint8Array(INPUT_BYTES), length: 0, gate: makeVoiceGate(),
-    output: context.createAnalyser(), samples: 0, next: 0,
+    output: context.createAnalyser(), samples: 0, next: 0, lastSpeech:0,
     scheduled: new Set<AudioBufferSourceNode>(), delivered:false, complete:false,
     drained: undefined as (() => void) | undefined,
     phase: "idle" as AudioPhase, timeout: 0, frame: 0,
@@ -277,6 +278,7 @@ export class AvaAudio<State = unknown> {
       })]);
       if (!mic || signal.aborted) return;
       if (!mic.getAudioTracks().some(track => track.readyState === "live")) return unavailable();
+      if (options.stream) return await this.continuous(turn,unavailable);
       if (options.greeting) {
         // Permission is local only. No capture graph exists during the introduction.
         releaseMic(turn);
@@ -327,6 +329,167 @@ export class AvaAudio<State = unknown> {
     } catch {
       unavailable();
     }
+  }
+
+  // One microphone and playback graph for the private QA exercise. Audio
+  // captured across a pending save is local until the next signed-in lease.
+  private async continuous(turn:Turn, unavailable:()=>void) {
+    const {context,abort,options}=turn;
+    const signal=abort.signal;
+    const valid=()=>this.turn===turn && !signal.aborted && !document.hidden;
+    const url="/api/sessions/current/ava";
+    const common:RequestInit={method:"POST",mode:"same-origin",credentials:"same-origin",redirect:"error",cache:"no-store",signal};
+    const auth:Record<string,string>=options.token ? {Authorization:"Bearer "+options.token} : {};
+    let revision:number|null=options.revision;
+    let accepting=false, waiting=false, lastVoice=0, leadLost=false;
+    const cut=()=>{
+      cancelAnimationFrame(turn.frame);
+      for (const node of turn.scheduled) {
+        node.onended=null;
+        node.stop();
+        node.disconnect();
+      }
+      turn.scheduled.clear();
+      turn.next=0;
+    };
+    const mic=turn.mic!;
+    mic.getAudioTracks().forEach(track=>track.addEventListener("ended",unavailable,{signal}));
+    turn.source=context.createMediaStreamSource(mic);
+    const recorder=turn.recorder=makeRecorder(context,RATE*180);
+    recorder.onprocessorerror=unavailable;
+    turn.output.connect(context.destination);
+    const fail=()=>this.fail(turn,"Voice paused. Check the saved conversation before continuing.");
+    const deadline=(ms:number)=>{
+      window.clearTimeout(turn.timeout);
+      turn.timeout=window.setTimeout(fail,ms);
+    };
+    let flush=()=>{};
+    recorder.port.onmessage=({data})=>{
+      if (!valid() || !accepting) return;
+      if (waiting && turn.length>=BYTES_PER_SECOND*8) {
+        // Never interrupt settlement or truncate a buffered answer on a slow review.
+        if (lastVoice) { leadLost=true; accepting=false; return; }
+        turn.input.copyWithin(0,turn.length-24000,turn.length);
+        turn.input.fill(0,24000);
+        turn.length=24000;
+      }
+      if (turn.length+data.bytes.length>turn.input.length) return fail();
+      turn.input.set(data.bytes,turn.length);
+      turn.length+=data.bytes.length;
+      if (!turn.scheduled.size && !waiting) {
+        this.phase(turn,"listening");
+        this.hooks.onLevel(Math.min(1,data.rms*6));
+      }
+      if (data.rms>.012) lastVoice=performance.now();
+      flush();
+    };
+    turn.source.connect(recorder).connect(context.destination);
+    const saved=(state:State)=>{
+      if (!state || (state as {revision?:number}).revision!==Number(revision)+1) throw new Error();
+      revision=options.stream!(state);
+      this.hooks.onEvent({type:"done",state});
+    };
+    try {
+      if (options.greeting) {
+        deadline(82000);
+        this.phase(turn,"thinking");
+        const res=await fetch(url,{...common,headers:{...auth,"Content-Type":"application/json"},
+          body:JSON.stringify({action:"opening",revision,id:crypto.randomUUID()})});
+        if (!res.ok) throw new Error();
+        const intro=await res.json();
+        if (!valid()) return;
+        if (typeof intro.pcm!=="string" || intro.pcm.length>1600000) throw new Error();
+        this.play(turn,intro.pcm);
+        saved(intro.state);
+      }
+      for (let n=0;revision!==null && valid() && n<2;n++) {
+        deadline(10000);
+        const headers={...auth,"Content-Type":"application/octet-stream","x-ava-id":crypto.randomUUID(),"x-ava-revision":String(revision)};
+        let ready=false,started=false,stopped=false,writing=false,sequence=0,total=0,received=false,complete=false;
+        if (leadLost) {
+          releaseMic(turn);
+          if (turn.scheduled.size) await new Promise<void>(resolve=>{turn.drained=resolve;});
+          return this.fail(turn,"I saved your previous answer. Please repeat what you said while I was saving.");
+        }
+        accepting=true;
+        waiting=false;
+        this.hooks.onWindow?.((INPUT_BYTES-turn.length)/48);
+        const send=async()=>{
+          if (!ready || stopped || writing || !valid() || turn.length<4800) return;
+          writing=true;
+          const size=Math.min(48000,turn.length);
+          total+=size;
+          if (total>INPUT_BYTES) return fail();
+          const bytes=turn.input.slice(0,size);
+          turn.input.copyWithin(0,size,turn.length);
+          turn.input.fill(0,turn.length-size,turn.length);
+          turn.length-=size;
+          try {
+            const packet=await fetch(url+"/audio",{...common,headers:{...headers,"x-ava-stream":String(sequence++)},body:bytes});
+            if (!packet.ok && !stopped) throw new Error();
+            if (packet.ok && !(await packet.json()).listening) ready=false;
+          } catch { if (!stopped && valid()) fail(); return; }
+          finally { bytes.fill(0); writing=false; }
+          if (!stopped) flush();
+        };
+        flush=()=>{void send();};
+        const response=await fetch(url+"/audio",{...common,headers:{...headers,"x-ava-stream":"open",
+          ...(options.spelling ? {"x-ava-terms":options.spelling} : {})}});
+        if (!response.ok || !response.body) throw new Error();
+        const reader=response.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});
+        let pending="";
+        while (valid()) {
+          const {value,done}=await reader.read();
+          if (!valid()) return;
+          const lines=(pending+decoder.decode(value,{stream:!done})).split("\n");
+          pending=lines.pop()!;
+          if (pending.length>2000000) throw new Error();
+          for (const line of lines) {
+            if (!line || complete) throw new Error();
+            const event=JSON.parse(line);
+            if (event.type==="ready" && !ready && !started) {
+              ready=true;
+              deadline(31000);
+              flush();
+            } else if (event.type==="started" && sequence>0 && !started) {
+              started=true;
+              cut();
+              this.phase(turn,"listening");
+            } else if (event.type==="stopped" && started && !stopped) {
+              stopped=true;
+              waiting=true;
+              accepting=false;
+              flush=()=>{};
+              turn.input.fill(0);
+              turn.length=0;
+              turn.samples=0;
+              deadline(72000);
+              this.phase(turn,"thinking");
+            } else if (event.type==="error") {
+              return this.fail(turn,transcriptionNotice(event.code) || "Voice paused. Check the saved conversation before continuing.");
+            } else if (!stopped) throw new Error();
+            else if (event.type==="heard" || event.type==="text") this.hooks.onEvent(event);
+            else if (event.type==="audio") {
+              if (!received && lastVoice) turn.lastSpeech=lastVoice;
+              if (!received) lastVoice=0;
+              received=true;
+              this.play(turn,event.data);
+              // Keep an overlapping answer locally during the prior assessment.
+              accepting=n===0;
+            } else if (event.type==="done" && received) {
+              complete=true;
+              saved(event.state);
+            } else throw new Error();
+          }
+          if (done) break;
+        }
+        if (!complete || pending) throw new Error();
+      }
+      accepting=false;
+      releaseMic(turn);
+      if (turn.scheduled.size) await new Promise<void>(resolve=>{turn.drained=resolve;});
+      if (valid()) this.cancel();
+    } catch { if (valid()) fail(); }
   }
 
   private async finishAnswer(): Promise<void> {
@@ -444,6 +607,11 @@ export class AvaAudio<State = unknown> {
         output.getFloatTimeDomainData(levels);
         let sum = 0;
         for (const level of levels) sum += level * level;
+        if (turn.lastSpeech && Math.sqrt(sum/levels.length)>.001) {
+          // Browser estimate only. A render callback cannot prove speaker output.
+          performance.measure("Ava • voice activity to render",{start:turn.lastSpeech,end:performance.now()});
+          turn.lastSpeech=0;
+        }
         this.hooks.onLevel(Math.min(1, Math.sqrt(sum / levels.length) * 6));
       } else this.phase(turn, "thinking");
       turn.frame = requestAnimationFrame(meter);

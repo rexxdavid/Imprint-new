@@ -118,7 +118,7 @@ function observeMedia() {
       const samples = new Float32Array(tap.fftSize);
       const measure = () => {
         if (context.state === 'closed') return;
-        if (context.state === 'running' && phase() === 'speaking' && tracks.every(t => t.readyState === 'ended')) {
+        if (context.state === 'running' && phase() === 'speaking' && (this instanceof AnalyserNode || tracks.every(t => t.readyState === 'ended'))) {
           tap.getFloatTimeDomainData(samples);
           const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
           if (rms > probe.peakRms) {
@@ -817,9 +817,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     page.on('response', res => {
       if (new URL(res.url()).pathname.startsWith('/api/') && !res.ok()) ++hands.errors;
     });
-    const [handsURL, establishedURL, richURL, followURL, autoURL, onceURL] = await invitations(
+    const [handsURL, establishedURL, richURL, followURL, autoURL, onceURL, streamURL] = await invitations(
       'Morrow', 'Tidewheel', 'Harbour Oats', 'microphone resume ' + randomUUID(),
-      'microphone ' + randomUUID(), 'microphone resume once ' + randomUUID());
+      'microphone ' + randomUUID(), 'microphone resume once ' + randomUUID(), 'microphone stream ' + randomUUID());
     await page.goto(handsURL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: /Skip introduction/ }).click();
     check('Skipping the opening leaves one visible Start action and no microphone request',
@@ -1095,6 +1095,73 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       check('Server stops a further answer after ' + turns + ' allocated voice turns',
         extra.status() === 429 && (await extra.json()).error === 'spend_limit');
       await automatic.close();
+    }
+
+    {
+    step='continuous QA streaming on one virtual microphone';
+    const live=await browser.newContext({serviceWorkers:'block',extraHTTPHeaders:{'x-real-ip':'127.0.0.8'}});
+    await live.grantPermissions(['microphone'],{origin});
+    await live.route('**/*',route=>new URL(route.request().url()).origin===origin ? route.continue():route.abort());
+    await live.addInitScript(observeMedia);
+    page=await live.newPage();
+    page.setDefaultTimeout(14000);
+    let answers=0, overlap=false, failures=0;
+    const packets=[[],[]];
+    await page.exposeFunction('observeAva',(_path,_action,body)=>{
+      if (body.includes('e441-fixture-only')) failures++;
+    });
+    page.on('pageerror',()=>failures++);
+    page.on('request',r=>{
+      if (r.url()!==origin+audioPath) return;
+      const frame=r.headers()['x-ava-stream'];
+      if (frame==='open') answers++;
+      else if (answers && packets[answers-1]) packets[answers-1].push(Number(frame));
+      else failures++;
+    });
+    await page.goto(streamURL,{waitUntil:'domcontentloaded'});
+    await click('start');
+    await ui('semantic-consent').check();
+    const [grant]=await Promise.all([
+      page.waitForRequest(r=>r.url()===origin+sessionPath && r.method()==='POST'),click('save-consent')]);
+    const headers={origin,'sec-fetch-site':'same-origin','x-real-ip':'127.0.0.8'};
+    const bearer=await grant.headerValue('authorization');
+    if (bearer) headers.authorization=bearer;
+    const stateAt=async()=> (await (await page.request.get(origin+sessionPath,{headers})).json()).state;
+    await ui('mode-voice').waitFor();
+    const consented=await stateAt();
+    assert.ok(consented.streamExercise && consented.semantic && !consented.audio);
+    const old=await page.request.post(origin+sessionPath,{headers,data:{revision:consented.revision,action:'consent',
+      semantic:true,audio:true,audioScope:'openrouter-azure-mai-v2'}});
+    report.streamPrecheck={status:old.status(),revision:consented.revision};
+    check('A previous turn-only audio grant cannot enable continuous capture',old.status()===403 && !await page.evaluate(()=>window.e441.requests));
+    await click('mode-voice');
+    check('The stream discloses pauses, overlapping voice and an explicit control before access',
+      await ui('audio-consent').innerText()==='Enable continuous voice' && (await page.locator('#voice-terms').innerText()).includes('while Ava speaks'));
+    await click('audio-consent');
+    await click('mic');
+    try { await ui('closing').waitFor({timeout:27000}); } catch {
+      const state=await stateAt();
+      report.streamFailure={answers,failures,counts:packets.map(p=>p.length),results:state.receipts.map(r=>r.outcome)};
+      throw new Error('stream');
+    }
+    const checkStream=await stateAt();
+    const sample=await page.evaluate(()=>({requests:window.e441.requests,states:window.e441.states,
+      tracks:window.e441.trackStates(),timeline:window.e441.timeline,frames:window.e441.renderedFrames}));
+    report.stream={packets:packets.map(p=>p.length),sample,results:checkStream.receipts.map(r=>r.outcome)};
+    overlap=sample.timeline.some(event=>event.state==='speaking' && event.tracks.includes('live'));
+    check('One microphone remains live through playback, then closes with no third answer',
+      sample.requests===1 && overlap && sample.tracks.join()==='ended' && sample.frames>2 && !failures && answers===2);
+    const audible=sample.timeline.filter(e=>e.state==='speaking');
+    check('Each streamed question rendered a distinct interval of non-silent Web Audio',
+      audible.length===3 && audible.every((event,i)=>(audible[i+1]?.frames ?? sample.frames)>event.frames+1));
+    check('Both answers arrived as ordered short frames within one reservation each',
+      packets.every(group=>group.length>=4 && group.every((number,i)=>number===i)) &&
+      checkStream.receipts.length===3 && checkStream.memory.turns.length===2 && checkStream.receipts.every(r=>r.outcome==='complete'));
+    check('Provider turn detection and matched voice receipts cover both answers',
+      checkStream.receipts.slice(1).every(r=>r.usage.some(u=>u.voice==='marin' && u.matchedScript &&
+        u.speechStoppedMs>0 && u.responseRequestedMs>=u.speechStoppedMs)));
+    report.stream={packets:packets.map(p=>p.length),sample};
+    await live.close();
     }
 
     // A separate isolated invitation covers successful, unrequested and

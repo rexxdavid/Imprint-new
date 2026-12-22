@@ -19,10 +19,15 @@ const label = /^E441 fictional [a-z0-9 -]{1,64}$/i;
 // Both the current checkbox and the latest saved consent event must name the
 // gateway. A previous direct audio grant cannot authorize a change in recipient.
 export const AVA_AUDIO_SCOPE = "openrouter-azure-mai-v2";
-export function audioGranted(audio: boolean, audit: unknown): boolean {
+export const AVA_STREAM_SCOPE = "openrouter-azure-mai-continuous-qa-v1";
+export function streamExercise(owner: Identity) {
+  return !owner.live_ava && fictional(owner) &&
+    /^E441 fictional microphone stream [a-f0-9-]{36}$/i.test(owner.link_label ?? "");
+}
+export function audioGranted(audio: boolean, audit: unknown, scope = AVA_AUDIO_SCOPE): boolean {
   const event = Array.isArray(audit) ? audit.at(-1) : undefined;
   return audio === true && event?.semantic === true && event.audio === true &&
-    event.audioScope === AVA_AUDIO_SCOPE;
+    event.audioScope === scope;
 }
 
 export const hasAvaLabel = (value: string | null) => label.test(value ?? "");

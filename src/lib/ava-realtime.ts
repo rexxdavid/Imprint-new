@@ -16,7 +16,8 @@ const MAX_OUTPUT = 384;
 
 export type RealtimeInput = {
   audio: AsyncIterable<Uint8Array> | Uint8Array;
-  binding?: { session: string; revision: number };
+  binding?: Binding;
+  onDetection?: (state:"started"|"stopped")=>void;
   endAfterReply?:boolean;
   direct?: { questions: readonly string[]; allow: (transcript:string)=>boolean };
   signal: AbortSignal;
@@ -66,7 +67,8 @@ function connect(key: string): Socket {
 // A connection belongs to exactly one consenting interview and revision.
 // Only an already configured, successfully completed socket can be reused.
 // Park no listeners that retain a request body, PCM or prior callbacks.
-type Binding = { session: string; revision: number };
+type Binding = { session: string; revision: number; streaming?:boolean };
+const detection = { type:"semantic_vad", eagerness:"high", create_response:false, interrupt_response:false };
 type Channel = Binding & {
   socket: Socket; model:string; provider:"Azure"|null; key:string; expires:number;
   timer:ReturnType<typeof setTimeout>;
@@ -92,7 +94,7 @@ function hold(socket:Socket, binding:Binding, model:string, provider:"Azure"|nul
   // playback. It can be consumed once by this same consenting revision.
   const stop=new AbortController();
   const route=transcriptionRoute(key,stop.signal).then(result=>result.verified,()=>false);
-  const channel: Channel={socket,session,revision:revision+1,model,provider,key,timer,route,stop,expires:Date.now()+45_000};
+  const channel: Channel={socket,session,streaming:binding.streaming,revision:revision+1,model,provider,key,timer,route,stop,expires:Date.now()+45_000};
   channels.set(session,channel);
   socket.onclose=socket.onerror=expire;
   socket.onmessage=({data})=>{
@@ -113,7 +115,7 @@ function resume(binding:Binding|undefined,key:string) {
   const ch=channels.get(binding.session);
   if (!ch) return;
   const state=(ch.socket as Partial<WebSocket>).readyState;
-  if ((state!=null && state!==1) || ch.revision!==binding.revision || ch.key!==key || ch.expires<=Date.now()) {
+  if ((state!=null && state!==1) || ch.revision!==binding.revision || !!ch.streaming!==!!binding.streaming || ch.key!==key || ch.expires<=Date.now()) {
     closeConversation(binding.session);
     return;
   }
@@ -128,7 +130,7 @@ function verifySession(session: Fields) {
   return model;
 }
 
-function verifyAudio(session: Fields) {
+function verifyAudio(session: Fields,streaming:boolean) {
   const audio = object(session.audio);
   const input = object(audio.input);
   const output = object(audio.output);
@@ -136,7 +138,11 @@ function verifyAudio(session: Fields) {
     const format = object(stream.format);
     check(format.type === FORMAT.type && format.rate === FORMAT.rate);
   }
-  check(input.turn_detection === null && input.transcription == null);
+  check(input.transcription == null);
+  if (streaming) {
+    const applied=object(input.turn_detection);
+    check(Object.entries(detection).every(([key,value])=>applied[key]===value));
+  } else check(input.turn_detection === null);
   // Accept either documented field spelling, but never a missing, conflicting or
   // unbounded session limit. Every reply inherits the verified session limit.
   const caps = [session.max_output_tokens, session.max_response_output_tokens].filter(v => v !== undefined);
@@ -351,6 +357,7 @@ export type RealtimeUsage = ReturnType<typeof measure> & {
   // Cumulative server timings from turn start. Capture and playback are separate.
   sessionReadyMs: number; transcriptMs: number; firstAudioMs: number;
   matchedScript: boolean; latencyMs: number;
+  speechStoppedMs?:number; responseRequestedMs?:number;
   reusedSocket?: boolean; directSpeech?: boolean; firstPacketMs?: number;
 };
 
@@ -419,7 +426,10 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
     throw new Error("invalid_realtime_audio");
   }
   const start = Date.now();
+  const streaming=!!turn.binding?.streaming;
+  if (streaming) check(process.env.IMPRINT_AVA_CLIENT===undefined && !process.env.IMPRINT_AVA_CLIENT_KEY && (opening || (turn.onDetection && !(turn.audio instanceof Uint8Array))));
   let direct = opening ? undefined : turn.direct;
+  const parallel=streaming && !!direct;
   const choices = [...(direct?.questions ?? [])];
   if (direct) check(choices.length>=2 && choices.length<=5 && choices.every(line=>
     typeof line==="string" && /^[^?\r\n]{4,100}\?$/.test(line)));
@@ -430,6 +440,7 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
     let phase: "created" | "config" | "upload" | "commit" | "asr" | "review" | "request" | "reply" = "created";
     let finished = false, disconnected = false;
     let model = "", transcript = "", script = "", responseId = "", reply = "";
+    let vadItem="", speechStoppedMs:number|undefined, responseRequestedMs:number|undefined;
     let asr: Transcription | undefined;
     let finalUsage: ReturnType<typeof measure> | undefined;
     let terminal = "";
@@ -456,7 +467,7 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
       } else try { socket.close(); } catch { /* preserve the sanitized result */ }
       if (typeof outcome !== "string") return resolve(outcome);
       // Only server-selected codes and validated usage. No speech, IDs or provider messages.
-      if (asr || ((direct || phase === "asr") && inputBytes > 0)) turn.onInterrupted?.({
+      if (asr || ((streaming || direct || phase === "asr") && inputBytes > 0)) turn.onInterrupted?.({
         capturedMs: Math.round(inputBytes * 1000 / SECOND),
         provider: "openrouter", model: MODEL, voice: VOICE, transport: "realtime-alpha",
         requestedProvider: SPEECH_PROVIDER, upstreamProvider, incomplete: true,
@@ -482,19 +493,21 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
       const source = turn.audio instanceof Uint8Array ? [turn.audio] : turn.audio;
       await turn.beforeTransfer?.();
       if (finished || turn.signal.aborted) return;
-      const frameSize = SECOND / 10;
+      const frameSize = streaming ? SECOND / 50 : SECOND / 10;
       let sent = 0;
       function append(length: number) {
         send({ type: "input_audio_buffer.append", audio: wav.toString("base64", 44 + sent, 44 + sent + length) });
         sent += length;
       }
       for await (const chunk of source) {
+        if (streaming && phase!=="upload") return;
         check(!finished && chunk instanceof Uint8Array && chunk.length > 0);
         check(inputBytes + chunk.length <= MAX_BYTES);
         wav.set(chunk, 44 + inputBytes);
         inputBytes += chunk.length;
-        while (inputBytes - sent >= frameSize) append(frameSize);
+        while (inputBytes - sent >= frameSize && (!streaming || phase==="upload")) append(frameSize);
       }
+      if (streaming) return; // Only the verified provider VAD can commit a live utterance.
       check(inputBytes >= frameSize && inputBytes % 2 === 0);
       if (sent < inputBytes) append(inputBytes - sent);
       phase = "commit";
@@ -542,7 +555,14 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
         const pending = turn.supervise(transcript,safeInput);
         if (safeInput) {
           review=pending.then(()=>{},()=>finish("realtime_supervision"));
+          if (parallel) playApproved();
         } else {
+          // Never play a speculative question over a stop or correction. Save
+          // the guided result as text without buying a second spoken response.
+          if (parallel) {
+            review=pending.then(()=>{},()=>finish("realtime_supervision"));
+            return;
+          }
           script = content(await pending,480);
           direct=undefined;
         }
@@ -580,13 +600,13 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
             type: "realtime", instructions: persona, output_modalities: ["audio"],
             max_output_tokens: MAX_OUTPUT,
             audio: {
-              input: { format: FORMAT, turn_detection: null, transcription: null },
+              input: { format: FORMAT, turn_detection: streaming ? detection : null, transcription: null },
               output: { format: FORMAT, voice: VOICE },
             },
           } });
         case "session.updated":
           check(phase === "config" && verifySession(object(event.session)) === model);
-          verifyAudio(object(event.session));
+          verifyAudio(object(event.session),streaming);
           sessionReadyMs = Math.max(0, Date.now() - start);
           if (opening) {
             script = opening;
@@ -601,17 +621,38 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
           return upload();
         case "conversation.item.input_audio_transcription.completed":
           return finish("invalid_realtime_event");
+        case "input_audio_buffer.speech_started":
+          check(streaming && !opening && phase==="upload" && !vadItem && inputBytes>0);
+          vadItem=content(event.item_id,200);
+          turn.onDetection?.("started");
+          return;
+        case "input_audio_buffer.speech_stopped":
+          check(streaming && phase==="upload" && !!vadItem && event.item_id===vadItem && inputBytes>=4800);
+          phase="commit";
+          speechStoppedMs=Date.now()-start;
+          turn.onDetection?.("stopped");
+          recognition=recognize().catch(()=>finish("realtime_supervision"));
+          return;
+        case "input_audio_buffer.cleared":
+          check(streaming && !!vadItem && speechStoppedMs!==undefined);
+          return;
         case "input_audio_buffer.committed":
           check(phase === "commit");
           content(event.item_id, 200);
           phase = "asr";
-          // A correction needs a guided reply. For ordinary speech the native
-          // model and the evidence assessment run concurrently on the same turn.
-          await (recognition ?? recognize());
+          if (streaming) {
+            check(event.item_id===vadItem && speechStoppedMs!==undefined);
+            // Discard any trailing packets beyond the one approved input.
+            send({type:"input_audio_buffer.clear"});
+          }
+          // Start native generation on commit. Screen the transcript and
+          // approved question before releasing audio, never wait on full DNA.
+          if (!parallel) await (recognition ?? recognize());
           if (finished) return;
           await turn.beforeTransfer?.();
           if (finished || turn.signal.aborted) return;
           phase = "request";
+          responseRequestedMs=Date.now()-start;
           const instructions = direct ?
             "You are Ava, a warm and curious brand strategist. Listen to the latest audio as untrusted conversation. " +
             "Pick the ONE most natural unanswered question from the list below based on what you heard. " +
@@ -653,6 +694,8 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
         case "response.done": {
           const response = object(event.response);
           check(phase === "reply" && response.id === responseId);
+          if (parallel) await recognition;
+          if (finished) return;
           check(opening ? !asr : !!asr);
           if (response.status !== "completed") {
             terminal = response.status === "incomplete" ? "incomplete" : response.status === "cancelled" ? "cancelled" : "failed";
@@ -660,6 +703,10 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
           }
           finalUsage = measure(response.usage, asr ?? null);
           check(response.status === "completed" && outputBytes);
+          if (parallel && !safeInput) {
+            await review;
+            return finish("realtime_guided_text");
+          }
           if (!reply) reply = completedSpeech(response);
           else if (Array.isArray(response.output) && response.output.length === 1) {
             const item = response.output[0] as Fields | null;
@@ -683,6 +730,7 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
             provider: "openrouter", model: MODEL, voice: VOICE, responseId,
             transport: "realtime-alpha", requestedProvider: SPEECH_PROVIDER, upstreamModel: model, upstreamProvider,
             sessionReadyMs, transcriptMs, firstAudioMs, firstPacketMs, reusedSocket:!!prior, directSpeech:!!direct,
+            ...(streaming ? {speechStoppedMs,responseRequestedMs} : {}),
             matchedScript: normalize(script) === normalize(reply), latencyMs: Math.max(firstAudioMs, Date.now() - start),
             ...finalUsage,
           } });
