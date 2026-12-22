@@ -65,7 +65,7 @@ async function active(token:string, a:Reservation, lock=false) {
 
 async function settle(token:string, a:Reservation, review:Review | null, cause?:AvaVisionError) {
   return transaction(async () => {
-    const { materials } = await active(token,a,true);
+    const { materials, row } = await active(token,a,true);
     const entry=materials.uploads[a.index];
     if (review) {
       entry.review=review;
@@ -79,7 +79,7 @@ async function settle(token:string, a:Reservation, review:Review | null, cause?:
     if (!review) entry.reviewFailed=true;
     const outcome=review ? "complete" : (cause?.code ?? "asset_unreadable");
     const usage:AvaUsage | null=review?.usage ?? cause?.usage ?? null;
-    const memory=initialMemory(materials,review ? a.index : undefined);
+    const memory=initialMemory(materials,review ? a.index : undefined,row.memory.startingFromScratch);
     if (!await store.releaseLease(a.session,a.id,memory)) return bad("cancelled");
     await store.endReceipt(a.session,a.id,outcome,[{scope,epoch:a.epoch,index:a.index,...(usage ?? {})}]);
     await sql("update sessions set updated_at=now() where id=$1",[a.session]);

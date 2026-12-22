@@ -21,6 +21,11 @@ const examples: Record<string, ExampleGuide> = {
   personality: ["Think “a friend who tells it straight,” for example.", "For instance, “Quietly confident.”", "How should your brand sound?"],
   feeling: ["For example, “I feel understood.”", "Someone might say, “Ready to try again.”", "How should customers feel?"],
   vision: ["An example might be “Training other makers.”", "For instance, “A team of my own.”", "What would success look like?"],
+  nameIdeas: ["For example, “I like the sound of Clover.”", "It could be “I only have a few letters.”", "What name ideas have you been considering?"],
+  nameStyle: ["For instance, “Something short with cultural roots.”", "It could be “A completely made-up word.”", "What kind of name would feel right?"],
+  namePlace: ["For example, “A part of my home country.”", "It could be “A city that inspires the brand.”", "Which country or place should the name draw from?"],
+  nameCommunity: ["For example, “A particular language or a whole region.”", "You might say, “A local storytelling tradition.”", "Which community, language or tradition should guide the name?"],
+  nameMeaning: ["For example, “The idea of a fresh start.”", "One idea is “A sense of belonging.”", "What meaning should the name carry?"],
   naming: ["For example, “Only the product needs a name.”", "Someone might say, “The name is settled.”", "What needs a name, if anything?"],
   ideas: ["A starting point could be “A word like breeze.”", "For instance, “A twist on the word glow.”", "What names have you considered?"],
   admired: ["For example, “I like names that rhyme.”", "Someone might say, “I like the sound of Echo.”", "Which names appeal to you?"],
@@ -36,8 +41,8 @@ export const groupQuestions = {
   origin: "What experience of yours sparked the idea for this business?",
   launch: "Where do you see the business operating now and later?",
   personality: "How should your brand sound to make customers feel the way you want?",
-  ideas: "What names have caught your eye, including any ideas of your own?",
-  style: "What style of name would suit your story or background?",
+  ideas: "What names do you like, including any rough ideas of your own?",
+  style: "What kind of name appeals to you, perhaps one with a cultural connection?",
   price: "What would buying from you look like, from price to ordering?",
 } as const;
 
@@ -57,7 +62,9 @@ export function invitedFields(
     result.add(turn.focus);
     if (Object.hasOwn(paired,turn.focus)) {
       const field = turn.focus as keyof typeof paired;
-      if (turn.question.endsWith(groupQuestions[field])) result.add(paired[field]);
+      if (turn.question.endsWith(groupQuestions[field]) ||
+          (field==="ideas" && turn.question.endsWith("What names have caught your eye, including any ideas of your own?")) ||
+          (field==="style" && turn.question.endsWith("What style of name would suit your story or background?"))) result.add(paired[field]);
     }
   }
   return result;
@@ -166,19 +173,23 @@ export function exampleEcho(question: string, text: string, fullAnswer=text): bo
 }
 
 // Shared between topic selection and report projections.
-export const fixedName = /\b(?:keep(?:ing)? (?:our |the |my |this )?(?:existing |current )?name|name (?:is |stays )(?:settled|final|fixed|unchanged)|nothing (?:else )?(?:needs naming|to name)|no (?:new |other )?nam(?:e|es|ing) (?:needed|brief)|no(?:t)? (?:need(?:ing)? )?(?:a )?(?:new name|renaming))\b/i;
+export const fixedName = /\b(?:(?:i|we) (?:already have|have already (?:chosen|decided on|picked)) (?:a |the |our |my )?(?:brand |business )?name(?! (?:ideas?|options?|in mind|to consider|for|suggestions?|possibilities|candidates?|proposal)\b)(?![^.!?]*\b(?:but|new name|change|replace|rename|renaming|unsure|maybe|not sure)\b)|keep(?:ing)? (?:our |the |my |this )?(?:existing |current )?name|name (?:is |stays )(?:settled|final|fixed|unchanged)|nothing (?:else )?(?:needs naming|to name)|no (?:new |other )?nam(?:e|es|ing) (?:needed|brief)|no(?:t)? (?:need(?:ing)? )?(?:a )?(?:new name|renaming))\b/i;
 // A brand mention alone does not open the naming brief.
 export function namingInScope(row?:AvaCoverage) {
-  if (!row || !["confirmed","corrected","planned"].includes(row.status)) return false;
+  if (!row || !["confirmed","corrected","planned","partial"].includes(row.status)) return false;
+  if (row.evidence.some(({quote})=>!fixedName.test(quote) &&
+      /\b(?:no (?:business |brand )?name (?:yet|so far)|(?:don['’]?t|do not) have (?:a |any )?(?:brand |business )?name(?: yet)?|haven['’]?t (?:chosen|picked|settled on|decided on) a name|still unnamed)\b/i.test(quote))) return true;
+  if (row.status==="partial") return false;
   return row.evidence.some(({quote})=>!fixedName.test(quote) &&
     !/\b(?:no|never|don['’]?t|doesn['’]?t|do not|not)\b.{0,32}\b(?:rename|renaming|new name|change the name)\b/i.test(quote) &&
     /\b(?:new (?:[\w-]+ ){0,2}name|rename|renaming|needs? naming|need(?:s)? a name|want(?:s)? a name|name for|naming (?:a|the|my|our)|change (?:our |my |the )?name)\b/i.test(quote));
 }
 
-export function namingDetailsOpen(coverage:AvaCoverage[]) {
+export function namingDetailsOpen(coverage:AvaCoverage[], startingFromScratch=false) {
   const naming = coverage.find(row=>row.field==="naming");
   return !!naming && !["declined","unknown","research","not_applicable","founder_note"].includes(naming.status) &&
     !coverage.some(row=>row.area>15 && row.status==="not_applicable") &&
-    (namingInScope(naming) ||
+    !naming.evidence.some(e=>fixedName.test(e.quote)) &&
+    (startingFromScratch || namingInScope(naming) ||
       coverage.some(row=>row.area>15 && row.evidence.length && !["declined","unknown"].includes(row.status)));
 }

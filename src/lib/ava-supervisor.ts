@@ -1,7 +1,7 @@
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { materialEvidence, type AvaDisposition, type AvaMaterials } from "./ava-materials";
 import { openRouterProviderPolicy } from "./llm";
-import { fixedName, namingInScope, namingDetailsOpen, groupQuestions, paired, invitedFields, withoutExample, withExample, exampleEcho, exampleClaim } from "./ava-examples";
+import { fixedName, namingDetailsOpen, groupQuestions, paired, invitedFields, withoutExample, withExample, exampleEcho, exampleClaim } from "./ava-examples";
 import { FIELD_LABELS, QUESTIONS } from "./questions";
 
 // The caller owns consent, QA session isolation, idempotency and spend reservations.
@@ -68,6 +68,7 @@ export type AvaDNA = {
 };
 type AvaSpelling = {turn:number; kind:"brand"|"candidate"|"place"; heard:string; value?:string};
 export type AvaMemory = {
+  startingFromScratch?:boolean;
   topUp?: {field:string;question:string;answer:string}[];
   spellings?: AvaSpelling[];
   materials?: AvaMaterials;
@@ -180,12 +181,13 @@ function opening(notes: Notes, reviewedAsset?: number) {
   return start("audience", established ? "Who should benefit most from this refresh?" : "Who do you want to reach first?");
 }
 
-export function initialMemory(materials?: AvaMaterials, reviewedUploadIndex?: number): AvaMemory {
+export function initialMemory(materials?: AvaMaterials, reviewedUploadIndex?: number, startingFromScratch=false): AvaMemory {
   const notes = materialEvidence(materials);
   const kept = settledName(notes);
   const start = opening(notes, materials && reviewedUploadIndex != null ? materials.assets.length + reviewedUploadIndex : undefined);
   return {
     ...(materials ? { materials } : {}),
+    ...(startingFromScratch ? {startingFromScratch:true} : {}),
     turns: [], focus:start.focus, question:withExample(
       start.question.startsWith("Welcome to IMPRINT.") ? start.focus : "review", start.question),
     // Founder notes can answer the opening without creating a synthetic transcript
@@ -205,6 +207,7 @@ const instructions = (compact: boolean) => [
   "The framework is for your eyes only. Never mention testing, a model, provider, fields, numbers or checklists. Understand natural speech and transcription errors. Text and speech share one conversation. Review prior turns and evidence. Do not repeat a question or force a personal story.",
   "Never guess a misheard word or convert alternatives into joint instructions. A voice clarification is separate from the original question. Use only explicit corrections. Leave unresolved and declined voice details out of proposals, move on without repeating the request and consider other clear evidence.",
   "Identify who chooses, who pays and who uses the offer. Distinguish pre-launch intentions from actual sales, later ambitions from current geography, guesses from evidence, and brand promises from proof. Adapt to their industry. Explore choices, constraints and a concrete customer moment. Ask what 'better' means in practice. Let them decline or say they do not know. Never push for a number. Save external validation for research. If a name is settled, avoid all naming probes.",
+  "When startingFromScratch is true the client requested naming help. That preference supplies no quote. Explore provisional ideas, admired names, preferred style and exclusions. A possible name remains tentative. Respect later decisions to keep a name. Only when the client wants a cultural name, follow their lead from a place to their chosen community, language or tradition and intended meaning. Accept broad inspiration. Never infer identity, cultural preferences or verified translations from a market, accent, name or example.",
   "Return ONLY a single JSON object. Always include updates, questions and strategy as arrays, plus clarification as a string. Use [] for any empty array, never null or omitted keys. Return at most two questions for a short voice turn. Schema follows.",
   '{"clarification":"","updates":[{"field":"field key","status":"one allowed status","quote":"verbatim, contiguous substring of latest answer, 1-180 characters"}],"questions":[{"field":"field key","question":"a short contextual question ending in ?"}],"strategy":[{"title":"strategic dimension","proposal":"one proposed direction, clearly tentative","fields":["source field key"]}]}',
   "updates: cover ALL fields volunteered in the latest answer, one update per field. Do not extract from Ava's words. Include negation and uncertainty in quotes. If hasNewAnswer is false, updates must be empty.",
@@ -502,7 +505,8 @@ function importantGaps(coverage: AvaCoverage[], turns: AvaTurn[]) {
 
 export function hasImportantGap(memory: AvaMemory): boolean {
   return !memory.done && (approvedClientRuntime() || memory.turns.length < MAX_AVA_TURNS) && hasMeaningfulAnswer(memory) &&
-    (memory.voiceChecks?.some(c => c.status === "pending") || discoveryPlan(memory.coverage,memory.turns,memory.voiceChecks,true).available.length > 0);
+    (memory.voiceChecks?.some(c => c.status === "pending") || discoveryPlan(memory.coverage,memory.turns,memory.voiceChecks,true,memory.startingFromScratch).available.length > 0 ||
+      !!namingContext(memory.coverage,memory.turns,memory.startingFromScratch));
 }
 
 function conservativeStatus(update: Update, answer: string): Claim {
@@ -548,6 +552,11 @@ function mergeEvidence(memory: AvaMemory, turn: AvaTurn, updates: Update[], revi
   if (!review.replying && unknownAnswer.test(turn.answer.trim())) {
     incoming.set(turn.focus, { field:turn.focus, status:"unknown", quote:turn.answer.trim() });
   }
+  // A volunteered statement that no name exists can open the brief.
+  const noName=turn.answer.match(/\b(?:no (?:business |brand )?name (?:yet|so far)|(?:don['’]?t|do not) have (?:a |any )?(?:brand |business )?name(?: yet)?|haven['’]?t (?:chosen|picked|settled on|decided on) a name|still unnamed)\b/i)?.[0];
+  if (noName && !incoming.has("naming") && !turn.reviewRequired && !review.replying && !review.disputed("name") &&
+      !exampleEcho(turn.question,noName,turn.answer) && !refusal.test(turn.answer) && !navigation(turn.answer))
+    incoming.set("naming",{field:"naming",status:"partial",quote:noName});
   const namePhrase = turn.answer.match(fixedName)?.[0];
   const definiteName = !!namePhrase && !turn.reviewRequired && !review.disputed("name") &&
     !exampleEcho(turn.question,namePhrase,turn.answer);
@@ -572,6 +581,8 @@ function mergeEvidence(memory: AvaMemory, turn: AvaTurn, updates: Update[], revi
     // Correction provenance and the replacement's certainty are different.
     // "No shops" can resolve a conflict without proving a buying route;
     // a retracted current claim can become a plan, never remain a stale fact.
+    if ((item.field==="ideas" || item.field==="naming") && status==="confirmed" &&
+        /\b(?:maybe|might|considering|one idea|could call|not final|thinking of)\b/i.test(turn.answer)) status="assumption";
     const corrected = item.status === "corrected" || excluded;
     // An additional possibility ("maybe students too") does not replace
     // known customers. It stays in the transcript, outside the proof set.
@@ -685,7 +696,7 @@ function restate(memory:AvaMemory, cue:Cue, notes:Notes): Candidate | null {
 }
 
 export function spokenChoices(memory: AvaMemory): Candidate[] {
-  if (memory.done || memory.materials || (!approvedClientRuntime() && memory.turns.length >= MAX_AVA_TURNS - 2) ||
+  if (memory.done || memory.materials || memory.startingFromScratch || (!approvedClientRuntime() && memory.turns.length >= MAX_AVA_TURNS - 2) ||
       memory.voiceChecks?.some(c=>c.status==="pending") ||
       memory.coverage.some(c=>c.status==="contradiction")) return [];
   const gaps = importantGaps(memory.coverage,memory.turns);
@@ -829,11 +840,64 @@ const order = ["brand","offer","audience","need","difference","launch","price","
   "values","personality","feeling","naming","origin","founder","competitors","reach","vision",
   "ideas","admired","style","roots","limits"];
 
-function discoveryPlan(coverage:AvaCoverage[], turns:AvaTurn[], checks:AvaVoiceCheck[]=[], inExtension=false) {
+
+// Follow the founder's naming intent. A country of operation alone never
+// establishes a cultural brief. Ask about the name, never about ancestry.
+const namingSteps = {
+  namePlace:"Which country or place should the name draw inspiration from?",
+  nameCommunity:"Which community, language or tradition there would you like the name to reflect?",
+  nameMeaning:"What meaning or feeling would you like the name to carry?",
+};
+const namedStep = (turn:AvaTurn)=>Object.values(namingSteps).includes(withoutExample(turn.question));
+function namingContext(coverage:AvaCoverage[], turns:AvaTurn[], scratch=false) {
+  if (!namingDetailsOpen(coverage,scratch)) return;
+  const last=turns.at(-1);
+  const invited=invitedFields(turns);
+  const askable=(field:string)=>!invited.has(field) && coverage.some(r=>r.field===field && r.status==="missing");
+  if (!last || last.reviewRequired || navigation(last.answer) || refusal.test(last.answer) ||
+      coverage.some(r=>r.status==="contradiction")) return;
+  const related=turns.filter(t=>!t.reviewRequired &&
+    (["naming","ideas","style","roots","admired"].includes(t.focus) ||
+     t.assessment.some(r=>["ideas","style","roots"].includes(r.field)) ||
+     /\b(?:nam(?:e|ing)|call (?:it|the brand))\b/i.test(t.answer)) &&
+    !exampleEcho(t.question,t.answer));
+  const step=(key:keyof typeof namingSteps)=>({field:"roots",question:withExample(key,namingSteps[key])});
+  const asked=(key:keyof typeof namingSteps)=>turns.some(t=>withoutExample(t.question)===namingSteps[key]);
+  const narrative=related.map(t=>t.answer).join("\n");
+  const culture=related.some(t=>/\b(?:cultur\w*|heritage|traditional|indigenous|native language|roots|ancestr\w*|trib\w*|local language|my language|yoruba|igbo|hausa|nigeria[n]?)\b/i.test(t.answer) &&
+    (!/\b(?:nigeria[n]?)\b/i.test(t.answer) || namedStep(t) || ["style","roots"].includes(t.focus) ||
+      /\b(?:nigerian (?:word|name|culture)|cultur\w*|heritage|roots|inspired by nigeria|from nigeria for the name)\b/i.test(t.answer)));
+  const blocked=coverage.some(r=>r.field==="roots" && ["declined","unknown","research"].includes(r.status)) ||
+    turns.some(t=>(t.focus==="roots" || t.focus==="style") &&
+      (refusal.test(t.answer) || unknownAnswer.test(t.answer.trim()) || navigation(t.answer)?.cue==="skip")) ||
+    /\b(?:no|not|without|don['’]?t want|avoid|nothing|isn['’]?t)\b[^\n.!?]{0,38}\b(?:cultur\w*|roots|tradition\w*|regional|language|heritage|trib\w*)\b/i.test(narrative) ||
+    related.some(t=>namedStep(t) && (navigation(t.answer) || acknowledgement.test(t.answer.trim()) ||
+      /\b(?:broad|general|no preference|anywhere|no particular|doesn['’]?t matter|any culture|none)\b/i.test(t.answer)));
+  if (culture && !blocked && related.includes(last) && !unknownAnswer.test(last.answer.trim())) {
+    const place=asked("namePlace") || /\b(?:nigerian?|ghana(?:ian)?|kenya[n]?|south africa[n]?|senegal(?:ese)?|india[n]?|japan(?:ese)?|mexic(?:o|an)|brazil(?:ian)?|ital(?:y|ian)|france|french|[a-z]+ (?:state|country))\b/i.test(narrative);
+    const community=asked("nameCommunity") || /\b(?:yor[uù]b[aá]|igbo|hausa|fulani|efik|ibibio|ijaw|tiv|edo|akan|twi|swahili|zulu|xhosa|wolof|[a-z]+ (?:tribe|dialect|people))\b/i.test(narrative);
+    const meaning=asked("nameMeaning") || /\b(?:mean(?:s|ing)? |signif(?:y|ies) |stand for |represent |symboli[sz]e |express |translate[s]? to )/i.test(narrative);
+    if (!place && !community) return step("namePlace");
+    if (!community) return step("nameCommunity");
+    if (!meaning) return step("nameMeaning");
+  }
+  if (!scratch || !hasDiscoveryStart(coverage,turns)) return;
+  if (askable("ideas")) return {field:"ideas",question:askable("admired") ? groupQuestions.ideas :
+    withExample("nameIdeas","What ideas, words or sounds have you considered for the name?")};
+  if (askable("style")) return {field:"style",question:askable("roots") && !blocked ? groupQuestions.style :
+    withExample("nameStyle","What style of name would you like?")};
+}
+function hasDiscoveryStart(coverage:AvaCoverage[], turns:AvaTurn[]) {
+  return coverage.some(r=>r.area<15 && r.evidence.length>0) ||
+    turns.some(t=>!navigation(t.answer) && !t.reviewRequired && !unknownAnswer.test(t.answer.trim()) &&
+      !refusal.test(t.answer) && !acknowledgement.test(t.answer.trim()));
+}
+
+function discoveryPlan(coverage:AvaCoverage[], turns:AvaTurn[], checks:AvaVoiceCheck[]=[], inExtension=false, scratch=false) {
   const invited = invitedFields(turns,checks);
-  const namingOpen = namingDetailsOpen(coverage);
+  const namingOpen = namingDetailsOpen(coverage,scratch);
   const excluded = (row:AvaCoverage) =>
-    (row.area>15 && !namingOpen) ||
+    (row.area>15 && !namingOpen) || (row.field==="naming" && scratch && row.status!=="contradiction") ||
     (identity.includes(row.field) && coverage.some(other=>identity.includes(other.field) && other.status==="declined")) ||
     (row.field==="founder" && coverage.some(other=>other.field==="origin" && other.status==="declined"));
   const open = coverage.filter(row=>!excluded(row) && actionable(row,turns));
@@ -886,7 +950,7 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
   const naming=coverage.find(r=>r.field==="naming");
   const fixed = settledName(notes) || coverage.some(r=>r.area>15 && r.status==="not_applicable") ||
     naming?.evidence.some(e=>fixedName.test(e.quote));
-  const active=!fixed && namingInScope(naming);
+  const active=!fixed && namingDetailsOpen(coverage,memory.startingFromScratch);
   const blocked=new Set<string>();
   const last=turns.at(-1)!;
   const confused=/\b(?:how to (?:answer|respond)|what to say|don['’]?t understand)\b/i.test(last.answer) &&
@@ -911,7 +975,7 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
   const areas=new Set<number>();
   for (const row of [...coverage].sort((a,b)=>priority(a)-priority(b) || topics.indexOf(a.field)-topics.indexOf(b.field))) {
     const {field,area,status}=row;
-    if (areas.has(area) || !topics.includes(field) || declined(field)) continue;
+    if (areas.has(area) || !topics.includes(field) || declined(field) || (field==="naming" && memory.startingFromScratch)) continue;
     if (!["missing","partial","assumption","contradiction"].includes(status) &&
         !(status==="unknown" && last.focus===field && confused)) continue;
     if ((area>=15 && fixed) || (area>15 && (!active || declined("naming"))) ||
@@ -985,7 +1049,7 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
   const turns = turn ? [...memory.turns, {
     ...turn, assessment: turn.reviewRequired || onlyCommand ? [] : coverage.filter((row, i) => row !== memory.coverage[i]),
   }] : memory.turns;
-  const plan = keepAnswer ? discoveryPlan(coverage,turns,review.checks,inExtension) : null;
+  const plan = keepAnswer ? discoveryPlan(coverage,turns,review.checks,inExtension,memory.startingFromScratch) : null;
   const remaining = plan?.available ?? importantGaps(coverage, turns);
   const ready = !remaining.length && (keepAnswer || data.strategy.length > 0);
   const identityOnly = remaining.length > 0 && remaining.every(r=>identity.includes(r.field) && r.status !== "contradiction");
@@ -1006,9 +1070,10 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
     .filter(q=>!detour || q?.field!==turn?.focus);
   const avoid = request ? turn?.focus : undefined;
   const repeatOpen = again && coverage.some(r=>r.field===again.field && actionable(r,turns)) ? again : null;
+  const namingNext=plan && !request && !review.replying ? namingContext(coverage,turns,memory.startingFromScratch) : undefined;
   const choice = finish ? null : review.prompt ? {
     field: review.prompt.kinds.includes("vision") ? "vision" : "difference", question: review.prompt.question,
-  } : repeatOpen ?? (ready ? null : plan ?
+  } : repeatOpen ?? namingNext ?? (ready ? null : plan ?
     breadthQuestion(plan,options,clearOfDisputes,coverage,turns,notes,avoid) :
     followUp(coverage, turns, options, notes, inExtension || identityOnly,avoid));
   // A provider may finish with a supported draft and no more useful questions.
@@ -1033,6 +1098,7 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
     ? "clarify" : choice?.field;
   return {
     ...(memory.materials ? { materials: memory.materials } : {}),
+    ...(memory.startingFromScratch ? {startingFromScratch:true} : {}),
     ...(review.checks.length ? { voiceChecks: review.checks } : {}),
     turns, coverage, question: choice && key ?
       withExample(key,choice.question,turns.filter(t=>t.focus===choice.field).length) : "", focus: choice?.field ?? "",
@@ -1058,9 +1124,9 @@ function promptFor(memory: AvaMemory, turn: AvaTurn | undefined, finish: boolean
     .map(d=>d.openQuestion).filter(Boolean))] : undefined;
   const compact = turn?.mode === "voice" && !finish && !nearEnd && !inExtension;
   const system = instructions(compact) + (materials ? "\n" + materialInstructions : "");
-  const importantBeforeAnswer = discoveryPlan(memory.coverage,memory.turns,memory.voiceChecks,inExtension).available.map(r=>r.field);
+  const importantBeforeAnswer = discoveryPlan(memory.coverage,memory.turns,memory.voiceChecks,inExtension,memory.startingFromScratch).available.map(r=>r.field);
   const latestAnswer = turn ? { id: turn.id, answer: turn.answer } : null;
-  const serialize = () => JSON.stringify({ turns, coverage, latestAnswer, importantBeforeAnswer, focus: memory.focus, finish, nearEnd, inExtension, hasNewAnswer: !!turn, materials, assetQuestions,
+  const serialize = () => JSON.stringify({ turns, coverage, latestAnswer, importantBeforeAnswer, startingFromScratch:memory.startingFromScratch, focus: memory.focus, finish, nearEnd, inExtension, hasNewAnswer: !!turn, materials, assetQuestions,
     voiceChecks: memory.voiceChecks?.map(({turn,kinds,status,replyTurn}) => ({turn,kinds,status,replyTurn})) });
   let content = serialize();
   while (Buffer.byteLength(system + content) > MAX_PROMPT_BYTES && turns.length > 1) {

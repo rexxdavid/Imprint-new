@@ -1715,7 +1715,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await checkAdmin(browser,rich,established,assets,reference);
     // Isolated CI interview. Retain all navigation and unrelated speech in the
     // transcript without treating them as brand evidence or retrying the model.
-    step='rephrase, change topic and recover after an unrelated answer';
+    step='start a new business that needs a name';
     const detour=await browser.newContext({serviceWorkers:'block',extraHTTPHeaders:{'x-real-ip':'127.0.0.9'}});
     let unexpected=0;
     await detour.route('**/*',route=>{
@@ -1731,10 +1731,27 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     page.on('pageerror',()=>unexpected++);
     await page.goto(detourURL,{waitUntil:'domcontentloaded'});
     await click('start');
-    await ui('semantic-consent').check();
-    await click('save-consent');
-    const original=await ui('question').innerText();
+    const scratch=ui('starting-from-scratch');
+    await scratch.waitFor();
     const beforeNav=markers().length;
+    check('Starting from scratch is optional and starts off', !await scratch.isChecked());
+    await scratch.check();
+    check('Choosing help with naming grants no permissions',
+      await scratch.isChecked() && !await ui('semantic-consent').isChecked() &&
+      await ui('save-consent').isDisabled() && await noCapture());
+    await ui('semantic-consent').check();
+    const [scratchGrant]=await Promise.all([
+      page.waitForResponse(r=>r.url()===origin+sessionPath && r.request().method()==='POST' &&
+        r.request().postDataJSON().action==='consent'),click('save-consent')]);
+    assert.equal(scratchGrant.status(),200);
+    const {state:scratchStart}=await scratchGrant.json();
+    check('The initial consent saves the naming preference without generating evidence or a model call',
+      scratchGrant.request().postDataJSON().startingFromScratch===true &&
+      scratchStart.semantic && !scratchStart.audio && scratchStart.memory.startingFromScratch===true &&
+      !scratchStart.memory.turns.length && !scratchStart.receipts.length &&
+      scratchStart.memory.coverage.every(c=>!c.evidence.length) && markers().length===beforeNav);
+    step='rephrase, change topic and recover after an unrelated answer';
+    const original=await ui('question').innerText();
     const submit=async answer=>{
       await click('mode-write');
       await ui('answer').fill(answer);
@@ -1743,6 +1760,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
           r.request().postDataJSON().action==='answer'),click('send')]);
       assert.equal(response.status(),200);
       const {state}=await response.json();
+      assert.equal(state.memory.startingFromScratch,true);
       await persisted(answer);
       assert.equal(await ui('question').innerText(),state.memory.question);
       return state;
@@ -1769,6 +1787,19 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       recoveredAudience.evidence[0].quote==='ferry commuters in Bristol' && recoveredAudience.evidence[0].turn===4 &&
       recoveredAnswer.memory.question!==tangent.memory.question && !unexpected && await noCapture() &&
       markers().slice(beforeNav)==='detour\nreturned\n');
+    step='restore the naming preference and original conversation';
+    const [scratchReload]=await Promise.all([
+      page.waitForResponse(r=>r.url()===origin+sessionPath && r.request().method()==='GET'),
+      page.reload({waitUntil:'domcontentloaded'})]);
+    assert.equal(scratchReload.status(),200);
+    const {state:scratchResume}=await scratchReload.json();
+    await persisted(recoveredAnswer.memory.turns[3].answer);
+    assert.deepEqual(scratchResume.memory,recoveredAnswer.memory);
+    assert.deepEqual(scratchResume.receipts,recoveredAnswer.receipts);
+    check('The selected naming path survives four answers and reload without new calls or lost evidence',
+      scratchResume.memory.startingFromScratch===true && scratchResume.revision===recoveredAnswer.revision &&
+      scratchResume.expiresAt===scratchStart.expiresAt && await ui('question').innerText()===recoveredAnswer.memory.question &&
+      !unexpected && await noCapture() && markers().slice(beforeNav)==='detour\nreturned\n');
     await detour.close();
     report.passed = true;
   } catch (error) {

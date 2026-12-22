@@ -1580,3 +1580,94 @@ test("R28: optional notes respect declined and settled areas while offering a ne
   assert.deepEqual(topUpQuestions(m),opportunities);
   assert.equal(calls.length,0);
 });
+
+for (const mode of ["write","voice"] as const) {
+  test("R28: a new name can start without ideas and follow a cultural brief in "+mode, async t=>{
+    const {reply,calls}=gateway(t,mode==="voice");
+    let m=initialMemory(undefined,undefined,true);
+    assert.equal(m.startingFromScratch,true);
+    assert.ok(!m.turns.length && !m.usage.length && !hasMeaningfulAnswer(m));
+    assert.ok(m.coverage.every(c=>!c.evidence.length));
+    assert.equal(discoveryReach(m).total,20);
+    const advance=async(answer:string,updates:ReturnType<typeof update>[])=>{
+      reply({updates});
+      m=await supervise(m,answer,mode,false,undefined,false,false,false,true);
+      assert.equal(m.startingFromScratch,true);
+      assert.equal(m.turns.at(-1)?.answer,answer);
+      assert.ok(!m.done);
+      return questionBody(m.question);
+    };
+    const business="We sell roasted coffee.";
+    const ideas=await advance(business,[update("brand",business)]);
+    assert.equal(m.focus,"ideas");
+    assert.match(ideas,/ideas?|names?/i);
+    const empty="I have no ideas yet.";
+    const style=await advance(empty,[update("ideas",empty,"unknown")]);
+    assert.equal(m.focus,"style");
+    assert.match(style,/kind|style|type|cultur/i);
+    const direction="I would like a cultural name.";
+    const place=await advance(direction,[update("style",direction)]);
+    assert.equal(m.focus,"roots");
+    assert.match(place,/countr|place|region|part of the world|where/i);
+    assert.doesNotMatch(place,/Nigeria|Yoruba/i);
+    const community=await advance("Nigeria",[update("roots","Nigeria")]);
+    assert.equal(m.focus,"roots");
+    assert.match(community,/communit|language|tradition|tribe|ethnic/i);
+    assert.doesNotMatch(community,/Yoruba|Igbo|Hausa/i);
+    const meaning=await advance("Yoruba",[update("roots","Yoruba")]);
+    assert.equal(m.focus,"roots");
+    assert.match(meaning,/meaning|mean|story|convey|express|represent|symboli[sz]e/i);
+    const reason="A feeling of togetherness.";
+    await advance(reason,[update("roots",reason)]);
+    assert.ok(!["naming","ideas","style","roots"].includes(m.focus));
+    assert.equal(new Set([ideas,style,place,community,meaning]).size,5);
+    assert.equal(calls.length,6);
+  });
+}
+
+test("R28: a country of sale is not a request for a cultural name and an idea is not a final choice",async t=>{
+  const {reply}=gateway(t,true);
+  const run=(m:ReturnType<typeof initialMemory>,answer:string)=>supervise(m,answer,"write",false,undefined,false,false,false,true);
+  const trading="We sell tea in Nigeria.";
+  reply({updates:[update("brand",trading),update("launch","Nigeria")]});
+  const ordinary=await run(initialMemory(),trading);
+  assert.ok(!ordinary.startingFromScratch && ordinary.focus!=="roots" && ordinary.focus!=="ideas");
+  assert.equal(discoveryReach(ordinary).conditional.size,5);
+  reply({updates:[update("brand",trading),update("launch","Nigeria")]});
+  const fresh=await run(initialMemory(undefined,undefined,true),trading);
+  assert.equal(fresh.focus,"ideas");
+  const idea="We might call it Silver Leaf.";
+  reply({updates:[update("ideas",idea)]});
+  const state=await run(fresh,idea);
+  assert.equal(state.focus,"style");
+  const saved=state.coverage.find(r=>r.field==="ideas")!;
+  assert.ok(["partial","assumption","planned"].includes(saved.status));
+  assert.deepEqual(saved.evidence,[{turn:2,quote:idea}]);
+  assert.ok(state.coverage.filter(r=>r.area>15).every(r=>r.status!=="not_applicable"));
+  const no="Nothing cultural. I want an invented word.";
+  reply({updates:[update("style",no)]});
+  const after=await run(state,no);
+  assert.notEqual(after.focus,"roots");
+  assert.doesNotMatch(questionBody(after.question),/tribe|community|language|tradition/i);
+});
+
+test("R28: keep, decline and explicit finish override a new-name starting brief",async t=>{
+  const {reply}=gateway(t,true);
+  const first=initialMemory(undefined,undefined,true);
+  for (const [answer,status] of [["We're keeping the name Clover.","confirmed"],["I prefer not to discuss naming.","declined"]]) {
+    reply({updates:[update("naming",answer,status)]});
+    const m=await supervise(first,answer,"write",false,undefined,false,false,false,true);
+    assert.ok(!["naming","ideas","style","admired","roots","limits"].includes(m.focus));
+    const finished={...m,done:true};
+    assert.ok(topUpQuestions(finished).every(q=>!["naming","ideas","style","admired","roots","limits"].includes(q.field)));
+  }
+  const specific="We want a Yoruba name from Nigeria that means hope.";
+  reply({updates:[update("roots",specific),update("style","a Yoruba name")]});
+  const m=await supervise(first,specific,"write",false,undefined,false,false,false,true);
+  assert.notEqual(m.focus,"roots");
+  reply({});
+  const end=await supervise(m,"","write",true,undefined,true,true,false,true);
+  assert.ok(end.done && !end.question && !hasImportantGap(end));
+  assert.equal(end.startingFromScratch,true);
+  assert.ok(!topUpQuestions(end).some(q=>q.field==="naming"));
+});

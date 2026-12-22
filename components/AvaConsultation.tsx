@@ -103,7 +103,7 @@ type Session = {
 type ExtraAnswer = {field:string; answer:string};
 type ExtraDraft = { values:Record<string,string>; status:"editing"|"skipped"|"submitted"|"invalid" };
 type Intent =
-  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-azure-mai-v2" | "openrouter-azure-mai-continuous-client-v2" | "openrouter-azure-mai-continuous-qa-v2"; prepare?: true }
+  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-azure-mai-v2" | "openrouter-azure-mai-continuous-client-v2" | "openrouter-azure-mai-continuous-qa-v2"; prepare?: true; startingFromScratch?: true }
   | { action: "begin" }
   | { action: "spellings"; values: string[] }
   | { action: "topup"; answers: ExtraAnswer[] }
@@ -454,7 +454,12 @@ function Consent({ session, voice, disabled, save, close }: {
   session: Session; voice: boolean; disabled: boolean; save: (intent: Intent, prepare: boolean) => void; close: () => void;
 }) {
   const [semantic, setSemantic] = useState(session.semantic);
+  const [needsName, setNeedsName] = useState(false);
   const initial = !session.semantic && !session.memory.turns.length && !session.memory.done;
+  // Revision zero is the first grant only. Withdrawing before answering
+  // must not re-offer the choice or change a previously saved preference.
+  const offerNaming = initial && session.revision===0 && !session.voiceCheck && !session.expiresAt &&
+    !session.receipts.length && !session.memory.materials && !session.memory.startingFromScratch;
   const allowVoice = session.semantic && session.voiceAvailable && !session.memory.done &&
     !voiceLimit(session) && !answerLimit(session) && !!session.expiresAt && deadline(session) > Date.now();
   function submit(audio: boolean, prepare = false) {
@@ -462,6 +467,7 @@ function Consent({ session, voice, disabled, save, close }: {
     if (audio && !session.audio && (!voice || !allowVoice || deadline(session) <= Date.now())) return;
     save({
       action: "consent", semantic, audio: semantic && audio,
+      ...(offerNaming && semantic && needsName ? {startingFromScratch:true as const} : {}),
       audioScope: semantic && audio ? (session.streamExercise ? (session.voiceCheck ? "openrouter-azure-mai-continuous-qa-v2" : "openrouter-azure-mai-continuous-client-v2") : "openrouter-azure-mai-v2") : undefined,
       prepare: prepare || (session.semantic && !session.expiresAt) ? true : undefined,
     }, prepare);
@@ -483,13 +489,24 @@ function Consent({ session, voice, disabled, save, close }: {
   );
   return (
     <section className={styles.permission} aria-labelledby="privacy-title">
-      <h1 id="privacy-title">{session.semantic ? "Your privacy" : "Before we begin"}</h1>
+      <div className={styles.tools}>
+        <h1 id="privacy-title" style={{fontSize:"clamp(21px, 6.5vw, 36px)"}}>{session.semantic ? "Your privacy" : "Before we begin"}</h1>
+        <details>
+          <summary>Privacy details</summary>
+          <p>You can skip any topic. Leave out personal details, confidential information and client files. Exact retention terms are still under review.</p>
+          <p>Voice is optional and needs separate permission. Audio goes through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. You can withdraw permission in Privacy for future turns.</p>
+        </details>
+      </div>
       <p id="privacy-terms">IMPRINT saves your transcript and analysis. Providers may retain data for safety.</p>
-      <details>
-        <summary>Privacy details</summary>
-        <p>You can skip any topic. Leave out personal details, confidential information and client files. Exact retention terms are still under review.</p>
-        <p>Voice is optional and needs separate permission. Audio goes through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. You can withdraw permission in Privacy for future turns.</p>
-      </details>
+      {offerNaming ? (
+        <label>
+          <input type="checkbox" role="switch" data-testid="ava-starting-from-scratch"
+            checked={needsName} disabled={disabled} onChange={event=>setNeedsName(event.target.checked)} />
+          <span><strong>Start from scratch</strong> · Optional<br/><small>I need a name. I may have ideas already.</small></span>
+        </label>
+      ) : session.memory.startingFromScratch && (
+        <small>Start from scratch selected · You asked for help naming your brand.</small>
+      )}
       <label>
         <input type="checkbox" data-testid="ava-semantic-consent" aria-describedby="privacy-terms"
           checked={semantic} disabled={disabled} onChange={event => setSemantic(event.target.checked)} />
@@ -996,6 +1013,8 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
             </div>
           )}
           {!session && !offline && <p>Opening your conversation…</p>}
+          {session?.semantic && session.memory.startingFromScratch && !privacy && !offline && !turns && !completed && !activeAudio &&
+            <small data-testid="ava-naming-selected">Start from scratch selected · You can share any name ideas with Ava.</small>}
           {session && (privacy ? (
             <Consent key={session.revision + ":" + panel} session={session} disabled={waiting} voice={panel === "voice"}
               close={() => setPanel(null)}

@@ -117,6 +117,14 @@ async function preferences(token: string, body: Body) {
       const {semantic,audio,prepare=false} = body;
       if (typeof semantic !== "boolean" || typeof audio !== "boolean" || typeof prepare !== "boolean" ||
           (!semantic && audio)) return bad("invalid_consent",400);
+      // An explicit first-intake preference, never inferred from an empty upload
+      // list, a fresh browser session or a privacy change on an existing draft.
+      if (body.startingFromScratch!==undefined && typeof body.startingFromScratch!=="boolean")
+        return bad("invalid_intake",400);
+      const scratch=body.startingFromScratch===true;
+      if (scratch && (!semantic || micCheck(s) || row.revision!==0 || row.expires_at || row.attempts ||
+          row.memory.done || row.memory.turns.length || row.memory.materials || row.lease))
+        return bad("intake_closed");
       if (prepare && micCheck(s)) return bad("materials_closed");
       if (audio && body.audioScope !== scopeOf(s)) return bad("audio_consent_required",403);
       if ((semantic && !cleared() && !consented(s)) || (audio && !voiceAvailable())) return bad("provider_disabled",403);
@@ -130,6 +138,7 @@ async function preferences(token: string, body: Body) {
       }
       await store.setGrant(owner.id,semantic ? current.owner.semantic_consent_revision : null,
         audio,semantic,audio ? scopeOf(s) : null,prepare);
+      if (scratch) await store.replaceIntake(owner.id,initialMemory(undefined,undefined,true));
     } else {
       if (row.busy) return bad("busy");
       if (body.mode !== "write" && body.mode !== "voice") return bad("invalid_mode",400);
@@ -282,7 +291,7 @@ async function saveMaterials(token: string, visitor: Visitor, revision: unknown,
     }
     // Replacing notes can never replace a file, add a review or erase its provenance.
     // Preserve the existing consent audit and the attempt ledger.
-    const memory = initialMemory(materials);
+    const memory = initialMemory(materials,undefined,row.memory.startingFromScratch);
     const status = normalizeStatus(materialStatus(materials));
     await sql("update sessions set brand_status=$2::jsonb,proposed_route=$3::jsonb,updated_at=now() where id=$1",
       [owner.id, JSON.stringify(status), JSON.stringify(proposeRoute(status))]);

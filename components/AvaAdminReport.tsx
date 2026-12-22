@@ -26,7 +26,9 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
   const {memory:m,receipts}=report, {dna,materials}=m;
   const summary=avaSummary(m), meter=activity(receipts), readiness=briefReadiness(m);
   const reach=discoveryReach(m);
-  const needs=m.coverage.filter(r=>!reach.conditional.has(r.field) && gap(r));
+  const intake=(r:AvaCoverage)=>reach.intakeNaming && r.field==="naming";
+  const open=(r:AvaCoverage)=>!intake(r) && !reach.conditional.has(r.field) && gap(r);
+  const needs=m.coverage.filter(open);
   const voiceChecks=m.voiceChecks??[];
   const unresolved=voiceChecks.filter(v=>v.status==="pending" || v.status==="unresolved");
   const withheld = m.coverage.filter(row=>row.status==="declined");
@@ -56,7 +58,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
   </section>;
   function entry(row:AvaCoverage) {
     return <article key={row.field} className={s.entry}>
-      <header><h3>{fieldName(row.field)}</h3><span className={gap(row)?s.flag:s.tag}>{reach.conditional.has(row.field)?"Only if naming is requested":row.status==="missing" && reach.invited.has(row.field)?"Asked, no recorded detail":readingLabel(row.status)}</span></header>
+      <header><h3>{fieldName(row.field)}</h3><span className={open(row)?s.flag:s.tag}>{intake(row)?"Requested at intake":reach.conditional.has(row.field)?"Only if naming is requested":row.status==="missing" && reach.invited.has(row.field)?"Asked, no recorded detail":readingLabel(row.status)}</span></header>
       {row.status==="declined"?<p>Respect this boundary. No follow-up.</p>:row.evidence.map(quote)}
     </article>;
   }
@@ -68,7 +70,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
     ["all","All fields"],["facts","Confirmed and corrected"],["planned","Plans"],["assumption","Assumptions"],
     ["research","Research"],["open","Needs review"],["declined","Declined"],["not_applicable","Outside scope"],
   ];
-  const rows=m.coverage.filter(r=>filter==="all" || (filter==="open"?gap(r):filter==="facts"?["confirmed","corrected"].includes(r.status):r.status===filter));
+  const rows=m.coverage.filter(r=>filter==="all" || (filter==="open"?open(r):filter==="facts"?["confirmed","corrected"].includes(r.status):r.status===filter));
   const assets=materials?[...materials.assets,...materials.uploads]:[];
   const review = voiceChecks.length>0 && <section className={s.section}><h2>Voice clarifications</h2>
     {voiceChecks.map(v=><article key={v.turn} className={s.entry}>
@@ -117,6 +119,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
           <p>{readiness.confirmed} confirmed · {readiness.plans.length} planned · {readiness.gaps.length} without enough evidence</p>
           {readiness.gaps.length>0 && <p><b>Missing support</b> · {readiness.gaps.join(", ")}</p>}
           {readiness.plans.length>0 && <p><b>Planned</b> · {readiness.plans.join(", ")}</p>}
+          {m.startingFromScratch && <p><b>Starting brief</b> · The client initially requested help finding a name. Check for later decisions.</p>}
           <p data-testid="ava-reach"><b>{reach.explored} of {reach.total} topics explored</b> through questions or details the founder volunteered.</p>
           {!!reach.conditional.size && <details><summary>Only if a new name is needed</summary>
             <p>{[...reach.conditional].map(fieldName).join(" · ")}</p>
@@ -137,7 +140,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
         const finding=dna?.proposals.find(p=>p.fields.includes(row.field) && p.evidence.length>0 &&
           p.evidence.every(e=>supportedQuote(m,e.turn,e.quote)) &&
           p.evidence.some(e=>quotes.some(q=>q.turn===e.turn && q.quote===e.quote)))?.proposal;
-        return {area:row.area,title:fieldName(row.field),status:row.status,quotes,finding,unexplored:reach.untouched.includes(row.field),invited:reach.invited.has(row.field)};
+        return {area:row.area,title:fieldName(row.field),status:row.status,quotes,finding,fromIntake:intake(row),unexplored:reach.untouched.includes(row.field),invited:reach.invited.has(row.field)};
       })}/>
       <div className={s.intro}><div><h2>Brand DNA</h2>
         <p>{dna?"Proposed directions for consultant review. Each one links to the founder’s words.":"The draft will appear when the consultation ends. Evidence is available as answers arrive."}</p></div></div>
@@ -248,7 +251,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
 }
 
 type BriefRow = {
-  area:number; title:string; status:string; finding?:string; unexplored?:boolean; invited?:boolean;
+  area:number; title:string; status:string; finding?:string; unexplored?:boolean; invited?:boolean; fromIntake?:boolean;
   quotes:(AvaEvidence & {stamp?:string})[];
 };
 const themes = [
@@ -282,7 +285,7 @@ export function DiscoveryBrief({rows,onGo,legacy=false}:{
     const count=covered.size;
     const partial=legacy ? [] : fields.filter(r=>r.status==="partial" && r.quotes.length>0);
     const started=new Set(partial.filter(r=>!covered.has(r.area)).map(r=>r.area)).size;
-    const open=fields.filter(r=>!backed(r)&&r.status!=="declined");
+    const open=fields.filter(r=>!backed(r)&&!r.fromIntake&&r.status!=="declined");
     const skipped=fields.filter(r=>r.status==="declined");
     const percent=total?Math.round(100*count/total):0;
     return {...theme,fields,total,supported,count,percent,open,skipped,partial,started};
@@ -362,6 +365,7 @@ export function DiscoveryBrief({rows,onGo,legacy=false}:{
         {g.partial.length>0 &&
           <p className="brief-fields"><b>Partial evidence</b> {g.partial.map(r=>r.title).join(" · ")}. Needs clarification.</p>}
         {!legacy && g.open.some(r=>r.area===9) && <p className="brief-fields">Competitor research is optional. It counts toward coverage, but Ava can draft the brand direction without it.</p>}
+        {g.fields.some(r=>r.fromIntake) && <p className="brief-fields"><b>Requested at intake</b> Help finding a name. The selection carries no evidence points.</p>}
         {g.supported.length>0&&<p className="brief-fields"><b>Covered</b> {g.supported.map(r=>r.title+(r.status==="planned"?" (planned)":r.status==="corrected"?" (corrected)":"")).join(" · ")}</p>}
         {excerpts.slice(0,2).map(cite)}
         {excerpts.length>2&&<details><summary>See {excerpts.length-2} more {excerpts.length===3?"excerpt":"excerpts"}</summary>{excerpts.slice(2).map(cite)}</details>}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exampleClaim, exampleEcho, sampleText, groupQuestions, invitedFields, paired, withExample, withoutExample } from "../src/lib/ava-examples";
+import { namingInScope, fixedName, exampleClaim, exampleEcho, sampleText, groupQuestions, invitedFields, paired, withExample, withoutExample } from "../src/lib/ava-examples";
 import { FIELD_LABELS, QUESTIONS } from "../src/lib/questions";
 
 function illustration(question: string) {
@@ -151,5 +151,20 @@ test("examples follow the specific question without becoming claims",()=>{
     assert.ok(exampleEcho(line,sampleText(line)));
     assert.ok(exampleClaim(line,"Use "+sampleText(line)+" in the strategy."));
     assert.notEqual(sampleText(line),sampleText(withExample(field,ask,1)));
+  }
+});
+
+test("tentative name ideas stay distinct from a settled name or a request for a new one",()=>{
+  for (const answer of ["We already have a brand name.", "I have already chosen a name."]) assert.ok(fixedName.test(answer),answer);
+  for (const answer of ["I have a name idea", "We already have a name in mind.", "We already have a name but want to rename.", "I already have a name idea."]) assert.ok(!fixedName.test(answer),answer);
+  for(const quote of ["No brand name yet","We don't have a name","We haven't chosen a name yet","We need a new name"]) {
+    assert.ok(namingInScope({area:15,field:"naming",status:"confirmed",evidence:[{turn:1,quote}]}),quote);
+  }
+  for (const field of ["nameCommunity","namePlace","nameMeaning","nameIdeas","nameStyle"]) {
+    const q=withExample(field,"What would you like the name to reflect?");
+    const phrase=illustration(q);
+    assert.ok(exampleClaim(q,phrase));
+    assert.ok(!exampleClaim(q,"Yoruba"));
+    assert.ok(!exampleClaim(q,"Nigeria"));
   }
 });

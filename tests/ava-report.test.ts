@@ -161,6 +161,14 @@ test("a missing naming decision is a gap, while its five follow-ups depend on th
   assert.deepEqual(reach.untouched,["naming"]);
   assert.deepEqual([...reach.conditional],fields);
   assert.equal(reach.total,4);
+  const scratch={...m,startingFromScratch:true};
+  const withName=discoveryReach(scratch);
+  assert.equal(withName.total,9);
+  assert.equal(withName.explored,4);
+  assert.equal(withName.invited.has("naming"),false);
+  assert.deepEqual(withName.untouched,fields);
+  assert.deepEqual(briefReadiness(scratch),briefReadiness(m));
+  assert.match(reportText({...report,memory:scratch}),/New name requested at intake/);
   assert.match(reportText({...report,memory:m}),/Only if a new name is needed/);
   naming.status="confirmed";
   m.turns[1].answer="We need a new name.";
