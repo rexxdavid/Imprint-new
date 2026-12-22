@@ -487,8 +487,9 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
       check(inputBytes >= frameSize && inputBytes % 2 === 0);
       if (sent < inputBytes) append(inputBytes - sent);
       phase = "commit";
+      // An inline acknowledgement must see the same recognition promise.
+      if (direct) recognition=Promise.resolve().then(()=>finished ? undefined : recognize()).catch(()=>finish("realtime_supervision"));
       send({ type: "input_audio_buffer.commit" });
-      if (direct) recognition=recognize().catch(()=>finish("realtime_supervision"));
     }
     let review:Promise<void>|undefined, recognition:Promise<void>|undefined, received="", selected="", safeInput=false;
     const queued: string[] = [];

@@ -230,7 +230,7 @@ function verifyReceipts(records) {
     voice.transcriptionExpectedProvider === 'Azure' && voice.transcriptionProvider === null);
   const names = report.protocol.map(event => event.type);
   check('Streaming reply included the simulated input transcript, PCM playback and one completion',
-    names.includes('heard') && names.at(-1) === 'done' && names.filter(name => name === 'done').length === 1
+    names.filter(name=>name==='heard').length===1 && names.at(-1) === 'done' && names.filter(name => name === 'done').length === 1
     && report.protocol.some(event => event.pcmBytes > 0));
 }
 
