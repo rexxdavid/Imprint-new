@@ -1,5 +1,6 @@
 import { fieldReport, type Derived, type SavedAnswer, type Followup } from "./adapt";
 import { QUESTIONS } from "./questions";
+import {buildReviewHandoff, reviewHandoffText} from "./review-handoff";
 import { type BrandStatus, type RouteStep } from "./status";
 
 export type ExportInput = {
@@ -19,7 +20,7 @@ export type ExportInput = {
   answers: SavedAnswer[];
 };
 
-function answerFor(questionId: number, answers: SavedAnswer[], derived: Derived): string {
+function answerFor(questionId: number, answers: SavedAnswer[], derived: Derived, includeFollowups = true): string {
   const rows = answers.filter((row) => row.questionId === questionId && row.source !== "deferred" && row.answer.trim());
   if (questionId === 10) {
     const price = rows.find((row) => row.subKey === "price")?.answer ?? "";
@@ -30,6 +31,7 @@ function answerFor(questionId: number, answers: SavedAnswer[], derived: Derived)
   }
   const main = rows.find((row) => row.subKey === "") ?? rows[0];
   if (!main) return "";
+  if (!includeFollowups) return main.answer;
   const notes = derived.history.find((item) => item.questionId === questionId)?.followups ?? [];
   const extra = notes.map((item) => `Follow-up: ${item.prompt}\n${item.answer}`).join("\n\n");
   return [main.answer, extra].filter(Boolean).join("\n\n");
@@ -56,6 +58,7 @@ export function buildExport(input: ExportInput): Record<string, unknown> {
       id: question.id,
       question: question.ask,
       answer: answerFor(question.id, input.answers, input.derived),
+      primary_answer: answerFor(question.id, input.answers, input.derived, false),
       source: sourceFor(question.id, input.answers, input.derived),
       sub_answers: question.id === 10 ? { price, channel } : null,
       extracted_fields: report.fields,
@@ -95,7 +98,7 @@ export function buildExport(input: ExportInput): Record<string, unknown> {
 }
 
 export function buildText(record: Record<string, unknown>): string {
-  const answers = record.answers as { id: number; question: string; answer: string; source: string; skip_reason: string; follow_ups: { prompt: string; answer: string }[] }[];
+  const answers = record.answers as { id: number; question: string; answer: string; primary_answer?: string; source: string; skip_reason: string; follow_ups: { prompt: string; answer: string }[] }[];
   const status = record.brand_status as { startingFromScratch?: boolean; assets?: { label: string; exists: boolean; approved: boolean; disposition: string | null; detail: string }[] };
   const route = (record.proposed_route as { label: string }[]) ?? [];
   const lines = [
@@ -123,8 +126,8 @@ export function buildText(record: Record<string, unknown>): string {
     ...answers.map((item) =>
       [
         `${item.id}. ${item.question}`,
-        item.answer || (item.skip_reason ? `[Not asked] ${item.skip_reason}` : "[Unanswered]"),
-        ...item.follow_ups.map((follow) => `Follow-up: ${follow.prompt}\n${follow.answer}`),
+        (item.primary_answer ?? item.answer) || (item.skip_reason ? `[Not asked] ${item.skip_reason}` : "[Unanswered]"),
+        ...item.follow_ups.filter(follow => item.primary_answer !== undefined || !item.answer.includes(`Follow-up: ${follow.prompt}\n${follow.answer}`)).map((follow) => `Follow-up: ${follow.prompt}\n${follow.answer}`),
         `Source: ${item.source}`,
       ].join("\n"),
     ),
@@ -142,5 +145,5 @@ export function buildText(record: Record<string, unknown>): string {
     for(const g of section.assessment??[])lines.push(g.field+": "+g.status+" | "+(g.owner==="research"?"Research queue":g.owner==="client"?"Client clarification":"Review")+" | "+g.reason+" | Evidence: "+g.evidenceIds.join(", ")+(g.blocking?" | Blocking":""));
   }
   if(record.discovery_followup||record.discovery_continuation)lines.push("Consolidated review is unapproved. Original answers remain unchanged. Do not initiate creative production without explicit brief approval.");
-  return lines.join("\n\n");
+  return [lines.join("\n\n"), reviewHandoffText(buildReviewHandoff(record))].join("\n\n");
 }
