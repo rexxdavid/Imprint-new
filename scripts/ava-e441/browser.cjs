@@ -72,8 +72,9 @@ function writeTone(path) {
 // Observe, don't replace, the browser devices, processing nodes or output.
 // Tap only signals that the application's own graph connects to its destination.
 function observeMedia() {
-  const tracks = [], states = [];
+  const tracks = [], states = [], outputs = new Set();
   const probe = window.e441 = { requests: 0, states, timeline: [], renderedFrames: 0, peakRms: 0, outputHz: 0,
+    outputStates: () => [...outputs].map(context => context.state),
     trackStates: () => tracks.map(track => track.readyState) };
   // CDP may evict a streamed, no-store response before response.text() runs.
   // Observe a second reader in Chromium without consuming or replacing the one
@@ -110,6 +111,7 @@ function observeMedia() {
     const result = connect.apply(this, args);
     const context = this.context;
     if (args[0] === context.destination) {
+      outputs.add(context);
       const tap = context.createAnalyser();
       connect.call(this, tap);
       const samples = new Float32Array(tap.fftSize);
@@ -591,6 +593,10 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     step = 'cancel first recording';
     await phase('listening');
     check('Native input track is live while listening', await page.evaluate(() => window.e441.trackStates().includes('live')));
+    check('A conversation needs no Send control while the microphone is live',
+      !await ui('send-voice').count() && !await ui('send').count() &&
+      !await page.getByRole('button',{name:/^send answer$/i}).count() &&
+      await ui('stop').isEnabled() && await ui('mode-write').isEnabled());
     await screenshot('listening');
     await click('stop');
     await released(before + 1);
@@ -656,6 +662,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('The typed draft survives a switch to voice without becoming an answer',
       await ui('answer').inputValue() === 'Unsent draft');
     await ui('answer').fill(typed);
+    check('Only typing requires Send answer', await ui('send').isEnabled() &&
+      await ui('send').innerText() === 'Send answer' && !await ui('send-voice').count());
     await click('send');
     await persisted(typed);
     await persisted(speech);
@@ -794,9 +802,14 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await released(preflight);
     check('Ava introduces herself before the first answer', preflight === 1 && hands.uploads === 0);
     await phase('listening');
+    const greetingFrames = await page.evaluate(() => window.e441.renderedFrames);
     await phase('speaking');
     await phase('listening');
     await click('stop');
+    check('The greeting and follow-up each rendered through one unlocked audio context',
+      greetingFrames > 1 && await page.evaluate(n => window.e441.renderedFrames > n + 1 &&
+        window.e441.outputStates().length === 1, greetingFrames));
+    await page.waitForFunction(() => window.e441.outputStates().every(state => state === 'closed'));
     await released(preflight + 2);
     await phase('idle');
     await ui('mic').waitFor();
@@ -896,6 +909,26 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('Two responses close the exercise without an extra greeting, summary or microphone',
       !greetingCount && continuationUploads === 1 && !await ui('review').count() &&
       !await ui('mic').count() && !await ui('mode-write').count() && !await ui('mode-voice').count());
+    // Recreate the two-saved-answers interruption on a read-only restore. No new upstream call.
+    step = 'interrupted second voice reply';
+    const fallback = 'What would you like people to notice first?';
+    await page.route(origin + sessionPath, async route => {
+      if (route.request().method() !== 'GET') return route.abort();
+      const response = await route.fetch();
+      const json = await response.json();
+      const saved = json.state;
+      saved.mode = 'voice';
+      saved.memory.question = fallback;
+      saved.memory.turns.at(-1).mode = 'voice';
+      Object.assign(saved.receipts.at(-1), {mode:'voice', outcome:'audio_interrupted'});
+      await route.fulfill({response,json});
+    });
+    await page.reload({waitUntil:'domcontentloaded'});
+    await ui('voice-problem').waitFor();
+    check('Interrupted audio keeps the saved prompt without a success claim, retry or recording',
+      (await ui('saved-reply').innerText()).includes(fallback) && await ui('status').innerText() === 'Voice paused' &&
+      !/check complete|both voice answers/i.test(await ui('consultation').innerText()) &&
+      await noCapture() && !await ui('mic').count() && continuationUploads === 1);
     await continuation.close();
 
     // A third isolated invitation covers successful, unrequested and

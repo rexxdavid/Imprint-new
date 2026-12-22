@@ -348,6 +348,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           await recheck(a);
           const result = await realtimeTurn({audio,signal,recognitionTerms,
             beforeTransfer: async () => { await recheck(a); signal.throwIfAborted(); },
+            onInterrupted: receipt => { usage.push(receipt); },
             supervise: async transcript => {
               send({type:"heard",transcript});
               return evaluate(transcript);
