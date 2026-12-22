@@ -35,9 +35,10 @@ const voiceAvailable = () => qaEnabled() && cleared();
 export const consented = ({owner,row}: Snapshot) => owner.semantic_consent &&
   owner.semantic_consent_revision === row.consent_revision;
 const voiceConsented = (s: Snapshot) => consented(s) && audioGranted(s.row.audio, s.row.audit);
-// A controlled microphone check gets one opening and two spoken answers.
-// Failed attempts also occupy slots. Ordinary discovery keeps its own limits.
-const micCheck = (s: Snapshot) => /^E441 fictional microphone [a-f0-9-]+$/i.test(s.owner.link_label ?? "");
+// A disconnected hardware exercise can continue on a new QA-only entry
+// with its remaining two answers, without buying the prior greeting again.
+const followUpCheck = (s: Snapshot) => /^E441 fictional microphone resume [a-f0-9-]{36}$/i.test(s.owner.link_label ?? "");
+const micCheck = (s: Snapshot) => followUpCheck(s) || /^E441 fictional microphone [a-f0-9-]+$/i.test(s.owner.link_label ?? "");
 const effectiveMode = (s: Snapshot) => voiceConsented(s) && voiceAvailable() ? s.row.mode : "write";
 // Preparing materials takes no interview time. A null expiry permits intake,
 // but it never authorizes an answer until the session clock starts.
@@ -65,7 +66,7 @@ export async function state(s: Snapshot) {
   const {owner,row} = s;
   const semantic = consented(s);
   const receipts = await store.receiptsFor(owner.id);
-  return { revision:row.revision, mode:effectiveMode(s), voiceCheck:micCheck(s),
+  return { revision:row.revision, mode:effectiveMode(s), voiceCheck:micCheck(s), followUpCheck:followUpCheck(s),
     semantic, audio:voiceConsented(s), voiceAvailable:voiceAvailable(), busy:row.busy, memory:row.memory,
     spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
 }
@@ -84,6 +85,7 @@ async function preferences(token: string, body: Body) {
       const {semantic,audio,prepare=false} = body;
       if (typeof semantic !== "boolean" || typeof audio !== "boolean" || typeof prepare !== "boolean" ||
           (!semantic && audio)) return bad("invalid_consent",400);
+      if (prepare && micCheck(s)) return bad("materials_closed");
       if (audio && body.audioScope !== AVA_AUDIO_SCOPE) return bad("audio_consent_required",403);
       if ((semantic && !cleared() && !consented(s)) || (audio && !voiceAvailable())) return bad("provider_disabled",403);
       // Use the existing epoch and invalidation path, including on withdrawal.
@@ -121,8 +123,12 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
     if (intro && (!voice || row.memory.turns.length || row.attempts || !row.memory.question)) return bad("opening_closed");
     if (micCheck(s)) {
       const records = await store.receiptsFor(owner.id);
-      if (!voice || row.voice_attempts >= 3 || (!intro &&
-          (records[0]?.mode !== "opening" || records.some(r => r.outcome !== "complete")))) return bad("spend_limit",429);
+      // Each typed answer replaces a voice slot. Failed requests count too.
+      const resume = followUpCheck(s);
+      const max = resume ? 2 : 3;
+      if (finish || (resume && intro) || row.attempts >= max || records.length >= max ||
+          records.some(r => r.outcome !== "complete") ||
+          (!resume && !intro && records[0]?.mode !== "opening")) return bad("spend_limit",429);
     }
     if (!row.expires_at) return bad("session_not_started");
     if (finish && !row.memory.turns.length) return bad("answer_required",400);
@@ -184,6 +190,7 @@ export async function bounded(request:Request, max:number) {
 }
 
 function intakeOpen(s: Snapshot) {
+  if (micCheck(s)) return bad("materials_closed");
   if (!consented(s) || !cleared()) return bad("consent_required", 403);
   if (s.row.busy) return bad("busy");
   if (s.row.memory.done || s.row.memory.turns.length) return bad("materials_closed");
