@@ -650,8 +650,12 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await phase('speaking');
     await screenshot('speaking');
     await theme('Speaking', true);
-    await phase('idle');
+    // The mic can re-open before a locator ever samples the idle transition.
+    // Stop during the next listening interval and require zero further uploads.
+    await phase('listening');
     await click('stop');
+    await released(before + 3);
+    await phase('idle');
     await persisted(speech);
     report.media = await page.evaluate(() => {
       const { requests, states, timeline, peakRms, outputHz, renderedFrames, trackStates } = window.e441;
@@ -690,7 +694,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     if (!await ui('transcript').evaluate(el => el.open)) await summary.click();
     await theme('Text', true);
     await screenshot('mixed-transcript');
-    check('Text continuation did not reactivate audio', await page.evaluate(() => window.e441.requests) === before + 2
+    check('Text continuation did not reactivate audio', await page.evaluate(() => window.e441.requests) === before + 3
       && report.uploads.length === 1);
 
     step = 'restore server transcript after reload';
