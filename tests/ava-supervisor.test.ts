@@ -842,6 +842,8 @@ test("a short spoken question must still be open after assessment",()=>{
   assert.equal(m.question,options[0].question);
   assert.ok(!spokenChoices(m).some(o=>o.field===m.focus));
   const row=m.coverage.find(c=>c.field===options[0].field)!;
+  row.status="partial";
+  assert.equal(acceptSpoken(m,options[0]),true);
   row.status="declined";
   assert.equal(acceptSpoken(m,options[0]),false);
   row.status="contradiction";

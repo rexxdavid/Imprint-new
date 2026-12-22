@@ -368,6 +368,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     setShareSpellings(false);
   }, []);
   const [continuing, setContinuing] = useState(false);
+  const [localCapture,setLocalCapture]=useState(false);
   const continuation = useRef<AbortController | null>(null);
   const restart = useRef(0);
   const finishRequested = useRef(false);
@@ -377,6 +378,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     continuation.current = null;
     window.clearTimeout(restart.current);
     setHandsFree(false);
+    setLocalCapture(false);
     setContinuing(false);
   }, []);
   const level = useRef(0);
@@ -539,11 +541,11 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     return () => window.clearInterval(timer);
   }, [session?.expiresAt, session?.memory.done, audioPhase]);
 
-  const phase: AudioPhase = audioPhase !== "idle" ? audioPhase
+  const phase: AudioPhase = localCapture ? "listening" : audioPhase !== "idle" ? audioPhase
     : operation === "answer" || operation === "finish" || operation === "review" || session?.busy ? "thinking" : "idle";
   const waiting = Boolean(operation || offline || session?.busy);
-  const recording = audioPhase === "listening";
-  const activeAudio = opening || audioPhase !== "idle";
+  const recording = localCapture || audioPhase === "listening";
+  const activeAudio = localCapture || opening || audioPhase !== "idle";
   const submittingAudio = audioPhase === "thinking" || audioPhase === "speaking";
   const standardLeft = session?.expiresAt ? Date.parse(session.expiresAt) - now : Infinity;
   const left = session ? deadline(session) - now : Infinity;
@@ -647,6 +649,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
         if (recorder.current !== audio) return;
         setOpening(false);
         audioInFlight.current = next === "thinking" || next === "speaking";
+        if (next !== "idle") setLocalCapture(next==="listening" && played);
         setAudioPhase(next);
         if (next === "listening") {
           setNow(Date.now());
@@ -727,7 +730,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     turns > 0 && (completed || (session.voiceCheck && (qaEnded || capped)));
   const secondsLeft = Math.max(0, Math.ceil((recordUntil - now) / 1000));
   const label = reconnecting ? "Reconnecting…" : offline === "access" ? "Unavailable" : offline ? "Offline"
-    : voiceProblem || recognitionFailed ? "Voice paused" : qaEnded ? "Session ended" : continuing ? "Getting ready" : opening ? "Waiting for microphone" : phase === "idle" && !session ? "Connecting"
+    : voiceProblem || recognitionFailed ? "Voice paused" : qaEnded ? "Session ended" : localCapture ? phaseLabels.listening : continuing ? "Getting ready" : opening ? "Waiting for microphone" : phase === "idle" && !session ? "Connecting"
     : phase === "idle" && completed ? "Complete" : phaseLabels[phase];
   const voiceControls = (activeAudio || continuing) && (
       <div className={styles.actions}>

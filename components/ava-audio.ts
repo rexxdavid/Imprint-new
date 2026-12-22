@@ -93,27 +93,29 @@ export class ConversationAudio {
     releaseMic(entry.turn);
     entry.frames.splice(0).forEach(frame=>frame.bytes.fill(0));
   }
-  prime(revision:number, listening:(level:number)=>void) {
+  prime(revision:number, listening:(level:number)=>void, stopped:()=>void) {
     if (this.ended || this.lead || !this.context || document.hidden) return;
     const context=this.context;
     const turn=createTurn({revision,consent:true},context);
     const entry:NonNullable<ConversationAudio["lead"]>={turn,revision,frames:[],ready:Promise.resolve(),began:0};
     this.lead=entry;
-    turn.timeout=window.setTimeout(()=>{if(this.lead===entry) this.clearLead();},8000);
+    const failed=()=>{ if(this.lead===entry) {this.clearLead(); stopped();} };
+    turn.timeout=window.setTimeout(failed,8000);
     entry.ready=navigator.mediaDevices.getUserMedia(micOptions).then(stream=>{
       turn.mic=stream;
       if (this.lead!==entry || document.hidden || this.ended) {releaseMic(turn); return;}
       entry.began=performance.now();
       turn.source=context.createMediaStreamSource(stream);
       const node=turn.recorder=makeRecorder(context);
+      node.onprocessorerror=failed;
       node.port.onmessage=({data})=>{
         if (this.lead!==entry) return;
-        if (entry.frames.length>=800) {this.clearLead(); return;}
+        if (entry.frames.length>=800) return failed();
         entry.frames.push(data);
         listening(data.rms);
       };
       turn.source.connect(node).connect(context.destination);
-    }).catch(()=>{if(this.lead===entry) this.clearLead();});
+    }).catch(failed);
   }
   async adopt(turn:Turn) {
     const entry=this.lead;
@@ -401,6 +403,8 @@ export class AvaAudio<State = unknown> {
       if (this.turn!==turn || turn.complete) return;
       this.phase(turn,"listening");
       this.hooks.onLevel(Math.min(1,rms*6));
+    },()=>{
+      this.hooks.onError("The last answer is taking longer to save. I paused the microphone. Please check the transcript before continuing.");
     });
   }
   private play(turn: Turn, encoded: string) {

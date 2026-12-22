@@ -554,7 +554,7 @@ export function acceptSpoken(memory:AvaMemory, selected:Candidate) {
   if (memory.done || memory.voiceChecks?.some(c=>c.status==="pending") ||
       memory.coverage.some(c=>c.status==="contradiction")) return false;
   if (!conversation[selected.field]?.includes(selected.question) ||
-      !importantGaps(memory.coverage,memory.turns).some(c=>c.field===selected.field && c.status==="missing") ||
+      !importantGaps(memory.coverage,memory.turns).some(c=>c.field===selected.field && (c.status==="missing" || c.status==="partial")) ||
       memory.turns.some(t=>t.question===selected.question || t.focus===selected.field)) return false;
   memory.focus = selected.field;
   memory.question = selected.question;

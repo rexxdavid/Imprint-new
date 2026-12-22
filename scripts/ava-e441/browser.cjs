@@ -1043,10 +1043,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       const rawTimeline = await page.evaluate(() => window.e441.timeline);
       if (greeting) check('The next answer starts locally during a slow save and waits for the receipt before upload',
         await page.evaluate(()=>window.earlyCapture===true && window.heldComplete===true && !window.earlyUpload));
-      // Receipt handover can briefly report idle on the same live track.
-      const timeline=rawTimeline.filter((m,i,t)=>!(m.tracks.includes('live') &&
-        ((m.state==='idle' && t[i-1]?.state==='listening' && t[i+1]?.state==='listening') ||
-        (m.state==='listening' && t[i-1]?.state==='idle' && t[i-1].tracks.includes('live') && t[i-2]?.state==='listening'))));
+      const timeline=rawTimeline;
+      check('The sphere never shows idle with a live microphone',
+        timeline.every(m=>m.state!=='idle'||!m.tracks.includes('live')));
       const intervals = timeline.filter(m => m.state === 'listening');
       assert.equal(intervals.length, turns);
       if (greeting) check('Introduction renders before listening and the mic is released during speech',
@@ -1059,7 +1058,10 @@ async function checkAdmin(browser, rich, established, assets, reference) {
         if (ended) assert.equal(clip.at(-1).state,'closed');
         const response=ended || clip.at(-1).state==='idle'?clip.slice(0,-1):clip;
         assert.match(response.map(m => m.state).join(','), /^listening,thinking,speaking(?:,thinking,speaking)*(?:,thinking)?$/);
-        assert.ok(clip.at(-1).frames > clip[0].frames + 1);
+        // A direct transition has no idle frame. Read the rendered count at
+        // the start of the next listening interval, after the audio drained.
+        const drained=ended?clip.at(-1):intervals[i+1];
+        assert.ok(drained.frames > clip[0].frames + 1);
         assert.ok(clip.slice(1).every(m => m.tracks.every(state => state === 'ended')));
       }
       (report.automatic ??= []).push({turns,timeline:rawTimeline});
