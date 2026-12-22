@@ -128,14 +128,13 @@ async function preferences(token: string, body: Body) {
 }
 
 type Attempt = { token:string; session:string; id:string; revision:number; voice:boolean };
-// Two specific private checks in the approved QA window. Moving the tests
-// earlier must never reset a counter, widen a client limit or allow a retry.
+// One physical QA check in the original window, after 22 recorded voice attempts.
+// Earlier labels are spent. Client and ordinary QA ceilings stay unchanged.
 async function voiceSlots(s:Snapshot) {
   const {owner,row}=s;
   if (owner.live_ava || !streamExercise(owner) || row.attempts>=3) return 16;
   const prefix="E441 fictional microphone stream ";
-  const before=owner.link_label===prefix+"8e878200-ff30-4bae-8648-656b9b729b30" ? 16 :
-    owner.link_label===prefix+"8973ea36-c010-4cc2-bdce-4d2b17bf7f36" ? 19 : 0;
+  const before=owner.link_label===prefix+"c12bab37-31a5-4978-bc4c-32b88f93fb60" ? 22 : 0;
   if (!before) return 16;
   const rows=await sql("select 1 from request_limits where bucket='ava:voice' and hits=$1 "+
     "and window_start='2026-12-22 11:12:18.131600+00' and now()<window_start+interval '24 hours' for update",
