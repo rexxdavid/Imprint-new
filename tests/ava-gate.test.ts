@@ -69,6 +69,7 @@ const live = {
 
 test("dedicated client route needs explicit server clearance and the two live bindings", () => {
   assert.ok(approvedClientRuntime(live));
+  assert.ok(approvedClientRuntime({...live,IMPRINT_AVA_CLIENT_CAP_USD:"unlimited"}));
   assert.equal(qaEnabled(live),false);
   assert.equal(approvedClientRuntime(approved),false);
   for (const k of Object.keys(live).filter(k=>k!=="IMPRINT_ENABLE_FOLLOWUP")) {

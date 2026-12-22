@@ -11,7 +11,7 @@ from pathlib import Path
 pins = """
 f2c2087bb99696601a67164e524b39592a9398a56b5dac327f49eb4bb02bbc25  scripts/ava-e441/strategy.mjs
 b57d2f9032773ee2d05a7514a4c3935f69eacdfbcf46bb3b1c328f5ba7a31513  scripts/ava-e441/live.mjs
-718c37e586a01f9056b945a33743111822633d4574769aa54c77b6a92489cab1  src/lib/ava-runtime.ts
+c45ae4f7bbb7664d767fd98a95de56e4920b082562807dd62b1df194a38dd055  src/lib/ava-runtime.ts
 9594dc4339a856c212072d745b2ec32c37d1fd98f78c8ccad967b131ba9b91bc  src/lib/ava-materials.ts
 997c2a2452f9d1485778d204ff9b17b8c9e7a77c6cb332c55fb03e84fc3c62b9  src/lib/questions.ts
 680c0ce08d3b9b8c7bd7c7f8f1551f15b79d10f8a32410b2a0e8b954a8737bb3  src/lib/llm.ts

@@ -93,7 +93,8 @@ export function makeSpeechOnset() {
     const ordered=[...levels].sort((a,b)=>a-b);
     const floor=ordered[Math.floor((ordered.length-1)*.2)];
     // Require two speech bands and some change in energy across the window.
-    return ordered[ordered.length-2] >= Math.max(.008,floor*1.55);
+    const threshold=Math.max(.008,floor*1.55);
+    return levels[levels.length-1]>=threshold && levels[levels.length-2]>=threshold;
   };
 }
 
