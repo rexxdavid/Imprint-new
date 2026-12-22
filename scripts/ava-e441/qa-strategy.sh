@@ -9,8 +9,8 @@ verify() {
 from hashlib import sha256
 from pathlib import Path
 pins = """
-62bebe1a4f4c8db89b5a44284612ec8f598ef1c06a38cdb8d08c801ded1f7629  scripts/ava-e441/strategy.mjs
-6d9b31d3e7e92cc684755258689a99c87b7d9e7b5c00c297ba0c2a38b4ce1824  scripts/ava-e441/live.mjs
+f2c2087bb99696601a67164e524b39592a9398a56b5dac327f49eb4bb02bbc25  scripts/ava-e441/strategy.mjs
+dd031ad3a3b187bdf531abe16be0ebbffc2f393a984767ba76379123edcf5f45  scripts/ava-e441/live.mjs
 40ce4bb3d4a695f49fc8632d2ec51b1e0cfe7cfac72b5b9ad8a1a1c04ac1fcbd  src/lib/ava-runtime.ts
 9594dc4339a856c212072d745b2ec32c37d1fd98f78c8ccad967b131ba9b91bc  src/lib/ava-materials.ts
 997c2a2452f9d1485778d204ff9b17b8c9e7a77c6cb332c55fb03e84fc3c62b9  src/lib/questions.ts

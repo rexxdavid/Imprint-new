@@ -1,5 +1,5 @@
 #!/bin/bash
-# E447. Run as a checksum-verified script on the existing QA host only.
+# E450. Run as a checksum-verified script on the existing QA host only.
 set -euo pipefail
 export PATH=/usr/bin:/bin
 umask 077
@@ -21,7 +21,7 @@ echo '5f829d953dc469df754aed914be33d653f74cbfe7c051e3b03cdd27e225ca645  access.m
 suite=0
 if "${qa[@]}" "$id" test -f scripts/ava-e441/live.mjs; then
   "${qa[@]}" "$id" cat scripts/ava-e441/live.mjs >suite.mjs
-  echo '6d9b31d3e7e92cc684755258689a99c87b7d9e7b5c00c297ba0c2a38b4ce1824  suite.mjs' | sha256sum --check --strict
+  echo 'dd031ad3a3b187bdf531abe16be0ebbffc2f393a984767ba76379123edcf5f45  suite.mjs' | sha256sum --check --strict
   suite=1
 fi
 rc=0
@@ -31,7 +31,7 @@ cat access.json
 sha256sum "$PWD/access.json"
 [[ "$rc" == 0 ]] || exit "$rc"
 if [[ "$suite" != 1 ]]; then
-  echo 'Access check only. E447 is not installed. No interviews started.'
+  echo 'Access check only. The interview suite is not installed. No interviews started.'
   exit 3
 fi
 [[ "$(docker inspect --type container --format '{{.Id}}' imprint-qa-app)" == "$id" ]] || exit 2

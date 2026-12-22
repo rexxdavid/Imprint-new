@@ -1,4 +1,4 @@
-name: Ava consultation acceptance E449
+name: Ava consultation acceptance E450
 on:
   push:
     branches: [qa/ava-conversation-e441]
@@ -153,7 +153,7 @@ jobs:
           /tmp/ng-speech/bin/python -I scripts/ava-e441/nigeria448.py
 
   candidate-upgrade:
-    name: Production image and disposable 016 to 017 upgrade
+    name: Production image on unchanged 016 storage
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -179,18 +179,23 @@ jobs:
             /scripts/migrate.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: Rehearse the ledger upgrade and resume a fictional legacy interview
+      - name: Verify the released storage fingerprint and resume a fictional legacy interview
         shell: bash
         run: |
           set -euo pipefail
           image="ava-upgrade:$GITHUB_SHA"
-          delta=017_ava_consultations.sql
-          cmp baseline-016/scripts/migrate.mjs scripts/migrate.mjs
-          diff -qr --exclude="$delta" baseline-016/migrations migrations
-          test -f "migrations/$delta"
-          test ! -e "baseline-016/migrations/$delta"
+          test "$(git -C baseline-016 rev-parse HEAD)" = ea5d460d592e4ce2397b8c415b8bf5e5ed9a62a0
+          # Compare all paths, file modes and Git blob IDs, with no exceptions.
+          git -C baseline-016 ls-tree -r HEAD -- migrations scripts/migrate.mjs > "$RUNNER_TEMP/released.tree"
+          git ls-tree -r HEAD -- migrations scripts/migrate.mjs > "$RUNNER_TEMP/candidate.tree"
+          diff -u "$RUNNER_TEMP/released.tree" "$RUNNER_TEMP/candidate.tree"
           test "$(find baseline-016/migrations -type f -name '*.sql' | wc -l)" -eq 16
-          test "$(find migrations -type f -name '*.sql' | wc -l)" -eq 17
+          # Check the actual runtime image as well as the checkout.
+          manifest='find migrations scripts/migrate.mjs -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum'
+          (cd baseline-016 && bash -eo pipefail -c "$manifest") > "$RUNNER_TEMP/released.sha256"
+          docker run --rm --network none "$image" bash -eo pipefail -c "$manifest" > "$RUNNER_TEMP/image.sha256"
+          diff -u "$RUNNER_TEMP/released.sha256" "$RUNNER_TEMP/image.sha256"
+          sha256sum "$RUNNER_TEMP/released.tree"
           # No published ports. Application and migrator have no external route.
           docker network create --internal ava-upgrade-net >/dev/null
           POSTGRES_PASSWORD="$(openssl rand -hex 24)"
@@ -218,30 +223,28 @@ jobs:
           INSERT INTO answers(id,session_id,question_id,answer,source)
           VALUES ('fixture-answer','fixture-session',1,'We are preparing to launch Morrow Skin.','typed');
           INSERT INTO discovery_assessment_groups(session_id,evidence_key,group_no,payload)
-          VALUES ('fixture-session','fixture-evidence',1,'{"stage":"pre-launch"}');
+          SELECT 'fixture-session',repeat('b',64),n,jsonb_build_object('stage','pre-launch','group',n)
+          FROM generate_series(1,4) AS groups(n);
           COMMIT;
           SQL
           test "$(sql -c 'SELECT count(*) FROM links WHERE claimed_at IS NOT NULL')" = 1
           test "$(sql -c 'SELECT count(*) FROM answer_revisions')" = 1
+          test "$(sql -c 'SELECT count(*) FROM discovery_assessment_groups')" = 4
           snapshot() {
-            sql -c "TABLE links; TABLE sessions; TABLE answers; TABLE answer_revisions; TABLE discovery_assessment_groups;
-              SELECT * FROM schema_migrations WHERE name <> '$delta' ORDER BY name;" | sha256sum
+            sql -c "TABLE links; TABLE sessions; TABLE answers; TABLE answer_revisions;
+              SELECT * FROM discovery_assessment_groups ORDER BY session_id,evidence_key,group_no;
+              SELECT * FROM schema_migrations ORDER BY name;
+              SELECT table_name,column_name,data_type,is_nullable,column_default FROM information_schema.columns
+              WHERE table_schema='public' ORDER BY table_name,ordinal_position;" | sha256sum
           }
           before="$(snapshot)"
           for pass in 1 2; do
             applied="$(migrate)"
-            if [[ "$pass" = 1 ]]; then
-              test "$applied" = "migrate: applied $delta"
-            else
-              test -z "$applied"
-            fi
+            test -z "$applied"
             sql -c 'SELECT name FROM schema_migrations ORDER BY name' > "$RUNNER_TEMP/after.txt"
-            diff -u <(cd migrations && printf '%s\n' *.sql) "$RUNNER_TEMP/after.txt"
+            diff -u "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt"
             test "$(snapshot)" = "$before"
-            test "$(sql -c 'SELECT (SELECT count(*) FROM ava_consultations) + (SELECT count(*) FROM ava_receipts)')" = 0
-            stamp="$(sql -c "SELECT applied_at FROM schema_migrations WHERE name='$delta'")"
-            if [[ "$pass" = 1 ]]; then first="$stamp"; else test "$first" = "$stamp"; fi
-            echo "Pass $pass verified all 17 ledger entries, unchanged legacy records and no automatic enrollment"
+            echo "Pass $pass verified all 16 ledger entries, unchanged columns, legacy records and four assessment groups"
           done
           docker run -d --name ava-upgrade-app "${args[@]}" --cap-drop ALL --security-opt no-new-privileges "$image"
           docker exec -i ava-upgrade-app node --input-type=module - <<'NODE'
@@ -272,6 +275,7 @@ jobs:
           console.log('HTTP ready, legacy resume verified, unauthorized access refused, AI disabled');
           NODE
           test "$(snapshot)" = "$before"
+          echo "Legacy resume and denied Ava access preserved the original records"
       - name: Remove disposable containers and isolated bridge
         if: always()
         shell: bash

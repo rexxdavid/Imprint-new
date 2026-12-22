@@ -1,3 +1,4 @@
+import * as store from "./ava-store";
 import { reportText, type AvaReport } from "./ava-report";
 import { approvedQaRuntime } from "./ava-runtime";
 import { resolveDatabaseConfig } from "./database-config.mjs";
@@ -61,7 +62,8 @@ export function fictional(row: Identity) {
 export async function onlyMaterialFiles(sessionId: string): Promise<boolean> {
   const [row] = await sql<{ ok: boolean }>(
     "select count(*)=0 or (count(*)<=3 and bool_and((kind='asset' and sub_key='ava-'||left(id::text,16)) is true) " +
-    "and count(*)=(select jsonb_array_length(memory->'materials'->'uploads') from ava_consultations where session_id=$1)) as ok " +
+    `and count(*)=(select jsonb_array_length(payload->'memory'->'materials'->'uploads')
+      from discovery_assessment_groups where session_id=$1 and ${store.stateKey})) as ok ` +
     "from files where session_id=$1", [sessionId]);
   return row?.ok === true;
 }
@@ -86,9 +88,13 @@ export async function storedMaterial(sessionId: string, index: number, materials
 
 export async function avaReport(row: Identity) {
   if (!fictional(row)) return null;
-  const [report] = await sql<Omit<AvaReport, "receipts" | "approval">>(`select memory, spoken, audit, attempts, voice_attempts, updated_at from ava_consultations where session_id=$1`,[row.id]);
+  const [report] = await sql<Omit<AvaReport, "receipts" | "approval">>(`select
+    payload->'memory' as memory, payload->'spoken' as spoken, payload->'audit' as audit,
+    (payload->>'attempts')::int as attempts, (payload->>'voice_attempts')::int as voice_attempts,
+    (payload->>'updated_at')::timestamptz as updated_at
+    from discovery_assessment_groups where session_id=$1 and ${store.stateKey}`,[row.id]);
   if (!report) return null;
-  const receipts = await sql<AvaReport["receipts"][number]>(`select revision,mode,outcome,usage,started_at,ended_at from ava_receipts where session_id=$1 order by started_at`, [row.id]);
+  const receipts = await store.receiptsFor(row.id);
   return { ...report, receipts, simulated: process.env.IMPRINT_ACCEPTANCE_SYNTHETIC === "1", approval: "Fictional QA only · consultant review required" };
 }
 

@@ -1,3 +1,4 @@
+import * as store from "./ava-store";
 import { randomUUID } from "node:crypto";
 import { sql, transaction } from "./db";
 import { json, type Visitor } from "./http";
@@ -38,20 +39,17 @@ async function reserve(token:string, selected:Selection, visitor:Visitor): Promi
     if (row.memory.done || row.attempts || row.memory.turns.length) return bad("intake_closed");
     if (Date.now() >= deadline(row)) return bad("time_limit");
     const slot = "file:" + selected.index;
-    if ((await sql("select 1 from ava_receipts where session_id=$1 and mode=$2 limit 1",[owner.id,slot])).length)
-      return bad("review_attempted");
+    if (await store.reviewed(owner.id,slot)) return bad("review_attempted");
     const file = await storedMaterial(owner.id,selected.index,row.memory.materials);
     if (!file) return bad("unavailable",404);
     const day = 86_400_000;
     if (!await allow("ava:visitor:"+visitor.id,64,day) || !await allow("ava:all",64,day) ||
         !await allow("ava:visual",8,day)) return bad("spend_limit",429);
-    if (row.lease) await sql("update ava_receipts set outcome='interrupted',ended_at=now() where session_id=$1 and attempt_id=$2",[owner.id,row.lease]);
+    if (row.lease) await store.endReceipt(owner.id,row.lease,"interrupted");
     const id=randomUUID();
     const epoch=owner.semantic_consent_revision;
-    await sql("insert into ava_receipts(session_id,attempt_id,revision,mode,usage) values($1,$2,$3,$4,$5::jsonb)",
-      [owner.id,id,row.revision,slot,JSON.stringify([{scope,epoch,index:selected.index}])]);
-    await sql("update ava_consultations set lease=$2,lease_until=now()+interval '60 seconds',updated_at=now() where session_id=$1",
-      [owner.id,id]);
+    if (!await store.beginReceipt(owner.id,id,row.revision,slot,[{scope,epoch,index:selected.index}])) return bad("duplicate");
+    await store.lease(owner.id,id,"file");
     return { ...selected,id,session:owner.id,epoch,fileId:file.id };
   });
 }
@@ -81,10 +79,8 @@ async function settle(token:string, a:Reservation, review:Review | null, cause?:
     const outcome=review ? "complete" : (cause?.code ?? "asset_unreadable");
     const usage:AvaUsage | null=review?.usage ?? cause?.usage ?? null;
     const memory=initialMemory(materials,review ? a.index : undefined);
-    await sql("update ava_consultations set memory=$3::jsonb,lease=null,lease_until=null,revision=revision+1,updated_at=now() where session_id=$1 and lease=$2",
-      [a.session,a.id,JSON.stringify(memory)]);
-    await sql("update ava_receipts set outcome=$3,usage=$4::jsonb,ended_at=now() where session_id=$1 and attempt_id=$2",
-      [a.session,a.id,outcome,JSON.stringify([{scope,epoch:a.epoch,index:a.index,...(usage ?? {})}])]);
+    if (!await store.releaseLease(a.session,a.id,memory)) return bad("cancelled");
+    await store.endReceipt(a.session,a.id,outcome,[{scope,epoch:a.epoch,index:a.index,...(usage ?? {})}]);
     await sql("update sessions set updated_at=now() where id=$1",[a.session]);
     const saved=await state(await snapshot(token));
     return review ? json({state:saved}) : json({error:outcome,state:saved},502);

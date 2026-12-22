@@ -1,4 +1,6 @@
-# E449 joint release review
+# Historical E449 joint release review
+
+The [E450 release record](ava-e450-release.md) supersedes this request. The proposed tables were removed before rollout.
 
 **Decision requested from the release reviewer — hold both sites.** The owner authorized preparation of this review only. The candidate is `qa/ava-conversation-e441`. The integration target is `feature/integrated-discovery-e229`. No merge, dispatch, site change, database operation or provider call is authorized by this document.
 
@@ -15,7 +17,7 @@ The [paired workflow](https://github.com/rexxdavid/Imprint-new/blob/8916600d6da5
 
 ## Evidence and limits
 
-[Migration 017](../migrations/017_ava_consultations.sql) creates `ava_consultations` and `ava_receipts`. It contains no updates, backfill or enrollment of prior sessions. Deleting a parent session later cascades to its new consultation and receipts. That deletion behavior matters for recovery.
+[Migration 017](https://github.com/rexxdavid/Imprint-new/blob/9fd79a38aa4c58bb233e3a1053818b1853311c13/migrations/017_ava_consultations.sql) creates `ava_consultations` and `ava_receipts`. It contains no updates, backfill or enrollment of prior sessions. Deleting a parent session later cascades to its new consultation and receipts. That deletion behavior matters for recovery.
 
 [R1 Actions run 50929988127](https://github.com/rexxdavid/Imprint-new/actions/runs/50929988127) passed four jobs at `ff335fb81a8db9dee99397c5128175b9b71ec100`, including 244 application tests, 84 Chromium checks and 26 safety groups. Browser providers were simulated. A separate real supervisor test stopped at `no_safe_question` after nine saved turns and ten verified calls. A later revision needs its own retest.
 

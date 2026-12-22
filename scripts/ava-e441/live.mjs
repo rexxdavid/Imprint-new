@@ -1,4 +1,4 @@
-// E443. Run once inside the released QA application container. No command-line
+// E450. Run once inside the released QA application container. No command-line
 // configuration, remote application targets, pre-existing links, files or respondent inputs.
 import { createServer } from "node:net";
 import { randomUUID, createHash } from "node:crypto";
@@ -15,7 +15,7 @@ const started = performance.now();
 const secrets = [env.IMPRINT_ADMIN_KEY, env.IMPRINT_OPENROUTER_API_KEY].filter(Boolean);
 const seen = new Set();
 const report = {
-  suite: "E447", startedAt: now(), scope: "unverified", status: "blocked", automatedPassed: false,
+  suite: "E450", startedAt: now(), scope: "unverified", status: "blocked", automatedPassed: false,
   excluded: ["client records", "microphone", "voice playback", "consultant approval"],
   limits: { sessions: 3, attemptsPerSession: 19, attempts: 39, maxBillableOperations: 41, maxNativeTurns: 1, maxTranscriptions: 1, maxNativeEstimateUSD: 0.06, maxUSDPerCall: 0.10, maxRouterUSD: 1.50, maxKeyUSD: 5, elapsedMinutes: 35 },
   usage: { provider:"openrouter", attempts: 0, verifiedReceipts: 0, inputTokens: 0, outputTokens: 0, reportedCostUSD: 0, complete: false },
@@ -144,6 +144,29 @@ function respond(bank, memory) {
   if (!said(refusal) && turns.length >= 12) return refusal;
   const prior = turns.filter(turn => turn.focus === focus && ![conflict, correction].includes(turn.answer));
   return bank[focus][prior.length] ?? unknown;
+}
+
+// The short consultation can finish before the long regression script reaches
+// its late challenges. Use earlier natural openings, preserving the exact
+// independent answers and evaluation rules from the shared respondent bank.
+function challenge(bank,memory) {
+  const {turns,focus,question}=memory;
+  const said=text=>turns.some(t=>t.answer===text);
+  const ordinary=respond(bank,memory);
+  if (!turns.length || ordinary===correction || ordinary===conflict) return ordinary;
+  if (turns.at(-1).answer===conflict && (focus==='brand' ||
+      /\b(?:current|clarify|operating|open|launched|sold|trade|trading|sales|shops?|stores?)\b/i.test(question)))
+    return correction;
+  // Let a genuine clarification elicit its second, detailed response.
+  if (turns.some(t=>t.focus===focus && ![conflict,correction].includes(t.answer))) return ordinary;
+  if ([morrow.audience[0],relay.need[0],bank.difference[0]].includes(ordinary)) return ordinary;
+  if (bank===relay && focus==='price') return ordinary; // Preserve the explicit monthly naira charge.
+  const boundary=['founder','roots','price','competitors'].includes(focus);
+  if (!said(refusal) && boundary) return refusal;
+  if (bank===morrow && !said(conflict) &&
+      (['channels','launch','vision','reach','brand'].includes(focus) || turns.length>=6)) return conflict;
+  if (!said(refusal) && turns.length>=5) return refusal;
+  return ordinary;
 }
 
 function http(row) {
@@ -328,7 +351,7 @@ async function interview(id, bank) {
     while (!state.memory.done) {
       const { memory, revision } = state;
       const finish = memory.turns.length >= 16 && !memory.coverage.some(r => r.status === "contradiction");
-      const text = finish ? "" : respond(bank, memory);
+      const text = finish ? "" : challenge(bank, memory);
       requireThat(row.attempts < report.limits.attemptsPerSession && report.usage.attempts < report.limits.attempts &&
         performance.now() - started < report.limits.elapsedMinutes * 60000, "attempt_or_time_limit");
       await meter();
@@ -496,7 +519,7 @@ if (lock.listening) lock.close();
 report.finishedAt = now();
 const output = JSON.stringify(report);
 if (secrets.some(s => output.includes(s)) || /imprint_(?:admin|resume)=|Bearer |postgres(?:ql)?:\/\/|sk-(?:or-v1|proj)-[\w-]+/i.test(output)) {
-  process.stdout.write('{"suite":"E443","status":"blocked","failures":["unsafe_output"]}\n');
+  process.stdout.write('{"suite":"E450","status":"blocked","failures":["unsafe_output"]}\n');
   process.exitCode = 1;
 } else {
   process.stdout.write(output + "\n");

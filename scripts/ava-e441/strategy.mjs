@@ -141,28 +141,6 @@ async function runStrategy(two = false, catalogueOnly = false) {
       throw error;
     }
   });
-  // The short consultation can finish before the long regression script reaches
-  // its late challenges. Use earlier natural openings, preserving the exact
-  // independent answers and evaluation rules from the shared respondent bank.
-  function challenge(bank,memory) {
-    const {turns,focus,question}=memory;
-    const said=text=>turns.some(t=>t.answer===text);
-    const ordinary=respond(bank,memory);
-    if (!turns.length || ordinary===correction || ordinary===conflict) return ordinary;
-    if (turns.at(-1).answer===conflict && (focus==='brand' ||
-        /\b(?:current|clarify|operating|open|launched|sold|trade|trading|sales|shops?|stores?)\b/i.test(question)))
-      return correction;
-    // Let a genuine clarification elicit its second, detailed response.
-    if (turns.some(t=>t.focus===focus && ![conflict,correction].includes(t.answer))) return ordinary;
-    if ([morrow.audience[0],relay.need[0],bank.difference[0]].includes(ordinary)) return ordinary;
-    if (bank===relay && focus==='price') return ordinary; // Preserve the explicit monthly naira charge.
-    const boundary=['founder','roots','price','competitors'].includes(focus);
-    if (!said(refusal) && boundary) return refusal;
-    if (bank===morrow && !said(conflict) &&
-        (['channels','launch','vision','reach','brand'].includes(focus) || turns.length>=6)) return conflict;
-    if (!said(refusal) && turns.length>=5) return refusal;
-    return ordinary;
-  }
   async function interview(id,bank) {
     const row=active={id,completed:false,turns:[],coverage:[],dna:null,receipts:[],assertions:[]};
     report.cases.push(row);

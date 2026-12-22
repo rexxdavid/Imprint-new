@@ -1,3 +1,4 @@
+import * as store from "./ava-store";
 import { randomUUID } from "node:crypto";
 import { attachMaterial, MaterialError, MAX_MATERIAL_BYTES, parseMaterialFile, parseMaterials, type AvaMaterialFile } from "./ava-materials";
 import { materialStatus } from "./ava-material-status";
@@ -51,10 +52,8 @@ export async function snapshot(token: string, lock = false, create = false): Pro
     where resume_token_hash=$1 and s.phase='status' and l.repeat_of_session_id is null
     and not exists(select 1 from answers where session_id=s.id)` + (lock ? " for update of s" : ""), [sha256(token)]);
   if (!owner || !fictional(owner) || !await onlyMaterialFiles(owner.id)) return bad("unavailable",404);
-  if (create) await sql(`insert into ava_consultations(session_id,memory) values($1,$2::jsonb)
-    on conflict(session_id) do nothing`,[owner.id, JSON.stringify(initialMemory())]);
-  const [row] = await sql<Row>(`select *,coalesce(lease_until>now(),false) as busy
-    from ava_consultations where session_id=$1` + (lock ? " for update" : ""), [owner.id]);
+  if (create) await store.ensureState(owner.id,initialMemory());
+  const [row] = await sql<Row>(store.readState + (lock ? " for update" : ""),[owner.id]);
   return { owner, row: row ?? { revision:0, consent_revision:null, mode:"write", audio:false, memory:initialMemory(),
     attempts:0, voice_attempts:0, lease:null, busy:false, spoken:{}, expires_at:null, audit:[] } };
 }
@@ -62,8 +61,7 @@ export async function snapshot(token: string, lock = false, create = false): Pro
 export async function state(s: Snapshot) {
   const {owner,row} = s;
   const semantic = consented(s);
-  const receipts = await sql(`select revision,mode,outcome,usage,started_at,ended_at
-    from ava_receipts where session_id=$1 order by started_at`, [owner.id]);
+  const receipts = await store.receiptsFor(owner.id);
   return { revision:row.revision, mode:effectiveMode(s),
     semantic, audio:voiceConsented(s), voiceAvailable:voiceAvailable(), busy:row.busy, memory:row.memory,
     spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
@@ -78,10 +76,7 @@ async function preferences(token: string, body: Body) {
       if (!consented(s) || !cleared()) return bad("consent_required",403);
       if (row.busy) return bad("busy");
       if (row.memory.done) return bad("session_closed");
-      if (!row.expires_at) {
-        await sql("update ava_consultations set expires_at=clock_timestamp()+interval '5 minutes'," +
-          "revision=revision+1,updated_at=now() where session_id=$1 and expires_at is null", [owner.id]);
-      }
+      if (!row.expires_at) await store.beginClock(owner.id);
     } else if (body.action === "consent") {
       const {semantic,audio,prepare=false} = body;
       if (typeof semantic !== "boolean" || typeof audio !== "boolean" || typeof prepare !== "boolean" ||
@@ -93,20 +88,15 @@ async function preferences(token: string, body: Body) {
       const current = await snapshot(token);
       if (row.lease) {
         jobs.get(owner.id)?.abort();
-        await sql("update ava_receipts set outcome='cancelled',ended_at=now() where session_id=$1 and attempt_id=$2",[owner.id,row.lease]);
+        await store.endReceipt(owner.id,row.lease,"cancelled");
       }
-      await sql(`update ava_consultations set revision=revision+1, consent_revision=$2,audio=$3,
-        mode=case when $3 then mode else 'write' end, lease=null,lease_until=null,
-        expires_at=case when $2::integer is null or $6::boolean then expires_at
-          else coalesce(expires_at,clock_timestamp()+interval '5 minutes') end,
-        audit=audit || jsonb_build_array(jsonb_build_object('time',now(),'semantic',$4::boolean,'audio',$3::boolean,'audioScope',$5::text)),
-        updated_at=now() where session_id=$1`, [owner.id,semantic ? current.owner.semantic_consent_revision : null,
-          audio,semantic,audio ? AVA_AUDIO_SCOPE : null,prepare]);
+      await store.setGrant(owner.id,semantic ? current.owner.semantic_consent_revision : null,
+        audio,semantic,audio ? AVA_AUDIO_SCOPE : null,prepare);
     } else {
       if (row.busy) return bad("busy");
       if (body.mode !== "write" && body.mode !== "voice") return bad("invalid_mode",400);
       if (body.mode === "voice" && (!voiceConsented(s) || !voiceAvailable())) return bad("audio_consent_required",403);
-      await sql("update ava_consultations set mode=$2,revision=revision+1,updated_at=now() where session_id=$1", [owner.id,body.mode]);
+      await store.changeMode(owner.id,body.mode);
     }
     return state(await snapshot(token));
   });
@@ -114,7 +104,7 @@ async function preferences(token: string, body: Body) {
 
 type Attempt = { token:string; session:string; id:string; revision:number; voice:boolean };
 async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor, submittedAt:number) {
-  const id = body.id;
+  const id = typeof body.id === "string" ? body.id.toLowerCase() : body.id;
   if (typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) return bad("request_id",400);
   return transaction(async () => {
     const s = await snapshot(token,true);
@@ -129,15 +119,13 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
     if (!finish && effectiveMode(s) !== (voice ? "voice" : "write")) return bad("switch_mode");
     const hardEnd = hardDeadline(row);
     if (!finish && submittedAt >= hardEnd) return bad("time_limit");
-    if (row.lease) await sql("update ava_receipts set outcome='interrupted',ended_at=now() where session_id=$1 and attempt_id=$2",[owner.id,row.lease]);
-    if (!(await sql(`insert into ava_receipts(session_id,attempt_id,revision,mode) values($1,$2,$3,$4)
-      on conflict do nothing returning revision`, [owner.id,id,row.revision,voice?"voice":finish?"finish":"write"])).length) return bad("duplicate");
+    if (row.lease) await store.endReceipt(owner.id,row.lease,"interrupted");
+    if (!await store.beginReceipt(owner.id,id,row.revision,voice?"voice":finish?"finish":"write")) return bad("duplicate");
     // Attempts include failed and disconnected calls. The last slot is only for a summary.
     if (row.attempts >= (finish ? 21 : 20) || (voice && row.voice_attempts>=12) ||
         !await allow("ava:visitor:"+visitor.id,64,day) || !await allow("ava:all",64,day) ||
         (voice && !await allow("ava:voice",16,day))) return bad("spend_limit",429);
-    await sql(`update ava_consultations set attempts=attempts+1, voice_attempts=voice_attempts+$2,
-      lease=$3,lease_until=now()+interval '90 seconds',updated_at=now() where session_id=$1`, [owner.id,voice?1:0,id]);
+    await store.lease(owner.id,id,voice?"voice":"write");
     const attempt: Attempt = {token,session:owner.id,id,revision:row.revision,voice};
     return { attempt, memory:row.memory, finish, softEnd:deadline(row), hardEnd };
   });
@@ -153,13 +141,8 @@ async function recheck(a:Attempt, lock=false) {
 async function settle(a:Attempt, usage:unknown[], outcome:string, memory?:AvaMemory, spoken?:string) {
   return transaction(async () => {
     if (memory) await recheck(a,true);
-    const delta = memory && spoken ? { [memory.turns.length]:spoken } : {};
-    const rows = await sql(`update ava_consultations set memory=coalesce($3::jsonb,memory),
-      spoken=spoken || $4::jsonb,lease=null,lease_until=null,revision=revision+1,updated_at=now()
-      where session_id=$1 and lease=$2 returning revision`,[a.session,a.id,memory ? JSON.stringify(memory) : null,JSON.stringify(delta)]);
-    if (!rows.length) return bad("cancelled");
-    await sql(`update ava_receipts set outcome=$3,usage=$4::jsonb,ended_at=now()
-      where session_id=$1 and attempt_id=$2`,[a.session,a.id,outcome,JSON.stringify(usage)]);
+    if (!await store.releaseLease(a.session,a.id,memory,spoken)) return bad("cancelled");
+    await store.endReceipt(a.session,a.id,outcome,usage);
     if (memory) {
       await sql("update sessions set updated_at=now() where id=$1",[a.session]);
       return state(await snapshot(a.token));
@@ -219,8 +202,7 @@ async function saveMaterials(token: string, visitor: Visitor, revision: unknown,
     const status = normalizeStatus(materialStatus(materials));
     await sql("update sessions set brand_status=$2::jsonb,proposed_route=$3::jsonb,updated_at=now() where id=$1",
       [owner.id, JSON.stringify(status), JSON.stringify(proposeRoute(status))]);
-    await sql("update ava_consultations set memory=$2::jsonb,revision=revision+1,updated_at=now() where session_id=$1",
-      [owner.id, JSON.stringify(memory)]);
+    await store.replaceIntake(owner.id,memory);
     return state(await snapshot(token));
   });
 }

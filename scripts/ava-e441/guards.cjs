@@ -1,7 +1,7 @@
 'use strict';
 
 // CI-only contract checks against the actual Next API and disposable Postgres.
-// The only SQL writes advance limits on sessions minted by this invocation.
+// Only seed unrelated assessment rows or advance limits on this run's sessions.
 const assert = require('node:assert/strict');
 const { randomUUID, createHash } = require('node:crypto');
 const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
@@ -21,6 +21,7 @@ const origin = 'http://127.0.0.1:3000';
 const current = '/api/sessions/current';
 const ava = current + '/ava';
 const speech = 'Morrow Skin is a pre-launch skincare brand in Lagos.';
+const assessmentMarker = 'E450-assessment-' + randomUUID();
 const report = {
   scope: 'E441 disposable CI, real HTTP and database, synthetic providers only',
   sessions: 0, statuses: {}, batches: [], checks: [], passed: false,
@@ -62,7 +63,7 @@ async function http(path, { token, body, method, headers = {} } = {}) {
   const status = response.status;
   report.statuses[status] = (report.statuses[status] || 0) + 1;
   const raw = await response.text();
-  assert.ok(!raw.includes(env.IMPRINT_ADMIN_KEY) && !raw.includes(fixture));
+  assert.ok(!raw.includes(env.IMPRINT_ADMIN_KEY) && !raw.includes(fixture) && !raw.includes(assessmentMarker));
   if (path.startsWith(ava)) {
     assert.ok(!token || !raw.includes(token));
     assert.ok(response.headers.get('cache-control')?.includes('no-store'));
@@ -101,26 +102,48 @@ async function create(link) {
     view.phase === 'status' && !view.semanticConsent && /^[a-f0-9]{64}$/.test(token));
   const identity = [view.id, createHash('sha256').update(token).digest('hex'), email, name, link.id, link.label];
   const own = 's.id=$1 and s.resume_token_hash=$2 and s.respondent_email=$3 and s.respondent_name=$4 and l.id=$5 and l.label=$6';
+  // Reuse the same group numbers as Ava under a legacy SHA-256 evidence key.
+  // A broad read would expose the marker or count an extra receipt. A broad
+  // withdrawal update would cancel the decoy and fail the snapshot comparison.
+  const key = createHash('sha256').update('assessment:' + view.id).digest('hex');
+  const seeded = await db.query(`
+    insert into discovery_assessment_groups as g(session_id,evidence_key,group_no,payload)
+    select s.id,$7::text,n,jsonb_build_object('memory',$8::text,'usage',$8::text,'outcome','reserved','mode','write')
+    from sessions s join links l on l.id=s.link_id cross join generate_series(1,2) as slots(n)
+    where ${own} returning group_no,to_jsonb(g) as snapshot`, [...identity, key, assessmentMarker]);
+  assert.equal(seeded.rowCount, 2);
+  const unchanged = async () => {
+    const saved = await db.query(`
+      select group_no,to_jsonb(g) as snapshot from discovery_assessment_groups g
+      where session_id=$1 and evidence_key=$2 order by group_no`, [view.id, key]);
+    assert.deepEqual(saved.rows, seeded.rows.slice().sort((a,b) => a.group_no - b.group_no));
+  };
   const audit = async () => {
+    await unchanged();
     const result = await db.query(`
-      select a.attempts, a.voice_attempts, a.lease is null as released, a.consent_revision,
-             s.semantic_consent_revision, jsonb_array_length(a.audit) as audit_events,
-             (select count(*)::int from ava_receipts where session_id=s.id) as receipts
-      from sessions s join links l on l.id=s.link_id left join ava_consultations a on a.session_id=s.id
+      select (a.payload->>'attempts')::int as attempts, (a.payload->>'voice_attempts')::int as voice_attempts,
+             (a.payload->>'lease') is null as released, (a.payload->>'consent_revision')::int as consent_revision,
+             s.semantic_consent_revision, jsonb_array_length(a.payload->'audit') as audit_events,
+             (select count(*)::int from discovery_assessment_groups where session_id=s.id
+                and group_no=2 and evidence_key like 'ava:v1:receipt:%') as receipts
+      from sessions s join links l on l.id=s.link_id left join discovery_assessment_groups a
+        on a.session_id=s.id and a.evidence_key='ava:v1:state' and a.group_no=1
       where ${own}`, identity);
     assert.equal(result.rowCount, 1);
     return result.rows[0];
   };
   const fixtureLimit = async kind => {
     const assignment = {
-      audio: 'attempts=12, voice_attempts=12', text: 'attempts=20',
-      expiry: "expires_at=now()-interval '121 seconds'",
-      extension: "expires_at=now()-interval '30 seconds'",
+      audio: "jsonb_build_object('attempts',12,'voice_attempts',12)", text: "jsonb_build_object('attempts',20)",
+      expiry: "jsonb_build_object('expires_at',now()-interval '121 seconds')",
+      extension: "jsonb_build_object('expires_at',now()-interval '30 seconds')",
     }[kind];
     assert.ok(assignment && link.label.startsWith('E441 fictional '));
     const result = await db.query(`
-      update ava_consultations a set ${assignment} from sessions s join links l on l.id=s.link_id
-      where a.session_id=s.id and a.lease is null and ${own}`, identity);
+      update discovery_assessment_groups a set payload=a.payload || ${assignment}
+      from sessions s join links l on l.id=s.link_id
+      where a.session_id=s.id and a.evidence_key='ava:v1:state' and a.group_no=1
+        and (a.payload->>'lease') is null and ${own}`, identity);
     assert.equal(result.rowCount, 1);
   };
   const raw = (body, headers) => http(ava, { token, body, headers });
@@ -168,13 +191,12 @@ async function create(link) {
     expect(await http(current + '/export', { token }), 404);
     const { rows } = await db.query(`
       select (select count(*) from sessions where id=$1)
-           + (select count(*) from ava_consultations where session_id=$1)
-           + (select count(*) from ava_receipts where session_id=$1)
+           + (select count(*) from discovery_assessment_groups where session_id=$1)
            + (select count(*) from answers where session_id=$1)
            + (select count(*) from files where session_id=$1) as remaining`, [view.id]);
     assert.equal(Number(rows[0].remaining), 0);
   };
-  return { audit, fixtureLimit, exported, raw, post, state: () => post(), consent, mode, legacy, audio,
+  return { audit, unchanged, fixtureLimit, exported, raw, post, state: () => post(), consent, mode, legacy, audio,
     legacyWrites, removeDuringWork, verifyDeleted };
 }
 const answer = (revision, text = speech, id = randomUUID()) => ({ action: 'answer', revision, text, id });
@@ -294,6 +316,7 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
       const { revision } = await race.state();
       await race.post(accepted, 409, 'stale_revision');
       await race.post({ ...accepted, revision }, 409, 'duplicate');
+      await race.post({ ...accepted, id: accepted.id.toUpperCase(), revision }, 409, 'duplicate');
       await race.post({ ...finish(revision), text: 'Another answer' }, 400, 'finish_separately');
       await race.fixtureLimit('text');
       await race.post(answer(revision), 429, 'spend_limit');
@@ -366,6 +389,7 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
     });
     await batch('Submission after revocation', 0, async () => {
       await recovery.post(answer(active.revision), 403, 'consent_required');
+      await recovery.unchanged();
     });
     await batch('Fresh consent and retry', 1, async () => {
       active = await recovery.consent(active.revision, true, false);
@@ -402,6 +426,9 @@ const finish = revision => ({ action: 'finish', revision, text: '', id: randomUU
       assert.deepEqual(await race.state(), raceBefore);
       assert.deepEqual(await recovery.state(), recoveryBefore);
       assert.deepEqual((await race.exported()).record.ava_consultation.memory, raceBefore.memory);
+      await race.unchanged();
+      await recovery.unchanged();
+      report.checks.push('Same-session legacy assessment rows stayed intact and out of Ava responses and exports');
       report.checks.push('Deletion removed the participant and consultation receipts, preserving both unrelated interviews');
     });
     report.passed = true;

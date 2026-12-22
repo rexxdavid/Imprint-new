@@ -56,19 +56,6 @@ async function simulate(options={}) {
     if (posts===1) assert.ok(!init.body.includes('Parcel Relay') && !init.body.includes('Shift workers'));
     if (options.http) return new Response('PRIVATE '+key,{status:options.http});
     const payload=await (await upstream(url,init)).json();
-    // A shop-count contradiction interrupts the fictional channel answer.
-    // Our stored mock normally offers the same question verbatim. Model a
-    // real clarification instead, without changing the shared HTTP mock.
-    const {turns}=JSON.parse(body.messages[1].content);
-    if (turns.some(t=>t.answer.startsWith('I misspoke.'))) {
-      const choice=payload.choices[0].message;
-      const proposed=JSON.parse(choice.content);
-      for (const question of proposed.questions) {
-        if (question.field==='channels')
-          question.question='Where will someone buy the cleanser before any shops open?';
-      }
-      choice.content=JSON.stringify(proposed);
-    }
     if ('provider' in options) payload.provider=options.provider;
     if ('cost' in options) payload.usage.cost=options.cost;
     if (options.invalid) payload.choices[0].message.content='PRIVATE '+key;
@@ -150,6 +137,7 @@ test('short scenario exercises ambiguity, boundaries and conflicting facts befor
     assert.ok(first.some(t=>t.answer==='I would rather not share.'));
     assert.ok(first.some(t=>t.assessment.some(a=>a.status==='partial')));
   }
+  assert.ok(relay.turns.some(t=>t.answer.includes('45,000 Nigerian naira')));
   const issue=skin.turns.find(t=>t.answer.startsWith('We already run three shops'));
   assert.ok(issue.id<9 && skin.turns[issue.id].answer.startsWith('I misspoke.'));
 });

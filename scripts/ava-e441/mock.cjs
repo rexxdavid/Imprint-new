@@ -152,6 +152,12 @@ globalThis.fetch = async (resource, init) => {
     options.sort((a,b) => Number(b.field === 'values') - Number(a.field === 'values'));
   }
   const b2b = turns.some(t=>/Parcel Relay/.test(t.answer));
+  // A correction can interrupt the channel answer. Clarify it without
+  // repeating the same wording once the founder has resolved the conflict.
+  if (turns.some(t=>t.answer.startsWith('I misspoke.'))) {
+    for (const question of options) if (question.field==='channels')
+      question.question='Where will someone buy the cleanser before any shops open?';
+  }
   if (/We already run three shops/.test(answer) && hasNewAnswer) {
     updates.splice(0,updates.length,{field:'brand',status:'contradiction',quote:answer});
     options.unshift({field:'brand',question:'You mentioned pre-launch. Are the shops open now, or is that a future goal?'});

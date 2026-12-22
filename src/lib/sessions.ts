@@ -1,3 +1,4 @@
+import * as store from "./ava-store";
 import { avaSummary, type AvaReport } from "./ava-report";
 import { fictional, appendAva, avaJobs, hasAvaLabel, onlyMaterialFiles } from "./ava-gate";
 import { initialMemory } from "./ava-supervisor";
@@ -83,7 +84,7 @@ export class AvaExclusiveSession extends Error {}
 async function exclusiveAva(row: SessionRow) {
   if (!hasAvaLabel(row.link_label) || row.repeat_of_session_id) return false;
   const [flags] = await sql<{ enrolled: boolean; fresh: boolean }>(
-    "select exists(select 1 from ava_consultations where session_id=$1) as enrolled, " +
+    `select exists(select 1 from discovery_assessment_groups where session_id=$1 and ${store.stateKey}) as enrolled, ` +
     "not exists(select 1 from answers where session_id=$1) and not exists(select 1 from files where session_id=$1) as fresh",
     [row.id]);
   return flags.enrolled || (flags.fresh && row.phase === "status" && fictional(row));
@@ -510,7 +511,8 @@ export async function listSessions() {
       'done', memory->'done',
       'turns', coalesce((select jsonb_agg(jsonb_build_object('mode',t->'mode')) from jsonb_array_elements(memory->'turns') t),'[]'::jsonb),
       'coverage', coalesce((select jsonb_agg(jsonb_build_object('area',c->'area','status',c->'status')) from jsonb_array_elements(memory->'coverage') c),'[]'::jsonb)
-    ) as outline from ava_consultations where session_id=any($1::text[])`,[ids]) : [];
+    ) as outline from (select session_id,payload->'memory' as memory from discovery_assessment_groups
+      where session_id=any($1::text[]) and ${store.stateKey}) ava`,[ids]) : [];
   const summaries = new Map(reports.map(r=>[r.id,avaSummary(r.outline)]));
   return rows.map((row) => ({
     id: row.id,
@@ -679,11 +681,7 @@ export async function setSemanticConsent(token:string, consent:boolean, source:"
     if (source === "legacy" && (!consent || row.semantic_consent !== consent) && await exclusiveAva(row)) {
       avaJobs.get(row.id)?.abort();
       // Match settle's lock order, including the failed or cancelled request path.
-      await sql("insert into ava_consultations(session_id,memory,revision) values($1,$2::jsonb,1) " +
-        "on conflict(session_id) do update set revision=ava_consultations.revision+1,consent_revision=null," +
-        "audio=false,mode='write',lease=null,lease_until=null,updated_at=now()",
-        [row.id, JSON.stringify(initialMemory())]);
-      await sql("update ava_receipts set outcome='cancelled',ended_at=now() where session_id=$1 and outcome='reserved'", [row.id]);
+      await store.withdraw(row.id,initialMemory());
     }
     return getSession(token);
   });
