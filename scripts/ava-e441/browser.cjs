@@ -118,7 +118,7 @@ function observeMedia() {
       const samples = new Float32Array(tap.fftSize);
       const measure = () => {
         if (context.state === 'closed') return;
-        if (context.state === 'running' && phase() === 'speaking' && tracks.every(t => t.readyState === 'ended')) {
+        if (context.state === 'running' && phase() === 'speaking' && (this instanceof AnalyserNode || tracks.every(t => t.readyState === 'ended'))) {
           tap.getFloatTimeDomainData(samples);
           const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
           if (rms > probe.peakRms) {
@@ -1151,6 +1151,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     overlap=sample.timeline.some(event=>event.state==='speaking' && event.tracks.includes('live'));
     check('One microphone remains live through playback, then closes with no third answer',
       sample.requests===1 && overlap && sample.tracks.join()==='ended' && sample.frames>2 && !failures && answers===2);
+    const audible=sample.timeline.filter(e=>e.state==='speaking');
+    check('Each streamed question rendered a distinct interval of non-silent Web Audio',
+      audible.length===3 && audible.every((event,i)=>(audible[i+1]?.frames ?? sample.frames)>event.frames+1));
     check('Both answers arrived as ordered short frames within one reservation each',
       packets.every(group=>group.length>=4 && group.every((number,i)=>number===i)) &&
       checkStream.receipts.length===3 && checkStream.memory.turns.length===2 && checkStream.receipts.every(r=>r.outcome==='complete'));

@@ -603,15 +603,15 @@ export class AvaAudio<State = unknown> {
     const meter = () => {
       if (this.turn !== turn || !scheduled.size) return;
       if (context.state === "running" && context.currentTime >= start) {
-        if (turn.lastSpeech) {
-          // Browser estimate only. A render callback cannot prove speaker output.
-          performance.measure("Ava • voice activity to render",{start:turn.lastSpeech,end:performance.now()});
-          turn.lastSpeech=0;
-        }
         this.phase(turn, "speaking");
         output.getFloatTimeDomainData(levels);
         let sum = 0;
         for (const level of levels) sum += level * level;
+        if (turn.lastSpeech && Math.sqrt(sum/levels.length)>.001) {
+          // Browser estimate only. A render callback cannot prove speaker output.
+          performance.measure("Ava • voice activity to render",{start:turn.lastSpeech,end:performance.now()});
+          turn.lastSpeech=0;
+        }
         this.hooks.onLevel(Math.min(1, Math.sqrt(sum / levels.length) * 6));
       } else this.phase(turn, "thinking");
       turn.frame = requestAnimationFrame(meter);
