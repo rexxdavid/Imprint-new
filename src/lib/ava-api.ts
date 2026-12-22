@@ -134,8 +134,8 @@ async function voiceSlots(s:Snapshot) {
   const {owner,row}=s;
   if (owner.live_ava || !streamExercise(owner) || row.attempts>=3) return 16;
   const prefix="E441 fictional microphone stream ";
-  const before=owner.link_label===prefix+"f8d94acd-76f8-4b3b-8f1c-c738e85e9444" ? 15 :
-    owner.link_label===prefix+"c9c4f47c-f33b-400a-a7fb-bcb84a96d04d" ? 18 : 0;
+  const before=owner.link_label===prefix+"8e878200-ff30-4bae-8648-656b9b729b30" ? 16 :
+    owner.link_label===prefix+"8973ea36-c010-4cc2-bdce-4d2b17bf7f36" ? 19 : 0;
   if (!before) return 16;
   const rows=await sql("select 1 from request_limits where bucket='ava:voice' and hits=$1 "+
     "and window_start='2026-12-22 11:12:18.131600+00' and now()<window_start+interval '24 hours' for update",

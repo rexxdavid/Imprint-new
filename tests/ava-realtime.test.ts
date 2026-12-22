@@ -814,7 +814,7 @@ for (const safe of [true,false]) test("streamed speech starts one response befor
   const config=f.open();
   assert.deepEqual(config.audio.input.turn_detection,{type:"server_vad",threshold:0.5,silence_duration_ms:320,
     prefix_padding_ms:300,interrupt_response:false,create_response:false});
-  assert.deepEqual(config.reasoning,{effort:"minimal"});
+  assert.equal(Object.hasOwn(config, "reasoning"), false);
   f.emit({type:"session.updated",session:config});
   await new Promise<void>(r=>setImmediate(r));
   assert.ok(f.sent().some(e=>e.type==="input_audio_buffer.append"));
@@ -890,7 +890,7 @@ test("a server that enables automatic responses receives no stream",async t=>{
   assert.equal(f.posted.length,0);
 });
 
-for (const option of ["silence","idle","effort","interrupt"]) {
+for (const option of ["silence","idle","create_response","interrupt"]) {
   test("QA rejects changed " + option + " before the microphone can leave the server",async t=>{
     const f=fixture(t);
     const result=f.start({audio:(async function*(){yield pcm;})(),onDetection:()=>assert.fail(),
@@ -899,7 +899,7 @@ for (const option of ["silence","idle","effort","interrupt"]) {
     const vad=config.audio.input.turn_detection;
     if (option==="silence") vad.silence_duration_ms=100;
     if (option==="idle") vad.idle_timeout_ms=4000;
-    if (option==="effort") config.reasoning.effort="high";
+    if (option==="create_response") vad.create_response=true;
     if (option==="interrupt") vad.interrupt_response=true;
     f.emit({type:"session.updated",session:config});
     await assert.rejects(result,/invalid_realtime_event/);
