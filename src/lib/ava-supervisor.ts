@@ -724,24 +724,24 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
           // proving it. A direct answer closes the conversation, not the claim.
           (row.status === "assumption" && row.evidence.some(e =>
             turns.some(t=>t.focus===field && t.id===e.turn && t.answer.includes(e.quote)))))));
-  const typedClient = live && turn?.mode === "write";
-  if (typedClient && !finish && !choice && remaining.length && !reviewable) {
+  const liveAnswer = live && !!turn;
+  if (liveAnswer && !finish && !choice && remaining.length && !reviewable) {
     // Use the existing question bank for an unasked gap only. Apply the same
     // refusal, duplicate, material, safety and disputed-speech filters.
     const backups = Object.entries(conversation).flatMap(([field, lines]) =>
       turns.some(t => t.focus === field) ? [] : lines.map(question => ({ field, question })));
     choice = followUp(coverage, turns, backups.filter(clearOfDisputes), notes, true);
   }
-  if (!finish && !inExtension && !choice && remaining.length && !identityOnly && !reviewable && !typedClient) {
+  if (!finish && !inExtension && !choice && remaining.length && !identityOnly && !reviewable && !liveAnswer) {
     throw new AvaSupervisorError("no_safe_question");
   }
-  // A validated typed answer can end in a review-only draft when every
+  // A validated live answer can end in a review-only draft when every
   // suggestion is rejected. Keep gaps unresolved and unsupported proposals out.
   return {
     ...(memory.materials ? { materials: memory.materials } : {}),
     ...(review.checks.length ? { voiceChecks: review.checks } : {}),
     turns, coverage, question: choice?.question ?? "", focus: choice?.field ?? "",
-    done: !choice, dna: choice ? null : draft(coverage, data.strategy, memory.materials, turns, review, typedClient || (live && finish)),
+    done: !choice, dna: choice ? null : draft(coverage, data.strategy, memory.materials, turns, review, liveAnswer || (live && finish)),
     usage: [...memory.usage, receipt],
   };
 }
