@@ -16,7 +16,9 @@ export function approvedQaRuntime(env = process.env) {
   });
 }
 
-// Production has a separate credential, database, activation decision and lifetime budget.
+// Production has a separate credential, database, activation decision and provider meter.
+// Older paired deployments attest the original "10" environment marker. Its
+// value never grants funds. Only the dedicated key determines available credit.
 // The legacy modules cannot discover this key via openRouterKey().
 export function approvedClientRuntime(env = process.env) {
   if (typeof window !== "undefined" || env.NODE_ENV !== "production" ||
@@ -27,7 +29,7 @@ export function approvedClientRuntime(env = process.env) {
       env.IMPRINT_SEMANTIC_PROVIDER_CLEARED !== "1" || env.IMPRINT_OPENROUTER_API_KEY ||
       env.IMPRINT_OPENROUTER_MODELS !== "openai/gpt-6.2-sol" ||
       env.IMPRINT_OPENROUTER_RETENTION !== "approved_safety_retention" ||
-      env.IMPRINT_AVA_CLIENT_CAP_USD !== "10" || !/^sk-or-v1-[0-9a-f]{64}$/.test(env.IMPRINT_AVA_CLIENT_KEY ?? "") ||
+      !["10","unlimited"].includes(env.IMPRINT_AVA_CLIENT_CAP_USD ?? "") || !/^sk-or-v1-[0-9a-f]{64}$/.test(env.IMPRINT_AVA_CLIENT_KEY ?? "") ||
       (env.IMPRINT_DATABASE_URL && env.IMPRINT_DATABASE_URL !== env.DATABASE_URL) ||
       (env.IMPRINT_DATABASE_URL_UNPOOLED && env.IMPRINT_DATABASE_URL_UNPOOLED !== env.DATABASE_URL_UNPOOLED)) return false;
   return [env.DATABASE_URL, env.DATABASE_URL_UNPOOLED].every(value => {

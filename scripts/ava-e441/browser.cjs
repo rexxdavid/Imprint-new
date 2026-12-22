@@ -81,6 +81,8 @@ function observeMedia() {
   // used by the application. This observer never captures cookies or headers.
   const browserFetch = window.fetch.bind(window);
   window.fetch = async (...args) => {
+    if (new Headers(args[1]?.headers).has('x-ava-stream') && phase()==='speaking')
+      probe.sentWhileSpeaking=true;
     const response = await browserFetch(...args);
     const path = new URL(response.url).pathname;
     if (path === '/api/sessions/current/ava' || path === '/api/sessions/current/ava/audio') {
@@ -1237,7 +1239,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       wrongScope.status()===403 && (await stateAt()).revision===consented.revision && !await page.evaluate(()=>window.e441.requests));
     check('A previous turn-only audio grant cannot enable continuous capture',old.status()===403 && !await page.evaluate(()=>window.e441.requests));
     await click('mode-voice');
-    check('The stream discloses pauses, overlapping voice and an explicit control before access',
+    check('The stream discloses local playback exclusion, pauses and an explicit control before access',
       await ui('audio-consent').innerText()==='Enable continuous voice' && (await page.locator('#voice-terms').innerText()).includes('while Ava speaks'));
     await click('audio-consent');
     await click('spelling-toggle');
@@ -1257,6 +1259,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     overlap=sample.timeline.some(event=>event.state==='speaking' && event.tracks.includes('live'));
     check('One microphone remains live through playback, then closes with no third answer',
       sample.requests===1 && overlap && sample.tracks.join()==='ended' && sample.frames>2 && !failures && answers===2);
+    check('Playback stays local with no stream opens or microphone uploads while Ava speaks',
+      !await page.evaluate(()=>window.e441.sentWhileSpeaking) && answers===2);
     const audible=sample.timeline.filter(e=>e.state==='speaking');
     check('Each streamed question rendered a distinct interval of non-silent Web Audio',
       audible.length===3 && audible.every((event,i)=>(audible[i+1]?.frames ?? sample.frames)>event.frames+1));

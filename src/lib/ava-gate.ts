@@ -140,14 +140,19 @@ export async function appendAva(row: Identity, record: Record<string, unknown>) 
 
 export function withinClientLimit(data: unknown, required: number) {
   const d = data as Record<string,unknown> | null;
-  return Number.isFinite(required) && required > 0 && d?.limit === 10 &&
-    d.limit_reset === null && d.is_management_key === false &&
-    typeof d.limit_remaining === "number" && d.limit_remaining >= required && d.limit_remaining <= 10 &&
-    typeof d.usage === "number" && d.usage >= 0 && d.usage + required <= 10;
+  if (!Number.isFinite(required) || required <= 0 || !d || d.limit_reset !== null ||
+      d.is_management_key !== false || typeof d.usage !== "number" ||
+      !Number.isFinite(d.usage) || d.usage < 0) return false;
+  // A dedicated prepaid key without a per-key limit draws on the available
+  // account balance. A missing field or a mismatched meter is not permission.
+  if (d.limit === null) return d.limit_remaining === null;
+  return typeof d.limit === "number" && Number.isFinite(d.limit) && d.limit > 0 &&
+    typeof d.limit_remaining === "number" && d.limit_remaining >= required &&
+    d.limit_remaining <= d.limit && d.usage + required <= d.limit;
 }
 
-// The dedicated provider key enforces the non-resetting ceiling, including deleted sessions.
-// Hold space for every concurrent live reservation before transferring any client content.
+// Verify the dedicated provider key before transfer. If a finite key is still
+// installed during rollout, account for all concurrent reservations.
 export async function clientBudget(extra = 0) {
   if (qaEnabled()) return true;
   const key = avaProviderKey("text");

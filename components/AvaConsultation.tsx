@@ -71,7 +71,7 @@ export function AvaWelcome({ resume, busy, notice, onStart, sample, contact, res
         {resumePrevious && <button className="client-resume-link" type="button" disabled={busy} onClick={resumePrevious}>
           Resume your earlier interview →
         </button>}
-        <p className={styles.boundary}>Saved as you go. Return in this browser to resume. You can finish early or take up to two extra minutes.</p>
+        <p className={styles.boundary}>Saved as you go. Return in this browser to resume. You can finish whenever you’re ready.</p>
         {notice && <div className={styles.notice} role="status">{notice}</div>}
       </section>
     </div>
@@ -84,6 +84,7 @@ type Session = {
   semantic: boolean;
   audio: boolean;
   voiceAvailable: boolean;
+  liveInterview?: boolean;
   voiceCheck?: boolean;
   streamExercise?: boolean;
   followUpCheck?: boolean;
@@ -109,17 +110,18 @@ const limit = 1200;
 const answerAttempts = (s: Session) => s.receipts.filter(r => ["opening", "voice", "write"].includes(r.mode)).length;
 const checkOver = (s: Session) => !!s.voiceCheck && (s.receipts.length >= (s.checkSlots || (s.followUpCheck ? 2 : 3))
   || s.receipts.some(r => r.outcome !== "complete" && !(s.streamExercise && r.outcome==="listening_cancelled")));
-const voiceLimit = (s: Session) => checkOver(s) ||
+const answerLimit = (s: Session) => !s.liveInterview && answerAttempts(s) >= 20;
+const voiceLimit = (s: Session) => checkOver(s) || !s.liveInterview &&
   s.receipts.filter(r => r.mode === "voice" || r.mode === "opening").length >= 12;
 const needsGreeting = (s: Session) => !s.followUpCheck && !s.memory.turns.length &&
-  (!answerAttempts(s) || (!s.voiceCheck && answerAttempts(s) === 1 &&
-    s.receipts.some(r => r.mode === "opening" && !["complete","reserved"].includes(r.outcome))));
+  (!answerAttempts(s) || (!!s.liveInterview && s.receipts.filter(r => r.mode === "opening" &&
+    !["complete","reserved"].includes(r.outcome)).length === answerAttempts(s)));
 function deadline(s: Session) {
-  return s.expiresAt ? Date.parse(s.hardEndsAt || s.expiresAt) : Infinity;
+  return !s.liveInterview && s.expiresAt ? Date.parse(s.hardEndsAt || s.expiresAt) : Infinity;
 }
 function voiceOpen(s: Session) {
   return s.semantic && s.audio && s.voiceAvailable && s.mode === "voice" && !s.memory.done &&
-    !s.busy && !voiceLimit(s) && answerAttempts(s) < 20 && !!s.expiresAt && deadline(s) > Date.now();
+    !s.busy && !voiceLimit(s) && !answerLimit(s) && !!s.expiresAt && deadline(s) > Date.now();
 }
 
 async function request(token: string, signal: AbortSignal, intent?: Intent | { action: "material"; upload: Upload }, revision?: number): Promise<Session> {
@@ -347,7 +349,7 @@ function Consent({ session, voice, disabled, save, close }: {
   const [semantic, setSemantic] = useState(session.semantic);
   const initial = !session.semantic && !session.memory.turns.length && !session.memory.done;
   const allowVoice = session.semantic && session.voiceAvailable && !session.memory.done &&
-    !voiceLimit(session) && answerAttempts(session) < 20 && !!session.expiresAt && deadline(session) > Date.now();
+    !voiceLimit(session) && !answerLimit(session) && !!session.expiresAt && deadline(session) > Date.now();
   function submit(audio: boolean, prepare = false) {
     if (disabled || (!session.semantic && !semantic) || (prepare && !initial)) return;
     if (audio && !session.audio && (!voice || !allowVoice || deadline(session) <= Date.now())) return;
@@ -362,8 +364,8 @@ function Consent({ session, voice, disabled, save, close }: {
   if (voice && session.semantic && !session.audio) return (
     <section className={styles.permission} aria-labelledby="voice-title">
       <h1 id="voice-title">Speak with Ava</h1>
-      <p id="voice-terms">{session.streamExercise && <>After you press Start, your microphone streams continuously during each listening window, including pauses and while Ava speaks. Background voices may be captured. Use headphones and a quiet room. </>}Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
-      <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} {session.streamExercise ? (session.voiceCheck ? "Start once for a greeting and two listening windows. Each lasts up to 25 seconds including playback and pauses. Pausing or typing stops the mic and uses the current window." : "Speak naturally. Each listening window lasts up to 25 seconds including playback and pauses. Pause, type or leave to stop your microphone.") : "Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers."} {!session.streamExercise && <>Each spoken answer is limited to {AUDIO_LIMIT_SECONDS} seconds. You can pause or switch to text anytime.</>}</p>
+      <p id="voice-terms">{session.streamExercise && <>Your microphone stays on while Ava speaks. IMPRINT discards that audio on your device. When you answer, it streams your voice, including pauses and possible background sounds. Use headphones and a quiet room. </>}Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
+      <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} {session.streamExercise ? (session.voiceCheck ? "Start once for a greeting and two listening windows. Pause or type to stop the microphone." : "Take your time before answering. Speak in short turns and pause for two seconds when you’re done. Pause, type or leave to stop your microphone.") : "Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers."} {!session.streamExercise && <>Each spoken answer is limited to {AUDIO_LIMIT_SECONDS} seconds. You can pause or switch to text anytime.</>}</p>
       <small>Turn voice off anytime in Privacy. You can always use text.</small>
       <div className={styles.choices}>
         <button className={styles.primary} data-testid="ava-audio-consent" aria-describedby="voice-terms"
@@ -425,6 +427,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const [now, setNow] = useState(Date.now());
   const [recordUntil, setRecordUntil] = useState(0);
   const [quiet, setQuiet] = useState(false);
+  const [playbackBlocked,setPlaybackBlocked]=useState(false);
   const [handsFree, setHandsFree] = useState(false);
   // A spelling grant applies only to this exact list during the current voice
   // visit. Editing the list clears it even if the prior spelling is restored.
@@ -488,7 +491,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
             }
           }
           if (enterVoice && next.mode !== "voice" && next.semantic && next.audio && next.voiceAvailable &&
-              !next.memory.done && next.expiresAt && deadline(next) > Date.now() && !voiceLimit(next) && answerAttempts(next) < 20) {
+              !next.memory.done && next.expiresAt && deadline(next) > Date.now() && !voiceLimit(next) && !answerLimit(next)) {
             next = await request(token, controller.signal, { action: "mode", mode: "voice" }, next.revision);
           }
           if (next.busy) next = await restore();
@@ -614,7 +617,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const recording = localCapture || audioPhase === "listening";
   const activeAudio = localCapture || opening || audioPhase !== "idle";
   const submittingAudio = audioPhase === "thinking" || audioPhase === "speaking";
-  const standardLeft = session?.expiresAt ? Date.parse(session.expiresAt) - now : Infinity;
+  const standardLeft = session?.expiresAt && !session.liveInterview ? Date.parse(session.expiresAt) - now : Infinity;
   const left = session ? deadline(session) - now : Infinity;
   const expired = left <= 0;
   const extraTime = standardLeft <= 0 && !expired;
@@ -624,7 +627,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   }, [audioAllowed, session?.mode, session?.memory.done, expired, panel, forgetSpellings]);
   const validSpelling = Boolean(spellingHeader(spellings, true));
   const capped = session && voiceLimit(session);
-  const attemptsUsed = session && answerAttempts(session) >= 20;
+  const attemptsUsed = session && answerLimit(session);
   const canStart = !waiting && !activeAudio && !continuing && !expired && !session?.memory.done && !attemptsUsed && !(session && checkOver(session));
   useEffect(() => {
     if (handsFree && (expired || capped || attemptsUsed || session?.memory.done)) pauseAuto();
@@ -712,6 +715,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     setNotice("");
     setQuiet(false);
     const audio: AvaAudio<Session> = new AvaAudio<Session>({
+      onPlaybackBlocked: value => { if (recorder.current===audio) setPlaybackBlocked(value); },
       onQuiet: value => { if (recorder.current === audio) setQuiet(value); },
       onLevel: value => { if (recorder.current === audio) level.current = value; },
       onWindow: remaining => { if (recorder.current === audio) setRecordUntil(Date.now()+remaining); },
@@ -749,7 +753,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     }, playback);
     recorder.current = audio;
     void audio.start({ token, greeting, revision: current.revision, consent: true,
-      clientStream: !!current.streamExercise && !current.voiceCheck,
+      clientStream: !!current.liveInterview && !!current.streamExercise && !current.voiceCheck,
       stream: current.streamExercise ? s => {
         const next = s as Session;
         return next.streamExercise && !!next.voiceCheck===!!current.voiceCheck && voiceOpen(next) && next.receipts.at(-1)?.outcome==="complete" ? next.revision : null;
@@ -809,6 +813,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     : phase === "idle" && completed ? "Complete" : phaseLabels[phase];
   const voiceControls = (activeAudio || continuing) && (
       <div className={`${styles.actions} ${styles.call}`}>
+        {playbackBlocked && <button className={styles.primary} data-testid="ava-resume-sound" onClick={()=>recorder.current?.resumePlayback()}>Tap to hear Ava</button>}
         <button data-testid="ava-stop" onClick={() => stop()}>
           <VoiceMark pause />Pause conversation
         </button>
@@ -1008,7 +1013,8 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                         <p id="ava-conversation">{opening ? "Waiting for microphone permission…"
                           : session.streamExercise ? handsFree ? quiet && recording
                             ? "Take your time. A quick example is enough. Pause turns off the microphone."
-                            : "Speak naturally. Pause to turn off the microphone." : "Ava will listen while she speaks, including pauses."
+                            : audioPhase === "speaking" ? "I’ll listen when I finish speaking."
+                            : recording ? "I’m listening. Pause for two seconds when you’re done." : "I’m thinking…" : "Ava will wait for you to answer."
                           : recording ? "Take your time. I’ll respond when you pause."
                           : continuing ? "I’ll listen again in a moment."
                           : audioPhase === "thinking" ? "I’m thinking…" : activeAudio ? "Your microphone is off while I speak."

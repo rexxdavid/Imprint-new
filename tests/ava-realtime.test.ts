@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { makeQuietCue, makeVoiceGate, PAUSE_SECONDS, transcriptionNotice } from "../components/ava-audio";
+import { makeSpeechOnset, makeQuietCue, makeVoiceGate, PAUSE_SECONDS, transcriptionNotice } from "../components/ava-audio";
 import { closeConversation, realtimeOpening, realtimeTurn, type RealtimeInput } from "../src/lib/ava-realtime";
 
 const answer = "Morrow Skin is still pre-launch.";
@@ -479,6 +479,15 @@ test("STT rejects model, provider, spend and malformed responses without retry",
   assert.ok(!f.sent().some(item => item.type === "response.create"));
 });
 
+for (const echo of ["what do you sell.", "Mm-hmm", "UH HUH."]) test("echo or listening sound stays out of the transcript " + echo, async t => {
+  const f = fixture(t);
+  const pending = f.start({previousQuestion:"What do you sell?"});
+  await f.commit({text:echo,usage:{seconds:2,cost:0.000055555}});
+  await assert.rejects(pending,/realtime_no_speech/);
+  assert.equal(f.reviews.length,0);
+  assert.equal(f.sent().filter(e=>e.type==="response.create").length,0);
+});
+
 test("empty transcription retains usage, never sends a blank turn to GPT or repeats it", async t => {
   const f = fixture(t);
   const readings: unknown[] = [];
@@ -815,7 +824,7 @@ for (const safe of [true,false]) test("streamed speech starts one response befor
   const result=f.start({audio:input(),binding:{session:"private-vad",revision:7,streaming:true},
     direct:{...direct,allow:()=>safe},onDetection:state=>states.push(state),endAfterReply:true});
   const config=f.open();
-  assert.deepEqual(config.audio.input.turn_detection,{type:"semantic_vad",eagerness:"high",
+  assert.deepEqual(config.audio.input.turn_detection,{type:"server_vad",threshold:0.5,prefix_padding_ms:300,silence_duration_ms:2000,
     interrupt_response:false,create_response:false});
   assert.equal(Object.hasOwn(config, "reasoning"), false);
   f.emit({type:"session.updated",session:config});
@@ -995,15 +1004,17 @@ test("a server that enables automatic responses receives no stream",async t=>{
   assert.equal(f.posted.length,0);
 });
 
-for (const option of ["mode","eagerness","idle","create_response","interrupt"]) {
+for (const option of ["mode","pause","prefix","threshold","idle","create_response","interrupt"]) {
   test("QA rejects changed " + option + " before the microphone can leave the server",async t=>{
     const f=fixture(t);
     const result=f.start({audio:(async function*(){yield pcm;})(),onDetection:()=>assert.fail(),
       binding:{session:"bad-timing-"+option,revision:0,streaming:true}});
     const config=f.open();
     const vad=config.audio.input.turn_detection;
-    if (option==="mode") vad.type="server_vad";
-    if (option==="eagerness") vad.eagerness="low";
+    if (option==="mode") vad.type="semantic_vad";
+    if (option==="pause") vad.silence_duration_ms=320;
+    if (option==="prefix") vad.prefix_padding_ms=0;
+    if (option==="threshold") vad.threshold=.1;
     if (option==="idle") vad.idle_timeout_ms=4000;
     if (option==="create_response") vad.create_response=true;
     if (option==="interrupt") vad.interrupt_response=true;
@@ -1013,6 +1024,15 @@ for (const option of ["mode","eagerness","idle","create_response","interrupt"]) 
     assert.equal(f.posted.length,0);
   });
 }
+
+test("steady room noise, silence and a click cannot open a paid listening window",()=>{
+  const gate=makeSpeechOnset();
+  for (let i=0;i<3000;i++) assert.equal(gate(.022+.002*Math.sin(i*.09)),false);
+  assert.equal(gate(.2),false);
+  for (let i=0;i<500;i++) assert.equal(gate(.022),false);
+  for (let i=0;i<3000;i++) assert.equal(gate(0),false);
+  assert.ok([.016,.026,.017,.032,.041,.046,.042,.025,.012,.018,.011,.017].some(gate));
+});
 
 test("four seconds of uninterrupted local silence give one cue, reset by speech or playback",()=>{
   const updates:boolean[]=[];

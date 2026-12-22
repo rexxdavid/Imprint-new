@@ -38,14 +38,14 @@ async function reserve(token:string, selected:Selection, visitor:Visitor): Promi
     if (!consented(s) || !cleared()) return bad("consent_required",403);
     if (row.busy || row.revision !== selected.revision) return bad(row.busy ? "busy" : "stale_revision");
     if (row.memory.done || row.attempts || row.memory.turns.length) return bad("intake_closed");
-    if (Date.now() >= deadline(row)) return bad("time_limit");
+    if (!owner.live_ava && Date.now() >= deadline(row)) return bad("time_limit");
     const slot = "file:" + selected.index;
     if (await store.reviewed(owner.id,slot)) return bad("review_attempted");
     const file = await storedMaterial(owner.id,selected.index,row.memory.materials);
     if (!file) return bad("unavailable",404);
     const day = 86_400_000;
-    if (!await allow("ava:visitor:"+visitor.id,64,day) || !await allow("ava:all",64,day) ||
-        !await allow("ava:visual",8,day)) return bad("spend_limit",429);
+    if (!owner.live_ava && (!await allow("ava:visitor:"+visitor.id,64,day) || !await allow("ava:all",64,day) ||
+        !await allow("ava:visual",8,day))) return bad("spend_limit",429);
     if (row.lease) await store.endReceipt(owner.id,row.lease,"interrupted");
     const id=randomUUID();
     const epoch=owner.semantic_consent_revision;
@@ -60,7 +60,7 @@ async function active(token:string, a:Reservation, lock=false) {
   if (!s.row.busy || s.row.lease!==a.id || s.owner.id!==a.session || s.row.revision!==a.revision ||
       !consented(s) || !cleared() || s.owner.semantic_consent_revision!==a.epoch ||
       !materials?.uploads[a.index] || s.row.memory.turns.length || s.row.memory.done) return bad("consent_changed",403);
-  return { materials, row:s.row };
+  return { materials, row:s.row, live:s.owner.live_ava };
 }
 
 async function settle(token:string, a:Reservation, review:Review | null, cause?:AvaVisionError) {
@@ -103,8 +103,8 @@ export async function handleReview(request:Request, token:string, visitor:Visito
         const { materials } = await active(token,a);
         const file=await storedMaterial(a.session,a.index,materials);
         if (!file || file.id!==a.fileId) throw new AvaVisionError("invalid_material");
-        const { row }=await active(token,a);
-        if (Date.now()>=deadline(row)) throw new AvaVisionError("time_limit");
+        const { row, live }=await active(token,a);
+        if (!live && Date.now()>=deadline(row)) throw new AvaVisionError("time_limit");
         signal.throwIfAborted();
         review=await reviewAsset({mime:file.mime,base64:file.data,kind:materials.uploads[a.index].kind,signal});
         signal.throwIfAborted();
