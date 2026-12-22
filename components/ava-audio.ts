@@ -24,18 +24,27 @@ const QUIET_BYTES = PAUSE_SECONDS * BYTES_PER_SECOND;
 // a slowly falling speech level so ordinary room noise needn't be silence.
 export function makeVoiceGate() {
   let floor = .002, peak = 0, onset = 0, quiet = 0, resumed = 0, speaking = false;
+  let elapsed = 0, start = 0;
   return {
     get detected() { return speaking; },
+    get startByte() { return start; },
     frame(rms: number, bytes: number) {
+      elapsed += bytes;
       const level = Number.isFinite(rms) ? Math.max(0, rms) : 0;
       const threshold = Math.max(.008, floor * 2.4);
       if (!speaking) {
-        if (level >= threshold) onset += bytes;
+        // A device opening, breath or brief room noise is not an answer.
+        // Allow gaps between syllables. Retain the lead-in, including softer consonants.
+        if (level >= threshold) {
+          if (!onset) start = Math.max(0, elapsed - bytes - .55 * BYTES_PER_SECOND);
+          onset += bytes;
+        }
         else {
           floor += (level - floor) * (level < floor ? .12 : .025);
-          onset = Math.max(0, onset - bytes);
+          onset = Math.max(0, onset - bytes * .5);
         }
-        if (onset < .12 * BYTES_PER_SECOND) return false;
+        // A little more evidence is needed during the first half-second of mic startup.
+        if (onset < (elapsed <= .5 * BYTES_PER_SECOND ? .32 : .22) * BYTES_PER_SECOND) return false;
         speaking = true;
       }
       peak = Math.max(peak * .997, level);
@@ -51,6 +60,17 @@ export function makeVoiceGate() {
       return quiet >= QUIET_BYTES && resumed === 0;
     },
   };
+}
+
+// Never display upstream strings or imply a transcript exists when recognition failed.
+export function transcriptionNotice(code: unknown) {
+  if (code === "realtime_no_speech") return "I couldn’t hear any words. This answer wasn’t saved.";
+  if (code === "realtime_transcription_timeout") return "Transcription took too long. This answer wasn’t saved.";
+  if (code === "realtime_transcription" || code === "realtime_transcription_metadata" ||
+      code === "realtime_transcription_catalog" || code === "realtime_transcription_invalid") {
+    return "I couldn’t get a usable transcript. This answer wasn’t saved.";
+  }
+  return "";
 }
 
 // Reuse the audio output unlocked by the Start gesture. Microphone tracks,
@@ -185,7 +205,7 @@ export class AvaAudio<State = unknown> {
       window.clearTimeout(turn.timeout);
       turn.timeout = window.setTimeout(unavailable, 45_000);
       const request = navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: false }, video: false,
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false,
       }).then(stream => {
         if (signal.aborted) stream.getTracks().forEach(track => track.stop());
         else turn.mic = stream;
@@ -269,7 +289,7 @@ export class AvaAudio<State = unknown> {
           ...(turn.options.spelling ? { "x-ava-terms": turn.options.spelling } : {}),
           ...(token ? { Authorization: "Bearer " + token } : {}),
         },
-        body: turn.input.slice(0, turn.length), signal: turn.abort.signal,
+        body: turn.input.slice(turn.gate.startByte, turn.length), signal: turn.abort.signal,
       });
       turn.input.fill(0);
       if (this.turn !== turn) return;
@@ -290,6 +310,11 @@ export class AvaAudio<State = unknown> {
           if (this.turn !== turn) return;
           if (complete || line.length > 4_000_000) throw new Error();
           const event = JSON.parse(line);
+          if (event.type === "error") {
+            const message = transcriptionNotice(event.code);
+            if (message) return this.fail(turn, message);
+            throw new Error();
+          }
           if (event.type === "audio" && typeof event.data === "string") this.play(turn, event.data);
           else if (event.type === "text" && typeof event.delta === "string") this.hooks.onEvent(event);
           else if (event.type === "heard" && typeof event.transcript === "string") this.hooks.onEvent(event);

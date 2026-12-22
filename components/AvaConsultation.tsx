@@ -91,7 +91,9 @@ const checkOver = (s: Session) => !!s.voiceCheck && (s.receipts.length >= (s.che
   || s.receipts.some(r => r.outcome !== "complete"));
 const voiceLimit = (s: Session) => checkOver(s) ||
   s.receipts.filter(r => r.mode === "voice" || r.mode === "opening").length >= 12;
-const needsGreeting = (s: Session) => !s.followUpCheck && !s.memory.turns.length && !answerAttempts(s);
+const needsGreeting = (s: Session) => !s.followUpCheck && !s.memory.turns.length &&
+  (!answerAttempts(s) || (!s.voiceCheck && answerAttempts(s) === 1 &&
+    s.receipts.some(r => r.mode === "opening" && !["complete","reserved"].includes(r.outcome))));
 function deadline(s: Session) {
   return s.expiresAt ? Date.parse(s.hardEndsAt || s.expiresAt) : Infinity;
 }
@@ -161,7 +163,7 @@ function Transcript({ session, expanded }: { session: Session; expanded: boolean
   );
 }
 
-function ClosingPage({ session, interrupted }: { session: Session; interrupted: boolean }) {
+function ClosingPage({ session, interrupted, unheard }: { session: Session; interrupted: boolean; unheard: boolean }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const [failed, setFailed] = useState(false);
   const { turns, done, dna, question } = session.memory;
@@ -196,9 +198,10 @@ function ClosingPage({ session, interrupted }: { session: Session; interrupted: 
   return (
     <section className={styles.closing} data-testid="ava-closing" aria-labelledby="ava-closing-title">
       <div className={styles.signoff}>
-        <span className={styles.overline} data-testid="ava-status">{interrupted ? "Voice paused" : "Discovery · Session ended"}</span>
+        <span className={styles.overline} data-testid="ava-status">{interrupted || unheard ? "Voice paused" : "Discovery · Session ended"}</span>
         <h1 id="ava-closing-title" tabIndex={-1} ref={heading}>Your brand starts <em>here.</em></h1>
         <p>You’ve taken the first step by putting your vision into words. Keep this conversation as a record of where your brand began.</p>
+        {unheard && <p role="alert" className={styles.notice}>I couldn’t transcribe your last answer. Only earlier answers are in this transcript.</p>}
         {interrupted && <div role="alert" className={styles.notice} data-testid="ava-voice-problem">
           {session.receipts.at(-1)?.outcome === "speech_drift"
             ? "Ava’s spoken reply differed from the saved question."
@@ -633,7 +636,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
             void sync();
           }
         }
-      }, 300);
+      }, 0);
     }
 
     setOpening(true);
@@ -716,13 +719,15 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const qaEnded = !!session?.voiceCheck && expired && !activeAudio && !offline;
   const writing = session?.mode === "write" && (typing || !session.voiceAvailable || capped);
   const lastAudio = session?.receipts.at(-1);
+  const recognitionFailed = !activeAudio && lastAudio?.mode === "voice" &&
+    (lastAudio.outcome === "realtime_no_speech" || lastAudio.outcome.startsWith("realtime_transcription"));
   const voiceProblem = !activeAudio && !offline && lastAudio?.mode === "voice" &&
     (lastAudio.outcome === "audio_interrupted" || lastAudio.outcome === "speech_drift");
   const closing = !!session?.semantic && !privacy && !offline && !session.busy && !activeAudio && !continuing &&
     turns > 0 && (completed || (session.voiceCheck && (qaEnded || capped)));
   const secondsLeft = Math.max(0, Math.ceil((recordUntil - now) / 1000));
   const label = reconnecting ? "Reconnecting…" : offline === "access" ? "Unavailable" : offline ? "Offline"
-    : voiceProblem ? "Voice paused" : qaEnded ? "Session ended" : continuing ? "Getting ready" : opening ? "Waiting for microphone" : phase === "idle" && !session ? "Connecting"
+    : voiceProblem || recognitionFailed ? "Voice paused" : qaEnded ? "Session ended" : continuing ? "Getting ready" : opening ? "Waiting for microphone" : phase === "idle" && !session ? "Connecting"
     : phase === "idle" && completed ? "Complete" : phaseLabels[phase];
   const voiceControls = (activeAudio || continuing) && (
       <div className={styles.actions}>
@@ -747,7 +752,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
           <button data-testid="ava-exit" onClick={() => { stop(false); onExit(); }}>Exit</button>
         </div>
       </div>
-      {closing && session ? <ClosingPage session={session} interrupted={!!voiceProblem} /> :
+      {closing && session ? <ClosingPage session={session} interrupted={!!voiceProblem} unheard={!!recognitionFailed} /> :
       <div className={styles.layout}>
         <div className={styles.presence} data-state={phase}>
           <div className={styles.orbit}><AvaSphere phase={phase} level={level} /></div>
@@ -769,6 +774,9 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
             </button>
           </div>}
           {notice && !offline && !voiceProblem && <div role="alert" className={styles.notice}>{notice}</div>}
+          {recognitionFailed && !notice && !privacy && !offline && (
+            <div role="alert" className={styles.notice}>I couldn’t transcribe that answer. It wasn’t saved.</div>
+          )}
           {voiceProblem && session?.semantic && !privacy && (
             <div role="alert" className={styles.notice} data-testid="ava-voice-problem">
               {lastAudio?.outcome === "audio_interrupted"
@@ -827,7 +835,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
               )}
               {!completed && !offline && !activeAudio && !voiceProblem && (attemptsUsed || capped) && (
                 <p role="status" className={styles.notice}>
-                  {session.voiceCheck ? "Voice check stopped. Your microphone is off."
+                  {session.voiceCheck ? "This microphone test has ended. Your microphone is off."
                     : attemptsUsed ? "The answer limit is reached. Review your saved answers to finish."
                     : "The voice limit is reached. Continue in text or review your saved answers."}
                 </p>

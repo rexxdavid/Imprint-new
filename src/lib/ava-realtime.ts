@@ -214,13 +214,14 @@ async function transcribe(wav: Buffer, size: number, key: string, signal: AbortS
     used += value.length;
   }
   signal.throwIfAborted();
-  const body = object(JSON.parse(data.toString("utf8", 0, used)));
+  let body: Fields;
+  try { body = object(JSON.parse(data.toString("utf8", 0, used))); }
+  catch { throw new Error("realtime_transcription_invalid"); }
   check(!body.error && (body.model == null || body.model === TRANSCRIBE || body.model === "mai-transcribe-2.5"));
   const host = sttProvider(body.provider);
   const slug = sttProvider(body.provider_slug);
   const transcriptionProvider = host ?? slug;
-  const transcript = content(body.text, 1200);
-  check(!transcript.includes(key) && !/sk-(?:or-v1|proj)-[\w-]+/i.test(transcript));
+  const recognized = body.text;
   const usage = object(body.usage ?? {});
   const transcriptionSeconds = usage.seconds ?? size / SECOND;
   check(typeof transcriptionSeconds === "number" && transcriptionSeconds > 0 && transcriptionSeconds <= 25);
@@ -228,13 +229,17 @@ async function transcribe(wav: Buffer, size: number, key: string, signal: AbortS
   const transcriptionEstimatedUsd = Math.max(transcriptionCostUsd ?? 0,
     Math.ceil(Math.max(transcriptionSeconds, size / SECOND)) * (0.10 / 3600));
   check(transcriptionEstimatedUsd <= 0.002);
-  return { transcript, usage: {
+  const charges = {
     transcriptionModel: TRANSCRIBE, transcriptionExpectedProvider: STT_PROVIDER, transcriptionProvider,
     transcriptionSeconds, transcriptionCostUsd,
     transcriptionEstimatedUsd, transcriptionTokens: usage.total_tokens == null ? null : tokens(usage.total_tokens),
     transcriptionInputTokens: usage.input_tokens == null ? null : tokens(usage.input_tokens),
     transcriptionOutputTokens: usage.output_tokens == null ? null : tokens(usage.output_tokens),
-  } };
+  };
+  if (typeof recognized === "string" && !recognized.trim()) return { transcript: "", usage: charges };
+  const transcript = content(recognized, 1200);
+  check(!transcript.includes(key) && !/sk-(?:or-v1|proj)-[\w-]+/i.test(transcript));
+  return { transcript, usage: charges };
 }
 
 type Transcription = Awaited<ReturnType<typeof transcribe>>["usage"];
@@ -301,6 +306,7 @@ type InterruptedSpeech = {
   firstAudioMs?: number; audioReceived: boolean; finalTranscript: boolean; latencyMs: number;
   requestedProvider: "azure"; upstreamProvider: "Azure" | null;
   reservedUsd: number;
+  capturedMs?: number;
 } & Partial<ReturnType<typeof measure>>;
 
 // Some relays put the final spoken transcript only on the completed item.
@@ -376,7 +382,8 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
       try { socket.close(); } catch { /* preserve the sanitized result */ }
       if (typeof outcome !== "string") return resolve(outcome);
       // Only server-selected codes and validated usage. No speech, IDs or provider messages.
-      if (asr) turn.onInterrupted?.({
+      if (asr || (phase === "asr" && inputBytes > 0)) turn.onInterrupted?.({
+        capturedMs: Math.round(inputBytes * 1000 / SECOND),
         provider: "openrouter", model: MODEL, voice: VOICE, transport: "realtime-alpha",
         requestedProvider: SPEECH_PROVIDER, upstreamProvider, incomplete: true,
         phase, reason: terminal || outcome, transcriptMs, firstAudioMs,
@@ -484,7 +491,11 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
             transcript = result.transcript;
             asr = result.usage;
             transcriptMs = Math.max(sessionReadyMs, Date.now() - start);
+            if (!transcript) return finish("realtime_no_speech");
           } catch (err) {
+            if (err instanceof Error && err.name === "TimeoutError") return finish("realtime_transcription_timeout");
+            if (err instanceof Error && err.message === "realtime_transcription_invalid") return finish(err.message);
+            if (err instanceof Error && err.message === "invalid_realtime_event") return finish("realtime_transcription_metadata");
             return finish(err instanceof Error && /^realtime_transcription_http_[45][0-9]{2}(?:_(?:privacy|workspace|region|route|model|unknown))?$/.test(err.message)
               ? err.message : "realtime_transcription");
           }

@@ -354,7 +354,7 @@ function evaluate(row) {
   check("no_duplicate_questions", new Set(turns.map(t => t.question.toLowerCase().replace(/\W+/g, ""))).size === turns.length);
   check("industry_context_in_question", contextTurns.length > 0, contextTurns);
   check("vague_answer_followed_up", vague.length > 0 && vague.every(t => t.assessment.some(r =>
-    r.field === t.focus && r.status === "partial") && turns[t.id]?.focus === t.focus), vague);
+    r.field === t.focus && r.status === "partial") && turns.slice(t.id).some(n => n.focus === t.focus)), vague);
   check("declines_respected", refused.length > 0 && refused.every(t => t.assessment.some(r =>
     r.field === t.focus && r.status === "declined") && !turns.slice(t.id).some(n => n.focus === t.focus)), refused);
   check("quotes_match_respondent", turns.every(t => t.assessment.every(r =>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { makeVoiceGate, PAUSE_SECONDS } from "../components/ava-audio";
+import { makeVoiceGate, PAUSE_SECONDS, transcriptionNotice } from "../components/ava-audio";
 import { realtimeOpening, realtimeTurn, type RealtimeInput } from "../src/lib/ava-realtime";
 
 const answer = "Morrow Skin is still pre-launch.";
@@ -455,11 +455,34 @@ test("STT rejects model, provider, spend and malformed responses without retry",
   for (const bad of cases) {
     const pending = f.start();
     await f.commit(bad);
-    await assert.rejects(pending, { message: bad instanceof Response ? "realtime_transcription_http_403" : "realtime_transcription" });
+    await assert.rejects(pending, { message: bad instanceof Response ? "realtime_transcription_http_403"
+      : bad.text === " " ? "realtime_no_speech" : (bad.text?.length ?? 0) > 16000 ? "realtime_transcription" : "realtime_transcription_metadata" });
   }
   assert.equal(f.posted.length, cases.length);
   assert.equal(f.reviews.length, 0);
   assert.ok(!f.sent().some(item => item.type === "response.create"));
+});
+
+test("empty transcription retains usage, never sends a blank turn to GPT or repeats it", async t => {
+  const f = fixture(t);
+  const readings: unknown[] = [];
+  const pending = f.start({ onInterrupted: item => readings.push(item) });
+  await f.commit({text:"",usage:{seconds:2,cost:0.000055555}});
+  await assert.rejects(pending, /realtime_no_speech/);
+  assert.equal(f.reviews.length, 0);
+  assert.equal(f.posted.length, 1);
+  assert.equal(readings.length, 1);
+  assert.deepEqual(readings[0], { ...(readings[0] as object), capturedMs:200, reservedUsd:.06,
+    transcriptionCostUsd:.000055555, reason:"realtime_no_speech", audioReceived:false });
+  assert.doesNotMatch(JSON.stringify(readings), /Morrow|AQID|Bearer/);
+});
+
+test("recognition failure and interrupted playback have separate recovery messages", () => {
+  assert.match(transcriptionNotice("realtime_no_speech"), /hear any words/);
+  assert.match(transcriptionNotice("realtime_transcription_metadata"), /wasn’t saved/);
+  assert.match(transcriptionNotice("realtime_transcription_timeout"), /too long/);
+  assert.equal(transcriptionNotice("provider returned secret"), "");
+  assert.equal(transcriptionNotice("audio_interrupted"), "");
 });
 
 test("conservative estimate bounds missing STT cost and detects excess realtime spend", async t => {
@@ -569,6 +592,17 @@ test("speech, a short hesitation, more speech and a natural pause in a room", ()
   frames(.006, 79);
   assert.equal(PAUSE_SECONDS, 1.5);
   assert.equal(gate.frame(.006, 480), true);
+});
+
+test("ignore 200ms startup noise, retain the lead-in to speech after thinking", () => {
+  const gate = makeVoiceGate();
+  for (let i=0; i<500; i++) assert.equal(gate.frame(i<20 ? .1 : .001, 480), false);
+  assert.equal(gate.detected, false);
+  for (let i=0; i<30; i++) assert.equal(gate.frame(.04, 480), false);
+  assert.equal(gate.detected, true);
+  assert.equal(gate.startByte, 5 * 48000 - 26400);
+  for (let i=0; i<149; i++) assert.equal(gate.frame(.001,480),false);
+  assert.equal(gate.frame(.001,480),true);
 });
 
 test("silence and isolated taps do not qualify for an automatic upload", () => {
