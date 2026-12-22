@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { groupQuestions, invitedFields, withoutExample, sampleText } from "../src/lib/ava-examples";
-import { briefReadiness } from "../src/lib/ava-report";
+import { briefReadiness, discoveryReach } from "../src/lib/ava-report";
 import type { AvaMaterials } from "../src/lib/ava-materials";
 import { topUpQuestions, validateTopUp, retainUnassessed, retainUnverifiedAnswer, spokenChoices, ordinarySpeech, acceptSpoken, AVA_MODEL, AvaSupervisorError, hasImportantGap, hasMeaningfulAnswer, initialMemory, MAX_AVA_TURNS, supervise } from "../src/lib/ava-supervisor";
 
@@ -1285,7 +1285,83 @@ const richEvidence = [...complete,update("founder","I trained as a chemist."),up
   update("feeling","They feel understood."),update("values","We never hide ingredients."),
   update("vision","We see a refill station in every neighbourhood.")];
 
+test("R28: extra time still covers a new naming brief and a real conflict beyond the live turn threshold",async t=>{
+  const {reply}=gateway(t,true);
+  const state=initialMemory();
+  state.turns=Array.from({length:MAX_AVA_TURNS},(_,i)=>({
+    id:i+1,mode:"write",focus:"vision",question:"What was the next step for trial "+(i+1)+"?",
+    answer:"We ran another test.",assessment:[],
+  }));
+  const run=(m:typeof state,answer:string)=>supervise(m,answer,"voice",false,undefined,true,true,false,true);
+  const updates=[...richEvidence,update("naming","We need a new product name.")];
+  reply({updates,strategy});
+  let m=await run(state,updates.map(u=>u.quote).join(" "));
+  for (const field of ["ideas","style"] as const) {
+    assert.ok(hasImportantGap(m));
+    assert.equal(questionBody(m.question),groupQuestions[field]);
+    reply({strategy});
+    m=await run(m,"I might have a thought later.");
+  }
+  assert.ok(hasImportantGap(m));
+  assert.equal(m.focus,"limits");
+  questionBody(m.question);
+  const reach=discoveryReach(m);
+  assert.equal(reach.total,20);
+  assert.equal(reach.explored,19);
+  assert.deepEqual(reach.untouched,["limits"]);
+  const conflict="Our prices are premium.";
+  reply({updates:[update("price",conflict,"contradiction")],strategy});
+  m=await run(m,conflict);
+  assert.equal(discoveryReach(m).explored,20);
+  assert.ok(m.coverage.filter(r=>r.area>15).every(r=>r.status==="missing" && !r.evidence.length));
+  assert.ok(hasImportantGap(m));
+  assert.equal(m.focus,"price");
+  questionBody(m.question);
+  const correction="Our prices are mid-range, actually.";
+  reply({updates:[update("price",correction,"corrected")],strategy});
+  const done=await run(m,correction);
+  assert.ok(done.done && !hasImportantGap(done));
+  assert.equal(done.coverage.find(r=>r.field==="price")?.status,"corrected");
+});
+
 for (const mode of ["voice","write"] as const) {
+  test("R28: five minutes ends optional polishing in "+mode+", including recovery",async t=>{
+    const {reply,request}=gateway(t,mode==="voice");
+    const run=(m:ReturnType<typeof initialMemory>,answer:string,extension:boolean)=>
+      supervise(m,answer,mode,false,undefined,true,extension,false,true);
+    const updates=richEvidence.map(r=>r.field==="audience" ? update("audience","Everyone","partial") : r);
+    reply({updates,strategy,questions:[audience]});
+    const first=await run(initialMemory(),updates.map(r=>r.quote).join(" "),false);
+    assert.ok(hasImportantGap(first));
+    assert.equal(first.focus,"naming");
+    const name="We’re keeping the name Morrow Skin.";
+    const answer={updates:[update("naming",name)],questions:[audience],strategy};
+    // Under five minutes there is room for one specific clarification.
+    reply(answer);
+    const early=await run(first,name,false);
+    assert.equal(early.focus,"audience");
+    assert.ok(!early.done && !hasImportantGap(early));
+    reply(answer);
+    const end=await run(first,name,true);
+    const prompt=JSON.parse(request(2).messages[1].content);
+    assert.ok(prompt.nearEnd && prompt.inExtension);
+    assert.deepEqual(prompt.importantBeforeAnswer,["naming"]);
+    assert.ok(end.done && !end.question && !hasImportantGap(end));
+    assert.equal(end.coverage.find(r=>r.field==="audience")?.status,"partial");
+    assert.equal(discoveryReach(end).total,15);
+    // If Ava offered the clarification just before the clock ran out, the
+    // closing assessment must not ask the model to improve that answer.
+    reply({strategy});
+    const timedOut=await supervise(early,"",mode,true,undefined,true,true,false,true);
+    assert.ok(timedOut.done && !timedOut.question);
+    assert.deepEqual(JSON.parse(request(3).messages[1].content).importantBeforeAnswer,[]);
+    const failure=new AvaSupervisorError("ungrounded_strategy",first.usage[0]);
+    const saved=retainUnverifiedAnswer(first,name,mode,failure,false,true);
+    assert.ok(saved?.done && !saved.question && saved.turns.at(-1)?.reviewRequired);
+    assert.equal(saved.turns.at(-1)?.answer,name);
+    assert.deepEqual(saved.coverage,first.coverage);
+  });
+
   test("R28: a perfect readiness score still leaves naming open in "+mode,async t=>{
     // Exercise the QA API and the production route. Both must protect breadth.
     const {reply}=gateway(t, mode==="voice");

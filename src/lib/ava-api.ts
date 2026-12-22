@@ -490,7 +490,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
             // Keep the client's own words independently from the model's claims.
             // Retention requires a valid usage receipt and a current consent epoch.
             next = !signal.aborted ? retainUnverifiedAnswer(memory,answer,voice?"voice":"write",error,
-              finish || Date.now() >= hardEnd) : undefined;
+              finish || Date.now() >= hardEnd, Date.now() >= softEnd) : undefined;
             if (!next) {
               supervisorFailure = error;
               throw error;

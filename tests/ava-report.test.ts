@@ -149,3 +149,22 @@ test("supplementary answers appear separately in Studio exports and never change
   assert.deepEqual(briefReadiness(memory),briefReadiness(report.memory));
   assert.deepEqual(memory.turns,report.memory.turns);
 });
+
+test("a missing naming decision is a gap, while its five follow-ups depend on the brief",()=>{
+  const m=structuredClone(report.memory);
+  const naming=m.coverage.find(r=>r.field==="naming")!;
+  naming.status="missing";
+  naming.area=15;
+  const fields=["ideas","admired","roots","style","limits"];
+  fields.forEach((field,i)=>m.coverage.push({field,area:i+16,status:"missing",evidence:[]}));
+  const reach=discoveryReach(m);
+  assert.deepEqual(reach.untouched,["naming"]);
+  assert.deepEqual([...reach.conditional],fields);
+  assert.equal(reach.total,4);
+  assert.match(reportText({...report,memory:m}),/Only if a new name is needed/);
+  naming.status="confirmed";
+  m.turns[1].answer="We need a new name.";
+  naming.evidence=[{turn:2,quote:m.turns[1].answer}];
+  assert.deepEqual(discoveryReach(m).untouched,fields);
+  assert.equal(discoveryReach(m).total,9);
+});

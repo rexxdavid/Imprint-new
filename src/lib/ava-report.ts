@@ -1,4 +1,4 @@
-import { invitedFields } from "./ava-examples";
+import { invitedFields, namingDetailsOpen } from "./ava-examples";
 import type { AvaCoverage, AvaMemory, AvaTurn } from "./ava-supervisor";
 import { FIELD_LABELS } from "./questions";
 
@@ -42,12 +42,17 @@ export function avaSummary(memory: Outline) {
 // without a separate question. Never award extra points or mutate the brief.
 export function discoveryReach(m: Pick<AvaMemory,"coverage"|"turns"|"voiceChecks">) {
   const invited = invitedFields(m.turns,m.voiceChecks);
-  const rows = m.coverage.filter(row=>row.status!=="not_applicable");
+  const open = namingDetailsOpen(m.coverage);
+  // Keep the original evidence score and every stored row intact. Distinguish
+  // a missed decision about naming from unneeded work on a new name.
+  const conditional = new Set(m.coverage.filter(row=>!open && row.area>15 &&
+    row.status==="missing" && !invited.has(row.field)).map(row=>row.field));
+  const rows = m.coverage.filter(row=>row.status!=="not_applicable" && !conditional.has(row.field));
   const available = new Set(rows.map(row=>row.area));
   const explored = new Set(rows.filter(row=>invited.has(row.field) || row.status!=="missing")
     .map(row=>row.area));
   const untouched = rows.filter(row=>!explored.has(row.area)).map(row=>row.field);
-  return {invited, explored:explored.size, total:available.size, untouched};
+  return {invited, conditional, explored:explored.size, total:available.size, untouched};
 }
 
 type ScoreRow = Pick<AvaCoverage,"field"|"status"> & { verified?: boolean; evidence?: AvaCoverage["evidence"] };
@@ -129,6 +134,7 @@ export function reportText(report: AvaReport) {
     summary.channel+"  ·  "+summary.turns+" answers  ·  "+summary.supported+" of "+summary.applicable+" relevant areas with evidence"];
   const reach=discoveryReach(m);
   lines.push("Discovery · "+reach.explored+" of "+reach.total+" topics explored through questions or volunteered information.");
+  if (reach.conditional.size) lines.push("Only if a new name is needed · "+[...reach.conditional].map(fieldName).join(", "));
   if (reach.untouched.length) lines.push("Not explored · "+reach.untouched.map(fieldName).join(", "));
   const readiness=briefReadiness(m);
   lines.push("Brand brief readiness  ·  "+(readiness.score===null?"Not assessed":readiness.score+"/100"));
@@ -151,7 +157,7 @@ export function reportText(report: AvaReport) {
   }
   lines.push("", "DISCOVERY EVIDENCE");
   for (const row of m.coverage) {
-    lines.push(fieldName(row.field)+"  ·  "+(row.status==="missing" && reach.invited.has(row.field)?"Asked, no recorded detail":readingLabel(row.status)));
+    lines.push(fieldName(row.field)+"  ·  "+(reach.conditional.has(row.field)?"Only if naming is requested":row.status==="missing" && reach.invited.has(row.field)?"Asked, no recorded detail":readingLabel(row.status)));
     if (row.status !== "declined") for (const e of row.evidence) {
       lines.push(supportedQuote(m,e.turn,e.quote)?"  #"+e.turn+"  “"+e.quote+"”":"  Source needs review");
     }

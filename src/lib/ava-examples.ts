@@ -1,3 +1,4 @@
+import type { AvaCoverage } from "./ava-supervisor";
 // The same line appears in text, in the transcript and in the approved
 // speech script. Both speech and the interview checks need one final '?'.
 // Examples are fictional and are never substituted for client statements.
@@ -162,4 +163,22 @@ export function exampleEcho(question: string, text: string, fullAnswer=text): bo
         && answer.endsWith(sample)) return true;
   }
   return false;
+}
+
+// Shared between topic selection and report projections.
+export const fixedName = /\b(?:keep(?:ing)? (?:our |the |my |this )?(?:existing |current )?name|name (?:is |stays )(?:settled|final|fixed|unchanged)|nothing (?:else )?(?:needs naming|to name)|no (?:new |other )?nam(?:e|es|ing) (?:needed|brief)|no(?:t)? (?:need(?:ing)? )?(?:a )?(?:new name|renaming))\b/i;
+// A brand mention alone does not open the naming brief.
+export function namingInScope(row?:AvaCoverage) {
+  if (!row || !["confirmed","corrected","planned"].includes(row.status)) return false;
+  return row.evidence.some(({quote})=>!fixedName.test(quote) &&
+    !/\b(?:no|never|don['’]?t|doesn['’]?t|do not|not)\b.{0,32}\b(?:rename|renaming|new name|change the name)\b/i.test(quote) &&
+    /\b(?:new (?:[\w-]+ ){0,2}name|rename|renaming|needs? naming|need(?:s)? a name|want(?:s)? a name|name for|naming (?:a|the|my|our)|change (?:our |my |the )?name)\b/i.test(quote));
+}
+
+export function namingDetailsOpen(coverage:AvaCoverage[]) {
+  const naming = coverage.find(row=>row.field==="naming");
+  return !!naming && !["declined","unknown","research","not_applicable","founder_note"].includes(naming.status) &&
+    !coverage.some(row=>row.area>15 && row.status==="not_applicable") &&
+    (namingInScope(naming) ||
+      coverage.some(row=>row.area>15 && row.evidence.length && !["declined","unknown"].includes(row.status)));
 }

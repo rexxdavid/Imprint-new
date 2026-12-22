@@ -403,15 +403,16 @@ function ClosingPage({ session, interrupted, unheard, save, waiting, extra, chan
 function BrandDNA({ memory }: { memory: AvaMemory }) {
   const { dna } = memory;
   if (!dna) return <p>Strategic analysis is unavailable. The interview transcript is below.</p>;
+  const { explored, total, conditional } = discoveryReach(memory);
   const sections = [
     ["Confirmed", dna.facts], ["Plans", dna.plans], ["Assumptions", dna.assumptions],
-    ["Open questions", dna.unresolved], ["For research", dna.research],
+    ["Open questions", dna.unresolved.filter(r=>!conditional.has(r.field))], ["For research", dna.research],
   ] as const;
-  const { explored, total } = discoveryReach(memory);
   return (
     <section className={styles.dna} data-testid="ava-dna">
       <h2>Brand DNA</h2>
       <p>We explored {explored} of {total} discovery areas in the interview. Each quote points to an answer in your transcript. These proposals still need your consultant’s review.</p>
+      {!!conditional.size && <p>We only explore naming preferences if you need a new name.</p>}
       {!!memory.topUp?.length && <p>Your additional answers are saved separately for your strategist to review.</p>}
       {memory.materials && <SavedMaterials value={memory.materials} dna={dna} />}
       {!!dna.voiceChecks?.length && <details open data-testid="ava-voice-clarifications">

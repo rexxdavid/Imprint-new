@@ -881,7 +881,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await ui('dna').waitFor();
     const dna = await ui('dna').textContent();
     check('Finished analysis exposes coverage, strategic proposals and unresolved information',
-      dna.includes('2 of 20 discovery areas') && dna.includes('Strategic proposals') && dna.includes('Open questions'));
+      dna.includes('2 of 15 discovery areas') && dna.includes('if you need a new name') && dna.includes('Strategic proposals') && dna.includes('Open questions'));
     const sources = await ui('dna').locator('blockquote').evaluateAll(quotes => quotes.map(quote => ({
       turn: Number(quote.querySelector('small')?.textContent.slice(1)),
       text: quote.textContent.match(/^“(.+)”/)?.[1],

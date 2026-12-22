@@ -1,7 +1,7 @@
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { materialEvidence, type AvaDisposition, type AvaMaterials } from "./ava-materials";
 import { openRouterProviderPolicy } from "./llm";
-import { groupQuestions, paired, invitedFields, withoutExample, withExample, exampleEcho, exampleClaim } from "./ava-examples";
+import { fixedName, namingInScope, namingDetailsOpen, groupQuestions, paired, invitedFields, withoutExample, withExample, exampleEcho, exampleClaim } from "./ava-examples";
 import { FIELD_LABELS, QUESTIONS } from "./questions";
 
 // The caller owns consent, QA session isolation, idempotency and spend reservations.
@@ -314,7 +314,6 @@ function validate(parsed: unknown, latest?: AvaTurn, direct=false): Assessment {
 }
 
 const refusal = /(?:\bi(?:['’]d| would)? (?:rather not|prefer not to|don['’]t want to)(?:[.! ]*$| (?:answer|share|say|discuss|talk|disclose|go into|tell)\b)|^(?:please |let['’]s )?(?:pass|skip)(?: (?:this|that|it|please))?[.! ]*$|\b(?:that['’]s|it['’]s|keep (?:it|that)) private\b|\bno comment\b)/i;
-const fixedName = /\b(?:keep(?:ing)? (?:our |the |my |this )?(?:existing |current )?name|name (?:is |stays )(?:settled|final|fixed|unchanged)|nothing (?:else )?(?:needs naming|to name)|no (?:new |other )?nam(?:e|es|ing) (?:needed|brief)|no(?:t)? (?:need(?:ing)? )?(?:a )?(?:new name|renaming))\b/i;
 const tentativeness = /\b(?:might|maybe|perhaps|possibly|speculat\w*|guess(?:ing)?|assum\w+|hypothes\w+|not (?:yet )?sure|only an idea)\b/i;
 const plan = /\b(?:we['’]ll|i['’]ll|will|plan(?:ning)? to|want to|hop(?:e|ing) to|aim(?:ing)? (?:to|for)|intend to|would like to|goal is|in five years|(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)[ -]years? (?:goal|ambition|plan)|long[ -]term (?:goal|ambition|plan))\b/i;
 const stop = /^(?:please )?(?:(?:let['’]s |i want to |i['’]d like to )?(?:finish|end|stop|wrap up)(?: (?:this|the) (?:consultation|interview|session))?(?: (?:here|now|please))?|that['’]s (?:all|enough)(?: for (?:now|today))?)[.! ]*$/i;
@@ -503,7 +502,7 @@ function importantGaps(coverage: AvaCoverage[], turns: AvaTurn[]) {
 
 export function hasImportantGap(memory: AvaMemory): boolean {
   return !memory.done && (approvedClientRuntime() || memory.turns.length < MAX_AVA_TURNS) && hasMeaningfulAnswer(memory) &&
-    (memory.voiceChecks?.some(c => c.status === "pending") || discoveryPlan(memory.coverage,memory.turns,memory.voiceChecks).available.length > 0);
+    (memory.voiceChecks?.some(c => c.status === "pending") || discoveryPlan(memory.coverage,memory.turns,memory.voiceChecks,true).available.length > 0);
 }
 
 function conservativeStatus(update: Update, answer: string): Claim {
@@ -746,7 +745,7 @@ export function retainUnassessed(memory:AvaMemory,answer:string,spoken:string,fa
 // assessment can never donate even one field, quote, question or proposal.
 // Only a server-verified, bounded usage receipt can accompany the raw turn.
 export function retainUnverifiedAnswer(
-  memory:AvaMemory, answer:string, mode:AvaMode, failure:AvaSupervisorError, finish=false,
+  memory:AvaMemory, answer:string, mode:AvaMode, failure:AvaSupervisorError, finish=false, inExtension=false,
 ): AvaMemory | undefined {
   const usage = failure.usage;
   const id = memory.turns.length + 1;
@@ -768,7 +767,7 @@ export function retainUnverifiedAnswer(
     reviewRequired:true, assessment:[],
   };
   const closing = finish || (!live && id === MAX_AVA_TURNS) || stop.test(answer.trim());
-  return applyAssessment(memory,turn,closing,{updates:[],questions:[],strategy:[]},usage,false,true);
+  return applyAssessment(memory,turn,closing,{updates:[],questions:[],strategy:[]},usage,inExtension,true);
 }
 
 function draft(coverage: AvaCoverage[], directions: Direction[], materials: AvaMaterials | undefined, turns: AvaTurn[], review: ReturnType<typeof voiceReview>, allowEvidenceOnly = false): AvaDNA {
@@ -830,21 +829,9 @@ const order = ["brand","offer","audience","need","difference","launch","price","
   "values","personality","feeling","naming","origin","founder","competitors","reach","vision",
   "ideas","admired","style","roots","limits"];
 
-// A brand mention alone does not open the naming brief.
-function namingInScope(row?:AvaCoverage) {
-  if (!row || !["confirmed","corrected","planned"].includes(row.status)) return false;
-  return row.evidence.some(({quote})=>!fixedName.test(quote) &&
-    !/\b(?:no|never|don['’]?t|doesn['’]?t|do not|not)\b.{0,32}\b(?:rename|renaming|new name|change the name)\b/i.test(quote) &&
-    /\b(?:new (?:[\w-]+ ){0,2}name|rename|renaming|needs? naming|need(?:s)? a name|want(?:s)? a name|name for|naming (?:a|the|my|our)|change (?:our |my |the )?name)\b/i.test(quote));
-}
-
-function discoveryPlan(coverage:AvaCoverage[], turns:AvaTurn[], checks:AvaVoiceCheck[]=[]) {
+function discoveryPlan(coverage:AvaCoverage[], turns:AvaTurn[], checks:AvaVoiceCheck[]=[], inExtension=false) {
   const invited = invitedFields(turns,checks);
-  const naming = coverage.find(row=>row.field==="naming");
-  const namingOpen = !!naming && !["declined","unknown","research","not_applicable","founder_note"].includes(naming.status) &&
-    !coverage.some(row=>row.area>15 && row.status==="not_applicable") &&
-    (namingInScope(naming) ||
-      coverage.some(row=>row.area>15 && row.evidence.length && !["declined","unknown"].includes(row.status)));
+  const namingOpen = namingDetailsOpen(coverage);
   const excluded = (row:AvaCoverage) =>
     (row.area>15 && !namingOpen) ||
     (identity.includes(row.field) && coverage.some(other=>identity.includes(other.field) && other.status==="declined")) ||
@@ -856,7 +843,9 @@ function discoveryPlan(coverage:AvaCoverage[], turns:AvaTurn[], checks:AvaVoiceC
   // Leave vague replies and detours in the transcript. Come back only after
   // breadth, for one concrete clarification of an essential gap. Moving on,
   // declining, being unsure or asking for help never warrants another probe.
-  const revisit = fresh.length ? [] : open.filter(row=>{
+  // The extra time is for untouched topics and unresolved conflicts only.
+  // Use the same scope when deciding whether to extend and when asking.
+  const revisit = inExtension || fresh.length ? [] : open.filter(row=>{
     if (row.field===turns.at(-1)?.focus || row.status==="contradiction") return false;
     const asked = turns.filter(t=>t.focus===row.field);
     if (asked.some(t=>navigation(t.answer) || t.reviewRequired)) return false;
@@ -996,7 +985,7 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
   const turns = turn ? [...memory.turns, {
     ...turn, assessment: turn.reviewRequired || onlyCommand ? [] : coverage.filter((row, i) => row !== memory.coverage[i]),
   }] : memory.turns;
-  const plan = keepAnswer ? discoveryPlan(coverage,turns,review.checks) : null;
+  const plan = keepAnswer ? discoveryPlan(coverage,turns,review.checks,inExtension) : null;
   const remaining = plan?.available ?? importantGaps(coverage, turns);
   const ready = !remaining.length && (keepAnswer || data.strategy.length > 0);
   const identityOnly = remaining.length > 0 && remaining.every(r=>identity.includes(r.field) && r.status !== "contradiction");
@@ -1069,7 +1058,7 @@ function promptFor(memory: AvaMemory, turn: AvaTurn | undefined, finish: boolean
     .map(d=>d.openQuestion).filter(Boolean))] : undefined;
   const compact = turn?.mode === "voice" && !finish && !nearEnd && !inExtension;
   const system = instructions(compact) + (materials ? "\n" + materialInstructions : "");
-  const importantBeforeAnswer = discoveryPlan(memory.coverage,memory.turns,memory.voiceChecks).available.map(r=>r.field);
+  const importantBeforeAnswer = discoveryPlan(memory.coverage,memory.turns,memory.voiceChecks,inExtension).available.map(r=>r.field);
   const latestAnswer = turn ? { id: turn.id, answer: turn.answer } : null;
   const serialize = () => JSON.stringify({ turns, coverage, latestAnswer, importantBeforeAnswer, focus: memory.focus, finish, nearEnd, inExtension, hasNewAnswer: !!turn, materials, assetQuestions,
     voiceChecks: memory.voiceChecks?.map(({turn,kinds,status,replyTurn}) => ({turn,kinds,status,replyTurn})) });

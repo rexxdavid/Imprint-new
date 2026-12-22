@@ -26,7 +26,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
   const {memory:m,receipts}=report, {dna,materials}=m;
   const summary=avaSummary(m), meter=activity(receipts), readiness=briefReadiness(m);
   const reach=discoveryReach(m);
-  const needs=m.coverage.filter(gap);
+  const needs=m.coverage.filter(r=>!reach.conditional.has(r.field) && gap(r));
   const voiceChecks=m.voiceChecks??[];
   const unresolved=voiceChecks.filter(v=>v.status==="pending" || v.status==="unresolved");
   const withheld = m.coverage.filter(row=>row.status==="declined");
@@ -56,7 +56,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
   </section>;
   function entry(row:AvaCoverage) {
     return <article key={row.field} className={s.entry}>
-      <header><h3>{fieldName(row.field)}</h3><span className={gap(row)?s.flag:s.tag}>{row.status==="missing" && reach.invited.has(row.field)?"Asked, no recorded detail":readingLabel(row.status)}</span></header>
+      <header><h3>{fieldName(row.field)}</h3><span className={gap(row)?s.flag:s.tag}>{reach.conditional.has(row.field)?"Only if naming is requested":row.status==="missing" && reach.invited.has(row.field)?"Asked, no recorded detail":readingLabel(row.status)}</span></header>
       {row.status==="declined"?<p>Respect this boundary. No follow-up.</p>:row.evidence.map(quote)}
     </article>;
   }
@@ -118,6 +118,9 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
           {readiness.gaps.length>0 && <p><b>Missing support</b> · {readiness.gaps.join(", ")}</p>}
           {readiness.plans.length>0 && <p><b>Planned</b> · {readiness.plans.join(", ")}</p>}
           <p data-testid="ava-reach"><b>{reach.explored} of {reach.total} topics explored</b> through questions or details the founder volunteered.</p>
+          {!!reach.conditional.size && <details><summary>Only if a new name is needed</summary>
+            <p>{[...reach.conditional].map(fieldName).join(" · ")}</p>
+          </details>}
           {!!reach.untouched.length && <details><summary>Topics not explored</summary>
             <p>{reach.untouched.map(fieldName).join(" · ")}</p>
           </details>}
@@ -128,7 +131,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
         </div>
       </section>
       {supplement}
-      <DiscoveryBrief onGo={turn=>navigate("Transcript",turn)} rows={m.coverage.map(row=>{
+      <DiscoveryBrief onGo={turn=>navigate("Transcript",turn)} rows={m.coverage.filter(r=>!reach.conditional.has(r.field)).map(row=>{
         const quotes=row.status==="declined"?[]:row.evidence.filter(e=>supportedQuote(m,e.turn,e.quote) &&
           !m.turns.find(t=>t.id===e.turn)?.reviewRequired).map(e=>({...e,stamp:time(m.turns.find(t=>t.id===e.turn)?.timestamp)}));
         const finding=dna?.proposals.find(p=>p.fields.includes(row.field) && p.evidence.length>0 &&
