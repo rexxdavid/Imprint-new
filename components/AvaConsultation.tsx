@@ -497,7 +497,7 @@ function Consent({ session, voice, disabled, save, close }: {
           <p>Voice is optional and needs separate permission. Audio goes through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. You can withdraw permission in Privacy for future turns.</p>
         </details>
       </div>
-      <p id="privacy-terms">IMPRINT saves your transcript and analysis. Providers may retain data for safety.</p>
+      <p id="privacy-terms">IMPRINT saves transcripts and analysis. Providers may retain data for safety.</p>
       {offerNaming ? (
         <label>
           <input type="checkbox" role="switch" data-testid="ava-starting-from-scratch"
@@ -510,7 +510,7 @@ function Consent({ session, voice, disabled, save, close }: {
       <label>
         <input type="checkbox" data-testid="ava-semantic-consent" aria-describedby="privacy-terms"
           checked={semantic} disabled={disabled} onChange={event => setSemantic(event.target.checked)} />
-        <span>I agree to share my answers and brand notes with OpenAI via OpenRouter for analysis and follow-ups.</span>
+        <span>I agree to send answers and brand notes to OpenAI via OpenRouter for analysis and follow-ups.</span>
       </label>
       {session.audio && semantic && (
         <button data-testid="ava-revoke-voice" disabled={disabled} onClick={() => submit(false)}>Turn off voice</button>
