@@ -14,7 +14,7 @@ type Hooks<State> = {
   onEvent: (event: AudioEvent<State>) => void;
   onError: (message: string) => void;
 };
-type Options = { consent: boolean; stream?:(state:unknown)=>number|null; greeting?: boolean; revision: number; token?: string | null; spelling?: string };
+type Options = { consent: boolean; clientStream?: boolean; stream?:(state:unknown)=>number|null; greeting?: boolean; revision: number; token?: string | null; spelling?: string };
 const RATE = 24000;
 export const AUDIO_LIMIT_SECONDS = 25;
 const INPUT_BYTES = AUDIO_LIMIT_SECONDS * RATE * 2;
@@ -343,7 +343,7 @@ export class AvaAudio<State = unknown> {
     }
   }
 
-  // One microphone and playback graph for the private QA exercise. Audio
+  // One microphone and playback graph for explicitly consented streaming. Audio
   // captured across a pending save is local until the next signed-in lease.
   private async continuous(turn:Turn, unavailable:()=>void) {
     const {context,abort,options}=turn;
@@ -367,7 +367,9 @@ export class AvaAudio<State = unknown> {
     const mic=turn.mic!;
     mic.getAudioTracks().forEach(track=>track.addEventListener("ended",unavailable,{signal}));
     turn.source=context.createMediaStreamSource(mic);
-    const recorder=turn.recorder=makeRecorder(context,RATE*180);
+    // The private exercise still stops after two listening windows.
+    const maxWindows=options.clientStream ? 12 : 2;
+    const recorder=turn.recorder=makeRecorder(context,RATE*(options.clientStream?420:180));
     recorder.onprocessorerror=unavailable;
     turn.output.connect(context.destination);
     const fail=()=>this.fail(turn,"Voice paused. Check the saved conversation before continuing.");
@@ -399,7 +401,7 @@ export class AvaAudio<State = unknown> {
     };
     turn.source.connect(recorder).connect(context.destination);
     const saved=(state:State)=>{
-      if (!state || (state as {revision?:number}).revision!==Number(revision)+1) throw new Error();
+      if (revision===null || !state || (state as {revision?:number}).revision!==revision+1) throw new Error();
       revision=options.stream!(state);
       this.hooks.onEvent({type:"done",state});
     };
@@ -416,7 +418,7 @@ export class AvaAudio<State = unknown> {
         this.play(turn,intro.pcm);
         saved(intro.state);
       }
-      for (let n=0;revision!==null && valid() && n<2;n++) {
+      for (let n=0;revision!==null && valid() && n<maxWindows;n++) {
         deadline(10000);
         const headers={...auth,"Content-Type":"application/octet-stream","x-ava-id":crypto.randomUUID(),"x-ava-revision":String(revision)};
         let ready=false,started=false,stopped=false,writing=false,sequence=0,total=0,received=false,complete=false;
@@ -491,7 +493,7 @@ export class AvaAudio<State = unknown> {
               received=true;
               this.play(turn,event.data);
               // Keep an overlapping answer locally during the prior assessment.
-              accepting=n===0;
+              accepting=!leadLost && n+1<maxWindows;
             } else if (event.type==="done" && received) {
               complete=true;
               saved(event.state);

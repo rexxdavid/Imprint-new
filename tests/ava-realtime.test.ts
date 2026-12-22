@@ -21,7 +21,8 @@ const done = {
 };
 
 // Replace the transport before giving the adapter even a fictional key.
-function fixture(t: TestContext) {
+function fixture(t: TestContext, client=false) {
+  const key = client ? "sk-or-v1-" + "0".repeat(64) : "fictional";
   const env = process.env;
   const native = globalThis.WebSocket;
   const nativeFetch = globalThis.fetch;
@@ -44,7 +45,7 @@ function fixture(t: TestContext) {
       assert.deepEqual(JSON.parse(endpoint.searchParams.get("provider")!), {
         order: ["azure"], only: ["azure"], allow_fallbacks: false,
       });
-      assert.equal(new Headers(init.headers).get("Authorization"), "Bearer fictional");
+      assert.equal(new Headers(init.headers).get("Authorization"), "Bearer "+key);
       socket = this;
     }
     send(data: string) { wire.push(data); }
@@ -60,7 +61,7 @@ function fixture(t: TestContext) {
     assert.equal(init?.method, "POST");
     assert.equal(init?.cache, "no-store");
     assert.equal(init?.redirect, "error");
-    assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer fictional");
+    assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer "+key);
     const body = JSON.parse(String(init?.body));
     assert.equal(body.model, "microsoft/mai-transcribe-2.5");
     assert.equal(body.input_audio.format, "wav");
@@ -72,6 +73,17 @@ function fixture(t: TestContext) {
   process.env = { ...env, IMPRINT_AVA_QA: "1", IMPRINT_OPENROUTER_API_KEY: "fictional",
     IMPRINT_OPENROUTER_RETENTION: "approved_safety_retention", IMPRINT_ENABLE_CLIENT_AI: "1",
     IMPRINT_SEMANTIC_PROVIDER_CLEARED: "1", IMPRINT_REALTIME_SEMANTIC: "1", IMPRINT_OPENROUTER_MODELS: "openai/gpt-6.2-sol" };
+  if (client) {
+    const db="postgresql://synthetic@imprint-test-db:5432/imprint_test";
+    delete process.env.IMPRINT_AVA_QA;
+    delete process.env.IMPRINT_OPENROUTER_API_KEY;
+    delete process.env.GITHUB_ACTIONS;
+    delete process.env.IMPRINT_ACCEPTANCE_SYNTHETIC;
+    Object.assign(process.env,{NODE_ENV:"production",DATABASE_URL:db,DATABASE_URL_UNPOOLED:db,
+      IMPRINT_REQUIRE_DATABASE:"1",IMPRINT_ENABLE_FOLLOWUP:"0",IMPRINT_REALTIME_LOCAL:"0",
+      IMPRINT_AVA_CLIENT:"1",IMPRINT_AVA_CLIENT_VOICE:"1",IMPRINT_AVA_CLIENT_CAP_USD:"10",
+      IMPRINT_AVA_CLIENT_KEY:key});
+  }
   t.after(() => {
     controller.abort();
     process.env = env;
@@ -827,6 +839,43 @@ for (const safe of [true,false]) test("streamed speech starts one response befor
   }
   assert.deepEqual(f.reviews,[answer]);
   assert.equal(f.posted.length,1);
+});
+
+test("a dedicated client can stream past the second answer and close the connection at its last slot",async t=>{
+  const f=fixture(t,true),session="synthetic-live";
+  t.after(()=>closeConversation(session));
+  const intro=realtimeOpening(line,f.controller.signal,async()=>{}, {session,revision:0,streaming:true});
+  f.emit({type:"session.updated",session:f.open()});
+  await new Promise<void>(r=>setImmediate(r));
+  f.emit({type:"response.created",response:{id:"r1"}});
+  f.speak();
+  const opening=structuredClone(done);
+  const usage=opening.response.usage.input_token_details;
+  usage.audio_tokens=usage.cached_tokens_details.audio_tokens=0;
+  f.emit(opening);
+  assert.ok((await intro).pcm);
+  for (let revision=1;revision<=11;revision++) {
+    const states:string[]=[];
+    const turn=f.start({audio:(async function*(){yield pcm;})(),binding:{session,revision,streaming:true},
+      onDetection:s=>states.push(s),direct,endAfterReply:revision===11});
+    await new Promise<void>(r=>setImmediate(r));
+    for (const suffix of ["speech_started","speech_stopped","committed"])
+      f.emit({type:"input_audio_buffer."+suffix,item_id:"speech"+revision});
+    await new Promise<void>(r=>setImmediate(r));
+    assert.deepEqual(states,["started","stopped"]);
+    assert.equal(f.sent().filter(e=>e.type==="response.create").length,revision+1);
+    f.emit({type:"response.created",response:{id:"r1"}});
+    f.speak();
+    f.emit(done);
+    const result=await turn;
+    assert.ok(result.usage.matchedScript && result.usage.reusedSocket);
+    assert.equal(f.posted.length,revision);
+    assert.equal(f.audio.length,revision);
+    assert.equal(f.closed(),revision===11);
+  }
+  assert.equal(f.sent().filter(e=>e.type==="session.update").length,1);
+  delete process.env.IMPRINT_AVA_CLIENT_VOICE;
+  await assert.rejects(f.start(),/realtime_unavailable/);
 });
 
 test("a server that enables automatic responses receives no stream",async t=>{

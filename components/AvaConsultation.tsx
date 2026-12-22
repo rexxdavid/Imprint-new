@@ -88,7 +88,7 @@ type Session = {
   receipts: { mode: string; outcome: string }[];
 };
 type Intent =
-  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-azure-mai-v2" | "openrouter-azure-mai-continuous-qa-v1"; prepare?: true }
+  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-azure-mai-v2" | "openrouter-azure-mai-continuous-client-v1" | "openrouter-azure-mai-continuous-qa-v1"; prepare?: true }
   | { action: "begin" }
   | { action: "spellings"; values: string[] }
   | { action: "mode"; mode: AvaMode }
@@ -345,7 +345,7 @@ function Consent({ session, voice, disabled, save, close }: {
     if (audio && !session.audio && (!voice || !allowVoice || deadline(session) <= Date.now())) return;
     save({
       action: "consent", semantic, audio: semantic && audio,
-      audioScope: semantic && audio ? (session.streamExercise ? "openrouter-azure-mai-continuous-qa-v1" : "openrouter-azure-mai-v2") : undefined,
+      audioScope: semantic && audio ? (session.streamExercise ? (session.voiceCheck ? "openrouter-azure-mai-continuous-qa-v1" : "openrouter-azure-mai-continuous-client-v1") : "openrouter-azure-mai-v2") : undefined,
       prepare: prepare || (session.semantic && !session.expiresAt) ? true : undefined,
     }, prepare);
   }
@@ -354,8 +354,8 @@ function Consent({ session, voice, disabled, save, close }: {
   if (voice && session.semantic && !session.audio) return (
     <section className={styles.permission} aria-labelledby="voice-title">
       <h1 id="voice-title">Speak with Ava</h1>
-      <p id="voice-terms">{session.streamExercise && <>This private test streams your microphone continuously during each listening window, including pauses and while Ava speaks. Background voices may be captured. Use headphones and a quiet room. </>}Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
-      <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} {session.streamExercise ? "Start once for a greeting and two listening windows. Each lasts up to 25 seconds including playback and pauses. Pausing or typing stops the mic and uses the current window." : "Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers."} {!session.streamExercise && <>Each spoken answer is limited to {AUDIO_LIMIT_SECONDS} seconds. You can pause or switch to text anytime.</>}</p>
+      <p id="voice-terms">{session.streamExercise && <>After you press Start, your microphone streams continuously during each listening window, including pauses and while Ava speaks. Background voices may be captured. Use headphones and a quiet room. </>}Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
+      <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} {session.streamExercise ? (session.voiceCheck ? "Start once for a greeting and two listening windows. Each lasts up to 25 seconds including playback and pauses. Pausing or typing stops the mic and uses the current window." : "Speak naturally. Each listening window lasts up to 25 seconds including playback and pauses. Pause, type or leave to stop your microphone.") : "Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers."} {!session.streamExercise && <>Each spoken answer is limited to {AUDIO_LIMIT_SECONDS} seconds. You can pause or switch to text anytime.</>}</p>
       <small>Turn voice off anytime in Privacy. You can always use text.</small>
       <div className={styles.choices}>
         <button className={styles.primary} data-testid="ava-audio-consent" aria-describedby="voice-terms"
@@ -741,9 +741,10 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     }, playback);
     recorder.current = audio;
     void audio.start({ token, greeting, revision: current.revision, consent: true,
+      clientStream: !!current.streamExercise && !current.voiceCheck,
       stream: current.streamExercise ? s => {
         const next = s as Session;
-        return next.streamExercise && voiceOpen(next) ? next.revision : null;
+        return next.streamExercise && !!next.voiceCheck===!!current.voiceCheck && voiceOpen(next) && next.receipts.at(-1)?.outcome==="complete" ? next.revision : null;
       } : undefined,
       spelling: spellingHeader(spellings, shareSpellings) });
   }
