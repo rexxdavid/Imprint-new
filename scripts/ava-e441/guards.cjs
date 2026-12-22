@@ -84,7 +84,7 @@ async function invite() {
   const liveCode = 'ava1' + randomUUID().replaceAll('-', '');
   await db.query('insert into links(id,code,label) values($1,$2,$3)',[randomUUID(),liveCode,'E441 fictional consent']);
   try {
-    const blocked = await http('/api/sessions', { body:{linkCode:liveCode,mode:'write'} });
+    const blocked = await http('/api/sessions', { headers:{'x-real-ip':'192.0.2.151'}, body:{linkCode:liveCode,mode:'write'} });
     assert.equal(blocked.status,409);
     const saved = await db.query('select claimed_at from links where code=$1',[liveCode]);
     assert.equal(saved.rows[0].claimed_at,null);
