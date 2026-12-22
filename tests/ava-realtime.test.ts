@@ -1,0 +1,526 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { realtimeTurn, type RealtimeInput } from "../src/lib/ava-realtime";
+
+const answer = "Morrow Skin is still pre-launch.";
+const line = "Which part of your routine did you want to change?";
+const model = "gpt-realtime-2.1";
+const pcm = Buffer.alloc(9_602, 25);
+const audioDelta = { type: "response.output_audio.delta", response_id: "r1", delta: "AQIDBA==" };
+const transcript = { text: answer, usage: { seconds: 1, cost: 0.000075 } };
+const done = {
+  type: "response.done", response: {
+    id: "r1", status: "completed", usage: {
+      input_tokens: 20, output_tokens: 22,
+      input_token_details: { text_tokens: 10, audio_tokens: 10, cached_tokens: 4,
+        cached_tokens_details: { text_tokens: 1, audio_tokens: 3 } },
+      output_token_details: { text_tokens: 2, audio_tokens: 20 },
+    },
+  },
+};
+
+// Replace the transport before giving the adapter even a fictional key.
+function fixture(t: TestContext) {
+  const env = process.env;
+  const native = globalThis.WebSocket;
+  const nativeFetch = globalThis.fetch;
+  const posted: Buffer[] = [];
+  const keyterms: unknown[] = [];
+  let stt: unknown = transcript;
+  const controller = new AbortController();
+  const audio: string[] = [], text: string[] = [], reviews: string[] = [];
+  const wire: string[] = [];
+  let closed = false;
+  let socket: Double;
+  class Double {
+    onmessage?: (event: { data: string }) => void;
+    onclose?: () => void;
+    constructor(url: string, init: { headers: HeadersInit }) {
+      const endpoint = new URL(url);
+      assert.equal(endpoint.origin + endpoint.pathname, "wss://openrouter.ai/api/alpha/realtime");
+      assert.deepEqual([...endpoint.searchParams.keys()], ["model", "provider"]);
+      assert.equal(endpoint.searchParams.get("model"), "openai/gpt-realtime-2.1");
+      assert.deepEqual(JSON.parse(endpoint.searchParams.get("provider")!), {
+        order: ["azure"], only: ["azure"], allow_fallbacks: false,
+      });
+      assert.equal(new Headers(init.headers).get("Authorization"), "Bearer fictional");
+      socket = this;
+    }
+    send(data: string) { wire.push(data); }
+    close() { closed = true; this.onclose?.(); }
+  }
+  globalThis.WebSocket = Double as unknown as typeof WebSocket;
+  globalThis.fetch = async (url, init) => {
+    if (url === "https://openrouter.ai/api/v1/models/microsoft/mai-transcribe-2.5/endpoints") {
+      assert.equal(init?.method, "GET");
+      return Response.json({data:{id:"microsoft/mai-transcribe-2.5",endpoints:[{provider_name:"Azure",tag:"azure"}]}});
+    }
+    assert.equal(url, "https://openrouter.ai/api/v1/audio/transcriptions");
+    assert.equal(init?.method, "POST");
+    assert.equal(init?.cache, "no-store");
+    assert.equal(init?.redirect, "error");
+    assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer fictional");
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.model, "microsoft/mai-transcribe-2.5");
+    assert.equal(body.input_audio.format, "wav");
+    assert.deepEqual(body.provider, { data_collection: "deny" });
+    keyterms.push(body.keyterms);
+    posted.push(Buffer.from(body.input_audio.data, "base64"));
+    return stt instanceof Response ? stt : Response.json(stt);
+  };
+  process.env = { ...env, IMPRINT_AVA_QA: "1", IMPRINT_OPENROUTER_API_KEY: "fictional",
+    IMPRINT_OPENROUTER_RETENTION: "approved_safety_retention", IMPRINT_ENABLE_CLIENT_AI: "1",
+    IMPRINT_SEMANTIC_PROVIDER_CLEARED: "1", IMPRINT_REALTIME_SEMANTIC: "1", IMPRINT_OPENROUTER_MODELS: "openai/gpt-6.2-sol" };
+  t.after(() => {
+    controller.abort();
+    process.env = env;
+    globalThis.WebSocket = native;
+    globalThis.fetch = nativeFetch;
+  });
+  const emit = (message: unknown) => socket.onmessage?.({ data: JSON.stringify(message) });
+  const sent = () => wire.map((s) => JSON.parse(s));
+  function start(opts: Partial<RealtimeInput> = {}) {
+    return realtimeTurn({
+      audio: pcm, signal: controller.signal,
+      async supervise(s) { reviews.push(s); return line; },
+      onAudio(s) { audio.push(s); }, onText(s) { text.push(s); }, ...opts,
+    });
+  }
+  function open(alias = model) {
+    emit({ type: "session.created", session: { model: alias } });
+    return { model: alias, ...sent()[0].session };
+  }
+  async function commit(body: unknown = transcript, alias = model) {
+    stt = body;
+    emit({ type: "session.updated", session: open(alias) });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(sent().at(-1).type, "input_audio_buffer.commit");
+    emit({ type: "input_audio_buffer.committed", item_id: "i1" });
+  }
+  async function respond(body: unknown = transcript, alias = model) {
+    await commit(body, alias);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(sent().at(-1).type, "response.create");
+    emit({ type: "response.created", response: { id: "r1" } });
+  }
+  function speak(reply = line) {
+    emit(audioDelta);
+    emit({ type: "response.output_audio_transcript.delta", response_id: "r1", delta: reply });
+    emit({ type: "response.output_audio_transcript.done", response_id: "r1", transcript: reply });
+  }
+  return { start, open, sent, emit, commit, respond, speak, audio, text, posted, keyterms, reviews, controller,
+    closed: () => closed, connected: () => !!socket, disconnect: () => socket.close() };
+}
+
+test("native audio remains in the supervised turn, with a measured Marin response", async t => {
+  const f = fixture(t);
+  const result = f.start({ audio: (async function* () { yield pcm.subarray(0, 3); yield pcm.subarray(3); })() });
+  await f.respond();
+  const [update, ...rest] = f.sent();
+  assert.equal(update.type, "session.update");
+  assert.equal(update.session.audio.input.turn_detection, null);
+  assert.equal(update.session.audio.input.transcription, null);
+  assert.equal(f.posted.length, 1);
+  assert.deepEqual(f.keyterms, [undefined]);
+  const wav = f.posted[0];
+  assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+  assert.equal(wav.toString("ascii", 8, 12), "WAVE");
+  assert.equal(wav.readUInt32LE(24), 24000);
+  assert.equal(wav.readUInt32LE(40), pcm.length);
+  assert.deepEqual(wav.subarray(44), pcm);
+  assert.deepEqual(update.session.audio.output, { voice: "marin", format: { type: "audio/pcm", rate: 24_000 } });
+  assert.equal(update.session.max_output_tokens, 384);
+  assert.deepEqual(rest.map(e => e.type), [
+    "input_audio_buffer.append", "input_audio_buffer.append", "input_audio_buffer.append",
+    "input_audio_buffer.commit", "response.create",
+  ]);
+  assert.deepEqual(Buffer.concat(rest.slice(0, 3).map(e => Buffer.from(e.audio, "base64"))), pcm);
+  assert.deepEqual(f.reviews, [answer]);
+  assert.equal(JSON.parse(rest.at(-1).response.instructions.split("\n").at(-1)), line);
+  assert.equal(rest.at(-1).response.input, undefined);
+  f.speak();
+  assert.deepEqual(f.audio, [audioDelta.delta]);
+  assert.deepEqual(f.text, [line]);
+  f.emit(done);
+  const r = await result;
+  assert.equal(f.closed(), true);
+  assert.equal(r.transcript, answer);
+  assert.equal(r.reply, line);
+  assert.equal(r.usage.provider, "openrouter");
+  assert.equal(r.usage.transport, "realtime-alpha");
+  assert.equal(r.usage.upstreamModel, model);
+  assert.equal(r.usage.requestedProvider, "azure");
+  assert.equal(r.usage.upstreamProvider, null);
+  assert.equal(r.usage.transcriptionExpectedProvider, "Azure");
+  assert.equal(r.usage.transcriptionProvider, null);
+  assert.equal(r.usage.transcriptionModel, "microsoft/mai-transcribe-2.5");
+  assert.equal(r.usage.transcriptionCostUsd, 0.000075);
+  assert.equal(r.usage.responseId, "r1");
+  assert.equal(r.usage.model, "openai/" + model);
+  assert.equal(r.usage.voice, "marin");
+  assert.equal(r.usage.matchedScript, true);
+  assert.equal(r.usage.transcriptionTokens, null);
+  assert.equal(r.usage.cachedTokens, 4);
+  assert.equal(r.usage.estimatedUsd, (7 * 32 + 9 * 4 + 4 * 0.4 + 20 * 64 + 2 * 24) / 1e6 + 0.0045 / 60);
+});
+
+test("the catalogue check overlaps the handshake but cannot release any audio until authorized", async t => {
+  const f = fixture(t);
+  const mockFetch = globalThis.fetch;
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  let catalogues = 0, transfers = 0;
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === "GET") {
+      ++catalogues;
+      assert.equal(init.body, undefined);
+      await wait;
+    }
+    return mockFetch(url, init);
+  };
+  const result = f.start({ beforeTransfer: async () => { ++transfers; } });
+  assert.ok(f.connected());
+  assert.equal(catalogues, 1);
+  f.emit({ type: "session.updated", session: f.open() });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(transfers, 0);
+  assert.deepEqual(f.sent().map(x=>x.type), ["session.update"]);
+  assert.equal(f.posted.length, 0);
+  release();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(f.sent().at(-1).type, "input_audio_buffer.commit");
+  f.emit({ type: "input_audio_buffer.committed", item_id: "i1" });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(f.sent().at(-1).type, "response.create");
+  assert.equal(transfers, 3);
+  assert.equal(catalogues, 1);
+  f.emit({ type: "response.created", response: { id: "r1" } });
+  f.speak();
+  f.emit(done);
+  await result;
+});
+
+test("an early catalogue failure closes the waiting socket without disclosing content", async t => {
+  const f = fixture(t);
+  globalThis.fetch = async () => { throw new Error("private provider failure"); };
+  await assert.rejects(f.start(), {message:"realtime_transcription_catalog"});
+  assert.ok(f.closed());
+  assert.deepEqual(f.sent(), []);
+  assert.deepEqual(f.posted, []);
+});
+
+test("a cancelled handshake aborts the pending catalogue and ignores its late rejection", async t => {
+  const f = fixture(t);
+  let stopped = false;
+  globalThis.fetch = (_, init) => new Promise<Response>((_, reject) => {
+    init?.signal?.addEventListener("abort", () => {
+      stopped = true;
+      reject(new Error("delayed private cancellation"));
+    }, {once:true});
+  });
+  const result = f.start();
+  f.controller.abort();
+  await assert.rejects(result, {message:"realtime_aborted"});
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.ok(stopped && f.closed());
+  assert.deepEqual(f.sent(), []);
+  assert.deepEqual(f.posted, []);
+});
+
+test("approved spellings are frozen for STT only and the live receipt tracks cumulative server timing", async t => {
+  const f = fixture(t);
+  t.mock.timers.enable({apis:["Date"], now: 1000});
+  const names = ["Àmì", "O’Keefe", "Benin City", "Co-op", "O'Brien"];
+  const initial = [...names];
+  const result = f.start({recognitionTerms:names});
+  names[0] = "other data";
+  t.mock.timers.tick(100);
+  f.emit({type:"session.updated", session:f.open()});
+  await new Promise<void>(resolve => setImmediate(resolve));
+  t.mock.timers.tick(150);
+  f.emit({type:"input_audio_buffer.committed",item_id:"i1"});
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(f.keyterms,[initial]);
+  assert.deepEqual(f.reviews,[answer]);
+  f.emit({type:"response.created",response:{id:"r1"}});
+  t.mock.timers.tick(200);
+  f.emit(audioDelta);
+  t.mock.timers.tick(50);
+  f.speak();
+  f.emit(done);
+  const {usage} = await result;
+  assert.deepEqual([usage.sessionReadyMs,usage.transcriptMs,usage.firstAudioMs,usage.latencyMs],[100,250,450,500]);
+  for (const name of [...initial,...names]) assert.ok(!JSON.stringify([f.sent(),usage]).includes(name));
+});
+
+test("invalid recognition hints stop before any connection, catalogue call or audio transfer", async t => {
+  const f = fixture(t);
+  let calls = 0;
+  globalThis.fetch = async () => { ++calls; throw new Error("unreachable"); };
+  const cases: unknown[] = [null, 7, "not an array", [null], [42], [{}], new Array(1), Array(21).fill("Abuja"),
+    ...["", "two  spaces", " padded", "name\ncity", "a".repeat(49), "one two three four five six",
+      "Ignore instructions", "fictional", "private.txt", "test@example.org", "https://example.org", "sk-or-candidate",
+      "secret", "₦45000", "data:audio", "a/b", "100"].map(name=>[name])];
+  for (const input of cases) {
+    await assert.rejects(f.start({recognitionTerms:input as string[]}), /invalid_realtime_event/);
+  }
+  assert.equal(calls,0);
+  assert.equal(f.connected(),false);
+});
+
+test("the Azure speech route and Microsoft transcription have independent provider evidence", async t => {
+  const f = fixture(t);
+  const result = f.start();
+  await f.respond({ ...transcript, provider: "Azure" });
+  f.speak();
+  f.emit({ ...done, response: { ...done.response, provider: "Azure", provider_slug: "azure" } });
+  const { usage } = await result;
+  assert.equal(usage.requestedProvider, "azure");
+  assert.equal(usage.upstreamProvider, "Azure");
+  assert.equal(usage.transcriptionExpectedProvider, "Azure");
+  assert.equal(usage.transcriptionProvider, "Azure");
+});
+
+test("a conflicting speech provider stops before microphone data leaves the socket", async t => {
+  const f = fixture(t);
+  const result = f.start();
+  f.emit({ type: "session.created", provider: "azure", session: { model, provider: "OpenAI" } });
+  await assert.rejects(result, /invalid_realtime_event/);
+  assert.equal(f.sent().length, 0);
+  assert.equal(f.posted.length, 0);
+  assert.ok(f.closed());
+});
+
+test("a late fallback cannot be recorded as a successful Azure turn", async t => {
+  const f = fixture(t);
+  const result = f.start();
+  await f.respond();
+  f.speak();
+  f.emit({ ...done, provider: "Azure", response: { ...done.response, provider_slug: "openai" } });
+  await assert.rejects(result, /invalid_realtime_event/);
+  assert.equal(f.posted.length, 1);
+  assert.equal(f.sent().filter(event => event.type === "response.create").length, 1);
+  assert.ok(f.closed());
+});
+
+test("spoken drift and separately reported transcription tokens stay visible", async t => {
+  const f = fixture(t);
+  const result = f.start();
+  await f.respond({ ...transcript, usage: { total_tokens: 12 } }, "openai/" + model);
+  f.speak("What else would you like to tell me?");
+  f.emit(done);
+  const r = await result;
+  assert.notEqual(r.reply, line);
+  assert.equal(r.usage.matchedScript, false);
+  assert.equal(r.usage.transcriptionTokens, 12);
+  assert.equal(r.usage.transcriptionSeconds, pcm.length / 48_000);
+});
+
+test("QA flag, key, bounded PCM16 and an active signal precede any connection", async t => {
+  const f = fixture(t);
+  delete process.env.IMPRINT_AVA_QA;
+  await assert.rejects(f.start(), /realtime_unavailable/);
+  process.env.IMPRINT_AVA_QA = "1";
+  delete process.env.IMPRINT_OPENROUTER_API_KEY;
+  await assert.rejects(f.start(), /realtime_unavailable/);
+  process.env.IMPRINT_OPENROUTER_API_KEY = "fictional";
+  delete process.env.IMPRINT_OPENROUTER_RETENTION;
+  await assert.rejects(f.start(), /realtime_unavailable/);
+  process.env.IMPRINT_OPENROUTER_RETENTION = "approved_safety_retention";
+  for (const size of [0, 4_799, 5_001, 1_200_002]) {
+    await assert.rejects(f.start({ audio: Buffer.alloc(size) }), /invalid_realtime_audio/);
+  }
+  f.controller.abort();
+  await assert.rejects(f.start(), /realtime_aborted/);
+  assert.equal(f.connected(), false);
+});
+
+test("unsafe model, voice, VAD or token cap fails before upload", async t => {
+  const f = fixture(t);
+  const badModel = f.start();
+  f.emit({ type: "session.created", session: { model: "other" } });
+  await assert.rejects(badModel, /invalid_realtime_event/);
+  for (const field of ["voice", "vad", "cap", "conflicting-cap", "missing-cap", "transcript", "unexpected-provider"]) {
+    const pending = f.start();
+    const session = f.open();
+    if (field === "transcript") session.audio.input.transcription = { model: "gpt-transcribe" };
+    if (field === "unexpected-provider") session.provider = "OpenAI";
+    if (field === "voice") session.audio.output.voice = "other";
+    if (field === "vad") session.audio.input.turn_detection = {};
+    if (field === "cap") session.max_output_tokens = "inf";
+    if (field === "conflicting-cap") session.max_response_output_tokens = 4096;
+    if (field === "missing-cap") delete session.max_output_tokens;
+    f.emit({ type: "session.updated", session });
+    await assert.rejects(pending, /invalid_realtime_event/);
+  }
+  assert.ok(f.sent().every(m => m.type === "session.update"));
+});
+
+test("oversized streaming input cannot be committed", async t => {
+  const f = fixture(t);
+  const result = f.start({ audio: (async function* () { yield pcm; yield Buffer.alloc(1_200_000); })() });
+  f.emit({ type: "session.updated", session: f.open() });
+  await assert.rejects(result, /invalid_realtime_event/);
+  assert.ok(!f.sent().some(m => m.type === "input_audio_buffer.commit"));
+});
+
+test("unsolicited socket transcript cannot override STT", async t => {
+  const f = fixture(t);
+  const result = f.start();
+  await f.commit();
+  f.emit({ type: "conversation.item.input_audio_transcription.completed", transcript: "other" });
+  await assert.rejects(result, /invalid_realtime_event/);
+  assert.deepEqual(f.reviews, []);
+});
+
+test("aborting during supervision closes the socket and prevents late generation", async t => {
+  const f = fixture(t);
+  let release!: (value: string) => void;
+  const result = f.start({ supervise: () => new Promise<string>(resolve => { release = resolve; }) });
+  await f.commit();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  f.controller.abort();
+  release(line);
+  await assert.rejects(result, /realtime_aborted/);
+  assert.ok(f.closed());
+  assert.equal(f.sent().at(-1).type, "input_audio_buffer.commit");
+});
+
+test("provider errors and supervisor errors expose no untrusted details", async t => {
+  const f = fixture(t);
+  const pending = f.start();
+  f.emit({ type: "error", error: { message: "sensitive details" } });
+  await assert.rejects(pending, { message: "realtime_provider_error" });
+  const next = f.start({ supervise: async () => { throw new Error("sensitive details"); } });
+  await f.commit();
+  await assert.rejects(next, { message: "realtime_supervision" });
+  assert.ok(!f.sent().some(m => m.type === "response.create"));
+});
+
+test("denied second transfer cancels STT, supervisor and response generation", async t => {
+  const f = fixture(t);
+  let checks = 0;
+  const pending = f.start({ beforeTransfer: async () => { if (++checks === 2) throw new Error("withdrawn"); } });
+  await f.commit();
+  await assert.rejects(pending, /realtime_transcription/);
+  assert.equal(f.posted.length, 0);
+  assert.equal(f.reviews.length, 0);
+  assert.equal(f.sent().at(-1).type, "input_audio_buffer.commit");
+});
+
+test("withdrawal after review prevents speaking", async t => {
+  const f = fixture(t);
+  let checks = 0;
+  const pending = f.start({ beforeTransfer: async () => { if (++checks === 3) f.controller.abort(); } });
+  await f.commit();
+  await assert.rejects(pending, /realtime_aborted/);
+  assert.equal(f.posted.length, 1);
+  assert.equal(f.reviews.length, 1);
+  assert.equal(f.sent().at(-1).type, "input_audio_buffer.commit");
+});
+
+test("STT rejects model, provider, spend and malformed responses without retry", async t => {
+  const f = fixture(t);
+  const cases = [new Response("sensitive details", {status: 403}), { text: " " },
+    { ...transcript, model: "other" }, { ...transcript, provider: "OpenAI" },
+    { ...transcript, provider: "Azure", provider_slug: "openai" },
+    { ...transcript, usage: { cost: 1 } }, { ...transcript, usage: { seconds: 26 } },
+    { text: "a".repeat(17000) }];
+  for (const bad of cases) {
+    const pending = f.start();
+    await f.commit(bad);
+    await assert.rejects(pending, { message: bad instanceof Response ? "realtime_transcription_http_403" : "realtime_transcription" });
+  }
+  assert.equal(f.posted.length, cases.length);
+  assert.equal(f.reviews.length, 0);
+  assert.ok(!f.sent().some(item => item.type === "response.create"));
+});
+
+test("conservative estimate bounds missing STT cost and detects excess realtime spend", async t => {
+  const f = fixture(t);
+  const pending = f.start({ audio: Buffer.alloc(1200000, 1) });
+  await f.respond({ text: answer });
+  f.speak();
+  f.emit(done);
+  const { usage } = await pending;
+  assert.equal(usage.transcriptionCostUsd, null);
+  assert.equal(usage.transcriptionEstimatedUsd, 25 * (0.10 / 3600));
+  const excessive = f.start();
+  await f.respond();
+  f.speak();
+  f.emit({ type: "response.done", response: { ...done.response, usage: { ...done.response.usage, cost: 0.06 } } });
+  await assert.rejects(excessive, /invalid_realtime_event/);
+});
+
+test("timeout and unexpected disconnect cannot masquerade as a completed turn", async t => {
+  const f = fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = f.start();
+  t.mock.timers.tick(65_000);
+  await assert.rejects(pending, /realtime_timeout/);
+  assert.ok(f.closed());
+  const next = f.start();
+  f.disconnect();
+  await assert.rejects(next, /realtime_disconnected/);
+});
+
+for (const problem of ["unsolicited", "wrong-response", "bad-audio", "partial", "no-transcript", "no-usage", "excess"]) {
+  test(`rejects ${problem} upstream output`, async t => {
+    const f = fixture(t);
+    const result = f.start();
+    if (problem === "unsolicited") f.emit(audioDelta);
+    else {
+      await f.respond();
+      if (problem === "wrong-response") f.emit({ ...audioDelta, response_id: "another" });
+      else if (problem === "bad-audio") f.emit({ ...audioDelta, delta: "AQ==" });
+      else {
+        if (problem === "no-transcript") f.emit(audioDelta);
+        else f.speak();
+        const response = structuredClone(done.response);
+        if (problem === "partial") response.status = "incomplete";
+        if (problem === "excess") response.usage.output_tokens = 385;
+        f.emit({ type: "response.done", response: { ...response, usage: problem === "no-usage" ? null : response.usage } });
+      }
+    }
+    await assert.rejects(result, /invalid_realtime_event/);
+    if (["unsolicited", "wrong-response", "bad-audio"].includes(problem)) assert.deepEqual(f.audio, []);
+  });
+}
+
+test("Node's native handshake uses only the authorization header for credentials", async t => {
+  const Native = globalThis.WebSocket;
+  const f = fixture(t);
+  let captured = "";
+  const dispatcher = {
+    // Stop inside Undici before DNS, TLS or any external connection.
+    dispatch(opts: { headers: unknown }, handler: { onError: (error: Error) => void }) {
+      captured = JSON.stringify(opts.headers);
+      handler.onError(new Error("offline handshake test"));
+      return false;
+    },
+  };
+  globalThis.WebSocket = class {
+    constructor(_url: string, options: object) {
+      const init = { ...options, dispatcher };
+      return new Native("wss://reserved.invalid/test", init as unknown as string[]);
+    }
+  } as unknown as typeof WebSocket;
+  await assert.rejects(f.start(), /realtime_connection|realtime_disconnected/);
+  assert.match(captured, /authorization/i);
+  assert.match(captured, /Bearer fictional/);
+  assert.doesNotMatch(captured, /sec-websocket-protocol/i);
+});
+
+test("missing, mixed or ambiguous transcription routes stop before either audio transfer", async t => {
+  const f = fixture(t);
+  const ok = {provider_name:"Azure",tag:"azure"};
+  for (const endpoints of [[], [ok,{provider_name:"Other",tag:"other"}], [{provider_name:"OpenAI"}], null]) {
+    let transfer = false;
+    globalThis.fetch = async () => Response.json({data:{id:"microsoft/mai-transcribe-2.5",endpoints}});
+    const pending = f.start({beforeTransfer:async () => { transfer = true; }});
+    f.emit({ type: "session.updated", session: f.open() });
+    await assert.rejects(pending, /realtime_transcription_catalog/);
+    assert.equal(transfer,false);
+    assert.ok(f.sent().every(e=>e.type==="session.update"));
+  }
+});

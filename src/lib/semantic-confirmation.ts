@@ -26,7 +26,14 @@ export function validateConfirmation(raw:unknown,evidence:Evidence[],next:Pick<P
 }
 export function applyConfirmation(base:Prompt,c:Confirmation):Prompt{
  if(base.phase!=="question"||base.questionId!==c.questionId||base.subKey!==c.subKey||base.input!=="text")return base;
- const ask=c.action==="confirm_covered"?`You said “${c.claims[0].quote}”. Is that your complete answer to this topic, or would you change anything?`:c.action==="confirm_not_applicable"?`You said “${c.claims[0].quote}”. Can you confirm this topic does not apply? If it does, answer: ${base.ask}`:c.question;
+ // The quote is immutable evidence. Punctuate only the surrounding sentence.
+ const quote=c.claims[0]?.quote ?? "";
+ const intro=`You said “${quote}”${/[.!?…]$/u.test(quote.trimEnd())?"":"."}`;
+ const ask=c.action==="confirm_covered"
+   ? `${intro} Is that your complete answer to this topic, or would you change anything?`
+   : c.action==="confirm_not_applicable"
+     ? `${intro} Can you confirm this topic does not apply? If it does, answer: ${base.ask}`
+     : c.question;
  return {...base,lead:"",ask,spoken:ask,steps:[{say:ask}]};
 }
 

@@ -1,0 +1,1073 @@
+'use strict';
+
+// Disposable CI only. Native Chromium media capture and rendering against the
+// built application. The microphone is virtual and both providers are fixtures.
+const assert = require('node:assert/strict');
+const { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } = require('node:fs');
+const { createHash } = require('node:crypto');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const env = process.env;
+assert.equal(env.GITHUB_ACTIONS, 'true');
+assert.equal(env.IMPRINT_ACCEPTANCE_SYNTHETIC, '1');
+assert.ok(env.IMPRINT_ADMIN_KEY);
+const { chromium } = require(env.PLAYWRIGHT_MODULE);
+const origin = 'http://127.0.0.1:3000';
+const sessionPath = '/api/sessions/current/ava';
+const audioPath = sessionPath + '/audio';
+const speech = 'Morrow Skin is a pre-launch skincare brand in Lagos.';
+const typed = 'Our first customers are busy professionals in Lagos who want a simpler routine.';
+const report = {
+  scope: 'Built Next application, disposable database, Chromium virtual mic, Web Audio rendering and simulated providers',
+  excluded: ['physical microphone', 'speaker hardware', 'speech recognition accuracy', 'live providers', 'live QA'],
+  accounting: 'Simulated usage receipts and model estimates only. No provider charges.',
+  checks: [], screenshots: [], apiStatuses: [], uploads: [], pageErrors: 0, blockedRequests: 0, passed: false,
+};
+let step = 'startup';
+const check = (name, ok) => { assert.ok(ok, name); report.checks.push(name); };
+
+// Exercise normal invitation handling. No founder context receives the admin cookie.
+async function invitations(...brands) {
+  const headers = { 'content-type': 'application/json', origin, 'sec-fetch-site': 'same-origin', 'x-real-ip': '127.0.0.1' };
+  const post = async (path, body) => {
+    const response = await fetch(origin + '/api/admin/' + path, {
+      method: 'POST', headers, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(12000),
+    });
+    assert.equal(response.status, 200);
+    return response;
+  };
+  const login = await post('login', { key: env.IMPRINT_ADMIN_KEY });
+  headers.cookie = login.headers.get('set-cookie')?.split(';')[0];
+  assert.ok(headers.cookie?.startsWith('imprint_admin='));
+  try {
+    const urls = [];
+    for (const brand of brands) {
+      const { link } = await (await post('links', { label: 'E441 fictional ' + brand })).json();
+      assert.ok(/^[A-Za-z0-9]{8}$/.test(link.code));
+      urls.push(origin + '/i/' + link.code);
+    }
+    return urls;
+  } finally {
+    await post('logout', {});
+  }
+}
+
+// An amplitude-modulated 400 Hz tone followed by four seconds of silence loops through Chromium's
+// file-backed input device. No microphone samples or audio files in artifacts.
+function writeTone(path) {
+  const rate = 48000, toneSamples = rate * 1.7, size = (toneSamples + 4 * rate) * 2;
+  const wav = Buffer.alloc(44 + size);
+  wav.write('RIFF'); wav.writeUInt32LE(size + 36, 4); wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36);
+  wav.writeUInt32LE(size, 40);
+  for (let i = 0; i < toneSamples; ++i) {
+    const phase = 2 * Math.PI * i / rate;
+    wav.writeInt16LE(Math.round((9000 + 4000 * Math.sin(5 * phase)) * Math.sin(400 * phase)), 44 + i * 2);
+  }
+  writeFileSync(path, wav);
+}
+
+// Observe, don't replace, the browser devices, processing nodes or output.
+// Tap only signals that the application's own graph connects to its destination.
+function observeMedia() {
+  const tracks = [], states = [];
+  const probe = window.e441 = { requests: 0, states, timeline: [], renderedFrames: 0, peakRms: 0, outputHz: 0,
+    trackStates: () => tracks.map(track => track.readyState) };
+  // CDP may evict a streamed, no-store response before response.text() runs.
+  // Observe a second reader in Chromium without consuming or replacing the one
+  // used by the application. This observer never captures cookies or headers.
+  const browserFetch = window.fetch.bind(window);
+  window.fetch = async (...args) => {
+    const response = await browserFetch(...args);
+    const path = new URL(response.url).pathname;
+    if (path === '/api/sessions/current/ava' || path === '/api/sessions/current/ava/audio') {
+      const action = path.endsWith('/audio') ? 'audio' :
+        args[1]?.body ? JSON.parse(args[1].body).action : 'restore';
+      response.clone().text().then(body => window.observeAva(path,action,body))
+        .catch(() => window.observeAva(path,action,''));
+    }
+    return response;
+  };
+  const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.getUserMedia = async constraints => {
+    ++probe.requests;
+    const stream = await capture(constraints);
+    tracks.push(...stream.getAudioTracks());
+    return stream;
+  };
+  const phase = () => document.querySelector('[data-testid="ava-sphere"]')?.dataset.state;
+  new MutationObserver(() => {
+    const current = phase();
+    if (current && states.at(-1) !== current) {
+      states.push(current);
+      probe.timeline.push({ state: current, ms: Math.round(performance.now()), tracks: probe.trackStates() });
+    }
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state'] });
+  const connect = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function (...args) {
+    const result = connect.apply(this, args);
+    const context = this.context;
+    if (args[0] === context.destination) {
+      const tap = context.createAnalyser();
+      connect.call(this, tap);
+      const samples = new Float32Array(tap.fftSize);
+      const measure = () => {
+        if (context.state === 'closed') return;
+        if (context.state === 'running' && phase() === 'speaking' && tracks.every(t => t.readyState === 'ended')) {
+          tap.getFloatTimeDomainData(samples);
+          const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
+          if (rms > probe.peakRms) {
+            let crossings = 0;
+            for (let i = 1; i < samples.length; ++i) {
+              if (samples[i - 1] <= 0 && samples[i] > 0) ++crossings;
+            }
+            probe.outputHz = Math.round(crossings * context.sampleRate / samples.length);
+            probe.peakRms = rms;
+          }
+          if (rms > .001) probe.renderedFrames++;
+        }
+        requestAnimationFrame(measure);
+      };
+      requestAnimationFrame(measure);
+    }
+    return result;
+  };
+}
+
+function inspectUpload(req) {
+  const pcm = req.postDataBuffer();
+  const summary = { pcm: req.headers()['content-type'] === 'application/octet-stream',
+    bytes: pcm?.length || 0, rms: 0, hz: 0 };
+  if (pcm?.length && !(pcm.length % 2)) {
+    // Estimate pitch only in active 50 ms windows, excluding silence padding.
+    const pitches = [];
+    let power = 0;
+    for (let start = 0; start + 2400 <= pcm.length; start += 2400) {
+      let framePower = 0, crossings = 0, last = 0;
+      for (let i = start; i < start + 2400; i += 2) {
+        const sample = pcm.readInt16LE(i) / 32768;
+        framePower += sample * sample;
+        if (sample > 0 && last <= 0) ++crossings;
+        last = sample;
+      }
+      power += framePower;
+      if (Math.sqrt(framePower / 1200) > .01) pitches.push(crossings * 20);
+    }
+    summary.rms = Math.sqrt(power / (pcm.length / 2));
+    summary.hz = pitches.sort((a, b) => a - b)[Math.floor(pitches.length / 2)] ?? 0;
+  }
+  report.uploads.push(summary);
+}
+
+// Keep only fictional evidence and metrics. No response IDs, transport
+// headers, cookies, raw provider bodies or encoded audio leave the process.
+function readReply(body, path, action) {
+  if (body.includes('e441-fixture-only') || body.includes(env.IMPRINT_ADMIN_KEY)) throw new Error();
+  if (path === audioPath) {
+    const events = body.trim().split('\n').map(line => JSON.parse(line));
+    report.protocol = events.map(event => ({
+      type: ['audio', 'text', 'heard', 'done', 'error'].includes(event.type) ? event.type : 'unknown',
+      ...(event.type === 'audio' && { pcmBytes: Buffer.byteLength(event.data, 'base64') }),
+    }));
+    return { action: 'audio', state: events.at(-1).state };
+  }
+  if (path === sessionPath) {
+    return { action, state: JSON.parse(body).state };
+  }
+  return {};
+}
+
+function verifyReceipts(records) {
+  const answered = records.find(item => item.action === 'answer').state;
+  const restored = records.find(item => item.action === 'restore' && item.state.revision === answered.revision).state;
+  assert.deepEqual(restored.memory, answered.memory);
+  assert.deepEqual(restored.receipts, answered.receipts);
+  report.checks.push('Reload preserved evidence and receipts without duplicate inference');
+  const { memory, receipts } = records.find(item => item.action === 'finish').state;
+  check('Both turns remain ordered in the saved fictional brief',
+    memory.done && memory.dna?.approved === false && memory.turns.length === 2 &&
+    memory.turns[0].mode === 'voice' && memory.turns[0].answer === speech &&
+    memory.turns[1].mode === 'write' && memory.turns[1].answer === typed);
+  report.turns = memory.turns.map(({ mode, question, answer, assessment }) => ({ mode, question, answer, assessment }));
+  report.dna = memory.dna;
+  report.receipts = receipts.map(({ revision, mode, outcome, usage, started_at, ended_at }) => ({
+    revision, mode, outcome, started_at, ended_at,
+    usage: usage.map(({ provider, model, latencyMs, inputTokens, outputTokens, costUSD, voice, estimatedUsd,
+      inputAudio, outputAudio, transcriptionModel, transcriptionSeconds, transcriptionCostUsd, transcriptionTokens,
+      transport, requestedProvider, upstreamProvider, transcriptionExpectedProvider, transcriptionProvider, matchedScript,
+      sessionReadyMs, transcriptMs, firstAudioMs }) => ({
+      provider, model, latencyMs, inputTokens, outputTokens, costUSD, voice, estimatedUsd,
+      inputAudio, outputAudio, transcriptionModel, transcriptionSeconds, transcriptionCostUsd, transcriptionTokens,
+      transport, requestedProvider, upstreamProvider, transcriptionExpectedProvider, transcriptionProvider, matchedScript,
+      sessionReadyMs, transcriptMs, firstAudioMs,
+    })),
+  }));
+  const usage = report.receipts.flatMap(item => item.usage);
+  check('Mock supervisor accounted for voice, text and final analysis plus one Marin audio turn',
+    usage.filter(item => item.provider === 'openrouter' && item.model === 'openai/gpt-6.2-sol').length === 3 &&
+    usage.filter(item => item.provider === 'openrouter' && item.voice === 'marin' &&
+      item.transport === 'realtime-alpha' && item.model === 'openai/gpt-realtime-2.1' &&
+      item.transcriptionModel === 'microsoft/mai-transcribe-2.5').length === 1 &&
+    usage.every(item => item.inputTokens > 0 && item.outputTokens > 0 && item.latencyMs >= 0));
+  const voice = usage.find(item => item.transport === 'realtime-alpha');
+  check('The voice receipt separates connection, transcription, first audio and full-turn timing',
+    0 <= voice.sessionReadyMs && voice.sessionReadyMs <= voice.transcriptMs &&
+    voice.transcriptMs <= voice.firstAudioMs && voice.firstAudioMs <= voice.latencyMs);
+  check('The simulated receipt distinguishes requested routes from Azure voice metadata and unreported transcription metadata',
+    voice.requestedProvider === 'azure' && voice.upstreamProvider === 'Azure' &&
+    voice.transcriptionExpectedProvider === 'Azure' && voice.transcriptionProvider === null);
+  const names = report.protocol.map(event => event.type);
+  check('Streaming reply included the simulated input transcript, PCM playback and one completion',
+    names.includes('heard') && names.at(-1) === 'done' && names.filter(name => name === 'done').length === 1
+    && report.protocol.some(event => event.pcmBytes > 0));
+}
+
+// E449. Exercise the real admin login, API and report UI in a new, disposable
+// context. No cookie copying, report mocking, trace files or URL logging.
+async function checkAdmin(browser, rich, established, assets, reference) {
+  const providerLog = () => readFileSync('/tmp/e441-provider-calls.log', 'utf8');
+  const before = providerLog();
+  const studio = await browser.newContext({ viewport:{width:1440,height:1020},
+    colorScheme:'dark', reducedMotion:'reduce', serviceWorkers:'block', extraHTTPHeaders:{'x-real-ip':'127.0.0.1'} });
+  let unexpected = 0;
+  try {
+    await studio.route('**/*', route => {
+      if (new URL(route.request().url()).origin === origin) return route.continue();
+      ++unexpected;
+      return route.abort();
+    });
+    await studio.routeWebSocket('**/*', socket => { ++unexpected; return socket.close(); });
+    const screen = await studio.newPage();
+    screen.setDefaultTimeout(12000);
+    screen.on('pageerror', () => { ++unexpected; });
+    const root = screen.getByTestId('ava-admin-report');
+    const section = id => screen.getByTestId('ava-report-' + id);
+    const selector = screen.getByLabel('Search interviews', {exact:true});
+    const fits = () => root.evaluate(el => document.documentElement.scrollWidth <= innerWidth + 2 &&
+      el.getBoundingClientRect().right <= innerWidth + 2 && el.getBoundingClientRect().left >= -2);
+    const safe = text => !text.includes(env.IMPRINT_ADMIN_KEY) &&
+      !/e441-fixture-only|imprint_(?:admin|resume)=|Bearer |postgres(?:ql)?:\/\/|sk-(?:or-v1|proj)-|iVBORw0KGgo/.test(text);
+    const capture = async name => {
+      const visible = await screen.locator('body').innerText();
+      assert.ok(!await screen.locator('input[type=password]').count() && safe(visible) &&
+        !/E441 fictional|@example\.invalid|\/i\/[A-Za-z0-9]{8}\b/i.test(visible) &&
+        await root.getByRole('heading',{name:'Harbour Oats',exact:true}).isVisible());
+      await root.evaluate(el => {
+        if (innerWidth < 600) el.scrollIntoView({block:'start',behavior:'instant'});
+        else window.scrollTo(0, 0);
+      });
+      const path = 'evidence/browser-' + name + '.png';
+      await screen.screenshot({path,animations:'disabled'});
+      report.screenshots.push(path);
+    };
+    const back = async () => {
+      await screen.getByRole('button',{name:'All interviews',exact:true}).click();
+      await selector.waitFor();
+    };
+    const tab = async (name,id) => {
+      step = 'studio section ' + id;
+      await screen.getByRole('button',{name:new RegExp('^' + name + '(?:\\b|$)','i')}).first().click();
+      await section(id).waitFor();
+      return section(id).textContent();
+    };
+    const open = async (brand, mixed = false) => {
+      step = 'studio list ' + brand;
+      await selector.fill('E441 fictional ' + brand);
+      let row = screen.getByTestId('ava-session-row').filter({hasText:/Draft ready/i});
+      if (mixed) row = row.filter({hasText:/Voice and text/i});
+      await row.waitFor();
+      check(brand + ' displays a finished Ava draft in the interview list',
+        await row.count() === 1 && !/not started/i.test(await row.innerText()));
+      step = 'open studio report ' + brand;
+      const [detail] = await Promise.all([
+        screen.waitForResponse(res => new URL(res.url()).origin === origin &&
+          /^\/api\/admin\/sessions\/[a-f0-9-]{36}$/.test(new URL(res.url()).pathname)),
+        row.getByRole('button',{name:/^Open /}).click(),
+      ]);
+      assert.ok(detail.ok() && detail.headers()['cache-control']?.includes('no-store'));
+      const raw = await detail.text();
+      assert.ok(safe(raw));
+      const data = JSON.parse(raw);
+      assert.ok(data.session.linkLabel === 'E441 fictional ' + brand &&
+        data.record.ava_consultation.memory.dna.approved === false);
+      await root.waitFor();
+      await section('dna').waitFor();
+      return detail.url();
+    };
+    step = 'sign in to disposable studio';
+    await screen.goto(origin + '/admin', {waitUntil:'domcontentloaded'});
+    const password = screen.getByLabel('Studio key');
+    await password.waitFor();
+    assert.equal(new URL(screen.url()).origin,origin);
+    const [list] = await Promise.all([
+      screen.waitForResponse(res => res.url() === origin + '/api/admin/sessions' && res.ok()),
+      (async () => {
+        await password.fill(env.IMPRINT_ADMIN_KEY);
+        await screen.getByRole('button',{name:/Enter studio/i}).click();
+      })(),
+    ]);
+    const listing = await list.text();
+    check('Studio listing omits answers and private asset notes',
+      safe(listing) && [speech,typed,rich.answer,established.answer,assets[0].note].every(s=>!listing.includes(s)));
+    const richUrl = await open('Harbour Oats');
+    step = 'anonymous report and export isolation';
+    for (const suffix of ['', '/export?format=json', '/export?format=txt']) {
+      const denied = await fetch(richUrl + suffix,{redirect:'error',signal:AbortSignal.timeout(8000)});
+      assert.ok(denied.status === 401 && !(await denied.text()).includes(rich.answer));
+    }
+    report.checks.push('Unauthenticated requests cannot read reports or either export');
+    step = 'authorized consultant exports';
+    const exportsMatch = await screen.evaluate(async ({url,question,answer,proposal}) => {
+      const read = format => fetch(url + '/export?format=' + format,{cache:'no-store',redirect:'error'});
+      const [human,machine] = await Promise.all([read('txt'),read('json')]);
+      if (![human,machine].every(response => response.ok && response.headers.get('cache-control')?.includes('no-store'))) return false;
+      const text = await human.text();
+      const record = (await machine.json()).ava_consultation;
+      return text.includes('Brand DNA') && text.includes(question) && text.includes(answer) && text.includes(proposal) &&
+        record.memory.turns.length === 1 && record.memory.turns[0].question === question &&
+        record.memory.turns[0].answer === answer && !record.memory.dna.approved &&
+        record.memory.dna.proposals.some(row => row.proposal === proposal) && record.receipts.length === 1;
+    }, {url:richUrl,question:rich.question,answer:rich.answer,proposal:rich.proposals[0].proposal});
+    check('The text handoff and machine export retain matching questions, quoted evidence and draft direction',exportsMatch);
+    step = 'inspect one-answer strategy';
+    const dna = await section('dna').textContent();
+    check('The default Studio report shows the saved strategic direction for a one-answer interview',
+      rich.proposals.some(p=>dna.includes(p.proposal)) && await fits());
+    await capture('admin');
+    await screen.setViewportSize({width:390,height:844});
+    check('The Studio Brand DNA report fits a mobile viewport',await fits());
+    await capture('admin-mobile');
+    const evidence = await tab('Evidence','evidence');
+    check('Studio evidence shows a direct founder quotation',
+      rich.proposals.some(p=>p.evidence.some(e=>evidence.includes(e.quote))));
+    step = 'navigate from an evidence quote to its original answer';
+    await section('evidence').getByRole('button',{name:/View answer 1\b/i}).first().click();
+    await section('turn-1').waitFor();
+    const first = await section('turn-1').textContent();
+    check('Mobile evidence navigation highlights the full question and exact answer',
+      await section('turn-1').getAttribute('data-selected') === 'true' &&
+      first.includes(rich.question) && first.includes(rich.answer) && await fits());
+    await tab('Brand DNA','dna');
+    await screen.setViewportSize({width:1440,height:1020});
+    await back();
+    await open('Morrow',true);
+    const transcript = await tab('Transcript','transcript');
+    check('The Studio transcript contains the original audio transcript and typed continuation in order',
+      transcript.includes(speech) && transcript.indexOf(speech) < transcript.indexOf(typed) &&
+      (await section('turn-1').textContent()).includes(speech) && (await section('turn-2').textContent()).includes(typed));
+    const activity = await tab('Activity','activity');
+    check('The Studio report distinguishes simulated usage and shows token evidence',
+      /token/i.test(activity) && /simulat/i.test(await root.textContent()));
+    await back();
+    await open('Tidewheel');
+    const materials = await tab('Materials','materials');
+    check('Studio preserves asset notes, instructions, provisional observations and the reference preference',
+      assets.every(x=>materials.includes(x.note) && materials.toLowerCase().includes(x.disposition)) &&
+      materials.includes(reference.admire) && materials.includes(reference.avoid) &&
+      materials.includes(established.observations[0]) && /unreadable|couldn.t|failed|unable|unavailable/i.test(materials));
+    if (JSON.parse(listing).sessions.some(s=>s.linkLabel === 'E441 control only')) {
+      step = 'legacy interview remains available';
+      await back();
+      await selector.fill('E441 control only');
+      await screen.locator('.studio-table').getByRole('button',{name:/^Open /}).click();
+      await screen.getByRole('heading',{name:'Discovery details'}).waitFor();
+      check('The original interview still opens in its existing view', !await root.count());
+    }
+    step = 'studio logout';
+    await screen.getByRole('button',{name:'Sign out',exact:true}).first().click();
+    await password.waitFor();
+    const status = await screen.evaluate(async url => (await fetch(url,{cache:'no-store'})).status,richUrl);
+    check('Logging out clears report access without making any new provider calls',
+      status === 401 && !await root.count() && !unexpected && providerLog() === before);
+  } finally {
+    await studio.close();
+  }
+}
+
+(async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'ava-e441-'));
+  let browser, page;
+  try {
+    mkdirSync('evidence', { recursive: true });
+    step = 'create disposable invitation';
+    const [url] = await invitations('Morrow');
+    const file = join(temp, 'virtual.wav');
+    writeTone(file);
+    step = 'start Chromium';
+    browser = await chromium.launch({ headless: true, args: [
+      '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+      '--use-file-for-fake-audio-capture=' + file,
+    ] });
+    report.chromium = browser.version();
+    const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1365, height: 900 },
+      serviceWorkers: 'block', extraHTTPHeaders: { 'x-real-ip': '127.0.0.1' } });
+    await context.grantPermissions(['microphone'], { origin });
+    await context.route('**/*', route => {
+      if (new URL(route.request().url()).origin === origin) return route.continue();
+      ++report.blockedRequests;
+      return route.abort();
+    });
+    await context.routeWebSocket('**/*', socket => { ++report.blockedRequests; return socket.close(); });
+    await context.addInitScript(observeMedia);
+    page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    page.on('pageerror', () => { ++report.pageErrors; });
+    page.on('request', req => {
+      if (new URL(req.url()).pathname === audioPath && req.method() === 'POST') inspectUpload(req);
+    });
+    const replies = [];
+    let observed = 0;
+    await page.exposeFunction('observeAva', (path, action, body) => {
+      try { replies.push(readReply(body, path, action)); }
+      catch { replies.push(null); }
+    });
+    page.on('response', response => {
+      const path = new URL(response.url()).pathname;
+      if (path.startsWith('/api/')) {
+        report.apiStatuses.push(response.status());
+        if (path === sessionPath || path === audioPath) observed++;
+      }
+    });
+
+    const ui = id => page.getByTestId('ava-' + id);
+    const click = id => ui(id).click();
+    const phase = value => page.locator('[data-testid="ava-sphere"][data-state="' + value + '"]').waitFor();
+    const mode = value => page.locator('[data-testid="ava-consultation"][data-mode="' + value + '"]').waitFor();
+    const publicScreens = report.publicScreens = [];
+    const inspectScreen = async name => {
+      const text = await page.locator('body').innerText();
+      assert.ok(text.trim() && !/\b(?:QA|fictional|testing|test (?:only|mode|environment|brand)|20\s*(?:minutes?|mins?))\b/i.test(text),
+        'Unexpected internal label or outdated timing on ' + name);
+      publicScreens.push(name);
+    };
+    const screenshot = async (name, fullPage = false) => {
+      await inspectScreen(name);
+      const path = 'evidence/browser-' + name + '.png';
+      await page.screenshot({ path, fullPage });
+      report.screenshots.push(path);
+    };
+    const noCapture = () => page.evaluate(() => window.e441.requests === 0);
+    const released = count => page.waitForFunction(expected => {
+      const tracks = window.e441.trackStates();
+      return tracks.length === expected && tracks.every(status => status === 'ended');
+    }, count);
+    const open = () => ui('consultation').waitFor();
+    const theme = async (name, selected) => {
+      const palette = await ui('consultation').evaluate(el => {
+        const style = getComputedStyle(el);
+        const mode = el.querySelector('button[aria-pressed=true]');
+        return [style.colorScheme, style.backgroundColor, style.color, style.backgroundImage,
+          mode && getComputedStyle(mode).backgroundColor, el.scrollWidth <= innerWidth + 2];
+      });
+      check(name + ' uses IMPRINT white and ink even under OS dark mode',
+        palette[0] === 'light' && palette[1] === 'rgb(255, 254, 250)' && palette[2] === 'rgb(34, 36, 30)' &&
+        palette[3] === 'none' && palette[5] && (!selected || palette[4] === 'rgb(214, 243, 106)'));
+    };
+    const persisted = text => page.waitForFunction(sentence =>
+      document.querySelector('[data-testid="ava-transcript"]')?.textContent.includes(sentence), text);
+
+    step = 'start a fictional written interview via invitation';
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await ui('start').waitFor();
+    check('Welcome sets a three-to-five-minute expectation',
+      /3\s*[–-]\s*5 minutes/i.test(await ui('time-hint').innerText()));
+    check('Fictional invitation has a single entry and no identity fields or questionnaire counts',
+      (await ui('start').innerText()).includes('Start with Ava') && !await page.locator('input').count()
+      && !/question slots|Write with Ava|Speak with Ava/.test(await page.locator('main').innerText()));
+    check('First landing is light and legible without a legacy welcome overlay',
+      await ui('welcome').evaluate(el => {
+        const style = getComputedStyle(el);
+        const button = el.querySelector('button');
+        return style.backgroundColor === 'rgb(255, 254, 250)' && style.color === 'rgb(34, 36, 30)' &&
+          getComputedStyle(button).backgroundColor === 'rgb(214, 243, 106)' &&
+          button.checkVisibility({ opacityProperty: true }) && !document.querySelector('.imprint-intro-veil');
+      }));
+    await screenshot('entry');
+    await click('start');
+    await open();
+
+    step = 'semantic consent';
+    await ui('semantic-consent').waitFor();
+    await theme('Consent', false);
+    await screenshot('consent');
+    const privacyCopy = await ui('consultation').innerText();
+    check('Privacy and provider disclosures remain visible with the opt-in',
+      /OpenRouter/.test(privacyCopy) && /retain|retention/i.test(privacyCopy) &&
+      /agree|consent/i.test(privacyCopy) && await ui('save-consent').isDisabled());
+    check('Semantic permission starts unchecked and does not record', !await ui('semantic-consent').isChecked() && await noCapture());
+    await ui('semantic-consent').check();
+    await click('save-consent');
+    await ui('mode-voice').waitFor();
+    await phase('idle');
+    step = 'audio consent';
+    await click('mode-voice');
+    await ui('audio-consent').waitFor();
+    await inspectScreen('audio-consent');
+    check('Audio permission is separate and opt-in', !await ui('audio-consent').isChecked() && await noCapture());
+    const audioDisclosure = await ui('audio-consent').locator('xpath=ancestor::label').innerText();
+    check('Before opt-in, the audio permission names Microsoft Azure, OpenAI and OpenRouter',
+      ['Microsoft Azure','OpenAI','OpenRouter','MAI-Transcribe 2.5'].every(name => audioDisclosure.includes(name)) &&
+      /transcri/i.test(audioDisclosure) && /voice|speech/i.test(audioDisclosure) && await noCapture());
+    await ui('audio-consent').check();
+    const [voiceGrant] = await Promise.all([
+      page.waitForRequest(req => req.url() === origin + sessionPath && req.method() === 'POST'),
+      click('save-consent'),
+    ]);
+    const grant = voiceGrant.postDataJSON();
+    check('The browser grants only the versioned Azure audio scope before recording',
+      grant.action === 'consent' && grant.semantic === true && grant.audio === true &&
+      grant.audioScope === 'openrouter-azure-mai-v2' && await noCapture());
+    await mode('voice');
+    await ui('preflight').waitFor();
+    check('Granting consent does not start the microphone', await noCapture() && report.uploads.length === 0);
+    step = 'microphone permission check';
+    await click('preflight');
+    await ui('mic').waitFor();
+    const before = await page.evaluate(() => window.e441.requests);
+    await released(before);
+    check('Permission check leaves no track active and sends no audio', before <= 1 && report.uploads.length === 0);
+
+    step = 'cancel first recording';
+    await click('mic');
+    await phase('listening');
+    check('Native input track is live while listening', await page.evaluate(() => window.e441.trackStates().includes('live')));
+    await screenshot('listening');
+    await click('stop');
+    await released(before + 1);
+    await phase('idle');
+    check('Cancel ends the track without uploading', report.uploads.length === 0);
+
+    step = 'opt in to spelling context for one voice session';
+    await click('spelling-toggle');
+    await ui('spelling').fill('Morrow Skin, Ilorin');
+    check('Entering spellings grants no permission and sends no audio',
+      !await ui('spelling-optin').isChecked() && !report.uploads.length);
+    await ui('spelling-optin').check();
+    await ui('spelling').fill('Morrow Skin, Lagos');
+    check('Editing the selected spelling terms resets permission',!await ui('spelling-optin').isChecked());
+    await ui('spelling').fill('Morrow Skin, Ilorin');
+    await ui('spelling-optin').check();
+    await click('spelling-toggle');
+    let permittedSpelling = false, leakedSpelling = false;
+    page.on('request',req => {
+      const header = req.headers()['x-ava-terms'];
+      if (!header) return;
+      if (req.url() !== origin + audioPath || req.method() !== 'POST' || permittedSpelling) leakedSpelling = true;
+      else permittedSpelling = header === encodeURIComponent(JSON.stringify({
+        scope:'openrouter-mai-names-v1',names:['Morrow Skin','Ilorin'],
+      }));
+    });
+    step = 'capture and play a complete voice turn';
+    const opening = await ui('question').innerText();
+    await click('mic');
+    await phase('listening');
+    const captureStart = Date.now();
+    await released(before + 2); // No send click. The real silent tail must end the recording.
+    report.captureMs = Date.now() - captureStart;
+    check('A pause ended the turn automatically before the time limit', report.captureMs >= 2300 && report.captureMs < 15000);
+    await phase('speaking');
+    await screenshot('speaking');
+    await theme('Speaking', true);
+    await phase('idle');
+    await persisted(speech);
+    report.media = await page.evaluate(() => {
+      const { requests, states, timeline, peakRms, outputHz, renderedFrames, trackStates } = window.e441;
+      return { requests, states, timeline, peakRms, outputHz, renderedFrames, tracks: trackStates() };
+    });
+    const input = report.uploads[0];
+    check('Only one PCM16 upload contains the 400 Hz virtual input resampled to 24 kHz',
+      report.uploads.length === 1 && input.pcm && input.bytes >= 12000 && input.bytes <= 1200000
+      && input.rms > .002 && Math.abs(input.hz - 400) < 60);
+    check('Listening, thinking, speaking and idle occurred in order',
+      /listening,thinking,speaking(?:,thinking,speaking)*(?:,thinking)?,idle/.test(report.media.states.join(',')));
+    check('The distinct 660 Hz reply reached Web Audio while speaking after microphone release',
+      report.media.renderedFrames > 1 && report.media.peakRms > .001 && Math.abs(report.media.outputHz - 660) < 55);
+    check('The saved turn led to a new follow-up', !!opening && opening !== await ui('question').innerText());
+    check('Particle canvas rendered pixels', await ui('sphere').evaluate(canvas => {
+      const { width, height } = canvas;
+      return width > 0 && height > 0 && canvas.getContext('2d').getImageData(0, 0, width, height).data
+        .some((value, index) => index % 4 === 3 && value > 0);
+    }));
+
+    step = 'switch to text and continue the same conversation';
+    await click('mode-write');
+    await mode('write');
+    await ui('answer').fill(typed);
+    await click('send');
+    await persisted(typed);
+    await persisted(speech);
+    await phase('idle');
+    const question = await ui('question').innerText();
+    const revision = await ui('consultation').getAttribute('data-revision');
+    const summary = ui('transcript').locator('summary');
+    if (!await ui('transcript').evaluate(el => el.open)) await summary.click();
+    await theme('Text', true);
+    await screenshot('mixed-transcript');
+    check('Text continuation did not reactivate audio', await page.evaluate(() => window.e441.requests) === before + 2
+      && report.uploads.length === 1);
+
+    step = 'restore server transcript after reload';
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await open();
+    await persisted(speech);
+    await persisted(typed);
+    await phase('idle');
+    const transcript = await ui('transcript').textContent();
+    check('Reload recovered the same revision, both answers in order exactly once and current prompt',
+      revision && revision === await ui('consultation').getAttribute('data-revision')
+      && transcript.split(speech).length === 2 && transcript.split(typed).length === 2
+      && transcript.indexOf(speech) < transcript.indexOf(typed) && question === await ui('question').innerText());
+    check('Mobile layout fits without horizontal scrolling',
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
+    await theme('Mobile recovery', true);
+    await screenshot('mobile-recovered');
+
+    step = 'withdraw audio consent';
+    await click('privacy');
+    check('Audio permission was recovered', await ui('audio-consent').isChecked());
+    await ui('audio-consent').uncheck();
+    await click('save-consent');
+    await ui('save-consent').waitFor({ state: 'hidden' });
+    await mode('write');
+    await click('mode-voice');
+    await ui('audio-consent').waitFor();
+    check('Voice is gated again after withdrawal and reload did not resume capture',
+      !await ui('audio-consent').isChecked() && await noCapture() && report.uploads.length === 1);
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    step = 'finish and inspect Brand DNA';
+    await click('review');
+    await click('finish');
+    await ui('dna').waitFor();
+    const dna = await ui('dna').textContent();
+    check('Finished analysis exposes coverage, strategic proposals and unresolved information',
+      dna.includes('of 20 discovery areas') && dna.includes('Strategic proposals') && dna.includes('Open questions'));
+    const sources = await ui('dna').locator('blockquote').evaluateAll(quotes => quotes.map(quote => ({
+      turn: Number(quote.querySelector('small')?.textContent.slice(1)),
+      text: quote.textContent.match(/^“(.+)”/)?.[1],
+    })));
+    check('Every Brand DNA citation is verbatim and both modes provide evidence',
+      [1, 2].every(turn => sources.some(item => item.turn === turn)) && sources.every(item =>
+        !!item.text && [speech, typed][item.turn - 1]?.includes(item.text)));
+    await theme('Mobile Brand DNA', false);
+    await screenshot('mobile-dna');
+    step = 'verify protocol, fiction-only evidence and synthetic receipts';
+    assert.ok(observed > 0 && observed === replies.length, 'Every Ava API response must be inspected');
+    const records = replies;
+    check('API replies are readable and omit server credentials', records.every(Boolean));
+    verifyReceipts(records);
+    check('No interview content or large audio payloads in Web Storage', await page.evaluate(([a, b]) =>
+      [localStorage, sessionStorage].every(store => Object.values(store)
+        .every(value => value.length < 4096 && !value.includes(a) && !value.includes(b))), [speech, typed]));
+    check('Same-origin traffic, clean API statuses and no unhandled page exceptions',
+      !report.blockedRequests && !report.pageErrors && report.apiStatuses.length > 0
+      && report.apiStatuses.every(status => status >= 200 && status < 300));
+    check('Only the opted-in voice request received spelling context', permittedSpelling && !leakedSpelling);
+    // Separate invitation and browser storage. Hands-free is optional and
+    // starts only after a fresh preflight, explicit opt-in and user gesture.
+    step = 'hands-free opt-in';
+    await context.close();
+    const hands = report.handsFree = { uploads: 0, errors: 0 };
+    const second = await browser.newContext({ serviceWorkers: 'block', extraHTTPHeaders: { 'x-real-ip': '127.0.0.1' } });
+    await second.grantPermissions(['microphone'], { origin });
+    await second.route('**/*', route => {
+      if (new URL(route.request().url()).origin === origin) return route.continue();
+      ++hands.errors;
+      return route.abort();
+    });
+    await second.routeWebSocket('**/*', socket => { ++hands.errors; return socket.close(); });
+    await second.addInitScript(observeMedia);
+    page = await second.newPage();
+    page.setDefaultTimeout(15000);
+    await page.exposeFunction('observeAva', (path, action, body) => {
+      if (!body || body.includes(env.IMPRINT_ADMIN_KEY) || body.includes('e441-fixture-only')) ++hands.errors;
+    });
+    page.on('pageerror', () => { ++hands.errors; });
+    page.on('request', req => {
+      if (new URL(req.url()).pathname === audioPath && req.method() === 'POST') ++hands.uploads;
+      if (req.headers()['x-ava-terms']) ++hands.errors;
+    });
+    page.on('response', res => {
+      if (new URL(res.url()).pathname.startsWith('/api/') && !res.ok()) ++hands.errors;
+    });
+    const [handsURL, establishedURL, richURL] = await invitations('Morrow', 'Tidewheel', 'Harbour Oats');
+    await page.goto(handsURL, { waitUntil: 'domcontentloaded' });
+    await click('start');
+    await open();
+    await ui('semantic-consent').check();
+    await ui('audio-consent').check();
+    await click('save-consent');
+    await click('mode-voice');
+    await click('preflight');
+    await ui('hands-free').waitFor();
+    await inspectScreen('hands-free');
+    const preflight = await page.evaluate(() => window.e441.requests);
+    await released(preflight);
+    check('Hands-free starts unchecked after preflight', !await ui('hands-free').isChecked() && hands.uploads === 0);
+    await ui('hands-free').check();
+    check('Opting in still requires the first microphone gesture',
+      await ui('consultation').getAttribute('data-hands-free') === 'true' &&
+      await page.evaluate(() => window.e441.requests) === preflight);
+    step = 'hands-free automatic next turn';
+    await click('mic');
+    await phase('listening');
+    await phase('speaking');
+    await phase('listening');
+    await click('pause');
+    await released(preflight + 2);
+    await phase('idle');
+    await ui('mic').waitFor();
+    await persisted(speech);
+    await page.waitForTimeout(1500); // Beyond the automatic restart delay.
+    hands.media = await page.evaluate(() => {
+      const { requests, timeline, renderedFrames, trackStates } = window.e441;
+      return { requests, timeline, renderedFrames, tracks: trackStates() };
+    });
+    const phases = hands.media.timeline.map(item => item.state).join(',');
+    check('Hands-free waited for playback to finish before reopening the microphone',
+      /listening,thinking,speaking(?:,thinking,speaking)*(?:,thinking)?,idle,listening,idle/.test(phases)
+      && hands.media.renderedFrames > 1 && hands.uploads === 1);
+    check('Pause cancels the second capture, clears opt-in and prevents a second upload',
+      hands.media.requests === preflight + 2 && hands.media.tracks.every(state => state === 'ended')
+      && await ui('consultation').getAttribute('data-hands-free') === 'false' && !await ui('hands-free').isChecked());
+    step = 'hands-free reload';
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await open();
+    await persisted(speech);
+    await ui('preflight').waitFor();
+    await page.waitForTimeout(1500);
+    check('Reload restores the saved voice answer without hands-free permission or fresh capture',
+      await noCapture() && hands.uploads === 1 && !hands.errors &&
+      await ui('consultation').getAttribute('data-hands-free') === 'false');
+    step = 'exit and resume without an old status form';
+    await click('exit');
+    await ui('start').waitFor();
+    check('Exit preserves one resume path', (await ui('start').innerText()).includes('Resume with Ava'));
+    await click('start');
+    await open();
+    await persisted(speech);
+    check('Explicit resume retains transcript without recording', await noCapture() && !await page.locator('.client-assets').count());
+    await second.close();
+
+    // A third isolated invitation covers successful, unrequested and
+    // unreadable visual review paths before the first interview question.
+    step = 'established brand invitation';
+    const established = report.established = { errors: 0, attachments: 0, reviews: 0, unreadable: 0, outbound: 0 };
+    const markers = () => readFileSync('/tmp/e441-provider-calls.log', 'utf8');
+    const beforeFiles = markers().length;
+    const calls = () => markers().slice(beforeFiles).trim().split('\n').filter(Boolean);
+    const third = await browser.newContext({ viewport: { width: 1365, height: 1050 },
+      serviceWorkers: 'block', extraHTTPHeaders: { 'x-real-ip': '127.0.0.1' } });
+    await third.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.origin === origin && !url.href.includes('layouts.example.invalid')) return route.continue();
+      ++established.outbound;
+      return route.abort();
+    });
+    await third.routeWebSocket('**/*', socket => { ++established.outbound; return socket.close(); });
+    await third.addInitScript(observeMedia);
+    await third.addInitScript(() => {
+      // Catch a question briefly mounted and then hidden during a transition.
+      window.earlyQuestion = false;
+      const selector = '[data-testid="ava-question"], [data-testid="ava-answer"], [data-testid="ava-mic"]';
+      new MutationObserver(records => {
+        for (const change of records) for (const node of change.addedNodes) {
+          if (node instanceof Element && (node.matches(selector) || node.querySelector(selector))) window.earlyQuestion = true;
+        }
+      }).observe(document, { subtree:true, childList:true });
+    });
+    page = await third.newPage();
+    page.setDefaultTimeout(15000);
+    await page.exposeFunction('observeAva', (path, action, body) => {
+      if (!body || body.includes(env.IMPRINT_ADMIN_KEY) || body.includes('e441-fixture-only')) ++established.errors;
+    });
+    page.on('pageerror', () => { ++established.errors; });
+    page.on('response', response => {
+      const path = new URL(response.url()).pathname;
+      if (path === sessionPath + '/review' && response.status() === 502) ++established.unreadable;
+      else if (path.startsWith('/api/') && !response.ok()) ++established.errors;
+      if (path === sessionPath + '/material') ++established.attachments;
+      if (path === sessionPath + '/review') ++established.reviews;
+    });
+    await page.goto(establishedURL, { waitUntil: 'domcontentloaded' });
+    await click('start');
+    await open();
+    await ui('semantic-consent').check();
+    await ui('prepare').check();
+    const [preparation] = await Promise.all([
+      page.waitForRequest(req => req.url() === origin + sessionPath && req.method() === 'POST'),
+      click('save-consent'),
+    ]);
+    await ui('stage').waitFor();
+    await inspectScreen('materials-editor');
+    const beforeInterview = () => page.evaluate(() => !window.earlyQuestion &&
+      !window.e441.requests && !window.e441.states.some(state => ['listening','speaking'].includes(state)));
+    check('Preparation opens before the interview, microphone and first provider request',
+      await beforeInterview() && !calls().length);
+    step = 'add established business, reference and asset decisions';
+    const business = 'Tidewheel Cycles repairs bicycles and sells replacement parts in Lagos.';
+    const keep = 'The brass bell above the door is familiar.';
+    const change = 'The green cartons are hard to read.';
+    const reference = { url:'https://layouts.example.invalid/catalogue',
+      admire:'The spacing makes parts easy to compare.', avoid:'Avoid long blocks of grey copy.' };
+    await ui('stage').selectOption('established');
+    await ui('business').fill(business);
+    await ui('keep').fill(keep);
+    await ui('change').fill(change);
+    await click('add-reference');
+    await ui('reference-url-0').fill(reference.url);
+    await ui('admire-0').fill(reference.admire);
+    await ui('avoid-0').fill(reference.avoid);
+    const sharp = require('sharp');
+    const logo = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' +
+      '<rect width="64" height="64" fill="ivory"/><g stroke="indigo" stroke-width="4" fill="none">' +
+      '<circle cx="17" cy="32" r="12"/><circle cx="47" cy="32" r="12"/></g></svg>')).png().toBuffer();
+    const carton = await sharp({create:{width:96,height:64,channels:3,background:'#356658'}}).png().toBuffer();
+    const blank = await sharp({create:{width:80,height:80,channels:3,background:'#ededed'}}).png().toBuffer();
+    const assets = [
+      {kind:'logo',disposition:'keep',note:'Preserve the twin wheel symbol.',buffer:logo},
+      {kind:'packaging',disposition:'refine',note:'Give the carton labels more space.',buffer:carton},
+      {kind:'photography',disposition:'replace',note:'Replace our old shop photos with workshop portraits.',buffer:blank},
+    ];
+    for (const [index, asset] of assets.entries()) {
+      await click('add-asset');
+      await ui('kind-' + index).selectOption(asset.kind);
+      await ui('disposition-' + index).selectOption(asset.disposition);
+      await ui('note-' + index).fill(asset.note);
+      await ui('file-' + index).setInputFiles({name:'tidewheel-private-' + index + '.png',
+        mimeType:'image/png',buffer:asset.buffer});
+    }
+    const [submission] = await Promise.all([
+      page.waitForRequest(req => req.url() === origin + sessionPath && req.method() === 'POST'),
+      click('save-materials'),
+    ]);
+    await ui('save-materials').waitFor({state:'hidden'});
+    await ui('review-consent-0').waitFor();
+    const api = origin + sessionPath;
+    // Reuse only this fictional session's authorization for negative probes.
+    // The fixed loopback endpoint never redirects, logs or exports the value.
+    const headers = {origin,'sec-fetch-site':'same-origin','x-real-ip':'127.0.0.1'};
+    const authorization = await submission.headerValue('authorization');
+    if (authorization) headers.authorization = authorization;
+    const snapshot = async () => {
+      const response = await page.request.get(api, {headers,maxRedirects:0});
+      assert.equal(response.status(),200);
+      const body = await response.text();
+      assert.ok(!/tidewheel-private|iVBORw0KGgo|e441-fixture-only/.test(body) && !body.includes(env.IMPRINT_ADMIN_KEY));
+      return JSON.parse(body).state;
+    };
+    const probe = async (revision, granted) => {
+      const data = {revision,index:0,...(granted && {reviewConsent:'openrouter-file-v1'})};
+      const response = await page.request.post(api + '/review',{headers,data,maxRedirects:0});
+      const {error} = await response.json();
+      return granted ? response.status() === 409 && error === 'review_attempted'
+        : response.status() === 403 && error === 'file_consent_required';
+    };
+    const saved = await snapshot();
+    assert.deepEqual(saved.memory.materials, {
+      stage:'established',business,keep,change,references:[reference],assets:[],
+      uploads:assets.map(({buffer,...note}) => ({...note,bytes:buffer.length,type:'image/png'})),
+    });
+    const details = ui('saved-materials');
+    const visible = await details.innerText();
+    check('Established brand notes, three asset decisions and a reference were saved without inference',
+      established.attachments === 3 && !saved.receipts.length && !calls().length &&
+      [business,keep,change,reference.admire,reference.avoid,'Keep','Refine','Replace',...assets.map(x=>x.note)].every(value=>visible.includes(value))
+      && await details.locator('a').getAttribute('href') === reference.url);
+    established.preparedOpening = saved.memory.question;
+    check('The pending audience question stays hidden while the founder prepares their materials',
+      established.preparedOpening.includes('Who should benefit most from this refresh?') &&
+      saved.memory.focus === 'audience' && await beforeInterview());
+    step = 'verify per-file consent, actual visual payload and provisional opening';
+    check('File reviews default to off and an unconsented API review is denied before inference',
+      !await ui('review-consent-0').isChecked() && !await ui('review-consent-1').isChecked() &&
+      await ui('review-file-0').isDisabled() && await ui('review-file-1').isDisabled() &&
+      !await ui('review-consent-2').isChecked() && await ui('review-file-2').isDisabled() &&
+      await probe(saved.revision,false) && !calls().length);
+    await ui('review-consent-0').check();
+    await click('review-file-0');
+    await ui('observations-0').waitFor();
+    const reviewed = await snapshot();
+    const logoMarker = 'review-' + createHash('sha256').update(logo).digest('hex');
+    const result = reviewed.memory.materials.uploads[0].review;
+    check('Only the selected logo reached simulated visual review, byte for byte, with no packaging or website',
+      calls().length === 1 && calls()[0] === logoMarker && established.reviews === 1 &&
+      reviewed.receipts.length === 1 && reviewed.receipts[0].mode === 'file:0' &&
+      reviewed.receipts[0].usage[0].scope === 'openrouter-file-v1' && reviewed.receipts[0].usage[0].index === 0 &&
+      !reviewed.memory.materials.uploads[1].review && !await ui('review-consent-1').isChecked());
+    const interpretation = await ui('observations-0').innerText();
+    established.observations = result.observations;
+    check('The founder can review provisional observations before answering and cannot repeat the same file request',
+      result.observations[0] === 'Two indigo rings sit side by side on a pale background.' &&
+      interpretation.includes(result.observations[0]) && /provisional|to confirm/i.test(interpretation) &&
+      !interpretation.includes(result.question) && await beforeInterview() &&
+      result.question.includes('paired rings') && await probe(reviewed.revision,true) && calls().length === 1);
+    step = 'separate opt-in for an unreadable image';
+    await ui('review-consent-2').check();
+    await click('review-file-2');
+    await ui('review-failed-2').waitFor();
+    const prepared = await snapshot();
+    const failed = prepared.memory.materials.uploads[2];
+    const blankMarker = 'review-' + createHash('sha256').update(blank).digest('hex');
+    assert.deepEqual(calls(),[logoMarker,blankMarker]);
+    check('Unreadable photography retains the founder’s replacement decision and note without inventing observations',
+      established.unreadable === 1 && established.reviews === 2 && prepared.receipts[1].mode === 'file:2' &&
+      prepared.receipts[1].outcome === 'asset_unreadable' && failed.reviewFailed && !failed.review &&
+      failed.disposition === 'replace' && failed.note === assets[2].note &&
+      (await details.innerText()).includes(failed.note) && !await ui('observations-2').count() && await beforeInterview());
+    step = 'recover established materials and review';
+    await page.reload({waitUntil:'domcontentloaded'});
+    await open();
+    await ui('observations-0').waitFor();
+    const recovered = await snapshot();
+    assert.deepEqual(recovered.memory.materials, prepared.memory.materials);
+    assert.deepEqual(recovered.receipts, prepared.receipts);
+    check('Preparing files and restoring a reviewed session consumes no interview time',
+      preparation.postDataJSON().action === 'consent' && preparation.postDataJSON().prepare === true &&
+      [saved,reviewed,prepared,recovered].every(s => s.expiresAt === null && s.hardEndsAt === null));
+    await ui('start-conversation').waitFor();
+    check('Reload restored preparation with all three decisions and no automatic retry, question or microphone',
+      recovered.revision === prepared.revision && calls().length === 2 && await beforeInterview() &&
+      await ui('review-failed-2').isVisible() && !await ui('review-consent-1').isChecked());
+    await page.evaluate(() => window.scrollTo(0,0));
+    await screenshot('preparation', true);
+    const startTime = Date.now();
+    const [begin] = await Promise.all([
+      page.waitForRequest(req => req.url() === api && req.method() === 'POST'),
+      click('start-conversation'),
+    ]);
+    established.question = await ui('question').innerText();
+    const started = await snapshot();
+    const expires = Date.parse(started.expiresAt);
+    const extension = Date.parse(started.hardEndsAt) - expires;
+    established.timing = { observedStartMs:startTime, expiresAt:started.expiresAt, hardEndsAt:started.hardEndsAt };
+    check('Starting opens a five-minute interview with at most two extra minutes for missing core information',
+      begin.postDataJSON().action === 'begin' && begin.postDataJSON().revision === recovered.revision &&
+      expires >= startTime + 299000 && expires <= Date.now() + 301000 && extension > 0 && extension <= 120000 &&
+      started.memory.coverage.some(row => row.field === 'audience' && row.status === 'missing'));
+    check('The explicit start reveals the approved logo question with no review of the packaging or microphone activity',
+      established.question.includes(result.question) && calls().length === 2 && await noCapture() &&
+      !await ui('review-consent-1').isVisible());
+    await page.evaluate(() => window.scrollTo(0,0));
+    await screenshot('established', true);
+    step = 'continue from visual question and finish with grounded strategy';
+    established.answer = 'Our paired rings let bicycle commuters recognise our replacement parts before work.';
+    await ui('answer').fill(established.answer);
+    await click('send');
+    await persisted(established.answer);
+    established.followUp = await ui('question').innerText();
+    check('Simulated supervisor linked the answer to a remaining customer problem',
+      established.followUp === 'What still slows these commuters down when choosing parts before work?');
+    await click('review');
+    await click('finish');
+    await ui('dna').waitFor();
+    await inspectScreen('established-dna');
+    const final = await snapshot();
+    const {dna:brief,turns} = final.memory;
+    assert.deepEqual(calls(),[logoMarker,blankMarker,'notes-answer','notes-finish']);
+    established.receipts = final.receipts.map(({mode,outcome,usage}) => ({mode,outcome,
+      usage:usage.map(({provider,model,inputTokens,outputTokens,latencyMs,costUSD}) =>
+        ({provider,model,inputTokens,outputTokens,latencyMs,costUSD})),
+    }));
+    check('Both supervisor requests contained only approved descriptions and provisional text, without URLs, filenames or binaries',
+      established.receipts.length === 4 && established.receipts.every(item =>
+        item.outcome === (item.mode === 'file:2' ? 'asset_unreadable' : 'complete') &&
+        item.usage.length === 1 && item.usage[0].model === 'openai/gpt-6.2-sol' && item.usage[0].inputTokens > 0) &&
+      turns.length === 1 && turns[0].question === established.question && turns[0].answer === established.answer);
+    const [mark,packaging,photo] = brief.assetDecisions;
+    check('Brand DNA separates the provisional logo, unreviewed packaging and failed photography review',
+      mark.kind === 'logo' && mark.disposition === 'keep' && mark.reviewStatus === 'provisional' &&
+      packaging.kind === 'packaging' && packaging.disposition === 'refine' && packaging.reviewStatus === 'not_reviewed' &&
+      photo.kind === 'photography' && photo.disposition === 'replace' && photo.reviewStatus === 'failed' &&
+      photo.note === assets[2].note && (await details.innerText()).includes(photo.action) &&
+      !JSON.stringify(brief).includes('layouts.example.invalid') &&
+      (await details.innerText()).includes(mark.action) && (await details.innerText()).includes(packaging.action));
+    established.assetDecisions = brief.assetDecisions;
+    established.proposals = brief.proposals;
+    check('The draft cites the founder’s answer and keeps the unverified observation out of confirmed facts',
+      !brief.approved && brief.proposals.length > 0 && brief.proposals.every(p=>p.evidence.length &&
+        p.evidence.every(e=>e.quote && established.answer.includes(e.quote))) &&
+      brief.facts.every(f=>f.evidence.every(e=>e.quote && established.answer.includes(e.quote))) &&
+      (await ui('dna').innerText()).includes('clearer carton labels'));
+    check('No external requests, site navigation, microphone activity or browser errors in the established session',
+      !established.errors && !established.outbound && third.pages().length === 1 &&
+      new URL(page.url()).origin === origin && await noCapture());
+    await third.close();
+
+    step = 'one complete answer without a filler question or manual finish';
+    const rich = report.rich = {errors:0};
+    const fourth = await browser.newContext({serviceWorkers:'block',extraHTTPHeaders:{'x-real-ip':'127.0.0.1'}});
+    await fourth.route('**/*', route => {
+      if (new URL(route.request().url()).origin === origin) return route.continue();
+      ++rich.errors;
+      return route.abort();
+    });
+    await fourth.routeWebSocket('**/*', socket => { ++rich.errors; return socket.close(); });
+    await fourth.addInitScript(observeMedia);
+    page = await fourth.newPage();
+    page.setDefaultTimeout(15000);
+    const richReplies = [];
+    await page.exposeFunction('observeAva', (path,action,body) => {
+      try { richReplies.push(readReply(body,path,action)); }
+      catch { ++rich.errors; }
+    });
+    page.on('pageerror', () => { ++rich.errors; });
+    page.on('response', response => {
+      if (new URL(response.url()).pathname.startsWith('/api/') && !response.ok()) ++rich.errors;
+    });
+    await page.goto(richURL, {waitUntil:'domcontentloaded'});
+    await click('start');
+    await ui('semantic-consent').check();
+    const consentTime = Date.now();
+    await click('save-consent');
+    rich.question = await ui('question').innerText();
+    rich.answer = 'Harbour Oats is our breakfast stall in Bristol. We make oat bowls for ferry commuters who miss breakfast before early sailings. A separate fruit pot keeps the oats warm. Each bowl costs four pounds. Customers order at the pier kiosk. Our voice is warm and uncomplicated, like breakfast at home.';
+    await ui('answer').fill(rich.answer);
+    const richBefore = markers().length;
+    await click('send');
+    await ui('dna').waitFor();
+    await screenshot('rich');
+    const direct = richReplies.find(row => row.action === 'consent')?.state;
+    const complete = richReplies.find(row => row.action === 'answer')?.state;
+    check('With the important gaps closed, no extension remains and the original deadline is unchanged',
+      complete.expiresAt === direct.expiresAt && complete.hardEndsAt === complete.expiresAt);
+    check('A direct interview starts on consent and closes on eight core fields plus brand personality in one answer',
+      Date.parse(direct.expiresAt) >= consentTime + 299000 && Date.parse(direct.expiresAt) <= Date.now() + 301000 &&
+      complete.memory.done && complete.memory.turns.length === 1 && complete.memory.turns[0].answer === rich.answer &&
+      complete.memory.dna.approved === false && complete.memory.dna.facts.length >= 9 &&
+      complete.memory.dna.proposals.some(p => p.fields.includes('personality') &&
+        p.evidence.some(e => e.quote === 'Our voice is warm and uncomplicated, like breakfast at home.')) &&
+      complete.memory.dna.proposals.every(p =>
+        p.evidence.length && p.evidence.every(e => e.turn === 1 && rich.answer.includes(e.quote))));
+    check('The supervisor suppressed the simulated filler question without an extra summary call or microphone request',
+      !rich.errors && await noCapture() && !await ui('question').count() &&
+      !(await ui('consultation').innerText()).includes('What about your values?') &&
+      !richReplies.some(row => row.action === 'finish') && complete.receipts.length === 1 &&
+      complete.receipts[0].mode === 'write' && complete.receipts[0].outcome === 'complete' &&
+      markers().slice(richBefore) === 'rich-answer\n');
+    rich.assessment = complete.memory.turns[0].assessment;
+    rich.proposals = complete.memory.dna.proposals;
+    check('Inspected consultation screens omit internal labels and the superseded twenty-minute estimate',
+      publicScreens.length >= 12);
+    await fourth.close();
+    await checkAdmin(browser,rich,established,assets,reference);
+    report.passed = true;
+  } catch (error) {
+    // Never include exception text, request headers, invitation URL or the browser trace.
+    report.failure = { step, type: error.name, source: error.stack?.match(/browser\.cjs:\d+:\d+/)?.[0] };
+    if (page && !page.isClosed()) {
+      report.diagnostic = await page.evaluate(() => ({
+        controls: [...document.querySelectorAll('[data-testid^="ava-"]')].map(el => el.dataset.testid)
+          .filter(value => /^ava-[a-z-]+$/.test(value)), states: window.e441?.states, tracks: window.e441?.trackStates(),
+      })).catch(() => null);
+    }
+    process.exitCode = 1;
+  } finally {
+    await browser?.close();
+    rmSync(temp, { force: true, recursive: true });
+    writeFileSync('evidence/browser.json', JSON.stringify(report, null, 2) + '\n');
+    console.log('E441 Chromium', JSON.stringify(report));
+  }
+})();

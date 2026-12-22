@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import AvaConsultation, { AvaWelcome } from "./AvaConsultation";
 import { ImprintMark } from "./ImprintMark";
 import { ClientIntro } from "./ClientIntro";
 import { DISCOVERY_ENTRY_LABEL } from "../src/lib/client-intro";
@@ -40,6 +41,7 @@ type HistoryItem = {
   followups: { prompt: string; answer: string }[];
 };
 type View = {
+  avaAvailable?: boolean;
   id: string;
   phase: string;
   mode: "write" | "voice";
@@ -79,7 +81,7 @@ async function api(token: string, path: string, method: string, body?: unknown, 
   return data;
 }
 
-export function Interview({ linkCode = "" }: { linkCode?: string }) {
+export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?: string; avaInvitation?: boolean }) {
   const [view, setView] = useState<View | null>(null);
   const [discoveryStarted, setDiscoveryStarted] = useState(false);
   const discoveryHeading = useRef<HTMLHeadingElement>(null);
@@ -204,7 +206,10 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
     setBusy(true);
     setHomeNote("");
     try {
-      const data = await api("", "/api/sessions", "POST", { name, email, mode, linkCode });
+      const identity = avaInvitation
+        ? { name: "Fictional Founder", email: "ava-" + crypto.randomUUID() + "@example.invalid" }
+        : { name, email };
+      const data = await api("", "/api/sessions", "POST", { ...identity, mode, linkCode });
       remember(data.token);
       setView(data.view);
       setDraft(data.view.brandStatus);
@@ -423,6 +428,16 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   if (checkingResume) {
     return <main className="client-restoring" aria-busy="true"><ImprintMark decorative /><p role="status">Loading your page…</p></main>;
   }
+  if (view?.avaAvailable) {
+    return <AvaConsultation token={token} onExit={() => {
+      setView(null);
+      enterDiscovery();
+    }} />;
+  }
+  if (avaInvitation && !view) {
+    return <AvaWelcome resume={Boolean(token)} busy={busy} notice={homeNote}
+      onStart={() => void (token ? resume() : begin("write"))} />;
+  }
   if (!view && !discoveryStarted) {
     return <ClientIntro invitation={Boolean(linkCode)} onStart={enterDiscovery} />;
   }
@@ -459,7 +474,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
               </div>
               </>}
               {linkCode&&<p className="client-invite-note">One invitation, one interview. Return using this browser to resume; the link alone does not unlock saved answers.</p>}
-              <details className="client-privacy"><summary>How your answers are used</summary><p>Your submitted text is saved for your IMPRINT consultant. You can download a copy. Please don't include secrets you wouldn't want stored. Browser speech services may process your voice; local recording is temporary and not uploaded. Optional AI-assisted clarification may use Google Gemini or OpenRouter when enabled. You can choose whether to enable it before answering.</p></details>
+              <details className="client-privacy"><summary>How your answers are used</summary><p>Your submitted text is saved for your IMPRINT consultant. You can download a copy. Please don't include secrets you wouldn't want stored. In standard discovery, browser speech services may process your voice. Local recording is temporary and not uploaded. Optional AI-assisted clarification may use Google Gemini or OpenRouter when enabled. You can choose whether to enable it before answering.</p></details>
               <p className="status" role="status">{homeNote}</p>
             </div>
           </section>
