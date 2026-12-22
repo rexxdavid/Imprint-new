@@ -1,6 +1,6 @@
 # E451 R2 · Correction provenance and validation diagnostics
 
-Status: implemented candidate; tests and deployment not yet verified. Follows E451 R1 and deployed E450 at 3d5352755f7d125053a81993c8e9b3d4c4437534. Preserve historical records.
+Status: initial correction candidate passed isolated acceptance run 50943453376 at 3d28306927d5ac1db00299abf36ed4c3c80f23fc; receipt-accounting follow-on is awaiting a fresh full run. Not deployed. Follows E451 R1 and deployed E450 at 3d5352755f7d125053a81993c8e9b3d4c4437534. Preserve historical records.
 
 ## What is and is not established
 E451 R1 stopped on the seventh GPT call after Morrow Skin's correction. The raw rejected response was not saved. Its exact failed quote or field cannot be reconstructed. Seven provider receipts totalled $0.056816. This patch must not be described as proof of the original root cause.
@@ -24,3 +24,8 @@ Run the isolated regression, browser, storage-preservation and image-rehearsal j
 
 ## Master and training addendum
 A founder's correction supersedes a claim without necessarily establishing a new present fact. Keep facts, exclusions, assumptions and future plans distinct. Validate the correction's own exact words, never a retracted quote. Preserve history; exclude replaced evidence from current proposals. Use reason-specific private diagnostics rather than guessing why a model assessment failed. No new quality score or creative approval exists.
+
+## Receipt-accounting follow-on
+The integrated live runner originally projected recovered failed receipts but accumulated only successful steps. It now recomputes semantic usage from each session's latest receipt snapshot, splits successful and failed charges, and does not double-count recovery. Missing or invalid usage remains unverified. A known charge is still counted when a per-call cost limit or provider/model check fails. Native estimates remain separate from semantic reported charges. Controlled validation diagnostics survive report projection, without raw rejected content.
+
+Four no-network accounting tests cover the historical $0.047298 accepted plus $0.009518 rejected totals as arithmetic fixtures, recovery idempotence, missing/invalid/over-limit usage, voice failure receipts, and diagnostic redaction. These fixtures are not new paid calls. The initial candidate passed 451 regression tests, the browser and storage rehearsals; the follow-on must pass its own fresh checks. No release permission or budget is reset. The prior $0.056816 and incomplete real voice acceptance remain unchanged.

@@ -1,4 +1,4 @@
-// E450. Run once inside the released QA application container. No command-line
+// E451. Run once inside the released QA application container. No command-line
 // configuration, remote application targets, pre-existing links, files or respondent inputs.
 import { createServer } from "node:net";
 import { randomUUID, createHash } from "node:crypto";
@@ -15,7 +15,7 @@ const started = performance.now();
 const secrets = [env.IMPRINT_ADMIN_KEY, env.IMPRINT_OPENROUTER_API_KEY].filter(Boolean);
 const seen = new Set();
 const report = {
-  suite: "E450", startedAt: now(), scope: "unverified", status: "blocked", automatedPassed: false,
+  suite: "E451", startedAt: now(), scope: "unverified", status: "blocked", automatedPassed: false,
   excluded: ["client records", "microphone", "voice playback", "consultant approval"],
   limits: { sessions: 3, attemptsPerSession: 19, attempts: 39, maxBillableOperations: 41, maxNativeTurns: 1, maxTranscriptions: 1, maxNativeEstimateUSD: 0.06, maxUSDPerCall: 0.10, maxRouterUSD: 1.50, maxKeyUSD: 5, elapsedMinutes: 35 },
   usage: { provider:"openrouter", attempts: 0, verifiedReceipts: 0, inputTokens: 0, outputTokens: 0, reportedCostUSD: 0, complete: false },
@@ -238,6 +238,56 @@ async function open(row, request) {
   return granted;
 }
 
+// Keep only bounded validator labels. Never copy a rejected quote, arbitrary
+// field/status value, response body, provider ID or credentials into the report.
+function validationSummary(value) {
+  const reasons = ["invalid_field", "duplicate_field", "invalid_status", "invalid_quote",
+    "directive_quote", "no_latest_answer", "quote_not_in_latest_answer"];
+  const fields = ["brand", "offer", "founder", "origin", "launch", "reach", "audience", "need",
+    "difference", "competitors", "price", "channels", "values", "personality", "feeling",
+    "vision", "naming", "ideas", "admired", "roots", "style", "limits"];
+  if (!value || !reasons.includes(value.reason) ||
+      !Number.isSafeInteger(value.updateIndex) || value.updateIndex < 0 || value.updateIndex >= fields.length ||
+      !(value.field === null || fields.includes(value.field)) ||
+      !(value.turn === null || (Number.isSafeInteger(value.turn) && value.turn >= 1 && value.turn <= 18))) return undefined;
+  return { reason:value.reason, updateIndex:value.updateIndex, field:value.field, turn:value.turn };
+}
+
+// Recompute from the latest session-scoped receipt snapshots. Re-reading after
+// an error or consent withdrawal must neither omit a paid failure nor add it twice.
+// Known charges count even when provider identity, tokens or a per-call cap failed
+// validation. Such receipts remain unverified; absent charges are never zeroed.
+function reconcileUsage() {
+  const total = { verifiedReceipts:0, reportedReceipts:0, failedReceipts:0,
+    inputTokens:0, outputTokens:0, reportedCostUSD:0, successfulCostUSD:0, failedCostUSD:0 };
+  const add = (a, b) => Number((a + b).toFixed(12));
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  const rows = [...report.cases, ...(report.voice ? [report.voice] : [])];
+  for (const row of rows) for (const receipt of row.receipts ?? []) {
+    const billed = receipt.usage.filter(u => u.provider === "openrouter" &&
+      Number.isFinite(u.costUSD) && u.costUSD >= 0);
+    if (billed.length) total.reportedReceipts++;
+    if (receipt.ended_at && receipt.outcome !== "complete") total.failedReceipts++;
+    for (const usage of billed) {
+      total.inputTokens += count(usage.inputTokens);
+      total.outputTokens += count(usage.outputTokens);
+      total.reportedCostUSD = add(total.reportedCostUSD, usage.costUSD);
+      const bucket = receipt.outcome === "complete" ? "successfulCostUSD" : "failedCostUSD";
+      total[bucket] = add(total[bucket], usage.costUSD);
+    }
+    const semantic = billed.length === 1 ? billed[0] : null;
+    if (receipt.ended_at && semantic?.model === model &&
+        Number.isSafeInteger(semantic.inputTokens) && semantic.inputTokens > 0 &&
+        Number.isSafeInteger(semantic.outputTokens) && semantic.outputTokens > 0 && semantic.outputTokens <= 2100 &&
+        Number.isFinite(semantic.latencyMs) && semantic.latencyMs >= 0 &&
+        semantic.costUSD <= report.limits.maxUSDPerCall) total.verifiedReceipts++;
+  }
+  Object.assign(report.usage, total, {
+    unverifiedAttempts: Math.max(0, report.usage.attempts - total.verifiedReceipts),
+    complete: report.usage.attempts > 0 && total.verifiedReceipts === report.usage.attempts,
+  });
+}
+
 function capture(row, state) {
   const { turns, coverage, dna } = state.memory;
   row.turns = turns;
@@ -245,9 +295,11 @@ function capture(row, state) {
   row.dna = dna;
   row.receipts = state.receipts.map(({ revision, mode, outcome, started_at, ended_at, usage }) => ({
     revision, mode, outcome, started_at, ended_at,
-    usage: usage.map(({ provider, model, latencyMs, inputTokens, outputTokens, costUSD }) =>
-      ({ provider, model, latencyMs, inputTokens, outputTokens, costUSD })),
+    usage: usage.map(({ provider, model, latencyMs, inputTokens, outputTokens, costUSD, validation }) =>
+      ({ provider, model, latencyMs, inputTokens, outputTokens, costUSD,
+        ...(validationSummary(validation) ? { validation:validationSummary(validation) } : {}) })),
   }));
+  reconcileUsage();
 }
 
 function verifyStep(row, before, after, text) {
@@ -264,12 +316,7 @@ function verifyStep(row, before, after, text) {
     Number.isSafeInteger(usage.outputTokens) && usage.outputTokens > 0 && usage.outputTokens <= 2100 &&
     Number.isFinite(usage.latencyMs) && usage.latencyMs >= 0 &&
     Number.isFinite(usage.costUSD) && usage.costUSD >= 0 && usage.costUSD <= report.limits.maxUSDPerCall, "unverified_provider_or_cost");
-  const total = report.usage;
-  total.verifiedReceipts++;
-  total.inputTokens += usage.inputTokens;
-  total.outputTokens += usage.outputTokens;
-  total.reportedCostUSD = Number((total.reportedCostUSD + usage.costUSD).toFixed(12));
-  requireThat(total.reportedCostUSD <= report.limits.maxRouterUSD, "cost_limit");
+  requireThat(report.usage.reportedCostUSD <= report.limits.maxRouterUSD, "cost_limit");
   const old = before.memory.turns;
   const last = memory.turns.at(-1);
   requireThat(same(memory.turns.slice(0, old.length), old) && memory.turns.length === old.length + Number(!!text) &&
@@ -451,6 +498,7 @@ async function probe() {
     report.usage.attempts++;
     const result=await request(path+"/audio",{action:"voice",revision:state.revision,pcm});
     const next=result.state;
+    capture(row,next);
     const receipt=next.receipts.at(-1);
     const [semantic,voice]=receipt.usage;
     row.receipt={...receipt,usage:receipt.usage.map(({responseId,...usage})=>usage)};
@@ -466,10 +514,6 @@ async function probe() {
       next.memory.turns[0].mode==="voice" && next.memory.turns[0].answer===result.heard &&
       same(next.memory.usage[0],semantic) && semantic?.provider==="openrouter" && semantic.model===model &&
       semantic.inputTokens>0 && semantic.outputTokens>0 && Number.isFinite(semantic.costUSD) && semantic.costUSD<=0.1,"audio_supervisor_receipt");
-    report.usage.verifiedReceipts++;
-    report.usage.inputTokens+=semantic.inputTokens;
-    report.usage.outputTokens+=semantic.outputTokens;
-    report.usage.reportedCostUSD=Number((report.usage.reportedCostUSD+semantic.costUSD).toFixed(12));
     requireThat(voice?.provider==="openrouter" && voice.model==="openai/gpt-realtime-2.1" &&
       voice.transport==="realtime-alpha" && voice.requestedProvider==="azure" && (!voice.upstreamProvider || voice.upstreamProvider==="Azure") &&
       voice.transcriptionExpectedProvider==="Azure" && (!voice.transcriptionProvider || voice.transcriptionProvider==="Azure") &&
@@ -489,6 +533,7 @@ async function probe() {
     row.status="review_required";
   } finally {
     const current=(await request(path)).state;
+    capture(row,current);
     const off=(await request(path,{action:"consent",revision:current.revision,semantic:false,audio:false})).state;
     row.consentWithdrawn=!off.semantic && !off.audio;
     requireThat(row.consentWithdrawn,"audio_withdrawal_failed");
@@ -519,7 +564,7 @@ if (lock.listening) lock.close();
 report.finishedAt = now();
 const output = JSON.stringify(report);
 if (secrets.some(s => output.includes(s)) || /imprint_(?:admin|resume)=|Bearer |postgres(?:ql)?:\/\/|sk-(?:or-v1|proj)-[\w-]+/i.test(output)) {
-  process.stdout.write('{"suite":"E450","status":"blocked","failures":["unsafe_output"]}\n');
+  process.stdout.write('{"suite":"E451","status":"blocked","failures":["unsafe_output"]}\n');
   process.exitCode = 1;
 } else {
   process.stdout.write(output + "\n");
