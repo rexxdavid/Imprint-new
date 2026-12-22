@@ -11,33 +11,44 @@ import { AvaAudio, ConversationAudio, AUDIO_LIMIT_SECONDS, type AudioPhase } fro
 import { AvaSphere } from "./AvaSphere";
 import styles from "./ava.module.css";
 
+function VoiceMark({pause=false}:{pause?:boolean}) {
+  return <svg className={styles.voiceMark} aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"
+    fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth={pause?3:1.9}>
+    {pause ? <path d="M8 5v14M16 5v14"/> : <path d="M3 10v4M7.5 6v12M12 3v18M16.5 8v8M21 10v4"/>}
+  </svg>;
+}
+
 export function AvaWelcome({ resume, busy, notice, onStart, sample, contact }: {
   sample: boolean;
   contact: { name:string; email:string; setName:(value:string)=>void; setEmail:(value:string)=>void };
   resume: boolean; busy: boolean; notice: string; onStart: () => void;
 }) {
   const level = useRef(0);
-  return <main className={styles.page} data-testid="ava-welcome">
-    <div className={styles.bar}>
+  return <main className={styles.page} data-stage="welcome" data-testid="ava-welcome">
+    <div className={`${styles.bar} ${styles.sessionBar}`}>
       <div className="imprint-brand-lockup"><ImprintMark decorative /><span className="wordmark">imprint.</span></div>
-      <span className={styles.overline}>Make your mark</span>
+      <span className={styles.duration} data-testid="ava-time-hint">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+          <circle cx="10" cy="10" r="8"/><path d="M10 5.5V10l3 1.7"/>
+        </svg>3–5 minutes
+      </span>
     </div>
     <div className={styles.layout}>
       <div className={styles.presence} data-state="idle">
         <div className={styles.orbit}><AvaSphere phase="idle" level={level} /></div>
       </div>
       <section className={styles.welcome} aria-labelledby="ava-title">
-        <div className={styles.overline}>Brand discovery</div>
-        <h1 id="ava-title">{resume ? "Welcome back." : "Let’s talk about your brand."}</h1>
+        <div className={styles.overline}>Brand discovery with Ava</div>
+        <h1 id="ava-title">{resume ? "Welcome back." : "Tell me about your brand."}</h1>
         <p>{resume ? "Pick up where you left off with Ava. You can type any answer." :
-          "I’m Ava, IMPRINT’s AI brand strategist. Tell me what you’re building, and we’ll shape your first Brand DNA draft together."}</p>
+          "I’m Ava, your AI brand strategist. We’ll talk through your idea and shape a first draft of your Brand DNA."}</p>
         <form className={styles.contactForm} method="post" onSubmit={event => { event.preventDefault(); if (!busy) onStart(); }}>
           {!resume && <>
             <div className={styles.contactFields}>
               <label>Your name
                 <input data-testid="ava-name" type="text" autoComplete={sample ? "off" : "name"} maxLength={200}
                   value={contact.name} onChange={event=>contact.setName(event.target.value)} disabled={busy}
-                  placeholder="Your name" aria-describedby="ava-contact-note" />
+                  placeholder="First name" aria-describedby="ava-contact-note" />
               </label>
               <label>Email address
                 <input data-testid="ava-email" type="email" autoComplete={sample ? "off" : "email"} maxLength={200}
@@ -46,14 +57,13 @@ export function AvaWelcome({ resume, busy, notice, onStart, sample, contact }: {
               </label>
             </div>
             <small id="ava-contact-note">{sample ? "Optional preview fields. These details stay on this screen." :
-              "Both fields are optional. IMPRINT saves them with your interview for your consultant. Ava won’t receive these details."}</small>
+              "Both are optional. IMPRINT saves them for your consultant. Ava won’t see them."}</small>
           </>}
           <button type="submit" data-testid="ava-start" disabled={busy}>
-            {busy ? "Opening…" : resume ? "Resume with Ava" : "Start with Ava"} <span aria-hidden="true">↗</span>
+            {busy ? "Opening…" : resume ? "Resume with Ava" : "Start with Ava"} <span aria-hidden="true">→</span>
           </button>
         </form>
-        <small data-testid="ava-time-hint">Usually 3–5 minutes · Saved as you go</small>
-        <p className={styles.boundary}>Finish whenever you’re ready. If key details are missing, we can take up to two extra minutes. Return in this browser to resume.</p>
+        <p className={styles.boundary}>Saved as you go. Return in this browser to resume. You can finish early or take up to two extra minutes.</p>
         {notice && <div className={styles.notice} role="status">{notice}</div>}
       </section>
     </div>
@@ -201,7 +211,7 @@ function ClosingPage({ session, interrupted, unheard }: { session: Session; inte
       <div className={styles.signoff}>
         <span className={styles.overline} data-testid="ava-status">{interrupted || unheard ? "Voice paused" : "Discovery · Session ended"}</span>
         <h1 id="ava-closing-title" tabIndex={-1} ref={heading}>Your brand starts <em>here.</em></h1>
-        <p>You’ve taken the first step by putting your vision into words. Keep this conversation as a record of where your brand began.</p>
+        <p>You’ve put the idea behind your brand into words. Keep a copy of the conversation and come back to it as your brand takes shape.</p>
         {unheard && <p role="alert" className={styles.notice}>I couldn’t transcribe your last answer. Only earlier answers are in this transcript.</p>}
         {interrupted && <div role="alert" className={styles.notice} data-testid="ava-voice-problem">
           {session.receipts.at(-1)?.outcome === "speech_drift"
@@ -217,7 +227,7 @@ function ClosingPage({ session, interrupted, unheard }: { session: Session; inte
       <section className={styles.nextPhase} aria-labelledby="ava-next-title">
         <div><span className={styles.overline}>Up next</span><span className={styles.soon}>Coming soon</span></div>
         <h2 id="ava-next-title">Naming Engine</h2>
-        <p>What would your idea sound like as a name? Explore names shaped by your story, your audience and the feeling you want to leave behind.</p>
+        <p>Next, you’ll be able to explore names inspired by your story, the people you’re building for and the feeling you want to leave them with.</p>
       </section>
       <Transcript session={session} expanded={false} />
       {done && dna && <details className={styles.savedDraft}>
@@ -742,9 +752,9 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     : voiceProblem || recognitionFailed ? "Voice paused" : qaEnded ? "Session ended" : localCapture ? phaseLabels.listening : continuing ? "Getting ready" : opening ? "Waiting for microphone" : phase === "idle" && !session ? "Connecting"
     : phase === "idle" && completed ? "Complete" : phaseLabels[phase];
   const voiceControls = (activeAudio || continuing) && (
-      <div className={styles.actions}>
+      <div className={`${styles.actions} ${styles.call}`}>
         <button data-testid="ava-stop" onClick={() => stop()}>
-          Pause conversation
+          <VoiceMark pause />Pause conversation
         </button>
         {session?.streamExercise && handsFree && !opening && <small>Continuous microphone on</small>}
         {recording && secondsLeft <= 5 && <small>{secondsLeft}s left</small>}
@@ -762,7 +772,11 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
               Privacy
             </button>
           )}
-          <button data-testid="ava-exit" onClick={() => { stop(false); onExit(); }}>Exit</button>
+          <button data-testid="ava-exit" onClick={() => { stop(false); onExit(); }}>Exit
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M8 3H3v14h5M8 10h10m-4-4 4 4-4 4"/>
+            </svg>
+          </button>
         </div>
       </div>
       {closing && session ? <ClosingPage session={session} interrupted={!!voiceProblem} unheard={!!recognitionFailed} /> :
@@ -881,7 +895,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
               ) : (
                 <>
                   {heard && <p className={styles.heard}>You · {heard}</p>}
-                  <h1 data-testid="ava-question" aria-live="polite" aria-busy={submittingAudio}>
+                  <h1 className={styles.question} data-testid="ava-question" aria-live="polite" aria-busy={submittingAudio}>
                     {reply || questionAt(session, turns)}
                   </h1>
                   {writing ? (
@@ -914,7 +928,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                     !expired && !attemptsUsed && <div className={styles.actions}>
                       {!capped && session.voiceAvailable && <button className={styles.primary} data-testid="ava-mode-voice"
                         disabled={waiting} onClick={() => mode("voice")}>
-                        {needsGreeting(session) ? "Speak with Ava" : "Answer by voice"}
+                        <VoiceMark />{needsGreeting(session) ? "Speak with Ava" : "Answer by voice"}
                       </button>}
                       <button className={styles.inlineChoice} data-testid="ava-mode-write"
                         disabled={waiting} onClick={() => mode("write")}>Type instead</button>
@@ -925,7 +939,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                         <div className={styles.actions}>
                           <button data-testid="ava-mic" className={styles.primary} disabled={!canStart}
                             aria-describedby="ava-conversation" onClick={() => startConversation(session)}>
-                            {needsGreeting(session) ? "Start conversation" : session.followUpCheck && !turns ? "Start listening" : "Resume conversation"}
+                            <VoiceMark />{needsGreeting(session) ? "Start conversation" : session.followUpCheck && !turns ? "Start listening" : "Resume conversation"}
                           </button>
                         </div>
                       ))}
