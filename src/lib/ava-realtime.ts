@@ -145,7 +145,7 @@ function verifyAudio(session: Fields,streaming:boolean) {
   if (streaming) {
     const applied=object(input.turn_detection);
     check(Object.entries(detection).every(([key,value])=>applied[key]===value));
-    check(applied.idle_timeout_ms == null && object(session.reasoning).effort==="minimal");
+    check(applied.idle_timeout_ms == null);
   } else check(input.turn_detection === null);
   // Accept either documented field spelling, but never a missing, conflicting or
   // unbounded session limit. Every reply inherits the verified session limit.
@@ -593,7 +593,7 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
               "relay_error", "authorization_unavailable", "budget_exhausted", "rate_limited", "rate_limit_exceeded",
               "server_error", "invalid_model", "conversation_already_has_active_response", "invalid_event"];
             const fields = ["response", "response.instructions", "response.output_modalities", "response.max_output_tokens",
-              "response.modalities", "response.audio", "response.audio.output.voice", "response.voice", "session.max_output_tokens"];
+              "response.modalities", "response.audio", "response.audio.output.voice", "response.voice", "session.max_output_tokens", "session.reasoning"];
             turn.onIssue({ phase, code: codes.find(c => c === error.code) ?? "unknown",
               field: fields.find(f => f === error.param) ?? "unknown" });
           }
@@ -604,7 +604,7 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
           phase = "config";
           return send({ type: "session.update", session: {
             type: "realtime", instructions: persona, output_modalities: ["audio"],
-            ...(streaming ? { reasoning: { effort:"minimal" } } : {}),
+            // The Azure relay rejects session.reasoning before the greeting. Use its default.
             max_output_tokens: MAX_OUTPUT,
             audio: {
               input: { format: FORMAT, turn_detection: streaming ? detection : null, transcription: null },
