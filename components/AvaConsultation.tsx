@@ -143,6 +143,69 @@ function Transcript({ session, expanded }: { session: Session; expanded: boolean
   );
 }
 
+function ClosingPage({ session, interrupted }: { session: Session; interrupted: boolean }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [failed, setFailed] = useState(false);
+  const { turns, done, dna, question } = session.memory;
+  const last = session.spoken[String(turns.length)];
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    heading.current?.focus({ preventScroll: true });
+  }, []);
+  function download() {
+    setFailed(false);
+    const lines = ["IMPRINT  /  Your conversation with Ava", ""];
+    turns.forEach((turn,i) => {
+      lines.push("Ava", questionAt(session,i), "", turn.mode === "voice" ? "You · Voice" : "You · Text", turn.answer, "");
+    });
+    if (last) lines.push("Ava",last,"");
+    else if (!done && interrupted && question) lines.push("Ava · Saved follow-up",question,"");
+    try {
+      const file = new Blob(["\uFEFF", lines.join("\r\n")], { type: "text/plain;charset=utf-8" });
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(file);
+      try {
+        link.href = url;
+        link.download = "IMPRINT-Conversation-with-Ava.txt";
+        document.body.appendChild(link);
+        link.click();
+      } finally {
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      }
+    } catch { setFailed(true); }
+  }
+  return (
+    <section className={styles.closing} data-testid="ava-closing" aria-labelledby="ava-closing-title">
+      <div className={styles.signoff}>
+        <span className={styles.overline} data-testid="ava-status">{interrupted ? "Voice paused" : "Discovery · Session ended"}</span>
+        <h1 id="ava-closing-title" tabIndex={-1} ref={heading}>Your brand starts <em>here.</em></h1>
+        <p>You’ve taken the first step by putting your vision into words. Keep this conversation as a record of where your brand began.</p>
+        {interrupted && <div role="alert" className={styles.notice} data-testid="ava-voice-problem">
+          {session.receipts.at(-1)?.outcome === "speech_drift"
+            ? "Ava’s spoken reply differed from the saved question."
+            : "Your answer is saved. We couldn’t verify Ava’s full spoken reply."}
+          {!done && question && <p data-testid="ava-saved-reply">Ava · {question}</p>}
+        </div>}
+        <button className={styles.primary} data-testid="ava-download-transcript" type="button" onClick={download}>
+          Download transcript <span aria-hidden="true">↓</span>
+        </button>
+        {failed && <p role="alert">Open the transcript below to copy your answers.</p>}
+      </div>
+      <section className={styles.nextPhase} aria-labelledby="ava-next-title">
+        <div><span className={styles.overline}>Up next</span><span className={styles.soon}>Coming soon</span></div>
+        <h2 id="ava-next-title">Naming Engine</h2>
+        <p>What would your idea sound like as a name? Explore names shaped by your story, your audience and the feeling you want to leave behind.</p>
+      </section>
+      <Transcript session={session} expanded={false} />
+      {done && dna && <details className={styles.savedDraft}>
+        <summary data-testid="ava-show-dna">Review your Brand DNA <span>Draft</span></summary>
+        <BrandDNA memory={session.memory} />
+      </details>}
+    </section>
+  );
+}
+
 function BrandDNA({ memory }: { memory: AvaMemory }) {
   const { dna } = memory;
   if (!dna) return <p>Strategic analysis is unavailable. The interview transcript is below.</p>;
@@ -153,7 +216,7 @@ function BrandDNA({ memory }: { memory: AvaMemory }) {
   const addressed = new Set(memory.coverage.filter(item => item.evidence.length).map(item => item.area));
   return (
     <section className={styles.dna} data-testid="ava-dna">
-      <h1>Brand DNA</h1>
+      <h2>Brand DNA</h2>
       <p>We touched on {addressed.size} of 20 discovery areas. Each quote points to an answer in your transcript. These proposals still need your consultant’s review.</p>
       {memory.materials && <SavedMaterials value={memory.materials} dna={dna} />}
       {!!dna.voiceChecks?.length && <details open data-testid="ava-voice-clarifications">
@@ -637,9 +700,8 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const lastAudio = session?.receipts.at(-1);
   const voiceProblem = !activeAudio && !offline && lastAudio?.mode === "voice" &&
     (lastAudio.outcome === "audio_interrupted" || lastAudio.outcome === "speech_drift");
-  const voiceCheckPassed = session?.voiceCheck && turns === 2 &&
-    session.receipts.filter(r => r.mode === "voice" && r.outcome === "complete").length === 2 &&
-    session.receipts.every(r => r.outcome === "complete");
+  const closing = !!session?.semantic && !privacy && !offline && !session.busy && !activeAudio && !continuing &&
+    turns > 0 && (completed || (session.voiceCheck && (qaEnded || capped)));
   const secondsLeft = Math.max(0, Math.ceil((recordUntil - now) / 1000));
   const label = reconnecting ? "Reconnecting…" : offline === "access" ? "Unavailable" : offline ? "Offline"
     : voiceProblem ? "Voice paused" : qaEnded ? "Session ended" : continuing ? "Getting ready" : opening ? "Waiting for microphone" : phase === "idle" && !session ? "Connecting"
@@ -654,7 +716,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   );
   return (
     <main className={styles.page} data-testid="ava-consultation"
-      data-stage={privacy ? "privacy" : editing || preparing || completed || reviewing ? "review" : "interview"}
+      data-stage={closing ? "complete" : privacy ? "privacy" : editing || preparing || completed || reviewing ? "review" : "interview"}
       data-hands-free={String(handsFree)} data-mode={session?.mode} data-revision={session?.revision}>
       <div className={`${styles.bar} ${styles.sessionBar}`} data-testid="ava-header">
         <div className="imprint-brand-lockup"><ImprintMark decorative /><span className="wordmark">imprint.</span></div>
@@ -667,6 +729,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
           <button data-testid="ava-exit" onClick={() => { stop(false); onExit(); }}>Exit</button>
         </div>
       </div>
+      {closing && session ? <ClosingPage session={session} interrupted={!!voiceProblem} /> :
       <div className={styles.layout}>
         <div className={styles.presence} data-state={phase}>
           <div className={styles.orbit}><AvaSphere phase={phase} level={level} /></div>
@@ -746,9 +809,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
               )}
               {!completed && !offline && !activeAudio && !voiceProblem && (attemptsUsed || capped) && (
                 <p role="status" className={styles.notice}>
-                  {session.voiceCheck ? (session.checkSlots === 1 && turns === 1 ? "Your answer is saved. Your microphone is off." :
-                    voiceCheckPassed ? "Both voice answers are saved. Your microphone is off." :
-                    turns === 2 ? "Both answers are saved. Your microphone is off." : "Voice check stopped. Your microphone is off.")
+                  {session.voiceCheck ? "Voice check stopped. Your microphone is off."
                     : attemptsUsed ? "The answer limit is reached. Review your saved answers to finish."
                     : "The voice limit is reached. Continue in text or review your saved answers."}
                 </p>
@@ -889,7 +950,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
             </>
           ))}
         </div>
-      </div>
+      </div>}
     </main>
   );
 }

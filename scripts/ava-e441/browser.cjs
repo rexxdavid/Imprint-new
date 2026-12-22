@@ -289,6 +289,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       await row.waitFor();
       check(brand + ' displays a finished Ava draft in the interview list',
         await row.count() === 1 && !/not started/i.test(await row.innerText()));
+      const briefScore = await row.getByTestId('ava-brief-score').innerText();
       step = 'open studio report ' + brand;
       const [detail] = await Promise.all([
         screen.waitForResponse(res => new URL(res.url()).origin === origin &&
@@ -302,6 +303,10 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       assert.ok(data.session.linkLabel === 'E441 fictional ' + brand &&
         data.record.ava_consultation.memory.dna.approved === false);
       await root.waitFor();
+      const detailScore = await root.getByTestId('ava-brief-score').innerText();
+      check(brand + ' has the same evidence-based score in the list and detail', /^\d{1,3}\/100$/.test(detailScore) &&
+        briefScore.endsWith('· ' + detailScore) && (brand !== 'Harbour Oats' || detailScore === '100/100') &&
+        (await root.getByTestId('ava-readiness').innerText()).includes('How the score works'));
       await section('dna').waitFor();
       return detail.url();
     };
@@ -716,6 +721,24 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     step = 'finish and inspect Brand DNA';
     await click('review');
     await click('finish');
+    await ui('closing').waitFor();
+    step = 'download the participant transcript';
+    const closingCopy = await ui('closing').innerText();
+    check('Closing page previews the Naming Engine without an interview composer, microphone or active naming link',
+      closingCopy.includes('Your brand starts here.') && closingCopy.includes('Naming Engine') &&
+      closingCopy.includes('Coming soon') && !await ui('answer').count() && !await ui('mic').count() &&
+      !await ui('sphere').count() && !await ui('closing').locator('a').count());
+    await screenshot('closing-mobile');
+    const downloadBefore = observed;
+    const [transcriptFile] = await Promise.all([page.waitForEvent('download'),click('download-transcript')]);
+    const copy = readFileSync(await transcriptFile.path(),'utf8');
+    check('Local transcript download preserves both answers once in order and excludes private metadata',
+      transcriptFile.suggestedFilename() === 'IMPRINT-Conversation-with-Ava.txt' &&
+      copy.split(speech).length === 2 && copy.split(typed).length === 2 && copy.indexOf(speech) < copy.indexOf(typed) &&
+      !/e441-fixture-only|Brand DNA|Bearer |IMPRINT_ADMIN|https?:|openrouter|[a-f0-9]{64}/i.test(copy) &&
+      observed === downloadBefore && await noCapture());
+    await transcriptFile.delete();
+    await click('show-dna');
     await ui('dna').waitFor();
     const dna = await ui('dna').textContent();
     check('Finished analysis exposes coverage, strategic proposals and unresolved information',
@@ -934,7 +957,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
 
     for (const [address, turns] of [[autoURL,2],[onceURL,1]]) {
       step = 'automatic conversation with ' + turns + ' spoken answers';
-      const automatic = await browser.newContext({serviceWorkers:'block',extraHTTPHeaders:{'x-real-ip':'127.0.0.1'}});
+      // Each of these additional disposable participants has its own loopback identity.
+      const testVisitor = '127.0.0.' + (turns + 1);
+      const automatic = await browser.newContext({serviceWorkers:'block',extraHTTPHeaders:{'x-real-ip':testVisitor}});
       await automatic.grantPermissions(['microphone'],{origin});
       await automatic.route('**/*', route => new URL(route.request().url()).origin === origin ?
         route.continue() : route.abort());
@@ -979,7 +1004,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
         !intros && uploads === turns && !await ui('mic').count() && !await ui('voice-problem').count() &&
         !await ui('stop').count() && !await ui('mode-write').count() &&
         await page.evaluate(n => window.e441.requests === n, turns));
-      const h = {origin,'sec-fetch-site':'same-origin','x-real-ip':'127.0.0.1'};
+      check('Auto-ended exercise opens the download page with the microphone off for ' + turns + ' answers',
+        await ui('download-transcript').isEnabled() && await ui('closing').isVisible() && !await ui('sphere').count());
+      const h = {origin,'sec-fetch-site':'same-origin','x-real-ip':testVisitor};
       const auth = await grantRequest.headerValue('authorization');
       if (auth) h.authorization = auth;
       const api = origin + sessionPath;
@@ -1207,6 +1234,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       established.followUp === 'What still slows these commuters down when choosing parts before work?');
     await click('review');
     await click('finish');
+    await click('show-dna');
     await ui('dna').waitFor();
     await inspectScreen('established-dna');
     const final = await snapshot();
@@ -1273,8 +1301,10 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await ui('answer').fill(rich.answer);
     const richBefore = markers().length;
     await click('send');
-    await ui('dna').waitFor();
+    await ui('closing').waitFor();
     await screenshot('rich');
+    await click('show-dna');
+    await ui('dna').waitFor();
     const direct = richReplies.find(row => row.action === 'consent')?.state;
     const complete = richReplies.find(row => row.action === 'answer')?.state;
     check('With the important gaps closed, no extension remains and the original deadline is unchanged',

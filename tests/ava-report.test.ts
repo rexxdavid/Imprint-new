@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activity, avaSummary, reportText, supportedQuote, type AvaReport, type AvaReceipt } from "../src/lib/ava-report";
+import { activity, avaSummary, briefReadiness, studioSummary, reportText, supportedQuote, type AvaReport, type AvaReceipt } from "../src/lib/ava-report";
 
 const report: AvaReport = {
   memory: {
@@ -54,4 +54,37 @@ test("Usage counts each reading once and never turns missing costs into zero cos
   assert.ok(partial.unpriced>0 && partial.incompleteTokens);
   assert.equal(partial.subtotal,.005);
   assert.equal(activity([]).priced,0);
+});
+
+test("Readiness uses verified essentials, one identity slot, current status and no answer-count bonus",()=>{
+  const m=structuredClone(report.memory);
+  assert.equal(briefReadiness({...m,turns:[]}).score,null);
+  assert.equal(briefReadiness(m).score,11);
+  const value=m.coverage[0];
+  m.coverage.push({...value},{...value,field:"feeling"},{...value,field:"values"},
+    {...value,field:"need",status:"corrected"},{...value,field:"channels",status:"planned"},
+    {...value,field:"audience",evidence:[{turn:2,quote:"Keep our logo."}]});
+  const result=briefReadiness(m);
+  assert.equal(result.confirmed,3);
+  assert.equal(result.plans.length,1);
+  assert.equal(result.score,39);
+  assert.equal(result.gaps.length,5);
+  const listed=studioSummary({done:m.done,turns:m.turns.map(({mode})=>({mode})),
+    coverage:m.coverage.map(({field,status,area,evidence})=>({field,status,area,
+      verified:evidence.some(e=>supportedQuote(m,e.turn,e.quote))}))});
+  assert.equal(listed.score,result.score);
+  assert.ok(!JSON.stringify(listed).includes("Keep our logo."));
+  m.coverage.push({...value,status:"contradiction"});
+  assert.equal(briefReadiness(m).score,28);
+  assert.equal(briefReadiness(m).conflict,true);
+});
+
+test("Only grounded answers across all nine essentials yield 100",()=>{
+  const m=structuredClone(report.memory);
+  m.coverage=["brand","offer","audience","need","difference","launch","price","channels","values"].map(field=>({...m.coverage[0],field}));
+  assert.equal(briefReadiness(m).score,100);
+  for(const status of ["partial","assumption","declined","unknown","research","contradiction","missing","founder_note"] as const) {
+    m.coverage[1].status=status;
+    assert.equal(briefReadiness(m).score,89);
+  }
 });

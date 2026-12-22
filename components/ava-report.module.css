@@ -65,3 +65,11 @@
   .report .stats p{font-size:12px}.entry h3{font-size:16px}.proposal p{font-size:18px}
   .intro,.section{margin-top:24px}.report blockquote{font-size:17px}
 }
+
+.readiness{display:grid;grid-template-columns:minmax(154px,1fr) minmax(0,3fr);gap:24px;margin:24px 0 16px;padding:clamp(18px,3vw,30px);border-radius:20px;background:var(--ink);color:#fff}
+.readiness small,.readiness strong{display:block;color:var(--lemon)}
+.readiness strong{font-size:clamp(30px,3.6vw,49px);letter-spacing:-.05em;line-height:1.1;margin-top:9px}
+.readiness h2{font-size:23px;letter-spacing:-.035em;color:#fff;margin:0 0 8px}
+.readiness p{font-size:14px;color:#f2f4ed;margin:5px 0}
+.readiness summary{font-size:14px;color:var(--lemon);cursor:pointer;padding-top:10px}
+@media(max-width:680px){.readiness{grid-template-columns:1fr;gap:15px}}

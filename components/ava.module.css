@@ -371,3 +371,24 @@
 .observations p { font-weight: 570; color: var(--ava-text); }
 .preparation { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .preparation .actions { align-items: center; }
+
+.closing { width: min(100%, 690px); margin-inline: auto; padding: clamp(36px, 8svh, 96px) 0 50px; }
+.signoff { display: grid; gap: 20px; justify-items: start; }
+.signoff h1 { font-size: clamp(46px, 6.2vw, 84px); line-height: 1.02; font-weight: 640; letter-spacing: -.065em; text-wrap: balance; outline: none; }
+.signoff em { font-style: normal; background: linear-gradient(transparent 67%, var(--accent) 67%, var(--accent) 90%, transparent 90%); }
+.signoff > p { font-size: clamp(16px, 1.55vw, 19px); max-width: 51ch; color: var(--ink); }
+.signoff .primary { display: inline-flex; gap: 23px; align-items: center; justify-content: center; }
+.signoff button span { font-size: 22px; line-height: 1; }
+.nextPhase { display: grid; gap: 12px; margin: clamp(28px, 5svh, 58px) 0 24px; padding: clamp(20px, 4vw, 34px); border-radius: 24px; background: var(--ink); }
+.nextPhase > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.nextPhase .overline { color: var(--accent); }
+.nextPhase h2 { color: var(--panel); font-size: clamp(28px, 3.4vw, 40px); }
+.nextPhase p { color: var(--panel); max-width: 53ch; }
+.soon { color: var(--ink); background: var(--accent); font-size: 13px; font-weight: 580; padding: 5px 12px; border-radius: 50px; }
+.closing > details > summary { padding-block: 20px; }
+.savedDraft .dna { padding: 16px 0; }
+@media (max-width: 480px) {
+  .signoff .primary { width: 100%; }
+  .signoff { gap: 15px; }
+  .closing { padding-top: 31px; }
+}
