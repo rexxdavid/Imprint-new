@@ -602,3 +602,22 @@ test("correcting a nonexistent outlet does not establish where customers can buy
   assert.equal(m2.coverage.find(r=>r.field==="channels")?.status,"confirmed");
   assert.deepEqual(m2.coverage.find(r=>r.field==="channels")?.evidence,[{turn:2,quote:actual}]);
 });
+
+test("an explored need may remain a hypothesis in a draft but cannot support a proposal",async t=>{
+  const {reply}=gateway(t);
+  const answer="We assume a simple routine is what they need.";
+  reply({updates:complete.filter(r=>r.field!=="need"),questions:[need],strategy});
+  const first=await supervise(initialMemory(),detailed.replace("Short routines",""),"write");
+  assert.equal(first.focus,"need");
+  const updates=[update("need",answer,"assumption")];
+  reply({updates,strategy});
+  const end=await supervise(first,answer,"voice");
+  assert.equal(end.done,true);
+  assert.equal(end.dna?.assumptions.find(x=>x.field==="need")?.evidence[0].turn,2);
+  assert.ok(!end.dna?.facts.some(x=>x.field==="need"));
+  assert.ok(!end.dna?.proposals.some(x=>x.fields.includes("need")));
+  reply({updates,strategy:[{title:"Claim",fields:["need"],proposal:"A simple routine is a proven need."}]});
+  await assert.rejects(supervise(first,answer,"write"),fault("ungrounded_strategy"));
+  reply({updates:[...complete.filter(r=>r.field!=="need"),...updates],strategy});
+  await assert.rejects(supervise(initialMemory(),detailed+" "+answer,"write"),fault("no_safe_question"));
+});

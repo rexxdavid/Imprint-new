@@ -529,7 +529,12 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
     coverage.some(row => identity.includes(row.field) &&
       ["confirmed","corrected","planned","declined","unknown","research"].includes(row.status)) &&
     ["brand","offer","audience","need","difference"].every(field =>
-      coverage.some(row => row.field === field && ["confirmed","planned","corrected","declined","unknown","research"].includes(row.status)));
+      coverage.some(row => row.field === field &&
+        (["confirmed","planned","corrected","declined","unknown","research"].includes(row.status) ||
+          // A founder can describe an untested customer hypothesis without
+          // proving it. A direct answer closes the conversation, not the claim.
+          (row.status === "assumption" && row.evidence.some(e =>
+            turns.some(t=>t.focus===field && t.id===e.turn && t.answer.includes(e.quote)))))));
   if (!finish && !inExtension && !choice && remaining.length && !identityOnly && !reviewable) {
     throw new AvaSupervisorError("no_safe_question");
   }

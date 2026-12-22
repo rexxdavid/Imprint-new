@@ -15,7 +15,7 @@ pins = """
 9594dc4339a856c212072d745b2ec32c37d1fd98f78c8ccad967b131ba9b91bc  src/lib/ava-materials.ts
 997c2a2452f9d1485778d204ff9b17b8c9e7a77c6cb332c55fb03e84fc3c62b9  src/lib/questions.ts
 680c0ce08d3b9b8c7bd7c7f8f1551f15b79d10f8a32410b2a0e8b954a8737bb3  src/lib/llm.ts
-c8abe6a32553e1dae81f216a0d7aa44272d0c0d2dac3dc82604c948289d67128  src/lib/ava-supervisor.ts
+ae9642bd91796cbae21b0b7d16ed2c1e7737ce45842f8f0d6aac8667a6ed5a47  src/lib/ava-supervisor.ts
 """.strip().splitlines()
 if len(pins)!=7: raise SystemExit("Incomplete manifest")
 for pin in pins:
