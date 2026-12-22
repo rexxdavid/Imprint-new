@@ -1,3 +1,4 @@
+import { approvedClientRuntime } from "../../../src/lib/ava-runtime";
 import { handleAva } from "../../../src/lib/ava-api";
 import { handleReview } from "../../../src/lib/ava-review-api";
 import {createContinuation,claimContinuation,getContinuation,answerContinuation,continuationRecord,proposeContinuation,revokeContinuation} from "../../../src/lib/continuation";
@@ -182,7 +183,8 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
     if (request.method === "GET" && key === "admin/diagnostic") return json(await latestExtraction());
     if (request.method === "GET" && key === "admin/config") {
       return json({
-        llm: Boolean(geminiKey() || openRouterKey()),
+        llm: approvedClientRuntime() || Boolean(geminiKey() || openRouterKey()),
+        ...(approvedClientRuntime() ? { clientAva: true } : {}),
         adminConfigured: Boolean(process.env.IMPRINT_ADMIN_KEY?.trim()),
       });
     }
