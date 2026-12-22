@@ -223,10 +223,15 @@ export class InvitationUnavailable extends Error {
 
 export async function createSession(input: { name: string; email: string; mode: Mode; linkCode?: string; publicAva?: boolean }, visitor: Visitor | string = "test") {
   const who = asVisitor(visitor);
-  if (!who.trusted) console.error("session-create has no platform client address; using the global hourly cap");
-  const allowed = who.trusted
-    ? await allow(`session-create:${who.id}`, 20, 10 * 60 * 1000)
-    : await allow("session-create:global", 20, 60 * 60 * 1000);
+  // Separate live starts from QA and legacy quotas. Only throttle request bursts
+  // at entry. A conversation already in progress never consumes this bucket.
+  const liveStart = (input.publicAva === true || clientCode.test(input.linkCode ?? "")) && approvedClientRuntime();
+  if (!who.trusted) console.error("session-create has no platform client address, using a shared throttle");
+  const allowed = liveStart
+    ? await allow(who.trusted ? `ava:start-burst:ip:${who.id}` : "ava:start-burst:global", 20, 10_000)
+    : who.trusted
+      ? await allow(`session-create:${who.id}`, 20, 10 * 60 * 1000)
+      : await allow("session-create:global", 20, 60 * 60 * 1000);
   if (!allowed) return null;
   const token = randomBytes(32).toString("hex");
   const id = randomUUID();

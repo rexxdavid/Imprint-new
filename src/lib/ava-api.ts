@@ -75,9 +75,9 @@ export async function state(s: Snapshot) {
   const {owner,row} = s;
   const semantic = consented(s);
   const receipts = await store.receiptsFor(owner.id);
-  return { revision:row.revision, mode:effectiveMode(s), voiceCheck:micCheck(s), streamExercise:streams(owner), followUpCheck:followUpCheck(s), checkSlots:remainingSlots(s),
+  return { revision:row.revision, liveInterview:owner.live_ava===true, mode:effectiveMode(s), voiceCheck:micCheck(s), streamExercise:streams(owner), followUpCheck:followUpCheck(s), checkSlots:remainingSlots(s),
     semantic, audio:voiceConsented(s), voiceAvailable:voiceAvailable(), busy:row.busy, memory:row.memory,
-    spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
+    spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:!owner.live_ava && row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
 }
 
 const reviewClosed=(s:Snapshot)=>s.row.memory.done || (micCheck(s) && s.row.attempts >= (remainingSlots(s)||3));
@@ -158,12 +158,12 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
     if (voice && !intro && streaming !== (body.stream===true)) return bad("audio_consent_required",403);
     if (intro && (!voice || row.memory.turns.length || !row.memory.question)) return bad("opening_closed");
     if (intro && row.attempts) {
-      // A client may explicitly restart a failed opening once. Never repeat a delivered
+      // Clients may explicitly restart failed openings. Never repeat a delivered
       // greeting, retry a QA exercise or reset any count or spending limit.
       const prior = await store.receiptsFor(owner.id);
       const openings = prior.filter(item => item.mode === "opening");
-      if (!owner.live_ava || row.attempts !== 1 || openings.length !== 1 ||
-          ["complete","reserved"].includes(openings[0].outcome)) return bad("opening_closed");
+      if (!owner.live_ava || openings.length !== row.attempts ||
+          openings.some(r=>["complete","reserved"].includes(r.outcome))) return bad("opening_closed");
     }
     if (micCheck(s)) {
       const records = await store.receiptsFor(owner.id);
@@ -177,19 +177,20 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
     if (!row.expires_at) return bad("session_not_started");
     if (finish && !row.memory.turns.length) return bad("answer_required",400);
     if (!finish && effectiveMode(s) !== (voice ? "voice" : "write")) return bad("switch_mode");
-    const hardEnd = hardDeadline(row);
+    const hardEnd = owner.live_ava ? Infinity : hardDeadline(row);
     if (!finish && submittedAt >= hardEnd) return bad("time_limit");
     if (row.lease) await store.endReceipt(owner.id,row.lease,"interrupted");
     if (!await store.beginReceipt(owner.id,id,row.revision,intro?"opening":voice?"voice":finish?"finish":"write")) return bad("duplicate");
-    // Attempts include failed and disconnected calls. The last slot is only for a summary.
-    if (row.attempts >= (finish ? 21 : 20) || (voice && row.voice_attempts>=12) ||
+    // Only isolated QA has a test allowance. Live attempts still get a receipt,
+    // an exclusive lease and the shared provider budget check before transfer.
+    if (!owner.live_ava && (row.attempts >= (finish ? 21 : 20) || (voice && row.voice_attempts>=12) ||
         !await allow("ava:visitor:"+visitor.id,64,day) || !await allow("ava:all",64,day) ||
-        (voice && !await allow("ava:voice",await voiceSlots(s),day))) return bad("spend_limit",429);
+        (voice && !await allow("ava:voice",await voiceSlots(s),day)))) return bad("spend_limit",429);
     await store.lease(owner.id,id,voice?"voice":"write");
     const attempt: Attempt = {token,session:owner.id,id,revision:row.revision,voice};
     const lastCheck=micCheck(s) && row.attempts+1 >= (remainingSlots(s)||3);
-    const lastVoiceSlot=lastCheck || row.voice_attempts+1>=12 || row.attempts+1>=20;
-    return { attempt, memory:row.memory, streaming, finish, softEnd:deadline(row), hardEnd, lastCheck, lastVoiceSlot };
+    const lastVoiceSlot=lastCheck || (!owner.live_ava && (row.voice_attempts+1>=12 || row.attempts+1>=20));
+    return { attempt, memory:row.memory, streaming, finish, softEnd:owner.live_ava ? Infinity : deadline(row), hardEnd, lastCheck, lastVoiceSlot };
   });
 }
 
@@ -246,7 +247,7 @@ function intakeOpen(s: Snapshot) {
   if (!consented(s) || !cleared()) return bad("consent_required", 403);
   if (s.row.busy) return bad("busy");
   if (s.row.memory.done || s.row.memory.turns.length) return bad("materials_closed");
-  if (Date.now() >= deadline(s.row)) return bad("time_limit");
+  if (!s.owner.live_ava && Date.now() >= deadline(s.row)) return bad("time_limit");
 }
 
 async function saveMaterials(token: string, visitor: Visitor, revision: unknown, context: unknown, file?: AvaMaterialFile) {
@@ -493,6 +494,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
             send({type:"ready"});
           }
           const result = await realtimeTurn({audio:feed ? feed.read() : audio!,signal,recognitionTerms,endAfterReply:lastVoiceSlot,
+            previousQuestion:streaming ? memory.question : undefined,
             binding: {session:a.session,revision:a.revision,streaming},
             onDetection:feed ? state=>{
               if (state==="stopped") feed.close();
@@ -506,8 +508,8 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
             },
             onDelivered: lastCheck || request.headers.get("x-ava-local")!=="1" ? undefined : async () => {
               const checked = await recheck(a);
-              if (!signal.aborted && effectiveMode(checked)==="voice" && checked.row.voice_attempts<12 &&
-                  checked.row.attempts<20 && Date.now()<softEnd && !next?.done)
+              if (!signal.aborted && effectiveMode(checked)==="voice" &&
+                  (checked.owner.live_ava || (checked.row.voice_attempts<12 && checked.row.attempts<20)) && Date.now()<softEnd && !next?.done)
                 send({type:"delivered",revision:a.revision+1});
             },
             onInterrupted: receipt => { usage.push(receipt); },

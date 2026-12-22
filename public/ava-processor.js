@@ -32,7 +32,7 @@ class AvaRecorder extends AudioWorkletProcessor {
         if (this.offset === this.packet.byteLength || !this.remaining) {
           const bytes = new Uint8Array(this.packet.buffer, 0, this.offset);
           const rms = Math.sqrt(this.energy / (this.offset / 2));
-          this.port.postMessage({ bytes, rms }, [bytes.buffer]);
+          this.port.postMessage({ bytes, rms, capturedAt: typeof currentTime === "number" ? currentTime - .01 : 0 }, [bytes.buffer]);
           if (!this.remaining) return false;
           this.packet = new DataView(new ArrayBuffer(480));
           this.offset = this.energy = 0;

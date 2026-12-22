@@ -9,7 +9,7 @@ const env = {
   IMPRINT_OPENROUTER_RETENTION: "approved_safety_retention", IMPRINT_OPENROUTER_API_KEY: "fictional-test-key",
 };
 
-function gateway(t: TestContext) {
+function gateway(t: TestContext, live = false) {
   const previous = Object.keys(env).map(k => [k, process.env[k]] as const);
   const original = globalThis.fetch;
   t.after(() => {
@@ -19,7 +19,19 @@ function gateway(t: TestContext) {
       else process.env[key] = old;
     }
   });
-  Object.assign(process.env, env);
+  if (live) {
+    const before = process.env;
+    const db = "postgresql://synthetic:fixture@imprint-test-db:5432/imprint_test";
+    process.env = {
+      NODE_ENV: "production", IMPRINT_AVA_CLIENT: "1", IMPRINT_AVA_CLIENT_CAP_USD: "10",
+      IMPRINT_AVA_CLIENT_KEY: "sk-or-v1-" + "a".repeat(64), IMPRINT_REQUIRE_DATABASE: "1",
+      DATABASE_URL: db, DATABASE_URL_UNPOOLED: db, IMPRINT_REALTIME_LOCAL: "0",
+      IMPRINT_ENABLE_CLIENT_AI: "1", IMPRINT_SEMANTIC_PROVIDER_CLEARED: "1",
+      IMPRINT_REALTIME_SEMANTIC: "1", IMPRINT_OPENROUTER_MODELS: AVA_MODEL,
+      IMPRINT_OPENROUTER_RETENTION: "approved_safety_retention",
+    };
+    t.after(() => { process.env = before; });
+  } else Object.assign(process.env, env);
   const calls: RequestInit[] = [];
   const responses: Response[] = [];
   globalThis.fetch = async (url, init) => {
@@ -897,4 +909,91 @@ test("a paid but malformed assessment cannot erase a verified exchange or create
   }
   assert.equal(calls.length,4);
   assert.equal(memory.turns.length,0);
+});
+
+test("live typed answers survive rejected follow-ups without a retry or an unsafe prompt", async t => {
+  const { reply, calls } = gateway(t, true);
+  reply({ updates: [update("brand", brand)], questions: [audience] });
+  const first = await supervise(initialMemory(), brand, "write");
+  const answer = "Commuters with only ten minutes before work.";
+  const attempts = [
+    [], [{ field: "need", question: audience.question }],
+    [{ field: "need", question: "What is your home address?" }],
+    [{ field: "offer", question: "Products? And services?" }],
+    [{ field: "audience", question: "Who are your customers?" }],
+  ];
+  for (const questions of attempts) {
+    reply({ updates: [update("audience", answer)], questions });
+    const state = await supervise(first, answer, "write");
+    assert.equal(state.done, false);
+    assert.deepEqual(state.turns.map(turn => turn.answer), [brand, answer]);
+    assert.deepEqual(state.coverage.find(row => row.field === "audience")?.evidence, [{ turn: 2, quote: answer }]);
+    assert.equal(state.focus, "offer");
+    assert.equal(state.question, "What would you love people to try first?");
+    assert.equal(state.coverage.find(row => row.field === "offer")?.status, "missing");
+    assert.equal(state.usage.length, 2);
+  }
+  reply({ updates: [update("audience", "Invented quote")] });
+  await assert.rejects(supervise(first, answer, "write"), fault("unsupported_evidence"));
+  assert.equal(calls.length, attempts.length + 2);
+  assert.equal(first.turns.length, 1);
+});
+
+test("live typed review keeps evidence and unresolved gaps when no safe question remains", async t => {
+  const { reply, calls } = gateway(t, true);
+  const state = initialMemory();
+  for (const row of state.coverage) if (!["brand", "offer"].includes(row.field)) row.status = "declined";
+  const offer = "We make soap.";
+  const answer = "We are still exploring a business idea. " + offer;
+  reply({
+    updates: [update("brand", answer, "partial"), update("offer", offer)],
+    questions: [audience, { field: "brand", question: state.question }],
+    strategy: [{ ...strategy[0], proposal: "Reach 90% of all commuters." }],
+  });
+  const saved = await supervise(state, answer, "write");
+  assert.ok(saved.done && saved.dna && !saved.dna.approved);
+  assert.equal(saved.question, "");
+  assert.equal(saved.turns[0].answer, answer);
+  assert.deepEqual(saved.dna.unresolved.find(row => row.field === "brand")?.evidence, [{ turn: 1, quote: answer }]);
+  assert.deepEqual(saved.dna.facts.find(row => row.field === "offer")?.evidence, [{ turn: 1, quote: offer }]);
+  assert.deepEqual(saved.dna.proposals, []);
+  assert.equal(calls.length, 1);
+});
+
+test("approved live sessions keep speaking and writing beyond the QA limit, with an explicit finish", async t => {
+  const { reply, request, calls } = gateway(t, true);
+  const state = initialMemory();
+  state.turns = Array.from({ length: MAX_AVA_TURNS - 1 }, (_, i) => ({
+    id: i + 1, mode: "write", focus: "vision", assessment: [],
+    question: "What did you learn from trial " + (i + 1) + "?", answer: "A longer answer — 例. ".repeat(54),
+  }));
+  reply({ updates: [update("brand", brand)], questions: [audience] });
+  const a = await supervise(state, brand, "write", false, undefined, true, true);
+  assert.ok(!a.done && hasImportantGap(a) && spokenChoices(a).length > 0);
+  assert.equal(a.turns.at(-1)?.id, MAX_AVA_TURNS);
+  reply({ updates: [update("audience", "Shift workers")], questions: [need] });
+  const b = await supervise(a, "Shift workers", "voice");
+  assert.equal(b.question, need.question);
+  assert.equal(b.turns.at(-1)?.id, MAX_AVA_TURNS + 1);
+  reply({ updates: [update("need", "No time before work")] });
+  const c = await supervise(b, "No time before work", "write");
+  assert.ok(!c.done && hasImportantGap(c));
+  for (let i = 0; i < 3; i++) {
+    const messages = request(i).messages;
+    const prompt = JSON.parse(messages[1].content);
+    assert.doesNotMatch(messages[0].content, /minutes/);
+    assert.equal(prompt.finish, false);
+    assert.equal(prompt.nearEnd, false);
+    assert.equal(prompt.inExtension, false);
+    assert.equal(prompt.latestAnswer.id, MAX_AVA_TURNS + i);
+    assert.ok(prompt.turns.length < MAX_AVA_TURNS + i);
+  }
+  reply({ strategy });
+  const finished = await supervise(c, "", "write", true);
+  assert.ok(finished.done && finished.dna && !finished.dna.approved);
+  assert.deepEqual(finished.turns, c.turns);
+  assert.equal(finished.turns[0].answer, state.turns[0].answer);
+  assert.deepEqual(finished.dna.proposals[0].evidence, [{ turn: MAX_AVA_TURNS, quote: brand }]);
+  await assert.rejects(supervise(finished, brand, "write"), fault("session_closed"));
+  assert.equal(calls.length, 4);
 });

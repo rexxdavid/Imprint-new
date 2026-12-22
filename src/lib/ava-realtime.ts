@@ -17,6 +17,7 @@ const MAX_OUTPUT = 384;
 export type RealtimeInput = {
   audio: AsyncIterable<Uint8Array> | Uint8Array;
   binding?: Binding;
+  previousQuestion?: string;
   onDetection?: (state:"started"|"stopped")=>void;
   endAfterReply?:boolean;
   direct?: { questions: readonly string[]; allow: (transcript:string)=>boolean };
@@ -71,7 +72,9 @@ type Binding = { session: string; revision: number; streaming?:boolean };
 // Only for a specifically consented stream. Don't buy a reply on speech
 // detection. The relay must acknowledge the timing and both spending gates.
 // The Lagos / Ilorin recording contains a natural pause longer than 320 ms.
-const detection = { type:"semantic_vad", eagerness:"high", create_response:false, interrupt_response:false };
+// Only confirmed speech followed by two seconds of quiet can end an answer.
+const detection = { type:"server_vad", threshold:0.5, prefix_padding_ms:300,
+  silence_duration_ms:2000, create_response:false, interrupt_response:false };
 type Channel = Binding & {
   socket: Socket; model:string; provider:"Azure"|null; key:string; expires:number;
   timer:ReturnType<typeof setTimeout>;
@@ -596,7 +599,9 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
         transcript = result.transcript;
         asr = result.usage;
         transcriptMs = Math.max(sessionReadyMs, Date.now() - start);
-        if (!transcript) return finish("realtime_no_speech");
+        // Never release speculative audio or score a transcript of our own question.
+        if (!transcript || (turn.previousQuestion && normalize(transcript)===normalize(turn.previousQuestion)))
+          return finish("realtime_no_speech");
       } catch (err) {
         if (err instanceof Error && err.name === "TimeoutError") return finish("realtime_transcription_timeout");
         if (err instanceof Error && err.message === "realtime_transcription_invalid") return finish(err.message);

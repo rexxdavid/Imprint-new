@@ -102,11 +102,16 @@ test("a live client must have a high entropy marker and cannot be a repeat", () 
   assert.ok(clientIdentity({...row,live_ava:true}));
 });
 
-test("launch credit is finite, non-resetting and covers all pending work", () => {
+test("dedicated live keys can draw on account credit and finite keys still cover pending work", () => {
   const meter = {limit:10,limit_reset:null,usage:9.84,limit_remaining:0.16,is_management_key:false};
   assert.ok(withinClientLimit(meter,0.16));
   for (const required of [NaN,0,0.17,Infinity]) assert.equal(withinClientLimit(meter,required),false);
-  for (const change of [{limit:null},{limit:11},{limit_reset:"daily"},{limit_reset:undefined},
+  const shared = {...meter,limit:null,limit_remaining:null,usage:115};
+  assert.ok(withinClientLimit(shared,10));
+  assert.ok(withinClientLimit({...meter,limit:11},0.16));
+  for (const change of [{usage:NaN},{usage:-1},{usage:Infinity},{limit:undefined},{limit_remaining:undefined},
+      {is_management_key:true},{limit_reset:"daily"}]) assert.equal(withinClientLimit({...shared,...change},.1),false);
+  for (const change of [{limit:null},{limit:Infinity},{limit_reset:"daily"},{limit_reset:undefined},
     {limit_remaining:"0.16"},{limit_remaining:Infinity},{usage:10},{is_management_key:true}]) {
     assert.equal(withinClientLimit({...meter,...change},0.16),false);
   }
@@ -201,6 +206,24 @@ test("public Ava creates one private resume credential, spends nothing before co
       assert.equal((await post(action==="answer" ? {...body,text:"Example"} : body,token)).status,403);
     }
     assert.deepEqual(calls,["https://openrouter.ai/api/v1/key"]);
+    const grant=await post({action:"consent",revision:0,semantic:true,audio:false},token);
+    assert.equal(grant.status,200);
+    const {state}=await grant.json();
+    assert.equal(state.liveInterview,true);
+    assert.equal(state.hardEndsAt,null);
+    await sql(`update discovery_assessment_groups set payload=payload ||
+      jsonb_build_object('attempts',23,'voice_attempts',16,'expires_at',now()-interval '2 hours')
+      where session_id=$1 and evidence_key='ava:v1:state' and group_no=1`,[view.id]);
+    // The only denial should come from the finite provider key after a receipt.
+    remaining=0.01;
+    const answer=await post({action:"answer",text:"We make hats",revision:state.revision,
+      id:"11111111-2222-4333-8444-555555555556"},token);
+    assert.equal(answer.status,429);
+    assert.equal((await answer.json()).error,"spend_limit");
+    assert.equal(calls.length,2);
+    const receipts=await sql<{outcome:string}>(`select payload->>'outcome' as outcome
+      from discovery_assessment_groups where session_id=$1 and group_no=2`,[view.id]);
+    assert.deepEqual(receipts.map(r=>r.outcome),["spend_limit"]);
     remaining=0.31;
     assert.equal((await post(start)).status,503);
     assert.equal((await sql("select 1 from links")).length,1);
