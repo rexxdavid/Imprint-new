@@ -28,7 +28,7 @@ export type AvaCoverage = {
 };
 export type AvaTurn = {
   id: number; mode: AvaMode; question: string; answer: string;
-  focus: string; assessment: AvaCoverage[]; timestamp?: string;
+  focus: string; assessment: AvaCoverage[]; timestamp?: string; reviewRequired?: true;
 };
 export type AvaValidationDiagnostic = {
   reason: "invalid_field" | "duplicate_field" | "invalid_status" | "invalid_quote" |
@@ -40,6 +40,7 @@ export type AvaValidationDiagnostic = {
 // Controlled metadata only. Never retain rejected quotes or raw provider output.
 export type AvaUsage = {
   validation?: AvaValidationDiagnostic;
+  formatIssue?: "invalid_json" | "updates" | "questions" | "strategy" | "array_limit";
   provider: "openrouter"; model: string; latencyMs: number;
   inputTokens: number | null; outputTokens: number | null; costUSD: number | null;
 };
@@ -83,6 +84,9 @@ export class AvaSupervisorError extends Error {
   }
 }
 
+class FormatError extends Error {
+  constructor(readonly reason: NonNullable<AvaUsage["formatIssue"]>) { super("invalid_assessment"); }
+}
 type Notes = ReturnType<typeof materialEvidence>;
 const actions = {
   keep: "Preserve this element. Check new work against the original before sign-off.",
@@ -193,7 +197,7 @@ const instructions = (compact: boolean) => [
   "The framework is for your eyes only. Never mention testing, a model, provider, fields, numbers or checklists. Understand natural speech and transcription errors. Text and speech share one conversation. Review prior turns and evidence. Do not repeat a question or force a personal story.",
   "Never guess a misheard word or convert alternatives into joint instructions. A voice clarification is separate from the original question. Use only explicit corrections. Leave unresolved and declined voice details out of proposals, move on without repeating the request and consider other clear evidence.",
   "Identify who chooses, who pays and who uses the offer. Distinguish pre-launch intentions from actual sales, later ambitions from current geography, guesses from evidence, and brand promises from proof. Adapt to their industry. Explore choices, constraints and a concrete customer moment. Ask what 'better' means in practice. Let them decline or say they do not know. Never push for a number. Save external validation for research. If a name is settled, avoid all naming probes.",
-  "Return ONLY a JSON object with three arrays and a clarification string. Schema follows.",
+  "Return ONLY a single JSON object. Always include updates, questions and strategy as arrays, plus clarification as a string. Use [] for any empty array, never null or omitted keys. Return at most two questions for a short voice turn. Schema follows.",
   '{"clarification":"","updates":[{"field":"field key","status":"one allowed status","quote":"verbatim, contiguous substring of latest answer, 1-180 characters"}],"questions":[{"field":"field key","question":"a short contextual question ending in ?"}],"strategy":[{"title":"strategic dimension","proposal":"one proposed direction, clearly tentative","fields":["source field key"]}]}',
   "updates: cover ALL fields volunteered in the latest answer, one update per field. Do not extract from Ava's words. Include negation and uncertainty in quotes. If hasNewAnswer is false, updates must be empty.",
   "latestAnswer is the ONLY source for update quotes. Copy an exact contiguous substring of latestAnswer.answer, at most 180 characters. Do not quote earlier turns, coverage, or Ava's question, combine separate sentences, paraphrase, or change punctuation. Before returning, check each quote against that exact source. A correction replaces earlier evidence; it does not need to repeat it. Update every affected field, retaining negation. Keep current facts and future ambitions in separate field updates with separate quotes. Mark a corrected field corrected even when its replacement establishes only an exclusion or a future plan; the server will classify the evidence conservatively.",
@@ -203,9 +207,9 @@ const instructions = (compact: boolean) => [
   "importantBeforeAnswer lists the gaps before this answer. Reassess them now. If any core area is still missing, include a valid question about it. Keep vague evidence partial. Use the 20 discovery areas to move naturally between topics. Remember open details across turns. Revisit one later with a concrete cue from the founder if still useful, even several questions later. Skip it if answered along the way. Distinguish a broad price tier from an undecided exact price. Never ask for an exact amount if the tier is clear. When two descriptions of present business status conflict, mark brand as contradiction and clarify current status. After an explicit retraction mark that SAME field corrected. Never carry retracted evidence into strategy. Absence of a sales outlet does not identify the buying route. Mark channels partial if only an exclusion is known.",
   "clarification: Only when the current focus is partial AND asking now helps the conversation, give a short contextual question here. Otherwise leave this empty and lead questions with the next useful topic. When returning later use questions with the original field. A broad audience needs a specific kind of buyer, a generic quality claim needs a tangible difference and an unclear problem needs an example. Use the same safety and brevity rules as questions. Otherwise return an empty string. Do not press a refusal.",
   "Use launch for the starting or current market and reach for later expansion. Quote only the relevant place and its context. A future destination excluded from current service does not establish the starting market. Correct the withdrawn location, keep the future goal in reach and ask where the business operates now if that remains unclear. When an answer gives the current base and a later goal, cite each separately.",
-  "questions: while discovery is still needed, " + (compact ? "supply one short natural question and one backup" : "supply THREE different independently usable alternatives") + " or as many open topics as remain. Only one will be spoken. First target the most urgent gap. Include other still-missing importantBeforeAnswer fields, especially after corrections. A field you just marked confirmed, corrected, planned, unknown or declined cannot be asked again. Use each alternative's actual topic for its field key. Each is ONE easy question, usually 6–12 words, ending in ?. Sound interested, never formal. For example: What made you start with a serum? Who would you love to see using it? What would make them come back for more? Use the person’s own details, never import these examples. Avoid phrases like target market, differentiator, proposition, brand identity and product range. A specific customer moment can reveal the buyer, need and difference together. Do not stack questions. Show you listened through the question itself. Don’t repeat a name from speech unless they confirmed its spelling. Clarify a real contradiction first. Otherwise put the most natural next question first, mixing new discovery with earlier gaps. One gentle follow-up at most per detail. Never introduce unsupported names, places or figures. Never pursue answered, declined or unknown areas. Avoid contact details, medical history, religion, finances and family history.",
+  "questions: while discovery is still needed, " + (compact ? "supply just ONE short natural question, with at most one backup. Never list all open topics" : "supply THREE different independently usable alternatives") + " or as many open topics as remain. Only one will be spoken. First target the most urgent gap. Choose from still-missing importantBeforeAnswer fields, especially after corrections. A field you just marked confirmed, corrected, planned, unknown or declined cannot be asked again. Use each alternative's actual topic for its field key. Each is ONE easy question, usually 6–12 words, ending in ?. Sound interested, never formal. For example: What made you start with a serum? Who would you love to see using it? What would make them come back for more? Use the person’s own details, never import these examples. Avoid phrases like target market, differentiator, proposition, brand identity and product range. A specific customer moment can reveal the buyer, need and difference together. Do not stack questions. Show you listened through the question itself. Don’t repeat a name from speech unless they confirmed its spelling. Clarify a real contradiction first. Otherwise put the most natural next question first, mixing new discovery with earlier gaps. One gentle follow-up at most per detail. Never introduce unsupported names, places or figures. Never pursue answered, declined or unknown areas. Avoid contact details, medical history, religion, finances and family history.",
   "If nearEnd is true, prioritise the most valuable remaining gap. inExtension means at most two extra minutes, only for important actionable gaps. Ask just one productive question or close. If finish is true, close with no further question. Never imply approval.",
-  "strategy: " + (compact ? "While important gaps remain and you have a useful question, leave strategy empty." :
+  "strategy: " + (compact ? "While important gaps remain and you have a useful question, return the literal array \"strategy\":[] and no proposals." :
     "When there is support, include a concise closing proposal even if you suggest a question, so the interview can end now.") + " On completion suggest up to four directions for positioning, customer promise, voice or proof. Reuse at least one specific content word from the cited evidence. Support EACH direction with confirmed, corrected or planned field keys. No invented competitors, claims, performance, prices or statistics. Never use a hypothesis as proof. Leave empty without supporting evidence.",
   "Field keys and internal meanings: " + JSON.stringify(FIELD_LABELS),
 ].join("\n");
@@ -267,11 +271,18 @@ function repeatsContext(text: string, notes: NonNullable<Notes>) {
     (change && /\bwhat (?:needs to change|should change|(?:would you like|do you want) to change)\b/i.test(text)));
 }
 
-function validate(parsed: unknown, latest?: AvaTurn): Assessment {
-  const data = parsed as Assessment;
+function validate(parsed: unknown, latest?: AvaTurn, direct=false): Assessment {
+  let data = parsed as Assessment;
+  // In a continuing direct turn the optional strategy cannot supply evidence.
+  // An omitted or null draft carries no proposals. Never repair missing updates.
+  if (direct && data && data.strategy==null) data={...data,strategy:[]};
+  if (direct && Array.isArray(data?.questions) && data.questions.length>5 && data.questions.length<=22) {
+    data={...data,questions:data.questions.slice(0,5)};
+  }
   if (!Array.isArray(data?.updates) || !Array.isArray(data.questions) || !Array.isArray(data.strategy) ||
       data.questions.length > 5 || data.strategy.length > 5 || data.updates.length > Object.keys(FIELD_LABELS).length) {
-    throw new AvaSupervisorError("invalid_assessment");
+    throw new FormatError(!Array.isArray(data?.updates)?"updates":!Array.isArray(data.questions)?"questions":
+      !Array.isArray(data.strategy)?"strategy":"array_limit");
   }
   const seen = new Set<string>();
   for (const [updateIndex, item] of data.updates.entries()) {
@@ -561,6 +572,22 @@ export function acceptSpoken(memory:AvaMemory, selected:Candidate) {
   return true;
 }
 
+// The transcript is independent of GPT's proposed facts. A validated voice
+// exchange can survive a malformed envelope once. It adds no evidence.
+export function retainUnassessed(memory:AvaMemory,answer:string,spoken:string,failure:AvaSupervisorError) {
+  const usage=failure.usage;
+  const selected=spokenChoices(memory).find(c=>c.question===spoken);
+  if (!selected || failure.code!=="invalid_assessment" || !usage?.formatIssue || failure.validation ||
+      usage.provider!=="openrouter" || usage.model!==AVA_MODEL || usage.costUSD===null ||
+      !Number.isFinite(usage.costUSD) || usage.costUSD<0 || usage.costUSD>MAX_AVA_COST_USD ||
+      !usage.inputTokens || !usage.outputTokens || usage.outputTokens>MAX_COMPLETION ||
+      memory.turns.some(t=>t.reviewRequired) || !ordinarySpeech(memory,answer)) return;
+  const turn:AvaTurn={id:memory.turns.length+1,mode:"voice",focus:memory.focus,question:memory.question,
+    answer,assessment:[],timestamp:new Date().toISOString(),reviewRequired:true};
+  const next={...memory,turns:[...memory.turns,turn],usage:[...memory.usage,usage]};
+  if (acceptSpoken(next,selected)) return next;
+}
+
 function draft(coverage: AvaCoverage[], directions: Direction[], materials: AvaMaterials | undefined, turns: AvaTurn[], review: ReturnType<typeof voiceReview>): AvaDNA {
   const notes = materialEvidence(materials);
   const facts = coverage.filter(row => row.status === "confirmed" || row.status === "corrected");
@@ -695,7 +722,7 @@ const count = (x: unknown) => typeof x === "number" && Number.isSafeInteger(x) &
 // Exactly one bounded request. A bad or unavailable receipt is a failed turn,
 // never permission to switch providers, invent a transcript, or retry silently.
 export async function supervise(
-  memory: AvaMemory, answer: string, mode: AvaMode, finish = false, signal?: AbortSignal, nearEnd = false, inExtension = false,
+  memory: AvaMemory, answer: string, mode: AvaMode, finish = false, signal?: AbortSignal, nearEnd = false, inExtension = false, direct = false,
 ): Promise<AvaMemory> {
   if (memory.done || memory.turns.length >= MAX_AVA_TURNS) throw new AvaSupervisorError("session_closed");
   if (!["write", "voice"].includes(mode) || typeof answer !== "string" ||
@@ -755,11 +782,15 @@ export async function supervise(
     const choice = result.choices?.[0];
     const content = choice?.message?.content;
     if (choice?.finish_reason !== "stop" || typeof content !== "string") throw new AvaSupervisorError("incomplete_assessment");
-    const data = validate(JSON.parse(content), turn);
+    let parsed:unknown;
+    try { parsed=JSON.parse(content); } catch { throw new FormatError("invalid_json"); }
+    const data=validate(parsed,turn,direct && mode==="voice" && !closing && !nearEnd && !inExtension);
     return applyAssessment(memory, turn, closing, data, usage, inExtension);
   } catch (error) {
+    if (error instanceof FormatError && usage)
+      throw new AvaSupervisorError("invalid_assessment",{...usage,formatIssue:error.reason});
     const code = error instanceof AvaSupervisorError ? error.code :
-      signal?.aborted ? "cancelled" : timeout.aborted ? "provider_timeout" : usage ? "invalid_assessment" : "provider_unavailable";
+      signal?.aborted ? "cancelled" : timeout.aborted ? "provider_timeout" : usage ? "assessment_processing" : "provider_unavailable";
     const validation = error instanceof AvaSupervisorError ? error.validation : null;
     // The existing failed-attempt receipt keeps billing and diagnostic together.
     // No retry, quote repair, raw-output logging, or budget reset.

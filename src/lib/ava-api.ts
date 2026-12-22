@@ -9,7 +9,7 @@ import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { clientBudget, clientProjection, AVA_AUDIO_SCOPE, audioGranted, avaJobs as jobs, eligible, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
-import { initialMemory, supervise, spokenChoices, ordinarySpeech, acceptSpoken, hasImportantGap, hasMeaningfulAnswer, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
+import { initialMemory, supervise, retainUnassessed, spokenChoices, ordinarySpeech, acceptSpoken, hasImportantGap, hasMeaningfulAnswer, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeOpening, realtimeTurn, closeConversation } from "./ava-realtime";
 import { readSpellingHeader } from "./ava-spelling";
 
@@ -352,14 +352,20 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       let assessment: Promise<string> | undefined;
       try {
         if (!await clientBudget()) return bad("spend_limit",429);
-        const evaluate = async (answer:string) => {
+        const evaluate = async (answer:string,direct=false) => {
           await recheck(a);
           try {
             const now = Date.now();
             next = await supervise(memory,answer,voice?"voice":"write",finish || now >= hardEnd,signal,
-              now >= softEnd - wrapWindow,now >= softEnd);
+              now >= softEnd - wrapWindow,now >= softEnd,direct);
           } catch (error) {
-            if (error instanceof AvaSupervisorError) supervisorFailure = error;
+            if (error instanceof AvaSupervisorError) {
+              supervisorFailure = error;
+              // Only a directly spoken question has a separate, server-approved
+              // source. Defer recovery until the complete voice receipt is verified.
+              if (direct && error.code==="invalid_assessment" && error.usage?.formatIssue &&
+                  !signal.aborted && Date.now()<softEnd-wrapWindow) return "";
+            }
             throw error;
           }
           usage.push(next.usage.at(-1));
@@ -369,7 +375,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
         if (audio) {
           await recheck(a);
           const options = Date.now()<softEnd-wrapWindow ? spokenChoices(memory) : [];
-          const result = await realtimeTurn({audio,signal,recognitionTerms,
+          const result = await realtimeTurn({audio,signal,recognitionTerms,endAfterReply:lastCheck,
             binding: {session:a.session,revision:a.revision},
             direct: options.length ? {questions:options.map(q=>q.question),allow:t=>ordinarySpeech(memory,t)} : undefined,
             beforeTransfer: async () => { await recheck(a); signal.throwIfAborted(); },
@@ -380,18 +386,29 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
                 send({type:"delivered",revision:a.revision+1});
             },
             onInterrupted: receipt => { usage.push(receipt); },
-            supervise: async transcript => {
+            supervise: async (transcript,direct) => {
               send({type:"heard",transcript});
-              assessment=evaluate(transcript);
+              assessment=evaluate(transcript,direct);
               return assessment;
             },
             onAudio: data => send({type:"audio",data}),
             onText: delta => send({type:"text",delta}),
           });
           reply = result.reply;
+          const failure=supervisorFailure as AvaSupervisorError|undefined;
+          if (failure) {
+            signal.throwIfAborted();
+            const saved=result.usage.directSpeech && result.usage.matchedScript &&
+              Date.now()<softEnd-wrapWindow && retainUnassessed(memory,result.transcript,reply,failure);
+            if (!saved) { usage.push(result.usage); throw failure; }
+            await recheck(a);
+            next=saved;
+            usage.push(failure.usage);
+            supervisorFailure=undefined;
+          }
           usage.push(result.usage);
           if (!result.usage.matchedScript) outcome = "speech_drift";
-          if (result.usage.directSpeech) {
+          if (result.usage.directSpeech && !failure) {
             const picked=options.find(q=>q.question===reply);
             if (!next || !picked || !acceptSpoken(next,picked)) outcome="speech_drift";
           }

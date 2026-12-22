@@ -743,6 +743,12 @@ test("mute unapproved speech",async t=>{
 
 for (const revision of [1,2]) test("verified greeting connection only resumes at the next revision "+revision,async t=>{
   const f=fixture(t),session="private-reuse";
+  const original=globalThis.fetch;
+  let catalogues=0;
+  globalThis.fetch=async (url,init)=>{
+    if (init?.method==="GET") catalogues++;
+    return original(url,init);
+  };
   t.after(()=>closeConversation(session));
   const greeting=realtimeOpening(line,f.controller.signal,async()=>{}, {session,revision:0});
   f.emit({type:"session.updated",session:f.open()});
@@ -754,6 +760,9 @@ for (const revision of [1,2]) test("verified greeting connection only resumes at
   input.audio_tokens=input.cached_tokens_details.audio_tokens=0;
   f.emit(complete);
   await greeting;
+  assert.equal(catalogues,1);
+  assert.equal(f.posted.length,0);
+  f.emit({type:"rate_limits.updated"});
   assert.equal(f.closed(),false);
   const turn=f.start({binding:{session,revision}});
   if (revision===1) {
@@ -766,6 +775,7 @@ for (const revision of [1,2]) test("verified greeting connection only resumes at
     assert.equal(f.closed(),true);
     await f.respond();
   }
+  assert.equal(catalogues,revision);
   f.speak();
   f.emit(done);
   const result=await turn;

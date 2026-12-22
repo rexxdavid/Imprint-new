@@ -116,6 +116,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
       <div className={s.intro}><div><h2>Brand DNA</h2>
         <p>{dna?"Proposed directions for consultant review. Each one links to the founder’s words.":"The draft will appear when the consultation ends. Evidence is available as answers arrive."}</p></div></div>
       {mismatch&&<p className={s.notice}>A spoken response differed or was interrupted. Check the transcript and activity before using the draft.</p>}
+      {m.turns.some(t=>t.reviewRequired)&&<p className={s.notice}>Check the flagged voice answer in the transcript. Its analysis was incomplete, so it added no evidence to the score or Brand DNA.</p>}
       {unresolved.length>0&&<p className={s.notice}>A spoken decision still needs confirmation. Review the voice clarifications below.</p>}
       {dna?.proposals.map((item,i)=>{
         const verified=item.evidence.length>0 && item.evidence.every(e=>supportedQuote(m,e.turn,e.quote));
@@ -150,6 +151,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
         <small>ANSWER {t.id} &nbsp; / &nbsp; {t.mode==="voice"?"VOICE":"TEXT"} &nbsp; {time(t.timestamp)}</small>
         <h3>{t.question}</h3><blockquote>{t.answer}</blockquote>
         {!!t.assessment.length&&<div className={s.tags}>{t.assessment.map(a=><span className={s.tag} key={a.field}>{fieldName(a.field)} · {readingLabel(a.status)}</span>)}</div>}
+        {t.reviewRequired&&<p>Transcript only · review this answer before using it in the brief.</p>}
         {t.mode==="voice"&&<p>Spoken reply &nbsp;·&nbsp; {report.spoken[t.id]||"No verified reply saved"}</p>}
       </article>)}
       {!m.done&&m.question&&<div className={s.entry}><small>AWAITING AN ANSWER</small><h3>{m.question}</h3></div>}
