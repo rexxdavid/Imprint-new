@@ -89,7 +89,7 @@ const phaseLabels = { idle: "Ready", listening: "Listening", thinking: "Thinking
 const limit = 1200;
 const answerAttempts = (s: Session) => s.receipts.filter(r => ["opening", "voice", "write"].includes(r.mode)).length;
 const checkOver = (s: Session) => !!s.voiceCheck && (s.receipts.length >= (s.checkSlots || (s.followUpCheck ? 2 : 3))
-  || s.receipts.some(r => r.outcome !== "complete"));
+  || s.receipts.some(r => r.outcome !== "complete" && !(s.streamExercise && r.outcome==="listening_cancelled")));
 const voiceLimit = (s: Session) => checkOver(s) ||
   s.receipts.filter(r => r.mode === "voice" || r.mode === "opening").length >= 12;
 const needsGreeting = (s: Session) => !s.followUpCheck && !s.memory.turns.length &&
@@ -298,7 +298,7 @@ function Consent({ session, voice, disabled, save, close }: {
     <section className={styles.permission} aria-labelledby="voice-title">
       <h1 id="voice-title">Speak with Ava</h1>
       <p id="voice-terms">{session.streamExercise && <>This private test streams your microphone continuously during each listening window, including pauses and while Ava speaks. Background voices may be captured. Use headphones and a quiet room. </>}Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
-      <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} {session.streamExercise ? "Start once for a greeting and up to two answers. Pause, type or leave the page to stop the microphone." : "Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers."} Each spoken answer is limited to {AUDIO_LIMIT_SECONDS} seconds. You can pause or switch to text anytime.</p>
+      <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} {session.streamExercise ? "Start once for a greeting and two listening windows. Each lasts up to 25 seconds including playback and pauses. Pausing or typing stops the mic and uses the current window." : "Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers."} {!session.streamExercise && <>Each spoken answer is limited to {AUDIO_LIMIT_SECONDS} seconds. You can pause or switch to text anytime.</>}</p>
       <small>Turn voice off anytime in Privacy. You can always use text.</small>
       <div className={styles.choices}>
         <button className={styles.primary} data-testid="ava-audio-consent" aria-describedby="voice-terms"
@@ -575,7 +575,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     setOpening(false);
     recorder.current?.cancel();
     recorder.current = null;
-    if (refresh && submittingAudio) void sync();
+    if (refresh && (submittingAudio || session?.streamExercise)) void sync();
   }
 
   function mode(next: AvaMode) {
@@ -585,7 +585,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     setNotice("");
     if (next === "write") setTyping(true);
     if (next === "voice" && !session.audio) setPanel("voice");
-    else if (next !== session.mode) void sync({ action: "mode", mode: next }, session.revision, false, submittingAudio);
+    else if (next !== session.mode) void sync({ action: "mode", mode: next }, session.revision, false, submittingAudio || !!session.streamExercise);
     else setTyping(next === "write");
   }
 
@@ -646,6 +646,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     setNotice("");
     const audio: AvaAudio<Session> = new AvaAudio<Session>({
       onLevel: value => { if (recorder.current === audio) level.current = value; },
+      onWindow: remaining => { if (recorder.current === audio) setRecordUntil(Date.now()+remaining); },
       onPhase: next => {
         if (recorder.current !== audio) return;
         setOpening(false);
@@ -654,7 +655,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
         setAudioPhase(next);
         if (next === "listening") {
           setNow(Date.now());
-          setRecordUntil(Date.now() + AUDIO_LIMIT_SECONDS * 1000);
+          if (!current.streamExercise) setRecordUntil(Date.now() + AUDIO_LIMIT_SECONDS * 1000);
         }
         if (next === "speaking") played = true;
         if (next === "idle") { setHeard(""); setReply(""); if (current.streamExercise) pauseAuto(); else afterPlayback(audio); }

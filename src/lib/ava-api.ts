@@ -146,7 +146,7 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
       const resume = followUpCheck(s);
       const max = remainingSlots(s) || 3;
       if (finish || (resume && intro) || row.attempts >= max || records.length >= max ||
-          records.some(r => r.outcome !== "complete") ||
+          records.some(r => r.outcome !== "complete" && !(streamExercise(owner) && r.outcome==="listening_cancelled")) ||
           (!resume && !intro && records[0]?.mode !== "opening")) return bad("spend_limit",429);
     }
     if (!row.expires_at) return bad("session_not_started");
@@ -422,6 +422,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       let reply:string|undefined;
       let supervisorFailure: AvaSupervisorError | undefined;
       let outcome = "complete";
+      let detected=false;
       let assessment: Promise<string> | undefined;
       try {
         if (!await clientBudget()) return bad("spend_limit",429);
@@ -456,6 +457,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
             binding: {session:a.session,revision:a.revision,streaming},
             onDetection:feed ? state=>{
               if (state==="stopped") feed.close();
+              else detected=true;
               send({type:state});
             } : undefined,
             direct: options.length ? {questions:options.map(q=>q.question),allow:t=>ordinarySpeech(memory,t)} : undefined,
@@ -513,7 +515,8 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           const saved = await settle(a,usage,"audio_interrupted",next).catch(()=>undefined);
           if (saved) throw problem;
         }
-        await settle(a,usage,problem.code).catch(()=>undefined);
+        const cancelled=feed && !detected && !assessment && signal.aborted;
+        await settle(a,usage,cancelled ? "listening_cancelled" : problem.code).catch(()=>undefined);
         throw problem;
       } finally {
         if (feed && feeds.get(a.session)===feed) feeds.delete(a.session);

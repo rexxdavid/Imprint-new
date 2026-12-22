@@ -1127,19 +1127,27 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     const bearer=await grant.headerValue('authorization');
     if (bearer) headers.authorization=bearer;
     const stateAt=async()=> (await (await page.request.get(origin+sessionPath,{headers})).json()).state;
+    await ui('mode-voice').waitFor();
     const consented=await stateAt();
+    assert.ok(consented.streamExercise && consented.semantic && !consented.audio);
     const old=await page.request.post(origin+sessionPath,{headers,data:{revision:consented.revision,action:'consent',
       semantic:true,audio:true,audioScope:'openrouter-azure-mai-v2'}});
+    report.streamPrecheck={status:old.status(),revision:consented.revision};
     check('A previous turn-only audio grant cannot enable continuous capture',old.status()===403 && !await page.evaluate(()=>window.e441.requests));
     await click('mode-voice');
     check('The stream discloses pauses, overlapping voice and an explicit control before access',
       await ui('audio-consent').innerText()==='Enable continuous voice' && (await page.locator('#voice-terms').innerText()).includes('while Ava speaks'));
     await click('audio-consent');
     await click('mic');
-    await ui('closing').waitFor({timeout:27000});
+    try { await ui('closing').waitFor({timeout:27000}); } catch {
+      const state=await stateAt();
+      report.streamFailure={answers,failures,counts:packets.map(p=>p.length),results:state.receipts.map(r=>r.outcome)};
+      throw new Error('stream');
+    }
     const checkStream=await stateAt();
     const sample=await page.evaluate(()=>({requests:window.e441.requests,states:window.e441.states,
       tracks:window.e441.trackStates(),timeline:window.e441.timeline,frames:window.e441.renderedFrames}));
+    report.stream={packets:packets.map(p=>p.length),sample,results:checkStream.receipts.map(r=>r.outcome)};
     overlap=sample.timeline.some(event=>event.state==='speaking' && event.tracks.includes('live'));
     check('One microphone remains live through playback, then closes with no third answer',
       sample.requests===1 && overlap && sample.tracks.join()==='ended' && sample.frames>2 && !failures && answers===2);

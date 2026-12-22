@@ -8,6 +8,7 @@ export type AudioEvent<State> =
 
 type Hooks<State> = {
   onPhase: (phase: AudioPhase) => void;
+  onWindow?: (remaining:number)=>void;
   onLevel: (level: number) => void;
   onEvent: (event: AudioEvent<State>) => void;
   onError: (message: string) => void;
@@ -340,7 +341,7 @@ export class AvaAudio<State = unknown> {
     const common:RequestInit={method:"POST",mode:"same-origin",credentials:"same-origin",redirect:"error",cache:"no-store",signal};
     const auth:Record<string,string>=options.token ? {Authorization:"Bearer "+options.token} : {};
     let revision:number|null=options.revision;
-    let accepting=false, waiting=false, lastVoice=0;
+    let accepting=false, waiting=false, lastVoice=0, leadLost=false;
     const cut=()=>{
       cancelAnimationFrame(turn.frame);
       for (const node of turn.scheduled) {
@@ -365,7 +366,14 @@ export class AvaAudio<State = unknown> {
     let flush=()=>{};
     recorder.port.onmessage=({data})=>{
       if (!valid() || !accepting) return;
-      if (turn.length+data.bytes.length>(waiting ? BYTES_PER_SECOND*8 : turn.input.length)) return fail();
+      if (waiting && turn.length>=BYTES_PER_SECOND*8) {
+        // Never interrupt settlement or truncate a buffered answer on a slow review.
+        if (lastVoice) { leadLost=true; accepting=false; return; }
+        turn.input.copyWithin(0,turn.length-24000,turn.length);
+        turn.input.fill(0,24000);
+        turn.length=24000;
+      }
+      if (turn.length+data.bytes.length>turn.input.length) return fail();
       turn.input.set(data.bytes,turn.length);
       turn.length+=data.bytes.length;
       if (!turn.scheduled.size && !waiting) {
@@ -398,8 +406,14 @@ export class AvaAudio<State = unknown> {
         deadline(10000);
         const headers={...auth,"Content-Type":"application/octet-stream","x-ava-id":crypto.randomUUID(),"x-ava-revision":String(revision)};
         let ready=false,started=false,stopped=false,writing=false,sequence=0,total=0,received=false,complete=false;
+        if (leadLost) {
+          releaseMic(turn);
+          if (turn.scheduled.size) await new Promise<void>(resolve=>{turn.drained=resolve;});
+          return this.fail(turn,"I saved your previous answer. Please repeat what you said while I was saving.");
+        }
         accepting=true;
         waiting=false;
+        this.hooks.onWindow?.((INPUT_BYTES-turn.length)/48);
         const send=async()=>{
           if (!ready || stopped || writing || !valid() || turn.length<4800) return;
           writing=true;
@@ -457,6 +471,7 @@ export class AvaAudio<State = unknown> {
             else if (event.type==="heard" || event.type==="text") this.hooks.onEvent(event);
             else if (event.type==="audio") {
               if (!received && lastVoice) turn.lastSpeech=lastVoice;
+              if (!received) lastVoice=0;
               received=true;
               this.play(turn,event.data);
               // Keep an overlapping answer locally during the prior assessment.
