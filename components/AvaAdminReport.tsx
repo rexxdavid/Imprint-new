@@ -6,7 +6,7 @@ import { activity, avaSummary, briefReadiness, fieldName, money, readingLabel, s
 import s from "./ava-report.module.css";
 
 type Props = {
-  report: AvaReport; name: string; started: string; busy: boolean;
+  report: AvaReport; name: string; contact?: string; started: string; busy: boolean;
   files: { id: string; filename: string; kind: string; assetKey: string }[];
   back: () => void; download: (kind:"json"|"txt") => void; copy: () => void; remove: () => void;
 };
@@ -18,7 +18,7 @@ const gap = (row:AvaCoverage) => ["contradiction","partial","unknown","missing"]
 const readable = (value:string) => value.replaceAll("_"," ").replace(/^./,c=>c.toUpperCase());
 const elapsed = (ms?:number) => ms==null?"Unavailable":ms<1000?ms+" ms":(ms/1000).toFixed(2)+" s";
 
-export function AvaAdminReport({report,name,started,files,busy,back,download,copy,remove}:Props) {
+export function AvaAdminReport({report,name,contact,started,files,busy,back,download,copy,remove}:Props) {
   const [page,setPage]=useState<Page>("Brand DNA");
   const [selected,setSelected]=useState<number>();
   const [filter,setFilter]=useState("all");
@@ -81,6 +81,7 @@ export function AvaAdminReport({report,name,started,files,busy,back,download,cop
     </div>
     <div className={s.title}><div>
       <small>AVA &nbsp; / &nbsp; DISCOVERY REPORT</small><h1>{name}</h1>
+      {contact && <p style={{overflowWrap:"anywhere"}}>{contact}</p>}
       <p>{started} &nbsp; · &nbsp; {summary.channel} &nbsp; · &nbsp; {summary.turns} {summary.turns===1?"answer":"answers"}</p>
     </div><strong className={s.draft}>{m.done?"Draft ready":summary.turns?"In progress":"Preparing"}</strong></div>
     <nav aria-label="Report sections" className={s.nav}>{pages.map(p=><button key={p} type="button" aria-pressed={p===page}

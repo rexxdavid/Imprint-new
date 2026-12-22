@@ -113,7 +113,9 @@ export function AdminApp(){
         {filtered.length===0?<Empty title={sessions.length?"No matching interviews":"No interviews yet"} body={sessions.length?"Try another search or status.":"Create a client link to begin your first discovery."}/>:<table className="studio-table"><thead><tr><th>Client / Project</th><th>Status</th><th>Progress</th><th>Started</th><th><span className="sr-only">Open</span></th></tr></thead><tbody>{filtered.map(s=><tr key={s.id} data-testid={s.ava?"ava-session-row":undefined}><td><div className="studio-client"><div className="studio-client-info"><button className="studio-client-button" disabled={busy} onClick={()=>openSession(s.id)}>{clientName(s)}</button><small>{s.ava?"Ava · "+s.ava.channel:s.email||s.linkLabel||"No email supplied"}</small></div></div></td><td><Status session={s}/></td><td><Meter session={s}/></td><td>{dateLabel(s.startedAt)}</td><td><button className="studio-action" disabled={busy} onClick={()=>openSession(s.id)} aria-label={"Open "+clientName(s)}><Icon name="arrow"/></button></td></tr>)}</tbody></table>}
         <div className="studio-table-foot">Showing {filtered.length} of {sessions.length} loaded records · Up to 200 recent interviews</div></div></section>}
       {page==="interviews"&&detail?.record.ava_consultation&&<AvaAdminReport
-        key={detail.session.id} name={clientName(detail.session)} started={dateLabel(detail.session.startedAt)}
+        key={detail.session.id} name={clientName(detail.session)}
+        contact={config?.clientAva ? [detail.session.name !== clientName(detail.session) ? detail.session.name : "", detail.session.email].filter(Boolean).join(" · ") : ""}
+        started={dateLabel(detail.session.startedAt)}
         report={detail.record.ava_consultation} files={detail.files} busy={busy}
         back={()=>navigate("interviews")} download={download} copy={()=>void copy(detail.text,"Report copied.")}
         remove={removeSession}/>}

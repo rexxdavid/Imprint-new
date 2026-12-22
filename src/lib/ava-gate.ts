@@ -29,6 +29,14 @@ export const hasAvaLabel = (value: string | null) => label.test(value ?? "");
 
 // Marker comes from the stored code only. Labels, participant data and old repeat links
 // do not grant eligibility. Reading the invitation must never claim it.
+// Contact fields are optional. Never pass them to inference or insert them into the transcript.
+export function validClientContact(name: unknown, email: unknown) {
+  const safe = (value: unknown) => value === undefined || (typeof value === "string" &&
+    value.length <= 200 && !/[\u0000-\u001f\u007f]/.test(value));
+  if (!safe(name) || !safe(email)) return false;
+  if (typeof email !== "string" || !email.trim()) return true;
+  return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email.trim());
+}
 export const clientCode = /^ava1[0-9a-f]{32}$/;
 export const clientProjection = "(l.code ~ '^ava1[0-9a-f]{32}$' and l.repeat_of_session_id is null) as live_ava";
 export function clientIdentity(row: Identity) {

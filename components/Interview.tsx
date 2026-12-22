@@ -211,6 +211,7 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
         : { name, email };
       const data = await api("", "/api/sessions", "POST", { ...identity, mode, linkCode });
       remember(data.token);
+      if (avaInvitation) { setName(""); setEmail(""); }
       setView(data.view);
       setDraft(data.view.brandStatus);
       saveClientLocation(linkCode, { screen: "session", sessionId: data.view.id });
@@ -435,7 +436,8 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
     }} />;
   }
   if (avaInvitation && !view) {
-    const welcome = <AvaWelcome resume={Boolean(token)} busy={busy} notice={homeNote}
+    const welcome = <AvaWelcome resume={Boolean(token)} busy={busy || checkingResume} notice={homeNote}
+      sample={linkCode.length === 8} contact={{name,email,setName,setEmail}}
       onStart={() => void (token ? resume() : begin("write"))} />;
     // The original animated opening only leads into a fresh invitation.
     // Resume and Exit always go straight to the saved interview's welcome.

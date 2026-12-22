@@ -1,3 +1,4 @@
+import { clientCode, validClientContact } from "../../../src/lib/ava-gate";
 import { approvedClientRuntime } from "../../../src/lib/ava-runtime";
 import { handleAva } from "../../../src/lib/ava-api";
 import { handleReview } from "../../../src/lib/ava-review-api";
@@ -75,6 +76,9 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
   if (request.method === "POST" && key === "sessions") {
     const body = await readJson(request);
     if (typeof body?.linkCode === "string" && body.linkCode.length > 40) return json({error:"Invalid invitation."},400);
+    if (clientCode.test(clipText(body?.linkCode,40)) && !validClientContact(body?.name,body?.email)) {
+      return json({error:"Check your name and email address, or leave them blank."},400);
+    }
     const mode = body?.mode === "voice" ? "voice" : "write";
     const created = await createSession({
       name: clipText(body?.name, 200),
