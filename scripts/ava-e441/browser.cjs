@@ -372,6 +372,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('The Studio transcript contains the original audio transcript and typed continuation in order',
       transcript.includes(speech) && transcript.indexOf(speech) < transcript.indexOf(typed) &&
       (await section('turn-1').textContent()).includes(speech) && (await section('turn-2').textContent()).includes(typed));
+    check('Studio keeps the confirmed spelling beside the original voice answer',
+      (await section('turn-1').textContent()).includes('Morow Skin') && transcript.includes(speech));
     const activity = await tab('Activity','activity');
     check('The Studio report distinguishes simulated usage and shows token evidence',
       /token/i.test(activity) && /simulat/i.test(await root.textContent()));
@@ -777,7 +779,20 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       closingCopy.includes('Your brand starts here.') && closingCopy.includes('Naming Engine') &&
       closingCopy.includes('Coming soon') && !await ui('answer').count() && !await ui('mic').count() &&
       !await ui('sphere').count() && !await ui('closing').locator('a').count());
+    step = 'confirm an uncertain voice spelling';
+    const nameFields = ui('name-check').locator('input');
+    check('Spelling check is optional, bounded and leaves transcript access open on mobile',
+      await nameFields.count() >= 1 && await nameFields.count() <= 5 && await ui('download-transcript').isEnabled() &&
+      await ui('save-names').innerText() === 'Skip spelling check' && await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
     await screenshot('closing-mobile');
+    const spellingLog = () => readFileSync('/tmp/e441-provider-calls.log','utf8');
+    const beforeSpelling = spellingLog();
+    await nameFields.first().fill('Morow Skin');
+    await click('save-names');
+    await ui('names-saved').waitFor();
+    check('Founder spelling stays separate from the original answer with no microphone or provider call',
+      (await ui('names-saved').innerText()).includes('Morow Skin') && (await ui('transcript').textContent()).includes(speech) &&
+      await noCapture() && spellingLog() === beforeSpelling);
     const downloadBefore = observed;
     const [transcriptFile] = await Promise.all([page.waitForEvent('download'),click('download-transcript')]);
     const copy = readFileSync(await transcriptFile.path(),'utf8');
@@ -785,7 +800,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       transcriptFile.suggestedFilename() === 'IMPRINT-Conversation-with-Ava.txt' &&
       copy.split(speech).length === 2 && copy.split(typed).length === 2 && copy.indexOf(speech) < copy.indexOf(typed) &&
       !/e441-fixture-only|Brand DNA|Bearer |IMPRINT_ADMIN|https?:|openrouter|[a-f0-9]{64}/i.test(copy) &&
-      observed === downloadBefore && await noCapture());
+      copy.includes('Morow Skin') && observed === downloadBefore && await noCapture());
     await transcriptFile.delete();
     await click('show-dna');
     await ui('dna').waitFor();
@@ -1486,6 +1501,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     const richBefore = markers().length;
     await click('send');
     await ui('closing').waitFor();
+    check('A clear typed interview skips the spelling check', !await ui('name-check').count() && !await ui('names-saved').count());
     await screenshot('rich');
     await click('show-dna');
     await ui('dna').waitFor();

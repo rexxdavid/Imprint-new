@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { activity, avaSummary, briefReadiness, studioSummary, reportText, supportedQuote, type AvaReport, type AvaReceipt } from "../src/lib/ava-report";
 
+import { confirmSpellings, spellingReview } from "../src/lib/ava-supervisor";
+
 const report: AvaReport = {
   memory: {
     done:true, dna:{approved:false,proposals:[],assumptions:[],plans:[],facts:[],unresolved:[],research:[]},
@@ -87,4 +89,33 @@ test("Only grounded answers across all nine essentials yield 100",()=>{
     m.coverage[1].status=status;
     assert.equal(briefReadiness(m).score,89);
   }
+});
+
+test("Closing spellings stay separate, attributed, optional and one-use",()=>{
+  const m=structuredClone(report.memory);
+  m.turns[0].answer="Maro Skin is a pre-launch skincare brand in Lagos. I might call it Glow.";
+  m.turns[1].answer="I live in Lagos.";
+  const spellings=spellingReview(m);
+  assert.deepEqual(spellings,[{kind:"brand",turn:1,heard:"Maro Skin"},{kind:"candidate",turn:1,heard:"Glow"}]);
+  assert.equal(confirmSpellings(m,["Morrow Skin",""]),undefined);
+  const pending={...m,spellings};
+  for(const invalid of [[],["A"],["A","B","C"],["A",null],["two\nlines",""],["https://example.org",""],["1".repeat(61),""]])
+    assert.equal(confirmSpellings(pending,invalid),undefined);
+  const saved={...m,spellings:confirmSpellings(pending,["Morrow Skin",""])!};
+  assert.equal(saved.spellings[1].value,"");
+  assert.equal(confirmSpellings(saved,["Another",""]),undefined);
+  assert.deepEqual(briefReadiness(saved),briefReadiness(m));
+  const copy=reportText({...report,memory:saved});
+  assert.ok(copy.includes(m.turns[0].answer) && copy.includes("Morrow Skin") && copy.includes("Unconfirmed"));
+});
+
+test("Spelling check ignores refusals, ordinary replies, duplicates and unsupported guesses",()=>{
+  const m=structuredClone(report.memory);
+  assert.deepEqual(spellingReview(m),[]);
+  m.turns[0].answer="Our brand is Sky. I'd rather not share its name.";
+  assert.deepEqual(spellingReview(m),[]);
+  m.turns[0].answer="We start in Lagos. Ilorin is only a possibility. We start in Lagos. We expand to Ibadan. We expand to Kano. We expand to Ede. Our brand is Èkó.";
+  assert.deepEqual(spellingReview(m).map(s=>s.heard),["Èkó","Lagos","Ilorin","Ibadan","Kano"]);
+  m.turns[0].reviewRequired=true;
+  assert.deepEqual(spellingReview(m),[]);
 });
