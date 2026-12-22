@@ -30,7 +30,16 @@ export type AvaTurn = {
   id: number; mode: AvaMode; question: string; answer: string;
   focus: string; assessment: AvaCoverage[]; timestamp?: string;
 };
+export type AvaValidationDiagnostic = {
+  reason: "invalid_field" | "duplicate_field" | "invalid_status" | "invalid_quote" |
+    "directive_quote" | "no_latest_answer" | "quote_not_in_latest_answer";
+  updateIndex: number;
+  field: string | null;
+  turn: number | null;
+};
+// Controlled metadata only. Never retain rejected quotes or raw provider output.
 export type AvaUsage = {
+  validation?: AvaValidationDiagnostic;
   provider: "openrouter"; model: string; latencyMs: number;
   inputTokens: number | null; outputTokens: number | null; costUSD: number | null;
 };
@@ -64,11 +73,13 @@ export type AvaMemory = {
 export class AvaSupervisorError extends Error {
   code: string;
   usage: AvaUsage | null;
-  constructor(code: string, usage: AvaUsage | null = null) {
+  validation: AvaValidationDiagnostic | null;
+  constructor(code: string, usage: AvaUsage | null = null, validation: AvaValidationDiagnostic | null = null) {
     super(code);
     this.name = "AvaSupervisorError";
     this.code = code;
     this.usage = usage;
+    this.validation = validation;
   }
 }
 
@@ -185,6 +196,7 @@ const instructions = [
   "Return ONLY a JSON object with three arrays and a clarification string. Schema follows.",
   '{"clarification":"","updates":[{"field":"field key","status":"one allowed status","quote":"verbatim, contiguous substring of latest answer, 1-180 characters"}],"questions":[{"field":"field key","question":"a short contextual question ending in ?"}],"strategy":[{"title":"strategic dimension","proposal":"one proposed direction, clearly tentative","fields":["source field key"]}]}',
   "updates: cover ALL fields volunteered in the latest answer, one update per field. Do not extract from Ava's words. Include negation and uncertainty in quotes. If hasNewAnswer is false, updates must be empty.",
+  "latestAnswer is the ONLY source for update quotes. Copy an exact contiguous substring of latestAnswer.answer, at most 180 characters. Do not quote earlier turns, coverage, or Ava's question, combine separate sentences, paraphrase, or change punctuation. Before returning, check each quote against that exact source. A correction replaces earlier evidence; it does not need to repeat it. Update every affected field, retaining negation. Keep current facts and future ambitions in separate field updates with separate quotes. Mark a corrected field corrected even when its replacement establishes only an exclusion or a future plan; the server will classify the evidence conservatively.",
   "Allowed statuses: confirmed for explicitly stated present facts or preferences, planned for intentions, partial for vague or incomplete evidence, assumption for hypotheses, unknown for an acknowledged unknown, declined for boundaries, research for a question needing external evidence. Use contradiction for statements at odds with earlier evidence on that field. Only corrected can settle a conflict when the founder explicitly clarifies a fact. Mark future goals separately as planned. A refusal must close its field.",
   "Aim for 3–5 minutes with no minimum duration or turn count. One answer can complete discovery. Update every area the founder already covered. After the latest updates, stop as soon as the important gaps are settled or cannot usefully be pursued. Never fill time with optional questions. Important areas: " + core.join(", ") + ". Missing does not mean refused. Treat an explicit unknown or refusal as closed and unresolved.",
   "For brand direction, look for ONE grounded identity signal: personality, a desired customer feeling or a value that guides a decision. Commercial facts alone do not establish identity. When missing, use one real customer moment to ask how the brand should come across. Do not ask each variation. Respect a refusal or uncertainty and move on when the gap is out of scope or unproductive.",
@@ -260,11 +272,20 @@ function validate(parsed: unknown, latest?: AvaTurn): Assessment {
     throw new AvaSupervisorError("invalid_assessment");
   }
   const seen = new Set<string>();
-  for (const item of data.updates) {
-    if (!isField(item?.field) || seen.has(item.field) || !statuses.includes(item.status) ||
-        !plain(item.quote, 180) || directive.test(item.quote) || !latest?.answer.includes(item.quote)) {
-      throw new AvaSupervisorError("unsupported_evidence");
-    }
+  for (const [updateIndex, item] of data.updates.entries()) {
+    const reject = (reason: AvaValidationDiagnostic["reason"]): never => {
+      throw new AvaSupervisorError("unsupported_evidence", null, {
+        reason, updateIndex, field: isField(item?.field) ? item.field : null,
+        turn: latest?.id ?? null,
+      });
+    };
+    if (!isField(item?.field)) reject("invalid_field");
+    if (seen.has(item.field)) reject("duplicate_field");
+    if (!statuses.includes(item.status)) reject("invalid_status");
+    if (!plain(item.quote, 180)) reject("invalid_quote");
+    if (directive.test(item.quote)) reject("directive_quote");
+    if (!latest) reject("no_latest_answer");
+    if (!latest!.answer.includes(item.quote)) reject("quote_not_in_latest_answer");
     seen.add(item.field);
   }
   return data;
@@ -273,7 +294,7 @@ function validate(parsed: unknown, latest?: AvaTurn): Assessment {
 const refusal = /(?:\bi(?:['’]d| would)? (?:rather not|prefer not to|don['’]t want to)(?:[.! ]*$| (?:answer|share|say|discuss|talk|disclose|go into|tell)\b)|^(?:please |let['’]s )?(?:pass|skip)(?: (?:this|that|it|please))?[.! ]*$|\b(?:that['’]s|it['’]s|keep (?:it|that)) private\b|\bno comment\b)/i;
 const fixedName = /\b(?:keep(?:ing)? (?:our |the |my |this )?(?:existing |current )?name|name (?:is |stays )(?:settled|final|fixed|unchanged)|nothing (?:else )?(?:needs naming|to name)|no (?:new |other )?nam(?:e|es|ing) (?:needed|brief)|no(?:t)? (?:need(?:ing)? )?(?:a )?(?:new name|renaming))\b/i;
 const tentativeness = /\b(?:might|maybe|perhaps|possibly|speculat\w*|guess(?:ing)?|assum\w+|hypothes\w+|not (?:yet )?sure|only an idea)\b/i;
-const plan = /\b(?:we['’]ll|i['’]ll|will|plan(?:ning)? to|want to|hop(?:e|ing) to|aim(?:ing)? (?:to|for)|intend to|would like to|goal is|in five years)\b/i;
+const plan = /\b(?:we['’]ll|i['’]ll|will|plan(?:ning)? to|want to|hop(?:e|ing) to|aim(?:ing)? (?:to|for)|intend to|would like to|goal is|in five years|(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)[ -]years? (?:goal|ambition|plan)|long[ -]term (?:goal|ambition|plan))\b/i;
 const stop = /^(?:please )?(?:(?:let['’]s |i want to |i['’]d like to )?(?:finish|end|stop|wrap up)(?: (?:this|the) (?:consultation|interview|session))?(?: (?:here|now|please))?|that['’]s (?:all|enough)(?: for (?:now|today))?)[.! ]*$/i;
 const unknownAnswer = /^(?:i(?:['’]m| am)? )?(?:not sure|unsure|don['’]?t know|do not know|no idea|i?dk|undecided)(?: (?:yet|right now|for now))?[.! ]*$/i;
 const acknowledgement = /^(?:yes|yeah|no|ok(?:ay)?|thanks?|thank you|sure|right|correct|hi|hello|hmm+|go on|continue|fine)[.! ]*$/i;
@@ -409,8 +430,12 @@ function mergeEvidence(memory: AvaMemory, turn: AvaTurn, updates: Update[], revi
     const item = incoming.get(old.field);
     if (!item || old.status === "declined" || old.status === "not_applicable") return old;
     let status = conservativeStatus(item, turn.answer);
-    if (old.status === "contradiction" && status !== "corrected" && status !== "declined") status = "contradiction";
-    const append = status === "contradiction" || (status === old.status && status !== "corrected");
+    // Correction provenance and the replacement's certainty are different.
+    // "No shops" can resolve a conflict without proving a buying route;
+    // a retracted current claim can become a plan, never remain a stale fact.
+    const corrected = item.status === "corrected";
+    if (old.status === "contradiction" && !corrected && status !== "declined") status = "contradiction";
+    const append = !corrected && (status === "contradiction" || status === old.status);
     const evidence = [...(append ? old.evidence : []), { turn: turn.id, quote: item.quote }];
     return { ...old, status, evidence };
   });
@@ -572,7 +597,8 @@ function promptFor(memory: AvaMemory, turn: AvaTurn | undefined, finish: boolean
     .map(d=>d.openQuestion).filter(Boolean))] : undefined;
   const system = materials ? instructions + "\n" + materialInstructions : instructions;
   const importantBeforeAnswer = importantGaps(memory.coverage, memory.turns).map(r => r.field);
-  const serialize = () => JSON.stringify({ turns, coverage, importantBeforeAnswer, focus: memory.focus, finish, nearEnd, inExtension, hasNewAnswer: !!turn, materials, assetQuestions,
+  const latestAnswer = turn ? { id: turn.id, answer: turn.answer } : null;
+  const serialize = () => JSON.stringify({ turns, coverage, latestAnswer, importantBeforeAnswer, focus: memory.focus, finish, nearEnd, inExtension, hasNewAnswer: !!turn, materials, assetQuestions,
     voiceChecks: memory.voiceChecks?.map(({turn,kinds,status,replyTurn}) => ({turn,kinds,status,replyTurn})) });
   let content = serialize();
   while (Buffer.byteLength(system + content) > MAX_PROMPT_BYTES && turns.length > 1) {
@@ -658,6 +684,9 @@ export async function supervise(
   } catch (error) {
     const code = error instanceof AvaSupervisorError ? error.code :
       signal?.aborted ? "cancelled" : timeout.aborted ? "provider_timeout" : usage ? "invalid_assessment" : "provider_unavailable";
-    throw new AvaSupervisorError(code, usage);
+    const validation = error instanceof AvaSupervisorError ? error.validation : null;
+    // The existing failed-attempt receipt keeps billing and diagnostic together.
+    // No retry, quote repair, raw-output logging, or budget reset.
+    throw new AvaSupervisorError(code, usage && validation ? { ...usage, validation } : usage, validation);
   }
 }

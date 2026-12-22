@@ -1,7 +1,7 @@
-name: Ava consultation acceptance E450
+name: Ava consultation acceptance E451
 on:
   push:
-    branches: [qa/ava-conversation-e441]
+    branches: [qa/ava-conversation-e441, qa/ava-e451-correction]
 permissions:
   contents: read
 jobs:

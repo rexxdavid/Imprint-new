@@ -10,12 +10,12 @@ from hashlib import sha256
 from pathlib import Path
 pins = """
 f2c2087bb99696601a67164e524b39592a9398a56b5dac327f49eb4bb02bbc25  scripts/ava-e441/strategy.mjs
-dd031ad3a3b187bdf531abe16be0ebbffc2f393a984767ba76379123edcf5f45  scripts/ava-e441/live.mjs
+8af4217a69f9311959fc3dd140f749781d72dc6631cb3ba89b2f291df5124487  scripts/ava-e441/live.mjs
 40ce4bb3d4a695f49fc8632d2ec51b1e0cfe7cfac72b5b9ad8a1a1c04ac1fcbd  src/lib/ava-runtime.ts
 9594dc4339a856c212072d745b2ec32c37d1fd98f78c8ccad967b131ba9b91bc  src/lib/ava-materials.ts
 997c2a2452f9d1485778d204ff9b17b8c9e7a77c6cb332c55fb03e84fc3c62b9  src/lib/questions.ts
 680c0ce08d3b9b8c7bd7c7f8f1551f15b79d10f8a32410b2a0e8b954a8737bb3  src/lib/llm.ts
-6703ca56f0433dd23f7e2f8988e50460efc725db24dcde198252a749504454c1  src/lib/ava-supervisor.ts
+c26cc997d79a1f2ef3e43d0380c825e1529e3c8f41a70faf2cc6509147912ded  src/lib/ava-supervisor.ts
 """.strip().splitlines()
 if len(pins)!=7: raise SystemExit("Incomplete manifest")
 for pin in pins:
