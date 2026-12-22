@@ -490,7 +490,7 @@ function Consent({ session, voice, disabled, save, close }: {
   return (
     <section className={styles.permission} aria-labelledby="privacy-title">
       <div className={styles.tools}>
-        <h1 id="privacy-title" style={{fontSize:"clamp(21px, 6.5vw, 36px)"}}>{session.semantic ? "Your privacy" : "Before we begin"}</h1>
+        <h1 id="privacy-title" style={{fontSize:"clamp(21px, 6.5vw, 36px)"}}>{session.semantic ? "Your privacy" : "Your choices"}</h1>
         <details>
           <summary>Privacy details</summary>
           <p>You can skip any topic. Leave out personal details, confidential information and client files. Exact retention terms are still under review.</p>
@@ -510,7 +510,7 @@ function Consent({ session, voice, disabled, save, close }: {
       <label>
         <input type="checkbox" data-testid="ava-semantic-consent" aria-describedby="privacy-terms"
           checked={semantic} disabled={disabled} onChange={event => setSemantic(event.target.checked)} />
-        <span>I agree to send my answers and brand notes to OpenAI via OpenRouter for analysis and follow-ups.</span>
+        <span>I agree to share my answers and brand notes with OpenAI via OpenRouter for analysis and follow-ups.</span>
       </label>
       {session.audio && semantic && (
         <button data-testid="ava-revoke-voice" disabled={disabled} onClick={() => submit(false)}>Turn off voice</button>

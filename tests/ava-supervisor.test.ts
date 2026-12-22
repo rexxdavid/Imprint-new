@@ -1671,3 +1671,18 @@ test("R28: keep, decline and explicit finish override a new-name starting brief"
   assert.equal(end.startingFromScratch,true);
   assert.ok(!topUpQuestions(end).some(q=>q.field==="naming"));
 });
+
+test("R28: naming intent and sales territory stay separate in the same answer, including in the form",async t=>{
+  const {reply}=gateway(t,true);
+  const a="We sell in Nigeria but want a cultural name.";
+  reply({updates:[update("launch","Nigeria"),update("style","a cultural name")]});
+  const m=await supervise(initialMemory(undefined,undefined,true),a,"write",false,undefined,false,false,false,true);
+  assert.equal(m.focus,"roots");
+  assert.match(questionBody(m.question),/country or place/i);
+  reply({updates:[update("roots","Yorùbá")]});
+  const next=await supervise(m,"Yorùbá","write",false,undefined,false,false,false,true);
+  assert.match(questionBody(next.question),/meaning/i);
+  const qs=topUpQuestions({...next,done:true});
+  assert.ok(qs.length<=5 && qs.some(q=>q.field==="roots" && /meaning/i.test(q.question)));
+  assert.ok(!qs.some(q=>q.field==="naming"));
+});

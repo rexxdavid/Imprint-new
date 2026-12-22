@@ -863,19 +863,28 @@ function namingContext(coverage:AvaCoverage[], turns:AvaTurn[], scratch=false) {
     !exampleEcho(t.question,t.answer));
   const step=(key:keyof typeof namingSteps)=>({field:"roots",question:withExample(key,namingSteps[key])});
   const asked=(key:keyof typeof namingSteps)=>turns.some(t=>withoutExample(t.question)===namingSteps[key]);
-  const narrative=related.map(t=>t.answer).join("\n");
-  const culture=related.some(t=>/\b(?:cultur\w*|heritage|traditional|indigenous|native language|roots|ancestr\w*|trib\w*|local language|my language|yoruba|igbo|hausa|nigeria[n]?)\b/i.test(t.answer) &&
-    (!/\b(?:nigeria[n]?)\b/i.test(t.answer) || namedStep(t) || ["style","roots"].includes(t.focus) ||
-      /\b(?:nigerian (?:word|name|culture)|cultur\w*|heritage|roots|inspired by nigeria|from nigeria for the name)\b/i.test(t.answer)));
+  // Compare only naming clauses. Other clauses may locate the market,
+  // customers or suppliers without saying anything about a naming preference.
+  const namingWords=(t:AvaTurn)=>t.answer.normalize("NFD").replace(/\p{M}/gu,"")
+    .split(/(?:[.!?;,\n]|\b(?:but|and|while|however)\b)/i)
+    .filter(s=>!/\b(?:sell|selling|deliver|launch|ship|base[ds]?|located|customers?|buyers?|market|live|work|operate|offices?|shops?|orders?|suppliers?)\b/i.test(s) ||
+      /\b(?:cultur\w*|heritage|name|language)\b/i.test(s))
+    .join(" ");
+  const narrative=related.map(namingWords).join("\n");
+  const culture=related.some(t=>{
+    const phrase=namingWords(t);
+    return /\b(?:cultur\w*|heritage|traditional|indigenous|native language|roots|ancestr\w*|trib\w*|local language|my language|yoruba|igbo|hausa|nigerian (?:word|name|culture)|inspired by nigeria|from nigeria for the name)\b/i.test(phrase) ||
+      (["roots","style"].includes(t.focus) && /\bnigerian?\b/i.test(phrase));
+  });
   const blocked=coverage.some(r=>r.field==="roots" && ["declined","unknown","research"].includes(r.status)) ||
     turns.some(t=>(t.focus==="roots" || t.focus==="style") &&
       (refusal.test(t.answer) || unknownAnswer.test(t.answer.trim()) || navigation(t.answer)?.cue==="skip")) ||
     /\b(?:no|not|without|don['’]?t want|avoid|nothing|isn['’]?t)\b[^\n.!?]{0,38}\b(?:cultur\w*|roots|tradition\w*|regional|language|heritage|trib\w*)\b/i.test(narrative) ||
     related.some(t=>namedStep(t) && (navigation(t.answer) || acknowledgement.test(t.answer.trim()) ||
       /\b(?:broad|general|no preference|anywhere|no particular|doesn['’]?t matter|any culture|none)\b/i.test(t.answer)));
-  if (culture && !blocked && related.includes(last) && !unknownAnswer.test(last.answer.trim())) {
+  if (culture && !blocked && related.includes(last) && namingWords(last).trim() && !unknownAnswer.test(last.answer.trim())) {
     const place=asked("namePlace") || /\b(?:nigerian?|ghana(?:ian)?|kenya[n]?|south africa[n]?|senegal(?:ese)?|india[n]?|japan(?:ese)?|mexic(?:o|an)|brazil(?:ian)?|ital(?:y|ian)|france|french|[a-z]+ (?:state|country))\b/i.test(narrative);
-    const community=asked("nameCommunity") || /\b(?:yor[uù]b[aá]|igbo|hausa|fulani|efik|ibibio|ijaw|tiv|edo|akan|twi|swahili|zulu|xhosa|wolof|[a-z]+ (?:tribe|dialect|people))\b/i.test(narrative);
+    const community=asked("nameCommunity") || /\b(?:yoruba|igbo|hausa|fulani|efik|ibibio|ijaw|tiv|edo|akan|twi|swahili|zulu|xhosa|wolof|[a-z]+ (?:tribe|dialect|people))\b/i.test(narrative);
     const meaning=asked("nameMeaning") || /\b(?:mean(?:s|ing)? |signif(?:y|ies) |stand for |represent |symboli[sz]e |express |translate[s]? to )/i.test(narrative);
     if (!place && !community) return step("namePlace");
     if (!community) return step("nameCommunity");
@@ -973,6 +982,16 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
   };
   const selected:Candidate[]=[];
   const areas=new Set<number>();
+  // If the clock or an explicit finish interrupted a requested naming
+  // discussion, keep one relevant, optional prompt in the written follow-up.
+  const continuation=active && !declined("naming") ? namingContext(coverage,turns,memory.startingFromScratch) : undefined;
+  if (continuation && !declined(continuation.field)) {
+    const area=coverage.find(c=>c.field===continuation.field)?.area;
+    if (area && !turns.some(t=>withoutExample(t.question)===withoutExample(continuation.question))) {
+      selected.push({field:continuation.field,question:withExample(continuation.field,continuation.question)});
+      areas.add(area);
+    }
+  }
   for (const row of [...coverage].sort((a,b)=>priority(a)-priority(b) || topics.indexOf(a.field)-topics.indexOf(b.field))) {
     const {field,area,status}=row;
     if (areas.has(area) || !topics.includes(field) || declined(field) || (field==="naming" && memory.startingFromScratch)) continue;

@@ -644,6 +644,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     for (const [width,height] of [[320,568],[375,667],[390,844],[430,932],[768,1024]]) {
       await page.setViewportSize({ width,height });
       const [orb,button,header] = await Promise.all(['sphere','save-consent','header'].map(id => ui(id).boundingBox()));
+      (report.responsive.consent??=[]).push({width,height,orbWidth:orb.width,orbTop:orb.y,headerBottom:header.y+header.height,buttonBottom:button.y+button.height,docWidth:await page.evaluate(()=>document.documentElement.scrollWidth)});
       check('Centered sphere and reachable consent at ' + width,
         Math.abs(orb.x + orb.width / 2 - width / 2) < 3 && orb.width >= Math.min(width * .5,height * .28) &&
         orb.y >= header.y + header.height - 1 && button.y + button.height <= height &&
