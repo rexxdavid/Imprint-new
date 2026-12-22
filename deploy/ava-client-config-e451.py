@@ -18,6 +18,8 @@ def require(ok, msg):
 
 def execute(*args, timeout=60, stdin=None):
     result=subprocess.run(args,capture_output=True,text=True,timeout=timeout,input=stdin)
+    if result.returncode and stdin is not None:
+        print("private check",next((stage for stage in ('login','client config','logout','limit','fetch failed') if 'Error: '+stage in result.stderr),'failed'))
     require(result.returncode==0,'runtime check failed')
     return result.stdout.strip()
 
@@ -50,7 +52,8 @@ def prepare(c,old,qa,key):
 # Test authenticated configuration through the normal application. Close this new login only.
 PROBE="""
 const origin="http://127.0.0.1:3000/api/admin/";
-const headers={'Content-Type':'application/json','Sec-Fetch-Site':'same-origin'};
+// This isolated test connects directly from its own loopback in place of the TLS proxy.
+const headers={'X-Real-IP':'127.0.0.1','Content-Type':'application/json','Sec-Fetch-Site':'same-origin'};
 const login = await fetch(origin+"login",{method:"POST",headers,body:JSON.stringify({key:process.env.IMPRINT_ADMIN_KEY})});
 if(!login.ok) throw Error("login");
 headers.Cookie=login.headers.get("set-cookie").split(";")[0];
