@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { AvaMaterials } from "../src/lib/ava-materials";
-import { spokenChoices, ordinarySpeech, acceptSpoken, AVA_MODEL, AvaSupervisorError, hasImportantGap, hasMeaningfulAnswer, initialMemory, MAX_AVA_TURNS, supervise } from "../src/lib/ava-supervisor";
+import { retainUnassessed, spokenChoices, ordinarySpeech, acceptSpoken, AVA_MODEL, AvaSupervisorError, hasImportantGap, hasMeaningfulAnswer, initialMemory, MAX_AVA_TURNS, supervise } from "../src/lib/ava-supervisor";
 
 const env = {
   IMPRINT_AVA_QA: "1", IMPRINT_ENABLE_CLIENT_AI: "1", IMPRINT_SEMANTIC_PROVIDER_CLEARED: "1",
@@ -849,4 +849,52 @@ test("a short spoken question must still be open after assessment",()=>{
   row.status="contradiction";
   assert.deepEqual(spokenChoices(m),[]);
   assert.equal(acceptSpoken(m,options[1]),false);
+});
+
+test("only a continuing native turn may omit optional strategy and trim excess suggestions", async t=>{
+  const {reply,calls}=gateway(t);
+  const data={updates:[update("brand",brand)],strategy:undefined,questions:Array(6).fill(audience)};
+  reply(data);
+  const m=await supervise(initialMemory(),brand,"voice",false,undefined,false,false,true);
+  assert.equal(m.turns.length,1);
+  assert.equal(m.question,audience.question);
+  assert.equal(m.coverage.find(c=>c.field==="brand")?.status,"confirmed");
+  assert.equal(m.dna,null);
+  reply(data);
+  await assert.rejects(supervise(initialMemory(),brand,"write"),fault("invalid_assessment"));
+  assert.equal(calls.length,2);
+});
+
+test("a paid but malformed assessment cannot erase a verified exchange or create evidence",async t=>{
+  const {reply,calls}=gateway(t);
+  const memory=initialMemory();
+  const question=spokenChoices(memory)[0].question;
+  for (const [content,reason] of [["{","invalid_json"],['{"updates":[],"strategy":[]}',"questions"],
+      ['{"updates":{},"questions":[],"strategy":[]}',"updates"],
+      ['{"updates":[],"questions":[],"strategy":42}',"strategy"]]) {
+    reply({},{choices:[{finish_reason:"stop",message:{content}}]});
+    await assert.rejects(supervise(memory,brand,"voice",false,undefined,false,false,true),e=>{
+      assert.ok(e instanceof AvaSupervisorError);
+      assert.equal(e.usage?.formatIssue,reason);
+      const next=retainUnassessed(memory,brand,question,e);
+      assert.ok(next);
+      assert.equal(next.turns[0].answer,brand);
+      assert.equal(next.turns[0].reviewRequired,true);
+      assert.deepEqual(next.turns[0].assessment,[]);
+      assert.deepEqual(next.coverage,memory.coverage);
+      assert.equal(next.usage.length,1);
+      assert.equal(next.usage[0].costUSD,.001);
+      assert.equal(next.dna,null);
+      assert.equal(next.question,question);
+      assert.equal(retainUnassessed(next,brand,spokenChoices(next)[0].question,e),undefined);
+      for (const unsafe of ["Skip.","Actually, I meant Lagos.","Stop.","That's private."])
+        assert.equal(retainUnassessed(memory,unsafe,question,e),undefined);
+      assert.equal(retainUnassessed(memory,brand,"What is your home address?",e),undefined);
+      assert.equal(retainUnassessed(memory,brand,question,new AvaSupervisorError("unsupported_evidence",e.usage)),undefined);
+      assert.equal(retainUnassessed(memory,brand,question,new AvaSupervisorError("invalid_assessment",{...e.usage!,costUSD:null})),undefined);
+      return true;
+    });
+  }
+  assert.equal(calls.length,4);
+  assert.equal(memory.turns.length,0);
 });

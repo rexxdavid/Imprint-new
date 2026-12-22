@@ -147,6 +147,7 @@ export function reportText(report: AvaReport) {
   lines.push("", "TRANSCRIPT");
   for(const t of m.turns){
     lines.push("", "#"+t.id+"  ·  "+t.mode+"  "+(t.timestamp??""),"Ava  ·  "+t.question,"Founder  ·  "+t.answer);
+    if(t.reviewRequired)lines.push("Transcript only · No assessment. Review this answer before using it in the brief.");
     if(report.spoken[t.id])lines.push("Spoken reply  ·  "+report.spoken[t.id]);
   }
   if(!m.done && m.question)lines.push("Next question  ·  "+m.question);

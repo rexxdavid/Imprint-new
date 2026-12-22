@@ -17,12 +17,13 @@ const MAX_OUTPUT = 384;
 export type RealtimeInput = {
   audio: AsyncIterable<Uint8Array> | Uint8Array;
   binding?: { session: string; revision: number };
+  endAfterReply?:boolean;
   direct?: { questions: readonly string[]; allow: (transcript:string)=>boolean };
   signal: AbortSignal;
   // Only the server can supply opted-in spelling context. Never ingest it from a voice request.
   recognitionTerms?: readonly string[];
   beforeTransfer?: () => Promise<void>;
-  supervise: (transcript: string) => Promise<string>;
+  supervise: (transcript: string, direct?:boolean) => Promise<string>;
   onAudio: (base64: string) => void;
   onText?: (delta: string) => void;
   onDelivered?: () => Promise<void>;
@@ -69,6 +70,7 @@ type Binding = { session: string; revision: number };
 type Channel = Binding & {
   socket: Socket; model:string; provider:"Azure"|null; key:string; expires:number;
   timer:ReturnType<typeof setTimeout>;
+  route:Promise<boolean>; stop:AbortController;
 };
 const channels = new Map<string,Channel>();
 export function closeConversation(session:string) {
@@ -76,6 +78,7 @@ export function closeConversation(session:string) {
   if (!ch) return;
   channels.delete(session);
   clearTimeout(ch.timer);
+  ch.stop.abort();
   ch.socket.onmessage=ch.socket.onclose=ch.socket.onerror=null;
   try { ch.socket.close(); } catch { /* already closed */ }
 }
@@ -85,7 +88,11 @@ function hold(socket:Socket, binding:Binding, model:string, provider:"Azure"|nul
   closeConversation(session);
   const expire=()=>{ if(channels.get(session)?.socket===socket) closeConversation(session); };
   const timer=setTimeout(expire,45_000);
-  const channel: Channel={socket,session,revision:revision+1,model,provider,key,timer,expires:Date.now()+45_000};
+  // Verify the next turn's content-free transcription catalogue during
+  // playback. It can be consumed once by this same consenting revision.
+  const stop=new AbortController();
+  const route=transcriptionRoute(key,stop.signal).then(result=>result.verified,()=>false);
+  const channel: Channel={socket,session,revision:revision+1,model,provider,key,timer,route,stop,expires:Date.now()+45_000};
   channels.set(session,channel);
   socket.onclose=socket.onerror=expire;
   socket.onmessage=({data})=>{
@@ -93,7 +100,10 @@ function hold(socket:Socket, binding:Binding, model:string, provider:"Azure"|nul
       check(typeof data==="string" && data.length<65_536);
       const item=object(JSON.parse(data));
       // Ignore only informational messages while no turn is reserved.
-      if (!["rate_limits.updated","openrouter.keepalive"].includes(String(item.type))) expire();
+      for (const reported of [item.provider,item.provider_slug]) speechProvider(reported);
+      if (!["rate_limits.updated","openrouter.keepalive","openrouter.usage","openrouter.usage.updated",
+          "response.output_audio.done","response.output_audio_transcript.done","response.content_part.done",
+          "response.output_item.done","conversation.item.done"].includes(String(item.type))) expire();
     } catch { expire(); }
   };
 }
@@ -360,7 +370,7 @@ type InterruptedSpeech = {
   firstAudioMs?: number; audioReceived: boolean; finalTranscript: boolean; latencyMs: number;
   requestedProvider: "azure"; upstreamProvider: "Azure" | null;
   reservedUsd: number;
-  capturedMs?: number;
+  capturedMs?: number; sessionReadyMs?:number; reusedSocket?:boolean; firstPacketMs?:number; directSpeech?:boolean;
 } & Partial<ReturnType<typeof measure>>;
 
 // Some relays put the final spoken transcript only on the completed item.
@@ -435,12 +445,13 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
       finished = true;
       clearTimeout(timer);
       stopped.abort();
+      prior?.stop.abort();
       wav.fill(0);
       turn.signal.removeEventListener("abort", abort);
       queued.length=0;
       // Rotate before expanding conversation history can consume a turn's cap.
       if (typeof outcome!=="string" && outcome.usage.matchedScript && turn.binding &&
-          !disconnected && !turn.signal.aborted && channels.size<12 && outcome.usage.inputTokens+outcome.usage.outputTokens<=740) {
+          !turn.endAfterReply && !disconnected && !turn.signal.aborted && channels.size<12 && outcome.usage.inputTokens+outcome.usage.outputTokens<=740) {
         hold(socket,turn.binding,model,upstreamProvider,key);
       } else try { socket.close(); } catch { /* preserve the sanitized result */ }
       if (typeof outcome !== "string") return resolve(outcome);
@@ -449,7 +460,7 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
         capturedMs: Math.round(inputBytes * 1000 / SECOND),
         provider: "openrouter", model: MODEL, voice: VOICE, transport: "realtime-alpha",
         requestedProvider: SPEECH_PROVIDER, upstreamProvider, incomplete: true,
-        phase, reason: terminal || outcome, transcriptMs, firstAudioMs,
+        phase, reason: terminal || outcome, transcriptMs, firstAudioMs, firstPacketMs, sessionReadyMs, reusedSocket:!!prior, directSpeech:!!direct,
         audioReceived: outputBytes > 0, finalTranscript: !!reply, latencyMs: Math.max(0,Date.now()-start),
         ...asr, ...finalUsage, reservedUsd: finalUsage ? 0 : .06,
       });
@@ -462,8 +473,8 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
     // This authenticated, content-free GET can run during the socket handshake.
     // No audio or spelling hints leave until BOTH checks and consent pass.
     // Observe rejection immediately, including a disconnect before session.updated.
-    const routeReady = opening ? Promise.resolve() : transcriptionRoute(key, AbortSignal.any([turn.signal, stopped.signal]))
-      .then(route => route.verified, () => false)
+    const routeReady = opening ? Promise.resolve() : (prior?.route ??
+      transcriptionRoute(key, AbortSignal.any([turn.signal, stopped.signal])).then(route => route.verified, () => false))
       .then(verified => { if (!verified) finish("realtime_transcription_catalog"); });
     async function upload() {
       await routeReady;
@@ -528,7 +539,7 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
       if (!direct) phase = "review";
       try {
         safeInput=!!direct?.allow(transcript);
-        const pending = turn.supervise(transcript);
+        const pending = turn.supervise(transcript,safeInput);
         if (safeInput) {
           review=pending.then(()=>{},()=>finish("realtime_supervision"));
         } else {
