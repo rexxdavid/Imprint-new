@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { realtimeTurn, type RealtimeInput } from "../src/lib/ava-realtime";
+import { realtimeOpening, realtimeTurn, type RealtimeInput } from "../src/lib/ava-realtime";
 
 const answer = "Morrow Skin is still pre-launch.";
 const line = "Which part of your routine did you want to change?";
@@ -110,6 +110,31 @@ function fixture(t: TestContext) {
   }
   return { start, open, sent, emit, commit, respond, speak, audio, text, posted, keyterms, reviews, controller,
     closed: () => closed, connected: () => !!socket, disconnect: () => socket.close() };
+}
+
+for (const matches of [true, false]) {
+  test("Marin introduction has no user item and releases only matched audio, match=" + matches, async t => {
+    const f = fixture(t);
+    let checks = 0;
+    const result = realtimeOpening(line, f.controller.signal, async () => { checks++; });
+    f.emit({ type: "session.updated", session: f.open() });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(f.sent().map(item => item.type), ["session.update", "response.create"]);
+    assert.equal(checks, 1);
+    assert.equal(f.posted.length, 0);
+    assert.equal(f.reviews.length, 0);
+    f.emit({ type: "response.created", response: { id: "r1" } });
+    f.speak(matches ? line : "An unrelated question");
+    const complete = structuredClone(done);
+    const input = complete.response.usage.input_token_details;
+    input.audio_tokens = input.cached_tokens_details.audio_tokens = 0;
+    f.emit(complete);
+    const r = await result;
+    assert.equal(r.usage.matchedScript, matches);
+    assert.equal(r.usage.transcriptionModel, undefined);
+    assert.equal(r.pcm, matches ? audioDelta.delta : "");
+    assert.equal(r.transcript, "");
+  });
 }
 
 test("native audio remains in the supervised turn, with a measured Marin response", async t => {

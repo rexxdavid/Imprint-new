@@ -9,7 +9,7 @@ import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
 import { AVA_AUDIO_SCOPE, audioGranted, avaJobs as jobs, fictional, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
 import { initialMemory, supervise, hasImportantGap, hasMeaningfulAnswer, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
-import { realtimeTurn } from "./ava-realtime";
+import { realtimeOpening, realtimeTurn } from "./ava-realtime";
 import { readSpellingHeader } from "./ava-spelling";
 
 // Locks are only held for local checks and receipts. Never hold a connection across inference.
@@ -35,6 +35,9 @@ const voiceAvailable = () => qaEnabled() && cleared();
 export const consented = ({owner,row}: Snapshot) => owner.semantic_consent &&
   owner.semantic_consent_revision === row.consent_revision;
 const voiceConsented = (s: Snapshot) => consented(s) && audioGranted(s.row.audio, s.row.audit);
+// A controlled microphone check gets one opening and two spoken answers.
+// Failed attempts also occupy slots. Ordinary discovery keeps its own limits.
+const micCheck = (s: Snapshot) => /^E441 fictional microphone [a-f0-9-]+$/i.test(s.owner.link_label ?? "");
 const effectiveMode = (s: Snapshot) => voiceConsented(s) && voiceAvailable() ? s.row.mode : "write";
 // Preparing materials takes no interview time. A null expiry permits intake,
 // but it never authorizes an answer until the session clock starts.
@@ -62,7 +65,7 @@ export async function state(s: Snapshot) {
   const {owner,row} = s;
   const semantic = consented(s);
   const receipts = await store.receiptsFor(owner.id);
-  return { revision:row.revision, mode:effectiveMode(s),
+  return { revision:row.revision, mode:effectiveMode(s), voiceCheck:micCheck(s),
     semantic, audio:voiceConsented(s), voiceAvailable:voiceAvailable(), busy:row.busy, memory:row.memory,
     spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
 }
@@ -114,13 +117,20 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
     if (row.revision !== body.revision || row.busy) return bad(row.busy ? "busy" : "stale_revision");
     if (row.memory.done) return bad("session_closed");
     const finish = body.action === "finish";
+    const intro = body.action === "opening";
+    if (intro && (!voice || row.memory.turns.length || row.attempts || !row.memory.question)) return bad("opening_closed");
+    if (micCheck(s)) {
+      const records = await store.receiptsFor(owner.id);
+      if (!voice || row.voice_attempts >= 3 || (!intro &&
+          (records[0]?.mode !== "opening" || records.some(r => r.outcome !== "complete")))) return bad("spend_limit",429);
+    }
     if (!row.expires_at) return bad("session_not_started");
     if (finish && !row.memory.turns.length) return bad("answer_required",400);
     if (!finish && effectiveMode(s) !== (voice ? "voice" : "write")) return bad("switch_mode");
     const hardEnd = hardDeadline(row);
     if (!finish && submittedAt >= hardEnd) return bad("time_limit");
     if (row.lease) await store.endReceipt(owner.id,row.lease,"interrupted");
-    if (!await store.beginReceipt(owner.id,id,row.revision,voice?"voice":finish?"finish":"write")) return bad("duplicate");
+    if (!await store.beginReceipt(owner.id,id,row.revision,intro?"opening":voice?"voice":finish?"finish":"write")) return bad("duplicate");
     // Attempts include failed and disconnected calls. The last slot is only for a summary.
     if (row.attempts >= (finish ? 21 : 20) || (voice && row.voice_attempts>=12) ||
         !await allow("ava:visitor:"+visitor.id,64,day) || !await allow("ava:all",64,day) ||
@@ -263,6 +273,38 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       if (bytes.length > 8192) return bad("too_large",413);
       if (body.action==="mode" || body.action==="consent" || body.action==="begin") {
         return json({state:await preferences(token,body)});
+      }
+      if (body.action === "opening") {
+        if (Object.keys(body).some(k => !["action","revision","id"].includes(k))) return bad("invalid_opening",400);
+        const {attempt:a,memory,hardEnd} = await reserve(token,body,true,visitor,submittedAt);
+        const cancel = new AbortController();
+        const signal = AbortSignal.any([request.signal,cancel.signal,AbortSignal.timeout(75000)]);
+        jobs.set(a.session,cancel);
+        const usage:unknown[] = [];
+        try {
+          const prefix = "Welcome to IMPRINT. I’m Ava, your brand strategist. ";
+          const script = memory.question.startsWith(prefix) ? memory.question : prefix + memory.question;
+          const gate = async () => {
+            const fresh = await recheck(a);
+            signal.throwIfAborted();
+            if (effectiveMode(fresh) !== "voice" || Date.now() >= hardEnd) return bad("opening_closed");
+          };
+          await gate();
+          const result = await realtimeOpening(script,signal,gate);
+          usage.push(result.usage);
+          await gate();
+          if (!result.usage.matchedScript || !result.pcm) return bad("speech_drift",502);
+          const saved = await settle(a,usage,"complete",memory,result.reply);
+          if (!saved) return bad("opening_closed");
+          return json({state:saved,pcm:result.pcm});
+        } catch (error) {
+          const problem = sanitized(error);
+          await settle(a,usage,problem.code).catch(()=>undefined);
+          throw problem;
+        } finally {
+          cancel.abort();
+          if (jobs.get(a.session)===cancel) jobs.delete(a.session);
+        }
       }
       if (body.action==="finish") {
         if (body.text && body.text!=="") return bad("finish_separately",400);
