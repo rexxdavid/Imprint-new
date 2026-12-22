@@ -289,7 +289,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       await row.waitFor();
       check(brand + ' displays a finished Ava draft in the interview list',
         await row.count() === 1 && !/not started/i.test(await row.innerText()));
-      const briefScore = await row.getByTestId('ava-brief-score').innerText();
+      const briefScore = await row.getByTestId('ava-brief-score').textContent();
       step = 'open studio report ' + brand;
       const [detail] = await Promise.all([
         screen.waitForResponse(res => new URL(res.url()).origin === origin &&
@@ -306,7 +306,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       const detailScore = await root.getByTestId('ava-brief-score').innerText();
       check(brand + ' has the same evidence-based score in the list and detail', /^\d{1,3}\/100$/.test(detailScore) &&
         briefScore.endsWith('· ' + detailScore) && (brand !== 'Harbour Oats' || detailScore === '100/100') &&
-        (await root.getByTestId('ava-readiness').innerText()).includes('How the score works'));
+        (await root.getByTestId('ava-readiness').textContent()).includes('How the score works'));
       await section('dna').waitFor();
       return detail.url();
     };
@@ -950,7 +950,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await page.reload({waitUntil:'domcontentloaded'});
     await ui('voice-problem').waitFor();
     check('Interrupted audio keeps the saved prompt without a success claim, retry or recording',
-      (await ui('saved-reply').innerText()).includes(fallback) && await ui('status').innerText() === 'Voice paused' &&
+      (await ui('saved-reply').innerText()).includes(fallback) && await ui('status').textContent() === 'Voice paused' &&
       !/check complete|both voice answers/i.test(await ui('consultation').innerText()) &&
       await noCapture() && !await ui('mic').count() && continuationUploads === 1);
     await continuation.close();
