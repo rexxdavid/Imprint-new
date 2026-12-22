@@ -871,6 +871,7 @@ for (const mode of ["split","one","abort","bad-id"]) {
     event("speech_started","first");
     event("speech_stopped","first",mode==="one"?3460:1540);
     event("committed","first");
+    event("committed","first"); // duplicate before response.created
     if (mode!=="one") {
       await new Promise<void>(r=>setImmediate(r));
       assert.deepEqual(state,["started"]);
@@ -899,8 +900,10 @@ for (const mode of ["split","one","abort","bad-id"]) {
     assert.equal(f.sent().filter(k=>k.type==="response.create").length,1);
     assert.equal(f.sent().filter(k=>k.type==="input_audio_buffer.clear").length,1);
     f.emit({type:"response.created",response:{id:"r1"}});
+    event("committed",mode==="one"?"first":"second");
     f.speak(); f.emit(done);
     assert.equal((await result).reply,line);
+    assert.equal(f.sent().filter(k=>k.type==="response.create").length,1);
     assert.equal(f.reviews.length,1);
   });
 }

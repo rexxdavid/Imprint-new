@@ -90,15 +90,19 @@ export function closeConversation(session:string) {
 
 // Only bounded categories in QA diagnostics. Never log provider frames, names,
 // identifiers, audio or credential values. No extra connections for diagnostics.
-function traceVoice(category:string) {
+function traceVoice(category:string, since?:number, code?:number) {
   if (process.env.IMPRINT_REQUIRE_DATABASE==="1" && !process.env.IMPRINT_AVA_CLIENT &&
       !process.env.IMPRINT_AVA_CLIENT_KEY && !process.env.GITHUB_ACTIONS &&
       process.env.IMPRINT_OPENROUTER_RETENTION==="approved_safety_retention")
-    console.info("ava_voice",category);
+    console.info("ava_voice",category,{pid:process.pid,
+      ...(since===undefined ? {} : {elapsedMs:Math.max(0,Date.now()-since)}),
+      ...(typeof code==="number" && Number.isInteger(code) && code>=1000 && code<=4999 ? {closeCode:code} : {})});
 }
 
 function hold(socket:Socket, binding:Binding, model:string, provider:"Azure"|null, key:string) {
   const {session,revision}=binding;
+  const heldAt=Date.now();
+  traceVoice("held");
   closeConversation(session);
   const expire=()=>{ if(channels.get(session)?.socket===socket) closeConversation(session); };
   const timer=setTimeout(()=>{traceVoice("idle_timeout");expire();},45_000);
@@ -108,8 +112,8 @@ function hold(socket:Socket, binding:Binding, model:string, provider:"Azure"|nul
   const route=transcriptionRoute(key,stop.signal).then(result=>result.verified,()=>false);
   const channel: Channel={socket,session,streaming:binding.streaming,revision:revision+1,model,provider,key,timer,route,stop,expires:Date.now()+45_000};
   channels.set(session,channel);
-  socket.onclose=()=>{traceVoice("idle_close");expire();};
-  socket.onerror=()=>{traceVoice("idle_error");expire();};
+  socket.onclose=e=>{traceVoice("idle_close",heldAt,e?.code);expire();};
+  socket.onerror=()=>{traceVoice("idle_error",heldAt);expire();};
   socket.onmessage=({data})=>{
     try {
       check(typeof data==="string" && data.length<65_536);
@@ -119,7 +123,7 @@ function hold(socket:Socket, binding:Binding, model:string, provider:"Azure"|nul
       if (!["rate_limits.updated","openrouter.keepalive","openrouter.usage","openrouter.usage.updated",
           "response.output_audio.done","response.output_audio_transcript.done","response.content_part.done",
           "response.output_item.done","conversation.item.done"].includes(String(item.type))) {
-        traceVoice("unexpected_idle_event"); expire();
+        traceVoice("unexpected_idle_event",heldAt); expire();
       }
     } catch { traceVoice("invalid_idle_frame"); expire(); }
   };
@@ -138,6 +142,7 @@ function resume(binding:Binding|undefined,key:string) {
   }
   channels.delete(binding.session);
   clearTimeout(ch.timer);
+  traceVoice("resumed",ch.expires-45_000);
   return ch;
 }
 
@@ -464,6 +469,7 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
     // A cold connection can deliver a backlog in one burst. If microphone
     // samples already extend well past the provider's first speech boundary,
     // give it one short chance to report a second item in this SAME lease.
+    const acceptedCommits=new Set<string>();
     let priorItem="", joinCandidate=false, boundaryTimer:ReturnType<typeof setTimeout>|undefined;
     let continueCommit:(()=>void)|undefined;
     function hasTrailingVoice(end:unknown) {
@@ -695,10 +701,14 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
           check(streaming && !!vadItem && speechStoppedMs!==undefined);
           return;
         case "input_audio_buffer.committed":
+          // Consume a confirmed item once, even if its acknowledgement is
+          // repeated before response.created. Unrelated IDs still fail closed.
+          if (streaming && typeof event.item_id==="string" && acceptedCommits.has(event.item_id)) return;
           check(phase === "commit");
           content(event.item_id, 200);
           if (streaming) {
             check(event.item_id===vadItem && !continueCommit);
+            acceptedCommits.add(vadItem);
             if (joinCandidate) {
               // Nothing has been bought, cleared or transcribed yet. Keep the
               // one input buffer intact until the provider identifies a split.
@@ -813,7 +823,7 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
       }
     }
     turn.signal.addEventListener("abort", abort, { once: true });
-    socket.onclose = () => { disconnected=true; if (!direct || phase!=="review" || !responseId) finish("realtime_disconnected"); };
+    socket.onclose = e => { if (!finished) traceVoice("active_close/"+phase,start,e?.code); disconnected=true; if (!direct || phase!=="review" || !responseId) finish("realtime_disconnected"); };
     socket.onerror = () => finish("realtime_connection");
     socket.onmessage = ({ data }) => {
       try {
