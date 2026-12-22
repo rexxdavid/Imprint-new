@@ -1,6 +1,7 @@
 import * as store from "./ava-store";
 import { studioSummary, type AvaReport } from "./ava-report";
-import { fictional, appendAva, avaJobs, hasAvaLabel, onlyMaterialFiles } from "./ava-gate";
+import { approvedClientRuntime } from "./ava-runtime";
+import { eligible, clientCode, clientProjection, clientIdentity, clientBudget, fictional, appendAva, avaJobs, hasAvaLabel, onlyMaterialFiles } from "./ava-gate";
 import { initialMemory } from "./ava-supervisor";
 import { continuationRecord } from "./continuation";
 import { readInterviewState, pendingFor, consumeInterviewQuestion, saveLiveInterviewProposal, evidenceHash, discoveryHandover } from "./interview-state";
@@ -41,7 +42,7 @@ type SessionRow = {
   updated_at: string;
   completed_at: string | null;
   resolved: unknown;
-  link_label: string | null;
+  link_label: string | null; live_ava?: boolean;
   repeat_of_session_id?: string | null;
 };
 
@@ -60,7 +61,7 @@ function asJson<T>(value: unknown, fallback: T): T {
 }
 
 function semanticAllowed(row: SessionRow): boolean {
-  return process.env.IMPRINT_REALTIME_SEMANTIC === "1" && process.env.IMPRINT_ENABLE_CLIENT_AI === "1" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1" && row.semantic_consent === true;
+  return !row.live_ava && !process.env.IMPRINT_AVA_CLIENT && process.env.IMPRINT_REALTIME_SEMANTIC === "1" && process.env.IMPRINT_ENABLE_CLIENT_AI === "1" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1" && row.semantic_consent === true;
 }
 
 function modeOf(value: string): Mode {
@@ -70,7 +71,7 @@ function modeOf(value: string): Mode {
 async function loadRow(token: string, lock = false): Promise<SessionRow | null> {
   if (!token) return null;
   const rows = await sql<SessionRow>(
-    `select s.*, l.label as link_label, l.repeat_of_session_id from sessions s left join links l on l.id = s.link_id where s.resume_token_hash = $1` +
+    `select s.*, l.label as link_label, ${clientProjection}, l.repeat_of_session_id from sessions s left join links l on l.id = s.link_id where s.resume_token_hash = $1` +
       (lock ? " for update of s" : ""),
     [sha256(token)],
   );
@@ -82,6 +83,7 @@ export class AvaExclusiveSession extends Error {}
 // Caller holds the sessions row lock. Protect an existing consultation even
 // during a provider shutdown. Never convert a historical interview or a repeat.
 async function exclusiveAva(row: SessionRow) {
+  if (clientIdentity(row)) return true;
   if (!hasAvaLabel(row.link_label) || row.repeat_of_session_id) return false;
   const [flags] = await sql<{ enrolled: boolean; fresh: boolean }>(
     `select exists(select 1 from discovery_assessment_groups where session_id=$1 and ${store.stateKey}) as enrolled, ` +
@@ -158,12 +160,12 @@ function present(row: SessionRow, answers: SavedAnswer[], files: FileMeta[], der
   return {
     id: row.id,
     interviewRevision,
-    semanticAvailable: process.env.IMPRINT_REALTIME_SEMANTIC === "1" && process.env.IMPRINT_ENABLE_CLIENT_AI === "1" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1",
-    ...(fictional(row) && row.phase === "status" && !answers.length && !files.length ? { avaAvailable: true } : {}),
+    semanticAvailable: !row.live_ava && !process.env.IMPRINT_AVA_CLIENT && process.env.IMPRINT_REALTIME_SEMANTIC === "1" && process.env.IMPRINT_ENABLE_CLIENT_AI === "1" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1",
+    ...(eligible(row) && row.phase === "status" && !answers.length && !files.length ? { avaAvailable: true } : {}),
     semanticConsent: row.semantic_consent === true,
     phase,
     mode: modeOf(row.mode),
-    followupEnabled: process.env.IMPRINT_ENABLE_FOLLOWUP === "1",
+    followupEnabled: !row.live_ava && !process.env.IMPRINT_AVA_CLIENT && process.env.IMPRINT_ENABLE_FOLLOWUP === "1",
     respondentName: row.respondent_name,
     respondentEmail: row.respondent_email,
     identity: row.identity_notes,
@@ -230,7 +232,11 @@ export async function createSession(input: { name: string; email: string; mode: 
   const id = randomUUID();
   let linkId: string | null = null;
   if (input.linkCode) {
-    const links = await sql<{ id: string }>("select id from links where code = $1", [input.linkCode.slice(0, 40)]);
+    const live = clientCode.test(input.linkCode);
+    if (input.linkCode.length > 40 || (live && !approvedClientRuntime())) throw new InvitationUnavailable();
+    const links = await sql<{ id: string }>("select id from links where code = $1" +
+      (live ? " and repeat_of_session_id is null and claimed_at is null" : ""), [input.linkCode]);
+    if (live && links.length && !await clientBudget(32)) throw new InvitationUnavailable();
     linkId = links[0]?.id ?? null;
     if (!linkId) throw new InvitationUnavailable();
   }
@@ -261,7 +267,7 @@ export async function getSession(token: string) {
   const files = await fileMeta(row.id);
   // The participant gets notes via the consultation. Private original files
   // remain listed only in the authorized consultant's existing attachment view.
-  const privateMaterials = files.length && fictional(row) && await onlyMaterialFiles(row.id);
+  const privateMaterials = files.length && (clientIdentity(row) || fictional(row)) && await onlyMaterialFiles(row.id);
   return present(row, answers, privateMaterials ? [] : files, derived,revision);
 }
 
@@ -478,7 +484,12 @@ const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 export async function createLink(label: string) {
   const id = randomUUID();
   let code = "";
-  for (let i = 0; i < 8; i++) code += CODE_ALPHABET[randomBytes(1)[0] % CODE_ALPHABET.length];
+  if (process.env.IMPRINT_AVA_CLIENT) {
+    if (!approvedClientRuntime() || !await clientBudget(32)) throw new Error("Client AI unavailable");
+    code = "ava1" + randomBytes(16).toString("hex");
+  } else {
+    for (let i = 0; i < 8; i++) code += CODE_ALPHABET[randomBytes(1)[0] % CODE_ALPHABET.length];
+  }
   await sql("insert into links (id, code, label) values ($1, $2, $3)", [id, code, label.slice(0, 120)]);
   return { id, code, label: label.slice(0, 120), path: `/i/${code}` };
 }
@@ -497,14 +508,14 @@ export async function listSessions() {
     completed_at: string | null;
     phase: string;
     resolved: unknown;
-    link_label: string | null;
+    link_label: string | null; live_ava?: boolean;
     repeat_of_session_id: string | null;
   }>(
-    `select l.repeat_of_session_id, s.id, s.respondent_name, s.respondent_email, s.started_at, s.updated_at, s.completed_at, s.phase, s.resolved, l.label as link_label
+    `select l.repeat_of_session_id, s.id, s.respondent_name, s.respondent_email, s.started_at, s.updated_at, s.completed_at, s.phase, s.resolved, l.label as link_label, ${clientProjection}
      from sessions s left join links l on l.id = s.link_id order by s.started_at desc limit 200`,
   );
   // Only eligible Ava rows get a summary. Keep all quotes and answers out of the index.
-  const ids = rows.filter(fictional).map(row=>row.id);
+  const ids = rows.filter(row => clientIdentity(row) || fictional(row)).map(row=>row.id);
   const reports = ids.length ? await sql<{
     id:string; outline:Parameters<typeof studioSummary>[0];
   }>(`select session_id as id, jsonb_build_object(
@@ -539,7 +550,7 @@ export async function listSessions() {
 
 export async function adminSession(id: string) {
   const rows = await sql<SessionRow>(
-    `select s.*, l.label as link_label, l.repeat_of_session_id from sessions s left join links l on l.id = s.link_id where s.id = $1`,
+    `select s.*, l.label as link_label, ${clientProjection}, l.repeat_of_session_id from sessions s left join links l on l.id = s.link_id where s.id = $1`,
     [id],
   );
   const row = rows[0];
@@ -674,6 +685,7 @@ export async function setSemanticConsent(token:string, consent:boolean, source:"
   return transaction(async () => {
     const row = await loadRow(token, true);
     if(!row)return null;
+    if (consent && source === "legacy" && (process.env.IMPRINT_AVA_CLIENT || row.live_ava)) return null;
     if(consent && !(process.env.IMPRINT_REALTIME_SEMANTIC==="1"&&process.env.IMPRINT_ENABLE_CLIENT_AI==="1"&&process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1"))return null;
     await sql(`with changed as (
     update sessions set semantic_consent=$2,semantic_consent_revision=semantic_consent_revision+1,updated_at=now()

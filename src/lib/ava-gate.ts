@@ -1,12 +1,13 @@
 import * as store from "./ava-store";
 import { reportText, type AvaReport } from "./ava-report";
-import { approvedQaRuntime } from "./ava-runtime";
+import { approvedQaRuntime, approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { resolveDatabaseConfig } from "./database-config.mjs";
 import { sql } from "./db";
 import { materialExtension, validMaterialBytes, type AvaMaterials } from "./ava-materials";
 
 export type Identity = {
   id: string; link_label: string | null; respondent_name: string; respondent_email: string;
+  live_ava?: boolean;
   repeat_of_session_id?: string | null;
 };
 
@@ -26,7 +27,22 @@ export function audioGranted(audio: boolean, audit: unknown): boolean {
 
 export const hasAvaLabel = (value: string | null) => label.test(value ?? "");
 
+// Marker comes from the stored code only. Labels, participant data and old repeat links
+// do not grant eligibility. Reading the invitation must never claim it.
+export const clientCode = /^ava1[0-9a-f]{32}$/;
+export const clientProjection = "(l.code ~ '^ava1[0-9a-f]{32}$' and l.repeat_of_session_id is null) as live_ava";
+export function clientIdentity(row: Identity) {
+  return row.live_ava === true && !row.repeat_of_session_id;
+}
+export function eligible(row: Identity) {
+  return clientIdentity(row) ? approvedClientRuntime() : fictional(row);
+}
+
 export async function isAvaInvitation(code: string): Promise<boolean> {
+  if (clientCode.test(code)) {
+    if (!approvedClientRuntime()) return false;
+    return (await sql("select 1 from links where code=$1 and repeat_of_session_id is null limit 1", [code])).length === 1;
+  }
   if (!qaEnabled() || !/^[a-zA-Z0-9]{8}$/.test(code)) return false;
   const rows = await sql("select 1 from links where code=$1 and label ~* $2 and repeat_of_session_id is null limit 1",
     [code, label.source]);
@@ -87,7 +103,7 @@ export async function storedMaterial(sessionId: string, index: number, materials
 }
 
 export async function avaReport(row: Identity) {
-  if (!fictional(row)) return null;
+  if (!clientIdentity(row) && !fictional(row)) return null;
   const [report] = await sql<Omit<AvaReport, "receipts" | "approval">>(`select
     payload->'memory' as memory, payload->'spoken' as spoken, payload->'audit' as audit,
     (payload->>'attempts')::int as attempts, (payload->>'voice_attempts')::int as voice_attempts,
@@ -95,7 +111,7 @@ export async function avaReport(row: Identity) {
     from discovery_assessment_groups where session_id=$1 and ${store.stateKey}`,[row.id]);
   if (!report) return null;
   const receipts = await store.receiptsFor(row.id);
-  return { ...report, receipts, simulated: process.env.IMPRINT_ACCEPTANCE_SYNTHETIC === "1", approval: "Fictional QA only · consultant review required" };
+  return { ...report, receipts, simulated: process.env.IMPRINT_ACCEPTANCE_SYNTHETIC === "1", approval: clientIdentity(row) ? "Client interview · consultant review required" : "Fictional QA only · consultant review required" };
 }
 
 export async function appendAva(row: Identity, record: Record<string, unknown>) {
@@ -103,4 +119,33 @@ export async function appendAva(row: Identity, record: Record<string, unknown>) 
   if (!report) return "";
   record.ava_consultation = report;
   return reportText(report);
+}
+
+export function withinClientLimit(data: unknown, required: number) {
+  const d = data as Record<string,unknown> | null;
+  return Number.isFinite(required) && required > 0 && d?.limit === 10 &&
+    d.limit_reset === null && d.is_management_key === false &&
+    typeof d.limit_remaining === "number" && d.limit_remaining >= required && d.limit_remaining <= 10 &&
+    typeof d.usage === "number" && d.usage >= 0 && d.usage + required <= 10;
+}
+
+// The dedicated provider key enforces the non-resetting ceiling, including deleted sessions.
+// Hold space for every concurrent live reservation before transferring any client content.
+export async function clientBudget(extra = 0) {
+  if (qaEnabled()) return true;
+  const key = avaProviderKey("text");
+  if (!key || !approvedClientRuntime()) return false;
+  try {
+    const response = await fetch("https://openrouter.ai/api/v1/key", {
+      headers: { Authorization: "Bearer " + key }, redirect: "error", cache: "no-store",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return false;
+    const { data } = await response.json();
+    const [row] = await sql<{ cents: number }>(`select coalesce(sum(case payload->>'mode'
+      when 'opening' then 6 when 'voice' then 16 else 10 end),0)::int as cents
+      from discovery_assessment_groups where evidence_key like 'ava:v1:receipt:%'
+      and group_no=2 and payload->>'outcome'='reserved'`);
+    return withinClientLimit(data,(row.cents + extra)/100);
+  } catch { return false; }
 }

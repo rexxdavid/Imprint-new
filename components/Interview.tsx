@@ -206,7 +206,7 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
     setBusy(true);
     setHomeNote("");
     try {
-      const identity = avaInvitation
+      const identity = avaInvitation && linkCode?.length === 8
         ? { name: "Fictional Founder", email: "ava-" + crypto.randomUUID() + "@example.invalid" }
         : { name, email };
       const data = await api("", "/api/sessions", "POST", { ...identity, mode, linkCode });
