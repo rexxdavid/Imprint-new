@@ -104,8 +104,8 @@ globalThis.fetch = async (resource, init) => {
     return Response.json({model:request.model,provider:'OpenAI',usage:{prompt_tokens:46,completion_tokens:31,cost:0.001},
       choices:[{finish_reason:'stop',message:{content}}]});
   }
-  // One coherent answer with the core evidence already present. Submit a
-  // lower-priority question as well so the application must decide to wrap.
+  // One coherent answer addresses every relevant area, including the choice
+  // to keep the existing name. The extra question tests the stopping rule.
   if (answer.startsWith('Harbour Oats is our breakfast stall')) {
     appendFileSync('/tmp/e441-provider-calls.log','rich-answer\n');
     if (turns.length !== 1 || !hasNewAnswer || finish) throw Error('Unexpected rich interview request');
@@ -115,6 +115,11 @@ globalThis.fetch = async (resource, init) => {
       difference:'A separate fruit pot keeps the oats warm.',price:'Each bowl costs four pounds.',
       channels:'Customers order at the pier kiosk.',
       personality:'Our voice is warm and uncomplicated, like breakfast at home.',
+      founder:'I worked in a port cafe.',origin:'I started after seeing drivers leave hungry.',
+      competitors:'The alternative is a vending machine.',reach:'We serve only this quay.',
+      values:'Fresh food matters more than speed.',feeling:'Customers should feel cared for.',
+      vision:'Our long-term goal is a stall at every local pier.',
+      naming:'We are keeping the name Harbour Oats.',
     };
     const content = JSON.stringify({
       updates:Object.entries(fields).map(([field,quote])=>({field,status:'confirmed',quote})),
@@ -152,11 +157,42 @@ globalThis.fetch = async (resource, init) => {
   const status = /rather not share/i.test(answer) ? 'declined' : /not sure yet/i.test(answer) ? 'unknown'
     : /we (assume|might)/i.test(answer) ? 'assumption' : 'confirmed';
   const updates = hasNewAnswer ? [{field:focus,status,quote:answer.slice(0,180)}] : [];
+  // Real customers often volunteer other topics in response to one prompt.
+  // The simulated assessor may cite only spans actually present this turn.
+  const add = (field,quote,status='confirmed')=>{
+    if (!hasNewAnswer || !answer.includes(quote)) return;
+    const previous=updates.find(u=>u.field===field);
+    if (previous) Object.assign(previous,{quote,status});
+    else updates.push({field,quote,status});
+  };
   if (established && hasNewAnswer) updates.push({field:'audience',status:'confirmed',quote:'bicycle commuters'});
-  if (hasNewAnswer && focus==='brand' && /cleanser|collections/i.test(answer)) {
-    updates.push({field:'offer',status:'confirmed',quote:answer.slice(0,180)});
-  }
-  if (hasNewAnswer && focus==='brand' && /in Ibadan/.test(answer)) updates.push({field:'launch',status:'confirmed',quote:'in Ibadan'});
+  add('brand',"Morrow Skin is a pre-launch skincare brand. We haven't sold anything yet.");
+  add('offer','Our whole range is a fragrance-free cleanser and a moisturiser.');
+  add('founder','I used to work on a skincare counter.');
+  add('origin','I saw half-used bottles on bathroom shelves because a long routine was too much to keep up with.');
+  add('launch',"We're starting in Lagos.");
+  add('reach','I might try Abuja later, but that is only an idea.','assumption');
+  add('price',"We're aiming for mid-range prices. No exact price is set yet.",'planned');
+  add('channels',"We'll take orders only through our website at launch.",'planned');
+  add('personality','Quiet, warm and practical.');
+  add('values',"Plain instructions matter to us. We won't make medical claims or promise results we can't show.");
+  add('feeling',"I'd like them to feel relieved that they can keep up with the routine.");
+  add('brand','Parcel Relay is our working name.');
+  add('offer','We handle weekly parcel collections and returns for independent bookshops in Ibadan.');
+  add('launch','in Ibadan');
+  add('founder','I ran a bookshop counter.');
+  add('origin','One shop had to send a cashier across town every time a reader sent a book back.');
+  add('reach','We might expand to Ilorin later if demand is there.','assumption');
+  add('price','We charge each shop 45,000 Nigerian naira per month for the weekly route.');
+  add('channels','Owners book a visit by phone and sign a service contract directly with us.');
+  add('personality','Dependable, brisk and friendly.');
+  add('values','Each parcel should be traceable without a shopkeeper having to chase a driver.');
+  add('feeling','I want the owner to feel confident handing the next parcel to our driver.');
+  add('naming','We need a new business name to replace Parcel Relay.');
+  add('ideas','I have pencilled in Routeleaf as an idea. We have not chosen it.');
+  add('admired','I like the made-up name Shelfpost because I can spell it after hearing it once.');
+  add('style','Short and easy to say over a noisy shop phone, ideally two syllables.');
+  add('limits','Avoid speed promises such as instant or express, and avoid numbers.');
   const fields = new Set(coverage.filter(x=>x.status!=='missing').map(x=>x.field));
   for (const u of updates) fields.add(u.field);
   if (fields.has('values')) { fields.add('personality'); fields.add('feeling'); }
@@ -200,9 +236,8 @@ globalThis.fetch = async (resource, init) => {
     {title:'Positioning',proposal:'Explore a short skincare routine for shift workers with sensitive skin.',fields:['audience','offer']},
     {title:'Customer promise',proposal:'Test whether numbered steps on the bottles make the order clear at a glance.',fields:['difference','need']},
   ] : [{title:'Positioning',proposal:'Explore a simpler skincare routine as the starting point.',fields:available('audience')?['brand','audience']:['brand']}];
-  // Provide a grounded direction as soon as the scenarios have covered the
-  // practical questions and one character signal. A refusal is still a gap.
-  // Never make the mock wait for optional naming or competitor questions.
+  // Deliberately offer a draft before the full set of applicable topics has
+  // been touched. The supervisor must keep going through the remaining gaps.
   const wrap = finish || ['brand','offer','audience','need','difference','price','channels','launch','values']
     .every(key=>fields.has(key));
   const content = JSON.stringify({updates,questions:wrap?[]:options.slice(0,3),strategy:wrap?strategy:[]});

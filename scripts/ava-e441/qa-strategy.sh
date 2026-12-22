@@ -3,21 +3,22 @@
 # No migrations, admin actions, application HTTP requests, session writes or files inside Docker.
 set -euo pipefail
 umask 077
-files=(scripts/ava-e441/strategy.mjs scripts/ava-e441/live.mjs src/lib/ava-runtime.ts src/lib/ava-materials.ts src/lib/questions.ts src/lib/llm.ts src/lib/ava-supervisor.ts)
+files=(scripts/ava-e441/strategy.mjs scripts/ava-e441/live.mjs src/lib/ava-runtime.ts src/lib/ava-materials.ts src/lib/questions.ts src/lib/llm.ts src/lib/ava-examples.ts src/lib/ava-supervisor.ts)
 verify() {
   python3 -I - <<'PY'
 from hashlib import sha256
 from pathlib import Path
 pins = """
-f2c2087bb99696601a67164e524b39592a9398a56b5dac327f49eb4bb02bbc25  scripts/ava-e441/strategy.mjs
-b57d2f9032773ee2d05a7514a4c3935f69eacdfbcf46bb3b1c328f5ba7a31513  scripts/ava-e441/live.mjs
+7b8a9113773d147d52add5e9db2ff2dea9ff2c1cc324e92c71fc03a3ac673241  src/lib/ava-examples.ts
+e84970b10f5223cc9451375c7594b31e0d3a82c128a478b3a44c6235736ba887  scripts/ava-e441/strategy.mjs
+0d9484394a244d665171dbe68c89b8210e2afd0064d13690573af38080333e52  scripts/ava-e441/live.mjs
 c45ae4f7bbb7664d767fd98a95de56e4920b082562807dd62b1df194a38dd055  src/lib/ava-runtime.ts
 9594dc4339a856c212072d745b2ec32c37d1fd98f78c8ccad967b131ba9b91bc  src/lib/ava-materials.ts
 997c2a2452f9d1485778d204ff9b17b8c9e7a77c6cb332c55fb03e84fc3c62b9  src/lib/questions.ts
 680c0ce08d3b9b8c7bd7c7f8f1551f15b79d10f8a32410b2a0e8b954a8737bb3  src/lib/llm.ts
-e8590b1c10a8229a6f7cf70d89828d5ce7224e6a79925db4c2ba85344c577718  src/lib/ava-supervisor.ts
+c5dcccbfe831492a90f80c31a7c3763e27653e6deb2198ba234cfd34fc7dde2d  src/lib/ava-supervisor.ts
 """.strip().splitlines()
-if len(pins)!=7: raise SystemExit("Incomplete manifest")
+if len(pins)!=8: raise SystemExit("Incomplete manifest")
 for pin in pins:
     expected,path=pin.split()
     if sha256(Path(path).read_bytes()).hexdigest()!=expected:
@@ -38,7 +39,7 @@ live=read("scripts/ava-e441/live.mjs")
 story=block(live,'const refusal =','function http(row)')+block(live,'function evaluate(row)','async function interview(id, bank)')
 print(plain(read("src/lib/ava-runtime.ts")))
 print('function makeSupervisor(fetch) {')
-for source in ['questions','ava-materials']:
+for source in ['questions','ava-materials','ava-examples']:
     print(plain(read("src/lib/"+source+".ts")))
 llm=read("src/lib/llm.ts")
 for name in ['openRouterKey','openRouterProviderPolicy']:

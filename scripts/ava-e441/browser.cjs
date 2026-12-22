@@ -17,6 +17,7 @@ const sessionPath = '/api/sessions/current/ava';
 const audioPath = sessionPath + '/audio';
 const speech = 'Morrow Skin is a pre-launch skincare brand in Lagos.';
 const typed = 'Our first customers are busy professionals in Lagos who want a simpler routine.';
+const additional = 'Customers struggle to match parts to older bicycle models.';
 const report = {
   scope: 'Built Next application, disposable database, Chromium virtual mic, Web Audio rendering and simulated providers',
   excluded: ['physical microphone', 'speaker hardware', 'speech recognition accuracy', 'live providers', 'live QA'],
@@ -25,6 +26,8 @@ const report = {
 };
 let step = 'startup';
 const check = (name, ok) => { assert.ok(ok, name); report.checks.push(name); };
+const illustrated = line => typeof line==='string' && /^[^?？]+[?？]$/.test(line) &&
+  /“[^”]+”/.test(line) && line.trim().split(/\s+/).length<30 && line.length<=220;
 
 // Exercise normal invitation handling. No founder context receives the admin cookie.
 async function invitations(...brands) {
@@ -219,6 +222,10 @@ function verifyReceipts(records) {
   const voice = usage.find(item => item.transport === 'realtime-alpha' && item.transcriptionModel);
   const greeting = records.find(item => item.action === 'opening')?.state;
   const intro = greeting?.receipts[0]?.usage[0];
+  check('Both modes save the example with the question, separately from the customer reply',
+    memory.turns.every(t=>illustrated(t.question)) &&
+    greeting?.spoken?.['0']===memory.turns[0].question &&
+    answered.spoken['1']===memory.turns[1].question);
   check('One matched Marin introduction used no microphone input, transcription or participant turn',
     greeting?.memory.turns.length === 0 && greeting.receipts.length === 1 &&
     greeting.receipts[0].mode === 'opening' && greeting.receipts[0].outcome === 'complete' &&
@@ -335,7 +342,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     ]);
     const listing = await list.text();
     check('Studio listing omits answers and private asset notes',
-      safe(listing) && [speech,typed,rich.answer,established.answer,assets[0].note].every(s=>!listing.includes(s)));
+      safe(listing) && [speech,typed,rich.answer,established.answer,additional,assets[0].note].every(s=>!listing.includes(s)));
     const richUrl = await open('Harbour Oats');
     step = 'anonymous report and export isolation';
     for (const suffix of ['', '/export?format=json', '/export?format=txt']) {
@@ -423,7 +430,28 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('The Studio report distinguishes simulated usage and shows token evidence',
       /token/i.test(activity) && /simulat/i.test(await root.textContent()));
     await back();
-    await open('Tidewheel');
+    const tidewheelURL=await open('Tidewheel');
+    step = 'review additional answers in Studio and exports';
+    for (const [name,id] of [['Brand DNA','dna'],['Transcript','transcript'],['Evidence','evidence']]) {
+      await tab(name,id);
+      const notes=section('topup');
+      check(name+' labels the new detail separately for review',
+        (await notes.textContent()).includes(established.extraQuestion) &&
+        (await notes.textContent()).includes('For review') && await notes.locator('blockquote').count()===1 &&
+        await notes.locator('blockquote').textContent()===additional);
+    }
+    const handedOff=await screen.evaluate(async ({url,question,answer})=>{
+      const read=format=>fetch(url+'/export?format='+format,{cache:'no-store',redirect:'error'});
+      const [text,json]=await Promise.all([read('txt'),read('json')]);
+      if (!text.ok || !json.ok) return false;
+      const copy=await text.text(), record=(await json.json()).ava_consultation;
+      const [note]=record.memory.topUp;
+      return copy.includes('AFTER THE INTERVIEW · FOUNDER NOTES') && copy.includes(question) &&
+        copy.split(answer).length===2 && record.memory.topUp.length===1 &&
+        note.field==='need' && note.question===question && note.answer===answer &&
+        record.memory.turns.length===1 && !JSON.stringify(record.memory.dna).includes(answer);
+    },{url:tidewheelURL,question:established.extraQuestion,answer:additional});
+    check('Both consultant exports preserve the note separately from the original draft',handedOff);
     const materials = await tab('Materials','materials');
     check('Studio preserves asset notes, instructions, provisional observations and the reference preference',
       assets.every(x=>materials.includes(x.note) && materials.toLowerCase().includes(x.disposition)) &&
@@ -545,8 +573,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       !await openingVeil.count() && !await ui('consultation').count() && await noCapture() &&
       !await ui('start').evaluate(el => !!el.closest('[inert]')) && !report.apiStatuses.length);
     await ui('start').waitFor();
-    check('Welcome sets a three-to-five-minute expectation',
-      /3\s*[–-]\s*5 minutes/i.test(await ui('time-hint').innerText()));
+    check('Welcome sets a five-minute target',
+      /About 5 minutes/i.test(await ui('time-hint').innerText()));
     check('Fresh invitations show two optional contact fields and a single Start action',
       (await ui('start').innerText()).includes('Start with Ava') && await ui('name').isVisible() && await ui('email').isVisible()
       && !/question slots|Write with Ava|Speak with Ava/.test(await page.locator('main').innerText()));
@@ -853,7 +881,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await ui('dna').waitFor();
     const dna = await ui('dna').textContent();
     check('Finished analysis exposes coverage, strategic proposals and unresolved information',
-      dna.includes('of 20 discovery areas') && dna.includes('Strategic proposals') && dna.includes('Open questions'));
+      dna.includes('2 of 20 discovery areas') && dna.includes('Strategic proposals') && dna.includes('Open questions'));
     const sources = await ui('dna').locator('blockquote').evaluateAll(quotes => quotes.map(quote => ({
       turn: Number(quote.querySelector('small')?.textContent.slice(1)),
       text: quote.textContent.match(/^“(.+)”/)?.[1],
@@ -1288,6 +1316,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       await page.evaluate(()=>window.overlap.opens===2 && window.overlap.reusedSavedRevision &&
         !window.overlap.early && !window.overlap.late));
     const clarification=checkStream.memory.turns[1];
+    check('The spoken greeting, follow-up and rephrase include examples in the approved audio scripts',
+      [0,1,2].every(i=>illustrated(checkStream.spoken[i]) &&
+        checkStream.spoken[i]===(checkStream.memory.turns[i]?.question ?? checkStream.memory.question)));
     check('Both parts of the interrupted utterance reached transcription and Ava rephrased the same topic once',
       checkStream.memory.turns[0]?.answer===speech && clarification?.answer==='Can you rephrase the question?' &&
       !clarification.assessment.length && checkStream.memory.focus===clarification.focus &&
@@ -1516,8 +1547,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await click('send');
     await persisted(established.answer);
     established.followUp = await ui('question').innerText();
-    check('Simulated supervisor linked the answer to a remaining customer problem',
-      established.followUp === 'What still slows these commuters down when choosing parts before work?');
+    check('The original review prompt and customer follow-up both show an example',
+      illustrated(established.question) && illustrated(established.followUp) &&
+      established.followUp.endsWith('What still slows these commuters down when choosing parts before work?'));
     await click('review');
     await click('finish');
     await click('show-dna');
@@ -1550,6 +1582,65 @@ async function checkAdmin(browser, rich, established, assets, reference) {
         p.evidence.every(e=>e.quote && established.answer.includes(e.quote))) &&
       brief.facts.every(f=>f.evidence.every(e=>e.quote && established.answer.includes(e.quote))) &&
       (await ui('dna').innerText()).includes('clearer carton labels'));
+    step = 'optional questions after finishing with gaps';
+    const beforeNotes = markers();
+    const fields=ui('topup-answer');
+    await ui('topup').waitFor();
+    const gaps=final.topUp;
+    const inputs=await fields.evaluateAll(items=>items.map(el=>({
+      field:el.dataset.field, limit:el.maxLength, required:el.required, value:el.value,
+      question:el.labels[0].querySelector('span').textContent, example:el.labels[0].querySelector('small')?.textContent,
+    })));
+    check('An early finish offers at most five distinct, unanswered topics with examples and no required fields',
+      final.memory.done && gaps.length>0 && gaps.length<=5 && gaps.length===inputs.length &&
+      new Set(gaps.map(g=>g.field)).size===gaps.length && await ui('save-topup').isDisabled() &&
+      gaps.every(({field,question},i)=>{
+        const control=inputs[i];
+        return final.memory.coverage.some(c=>c.field===field && c.status==='missing') &&
+          illustrated(question) && !turns.some(t=>t.question===question) &&
+          control.field===field && control.limit===480 && !control.required && !control.value &&
+          control.question.endsWith('?') && /“[^”]+”/.test(control.example);
+      }));
+    established.extraQuestion=gaps.find(q=>q.field==='need').question;
+    await screenshot('optional-questions',true);
+    await click('skip-topup');
+    await ui('reopen-topup').waitFor();
+    check('Leaving the draft as is is reversible without a write',
+      !await ui('topup').count() && (await snapshot()).revision===final.revision && await ui('download-transcript').isEnabled());
+    await click('reopen-topup');
+    const note=ui('topup').locator('textarea[data-field="need"]');
+    await note.fill(additional);
+    const [savedNote]=await Promise.all([
+      page.waitForResponse(r=>r.url()===api && r.request().method()==='POST' && r.request().postDataJSON().action==='topup'),
+      click('save-topup'),
+    ]);
+    assert.equal(savedNote.status(),200);
+    const submittedNote=savedNote.request().postDataJSON();
+    assert.deepEqual(submittedNote.answers,[{field:'need',answer:additional}]);
+    assert.equal(submittedNote.revision,final.revision);
+    await ui('topup-saved').waitFor();
+    await page.reload({waitUntil:'domcontentloaded'});
+    await ui('topup-saved').waitFor();
+    const annotated=await snapshot();
+    check('One typed answer survives refresh without reopening the interview or repeating the form',
+      annotated.topUpSaved && !annotated.topUp.length && !await ui('topup').count() &&
+      annotated.memory.done && !await ui('question').count() && !await ui('mic').count() &&
+      (await ui('topup-notes').textContent()).includes(additional) &&
+      (await ui('transcript').textContent()).includes(established.answer));
+    assert.deepEqual(annotated.memory.topUp,[{field:'need',question:established.extraQuestion,answer:additional}]);
+    for (const key of ['turns','dna','coverage','usage']) assert.deepEqual(annotated.memory[key],final.memory[key]);
+    assert.deepEqual(annotated.receipts,final.receipts);
+    const repeat=await page.request.post(api,{headers,data:{...submittedNote,revision:annotated.revision},maxRedirects:0});
+    check('A saved note cannot be submitted twice or cause a new inference',
+      repeat.status()===409 && (await repeat.json()).error==='review_unavailable' &&
+      (await snapshot()).revision===annotated.revision && markers()===beforeNotes);
+    const [annotatedFile]=await Promise.all([page.waitForEvent('download'),click('download-transcript')]);
+    const annotatedText=readFileSync(await annotatedFile.path(),'utf8');
+    check('The participant transcript keeps the original answer and marks the extra answer for review',
+      annotatedText.includes('Additional answers for consultant review') && annotatedText.includes(established.extraQuestion) &&
+      annotatedText.split(established.answer).length===2 && annotatedText.split(additional).length===2 &&
+      annotatedText.indexOf(established.answer)<annotatedText.indexOf(additional) && markers()===beforeNotes);
+    await annotatedFile.delete();
     check('No external requests, site navigation, microphone activity or browser errors in the established session',
       !established.errors && !established.outbound && third.pages().length === 1 &&
       new URL(page.url()).origin === origin && await noCapture());
@@ -1582,7 +1673,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     const consentTime = Date.now();
     await click('save-consent');
     rich.question = await ui('question').innerText();
-    rich.answer = 'Harbour Oats is our breakfast stall in Bristol. We make oat bowls for ferry commuters who miss breakfast before early sailings. A separate fruit pot keeps the oats warm. Each bowl costs four pounds. Customers order at the pier kiosk. Our voice is warm and uncomplicated, like breakfast at home.';
+    rich.answer = 'Harbour Oats is our breakfast stall in Bristol. We make oat bowls for ferry commuters who miss breakfast before early sailings. A separate fruit pot keeps the oats warm. Each bowl costs four pounds. Customers order at the pier kiosk. Our voice is warm and uncomplicated, like breakfast at home. ' +
+      'I worked in a port cafe. I started after seeing drivers leave hungry. The alternative is a vending machine. We serve only this quay. Fresh food matters more than speed. Customers should feel cared for. Our long-term goal is a stall at every local pier. We are keeping the name Harbour Oats.';
     await click('mode-write');
     await ui('answer').fill(rich.answer);
     const richBefore = markers().length;
@@ -1594,11 +1686,16 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await ui('dna').waitFor();
     const direct = richReplies.find(row => row.action === 'consent')?.state;
     const complete = richReplies.find(row => row.action === 'answer')?.state;
+    check('A fully covered interview has no additional form or prompts',
+      !complete.topUp?.length && !await ui('topup').count() && !await ui('reopen-topup').count());
     check('With the important gaps closed, no extension remains and the original deadline is unchanged',
       complete.expiresAt === direct.expiresAt && complete.hardEndsAt === complete.expiresAt);
-    check('A direct interview starts on consent and closes on eight core fields plus brand personality in one answer',
+    check('A single rich answer can address every relevant area, including the decision to keep the name',
       Date.parse(direct.expiresAt) >= consentTime + 299000 && Date.parse(direct.expiresAt) <= Date.now() + 301000 &&
-      complete.memory.done && complete.memory.turns.length === 1 && complete.memory.turns[0].answer === rich.answer &&
+      illustrated(rich.question) && complete.memory.done && complete.memory.turns.length === 1 &&
+      complete.memory.turns[0].answer === rich.answer && complete.memory.coverage.length===22 &&
+      complete.memory.coverage.every(r=>r.area>15 ? r.status==='not_applicable' :
+        r.evidence.some(e=>e.turn===1 && rich.answer.includes(e.quote))) &&
       complete.memory.dna.approved === false && complete.memory.dna.facts.length >= 9 &&
       complete.memory.dna.proposals.some(p => p.fields.includes('personality') &&
         p.evidence.some(e => e.quote === 'Our voice is warm and uncomplicated, like breakfast at home.')) &&
@@ -1654,7 +1751,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     const changed=await submit('I don’t understand.');
     check('Ava simplifies the question once and moves on when the founder still needs help',
       simpler.memory.question!==original && simpler.memory.focus==='brand' &&
-      simpler.memory.question==='What does your business do?' && changed.memory.focus==='offer' &&
+      [original,simpler.memory.question,changed.memory.question].every(illustrated) &&
+      simpler.memory.question.endsWith('What does your business do?') && changed.memory.focus==='offer' &&
       changed.memory.question!==simpler.memory.question && changed.receipts.length===2 &&
       changed.receipts.every(r=>r.outcome==='complete' && r.usage.length===0) && markers().length===beforeNav);
     const tangent=await submit('The football match starts at six.');

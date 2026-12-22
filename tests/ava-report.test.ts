@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activity, avaSummary, briefReadiness, studioSummary, reportText, supportedQuote, type AvaReport, type AvaReceipt } from "../src/lib/ava-report";
+import { activity, discoveryReach, avaSummary, briefReadiness, studioSummary, reportText, supportedQuote, type AvaReport, type AvaReceipt } from "../src/lib/ava-report";
 
 import { confirmSpellings, spellingReview } from "../src/lib/ava-supervisor";
 
@@ -118,4 +118,34 @@ test("Spelling check ignores refusals, ordinary replies, duplicates and unsuppor
   assert.deepEqual(spellingReview(m).map(s=>s.heard),["Èkó","Lagos","Ilorin","Ibadan","Kano"]);
   m.turns[0].reviewRequired=true;
   assert.deepEqual(spellingReview(m),[]);
+});
+
+test("Studio distinguishes an unanswered invitation from a skipped, volunteered or untouched topic without adding readiness",()=>{
+  const m=structuredClone(report.memory);
+  m.turns[0].focus="need";
+  m.coverage.push({field:"need",area:7,status:"missing",evidence:[]},
+    {field:"values",area:11,status:"missing",evidence:[]},
+    {field:"personality",area:12,status:"unknown",evidence:[]});
+  const before=briefReadiness(m);
+  const reach=discoveryReach(m);
+  assert.equal(reach.total,6);
+  assert.equal(reach.explored,5);
+  assert.deepEqual(reach.untouched,["values"]);
+  assert.ok(reach.invited.has("need"));
+  const txt=reportText({...report,memory:m});
+  assert.match(txt,/5 of 6 topics explored/);
+  assert.match(txt,/Asked, no recorded detail/);
+  assert.match(txt,/Not explored · What the brand stands for/);
+  assert.deepEqual(briefReadiness(m),before);
+});
+
+test("supplementary answers appear separately in Studio exports and never change the original score",()=>{
+  const memory=structuredClone(report.memory);
+  memory.topUp=[{field:"values",question:"What matters most?",answer:"Repairing what we sell."}];
+  const txt=reportText({...report,memory});
+  assert.match(txt,/AFTER THE INTERVIEW · FOUNDER NOTES/);
+  assert.match(txt,/What matters most[?]/);
+  assert.equal(txt.split("Repairing what we sell.").length,2);
+  assert.deepEqual(briefReadiness(memory),briefReadiness(report.memory));
+  assert.deepEqual(memory.turns,report.memory.turns);
 });

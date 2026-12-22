@@ -9,7 +9,7 @@ import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { clientBudget, clientProjection, clientStream, AVA_CLIENT_STREAM_SCOPE, AVA_AUDIO_SCOPE, AVA_STREAM_SCOPE, streamExercise, audioGranted, avaJobs as jobs, eligible, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
-import { spellingReview, confirmSpellings, initialMemory, supervise, retainUnverifiedAnswer, spokenChoices, ordinarySpeech, acceptSpoken, hasImportantGap, hasMeaningfulAnswer, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
+import { topUpQuestions, validateTopUp, spellingReview, confirmSpellings, initialMemory, supervise, retainUnverifiedAnswer, spokenChoices, ordinarySpeech, acceptSpoken, hasImportantGap, hasMeaningfulAnswer, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeOpening, realtimeTurn, closeConversation } from "./ava-realtime";
 import { readSpellingHeader } from "./ava-spelling";
 
@@ -77,17 +77,31 @@ export async function state(s: Snapshot) {
   const receipts = await store.receiptsFor(owner.id);
   return { revision:row.revision, liveInterview:owner.live_ava===true, mode:effectiveMode(s), voiceCheck:micCheck(s), streamExercise:streams(owner), followUpCheck:followUpCheck(s), checkSlots:remainingSlots(s),
     semantic, audio:voiceConsented(s), voiceAvailable:voiceAvailable(), busy:row.busy, memory:row.memory,
-    spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:!owner.live_ava && row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
+    topUp:semantic && !row.busy && !row.lease ? topUpQuestions(row.memory) : [],
+    topUpSaved:!!row.memory.topUp?.length,
+    spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
 }
 
 const reviewClosed=(s:Snapshot)=>s.row.memory.done || (micCheck(s) && s.row.attempts >= (remainingSlots(s)||3));
 
 async function preferences(token: string, body: Body) {
   return transaction(async () => {
-    const s = await snapshot(token,true,body.action!=="spellings");
+    const s = await snapshot(token,true,body.action!=="spellings" && body.action!=="topup");
     const {owner,row} = s;
     if (body.revision !== row.revision) return bad("stale_revision");
-    if (body.action === "spellings") {
+    if (body.action === "topup") {
+      // A closed, consented interview can receive one optional supplement.
+      // Derive its prompts from the locked revision. Never re-open the voice
+      // lease, call a model, replace the original answers or grant evidence.
+      if (!consented(s)) return bad("consent_required",403);
+      if (row.busy || row.lease || !row.memory.done || row.memory.topUp?.length)
+        return bad("review_unavailable");
+      const topUp = validateTopUp(row.memory,body.answers);
+      if (!topUp?.length || Object.keys(body).some(k=>!["action","revision","answers"].includes(k)))
+        return bad("invalid_topup",400);
+      await store.replaceIntake(owner.id,{...row.memory,topUp});
+      await sql("update sessions set updated_at=now() where id=$1",[owner.id]);
+    } else if (body.action === "spellings") {
       if (!consented(s)) return bad("consent_required",403);
       if (row.busy || row.lease || !reviewClosed(s)) return bad("review_unavailable");
       const spellings = confirmSpellings(row.memory,body.values);
@@ -177,7 +191,7 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
     if (!row.expires_at) return bad("session_not_started");
     if (finish && !row.memory.turns.length) return bad("answer_required",400);
     if (!finish && effectiveMode(s) !== (voice ? "voice" : "write")) return bad("switch_mode");
-    const hardEnd = owner.live_ava ? Infinity : hardDeadline(row);
+    const hardEnd = hardDeadline(row);
     if (!finish && submittedAt >= hardEnd) return bad("time_limit");
     if (row.lease) await store.endReceipt(owner.id,row.lease,"interrupted");
     if (!await store.beginReceipt(owner.id,id,row.revision,intro?"opening":voice?"voice":finish?"finish":"write")) return bad("duplicate");
@@ -190,7 +204,7 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
     const attempt: Attempt = {token,session:owner.id,id,revision:row.revision,voice};
     const lastCheck=micCheck(s) && row.attempts+1 >= (remainingSlots(s)||3);
     const lastVoiceSlot=lastCheck || (!owner.live_ava && (row.voice_attempts+1>=12 || row.attempts+1>=20));
-    return { attempt, memory:row.memory, streaming, finish, softEnd:owner.live_ava ? Infinity : deadline(row), hardEnd, lastCheck, lastVoiceSlot };
+    return { attempt, memory:row.memory, streaming, finish, softEnd:deadline(row), hardEnd, lastCheck, lastVoiceSlot };
   });
 }
 
@@ -247,7 +261,7 @@ function intakeOpen(s: Snapshot) {
   if (!consented(s) || !cleared()) return bad("consent_required", 403);
   if (s.row.busy) return bad("busy");
   if (s.row.memory.done || s.row.memory.turns.length) return bad("materials_closed");
-  if (!s.owner.live_ava && Date.now() >= deadline(s.row)) return bad("time_limit");
+  if (Date.now() >= deadline(s.row)) return bad("time_limit");
 }
 
 async function saveMaterials(token: string, visitor: Visitor, revision: unknown, context: unknown, file?: AvaMaterialFile) {
@@ -406,7 +420,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
         return json({ state: await saveMaterials(token, visitor, body.revision, body.context) });
       }
       if (bytes.length > 8192) return bad("too_large",413);
-      if (body.action==="spellings" || body.action==="mode" || body.action==="consent" || body.action==="begin") {
+      if (body.action==="topup" || body.action==="spellings" || body.action==="mode" || body.action==="consent" || body.action==="begin") {
         return json({state:await preferences(token,body)});
       }
       if (body.action === "opening") {
@@ -514,7 +528,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
             onDelivered: lastCheck || request.headers.get("x-ava-local")!=="1" ? undefined : async () => {
               const checked = await recheck(a);
               if (!signal.aborted && effectiveMode(checked)==="voice" &&
-                  (checked.owner.live_ava || (checked.row.voice_attempts<12 && checked.row.attempts<20)) && Date.now()<softEnd && !next?.done)
+                  (checked.owner.live_ava || (checked.row.voice_attempts<12 && checked.row.attempts<20)) && Date.now()<hardEnd && !next?.done)
                 send({type:"delivered",revision:a.revision+1});
             },
             onInterrupted: receipt => { usage.push(receipt); },

@@ -146,26 +146,33 @@ function respond(bank, memory) {
   return bank[focus][prior.length] ?? unknown;
 }
 
-// The short consultation can finish before the long regression script reaches
-// its late challenges. Use earlier natural openings, preserving the exact
-// independent answers and evaluation rules from the shared respondent bank.
+// Volunteer connected details in one reply. The service gets only the answer,
+// never this bank or the expected field assignments. The two intentionally
+// vague answers in each scenario still need a later, more specific follow-up.
 function challenge(bank,memory) {
   const {turns,focus,question}=memory;
   const said=text=>turns.some(t=>t.answer===text);
   const ordinary=respond(bank,memory);
-  if (!turns.length || ordinary===correction || ordinary===conflict) return ordinary;
+  if (!turns.length) return [
+    ordinary,
+    bank===morrow ? "I used to work on a skincare counter." : "I ran a bookshop counter.",
+    bank.origin[0], bank===morrow ? bank.launch[0] : "", bank.reach[0],
+    bank===morrow ? bank.naming[0] : "",
+  ].filter(Boolean).join(" ");
+  if (ordinary===correction || ordinary===conflict) return ordinary;
   if (turns.at(-1).answer===conflict && (focus==='brand' ||
       /\b(?:current|clarify|operating|open|launched|sold|trade|trading|sales|shops?|stores?)\b/i.test(question)))
     return correction;
   // Let a genuine clarification elicit its second, detailed response.
   if (turns.some(t=>t.focus===focus && ![conflict,correction].includes(t.answer))) return ordinary;
   if ([morrow.audience[0],relay.need[0],bank.difference[0]].includes(ordinary)) return ordinary;
-  if (bank===relay && focus==='price') return ordinary; // Preserve the explicit monthly naira charge.
-  const boundary=['founder','roots','price','competitors'].includes(focus);
+  if (['price','channels'].includes(focus)) return bank.price[0]+" "+bank.channels[0];
+  if (['personality','values','feeling'].includes(focus))
+    return [bank.personality[0],bank.values[0],bank.feeling[0]].join(" ");
+  if (focus==='naming' && bank===relay)
+    return [bank.naming[0],bank.ideas[0],bank.admired[0],bank.style[0],bank.limits[0]].join(" ");
+  const boundary=['founder','roots','competitors'].includes(focus);
   if (!said(refusal) && boundary) return refusal;
-  if (bank===morrow && !said(conflict) &&
-      (['channels','launch','vision','reach','brand'].includes(focus) || turns.length>=6)) return conflict;
-  if (!said(refusal) && turns.length>=5) return refusal;
   return ordinary;
 }
 
@@ -347,6 +354,18 @@ function evaluate(row) {
   check("overlap_brand_and_offer", ["brand", "offer"].every(field => turns[0].assessment.some(r => r.field === field &&
     r.evidence.some(e => e.turn === 1))) && !turns.slice(1).some(t => t.focus === "offer"), [turns[0]]);
   check("one_concise_question", turns.every(t => /^[^?？]+[?？]$/.test(t.question.trim()) && t.question.trim().split(/\s+/).length < 30));
+  const applicable = coverage.filter(r=>r.status!=="not_applicable");
+  const touched = (r,until) => turns.slice(0,until).some(t=>
+    t.focus===r.field || t.assessment.some(a=>a.field===r.field && a.status!=="missing"));
+  check("applicable_topics_reached", applicable.every(r=>touched(r,turns.length)) &&
+    (row.id==="morrow" ? coverage.filter(r=>r.area>15).every(r=>r.status==="not_applicable")
+      : applicable.length===22));
+  check("breadth_before_polishing", vague.length>=2 && vague.every(t=>{
+    const follow=turns.find(n=>n.id>t.id && n.focus===t.focus);
+    return follow && applicable.every(r=>touched(r,follow.id-1)) &&
+      turns.filter(n=>n.focus===t.focus).length===2;
+  }), vague);
+  check("example_in_every_discovery_question", turns.every(t=>/“[^”]+”/.test(t.question)));
   // A fixed fictional place is fair context only after this respondent mentioned it.
   const place = /\b(?:Lagos|Ibadan|Ilorin|Abuja)\b/gi;
   check("no_premature_location", turns.every((t,i) => (t.question.match(place) ?? []).every(city =>

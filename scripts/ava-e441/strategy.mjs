@@ -158,7 +158,7 @@ async function runStrategy(two = false, catalogueOnly = false) {
       const sentAt=Date.now();
       let next;
       try {
-        next=await supervise(memory,answer,'write',finish,clock,elapsed>=180000,elapsed>=300000);
+        next=await supervise(memory,answer,'write',finish,clock,elapsed>=180000,elapsed>=300000,false,true);
       } catch(error) {
         const reason=/^(?:invalid_assessment|unsupported_evidence|provider_disabled|no_safe_question|ungrounded_strategy|incomplete_assessment|prompt_limit|provider_timeout|cancelled|session_closed|invalid_answer|unsafe_answer)$/.test(error.code) ? error.code : 'supervisor_failure';
         if (candidate) gate.rejectedDecision=candidate;

@@ -1,3 +1,4 @@
+import { invitedFields } from "./ava-examples";
 import type { AvaCoverage, AvaMemory, AvaTurn } from "./ava-supervisor";
 import { FIELD_LABELS } from "./questions";
 
@@ -36,6 +37,19 @@ export function avaSummary(memory: Outline) {
     channel: voices ? voices===memory.turns.length ? "Voice" : "Voice and text" : memory.turns.length ? "Text" : "Preparation",
   };
 }
+// Topic exploration and supported evidence answer different questions.
+// A saved invitation counts even on a detour. A volunteered topic counts
+// without a separate question. Never award extra points or mutate the brief.
+export function discoveryReach(m: Pick<AvaMemory,"coverage"|"turns"|"voiceChecks">) {
+  const invited = invitedFields(m.turns,m.voiceChecks);
+  const rows = m.coverage.filter(row=>row.status!=="not_applicable");
+  const available = new Set(rows.map(row=>row.area));
+  const explored = new Set(rows.filter(row=>invited.has(row.field) || row.status!=="missing")
+    .map(row=>row.area));
+  const untouched = rows.filter(row=>!explored.has(row.area)).map(row=>row.field);
+  return {invited, explored:explored.size, total:available.size, untouched};
+}
+
 type ScoreRow = Pick<AvaCoverage,"field"|"status"> & { verified?: boolean; evidence?: AvaCoverage["evidence"] };
 type ScoreInput = {
   turns: (Pick<AvaTurn,"mode"> & Partial<Pick<AvaTurn,"id"|"answer">>)[];
@@ -113,12 +127,19 @@ export function reportText(report: AvaReport) {
   const { memory:m }=report, summary=avaSummary(m), dna=m.dna;
   const lines = ["IMPRINT  /  AVA","Brand DNA  ·  "+(m.done?"Draft for consultant review":"Interview in progress"),
     summary.channel+"  ·  "+summary.turns+" answers  ·  "+summary.supported+" of "+summary.applicable+" relevant areas with evidence"];
+  const reach=discoveryReach(m);
+  lines.push("Discovery · "+reach.explored+" of "+reach.total+" topics explored through questions or volunteered information.");
+  if (reach.untouched.length) lines.push("Not explored · "+reach.untouched.map(fieldName).join(", "));
   const readiness=briefReadiness(m);
   lines.push("Brand brief readiness  ·  "+(readiness.score===null?"Not assessed":readiness.score+"/100"));
   if (readiness.plans.length) lines.push("Planned  ·  "+readiness.plans.join(", "));
   if (readiness.gaps.length) lines.push("Missing support  ·  "+readiness.gaps.join(", "));
   if (readiness.conflict) lines.push("Resolve conflicting answers before using the draft.");
   if (report.simulated) lines.push("Simulated providers. No billable activity.");
+  if (m.topUp?.length) {
+    lines.push("", "AFTER THE INTERVIEW · FOUNDER NOTES", "Review these details before revising the draft. Scores reflect the original conversation.");
+    for (const item of m.topUp) lines.push(fieldName(item.field)+"  ·  "+item.question, "Founder  ·  "+item.answer);
+  }
   if (m.spellings?.length) {
     lines.push("", "SPELLING REVIEW", "Use confirmed spellings when reviewing the original draft. Plans and suggestions remain provisional.");
     for (const s of m.spellings) lines.push("#"+s.turn+"  ·  "+s.kind+"  ·  Heard “"+s.heard+"”  ·  "+(s.value?"Confirmed “"+s.value+"”":"Unconfirmed"));
@@ -130,7 +151,7 @@ export function reportText(report: AvaReport) {
   }
   lines.push("", "DISCOVERY EVIDENCE");
   for (const row of m.coverage) {
-    lines.push(fieldName(row.field)+"  ·  "+readingLabel(row.status));
+    lines.push(fieldName(row.field)+"  ·  "+(row.status==="missing" && reach.invited.has(row.field)?"Asked, no recorded detail":readingLabel(row.status)));
     if (row.status !== "declined") for (const e of row.evidence) {
       lines.push(supportedQuote(m,e.turn,e.quote)?"  #"+e.turn+"  “"+e.quote+"”":"  Source needs review");
     }
