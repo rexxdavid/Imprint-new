@@ -584,3 +584,21 @@ test("clarify the immediate vague reply before returning to an older ambiguity",
   const m=await supervise(first,"Anyone really","write");
   assert.equal(m.question,q.question);
 });
+
+test("correcting a nonexistent outlet does not establish where customers can buy",async t=>{
+  const {reply}=gateway(t);
+  const ask={field:"channels",question:"How will people order the cleanser when you launch?"};
+  const retraction="I misspoke. We have never sold anything and have no shops. Three shops is my five-year goal.";
+  reply({updates:[update("brand","We have never sold anything","corrected"),update("channels","no shops","corrected"),
+    update("vision","Three shops is my five-year goal.","planned")],questions:[ask],strategy});
+  const m=await supervise(initialMemory(),retraction,"write");
+  assert.equal(m.question,ask.question);
+  assert.equal(m.coverage.find(r=>r.field==="channels")?.status,"partial");
+  assert.equal(m.coverage.find(r=>r.field==="brand")?.status,"corrected");
+  const actual="We have no shops and take orders through our website.";
+  reply({updates:[update("channels",actual)],questions:[ask,need],strategy});
+  const m2=await supervise(m,actual,"voice");
+  assert.equal(m2.question,need.question);
+  assert.equal(m2.coverage.find(r=>r.field==="channels")?.status,"confirmed");
+  assert.deepEqual(m2.coverage.find(r=>r.field==="channels")?.evidence,[{turn:2,quote:actual}]);
+});
