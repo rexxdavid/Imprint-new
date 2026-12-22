@@ -997,3 +997,67 @@ test("approved live sessions keep speaking and writing beyond the QA limit, with
   await assert.rejects(supervise(finished, brand, "write"), fault("session_closed"));
   assert.equal(calls.length, 4);
 });
+
+test("live voice answers survive rejected follow-ups without a retry or an unsafe prompt", async t => {
+  const { reply, calls } = gateway(t, true);
+  reply({ updates: [update("brand", brand)], questions: [audience] });
+  const first = await supervise(initialMemory(), brand, "voice");
+  const answer = "Commuters with only ten minutes before work.";
+  const attempts = [
+    [], [{ field: "need", question: audience.question }],
+    [{ field: "need", question: "What is your home address?" }],
+    [{ field: "offer", question: "Products? And services?" }],
+    [{ field: "audience", question: "Who are your customers?" }],
+  ];
+  for (const questions of attempts) {
+    reply({ updates: [update("audience", answer)], questions });
+    const state = await supervise(first, answer, "voice");
+    assert.equal(state.done, false);
+    assert.deepEqual(state.turns.map(turn => turn.answer), [brand, answer]);
+    assert.deepEqual(state.coverage.find(row => row.field === "audience")?.evidence, [{ turn: 2, quote: answer }]);
+    assert.equal(state.focus, "offer");
+    assert.equal(state.question, "What would you love people to try first?");
+    assert.equal(state.coverage.find(row => row.field === "offer")?.status, "missing");
+    assert.equal(state.usage.length, 2);
+  }
+  reply({ updates: [update("audience", "Invented quote")] });
+  await assert.rejects(supervise(first, answer, "voice"), fault("unsupported_evidence"));
+  assert.equal(calls.length, attempts.length + 2);
+  assert.equal(first.turns.length, 1);
+});
+
+test("live voice review keeps evidence and unresolved gaps when no safe question remains", async t => {
+  const { reply, calls } = gateway(t, true);
+  const state = initialMemory();
+  for (const row of state.coverage) if (!["brand", "offer"].includes(row.field)) row.status = "declined";
+  const offer = "We make soap.";
+  const answer = "We are still exploring a business idea. " + offer;
+  reply({
+    updates: [update("brand", answer, "partial"), update("offer", offer)],
+    questions: [audience, { field: "brand", question: state.question }],
+    strategy: [{ ...strategy[0], proposal: "Reach 90% of all commuters." }],
+  });
+  const saved = await supervise(state, answer, "voice");
+  assert.ok(saved.done && saved.dna && !saved.dna.approved);
+  assert.equal(saved.question, "");
+  assert.equal(saved.turns[0].answer, answer);
+  assert.deepEqual(saved.dna.unresolved.find(row => row.field === "brand")?.evidence, [{ turn: 1, quote: answer }]);
+  assert.deepEqual(saved.dna.facts.find(row => row.field === "offer")?.evidence, [{ turn: 1, quote: offer }]);
+  assert.deepEqual(saved.dna.proposals, []);
+  assert.equal(calls.length, 1);
+});
+
+
+test("live voice can close with verified facts when every proposal fails grounding", async t => {
+  const { reply, calls } = gateway(t, true);
+  const state = initialMemory();
+  for (const row of state.coverage) if (row.field !== "offer") row.status = "declined";
+  const answer = "We make soap.";
+  reply({updates:[update("offer",answer)], questions:[],
+    strategy:[{title:"Growth",fields:["offer"],proposal:"Sell soap in 200 cities."}]});
+  const saved = await supervise(state, answer, "voice");
+  assert.ok(saved.done && saved.dna && !saved.dna.approved);
+  assert.equal(saved.dna.facts[0].evidence[0].quote, answer);
+  assert.deepEqual(saved.dna.proposals, []);
+  assert.equal(calls.length, 1);
+});
