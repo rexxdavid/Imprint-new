@@ -373,6 +373,12 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
             binding: {session:a.session,revision:a.revision},
             direct: options.length ? {questions:options.map(q=>q.question),allow:t=>ordinarySpeech(memory,t)} : undefined,
             beforeTransfer: async () => { await recheck(a); signal.throwIfAborted(); },
+            onDelivered: lastCheck || request.headers.get("x-ava-local")!=="1" ? undefined : async () => {
+              const checked = await recheck(a);
+              if (!signal.aborted && effectiveMode(checked)==="voice" && checked.row.voice_attempts<12 &&
+                  checked.row.attempts<20 && Date.now()<softEnd && !next?.done)
+                send({type:"delivered",revision:a.revision+1});
+            },
             onInterrupted: receipt => { usage.push(receipt); },
             supervise: async transcript => {
               send({type:"heard",transcript});

@@ -702,11 +702,39 @@ test("native question starts in parallel, plays before slow assessment, then wai
   assert.equal(result.usage.directSpeech,true);
 });
 
-for (const denied of [true,false]) test("mute unapproved speech or an answer requiring review, denied="+denied,async t=>{
+test("a correction gets one guided reply without an extra request",async t=>{
   const f=fixture(t);
-  const turn=f.start({direct:{...direct,allow:()=>!denied}});
+  const turn=f.start({direct:{...direct,allow:()=>false}});
+  await f.respond({...transcript,text:"Actually, I meant a cleanser."});
+  const requests=f.sent().filter(s=>s.type==="response.create");
+  assert.equal(requests.length,1);
+  assert.equal(JSON.parse(requests[0].response.instructions.split("\n").at(-1)),line);
+  f.speak();
+  f.emit(done);
+  assert.equal((await turn).usage.directSpeech,false);
+  assert.deepEqual(f.audio,[audioDelta.delta]);
+});
+
+test("a final-item transcript can release approved audio while the assessment is pending",async t=>{
+  const f=fixture(t);
+  let release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  const turn=f.start({direct,supervise:async()=>{await pending;return line;}});
   await f.respond();
-  f.speak(denied?line:"What is your home address?");
+  f.emit(audioDelta);
+  assert.deepEqual(f.audio,[]);
+  f.emit({...done,response:{...done.response,output:[{type:"message",role:"assistant",status:"completed",
+    content:[{type:"output_audio",transcript:line}]}]}});
+  assert.deepEqual(f.audio,[audioDelta.delta]);
+  release();
+  assert.equal((await turn).reply,line);
+});
+
+test("mute unapproved speech",async t=>{
+  const f=fixture(t);
+  const turn=f.start({direct});
+  await f.respond();
+  f.speak("What is your home address?");
   f.emit(done);
   await assert.rejects(turn,/realtime_unapproved_line/);
   assert.deepEqual(f.audio,[]);

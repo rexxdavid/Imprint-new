@@ -25,6 +25,7 @@ export type RealtimeInput = {
   supervise: (transcript: string) => Promise<string>;
   onAudio: (base64: string) => void;
   onText?: (delta: string) => void;
+  onDelivered?: () => Promise<void>;
   onInterrupted?: (receipt: InterruptedSpeech) => void;
   // Synthetic QA only. Never pass through raw errors, arbitrary strings or IDs.
   onIssue?: (issue: { phase: string; code: string; field: string }) => void;
@@ -101,7 +102,8 @@ function resume(binding:Binding|undefined,key:string) {
   if (!binding) return;
   const ch=channels.get(binding.session);
   if (!ch) return;
-  if (ch.revision!==binding.revision || ch.key!==key || ch.expires<=Date.now()) {
+  const state=(ch.socket as Partial<WebSocket>).readyState;
+  if ((state!=null && state!==1) || ch.revision!==binding.revision || ch.key!==key || ch.expires<=Date.now()) {
     closeConversation(binding.session);
     return;
   }
@@ -407,7 +409,7 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
     throw new Error("invalid_realtime_audio");
   }
   const start = Date.now();
-  const direct = opening ? undefined : turn.direct;
+  let direct = opening ? undefined : turn.direct;
   const choices = [...(direct?.questions ?? [])];
   if (direct) check(choices.length>=2 && choices.length<=5 && choices.every(line=>
     typeof line==="string" && /^[^?\r\n]{4,100}\?$/.test(line)));
@@ -486,8 +488,9 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
       if (sent < inputBytes) append(inputBytes - sent);
       phase = "commit";
       send({ type: "input_audio_buffer.commit" });
+      if (direct) recognition=recognize().catch(()=>finish("realtime_supervision"));
     }
-    let review:Promise<void>|undefined, received="", selected="", safeInput=false;
+    let review:Promise<void>|undefined, recognition:Promise<void>|undefined, received="", selected="", safeInput=false;
     const queued: string[] = [];
     function playApproved() {
       if (!direct || !safeInput || !selected || finished || turn.signal.aborted) return;
@@ -523,12 +526,14 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
       if (finished || turn.signal.aborted) return;
       if (!direct) phase = "review";
       try {
+        safeInput=!!direct?.allow(transcript);
         const pending = turn.supervise(transcript);
-        if (direct) {
-          safeInput = direct.allow(transcript);
-          playApproved();
-          await pending;
-        } else script = content(await pending,480);
+        if (safeInput) {
+          review=pending.then(()=>{},()=>finish("realtime_supervision"));
+        } else {
+          script = content(await pending,480);
+          direct=undefined;
+        }
       } catch { finish("realtime_supervision"); }
     }
     async function receive(event: Fields) {
@@ -588,10 +593,9 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
           check(phase === "commit");
           content(event.item_id, 200);
           phase = "asr";
-          // Microsoft recognition and GPT assessment are independent of Marin's
-          // direct response to audio. The guided path still awaits a full script.
-          review=recognize().catch(()=>finish("realtime_supervision"));
-          if (!direct) await review;
+          // A correction needs a guided reply. For ordinary speech the native
+          // model and the evidence assessment run concurrently on the same turn.
+          await (recognition ?? recognize());
           if (finished) return;
           await turn.beforeTransfer?.();
           if (finished || turn.signal.aborted) return;
@@ -637,11 +641,6 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
         case "response.done": {
           const response = object(event.response);
           check(phase === "reply" && response.id === responseId);
-          if (direct) {
-            phase="review";
-            await review;
-            if (finished || turn.signal.aborted) return;
-          }
           check(opening ? !asr : !!asr);
           if (response.status !== "completed") {
             terminal = response.status === "incomplete" ? "incomplete" : response.status === "cancelled" ? "cancelled" : "failed";
@@ -662,6 +661,10 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
             if (!selected || !safeInput || script && selected!==script) return finish("realtime_unapproved_line");
             playApproved();
             reply=selected;
+            phase="review";
+            await turn.onDelivered?.();
+            await review;
+            if (finished || turn.signal.aborted) return;
           }
           check(firstAudioMs !== undefined);
           return finish({ transcript, reply, usage: {
