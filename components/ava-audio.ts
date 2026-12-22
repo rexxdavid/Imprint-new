@@ -9,6 +9,7 @@ export type AudioEvent<State> =
 type Hooks<State> = {
   onPhase: (phase: AudioPhase) => void;
   onWindow?: (remaining:number)=>void;
+  onQuiet?: (quiet:boolean)=>void;
   onLevel: (level: number) => void;
   onEvent: (event: AudioEvent<State>) => void;
   onError: (message: string) => void;
@@ -20,6 +21,17 @@ const INPUT_BYTES = AUDIO_LIMIT_SECONDS * RATE * 2;
 export const PAUSE_SECONDS = 0.65;
 const BYTES_PER_SECOND = RATE * 2;
 const QUIET_BYTES = PAUSE_SECONDS * BYTES_PER_SECOND;
+
+// Local cue only. Silence never sends an answer or requests speech.
+// Playback, a pending save and speech each reset the quiet interval.
+export function makeQuietCue(show:(value:boolean)=>void) {
+  let bytes=0, visible=false;
+  return (quietBytes:number)=>{
+    bytes=quietBytes>0 ? bytes+quietBytes : 0;
+    const next=bytes>=4*BYTES_PER_SECOND;
+    if (next!==visible) { visible=next; show(next); }
+  };
+}
 
 // The worklet emits 10 ms of PCM per frame. Track a local noise estimate and
 // a slowly falling speech level so ordinary room noise needn't be silence.
@@ -364,6 +376,7 @@ export class AvaAudio<State = unknown> {
       turn.timeout=window.setTimeout(fail,ms);
     };
     let flush=()=>{};
+    const quiet=makeQuietCue(v=>this.hooks.onQuiet?.(v));
     recorder.port.onmessage=({data})=>{
       if (!valid() || !accepting) return;
       if (waiting && turn.length>=BYTES_PER_SECOND*8) {
@@ -376,6 +389,7 @@ export class AvaAudio<State = unknown> {
       if (turn.length+data.bytes.length>turn.input.length) return fail();
       turn.input.set(data.bytes,turn.length);
       turn.length+=data.bytes.length;
+      quiet(turn.scheduled.size || waiting || data.rms>.012 ? 0 : data.bytes.length);
       if (!turn.scheduled.size && !waiting) {
         this.phase(turn,"listening");
         this.hooks.onLevel(Math.min(1,data.rms*6));
@@ -453,10 +467,12 @@ export class AvaAudio<State = unknown> {
               flush();
             } else if (event.type==="started" && sequence>0 && !started) {
               started=true;
+              quiet(0);
               cut();
               this.phase(turn,"listening");
             } else if (event.type==="stopped" && started && !stopped) {
               stopped=true;
+              quiet(0);
               waiting=true;
               accepting=false;
               flush=()=>{};

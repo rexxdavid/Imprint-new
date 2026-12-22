@@ -359,6 +359,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const [audioPhase, setAudioPhase] = useState<AudioPhase>("idle");
   const [now, setNow] = useState(Date.now());
   const [recordUntil, setRecordUntil] = useState(0);
+  const [quiet, setQuiet] = useState(false);
   const [handsFree, setHandsFree] = useState(false);
   // A spelling grant applies only to this exact list during the current voice
   // visit. Editing the list clears it even if the prior spelling is restored.
@@ -644,7 +645,9 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
 
     setOpening(true);
     setNotice("");
+    setQuiet(false);
     const audio: AvaAudio<Session> = new AvaAudio<Session>({
+      onQuiet: value => { if (recorder.current === audio) setQuiet(value); },
       onLevel: value => { if (recorder.current === audio) level.current = value; },
       onWindow: remaining => { if (recorder.current === audio) setRecordUntil(Date.now()+remaining); },
       onPhase: next => {
@@ -932,7 +935,9 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                       )}
                       {!capped && !attemptsUsed && !expired && (
                         <p id="ava-conversation">{opening ? "Waiting for microphone permission…"
-                          : session.streamExercise ? handsFree ? "Speak naturally. Pause to turn off the microphone." : "Ava will listen while she speaks, including pauses."
+                          : session.streamExercise ? handsFree ? quiet && recording
+                            ? "Take your time. A quick example is enough. Pause turns off the microphone."
+                            : "Speak naturally. Pause to turn off the microphone." : "Ava will listen while she speaks, including pauses."
                           : recording ? "Take your time. I’ll respond when you pause."
                           : continuing ? "I’ll listen again in a moment."
                           : audioPhase === "thinking" ? "I’m thinking…" : activeAudio ? "Your microphone is off while I speak."

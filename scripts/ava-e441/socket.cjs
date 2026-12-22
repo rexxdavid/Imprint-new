@@ -45,7 +45,9 @@ globalThis.WebSocket = class SyntheticSocket {
       const { audio, output_modalities, max_output_tokens } = event.session;
       const pcm = fmt => fmt?.type === 'audio/pcm' && fmt.rate === 24000;
       const vad=audio.input.turn_detection;
-      this.streaming=vad?.type==='semantic_vad' && vad.eagerness==='high' && vad.create_response===false && vad.interrupt_response===false;
+      this.streaming=vad?.type==='server_vad' && vad.threshold===0.5 && vad.silence_duration_ms===320 &&
+        vad.prefix_padding_ms===300 && !vad.idle_timeout_ms && event.session.reasoning?.effort==='minimal' &&
+        vad.create_response===false && vad.interrupt_response===false;
       if ((!this.streaming && vad!==null) || audio.input.transcription !== null ||
           !pcm(audio.input.format) || !pcm(audio.output.format) || audio.output.voice !== 'marin' ||
           output_modalities?.[0] !== 'audio' || max_output_tokens !== 384) {
