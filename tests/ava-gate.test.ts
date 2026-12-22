@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { approvedClientRuntime, avaProviderKey } from "../src/lib/ava-runtime";
-import { validClientContact, clientCode, clientIdentity, withinClientLimit, AVA_STREAM_SCOPE, AVA_AUDIO_SCOPE, audioGranted, qaEnabled } from "../src/lib/ava-gate";
+import { AVA_CLIENT_STREAM_SCOPE, clientStream, validClientContact, clientCode, clientIdentity, withinClientLimit, AVA_STREAM_SCOPE, AVA_AUDIO_SCOPE, audioGranted, qaEnabled } from "../src/lib/ava-gate";
 
 const db = "postgresql://fake:synthetic@imprint-qa-db:5432/imprint_qa";
 const approved = {
@@ -121,6 +121,22 @@ test("contact details remain optional and malformed requests fail before an invi
     assert.equal(validClientContact("Name",bad),false);
   }
   for (const bad of ["x".repeat(201), "two\nlines", false, []]) assert.equal(validClientContact(bad,""),false);
+});
+
+test("continuous client voice needs a fresh scope, eligible invitation and cleared dedicated key",()=>{
+  const owner={id:"test",live_ava:true,respondent_name:"",respondent_email:"",link_label:null};
+  const env={...live,IMPRINT_AVA_CLIENT_VOICE:"1"};
+  assert.ok(clientStream(owner,env));
+  assert.equal(clientStream(owner,live),false);
+  assert.equal(clientStream(owner,approved),false);
+  assert.equal(clientStream({...owner,live_ava:false},env),false);
+  assert.equal(clientStream({...owner,repeat_of_session_id:"old"},env),false);
+  const valid={semantic:true,audio:true,audioScope:AVA_CLIENT_STREAM_SCOPE};
+  assert.equal(audioGranted(true,[valid],AVA_CLIENT_STREAM_SCOPE),true);
+  assert.equal(audioGranted(true,[valid],AVA_STREAM_SCOPE),false);
+  for (const audioScope of [AVA_STREAM_SCOPE,AVA_AUDIO_SCOPE,undefined])
+    assert.equal(audioGranted(true,[{...valid,audioScope}],AVA_CLIENT_STREAM_SCOPE),false);
+  assert.equal(audioGranted(true,[valid,{...valid,audio:false}],AVA_CLIENT_STREAM_SCOPE),false);
 });
 
 test("continuous QA audio requires the exact newest grant and cannot grant standard audio",()=>{

@@ -20,6 +20,10 @@ const label = /^E441 fictional [a-z0-9 -]{1,64}$/i;
 // gateway. A previous direct audio grant cannot authorize a change in recipient.
 export const AVA_AUDIO_SCOPE = "openrouter-azure-mai-v2";
 export const AVA_STREAM_SCOPE = "openrouter-azure-mai-continuous-qa-v1";
+export const AVA_CLIENT_STREAM_SCOPE = "openrouter-azure-mai-continuous-client-v1";
+export function clientStream(owner: Identity,env=process.env) {
+  return clientIdentity(owner) && approvedClientRuntime(env) && Boolean(avaProviderKey("voice",env));
+}
 export function streamExercise(owner: Identity) {
   return !owner.live_ava && fictional(owner) &&
     /^E441 fictional microphone stream [a-f0-9-]{36}$/i.test(owner.link_label ?? "");

@@ -1,4 +1,4 @@
-import { avaProviderKey } from "./ava-runtime";
+import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 // Server only. The route grants consent, session access and a spend reservation before calling.
 const MODEL = "openai/gpt-realtime-2.1";
 // The Azure transcription service has a separate consent scope.
@@ -68,7 +68,7 @@ function connect(key: string): Socket {
 // Only an already configured, successfully completed socket can be reused.
 // Park no listeners that retain a request body, PCM or prior callbacks.
 type Binding = { session: string; revision: number; streaming?:boolean };
-// Only for a specifically consented QA stream. Don't buy a reply on speech
+// Only for a specifically consented stream. Don't buy a reply on speech
 // detection. The relay must acknowledge the timing and both spending gates.
 const detection = { type:"server_vad", threshold:0.5, prefix_padding_ms:300, silence_duration_ms:320,
   create_response:false, interrupt_response:false };
@@ -431,7 +431,9 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
   }
   const start = Date.now();
   const streaming=!!turn.binding?.streaming;
-  if (streaming) check(process.env.IMPRINT_AVA_CLIENT===undefined && !process.env.IMPRINT_AVA_CLIENT_KEY && (opening || (turn.onDetection && !(turn.audio instanceof Uint8Array))));
+  if (streaming) check((approvedClientRuntime() ||
+    (process.env.IMPRINT_AVA_CLIENT===undefined && !process.env.IMPRINT_AVA_CLIENT_KEY)) &&
+    (opening || (turn.onDetection && !(turn.audio instanceof Uint8Array))));
   let direct = opening ? undefined : turn.direct;
   const parallel=streaming && !!direct;
   const choices = [...(direct?.questions ?? [])];

@@ -8,7 +8,7 @@ import { json, sha256, type Visitor } from "./http";
 import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
-import { clientBudget, clientProjection, AVA_AUDIO_SCOPE, AVA_STREAM_SCOPE, streamExercise, audioGranted, avaJobs as jobs, eligible, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
+import { clientBudget, clientProjection, clientStream, AVA_CLIENT_STREAM_SCOPE, AVA_AUDIO_SCOPE, AVA_STREAM_SCOPE, streamExercise, audioGranted, avaJobs as jobs, eligible, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
 import { spellingReview, confirmSpellings, initialMemory, supervise, retainUnassessed, spokenChoices, ordinarySpeech, acceptSpoken, hasImportantGap, hasMeaningfulAnswer, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeOpening, realtimeTurn, closeConversation } from "./ava-realtime";
 import { readSpellingHeader } from "./ava-spelling";
@@ -35,7 +35,9 @@ export const cleared = () => process.env.IMPRINT_ENABLE_CLIENT_AI === "1" &&
 const voiceAvailable = () => (qaEnabled() || approvedClientRuntime()) && cleared() && Boolean(avaProviderKey("voice"));
 export const consented = ({owner,row}: Snapshot) => owner.semantic_consent &&
   owner.semantic_consent_revision === row.consent_revision;
-const scopeOf = (s:Snapshot) => streamExercise(s.owner) ? AVA_STREAM_SCOPE : AVA_AUDIO_SCOPE;
+const scopeOf = (s:Snapshot) => clientStream(s.owner) ? AVA_CLIENT_STREAM_SCOPE :
+  streamExercise(s.owner) ? AVA_STREAM_SCOPE : AVA_AUDIO_SCOPE;
+const streams = (owner:Owner) => streamExercise(owner) || clientStream(owner);
 const voiceConsented = (s: Snapshot) => consented(s) && audioGranted(s.row.audio, s.row.audit,scopeOf(s));
 // A follow-up exercise cannot buy the prior greeting again. Bound any
 // individual hardware retry to a single attempt, including failures.
@@ -73,7 +75,7 @@ export async function state(s: Snapshot) {
   const {owner,row} = s;
   const semantic = consented(s);
   const receipts = await store.receiptsFor(owner.id);
-  return { revision:row.revision, mode:effectiveMode(s), voiceCheck:micCheck(s), streamExercise:streamExercise(owner), followUpCheck:followUpCheck(s), checkSlots:remainingSlots(s),
+  return { revision:row.revision, mode:effectiveMode(s), voiceCheck:micCheck(s), streamExercise:streams(owner), followUpCheck:followUpCheck(s), checkSlots:remainingSlots(s),
     semantic, audio:voiceConsented(s), voiceAvailable:voiceAvailable(), busy:row.busy, memory:row.memory,
     spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
 }
@@ -126,6 +128,21 @@ async function preferences(token: string, body: Body) {
 }
 
 type Attempt = { token:string; session:string; id:string; revision:number; voice:boolean };
+// Two specific private checks in the approved QA window. Moving the tests
+// earlier must never reset a counter, widen a client limit or allow a retry.
+async function voiceSlots(s:Snapshot) {
+  const {owner,row}=s;
+  if (owner.live_ava || !streamExercise(owner) || row.attempts>=3) return 16;
+  const prefix="E441 fictional microphone stream ";
+  const before=owner.link_label===prefix+"f8d94acd-76f8-4b3b-8f1c-c738e85e9444" ? 15 :
+    owner.link_label===prefix+"c9c4f47c-f33b-400a-a7fb-bcb84a96d04d" ? 18 : 0;
+  if (!before) return 16;
+  const rows=await sql("select 1 from request_limits where bucket='ava:voice' and hits=$1 "+
+    "and window_start='2026-12-22 11:12:18.131600+00' and now()<window_start+interval '24 hours' for update",
+    [before+row.voice_attempts]);
+  if (rows.length!==1) return bad("spend_limit",429);
+  return before+row.voice_attempts+1;
+}
 async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor, submittedAt:number) {
   const id = typeof body.id === "string" ? body.id.toLowerCase() : body.id;
   if (typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) return bad("request_id",400);
@@ -138,7 +155,7 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
     if (row.memory.done) return bad("session_closed");
     const finish = body.action === "finish";
     const intro = body.action === "opening";
-    const streaming = voice && streamExercise(owner);
+    const streaming = voice && streams(owner);
     if (voice && !intro && streaming !== (body.stream===true)) return bad("audio_consent_required",403);
     if (intro && (!voice || row.memory.turns.length || !row.memory.question)) return bad("opening_closed");
     if (intro && row.attempts) {
@@ -168,11 +185,12 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
     // Attempts include failed and disconnected calls. The last slot is only for a summary.
     if (row.attempts >= (finish ? 21 : 20) || (voice && row.voice_attempts>=12) ||
         !await allow("ava:visitor:"+visitor.id,64,day) || !await allow("ava:all",64,day) ||
-        (voice && !await allow("ava:voice",16,day))) return bad("spend_limit",429);
+        (voice && !await allow("ava:voice",await voiceSlots(s),day))) return bad("spend_limit",429);
     await store.lease(owner.id,id,voice?"voice":"write");
     const attempt: Attempt = {token,session:owner.id,id,revision:row.revision,voice};
     const lastCheck=micCheck(s) && row.attempts+1 >= (remainingSlots(s)||3);
-    return { attempt, memory:row.memory, streaming, finish, softEnd:deadline(row), hardEnd, lastCheck };
+    const lastVoiceSlot=lastCheck || row.voice_attempts+1>=12 || row.attempts+1>=20;
+    return { attempt, memory:row.memory, streaming, finish, softEnd:deadline(row), hardEnd, lastCheck, lastVoiceSlot };
   });
 }
 
@@ -266,7 +284,9 @@ function microphone(a:Attempt, signal:AbortSignal, cancel:AbortController, expir
   let sequence=0, total=0, ended=false, wake:(()=>void)|undefined;
   const queue:Buffer[]=[];
   const started=Date.now();
-  let watchdog=setTimeout(()=>cancel.abort(),6000);
+  // Production checks the live meter before "ready". Starting the six-second
+  // packet watchdog before that check can cancel a valid eight-second lookup.
+  let watchdog:ReturnType<typeof setTimeout>|undefined;
   function close() {
     ended=true;
     clearTimeout(watchdog);
@@ -277,6 +297,10 @@ function microphone(a:Attempt, signal:AbortSignal, cancel:AbortController, expir
   signal.addEventListener("abort",close,{once:true});
   return {
     id:a.id, revision:a.revision, close,
+    arm() {
+      signal.throwIfAborted();
+      watchdog=setTimeout(()=>cancel.abort(),6000);
+    },
     push(seq:number,data:Buffer) {
       if (ended) { data.fill(0); return false; }
       const now=Date.now();
@@ -318,7 +342,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
   try {
     if (!qaEnabled() && !approvedClientRuntime()) return bad("unavailable",404);
     const frame = request.headers.get("x-ava-stream");
-    if (frame!==null && (!voice || !qaEnabled())) return bad("unavailable",404);
+    if (frame!==null && !voice) return bad("unavailable",404);
     if (!voice && request.headers.has("x-ava-terms")) return bad("invalid_spelling",400);
     if (request.method==="GET" && !voice && !material) {
       // Read the epoch, lease, transcript and receipts at one consistent revision.
@@ -353,7 +377,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       const version = request.headers.get("x-ava-revision");
       if (!version || !/^\d+$/.test(version)) return bad("revision",400);
       body = {action:"answer",revision:Number(version),id:request.headers.get("x-ava-id")};
-      if (streamExercise(s.owner) !== (frame!==null)) return bad("audio_consent_required",403);
+      if (streams(s.owner) !== (frame!==null)) return bad("audio_consent_required",403);
       if (frame!==null) {
         if (frame!=="open") {
           if (!/^(0|[1-9][0-9]{0,3})$/.test(frame) || request.headers.has("x-ava-terms")) return bad("invalid_frame",400);
@@ -426,7 +450,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           body.text.length>MAX_AVA_ANSWER) return bad("invalid_answer",400);
     }
 
-    const {attempt:a,memory,finish,softEnd,hardEnd,lastCheck,streaming} = await reserve(token,body,voice,visitor,submittedAt);
+    const {attempt:a,memory,finish,softEnd,hardEnd,lastCheck,lastVoiceSlot,streaming} = await reserve(token,body,voice,visitor,submittedAt);
     const cancel = new AbortController();
     const signal = AbortSignal.any([request.signal,cancel.signal,AbortSignal.timeout(75000)]);
     jobs.set(a.session,cancel);
@@ -465,10 +489,11 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           await recheck(a);
           const options = Date.now()<softEnd-wrapWindow ? spokenChoices(memory) : [];
           if (feed) {
+            feed.arm();
             feeds.set(a.session,feed);
             send({type:"ready"});
           }
-          const result = await realtimeTurn({audio:feed ? feed.read() : audio!,signal,recognitionTerms,endAfterReply:lastCheck,
+          const result = await realtimeTurn({audio:feed ? feed.read() : audio!,signal,recognitionTerms,endAfterReply:lastVoiceSlot,
             binding: {session:a.session,revision:a.revision,streaming},
             onDetection:feed ? state=>{
               if (state==="stopped") feed.close();

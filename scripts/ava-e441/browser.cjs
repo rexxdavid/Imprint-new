@@ -1186,6 +1186,10 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     const old=await page.request.post(origin+sessionPath,{headers,data:{revision:consented.revision,action:'consent',
       semantic:true,audio:true,audioScope:'openrouter-azure-mai-v2'}});
     report.streamPrecheck={status:old.status(),revision:consented.revision};
+    const wrongScope=await page.request.post(origin+sessionPath,{headers,data:{revision:consented.revision,action:'consent',
+      semantic:true,audio:true,audioScope:'openrouter-azure-mai-continuous-client-v1'}});
+    check('Client streaming permission cannot transfer to a QA microphone exercise',
+      wrongScope.status()===403 && (await stateAt()).revision===consented.revision && !await page.evaluate(()=>window.e441.requests));
     check('A previous turn-only audio grant cannot enable continuous capture',old.status()===403 && !await page.evaluate(()=>window.e441.requests));
     await click('mode-voice');
     check('The stream discloses pauses, overlapping voice and an explicit control before access',
