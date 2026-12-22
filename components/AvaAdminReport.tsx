@@ -312,7 +312,7 @@ export function DiscoveryBrief({rows,onGo,legacy=false}:{
       </div>
     </div>
     <div className="brief-heading"><h2>What we learned</h2>
-      <p>Each topic counts once when {legacy?"the saved answer has enough detail":"at least one part has a verified quote, including a documented plan"}. Open details are listed below. Topics outside scope are excluded.</p>
+      <p>Each topic counts once when {legacy?"the saved answer has enough detail":"a confirmed answer, correction or plan has a verified quote. Partial answers appear below and do not raise the percentage"}. Open details are listed below. Topics outside scope are excluded.</p>
     </div>
     {groups.map((g,i)=>{
       const visible=g.fields.filter(r=>r.quotes.length && !["declined","missing","unknown"].includes(r.status));
@@ -335,6 +335,8 @@ export function DiscoveryBrief({rows,onGo,legacy=false}:{
           <strong>{g.total?<>{g.count} of {g.total} topics <b>{g.percent}%</b></>:"Outside scope"}</strong></div>
         {g.total>0&&<div className="brief-track" role="meter" aria-label={g.title+" coverage"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={g.percent}><div style={{width:g.percent+"%"}}/></div>}
         {ideas.length>0 && <div className="brief-idea"><span className="brief-label">{legacy?"From the answers":"Draft direction"}</span><p>{ideas[0]}</p></div>}
+        {!legacy && g.open.some(r=>r.status==="partial" && r.quotes.length>0) &&
+          <p className="brief-fields"><b>Partial evidence</b> {g.open.filter(r=>r.status==="partial" && r.quotes.length>0).map(r=>r.title).join(" · ")}. Needs clarification.</p>}
         {g.supported.length>0&&<p className="brief-fields"><b>Covered</b> {g.supported.map(r=>r.title+(r.status==="planned"?" (planned)":r.status==="corrected"?" (corrected)":"")).join(" · ")}</p>}
         {excerpts.slice(0,2).map(cite)}
         {excerpts.length>2&&<details><summary>See {excerpts.length-2} more {excerpts.length===3?"excerpt":"excerpts"}</summary>{excerpts.slice(2).map(cite)}</details>}
