@@ -5,7 +5,14 @@ import { ImprintMark } from "./ImprintMark";
 import { INTRO_BUBBLES, INTRO_EXIT_MS, INTRO_HOLD_MS, INTRO_SEEN_KEY, nextIntroPhase, type IntroPhase } from "../src/lib/client-intro";
 
 /** A short, skippable welcome. Get started only changes the visible screen. */
-export function ClientIntro({ onStart, invitation = false }: { onStart: () => void; invitation?: boolean }) {
+type IntroProps = { invitation?: boolean } & (
+  | { onStart: () => void; children?: never }
+  | { children: React.ReactElement; onStart?: never }
+);
+
+export function ClientIntro({ onStart, invitation = false, children }: IntroProps) {
+  const landing = useRef<HTMLDivElement>(null);
+  const Frame = children ? "div" : "main";
   const [phase, setPhase] = useState<IntroPhase>("intro");
   const start = useRef<HTMLButtonElement>(null);
   const finish = useCallback(() => {
@@ -25,7 +32,7 @@ export function ClientIntro({ onStart, invitation = false }: { onStart: () => vo
 
   useEffect(() => {
     if (phase === "ready") {
-      start.current?.focus({ preventScroll: true });
+      (start.current ?? landing.current?.querySelector("button"))?.focus({ preventScroll: true });
       return;
     }
     const timer = window.setTimeout(() => {
@@ -36,20 +43,24 @@ export function ClientIntro({ onStart, invitation = false }: { onStart: () => vo
   }, [phase, finish]);
 
   return (
-    <main className="imprint-entry" data-intro-phase={phase} onKeyDown={event => {
+    <Frame className="imprint-entry" data-intro-phase={phase} onKeyDown={(event: React.KeyboardEvent<HTMLElement>) => {
       if (event.key === "Escape" && phase !== "ready") { event.preventDefault(); finish(); }
     }}>
-      <section className="imprint-entry-ready" aria-labelledby="entry-title" aria-hidden={phase !== "ready"} inert={phase !== "ready"}>
-        <div className="entry-topline"><div className="imprint-brand-lockup"><ImprintMark decorative /><span className="wordmark">imprint.</span></div><span className="entry-caption">Make your mark</span></div>
-        <div className="entry-ready-content">
-          <span className="entry-eyebrow">{invitation ? "YOUR PERSONAL INVITATION" : "A CONVERSATION WITH AVA"}</span>
-          <h1 id="entry-title">Let’s talk about<br />your brand<span>.</span></h1>
-          <p>What makes it yours?<br />That’s where we begin.</p>
-          <button ref={start} className="entry-start" type="button" onClick={onStart}>Get started <span aria-hidden="true">↗</span></button>
-          <span className="entry-next">Next: 01 / Brand discovery</span>
-        </div>
-        <div className="entry-bottomline"><span>YOUR STORY. YOUR DIRECTION.</span><span>With Ava / IMPRINT</span></div>
-      </section>
+      {children ? (
+        <div ref={landing} aria-hidden={phase !== "ready"} inert={phase !== "ready"}>{children}</div>
+      ) : (
+        <section className="imprint-entry-ready" aria-labelledby="entry-title" aria-hidden={phase !== "ready"} inert={phase !== "ready"}>
+          <div className="entry-topline"><div className="imprint-brand-lockup"><ImprintMark decorative /><span className="wordmark">imprint.</span></div><span className="entry-caption">Make your mark</span></div>
+          <div className="entry-ready-content">
+            <span className="entry-eyebrow">{invitation ? "YOUR PERSONAL INVITATION" : "A CONVERSATION WITH AVA"}</span>
+            <h1 id="entry-title">Let’s talk about<br />your brand<span>.</span></h1>
+            <p>What makes it yours?<br />That’s where we begin.</p>
+            <button ref={start} className="entry-start" type="button" onClick={onStart}>Get started <span aria-hidden="true">↗</span></button>
+            <span className="entry-next">Next: 01 / Brand discovery</span>
+          </div>
+          <div className="entry-bottomline"><span>YOUR STORY. YOUR DIRECTION.</span><span>With Ava / IMPRINT</span></div>
+        </section>
+      )}
       {phase !== "ready" && <section className={`imprint-intro-veil${phase === "dissolving" ? " is-dissolving" : ""}`} aria-labelledby="intro-title">
         <div className="intro-bubbles" aria-hidden="true">{INTRO_BUBBLES.map(bubble => <i key={bubble.id} style={{ "--bubble-delay": `${bubble.delay}ms` } as CSSProperties} />)}</div>
         <div className="intro-brand-content">
@@ -59,6 +70,6 @@ export function ClientIntro({ onStart, invitation = false }: { onStart: () => vo
         </div>
         <button className="intro-skip" type="button" onClick={finish}>Skip introduction <span aria-hidden="true">↗</span></button>
       </section>}
-    </main>
+    </Frame>
   );
 }

@@ -225,10 +225,10 @@
   }
   .presence { position: relative; top: auto; align-self: center; }
   .orbit { width: min(100%, 42svh, 420px); }
-  .identity { display: flex; align-items: center; gap: 10px; margin-top: -1.8svh; }
-  .identity strong { font-size: 21px; }
-  .identity span { font-size: 13px; }
-  .status { margin: 0; padding: 4px 10px; font-size: 13px; }
+  .identity { gap: 2px; margin-top: -2.4svh; line-height: 1.25; }
+  .identity strong { font-size: 25px; }
+  .identity span { font-size: 14px; }
+  .status { margin-top: 6px; padding: 4px 12px; font-size: 13px; }
   .page h1 { font-size: clamp(25px, 6.7vw, 35px); text-wrap: balance; }
   .page[data-stage="review"] .orbit { width: min(45%, 20svh); }
   .page[data-stage="interview"] .orbit { width: min(100%, 36svh, 380px); }
@@ -258,23 +258,26 @@
   .page { padding-inline: 14px; }
   .bar { flex-wrap: wrap; }
   .bar.sessionBar { gap: 4px; }
-  .identity { flex-wrap: wrap; justify-content: center; }
   .bar button { padding-inline: 8px; }
   .overline { letter-spacing: .07em; font-size: 10px; }
-  .identity span { display: none; }
   .modes button { padding-inline: 18px; }
 }
 @media (max-width: 780px) and (max-height: 740px) {
   .page { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
-  .orbit { width: min(100%, 35svh); }
+  .orbit { width: min(100%, 33svh); }
+  .identity { gap: 1px; }
+  .identity strong { font-size: 22px; }
+  .status { margin-top: 3px; }
   .layout { gap: 12px; }
   .permission { gap: 8px; }
   .permission p, .permission label { font-size: 14px; }
   .bar { padding-block: 5px; }
 }
 @media (max-width: 780px) and (max-height: 600px) {
-  .orbit { width: min(100%, 29svh); }
-  .identity span { display: none; }
+  .orbit { width: min(100%, 28.5svh); }
+  .layout { gap: 8px; }
+  .page .permission summary { padding-block: 7px; }
+  .permission { gap: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .page button, .orbit::before { transition: none; }
