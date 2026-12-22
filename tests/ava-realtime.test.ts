@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { inflateSync } from "node:zlib";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { makeQuietCue, makeVoiceGate, PAUSE_SECONDS, transcriptionNotice } from "../components/ava-audio";
@@ -35,6 +37,7 @@ function fixture(t: TestContext, client=false) {
   let closed = false;
   let socket: Double;
   class Double {
+    readyState=1;
     onmessage?: (event: { data: string }) => void;
     onclose?: () => void;
     constructor(url: string, init: { headers: HeadersInit }) {
@@ -49,7 +52,7 @@ function fixture(t: TestContext, client=false) {
       socket = this;
     }
     send(data: string) { wire.push(data); }
-    close() { closed = true; this.onclose?.(); }
+    close() { this.readyState=3; closed = true; this.onclose?.(); }
   }
   globalThis.WebSocket = Double as unknown as typeof WebSocket;
   globalThis.fetch = async (url, init) => {
@@ -399,7 +402,7 @@ test("oversized streaming input cannot be committed", async t => {
   const f = fixture(t);
   const result = f.start({ audio: (async function* () { yield pcm; yield Buffer.alloc(1_200_000); })() });
   f.emit({ type: "session.updated", session: f.open() });
-  await assert.rejects(result, /invalid_realtime_event/);
+  await assert.rejects(result, /realtime_upload/);
   assert.ok(!f.sent().some(m => m.type === "input_audio_buffer.commit"));
 });
 
@@ -812,8 +815,8 @@ for (const safe of [true,false]) test("streamed speech starts one response befor
   const result=f.start({audio:input(),binding:{session:"private-vad",revision:7,streaming:true},
     direct:{...direct,allow:()=>safe},onDetection:state=>states.push(state),endAfterReply:true});
   const config=f.open();
-  assert.deepEqual(config.audio.input.turn_detection,{type:"server_vad",threshold:0.5,silence_duration_ms:320,
-    prefix_padding_ms:300,interrupt_response:false,create_response:false});
+  assert.deepEqual(config.audio.input.turn_detection,{type:"semantic_vad",eagerness:"high",
+    interrupt_response:false,create_response:false});
   assert.equal(Object.hasOwn(config, "reasoning"), false);
   f.emit({type:"session.updated",session:config});
   await new Promise<void>(r=>setImmediate(r));
@@ -840,6 +843,108 @@ for (const safe of [true,false]) test("streamed speech starts one response befor
   assert.deepEqual(f.reviews,[answer]);
   assert.equal(f.posted.length,1);
 });
+
+
+// Reproduce a cold start with the actual two-sentence QA clip. Model events
+// are simulated. No provider connection or microphone is involved.
+function lagosIlorin() {
+  const bytes=inflateSync(Buffer.from(readFileSync("scripts/ava-e441/phrase4.b64","ascii"),"base64"));
+  assert.equal(bytes.length,44697);
+  const decode=(n:number)=>Math.sign(n)*32767*(256**(Math.abs(n)/127)-1)/255;
+  const out=Buffer.alloc(bytes.length*4);
+  for (let i=0;i<bytes.length;i++) {
+    const a=decode(bytes[i]-128), b=decode((bytes[i+1] ?? bytes[i])-128);
+    out.writeInt16LE(a,i*4);
+    out.writeInt16LE((a+b)/2,i*4+2);
+  }
+  // Exactly 3.5 s had been uploaded when R22 observed the first boundary.
+  return out.subarray(0,3500*48);
+}
+for (const mode of ["split","one","abort","bad-id"]) {
+  test("buffered Lagos and Ilorin speech on a fresh socket: "+mode,async t=>{
+    const f=fixture(t), state:string[]=[], clip=lagosIlorin();
+    const audio=async function*(){for(let i=0;i<clip.length;i+=4800) yield clip.subarray(i,i+4800);};
+    const result=f.start({audio:audio(),binding:{session:"clip-"+mode,revision:3,streaming:true},
+      direct,onDetection:s=>state.push(s),endAfterReply:true});
+    f.emit({type:"session.updated",session:f.open()});
+    await new Promise<void>(r=>setImmediate(r));
+    const event=(kind:string,id:string,ms?:number)=>f.emit({type:"input_audio_buffer."+kind,item_id:id,audio_end_ms:ms});
+    event("speech_started","first");
+    event("speech_stopped","first",mode==="one"?3460:1540);
+    event("committed","first");
+    event("committed","first"); // duplicate before response.created
+    if (mode!=="one") {
+      await new Promise<void>(r=>setImmediate(r));
+      assert.deepEqual(state,["started"]);
+      assert.equal(f.posted.length,0);
+      assert.equal(f.sent().filter(k=>k.type==="response.create").length,0);
+      if (mode==="abort") {
+        f.controller.abort();
+        await assert.rejects(result,/realtime_aborted/);
+        assert.equal(f.posted.length,0);
+        return;
+      }
+      if (mode==="bad-id") {
+        event("speech_started","first");
+        await assert.rejects(result,/invalid_realtime_event/);
+        assert.equal(f.posted.length,0);
+        return;
+      }
+      event("speech_started","second");
+      event("speech_stopped","second",3460);
+      event("committed","second");
+    }
+    await new Promise<void>(r=>setImmediate(r));
+    assert.deepEqual(state,["started","stopped"]);
+    assert.equal(f.posted.length,1);
+    assert.deepEqual(f.posted[0].subarray(44),clip);
+    assert.equal(f.sent().filter(k=>k.type==="response.create").length,1);
+    assert.equal(f.sent().filter(k=>k.type==="input_audio_buffer.clear").length,1);
+    f.emit({type:"response.created",response:{id:"r1"}});
+    event("committed",mode==="one"?"first":"second");
+    f.speak(); f.emit(done);
+    assert.equal((await result).reply,line);
+    assert.equal(f.sent().filter(k=>k.type==="response.create").length,1);
+    assert.equal(f.reviews.length,1);
+  });
+}
+
+
+// The complete audio has already been copied for transcription. Late VAD
+// for a second item must neither interrupt this approved reply nor persist.
+for (const mode of ["tail","mismatch","large","typical"]) {
+  test("one request on a real-sized streamed turn: "+mode,async t=>{
+    const f=fixture(t), session="socket-"+mode;
+    t.after(()=>closeConversation(session));
+    const result=f.start({audio:(async function*(){yield pcm;})(),binding:{session,revision:1,streaming:true},
+      direct,onDetection:()=>{}});
+    f.emit({type:"session.updated",session:f.open()});
+    await new Promise<void>(r=>setImmediate(r));
+    const item=(kind:string,id:string)=>f.emit({type:"input_audio_buffer."+kind,item_id:id});
+    item("speech_started","a");
+    item("speech_stopped","a");
+    item("committed",mode==="mismatch"?"wrong":"a");
+    if (mode==="mismatch") {
+      await assert.rejects(result,/invalid_realtime_event/);
+      assert.equal(f.sent().filter(e=>e.type==="response.create").length,0);
+      return;
+    }
+    await new Promise<void>(r=>setImmediate(r));
+    assert.ok(f.sent().some(e=>e.type==="input_audio_buffer.clear"));
+    if (mode==="tail") item("speech_started","b");
+    f.emit({type:"response.created",response:{id:"r1"}});
+    if (mode==="tail") {item("speech_stopped","b");item("committed","b");}
+    f.speak();
+    const r=structuredClone(done);
+    Object.assign(r.response.usage, {input_tokens:mode==="large"?600:169,output_tokens:mode==="large"?200:140});
+    f.emit(r);
+    assert.equal((await result).reply,line);
+    assert.equal(f.sent().filter(e=>e.type==="response.create").length,1);
+    assert.equal(f.posted.length,1);
+    assert.equal(f.reviews.length,1);
+    assert.equal(f.closed(),mode!=="typical");
+  });
+}
 
 test("a dedicated client can stream past the second answer and close the connection at its last slot",async t=>{
   const f=fixture(t,true),session="synthetic-live";
@@ -890,14 +995,15 @@ test("a server that enables automatic responses receives no stream",async t=>{
   assert.equal(f.posted.length,0);
 });
 
-for (const option of ["silence","idle","create_response","interrupt"]) {
+for (const option of ["mode","eagerness","idle","create_response","interrupt"]) {
   test("QA rejects changed " + option + " before the microphone can leave the server",async t=>{
     const f=fixture(t);
     const result=f.start({audio:(async function*(){yield pcm;})(),onDetection:()=>assert.fail(),
       binding:{session:"bad-timing-"+option,revision:0,streaming:true}});
     const config=f.open();
     const vad=config.audio.input.turn_detection;
-    if (option==="silence") vad.silence_duration_ms=100;
+    if (option==="mode") vad.type="server_vad";
+    if (option==="eagerness") vad.eagerness="low";
     if (option==="idle") vad.idle_timeout_ms=4000;
     if (option==="create_response") vad.create_response=true;
     if (option==="interrupt") vad.interrupt_response=true;
