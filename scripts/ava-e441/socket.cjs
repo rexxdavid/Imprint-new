@@ -19,6 +19,7 @@ const tone = frame.toString('base64');
 
 globalThis.WebSocket = class SyntheticSocket {
   phase = 'connecting';
+  get readyState() { return this.phase==='closed'?3:this.phase==='connecting'?0:1; }
   bytes = 0;
   timer = null;
 

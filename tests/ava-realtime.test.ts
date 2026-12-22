@@ -37,6 +37,7 @@ function fixture(t: TestContext, client=false) {
   let closed = false;
   let socket: Double;
   class Double {
+    readyState=1;
     onmessage?: (event: { data: string }) => void;
     onclose?: () => void;
     constructor(url: string, init: { headers: HeadersInit }) {
@@ -51,7 +52,7 @@ function fixture(t: TestContext, client=false) {
       socket = this;
     }
     send(data: string) { wire.push(data); }
-    close() { closed = true; this.onclose?.(); }
+    close() { this.readyState=3; closed = true; this.onclose?.(); }
   }
   globalThis.WebSocket = Double as unknown as typeof WebSocket;
   globalThis.fetch = async (url, init) => {
@@ -401,7 +402,7 @@ test("oversized streaming input cannot be committed", async t => {
   const f = fixture(t);
   const result = f.start({ audio: (async function* () { yield pcm; yield Buffer.alloc(1_200_000); })() });
   f.emit({ type: "session.updated", session: f.open() });
-  await assert.rejects(result, /invalid_realtime_event/);
+  await assert.rejects(result, /realtime_upload/);
   assert.ok(!f.sent().some(m => m.type === "input_audio_buffer.commit"));
 });
 
@@ -905,6 +906,43 @@ for (const mode of ["split","one","abort","bad-id"]) {
     assert.equal((await result).reply,line);
     assert.equal(f.sent().filter(k=>k.type==="response.create").length,1);
     assert.equal(f.reviews.length,1);
+  });
+}
+
+
+// The complete audio has already been copied for transcription. Late VAD
+// for a second item must neither interrupt this approved reply nor persist.
+for (const mode of ["tail","mismatch","large","typical"]) {
+  test("one request on a real-sized streamed turn: "+mode,async t=>{
+    const f=fixture(t), session="socket-"+mode;
+    t.after(()=>closeConversation(session));
+    const result=f.start({audio:(async function*(){yield pcm;})(),binding:{session,revision:1,streaming:true},
+      direct,onDetection:()=>{}});
+    f.emit({type:"session.updated",session:f.open()});
+    await new Promise<void>(r=>setImmediate(r));
+    const item=(kind:string,id:string)=>f.emit({type:"input_audio_buffer."+kind,item_id:id});
+    item("speech_started","a");
+    item("speech_stopped","a");
+    item("committed",mode==="mismatch"?"wrong":"a");
+    if (mode==="mismatch") {
+      await assert.rejects(result,/invalid_realtime_event/);
+      assert.equal(f.sent().filter(e=>e.type==="response.create").length,0);
+      return;
+    }
+    await new Promise<void>(r=>setImmediate(r));
+    assert.ok(f.sent().some(e=>e.type==="input_audio_buffer.clear"));
+    if (mode==="tail") item("speech_started","b");
+    f.emit({type:"response.created",response:{id:"r1"}});
+    if (mode==="tail") {item("speech_stopped","b");item("committed","b");}
+    f.speak();
+    const r=structuredClone(done);
+    Object.assign(r.response.usage, {input_tokens:mode==="large"?600:169,output_tokens:mode==="large"?200:140});
+    f.emit(r);
+    assert.equal((await result).reply,line);
+    assert.equal(f.sent().filter(e=>e.type==="response.create").length,1);
+    assert.equal(f.posted.length,1);
+    assert.equal(f.reviews.length,1);
+    assert.equal(f.closed(),mode!=="typical");
   });
 }
 

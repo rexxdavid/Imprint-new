@@ -90,11 +90,12 @@ export function closeConversation(session:string) {
 
 // Only bounded categories in QA diagnostics. Never log provider frames, names,
 // identifiers, audio or credential values. No extra connections for diagnostics.
-function traceVoice(category:string, since?:number, code?:number) {
-  if (process.env.IMPRINT_REQUIRE_DATABASE==="1" && !process.env.IMPRINT_AVA_CLIENT &&
-      !process.env.IMPRINT_AVA_CLIENT_KEY && !process.env.GITHUB_ACTIONS &&
+function traceVoice(category:string, since?:number, code?:number, tokens?:number) {
+  if (process.env.IMPRINT_REQUIRE_DATABASE==="1" && !process.env.GITHUB_ACTIONS &&
+      (approvedClientRuntime() || (!process.env.IMPRINT_AVA_CLIENT && !process.env.IMPRINT_AVA_CLIENT_KEY)) &&
       process.env.IMPRINT_OPENROUTER_RETENTION==="approved_safety_retention")
     console.info("ava_voice",category,{pid:process.pid,
+      ...(tokens===undefined ? {} : {tokens}),
       ...(since===undefined ? {} : {elapsedMs:Math.max(0,Date.now()-since)}),
       ...(typeof code==="number" && Number.isInteger(code) && code>=1000 && code<=4999 ? {closeCode:code} : {})});
 }
@@ -102,7 +103,6 @@ function traceVoice(category:string, since?:number, code?:number) {
 function hold(socket:Socket, binding:Binding, model:string, provider:"Azure"|null, key:string) {
   const {session,revision}=binding;
   const heldAt=Date.now();
-  traceVoice("held");
   closeConversation(session);
   const expire=()=>{ if(channels.get(session)?.socket===socket) closeConversation(session); };
   const timer=setTimeout(()=>{traceVoice("idle_timeout");expire();},45_000);
@@ -470,6 +470,7 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
     // samples already extend well past the provider's first speech boundary,
     // give it one short chance to report a second item in this SAME lease.
     const acceptedCommits=new Set<string>();
+    let clearSent=false, responseSent=false, tailItem="";
     let priorItem="", joinCandidate=false, boundaryTimer:ReturnType<typeof setTimeout>|undefined;
     let continueCommit:(()=>void)|undefined;
     function hasTrailingVoice(end:unknown) {
@@ -507,11 +508,14 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
       queued.length=0;
       // Rotate before expanding conversation history can consume a turn's cap.
       if (typeof outcome!=="string" && outcome.usage.matchedScript && turn.binding &&
-          !turn.endAfterReply && !disconnected && !turn.signal.aborted && channels.size<12 && outcome.usage.inputTokens+outcome.usage.outputTokens<=740) {
+          !turn.endAfterReply && !tailItem && !disconnected && !turn.signal.aborted && channels.size<12 && outcome.usage.inputTokens+outcome.usage.outputTokens<=740) {
+        traceVoice("held",start,undefined,outcome.usage.inputTokens+outcome.usage.outputTokens);
         hold(socket,turn.binding,model,upstreamProvider,key);
       } else {
         if (streaming && typeof outcome!=="string" && !turn.endAfterReply)
-          traceVoice(disconnected ? "ended_by_peer" : turn.signal.aborted ? "cancelled" : !outcome.usage.matchedScript ? "unmatched" : "rotation_limit");
+          traceVoice(disconnected ? "ended_by_peer" : turn.signal.aborted ? "cancelled" : !outcome.usage.matchedScript ? "unmatched" :
+            tailItem ? "trailing_item" : channels.size>=12 ? "pool_full" : "token_budget",
+            start,undefined,outcome.usage.inputTokens+outcome.usage.outputTokens);
         try { socket.close(); } catch { /* preserve the sanitized result */ }
       }
       if (typeof outcome !== "string") return resolve(outcome);
@@ -528,6 +532,10 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
     }
     function send(data: Fields) {
       check(!finished && !turn.signal.aborted);
+      if (data.type==="response.create") {
+        check(!responseSent);
+        responseSent=true;
+      }
       socket.send(JSON.stringify(data));
     }
     // This authenticated, content-free GET can run during the socket handshake.
@@ -626,6 +634,24 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
         upstreamProvider = speechProvider(reported) ?? upstreamProvider;
       }
       if (detail.model != null) verifySession(detail);
+      // No more audio can be appended after clear. The one transcript already
+      // contains every submitted frame, including any queued second sentence.
+      // A late acknowledgement cannot buy a second response. Discard this
+      // socket afterwards so a trailing item cannot enter a future turn.
+      if (streaming && clearSent && (phase==="asr" || phase==="request" || phase==="reply" || phase==="review") &&
+          (event.type==="input_audio_buffer.speech_started" || event.type==="input_audio_buffer.speech_stopped" ||
+            event.type==="input_audio_buffer.committed")) {
+        const id=content(event.item_id,200);
+        if (!acceptedCommits.has(id)) {
+          if (!tailItem) {
+            check(event.type==="input_audio_buffer.speech_started");
+            tailItem=id;
+            traceVoice("trailing_speech_after_clear");
+          }
+          check(id===tailItem);
+          return;
+        }
+      }
       switch (event.type) {
         case "error":
         case "conversation.item.input_audio_transcription.failed":
@@ -668,7 +694,7 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
             } });
           }
           phase = "upload";
-          return upload();
+          return upload().catch(()=>{traceVoice("upload_failure");finish("realtime_upload");});
         case "conversation.item.input_audio_transcription.completed":
           return finish("invalid_realtime_event");
         case "input_audio_buffer.speech_started":
@@ -698,7 +724,7 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
           }
           return;
         case "input_audio_buffer.cleared":
-          check(streaming && !!vadItem && speechStoppedMs!==undefined);
+          check(streaming && clearSent && !!vadItem && speechStoppedMs!==undefined);
           return;
         case "input_audio_buffer.committed":
           // Consume a confirmed item once, even if its acknowledgement is
@@ -727,6 +753,7 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
           phase = "asr";
           if (streaming) {
             // Discard any trailing packets beyond the one approved input.
+            clearSent=true;
             send({type:"input_audio_buffer.clear"});
           }
           // Start native generation on commit. Screen the transcript and
@@ -832,17 +859,19 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
         void receive(event).catch(() => {
           const types=["input_audio_buffer.speech_started","input_audio_buffer.speech_stopped",
             "input_audio_buffer.committed","input_audio_buffer.cleared","session.updated",
-            "response.created","response.done","conversation.item.input_audio_transcription.completed"];
+            "response.created","response.done","conversation.item.input_audio_transcription.completed",
+            "response.output_audio.delta","response.audio.delta","response.output_audio_transcript.delta",
+            "response.audio_transcript.delta","response.output_audio_transcript.done","response.audio_transcript.done"];
           const kind=types.find(x=>x===event.type) ?? "other";
           traceVoice("rejected/"+phase+"/"+kind);
           finish("invalid_realtime_event");
         });
-      } catch { finish("invalid_realtime_event"); }
+      } catch { traceVoice("invalid_frame/"+phase); finish("invalid_realtime_event"); }
     };
     if (prior) {
       model=prior.model; upstreamProvider=prior.provider;
       phase="upload";
-      void upload().catch(()=>finish("invalid_realtime_event"));
+      void upload().catch(()=>{traceVoice("resumed_upload_failure");finish("realtime_upload");});
     }
   });
 }
