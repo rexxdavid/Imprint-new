@@ -103,7 +103,7 @@ function observeMedia() {
     const current = phase();
     if (current && states.at(-1) !== current) {
       states.push(current);
-      probe.timeline.push({ state: current, ms: Math.round(performance.now()), tracks: probe.trackStates() });
+      probe.timeline.push({ state: current, ms: Math.round(performance.now()), frames: probe.renderedFrames, tracks: probe.trackStates() });
     }
   }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state'] });
   const connect = AudioNode.prototype.connect;
@@ -958,17 +958,22 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       await click('mode-voice');
       await click('audio-consent');
       await click('mic');
-      let frames = 0;
-      for (let i=0; i<turns; i++) {
-        await phase('listening');
-        await phase('speaking');
-        await phase('idle');
-        const rendered = await page.evaluate(() => window.e441.renderedFrames);
-        assert.ok(rendered > frames + 1);
-        frames = rendered;
-      }
+      // Poll the recorded transitions, since idle between replies may be shorter
+      // than the browser locator's retry interval. Verify each separate playback.
+      await page.waitForFunction(n => window.e441.requests === n &&
+        window.e441.outputStates().join() === 'closed', turns, {timeout:30000});
       await released(turns);
-      await page.waitForFunction(() => window.e441.outputStates().join() === 'closed');
+      const timeline = await page.evaluate(() => window.e441.timeline);
+      const intervals = timeline.filter(m => m.state === 'listening');
+      assert.equal(intervals.length, turns);
+      for (let i=0; i<turns; i++) {
+        const clip = timeline.slice(timeline.indexOf(intervals[i]),
+          i+1 < turns ? timeline.indexOf(intervals[i+1]) : timeline.length);
+        assert.match(clip.map(m => m.state).join(','), /^listening,thinking,speaking(?:,thinking,speaking)*(?:,thinking)?,idle$/);
+        assert.ok(clip.at(-1).frames > clip[0].frames + 1);
+        assert.ok(clip.slice(1).every(m => m.tracks.every(state => state === 'ended')));
+      }
+      (report.automatic ??= []).push({turns,timeline});
       await page.waitForTimeout(750);
       check(turns + ' automatic voice reply count verified after one Start and no other clicks',
         !intros && uploads === turns && !await ui('mic').count() && !await ui('voice-problem').count() &&
