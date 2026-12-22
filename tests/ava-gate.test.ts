@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { approvedClientRuntime, avaProviderKey } from "../src/lib/ava-runtime";
-import { clientCode, clientIdentity, withinClientLimit, AVA_AUDIO_SCOPE, audioGranted, qaEnabled } from "../src/lib/ava-gate";
+import { validClientContact, clientCode, clientIdentity, withinClientLimit, AVA_AUDIO_SCOPE, audioGranted, qaEnabled } from "../src/lib/ava-gate";
 
 const db = "postgresql://fake:synthetic@imprint-qa-db:5432/imprint_qa";
 const approved = {
@@ -111,4 +111,14 @@ test("launch credit is finite, non-resetting and covers all pending work", () =>
     assert.equal(withinClientLimit({...meter,...change},0.16),false);
   }
   assert.equal(withinClientLimit(null,0.1),false);
+});
+
+test("contact details remain optional and malformed requests fail before an invitation is claimed", () => {
+  assert.ok(validClientContact(undefined,undefined));
+  assert.ok(validClientContact("",""));
+  assert.ok(validClientContact("Adé O’Neil","ade+studio@example.org"));
+  for (const bad of ["missing-domain@", "a@a", "a@@a.example", "a b@example.org", "a@a.example\n", {}, 1]) {
+    assert.equal(validClientContact("Name",bad),false);
+  }
+  for (const bad of ["x".repeat(201), "two\nlines", false, []]) assert.equal(validClientContact(bad,""),false);
 });

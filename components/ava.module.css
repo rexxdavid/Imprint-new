@@ -106,7 +106,16 @@
 .conversation, .privacy, .dna { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: clamp(18px, 2.6vh, 32px); }
 .conversation { width: min(100%, 640px); }
 .overline { font-size: 11px; font-weight: 680; text-transform: uppercase; letter-spacing: .15em; color: var(--ava-muted); }
-.welcome { display: grid; gap: 20px; justify-items: start; max-width: 570px; }
+.contactForm { width: 100%; min-width: 0; display: grid; gap: 13px; justify-items: start; }
+.contactForm small { line-height: 1.45; text-align: left; }
+.contactFields { width: 100%; min-width: 0; display: grid; gap: 14px; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); }
+.contactFields label { display: grid; min-width: 0; text-align: left; font-size: 14px; font-weight: 600; gap: 7px; }
+.contactFields input { box-sizing: border-box; color: var(--ink); background: #fff; min-height: 46px; min-width: 0; width: 100%; font: inherit; font-size: 16px; font-weight: 400; padding: 11px 13px; border: 1px solid var(--line); border-radius: 12px; }
+@media (max-width: 560px), (min-width: 841px) and (max-width: 1010px) {
+  .contactFields { grid-template-columns: minmax(0, 1fr); gap: 11px; }
+  .contactForm { gap: 11px; }
+}
+.welcome { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); gap: 18px; justify-items: start; max-width: 570px; }
 .welcome h1 { font-size: clamp(45px, 5.45vw, 86px); font-weight: 680; letter-spacing: -.064em; line-height: 1.02; }
 .welcome p { font-size: clamp(17px, 1.35vw, 20px); max-width: 46ch; color: var(--ink); }
 .welcome .boundary { font-size: 14px; color: var(--muted); max-width: 56ch; border-top: 1px solid var(--line); padding-top: 18px; }

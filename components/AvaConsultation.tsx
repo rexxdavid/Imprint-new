@@ -11,7 +11,9 @@ import { AvaAudio, ConversationAudio, AUDIO_LIMIT_SECONDS, PAUSE_SECONDS, type A
 import { AvaSphere } from "./AvaSphere";
 import styles from "./ava.module.css";
 
-export function AvaWelcome({ resume, busy, notice, onStart }: {
+export function AvaWelcome({ resume, busy, notice, onStart, sample, contact }: {
+  sample: boolean;
+  contact: { name:string; email:string; setName:(value:string)=>void; setEmail:(value:string)=>void };
   resume: boolean; busy: boolean; notice: string; onStart: () => void;
 }) {
   const level = useRef(0);
@@ -29,11 +31,27 @@ export function AvaWelcome({ resume, busy, notice, onStart }: {
         <h1 id="ava-title">{resume ? "Welcome back." : "Let’s talk about your brand."}</h1>
         <p>{resume ? "Pick up where you left off with Ava. You can type any answer." :
           "I’m Ava, IMPRINT’s AI brand strategist. Tell me what you’re building, and we’ll shape your first Brand DNA draft together."}</p>
-        <div className={styles.actions}>
-          <button data-testid="ava-start" disabled={busy} onClick={onStart}>
+        <form className={styles.contactForm} method="post" onSubmit={event => { event.preventDefault(); if (!busy) onStart(); }}>
+          {!resume && <>
+            <div className={styles.contactFields}>
+              <label>Your name
+                <input data-testid="ava-name" type="text" autoComplete={sample ? "off" : "name"} maxLength={200}
+                  value={contact.name} onChange={event=>contact.setName(event.target.value)} disabled={busy}
+                  placeholder="Your name" aria-describedby="ava-contact-note" />
+              </label>
+              <label>Email address
+                <input data-testid="ava-email" type="email" autoComplete={sample ? "off" : "email"} maxLength={200}
+                  value={contact.email} onChange={event=>contact.setEmail(event.target.value)} disabled={busy}
+                  placeholder="you@example.com" spellCheck={false} autoCapitalize="none" aria-describedby="ava-contact-note" />
+              </label>
+            </div>
+            <small id="ava-contact-note">{sample ? "Optional preview fields. These details stay on this screen." :
+              "Both fields are optional. IMPRINT saves them with your interview for your consultant. Ava won’t receive these details."}</small>
+          </>}
+          <button type="submit" data-testid="ava-start" disabled={busy}>
             {busy ? "Opening…" : resume ? "Resume with Ava" : "Start with Ava"} <span aria-hidden="true">↗</span>
           </button>
-        </div>
+        </form>
         <small data-testid="ava-time-hint">Usually 3–5 minutes · Saved as you go</small>
         <p className={styles.boundary}>Finish whenever you’re ready. If key details are missing, we can take up to two extra minutes. Return in this browser to resume.</p>
         {notice && <div className={styles.notice} role="status">{notice}</div>}

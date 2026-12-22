@@ -498,8 +498,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await ui('start').waitFor();
     check('Welcome sets a three-to-five-minute expectation',
       /3\s*[–-]\s*5 minutes/i.test(await ui('time-hint').innerText()));
-    check('Fictional invitation has a single entry and no identity fields or questionnaire counts',
-      (await ui('start').innerText()).includes('Start with Ava') && !await page.locator('input').count()
+    check('Fresh invitations show two optional contact fields and a single Start action',
+      (await ui('start').innerText()).includes('Start with Ava') && await ui('name').isVisible() && await ui('email').isVisible()
       && !/question slots|Write with Ava|Speak with Ava/.test(await page.locator('main').innerText()));
     check('The Ava welcome is light, legible and free of overlays once the animation finishes',
       await ui('welcome').evaluate(el => {
@@ -510,7 +510,17 @@ async function checkAdmin(browser, rich, established, assets, reference) {
           button.checkVisibility({ opacityProperty: true }) && !document.querySelector('.imprint-intro-veil');
       }));
     await screenshot('entry');
+    await ui('name').fill('Sample Founder');
+    await ui('email').fill('missing-domain@');
     await click('start');
+    check('Invalid email leaves the invitation unclaimed and microphone off',
+      !await ui('email').evaluate(el=>el.validity.valid) && !report.apiStatuses.length && await noCapture());
+    await ui('email').fill('sample@example.invalid');
+    const sessionRequest = page.waitForRequest(req=>new URL(req.url()).pathname==='/api/sessions' && req.method()==='POST');
+    await click('start');
+    const submitted=(await sessionRequest).postDataJSON();
+    check('Preview contacts stay local and QA retains the isolated synthetic identity',
+      submitted.name==='Fictional Founder' && submitted.email!=='sample@example.invalid' && submitted.email.endsWith('@example.invalid'));
     await open();
 
     step = 'semantic consent';
@@ -884,7 +894,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await click('exit');
     await ui('start').waitFor();
     check('Exit does not replay the introduction', !await page.locator('.imprint-intro-veil').count());
-    check('Exit preserves one resume path', (await ui('start').innerText()).includes('Resume with Ava'));
+    check('Exit preserves one resume path without collecting contact details again',
+      (await ui('start').innerText()).includes('Resume with Ava') && !await ui('name').count() && !await ui('email').count());
     await click('start');
     await open();
     await persisted(speech);
