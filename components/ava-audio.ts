@@ -98,6 +98,105 @@ export function makeSpeechOnset() {
   };
 }
 
+// Continuous voice only. Compare 40 ms of microphone input with the PCM we
+// actually scheduled. Hardware echo cancellation is still requested. Search
+// across device delay and room reflections, including polarity reversals.
+// Downsampling to 6 kHz keeps the local comparison off the audio render thread.
+const CHECK_RATE = RATE / 4, BAND = CHECK_RATE * .04, BAND_BYTES = BAND * 8;
+class Interruption {
+  private output: { start: number; data: Float32Array }[] = [];
+  private reference = new Float32Array(BAND + CHECK_RATE * .36);
+  private near = new Float32Array(BAND);
+  private speech = new Uint8Array(8 * BAND_BYTES);
+  private levels: number[] = [];
+  private offset = 0;
+  private last = -Infinity;
+  private first = Infinity;
+  cut = false;
+
+  add(start: number, pcm: Float32Array) {
+    this.first = Math.min(this.first, start);
+    const data = new Float32Array(Math.ceil(pcm.length / 4));
+    for (let i=0; i<pcm.length; i++) data[i >> 2] += pcm[i] / 4;
+    this.output.push({start:Math.round(start * CHECK_RATE),data});
+  }
+
+  private echo(start: number, power: number) {
+    const ref=this.reference, near=this.near;
+    const earliest=Math.round(start * CHECK_RATE) - (ref.length - BAND);
+    while (this.output.length && this.output[0].start + this.output[0].data.length <= earliest) this.output.shift();
+    ref.fill(0);
+    for (const chunk of this.output) {
+      const at=chunk.start-earliest;
+      if (at >= ref.length) break;
+      ref.set(chunk.data.subarray(Math.max(0,-at),ref.length-at),Math.max(0,at));
+    }
+    let energy=0;
+    for (let i=0;i<BAND;i++) energy+=ref[i]*ref[i];
+    for (let i=0;;i++) {
+      if (energy > .00001) {
+        let dot=0;
+        for (let k=0;k<BAND;k++) dot+=near[k]*ref[i+k];
+        if (dot*dot > .34*power*energy) return true;
+      }
+      if (i+BAND===ref.length) return false;
+      energy+=ref[i+BAND]*ref[i+BAND]-ref[i]*ref[i];
+    }
+  }
+
+  clear() {
+    this.output=[];
+    this.reference.fill(0);
+    this.near.fill(0);
+    this.reset();
+  }
+
+  private reset() {
+    this.speech.fill(0);
+    this.levels=[];
+    this.offset=0;
+  }
+
+  frame(bytes: Uint8Array, at: number, now: number, delay: number, noise: number) {
+    if (this.cut || bytes.length!==480 || !(at>=this.first && at>this.last && at<=now && now-at<.18)) return;
+    if (at-this.last>.025) this.reset();
+    this.last=at;
+    if (this.offset===this.speech.length) {
+      this.speech.copyWithin(0,BAND_BYTES);
+      this.offset-=BAND_BYTES;
+      this.levels.shift();
+    }
+    this.speech.set(bytes,this.offset);
+    this.offset+=bytes.length;
+    if (this.offset%BAND_BYTES) return;
+    const pcm=new DataView(this.speech.buffer,this.offset-BAND_BYTES,BAND_BYTES);
+    let power=0;
+    for (let k=0;k<BAND;k++) {
+      let sum=0;
+      for (let j=0;j<8;j+=2) sum+=pcm.getInt16(k*8+j,true);
+      const sample=this.near[k]=sum/131072;
+      power+=sample*sample;
+    }
+    const level=Math.sqrt(power/BAND);
+    const voiced=level>=Math.max(.006,noise*1.65);
+    // Device latency is an estimate. Include up to 100 ms of earlier returns.
+    if (level>.002 && this.echo(at-.03-Math.max(0,delay-.1),power)) {
+      this.reset(); // Never forward a recognized echo in the lead-in.
+      return;
+    }
+    if (!voiced && !this.levels.length) { this.reset(); return; }
+    this.levels.push(voiced ? level : 0);
+    const strong=this.levels.filter(Boolean).sort((a,b)=>a-b);
+    // Five active bands in 320 ms with changing syllable energy. Require
+    // three elevated bands so a click across a band boundary cannot qualify.
+    if (!voiced || strong.length<5 || strong[strong.length-3]<1.28*strong[1]) return;
+    this.cut=true;
+    const lead=this.speech.slice(0,this.offset);
+    this.clear();
+    return lead;
+  }
+}
+
 // Never display upstream strings or imply a transcript exists when recognition failed.
 export function transcriptionNotice(code: unknown) {
   if (code === "realtime_no_speech") return "I couldn’t hear any words. This answer wasn’t saved.";
@@ -263,6 +362,21 @@ export class AvaAudio<State = unknown> {
     },()=>{ if (this.turn===turn) this.hooks.onPlaybackBlocked?.(true); });
   }
 
+  // Silence only the current playback. Keep the stream, consent, previous
+  // assessment and the single microphone graph intact when someone cuts in.
+  private stopOutput(turn: Turn) {
+    cancelAnimationFrame(turn.frame);
+    for (const node of turn.scheduled) {
+      node.onended = null;
+      node.stop();
+      node.disconnect();
+    }
+    turn.scheduled.clear();
+    turn.next=0;
+    turn.lastSpeech=0;
+    turn.drained?.();
+  }
+
   cancel() {
     const turn = this.turn;
     if (!turn) return;
@@ -270,16 +384,9 @@ export class AvaAudio<State = unknown> {
     turn.abort.abort();
     this.hooks.onPlaybackBlocked?.(false);
     window.clearTimeout(turn.timeout);
-    cancelAnimationFrame(turn.frame);
     releaseMic(turn);
     turn.input.fill(0);
-    for (const node of turn.scheduled) {
-      node.onended = null;
-      node.stop();
-      node.disconnect();
-    }
-    turn.scheduled.clear();
-    turn.drained?.();
+    this.stopOutput(turn);
     turn.output.disconnect();
     this.playback.release();
     this.hooks.onLevel(0);
@@ -401,7 +508,7 @@ export class AvaAudio<State = unknown> {
     const common:RequestInit={method:"POST",mode:"same-origin",credentials:"same-origin",redirect:"error",cache:"no-store",signal};
     const auth:Record<string,string>=options.token ? {Authorization:"Bearer "+options.token} : {};
     let revision:number|null=options.revision;
-    let accepting=false, lastVoice=0, heardVoice=false, after=0;
+    let accepting=false, lastVoice=0, heardVoice=false, after=0, captured=0;
     let onset=makeSpeechOnset(), noise=.002, wake:(()=>void)|undefined;
     const mic=turn.mic!;
     mic.getAudioTracks().forEach(track=>track.addEventListener("ended",unavailable,{signal}));
@@ -417,12 +524,26 @@ export class AvaAudio<State = unknown> {
       turn.timeout=window.setTimeout(fail,ms);
     };
     let flush=()=>{};
+    let pacing:number | undefined;
+    const stopPacing=()=>{
+      window.clearTimeout(pacing);
+      pacing=undefined;
+    };
+    signal.addEventListener("abort",stopPacing,{once:true});
+    let interrupt:Interruption | undefined=options.greeting ? new Interruption() : undefined;
+    const outputDelay=()=>Math.max(0,(context.baseLatency||0)+(context.outputLatency||0));
+    const discard=()=>{
+      interrupt?.clear();
+      interrupt=undefined;
+    };
+    signal.addEventListener("abort",discard,{once:true});
     const quiet=makeQuietCue(v=>this.hooks.onQuiet?.(v));
     const listen=()=>{
       if (accepting || !valid()) return;
-      after=turn.next ? turn.next+(context.baseLatency||0)+(context.outputLatency||0)+.18 : context.currentTime;
+      after=turn.next ? turn.next+outputDelay()+.18 : context.currentTime;
       accepting=true;
       heardVoice=false;
+      captured=0;
       lastVoice=0;
       onset=makeSpeechOnset();
       this.hooks.onWindow?.(Infinity);
@@ -431,7 +552,34 @@ export class AvaAudio<State = unknown> {
       const bytes:Uint8Array=data.bytes;
       // Use capture time, not delivery time. Queued playback frames can be
       // delivered to the page long after the output graph has drained.
-      if (!valid() || context.state!=="running" || !accepting || turn.scheduled.size || !(data.capturedAt>=after)) {
+      if (!valid() || context.state!=="running") {
+        bytes.fill(0);
+        return;
+      }
+      if (!accepting || turn.scheduled.size || !(data.capturedAt>=after)) {
+        const lead=interrupt?.frame(bytes,data.capturedAt,context.currentTime,outputDelay(),noise);
+        bytes.fill(0);
+        if (lead) {
+          this.stopOutput(turn);
+          accepting=heardVoice=true;
+          after=data.capturedAt+.005;
+          lastVoice=performance.now();
+          turn.input.set(lead);
+          captured=turn.length=lead.length;
+          lead.fill(0);
+          quiet(0);
+          this.phase(turn,"listening");
+          this.hooks.onWindow?.((INPUT_BYTES-turn.length)/48);
+          // Before "done", wake is unset and flush is inert. Only the outer
+          // loop with the next saved revision can open a new network stream.
+          wake?.();
+        }
+        return;
+      }
+      if (interrupt && !interrupt.cut) discard();
+      if (heardVoice && captured+bytes.length>INPUT_BYTES) {
+        // Count the local lead-in, queued audio and packets already sent as
+        // one bounded utterance. Wait for the provider's end-of-speech event.
         bytes.fill(0);
         return;
       }
@@ -446,12 +594,15 @@ export class AvaAudio<State = unknown> {
       if (turn.length+bytes.length>turn.input.length) return fail();
       turn.input.set(bytes,turn.length);
       turn.length+=bytes.length;
+      if (heardVoice) captured+=bytes.length;
       bytes.fill(0);
       if (!heardVoice && Number.isFinite(data.rms)) {
-        noise+=(data.rms-noise)*(data.rms<noise ? .18 : .015);
+        // A loud first syllable must not set the floor for a softer correction.
+        noise+=(Math.min(data.rms,noise*2+.002)-noise)*(data.rms<noise ? .18 : .015);
       }
       if (!heardVoice && onset(data.rms)) {
         heardVoice=true;
+        captured=turn.length;
         this.hooks.onWindow?.((INPUT_BYTES-turn.length)/48);
         wake?.();
       }
@@ -464,6 +615,12 @@ export class AvaAudio<State = unknown> {
     const saved=(state:State)=>{
       if (revision===null || !state || (state as {revision?:number}).revision!==revision+1) throw new Error();
       revision=options.stream!(state);
+      if (revision===null) {
+        accepting=false;
+        discard();
+        turn.input.fill(0);
+        turn.length=0;
+      }
       this.hooks.onEvent({type:"done",state});
     };
     try {
@@ -476,7 +633,7 @@ export class AvaAudio<State = unknown> {
         const intro=await res.json();
         if (!valid()) return;
         if (typeof intro.pcm!=="string" || intro.pcm.length>1600000) throw new Error();
-        this.play(turn,intro.pcm);
+        this.play(turn,intro.pcm,interrupt);
         saved(intro.state);
       }
       for (let n=0;revision!==null && valid() && n<maxWindows;n++) {
@@ -495,11 +652,19 @@ export class AvaAudio<State = unknown> {
         if (!valid()) return;
         deadline(15000);
         const headers={...auth,"Content-Type":"application/octet-stream","x-ava-id":crypto.randomUUID(),"x-ava-revision":String(revision)};
-        let ready=false,started=false,stopped=false,writing=false,sequence=0,total=0,received=false,complete=false;
+        let ready=false,started=false,stopped=false,writing=false,sequence=0,total=0,received=false,complete=false,readyAt=0;
         const send=async()=>{
-          if (!ready || stopped || writing || !valid() || turn.length<4800) return;
+          if (!ready || stopped || writing || pacing!==undefined || !valid() || turn.length<4800) return;
+          // A long interruption can accumulate before the last turn settles.
+          // Keep 1.5 s of headroom below the server's 8 s burst limit, measured
+          // conservatively from ready. Drain in whole 100 ms packets thereafter.
+          const budget=(65+Math.floor((performance.now()-readyAt)/100))*4800-total;
+          if (budget<4800) {
+            pacing=window.setTimeout(()=>{pacing=undefined;void send();},100);
+            return;
+          }
           writing=true;
-          const size=Math.min(48000,turn.length);
+          const size=Math.min(48000,Math.floor(turn.length/4800)*4800,budget);
           total+=size;
           if (total>INPUT_BYTES) return fail();
           const bytes=turn.input.slice(0,size);
@@ -532,6 +697,7 @@ export class AvaAudio<State = unknown> {
             const event=JSON.parse(line);
             if (event.type==="ready" && !ready && !started) {
               ready=true;
+              readyAt=performance.now();
               deadline(31000);
               flush();
             } else if (event.type==="started" && sequence>0 && !started) {
@@ -540,12 +706,15 @@ export class AvaAudio<State = unknown> {
               this.phase(turn,"listening");
             } else if (event.type==="stopped" && started && !stopped) {
               stopped=true;
+              stopPacing();
               quiet(0);
               accepting=false;
               flush=()=>{};
               turn.input.fill(0);
               turn.length=0;
               turn.samples=0;
+              discard();
+              if (n+1<maxWindows) interrupt=new Interruption();
               deadline(72000);
               this.phase(turn,"thinking");
             } else if (event.type==="error") {
@@ -556,7 +725,7 @@ export class AvaAudio<State = unknown> {
               if (!received && lastVoice) turn.lastSpeech=lastVoice;
               if (!received) lastVoice=0;
               received=true;
-              this.play(turn,event.data);
+              this.play(turn,event.data,interrupt);
             } else if (event.type==="delivered" && received && options.clientStream &&
                 revision!==null && event.revision===revision+1) {
               listen();
@@ -655,10 +824,11 @@ export class AvaAudio<State = unknown> {
       this.hooks.onError("The last answer is taking longer to save. I paused the microphone. Please check the transcript before continuing.");
     });
   }
-  private play(turn: Turn, encoded: string) {
+  private play(turn: Turn, encoded: string, interrupt?: Interruption) {
     if (turn.delivered) throw new Error("unexpected_audio");
     const bytes = atob(encoded);
     if (!bytes.length || bytes.length % 2 || (turn.samples += bytes.length / 2) > RATE * 60) throw new Error();
+    if (interrupt?.cut) return; // Late audio belongs to the silenced reply.
     const { context, output, scheduled } = turn;
     const buffer = context.createBuffer(1, bytes.length / 2, RATE);
     const pcm = buffer.getChannelData(0);
@@ -675,9 +845,10 @@ export class AvaAudio<State = unknown> {
     const now=context.currentTime;
     const start = turn.next>now ? turn.next : now+.08;
     turn.next = start + buffer.duration;
+    interrupt?.add(start,pcm);
     node.onended = () => {
+      if (!scheduled.delete(node)) return;
       node.disconnect();
-      scheduled.delete(node);
       if (scheduled.size || this.turn !== turn) return;
       cancelAnimationFrame(turn.frame);
       if (turn.drained) turn.drained();

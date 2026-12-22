@@ -913,9 +913,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     page.on('response', res => {
       if (new URL(res.url()).pathname.startsWith('/api/') && !res.ok()) ++hands.errors;
     });
-    const [handsURL, establishedURL, richURL, followURL, autoURL, onceURL, streamURL] = await invitations(
+    const [handsURL, establishedURL, richURL, followURL, autoURL, onceURL, streamURL, detourURL] = await invitations(
       'Morrow', 'Tidewheel', 'Harbour Oats', 'microphone resume ' + randomUUID(),
-      'microphone ' + randomUUID(), 'microphone resume once ' + randomUUID(), 'microphone stream ' + randomUUID());
+      'microphone ' + randomUUID(), 'microphone resume once ' + randomUUID(), 'microphone stream ' + randomUUID(), 'Ferry Corner');
     await page.goto(handsURL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: /Skip introduction/ }).click();
     check('Skipping the opening leaves one visible Start action and no microphone request',
@@ -1234,19 +1234,44 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       semantic:true,audio:true,audioScope:'openrouter-azure-mai-v2'}});
     report.streamPrecheck={status:old.status(),revision:consented.revision};
     const wrongScope=await page.request.post(origin+sessionPath,{headers,data:{revision:consented.revision,action:'consent',
-      semantic:true,audio:true,audioScope:'openrouter-azure-mai-continuous-client-v1'}});
+      semantic:true,audio:true,audioScope:'openrouter-azure-mai-continuous-client-v2'}});
+    const previousGrant=await page.request.post(origin+sessionPath,{headers,data:{revision:consented.revision,action:'consent',
+      semantic:true,audio:true,audioScope:'openrouter-azure-mai-continuous-qa-v1'}});
+    check('A previous grant without interruption permission cannot start this microphone',
+      previousGrant.status()===403 && !await page.evaluate(()=>window.e441.requests));
     check('Client streaming permission cannot transfer to a QA microphone exercise',
       wrongScope.status()===403 && (await stateAt()).revision===consented.revision && !await page.evaluate(()=>window.e441.requests));
     check('A previous turn-only audio grant cannot enable continuous capture',old.status()===403 && !await page.evaluate(()=>window.e441.requests));
     await click('mode-voice');
-    check('The stream discloses local playback exclusion, pauses and an explicit control before access',
-      await ui('audio-consent').innerText()==='Enable continuous voice' && (await page.locator('#voice-terms').innerText()).includes('while Ava speaks'));
-    await click('audio-consent');
+    const terms=await page.locator('#voice-terms').innerText();
+    check('The stream discloses interruptions, audio transfer and an explicit control before access',
+      await ui('audio-consent').innerText()==='Enable continuous voice' && /while Ava speaks/i.test(terms) &&
+      /interrupt/i.test(terms) && /pauses/i.test(terms) && /background/i.test(terms) && await noCapture());
+    const [voiceGrant]=await Promise.all([
+      page.waitForRequest(r=>r.url()===origin+sessionPath && r.method()==='POST'),click('audio-consent')]);
+    check('This browser explicitly grants the revised continuous QA scope',
+      voiceGrant.postDataJSON().audioScope==='openrouter-azure-mai-continuous-qa-v2');
     await click('spelling-toggle');
     await ui('spelling').fill('Morrow Skin, Ilorin');
     await ui('spelling-optin').check();
     await click('spelling-toggle');
+    await page.evaluate(require('./barge-in.cjs').installOverlap);
     await click('mic');
+    step='continuous microphone rejects simulated playback echo';
+    await phase('speaking');
+    await phase('listening');
+    check('A modulated copy of the greeting does not interrupt playback or open a stream',
+      !answers && await page.evaluate(()=>window.overlap.echo && !window.overlap.cutGreeting && !window.overlap.opens));
+    // Let Chromium's original virtual microphone supply the first real input.
+    await page.evaluate(()=>window.overlap.allowNative());
+    step='spoken interruption while the first receipt is in transit';
+    await page.waitForFunction(()=>window.overlap.utteranceEnded && !!window.overlap.release);
+    await phase('listening');
+    check('Speaking over the reply silences its queued output while the next answer remains local',
+      answers===1 && await page.evaluate(()=>window.overlap.cuts>0 && !window.overlap.late &&
+        window.overlap.opens===1 && window.e441.trackStates().join()==='live'));
+    await page.evaluate(()=>window.overlap.release());
+    step='resume automatically with the verified revision and saved interruption';
     try { await ui('closing').waitFor({timeout:27000}); } catch {
       const state=await stateAt();
       report.streamFailure={answers,failures,counts:packets.map(p=>p.length),results:state.receipts.map(r=>r.outcome)};
@@ -1259,7 +1284,16 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     overlap=sample.timeline.some(event=>event.state==='speaking' && event.tracks.includes('live'));
     check('One microphone remains live through playback, then closes with no third answer',
       sample.requests===1 && overlap && sample.tracks.join()==='ended' && sample.frames>2 && !failures && answers===2);
-    check('Playback stays local with no stream opens or microphone uploads while Ava speaks',
+    check('The next stream opens once on the saved revision without another click',
+      await page.evaluate(()=>window.overlap.opens===2 && window.overlap.reusedSavedRevision &&
+        !window.overlap.early && !window.overlap.late));
+    const clarification=checkStream.memory.turns[1];
+    check('Both parts of the interrupted utterance reached transcription and Ava rephrased the same topic once',
+      checkStream.memory.turns[0]?.answer===speech && clarification?.answer==='Can you rephrase the question?' &&
+      !clarification.assessment.length && checkStream.memory.focus===clarification.focus &&
+      checkStream.memory.question.endsWith('?') && checkStream.memory.question!==clarification.question &&
+      checkStream.receipts.at(-1).usage.length===1 && checkStream.receipts.at(-1).usage[0].voice==='marin');
+    check('No stream opens or microphone uploads occur while Ava is still speaking',
       !await page.evaluate(()=>window.e441.sentWhileSpeaking) && answers===2);
     const audible=sample.timeline.filter(e=>e.state==='speaking');
     check('Each streamed question rendered a distinct interval of non-silent Web Audio',
@@ -1582,6 +1616,62 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       publicScreens.length >= 12);
     await fourth.close();
     await checkAdmin(browser,rich,established,assets,reference);
+    // Isolated CI interview. Retain all navigation and unrelated speech in the
+    // transcript without treating them as brand evidence or retrying the model.
+    step='rephrase, change topic and recover after an unrelated answer';
+    const detour=await browser.newContext({serviceWorkers:'block',extraHTTPHeaders:{'x-real-ip':'127.0.0.9'}});
+    let unexpected=0;
+    await detour.route('**/*',route=>{
+      if (new URL(route.request().url()).origin===origin) return route.continue();
+      unexpected++;
+      return route.abort();
+    });
+    await detour.routeWebSocket('**/*',socket=>{ unexpected++; return socket.close(); });
+    await detour.addInitScript(observeMedia);
+    page=await detour.newPage();
+    page.setDefaultTimeout(15000);
+    await page.exposeFunction('observeAva',()=>{});
+    page.on('pageerror',()=>unexpected++);
+    await page.goto(detourURL,{waitUntil:'domcontentloaded'});
+    await click('start');
+    await ui('semantic-consent').check();
+    await click('save-consent');
+    const original=await ui('question').innerText();
+    const beforeNav=markers().length;
+    const submit=async answer=>{
+      await click('mode-write');
+      await ui('answer').fill(answer);
+      const [response]=await Promise.all([
+        page.waitForResponse(r=>r.url()===origin+sessionPath && r.request().method()==='POST' &&
+          r.request().postDataJSON().action==='answer'),click('send')]);
+      assert.equal(response.status(),200);
+      const {state}=await response.json();
+      await persisted(answer);
+      assert.equal(await ui('question').innerText(),state.memory.question);
+      return state;
+    };
+    const simpler=await submit('Can you rephrase the question?');
+    const changed=await submit('I don’t understand.');
+    check('Ava simplifies the question once and moves on when the founder still needs help',
+      simpler.memory.question!==original && simpler.memory.focus==='brand' &&
+      simpler.memory.question==='What does your business do?' && changed.memory.focus==='offer' &&
+      changed.memory.question!==simpler.memory.question && changed.receipts.length===2 &&
+      changed.receipts.every(r=>r.outcome==='complete' && r.usage.length===0) && markers().length===beforeNav);
+    const tangent=await submit('The football match starts at six.');
+    check('An unrelated answer stays in the transcript without changing evidence or ending discovery',
+      !tangent.memory.done && tangent.memory.focus!==changed.memory.focus &&
+      tangent.memory.turns.length===3 && tangent.memory.turns.every(t=>!t.assessment.length) &&
+      tangent.memory.coverage.every(row=>!row.evidence.length) && tangent.memory.question.endsWith('?'));
+    const recoveredAnswer=await submit('Our first customers are ferry commuters in Bristol.');
+    const recoveredAudience=recoveredAnswer.memory.coverage.find(row=>row.field==='audience');
+    check('Ava keeps the next supported customer detail and asks one useful follow-up',
+      !recoveredAnswer.memory.done && recoveredAnswer.memory.turns.length===4 &&
+      recoveredAnswer.receipts.length===4 && recoveredAnswer.receipts.every(r=>r.outcome==='complete') &&
+      recoveredAudience.status==='confirmed' && recoveredAudience.evidence.length===1 &&
+      recoveredAudience.evidence[0].quote==='ferry commuters in Bristol' && recoveredAudience.evidence[0].turn===4 &&
+      recoveredAnswer.memory.question!==tangent.memory.question && !unexpected && await noCapture() &&
+      markers().slice(beforeNav)==='detour\nreturned\n');
+    await detour.close();
     report.passed = true;
   } catch (error) {
     // Never include exception text, request headers, invitation URL or the browser trace.
