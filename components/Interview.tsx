@@ -435,8 +435,11 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
     }} />;
   }
   if (avaInvitation && !view) {
-    return <AvaWelcome resume={Boolean(token)} busy={busy} notice={homeNote}
+    const welcome = <AvaWelcome resume={Boolean(token)} busy={busy} notice={homeNote}
       onStart={() => void (token ? resume() : begin("write"))} />;
+    // The original animated opening only leads into a fresh invitation.
+    // Resume and Exit always go straight to the saved interview's welcome.
+    return token || discoveryStarted ? welcome : <ClientIntro invitation>{welcome}</ClientIntro>;
   }
   if (!view && !discoveryStarted) {
     return <ClientIntro invitation={Boolean(linkCode)} onStart={enterDiscovery} />;

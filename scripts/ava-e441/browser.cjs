@@ -470,13 +470,23 @@ async function checkAdmin(browser, rich, established, assets, reference) {
 
     step = 'start a fictional written interview via invitation';
     await page.goto(url, { waitUntil: 'domcontentloaded' });
+    const openingVeil = page.locator('.imprint-intro-veil');
+    await openingVeil.waitFor({ state: 'visible' });
+    check('The first visit shows the original 48 bubbles while Start stays inert',
+      await openingVeil.locator('.intro-bubbles i').count() === 48 &&
+      await ui('start').evaluate(el => !!el.closest('[inert]')) && await noCapture());
+    await page.locator('[data-intro-phase="dissolving"]').waitFor();
+    await page.locator('[data-intro-phase="ready"]').waitFor();
+    check('The original intro dissolves without starting an interview or using audio',
+      !await openingVeil.count() && !await ui('consultation').count() && await noCapture() &&
+      !await ui('start').evaluate(el => !!el.closest('[inert]')) && !report.apiStatuses.length);
     await ui('start').waitFor();
     check('Welcome sets a three-to-five-minute expectation',
       /3\s*[–-]\s*5 minutes/i.test(await ui('time-hint').innerText()));
     check('Fictional invitation has a single entry and no identity fields or questionnaire counts',
       (await ui('start').innerText()).includes('Start with Ava') && !await page.locator('input').count()
       && !/question slots|Write with Ava|Speak with Ava/.test(await page.locator('main').innerText()));
-    check('First landing is light and legible without a legacy welcome overlay',
+    check('The Ava welcome is light, legible and free of overlays once the animation finishes',
       await ui('welcome').evaluate(el => {
         const style = getComputedStyle(el);
         const button = el.querySelector('button');
@@ -507,6 +517,13 @@ async function checkAdmin(browser, rich, established, assets, reference) {
         Math.abs(orb.x + orb.width / 2 - width / 2) < 3 && orb.width >= Math.min(width * .5,height * .28) &&
         orb.y >= header.y + header.height - 1 && button.y + button.height <= height &&
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      check('Name, role and status form three centered lines below Ava at ' + width,
+        await ui('status').evaluate(badge => {
+          const [name,role,state] = [...badge.parentElement.children].map(el => el.getBoundingClientRect());
+          return name.height > 0 && role.height > 0 && state.height > 0 &&
+            name.bottom <= role.top && role.bottom <= state.top &&
+            [name,role,state].every(r => Math.abs(r.left + r.width/2 - innerWidth/2) < 3);
+        }));
       if (width === 390) await screenshot('mobile-consent');
     }
     const disclosure = page.getByText('Privacy details', { exact:true });
@@ -737,6 +754,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     });
     const [handsURL, establishedURL, richURL] = await invitations('Morrow', 'Tidewheel', 'Harbour Oats');
     await page.goto(handsURL, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: /Skip introduction/ }).click();
+    check('Skipping the opening leaves one visible Start action and no microphone request',
+      await ui('start').isVisible() && !await page.locator('.imprint-intro-veil').count() && await noCapture());
     await click('start');
     await open();
     await ui('semantic-consent').check();
@@ -787,6 +807,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     step = 'exit and resume without an old status form';
     await click('exit');
     await ui('start').waitFor();
+    check('Exit does not replay the introduction', !await page.locator('.imprint-intro-veil').count());
     check('Exit preserves one resume path', (await ui('start').innerText()).includes('Resume with Ava'));
     await click('start');
     await open();
