@@ -66,6 +66,19 @@ type View = {
 
 const STORE = "imprint-discovery-v146";
 const inviteStore = (code:string) => code ? STORE + ":invite:" + code : STORE;
+const PUBLIC_STORE = STORE + ":public-ava";
+const PUBLIC_LOCATION = "public:ava";
+
+// Only an explicit null from a successful current-session GET proves removal.
+// A different tab may already have saved a newer session during that request.
+function forgetMissingPublic(credential: string) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PUBLIC_STORE) || "null");
+    if (saved?.token === credential) localStorage.removeItem(PUBLIC_STORE);
+    else if (typeof saved?.token === "string" && !saved.linkCode) return saved.token as string;
+  } catch { /* A blocked store must not trap the participant on Resume. */ }
+  return "";
+}
 
 function bubbles(prompt: { lead?: string; ask?: string; aside?: string; playIntro?: boolean }, withIntro: boolean): string[] {
   return [withIntro && prompt.playIntro ? INTRO : "", prompt.lead ?? "", prompt.ask ?? "", prompt.aside ?? ""].filter((line) => line.trim());
@@ -85,6 +98,12 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
   const [view, setView] = useState<View | null>(null);
   const [discoveryStarted, setDiscoveryStarted] = useState(false);
   const discoveryHeading = useRef<HTMLHeadingElement>(null);
+  const publicAva = avaInvitation && !linkCode;
+  // A new public consultation must never replace the previous direct interview.
+  const resumeStore = publicAva ? PUBLIC_STORE : inviteStore(linkCode);
+  const locationKey = publicAva ? PUBLIC_LOCATION : linkCode;
+  const [startingFresh, setStartingFresh] = useState(false);
+  const [previousToken, setPreviousToken] = useState("");
   const [token, setToken] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -141,49 +160,66 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 15000);
     setCheckingResume(true);
+    setStartingFresh(false);
     setView(null);
     setDiscoveryStarted(false);
     async function restoreLocation() {
-      let matchedToken = "";
-      try {
-        const saved = JSON.parse(localStorage.getItem(inviteStore(linkCode)) || localStorage.getItem(STORE) || "null") as { token?: unknown; linkCode?: unknown } | null;
-        if (typeof saved?.token === "string" && (saved.linkCode || "") === linkCode) matchedToken = saved.token;
-      } catch { /* A screen marker never replaces a valid resume credential. */ }
-      if (!active) return;
-      setToken(matchedToken);
-      const location = readClientLocation(linkCode);
-      if (location) setDiscoveryStarted(true);
-      if (location?.screen === "session" && matchedToken) {
+      function savedToken(key: string) {
         try {
-          const data = await api(matchedToken, "/api/sessions/current", "GET", undefined, controller.signal);
-          if (!data.view || data.view.id !== location.sessionId) throw new Error("Saved session no longer matches this page.");
+          const saved = JSON.parse(localStorage.getItem(key) || "null") as { token?: unknown; linkCode?: unknown } | null;
+          if (typeof saved?.token === "string" && (saved.linkCode || "") === linkCode) return saved.token;
+        } catch { /* A screen marker never replaces a valid resume credential. */ }
+        return "";
+      }
+      const matchedToken = savedToken(resumeStore) || (linkCode ? savedToken(STORE) : "");
+      if (!active) return;
+      const previous = publicAva ? savedToken(STORE) : "";
+      setPreviousToken(previous);
+      setToken(matchedToken);
+      const current = readClientLocation(locationKey);
+      const legacy = publicAva && !current && previous ? readClientLocation("") : null;
+      const restoringLegacy = legacy?.screen === "session";
+      const location = restoringLegacy ? legacy : current;
+      const credential = restoringLegacy ? previous : matchedToken;
+      if (location) setDiscoveryStarted(true);
+      if (location?.screen === "session" && credential) {
+        try {
+          const data = await api(credential, "/api/sessions/current", "GET", undefined, controller.signal);
           if (!active) return;
-          setView(data.view);
-          setDraft(data.view.brandStatus);
-          // Reload may restore a voice screen, never automatically play or record.
-          setVoiceOn(false);
-          speakAfter.current = false;
+          if (publicAva && !restoringLegacy && data?.view === null) {
+            setToken(forgetMissingPublic(credential));
+            setHomeNote("That interview is no longer available. You can start a new one.");
+            saveClientLocation(locationKey, { screen: "discovery" });
+          } else {
+            if (!data?.view || data.view.id !== location.sessionId) throw new Error("Saved session no longer matches this page.");
+            setToken(credential);
+            setView(data.view);
+            setDraft(data.view.brandStatus);
+            // Reload may restore a voice screen, never automatically play or record.
+            setVoiceOn(false);
+            speakAfter.current = false;
+          }
         } catch {
           if (!active) return;
-          setHomeNote("We couldn't restore your saved interview. Use Resume saved interview to try again.");
-          saveClientLocation(linkCode, { screen: "discovery" });
+          setHomeNote("We couldn't restore your saved interview. Use Resume to try again.");
+          saveClientLocation(restoringLegacy ? "" : locationKey, { screen: "discovery" });
         }
       } else if (location?.screen === "session") {
-        saveClientLocation(linkCode, { screen: "discovery" });
+        saveClientLocation(locationKey, { screen: "discovery" });
       }
       if (active) setCheckingResume(false);
       window.clearTimeout(timeout);
     }
     void restoreLocation();
     return () => { active = false; controller.abort(); window.clearTimeout(timeout); };
-  }, [linkCode]);
+  }, [linkCode, publicAva, resumeStore, locationKey]);
 
   function enterDiscovery() {
-    saveClientLocation(linkCode, { screen: "discovery" });
+    saveClientLocation(locationKey, { screen: "discovery" });
     setDiscoveryStarted(true);
   }
   function backToWelcome() {
-    saveClientLocation(linkCode, null);
+    saveClientLocation(locationKey, null);
     setDiscoveryStarted(false);
   }
 
@@ -197,7 +233,7 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
 
   function remember(next: string) {
     setToken(next);
-    try { localStorage.setItem(inviteStore(linkCode), JSON.stringify({ token: next, linkCode })); } catch { setHomeNote("This browser could not save a resume credential. Keep this interview open."); }
+    try { localStorage.setItem(resumeStore, JSON.stringify({ token: next, linkCode })); } catch { setHomeNote("This browser could not save a resume credential. Keep this interview open."); }
   }
 
   async function begin(mode: "write" | "voice") {
@@ -209,12 +245,13 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
       const identity = avaInvitation && linkCode?.length === 8
         ? { name: "Fictional Founder", email: "ava-" + crypto.randomUUID() + "@example.invalid" }
         : { name, email };
-      const data = await api("", "/api/sessions", "POST", { ...identity, mode, linkCode });
+      const data = await api("", "/api/sessions", "POST", { ...identity, mode, linkCode, ...(publicAva ? { publicAva: true } : {}) });
       remember(data.token);
+      setStartingFresh(false);
       if (avaInvitation) { setName(""); setEmail(""); }
       setView(data.view);
       setDraft(data.view.brandStatus);
-      saveClientLocation(linkCode, { screen: "session", sessionId: data.view.id });
+      saveClientLocation(locationKey, { screen: "session", sessionId: data.view.id });
       setVoiceOn(mode === "voice");
       if (mode === "voice") {
         speakAfter.current = false;
@@ -228,15 +265,24 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
     }
   }
 
-  async function resume() {
-    if (!token) return;
+  async function resume(credential = token, earlier = false) {
+    if (!credential) return;
     setBusy(true);
     try {
-      const data = await api(token, "/api/sessions/current", "GET");
+      const data = await api(credential, "/api/sessions/current", "GET");
+      if (publicAva && !earlier && data?.view === null) {
+        setToken(forgetMissingPublic(credential));
+        setStartingFresh(false);
+        setHomeNote("That interview is no longer available. You can start a new one.");
+        enterDiscovery();
+        return;
+      }
       if (!data.view) throw new Error("No saved interview was found on this device.");
+      setToken(credential);
       setView(data.view);
       setDraft(data.view.brandStatus);
-      saveClientLocation(linkCode, { screen: "session", sessionId: data.view.id });
+      if (earlier) saveClientLocation(locationKey, null);
+      saveClientLocation(earlier ? "" : locationKey, { screen: "session", sessionId: data.view.id });
       setVoiceOn(data.view.mode === "voice");
     } catch (error) {
       setHomeNote(error instanceof Error ? error.message : "Could not resume.");
@@ -436,10 +482,16 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
     }} />;
   }
   if (avaInvitation && !view) {
-    const welcome = <AvaWelcome resume={Boolean(token)} busy={busy || checkingResume} notice={homeNote}
+    const shouldResume = Boolean(token) && !startingFresh;
+    const welcome = <AvaWelcome resume={shouldResume} busy={busy || checkingResume} notice={homeNote}
       sample={linkCode.length === 8} contact={{name,email,setName,setEmail}}
-      onStart={() => void (token ? resume() : begin("write"))} />;
-    // The original animated opening only leads into a fresh invitation.
+      resumePrevious={publicAva && previousToken ? () => void resume(previousToken, true) : undefined}
+      switchStart={publicAva && token ? () => {
+        setStartingFresh(shouldResume);
+        setHomeNote(shouldResume ? "Starting a new interview replaces this browser’s resume shortcut. Download your previous transcript first." : "");
+      } : undefined}
+      onStart={() => void (shouldResume ? resume() : begin("write"))} />;
+    // Keep the animated opening for fresh visits and invitations.
     // Resume and Exit always go straight to the saved interview's welcome.
     return token || discoveryStarted ? welcome : <ClientIntro invitation>{welcome}</ClientIntro>;
   }

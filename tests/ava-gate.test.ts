@@ -90,7 +90,7 @@ test("dedicated client route needs explicit server clearance and the two live bi
   assert.equal(avaProviderKey("files",{...live,IMPRINT_AVA_CLIENT_FILES:"1"}),live.IMPRINT_AVA_CLIENT_KEY);
 });
 
-test("only a new high entropy Studio invitation can carry the client marker", () => {
+test("a live client must have a high entropy marker and cannot be a repeat", () => {
   const code = "ava1" + "b".repeat(32);
   assert.ok(clientCode.test(code));
   for (const other of ["abcdefgh","a".repeat(36),code+"x",code.slice(1),"ava1"+"z".repeat(32)]) {
@@ -147,4 +147,67 @@ test("continuous QA audio requires the exact newest grant and cannot grant stand
   assert.equal(audioGranted(true,[prior,event],AVA_STREAM_SCOPE),true);
   assert.equal(audioGranted(true,[event,prior],AVA_STREAM_SCOPE),false);
   assert.equal(audioGranted(true,[event,{...event,audio:false}],AVA_STREAM_SCOPE),false);
+});
+
+test("public Ava creates one private resume credential, spends nothing before consent and fails closed", async () => {
+  // Bind DB access to the in-memory test database before simulating the runtime.
+  const { sql, resetLocalDbForTests } = await import("../src/lib/db");
+  const { POST } = await import("../app/api/[...path]/route");
+  const { listLinks, listSessions, getSession } = await import("../src/lib/sessions");
+  await resetLocalDbForTests(); // refuses remote databases
+  await sql("select 1");
+  const env = process.env, previousFetch = globalThis.fetch;
+  const calls: string[] = [];
+  let remaining = 10;
+  const start = { publicAva:true, linkCode:"", mode:"write" };
+  const post = (body:unknown, token="") => {
+    const path = token ? ["sessions","current","ava"] : ["sessions"];
+    return POST(new Request("https://example.invalid/api/" + path.join("/"), {
+      method:"POST", headers:{"sec-fetch-site":"same-origin", "content-type":"application/json",
+        "x-real-ip":"127.0.0.1", ...(token ? {authorization:"Bearer "+token} : {})},
+      body:JSON.stringify(body),
+    }),{params:Promise.resolve({path})});
+  };
+  try {
+    globalThis.fetch = async input => {
+      calls.push(String(input));
+      return Response.json({data:{ limit:10, limit_reset:null, is_management_key:false,
+        limit_remaining:remaining, usage:10-remaining }});
+    };
+    process.env = {...approved};
+    assert.equal((await post(start)).status,503);
+    process.env = {...live, IMPRINT_AVA_CLIENT:"0"};
+    assert.equal((await post(start)).status,503);
+    process.env = {...live, IMPRINT_AVA_CLIENT_VOICE:"1"};
+    assert.equal((await post({...start,linkCode:"ava1"+"e".repeat(32)})).status,400);
+    assert.equal((await post({...start,email:"bad"})).status,400);
+    assert.equal(calls.length,0);
+    const result = await post({...start,semantic:true,audio:true});
+    assert.equal(result.status,200);
+    const {view,token} = await result.json();
+    assert.equal(view.avaAvailable,true);
+    assert.equal(view.semanticConsent,false);
+    assert.equal((await getSession(token))?.id,view.id);
+    const [marker] = await sql<{code:string; claimed:boolean}>(
+      "select code, claimed_at is not null as claimed from links where id=$1",["public:"+view.id]);
+    assert.equal(marker.claimed,true);
+    assert.equal((await listSessions()).find(r=>r.id===view.id)?.linkLabel,"Public interview");
+    assert.ok(clientCode.test(marker.code));
+    assert.equal(JSON.stringify(view).includes(marker.code),false);
+    assert.equal((await listLinks()).some(row=>row.code===marker.code),false);
+    assert.equal((await post({linkCode:marker.code})).status,409);
+    for (const action of ["answer","opening"]) {
+      const body = {action, revision:0, id:"11111111-2222-4333-8444-555555555555"};
+      assert.equal((await post(action==="answer" ? {...body,text:"Example"} : body,token)).status,403);
+    }
+    assert.deepEqual(calls,["https://openrouter.ai/api/v1/key"]);
+    remaining=0.31;
+    assert.equal((await post(start)).status,503);
+    assert.equal((await sql("select 1 from links")).length,1);
+    assert.equal((await sql("select 1 from sessions")).length,1);
+  } finally {
+    process.env=env;
+    globalThis.fetch=previousFetch;
+    await resetLocalDbForTests();
+  }
 });

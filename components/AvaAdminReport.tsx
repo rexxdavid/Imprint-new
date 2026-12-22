@@ -113,14 +113,14 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
           </details>
         </div>
       </section>
-      <div className={s.stats}>
-        <div><small>Discovery areas with evidence</small><strong>{summary.supported} <span>of {summary.applicable}</span></strong>
-          <p>{summary.areas-summary.applicable? (summary.areas-summary.applicable)+" outside scope":"Each area counts once"}</p></div>
-        <div><small>Confirmed details</small><strong>{m.coverage.filter(r=>["confirmed","corrected"].includes(r.status)).length}</strong>
-          <p>Includes corrections</p></div>
-        <div><small>Open fields</small><strong>{needs.length}</strong>
-          <p>{withheld.length} declined separately</p></div>
-      </div>
+      <DiscoveryBrief onGo={turn=>navigate("Transcript",turn)} rows={m.coverage.map(row=>{
+        const quotes=row.status==="declined"?[]:row.evidence.filter(e=>supportedQuote(m,e.turn,e.quote) &&
+          !m.turns.find(t=>t.id===e.turn)?.reviewRequired).map(e=>({...e,stamp:time(m.turns.find(t=>t.id===e.turn)?.timestamp)}));
+        const finding=dna?.proposals.find(p=>p.fields.includes(row.field) && p.evidence.length>0 &&
+          p.evidence.every(e=>supportedQuote(m,e.turn,e.quote)) &&
+          p.evidence.some(e=>quotes.some(q=>q.turn===e.turn && q.quote===e.quote)))?.proposal;
+        return {area:row.area,title:fieldName(row.field),status:row.status,quotes,finding};
+      })}/>
       <div className={s.intro}><div><h2>Brand DNA</h2>
         <p>{dna?"Proposed directions for consultant review. Each one links to the founder’s words.":"The draft will appear when the consultation ends. Evidence is available as answers arrive."}</p></div></div>
       {mismatch&&<p className={s.notice}>A spoken response differed or was interrupted. Check the transcript and activity before using the draft.</p>}
@@ -136,6 +136,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
       })}
       {dna&&!dna.proposals.length&&<p className={s.empty}>No supported strategic proposal was saved.</p>}
       {review}
+      <details className="brief-breakdown"><summary>All findings by status</summary>
       {group("Confirmed by the founder",dna?.facts??[])}
       {group("Plans",dna?.plans??[])}
       {group("Assumptions to test",dna?.assumptions??[])}
@@ -143,6 +144,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
       {group("Needs clarification",needs.filter(r=>r.status!=="missing"))}
       {needs.some(r=>r.status==="missing") && <div className={s.section}><h2>Still unknown</h2><p>{needs.filter(r=>r.status==="missing").map(r=>fieldName(r.field)).join(" · ")}</p></div>}
       {group("Boundaries",withheld)}
+      </details>
       {assets.length>0&&<button className={s.link} onClick={()=>navigate("Materials")}>Review {assets.length} asset decisions →</button>}
     </div>}
 
@@ -223,4 +225,122 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
         <button disabled={busy} onClick={remove}>Delete session</button></details>
     </div>}
   </div>;
+}
+
+type BriefRow = {
+  area:number; title:string; status:string; finding?:string;
+  quotes:(AvaEvidence & {stamp?:string})[];
+};
+const themes = [
+  {title:"Brand foundations",areas:[1,2,3,4]},
+  {title:"Audience & positioning",areas:[6,7,8,9]},
+  {title:"Market & growth",areas:[5,10,14]},
+  {title:"Brand character",areas:[11,12,13]},
+  {title:"Naming direction",areas:[15,16,17,18,19,20]},
+];
+const prompts = [
+  "", "What do you do, in your own words?", "What can a customer buy from you today?",
+  "What experience led you here?", "What made you start?", "Where will your first customers find you?",
+  "Who would be the first person to love this?", "What do they struggle with today?",
+  "What would make them choose you?", "Who else might they consider?", "How will people buy, and at what price?",
+  "What would you never compromise on?", "How would this brand sound if it were a person?",
+  "How should someone feel after buying?", "Where would you like to take the business?",
+  "What needs a name?", "Any names you keep coming back to?", "Which names do you love?",
+  "Should the name carry a personal connection?", "What style of name feels right?", "What should we avoid?",
+];
+const backed = (r:BriefRow) => r.quotes.length>0 && ["confirmed","corrected","planned","founder_note"].includes(r.status);
+const shortQuote = (value:string,limit=148) => value.length<=limit ? value : value.slice(0,limit).trimEnd()+"…";
+
+export function DiscoveryBrief({rows,onGo,legacy=false}:{
+  rows:BriefRow[];onGo:(turn:number)=>void;legacy?:boolean;
+}) {
+  const groups=themes.map(theme=>{
+    const fields=rows.filter(row=>theme.areas.includes(row.area) && row.status!=="not_applicable");
+    const total=new Set(fields.map(r=>r.area)).size;
+    const supported=fields.filter(backed);
+    const count=new Set(supported.map(r=>r.area)).size;
+    const open=fields.filter(r=>!backed(r)&&r.status!=="declined");
+    const skipped=fields.filter(r=>r.status==="declined");
+    const percent=total?Math.round(100*count/total):0;
+    return {...theme,fields,total,supported,count,percent,open,skipped};
+  });
+  const tally=groups.reduce((n,g)=>n+g.count,0), scope=groups.reduce((n,g)=>n+g.total,0);
+  const conflict=rows.filter(r=>r.status==="contradiction");
+  const next=groups.flatMap(g=>g.open).sort((a,b)=>Number(b.status==="partial")-Number(a.status==="partial"))[0];
+  const picks:BriefRow[]=[];
+  for(const group of groups){
+    const pick=group.supported.find(r=>!picks.some(p=>p.quotes[0].quote===r.quotes[0].quote));
+    if(pick) picks.push(pick);
+  }
+  // Numbered axes keep long names legible even at 320 px. The list is the accessible equivalent.
+  function point(i:number,ratio:number) {
+    const angle=i*Math.PI*2/5;
+    return [130+Math.sin(angle)*92*ratio,126-Math.cos(angle)*92*ratio].map(n=>Number(n.toFixed(2)));
+  }
+  const ring=(radius?:number)=>groups.map((g,i)=>point(i,radius??g.percent/100).join(",")).join(" ");
+  const jump=(index:number)=>document.getElementById("studio-topic-"+index)?.focus();
+  return <section className="studio-brief" aria-label="Discovery summary">
+    <div className="brief-lead">
+      <div className="brief-sheet brief-takeaways">
+        <span className="brief-label">{legacy?"From the interview":"Founder interview"}</span>
+        <h2>Key takeaways</h2>
+        {picks.length>0?<ol>{picks.slice(0,3).map(r=><li key={r.area}>
+          <b>{r.title}</b>{r.status==="planned"?" · Planned":r.status==="corrected"?" · Corrected":""}
+          <p>“{shortQuote(r.quotes[0].quote)}”</p>
+        </li>)}</ol>:<p>There are no supported findings yet. The sections below show what’s still open.</p>}
+        <div className="brief-next"><b>{conflict.length?"Resolve first":next?"Suggested follow-up":"Next step"}</b>
+          <p>{conflict.length?"Check conflicting answers about "+conflict.map(r=>r.title).join(", ")+" before using them.":
+            next?(next.status==="missing"?prompts[next.area]:"Review the answer about “"+next.title+"” with the founder."):
+            tally?"Review the evidence and confirm any plans with the founder.":"Respect skipped topics and check the interview status."}</p>
+        </div>
+      </div>
+      <div className="brief-sheet brief-chart">
+        <span className="brief-label">Interview scorecard</span><h2>Discovery coverage</h2>
+        <p><strong>{scope?Math.round(tally/scope*100)+"% · ":""}</strong>{tally} of {scope} topics with evidence</p>
+        <svg viewBox="0 0 260 238" aria-hidden="true" focusable="false">
+          {[.25,.5,.75,1].map(n=><polygon key={n} points={ring(n)} fill="none" stroke="#d8dbd5"/>)}
+          {groups.map((g,i)=><line key={i} x1="130" y1="126" x2={point(i,1)[0]} y2={point(i,1)[1]} stroke="#d8dbd5"/>)}
+          {tally>0 && <polygon points={ring()} fill="#9a85e2" fillOpacity=".32" stroke="#6850ab" strokeWidth="2" strokeLinejoin="round"/>}
+          {groups.map((g,i)=><g key={i}>
+            {g.total>0 && <circle cx={point(i,g.percent/100)[0]} cy={point(i,g.percent/100)[1]} r="3.6" fill="#5e459e"/>}
+            <text x={point(i,1.22)[0]} y={point(i,1.22)[1]+4} textAnchor="middle" fontSize="12" fontWeight="650" fill="#4f4a65">0{i+1}</text>
+          </g>)}
+        </svg>
+        {groups.map((g,i)=><button type="button" className="brief-key" key={i} onClick={()=>jump(i)}>
+          <span>0{i+1}</span>{g.title}<b>{g.total?g.percent+"%":"Out of scope"}</b>
+        </button>)}
+      </div>
+    </div>
+    <div className="brief-heading"><h2>What we learned</h2>
+      <p>Each topic counts once when {legacy?"the saved answer has enough detail":"at least one part has a verified quote, including a documented plan"}. Open details are listed below. Topics outside scope are excluded.</p>
+    </div>
+    {groups.map((g,i)=>{
+      const visible=g.fields.filter(r=>r.quotes.length && !["declined","missing","unknown"].includes(r.status));
+      const ideas=[...new Set(g.supported.flatMap(r=>r.finding?[r.finding]:[]))];
+      const seen=new Set<string>();
+      const excerpts=visible.flatMap(r=>r.quotes.map(q=>({q,r}))).filter(({q})=>{
+        const id=q.turn+"-"+q.quote;
+        if(seen.has(id))return false;
+        seen.add(id);return true;
+      });
+      function cite({q,r}:typeof excerpts[number],j:number) {
+        return <figure key={j}>
+          <figcaption>{r.title} <span>· {legacy&&r.status==="confirmed"?"Answered":readingLabel(r.status)}</span></figcaption>
+          <blockquote>“{shortQuote(q.quote,350)}”</blockquote>
+          <button type="button" onClick={()=>onGo(q.turn)}>View answer {q.turn}{q.stamp?" · "+q.stamp:""} <span aria-hidden="true">↗</span></button>
+        </figure>;
+      }
+      return <section key={i} id={"studio-topic-"+i} tabIndex={-1} data-discovery-section={i+1} className="brief-sheet brief-topic">
+        <div className="brief-title"><h3><span>0{i+1}</span>{g.title}</h3>
+          <strong>{g.total?<>{g.count} of {g.total} topics <b>{g.percent}%</b></>:"Outside scope"}</strong></div>
+        {g.total>0&&<div className="brief-track" role="meter" aria-label={g.title+" coverage"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={g.percent}><div style={{width:g.percent+"%"}}/></div>}
+        {ideas.length>0 && <div className="brief-idea"><span className="brief-label">{legacy?"From the answers":"Draft direction"}</span><p>{ideas[0]}</p></div>}
+        {g.supported.length>0&&<p className="brief-fields"><b>Covered</b> {g.supported.map(r=>r.title+(r.status==="planned"?" (planned)":r.status==="corrected"?" (corrected)":"")).join(" · ")}</p>}
+        {excerpts.slice(0,2).map(cite)}
+        {excerpts.length>2&&<details><summary>See {excerpts.length-2} more {excerpts.length===3?"excerpt":"excerpts"}</summary>{excerpts.slice(2).map(cite)}</details>}
+        {!!g.open.length && <p className="brief-fields"><b>Still open</b> {g.open.map(r=>r.title+(r.status==="missing"?"":" ("+(["confirmed","planned","corrected","founder_note"].includes(r.status)?"check source":readingLabel(r.status))+")")).join(" · ")}</p>}
+        {!!g.skipped.length && <p className="brief-fields"><b>Declined · leave out</b> {g.skipped.map(r=>r.title).join(" · ")}</p>}
+      </section>;
+    })}
+  </section>;
 }
