@@ -7,7 +7,7 @@ const { stripTypeScriptTypes } = require('node:module');
 const { runInNewContext } = require('node:vm');
 const read = path => readFileSync(__dirname + '/' + path, 'utf8');
 const strip = name => stripTypeScriptTypes(read('../../src/lib/' + name + '.ts')
-  .replace(/^import \{ approvedQaRuntime \} from "\.\/ava-runtime";/m, '')).replace(/^export /gm, '');
+  .replace(/^import \{ avaProviderKey \} from "\.\/ava-runtime";/m, '')).replace(/^export /gm, '');
 const source = [read('voice-smoke.mjs'), read('samples448.mjs'), read('grade448.mjs'), strip('ava-runtime'), strip('ava-realtime')].join('\n');
 const fixture = read('morrow.b64').trim();
 const key = 'synthetic-only-credential-do-not-print';

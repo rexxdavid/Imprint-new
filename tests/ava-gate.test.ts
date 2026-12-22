@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AVA_AUDIO_SCOPE, audioGranted, qaEnabled } from "../src/lib/ava-gate";
+import { approvedClientRuntime, avaProviderKey } from "../src/lib/ava-runtime";
+import { clientCode, clientIdentity, withinClientLimit, AVA_AUDIO_SCOPE, audioGranted, qaEnabled } from "../src/lib/ava-gate";
 
 const db = "postgresql://fake:synthetic@imprint-qa-db:5432/imprint_qa";
 const approved = {
@@ -57,4 +58,57 @@ test("audio requires the latest recorded consent to cover this gateway explicitl
     [current,{ ...current, audio:false }], [current,{ ...current, semantic:false }]]) {
     assert.equal(audioGranted(true,audit),false);
   }
+});
+
+const liveDb = "postgresql://fake:synthetic@imprint-test-db:5432/imprint_test";
+const live = {
+  ...approved, DATABASE_URL:liveDb, DATABASE_URL_UNPOOLED:liveDb,
+  IMPRINT_ENABLE_FOLLOWUP:"0", IMPRINT_REALTIME_LOCAL:"0", IMPRINT_AVA_CLIENT:"1",
+  IMPRINT_AVA_CLIENT_CAP_USD:"10", IMPRINT_AVA_CLIENT_KEY:"sk-or-v1-" + "0".repeat(64),
+};
+
+test("dedicated client route needs explicit server clearance and the two live bindings", () => {
+  assert.ok(approvedClientRuntime(live));
+  assert.equal(qaEnabled(live),false);
+  assert.equal(approvedClientRuntime(approved),false);
+  for (const k of Object.keys(live).filter(k=>k!=="IMPRINT_ENABLE_FOLLOWUP")) {
+    assert.equal(approvedClientRuntime({...live,[k]:undefined}),false,k);
+  }
+  for (const extra of [{IMPRINT_AVA_QA:"1"},{IMPRINT_ACCEPTANCE_SYNTHETIC:"1"},{GITHUB_ACTIONS:"true"},
+    {IMPRINT_ENABLE_FOLLOWUP:"1"},{IMPRINT_AVA_CLIENT_CAP_USD:"11"},{IMPRINT_OPENROUTER_API_KEY:"shared"},
+    {IMPRINT_DATABASE_URL:db},{IMPRINT_DATABASE_URL_UNPOOLED:db},{IMPRINT_AVA_CLIENT_KEY:"e441-fixture-only"}]) {
+    assert.equal(avaProviderKey("text",{...live,...extra}),"");
+  }
+  for (const bad of [db,liveDb+"?host=other",liveDb+"#x",liveDb.replace("5432","5555"),liveDb+"/x"]) {
+    assert.equal(approvedClientRuntime({...live,DATABASE_URL:bad}),false);
+    assert.equal(approvedClientRuntime({...live,DATABASE_URL_UNPOOLED:bad}),false);
+  }
+  assert.equal(avaProviderKey("text",live),live.IMPRINT_AVA_CLIENT_KEY);
+  assert.equal(avaProviderKey("voice",live),"");
+  assert.equal(avaProviderKey("files",live),"");
+  assert.equal(avaProviderKey("voice",{...live,IMPRINT_AVA_CLIENT_VOICE:"1"}),live.IMPRINT_AVA_CLIENT_KEY);
+  assert.equal(avaProviderKey("files",{...live,IMPRINT_AVA_CLIENT_FILES:"1"}),live.IMPRINT_AVA_CLIENT_KEY);
+});
+
+test("only a new high entropy Studio invitation can carry the client marker", () => {
+  const code = "ava1" + "b".repeat(32);
+  assert.ok(clientCode.test(code));
+  for (const other of ["abcdefgh","a".repeat(36),code+"x",code.slice(1),"ava1"+"z".repeat(32)]) {
+    assert.equal(clientCode.test(other),false);
+  }
+  const row = { id:"id",link_label:code,respondent_name:"",respondent_email:"" };
+  assert.equal(clientIdentity(row),false);
+  assert.equal(clientIdentity({...row,live_ava:true,repeat_of_session_id:"old"}),false);
+  assert.ok(clientIdentity({...row,live_ava:true}));
+});
+
+test("launch credit is finite, non-resetting and covers all pending work", () => {
+  const meter = {limit:10,limit_reset:null,usage:9.84,limit_remaining:0.16,is_management_key:false};
+  assert.ok(withinClientLimit(meter,0.16));
+  for (const required of [NaN,0,0.17,Infinity]) assert.equal(withinClientLimit(meter,required),false);
+  for (const change of [{limit:null},{limit:11},{limit_reset:"daily"},{limit_reset:undefined},
+    {limit_remaining:"0.16"},{limit_remaining:Infinity},{usage:10},{is_management_key:true}]) {
+    assert.equal(withinClientLimit({...meter,...change},0.16),false);
+  }
+  assert.equal(withinClientLimit(null,0.1),false);
 });

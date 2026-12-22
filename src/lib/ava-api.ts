@@ -7,7 +7,8 @@ import { sql, transaction } from "./db";
 import { json, sha256, type Visitor } from "./http";
 import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
-import { AVA_AUDIO_SCOPE, audioGranted, avaJobs as jobs, fictional, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
+import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
+import { clientBudget, clientProjection, AVA_AUDIO_SCOPE, audioGranted, avaJobs as jobs, eligible, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
 import { initialMemory, supervise, hasImportantGap, hasMeaningfulAnswer, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeOpening, realtimeTurn } from "./ava-realtime";
 import { readSpellingHeader } from "./ava-spelling";
@@ -30,19 +31,20 @@ export const cleared = () => process.env.IMPRINT_ENABLE_CLIENT_AI === "1" &&
   process.env.IMPRINT_REALTIME_SEMANTIC === "1" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1" &&
   process.env.IMPRINT_OPENROUTER_MODELS?.trim() === AVA_MODEL &&
   process.env.IMPRINT_OPENROUTER_RETENTION === "approved_safety_retention" &&
-  Boolean(process.env.IMPRINT_OPENROUTER_API_KEY?.trim());
-const voiceAvailable = () => qaEnabled() && cleared();
+  Boolean(avaProviderKey("text"));
+const voiceAvailable = () => (qaEnabled() || approvedClientRuntime()) && cleared() && Boolean(avaProviderKey("voice"));
 export const consented = ({owner,row}: Snapshot) => owner.semantic_consent &&
   owner.semantic_consent_revision === row.consent_revision;
 const voiceConsented = (s: Snapshot) => consented(s) && audioGranted(s.row.audio, s.row.audit);
 // A follow-up exercise cannot buy the prior greeting again. Bound any
 // individual hardware retry to a single attempt, including failures.
 const remainingSlots = (s: Snapshot) => {
+  if (s.owner.live_ava) return 0;
   const check = /^E441 fictional microphone resume (once )?[a-f0-9-]{36}$/i.exec(s.owner.link_label ?? "");
   return check ? (check[1] ? 1 : 2) : 0;
 };
 const followUpCheck = (s: Snapshot) => remainingSlots(s) > 0;
-const micCheck = (s: Snapshot) => followUpCheck(s) || /^E441 fictional microphone [a-f0-9-]+$/i.test(s.owner.link_label ?? "");
+const micCheck = (s: Snapshot) => followUpCheck(s) || !s.owner.live_ava && /^E441 fictional microphone [a-f0-9-]+$/i.test(s.owner.link_label ?? "");
 const effectiveMode = (s: Snapshot) => voiceConsented(s) && voiceAvailable() ? s.row.mode : "write";
 // Preparing materials takes no interview time. A null expiry permits intake,
 // but it never authorizes an answer until the session clock starts.
@@ -56,10 +58,10 @@ function hardDeadline(row: Row) {
 
 export async function snapshot(token: string, lock = false, create = false): Promise<Snapshot> {
   const [owner] = await sql<Owner>(`select s.id,s.respondent_name,s.respondent_email,s.semantic_consent,
-    s.semantic_consent_revision,l.label as link_label from sessions s join links l on s.link_id=l.id
+    s.semantic_consent_revision,l.label as link_label,${clientProjection} from sessions s join links l on s.link_id=l.id
     where resume_token_hash=$1 and s.phase='status' and l.repeat_of_session_id is null
     and not exists(select 1 from answers where session_id=s.id)` + (lock ? " for update of s" : ""), [sha256(token)]);
-  if (!owner || !fictional(owner) || !await onlyMaterialFiles(owner.id)) return bad("unavailable",404);
+  if (!owner || !eligible(owner) || !await onlyMaterialFiles(owner.id)) return bad("unavailable",404);
   if (create) await store.ensureState(owner.id,initialMemory());
   const [row] = await sql<Row>(store.readState + (lock ? " for update" : ""),[owner.id]);
   return { owner, row: row ?? { revision:0, consent_revision:null, mode:"write", audio:false, memory:initialMemory(),
@@ -233,7 +235,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
   // arrived in time remains eligible while its bytes and transcription arrive.
   const submittedAt = Date.now();
   try {
-    if (!qaEnabled()) return bad("unavailable",404);
+    if (!qaEnabled() && !approvedClientRuntime()) return bad("unavailable",404);
     if (!voice && request.headers.has("x-ava-terms")) return bad("invalid_spelling",400);
     if (request.method==="GET" && !voice && !material) {
       // Read the epoch, lease, transcript and receipts at one consistent revision.
@@ -293,6 +295,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
         jobs.set(a.session,cancel);
         const usage:unknown[] = [];
         try {
+          if (!await clientBudget()) return bad("spend_limit",429);
           const prefix = "Welcome to IMPRINT. I’m Ava, your brand strategist. ";
           const script = memory.question.startsWith(prefix) ? memory.question : prefix + memory.question;
           const gate = async () => {
@@ -334,6 +337,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       let supervisorFailure: AvaSupervisorError | undefined;
       let outcome = "complete";
       try {
+        if (!await clientBudget()) return bad("spend_limit",429);
         const evaluate = async (answer:string) => {
           await recheck(a);
           try {

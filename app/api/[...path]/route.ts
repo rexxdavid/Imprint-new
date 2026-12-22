@@ -1,3 +1,4 @@
+import { approvedClientRuntime } from "../../../src/lib/ava-runtime";
 import { handleAva } from "../../../src/lib/ava-api";
 import { handleReview } from "../../../src/lib/ava-review-api";
 import {createContinuation,claimContinuation,getContinuation,answerContinuation,continuationRecord,proposeContinuation,revokeContinuation} from "../../../src/lib/continuation";
@@ -55,7 +56,7 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
   }
 
   if(key.startsWith("continuation/")){
-    if(process.env.IMPRINT_ENABLE_FOLLOWUP!=="1")return json({error:"Not available."},404);
+    if(process.env.IMPRINT_AVA_CLIENT||process.env.IMPRINT_ENABLE_FOLLOWUP!=="1")return json({error:"Not available."},404);
     if(key==="continuation/claim"&&request.method==="POST"){
       if(!await allow("continuation-claim:"+visitor.id,20,3600000))return json({error:"Try again later."},429);
       const body=await readJson(request),token=await claimContinuation(clipText(body?.code,64));
@@ -73,6 +74,7 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
   }
   if (request.method === "POST" && key === "sessions") {
     const body = await readJson(request);
+    if (typeof body?.linkCode === "string" && body.linkCode.length > 40) return json({error:"Invalid invitation."},400);
     const mode = body?.mode === "voice" ? "voice" : "write";
     const created = await createSession({
       name: clipText(body?.name, 200),
@@ -140,7 +142,7 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
       return json({ ok: true });
     }
     if (key === "sessions/current/followup" && (request.method === "GET" || request.method === "POST")) {
-      if (process.env.IMPRINT_ENABLE_FOLLOWUP !== "1" || process.env.IMPRINT_ENABLE_CLIENT_AI !== "1") return json({error:"AI follow-up is not enabled yet."},404);
+      if (process.env.IMPRINT_AVA_CLIENT || process.env.IMPRINT_ENABLE_FOLLOWUP !== "1" || process.env.IMPRINT_ENABLE_CLIENT_AI !== "1") return json({error:"AI follow-up is not enabled yet."},404);
       const session = request.method === "GET" ? await getFollowupSession(token) : await changeFollowupSession(token,(await readJson(request))??{},visitor);
       return session ? json({session}) : json({error:"Unable to continue this follow-up. Reload or contact your consultant."},409);
     }
@@ -181,7 +183,8 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
     if (request.method === "GET" && key === "admin/diagnostic") return json(await latestExtraction());
     if (request.method === "GET" && key === "admin/config") {
       return json({
-        llm: Boolean(geminiKey() || openRouterKey()),
+        llm: approvedClientRuntime() || Boolean(geminiKey() || openRouterKey()),
+        ...(approvedClientRuntime() ? { clientAva: true } : {}),
         adminConfigured: Boolean(process.env.IMPRINT_ADMIN_KEY?.trim()),
       });
     }
@@ -193,7 +196,7 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
     }
     const assessmentMatch=key.match(/^admin\/sessions\/([^/]+)\/followup-assessment$/);
     if(assessmentMatch&&request.method==="POST"){
-      if(process.env.IMPRINT_ENABLE_FOLLOWUP!=="1"||process.env.IMPRINT_ENABLE_CLIENT_AI!=="1")return json({error:"Client AI analysis is disabled pending provider privacy clearance."},403);
+      if(process.env.IMPRINT_AVA_CLIENT||process.env.IMPRINT_ENABLE_FOLLOWUP!=="1"||process.env.IMPRINT_ENABLE_CLIENT_AI!=="1")return json({error:"Client AI analysis is disabled pending provider privacy clearance."},403);
       const body=await readJson(request);
       if(body?.consentConfirmed!==true)return json({error:"Confirm documented client permission first."},400);
       if(!await allow("admin-followup-assessment:"+assessmentMatch[1],8,3600000))return json({error:"Assessment limit reached."},429);
@@ -202,7 +205,7 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
     }
     const continuationMatch=key.match(/^admin\/sessions\/([^/]+)\/continuation$/);
     if(continuationMatch){
-      if(process.env.IMPRINT_ENABLE_FOLLOWUP!=="1")return json({error:"Follow-up is not enabled."},404);
+      if(process.env.IMPRINT_AVA_CLIENT||process.env.IMPRINT_ENABLE_FOLLOWUP!=="1")return json({error:"Follow-up is not enabled."},404);
       if(request.method==="GET")return json({record:await continuationRecord(continuationMatch[1])});
       if(request.method==="DELETE")return json({record:await revokeContinuation(continuationMatch[1])});
       if(request.method==="POST"){

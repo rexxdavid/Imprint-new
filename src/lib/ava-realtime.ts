@@ -1,7 +1,7 @@
-import { approvedQaRuntime } from "./ava-runtime";
+import { avaProviderKey } from "./ava-runtime";
 // Server only. The route grants consent, session access and a spend reservation before calling.
 const MODEL = "openai/gpt-realtime-2.1";
-// E448 fictional QA only. The Azure transcription service has a separate consent scope.
+// The Azure transcription service has a separate consent scope.
 // STT does not support provider selection. Confirm the authenticated listing before transfer.
 const SPEECH_PROVIDER = "azure";
 const STT_PROVIDER = "Azure";
@@ -335,8 +335,8 @@ export async function realtimeOpening(script: string, signal: AbortSignal, befor
 }
 
 async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Result> {
-  const key = process.env.IMPRINT_OPENROUTER_API_KEY?.trim() ?? "";
-  if (typeof window !== "undefined" || !approvedQaRuntime() || !key ||
+  const key = avaProviderKey("voice");
+  if (typeof window !== "undefined" || !key ||
       process.env.IMPRINT_OPENROUTER_RETENTION !== "approved_safety_retention" ||
       process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED !== "1" ||
       process.env.IMPRINT_REALTIME_SEMANTIC !== "1" || process.env.IMPRINT_ENABLE_CLIENT_AI !== "1" ||

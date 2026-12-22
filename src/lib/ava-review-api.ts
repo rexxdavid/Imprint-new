@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { sql, transaction } from "./db";
 import { json, type Visitor } from "./http";
 import { allow } from "./limits";
-import { avaJobs, qaEnabled, storedMaterial } from "./ava-gate";
+import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
+import { clientBudget, avaJobs, qaEnabled, storedMaterial } from "./ava-gate";
 import { bad, bounded, cleared, consented, deadline, Problem, snapshot, state } from "./ava-api";
 import { initialMemory, type AvaUsage } from "./ava-supervisor";
 import { materialEvidence } from "./ava-materials";
@@ -89,7 +90,7 @@ async function settle(token:string, a:Reservation, review:Review | null, cause?:
 
 export async function handleReview(request:Request, token:string, visitor:Visitor):Promise<Response> {
   try {
-    if (!qaEnabled()) return bad("unavailable",404);
+    if (!qaEnabled() && !(approvedClientRuntime() && avaProviderKey("files"))) return bad("unavailable",404);
     const selected=await intent(request);
     const a=await reserve(token,selected,visitor);
     const cancel=new AbortController();
@@ -98,6 +99,7 @@ export async function handleReview(request:Request, token:string, visitor:Visito
     try {
       let review:Review;
       try {
+        if (!await clientBudget()) throw new AvaVisionError("spend_limit");
         const { materials } = await active(token,a);
         const file=await storedMaterial(a.session,a.index,materials);
         if (!file || file.id!==a.fileId) throw new AvaVisionError("invalid_material");

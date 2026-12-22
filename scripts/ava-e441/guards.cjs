@@ -81,6 +81,16 @@ async function invite() {
   assert.ok(login.cookie?.startsWith('imprint_admin='));
   const headers = { cookie: login.cookie };
   const links = [];
+  const liveCode = 'ava1' + randomUUID().replaceAll('-', '');
+  await db.query('insert into links(id,code,label) values($1,$2,$3)',[randomUUID(),liveCode,'E441 fictional consent']);
+  try {
+    const blocked = await http('/api/sessions', { headers:{'x-real-ip':'192.0.2.151'}, body:{linkCode:liveCode,mode:'write'} });
+    assert.equal(blocked.status,409);
+    const saved = await db.query('select claimed_at from links where code=$1',[liveCode]);
+    assert.equal(saved.rows[0].claimed_at,null);
+  } finally {
+    await db.query('delete from links where code=$1 and claimed_at is null',[liveCode]);
+  }
   try {
     for (const label of ['E441 control only', 'E441 fictional consent', 'E441 fictional concurrency', 'E441 fictional recovery']) {
       const { link } = expect(await http('/api/admin/links', { headers, body: { label } }));
