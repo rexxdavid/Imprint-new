@@ -7,7 +7,7 @@ import { MaterialsEditor, SavedMaterials, type Upload } from "./AvaMaterials";
 import { FIELD_LABELS } from "../src/lib/questions";
 import { spellingHeader } from "../src/lib/ava-spelling";
 import { ImprintMark } from "./ImprintMark";
-import { AvaAudio, ConversationAudio, AUDIO_LIMIT_SECONDS, PAUSE_SECONDS, type AudioPhase } from "./ava-audio";
+import { AvaAudio, ConversationAudio, AUDIO_LIMIT_SECONDS, type AudioPhase } from "./ava-audio";
 import { AvaSphere } from "./AvaSphere";
 import styles from "./ava.module.css";
 
@@ -297,7 +297,7 @@ function Consent({ session, voice, disabled, save, close }: {
     <section className={styles.permission} aria-labelledby="voice-title">
       <h1 id="voice-title">Speak with Ava</h1>
       <p id="voice-terms">Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
-      <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} Your microphone opens after each reply. Ava takes her turn after a {PAUSE_SECONDS}-second pause. Each spoken answer is limited to {AUDIO_LIMIT_SECONDS} seconds. You can pause or switch to text anytime.</p>
+      <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers. Each spoken answer is limited to {AUDIO_LIMIT_SECONDS} seconds. You can pause or switch to text anytime.</p>
       <small>Turn voice off anytime in Privacy. You can always use text.</small>
       <div className={styles.choices}>
         <button className={styles.primary} data-testid="ava-audio-consent" aria-describedby="voice-terms"
@@ -368,6 +368,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     setShareSpellings(false);
   }, []);
   const [continuing, setContinuing] = useState(false);
+  const [localCapture,setLocalCapture]=useState(false);
   const continuation = useRef<AbortController | null>(null);
   const restart = useRef(0);
   const finishRequested = useRef(false);
@@ -377,6 +378,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     continuation.current = null;
     window.clearTimeout(restart.current);
     setHandsFree(false);
+    setLocalCapture(false);
     setContinuing(false);
   }, []);
   const level = useRef(0);
@@ -539,11 +541,11 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     return () => window.clearInterval(timer);
   }, [session?.expiresAt, session?.memory.done, audioPhase]);
 
-  const phase: AudioPhase = audioPhase !== "idle" ? audioPhase
+  const phase: AudioPhase = localCapture ? "listening" : audioPhase !== "idle" ? audioPhase
     : operation === "answer" || operation === "finish" || operation === "review" || session?.busy ? "thinking" : "idle";
   const waiting = Boolean(operation || offline || session?.busy);
-  const recording = audioPhase === "listening";
-  const activeAudio = opening || audioPhase !== "idle";
+  const recording = localCapture || audioPhase === "listening";
+  const activeAudio = localCapture || opening || audioPhase !== "idle";
   const submittingAudio = audioPhase === "thinking" || audioPhase === "speaking";
   const standardLeft = session?.expiresAt ? Date.parse(session.expiresAt) - now : Infinity;
   const left = session ? deadline(session) - now : Infinity;
@@ -647,6 +649,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
         if (recorder.current !== audio) return;
         setOpening(false);
         audioInFlight.current = next === "thinking" || next === "speaking";
+        if (next !== "idle") setLocalCapture(next==="listening" && played);
         setAudioPhase(next);
         if (next === "listening") {
           setNow(Date.now());
@@ -727,7 +730,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     turns > 0 && (completed || (session.voiceCheck && (qaEnded || capped)));
   const secondsLeft = Math.max(0, Math.ceil((recordUntil - now) / 1000));
   const label = reconnecting ? "Reconnecting…" : offline === "access" ? "Unavailable" : offline ? "Offline"
-    : voiceProblem || recognitionFailed ? "Voice paused" : qaEnded ? "Session ended" : continuing ? "Getting ready" : opening ? "Waiting for microphone" : phase === "idle" && !session ? "Connecting"
+    : voiceProblem || recognitionFailed ? "Voice paused" : qaEnded ? "Session ended" : localCapture ? phaseLabels.listening : continuing ? "Getting ready" : opening ? "Waiting for microphone" : phase === "idle" && !session ? "Connecting"
     : phase === "idle" && completed ? "Complete" : phaseLabels[phase];
   const voiceControls = (activeAudio || continuing) && (
       <div className={styles.actions}>

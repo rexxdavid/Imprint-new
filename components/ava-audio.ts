@@ -16,7 +16,7 @@ type Options = { consent: boolean; greeting?: boolean; revision: number; token?:
 const RATE = 24000;
 export const AUDIO_LIMIT_SECONDS = 25;
 const INPUT_BYTES = AUDIO_LIMIT_SECONDS * RATE * 2;
-export const PAUSE_SECONDS = 1.5;
+export const PAUSE_SECONDS = 0.65;
 const BYTES_PER_SECOND = RATE * 2;
 const QUIET_BYTES = PAUSE_SECONDS * BYTES_PER_SECOND;
 
@@ -57,7 +57,9 @@ export function makeVoiceGate() {
         resumed += bytes;
         if (resumed >= .04 * BYTES_PER_SECOND) quiet = 0;
       }
-      return quiet >= QUIET_BYTES && resumed === 0;
+      // Leave room for a breath during a longer answer.
+      const pause = elapsed - start > 6 * BYTES_PER_SECOND ? .95 * BYTES_PER_SECOND : QUIET_BYTES;
+      return quiet >= pause && resumed === 0;
     },
   };
 }
@@ -80,6 +82,54 @@ export class ConversationAudio {
   private module?: Promise<void>;
   private active = false;
   private ended = false;
+  // A short, strictly local lead-in bridges a slow evidence write. It never
+  // sends data. Only a fresh matching receipt can adopt it for the next turn.
+  private lead?: { revision:number; turn:Turn; ready:Promise<void>; frames:{bytes:Uint8Array;rms:number}[]; began:number };
+  private clearLead() {
+    const entry=this.lead;
+    this.lead=undefined;
+    if (!entry) return;
+    window.clearTimeout(entry.turn.timeout);
+    releaseMic(entry.turn);
+    entry.frames.splice(0).forEach(frame=>frame.bytes.fill(0));
+  }
+  prime(revision:number, listening:(level:number)=>void, stopped:()=>void) {
+    if (this.ended || this.lead || !this.context || document.hidden) return;
+    const context=this.context;
+    const turn=createTurn({revision,consent:true},context);
+    const entry:NonNullable<ConversationAudio["lead"]>={turn,revision,frames:[],ready:Promise.resolve(),began:0};
+    this.lead=entry;
+    const failed=()=>{ if(this.lead===entry) {this.clearLead(); stopped();} };
+    turn.timeout=window.setTimeout(failed,8000);
+    entry.ready=navigator.mediaDevices.getUserMedia(micOptions).then(stream=>{
+      turn.mic=stream;
+      if (this.lead!==entry || document.hidden || this.ended) {releaseMic(turn); return;}
+      entry.began=performance.now();
+      turn.source=context.createMediaStreamSource(stream);
+      const node=turn.recorder=makeRecorder(context);
+      node.onprocessorerror=failed;
+      node.port.onmessage=({data})=>{
+        if (this.lead!==entry) return;
+        if (entry.frames.length>=800) return failed();
+        entry.frames.push(data);
+        listening(data.rms);
+      };
+      turn.source.connect(node).connect(context.destination);
+    }).catch(failed);
+  }
+  async adopt(turn:Turn) {
+    const entry=this.lead;
+    if (!entry) return;
+    if (entry.revision!==turn.options.revision || turn.options.greeting) {this.clearLead();return;}
+    await entry.ready;
+    if (this.lead!==entry || this.ended || document.hidden || turn.abort.signal.aborted || !entry.turn.mic) return;
+    this.lead=undefined;
+    window.clearTimeout(entry.turn.timeout);
+    turn.mic=entry.turn.mic;
+    turn.source=entry.turn.source;
+    turn.recorder=entry.turn.recorder;
+    return entry;
+  }
   acquire() {
     if (this.ended || this.active) throw new Error("audio_session_closed");
     const context = this.context ??= new AudioContext();
@@ -98,12 +148,22 @@ export class ConversationAudio {
   }
   close() {
     this.ended = true;
+    this.clearLead();
     // A server limit may be reached before the last spoken reply drains.
     if (this.active) return;
     void this.context?.close().catch(() => {});
     this.context = undefined;
     this.module = undefined;
   }
+}
+
+const micOptions = {
+  audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false,
+};
+function makeRecorder(context:AudioContext) {
+  return new AudioWorkletNode(context,"ava-recorder",{
+    channelCount:1, channelCountMode:"explicit",processorOptions:{samples:INPUT_BYTES/2},
+  });
 }
 
 function createTurn(options: Options, context: AudioContext) {
@@ -114,7 +174,7 @@ function createTurn(options: Options, context: AudioContext) {
     source: undefined as MediaStreamAudioSourceNode | undefined,
     input: new Uint8Array(INPUT_BYTES), length: 0, gate: makeVoiceGate(),
     output: context.createAnalyser(), samples: 0, next: 0,
-    scheduled: new Set<AudioBufferSourceNode>(),
+    scheduled: new Set<AudioBufferSourceNode>(), delivered:false, complete:false,
     drained: undefined as (() => void) | undefined,
     phase: "idle" as AudioPhase, timeout: 0, frame: 0,
   };
@@ -204,9 +264,9 @@ export class AvaAudio<State = unknown> {
       }, { signal });
       window.clearTimeout(turn.timeout);
       turn.timeout = window.setTimeout(unavailable, 45_000);
-      const request = navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false,
-      }).then(stream => {
+      const lead=await this.playback.adopt(turn);
+      if (signal.aborted || document.hidden) return this.cancel();
+      const request = turn.mic ? Promise.resolve(turn.mic) : navigator.mediaDevices.getUserMedia(micOptions).then(stream => {
         if (signal.aborted) stream.getTracks().forEach(track => track.stop());
         else turn.mic = stream;
         return stream;
@@ -244,26 +304,26 @@ export class AvaAudio<State = unknown> {
         return;
       }
       mic.getAudioTracks().forEach(track => track.addEventListener("ended", unavailable, { signal }));
-      turn.source = context.createMediaStreamSource(mic);
-      const recorder = turn.recorder = new AudioWorkletNode(context, "ava-recorder", {
-        channelCount: 1, channelCountMode: "explicit", processorOptions: { samples: INPUT_BYTES / 2 },
-      });
+      turn.source ??= context.createMediaStreamSource(mic);
+      const recorder = turn.recorder ??= makeRecorder(context);
       recorder.onprocessorerror = unavailable;
-      recorder.port.onmessage = ({ data }) => {
+      const capture = (data:{bytes:Uint8Array;rms:number}) => {
         if (this.turn !== turn || turn.phase !== "listening") return;
         turn.input.set(data.bytes, turn.length);
         turn.length += data.bytes.length;
         this.hooks.onLevel(Math.min(1, data.rms * 6));
         if (turn.gate.frame(data.rms, data.bytes.length)) {
           // Keep a short tail for final consonants without uploading the full pause.
-          turn.length -= QUIET_BYTES - .4 * BYTES_PER_SECOND;
+          turn.length -= QUIET_BYTES - .25 * BYTES_PER_SECOND;
           void this.finishAnswer();
         } else if (turn.length === INPUT_BYTES) void this.finishAnswer();
       };
-      turn.source.connect(recorder).connect(context.destination);
+      recorder.port.onmessage=({data})=>capture(data);
+      if (!lead) turn.source.connect(recorder).connect(context.destination);
       window.clearTimeout(turn.timeout);
-      turn.timeout = window.setTimeout(() => { if (this.turn === turn) void this.finishAnswer(); }, AUDIO_LIMIT_SECONDS * 1000);
+      turn.timeout = window.setTimeout(() => { if (this.turn === turn) void this.finishAnswer(); }, AUDIO_LIMIT_SECONDS * 1000 - (lead ? performance.now()-lead.began : 0));
       this.phase(turn, "listening");
+      for (const frame of lead?.frames ?? []) { capture(frame); frame.bytes.fill(0); }
     } catch {
       unavailable();
     }
@@ -285,7 +345,7 @@ export class AvaAudio<State = unknown> {
         method: "POST", mode: "same-origin", credentials: "same-origin", redirect: "error", cache: "no-store",
         headers: {
           "Content-Type": "application/octet-stream",
-          "x-ava-id": crypto.randomUUID(), "x-ava-revision": String(revision),
+          "x-ava-id": crypto.randomUUID(), "x-ava-revision": String(revision), "x-ava-local": "1",
           ...(turn.options.spelling ? { "x-ava-terms": turn.options.spelling } : {}),
           ...(token ? { Authorization: "Bearer " + token } : {}),
         },
@@ -318,8 +378,12 @@ export class AvaAudio<State = unknown> {
           if (event.type === "audio" && typeof event.data === "string") this.play(turn, event.data);
           else if (event.type === "text" && typeof event.delta === "string") this.hooks.onEvent(event);
           else if (event.type === "heard" && typeof event.transcript === "string") this.hooks.onEvent(event);
+          else if (event.type==="delivered" && event.revision===revision+1 && turn.samples && !turn.delivered) {
+            turn.delivered=true;
+            if (!turn.scheduled.size) this.prime(turn);
+          }
           else if (event.type === "done" && event.state && typeof event.state === "object") {
-            complete = true;
+            turn.complete=complete = true;
             this.hooks.onEvent(event);
           } else throw new Error(); // Includes provider errors. Never surface raw upstream messages.
         }
@@ -333,7 +397,18 @@ export class AvaAudio<State = unknown> {
     }
   }
 
+  private prime(turn: Turn) {
+    if (this.turn!==turn || !turn.delivered || turn.complete || turn.abort.signal.aborted || document.hidden) return;
+    this.playback.prime(turn.options.revision+1,rms=>{
+      if (this.turn!==turn || turn.complete) return;
+      this.phase(turn,"listening");
+      this.hooks.onLevel(Math.min(1,rms*6));
+    },()=>{
+      this.hooks.onError("The last answer is taking longer to save. I paused the microphone. Please check the transcript before continuing.");
+    });
+  }
   private play(turn: Turn, encoded: string) {
+    if (turn.delivered) throw new Error("unexpected_audio");
     const bytes = atob(encoded);
     if (!bytes.length || bytes.length % 2 || (turn.samples += bytes.length / 2) > RATE * 60) throw new Error();
     const { context, output, scheduled } = turn;
@@ -355,6 +430,7 @@ export class AvaAudio<State = unknown> {
       if (scheduled.size || this.turn !== turn) return;
       cancelAnimationFrame(turn.frame);
       if (turn.drained) turn.drained();
+      else if (turn.delivered && !turn.complete) this.prime(turn);
       else this.phase(turn, "thinking");
     };
     node.start(start);

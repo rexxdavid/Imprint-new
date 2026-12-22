@@ -171,7 +171,7 @@ function readReply(body, path, action) {
   if (path === audioPath) {
     const events = body.trim().split('\n').map(line => JSON.parse(line));
     report.protocol = events.map(event => ({
-      type: ['audio', 'text', 'heard', 'done', 'error'].includes(event.type) ? event.type : 'unknown',
+      type: ['audio', 'text', 'heard', 'delivered', 'done', 'error'].includes(event.type) ? event.type : 'unknown',
       ...(event.type === 'audio' && { pcmBytes: Buffer.byteLength(event.data, 'base64') }),
     }));
     return { action: 'audio', state: events.at(-1).state };
@@ -230,7 +230,7 @@ function verifyReceipts(records) {
     voice.transcriptionExpectedProvider === 'Azure' && voice.transcriptionProvider === null);
   const names = report.protocol.map(event => event.type);
   check('Streaming reply included the simulated input transcript, PCM playback and one completion',
-    names.includes('heard') && names.at(-1) === 'done' && names.filter(name => name === 'done').length === 1
+    names.filter(name=>name==='heard').length===1 && names.at(-1) === 'done' && names.filter(name => name === 'done').length === 1
     && report.protocol.some(event => event.pcmBytes > 0));
 }
 
@@ -646,7 +646,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     const captureStart = Date.now();
     await released(before + 2); // No send click. The real silent tail must end the recording.
     report.captureMs = Date.now() - captureStart;
-    check('A pause ended the turn automatically before the time limit', report.captureMs >= 2300 && report.captureMs < 15000);
+    check('A pause ended the turn automatically before the time limit', report.captureMs >= 2000 && report.captureMs < 5500);
     await phase('speaking');
     await screenshot('speaking');
     await theme('Speaking', true);
@@ -981,6 +981,41 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       await automatic.route('**/*', route => new URL(route.request().url()).origin === origin ?
         route.continue() : route.abort());
       await automatic.addInitScript(observeMedia);
+      // Delay only delivery of the real first completion to this synthetic browser.
+      // The next utterance must already be captured locally, with no upload until
+      // the previous receipt arrives. No simulated responses or server writes here.
+      if (greeting) await automatic.addInitScript(()=>{
+        window.addEventListener('DOMContentLoaded',()=>{
+          const send=window.fetch.bind(window);
+          let first=true;
+          window.fetch=async(...args)=>{
+            const request=String(args[0]);
+            const isVoice=request.endsWith('/ava/audio');
+            if (isVoice && !first && !window.heldComplete) window.earlyUpload=true;
+            const response=await send(...args);
+            if (!first || !isVoice || !response.ok) return response;
+            first=false;
+            let partial='';
+            const encoder=new TextEncoder(),decoder=new TextDecoder();
+            const body=response.body.pipeThrough(new TransformStream({
+              async transform(bytes,controller) {
+                const lines=(partial+decoder.decode(bytes,{stream:true})).split('\n');
+                partial=lines.pop();
+                for (const line of lines) {
+                  if (!line) continue;
+                  if (JSON.parse(line).type==='done') {
+                    await new Promise(resolve=>setTimeout(resolve,2200));
+                    window.earlyCapture=window.e441.requests===3 && window.e441.trackStates().includes('live');
+                    window.heldComplete=true;
+                  }
+                  controller.enqueue(encoder.encode(line+'\n'));
+                }
+              }
+            }));
+            return new Response(body,{headers:response.headers,status:response.status});
+          };
+        },{once:true});
+      });
       page = await automatic.newPage();
       page.setDefaultTimeout(15000);
       await page.exposeFunction('observeAva', () => {});
@@ -1005,7 +1040,12 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       await page.waitForFunction(n => window.e441.requests === n &&
         window.e441.outputStates().join() === 'closed' && window.e441.states.at(-1) === 'closed', requests, {timeout:40000});
       await released(requests);
-      const timeline = await page.evaluate(() => window.e441.timeline);
+      const rawTimeline = await page.evaluate(() => window.e441.timeline);
+      if (greeting) check('The next answer starts locally during a slow save and waits for the receipt before upload',
+        await page.evaluate(()=>window.earlyCapture===true && window.heldComplete===true && !window.earlyUpload));
+      const timeline=rawTimeline;
+      check('The sphere never shows idle with a live microphone',
+        timeline.every(m=>m.state!=='idle'||!m.tracks.includes('live')));
       const intervals = timeline.filter(m => m.state === 'listening');
       assert.equal(intervals.length, turns);
       if (greeting) check('Introduction renders before listening and the mic is released during speech',
@@ -1014,12 +1054,17 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       for (let i=0; i<turns; i++) {
         const clip = timeline.slice(timeline.indexOf(intervals[i]),
           i+1 < turns ? timeline.indexOf(intervals[i+1]) : timeline.length);
-        assert.equal(clip.at(-1).state, i+1 < turns ? 'idle' : 'closed');
-        assert.match(clip.slice(0,-1).map(m => m.state).join(','), /^listening,thinking,speaking(?:,thinking,speaking)*(?:,thinking)?$/);
-        assert.ok(clip.at(-1).frames > clip[0].frames + 1);
+        const ended=i+1===turns;
+        if (ended) assert.equal(clip.at(-1).state,'closed');
+        const response=ended || clip.at(-1).state==='idle'?clip.slice(0,-1):clip;
+        assert.match(response.map(m => m.state).join(','), /^listening,thinking,speaking(?:,thinking,speaking)*(?:,thinking)?$/);
+        // A direct transition has no idle frame. Read the rendered count at
+        // the start of the next listening interval, after the audio drained.
+        const drained=ended?clip.at(-1):intervals[i+1];
+        assert.ok(drained.frames > clip[0].frames + 1);
         assert.ok(clip.slice(1).every(m => m.tracks.every(state => state === 'ended')));
       }
-      (report.automatic ??= []).push({turns,timeline});
+      (report.automatic ??= []).push({turns,timeline:rawTimeline});
       await page.waitForTimeout(750);
       check(turns + ' automatic voice reply count verified after one Start and no other clicks',
         intros === greeting && uploads === turns && !await ui('mic').count() && !await ui('voice-problem').count() &&
@@ -1036,6 +1081,14 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       check(turns + ' matching completed voice receipts and no extra conversation attempts',
         state.receipts.length === requests && state.memory.turns.length === turns &&
         state.receipts.every((r,i) => r.mode === (greeting && !i ? 'opening' : 'voice') && r.outcome === 'complete'));
+      if (greeting) {
+        const replies = state.receipts.slice(1).map(r=>r.usage.find(u=>u.voice==='marin'));
+        check('Greeting and both replies share an authenticated audio connection with a fresh receipt per turn',
+          replies.every(r=>r?.reusedSocket && r.matchedScript && r.sessionReadyMs===0));
+        check('The native voice model can choose an approved next question from audio before the full review',
+          replies[0].directSpeech && Number.isFinite(replies[0].firstPacketMs) &&
+          replies[0].firstPacketMs<=replies[0].firstAudioMs);
+      }
       const extra = await page.request.post(api,{headers:h,maxRedirects:0,data:{
         action:'answer',revision:state.revision,id:randomUUID(),text:'No extra request is authorized.'
       }});

@@ -9,8 +9,8 @@ import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { clientBudget, clientProjection, AVA_AUDIO_SCOPE, audioGranted, avaJobs as jobs, eligible, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
-import { initialMemory, supervise, hasImportantGap, hasMeaningfulAnswer, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
-import { realtimeOpening, realtimeTurn } from "./ava-realtime";
+import { initialMemory, supervise, spokenChoices, ordinarySpeech, acceptSpoken, hasImportantGap, hasMeaningfulAnswer, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
+import { realtimeOpening, realtimeTurn, closeConversation } from "./ava-realtime";
 import { readSpellingHeader } from "./ava-spelling";
 
 // Locks are only held for local checks and receipts. Never hold a connection across inference.
@@ -95,6 +95,7 @@ async function preferences(token: string, body: Body) {
       if (audio && body.audioScope !== AVA_AUDIO_SCOPE) return bad("audio_consent_required",403);
       if ((semantic && !cleared() && !consented(s)) || (audio && !voiceAvailable())) return bad("provider_disabled",403);
       // Use the existing epoch and invalidation path, including on withdrawal.
+      closeConversation(owner.id);
       if (!await setSemanticConsent(token,semantic,"ava")) return bad("consent_disabled",403);
       const current = await snapshot(token);
       if (row.lease) {
@@ -107,6 +108,7 @@ async function preferences(token: string, body: Body) {
       if (row.busy) return bad("busy");
       if (body.mode !== "write" && body.mode !== "voice") return bad("invalid_mode",400);
       if (body.mode === "voice" && (!voiceConsented(s) || !voiceAvailable())) return bad("audio_consent_required",403);
+      closeConversation(owner.id);
       await store.changeMode(owner.id,body.mode);
     }
     return state(await snapshot(token));
@@ -157,7 +159,8 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
         (voice && !await allow("ava:voice",16,day))) return bad("spend_limit",429);
     await store.lease(owner.id,id,voice?"voice":"write");
     const attempt: Attempt = {token,session:owner.id,id,revision:row.revision,voice};
-    return { attempt, memory:row.memory, finish, softEnd:deadline(row), hardEnd };
+    const lastCheck=micCheck(s) && row.attempts+1 >= (remainingSlots(s)||3);
+    return { attempt, memory:row.memory, finish, softEnd:deadline(row), hardEnd, lastCheck };
   });
 }
 
@@ -312,7 +315,8 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
             if (effectiveMode(fresh) !== "voice" || Date.now() >= hardEnd) return bad("opening_closed");
           };
           await gate();
-          const result = await realtimeOpening(script,signal,gate);
+          closeConversation(a.session);
+          const result = await realtimeOpening(script,signal,gate,{session:a.session,revision:a.revision});
           usage.push(result.usage);
           await gate();
           if (!result.usage.matchedScript || !result.pcm) return bad("speech_drift",502);
@@ -320,6 +324,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           if (!saved) return bad("opening_closed");
           return json({state:saved,pcm:result.pcm});
         } catch (error) {
+          closeConversation(a.session);
           const problem = sanitized(error);
           await settle(a,usage,problem.code).catch(()=>undefined);
           throw problem;
@@ -334,7 +339,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           body.text.length>MAX_AVA_ANSWER) return bad("invalid_answer",400);
     }
 
-    const {attempt:a,memory,finish,softEnd,hardEnd} = await reserve(token,body,voice,visitor,submittedAt);
+    const {attempt:a,memory,finish,softEnd,hardEnd,lastCheck} = await reserve(token,body,voice,visitor,submittedAt);
     const cancel = new AbortController();
     const signal = AbortSignal.any([request.signal,cancel.signal,AbortSignal.timeout(75000)]);
     jobs.set(a.session,cancel);
@@ -344,6 +349,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       let reply:string|undefined;
       let supervisorFailure: AvaSupervisorError | undefined;
       let outcome = "complete";
+      let assessment: Promise<string> | undefined;
       try {
         if (!await clientBudget()) return bad("spend_limit",429);
         const evaluate = async (answer:string) => {
@@ -362,12 +368,22 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
         };
         if (audio) {
           await recheck(a);
+          const options = Date.now()<softEnd-wrapWindow ? spokenChoices(memory) : [];
           const result = await realtimeTurn({audio,signal,recognitionTerms,
+            binding: {session:a.session,revision:a.revision},
+            direct: options.length ? {questions:options.map(q=>q.question),allow:t=>ordinarySpeech(memory,t)} : undefined,
             beforeTransfer: async () => { await recheck(a); signal.throwIfAborted(); },
+            onDelivered: lastCheck || request.headers.get("x-ava-local")!=="1" ? undefined : async () => {
+              const checked = await recheck(a);
+              if (!signal.aborted && effectiveMode(checked)==="voice" && checked.row.voice_attempts<12 &&
+                  checked.row.attempts<20 && Date.now()<softEnd && !next?.done)
+                send({type:"delivered",revision:a.revision+1});
+            },
             onInterrupted: receipt => { usage.push(receipt); },
             supervise: async transcript => {
               send({type:"heard",transcript});
-              return evaluate(transcript);
+              assessment=evaluate(transcript);
+              return assessment;
             },
             onAudio: data => send({type:"audio",data}),
             onText: delta => send({type:"text",delta}),
@@ -375,11 +391,19 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           reply = result.reply;
           usage.push(result.usage);
           if (!result.usage.matchedScript) outcome = "speech_drift";
+          if (result.usage.directSpeech) {
+            const picked=options.find(q=>q.question===reply);
+            if (!next || !picked || !acceptSpoken(next,picked)) outcome="speech_drift";
+          }
+          if (lastCheck || outcome!=="complete" || (next as AvaMemory|undefined)?.done) closeConversation(a.session);
         } else await evaluate(typeof body.text==="string" ? body.text : "");
         signal.throwIfAborted();
         if (!next) return bad("missing_assessment",502);
         return await settle(a,usage,outcome,next,reply);
       } catch (error) {
+        closeConversation(a.session);
+        // A dropped socket must not lose the concurrent assessment's receipt.
+        if (assessment) await (assessment as Promise<string>).catch(()=>{});
         if (supervisorFailure?.usage) usage.push(supervisorFailure.usage);
         const problem = sanitized(supervisorFailure ?? error);
         // A validated turn still belongs to the founder if the voice output

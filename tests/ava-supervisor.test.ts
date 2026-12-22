@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { AvaMaterials } from "../src/lib/ava-materials";
-import { AVA_MODEL, AvaSupervisorError, hasImportantGap, hasMeaningfulAnswer, initialMemory, MAX_AVA_TURNS, supervise } from "../src/lib/ava-supervisor";
+import { spokenChoices, ordinarySpeech, acceptSpoken, AVA_MODEL, AvaSupervisorError, hasImportantGap, hasMeaningfulAnswer, initialMemory, MAX_AVA_TURNS, supervise } from "../src/lib/ava-supervisor";
 
 const env = {
   IMPRINT_AVA_QA: "1", IMPRINT_ENABLE_CLIENT_AI: "1", IMPRINT_SEMANTIC_PROVIDER_CLEARED: "1",
@@ -827,4 +827,26 @@ test("E451 R6: a distinct planned launch survives a separate expansion exclusion
     strategy: [{ title: "Market", proposal: "Plan the launch in Ibadan.", fields: ["launch"] }] });
   const result = await supervise(initialMemory(), first + " " + later, "write", true);
   assert.deepEqual(result.dna?.plans.find(r => r.field === "launch")?.evidence, [{ turn: 1, quote: first }]);
+});
+
+test("a short spoken question must still be open after assessment",()=>{
+  const m=initialMemory();
+  const options=spokenChoices(m);
+  assert.ok(options.length>=2 && options.length<=5);
+  assert.ok(options.every(o=>o.field!==m.focus && o.question.endsWith("?")));
+  assert.equal(ordinarySpeech(m,"We make soap for new mums."),true);
+  for (const s of ["Stop now.","Actually, I meant soaps.","That's private.","Skip that."])
+    assert.equal(ordinarySpeech(m,s),false);
+  assert.equal(acceptSpoken(m,{...options[0],question:"What is your home address?"}),false);
+  assert.equal(acceptSpoken(m,options[0]),true);
+  assert.equal(m.question,options[0].question);
+  assert.ok(!spokenChoices(m).some(o=>o.field===m.focus));
+  const row=m.coverage.find(c=>c.field===options[0].field)!;
+  row.status="partial";
+  assert.equal(acceptSpoken(m,options[0]),true);
+  row.status="declined";
+  assert.equal(acceptSpoken(m,options[0]),false);
+  row.status="contradiction";
+  assert.deepEqual(spokenChoices(m),[]);
+  assert.equal(acceptSpoken(m,options[1]),false);
 });
