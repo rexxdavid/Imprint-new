@@ -87,6 +87,14 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
     <nav aria-label="Report sections" className={s.nav}>{pages.map(p=><button key={p} type="button" aria-pressed={p===page}
       onClick={()=>navigate(p)}>{p}</button>)}</nav>
 
+    {(page==="Brand DNA" || page==="Evidence") && !!m.spellings?.length &&
+      <section className={s.section}><h2>Spelling check</h2>
+        <p>Use the founder’s confirmed spellings. Original quotes and draft proposals may still use the transcript spelling.</p>
+        {m.spellings.map((row,i)=><article key={i} className={s.entry}>
+          <p>{readable(row.kind)} · “{row.heard}” → <strong>{row.value || "Unconfirmed"}</strong></p>
+          <button className={s.line} onClick={()=>navigate("Transcript",row.turn)}>View answer {row.turn}</button>
+        </article>)}
+      </section>}
     {page==="Brand DNA" && <div data-testid="ava-report-dna">
       <section className={s.readiness} data-testid="ava-readiness">
         <div>
@@ -151,6 +159,8 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
         <small>ANSWER {t.id} &nbsp; / &nbsp; {t.mode==="voice"?"VOICE":"TEXT"} &nbsp; {time(t.timestamp)}</small>
         <h3>{t.question}</h3><blockquote>{t.answer}</blockquote>
         {!!t.assessment.length&&<div className={s.tags}>{t.assessment.map(a=><span className={s.tag} key={a.field}>{fieldName(a.field)} · {readingLabel(a.status)}</span>)}</div>}
+        {m.spellings?.map((row,i)=>row.turn===t.id && row.value &&
+          <p key={i}>Confirmed spelling · “{row.heard}” → <b>{row.value}</b></p>)}
         {t.reviewRequired&&<p>Transcript only · review this answer before using it in the brief.</p>}
         {t.mode==="voice"&&<p>Spoken reply &nbsp;·&nbsp; {report.spoken[t.id]||"No verified reply saved"}</p>}
       </article>)}

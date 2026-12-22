@@ -90,6 +90,7 @@ type Session = {
 type Intent =
   | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-azure-mai-v2" | "openrouter-azure-mai-continuous-qa-v1"; prepare?: true }
   | { action: "begin" }
+  | { action: "spellings"; values: string[] }
   | { action: "mode"; mode: AvaMode }
   | { action: "materials"; context: AvaMaterialContext; uploads: Upload[] }
   | { action: "review"; index: number; reviewConsent: "openrouter-file-v1" }
@@ -167,6 +168,8 @@ function Transcript({ session, expanded }: { session: Session; expanded: boolean
           <li key={turn.id}>
             <b>Ava</b><p>{questionAt(session, i)}</p>
             <b>You · {turn.mode === "voice" ? "Voice" : "Text"}</b><p>{turn.answer}</p>
+            {session.memory.spellings?.map((row,j) => row.turn === turn.id && row.value &&
+              <p key={j}>Confirmed spelling · <b>{row.value}</b> for “{row.heard}”</p>)}
           </li>
         ))}
       </ol>
@@ -174,7 +177,19 @@ function Transcript({ session, expanded }: { session: Session; expanded: boolean
   );
 }
 
-function ClosingPage({ session, interrupted, unheard }: { session: Session; interrupted: boolean; unheard: boolean }) {
+const spellingQuestions = {
+  brand: "How do you spell your brand name?",
+  candidate: "How do you spell the name you’re considering?",
+  place: "How do you spell the place you mentioned?",
+};
+
+function ClosingPage({ session, interrupted, unheard, save, waiting }: {
+  session: Session; interrupted: boolean; unheard: boolean; save: (values: string[]) => void; waiting: boolean;
+}) {
+  const { spellings = [] } = session.memory;
+  const [draft, setDraft] = useState<string[]>([]);
+  const [attempted, setAttempted] = useState(false);
+  const values = spellings.map((_,i) => (draft[i] ?? "").trim().normalize("NFC"));
   const heading = useRef<HTMLHeadingElement>(null);
   const [failed, setFailed] = useState(false);
   const { turns, done, dna, question } = session.memory;
@@ -191,6 +206,8 @@ function ClosingPage({ session, interrupted, unheard }: { session: Session; inte
     });
     if (last) lines.push("Ava",last,"");
     else if (!done && interrupted && question) lines.push("Ava · Saved follow-up",question,"");
+    for (const row of spellings) if (row.value)
+      lines.push("Confirmed spelling · Answer " + row.turn, "“" + row.heard + "” → " + row.value, "");
     try {
       const file = new Blob(["\uFEFF", lines.join("\r\n")], { type: "text/plain;charset=utf-8" });
       const link = document.createElement("a");
@@ -224,6 +241,36 @@ function ClosingPage({ session, interrupted, unheard }: { session: Session; inte
         </button>
         {failed && <p role="alert">Open the transcript below to copy your answers.</p>}
       </div>
+      {spellings.some(row => row.value === undefined) ? (
+        <form className={styles.nameCheck} data-testid="ava-name-check" aria-labelledby="ava-name-title"
+          onSubmit={event => { event.preventDefault(); if (!waiting) { setAttempted(true); save(values); } }}>
+          <h2 id="ava-name-title">A quick spelling check</h2>
+          <p>Type the spelling you’d like me to use. Leave anything you’re unsure of blank. Your original answers stay in the transcript.</p>
+          {spellings.map((row,i) => (
+            <div className={styles.contactFields} key={i}>
+              <label>{spellingQuestions[row.kind]}
+                <small>In answer {row.turn}, I heard “{row.heard}”.</small>
+                <input maxLength={60} disabled={waiting} autoComplete="off" spellCheck={false} autoCorrect="off"
+                  value={draft[i] ?? ""} onChange={event => {
+                    const next = [...draft];
+                    next[i] = event.target.value;
+                    setDraft(next);
+                    setAttempted(false);
+                  }} />
+              </label>
+            </div>
+          ))}
+          {attempted && !waiting && <p role="alert">I couldn’t confirm the save. Check your connection and enter just the names, then try again.</p>}
+          <button type="submit" disabled={waiting} data-testid="ava-save-names" className={values.some(Boolean) ? styles.primary : undefined}>
+            {waiting ? "Saving…" : values.some(Boolean) ? "Save spellings" : "Skip spelling check"}
+          </button>
+        </form>
+      ) : spellings.length > 0 && (
+        <section role="status" className={styles.nameCheck} data-testid="ava-names-saved">
+          <h2>{spellings.some(row => row.value) ? "Spellings saved" : "Spelling check skipped"}</h2>
+          {spellings.map((row,i) => row.value && <p key={i}>Answer {row.turn} · “{row.heard}” → <b>{row.value}</b></p>)}
+        </section>
+      )}
       <section className={styles.nextPhase} aria-labelledby="ava-next-title">
         <div><span className={styles.overline}>Up next</span><span className={styles.soon}>Coming soon</span></div>
         <h2 id="ava-next-title">Naming Engine</h2>
@@ -779,7 +826,8 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
           </button>
         </div>
       </div>
-      {closing && session ? <ClosingPage session={session} interrupted={!!voiceProblem} unheard={!!recognitionFailed} /> :
+      {closing && session ? <ClosingPage session={session} interrupted={!!voiceProblem} unheard={!!recognitionFailed}
+        waiting={waiting} save={values => void sync({action:"spellings", values},session.revision)} /> :
       <div className={styles.layout}>
         <div className={styles.presence} data-state={phase}>
           <div className={styles.orbit}><AvaSphere phase={phase} level={level} /></div>

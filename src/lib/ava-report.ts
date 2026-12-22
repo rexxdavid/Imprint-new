@@ -119,6 +119,11 @@ export function reportText(report: AvaReport) {
   if (readiness.gaps.length) lines.push("Missing support  ·  "+readiness.gaps.join(", "));
   if (readiness.conflict) lines.push("Resolve conflicting answers before using the draft.");
   if (report.simulated) lines.push("Simulated providers. No billable activity.");
+  if (m.spellings?.length) {
+    lines.push("", "SPELLING REVIEW", "Use confirmed spellings when reviewing the original draft. Plans and suggestions remain provisional.");
+    for (const s of m.spellings) lines.push("#"+s.turn+"  ·  "+s.kind+"  ·  Heard “"+s.heard+"”  ·  "+(s.value?"Confirmed “"+s.value+"”":"Unconfirmed"));
+    lines.push("");
+  }
   if (dna) for (const p of dna.proposals) {
     lines.push("",p.title,p.proposal);
     for (const e of p.evidence) lines.push(supportedQuote(m,e.turn,e.quote) ? "Answer "+e.turn+"  “"+e.quote+"”" : "Source needs review");

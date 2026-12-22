@@ -15,7 +15,7 @@ cb992a2696079f01e3ce50e1b13071168348fca4187dbd0f09c80d306b87f1b6  src/lib/ava-ru
 9594dc4339a856c212072d745b2ec32c37d1fd98f78c8ccad967b131ba9b91bc  src/lib/ava-materials.ts
 997c2a2452f9d1485778d204ff9b17b8c9e7a77c6cb332c55fb03e84fc3c62b9  src/lib/questions.ts
 680c0ce08d3b9b8c7bd7c7f8f1551f15b79d10f8a32410b2a0e8b954a8737bb3  src/lib/llm.ts
-833b3b41b794bbdbf7e1031e1e3ddf2dc650347163a6ae32d3a163162466d518  src/lib/ava-supervisor.ts
+8ec789f8e6be60e90c69a2bd85a91df69449696b2b0412c057881438bc8f81b4  src/lib/ava-supervisor.ts
 """.strip().splitlines()
 if len(pins)!=7: raise SystemExit("Incomplete manifest")
 for pin in pins:

@@ -64,7 +64,9 @@ export type AvaDNA = {
   unresolved: AvaCoverage[]; research: AvaCoverage[];
   proposals: { title: string; proposal: string; fields: string[]; evidence: AvaEvidence[] }[];
 };
+type AvaSpelling = {turn:number; kind:"brand"|"candidate"|"place"; heard:string; value?:string};
 export type AvaMemory = {
+  spellings?: AvaSpelling[];
   materials?: AvaMaterials;
   voiceChecks?: AvaVoiceCheck[];
   turns: AvaTurn[]; question: string; focus: string; coverage: AvaCoverage[];
@@ -312,6 +314,56 @@ const plan = /\b(?:we['’]ll|i['’]ll|will|plan(?:ning)? to|want to|hop(?:e|in
 const stop = /^(?:please )?(?:(?:let['’]s |i want to |i['’]d like to )?(?:finish|end|stop|wrap up)(?: (?:this|the) (?:consultation|interview|session))?(?: (?:here|now|please))?|that['’]s (?:all|enough)(?: for (?:now|today))?)[.! ]*$/i;
 const unknownAnswer = /^(?:i(?:['’]m| am)? )?(?:not sure|unsure|don['’]?t know|do not know|no idea|i?dk|undecided)(?: (?:yet|right now|for now))?[.! ]*$/i;
 const acknowledgement = /^(?:yes|yeah|no|ok(?:ay)?|thanks?|thank you|sure|right|correct|hi|hello|hmm+|go on|continue|fine)[.! ]*$/i;
+
+// Audio alone cannot verify orthography. Keep exact, attributed name spans only.
+// This runs once at completion. Never backfill an old interview or send these to a provider.
+export function spellingReview(m:AvaMemory) {
+  const picks:AvaSpelling[] = [];
+  const typed = [m.materials?.business,m.materials?.keep,m.materials?.change,
+    ...(m.materials?.assets??[]).filter(a=>a.kind==="name").map(a=>a.note),
+    ...m.turns.filter(t=>t.mode==="write").map(t=>t.answer)].join("\n").normalize("NFC").toLowerCase();
+  for (const t of m.turns) {
+    if (t.mode!=="voice" || t.reviewRequired || refusal.test(t.answer) || unsafe(t.answer) || attachment.test(t.answer) ||
+        /\b(?:skip|private|confidential|rather not|not sharing|don[’']t share|don[’']t save)\b/i.test(t.answer)) continue;
+    for (const match of t.answer.matchAll(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}\p{N}'’-]*(?: (?:& )?\p{Lu}[\p{L}\p{M}\p{N}'’-]*){0,4}/gu)) {
+      const heard=match[0], key=heard.normalize("NFC").toLowerCase();
+      if (heard.length<2 || heard.length>60 || typed.includes(key) || /^(?:we|our|the|there|that|this|they|it|maybe|i|yes|no|none|unknown|tbd)$/i.test(heard)) continue;
+      const before=t.answer.slice(0,match.index), after=t.answer.slice((match.index??0)+heard.length);
+      if (/\b(?:not|no longer|never) [^,.!?]{0,30}$/i.test(before) || /^ (?:is )?(?:incorrect|wrong)\b/i.test(after)) continue;
+      const market=/\b(?:based|start\w*|launch\w*|operat\w*|brand|business|located|sell\w*|open\w*|deliver\w*)\b/i.test(before);
+      const kind = /\b(?:calling it|might call it|name (?:idea|in mind|I have in mind) is|considering the name|thinking of the name) ["“]?$/i.test(before) ? "candidate" :
+        /\b(?:(?:brand|company|business|store|label|brand name) (?:is |is called |called |named )|it['’]s called |we call it )["“]?$/i.test(before) ||
+        /^ is (?:an? |our |my ).{0,45}\b(?:brand|business|company|store|label)\b/i.test(after) ? "brand" :
+        /\b(?:expand to|expanding to|shipping to|deliver to|move to) $/i.test(before) ||
+        market && (/\bin $/i.test(before) || /^ is (?:only )?a (?:possibility|future market)\b/i.test(after)) ? "place" : null;
+      if (kind==="place" && /^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|monday|tuesday|wednesday|thursday|friday|saturday|sunday|english|french|yoruba|igbo|hausa|naira|dollars?|summer|spring|winter|autumn|fall|christmas|ramadan|easter)$/i.test(heard)) continue;
+      if (!kind || picks.some(p=>p.heard.normalize("NFC").toLowerCase()===key)) continue;
+      const fields=kind==="place"?["launch","reach"]:["brand","naming"];
+      if (m.coverage.some(r=>fields.includes(r.field) && (r.status==="declined" ||
+          r.status==="corrected" && r.evidence.some(e=>e.turn>t.id)))) continue;
+      picks.push({turn:t.id,kind,heard});
+    }
+  }
+  const order={brand:0,candidate:1,place:2};
+  return picks.sort((a,b)=>order[a.kind]-order[b.kind]).slice(0,5);
+}
+
+export function confirmSpellings(m:AvaMemory,values:unknown) {
+  const items=m.spellings;
+  if (!items?.length || items.length>5 || items.some(s=>s.value!==undefined) ||
+      !Array.isArray(values) || values.length!==items.length) return;
+  const result:AvaSpelling[]=[];
+  for (const [i,item] of items.entries()) {
+    const raw:unknown=values[i];
+    if (typeof raw!=="string" || raw.length>60 || /[\u0000-\u001f\u007f]/.test(raw) ||
+        !m.turns.some(t=>t.id===item.turn && t.mode==="voice" && t.answer.includes(item.heard))) return;
+    const value=raw.normalize("NFC").trim();
+    if (value && (value.length>60 || !/^[\p{L}\p{N}][\p{L}\p{N}\p{M} '&.’-]*$/u.test(value) || !/\p{L}/u.test(value) ||
+        unsafe(value) || attachment.test(value) || /\b(?:bearer|password|token|secret)\b/i.test(value) || /\d{7}/.test(value))) return;
+    result.push({...item,value});
+  }
+  return result;
+}
 
 // These guards cover observed transcription failures, not general accent or
 // confidence detection. Only controlled labels ever appear in Ava's question.

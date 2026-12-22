@@ -9,7 +9,7 @@ import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { clientBudget, clientProjection, AVA_AUDIO_SCOPE, AVA_STREAM_SCOPE, streamExercise, audioGranted, avaJobs as jobs, eligible, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
-import { initialMemory, supervise, retainUnassessed, spokenChoices, ordinarySpeech, acceptSpoken, hasImportantGap, hasMeaningfulAnswer, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
+import { spellingReview, confirmSpellings, initialMemory, supervise, retainUnassessed, spokenChoices, ordinarySpeech, acceptSpoken, hasImportantGap, hasMeaningfulAnswer, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeOpening, realtimeTurn, closeConversation } from "./ava-realtime";
 import { readSpellingHeader } from "./ava-spelling";
 
@@ -78,12 +78,21 @@ export async function state(s: Snapshot) {
     spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
 }
 
+const reviewClosed=(s:Snapshot)=>s.row.memory.done || (micCheck(s) && s.row.attempts >= (remainingSlots(s)||3));
+
 async function preferences(token: string, body: Body) {
   return transaction(async () => {
-    const s = await snapshot(token,true,true);
+    const s = await snapshot(token,true,body.action!=="spellings");
     const {owner,row} = s;
     if (body.revision !== row.revision) return bad("stale_revision");
-    if (body.action === "begin") {
+    if (body.action === "spellings") {
+      if (!consented(s)) return bad("consent_required",403);
+      if (row.busy || row.lease || !reviewClosed(s)) return bad("review_unavailable");
+      const spellings = confirmSpellings(row.memory,body.values);
+      if (!spellings || Object.keys(body).some(k=>!["action","revision","values"].includes(k))) return bad("invalid_spelling",400);
+      await store.replaceIntake(owner.id,{...row.memory,spellings});
+      await sql("update sessions set updated_at=now() where id=$1",[owner.id]);
+    } else if (body.action === "begin") {
       if (!consented(s) || !cleared()) return bad("consent_required",403);
       if (row.busy) return bad("busy");
       if (row.memory.done) return bad("session_closed");
@@ -176,7 +185,13 @@ async function recheck(a:Attempt, lock=false) {
 
 async function settle(a:Attempt, usage:unknown[], outcome:string, memory?:AvaMemory, spoken?:string) {
   return transaction(async () => {
-    if (memory) await recheck(a,true);
+    if (memory) {
+      const current = await recheck(a,true);
+      if (memory.done || reviewClosed(current)) {
+        const spellings = spellingReview(memory);
+        if (spellings.length) memory={...memory,spellings};
+      }
+    }
     if (!await store.releaseLease(a.session,a.id,memory,spoken)) return bad("cancelled");
     await store.endReceipt(a.session,a.id,outcome,usage);
     if (memory) {
@@ -367,7 +382,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
         return json({ state: await saveMaterials(token, visitor, body.revision, body.context) });
       }
       if (bytes.length > 8192) return bad("too_large",413);
-      if (body.action==="mode" || body.action==="consent" || body.action==="begin") {
+      if (body.action==="spellings" || body.action==="mode" || body.action==="consent" || body.action==="begin") {
         return json({state:await preferences(token,body)});
       }
       if (body.action === "opening") {
