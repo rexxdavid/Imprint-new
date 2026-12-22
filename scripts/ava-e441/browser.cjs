@@ -98,7 +98,8 @@ function observeMedia() {
     tracks.push(...stream.getAudioTracks());
     return stream;
   };
-  const phase = () => document.querySelector('[data-testid="ava-sphere"]')?.dataset.state;
+  const phase = () => document.querySelector('[data-testid="ava-sphere"]')?.dataset.state ??
+    (document.querySelector('[data-testid="ava-closing"]') ? 'closed' : undefined);
   new MutationObserver(() => {
     const current = phase();
     if (current && states.at(-1) !== current) {
@@ -986,7 +987,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       // Poll the recorded transitions, since idle between replies may be shorter
       // than the browser locator's retry interval. Verify each separate playback.
       await page.waitForFunction(n => window.e441.requests === n &&
-        window.e441.outputStates().join() === 'closed', turns, {timeout:30000});
+        window.e441.outputStates().join() === 'closed' && window.e441.states.at(-1) === 'closed', turns, {timeout:30000});
       await released(turns);
       const timeline = await page.evaluate(() => window.e441.timeline);
       const intervals = timeline.filter(m => m.state === 'listening');
@@ -994,7 +995,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       for (let i=0; i<turns; i++) {
         const clip = timeline.slice(timeline.indexOf(intervals[i]),
           i+1 < turns ? timeline.indexOf(intervals[i+1]) : timeline.length);
-        assert.match(clip.map(m => m.state).join(','), /^listening,thinking,speaking(?:,thinking,speaking)*(?:,thinking)?,idle$/);
+        assert.equal(clip.at(-1).state, i+1 < turns ? 'idle' : 'closed');
+        assert.match(clip.slice(0,-1).map(m => m.state).join(','), /^listening,thinking,speaking(?:,thinking,speaking)*(?:,thinking)?$/);
         assert.ok(clip.at(-1).frames > clip[0].frames + 1);
         assert.ok(clip.slice(1).every(m => m.tracks.every(state => state === 'ended')));
       }
