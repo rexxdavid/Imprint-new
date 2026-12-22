@@ -185,49 +185,63 @@ function Consent({ session, voice, disabled, save, close }: {
   session: Session; voice: boolean; disabled: boolean; save: (intent: Intent, prepare: boolean) => void; close: () => void;
 }) {
   const [semantic, setSemantic] = useState(session.semantic);
-  const [audio, setAudio] = useState(session.audio);
-  const [prepare, setPrepare] = useState(false);
+  const initial = !session.semantic && !session.memory.turns.length && !session.memory.done;
+  const allowVoice = session.semantic && session.voiceAvailable && !session.memory.done &&
+    !voiceLimit(session) && answerAttempts(session) < 20 && !!session.expiresAt && deadline(session) > Date.now();
+  function submit(audio: boolean, prepare = false) {
+    if (disabled || (!session.semantic && !semantic) || (prepare && !initial)) return;
+    if (audio && !session.audio && (!voice || !allowVoice || deadline(session) <= Date.now())) return;
+    save({
+      action: "consent", semantic, audio: semantic && audio,
+      audioScope: semantic && audio ? "openrouter-azure-mai-v2" : undefined,
+      prepare: prepare || (session.semantic && !session.expiresAt) ? true : undefined,
+    }, prepare);
+  }
+  // Entering Voice never grants audio permission. Only this separate action
+  // submits a new voice grant, and capture still needs a microphone gesture.
+  if (voice && session.semantic && !session.audio) return (
+    <section className={styles.permission} aria-labelledby="voice-title">
+      <h1 id="voice-title">Speak with Ava</h1>
+      <p id="voice-terms">Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
+      <p>You start the microphone. Unless you turn on hands-free, it stays off after each answer. Send when ready, or pause for 2.5 seconds. Audio sends automatically at {AUDIO_LIMIT_SECONDS} seconds.</p>
+      <small>Turn voice off anytime in Privacy. You can always use text.</small>
+      <div className={styles.choices}>
+        <button className={styles.primary} data-testid="ava-audio-consent" aria-describedby="voice-terms"
+          disabled={disabled || !allowVoice} onClick={() => submit(true)}>Enable voice</button>
+        <button disabled={disabled} onClick={close}>Cancel</button>
+      </div>
+    </section>
+  );
   return (
-    <section className={styles.privacy}>
-      <div className={styles.overline}>Privacy &amp; permissions</div>
-      <h1>{voice ? "Before we speak" : session.semantic ? "Your privacy" : "Before we begin."}</h1>
-      <p>You can skip any topic. Leave out personal details, confidential information and client files.</p>
-      <p>IMPRINT saves your transcript and analysis. Providers may retain information for safety. Exact retention terms are still under review.</p>
+    <section className={styles.permission} aria-labelledby="privacy-title">
+      <h1 id="privacy-title">{session.semantic ? "Your privacy" : "Before we begin"}</h1>
+      <p id="privacy-terms">IMPRINT saves your transcript and analysis. Providers may retain data for safety.</p>
+      <details>
+        <summary>Privacy details</summary>
+        <p>You can skip any topic. Leave out personal details, confidential information and client files. Exact retention terms are still under review.</p>
+        <p>Voice is optional and needs separate permission. Audio goes through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. You can withdraw permission in Privacy for future turns.</p>
+      </details>
       <label>
-        <input type="checkbox" data-testid="ava-semantic-consent" checked={semantic}
-          onChange={event => { setSemantic(event.target.checked); if (!event.target.checked) setAudio(false); }} />
-        I agree to send my answers and brand notes to OpenAI through OpenRouter for questions and analysis.
+        <input type="checkbox" data-testid="ava-semantic-consent" aria-describedby="privacy-terms"
+          checked={semantic} disabled={disabled} onChange={event => setSemantic(event.target.checked)} />
+        <span>I agree to send my answers and brand notes to OpenAI via OpenRouter for analysis and follow-ups.</span>
       </label>
-      {!session.semantic && !session.memory.turns.length && !session.memory.done && (
-        <label className={styles.prepareOption}>
-          <input type="checkbox" data-testid="ava-prepare" checked={prepare} disabled={disabled}
-            onChange={event => { setPrepare(event.target.checked); if (event.target.checked) setAudio(false); }} />
-          <span>I have brand materials or references to share first.
-            <small>Bring your existing identity, files or links. Choose what Ava may review before the first question.</small>
-          </span>
-        </label>
+      {session.audio && semantic && (
+        <button data-testid="ava-revoke-voice" disabled={disabled} onClick={() => submit(false)}>Turn off voice</button>
       )}
-      {!prepare && (session.voiceAvailable || session.audio) && (
-        <label>
-          <input type="checkbox" data-testid="ava-audio-consent" checked={audio} disabled={!semantic}
-            onChange={event => setAudio(event.target.checked)} />
-          I agree to send my audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript.
-        </label>
-      )}
-      {prepare ? <p>We’ll start in text. Your microphone stays off. You can switch to voice later.</p>
-        : <p>Voice is optional. You start recording manually unless you choose hands-free follow-ups. Send when ready, or it sends automatically after a 2.5-second pause or {AUDIO_LIMIT_SECONDS} seconds. You can withdraw permission here for future turns.</p>}
-      <div className={styles.actions}>
+      <div className={styles.choices}>
         <button className={styles.primary} data-testid="ava-save-consent"
-          disabled={disabled || (!session.semantic && !semantic) || (voice && !audio)}
-          onClick={() => save({
-            action: "consent", semantic, audio: semantic && audio,
-            audioScope: semantic && audio ? "openrouter-azure-mai-v2" : undefined,
-            prepare: prepare || (session.semantic && !session.expiresAt) ? true : undefined,
-          }, prepare)}>
-          {prepare ? "Prepare my materials" : voice ? "Continue with voice" : session.semantic ? "Save choices" : "Continue"}
+          disabled={disabled || (!session.semantic && !semantic)} onClick={() => submit(session.audio)}>
+          {session.semantic ? semantic ? "Save choices" : "Withdraw permission" : "Continue"}
         </button>
         {session.semantic && <button disabled={disabled} onClick={close}>Cancel</button>}
       </div>
+      {initial && (
+        <button className={styles.prepareLink} data-testid="ava-prepare"
+          disabled={disabled || !semantic} onClick={() => submit(false, true)}>
+          Add brand materials first <span aria-hidden="true">↗</span>
+        </button>
+      )}
     </section>
   );
 }
@@ -307,7 +321,8 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
               accepted++;
             }
           }
-          if (enterVoice && next.mode !== "voice" && next.semantic && next.audio && next.voiceAvailable) {
+          if (enterVoice && next.mode !== "voice" && next.semantic && next.audio && next.voiceAvailable &&
+              !next.memory.done && next.expiresAt && deadline(next) > Date.now() && !voiceLimit(next) && answerAttempts(next) < 20) {
             next = await request(token, controller.signal, { action: "mode", mode: "voice" }, next.revision);
           }
           if (next.busy) next = await restore();
@@ -347,6 +362,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
           setNotice(Object.hasOwn(guidance, failure) ? guidance[failure] : "Check which materials were saved before trying again.");
         } else setNotice("That change wasn’t confirmed. Check your saved conversation before trying again.");
       } else if (intent || next.memory.done) setPanel(null);
+      if (failure && intent?.action === "consent") setPanel(null);
     } catch {
       if (active.current !== controller) return accepted;
       setOffline(true);
@@ -585,7 +601,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
 
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [editing, preparing, session?.semantic]);
+  }, [editing, preparing, session?.semantic, privacy, session?.mode]);
   const label = offline ? "Offline" : opening ? "Waiting for microphone" : phase === "idle" && !session ? "Connecting"
     : phase === "idle" && completed ? "Complete" : phaseLabels[phase];
   const voiceControls = activeAudio && (
@@ -601,8 +617,10 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       </div>
   );
   return (
-    <main className={styles.page} data-testid="ava-consultation" data-hands-free={String(handsFree)} data-mode={session?.mode} data-revision={session?.revision}>
-      <div className={styles.bar}>
+    <main className={styles.page} data-testid="ava-consultation"
+      data-stage={privacy ? "privacy" : editing || preparing || completed || reviewing ? "review" : "interview"}
+      data-hands-free={String(handsFree)} data-mode={session?.mode} data-revision={session?.revision}>
+      <div className={`${styles.bar} ${styles.sessionBar}`} data-testid="ava-header">
         <div className="imprint-brand-lockup"><ImprintMark decorative /><span className="wordmark">imprint.</span></div>
         <div className={styles.actions}>
           {session?.semantic && !privacy && (
@@ -628,11 +646,11 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
           </div>}
           {!session && !offline && <p>Opening your conversation…</p>}
           {session && (privacy ? (
-            <Consent session={session} disabled={waiting} voice={panel === "voice"}
+            <Consent key={session.revision + ":" + panel} session={session} disabled={waiting} voice={panel === "voice"}
               close={() => setPanel(null)}
               save={(intent, prepare) => {
                 if (!session.semantic) setPrepareFirst(prepare);
-                void sync(intent, session.revision, panel === "voice");
+                void sync(intent, session.revision, panel === "voice" && session.semantic);
               }} />
           ) : editing ? (
             <MaterialsEditor initial={session.memory.materials} busy={waiting}
@@ -716,16 +734,6 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                   <h1 data-testid="ava-question" aria-live="polite" aria-busy={submittingAudio}>
                     {reply || questionAt(session, turns)}
                   </h1>
-                  {turns === 0 && !expired && (
-                    <>
-                      <button data-testid="ava-materials" className={styles.materialEntry} disabled={!canStart}
-                        onClick={() => { stop(false); setReady(false); setPrepareFirst(true); setNotice(""); setPanel("materials"); }}>
-                        Existing brand &amp; references
-                        <span>{session.memory.materials ? "Edit" : "Optional"} ↗</span>
-                      </button>
-                      {session.memory.materials && <SavedMaterials value={session.memory.materials} />}
-                    </>
-                  )}
                   {session.mode === "write" ? (
                     <>
                       <div className={styles.composer}>
@@ -752,6 +760,23 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                     <p>Voice needs permission and an active audio service. Switch to text to continue.</p>
                   ) : (
                     <>
+                      {voiceControls || (!continuing && !capped && !attemptsUsed && !expired && (
+                        <div className={styles.actions}>
+                          {ready ? (
+                            <button className={styles.primary} data-testid="ava-mic" disabled={!canStart} onClick={() => speak(session)}>
+                              Start recording
+                            </button>
+                          ) : (
+                            <button className={styles.primary} data-testid="ava-preflight" disabled={!canStart} onClick={checkMic}>
+                              Check microphone
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      {!capped && !attemptsUsed && !expired && <p>{opening ? "Waiting for the microphone…" : !ready ? "Allow a brief microphone check. It closes immediately and sends no audio."
+                        : recording ? "Send when ready. A pause of 2.5 seconds or the time limit sends your answer automatically."
+                        : activeAudio ? "Microphone off."
+                        : `Microphone ready. Your answer sends after a 2.5-second pause or ${AUDIO_LIMIT_SECONDS} seconds, whichever comes first.`}</p>}
                       {ready && !capped && !attemptsUsed && !expired && (
                         <div className={styles.privacy}>
                           <label>
@@ -770,23 +795,6 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                           </div>}
                         </div>
                       )}
-                      {voiceControls || (!continuing && !capped && !attemptsUsed && !expired && (
-                        <div className={styles.actions}>
-                          {ready ? (
-                            <button className={styles.primary} data-testid="ava-mic" disabled={!canStart} onClick={() => speak(session)}>
-                              Start recording
-                            </button>
-                          ) : (
-                            <button className={styles.primary} data-testid="ava-preflight" disabled={!canStart} onClick={checkMic}>
-                              Check microphone
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                      {!capped && !attemptsUsed && !expired && <p>{opening ? "Waiting for the microphone…" : !ready ? "Allow a brief microphone check. It closes immediately and sends no audio."
-                        : recording ? "Send when ready. A pause of 2.5 seconds or the time limit sends your answer automatically."
-                        : activeAudio ? "Microphone off."
-                        : `Microphone ready. Your answer sends after a 2.5-second pause or ${AUDIO_LIMIT_SECONDS} seconds, whichever comes first.`}</p>}
                       {!capped && !attemptsUsed && !expired && (
                         <details className={styles.spelling}>
                           <summary data-testid="ava-spelling-toggle">Help Ava spell names
@@ -813,6 +821,16 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                           </div>
                         </details>
                       )}
+                    </>
+                  )}
+                  {turns === 0 && !expired && (
+                    <>
+                      <button data-testid="ava-materials" className={styles.materialEntry} disabled={!canStart}
+                        onClick={() => { stop(false); setReady(false); setPrepareFirst(true); setNotice(""); setPanel("materials"); }}>
+                        Existing brand &amp; references
+                        <span>{session.memory.materials ? "Edit" : "Optional"} ↗</span>
+                      </button>
+                      {session.memory.materials && <SavedMaterials value={session.memory.materials} />}
                     </>
                   )}
                   {turns > 0 && (
