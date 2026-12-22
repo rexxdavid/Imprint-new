@@ -497,23 +497,47 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       /OpenRouter/.test(privacyCopy) && /retain|retention/i.test(privacyCopy) &&
       /agree|consent/i.test(privacyCopy) && await ui('save-consent').isDisabled());
     check('Semantic permission starts unchecked and does not record', !await ui('semantic-consent').isChecked() && await noCapture());
+    check('One privacy checkbox, no voice opt-in by default and no early preparation',
+      await ui('consultation').getByRole('checkbox').count() === 1 && !await ui('audio-consent').count()
+        && await ui('prepare').isDisabled() && await noCapture());
+    for (const [width,height] of [[320,568],[375,667],[390,844],[430,932],[768,1024]]) {
+      await page.setViewportSize({ width,height });
+      const [orb,button,header] = await Promise.all(['sphere','save-consent','header'].map(id => ui(id).boundingBox()));
+      check('Centered sphere and reachable consent at ' + width,
+        Math.abs(orb.x + orb.width / 2 - width / 2) < 3 && orb.width >= Math.min(width * .5,height * .28) &&
+        orb.y >= header.y + header.height - 1 && button.y + button.height <= height &&
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      if (width === 390) await screenshot('mobile-consent');
+    }
+    const disclosure = page.getByText('Privacy details', { exact:true });
+    await disclosure.click();
+    check('Privacy details are available before consent and do not grant permissions',
+      (await ui('consultation').innerText()).includes('MAI-Transcribe 2.5') &&
+      !await ui('semantic-consent').isChecked() && await noCapture());
+    await disclosure.click();
+    await page.setViewportSize({ width:1365, height:900 });
     await ui('semantic-consent').check();
-    await click('save-consent');
+    const [textGrant] = await Promise.all([
+      page.waitForRequest(req => req.url() === origin + sessionPath && req.method() === 'POST'),
+      click('save-consent'),
+    ]);
+    check('The single checkbox only grants analysis', textGrant.postDataJSON().semantic === true &&
+      textGrant.postDataJSON().audio === false && !textGrant.postDataJSON().audioScope && await noCapture());
     await ui('mode-voice').waitFor();
     await phase('idle');
     step = 'audio consent';
     await click('mode-voice');
     await ui('audio-consent').waitFor();
     await inspectScreen('audio-consent');
-    check('Audio permission is separate and opt-in', !await ui('audio-consent').isChecked() && await noCapture());
-    const audioDisclosure = await ui('audio-consent').locator('xpath=ancestor::label').innerText();
+    check('Audio permission is separate and opt-in', await ui('audio-consent').innerText() === 'Enable voice' &&
+      !await ui('preflight').count() && !await ui('mic').count() && await noCapture());
+    const audioDisclosure = await ui('consultation').innerText();
     check('Before opt-in, the audio permission names Microsoft Azure, OpenAI and OpenRouter',
       ['Microsoft Azure','OpenAI','OpenRouter','MAI-Transcribe 2.5'].every(name => audioDisclosure.includes(name)) &&
       /transcri/i.test(audioDisclosure) && /voice|speech/i.test(audioDisclosure) && await noCapture());
-    await ui('audio-consent').check();
     const [voiceGrant] = await Promise.all([
       page.waitForRequest(req => req.url() === origin + sessionPath && req.method() === 'POST'),
-      click('save-consent'),
+      click('audio-consent'),
     ]);
     const grant = voiceGrant.postDataJSON();
     check('The browser grants only the versioned Azure audio scope before recording',
@@ -627,15 +651,22 @@ async function checkAdmin(browser, rich, established, assets, reference) {
 
     step = 'withdraw audio consent';
     await click('privacy');
-    check('Audio permission was recovered', await ui('audio-consent').isChecked());
-    await ui('audio-consent').uncheck();
-    await click('save-consent');
+    await ui('revoke-voice').waitFor();
+    check('Audio permission was recovered with a separate withdrawal control',
+      await ui('semantic-consent').isChecked() && await ui('revoke-voice').isEnabled());
+    const [withdrawal] = await Promise.all([
+      page.waitForRequest(req => req.url() === origin + sessionPath && req.method() === 'POST'),
+      click('revoke-voice'),
+    ]);
+    check('Audio can be withdrawn independently of analysis', withdrawal.postDataJSON().semantic === true &&
+      withdrawal.postDataJSON().audio === false && !withdrawal.postDataJSON().audioScope);
     await ui('save-consent').waitFor({ state: 'hidden' });
     await mode('write');
     await click('mode-voice');
     await ui('audio-consent').waitFor();
     check('Voice is gated again after withdrawal and reload did not resume capture',
-      !await ui('audio-consent').isChecked() && await noCapture() && report.uploads.length === 1);
+      await ui('audio-consent').innerText() === 'Enable voice' && !await ui('preflight').count() &&
+      !await ui('mic').count() && await noCapture() && report.uploads.length === 1);
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     step = 'finish and inspect Brand DNA';
     await click('review');
@@ -653,6 +684,18 @@ async function checkAdmin(browser, rich, established, assets, reference) {
         !!item.text && [speech, typed][item.turn - 1]?.includes(item.text)));
     await theme('Mobile Brand DNA', false);
     await screenshot('mobile-dna');
+    for (const [width,height] of [[390,844],[1365,720]]) {
+      await page.setViewportSize({width,height});
+      await page.evaluate(() => window.scrollTo(0,document.documentElement.scrollHeight));
+      await page.waitForFunction(() => window.scrollY > 40);
+      check('Exit stays visible and unobstructed on scroll at ' + width, await ui('exit').evaluate(button => {
+        const r = button.getBoundingClientRect();
+        const bar = button.closest('[data-testid="ava-header"]');
+        return bar && Math.abs(bar.getBoundingClientRect().top) < 2 &&
+          r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth &&
+          button.contains(document.elementFromPoint(r.x + r.width/2,r.y + r.height/2));
+      }));
+    }
     step = 'verify protocol, fiction-only evidence and synthetic receipts';
     assert.ok(observed > 0 && observed === replies.length, 'Every Ava API response must be inspected');
     const records = replies;
@@ -697,9 +740,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await click('start');
     await open();
     await ui('semantic-consent').check();
-    await ui('audio-consent').check();
     await click('save-consent');
     await click('mode-voice');
+    await click('audio-consent');
     await click('preflight');
     await ui('hands-free').waitFor();
     await inspectScreen('hands-free');
@@ -795,10 +838,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await click('start');
     await open();
     await ui('semantic-consent').check();
-    await ui('prepare').check();
     const [preparation] = await Promise.all([
       page.waitForRequest(req => req.url() === origin + sessionPath && req.method() === 'POST'),
-      click('save-consent'),
+      click('prepare'),
     ]);
     await ui('stage').waitFor();
     await inspectScreen('materials-editor');
