@@ -510,6 +510,35 @@ async function checkAdmin(browser, rich, established, assets, reference) {
           button.checkVisibility({ opacityProperty: true }) && !document.querySelector('.imprint-intro-veil');
       }));
     await screenshot('entry');
+    const viewports=[[320,568],[360,740],[390,844],[430,932],[540,720],[640,360],[812,375],[768,1024],
+      [820,1180],[1024,768],[1280,720],[1440,900],[1920,1080],[2560,1440]];
+    const measure=async (stage,target)=>{
+      const readings=[];
+      for (const [width,height] of viewports) {
+        await page.setViewportSize({width,height});
+        const layout=await page.evaluate(({stage,target})=>{
+          const root=document.querySelector('[data-testid="ava-'+stage+'"]');
+          const sphere=root.querySelector('[data-testid="ava-sphere"]').getBoundingClientRect();
+          const action=root.querySelector('[data-testid="ava-'+target+'"]').getBoundingClientRect();
+          const title=root.querySelector('h1').getBoundingClientRect();
+          const fits=[...root.querySelectorAll('h1,button,input,textarea,summary,canvas')].every(el=>{
+            const b=el.getBoundingClientRect();
+            return !b.width || (b.left>=-1 && b.right<=innerWidth+1);
+          });
+          return {width:innerWidth,height:innerHeight,overflow:document.documentElement.scrollWidth-innerWidth,
+            fits,orb:Math.round(sphere.width),top:Math.round(sphere.top),actionBottom:Math.round(action.bottom),
+            actionHeight:action.height,title:Math.round(title.width),center:Math.round(sphere.left+sphere.width/2)};
+        },{stage,target});
+        readings.push(layout);
+      }
+      (report.responsive??={})[stage]=readings;
+      await page.setViewportSize({width:1365,height:900});
+      check(stage+' controls and sphere fit at 14 sizes, including landscape phones and wide screens',
+        readings.every(x=>x.fits && x.overflow<=1 && x.orb>=98 && x.actionHeight>=44 && x.title>100));
+      if (stage==='consultation') check('The current question stays centered below Ava and the voice action is in reach',
+        readings.every(x=>x.height<=510 || Math.abs(x.center-x.width/2)<=2 && x.actionBottom<=x.height));
+    };
+    await measure('welcome','start');
     await ui('name').fill('Sample Founder');
     await ui('email').fill('missing-domain@');
     await click('start');
@@ -571,6 +600,11 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('Voice leads one conversation and typing is an inline action',
       !await ui('answer').count() && !await page.getByRole('group',{name:'How to answer'}).count() &&
       await ui('mode-voice').innerText() === 'Speak with Ava' && await ui('mode-write').innerText() === 'Type instead');
+    await measure('consultation','mode-voice');
+    await screenshot('conversation');
+    await page.setViewportSize({width:390,height:844});
+    await screenshot('conversation-mobile');
+    await page.setViewportSize({width:1365,height:900});
     const originalQuestion = await ui('question').innerText();
     await click('mode-write');
     await ui('answer').fill('Unsent draft');
