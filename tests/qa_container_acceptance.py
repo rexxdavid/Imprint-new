@@ -91,7 +91,8 @@ try:
         run('docker','run','-d','--name',DB,'--label',LABEL,'--network','imprint-qa',
             '-e','POSTGRES_USER=imprint_test','-e','POSTGRES_PASSWORD=synthetic_ci_only',
             '-e','POSTGRES_DB=imprint_qa','postgres:16')
-        wait_for(lambda:run('docker','exec',DB,'pg_isready','-U','imprint_test','-d','imprint_qa'))
+        # The temporary init server accepts local sockets before restarting. Wait for TCP.
+        wait_for(lambda:run('docker','exec',DB,'pg_isready','-h','127.0.0.1','-U','imprint_test','-d','imprint_qa'))
         run('docker','exec',DB,'psql','-U','imprint_test','-d','imprint_qa','-v','ON_ERROR_STOP=1',
             '-c',"CREATE TABLE acceptance_fixture(id integer primary key, message text); INSERT INTO acceptance_fixture VALUES (1,'synthetic-only');")
         env=['DATABASE_URL=postgresql://imprint_test:synthetic_ci_only@imprint-qa-db:5432/imprint_qa',
