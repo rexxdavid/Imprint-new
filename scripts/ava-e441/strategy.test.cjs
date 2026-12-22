@@ -54,9 +54,26 @@ async function simulate(options={}) {
     if (posts===1) assert.ok(!init.body.includes('Parcel Relay') && !init.body.includes('Shift workers'));
     if (options.http) return new Response('PRIVATE '+key,{status:options.http});
     const payload=await (await upstream(url,init)).json();
+    // A shop-count contradiction interrupts the fictional channel answer.
+    // Our stored mock normally offers the same question verbatim. Model a
+    // real clarification instead, without changing the shared HTTP mock.
+    const {turns}=JSON.parse(body.messages[1].content);
+    if (turns.some(t=>t.answer.startsWith('I misspoke.'))) {
+      const choice=payload.choices[0].message;
+      const proposed=JSON.parse(choice.content);
+      for (const question of proposed.questions) {
+        if (question.field==='channels')
+          question.question='Where will someone buy the cleanser before any shops open?';
+      }
+      choice.content=JSON.stringify(proposed);
+    }
     if ('provider' in options) payload.provider=options.provider;
     if ('cost' in options) payload.usage.cost=options.cost;
     if (options.invalid) payload.choices[0].message.content='PRIVATE '+key;
+    if (options.rejected) payload.choices[0].message.content=JSON.stringify({
+      updates:[{field:'brand',status:'confirmed',quote:'PRIVATE'}],
+      questions:[{field:'audience',question:'PRIVATE'},{field:key,question:key}],strategy:[],
+    });
     return Response.json(payload);
   };
   await runInNewContext(source+'\nrunStrategy('+!!options.both+','+!!options.catalogue+');',{
@@ -121,4 +138,24 @@ test('hard limits on the QA key, aggregate spending and unauditable shared activ
   assert.equal(r.posts,12);
   assert.equal(r.report.reportedUSD,1.2);
   assert.equal((await simulate({stale:true})).report.reason,'shared_key_usage_unconfirmed');
+});
+
+test('short scenario exercises ambiguity, boundaries and conflicting facts before ten answers',async()=>{
+  const r=await simulate({both:true});
+  const [skin,relay]=r.report.cases;
+  for (const c of [skin,relay]) {
+    const first=c.turns.slice(0,9);
+    assert.ok(first.some(t=>t.answer==='I would rather not share.'));
+    assert.ok(first.some(t=>t.assessment.some(a=>a.status==='partial')));
+  }
+  const issue=skin.turns.find(t=>t.answer.startsWith('We already run three shops'));
+  assert.ok(issue.id<9 && skin.turns[issue.id].answer.startsWith('I misspoke.'));
+});
+test('rejected assessment retains only counts and recognized framework field names',async()=>{
+  const {report,posts}=await simulate({rejected:true});
+  assert.equal(posts,1);
+  assert.equal(report.reason,'unsupported_evidence');
+  assert.deepEqual(report.cases[0].receipts[0].rejectedDecision,{
+    updates:{count:1,fields:['brand']},questions:{count:2,fields:['audience']},strategies:0,
+  });
 });

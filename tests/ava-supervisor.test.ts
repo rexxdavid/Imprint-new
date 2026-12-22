@@ -555,3 +555,32 @@ test("a clear conjunction, alternative typed independently and legitimate photog
     assert.equal(m.voiceChecks,undefined);
   }
 });
+
+test("a grounded draft preserves a partial price tier without demanding an exact price",async t=>{
+  const {reply,request}=gateway(t);
+  for(const mode of ["write","voice"] as const) {
+    const updates=complete.map(row=>row.field==="price"?{...row,status:"partial"}:row);
+    reply({updates,questions:[],strategy});
+    const m=await supervise(initialMemory(),detailed,mode);
+    assert.ok(m.done && m.dna && !m.dna.approved);
+    assert.equal(m.dna.unresolved.find(row=>row.field==="price")?.status,"partial");
+    assert.ok(!m.dna.facts.some(row=>row.field==="price"));
+    assert.equal(m.turns[0].answer,detailed);
+    assert.equal(m.usage.length,1);
+    assert.ok(JSON.parse(request(0).messages[1].content).importantBeforeAnswer.includes("price"));
+    reply({updates:updates.filter(r=>r.field!=="need"),strategy});
+    await assert.rejects(supervise(initialMemory(),detailed,mode),fault("no_safe_question"));
+    reply({updates,strategy:[{...strategy[0],fields:["price"]}]});
+    await assert.rejects(supervise(initialMemory(),detailed,mode),fault("ungrounded_strategy"));
+  }
+});
+
+test("clarify the immediate vague reply before returning to an older ambiguity",async t=>{
+  const {reply}=gateway(t);
+  reply({updates:[update("brand",brand),update("need","A simpler routine","partial")],questions:[audience],strategy});
+  const first=await supervise(initialMemory(),brand+" A simpler routine","write");
+  const q={field:"audience",question:"Who most struggles to make time for a routine?"};
+  reply({updates:[update("audience","Anyone really","partial")],questions:[need,q],strategy});
+  const m=await supervise(first,"Anyone really","write");
+  assert.equal(m.question,q.question);
+});

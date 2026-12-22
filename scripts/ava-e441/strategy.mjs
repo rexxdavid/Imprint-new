@@ -14,7 +14,7 @@ async function runStrategy(two = false, catalogueOnly = false) {
     model, requestedProvider:'OpenAI', limits, meterReads:0, attempts:0, verified:0,
     reportedUSD:0, inputTokens:0, outputTokens:0, cases:[], failures:[], approval:null,
   };
-  let previous, baseline, active, gate, emitted = false;
+  let previous, baseline, active, gate, candidate, emitted = false;
   class Halt extends Error {}
   function requireThat(ok, code) { if (!ok) throw new Halt(code); }
   const same = process.getBuiltinModule('node:util').isDeepStrictEqual;
@@ -113,6 +113,17 @@ async function runStrategy(two = false, catalogueOnly = false) {
     report.inputTokens+=u.prompt_tokens; report.outputTokens+=u.completion_tokens;
     requireThat(report.reportedUSD<=limits.maxUSD,'budget_limit');
     report.verified++;
+    // Hold only counts and recognized framework keys for diagnosing rejection.
+    // Never expose arbitrary provider strings or rejected evidence in the report.
+    try {
+      const data=JSON.parse(payload.choices[0].message.content);
+      const keys=new Set(active.coverage.map(r=>r.field));
+      const fields=items=>Array.isArray(items)
+        ? {count:items.length,fields:[...new Set(items.map(v=>v?.field).filter(f=>keys.has(f)))]}
+        : null;
+      candidate={updates:fields(data?.updates),questions:fields(data?.questions),
+        strategies:Array.isArray(data?.strategy)?data.strategy.length:null};
+    } catch { candidate=null; }
     return {ok:true,json:async()=>payload};
   }
   const { initialMemory, supervise }=makeSupervisor(async(...args)=>{
@@ -122,17 +133,41 @@ async function runStrategy(two = false, catalogueOnly = false) {
       throw error;
     }
   });
+  // The short consultation can finish before the long regression script reaches
+  // its late challenges. Use earlier natural openings, preserving the exact
+  // independent answers and evaluation rules from the shared respondent bank.
+  function challenge(bank,memory) {
+    const {turns,focus,question}=memory;
+    const said=text=>turns.some(t=>t.answer===text);
+    const ordinary=respond(bank,memory);
+    if (!turns.length || ordinary===correction || ordinary===conflict) return ordinary;
+    if (turns.at(-1).answer===conflict && (focus==='brand' ||
+        /\b(?:current|clarify|operating|open|launched|sold|trade|trading|sales|shops?|stores?)\b/i.test(question)))
+      return correction;
+    // Let a genuine clarification elicit its second, detailed response.
+    if (turns.some(t=>t.focus===focus && ![conflict,correction].includes(t.answer))) return ordinary;
+    if ([morrow.audience[0],relay.need[0],bank.difference[0]].includes(ordinary)) return ordinary;
+    if (bank===relay && focus==='price') return ordinary; // Preserve the explicit monthly naira charge.
+    const boundary=['founder','roots','price','competitors'].includes(focus);
+    if (!said(refusal) && boundary) return refusal;
+    if (bank===morrow && !said(conflict) &&
+        (['channels','launch','vision','reach','brand'].includes(focus) || turns.length>=6)) return conflict;
+    if (!said(refusal) && turns.length>=5) return refusal;
+    return ordinary;
+  }
   async function interview(id,bank) {
     const row=active={id,completed:false,turns:[],coverage:[],dna:null,receipts:[],assertions:[]};
     report.cases.push(row);
     let memory=initialMemory();
+    row.coverage=memory.coverage;
     const begun=Date.now();
     while(!memory.done) {
       requireThat(memory.turns.length<18 && row.receipts.length<18 && report.attempts<limits.maxCalls,'call_limit');
       await meter();
       const elapsed=Date.now()-begun;
       const finish=elapsed>=420000 || (memory.turns.length>=16 && !memory.coverage.some(x=>x.status==='contradiction'));
-      const answer=finish?'':respond(bank,memory);
+      const answer=finish?'':challenge(bank,memory);
+      candidate=null;
       gate={question:memory.question,focus:memory.focus,answer,finish,sent:false};
       const sentAt=Date.now();
       let next;
@@ -140,6 +175,7 @@ async function runStrategy(two = false, catalogueOnly = false) {
         next=await supervise(memory,answer,'write',finish,clock,elapsed>=180000,elapsed>=300000);
       } catch(error) {
         const reason=/^(?:invalid_assessment|unsupported_evidence|provider_disabled|no_safe_question|ungrounded_strategy|incomplete_assessment|prompt_limit|provider_timeout|cancelled|session_closed|invalid_answer|unsafe_answer)$/.test(error.code) ? error.code : 'supervisor_failure';
+        if (candidate) gate.rejectedDecision=candidate;
         throw new Halt(gate.failure || reason);
       } finally { gate.elapsedMs=Date.now()-sentAt; }
       const u=next.usage.at(-1);

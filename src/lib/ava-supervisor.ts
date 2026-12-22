@@ -188,6 +188,7 @@ const instructions = [
   "Allowed statuses: confirmed for explicitly stated present facts or preferences, planned for intentions, partial for vague or incomplete evidence, assumption for hypotheses, unknown for an acknowledged unknown, declined for boundaries, research for a question needing external evidence. Use contradiction for statements at odds with earlier evidence on that field. Only corrected can settle a conflict when the founder explicitly clarifies a fact. Mark future goals separately as planned. A refusal must close its field.",
   "Aim for 3–5 minutes with no minimum duration or turn count. One answer can complete discovery. Update every area the founder already covered. After the latest updates, stop as soon as the important gaps are settled or cannot usefully be pursued. Never fill time with optional questions. Important areas: " + core.join(", ") + ". Missing does not mean refused. Treat an explicit unknown or refusal as closed and unresolved.",
   "For brand direction, look for ONE grounded identity signal: personality, a desired customer feeling or a value that guides a decision. Commercial facts alone do not establish identity. When missing, use one real customer moment to ask how the brand should come across. Do not ask each variation. Respect a refusal or uncertainty and move on when the gap is out of scope or unproductive.",
+  "importantBeforeAnswer lists the gaps before this answer. Reassess them now. If any core area is still missing, include a valid question about it. Ask one immediate, specific follow-up on a vague answer before changing topic. Keep the field key of that answer. Distinguish a broad price tier from an undecided exact price. Never ask for an exact amount if the tier is clear. If the founder goes from pre-launch to trading, mark brand as contradiction and clarify current trading status. Mark that same field corrected after an explicit retraction.",
   "questions: if useful, offer up to three alternatives in priority order on different open fields. Each is ONE natural question under 30 words and at most 220 characters. A specific customer moment can reveal the buyer, need and difference together. Do not stack questions. Briefly acknowledge their words. Clarify a real contradiction first, then the highest-impact ambiguity. One gentle follow-up at most per detail. Never introduce unsupported names, places or figures. Never pursue answered, declined or unknown areas. Avoid contact details, medical history, religion, finances and family history.",
   "If nearEnd is true, prioritise the most valuable remaining gap. inExtension means at most two extra minutes, only for important actionable gaps. Ask just one productive question or close. If finish is true, close with no further question. Never imply approval.",
   "strategy: when there is support, include a concise closing proposal even if you suggest a question, so the interview can end now. On completion suggest up to four directions for positioning, customer promise, voice or proof. Reuse at least one specific content word from the cited evidence. Support EACH direction with confirmed, corrected or planned field keys. No invented competitors, claims, performance, prices or statistics. Never use a hypothesis as proof. Leave empty without supporting evidence.",
@@ -447,7 +448,8 @@ function followUp(coverage: AvaCoverage[], turns: AvaTurn[], options: Candidate[
   const weight = (option: Candidate) => {
     const row = open.find(r => r.field === option.field)!;
     const follow = row.status === "partial" || row.status === "assumption";
-    return (follow ? 3 : 0) + (priority.includes(row.field) ? 2 : 0) - asked(row.field);
+    const immediate = row.status === "partial" && turns.at(-1)?.focus === row.field && asked(row.field) === 1;
+    return (immediate ? 8 : 0) + (follow ? 3 : 0) + (priority.includes(row.field) ? 2 : 0) - asked(row.field);
   };
   const chosen = safe.sort((a, b) => weight(b) - weight(a))[0];
   return { field: chosen.field, question: chosen.question.trim() };
@@ -514,7 +516,16 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
   const choice = finish ? null : review.prompt ? {
     field: review.prompt.kinds.includes("vision") ? "vision" : "difference", question: review.prompt.question,
   } : ready ? null : followUp(coverage, turns, options, notes, inExtension || identityOnly);
-  if (!finish && !inExtension && !choice && remaining.length && !identityOnly) {
+  // A provider may finish with a supported draft and no more useful questions.
+  // Preserve that turn and surface residual uncertainty, never silently substitute
+  // a local question or manufacture facts. A missing core topic still blocks.
+  const reviewable = data.strategy.length > 0 && remaining.every(row =>
+    row.status === "partial" || row.status === "assumption" || identity.includes(row.field)) &&
+    coverage.some(row => identity.includes(row.field) &&
+      ["confirmed","corrected","planned","declined","unknown","research"].includes(row.status)) &&
+    ["brand","offer","audience","need","difference"].every(field =>
+      coverage.some(row => row.field === field && ["confirmed","planned","corrected","declined","unknown","research"].includes(row.status)));
+  if (!finish && !inExtension && !choice && remaining.length && !identityOnly && !reviewable) {
     throw new AvaSupervisorError("no_safe_question");
   }
   return {
@@ -542,7 +553,8 @@ function promptFor(memory: AvaMemory, turn: AvaTurn | undefined, finish: boolean
   const assetQuestions = memory.materials ? [...new Set(decisions(memory.materials, turn ? [...memory.turns, turn] : memory.turns, memory.voiceChecks)
     .map(d=>d.openQuestion).filter(Boolean))] : undefined;
   const system = materials ? instructions + "\n" + materialInstructions : instructions;
-  const serialize = () => JSON.stringify({ turns, coverage, focus: memory.focus, finish, nearEnd, inExtension, hasNewAnswer: !!turn, materials, assetQuestions,
+  const importantBeforeAnswer = importantGaps(memory.coverage, memory.turns).map(r => r.field);
+  const serialize = () => JSON.stringify({ turns, coverage, importantBeforeAnswer, focus: memory.focus, finish, nearEnd, inExtension, hasNewAnswer: !!turn, materials, assetQuestions,
     voiceChecks: memory.voiceChecks?.map(({turn,kinds,status,replyTurn}) => ({turn,kinds,status,replyTurn})) });
   let content = serialize();
   while (Buffer.byteLength(system + content) > MAX_PROMPT_BYTES && turns.length > 1) {
