@@ -46,7 +46,8 @@ globalThis.WebSocket = class SyntheticSocket {
       const { audio, output_modalities, max_output_tokens } = event.session;
       const pcm = fmt => fmt?.type === 'audio/pcm' && fmt.rate === 24000;
       const vad=audio.input.turn_detection;
-      this.streaming=vad?.type==='semantic_vad' && vad.eagerness==='high' && !vad.idle_timeout_ms && !Object.hasOwn(event.session,'reasoning') &&
+      this.streaming=vad?.type==='server_vad' && vad.silence_duration_ms===2000 &&
+        vad.threshold===0.5 && vad.prefix_padding_ms===300 && !vad.idle_timeout_ms && !Object.hasOwn(event.session,'reasoning') &&
         vad.create_response===false && vad.interrupt_response===false;
       if ((!this.streaming && vad!==null) || audio.input.transcription !== null ||
           !pcm(audio.input.format) || !pcm(audio.output.format) || audio.output.voice !== 'marin' ||
@@ -67,7 +68,7 @@ globalThis.WebSocket = class SyntheticSocket {
         this.item_id='vad-'+randomUUID();
         this.emit('input_audio_buffer.speech_started',{item_id:this.item_id});
       }
-      if (this.streaming && this.bytes===67200) {
+      if (this.streaming && this.bytes===134400) {
         this.phase='supervise';
         this.emit('input_audio_buffer.speech_stopped',{item_id:this.item_id});
         this.emit('input_audio_buffer.committed',{item_id:this.item_id});

@@ -479,10 +479,10 @@ test("STT rejects model, provider, spend and malformed responses without retry",
   assert.ok(!f.sent().some(item => item.type === "response.create"));
 });
 
-test("an echo of Ava cannot buy another assessment or advance the interview", async t => {
+for (const echo of ["what do you sell.", "Mm-hmm", "UH HUH."]) test("echo or listening sound stays out of the transcript " + echo, async t => {
   const f = fixture(t);
   const pending = f.start({previousQuestion:"What do you sell?"});
-  await f.commit({text:"what do you sell.",usage:{seconds:2,cost:0.000055555}});
+  await f.commit({text:echo,usage:{seconds:2,cost:0.000055555}});
   await assert.rejects(pending,/realtime_no_speech/);
   assert.equal(f.reviews.length,0);
   assert.equal(f.sent().filter(e=>e.type==="response.create").length,0);

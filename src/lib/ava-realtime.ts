@@ -126,7 +126,12 @@ function hold(socket:Socket, binding:Binding, model:string, provider:"Azure"|nul
       if (!["rate_limits.updated","openrouter.keepalive","openrouter.usage","openrouter.usage.updated",
           "response.output_audio.done","response.output_audio_transcript.done","response.content_part.done",
           "response.output_item.done","conversation.item.done"].includes(String(item.type))) {
-        traceVoice("unexpected_idle_event",heldAt); expire();
+        // Log only a closed set of event names, never the payload. A late
+        // audio or item event must still invalidate the parked connection.
+        const known=["input_audio_buffer.cleared","input_audio_buffer.committed","input_audio_buffer.speech_started",
+          "input_audio_buffer.speech_stopped","conversation.item.created","conversation.item.added",
+          "response.done","response.audio.done","response.audio_transcript.done","session.updated","error"];
+        traceVoice("unexpected_idle_event/"+(known.find(type=>item.type===type)??"other"),heldAt); expire();
       }
     } catch { traceVoice("invalid_idle_frame"); expire(); }
   };
@@ -480,13 +485,20 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
       // A reused socket has a different audio clock. Never guess an offset.
       if (prior || priorItem || typeof end!=="number" || !Number.isSafeInteger(end) ||
           end<100 || end+300>inputBytes/48) return false;
-      let active=0;
-      for (let i=44+(end+60)*48;i+960<=44+inputBytes;i+=960) {
+      const energies:number[]=[];
+      const firstAfter=Math.ceil((end+60)/20);
+      for (let i=44;i+960<=44+inputBytes;i+=960) {
         let energy=0;
         for (let j=i;j<i+960;j+=2) energy+=wav.readInt16LE(j)**2;
-        if (energy>480*500**2 && ++active>=5) return true;
+        energies.push(energy/480);
       }
-      return false;
+      // Learn the background from the quietest fifth of the surrounding
+      // audio. A steady fan across the boundary is not a second sentence.
+      const local=energies.slice(Math.max(0,firstAfter-50));
+      local.sort((a,b)=>a-b);
+      const floor=local[Math.floor(local.length*.2)] ?? 0;
+      const threshold=Math.max(220**2,floor*4);
+      return energies.slice(firstAfter).filter(level=>level>threshold).length>=5;
     }
     let asr: Transcription | undefined;
     let finalUsage: ReturnType<typeof measure> | undefined;
@@ -565,7 +577,17 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
         check(inputBytes + chunk.length <= MAX_BYTES);
         wav.set(chunk, 44 + inputBytes);
         inputBytes += chunk.length;
-        while (inputBytes - sent >= frameSize && (!streaming || phase==="upload")) append(frameSize);
+        let burst=0;
+        while (inputBytes - sent >= frameSize && (!streaming || phase==="upload")) {
+          append(frameSize);
+          // Only a buffered backlog needs pacing. Yield between groups
+          // so a stop or withdrawal can arrive before another group is sent.
+          if (streaming && ++burst===10 && inputBytes-sent>=frameSize) {
+            burst=0;
+            await new Promise<void>(resolve=>setImmediate(resolve));
+            if (finished || turn.signal.aborted || phase!=="upload") return;
+          }
+        }
       }
       if (streaming) return; // Only the verified provider VAD can commit a live utterance.
       check(inputBytes >= frameSize && inputBytes % 2 === 0);
@@ -600,7 +622,8 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
         asr = result.usage;
         transcriptMs = Math.max(sessionReadyMs, Date.now() - start);
         // Never release speculative audio or score a transcript of our own question.
-        if (!transcript || (turn.previousQuestion && normalize(transcript)===normalize(turn.previousQuestion)))
+        if (!transcript || (turn.previousQuestion &&
+            (normalize(transcript)===normalize(turn.previousQuestion) || /^(?:m{1,3}h+m+|uhhuh|h+m{2,})$/.test(normalize(transcript)))))
           return finish("realtime_no_speech");
       } catch (err) {
         if (err instanceof Error && err.name === "TimeoutError") return finish("realtime_transcription_timeout");

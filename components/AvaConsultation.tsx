@@ -427,6 +427,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const [now, setNow] = useState(Date.now());
   const [recordUntil, setRecordUntil] = useState(0);
   const [quiet, setQuiet] = useState(false);
+  const [playbackBlocked,setPlaybackBlocked]=useState(false);
   const [handsFree, setHandsFree] = useState(false);
   // A spelling grant applies only to this exact list during the current voice
   // visit. Editing the list clears it even if the prior spelling is restored.
@@ -714,6 +715,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     setNotice("");
     setQuiet(false);
     const audio: AvaAudio<Session> = new AvaAudio<Session>({
+      onPlaybackBlocked: value => { if (recorder.current===audio) setPlaybackBlocked(value); },
       onQuiet: value => { if (recorder.current === audio) setQuiet(value); },
       onLevel: value => { if (recorder.current === audio) level.current = value; },
       onWindow: remaining => { if (recorder.current === audio) setRecordUntil(Date.now()+remaining); },
@@ -811,6 +813,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     : phase === "idle" && completed ? "Complete" : phaseLabels[phase];
   const voiceControls = (activeAudio || continuing) && (
       <div className={`${styles.actions} ${styles.call}`}>
+        {playbackBlocked && <button className={styles.primary} data-testid="ava-resume-sound" onClick={()=>recorder.current?.resumePlayback()}>Tap to hear Ava</button>}
         <button data-testid="ava-stop" onClick={() => stop()}>
           <VoiceMark pause />Pause conversation
         </button>
