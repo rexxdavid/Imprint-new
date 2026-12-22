@@ -96,7 +96,8 @@ HTTPServer(("0.0.0.0",3000),Handler).serve_forever()
    run('docker','run','-d','--name',name,'--label',LABEL,'--network',network,
        '-e','POSTGRES_USER=imprint_test','-e','POSTGRES_PASSWORD=synthetic_only',
        '-e','POSTGRES_DB='+db,'postgres:16')
-   wait_for(lambda:run('docker','exec',name,'pg_isready','-U','imprint_test','-d',db))
+   # The temporary init server accepts local sockets before restarting. Wait for TCP.
+   wait_for(lambda:run('docker','exec',name,'pg_isready','-h','127.0.0.1','-U','imprint_test','-d',db))
   run('docker','exec',b.DB,'psql','-U','imprint_test','-d','imprint_test','-v','ON_ERROR_STOP=1',
       '-c',"CREATE TABLE preserved_answers(id integer primary key, answer text); INSERT INTO preserved_answers VALUES(1,'synthetic-client-evidence'); CREATE TABLE schema_migrations(name text primary key); INSERT INTO schema_migrations VALUES ('001_fixture.sql');")
   client_env=['DATABASE_URL=postgresql://imprint_test:synthetic_only@imprint-test-db/imprint_test',
