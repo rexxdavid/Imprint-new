@@ -48,6 +48,7 @@ type Session = {
   semantic: boolean;
   audio: boolean;
   voiceAvailable: boolean;
+  voiceCheck?: boolean;
   expiresAt: string | null;
   hardEndsAt: string | null;
   busy: boolean;
@@ -65,8 +66,10 @@ type Intent =
 type Panel = "privacy" | "voice" | "review" | "materials" | null;
 const phaseLabels = { idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking" };
 const limit = 1200;
-const voiceLimit = (s: Session) => s.receipts.filter(r => r.mode === "voice").length >= 12;
-const answerAttempts = (s: Session) => s.receipts.filter(r => r.mode === "voice" || r.mode === "write").length;
+const voiceLimit = (s: Session) => s.receipts.filter(r => r.mode === "voice" || r.mode === "opening").length >= (s.voiceCheck ? 3 : 12)
+  || Boolean(s.voiceCheck && s.receipts.some(r => r.outcome !== "complete"));
+const answerAttempts = (s: Session) => s.receipts.filter(r => ["opening", "voice", "write"].includes(r.mode)).length;
+const needsGreeting = (s: Session) => !s.memory.turns.length && !answerAttempts(s);
 function deadline(s: Session) {
   return s.expiresAt ? Date.parse(s.hardEndsAt || s.expiresAt) : Infinity;
 }
@@ -112,7 +115,7 @@ async function request(token: string, signal: AbortSignal, intent?: Intent | { a
 function questionAt(session: Session, index: number) {
   const { turns, question } = session.memory;
   const prior = turns[index - 1];
-  return (prior && session.spoken[prior.id]) || turns[index]?.question || question;
+  return (index === 0 && session.spoken["0"]) || (prior && session.spoken[prior.id]) || turns[index]?.question || question;
 }
 
 function Transcript({ session, expanded }: { session: Session; expanded: boolean }) {
@@ -203,7 +206,7 @@ function Consent({ session, voice, disabled, save, close }: {
     <section className={styles.permission} aria-labelledby="voice-title">
       <h1 id="voice-title">Speak with Ava</h1>
       <p id="voice-terms">Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
-      <p>You start the microphone. Unless you turn on hands-free, it stays off after each answer. Send when ready, or pause for 2.5 seconds. Audio sends automatically at {AUDIO_LIMIT_SECONDS} seconds.</p>
+      <p>When you start, Ava speaks first in a new interview. Your microphone opens after each reply. Answers send after a 2.5-second pause or at {AUDIO_LIMIT_SECONDS} seconds. You can pause or switch to text anytime.</p>
       <small>Turn voice off anytime in Privacy. You can always use text.</small>
       <div className={styles.choices}>
         <button className={styles.primary} data-testid="ava-audio-consent" aria-describedby="voice-terms"
@@ -257,7 +260,6 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const [text, setText] = useState("");
   const [heard, setHeard] = useState("");
   const [reply, setReply] = useState("");
-  const [ready, setReady] = useState(false);
   const [opening, setOpening] = useState(false);
   const [audioPhase, setAudioPhase] = useState<AudioPhase>("idle");
   const [now, setNow] = useState(Date.now());
@@ -286,7 +288,6 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const level = useRef(0);
   const active = useRef<AbortController | null>(null);
   const recorder = useRef<AvaAudio<Session> | null>(null);
-  const micCheck = useRef(0);
   const pending = useRef<{ id: string; text: string; count: number; revision: number } | null>(null);
 
   // Failed writes are reconciled against the server. Never automatically spend on a retry.
@@ -383,7 +384,6 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     function suspend() {
       pauseAuto();
       forgetSpellings();
-      micCheck.current++;
       setOpening(false);
       recorder.current?.cancel();
       recorder.current = null;
@@ -402,7 +402,6 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       window.clearTimeout(restart.current);
       active.current?.abort();
       active.current = null;
-      micCheck.current++;
       const audio = recorder.current;
       recorder.current = null;
       audio?.cancel();
@@ -438,7 +437,6 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     if (handsFree && (expired || capped || attemptsUsed || session?.memory.done)) pauseAuto();
     // Do not interrupt a submitted audio response or ongoing playback.
     if (expired && !audioInFlight.current && (recording || opening)) {
-      micCheck.current++;
       setOpening(false);
       recorder.current?.cancel();
     }
@@ -447,7 +445,6 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
 
   function stop(refresh = true) {
     pauseAuto();
-    micCheck.current++;
     setOpening(false);
     recorder.current?.cancel();
     recorder.current = null;
@@ -458,34 +455,21 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     if (!session || waiting) return;
     stop(false);
     forgetSpellings();
-    setReady(false);
     if (next === "voice" && !session.audio) setPanel("voice");
     else void sync({ action: "mode", mode: next }, session.revision, false, submittingAudio);
   }
 
-  async function checkMic() {
-    if (!audioAllowed || !canStart || document.hidden) return;
-    const ticket = ++micCheck.current;
-    setNotice("");
-    setOpening(true);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      const live = stream.getAudioTracks().some(track => track.readyState === "live");
-      stream.getTracks().forEach(track => track.stop());
-      if (ticket === micCheck.current) {
-        if (!live) throw new Error();
-        setReady(true);
-      }
-    } catch {
-      if (ticket === micCheck.current) setNotice("Check microphone permissions in this browser, or continue in text.");
-    } finally {
-      if (ticket === micCheck.current) setOpening(false);
-    }
+  function startConversation(current: Session) {
+    if (!canStart || !voiceOpen(current) || document.hidden || continuation.current || active.current) return;
+    continuation.current = new AbortController();
+    setHandsFree(true);
+    speak(current);
   }
 
   function speak(current: Session) {
     if (!voiceOpen(current) || active.current || document.hidden) return;
     const signal = continuation.current?.signal;
+    const greeting = needsGreeting(current);
     let played = false;
     let completedTurn: Session | undefined;
 
@@ -494,10 +478,10 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     function afterPlayback(audio: AvaAudio<Session>) {
       if (!signal || signal.aborted) return;
       const last = completedTurn?.receipts.at(-1);
-      if (!played || !completedTurn || last?.mode !== "voice" || last.outcome !== "complete" ||
+      if (!played || !completedTurn || last?.mode !== (greeting ? "opening" : "voice") || last.outcome !== "complete" ||
           completedTurn.revision !== current.revision + 1 || !voiceOpen(completedTurn)) {
         pauseAuto();
-        if (last?.outcome === "speech_drift") setNotice("The spoken reply differed from the planned question. Hands-free is paused.");
+        if (last?.outcome === "speech_drift") setNotice("The spoken reply differed from the planned question. The conversation is paused.");
         return;
       }
       const revision = completedTurn.revision;
@@ -519,7 +503,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
         } catch {
           if (!signal.aborted) {
             pauseAuto();
-            setNotice("Hands-free paused. Recheck your saved conversation before continuing.");
+            setNotice("Conversation paused. Recheck your saved conversation before continuing.");
             void sync();
           }
         }
@@ -562,13 +546,13 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       },
     });
     recorder.current = audio;
-    void audio.start({ token, revision: current.revision, consent: true,
+    void audio.start({ token, greeting, revision: current.revision, consent: true,
       spelling: spellingHeader(spellings, shareSpellings) });
   }
 
   function submit() {
     const answer = text.trim();
-    if (!session || !canStart || !answer || !session.semantic || session.mode !== "write") return;
+    if (!session || session.voiceCheck || !canStart || !answer || !session.semantic || session.mode !== "write") return;
     if (pending.current?.text !== answer || pending.current.revision !== session.revision) {
       pending.current = { text: answer, count: turns, revision: session.revision, id: crypto.randomUUID() };
     }
@@ -594,7 +578,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   // The server sets the deadline. Never auto-submit drafts, retry a failed
   // finish, or race a pending text answer, audio receipt or consent change.
   useEffect(() => {
-    if (!expired || !session?.semantic || !turns || completed || privacy || waiting || activeAudio || continuing ||
+    if (session?.voiceCheck || !expired || !session?.semantic || !turns || completed || privacy || waiting || activeAudio || continuing ||
         active.current || audioInFlight.current || document.hidden || finishRequested.current || session.receipts.some(r => r.mode === "finish")) return;
     void sync({ action: "finish", text: "", id: crypto.randomUUID() }, session.revision);
   }, [expired, session, turns, completed, privacy, waiting, activeAudio, continuing, sync]);
@@ -604,14 +588,14 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   }, [editing, preparing, session?.semantic, privacy, session?.mode]);
   const label = offline ? "Offline" : opening ? "Waiting for microphone" : phase === "idle" && !session ? "Connecting"
     : phase === "idle" && completed ? "Complete" : phaseLabels[phase];
-  const voiceControls = activeAudio && (
+  const voiceControls = (activeAudio || continuing) && (
       <div className={styles.actions}>
         {recording && (
           <button data-testid="ava-send-voice" className={styles.primary}
             onClick={() => void recorder.current?.send()}>Send answer</button>
         )}
         <button data-testid="ava-stop" onClick={() => stop()}>
-          {recording || opening ? "Cancel" : audioPhase === "speaking" ? "Stop playback" : "Stop"}
+          Pause conversation
         </button>
         {recording && <small>{Math.max(0, Math.ceil((recordUntil - now) / 1000))}s left</small>}
       </div>
@@ -624,7 +608,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
         <div className="imprint-brand-lockup"><ImprintMark decorative /><span className="wordmark">imprint.</span></div>
         <div className={styles.actions}>
           {session?.semantic && !privacy && (
-            <button data-testid="ava-privacy" onClick={() => { stop(); setReady(false); setPanel("privacy"); }}>
+            <button data-testid="ava-privacy" onClick={() => { stop(); setPanel("privacy"); }}>
               Privacy
             </button>
           )}
@@ -699,11 +683,12 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
               </div>
               {!completed && (attemptsUsed || capped) && (
                 <p role="status" className={styles.notice}>
-                  {attemptsUsed ? "The answer limit is reached. Review your saved answers to finish."
+                  {session.voiceCheck ? (turns === 2 ? "Voice check complete. Your microphone is off. Review your transcript below." : "Voice check stopped. Your microphone is off.")
+                    : attemptsUsed ? "The answer limit is reached. Review your saved answers to finish."
                     : "The voice limit is reached. Continue in text or review your saved answers."}
                 </p>
               )}
-              {!completed && (standardLeft <= 60000 || expired) && (
+              {!completed && !session.voiceCheck && (standardLeft <= 60000 || expired) && (
                 <p role="status" className={styles.notice} data-testid="ava-timing">
                   {expired ? operation === "finish" ? "Thank you. I’m preparing your Brand DNA from the answers you shared."
                     : activeAudio || operation === "answer" ? "I’ll let this answer finish before I wrap up."
@@ -734,7 +719,9 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                   <h1 data-testid="ava-question" aria-live="polite" aria-busy={submittingAudio}>
                     {reply || questionAt(session, turns)}
                   </h1>
-                  {session.mode === "write" ? (
+                  {session.mode === "write" ? session.voiceCheck ? (
+                    <p>This microphone check accepts two spoken answers only.{!capped && " Choose Voice to begin."}</p>
+                  ) : (
                     <>
                       <div className={styles.composer}>
                         <textarea aria-label="Your answer" data-testid="ava-answer" rows={3} maxLength={limit}
@@ -760,40 +747,21 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                     <p>Voice needs permission and an active audio service. Switch to text to continue.</p>
                   ) : (
                     <>
-                      {voiceControls || (!continuing && !capped && !attemptsUsed && !expired && (
+                      {voiceControls || (!capped && !attemptsUsed && !expired && (
                         <div className={styles.actions}>
-                          {ready ? (
-                            <button className={styles.primary} data-testid="ava-mic" disabled={!canStart} onClick={() => speak(session)}>
-                              Start recording
-                            </button>
-                          ) : (
-                            <button className={styles.primary} data-testid="ava-preflight" disabled={!canStart} onClick={checkMic}>
-                              Check microphone
-                            </button>
-                          )}
+                          <button data-testid="ava-mic" className={styles.primary} disabled={!canStart}
+                            aria-describedby="ava-conversation" onClick={() => startConversation(session)}>
+                            {needsGreeting(session) ? "Start conversation" : "Resume conversation"}
+                          </button>
                         </div>
                       ))}
-                      {!capped && !attemptsUsed && !expired && <p>{opening ? "Waiting for the microphone…" : !ready ? "Allow a brief microphone check. It closes immediately and sends no audio."
-                        : recording ? "Send when ready. A pause of 2.5 seconds or the time limit sends your answer automatically."
-                        : activeAudio ? "Microphone off."
-                        : `Microphone ready. Your answer sends after a 2.5-second pause or ${AUDIO_LIMIT_SECONDS} seconds, whichever comes first.`}</p>}
-                      {ready && !capped && !attemptsUsed && !expired && (
-                        <div className={styles.privacy}>
-                          <label>
-                            <input type="checkbox" checked={handsFree} data-testid="ava-hands-free"
-                              disabled={!handsFree && !canStart}
-                              onChange={event => {
-                                if (!event.target.checked) return stop();
-                                continuation.current = new AbortController();
-                                setHandsFree(true);
-                              }} />
-                            Hands-free follow-ups. After I start, reopen my microphone after each successful reply.
-                          </label>
-                          {handsFree && <div className={styles.actions}>
-                            <button data-testid="ava-pause" onClick={() => stop()}>Pause hands-free</button>
-                            <small>{continuing ? "Listening again shortly…" : "Stops on leaving this tab, switching modes, withdrawing consent, an interruption, a speech error or a session limit."}</small>
-                          </div>}
-                        </div>
+                      {!capped && !attemptsUsed && !expired && (
+                        <p id="ava-conversation">{opening ? "Waiting for microphone permission…"
+                          : recording ? "I’m listening. Pause for 2.5 seconds to send your answer."
+                          : continuing ? "Your microphone will open in a moment."
+                          : activeAudio ? "Your microphone is off while Ava replies."
+                          : needsGreeting(session) ? "Ava will introduce herself, then listen after each reply. Pause anytime."
+                          : "Your microphone will open now and after each reply. Pause anytime."}</p>
                       )}
                       {!capped && !attemptsUsed && !expired && (
                         <details className={styles.spelling}>
@@ -816,24 +784,24 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                               <input type="checkbox" data-testid="ava-spelling-optin"
                                 checked={shareSpellings} disabled={!validSpelling || !canStart}
                                 onChange={event => setShareSpellings(event.target.checked)} />
-                              Send these spellings to Microsoft through OpenRouter with each voice answer, including hands-free answers, to help transcribe names.
+                              Send these spellings to Microsoft through OpenRouter with each voice answer, to help transcribe names.
                             </label>
                           </div>
                         </details>
                       )}
                     </>
                   )}
-                  {turns === 0 && !expired && (
+                  {turns === 0 && !expired && !session.voiceCheck && !answerAttempts(session) && (
                     <>
                       <button data-testid="ava-materials" className={styles.materialEntry} disabled={!canStart}
-                        onClick={() => { stop(false); setReady(false); setPrepareFirst(true); setNotice(""); setPanel("materials"); }}>
+                        onClick={() => { stop(false); setPrepareFirst(true); setNotice(""); setPanel("materials"); }}>
                         Existing brand &amp; references
                         <span>{session.memory.materials ? "Edit" : "Optional"} ↗</span>
                       </button>
                       {session.memory.materials && <SavedMaterials value={session.memory.materials} />}
                     </>
                   )}
-                  {turns > 0 && (
+                  {turns > 0 && !session.voiceCheck && (
                     <button className={styles.review} data-testid="ava-review" disabled={waiting || activeAudio}
                       onClick={() => { stop(false); setPanel("review"); }}>Review & finish</button>
                   )}

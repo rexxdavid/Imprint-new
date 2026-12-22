@@ -211,7 +211,14 @@ function verifyReceipts(records) {
       item.transport === 'realtime-alpha' && item.model === 'openai/gpt-realtime-2.1' &&
       item.transcriptionModel === 'microsoft/mai-transcribe-2.5').length === 1 &&
     usage.every(item => item.inputTokens > 0 && item.outputTokens > 0 && item.latencyMs >= 0));
-  const voice = usage.find(item => item.transport === 'realtime-alpha');
+  const voice = usage.find(item => item.transport === 'realtime-alpha' && item.transcriptionModel);
+  const greeting = records.find(item => item.action === 'opening')?.state;
+  const intro = greeting?.receipts[0]?.usage[0];
+  check('One matched Marin introduction used no microphone input, transcription or participant turn',
+    greeting?.memory.turns.length === 0 && greeting.receipts.length === 1 &&
+    greeting.receipts[0].mode === 'opening' && greeting.receipts[0].outcome === 'complete' &&
+    intro?.voice === 'marin' && intro.matchedScript && intro.inputAudio === 0 && intro.outputAudio > 0 &&
+    !intro.transcriptionModel && receipts.filter(item => item.mode === 'opening').length === 1);
   check('The voice receipt separates connection, transcription, first audio and full-turn timing',
     0 <= voice.sessionReadyMs && voice.sessionReadyMs <= voice.transcriptMs &&
     voice.transcriptMs <= voice.firstAudioMs && voice.firstAudioMs <= voice.latencyMs);
@@ -561,17 +568,18 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       grant.action === 'consent' && grant.semantic === true && grant.audio === true &&
       grant.audioScope === 'openrouter-azure-mai-v2' && await noCapture());
     await mode('voice');
-    await ui('preflight').waitFor();
-    check('Granting consent does not start the microphone', await noCapture() && report.uploads.length === 0);
-    step = 'microphone permission check';
-    await click('preflight');
     await ui('mic').waitFor();
+    check('Granting consent does not start the microphone', await noCapture() && report.uploads.length === 0);
+    step = 'spoken introduction before listening';
+    check('A single start replaces the extra follow-up setting',
+      await ui('mic').innerText() === 'Start conversation' && !await ui('hands-free').count());
+    await click('mic');
+    await phase('speaking');
     const before = await page.evaluate(() => window.e441.requests);
     await released(before);
-    check('Permission check leaves no track active and sends no audio', before <= 1 && report.uploads.length === 0);
-
+    check('Ava speaks first with the permission check closed and no uploaded audio',
+      before === 1 && report.uploads.length === 0 && /Ava/i.test(await ui('question').innerText()));
     step = 'cancel first recording';
-    await click('mic');
     await phase('listening');
     check('Native input track is live while listening', await page.evaluate(() => window.e441.trackStates().includes('live')));
     await screenshot('listening');
@@ -612,6 +620,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await screenshot('speaking');
     await theme('Speaking', true);
     await phase('idle');
+    await click('stop');
     await persisted(speech);
     report.media = await page.evaluate(() => {
       const { requests, states, timeline, peakRms, outputHz, renderedFrames, trackStates } = window.e441;
@@ -725,9 +734,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       !report.blockedRequests && !report.pageErrors && report.apiStatuses.length > 0
       && report.apiStatuses.every(status => status >= 200 && status < 300));
     check('Only the opted-in voice request received spelling context', permittedSpelling && !leakedSpelling);
-    // Separate invitation and browser storage. Hands-free is optional and
-    // starts only after a fresh preflight, explicit opt-in and user gesture.
-    step = 'hands-free opt-in';
+    // Separate invitation and storage. A new gesture starts the conversation.
+    step = 'start a voice conversation';
     await context.close();
     const hands = report.handsFree = { uploads: 0, errors: 0 };
     const second = await browser.newContext({ serviceWorkers: 'block', extraHTTPHeaders: { 'x-real-ip': '127.0.0.1' } });
@@ -763,22 +771,20 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await click('save-consent');
     await click('mode-voice');
     await click('audio-consent');
-    await click('preflight');
-    await ui('hands-free').waitFor();
-    await inspectScreen('hands-free');
+    await ui('mic').waitFor();
+    await inspectScreen('conversation');
+    check('Automatic listening starts only on a deliberate start',
+      await ui('consultation').getAttribute('data-hands-free') === 'false' && await noCapture() && hands.uploads === 0);
+    step = 'conversation automatic next turn';
+    await click('mic');
+    await phase('speaking');
     const preflight = await page.evaluate(() => window.e441.requests);
     await released(preflight);
-    check('Hands-free starts unchecked after preflight', !await ui('hands-free').isChecked() && hands.uploads === 0);
-    await ui('hands-free').check();
-    check('Opting in still requires the first microphone gesture',
-      await ui('consultation').getAttribute('data-hands-free') === 'true' &&
-      await page.evaluate(() => window.e441.requests) === preflight);
-    step = 'hands-free automatic next turn';
-    await click('mic');
+    check('Ava introduces herself before the first answer', preflight === 1 && hands.uploads === 0);
     await phase('listening');
     await phase('speaking');
     await phase('listening');
-    await click('pause');
+    await click('stop');
     await released(preflight + 2);
     await phase('idle');
     await ui('mic').waitFor();
@@ -794,12 +800,12 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       && hands.media.renderedFrames > 1 && hands.uploads === 1);
     check('Pause cancels the second capture, clears opt-in and prevents a second upload',
       hands.media.requests === preflight + 2 && hands.media.tracks.every(state => state === 'ended')
-      && await ui('consultation').getAttribute('data-hands-free') === 'false' && !await ui('hands-free').isChecked());
+      && await ui('consultation').getAttribute('data-hands-free') === 'false' && !await ui('hands-free').count());
     step = 'hands-free reload';
     await page.reload({ waitUntil: 'domcontentloaded' });
     await open();
     await persisted(speech);
-    await ui('preflight').waitFor();
+    await ui('mic').waitFor();
     await page.waitForTimeout(1500);
     check('Reload restores the saved voice answer without hands-free permission or fresh capture',
       await noCapture() && hands.uploads === 1 && !hands.errors &&

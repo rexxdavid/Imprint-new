@@ -12,7 +12,7 @@ type Hooks<State> = {
   onEvent: (event: AudioEvent<State>) => void;
   onError: (message: string) => void;
 };
-type Options = { consent: boolean; revision: number; token?: string | null; spelling?: string };
+type Options = { consent: boolean; greeting?: boolean; revision: number; token?: string | null; spelling?: string };
 const RATE = 24000;
 export const AUDIO_LIMIT_SECONDS = 25;
 const INPUT_BYTES = AUDIO_LIMIT_SECONDS * RATE * 2;
@@ -42,7 +42,7 @@ function releaseMic(turn: Turn) {
   turn.mic = turn.source = turn.recorder = undefined;
 }
 
-// One explicit microphone gesture per turn. Input is finite for HTTP/1.1 QA
+// One gesture starts a conversation. The caller gates each subsequent turn. Input is finite for HTTP/1.1 QA
 // proxies. Output starts as soon as the first PCM packet arrives.
 export class AvaAudio<State = unknown> {
   private readonly hooks: Hooks<State>;
@@ -121,6 +121,33 @@ export class AvaAudio<State = unknown> {
         signal.addEventListener("abort", () => resolve(), { once: true });
       })]);
       if (!mic || signal.aborted) return;
+      if (!mic.getAudioTracks().some(track => track.readyState === "live")) return unavailable();
+      if (options.greeting) {
+        // Permission is local only. No capture graph exists during the introduction.
+        releaseMic(turn);
+        window.clearTimeout(turn.timeout);
+        this.phase(turn, "thinking");
+        const failed = () => this.fail(turn, "I couldn’t play the introduction. Check your conversation before continuing.");
+        turn.timeout = window.setTimeout(failed, 100_000);
+        try {
+          const { token, revision } = options;
+          const response = await fetch("/api/sessions/current/ava", {
+            method: "POST", mode: "same-origin", credentials: "same-origin", redirect: "error", cache: "no-store",
+            headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+            body: JSON.stringify({ action: "opening", revision, id: crypto.randomUUID() }), signal,
+          });
+          if (!response.ok) return failed();
+          const { state, pcm } = await response.json();
+          if (this.turn !== turn || signal.aborted) return;
+          if (!state || typeof pcm !== "string" || pcm.length > 1_600_000 || document.hidden) return failed();
+          turn.output.connect(context.destination);
+          this.play(turn, pcm);
+          this.hooks.onEvent({ type: "done", state });
+          if (turn.scheduled.size) await new Promise<void>(resolve => { turn.drained = resolve; });
+          if (this.turn === turn) this.cancel();
+        } catch { failed(); }
+        return;
+      }
       mic.getAudioTracks().forEach(track => track.addEventListener("ended", unavailable, { signal }));
       turn.source = context.createMediaStreamSource(mic);
       const recorder = turn.recorder = new AudioWorkletNode(context, "ava-recorder", {

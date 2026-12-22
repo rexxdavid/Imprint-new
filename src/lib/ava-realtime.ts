@@ -241,7 +241,7 @@ type Transcription = Awaited<ReturnType<typeof transcribe>>["usage"];
 // https://openrouter.ai/openai/gpt-realtime-2.1 and /microsoft/mai-transcribe-2.5
 // Estimates use reported modalities and cache hits, with full audio pricing for
 // unclassified tokens. A receipt is not a substitute for the key's hard limit.
-function measure(raw: unknown, asr: Transcription) {
+function measure(raw: unknown, asr: Transcription | null) {
   const usage = object(raw);
   const inputTokens = tokens(usage.input_tokens);
   const outputTokens = tokens(usage.output_tokens);
@@ -256,7 +256,7 @@ function measure(raw: unknown, asr: Transcription) {
   const outputText = tokens(output.text_tokens ?? 0);
   const inputAudio = input.audio_tokens == null ? null : tokens(input.audio_tokens);
   const outputAudio = output.audio_tokens == null ? null : tokens(output.audio_tokens);
-  check(inputAudio !== 0 && outputAudio !== 0);
+  check((asr ? inputAudio !== 0 : !inputAudio) && outputAudio !== 0);
   check((inputAudio ?? 0) + inputText <= inputTokens && (outputAudio ?? 0) + outputText <= outputTokens);
   check(cachedText <= inputText && cachedAudio <= (inputAudio ?? inputTokens - inputText));
   check(cachedText + cachedAudio <= cachedTokens && cachedTokens <= inputTokens);
@@ -265,7 +265,7 @@ function measure(raw: unknown, asr: Transcription) {
     (cachedText + cachedAudio) * 0.4 + (outputTokens - outputText) * 64 + outputText * 24
   ) / 1e6;
   const realtimeCostUsd = reportedCost(usage.cost);
-  const estimatedUsd = Math.max(realtimeUsd, realtimeCostUsd ?? 0) + asr.transcriptionEstimatedUsd;
+  const estimatedUsd = Math.max(realtimeUsd, realtimeCostUsd ?? 0) + (asr?.transcriptionEstimatedUsd ?? 0);
   check(estimatedUsd <= 0.06);
   return {
     inputTokens, outputTokens, inputAudio, outputAudio, cachedTokens,
@@ -297,6 +297,23 @@ type Result = { transcript: string; reply: string; usage: RealtimeUsage };
 // A new socket per supervised turn bounds both spend and retained context.
 // The committed user audio stays in the native conversation for the reply.
 export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
+  return runRealtime(turn);
+}
+
+// Output only. The server selects the first question from committed memory.
+// No microphone bytes, spelling hints, ASR, supervisor or participant message.
+export async function realtimeOpening(script: string, signal: AbortSignal, beforeTransfer: () => Promise<void>) {
+  const parts: string[] = [];
+  const result = await runRealtime({
+    signal, beforeTransfer, audio: new Uint8Array(),
+    supervise: async () => { throw new Error("invalid_realtime_event"); },
+    onAudio: chunk => parts.push(chunk),
+  }, content(script, 480));
+  return { ...result, pcm: result.usage.matchedScript
+    ? Buffer.concat(parts.map(part => Buffer.from(part, "base64"))).toString("base64") : "" };
+}
+
+async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Result> {
   const key = process.env.IMPRINT_OPENROUTER_API_KEY?.trim() ?? "";
   if (typeof window !== "undefined" || !approvedQaRuntime() || !key ||
       process.env.IMPRINT_OPENROUTER_RETENTION !== "approved_safety_retention" ||
@@ -307,7 +324,7 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
   }
   if (turn.signal.aborted) throw new Error("realtime_aborted");
   const names = spellingTerms(key, turn.recognitionTerms);
-  if (turn.audio instanceof Uint8Array &&
+  if (!opening && turn.audio instanceof Uint8Array &&
       (turn.audio.length < SECOND / 10 || turn.audio.length > MAX_BYTES || turn.audio.length % 2)) {
     throw new Error("invalid_realtime_audio");
   }
@@ -344,7 +361,7 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
     // This authenticated, content-free GET can run during the socket handshake.
     // No audio or spelling hints leave until BOTH checks and consent pass.
     // Observe rejection immediately, including a disconnect before session.updated.
-    const routeReady = transcriptionRoute(key, AbortSignal.any([turn.signal, stopped.signal]))
+    const routeReady = opening ? Promise.resolve() : transcriptionRoute(key, AbortSignal.any([turn.signal, stopped.signal]))
       .then(route => route.verified, () => false)
       .then(verified => { if (!verified) finish("realtime_transcription_catalog"); });
     async function upload() {
@@ -411,6 +428,15 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
           check(phase === "config" && verifySession(object(event.session)) === model);
           verifyAudio(object(event.session));
           sessionReadyMs = Math.max(0, Date.now() - start);
+          if (opening) {
+            script = opening;
+            await turn.beforeTransfer?.();
+            if (finished) return;
+            phase = "request";
+            return send({ type: "response.create", response: {
+              instructions: persona + "\n" + JSON.stringify(script),
+            } });
+          }
           phase = "upload";
           return upload();
         case "conversation.item.input_audio_transcription.completed":
@@ -470,13 +496,13 @@ export async function realtimeTurn(turn: RealtimeInput): Promise<Result> {
         case "response.done": {
           const response = object(event.response);
           check(phase === "reply" && response.id === responseId && response.status === "completed" &&
-            outputBytes && reply && asr && firstAudioMs !== undefined);
+            outputBytes && reply && (opening ? !asr : !!asr) && firstAudioMs !== undefined);
           return finish({ transcript, reply, usage: {
             provider: "openrouter", model: MODEL, voice: VOICE, responseId,
             transport: "realtime-alpha", requestedProvider: SPEECH_PROVIDER, upstreamModel: model, upstreamProvider,
             sessionReadyMs, transcriptMs, firstAudioMs,
             matchedScript: normalize(script) === normalize(reply), latencyMs: Math.max(firstAudioMs, Date.now() - start),
-            ...measure(response.usage, asr),
+            ...measure(response.usage, asr ?? null),
           } });
         }
       }
