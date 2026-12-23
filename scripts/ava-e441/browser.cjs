@@ -1477,7 +1477,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       && await details.locator('a').getAttribute('href') === reference.url);
     established.preparedOpening = saved.memory.question;
     check('The pending audience question stays hidden while the founder prepares their materials',
-      established.preparedOpening.includes('Who should benefit most from this refresh?') &&
+      illustrated(established.preparedOpening) && established.preparedOpening.includes('Who should benefit most from this refresh, ') &&
       saved.memory.focus === 'audience' && await beforeInterview());
     step = 'verify per-file consent, actual visual payload and provisional opening';
     check('File reviews default to off and an unconsented API review is denied before inference',
