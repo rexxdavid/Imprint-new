@@ -19,20 +19,27 @@ export const INDUSTRIES = {
   architecture:{subcategory:"Architecture",market:"Lagos",job:"Bring light into tight courtyards",character:"Measured and generous",businessModel:"Project fees for residential redesign",evidence:["Offer · Direct · Courtyard renovations","Launch · Direct · Lagos"]},
   fashion:{subcategory:"Fashion",market:"London",job:"Dress for a long city day",character:"Quiet and exact",businessModel:"Small seasonal collections",evidence:["Offer · Direct · Tailored everyday clothing","Launch · Direct · London"]},
   fintech:{subcategory:"Fintech",market:"Lagos",job:"Reconcile the till at closing time",character:"A careful colleague",businessModel:"Monthly bookkeeping subscription",evidence:["Offer · Direct · Daily closing reports","Launch · Direct · Lagos"]},
+  telescope:{subcategory:"Night telescope rental",market:"Bristol",job:"Lend a telescope for one clear night",character:"Quiet and exact",businessModel:"Nightly rental with a numbered case",evidence:["Offer · Direct · Night-time telescope rental with a folded tripod and numbered case","Launch · Direct · Bristol"]},
+  piano:{subcategory:"Piano tuning",market:"Lagos",job:"Tune a piano before a lesson",character:"Patient and precise",businessModel:"Home visits",evidence:["Offer · Direct · Piano tuning with a lever and pins","Launch · Direct · Lagos"]},
+  sensor:{subcategory:"Cold-chain sensors",market:"Accra",job:"Watch crate temperature in transit",character:"Calm and factual",businessModel:"Sensor tags for crates",evidence:["Offer · Direct · Temperature tags clipped to crates","Launch · Direct · Accra"]},
+  weddingbakery:{subcategory:"Bakery",market:"London",job:"Collect a wedding cake",character:"Warm and formal",businessModel:"Ribboned cake boxes",evidence:["Offer · Direct · Ribboned cake boxes for weddings","Launch · Direct · London"]},
+  yoruba:{subcategory:"Coffee",market:"Lagos",job:"Offer a morning cup",character:"Warm",businessModel:"Cafe counter",evidence:["Offer · Direct · Everyday coffee","Launch · Direct · Lagos"]},
+  missing:{subcategory:"",market:"",job:"",character:"",businessModel:"",evidence:[]},
+  mushroom:{subcategory:"Rooftop mushroom spawn delivery",market:"Ibadan",job:"Deliver fresh spawn to growers",character:"Earthy and practical",businessModel:"Weekly spawn boxes",evidence:["Offer · Direct · Rooftop mushroom spawn delivery","Launch · Direct · Ibadan"]},
 } as const;
 
 export type Industry = keyof typeof INDUSTRIES;
 
 function brief(industry:Industry):NamingBrief {
   const item=INDUSTRIES[industry];
-  return {mode:"open",language:"",sources:[],evidence:[...item.evidence],
-    scope:{...blank(),subcategory:item.subcategory,market:item.market,job:item.job,price:"Everyday",
+  return {mode:industry==="yoruba"?"cultural":"open",language:industry==="yoruba"?"Yorùbá":"",sources:[],evidence:[...item.evidence],
+    scope:{...blank(),subcategory:item.subcategory||"Unspecified",market:item.market,job:item.job,price:"Everyday",
       businessModel:item.businessModel,audience:"Local customers",channels:"Direct sales",character:item.character}};
 }
 
 function ready(industry:Industry) {
   const group=(index:number)=>Array.from({length:5},(_,i)=>{
-    const name=industry.slice(0,1).toUpperCase()+industry.slice(1)+" "+(index*5+i+1);
+    const name=industry==="yoruba"?"Káàárọ̀ "+(index*5+i+1):industry.slice(0,1).toUpperCase()+industry.slice(1)+" "+(index*5+i+1);
     return {name,pronunciation:name,origin:"A creative route",idea:"A central idea",meaning:"A possibility",
       story:"A customer asks for "+name+" by name.",why:"Fits the offer",tagline:"Ask for it plainly",
       sentence:"Please add "+name+" to my order.",risk:"Check the spelling.",
@@ -51,15 +58,16 @@ export function previewRound(industry:Industry):NamingRound {
 }
 
 export function previewView(industry:Industry, screen:"brief"|"research"|"review"|"finalist"|"congrats"="review"):NamingView {
-  const round=previewRound(industry);
   const item=INDUSTRIES[industry];
+  const mode=industry==="yoruba"?"cultural":"open";
   const view:NamingView={
     revision:1, canGenerate:true, fields:["offer","launch"], conflicts:[], suggested:{...blank(),subcategory:item.subcategory,market:item.market},
-    evidence:[...item.evidence], language:"", fill:{proposals:[]}, rounds:{}, finalist:null, progress:null,
+    evidence:[...item.evidence], language:industry==="yoruba"?"Yorùbá":"", fill:{proposals:[]}, rounds:{}, finalist:null, progress:null,
   };
-  if(screen==="brief") return view;
-  if(screen==="research") return {...view, progress:{mode:"open",step:2,total:6,busy:true,evidence:[...item.evidence],language:""}};
-  view.rounds={open:round};
-  if(screen==="finalist"||screen==="congrats") view.finalist={mode:"open",index:0};
+  if(screen==="brief"||industry==="missing") return view;
+  const round=previewRound(industry);
+  if(screen==="research") return {...view, progress:{mode,step:2,total:6,busy:true,evidence:[...item.evidence],language:view.language}};
+  view.rounds=industry==="yoruba"?{cultural:round}:{open:round};
+  if(screen==="finalist"||screen==="congrats") view.finalist={mode,index:0};
   return view;
 }

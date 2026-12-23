@@ -38,8 +38,8 @@ export function ImprintResearchStage({
   return <section className={styles.stage} data-testid="naming-research">
     <ImprintFingerprint paused={paused}/>
     <div className={styles.caption}>{caption ?? "Research · "+stage.label+" / "+String(total).padStart(2,"0")}</div>
-    <h1 tabIndex={-1} aria-live="polite">{stage.title}</h1>
-    <p>{stage.detail}</p>
+    <h1 tabIndex={-1}>{stage.title}</h1>
+    <p role="status" aria-live="polite">{stage.detail}</p>
     <div className={styles.steps} aria-hidden="true">
       {Array.from({length:total},(_,i)=><i key={i} className={i===stage.index?styles.active:i<stage.index?styles.done:undefined}/>)}
     </div>

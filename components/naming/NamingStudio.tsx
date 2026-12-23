@@ -332,7 +332,7 @@ function Start({mode,view,send,busy,intent}:{mode:NamingMode;view:NamingView;sen
     setFilled(next.filled);
     setScope(next.scope);
     setPrefs({...prefs,notes:next.notes});
-    setFillNote("Filled from your selected Brand DNA. You can edit or undo.");
+    setFillNote("Filled from your selected Brand DNA ("+next.filled.join(", ")+"). You can edit or undo.");
   };
   const revertFill=(field?:FillField)=>{
     if(!undo)return;
@@ -392,7 +392,7 @@ function Start({mode,view,send,busy,intent}:{mode:NamingMode;view:NamingView;sen
       {undo&&<button type="button" className={s.link} data-testid="naming-undo-fill" onClick={()=>revertFill()}>Undo fill</button>}
     </div>}
     {fillNote&&<p className={s.little} role="status" data-testid="naming-fill-status">{fillNote}</p>}
-    <p className={s.little}>Fill blank fields from the details you selected. You can edit every suggestion. Client answers stay as you wrote them.</p>
+    <p className={s.little}>Fill blank fields from the details you selected. Each suggestion shows its source. You can edit or undo. Client answers stay as you wrote them.</p>
     <details className={s.dna} open data-testid="naming-evidence">
       <summary>Your Brand DNA <span className={s.tag}>{include.length} selected</span></summary>
       {more&&prior?prior.evidence.map((text,i)=><p key={i}>{text}</p>):view.evidence.map((text,i)=><label key={i}>
@@ -495,6 +495,8 @@ function Studio({endpoint,onClose,initial,token,readOnly=false}:Props) {
   const [intent,setIntent]=useState<Intent|undefined>(undefined);
   const [historyIndex,setHistoryIndex]=useState(-1);
   const [pending,setPending]=useState<number|null>(null);
+  const [paused,setPaused]=useState(false);
+  const [optimistic,setOptimistic]=useState(false);
   const top=()=>requestAnimationFrame(()=>{
     studio.current?.scrollIntoView({block:"start"});
     studio.current?.querySelector("h1")?.focus({preventScroll:true});
@@ -511,6 +513,10 @@ function Studio({endpoint,onClose,initial,token,readOnly=false}:Props) {
     if(initial) {
       if(action&&view) {setView(preview(view,action));if(action.action!=="review"){setBrowse(false);setIntent(undefined);setHistoryIndex(-1);setPending(null);top()}}
       return;
+    }
+    if(action?.action==="start"&&view){
+      setOptimistic(true);
+      setView({...view,progress:{mode:action.mode,step:0,total:6,busy:true,evidence:action.include.map(i=>view.evidence[i]),language:action.language}});
     }
     const controller=new AbortController();
     current.current=controller;
@@ -547,7 +553,7 @@ function Studio({endpoint,onClose,initial,token,readOnly=false}:Props) {
       }
       top();
     } finally {
-      if(current.current===controller){current.current=null;reading.current=false;setBusy(false)}
+      if(current.current===controller){current.current=null;reading.current=false;setBusy(false);setOptimistic(false)}
     }
   }
   useEffect(()=>{
@@ -555,6 +561,11 @@ function Studio({endpoint,onClose,initial,token,readOnly=false}:Props) {
     const timer=window.setTimeout(()=>void load(undefined,true),2000);
     return ()=>window.clearTimeout(timer);
   },[view,busy,readOnly,initial,error]);
+  useEffect(()=>{
+    const resume=()=>{if(document.visibilityState==="visible"&&view?.progress&&!busy&&!readOnly&&!initial) void load(undefined,true)};
+    document.addEventListener("visibilitychange",resume);
+    return ()=>document.removeEventListener("visibilitychange",resume);
+  },[view,busy,readOnly,initial]);
   useEffect(()=>{
     const trigger=document.activeElement;
     if(!initial)void load();
@@ -570,7 +581,7 @@ function Studio({endpoint,onClose,initial,token,readOnly=false}:Props) {
   const complete=pick&&winner&&!browse;
   const old=view?.history?.[historyIndex];
   const active=complete?winner:old??view?.rounds[mode];
-  const art=active?illustrationOf(active).composition.palette.accent:"#005e58";
+  const art=active&&illustrationOf(active).plan? "#005e58":"#22241e";
   const locked=readOnly||!!pick||!!view?.progress;
   const generation=!!view&&!locked&&!view.conflicts.length&&(initial?!Object.keys(view.rounds).length:view.canGenerate);
   const close=()=>{current.current?.abort();onClose()};
@@ -596,30 +607,34 @@ function Studio({endpoint,onClose,initial,token,readOnly=false}:Props) {
           <div className={s.finish}>
             <div>
               <div className={s.label}><span className={s.tickMark}><Icon d={tick}/></span> Congratulations!</div>
-              <h1 tabIndex={-1}><mark>{winner.ideas[pick.index].name}</mark></h1>
-              <p>{directArt(winner).congratulations}</p>
+              <h1 tabIndex={-1} lang={winner.mode==="cultural"?"yo":"en"}><mark>{winner.ideas[pick.index].name}</mark></h1>
+              <p>{directArt(winner).congratulations} Here’s how it might sound the first time someone asks for it.</p>
               <blockquote>{quote(winner.ideas[pick.index].quote)}</blockquote>
               <div className={s.cluster}>
-                <button className={s.pill+" "+s.primary} onClick={()=>{setMode(pick.mode);setBrowse(true);top()}}>Read the story <Icon d={right}/></button>
-                <button className={s.plain} onClick={top}>Replay</button>
+                <button className={s.pill+" "+s.primary} onClick={()=>{setMode(pick.mode);setBrowse(true);top()}}>Review names <Icon d={right}/></button>
+                {!readOnly&&<button className={s.plain} data-testid="naming-reopen" disabled={busy} onClick={()=>void load({action:"reopen"})}>Change selection</button>}
+                <button className={s.link} data-testid="naming-export" onClick={()=>download(view,readOnly)}>Export review</button>
               </div>
             </div>
             <CelebrationScene round={winner} name={winner.ideas[pick.index].name}/>
           </div>
           <div className={s.row+" "+s.coming}>
-            <div><h2>Logo, typography and colour</h2><p>Next, we’ll explore how {winner.ideas[pick.index].name} could look.</p></div>
+            <div>
+              <h2>Logo, Typography and Colour</h2>
+              <p>Coming soon. These engines stay inactive.</p>
+            </div>
             <span className={s.tag}>Coming soon</span>
           </div>
           <p className={s.little}>Check spelling, trademarks and availability before launch.</p>
           <div className={s.cluster}>
             <button className={s.pill+" "+s.primary} onClick={close}>Done</button>
-            {!readOnly&&<button className={s.link} data-testid="naming-reopen" disabled={busy} onClick={()=>void load({action:"reopen"})}>Reopen selection</button>}
           </div>
-        </section>:view.progress&&!readOnly&&!browse?
-          <><ImprintResearchStage step={view.progress.step} total={view.progress.total}/>
+        </section>:(view.progress||optimistic)&&!readOnly&&!browse?
+          <><ImprintResearchStage step={view.progress?.step??0} total={view.progress?.total??6} paused={paused}/>
             <p className={s.little} style={{textAlign:"center"}}>This can take a few minutes. You can leave this page and return to the same interview.</p>
             <div className={s.cluster} style={{justifyContent:"center"}}>
-              <button className={s.link} disabled={busy} data-testid="naming-cancel" onClick={()=>void load({action:"cancel"})}>Stop this research</button>
+              <button className={s.plain} data-testid="naming-pause-motion" onClick={()=>setPaused(v=>!v)}>{paused?"Resume motion":"Pause motion"}</button>
+              <button className={s.link} disabled={busy&&!view.progress} data-testid="naming-cancel" onClick={()=>void load({action:"cancel"})}>Stop this research</button>
             </div>
             {!busy&&Object.keys(view.rounds).length>0&&<button className={s.link} onClick={()=>{setBrowse(true);setMode(view.rounds.open?"open":"cultural")}}>View completed names</button>}</>
           :<>

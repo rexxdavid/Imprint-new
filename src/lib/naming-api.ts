@@ -199,7 +199,7 @@ async function perform(token:string,id:string,job:Work) {
           const live=await active();
           requireNaming(r===run&&ready&&market&&pool,"generation_failed",502);
           const illustration=await approveIllustration({brief:live.work.brief,reserve:budget.reserve,
-            model:namingModel({key:avaProviderKey("text"),send:budget.modelSend}),signal});
+            model:namingModel({key:avaProviderKey("text"),send:budget.modelSend}),signal,repair:false});
           // db.transaction reuses its outer transaction. Commit publication,
           // cross-session claims and the review checkpoint as one unit.
           return transaction(async()=>{

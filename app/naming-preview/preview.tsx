@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import NamingStudio from "../../components/naming/NamingStudio";
 import type { NamingView } from "../../src/lib/naming-types";
 
-const industries = ["coffee","bakery","skincare","architecture","fashion","fintech"] as const;
+const industries = ["coffee","bakery","skincare","architecture","fashion","fintech","telescope","piano","sensor","weddingbakery","yoruba","missing","mushroom"] as const;
 const screens = ["brief","research","review","story","finalist","congrats"] as const;
 
 export default function NamingPreview({industry,screen,view}:{industry:string;screen:string;view:NamingView}) {
