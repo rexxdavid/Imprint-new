@@ -111,6 +111,7 @@ test("Decline incomplete collections, mismatched critics, unresolved screens and
   const part=ready();
   part.collections[0].pop();
   assert.throws(()=>render(part),/incomplete_collection/);
+  assert.throws(()=>render(ready(3)),/incomplete_collection/);
   const mixed=ready();
   mixed.collections[0][0].critic.name="A different name";
   assert.throws(()=>render(mixed),/incomplete_review/);

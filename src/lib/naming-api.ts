@@ -10,7 +10,7 @@ import {createBudget} from "./naming-engine/budget";
 import {createLedger} from "./naming-engine/ledger";
 import {namingModel} from "./naming-engine/model";
 import {routerSearch} from "./naming-engine/router-search";
-import {firecrawlSearch,registryRdap,type MarketStudy,type Search} from "./naming-engine/research";
+import {firecrawlSearch,registryRdap,withSearchFallback,type MarketStudy,type Search} from "./naming-engine/research";
 import {runNaming} from "./naming-engine/run";
 import {present} from "./naming-presentation";
 import {withScene} from "./naming-scene";
@@ -20,9 +20,12 @@ import type { NamingAction, NamingRound } from "./naming-types";
 
 type Body=NamingAction & {revision:number};
 export function namingSearch(budget:ReturnType<typeof createBudget>,key:string|undefined):Search{
+  const openrouter=routerSearch({key,approvedExa:true,reserve:budget.approveSearch,send:budget.searchSend});
   const firecrawlKey=process.env.FIRECRAWL_API_KEY?.trim();
-  if(firecrawlKey)return firecrawlSearch(firecrawlKey,budget.searchSend);
-  return routerSearch({key,approvedExa:true,reserve:budget.approveSearch,send:budget.searchSend});
+  if(!firecrawlKey)return openrouter;
+  // Prefer Firecrawl, then fall back to OpenRouter/Exa on 429, 402, network
+  // or circuit-breaker misses so a Free-plan limit cannot stall the run.
+  return withSearchFallback(firecrawlSearch(firecrawlKey,budget.searchSend),openrouter,budget.releaseFailedFirecrawl);
 }
 const key="naming:v1:studio";
 const perDay=86_400_000;

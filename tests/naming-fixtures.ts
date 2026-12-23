@@ -107,3 +107,17 @@ export function fixture(f=founders[4]) {
 
 export const approval=(b:NamingBrief):Approval=>({version,revision:b.revision,digest:digest(b),approved:true,model:true,publicSearch:true});
 
+// Twenty unique candidates: five territories of four names, sized to publish
+// two collections of five after gates, screening and director review.
+export const namingSamples=[
+  "Undated","Nexa","Have You Eaten?","Studio Olne",
+  "Lumina","Basket","Banyan","Ticket",
+  "Portico","Masthead","Maple","Old Pond",
+  "Cherish","Treetop","Point of View","Decimal",
+  "Turtle","Indigo","Swift River","Rye",
+];
+export function generatorBuckets(names=namingSamples){
+  return ["t27","t29","t31","t38","t40"].map((id,j)=>({id,candidates:Array.from({length:4},(_,k)=>
+    ({name:names[j*4+k],hook:"GENERATOR_PRIVATE_HOOK"}))}));
+}
+

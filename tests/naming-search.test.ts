@@ -4,7 +4,7 @@ import {namingSearch} from "../src/lib/naming-api";
 import {createBudget} from "../src/lib/naming-engine/budget";
 import {runNaming,type RunContext} from "../src/lib/naming-engine/run";
 import {firecrawlSearch} from "../src/lib/naming-engine/research";
-import {approval,fixture,founders} from "./naming-fixtures";
+import {approval,fixture,founders,generatorBuckets,namingSamples} from "./naming-fixtures";
 import {fromReport} from "../src/lib/naming-engine/brief";
 import {failureLessons} from "../src/lib/naming-engine/techniques";
 import type {Ledger} from "../src/lib/naming-engine/ledger";
@@ -53,6 +53,67 @@ test("naming-api uses firecrawlSearch when FIRECRAWL_API_KEY is set and falls ba
   assert.equal(budget.usage.queries,2);
 });
 
+function openRouterHit(){
+  return Response.json({model:"openai/gpt-6.2-sol",provider:"OpenAI",id:"gen-fallback",
+    usage:{cost:0.008,prompt_tokens:140,completion_tokens:20,
+      server_tool_use_details:{web_search_requests:1,tool_calls_requested:1,tool_calls_executed:1}},
+    choices:[{finish_reason:"stop",message:{content:"Mill Park",annotations:[{type:"url_citation",
+      url_citation:{title:"Mill Park",url:"https://example.com/mill",content:"A Lagos mill."}}]}}]});
+}
+
+test("Firecrawl 429 or 402 falls back to routerSearch without counting the failed Firecrawl attempt as a successful query",async t=>{
+  const previous=process.env.FIRECRAWL_API_KEY;
+  const oldFlags=Object.fromEntries(Object.keys(flags).map(k=>[k,process.env[k]]));
+  t.after(()=>{
+    if(previous===undefined)delete process.env.FIRECRAWL_API_KEY;else process.env.FIRECRAWL_API_KEY=previous;
+    for(const [k,v] of Object.entries(oldFlags)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+  });
+  Object.assign(process.env,flags);
+  process.env.FIRECRAWL_API_KEY="firecrawl-fixture";
+  for(const status of [429,402]){
+    const urls:string[]=[];
+    const budget=createBudget(async(input)=>{
+      urls.push(String(input));
+      if(String(input)==="https://api.firecrawl.dev/v2/search")
+        return Response.json({success:false},{status});
+      return openRouterHit();
+    });
+    const search=namingSearch(budget,"openrouter-fixture");
+    assert.ok(await budget.reserve("search",1));
+    const result=await search("packaged snacks Lagos competing brands",signal);
+    assert.equal(result.status,"completed");
+    assert.deepEqual(result.results,[{url:"https://example.com/mill",title:"Mill Park",description:"A Lagos mill."}]);
+    assert.deepEqual(urls,["https://api.firecrawl.dev/v2/search","https://openrouter.ai/api/v1/chat/completions"]);
+    assert.equal(budget.usage.queries,1);
+    assert.equal(budget.usage.searchUSD,.008);
+    assert.equal(budget.usage.unverified,0);
+  }
+});
+
+test("A Firecrawl network failure falls back to routerSearch for that query",async t=>{
+  const previous=process.env.FIRECRAWL_API_KEY;
+  const oldFlags=Object.fromEntries(Object.keys(flags).map(k=>[k,process.env[k]]));
+  t.after(()=>{
+    if(previous===undefined)delete process.env.FIRECRAWL_API_KEY;else process.env.FIRECRAWL_API_KEY=previous;
+    for(const [k,v] of Object.entries(oldFlags)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+  });
+  Object.assign(process.env,flags);
+  process.env.FIRECRAWL_API_KEY="firecrawl-fixture";
+  const urls:string[]=[];
+  const budget=createBudget(async(input)=>{
+    urls.push(String(input));
+    if(String(input)==="https://api.firecrawl.dev/v2/search")throw Error("firecrawl offline");
+    return openRouterHit();
+  });
+  const search=namingSearch(budget,"openrouter-fixture");
+  assert.ok(await budget.reserve("search",1));
+  const result=await search("packaged snacks Lagos competing brands",signal);
+  assert.equal(result.status,"completed");
+  assert.equal(urls.at(-1),"https://openrouter.ai/api/v1/chat/completions");
+  assert.equal(budget.usage.queries,1);
+  assert.equal(budget.usage.searchUSD,.008);
+});
+
 test("firecrawlSearch works through runNaming and createBudget without the OpenRouter endpoint check",async()=>{
   const {report,choices}=fixture(founders[0]);
   const brief=fromReport(report,choices,1);
@@ -76,13 +137,7 @@ test("firecrawlSearch works through runNaming and createBudget without the OpenR
     async lessons(ids){return failureLessons.filter(l=>ids.includes(l.id))},
     cache:{get:async()=>null,set:async()=>{}},
   };
-  const samples=[
-    "Undated","Nexa","Have You Eaten?","Studio Olne","Lumina",
-    "Basket","Banyan","Ticket","Portico","Masthead",
-    "Maple","Old Pond","Cherish","Treetop","Point of View",
-    "Decimal","Turtle","Indigo","Swift River","Rye",
-    "Sailboat","Flock","Roundhouse","Bonsai","Tinsel",
-  ];
+  const samples=namingSamples;
   const ctx:RunContext={
     run:"firecrawl-budget",ledger,signal:new AbortController().signal,
     read:async()=>({report,choices,receipt,revision:1}),
@@ -93,8 +148,7 @@ test("firecrawlSearch works through runNaming and createBudget without the OpenR
       jobs.push(job);
       if(job.role==="generator")return {costUSD:.02,value:{
         opening:"Look for a buying ritual.",analogues:[{source:2,interpretation:"A moment of relief."},{source:3,interpretation:"A practical gesture."}],
-        buckets:["t27","t29","t31","t38","t40"].map((id,j)=>({id,candidates:Array.from({length:5},(_,k)=>
-          ({name:samples[j+k*5],hook:"GENERATOR_PRIVATE_HOOK"}))}))}};
+        buckets:generatorBuckets(samples)}};
       const rows=(job.data as {names:{name:string}[]}).names;
       if(job.role==="director")return {costUSD:.01,value:{reviews:rows.map(({name})=>({name,
         scores:[9,8,9,8,8],read:"A light sound",sentence:"I asked for "+name+" today.",

@@ -1,6 +1,6 @@
 import {approved,fromReport,requireValue,type Approval,type Choices} from "./brief";
 import type {AvaReport} from "../ava-report";
-import {editorialVersion,generator,director,writer,grade,pool,cards,type Model,type Job,type Score} from "./editor";
+import {editorialVersion,generator,director,writer,grade,pool,cards,collectionSize,runNameTarget,type Model,type Job,type Score} from "./editor";
 import {gateNames,identity,ownerRivals} from "./gates";
 import {lessonsFor} from "./techniques";
 import {createResearch,type Screen,type Search,type Rdap} from "./research";
@@ -20,7 +20,7 @@ export type RunContext={
 // Run-level screening, search and reservation ceilings are lifted for now so a
 // round can screen every generated candidate and finish director scoring and
 // writing. Actual modelUSD and searchUSD receipts are still recorded.
-export const caps={refills:1,screenBatch:32};
+export const caps={refills:1,screenBatch:32,shown:runNameTarget,collection:collectionSize};
 function screening(row:Screen) {
   if(row.conflict==="same_category")return "reject";
   if(row.status!=="completed"||row.conflict==="unknown"||row.conflict==="adjacent"||!["no_obvious_match","definition_found"].includes(row.meaning))
@@ -116,14 +116,14 @@ export async function runNaming(ctx:RunContext) {
         await event("critic",{round,scored});
         for(const score of scored)if(score.pass)finished.push({score,screen:survivors.find(r=>r.name===score.name)!});
       }
-      if(finished.length>=5||incomplete)break;
+      if(finished.length>=caps.shown||incomplete)break;
     }
-    if(finished.length<5)return stop("insufficient_survivors");
+    if(finished.length<caps.collection)return stop("insufficient_survivors");
     finished.sort((a,b)=>b.score.mean-a.score.mean||a.screen.name.localeCompare(b.screen.name));
-    const selected=finished.slice(0,Math.floor(finished.length/5)*5);
+    const selected=finished.slice(0,Math.min(caps.shown,Math.floor(finished.length/caps.collection)*caps.collection));
     const collections:(ReturnType<typeof cards>[number]&{critic:Score})[][]=[];
-    for(let i=0;i<selected.length;i+=5){
-      const picks=selected.slice(i,i+5);
+    for(let i=0;i<selected.length;i+=caps.collection){
+      const picks=selected.slice(i,i+caps.collection);
       const group=picks.map(x=>x.screen);
       const written=cards(await ask(writer(brief,group)),group);
       collections.push(written.map(card=>{
