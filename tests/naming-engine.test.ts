@@ -46,7 +46,7 @@ function replay(i=0) {
       if(job.role==="director"){
         assert.doesNotMatch(JSON.stringify(job),/GENERATOR_PRIVATE_HOOK|interpretation|t27/);
         return {costUSD:.01,value:{reviews:rows.map(({name},index)=>({name,
-          scores:index===0?[10,10,6,10,10]:[9,8,9,8,8],read:"A light sound",
+          scores:index===0?[4,5,4,5,4]:[9,8,9,8,8],read:"A light sound",
           sentence:"I asked for "+name+" today.",tradeoff:"Check how listeners spell it."}))}};
       }
       return {costUSD:.03,value:{cards:rows.map(({name})=>({name,pronunciation:name,origin:"Sound",meaning:"An association",
@@ -331,4 +331,40 @@ test("A naming run asks for a 16–20 name pool and publishes at most two collec
   assert.equal(out.collections.flat().length,10);
   assert.match(String(capped.jobs[0].system),/16–20 total/);
   assert.doesNotMatch(String(capped.jobs[0].system),/25–30 total/);
+});
+
+test("Passing names with mean 5 and above fill collections from the highest critic mean",async()=>{
+  const ranked=replay();
+  const model=ranked.ctx.model;
+  ranked.ctx.model=async(job,signal)=>{
+    if(job.role!=="director")return model(job,signal);
+    const rows=(job.data as {names:{name:string}[]}).names;
+    const scoresFor=(index:number)=>{
+      if(index===0)return [4,5,4,5,4];
+      if(index===1)return [5,5,5,5,5];
+      if(index===2)return [4,7,7,7,7];
+      const high=10-Math.min(index-3,4);
+      return [high,high,high,high,high];
+    };
+    return {costUSD:.01,value:{reviews:rows.map(({name},index)=>({name,scores:scoresFor(index),
+      read:"A light sound",sentence:"I asked for "+name+" today.",tradeoff:"Check how listeners spell it."}))}};
+  };
+  const out=await runNaming(ranked.ctx);
+  assert.equal(out.status,"ready");
+  const critic=(ranked.events.find(e=>e.stage==="critic")!.payload as {scored:{name:string;mean:number;pass:boolean;scores:number[]}[]}).scored;
+  const failed=critic.filter(row=>!row.pass);
+  assert.ok(failed.length>=1);
+  assert.ok(failed.every(row=>row.mean<5));
+  const passing=critic.filter(row=>row.pass).sort((a,b)=>b.mean-a.mean||a.name.localeCompare(b.name));
+  assert.ok(passing.some(row=>row.mean===5&&row.scores.includes(5)));
+  assert.ok(passing.some(row=>row.mean===6.4&&row.scores.includes(4)));
+  assert.ok(passing.every(row=>row.mean>=5));
+  const expected=passing.slice(0,10).map(row=>row.name);
+  const shown=out.collections.flat();
+  assert.equal(out.collections.length,2);
+  assert.deepEqual(shown.map(card=>card.name),expected);
+  assert.deepEqual(out.collections[0].map(card=>card.name),expected.slice(0,5));
+  assert.ok(shown.every(card=>card.critic.pass&&card.critic.mean>=5));
+  for(let i=1;i<shown.length;i++)assert.ok(shown[i-1].critic.mean>=shown[i].critic.mean);
+  assert.ok(!shown.some(card=>failed.some(row=>row.name===card.name)));
 });
