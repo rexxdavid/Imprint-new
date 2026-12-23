@@ -71,6 +71,15 @@ test("Deselected evidence and unsupported proposals cannot supply a fill",()=>{
   assert.equal(suggestNamingField("character",roots),"");
 });
 
+test("Fill all missing fields keeps a client answer and never starts research",()=>{
+  const src=source(coffee());
+  const filled=fillMissingNamingFields({...blank(),market:"Keep Ilorin"}, "", src,
+    ["market","job","audience","character"]);
+  assert.equal(filled.scope.market,"Keep Ilorin");
+  assert.ok(filled.filled.includes("job"));
+  assert.ok(!filled.filled.includes("market"));
+});
+
 test("Unsafe or private lines never become naming suggestions",()=>{
   const src:NamingFillSource={
     evidence:["Customers · Direct · Write to buyer@example.org","Price position · Direct · See https://example.org"],

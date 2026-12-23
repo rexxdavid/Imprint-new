@@ -4,7 +4,7 @@ import type {Screen,MarketStudy} from "./research";
 import {validTerritories,techniques,selectTechniques} from "./techniques";
 
 export const editorialVersion="IMPRINT N05.1";
-export type Role="generator"|"director"|"writer";
+export type Role="generator"|"director"|"writer"|"artDirector"|"visualReview";
 export type Job={role:Role;system:string;data:unknown};
 export type Model=(job:Job,signal:AbortSignal)=>Promise<{value:unknown;costUSD:number}>;
 export type Candidate={name:string;territory:string;hook:string};

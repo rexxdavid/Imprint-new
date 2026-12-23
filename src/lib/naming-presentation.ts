@@ -1,54 +1,21 @@
 import type { NamingBrief, NamingHero, NamingIdea, NamingRound, NamingSource } from "./naming-types";
 import type { runNaming } from "./naming-engine/run";
 import { cleanHit, type MarketStudy, type Source } from "./naming-engine/research";
+import { directArt, localIllustration } from "./naming-art-direction";
+import type { ApprovedIllustration } from "./naming-illustration";
 
 type Ready=Extract<Awaited<ReturnType<typeof runNaming>>,{status:"ready"}>;
 type Card=Ready["collections"][number][number];
 type Pool={opening:string;analogues:{source:number;interpretation:string}[]};
 
-// Use only the approved subcategory to choose the setting. Market references,
-// interview examples and cross-industry inspiration can describe other products.
-function setting({scope,mode}:NamingBrief) {
-  const subject=scope.subcategory.trim();
-  const market=scope.market.trim();
-  const scene=(art:string,open:NamingHero["palette"],cultural:NamingHero["palette"],
-    title:string,emphasis:string,scenario:string,groups:[string,string])=>({
-      hero:{subject,art,palette:mode==="cultural"?cultural:open,title,emphasis,scenario},
-      groups
-    });
-  if(/\b(?:baker(?:y|ies)|bread|pastr(?:y|ies)|baked goods|cakes?|croissants?)\b/i.test(subject))
-    return scene("bakery","forest","clay","What’s in","the bag?",
-      "You bring something warm to the table and a friend asks where you got it. Which name do you say out loud?",["At the counter","On the way home"]);
-  if(/\b(?:furniture|coffee[- ]tables?|architects?|architecture|interiors?|property|real estate|construction|housing)\b/i.test(subject))
-    return scene("property","ink","clay","Who made","this space?",
-      "A guest stops to admire the room. You tell them who brought it together. Which name would they remember tomorrow?",["First impressions","A closer look"]);
-  if(/\b(?:coffee|espresso|latte|cappuccino|cafe)\b|\bcafé(?!\p{L})/iu.test(subject))
-    return scene("coffee","forest","clay","What’s in","your cup?",
-      "You’re texting a friend who’s at the shop. Which coffee would you ask for by name?",["First sip","A second cup"]);
-  if(/\b(?:snacks?|chips|crisps|confectionery|biscuits?|chocolates?|popcorn|peanuts?)\b/i.test(subject))
-    return scene("food","clay","berry","One","more bite?",
-      "The packet is empty before the film starts. A friend heads out for more. What name do you call after them?",["On the shelf","Pass it round"]);
-  if(/\b(?:food|meals?|restaurants?|catering|takeaway|dining|groceries|drinks?|juice|beverages?)\b/i.test(subject))
-    return scene("food","forest","clay","What shall","we order?",
-      "It’s your turn to choose for the group. Say each name as if you were sending a voice note with your pick.",["On the menu","At the table"]);
-  if(/\b(?:fintech|payments?|finance|financial|banking|lending|insurance|accounting|bookkeeping)\b/i.test(subject))
-    return scene("services","ocean","forest","Who do","you trust?",
-      "A business owner asks who you trust with your money. Try each name in a recommendation you’d give in person.",["First meeting","A referral"]);
-  if(/\b(?:software|apps?|ai|productivity|technology|tech|saas|platform|digital tools?)\b/i.test(subject))
-    return scene("tech","ink","ocean","What’s open","on your screen?",
-      "A teammate sees you finish a task early and asks what you used. Which name is easy to say and easy to find?",["First click","Daily use"]);
-  if(/\b(?:fashion|clothing|footwear|apparel|accessories|jewell?ery|shoes?|bags?)\b/i.test(subject))
-    return scene("fashion","plum","berry","Who are","you wearing?",
-      "Someone stops you to ask where you found it. Picture each name on the label as you answer.",["On the label","Out in town"]);
-  if(/\b(?:skin ?care|hair ?care|beauty|cosmetics|makeup|fragrance|perfume)\b/i.test(subject))
-    return scene("skincare","berry","plum","What’s on","your shelf?",
-      "You’re sharing a favourite find with a friend. Which name would they recognise on the shelf later?",["First look","Daily ritual"]);
-  if(/\b(?:travel|tourism|hotels?|hospitality|holidays?|tours?|flights?)\b/i.test(subject))
-    return scene("travel","ocean","clay","Where to","next?",
-      "A friend is planning a trip. Which name would you send them with a note saying you’d book again?",["The invitation","A postcard"]);
-  const services=/\b(?:services?|consulting|legal|agency|logistics|cleaning|education)\b/i.test(subject);
-  return scene(services?"services":"general","forest","clay","What will","they remember?",
-    "Picture someone in "+market+" asking a friend for a recommendation. Say each name out loud. Which one would they remember the next day?",["First impression","Word of mouth"]);
+// Presentation follows the approved Brand DNA. Coffee tables stay furniture.
+function setting(brief:NamingBrief, collections:number) {
+  const direction=directArt(brief, collections);
+  const hero:NamingHero={
+    subject:direction.subject, art:direction.motif, palette:direction.palette,
+    title:direction.title, emphasis:direction.emphasis, scenario:direction.scenario
+  };
+  return {hero, groups:direction.groups, illustration:localIllustration(brief)};
 }
 
 function sources(market:MarketStudy,pool:Pool):NamingSource[] {
@@ -107,15 +74,20 @@ function idea(card:Card):NamingIdea {
 
 // Present only the work that passed all five tests and was published by the
 // engine. Neither provider receipts nor rejected candidates enter this view.
-export function present(run:string,brief:NamingBrief,result:Ready,market:MarketStudy,pool:Pool):NamingRound {
+export function present(run:string,brief:NamingBrief,result:Ready,market:MarketStudy,pool:Pool,illustration?:ApprovedIllustration):NamingRound {
   if(result.status!=="ready"||market.status!=="completed"||![1,2].includes(result.collections.length)||
     result.collections.some(group=>group.length!==5))throw new Error("incomplete_collection");
-  const {hero,groups}=setting(brief);
+  const {hero,groups,illustration:local}=setting(brief, result.collections.length);
+  if(illustration?.source==="directed"&&illustration.plan&&illustration.titleLines){
+    [hero.title,hero.emphasis]=illustration.titleLines;
+    hero.scenario=illustration.plan.customerMoment;
+  }
   return {
     run,mode:brief.mode,scope:brief.scope,preferences:brief.preferences,language:brief.language,evidence:brief.evidence,
     sources:sources(market,pool),ideas:result.collections.flat().map(idea),
     plan:{hero,groups:groups.slice(0,result.collections.length),insight:pool.opening,
-      crossover:"The following ideas are IMPRINT’s reading of the research. Each story imagines how your brand could use a name."},
+      crossover:"The following ideas are IMPRINT’s reading of the research. Each story imagines how your brand could use a name.",
+      illustration:illustration??local},
     saved:[],ratings:{},rejected:[],reasons:{}
   };
 }

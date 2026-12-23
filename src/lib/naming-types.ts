@@ -7,7 +7,7 @@ export type NamingIdea = {
 };
 export type NamingHero = { subject:string; title:string; emphasis:string; scenario:string; art:string; palette:"forest"|"clay"|"plum"|"ocean"|"ink"|"berry" };
 export type NamingSource = { brand:string; sector:string; principle:string; url:string };
-export type NamingPlan = {hero:NamingHero; groups:string[]; insight:string; crossover:string};
+export type NamingPlan = {hero:NamingHero; groups:string[]; insight:string; crossover:string; illustration?:import("./naming-illustration").ApprovedIllustration};
 export type NamingPreferences = {freedom:"close"|"inspired"|"surprise"; styles:string[]; target:"business"|"product"|"service"|"collection"|"unsure"; notes:string};
 export type NamingBrief = {scope:NamingScope;preferences?:NamingPreferences;mode:NamingMode; language:string; evidence:string[]; sources:NamingSource[]};
 export type NamingRound = NamingBrief & {run:string;rejected?:number[];reasons?:Record<string,string>;plan:NamingPlan; ideas:NamingIdea[]; saved:number[]; ratings:Record<string,number>};

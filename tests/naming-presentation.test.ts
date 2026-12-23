@@ -53,7 +53,7 @@ test("Presentation retains the approved brief, collection order, written story a
   assert.deepEqual(r.evidence,b.evidence);
   assert.equal(r.plan.hero.title,"What’s in");
   assert.equal(r.plan.hero.emphasis,"the bag?");
-  assert.equal(r.plan.hero.art,"bakery");
+  assert.equal(r.plan.hero.art,"loaf");
   assert.equal(r.plan.groups.length,2);
   assert.equal(r.ideas.length,10);
   assert.equal(r.ideas[5].name,"Ọ̀nà 5");
@@ -97,11 +97,13 @@ test("Choose the scene from the subcategory, including weak categories, and vary
   assert.equal(hero("Coffee",true).palette,"clay");
   assert.equal(hero("Coffee").emphasis,"your cup?");
   for(const [label,art] of [
-    ["Coffee tables","property"],["Nigerian packaged snacks","food"],["Nigerian SME fintech","services"],
-    ["AI productivity tech","tech"],["Lagos architecture","property"],["Family skincare","skincare"],
-    ["Fashion accessories","fashion"],["Travel","travel"],["Music lessons","general"]
+    ["Coffee tables","object"],["Nigerian packaged snacks","object"],["Nigerian SME fintech","ledger"],
+    ["AI productivity tech","screen"],["Lagos architecture","structure"],["Family skincare","bottle"],
+    ["Fashion accessories","garment"],["Travel","object"],["Music lessons","object"]
   ])assert.equal(hero(label).art,art);
-  assert.match(hero("Music lessons").scenario,/Bristol/);
+  assert.equal(present("run",brief("Family skincare"),ready(),market,pool).plan.illustration?.plan?.subject,"bottle");
+  assert.doesNotMatch(JSON.stringify(present("run",brief("Family skincare"),ready(),market,pool).plan.illustration),/coffee cup|bakery|bread/i);
+  assert.match(hero("Music lessons").scenario,/breakfast|Bristol|recommendation/i);
 });
 
 test("Decline incomplete collections, mismatched critics, unresolved screens and unsupported analogues",()=>{
