@@ -25,9 +25,23 @@ export type Screen = {
 };
 export type Search = (query:string, signal:AbortSignal)=>Promise<SearchResult>;
 export type Rdap = (domain:string, signal:AbortSignal)=>Promise<Registration>;
+type StudyPurpose=Extract<Purpose,"category"|"market"|"analogue">;
+type StudyAccess={readonly purpose:StudyPurpose};
+// A public study is a capability issued here, never a browser-supplied flag.
+// Bind a write to the sanitized successful search, not just a query hash.
+const issued=new WeakMap<StudyAccess,{key:string;value?:string}>();
+function access(purpose:StudyPurpose,key:string,value?:string){
+  const ticket=Object.freeze({purpose});
+  issued.set(ticket,{key,value});
+  return ticket;
+}
+export function publicStudy(ticket:StudyAccess,key:string,value?:string){
+  const item=issued.get(ticket);
+  return item?.key===key&&item.value===value?ticket.purpose:null;
+}
 export type Cache = {
-  get(key:string):Promise<string|null>;
-  set(key:string,value:string,ttlSeconds:number):Promise<void>;
+  get(key:string,ticket?:StudyAccess):Promise<string|null>;
+  set(key:string,value:string,ttlSeconds:number,ticket?:StudyAccess):Promise<void>;
 };
 type Options = {search?:Search; rdap?:Rdap; cache?:Cache; signal?:AbortSignal; now?:()=>number; maxSearches?:number; maxDomains?:number};
 
@@ -276,14 +290,14 @@ export function createResearch(options:Options={}) {
   async function lookup([purpose,query]:[Purpose,string]):Promise<Query>{
     signal.throwIfAborted();
     const key=createHash("sha256").update("imprint-public-study-v1\n"+purpose+"\n"+query).digest("hex");
-    const reusable=cache&&["category","market","analogue"].includes(purpose);
+    const reusable=cache&&(purpose==="category"||purpose==="market"||purpose==="analogue");
     const answer=(status:Status,hits:Hit[]=[],checkedAt=stamp()):Query=>({purpose,query,status,checkedAt,
       results:hits.map(r=>({...r,checkedAt}))});
     if(reusable) {
       try {
-        const data=await cache.get(key);
+        const data=await cache.get(key,access(purpose,key));
         const item:unknown=data && data.length<=24000?JSON.parse(data):null;
-        if(object(item)&&typeof item.checkedAt==="string" && Array.isArray(item.results)&&item.results.length<=4){
+        if(object(item)&&typeof item.checkedAt==="string" && Array.isArray(item.results)&&item.results.length>0&&item.results.length<=4){
           const age=now()-Date.parse(item.checkedAt),hits=cleanHits(item.results);
           if(age>=0&&age<lifetime*1000&&hits.length===item.results.length){
             usage.cached++;
@@ -302,9 +316,9 @@ export function createResearch(options:Options={}) {
       const results=cleanHits(raw.results);
       if(raw.results.length&&!results.length)return answer("failed");
       const checkedAt=stamp();
-      if(reusable){
+      if(reusable&&results.length){
         const value=JSON.stringify({checkedAt,results});
-        if(Buffer.byteLength(value)<=24000)await cache.set(key,value,lifetime).catch(()=>{});
+        if(Buffer.byteLength(value)<=24000)await cache.set(key,value,lifetime,access(purpose,key,value)).catch(()=>{});
       }
       const completed=answer("completed",results,checkedAt);
       if(!reusable&&!results.length&&raw.zeroResults==="exa_receipt")completed.zeroResults="exa_receipt";

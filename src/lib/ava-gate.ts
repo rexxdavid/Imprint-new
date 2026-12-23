@@ -166,10 +166,13 @@ export async function clientBudget(extra = 0) {
     });
     if (!response.ok) return false;
     const { data } = await response.json();
-    const [row] = await sql<{ cents: number }>(`select coalesce(sum(case payload->>'mode'
-      when 'opening' then 6 when 'voice' then 16 else 10 end),0)::int as cents
-      from discovery_assessment_groups where evidence_key like 'ava:v1:receipt:%'
-      and group_no=2 and payload->>'outcome'='reserved'`);
+    const [row] = await sql<{ cents: number }>(`select coalesce(sum(case
+      when evidence_key='naming:v1:studio' then 216
+      when payload->>'mode'='opening' then 6 when payload->>'mode'='voice' then 16 else 10 end),0)::int as cents
+      from discovery_assessment_groups where
+      (evidence_key like 'ava:v1:receipt:%' and group_no=2 and payload->>'outcome'='reserved') or
+      (evidence_key='naming:v1:studio' and group_no=3 and
+        (payload #>> '{pending,lease,until}')::bigint > extract(epoch from now())*1000)`);
     return withinClientLimit(data,(row.cents + extra)/100);
   } catch { return false; }
 }

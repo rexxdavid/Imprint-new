@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readFile } from "node:fs/promises";
 import { createLedger, type LedgerDb } from "../src/lib/naming-engine/ledger";
+import { createResearch, type Search } from "../src/lib/naming-engine/research";
 
 const hit={url:"https://example.com/study",title:"A shelf study",description:"A public market observation"};
 const stamp=new Date().toISOString();
 const value=JSON.stringify({checkedAt:stamp,results:[hit]});
 const key="b".repeat(64);
+const scopeForStudy={subcategory:"packaged snacks",market:"Lagos",price:"affordable",job:"comfort"};
+const sampleSearch:Search=async()=>({status:"completed",results:[hit]});
 
 test("Ledger validates feedback, IDs and public cache envelopes before storage and ignores unknown lessons",async()=>{
   const disabled:LedgerDb={
@@ -23,6 +26,70 @@ test("Ledger validates feedback, IDs and public cache envelopes before storage a
   await assert.rejects(store.cache.set("private keyword",value,1),/invalid_naming_record/);
   await assert.rejects(store.cache.set(key,value.replace("https:","http:"),1),/invalid_naming_record/);
   await assert.rejects(store.cache.set(key,value,0),/invalid_naming_record/);
+  await assert.rejects(store.cache.set(key,value,90,{purpose:"category"}),/invalid_naming_record/);
+  await assert.rejects(store.cache.get(key,{purpose:"market"}),/invalid_naming_record/);
+});
+
+test("Only signed public studies cross sessions. Forgery, copied seals and candidate searches cannot seed them",async()=>{
+  type Row={owner:string;id:string;payload:{value:string;seal:string;expires:string}};
+  const rows:Row[]=[];
+  const adapter:LedgerDb={
+    sql:async<T>(query:string,args:unknown[]=[])=>{
+      const [owner,id,param]=args;
+      if(query.startsWith("select session_id as owner")){
+        return rows.filter(r=>r.id===id&&(r.owner===owner||param===true)) as T[];
+      }
+      if(query.startsWith("insert into discovery_assessment_groups")){
+        rows.push({owner:String(owner),id:String(id),payload:JSON.parse(String(param))});
+      }else assert.match(query,/^delete from discovery_assessment_groups where session_id=/);
+      return [];
+    },
+    transaction:async()=>{throw Error("Unexpected transaction")},
+  };
+  const a=createLedger("private-owner-a",adapter).cache,b=createLedger("private-owner-b",adapter).cache;
+  const study=createResearch({cache:a,search:sampleSearch});
+  const original=await study.market({...scopeForStudy,...{feedback:["hidden rating"],prior:["Secret Name"]}});
+  await study.screen(scopeForStudy,["Secret Name"]);
+  assert.equal(rows.length,4);
+  assert.ok(rows.every(r=>/^naming:engine:v1:study:v2:(category|market|analogue):[a-f0-9]{64}$/.test(r.id)));
+  assert.doesNotMatch(JSON.stringify(rows),/hidden rating|secret name|packaged snacks|lagos/i);
+  const peer=createResearch({cache:b});
+  const fetched=await peer.market(scopeForStudy);
+  assert.equal(fetched.status,"completed");
+  assert.equal(peer.usage.cached,4);
+  assert.ok(fetched.queries.every(q=>q.checkedAt.endsWith("T00:00:00.000Z")&&q.results[0].checkedAt===q.checkedAt));
+  assert.deepEqual(fetched.competitors,original.competitors);
+  assert.doesNotMatch(JSON.stringify(fetched),/private-owner-|seal|expires/);
+  const [check]=await peer.screen(scopeForStudy,["Secret Name"]);
+  assert.equal(check.status,"unavailable");
+  assert.equal(peer.usage.cached,4);
+
+  // The backing table is not itself a trust boundary.
+  const clean=JSON.stringify(rows);
+  for(const edit of [
+    (r:Row)=>{r.payload.value=r.payload.value.replace("shelf","forged")},
+    (r:Row)=>{r.owner="private-owner-b"},
+    (r:Row)=>{r.payload.seal="0".repeat(64)},
+    (r:Row)=>{r.payload.expires=new Date(Date.now()+20000).toISOString()},
+    (r:Row)=>{r.payload.value="invalid JSON"},
+    (r:Row)=>{r.payload={...r.payload,seal:""}},
+  ]){
+    rows.splice(0,rows.length,...JSON.parse(clean));
+    rows.forEach(edit);
+    const unusable=createResearch({cache:b});
+    assert.equal((await unusable.market(scopeForStudy)).status,"unavailable");
+    assert.equal(unusable.usage.cached,0);
+  }
+  rows.splice(0);
+  for(const entry of [
+    {...hit,url:"https://example.com/study?tracking=private"},
+    {...hit,title:"Client feedback"}, {...hit,description:"Person@example.com"},
+    {...hit,description:"Call 08012345678"}, {...hit,title:"Candidate check"},
+  ]){
+    const study=createResearch({cache:a,search:async()=>({status:"completed",results:[entry]})});
+    assert.equal((await study.market(scopeForStudy)).status,"completed");
+  }
+  assert.equal(rows.length,0);
 });
 
 test("016 ledger isolates run events and market cache, serialises aliases, expires hits and erases with its owner",async t=>{
@@ -100,7 +167,17 @@ test("016 ledger isolates run events and market cache, serialises aliases, expir
   assert.equal(await b.cache.get(key),null);
   await adapter.sql("update discovery_assessment_groups set payload=payload||jsonb_build_object('expires',now()-interval '1 second') where evidence_key like 'naming:engine:v1:cache:%'");
   assert.equal(await a.cache.get(key),null);
+  const aStudy=createResearch({cache:a.cache,search:sampleSearch});
+  await aStudy.market(scopeForStudy);
+  await aStudy.screen(scopeForStudy,["Dandelion"]);
+  const bStudy=createResearch({cache:b.cache});
+  assert.equal((await bStudy.market(scopeForStudy)).status,"completed");
+  assert.equal(bStudy.usage.cached,4);
+  const owners=await adapter.sql<{session_id:string}>("select session_id from discovery_assessment_groups where evidence_key like 'naming:engine:v1:study:v2:%'");
+  assert.deepEqual(owners.map(r=>r.session_id),["alpha","alpha","alpha","alpha"]);
   await adapter.sql("delete from sessions where id='alpha'");
   assert.deepEqual(await adapter.sql("select 1 from discovery_assessment_groups where session_id='alpha'"),[]);
+  assert.equal((await bStudy.market(scopeForStudy)).status,"unavailable");
+  assert.equal(bStudy.usage.cached,4);
   assert.deepEqual(await b.available(["Sibi","Sea Gate"]),[true,false]);
 });
