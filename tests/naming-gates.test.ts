@@ -1,0 +1,110 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {gateNames,identity,isGenericName,near,sound} from "../src/lib/naming-engine/gates";
+import {failureLessons,lessonsFor,selectTechniques,techniques,validTerritories} from "../src/lib/naming-engine/techniques";
+
+const base={history:[],competitors:[]};
+
+// Fixed control cases, not a quality score or a simulation of paying customers.
+test("Retrieve the four weak category lessons and reject old lab winners and failures",()=>{
+  const cases=[
+    ["Nigerian packaged snacks","11J","Pass Am","Gisties"],
+    ["Nigerian SME fintech","11C","Tillmark","Setlo"],
+    ["AI productivity tech","11E","Alltold","Pencilmark"],
+    ["Lagos architecture and interiors","11K","Studio Olne","Long Noon"],
+  ];
+  const routes=new Set<string>();
+  for(const [offer,id,first,second] of cases) {
+    const lessons=lessonsFor(offer);
+    assert.deepEqual(lessons.map(l=>l.id),[id]);
+    assert.ok(lessons[0].trap.length>75);
+    const territoryIds=selectTechniques(offer,false).map(t=>t.id);
+    assert.ok(validTerritories(territoryIds,false));
+    routes.add(territoryIds.join());
+    const controls=gateNames([first,second],base);
+    assert.ok(controls[1].reasons.includes("research_reuse"));
+    assert.ok(controls[0].reasons.includes("research_reuse"));
+  }
+  assert.equal(routes.size,4);
+  assert.equal(new Set(failureLessons.map(l=>l.id)).size,5);
+  assert.deepEqual(lessonsFor("Restaurant on the high street"),[]);
+  assert.equal(lessonsFor("Food delivery platform")[0].id,"09");
+  const repeats=["In the Meantime","Have You Eaten?","Half-Turn","Úndated","The Orange Room",
+    "Ṣíbí","Same Again","Satinwood","Bellycall","LEGO"];
+  assert.ok(gateNames(repeats,base).every(r=>r.reasons.includes("research_reuse")));
+});
+
+test("All 45 working techniques keep their handover numbering and require permission for cultural routes",()=>{
+  assert.equal(techniques.length,45);
+  assert.equal(new Set(techniques.map(t=>t.id)).size,45);
+  assert.equal(techniques[9].label,"Indigenous language");
+  assert.equal(techniques[44].label,"Unexpected combinations");
+  for(const count of [4,5,6]) {
+    const open=selectTechniques("Everyday instant coffee in Lagos",false,count);
+    assert.equal(open.length,count);
+    assert.ok(validTerritories(open.map(t=>t.id),false));
+    assert.ok(open.every(t=>!t.requiresCulture));
+    const chosen=selectTechniques("Everyday instant coffee in Lagos",true,count).map(t=>t.id);
+    assert.ok(validTerritories(chosen,true));
+    assert.ok(!validTerritories(chosen,false));
+  }
+  assert.throws(()=>selectTechniques("snacks",false,7),RangeError);
+  assert.ok(!validTerritories(["t29","t35","bad","t36"],true));
+  assert.ok(!validTerritories(["t29","t29","t30","t31"],true));
+  assert.ok(!validTerritories(["t29","t30","t31"],true));
+});
+
+test("Ban generic AI filler and slogans without discarding words just for their ending",()=>{
+  for(const n of ["The Top Daily","Smart Harvest","Nexa","Lumina","NovaPay","Quantum"])
+    assert.ok(isGenericName(n));
+  for(const n of ["Family","Amplify","Monogram","Sparkle"])assert.ok(!isGenericName(n));
+  for(const n of ["Have You Eaten","In the Meantime","Order Now","Feel the Difference","Ready?"])
+    assert.ok(gateNames([n],base)[0].reasons.includes("campaign_phrase"));
+  const [hard,soft]=gateNames(["Wzqrt","Amplify"],base);
+  assert.ok(hard.reasons.includes("opaque_cluster"));
+  assert.ok(soft.warnings.includes("check_formulaic_ending")&&!soft.reasons.length);
+});
+
+test("Block word-level exclusions, spelling, sound, transpositions and historical variants",()=>{
+  assert.equal(identity("Àbù-já"),"abuja");
+  assert.equal(sound("phooka"),sound("fuka"));
+  assert.ok(near("clearpath","claerpath"));
+  assert.ok(!near("pan","tan"));
+  const results=gateNames(["Sun-Room","Kudá","PalmPya","Fuka","Rail Post","Office","Under Cover","UndercoveR"],{
+    history:["Sun Room","Rale Post"],competitors:["Kuda","PalmPay","Phooka"],avoid:["post","ice"],
+  });
+  assert.ok(results[0].reasons.includes("history_exact"));
+  assert.ok(results[1].reasons.includes("competitor_exact"));
+  assert.ok(results[2].reasons.includes("competitor_spelling"));
+  assert.ok(results[3].reasons.includes("competitor_sound"));
+  assert.ok(results[4].reasons.includes("owner_exclusion"));
+  assert.ok(!results[5].reasons.length);
+  assert.ok(!results[6].reasons.length);
+  assert.ok(results[7].reasons.includes("batch_exact"));
+});
+
+test("Preserve display accents and scripts, flag a broken spelling lock and never infer language from a market",()=>{
+  const opts={...base,language:"Yorùbá",marksRequired:true,lockedSpellings:["Ọ̀nà"]};
+  const decomposed="Ọ̀nà".normalize("NFD");
+  const correct=gateNames([decomposed],opts)[0];
+  assert.equal(correct.name,decomposed);
+  assert.deepEqual(correct.reasons,[]);
+  assert.ok(correct.warnings.includes("native_review"));
+  for(const name of ["Ona","Ona House","Ọ́ná","Ọ́ná House"])
+    assert.ok(gateNames([name],opts)[0].reasons.includes("changed_spelling"));
+  assert.ok(gateNames(["Ona"],opts)[0].reasons.includes("missing_marks"));
+  assert.ok(gateNames(["Ona"],{...base,marksRequired:true})[0].reasons.includes("unconfirmed_language"));
+  assert.equal(gateNames(["花園"],{...base,language:"Japanese"})[0].name,"花園");
+  assert.equal(gateNames(["花園"],{...base,language:"Japanese"})[0].reasons.length,0);
+});
+
+test("Cap repeated stems and suffixes against survivors, with a fresh calculation after pruning",()=>{
+  const others=["Roof","Forest","Red Door","Elm","Sunday","Hearth","Rudder","Grain"];
+  for(const cluster of [["PayClover","PayDome","PayWest","PayRocket"],["SkyPay","AmberPay","GridPay","SunPay"]]) {
+    const verdicts=gateNames([...cluster,...others],base);
+    const passed=verdicts.filter(r=>!r.reasons.length);
+    assert.ok(verdicts.some(r=>r.reasons.includes("repeated_stem_or_suffix")));
+    assert.ok(passed.filter(r=>cluster.includes(r.name)).length/passed.length<=.3);
+    assert.ok(passed.length>=8);
+  }
+});
