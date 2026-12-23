@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {add,approval,fixture,founders} from "./naming-fixtures";
 import {digest,fromReport} from "../src/lib/naming-engine/brief";
-import {runNaming,type RunContext} from "../src/lib/naming-engine/run";
+import {createBudget} from "../src/lib/naming-engine/budget";
+import {caps,runNaming,type RunContext} from "../src/lib/naming-engine/run";
 import {failureLessons} from "../src/lib/naming-engine/techniques";
 import {type Job} from "../src/lib/naming-engine/editor";
 import {type Ledger} from "../src/lib/naming-engine/ledger";
@@ -197,6 +198,98 @@ test("Owner competitor sentences are split before gates, and only Direct competi
       if(veto)assert.ok(!queries.some(q=>q.startsWith('"'+name+'" ')));
     }
   }
+});
+
+function quotedName(query:string){
+  const match=query.match(/^"([^"]+)"/);
+  return match?.[1]??"";
+}
+test("Batch screening continues through the same generated pool only when the first 12 yield fewer than five survivors",async()=>{
+  const screened:string[]=[];
+  const short=replay();
+  short.ctx.search=async q=>{
+    short.queries.push(q);
+    if(q.startsWith('"')){
+      const name=quotedName(q);
+      if(!screened.includes(name))screened.push(name);
+      if(screened.indexOf(name)<8)return {status:"completed",results:[{title:name,url:"https://example.com/"+encodeURIComponent(name),description:name+" "+short.brief.publicScope.subcategory}]};
+      return {status:"completed",results:[]};
+    }
+    return {status:"completed",results:[{title:"Amber Field",url:"https://example.com/evidence-"+short.queries.length,description:"A sourcing example."}]};
+  };
+  const model=short.ctx.model;
+  short.ctx.model=async(job,signal)=>{
+    if(job.role!=="director")return model(job,signal);
+    const rows=(job.data as {names:{name:string}[]}).names;
+    return {costUSD:.01,value:{reviews:rows.map(({name})=>({name,scores:[9,8,9,8,8],read:"A light sound",
+      sentence:"I asked for "+name+" today.",tradeoff:"Check how listeners spell it."}))}};
+  };
+  const held=await runNaming(short.ctx);
+  assert.ok(screened.length>12, "expected remaining eligible names to be screened");
+  assert.ok(screened.length<=caps.screened);
+  assert.ok(short.queries.filter(q=>q.startsWith('"')).length>48);
+  assert.equal(held.status,"ready");
+  assert.ok(held.collections.flat().some(card=>screened.indexOf(card.name)>=12));
+
+  const enough=replay();
+  const enoughOut=await runNaming(enough.ctx);
+  assert.equal(enoughOut.status,"ready");
+  assert.equal(enoughOut.stats.screened,12);
+  assert.equal(enoughOut.stats.searches,52);
+  assert.equal(enoughOut.stats.domains,48);
+});
+
+test("A naming run that screens extra names still reserves no more than $2.16 and keeps Lumel off the editor list",async()=>{
+  const budget=createBudget(async()=>{throw Error("unexpected transport")});
+  const live=replay();
+  live.ctx.reserve=budget.reserve;
+  const screened:string[]=[];
+  live.ctx.search=async q=>{
+    live.queries.push(q);
+    if(q.startsWith('"')){
+      const name=quotedName(q);
+      if(!screened.includes(name))screened.push(name);
+      if(screened.indexOf(name)<12)return {status:"completed",results:[{title:name,url:"https://example.com/"+encodeURIComponent(name),description:name+" conflict"}]};
+      return {status:"completed",results:[]};
+    }
+    return {status:"completed",results:[{title:"Amber Field",url:"https://example.com/evidence-"+live.queries.length,description:"A sourcing example."}]};
+  };
+  const result=await runNaming(live.ctx);
+  assert.equal(budget.usage.reservedCents<=caps.reservationCents,true);
+  assert.equal(caps.modelCents+52*3,216);
+  assert.ok(result.stats.screened>=12);
+  assert.ok(["ready","held"].includes(result.status));
+
+  const lumel=replay();
+  const lumelNames=["Lumel","Porcelain Fold","Satin Current","Quiet Margin","Ease Note",
+    ...samples.filter(n=>!["Lumel","Porcelain Fold","Satin Current","Quiet Margin","Ease Note","Basket","Undated","Ticket","Studio Olne"].includes(n))].slice(0,25);
+  const model=lumel.ctx.model;
+  lumel.ctx.model=async(job,signal)=>{
+    if(job.role==="generator")return {costUSD:.02,value:{
+      opening:"Look for a buying ritual.",analogues:[{source:2,interpretation:"A moment of relief."},{source:3,interpretation:"A practical gesture."}],
+      buckets:["t27","t29","t31","t38","t40"].map((id,j)=>({id,candidates:Array.from({length:5},(_,k)=>
+        ({name:lumelNames[j+k*5],hook:"GENERATOR_PRIVATE_HOOK"}))}))}};
+    return model(job,signal);
+  };
+  lumel.ctx.search=async q=>{
+    lumel.queries.push(q);
+    if(q.startsWith('"Lumel"'))return {status:"completed",results:[
+      {title:"LUMEL CONCEPT Nigeria company profile",url:"https://example.com/lumel-concept",description:"Lumel company profile"},
+      {title:"Lumel Studios & Gather Café",url:"https://example.com/lumel-cafe",description:"Lumel Studios and Gather Café"},
+      {title:"Lumel – Reservas y Gestión para Restaurantes",url:"https://example.com/lumel-reservas",description:"Reservas y Gestión para Restaurantes"},
+    ]};
+    if(q.startsWith('"'))return {status:"completed",results:[]};
+    return {status:"completed",results:[{title:"Amber Field",url:"https://example.com/evidence-"+lumel.queries.length,description:"A sourcing example."}]};
+  };
+  const lumelOut=await runNaming(lumel.ctx);
+  const preliminary=lumel.events.filter(e=>e.stage==="preliminary").flatMap(e=>(e.payload as {checks:{row:{name:string;conflict:string};disposition:string}[]}).checks);
+  const lumelRow=preliminary.find(c=>c.row.name==="Lumel");
+  assert.ok(lumelRow);
+  assert.ok(["same_category","adjacent","unknown"].includes(lumelRow.row.conflict));
+  assert.notEqual(lumelRow.disposition,"editor");
+  if(lumelOut.status==="ready")assert.ok(lumelOut.collections.flat().every(card=>card.name!=="Lumel"));
+  const directorJob=lumel.jobs.find(j=>j.role==="director");
+  if(directorJob)assert.ok(!(directorJob.data as {names:{name:string}[]}).names.some(n=>n.name==="Lumel"));
 });
 
 test("A confirmed language travels with the read-only history check and with publication",async()=>{

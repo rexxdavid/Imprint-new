@@ -19,9 +19,9 @@ export function createBudget(send:typeof fetch=fetch){
   let pending=0,overrun=false;
   const reserve:RunContext["reserve"]=async(kind,units)=>{
     if(overrun||typeof window!=="undefined")return false;
-    if(kind==="model"&&units===10&&counts.model<caps.models&&(counts.model+1)*10<=caps.modelCents){
+    if(kind==="model"&&units===10&&counts.model<caps.models&&(counts.model+1)*10<=caps.modelCents&&totals.reservedCents+10<=caps.reservationCents){
       counts.model++;available.model++;totals.reservedCents+=10;
-    }else if(kind==="search"&&units===1&&counts.search<caps.searches){
+    }else if(kind==="search"&&units===1&&counts.search<caps.searches&&totals.reservedCents+3<=caps.reservationCents){
       counts.search++;pending++;totals.reservedCents+=3;
     }else if(kind==="domain"&&units===1&&counts.domain<caps.domains){
       counts.domain++;

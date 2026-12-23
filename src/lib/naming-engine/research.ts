@@ -173,6 +173,24 @@ const sectors=[
   "education","toys","healthcare","hotels","hospitality","property","construction","architecture","interiors",
   "marketing","software","productivity","technology","telecom","energy","automotive","furniture","design",
 ];
+// Dedicated checkConflict vocabulary. marketQueries continues to use sectors
+// only, so analogue selection stays unchanged. same_category and adjacent
+// checks still run first and cannot be overridden by these terms.
+const unrelatedContexts=[
+  "clothing","apparel","shirt","shirts","top","tops","short","shorts","dress","dresses","shoes","shoe",
+  "handbag","handbags","purse","purses","bag","bags","accessories","accessory",
+  "cosmetics","cosmetic","nail","nails","polish","makeup","lipstick",
+  "publishing","publisher","press","book","books","author","authors","magazine","magazines",
+  "newsletter","newsletters","podcast","podcasts","youtube","blog","blogs","archive","colonist",
+  "electronics","smartphone","smartphones","phone","phones","pixel","iphone","case","cases",
+  "laptop","laptops","software","hardware","automation","semiconductor","semiconductors",
+  "maritime","vessel","vessels","ship","ships","sailing","boat","boats","yacht","yachts",
+  "aviation","airline","airlines",
+  "furniture","ceramic","ceramics","pottery","porcelain","sculpture","sculptures","gallery","galleries","museum","museums",
+  "gaming","game","games","film","films","movie","movies","cinema","album","albums","song","songs","audiomack",
+  "legal","law","lawyer","attorney","accounting","insurance","medical","clinic","clinics",
+  "hospital","hospitals","university","universities","school","schools",
+];
 function marketQueries(scope:ResearchScope):[Purpose,string][] {
   const {subcategory,market,price,job}=scope;
   const exclude=subcategory+" "+(scope.industry??"");
@@ -261,7 +279,7 @@ function checkConflict(scope:ResearchScope,name:string,checks:Query[]):Screen["c
     if(phrase(context,scope.subcategory) || (words.length&&words.every(w=>phrase(context,w))))return "same_category";
     if(definition(scope,name,hit))continue;
     if([...broad,...words].some(w=>phrase(context,w))) adjacent=true;
-    else if(q.purpose!=="meaning"&&!sectors.some(word=>phrase(context,word)))unknownContext=true;
+    else if(q.purpose!=="meaning"&&![...sectors,...unrelatedContexts].some(word=>phrase(context,word)))unknownContext=true;
     if(q.purpose!=="meaning")match=true;
   }
   if(combined(checks)!=="completed")return "unknown";
@@ -284,7 +302,7 @@ const lifetime=10*86400;
 export function createResearch(options:Options={}) {
   const now=options.now??Date.now,signal=options.signal??new AbortController().signal;
   const usage={searches:0,domains:0,cached:0};
-  const max=allowance(options.maxSearches,52),maxDomains=allowance(options.maxDomains,48);
+  const max=allowance(options.maxSearches,100),maxDomains=allowance(options.maxDomains,96);
   const stamp=()=>new Date(now()).toISOString();
   const cache=options.cache;
   async function lookup([purpose,query]:[Purpose,string]):Promise<Query>{
