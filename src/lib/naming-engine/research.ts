@@ -2,6 +2,7 @@
 // ai.server.ts. Only explicitly approved public keywords and candidate names
 // belong here. Never turn the interview, founder story or a supplied URL into
 // a search. Snippets are untrusted observations, never evidence of word origin.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 
 export type ResearchScope = {
@@ -100,27 +101,58 @@ export async function readJson(res:Response) {
 }
 
 // https://docs.firecrawl.dev/api-reference/endpoint/search
+export const firecrawlEndpoint="https://api.firecrawl.dev/v2/search";
+// Budget uses this to count one reserved query per search, including 429 retries.
+export const firecrawlAttempt=new AsyncLocalStorage<{started:boolean}>();
+function pause(ms:number,signal:AbortSignal){
+  signal.throwIfAborted();
+  return new Promise<void>((resolve,reject)=>{
+    const timer=setTimeout(resolve,ms);
+    signal.addEventListener("abort",()=>{clearTimeout(timer);reject(signal.reason??new DOMException("Aborted","AbortError"));},{once:true});
+  });
+}
 export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch):Search {
   let blockedUntil=0;
+  const token=key?.trim();
   return async(query,signal)=>{
-    if(!key?.trim()||Date.now()<blockedUntil) return {status:"unavailable",results:[]};
-    try {
-      const res=await send("https://api.firecrawl.dev/v2/search",{
-        method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},
-        body:JSON.stringify({query,limit:4,sources:["web"]}),redirect:"error",cache:"no-store",
-        signal:AbortSignal.any([signal,AbortSignal.timeout(9000)]),
-      });
-      if(!res.ok) {
-        if([401,402,403,429].includes(res.status))blockedUntil=Date.now()+60000;
-        await res.body?.cancel();throw Error("search_failed");
+    if(!token||Date.now()<blockedUntil) return {status:"unavailable",results:[]};
+    return firecrawlAttempt.run({started:false},async()=>{
+      for(let attempt=0;attempt<3;attempt++){
+        try {
+          const res=await send(firecrawlEndpoint,{
+            method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+            body:JSON.stringify({query,limit:4,sources:["web"]}),redirect:"error",cache:"no-store",
+            signal:AbortSignal.any([signal,AbortSignal.timeout(9000)]),
+          });
+          if(res.status===429){
+            await res.body?.cancel();
+            if(attempt<2){
+              const retryAfter=Number(res.headers.get("retry-after"));
+              const wait=res.headers.has("retry-after")&&Number.isFinite(retryAfter)&&retryAfter>=0
+                ?Math.min(retryAfter*1000,1500):200*(attempt+1);
+              await pause(wait,signal);
+              continue;
+            }
+            return {status:"failed",results:[]};
+          }
+          if(!res.ok) {
+            if([401,402,403].includes(res.status))blockedUntil=Date.now()+60000;
+            await res.body?.cancel();
+            return {status:"failed",results:[]};
+          }
+          const data=await readJson(res);
+          const rows=object(data.data)?data.data.web:data.data;
+          if(data.success!==true || !Array.isArray(rows)) return {status:"failed",results:[]};
+          const results=cleanHits(rows);
+          if(rows.length&&!results.length) return {status:"failed",results:[]};
+          return {status:"completed",results};
+        } catch {
+          if(signal.aborted) return {status:"failed",results:[]};
+          return {status:"failed",results:[]};
+        }
       }
-      const data=await readJson(res);
-      const rows=object(data.data)?data.data.web:data.data;
-      if(data.success!==true || !Array.isArray(rows)) throw Error("search_failed");
-      const results=cleanHits(rows);
-      if(rows.length&&!results.length) throw Error("search_failed");
-      return {status:"completed",results};
-    } catch {return {status:"failed",results:[]};}
+      return {status:"failed",results:[]};
+    });
   };
 }
 

@@ -10,7 +10,7 @@ import {createBudget} from "./naming-engine/budget";
 import {createLedger} from "./naming-engine/ledger";
 import {namingModel} from "./naming-engine/model";
 import {routerSearch} from "./naming-engine/router-search";
-import {registryRdap,type MarketStudy} from "./naming-engine/research";
+import {firecrawlSearch,registryRdap,type MarketStudy,type Search} from "./naming-engine/research";
 import {runNaming} from "./naming-engine/run";
 import {present} from "./naming-presentation";
 import {withScene} from "./naming-scene";
@@ -19,6 +19,11 @@ import { changeNaming, fresh, namingInputs, NamingProblem, project, requireNamin
 import type { NamingAction, NamingRound } from "./naming-types";
 
 type Body=NamingAction & {revision:number};
+export function namingSearch(budget:ReturnType<typeof createBudget>,key:string|undefined):Search{
+  const firecrawlKey=process.env.FIRECRAWL_API_KEY?.trim();
+  if(firecrawlKey)return firecrawlSearch(firecrawlKey,budget.searchSend);
+  return routerSearch({key,approvedExa:true,reserve:budget.approveSearch,send:budget.searchSend});
+}
 const key="naming:v1:studio";
 const perDay=86_400_000;
 const read=async(id:string,lock=false)=>{
@@ -176,7 +181,7 @@ async function perform(token:string,id:string,job:Work) {
       read:()=>checking??=check().finally(()=>{checking=undefined}),
       reserve:budget.reserve,
       model:withScene(job.brief,namingModel({key:provider,send:budget.modelSend}),art=>{illustration=art}),
-      search:routerSearch({key:provider,approvedExa:true,reserve:budget.approveSearch,send:budget.searchSend}),
+      search:namingSearch(budget,provider),
       rdap:process.env.IMPRINT_ACCEPTANCE_SYNTHETIC==="1"?async()=>({status:"unknown" as const,url:null}):registryRdap(),
       ledger:{...ledger,
         async event(r,stage,payload){

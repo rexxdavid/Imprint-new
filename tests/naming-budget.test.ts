@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createBudget } from "../src/lib/naming-engine/budget";
 import { namingModel } from "../src/lib/naming-engine/model";
+import { firecrawlSearch } from "../src/lib/naming-engine/research";
 import { routerSearch } from "../src/lib/naming-engine/router-search";
 
 const url="https://openrouter.ai/api/v1/chat/completions";
@@ -132,4 +133,23 @@ test("Provider overrun remains visible and locks further dispatch, including alr
   assert.equal(b.usage.reservedCents,13);
   assert.equal(await b.reserve("model",10),false);
   await assert.rejects(b.modelSend(url,post),/spend_limit/);
+});
+
+test("Firecrawl searchSend accepts the Firecrawl URL after a search reservation and counts the query",async()=>{
+  const firecrawl="https://api.firecrawl.dev/v2/search";
+  const b=createBudget(async(input,init)=>{
+    assert.equal(String(input),firecrawl);
+    assert.equal(init?.method,"POST");
+    return Response.json({success:true,data:{web:[{url:"https://example.com/quay",title:"Quay",description:"Snack stall."}]}});
+  });
+  await assert.rejects(b.searchSend(firecrawl,post),/spend_limit/);
+  assert.ok(await b.reserve("search",1));
+  const search=firecrawlSearch("fixture-only",b.searchSend);
+  assert.deepEqual(await search("packaged snacks",new AbortController().signal),{
+    status:"completed",results:[{url:"https://example.com/quay",title:"Quay",description:"Snack stall."}],
+  });
+  assert.equal(b.usage.queries,1);
+  assert.equal(b.usage.unverified,0);
+  assert.equal(b.usage.searchUSD,0);
+  await assert.rejects(b.searchSend(url,post),/spend_limit/);
 });

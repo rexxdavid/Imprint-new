@@ -257,11 +257,12 @@ test("Firecrawl port sends the intended v2 web search only, protects credentials
   assert.equal(calls,1);
   assert.deepEqual(output,{status:"completed",results:[site("Quay")]});
   for(const response of [
-    Response.json({success:false,data:{web:[]}}),
-    Response.json({success:true,data:{web:[{url:"https://127.0.0.1/admin",title:"bad"}]}}),
-    Response.json({success:true,data:{web:[]}}, {status:429}),new Response("x".repeat(270000)),
+    ()=>Response.json({success:false,data:{web:[]}}),
+    ()=>Response.json({success:true,data:{web:[{url:"https://127.0.0.1/admin",title:"bad"}]}}),
+    ()=>Response.json({success:true,data:{web:[]}}, {status:429,headers:{"retry-after":"0"}}),
+    ()=>new Response("x".repeat(270000)),
   ]){
-    assert.deepEqual(await firecrawlSearch("fixture-only",async()=>response)("phrase",signal),{status:"failed",results:[]});
+    assert.deepEqual(await firecrawlSearch("fixture-only",async()=>response())("phrase",signal),{status:"failed",results:[]});
   }
 });
 
@@ -292,12 +293,24 @@ test("RDAP follows a pinned IANA service only. Invalid 404, wrong domain, and re
 
 test("A rate limit closes the provider circuit. Query credentials cannot appear as sources. Unicode display names stay intact",async()=>{
   let network=0;
-  const search=firecrawlSearch("fixture-only",async()=>{
-    network++;return Response.json({success:false},{status:429});
+  const limited=firecrawlSearch("fixture-only",async()=>{
+    network++;return Response.json({success:false},{status:429,headers:{"retry-after":"0"}});
   });
-  assert.equal((await search("study",signal)).status,"failed");
-  assert.equal((await search("again",signal)).status,"unavailable");
-  assert.equal(network,1);
+  assert.equal((await limited("study",signal)).status,"failed");
+  assert.equal(network,3);
+  assert.equal((await limited("again",signal)).status,"failed");
+  assert.equal(network,6);
+  const denied=firecrawlSearch("fixture-only",async()=>{
+    network++;return Response.json({success:false},{status:401});
+  });
+  assert.equal((await denied("study",signal)).status,"failed");
+  assert.equal((await denied("again",signal)).status,"unavailable");
+  const leaked=firecrawlSearch("fixture-secret-key",async()=>{
+    throw Error("Authorization Bearer fixture-secret-key failed");
+  });
+  const failed=await leaked("study",signal);
+  assert.equal(failed.status,"failed");
+  assert.ok(!JSON.stringify(failed).includes("fixture-secret-key"));
   const service=createResearch({search:async()=>({status:"completed",results:[site("Leak","", "a?token=hidden")]}),
     rdap:async()=>{throw Error("unexpected DNS query");}});
   const [screen]=await service.screen(publicScope,["朝日"]);
