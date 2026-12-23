@@ -1,9 +1,54 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {gateNames,identity,isGenericName,near,sound} from "../src/lib/naming-engine/gates";
+import {gateNames,identity,isGenericName,near,ownerRivals,sound} from "../src/lib/naming-engine/gates";
 import {failureLessons,lessonsFor,selectTechniques,techniques,validTerritories} from "../src/lib/naming-engine/techniques";
 
 const base={history:[],competitors:[]};
+
+test("Compare proposals to each owner-named competitor, including spoken respellings",()=>{
+  const competitors=ownerRivals([
+    "In Lagos, we compete with Kuda, PalmPay and OPay.",
+    "People also buy from Phooka when we're closed.",
+    "Our closest competitor is Blue Bottle Coffee in London.",
+  ]);
+  assert.deepEqual(competitors,["Kuda","PalmPay","OPay","Phooka","Blue Bottle Coffee"]);
+  const verdicts=gateNames(["Kudá","PalmPya","opay","Fuka","Blue-Bottle Coffee","Bottle"],{...base,competitors});
+  assert.deepEqual(verdicts.map(r=>r.reasons.filter(tag=>tag.startsWith("competitor_"))),[
+    ["competitor_exact"],["competitor_spelling"],["competitor_exact"],["competitor_sound"],["competitor_exact"],[],
+  ]);
+});
+
+test("Preserve quoted phrases, apostrophes, letter case, marks and multiword names in owner lists",()=>{
+  const quotes=[
+    "Competitors: iPay / 9mobile; eBay | Konga\n• Jumia",
+    "Our alternatives include ‘Kọ́lá’s Kitchen’, “Marks and Spencer” and 'Bird & Rye'.",
+    'They buy from "House of Tara" or United Bank for Africa.',
+    "We’re mainly up against Mama's Pride and Éclat & Co.",
+    "opay, palmpay and first bank",
+    "IPAY, konga, Eclat & Co",
+  ];
+  assert.deepEqual(ownerRivals(quotes),["iPay","9mobile","eBay","Konga","Jumia",
+    "Kọ́lá’s Kitchen","Marks and Spencer","Bird & Rye","House of Tara","United Bank for Africa",
+    "Mama's Pride","Éclat & Co","opay","palmpay","first bank"]);
+  assert.deepEqual(ownerRivals([
+    "The competitors I know are Jumia, Kuda & Moniepoint.",
+    "We are similar to PalmPay & OPay.",
+    "Two competitors are ‘Blue & Green’ and Edison & Co.",
+  ]),["Jumia","Kuda","Moniepoint","PalmPay","OPay","Blue & Green","Edison & Co"]);
+});
+
+test("Generic interview replies, locations and sentence fragments are not rival names",()=>{
+  const competitors=ownerRivals([
+    "I don’t know. There’s no one in particular.", "No direct competitors right now.",
+    "They buy from the shop down the road or local supermarkets.",
+    "We compete with local shops, banks and other vendors in Lagos.",
+    "Our competitors are the big chains. Maybe a nearby bakery.",
+    "None", "I don't know of any", "‘the shop down the road’", "In Lagos, we compete with Jumia.",
+  ]);
+  assert.deepEqual(competitors,["Jumia"]);
+  assert.ok(gateNames(["Shop","People","Lagos","Bank","Direct"],{...base,competitors})
+    .every(r=>!r.reasons.some(tag=>tag.startsWith("competitor_"))));
+});
 
 // Fixed control cases, not a quality score or a simulation of paying customers.
 test("Retrieve the four weak category lessons and reject old lab winners and failures",()=>{

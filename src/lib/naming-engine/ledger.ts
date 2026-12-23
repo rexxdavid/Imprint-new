@@ -11,7 +11,8 @@ type Choice="rate"|"reject"|"save"|"unsave"|"finalist";
 export type Ledger = {
   start(run:string,brief:unknown):Promise<void>;
   lessons(ids:string[]):Promise<{id:string;category:string;trap:string}[]>;
-  reserve(names:string[]):Promise<boolean[]>;
+  available(names:string[],language?:string):Promise<boolean[]>;
+  publish(run:string,names:string[],language?:string):Promise<boolean>;
   event(run:string,stage:string,payload:unknown):Promise<void>;
   decision(run:string,name:string,kind:Choice,rating?:number,reason?:string):Promise<void>;
   cache:Cache;
@@ -52,7 +53,7 @@ function market(value:string) {
 }
 
 // Inject db.ts and a session ID obtained from an authenticated, consented
-// server snapshot. Never expose reserve() as a public membership lookup.
+// server snapshot. Never expose available() as a public membership lookup.
 // 016 group 4 has a cascading session FK. Its existing grants suffice.
 // Versioned keys cannot alias discovery hashes or the group-3 saved review.
 export function createLedger(sessionId:string, db:LedgerDb):Ledger {
@@ -71,6 +72,29 @@ export function createLedger(sessionId:string, db:LedgerDb):Ledger {
       [sessionId,name?key+":published":key,recordKey,encode(payload),name??null]);
     if(rows.length!==1) throw Error("naming_run_unavailable");
   }
+  function aliases(names:string[],language?:string) {
+    check(Array.isArray(names)&&names.length<=512);
+    const useSound=!language||/^english(?:\b|$)/i.test(language);
+    return names.map(name=>{
+      check(safe(name,96));
+      const normal=identity(name);
+      check(normal);
+      const phone=useSound?sound(normal):"";
+      return [prefix+"claim:"+digest(normal),...(phone?[prefix+"sound:"+digest(phone)]:[])];
+    });
+  }
+  async function free(keys:string[][]) {
+    if(!keys.length)return [];
+    const rows=await sql<{evidence_key:string}>(`select distinct evidence_key from discovery_assessment_groups
+      where group_no=4 and evidence_key in (select jsonb_array_elements_text($1::jsonb))`,
+      [encode(keys.flat())]);
+    const seen=new Set(rows.map(row=>row.evidence_key));
+    return keys.map(group=>{
+      if(group.some(k=>seen.has(k)))return false;
+      for(const k of group)seen.add(k);
+      return true;
+    });
+  }
   return {
     async start(run,brief) {
       const rows=await sql(`insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload)
@@ -79,13 +103,8 @@ export function createLedger(sessionId:string, db:LedgerDb):Ledger {
       if(rows.length!==1) throw Error("duplicate_naming_run");
     },
     async event(run,stage,payload) {
-      check(safe(stage,96));
-      if(stage==="published") {
-        const names=(payload as {names?:unknown}|null)?.names;
-        check(Array.isArray(names) && names.length>0 && names.length<=20 &&
-          names.every(n=>safe(n,96)&&identity(n)) && new Set(names.map(identity)).size===names.length);
-        await append(run,"published",{stage,payload:{names:names.map(n=>n.normalize("NFC"))}});
-      } else await append(run,"event",{stage,payload});
+      check(safe(stage,96)&&stage!=="published");
+      await append(run,"event",{stage,payload});
     },
     async decision(run,name,kind,rating,reason) {
       check(safe(name,96) && identity(name) && ["rate","reject","save","unsave","finalist"].includes(kind));
@@ -118,38 +137,25 @@ export function createLedger(sessionId:string, db:LedgerDb):Ledger {
         });
       });
     },
-    async reserve(names) {
-      check(Array.isArray(names)&&names.length<=512);
-      if(!names.length)return [];
-      const keys=names.map(name=>{
-        check(safe(name,96));
-        const normal=identity(name);
-        check(normal);
-        // At most two opaque keys per name. Never retain a name or its
-        // plaintext pronunciation for cross-client similarity checks.
-        const phone=sound(normal);
-        return [prefix+"claim:"+digest(normal),...(phone?[prefix+"sound:"+digest(phone)]:[])];
-      });
+    async available(names,language) {
+      // A read-only preflight. A rejected proposal can never poison history.
+      return free(aliases(names,language));
+    },
+    async publish(run,names,language) {
+      check(Array.isArray(names)&&names.length>0&&names.length<=20&&names.length%5===0);
+      const keys=aliases(names,language);
       return transaction(async()=>{
-        // One short critical section for the whole batch. Read AFTER acquiring
-        // the lock in a separate statement so committed claims are visible.
-        // Fail closed if a caller injected an incompatible transaction mode.
+        // A competing publication may have won during screening or writing.
+        // Read after locking in a separate statement. Commit the whole
+        // collection and claims together, or write nothing at all.
         const [lock]=await sql<{fresh:boolean}>(`select pg_advisory_xact_lock(86291,4),
           current_setting('transaction_isolation')='read committed' as fresh`);
         check(lock?.fresh);
-        const rows=await sql<{evidence_key:string}>(`select distinct evidence_key from discovery_assessment_groups
-          where group_no=4 and evidence_key in (select jsonb_array_elements_text($1::jsonb))`,
-          [encode(keys.flat())]);
-        const seen=new Set(rows.map(row=>row.evidence_key));
-        const claims:string[]=[];
-        const accepted=keys.map(group=>{
-          if(group.some(k=>seen.has(k)))return false;
-          for(const k of group){seen.add(k);claims.push(k)}
-          return true;
-        });
-        if(claims.length)await sql(`insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload)
-          select $1,k,4,'{}'::jsonb from jsonb_array_elements_text($2::jsonb) as batch(k)`,[sessionId,encode(claims)]);
-        return accepted;
+        if(!(await free(keys)).every(Boolean))return false;
+        await append(run,"published",{stage:"published",payload:{names:names.map(n=>n.normalize("NFC"))}});
+        await sql(`insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload)
+          select $1,k,4,'{}'::jsonb from jsonb_array_elements_text($2::jsonb) as batch(k)`,[sessionId,encode(keys.flat())]);
+        return true;
       });
     },
     cache:{

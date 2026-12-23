@@ -12,6 +12,69 @@ export const identity=(s:string)=>s.normalize("NFKD").toLowerCase().replace(/[^\
 const words=(s:string)=>s.normalize("NFKD").toLowerCase().replace(/\p{M}/gu,"").replace(/[^\p{L}\p{N}]+/gu," ").trim();
 const studies=new Set(studyNames.map(identity));
 
+// Ava records a competitor answer as a quotation. Comparing a proposed name
+// to the entire sentence would let even an exact match through. Keep named
+// spans intact so "Blue Bottle Coffee" never vetoes "Blue" on its own.
+const contextWords=new Set((
+  "a an the i we our my me us it you they them their this those there someone some people customers others other "+
+  "is are have has be would could can do does know think say maybe probably mostly mainly also just like "+
+  "competitor competitors competition alternative alternatives rival rivals company companies business businesses "+
+  "brand brands local nearby big bigger small major main similar direct online street down road area market "+
+  "shop shops store stores supermarket supermarkets vendor vendors seller sellers restaurant restaurants cafe cafes "+
+  "bakery bakeries bank banks fintech app apps food delivery service services chain chains and or of for in "+
+  "no none nobody nothing anyone any unknown sure idea not yet really ones one tbd skip yes well honestly "+
+  "actually from where when stuff elsewhere next door groceries retail retailers traders coffee studio studios "+
+  "don t s ve d ll re m doesn haven isn names larger two three four few several"
+).split(" "));
+const rivalCue=/\b(?:(?:competitors?|competition|rivals?|alternatives?|brands?)\b.{0,40}?\s+(?:are|is|include[sd]?|would be)|compete[s]?\s+(?:directly\s+)?(?:with|against)|compared? (?:to|with)|(?:buy|order|shop|get it) from|up against|similar to|such as|called|like)\s+/iu;
+const quotedName=/(“[^”\n]+”|"[^"\n]+"|‘[^\n]+?’(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])'[^\n]+?'(?![\p{L}\p{N}]))/gu;
+const contextOnly=(s:string)=>words(s).split(" ").every(w=>contextWords.has(w));
+
+export function ownerRivals(quotes:string[]):string[] {
+  const found=new Map<string,string>();
+  const add=(raw:string)=>{
+    const name=raw.trim().normalize("NFC").replace(/\s+/g," ");
+    const id=identity(name);
+    if(!id||found.has(id)||name.length>64||name.split(" ").length>6||
+      !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} .’'&+-]*$/u.test(name)||!/\p{L}/u.test(name))return;
+    if(contextOnly(name))return;
+    found.set(id,name);
+  };
+  for(const quote of quotes){
+    // Protect quoted phrases before splitting a spoken or written list.
+    const pieces=quote.normalize("NFC").split(quotedName);
+    for(const [n,piece] of pieces.entries()){
+      const body=n%2?piece.slice(1,-1):piece;
+      if(n%2&&!rivalCue.test(body)&&!/[;,]/.test(body)){add(body);continue}
+      // A spaced ampersand may join two names in a list. Keep trade
+      // suffixes, compact initials and quoted names together.
+      const list=/[,;/|\n•]|\p{Ll}\p{Lu}/u.test(body)?
+        body.replace(/\s+&\s+(?!(?:co|company|sons|partners|associates)\b)/gi,", "):body;
+      for(const part of list.split(/[,;/|:!?\n•]+|\.(?=\s|$)|\s+[+–—-]\s+|\b(?:and|or|plus|versus|vs)\b/iu)){
+        const clean=part.trim().replace(/^(?:\d+[.)]|[-*])\s*/,"");
+        if(!clean||/[@<>]|www\.|^(?:but )?not\b|\b(?:is|are) not (?:a |our )?(?:rival|competitor)/i.test(clean))continue;
+        const tail=clean.split(rivalCue).at(-1)?.trim()||clean;
+        if(/^(?:in|near|around|across|from|based in)\s+/i.test(tail))continue;
+        const text=tail.replace(/^(?:(?:also|maybe|probably|mainly|mostly|especially|the likes of)\s+)+/i,"")
+          .split(/\s+(?:is|are|was|were|has|have|does|do|because|but|who|which|that|in|near|around|here|when|with|on|at|for the|for their)\b|\s*[(]/iu)[0];
+        // Lowercase transcriptions can still supply a single unambiguous
+        // name. In prose require actual capitalization, including iPhone.
+        const tokens=text.trim().split(/\s+/);
+        if(tokens.length===1||/^[\p{Ll}\p{M}\d'-]+ (?:bank|pay|mobile|foods?|kitchen|coffee|bakery|studios?)$/u.test(text)){add(text);continue}
+        const title=(t:string)=>/[\p{Lu}\p{Lt}]/u.test(t);
+        const start=tokens.findIndex((t,i)=>title(t)&&(!contextOnly(t)||
+          (title(tokens[i+1]??"")&&!/^(?:our|my|we|i|they|other|also|like)$/i.test(t))));
+        if(start<0)continue;
+        let end=start+1;
+        while(end<tokens.length&&(title(tokens[end])||
+          (/^(?:&|of|for|de|la|the)$/.test(tokens[end])&&title(tokens[end+1]??""))))end++;
+        add(tokens.slice(start,end).join(" "));
+      }
+    }
+  }
+  return [...found.values()];
+}
+
 // Port of palette-and-persona 8ad1fae0 src/lib/create.ts. The original
 // deliberately matches whole words longer than three characters. A real word
 // like "Family" or "Amplify" does not become generic because of its ending.

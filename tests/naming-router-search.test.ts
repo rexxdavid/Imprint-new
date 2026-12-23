@@ -1,4 +1,4 @@
-import test from "node:test";
+import test,{beforeEach} from "node:test";
 import assert from "node:assert/strict";
 import {createResearch} from "../src/lib/naming-engine/research";
 import {routerSearch,type RouterSearchOptions} from "../src/lib/naming-engine/router-search";
@@ -6,6 +6,18 @@ import {routerSearch,type RouterSearchOptions} from "../src/lib/naming-engine/ro
 const key="test-only-naming-search-key";
 const query="packaged snacks Lagos competing brands";
 const signal=new AbortController().signal;
+const flags={
+  IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_REALTIME_SEMANTIC:"1",
+  IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",IMPRINT_OPENROUTER_MODELS:"openai/gpt-6.2-sol",
+  IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention",
+};
+beforeEach(t=>{
+  const old=Object.fromEntries(Object.keys(flags).map(k=>[k,process.env[k]]));
+  Object.assign(process.env,flags);
+  t.after(()=>{for(const [k,value] of Object.entries(old)){
+    if(value===undefined)delete process.env[k];else process.env[k]=value;
+  }});
+});
 const citation={type:"url_citation",url_citation:{
   title:"Example Foods",url:"https://example.org/snacks",content:"Snack ranges and retailers in Lagos.",
 }};
@@ -48,7 +60,7 @@ test("A single consented, reserved Exa search accepts source annotations, never 
 });
 
 test("Opt-in, public query format, preflight cancellation and budget shortfalls all fail closed before dispatch",async()=>{
-  for(const cfg of [{approvedExa:false},{key:" "},{reserve:async()=>false}]){
+  for(const cfg of [{approvedExa:false},{key:" "},{key:"hidden\nkey"},{reserve:async()=>false}]){
     const {search,sent}=fixture(cfg);
     assert.equal((await search(query,signal)).status,"unavailable");
     assert.equal(sent.length,0);
@@ -62,10 +74,88 @@ test("Opt-in, public query format, preflight cancellation and budget shortfalls 
   assert.deepEqual([sent.length,reserved.length],[0,0]);
 });
 
+test("Every configured model and retention safeguard must hold before reservation and again before dispatch",async()=>{
+  const {search,sent,reserved}=fixture();
+  for(const [key,value] of Object.entries(flags)){
+    process.env[key]="not-approved";
+    assert.equal((await search(query,signal)).status,"unavailable");
+    process.env[key]=value;
+  }
+  assert.deepEqual([sent.length,reserved.length],[0,0]);
+  const race=fixture({reserve:async()=>{delete process.env.IMPRINT_REALTIME_SEMANTIC;return true;}});
+  assert.equal((await race.search(query,signal)).status,"unavailable");
+  assert.equal(race.sent.length,0);
+});
+
+const id="gen-1700000000-FakeFixture";
+const empty={...reply([]),id};
+const metadata={id,model:empty.model,provider_name:"OpenAI",finish_reason:"stop",cancelled:false,
+  web_search_engine:"exa",num_search_results:0};
+const candidate='"Hushleaf" brand company';
+function noHits(payload:unknown=empty,receipt:unknown={data:metadata},status=200){
+  const calls:{url:string,init:RequestInit}[]=[];
+  const f=fixture({send:async(url,init)=>{
+    calls.push({url:String(url),init:init!});
+    return init?.method==="POST"?Response.json(payload):Response.json(receipt,{status});
+  }});
+  return {...f,calls};
+}
+
+test("A matching Exa metadata receipt proves a genuine zero-hit candidate check without another paid search",async()=>{
+  const f=noHits();
+  assert.deepEqual(await f.search(candidate,signal),{status:"completed",results:[],zeroResults:"exa_receipt"});
+  assert.deepEqual(f.reserved,[.03]);
+  assert.deepEqual(f.calls.map(c=>c.init.method),["POST","GET"]);
+  const {url,init}=f.calls[1];
+  assert.equal(url,"https://openrouter.ai/api/v1/generation?id="+id);
+  assert.equal(init.cache,"no-store");assert.equal(init.redirect,"error");
+  assert.equal(new Headers(init.headers).get("Authorization"),"Bearer "+key);
+  assert.equal(init.body,undefined);
+  const engine=createResearch({search:f.search});
+  const [screen]=await engine.screen({subcategory:"coffee",market:"Lagos",job:"comfort",price:"low"},["Hushleaf"]);
+  assert.equal(screen.conflict,"no_obvious_match");
+  assert.equal(screen.meaning,"no_obvious_match");
+  assert.ok(screen.queries.every(q=>q.status==="completed"&&q.results.length===0&&q.zeroResults==="exa_receipt"));
+  assert.ok(!JSON.stringify(screen).includes(id));
+  assert.equal(engine.usage.searches,4);
+});
+
+test("Missing evidence, nonzero counts, mismatched metadata and model assertions never certify an empty result",async()=>{
+  for(const edit of [
+    {id:"gen-other"},{web_search_engine:"native"},{model:"other"},{provider_name:"other"},
+    {num_search_results:1},{num_search_results:"0"},{num_search_results:null},{num_search_results:undefined},
+    {finish_reason:"length"},{cancelled:true},{cancelled:undefined},{error:"partial"},
+  ]){
+    const f=noHits(empty,{data:{...metadata,...edit}});
+    assert.deepEqual(await f.search(candidate,signal),{status:"unavailable",results:[]});
+    assert.equal(f.calls.length,2);
+  }
+  for(const f of [noHits(empty,{error:"provider",data:metadata}),noHits(empty,{data:metadata},429)]){
+    assert.deepEqual(await f.search(candidate,signal),{status:"unavailable",results:[]});
+  }
+  for(const data of [
+    {...empty,id:"gen-1&bad=1"},{...empty,id:"gen-"+"a".repeat(125)},
+    {...empty,choices:[{finish_reason:"stop",message:{content:"No results",refusal:"No."}}]},
+    {...empty,choices:[{finish_reason:"stop",message:{annotations:"bad"}}]},
+    {...empty,usage:{...usage,server_tool_use_details:{...counters,web_search_requests:0}}},
+    {...reply([{...citation,uncited:true}]),id},{...reply([{type:"url_citation",url_citation:{}}]),id},
+    { ...reply([]),choices:[{finish_reason:"stop",message:{content:"No results. num_search_results: 0"}}]},
+  ]){
+    const f=noHits(data);
+    assert.deepEqual(await f.search(candidate,signal),{status:"unavailable",results:[]});
+    assert.equal(f.calls.length,1);
+  }
+  const f=noHits();
+  assert.equal((await f.search(query,signal)).status,"unavailable");
+  assert.equal(f.calls.length,1);
+});
+
 test("Missing searches, missing snippets and URLs asserted only in the text cannot count as evidence",async()=>{
   const noSnippet={...citation,url_citation:{title:"Example",url:"https://example.org"}};
   for(const data of [
     reply([]),reply([noSnippet]),reply([{...citation,uncited:true}]),
+    {...reply(),error:{message:"partial results"}},
+    {...reply(),choices:[{finish_reason:"stop",message:{annotations:[citation],refusal:"Unable to check."}}]},
     reply([{...citation,url_citation:{...citation.url_citation,url:"http://127.0.0.1"}}]),
     reply([{...citation,url_citation:{...citation.url_citation,content:key}}]),
     {...reply(),usage:{...usage,server_tool_use_details:{...counters,web_search_requests:0}}},
