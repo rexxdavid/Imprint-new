@@ -132,6 +132,42 @@ test("Per-run caps cover all queries and domains. Reject overflow and duplicates
   await assert.rejects(engine.screen(publicScope,["Hills"]),{name:"AbortError"});
 });
 
+test("Unrelated product and media hits stay unrelated, while Lumel-style local ambiguities remain unknown",async()=>{
+  const coffee:ResearchScope={subcategory:"coffee",market:"Ilorin, Nigeria",job:"quiet pause",price:"premium",industry:"beverages"};
+  const classify=async(name:string,title:string,description:string)=>{
+    const service=createResearch({search:async q=>({status:"completed",results:q.includes("slang")?
+      [site("Dictionary",name+" in context")]:[site(title,description)]})});
+    return (await service.screen(coffee,[name]))[0];
+  };
+  const unrelated:[string,string,string][]=[
+    ["Porcelain Fold","Google Pixel Fold cases","Porcelain Fold protective cases for a Pixel phone"],
+    ["Ease Note","EASE Note Shirt","Ease Note cotton shirt and clothing top"],
+    ["Satin Current","Blue Satin Current","Blue Satin Current nail polish"],
+    ["Satin Current","WHITE SATIN Current position","Satin Current sailing vessel"],
+    ["Quiet Margin","Quiet Margin Press","Quiet Margin Press book publisher and newsletter"],
+  ];
+  for(const [name,title,description] of unrelated){
+    const row=await classify(name,title,description);
+    assert.equal(row.conflict,"unrelated",title);
+    assert.equal(row.status,"completed");
+  }
+  const blocked:[string,string,string][]=[
+    ["Lumel","LUMEL CONCEPT Nigeria company profile","Lumel company profile for a Nigeria business"],
+    ["Lumel","Lumel Studios & Gather Café","Lumel Studios and Gather Café"],
+    ["Lumel","Lumel – Reservas y Gestión para Restaurantes","Reservas y Gestión para Restaurantes"],
+  ];
+  for(const [name,title,description] of blocked){
+    const row=await classify(name,title,description);
+    assert.ok(["same_category","adjacent","unknown"].includes(row.conflict),title+" → "+row.conflict);
+    assert.notEqual(row.conflict,"unrelated",title);
+    assert.notEqual(row.conflict,"no_obvious_match",title);
+  }
+  const queries:string[]=[];
+  await createResearch({search:async q=>{queries.push(q);return {status:"completed",results:[site("Amber Field","A sourcing example.")]}}}).market(coffee);
+  assert.equal(queries.filter(q=>q.includes("brands name origin")).length,2);
+  assert.ok(queries.filter(q=>q.includes("brands name origin")).every(q=>!q.includes("coffee")));
+});
+
 test("Adjacent use cannot hide a failed or unavailable query, and direct evidence still blocks a collision",async()=>{
   for(const status of ["failed","unavailable"] as const){
     const service=createResearch({search:async q=>q.includes("brand company")?{status,results:[]}:

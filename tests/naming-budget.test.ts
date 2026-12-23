@@ -16,12 +16,40 @@ test("Simultaneous debits share one run maximum across jobs, search and free dom
     assert.equal(await reserve("search",n),false);
     assert.equal(await reserve("domain",n),false);
   }
-  const count=async(f:()=>Promise<boolean>)=>(await Promise.all(Array.from({length:90},f))).filter(Boolean).length;
-  assert.deepEqual(await Promise.all([count(()=>reserve("model",10)),count(()=>reserve("search",1)),
-    count(()=>reserve("domain",1))]),[6,52,48]);
-  assert.equal(usage.reservedCents,216);
-  assert.equal(await count(()=>approveSearch(.03)),52);
-  assert.deepEqual({...usage},{reservedCents:216,modelUSD:0,searchUSD:0,models:0,queries:0,unverified:0});
+  const count=async(f:()=>Promise<boolean>)=>(await Promise.all(Array.from({length:120},f))).filter(Boolean).length;
+  const [models,searches,domains]=await Promise.all([count(()=>reserve("model",10)),count(()=>reserve("search",1)),
+    count(()=>reserve("domain",1))]);
+  assert.equal(models<=6,true);
+  assert.equal(searches<=100,true);
+  assert.equal(domains,96);
+  assert.equal(usage.reservedCents,models*10+searches*3);
+  assert.equal(usage.reservedCents<=216,true);
+  const funded=createBudget(async()=>{throw Error("unexpected transport")});
+  for(let i=0;i<6;i++)assert.equal(await funded.reserve("model",10),true);
+  for(let i=0;i<52;i++)assert.equal(await funded.reserve("search",1),true);
+  assert.equal(await funded.reserve("search",1),false);
+  assert.equal(await funded.reserve("model",10),false);
+  assert.equal(funded.usage.reservedCents,216);
+  for(let i=0;i<96;i++)assert.equal(await funded.reserve("domain",1),true);
+  assert.equal(await funded.reserve("domain",1),false);
+  for(let i=0;i<52;i++)assert.equal(await funded.approveSearch(.03),true);
+  assert.equal(await funded.approveSearch(.03),false);
+  assert.equal(funded.usage.reservedCents,216);
+});
+
+test("Search reservations may rise above the first-batch path only while the $2.16 ceiling and later model headroom remain",async()=>{
+  const b=createBudget(async()=>{throw Error("unexpected transport")});
+  assert.equal(await b.reserve("model",10),true);
+  for(let i=0;i<68;i++)assert.equal(await b.reserve("search",1),true);
+  assert.equal(b.usage.reservedCents,214);
+  assert.equal(await b.reserve("search",1),false);
+  assert.equal(await b.reserve("model",10),false);
+  assert.equal(b.usage.reservedCents,214);
+  const open=createBudget(async()=>{throw Error("unexpected transport")});
+  for(let i=0;i<72;i++)assert.equal(await open.reserve("search",1),true);
+  assert.equal(open.usage.reservedCents,216);
+  assert.equal(await open.reserve("search",1),false);
+  assert.equal(await open.reserve("model",10),false);
 });
 
 test("Each paid POST needs a single-use reservation of its own kind, including under concurrent dispatch",async()=>{
