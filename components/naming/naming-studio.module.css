@@ -42,15 +42,15 @@
 .nav .cluster{gap:23px}
 .back svg{width:16px}
 .hero{display:grid;grid-template-columns:1fr minmax(188px,29%);gap:10px 5%;align-items:center;padding:clamp(18px,3.4vw,45px) 0 clamp(28px,4vw,54px)}
-.picture{position:relative;transform:rotate(-10deg);align-self:center;justify-self:center;width:100%;max-width:300px;grid-area:1/2/4/3}
+.picture{position:relative;aspect-ratio:285/264;align-self:center;justify-self:center;width:100%;max-width:300px;grid-area:1/2/4/3}
 .hero .picture{grid-area:1/2/4/3}
 .over{font-weight:680;color:var(--muted);font-size:11px;line-height:1.45;letter-spacing:.14em;text-transform:uppercase;overflow-wrap:normal}
 .hero h1,.big{font-size:clamp(50px,6.7vw,86px);line-height:1.02;letter-spacing:-.064em;font-weight:580;margin:7px 0 11px}
 .hero p{font-size:clamp(16px,1.42vw,19px);max-width:52ch;color:#45473f}
 .studio mark{background:linear-gradient(transparent 68%,var(--lime) 68% 90%,transparent 90%);color:inherit;background-size:100% 100%;background-repeat:no-repeat;animation:stripe .48s .18s both;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .toolrow{border-block:1px solid var(--line);padding:13px 0;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.tools{display:flex;gap:7px;align-items:center}
-.toolrow .pill,.toolrow select{font-size:13px;font-weight:600;padding:9px 15px;min-height:41px}
+.tools{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.toolrow .pill,.toolrow select{white-space:normal;max-width:100%;font-size:13px;font-weight:600;padding:9px 15px;min-height:41px}
 .group{padding:30px 0 20px}
 .group h2,.sectiontitle{font-size:clamp(28px,3.1vw,40px);letter-spacing:-.045em;font-weight:565;margin-top:5px}
 .list{border-top:1px solid var(--ink)}
@@ -182,6 +182,25 @@
   .narrow .hero h1{font-size:30px}
   .reveal{grid-template-columns:18px 1fr 19px;gap:6px}
   .word{font-size:26px}
+}
+/* Run the typographic reveal once per successful research handoff.
+   Editing, expanding cards and paging through saved lists stay instantaneous. */
+.studio[data-motion="revealing"] .hero>:not(.picture){animation:rise .46s .63s backwards}
+.studio[data-motion="revealing"] .hero mark{animation-delay:.88s}
+.studio[data-motion="revealing"] .hero p{animation-delay:.79s}
+.studio[data-motion="revealing"] .toolrow,
+.studio[data-motion="revealing"] .group{animation:rise .38s .88s backwards}
+.studio[data-motion="revealing"] .card{animation:rise .36s .99s backwards}
+.studio[data-motion="revealing"] .card:nth-child(2){animation-delay:1.06s}
+.studio[data-motion="revealing"] .card:nth-child(3){animation-delay:1.13s}
+.studio[data-motion="revealing"] .card:nth-child(4){animation-delay:1.2s}
+.studio[data-motion="revealing"] .card:nth-child(5){animation-delay:1.27s}
+.studio .coming{flex-wrap:wrap;gap:15px}
+.studio .coming h2{font-size:clamp(16px,2vw,22px)}
+.studio .coming p{font-size:12px}
+@media(max-width:650px){
+  .hero .over{overflow-wrap:anywhere}
+  .studio .toolrow .pill{padding:8px 10px;font-size:12px}
 }
 @media(prefers-reduced-motion:reduce){
   .studio *,.studio *:after,.studio *:before{transition:none!important;animation:none!important}

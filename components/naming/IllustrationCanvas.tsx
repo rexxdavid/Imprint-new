@@ -12,13 +12,13 @@ function Shape({shape}:{shape:PlanShape}) {
     const [cx,cy,rx,ry] = shape.points;
     return <ellipse cx={cx} cy={cy} rx={rx} ry={ry} {...common}/>;
   }
-  return <path d={shapePath(shape)} {...common}/>;
+  return <path {...(shape.strokeToken&&!shape.fillToken?{"data-trace":"",pathLength:1}:{})} d={shapePath(shape)} {...common}/>;
 }
 
 export default function IllustrationCanvas({plan, className}:{plan:IllustrationPlan; className?:string}) {
-  return <svg className={className} aria-hidden="true" focusable="false" viewBox="0 0 285 264" fill="none">
-    {plan.layers.map((layer,i)=><g key={i} transform={layer.transform}>
+  return <svg data-illustration="scene" className={className} aria-hidden="true" focusable="false" viewBox="0 0 285 264" fill="none">
+    {plan.layers.map((layer,i)=><g key={i} data-layer={layer.role}><g transform={layer.transform}>
       {layer.shapes.map((shape,j)=><Shape key={j} shape={shape}/>)}
-    </g>)}
+    </g></g>)}
   </svg>;
 }

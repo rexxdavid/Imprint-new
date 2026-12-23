@@ -51,8 +51,9 @@ const OBJECTS: [RegExp, string][] = [
   [/\b(?:fashion|garment|shirt|dress|clothing)\b/i, "garment"],
   [/\b(?:architect(?:ure)?|courtyard|building)\b/i, "structure"],
   [/\b(?:fintech|ledger|till|bookkeeping|receipt)\b/i, "ledger"],
-  [/\b(?:telescope|tripod)\b/i, "instrument"],
-  [/\b(?:piano|tuning|keys)\b/i, "keys"],
+  [/\b(?:telescope|telescopes)\b/i, "instrument"],
+  [/\bmushrooms?\b/i, "mushroom"],
+  [/\bpianos?\b/i, "keys"],
   [/\b(?:sensor|crate|cold[- ]chain|temperature)\b/i, "crate"],
   [/\b(?:bicycle|courier|bike)\b/i, "wheel"],
   [/\b(?:software|screen|apps?|tech|productivity)\b/i, "screen"],
@@ -103,19 +104,20 @@ const curve = (points:number[], strokeToken:PaintToken, width=4): PlanShape =>
   ({kind:"bezier", points, strokeToken, width});
 
 function subjectLayers(brief:IllustrationBrief, paint:PaintToken[]): PlanLayer[] {
-  const accent = paint[0], gold = paint[1] ?? "gold", cream = paint[2] ?? "cream";
-  const wash: PlanLayer = {role:"wash", shapes:[ellipse(150,140,118,116,"shadow"), ellipse(136,126,108,108,accent)]};
+  const accent = paint[0], gold = "gold", cream = "cream";
+  const wash: PlanLayer = {role:"base", shapes:[ellipse(140,215,88,10,"shadow")]};
   const object = brief.objects[0];
   if (object==="cup") return [wash, {role:"subject", transform:"rotate(-8 142 132)", shapes:[
-    ellipse(142,132,62,64,cream), ellipse(142,132,48,50,"cocoa"),
-    curve([188,128,230,132,228,176,188,168], "cocoa", 14),
+    ellipse(142,132,100,100,accent), curve([188,128,230,132,228,176,188,168],cream,14),
+    ellipse(142,132,73,73,"ink"), ellipse(142,128,73,73,cream), ellipse(142,128,62,62,"cocoa"),
+    curve([100,128,110,54,210,140,144,132],"warm",4),
   ]}];
   if (object==="loaf") return [wash, {role:"subject", transform:"rotate(-16 142 132)", shapes:[
     ellipse(142,148,92,42,"clay"), ellipse(142,128,92,40,gold),
     poly([90,118,108,86,126,118], cream), poly([132,112,150,78,168,112], cream),
   ]}];
   if (object==="cake") return [wash, {role:"subject", shapes:[
-    rect(78,118,128,78,cream,10), rect(78,108,128,22,"berry",8), ellipse(142,108,64,16,gold),
+    rect(72,112,140,90,"clay",12),rect(78,118,128,78,cream,10), rect(78,108,128,22,"berry",8), ellipse(142,108,64,16,gold),
   ]}];
   if (object==="bottle") return [wash, {role:"subject", transform:"rotate(10 142 132)", shapes:[
     rect(118,48,48,28, "ink", 10), rect(108,76,68,128, accent, 16), rect(118,118,48,46, cream),
@@ -135,8 +137,14 @@ function subjectLayers(brief:IllustrationBrief, paint:PaintToken[]): PlanLayer[]
     rect(78,108,128,28, accent, 12), ellipse(206,122,16,16, gold),
     line(118,136,96,196,"ink",5), line(142,136,142,200,"ink",5), line(166,136,188,196,"ink",5),
   ]}];
+  if (object==="mushroom") return [wash, {role:"subject",shapes:[
+    rect(125,95,30,104,"clay",14),rect(129,101,21,87,cream,9),
+    ellipse(140,93,65,46,"cocoa"),ellipse(140,113,61,26,"shadow"),
+    curve([82,113,115,98,171,115,198,112],"cocoa",4),
+    rect(60,165,158,45,"gold",4),line(67,176,211,176,"clay",5),
+  ]}];
   if (object==="keys") return [wash, {role:"subject", shapes:[
-    rect(58,118,170,72, cream, 6), rect(78,118,16,44,"ink"), rect(118,118,16,44,"ink"), rect(158,118,16,44,"ink"),
+    rect(52,112,182,84, "ink", 8),rect(58,118,170,72, cream, 6), rect(78,118,16,44,"ink"), rect(118,118,16,44,"ink"), rect(158,118,16,44,"ink"),
     line(196,78,214,118, gold, 6),
   ]}];
   if (object==="crate") return [wash, {role:"subject", shapes:[
@@ -151,15 +159,14 @@ function subjectLayers(brief:IllustrationBrief, paint:PaintToken[]): PlanLayer[]
   if (object==="screen") return [wash, {role:"subject", transform:"rotate(-8 142 132)", shapes:[
     rect(58,72,170,120, accent, 16), rect(72,88,142,78, cream, 6), line(88,128,150,108, gold, 5),
   ]}];
-  return [wash, {role:"subject", transform:"rotate(-10 142 132)", shapes:[
-    rect(86,86,112,104, cream, 18), rect(104,108,76,14, gold, 6),
-    line(108,146,176,146, "ink", 5), ellipse(176,176,16,16, accent),
-  ]}];
+  // A missing scene may be filled from the already approved naming pass.
+  // A paper card would give unrelated businesses the same identity.
+  return [];
 }
 
 export function composePlan(brief:BriefLike): IllustrationPlan | null {
   const illustration = buildIllustrationBrief(brief);
-  if (!illustration) return null;
+  if (!illustration?.objects.length) return null;
   const paints = paletteFor(illustration);
   const direction = directArt(brief);
   return {
@@ -182,6 +189,16 @@ export function composePlan(brief:BriefLike): IllustrationPlan | null {
 function headline(brief:BriefLike) {
   const text = offerText(brief);
   const market = brief.scope.market.trim() || "your city";
+  if (/\btelescopes?\b/i.test(text))
+    return {title:"Clear skies", emphasis:"tonight?", scenario:"A friend wants to see the moon up close. Where would you tell them to rent a telescope?"};
+  if (/\bmushrooms?\b/i.test(text))
+    return {title:"What’s growing", emphasis:"up there?", scenario:"A grower asks who delivers your mushroom spawn. Which name would you pass on?"};
+  if (/\bpianos?\b/i.test(text))
+    return {title:"Who keeps you", emphasis:"in tune?", scenario:"The piano needs work before the next lesson. Who would you call?"};
+  if (/\b(?:cold[- ]chain|temperature sensor)\b/i.test(text))
+    return {title:"Still cold", emphasis:"on arrival?", scenario:"A driver wants a way to check the temperature on the road. Which name would you suggest?"};
+  if (/\bcake\b/i.test(text))
+    return {title:"Who made", emphasis:"the cake?", scenario:"Someone at the table wants to order one too. What name would you give them?"};
   if (/\b(?:baker(?:y|ies)|bread|pastr(?:y|ies)|cake)\b/i.test(text))
     return {title:"What’s in", emphasis:"the bag?", scenario:"Someone asks where it came from. Which name would you say out loud?"};
   if (/\b(?:coffee|espresso|latte|cafe|café)\b/i.test(text) && !/\bcoffee[- ]tables?\b/i.test(text))
@@ -194,9 +211,10 @@ function headline(brief:BriefLike) {
     return {title:"Who shaped", emphasis:"this space?", scenario:"A guest asks who brought the rooms together. Which name would they remember?"};
   if (/\b(?:fintech|ledger|till|bookkeeping)\b/i.test(text))
     return {title:"Who closes", emphasis:"the books?", scenario:"A shop owner asks who you trust with the day’s figures."};
-  if (brief.scope.job.trim())
-    return {title:"What helps", emphasis:"them do it?", scenario:"Picture someone "+brief.scope.job.trim().toLowerCase()+". Which name would they say?"};
-  return {title:"What will", emphasis:"they remember?", scenario:"Picture someone in "+market+" asking a friend for a recommendation."};
+  const offer=brief.scope.subcategory.trim().toLocaleLowerCase("en");
+  return {title:"Who would you", emphasis:"recommend?", scenario:offer
+    ? "A friend in "+market+" asks about "+offer+". Which name would you send them?"
+    : "A friend needs a recommendation. Which name comes to mind first?"};
 }
 
 export function classifyMotif(brief:BriefLike) {
@@ -220,8 +238,8 @@ export function directArt(brief:BriefLike, collectionCount=2): ArtDirection {
     palette: brief.mode==="cultural" ? "clay" : "forest",
     dna: haystack(brief),
     key: illustrationCacheKey({
-      session: brief.evidence.join("|") || "preview",
-      briefVersion: [brief.scope.subcategory, brief.scope.market, brief.scope.job, brief.mode, brief.language].join("|"),
+      session: JSON.stringify(brief.evidence),
+      briefVersion: JSON.stringify([Object.entries(brief.scope).sort(), brief.language, brief.preferences?.styles, brief.preferences?.notes]),
       direction: brief.mode,
     }),
   };
@@ -229,8 +247,11 @@ export function directArt(brief:BriefLike, collectionCount=2): ArtDirection {
 
 export function localIllustration(brief:BriefLike, cached?:ApprovedIllustration|null): ApprovedIllustration {
   const direction = directArt(brief);
-  if (cached?.key===direction.key && cached.plan && validatePlan(cached.plan, cached.plan.evidenceIds, direction.dna))
-    return cached;
+  if (cached?.key===direction.key && cached.plan) {
+    const allowed=buildIllustrationBrief(brief)?.evidenceIds ?? [];
+    const plan=validatePlan(cached.plan, allowed, direction.dna);
+    if (plan && reviewPlan(plan, direction.dna).ok) return {...cached,plan};
+  }
   const plan = composePlan(brief);
   const allowed = plan?.evidenceIds ?? [];
   const valid = plan && validatePlan(plan, allowed, direction.dna);

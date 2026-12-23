@@ -29,6 +29,58 @@ const check = (name, ok) => { assert.ok(ok, name); report.checks.push(name); };
 const illustrated = line => typeof line==='string' && /^[^?？]+[?？]$/.test(line) &&
   /^[^“”]+, [^“”]+“[^”]+”/.test(line) && line.trim().split(/\s+/).length<30 && line.length<=220;
 
+// Watch the rendered transition, without advancing the job or substituting an
+// animation. The synthetic bakery is the only subject captured in this probe.
+async function watchNamingReveal(page, width) {
+  await page.getByTestId('naming-research').waitFor();
+  const first=await page.evaluate(()=>{
+    const studio=document.querySelector('[data-testid="naming-studio"]');
+    const print=document.querySelector('[data-testid="naming-fingerprint"]');
+    if(!print || studio?.dataset.motion!=='research')return false;
+    const observed=window.e441.reveal={same:true,states:[],travel:0};
+    const centre=()=>{const box=print.getBoundingClientRect();return box.left+box.width/2};
+    const x=centre();
+    function sample(){
+      const state=studio.dataset.motion;
+      if(state!==observed.states.at(-1))observed.states.push(state);
+      if(state==='idle'||!studio.isConnected)return;
+      if(state==='revealing'){
+        observed.same &&= print.isConnected && document.querySelector('[data-testid="naming-fingerprint"]')===print;
+        if(print.getBoundingClientRect().width)observed.travel=Math.max(observed.travel,Math.round(centre()-x));
+      }
+      requestAnimationFrame(sample);
+    }
+    sample();
+    return print.getBoundingClientRect().width>0 && getComputedStyle(print).visibility!=='hidden';
+  });
+  check('The research fingerprint is visible at '+width+'px',first);
+  const frames=[];
+  const started=Date.now();
+  // Keep a small, ordered series of viewport-only frames for the phone
+  // recording. A slow screenshot can never determine a pass or fail.
+  const frame=async()=>{
+    const path='evidence/naming-motion-'+String(frames.length).padStart(2,'0')+'.jpg';
+    await page.screenshot({path,quality:82,type:'jpeg',animations:'allow'});
+    frames.push({path,elapsedMs:Date.now()-started});
+  };
+  if(width===390)await frame();
+  await page.getByTestId('naming-review').waitFor({timeout:45000});
+  if(width===390){
+    while(frames.length<20 && await page.getByTestId('naming-studio').getAttribute('data-motion')==='revealing')await frame();
+  }
+  await page.waitForFunction(()=>window.e441.reveal.states.at(-1)==='idle');
+  if(width===390){await frame();report.namingMotionFrames=frames}
+  const movement=await page.evaluate(()=>window.e441.reveal);
+  (report.namingReveals??=[]).push({width,...movement});
+  check('One continuously mounted fingerprint moves into the illustration at '+width+'px',
+    movement.same && movement.states.join(',')==='research,revealing,idle' && movement.travel>width*.08);
+  const hero=page.getByTestId('naming-review').locator('svg[data-illustration="loaf"]');
+  check('The bakery reveal lands on a layered, traced illustration at '+width+'px',
+    await hero.isVisible() && await hero.locator('[data-layer]').count()>=3 && await hero.locator('[data-trace]').count()>0 &&
+    await hero.evaluate(node=>{const box=node.getBoundingClientRect();
+      return box.left>=0 && box.right<=innerWidth+1 && box.width>55 && box.height>50}));
+}
+
 // Exercise normal invitation handling. No founder context receives the admin cookie.
 async function invitations(...brands) {
   const headers = { 'content-type': 'application/json', origin, 'sec-fetch-site': 'same-origin', 'x-real-ip': '127.0.0.1' };
@@ -1968,12 +2020,13 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     step='generate fictional collections through the real engine and simulated providers';
     const seenNames=[];
     page.on('response',r=>{if(r.url()===namingURL)seenNames.push(r.status())});
+    await page.setViewportSize({width:390,height:844});
+    await page.emulateMedia({reducedMotion:'no-preference'});
     const [namingStart]=await Promise.all([namePost('start'),names('start').click()]);
     const postedNaming=namingStart.request().postDataJSON();
     assert.ok(namingStart.ok()&&postedNaming.approval===true&&postedNaming.consent===true&&postedNaming.mode==='open'&&!postedNaming.language);
-    await names('research').waitFor();
     step='open the screened bakery collection';
-    await names('review').waitFor({timeout:45000});
+    await watchNamingReveal(page,390);
     const expectedCalls='naming-search\n'.repeat(4)+'naming-generator\n'+'naming-search\n'.repeat(48)+
       'naming-director\nnaming-writer\nnaming-writer\n';
     check('Market and cross-industry study, candidate screening, blind review and two story batches run in order',
@@ -1981,13 +2034,29 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('Review begins with the bakery scenario and a collection of five',
       (await names('review').innerText()).includes('the bag?')&&
       await page.locator('[data-testid^="naming-idea-"]').count()===5);
+    step='resume the synthetic bakery from its saved in-progress response at desktop width';
+    await names('close').click();
+    await names('studio').waitFor({state:'detached'});
+    await page.setViewportSize({width:1366,height:820});
+    const progress=await namingStart.json();
+    assert.ok(progress.progress && !progress.rounds.open);
+    // Only replay the first read. The next normal poll must resolve the
+    // actual completed round in the disposable database, without a restart.
+    await page.route(namingURL,route=>{
+      assert.equal(route.request().method(),'GET');
+      return route.fulfill({status:200,json:progress});
+    },{times:1});
+    await launch();
+    await watchNamingReveal(page,1366);
+    check('Restoring a pending round preserves the original provider count',markers().slice(beforeNames)===expectedCalls);
+    await page.screenshot({path:'evidence/naming-reveal-desktop.png'});
     const reviewChange=async button=>{
       const [response]=await Promise.all([namePost('review'),button.click()]);
       assert.equal(response.status(),200);
       return (await response.json()).rounds.open;
     };
     step='switch collections and pass on one name with a reason';
-    const collectionButton=label=>names('review').getByRole('button',{name:label+' collection',exact:true});
+    const collectionButton=label=>names('review').locator('button[aria-label="'+label+' collection"]');
     await collectionButton('Next').click();
     await names('idea-5').getByRole('button').first().click();
     const declineReason='Too close to the name of the pier.';
@@ -2004,7 +2073,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     step='read the independent critique and open the preliminary screening details';
     const critic=names('critic-0');
     await critic.waitFor();
-    const rubric=await critic.textContent();
+    await critic.locator('summary').click();
+    const rubric=await critic.innerText();
     check('The card shows all five independent tests, a first impression and the tradeoff',
       ['9.2','No-explanation test','Everyday conversation','Competitive environment','Brand application',
         'Creative extensibility','A quick breakfast on the go.','Check spelling with commuters.']
@@ -2017,7 +2087,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       ['com','ng','com.ng','co'].every(suffix=>screeningText.includes('quaycrumb.'+suffix+' · Unknown'))&&
       await screening.locator('a[href="https://example.com/Fleet-Almanac"]').count()===1);
     step='check an expanded review across screen sizes';
-    for (const width of [320,390,768,1366,1920]) {
+    for (const width of [320,375,390,430,768,1024,1366,1440,1920]) {
       await page.setViewportSize({width,height:820});
       check('Expanded naming cards stay within '+width+'px',
         await names('studio').evaluate(d=>d.scrollWidth<=d.clientWidth+2 && d.getBoundingClientRect().width<=innerWidth+2));

@@ -66,7 +66,7 @@ export function previewView(industry:Industry, screen:"brief"|"research"|"review
   };
   if(screen==="brief"||industry==="missing") return view;
   const round=previewRound(industry);
-  if(screen==="research") return {...view, progress:{mode,step:2,total:6,busy:true,evidence:[...item.evidence],language:view.language}};
+  if(screen==="research") return {...view, progress:{mode,step:0,total:6,busy:true,evidence:[...item.evidence],language:view.language}};
   view.rounds=industry==="yoruba"?{cultural:round}:{open:round};
   if(screen==="finalist"||screen==="congrats") view.finalist={mode,index:0};
   return view;

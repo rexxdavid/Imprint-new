@@ -1,5 +1,6 @@
 "use client";
 
+import { useLayoutEffect, useRef } from "react";
 import { researchStage } from "../../src/lib/naming-progress";
 import styles from "./naming-art.module.css";
 
@@ -15,11 +16,11 @@ const ridges = [
   "M24 114C27 80 45 51 78 34C126 9 167 14 201 33C245 57 261 99 261 142C261 165 253 182 246 194",
 ];
 
-export function ImprintPrint({scan=false}:{scan?:boolean}) {
-  return <svg className={scan?styles.printScanSvg:styles.print} viewBox="0 0 285 264" fill="none" strokeLinecap="round" strokeWidth="3.8" aria-hidden="true">
+function ImprintPrint() {
+  return <svg className={styles.print} viewBox="0 0 285 264" fill="none" strokeLinecap="round" strokeWidth="3.8" aria-hidden="true">
     {ridges.map((d,i)=><g key={i}>
       <path d={d} stroke="currentColor" opacity=".07"/>
-      <path d={d} pathLength={100} stroke="currentColor" className={scan?styles.scan:styles.trace} style={{["--i" as string]: i}}/>
+      <path d={d} pathLength={100} stroke="currentColor" className={styles.trace} style={{["--i" as string]:i}}/>
     </g>)}
   </svg>;
 }
@@ -31,12 +32,79 @@ export function ImprintFingerprint({paused=false}:{paused?:boolean}) {
   </div>;
 }
 
+// One persistent print, outside the conditional research/results subtree.
+// Its position is relative to Studio so a scroll never detaches it from the page.
+export function ResearchTransfer({research,run,paused,step}:{
+  research:boolean;run?:string;paused:boolean;step?:number
+}) {
+  const node=useRef<HTMLDivElement>(null);
+  const last=useRef<{run?:string;pose:string}|null>(null);
+  useLayoutEffect(()=>{
+    const print=node.current!;
+    const root=print.parentElement!;
+    const idle=()=>{root.dataset.motion="idle";print.hidden=true};
+    const position=(el:Element,angle=0,zoom=1)=>{
+      const box=el.getBoundingClientRect(), origin=root.getBoundingClientRect();
+      const dx=box.left-origin.left+box.width/2-142.5;
+      const dy=box.top-origin.top+box.height/2-132;
+      return "translate3d("+dx+"px,"+dy+"px,0) rotate("+angle+"deg) scale("+box.width/285*zoom+")";
+    };
+    const slot=root.querySelector("[data-print-slot]");
+    if(research&&slot){
+      print.hidden=false;
+      root.dataset.motion="research";
+      const place=()=>{
+        const pose=position(slot);
+        print.style.transform=pose;
+        last.current={pose,run};
+      };
+      place();
+      const resize=new ResizeObserver(place);
+      resize.observe(slot);
+      resize.observe(root);
+      window.addEventListener("resize",place);
+      return ()=>{resize.disconnect();window.removeEventListener("resize",place)};
+    }
+    const from=last.current;
+    last.current=null;
+    const target=root.querySelector("[data-testid='naming-review'] [data-print-target]");
+    const reduce=window.matchMedia("(prefers-reduced-motion: reduce)");
+    // Opening a saved round, cancelling or returning to a previous result
+    // never masquerades as a successful research event.
+    if(!from||!run||from.run===run||!target||paused||reduce.matches||!print.animate){
+      idle();return;
+    }
+    root.dataset.motion="revealing";
+    const destination=position(target,-10,1.03);
+    const inside=position(target,8,.53);
+    const flight=print.animate([
+      {transform:from.pose,opacity:1,offset:0,easing:"cubic-bezier(.5,0,.18,1)"},
+      {transform:destination,opacity:1,offset:.43,easing:"cubic-bezier(.4,0,.15,1)"},
+      {transform:inside,opacity:0,offset:.73},
+      {transform:inside,opacity:0,offset:1}
+    ],{duration:1680,fill:"forwards"});
+    const settle=()=>{idle();flight.cancel()};
+    flight.onfinish=settle;
+    window.addEventListener("resize",settle,{once:true});
+    reduce.addEventListener("change",settle,{once:true});
+    return ()=>{
+      window.removeEventListener("resize",settle);
+      reduce.removeEventListener("change",settle);
+      flight.onfinish=null;
+      settle();
+    };
+  },[research,run,paused,step]);
+  return <div hidden ref={node} aria-hidden="true" data-testid="naming-fingerprint" className={styles.flight}>
+    <ImprintFingerprint paused={paused}/>
+  </div>;
+}
+
 export function ImprintResearchStage({
-  step, total=6, caption, paused=false,
-}:{step:number; total?:number; caption?:string; paused?:boolean}) {
+  step, total=6, caption, paused=false, shared=false,
+}:{step:number; total?:number; caption?:string; paused?:boolean; shared?:boolean}) {
   const stage = researchStage(step);
   return <section className={styles.stage} data-testid="naming-research">
-    <ImprintFingerprint paused={paused}/>
+    {shared?<div aria-hidden="true" className={styles.slot} data-print-slot=""/>:<ImprintFingerprint paused={paused}/>}
     <div className={styles.caption}>{caption ?? "Research · "+stage.label+" / "+String(total).padStart(2,"0")}</div>
     <h1 tabIndex={-1}>{stage.title}</h1>
     <p role="status" aria-live="polite">{stage.detail}</p>

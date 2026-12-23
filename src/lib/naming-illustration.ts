@@ -1,7 +1,7 @@
 // N06 IllustrationPlan contract. The renderer may use a fixed shape vocabulary.
 // Subjects stay open. Arbitrary SVG, markup, URLs and scripts are rejected.
 
-export const RENDERER_VERSION = "n06.1";
+export const RENDERER_VERSION = "n07.1";
 export const VIEWBOX = [0, 0, 285, 264] as const;
 export const PLAN_LIMITS = {layers:12, shapes:48, points:64, text:80} as const;
 
@@ -57,7 +57,8 @@ export type IllustrationBrief = {
 export type ApprovedIllustration = {
   key: string;
   renderer: typeof RENDERER_VERSION;
-  source: "local"|"repair"|"fallback";
+  titleLines?: [string,string];
+  source: "local"|"directed"|"repair"|"fallback";
   fallback: boolean;
   plan: IllustrationPlan | null;
 };
@@ -74,18 +75,19 @@ const clean = (value:unknown, max:number) => {
   return text && text.length<=max && !UNSAFE.test(text) ? text : "";
 };
 const token = (value:unknown): PaintToken | undefined =>
-  typeof value==="string" && value in PAINT_TOKENS ? value as PaintToken : undefined;
+  typeof value==="string" && Object.hasOwn(PAINT_TOKENS,value) ? value as PaintToken : undefined;
 
 function shape(value:unknown): PlanShape | null {
   if (!value || typeof value!=="object" || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
-  if (!["rect","ellipse","polygon","line","bezier"].includes(String(row.kind))) return null;
+  if (typeof row.kind!=="string" || !["rect","ellipse","polygon","line","bezier"].includes(String(row.kind))) return null;
   if (!Array.isArray(row.points) || row.points.length<4 || row.points.length>PLAN_LIMITS.points) return null;
   const points = row.points.map(n => finite(n, -40, 330));
   if (points.some(n => n===null)) return null;
   if (row.kind==="rect" && points.length!==4 && points.length!==5) return null;
   if (row.kind==="ellipse" && points.length!==4) return null;
   if (row.kind==="line" && points.length!==4) return null;
+  if ((row.kind==="ellipse" || row.kind==="rect") && (!(points[2]!>0) || !(points[3]!>0))) return null;
   if (row.kind==="bezier" && points.length!==6 && points.length!==8) return null;
   if (row.kind==="polygon" && (points.length<6 || points.length%2)) return null;
   const fillToken = row.fillToken===undefined ? undefined : token(row.fillToken);
@@ -101,8 +103,8 @@ export function validatePlan(value:unknown, allowedEvidence:string[], briefText=
   if (!value || typeof value!=="object" || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
   if (row.version!==RENDERER_VERSION) return null;
-  if (!Array.isArray(row.viewBox) || row.viewBox.join()!==VIEWBOX.join()) return null;
-  const evidenceIds = Array.isArray(row.evidenceIds) ? row.evidenceIds.filter((id):id is string => typeof id==="string") : [];
+  if (!Array.isArray(row.viewBox) || row.viewBox.length!==4 || row.viewBox.some((v,i)=>v!==VIEWBOX[i])) return null;
+  const evidenceIds = Array.isArray(row.evidenceIds) && row.evidenceIds.every(id=>typeof id==="string") ? row.evidenceIds : [];
   if (!evidenceIds.length || evidenceIds.some(id => !allowedEvidence.includes(id))) return null;
   const subject=clean(row.subject, PLAN_LIMITS.text), action=clean(row.action, PLAN_LIMITS.text);
   const setting=clean(row.setting, PLAN_LIMITS.text), supportingDetail=clean(row.supportingDetail, PLAN_LIMITS.text);
@@ -155,7 +157,13 @@ export function reviewPlan(plan:IllustrationPlan, briefText:string) {
 export function illustrationCacheKey(parts:{
   session:string; briefVersion:string; direction:string; renderer?:string;
 }) {
-  return [parts.session, parts.briefVersion, parts.direction, parts.renderer??RENDERER_VERSION].join("|");
+  // A change detector inside an already session-scoped round, never a
+  // cross-session lookup or authority. Avoid echoing quotes in the key.
+  const bytes=JSON.stringify([parts.session,parts.briefVersion,parts.direction]);
+  let id=2166136261;
+  for(let i=0;i<bytes.length;i++)id=Math.imul(id^bytes.charCodeAt(i),16777619);
+  return (parts.renderer??RENDERER_VERSION)+"-"+(id>>>0).toString(36);
+
 }
 
 export function paint(token?:PaintToken) {

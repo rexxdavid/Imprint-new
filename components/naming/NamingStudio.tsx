@@ -4,17 +4,17 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { NamingAction, NamingMode, NamingPreferences, NamingRound, NamingScope, NamingView } from "../../src/lib/naming-types";
 import { fillMissingNamingFields, suggestNamingField, type FillField, type NamingFillSource } from "../../src/lib/naming-fill";
 import { directArt } from "../../src/lib/naming-art-direction";
-import { illustrationOf, HeroArt, CelebrationScene } from "./NamingArt";
-import { ImprintResearchStage } from "./ImprintResearchMotion";
+import { accentFor, HeroArt, CelebrationScene } from "./NamingArt";
+import { ImprintResearchStage, ResearchTransfer } from "./ImprintResearchMotion";
 import s from "./naming-studio.module.css";
 
-type Props = { endpoint:string; onClose:()=>void; initial?:NamingView; token?:string; readOnly?:boolean };
+type Props = { endpoint:string; onClose:()=>void; initial?:NamingView;previewResult?:NamingView; token?:string; readOnly?:boolean };
 type Send = (action:NamingAction)=>void;
 const modes:NamingMode[] = ["open","cultural"];
 const words = (m:NamingMode, lang:string)=>m==="open" ? "Open brief" : lang || "Cultural brief";
 const number = (i:number)=>String(i+1).padStart(2,"0");
 const quote = (text:string)=>/^[“"‘]/.test(text) ? text : "“"+text+"”";
-const criticLabels=["First impression","Everyday conversation","Competitive environment","Brand application","Creative possibilities"];
+const criticLabels=["No-explanation test","Everyday conversation","Competitive environment","Brand application","Creative extensibility"];
 
 function Icon({d}:{d:string}) {
   return <svg aria-hidden="true" viewBox="0 0 24 24"><path d={d}/></svg>;
@@ -192,7 +192,7 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
                 <div className={s.ratebox}>
                   <div className={s.row}><b>Your rating</b><button className={s.link} disabled={busy||!r.ratings[i]} onClick={()=>rate(i,0)}>Clear</button></div>
                   <div className={s.rating} role="group" aria-label={"Rate "+d.name+" out of ten"}>
-                    {Array.from({length:10},(_,j)=><button key={j} disabled={busy} aria-pressed={r.ratings[i]===j+1} onClick={()=>rate(i,j+1)}>{j+1}</button>)}
+                    {Array.from({length:10},(_,j)=><button key={j} aria-label={(j+1)+" out of 10"} disabled={busy} aria-pressed={r.ratings[i]===j+1} onClick={()=>rate(i,j+1)}>{j+1}</button>)}
                   </div>
                 </div>
                 <div className={s.cluster+" "+s.votes}>
@@ -445,7 +445,7 @@ function Start({mode,view,send,busy,intent}:{mode:NamingMode;view:NamingView;sen
         onChange={e=>setApproval(e.target.checked)}/><span>I approve the selected Brand DNA, search terms and naming preferences for this round.{cultural&&" I confirm the language and spelling."}</span></label>
       <label className={s.tick}><input type="checkbox" data-testid="naming-consent" checked={consent} disabled={busy||!safeNotes}
         onChange={e=>setConsent(e.target.checked)}/><span>I agree to send this brief to GPT through OpenRouter{intent==="refine"?" with my ratings, notes and names I passed on":""}. IMPRINT can search the public terms{cultural?", language":""} and candidate names through OpenRouter and Exa, and check domains with registries using RDAP.</span></label>
-      <p className={s.little}>IMPRINT reserves up to $2.16 from its research budget for one run. If leftover capacity remains, the same cap may cover art direction. We won’t start a second run automatically.</p>
+      <p className={s.little}>IMPRINT reserves up to $2.16 from its research budget for one run. Artwork shares the naming request. We won’t start a second run automatically.</p>
       {!complete&&<p className={s.little} role="status">Check the selected details and complete the required fields above.</p>}
       <button className={s.pill+" "+s.primary} data-testid="naming-start" disabled={busy||!complete||!consent||!approval}
         onClick={submit}>{busy?"Opening research…":<>Research my names <Icon d={right}/></>}</button>
@@ -481,11 +481,11 @@ const messages:Record<string,string>={
   interview_changed:"The interview changed. Close the studio and reopen it to see the current details."
 };
 
-function Studio({endpoint,onClose,initial,token,readOnly=false}:Props) {
+function Studio({endpoint,onClose,initial,previewResult,token,readOnly=false}:Props) {
   const studio=useRef<HTMLElement>(null);
   const dialog=useRef<HTMLDialogElement>(null);
   const [view,setView]=useState<NamingView|undefined>(initial);
-  const [mode,setMode]=useState<NamingMode>(initial?.finalist?.mode??(initial?.rounds.cultural&&!initial.rounds.open?"cultural":"open"));
+  const [mode,setMode]=useState<NamingMode>(initial?.finalist?.mode??initial?.progress?.mode??(initial?.rounds.cultural&&!initial.rounds.open?"cultural":"open"));
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [toast,setToast]=useState("");
@@ -511,11 +511,19 @@ function Studio({endpoint,onClose,initial,token,readOnly=false}:Props) {
     }
     if(current.current || (action&&readOnly)) return;
     if(initial) {
+      if(action?.action==="start"&&previewResult&&view){
+        setPaused(false);
+        setView({...view,progress:{mode:action.mode,step:0,total:6,busy:true,evidence:view.evidence,language:action.language}});
+        top();
+        return;
+      }
       if(action&&view) {setView(preview(view,action));if(action.action!=="review"){setBrowse(false);setIntent(undefined);setHistoryIndex(-1);setPending(null);top()}}
       return;
     }
     if(action?.action==="start"&&view){
+      setPaused(false);
       setOptimistic(true);
+      top();
       setView({...view,progress:{mode:action.mode,step:0,total:6,busy:true,evidence:action.include.map(i=>view.evidence[i]),language:action.language}});
     }
     const controller=new AbortController();
@@ -556,6 +564,17 @@ function Studio({endpoint,onClose,initial,token,readOnly=false}:Props) {
       if(current.current===controller){current.current=null;reading.current=false;setBusy(false);setOptimistic(false)}
     }
   }
+  // The isolated fixture route can replay one continuous job. No live view
+  // supplies these props. Production advancement comes only from the server.
+  useEffect(()=>{
+    if(!initial||!previewResult||!view?.progress||paused||readOnly)return;
+    const progress=view.progress;
+    const timer=window.setTimeout(()=>{
+      if(progress.step+1>=progress.total){setMode(previewResult.rounds.open?"open":"cultural");setView(previewResult);top()}
+      else setView({...view,progress:{...progress,step:progress.step+1}});
+    },1500);
+    return ()=>window.clearTimeout(timer);
+  },[initial,previewResult,view,paused,readOnly]);
   useEffect(()=>{
     if(!view?.progress||busy||readOnly||initial||error)return;
     const timer=window.setTimeout(()=>void load(undefined,true),2000);
@@ -581,16 +600,20 @@ function Studio({endpoint,onClose,initial,token,readOnly=false}:Props) {
   const complete=pick&&winner&&!browse;
   const old=view?.history?.[historyIndex];
   const active=complete?winner:old??view?.rounds[mode];
-  const art=active&&illustrationOf(active).plan? "#005e58":"#22241e";
+  const art=active?accentFor(active):"#22241e";
+  const researching=!!(view?.progress||optimistic)&&!readOnly&&!browse&&!complete;
+  const transferRun=researching&&view?.progress?view.rounds[view.progress.mode]?.run:
+    !error&&!view?.issue&&!view?.progress&&!browse&&!old&&!complete?active?.run:undefined;
   const locked=readOnly||!!pick||!!view?.progress;
   const generation=!!view&&!locked&&!view.conflicts.length&&(initial?!Object.keys(view.rounds).length:view.canGenerate);
   const close=()=>{current.current?.abort();onClose()};
   const chosen=pending!==null&&active?active.ideas[pending]:null;
   return <section ref={studio} style={{"--art":art} as CSSProperties} aria-label="IMPRINT naming"
     data-testid="naming-studio" className={s.studio}>
+    <ResearchTransfer research={researching} run={transferRun} paused={paused} step={view?.progress?.step}/>
     <div className={s.wrap}>
       <div className={s.nav}>
-        <button className={s.back} data-testid="naming-close" onClick={close}><Icon d={left}/>{readOnly?"Close review":complete?"Review names":"Back to Brand DNA"}</button>
+        <button className={s.back} data-testid="naming-close" onClick={close}><Icon d={left}/>{readOnly?"Close review":"Back to Brand DNA"}</button>
         <div className={s.cluster}>
           {view&&Object.keys(view.rounds).length>0&&<button data-testid="naming-export" className={s.link} onClick={()=>download(view,readOnly)}>Export review</button>}
         </div>
@@ -598,7 +621,8 @@ function Studio({endpoint,onClose,initial,token,readOnly=false}:Props) {
       {!!error&&<div className={s.error} role="alert">{error}<button className={s.link} disabled={busy} onClick={()=>void load()}>Refresh</button></div>}
       {readOnly&&!!view?.costs?.length&&<section className={s.costs} data-testid="naming-costs">
         <h3>Naming research · Reported costs in USD</h3>
-        {view.costs.map((cost,i)=><p key={i}>{cost.status} · GPT jobs {cost.models} · ${cost.modelUSD.toFixed(5)} · Search {cost.queries}</p>)}
+        {view.costs.map((cost,i)=><p key={i}>{cost.status} · GPT jobs {cost.models} · ${cost.modelUSD.toFixed(5)} · Search {cost.queries} · ${cost.searchUSD.toFixed(5)} · Reported total ${(cost.modelUSD+cost.searchUSD).toFixed(5)}
+          {cost.unverified>0&&<strong> · {cost.unverified} unverified receipts. Actual spend may be higher.</strong>}</p>)}
       </section>}
       {!!view?.issue&&<div role="status" data-testid="naming-issue" className={s.issue}>{messages[view.issue]??messages.generation_failed}</div>}
       {!!view?.conflicts.length&&<div className={s.issue} role="alert">{messages.resolve_conflicts} {view.conflicts.join(" · ")}</div>}
@@ -619,22 +643,18 @@ function Studio({endpoint,onClose,initial,token,readOnly=false}:Props) {
             <CelebrationScene round={winner} name={winner.ideas[pick.index].name}/>
           </div>
           <div className={s.row+" "+s.coming}>
-            <div>
-              <h2>Logo, Typography and Colour</h2>
-              <p>Coming soon. These engines stay inactive.</p>
-            </div>
-            <span className={s.tag}>Coming soon</span>
+            {["Logo","Typography","Colour"].map(label=><div key={label}><h2>{label}</h2><p>Coming soon</p></div>)}
           </div>
           <p className={s.little}>Check spelling, trademarks and availability before launch.</p>
           <div className={s.cluster}>
             <button className={s.pill+" "+s.primary} onClick={close}>Done</button>
           </div>
-        </section>:(view.progress||optimistic)&&!readOnly&&!browse?
-          <><ImprintResearchStage step={view.progress?.step??0} total={view.progress?.total??6} paused={paused}/>
-            <p className={s.little} style={{textAlign:"center"}}>This can take a few minutes. You can leave this page and return to the same interview.</p>
+        </section>:researching?
+          <><ImprintResearchStage shared step={view.progress?.step??0} total={view.progress?.total??6} paused={paused}/>
+            <p className={s.little} style={{textAlign:"center"}}>{previewResult?"Preview · Simulated research, no charges.":"This can take a few minutes. You can leave this page and return to the same interview."}</p>
             <div className={s.cluster} style={{justifyContent:"center"}}>
               <button className={s.plain} data-testid="naming-pause-motion" onClick={()=>setPaused(v=>!v)}>{paused?"Resume motion":"Pause motion"}</button>
-              <button className={s.link} disabled={busy&&!view.progress} data-testid="naming-cancel" onClick={()=>void load({action:"cancel"})}>Stop this research</button>
+              <button className={s.link} disabled={busy&&!view.progress} data-testid="naming-cancel" onClick={()=>previewResult?onClose():void load({action:"cancel"})}>Stop this research</button>
             </div>
             {!busy&&Object.keys(view.rounds).length>0&&<button className={s.link} onClick={()=>{setBrowse(true);setMode(view.rounds.open?"open":"cultural")}}>View completed names</button>}</>
           :<>
@@ -675,7 +695,7 @@ function Studio({endpoint,onClose,initial,token,readOnly=false}:Props) {
             </>:
                 <p className={s.blank}>{readOnly?"Names will appear here when the client completes a naming round.":"Naming is unavailable right now. Your interview is saved."}</p>}
           </>}
-      <div className={s.foot+" "+s.little}>{initial?"Preview · Export your review before leaving.":readOnly?"Studio review · Read only":"Discovery · Refined Brand DNA · Naming"}</div>
+      <div data-testid="naming-journey" className={s.foot+" "+s.little}>{initial?"Preview · Export your review before leaving.":readOnly?"Studio review · Read only":"Discovery · Refined Brand DNA · Naming · Finalist · Logo, typography and colour · Coming soon"}</div>
     </div>
     <dialog ref={dialog} className={s.dialog} aria-labelledby="naming-confirm-title" onClose={()=>setPending(null)}>
       {chosen&&<>

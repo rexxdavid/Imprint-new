@@ -13,7 +13,8 @@ import {routerSearch} from "./naming-engine/router-search";
 import {registryRdap,type MarketStudy} from "./naming-engine/research";
 import {runNaming} from "./naming-engine/run";
 import {present} from "./naming-presentation";
-import {approveIllustration} from "./naming-illustrate";
+import {withScene} from "./naming-scene";
+import type {ApprovedIllustration} from "./naming-illustration";
 import { changeNaming, fresh, namingInputs, NamingProblem, project, requireNaming, blank, type Work, type NamingState } from "./naming-state";
 import type { NamingAction, NamingRound } from "./naming-types";
 
@@ -171,10 +172,11 @@ async function perform(token:string,id:string,job:Work) {
       return saved;
     };
     const provider=avaProviderKey("text");
+    let illustration:ApprovedIllustration|undefined;
     const result=await runNaming({run,signal,refill:true,
       read:()=>checking??=check().finally(()=>{checking=undefined}),
       reserve:budget.reserve,
-      model:namingModel({key:provider,send:budget.modelSend}),
+      model:withScene(job.brief,namingModel({key:provider,send:budget.modelSend}),art=>{illustration=art}),
       search:routerSearch({key:provider,approvedExa:true,reserve:budget.approveSearch,send:budget.searchSend}),
       rdap:process.env.IMPRINT_ACCEPTANCE_SYNTHETIC==="1"?async()=>({status:"unknown" as const,url:null}):registryRdap(),
       ledger:{...ledger,
@@ -194,12 +196,6 @@ async function perform(token:string,id:string,job:Work) {
           });
         },
         async publish(r,names,language){
-          // Art direction may use leftover model slots. Keep those provider
-          // calls outside the publication transaction.
-          const live=await active();
-          requireNaming(r===run&&ready&&market&&pool,"generation_failed",502);
-          const illustration=await approveIllustration({brief:live.work.brief,reserve:budget.reserve,
-            model:namingModel({key:avaProviderKey("text"),send:budget.modelSend}),signal,repair:false});
           // db.transaction reuses its outer transaction. Commit publication,
           // cross-session claims and the review checkpoint as one unit.
           return transaction(async()=>{

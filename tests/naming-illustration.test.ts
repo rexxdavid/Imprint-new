@@ -78,7 +78,10 @@ test("Illustration cache stays stable until the brief changes",()=>{
     const first=localIllustration(brief(industry));
     const second=localIllustration(brief(industry), first);
     assert.equal(second.key, first.key);
-    assert.equal(previewRound(industry).plan.illustration?.key, first.key);
+    const preview=previewRound(industry);
+    assert.equal(preview.plan.illustration?.key,localIllustration(preview).key);
+    const revised={...preview,scope:{...preview.scope,character:"A different direction"}};
+    assert.notEqual(localIllustration(revised,preview.plan.illustration).key,preview.plan.illustration?.key);
   }
 });
 

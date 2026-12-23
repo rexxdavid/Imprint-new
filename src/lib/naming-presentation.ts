@@ -78,6 +78,10 @@ export function present(run:string,brief:NamingBrief,result:Ready,market:MarketS
   if(result.status!=="ready"||market.status!=="completed"||![1,2].includes(result.collections.length)||
     result.collections.some(group=>group.length!==5))throw new Error("incomplete_collection");
   const {hero,groups,illustration:local}=setting(brief, result.collections.length);
+  if(illustration?.source==="directed"&&illustration.plan&&illustration.titleLines){
+    [hero.title,hero.emphasis]=illustration.titleLines;
+    hero.scenario=illustration.plan.customerMoment;
+  }
   return {
     run,mode:brief.mode,scope:brief.scope,preferences:brief.preferences,language:brief.language,evidence:brief.evidence,
     sources:sources(market,pool),ideas:result.collections.flat().map(idea),
