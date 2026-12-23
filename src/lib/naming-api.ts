@@ -254,6 +254,6 @@ export async function handleNaming(request:Request,token:string,visitor:Visitor)
 
 export async function adminNaming(id:string) {
   const state=await read(id);
-  const view=project(state,{evidence:[],fields:[],language:"",refs:[],suggested:blank(),conflicts:[]},false,0);
+  const view=project(state,{evidence:[],fields:[],language:"",refs:[],suggested:blank(),conflicts:[],fill:{proposals:[]}},false,0);
   return json({...view,progress:null,costs:[...state.costs].reverse()});
 }

@@ -292,12 +292,12 @@ const spellingQuestions = {
   language: "Which language did you mean for the name?",
 };
 
-function ClosingPage({ token, session, interrupted, unheard, save, waiting, extra, changeExtra, saveExtra, savingExtra }: {
+function ClosingPage({ token, session, interrupted, unheard, save, waiting, extra, changeExtra, saveExtra, savingExtra, onOpenNaming }: {
   token: string; session: Session; interrupted: boolean; unheard: boolean; save: (values: string[]) => void; waiting: boolean;
   extra: ExtraDraft; changeExtra: (value:ExtraDraft)=>void; saveExtra:(answers:ExtraAnswer[])=>void; savingExtra:boolean;
+  onOpenNaming:()=>void;
 }) {
   const { spellings = [] } = session.memory;
-  const [naming,setNaming] = useState(false);
   const entry=namingEntry(session.memory);
   const [draft, setDraft] = useState<string[]>([]);
   const [attempted, setAttempted] = useState(false);
@@ -400,20 +400,19 @@ function ClosingPage({ token, session, interrupted, unheard, save, waiting, extr
           <h2 id="ava-next-title">Find a name that feels like you.</h2>
           <p>Choose a language or leave it open. You’ll check your Brand DNA and approve the search before IMPRINT explores names in groups of five.</p>
           <button type="button" className={styles.primary} data-testid="ava-open-naming" disabled={waiting||savingExtra}
-            onClick={()=>setNaming(true)}>Open naming studio →</button>
+            onClick={onOpenNaming}>Continue to naming →</button>
         </> : <>
           {entry==="optional"&&<>
-            <span className={styles.overline}>Optional · Naming Studio</span>
+            <span className={styles.overline}>Optional · Naming</span>
             <h2>Still looking for a name?</h2>
             <p>Explore names for your business, product or service. You can review your brief before you decide to start research.</p>
             <button type="button" className={styles.primary} data-testid="ava-request-naming" disabled={waiting||savingExtra}
-              onClick={()=>setNaming(true)}>Open naming studio →</button>
+              onClick={onOpenNaming}>Continue to naming →</button>
           </>}
           <span className={styles.overline}>Up next · Coming soon</span>
           <h2 id="ava-next-title">Logo, typography and colour</h2>
           <p>Your brand direction is saved. You can review the details below.</p>
         </>}
-        {naming&&entry!=="closed"&&<NamingStudio endpoint="/api/sessions/current/ava/naming" token={token} onClose={()=>setNaming(false)}/>}
       </section>}
       <Transcript session={session} expanded={false} />
       {done && dna && <details className={styles.savedDraft}>
@@ -589,6 +588,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     setShareSpellings(false);
   }, []);
   const [continuing, setContinuing] = useState(false);
+  const [naming, setNaming] = useState(false);
   const [localCapture,setLocalCapture]=useState(false);
   const continuation = useRef<AbortController | null>(null);
   const restart = useRef(0);
@@ -982,7 +982,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   );
   return (
     <main className={styles.page} data-testid="ava-consultation"
-      data-stage={closing ? "complete" : privacy ? "privacy" : editing || preparing || completed || reviewing ? "review" : "interview"}
+      data-stage={naming && closing ? "naming" : closing ? "complete" : privacy ? "privacy" : editing || preparing || completed || reviewing ? "review" : "interview"}
       data-hands-free={String(handsFree)} data-mode={session?.mode} data-revision={session?.revision}>
       <div className={`${styles.bar} ${styles.sessionBar}`} data-testid="ava-header">
         <div className="imprint-brand-lockup"><ImprintMark decorative /><span className="wordmark">imprint.</span></div>
@@ -999,10 +999,13 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
           </button>
         </div>
       </div>
-      {closing && session ? <ClosingPage token={token} session={session} interrupted={!!voiceProblem} unheard={!!recognitionFailed}
+      {closing && session && naming && namingEntry(session.memory)!=="closed" ?
+        <NamingStudio endpoint="/api/sessions/current/ava/naming" token={token} onClose={()=>setNaming(false)} /> :
+      closing && session ? <ClosingPage token={token} session={session} interrupted={!!voiceProblem} unheard={!!recognitionFailed}
         extra={extra} changeExtra={setExtra} savingExtra={operation==="topup"}
         saveExtra={answers=>void sync({action:"topup",answers},session.revision)}
-        waiting={waiting} save={values => void sync({action:"spellings", values},session.revision)} /> :
+        waiting={waiting} save={values => void sync({action:"spellings", values},session.revision)}
+        onOpenNaming={()=>setNaming(true)} /> :
       <div className={styles.layout}>
         <div className={styles.presence} data-state={phase}>
           <div className={styles.orbit}><AvaSphere phase={phase} level={level} /></div>
