@@ -19,8 +19,8 @@ import type { NamingAction, NamingRound } from "./naming-types";
 type Body=NamingAction & {revision:number};
 const key="naming:v1:studio";
 const perDay=86_400_000;
-const read=async(id:string)=>{
-  const [row]=await sql<{payload:NamingState}>("select payload from discovery_assessment_groups where session_id=$1 and evidence_key=$2 and group_no=3",[id,key]);
+const read=async(id:string,lock=false)=>{
+  const [row]=await sql<{payload:NamingState}>("select payload from discovery_assessment_groups where session_id=$1 and evidence_key=$2 and group_no=3"+(lock?" for update":""),[id,key]);
   return row?.payload??fresh();
 };
 
@@ -37,7 +37,7 @@ async function open(token:string) {
   const s=await snapshot(token,true);
   requireNaming(consented(s),"consent_required",403);
   requireNaming(s.row.memory.done&&s.row.memory.turns.length&&!s.row.lease&&!s.row.busy,"unavailable",409);
-  const state=await read(s.owner.id);
+  const state=await read(s.owner.id,true);
   const m=s.row.memory;
   const refused=m.coverage.some(c=>c.field==="naming" && ["declined","not_applicable","contradiction"].includes(c.status));
   const canGenerate=cleared()&&!refused&&namingDetailsOpen(m.coverage,m.startingFromScratch);
@@ -111,9 +111,26 @@ type Ready=Extract<Awaited<ReturnType<typeof runNaming>>,{status:"ready"}>;
 type Pool=Parameters<typeof present>[4];
 
 async function perform(token:string,id:string,job:Work) {
-  const controller=new AbortController(),budget=createBudget();
+  const controller=new AbortController();
   const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(870_000)]);
   const {run}=job;
+  // Commit each in-flight billable attempt before sending it. A restart
+  // between a dispatch and its receipt must leave a visible unknown charge.
+  const dispatch:typeof fetch=async(input,init)=>{
+    signal.throwIfAborted();
+    if(init?.method==="POST"){
+      await transaction(async()=>{
+        const state=await read(id,true);
+        requireNaming(state.pending?.run===run&&state.pending.lease.until>Date.now(),"interview_changed",409);
+        Object.assign(state.costs[state.costs.length-1],budget.usage);
+        await sql("update discovery_assessment_groups set payload=$3::jsonb where session_id=$1 and evidence_key=$2 and group_no=3",
+          [id,key,JSON.stringify(state)]);
+      });
+    }
+    signal.throwIfAborted();
+    return fetch(input,init);
+  };
+  const budget=createBudget(dispatch);
   const active=async()=>{
     signal.throwIfAborted();
     const a=await open(token);

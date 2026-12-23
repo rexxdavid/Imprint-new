@@ -77,7 +77,7 @@ test("Candidate and meaning queries bypass shared reads and writes. Empty or fai
   };
   const testStudy=createResearch({cache:studyCache,search:none});
   await testStudy.screen(publicScope,["Pine"]);
-  assert.deepEqual(visited,[]);
+  assert.equal(visited.length,0);
   await testStudy.market(publicScope);
   assert.deepEqual(visited.sort(),["get-analogue","get-analogue","get-category","get-market"]);
   visited.length=0;

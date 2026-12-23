@@ -468,7 +468,7 @@ function Start({mode,view,send,busy,intent}:{mode:NamingMode;view:NamingView;sen
         onChange={e=>setApproval(e.target.checked)}/><span>I approve the selected Brand DNA, search terms and naming preferences for this round.{cultural&&" I confirm the language and spelling."}</span></label>
       <label className={s.tick}><input type="checkbox" data-testid="naming-consent" checked={consent} disabled={busy||!safeNotes}
         onChange={e=>setConsent(e.target.checked)}/><span>I agree to send this brief to GPT through OpenRouter{intent==="refine"?" with my ratings, notes and names I passed on":""}. IMPRINT can search the public terms{cultural?", language":""} and candidate names through OpenRouter and Exa, and check domains with registries using RDAP.</span></label>
-      <p className={s.little}>IMPRINT reserves up to $2.16 from its research budget for one run. You won’t be charged. If too few names pass, we’ll tell you. We won’t start a second run automatically.</p>
+      <p className={s.little}>IMPRINT reserves up to $2.16 from its research budget for one run. If too few names pass, we’ll tell you. We won’t start a second run automatically.</p>
       {!complete&&<p className={s.hint} role="status">Check the selected details and complete the required fields above.</p>}
       <button className={primary} data-testid="naming-start" disabled={busy||!complete||!consent||!approval}
         onClick={submit}>{busy?"Opening research…":"Research my names →"}</button>
@@ -532,7 +532,8 @@ function ResearchCosts({costs}:{costs:NonNullable<NamingView["costs"]>}) {
     {costs.map((cost,i)=><div key={i} className={s.receipt}>
       <div><b>{cost.status.replace(/_/g," ")}</b> · {new Date(cost.at).toLocaleString()}</div>
       <span>GPT jobs · {cost.models} · ${cost.modelUSD.toFixed(5)}</span>
-      <span>Search requests · {cost.queries} · ${cost.searchUSD.toFixed(5)}</span>
+      <span>Search requests · {cost.queries} · ${cost.searchUSD.toFixed(5)} including search inference</span>
+      <span>Reported total · ${(cost.modelUSD+cost.searchUSD).toFixed(5)}</span>
       {cost.unverified>0&&<strong>Incomplete costs · {cost.unverified} unverified {cost.unverified===1?"receipt":"receipts"}. Actual spend may be higher.</strong>}
     </div>)}
   </section>;
