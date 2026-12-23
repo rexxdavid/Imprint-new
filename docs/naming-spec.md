@@ -31,7 +31,7 @@ The adapter requires a saved offer or business. With a complete report, select b
 
 ## Director and failure rules
 
-Each blinded candidate receives five integer scores for first impression without explanation, spoken order in the real channel, competitive context, application and creative extension. The working rule requires all five at least 7/10 and an average of at least 8. The critic must supply a first impression, a customer sentence containing the exact name and an honest tradeoff. This is an engineering threshold for testing. It has no claim to scientific validation or customer approval.
+Each blinded candidate receives five integer scores for first impression without explanation, spoken order in the real channel, competitive context, application and creative extension. The working rule requires an average of at least 5. A single axis below 5 does not fail a name whose mean is 5 or higher. Passing names are ranked by highest mean first, so Collection 1 holds the strongest five. The critic must supply a first impression, a customer sentence containing the exact name and an honest tradeoff. This is an engineering threshold for testing. It has no claim to scientific validation or customer approval.
 
 An optional single refill can address an undersized pool while screening capacity remains. It is off for the first-round benchmark. Each naming run publishes at most ten names in two complete groups of five. Next collection must browse saved names without a call. Explore more keeps the approved direction. Refine needs new approval for changed criteria and any prior feedback shared. Never show rejected names as options. The published list and rating ledger are in this phase. Studio stores past collections, supports explicit refinement using approved feedback, and records one finalist with the option to reopen. Logo, typography and colour remain unavailable.
 
@@ -61,7 +61,7 @@ The same database transaction checks the final lease, claims only the final name
 
 ## Acceptance and presentation
 
-Run npm test on the branch. Replay Nigerian packaged snacks, Nigerian SME fintech, AI productivity and Lagos architecture before well-performing categories. Include one coffee brief, conflict and unavailable-search controls, a low single test score despite a high average, stale approval, deletion, source integrity, blank ratings and isolation. The replays are structural tests. They never assign a quality score to fresh model output.
+Run npm test on the branch. Replay Nigerian packaged snacks, Nigerian SME fintech, AI productivity and Lagos architecture before well-performing categories. Include one coffee brief, conflict and unavailable-search controls, a critic mean below 5, a passing mean of 5 with a weaker axis, stale approval, deletion, source integrity, blank ratings and isolation. The replays are structural tests. They never assign a quality score to fresh model output.
 
 For an owner-initiated quality review after integration, test each of the four briefs once with no additional guidance, no refill and no copied workshop names. Keep the first output intact. Have an independent human assess the names alone, then read aloud, inspect plausible applications, inspect research and then open the story. Log approval and rejection reasons separately from model scores. Record the initial run before corrections. Quality is still open until this is done.
 

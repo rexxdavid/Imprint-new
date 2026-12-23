@@ -97,7 +97,7 @@ export function grade(value:unknown,allowed:Screen[]):Score[]{
     const sentence=field(r.sentence,210);
     requireValue(exact(sentence,name),"missing_spoken_test");
     const mean=scores.reduce((a,b)=>a+b,0)/tests.length;
-    return {name,scores,read:field(r.read,200),sentence,tradeoff:field(r.tradeoff,240),mean,pass:mean>=8&&scores.every(x=>x>=7)};
+    return {name,scores,read:field(r.read,200),sentence,tradeoff:field(r.tradeoff,240),mean,pass:mean>=5};
   });
 }
 export function writer(brief:NamingBrief,rows:Screen[]):Job{

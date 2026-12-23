@@ -119,6 +119,7 @@ export async function runNaming(ctx:RunContext) {
       if(finished.length>=caps.shown||incomplete)break;
     }
     if(finished.length<caps.collection)return stop("insufficient_survivors");
+    // Highest critic mean first so Collection 1 holds the strongest five names.
     finished.sort((a,b)=>b.score.mean-a.score.mean||a.screen.name.localeCompare(b.screen.name));
     const selected=finished.slice(0,Math.min(caps.shown,Math.floor(finished.length/caps.collection)*caps.collection));
     const collections:(ReturnType<typeof cards>[number]&{critic:Score})[][]=[];

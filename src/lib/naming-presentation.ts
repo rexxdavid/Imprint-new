@@ -72,8 +72,8 @@ function idea(card:Card):NamingIdea {
   };
 }
 
-// Present only the work that passed all five tests and was published by the
-// engine. Neither provider receipts nor rejected candidates enter this view.
+// Present only the work that passed the critic mean threshold and was published
+// by the engine. Neither provider receipts nor rejected candidates enter this view.
 export function present(run:string,brief:NamingBrief,result:Ready,market:MarketStudy,pool:Pool,illustration?:ApprovedIllustration):NamingRound {
   if(result.status!=="ready"||market.status!=="completed"||![1,2].includes(result.collections.length)||
     result.collections.some(group=>group.length!==5))throw new Error("incomplete_collection");

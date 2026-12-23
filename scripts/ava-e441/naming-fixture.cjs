@@ -52,7 +52,7 @@ function creative(data){
     assert.equal(data.names.length,11);
     assert.ok(data.names.some(n=>n.name==='Sleepy Sun'));
     return ['director',{reviews:data.names.map(({name})=>({
-      name,scores:name==='Quay Crumb'?[10,9,9,9,9]:name==='Sleepy Sun'?[10,10,6,10,10]:[9,8,8,8,8],
+      name,scores:name==='Quay Crumb'?[10,9,9,9,9]:name==='Sleepy Sun'?[4,5,4,5,4]:[9,8,8,8,8],
       read:'A quick breakfast on the go.',sentence:'Please bring a loaf from '+name+'.',
       tradeoff:'Check spelling with commuters.',
     }))}];
