@@ -140,11 +140,29 @@ test("Pending jobs cannot be advanced or replaced by the browser. Cancellation k
   assert.deepEqual(s.rounds,before.rounds);
   assert.throws(()=>apply(s,{action:"cancel"}),/invalid_review/);
   for(let i=1;i<6;i++){apply(s,start);apply(s,{action:"cancel"})}
-  assert.equal(project(s,inputs,true,12).canGenerate,false);
-  assert.throws(()=>apply(s,start),/spend_limit/);
-  assert.equal(s.costs.length,6);
+  assert.equal(project(s,inputs,true,12).canGenerate,true);
+  apply(s,start);
+  apply(s,{action:"cancel"});
+  assert.equal(s.costs.length,7);
   apply(s,{action:"confirm",mode:"cultural",index:0},discovery(),false);
   assert.equal(s.finalist?.mode,"cultural");
+});
+
+test("Held, failed and interrupted attempts do not exhaust generation while consent and locking still apply",()=>{
+  const s=fresh();
+  s.rounds.cultural=round("cultural");
+  for(const status of ["insufficient_survivors","research_incomplete","generation_failed","interrupted"]){
+    apply(s,start);
+    s.costs[s.costs.length-1].status=status;
+    delete s.pending;
+    s.issue=status;
+    assert.equal(project(s,inputs,true,12).canGenerate,true,status);
+  }
+  apply(s,start);
+  assert.throws(()=>apply(s,start),/busy/);
+  apply(s,{action:"cancel"});
+  assert.throws(()=>apply(s,start,discovery(),false),/unavailable/);
+  assert.equal(project(s,inputs,false,12).canGenerate,false);
 });
 
 test("Feedback edits clear a rating independently and dismissed names cannot reappear or win",()=>{

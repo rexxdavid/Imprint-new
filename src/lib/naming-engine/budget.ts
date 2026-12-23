@@ -1,5 +1,5 @@
-import { readJson } from "./research";
-import { caps, type RunContext } from "./run";
+import { firecrawlAttempt, firecrawlEndpoint, readJson } from "./research";
+import { type RunContext } from "./run";
 
 type Charge="model"|"search";
 export type BudgetUsage=Readonly<{
@@ -19,11 +19,14 @@ export function createBudget(send:typeof fetch=fetch){
   let pending=0,overrun=false;
   const reserve:RunContext["reserve"]=async(kind,units)=>{
     if(overrun||typeof window!=="undefined")return false;
-    if(kind==="model"&&units===10&&counts.model<caps.models&&(counts.model+1)*10<=caps.modelCents&&totals.reservedCents+10<=caps.reservationCents){
+    // Run-level screening, search and reservation ceilings are lifted so a
+    // consented run can finish full research. Per-call reservation tokens and
+    // provider receipts still record exact modelUSD and searchUSD.
+    if(kind==="model"&&units===10){
       counts.model++;available.model++;totals.reservedCents+=10;
-    }else if(kind==="search"&&units===1&&counts.search<caps.searches&&totals.reservedCents+3<=caps.reservationCents){
+    }else if(kind==="search"&&units===1){
       counts.search++;pending++;totals.reservedCents+=3;
-    }else if(kind==="domain"&&units===1&&counts.domain<caps.domains){
+    }else if(kind==="domain"&&units===1){
       counts.domain++;
     }else return false;
     return true;
@@ -61,16 +64,37 @@ export function createBudget(send:typeof fetch=fetch){
     const method=init?.method??(input instanceof Request?input.method:"GET");
     if(overrun)throw Error("spend_limit");
     const free=kind==="search"&&method==="GET"&&metadataReads.delete(url);
+    const firecrawl=kind==="search"&&method==="POST"&&url===firecrawlEndpoint;
+    const firecrawlRetry=firecrawl&&firecrawlAttempt.getStore()?.started===true;
     if(!free){
-      if(method!=="POST"||url!==endpoint||!available[kind])throw Error("spend_limit");
-      available[kind]--;
-      if(kind==="model")totals.models++;else totals.queries++;
-      totals.unverified++;
+      if(firecrawl){
+        // Firecrawl uses the same per-search reservation as OpenRouter, but
+        // does not go through approveSearch. A 429 retry stays on that slot.
+        if(!firecrawlRetry){
+          if(pending===0)throw Error("spend_limit");
+          pending--;
+          totals.queries++;
+          totals.unverified++;
+          const scope=firecrawlAttempt.getStore();
+          if(scope)scope.started=true;
+        }
+      }else{
+        if(method!=="POST"||url!==endpoint||!available[kind])throw Error("spend_limit");
+        available[kind]--;
+        if(kind==="model")totals.models++;else totals.queries++;
+        totals.unverified++;
+      }
     }
     let res:Response;
     try{res=await send(input,{...init,redirect:"error",cache:"no-store"})}
     catch{throw Error("naming_transport_failed")}
-    if(!free)await receipt(kind,res);
+    if(!free){
+      if(firecrawl){
+        // Firecrawl bills outside OpenRouter. A completed HTTP search is a
+        // counted query even when the body has no OpenRouter usage receipt.
+        if(res.ok&&!res.redirected&&totals.unverified>0)totals.unverified--;
+      }else await receipt(kind,res);
+    }
     return res;
   };
   const usage:BudgetUsage=Object.freeze({

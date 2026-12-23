@@ -1,0 +1,113 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {namingSearch} from "../src/lib/naming-api";
+import {createBudget} from "../src/lib/naming-engine/budget";
+import {runNaming,type RunContext} from "../src/lib/naming-engine/run";
+import {firecrawlSearch} from "../src/lib/naming-engine/research";
+import {approval,fixture,founders} from "./naming-fixtures";
+import {fromReport} from "../src/lib/naming-engine/brief";
+import {failureLessons} from "../src/lib/naming-engine/techniques";
+import type {Ledger} from "../src/lib/naming-engine/ledger";
+import type {Job} from "../src/lib/naming-engine/editor";
+
+const signal=new AbortController().signal;
+const flags={
+  IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_REALTIME_SEMANTIC:"1",
+  IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",IMPRINT_OPENROUTER_MODELS:"openai/gpt-6.2-sol",
+  IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention",
+};
+
+test("naming-api uses firecrawlSearch when FIRECRAWL_API_KEY is set and falls back to routerSearch when unset",async t=>{
+  const previous=process.env.FIRECRAWL_API_KEY;
+  const oldFlags=Object.fromEntries(Object.keys(flags).map(k=>[k,process.env[k]]));
+  t.after(()=>{
+    if(previous===undefined)delete process.env.FIRECRAWL_API_KEY;else process.env.FIRECRAWL_API_KEY=previous;
+    for(const [k,v] of Object.entries(oldFlags)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+  });
+  Object.assign(process.env,flags);
+  const urls:string[]=[];
+  const budget=createBudget(async(input,init)=>{
+    urls.push(String(input));
+    if(String(input)==="https://api.firecrawl.dev/v2/search")
+      return Response.json({success:true,data:{web:[{url:"https://example.com/mill",title:"Mill Park",description:"A Lagos mill."}]}});
+    const body=JSON.parse(String(init?.body));
+    assert.equal(body.tools[0].parameters.engine,"exa");
+    return Response.json({model:"openai/gpt-6.2-sol",provider:"OpenAI",id:"gen-test",
+      usage:{cost:0.008,prompt_tokens:140,completion_tokens:20,
+        server_tool_use_details:{web_search_requests:1,tool_calls_requested:1,tool_calls_executed:1}},
+      choices:[{finish_reason:"stop",message:{content:"Mill Park",annotations:[{type:"url_citation",
+        url_citation:{title:"Mill Park",url:"https://example.com/mill",content:"A Lagos mill."}}]}}]});
+  });
+  process.env.FIRECRAWL_API_KEY="  firecrawl-fixture  ";
+  const firecrawl=namingSearch(budget,"openrouter-fixture");
+  assert.ok(await budget.reserve("search",1));
+  assert.equal((await firecrawl("packaged snacks Lagos competing brands",signal)).status,"completed");
+  assert.deepEqual(urls,["https://api.firecrawl.dev/v2/search"]);
+  assert.equal(budget.usage.queries,1);
+
+  delete process.env.FIRECRAWL_API_KEY;
+  const openrouter=namingSearch(budget,"openrouter-fixture");
+  assert.ok(await budget.reserve("search",1));
+  assert.equal((await openrouter("packaged snacks Lagos competing brands",signal)).status,"completed");
+  assert.equal(urls.at(-1),"https://openrouter.ai/api/v1/chat/completions");
+  assert.equal(budget.usage.queries,2);
+});
+
+test("firecrawlSearch works through runNaming and createBudget without the OpenRouter endpoint check",async()=>{
+  const {report,choices}=fixture(founders[0]);
+  const brief=fromReport(report,choices,1);
+  const receipt=approval(brief);
+  let n=0;
+  const budget=createBudget(async(input,init)=>{
+    assert.equal(String(input),"https://api.firecrawl.dev/v2/search");
+    const query=JSON.parse(String(init?.body)).query as string;
+    n++;
+    if(query.startsWith('"'))return Response.json({success:true,data:{web:[]}});
+    return Response.json({success:true,data:{web:[{
+      title:"Amber Field",url:"https://example.com/evidence-"+n,description:"A sourcing example.",
+    }]}});
+  });
+  const jobs:Job[]=[];
+  const ledger:Ledger={
+    async start(){},async event(){},
+    async decision(){throw Error("no automatic rating")},
+    async available(names){return names.map(()=>true)},
+    async publish(){return true},
+    async lessons(ids){return failureLessons.filter(l=>ids.includes(l.id))},
+    cache:{get:async()=>null,set:async()=>{}},
+  };
+  const samples=[
+    "Undated","Nexa","Have You Eaten?","Studio Olne","Lumina",
+    "Basket","Banyan","Ticket","Portico","Masthead",
+    "Maple","Old Pond","Cherish","Treetop","Point of View",
+    "Decimal","Turtle","Indigo","Swift River","Rye",
+    "Sailboat","Flock","Roundhouse","Bonsai","Tinsel",
+  ];
+  const ctx:RunContext={
+    run:"firecrawl-budget",ledger,signal:new AbortController().signal,
+    read:async()=>({report,choices,receipt,revision:1}),
+    reserve:budget.reserve,
+    search:firecrawlSearch("fixture-only",budget.searchSend),
+    rdap:async()=>({status:"unknown",url:null}),
+    model:async job=>{
+      jobs.push(job);
+      if(job.role==="generator")return {costUSD:.02,value:{
+        opening:"Look for a buying ritual.",analogues:[{source:2,interpretation:"A moment of relief."},{source:3,interpretation:"A practical gesture."}],
+        buckets:["t27","t29","t31","t38","t40"].map((id,j)=>({id,candidates:Array.from({length:5},(_,k)=>
+          ({name:samples[j+k*5],hook:"GENERATOR_PRIVATE_HOOK"}))}))}};
+      const rows=(job.data as {names:{name:string}[]}).names;
+      if(job.role==="director")return {costUSD:.01,value:{reviews:rows.map(({name})=>({name,
+        scores:[9,8,9,8,8],read:"A light sound",sentence:"I asked for "+name+" today.",
+        tradeoff:"Check how listeners spell it."}))}};
+      return {costUSD:.03,value:{cards:rows.map(({name})=>({name,pronunciation:name,origin:"Sound",meaning:"An association",
+        idea:"A fresh start",story:"Imagine someone mentioning "+name+" to a friend.",why:"Easy to say at the counter.",
+        tagline:"Begin here",sentence:"Please bring "+name+".",risk:"Check local meanings."}))}};
+    },
+  };
+  const out=await runNaming(ctx);
+  assert.equal(out.status,"ready");
+  assert.ok(budget.usage.queries>=4);
+  assert.equal(budget.usage.queries,out.stats.searches);
+  assert.equal(budget.usage.unverified,0);
+  assert.ok(jobs.some(j=>j.role==="director"));
+});

@@ -69,7 +69,7 @@ export function project(s:NamingState,inputs:ReturnType<typeof namingInputs>,can
   const {fields,conflicts,suggested,evidence,language,fill}=inputs;
   const job=s.pending;
   return {fields,conflicts,suggested,evidence,language,fill,issue:s.issue,revision:revision*1000000+s.revision,
-    canGenerate:canGenerate&&s.costs.length<6,history:s.previous,rounds:s.rounds,finalist:s.finalist,
+    canGenerate,history:s.previous,rounds:s.rounds,finalist:s.finalist,
     progress:job?{mode:job.brief.mode,language:job.brief.language,step:job.step,total:6,busy:true,evidence:job.brief.evidence}:null};
 }
 function validateScope(v:NamingScope){
@@ -133,7 +133,6 @@ export function changeNaming(s:NamingState,a:NamingAction,m:AvaMemory,epoch:numb
   }
   requireNaming(a.mode==="open"||a.mode==="cultural");
   if(a.action==="start"){
-    requireNaming(s.costs.length<6,"spend_limit",429);
     requireNaming(enabled,"unavailable",503);
     try{start(s,a,closingMemory(m),epoch,revision)}catch(e){
       if(e instanceof NamingProblem)throw e;
