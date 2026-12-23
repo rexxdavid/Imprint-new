@@ -36,6 +36,12 @@ export function createBudget(send:typeof fetch=fetch){
     pending--;available.search++;
     return true;
   };
+  // Undo a failed Firecrawl debit so the same reservation can fund OpenRouter.
+  const releaseFailedFirecrawl=()=>{
+    pending++;
+    if(totals.queries>0)totals.queries--;
+    if(totals.unverified>0)totals.unverified--;
+  };
 
   async function receipt(kind:Charge,res:Response){
     if(!res.ok||res.redirected||Number(res.headers.get("content-length"))>262144)return;
@@ -69,7 +75,7 @@ export function createBudget(send:typeof fetch=fetch){
     if(!free){
       if(firecrawl){
         // Firecrawl uses the same per-search reservation as OpenRouter, but
-        // does not go through approveSearch. A 429 retry stays on that slot.
+        // does not go through approveSearch. A retry stays on that slot.
         if(!firecrawlRetry){
           if(pending===0)throw Error("spend_limit");
           pending--;
@@ -92,7 +98,11 @@ export function createBudget(send:typeof fetch=fetch){
       if(firecrawl){
         // Firecrawl bills outside OpenRouter. A completed HTTP search is a
         // counted query even when the body has no OpenRouter usage receipt.
-        if(res.ok&&!res.redirected&&totals.unverified>0)totals.unverified--;
+        if(res.ok&&!res.redirected){
+          if(totals.unverified>0)totals.unverified--;
+          const scope=firecrawlAttempt.getStore();
+          if(scope)scope.counted=true;
+        }
       }else await receipt(kind,res);
     }
     return res;
@@ -105,5 +115,5 @@ export function createBudget(send:typeof fetch=fetch){
     get searchUSD(){return totals.searchUSD},
     get unverified(){return totals.unverified},
   });
-  return {reserve,approveSearch,searchSend:wrap("search"),modelSend:wrap("model"),usage};
+  return {reserve,approveSearch,releaseFailedFirecrawl,searchSend:wrap("search"),modelSend:wrap("model"),usage};
 }

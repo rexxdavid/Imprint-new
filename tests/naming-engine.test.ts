@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {add,approval,fixture,founders} from "./naming-fixtures";
+import {add,approval,fixture,founders,generatorBuckets,namingSamples} from "./naming-fixtures";
 import {digest,fromReport} from "../src/lib/naming-engine/brief";
 import {createBudget} from "../src/lib/naming-engine/budget";
 import {runNaming,type RunContext} from "../src/lib/naming-engine/run";
@@ -10,13 +10,7 @@ import {type Ledger} from "../src/lib/naming-engine/ledger";
 
 // Identical fixed inputs across four sectors deliberately exercise filtering
 // and routing. No live creative performance or founder rating is inferred.
-const samples=[
-  "Undated","Nexa","Have You Eaten?","Studio Olne","Lumina",
-  "Basket","Banyan","Ticket","Portico","Masthead",
-  "Maple","Old Pond","Cherish","Treetop","Point of View",
-  "Decimal","Turtle","Indigo","Swift River","Rye",
-  "Sailboat","Flock","Roundhouse","Bonsai","Tinsel",
-];
+const samples=namingSamples;
 function replay(i=0) {
   const {report,choices}=fixture(founders[i]);
   const brief=fromReport(report,choices,1);
@@ -47,8 +41,7 @@ function replay(i=0) {
       jobs.push(job);
       if(job.role==="generator")return {costUSD:.02,value:{
         opening:"Look for a buying ritual.",analogues:[{source:2,interpretation:"A moment of relief."},{source:3,interpretation:"A practical gesture."}],
-        buckets:["t27","t29","t31","t38","t40"].map((id,j)=>({id,candidates:Array.from({length:5},(_,k)=>
-          ({name:samples[j+k*5],hook:"GENERATOR_PRIVATE_HOOK"}))}))}};
+        buckets:generatorBuckets(samples)}};
       const rows=(job.data as {names:{name:string}[]}).names;
       if(job.role==="director"){
         assert.doesNotMatch(JSON.stringify(job),/GENERATOR_PRIVATE_HOOK|interpretation|t27/);
@@ -68,13 +61,15 @@ for(const [i,f] of founders.slice(0,4).entries())test("Zero follow-up control re
   const out=await runNaming(ctx);
   assert.equal(out.status,"ready");
   const shown=out.collections.flat();
-  assert.ok(shown.length>=10&&shown.length%5===0);
+  assert.equal(out.collections.length,2);
+  assert.ok(out.collections.every(group=>group.length===5));
+  assert.equal(shown.length,10);
   assert.equal(jobs[0].role,"generator");
   assert.equal(jobs[1].role,"director");
   assert.ok(jobs.slice(2).every(j=>j.role==="writer"));
   assert.ok(jobs.length>=4);
   assert.deepEqual((jobs[0].data as {traps:{id:string}[]}).traps.map(t=>t.id),[f.lab]);
-  assert.ok(out.stats.screened>12);
+  assert.ok(out.stats.screened>8&&out.stats.screened<=20);
   assert.equal(out.stats.searches,4+out.stats.screened*4);
   assert.equal(out.stats.domains,out.stats.screened*4);
   assert.equal(queries.filter(q=>q.includes("brands name origin")).length,2);
@@ -170,7 +165,7 @@ test("Only final names acquire claims, and a concurrent winner prevents any part
   let attempts=0;
   ctx.ledger.publish=async(_,names)=>{
     attempts++;
-    assert.ok(names.length>=10&&names.length%5===0);
+    assert.equal(names.length,10);
     assert.ok(!names.some(n=>["Basket","Ticket","Undated"].includes(n)));
     return false;
   };
@@ -229,15 +224,15 @@ test("Batch screening continues through the same generated pool only when the fi
       sentence:"I asked for "+name+" today.",tradeoff:"Check how listeners spell it."}))}};
   };
   const held=await runNaming(short.ctx);
-  assert.ok(screened.length>12, "expected remaining eligible names to be screened");
-  assert.ok(short.queries.filter(q=>q.startsWith('"')).length>48);
+  assert.ok(screened.length>8, "expected remaining eligible names to be screened");
+  assert.ok(short.queries.filter(q=>q.startsWith('"')).length>32);
   assert.equal(held.status,"ready");
   assert.ok(held.collections.flat().some(card=>screened.indexOf(card.name)>=12));
 
   const enough=replay();
   const enoughOut=await runNaming(enough.ctx);
   assert.equal(enoughOut.status,"ready");
-  assert.ok(enoughOut.stats.screened>13);
+  assert.ok(enoughOut.stats.screened>8&&enoughOut.stats.screened<=20);
   assert.equal(enoughOut.stats.searches,4+enoughOut.stats.screened*4);
   assert.equal(enoughOut.stats.domains,enoughOut.stats.screened*4);
 });
@@ -258,20 +253,19 @@ test("A naming run screens every eligible generated name and records reservation
     return {status:"completed",results:[{title:"Amber Field",url:"https://example.com/evidence-"+live.queries.length,description:"A sourcing example."}]};
   };
   const result=await runNaming(live.ctx);
-  assert.ok(result.stats.screened>13);
+  assert.ok(result.stats.screened>8&&result.stats.screened<=20);
   assert.equal(screened.length,result.stats.screened);
   assert.equal(budget.usage.reservedCents,result.stats.calls*10+result.stats.searches*3);
   assert.ok(["ready","held"].includes(result.status));
 
   const lumel=replay();
   const lumelNames=["Lumel","Porcelain Fold","Satin Current","Quiet Margin","Ease Note",
-    ...samples.filter(n=>!["Lumel","Porcelain Fold","Satin Current","Quiet Margin","Ease Note","Basket","Undated","Ticket","Studio Olne"].includes(n))].slice(0,25);
+    ...samples.filter(n=>!["Lumel","Porcelain Fold","Satin Current","Quiet Margin","Ease Note","Basket","Undated","Ticket","Studio Olne"].includes(n))].slice(0,20);
   const model=lumel.ctx.model;
   lumel.ctx.model=async(job,signal)=>{
     if(job.role==="generator")return {costUSD:.02,value:{
       opening:"Look for a buying ritual.",analogues:[{source:2,interpretation:"A moment of relief."},{source:3,interpretation:"A practical gesture."}],
-      buckets:["t27","t29","t31","t38","t40"].map((id,j)=>({id,candidates:Array.from({length:5},(_,k)=>
-        ({name:lumelNames[j+k*5],hook:"GENERATOR_PRIVATE_HOOK"}))}))}};
+      buckets:generatorBuckets(lumelNames)}};
     return model(job,signal);
   };
   lumel.ctx.search=async q=>{
@@ -303,7 +297,38 @@ test("A confirmed language travels with the read-only history check and with pub
   const seen:(string|undefined)[]=[];
   const original=ctx.ledger.available;
   ctx.ledger.available=async(names,language)=>{seen.push(language);return original(names,language)};
-  ctx.ledger.publish=async(_,names,language)=>{seen.push(language);return names.length>=10&&names.length%5===0};
+  ctx.ledger.publish=async(_,names,language)=>{seen.push(language);return names.length===10};
   assert.equal((await runNaming(ctx)).status,"ready");
   assert.deepEqual(seen,["Yorùbá","Yorùbá"]);
+});
+
+test("A naming run asks for a 16–20 name pool and publishes at most two collections of five",async()=>{
+  const oversized=replay();
+  const model=oversized.ctx.model;
+  oversized.ctx.model=async(job,signal)=>{
+    if(job.role!=="generator")return model(job,signal);
+    const names=[...namingSamples,"Sailboat","Flock","Roundhouse","Bonsai","Tinsel"];
+    return {costUSD:.02,value:{
+      opening:"Look for a buying ritual.",analogues:[{source:2,interpretation:"A moment of relief."},{source:3,interpretation:"A practical gesture."}],
+      buckets:["t27","t29","t31","t38","t40"].map((id,j)=>({id,candidates:Array.from({length:5},(_,k)=>
+        ({name:names[j+k*5],hook:"GENERATOR_PRIVATE_HOOK"}))}))}};
+  };
+  await assert.rejects(runNaming(oversized.ctx),/bucket_size|pool_size/);
+
+  const capped=replay();
+  const cappedModel=capped.ctx.model;
+  capped.ctx.model=async(job,signal)=>{
+    if(job.role==="director"){
+      const rows=(job.data as {names:{name:string}[]}).names;
+      return {costUSD:.01,value:{reviews:rows.map(({name})=>({name,scores:[9,8,9,8,8],read:"A light sound",
+        sentence:"I asked for "+name+" today.",tradeoff:"Check how listeners spell it."}))}};
+    }
+    return cappedModel(job,signal);
+  };
+  const out=await runNaming(capped.ctx);
+  assert.equal(out.status,"ready");
+  assert.equal(out.collections.length,2);
+  assert.equal(out.collections.flat().length,10);
+  assert.match(String(capped.jobs[0].system),/16–20 total/);
+  assert.doesNotMatch(String(capped.jobs[0].system),/25–30 total/);
 });

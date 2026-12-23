@@ -259,7 +259,7 @@ test("Firecrawl port sends the intended v2 web search only, protects credentials
   for(const response of [
     ()=>Response.json({success:false,data:{web:[]}}),
     ()=>Response.json({success:true,data:{web:[{url:"https://127.0.0.1/admin",title:"bad"}]}}),
-    ()=>Response.json({success:true,data:{web:[]}}, {status:429,headers:{"retry-after":"0"}}),
+    ()=>Response.json({success:true,data:{web:[]}}, {status:429,headers:{"retry-after":"60"}}),
     ()=>new Response("x".repeat(270000)),
   ]){
     assert.deepEqual(await firecrawlSearch("fixture-only",async()=>response())("phrase",signal),{status:"failed",results:[]});
@@ -294,12 +294,12 @@ test("RDAP follows a pinned IANA service only. Invalid 404, wrong domain, and re
 test("A rate limit closes the provider circuit. Query credentials cannot appear as sources. Unicode display names stay intact",async()=>{
   let network=0;
   const limited=firecrawlSearch("fixture-only",async()=>{
-    network++;return Response.json({success:false},{status:429,headers:{"retry-after":"0"}});
+    network++;return Response.json({success:false},{status:429,headers:{"retry-after":"60"}});
   });
   assert.equal((await limited("study",signal)).status,"failed");
-  assert.equal(network,3);
-  assert.equal((await limited("again",signal)).status,"failed");
-  assert.equal(network,6);
+  assert.equal(network,1);
+  assert.equal((await limited("again",signal)).status,"unavailable");
+  assert.equal(network,1);
   const denied=firecrawlSearch("fixture-only",async()=>{
     network++;return Response.json({success:false},{status:401});
   });

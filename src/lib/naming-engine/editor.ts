@@ -4,6 +4,14 @@ import type {Screen,MarketStudy} from "./research";
 import {validTerritories,techniques,selectTechniques} from "./techniques";
 
 export const editorialVersion="IMPRINT N05.1";
+// One naming run publishes at most two collections of five. The generator
+// pool is sized for that target so screening does not pay for unused names.
+export const collectionSize=5;
+export const runNameTarget=10;
+export const poolMin=16;
+export const poolMax=20;
+export const bucketMin=4;
+export const bucketMax=5;
 export type Role="generator"|"director"|"writer"|"artDirector"|"visualReview";
 export type Job={role:Role;system:string;data:unknown};
 export type Model=(job:Job,signal:AbortSignal)=>Promise<{value:unknown;costUSD:number}>;
@@ -40,7 +48,7 @@ export function generator(brief:NamingBrief,market:MarketStudy,lessons:Lesson[],
     "Identify a crowded convention and an opening for actual buyers at this price. Interpret two distinct outside-industry sources using two different integer IDs in analogueSourceIds. Translate their emotional job into original ideas. Never copy a brand or claim historical origins.",
     "Use any approved notes and actual ratings as taste guidance. Never repeat a prior suggestion, repackage a refusal or invent a reason for a score. Prefer distinctive expressions that will survive market, language and soundalike checks. Choose names that stand on their own before their story is revealed. Use brief hooks, under 100 characters.",
     cultural?"Use only the confirmed naming language. Preserve required marks.":"Do not infer language, founder story or culture from location.",
-    'Return {"opening":"...","analogues":[{"source":'+sourceIds[0]+',"interpretation":"..."}],"buckets":[{"id":"'+routes[0].id+'","candidates":[{"name":"...","hook":"..."}]}]}. Supply two distinct analogue entries. Opening under 300 characters and each interpretation under 240. Aim for five buckets of five or six names, 25–30 total. Strongest first per bucket. No stories, slogans, lookalikes, repeats or suffix rotations. Use only letters, spaces, numbers, apostrophes, ampersands or hyphens in names.'
+    'Return {"opening":"...","analogues":[{"source":'+sourceIds[0]+',"interpretation":"..."}],"buckets":[{"id":"'+routes[0].id+'","candidates":[{"name":"...","hook":"..."}]}]}. Supply two distinct analogue entries. Opening under 300 characters and each interpretation under 240. Aim for five buckets of four names, 16–20 total. Strongest first per bucket. No stories, slogans, lookalikes, repeats or suffix rotations. Use only letters, spaces, numbers, apostrophes, ampersands or hyphens in names.'
   ].join("\n"),data:{brief:{...blindBrief(brief),notes:brief.notes,feedback:brief.feedback},market:data,analogueSourceIds:sourceIds,
     crowded:market.crowded,competitorLeads:market.competitors,traps:lessons,techniques:techniques.filter(t=>cultural||!t.requiresCulture).map(({id,label})=>({id,label})),
     recommended:routes.map(t=>t.id),exclude:[...new Set([...(brief.prior??[]),...skip])]}};
@@ -57,12 +65,12 @@ export function pool(value:unknown,brief:NamingBrief,market:MarketStudy) {
   requireValue(analogues.length>=2&&analogues.length<=3&&new Set(analogues.map(a=>a.source)).size===analogues.length,"analogues");
   const groups=buckets.map((b,i)=>{
     const candidates=list(b.candidates).map(obj);
-    requireValue(candidates.length>=4&&candidates.length<=8,"bucket_size");
+    requireValue(candidates.length>=bucketMin&&candidates.length<=bucketMax,"bucket_size");
     return candidates.map(c=>({name:field(c.name,48),hook:field(c.hook,100),territory:ids[i]}));
   });
   const candidates:Candidate[]=[];
   for(let i=0;i<8;i++)for(const g of groups)if(g[i])candidates.push(g[i]);
-  requireValue(candidates.length>=25&&candidates.length<=30,"pool_size");
+  requireValue(candidates.length>=poolMin&&candidates.length<=poolMax,"pool_size");
   return {candidates,opening:field(raw.opening,400),analogues};
 }
 function evidence(s:Screen){
