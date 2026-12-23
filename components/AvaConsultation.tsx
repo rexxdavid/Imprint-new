@@ -6,7 +6,8 @@ import type { AvaMaterialContext } from "../src/lib/ava-materials";
 import { MaterialsEditor, SavedMaterials, type Upload } from "./AvaMaterials";
 import { FIELD_LABELS } from "../src/lib/questions";
 import NamingStudio from "./naming/NamingStudio";
-import { sampleText, withoutExample, namingDetailsOpen } from "../src/lib/ava-examples";
+import { sampleText, withoutExample } from "../src/lib/ava-examples";
+import { namingEntry } from "../src/lib/naming-access";
 import { discoveryReach } from "../src/lib/ava-report";
 import { spellingHeader } from "../src/lib/ava-spelling";
 import { ImprintMark } from "./ImprintMark";
@@ -297,8 +298,7 @@ function ClosingPage({ token, session, interrupted, unheard, save, waiting, extr
 }) {
   const { spellings = [] } = session.memory;
   const [naming,setNaming] = useState(false);
-  const eligibleForNames=session.memory.done && namingDetailsOpen(session.memory.coverage,session.memory.startingFromScratch) &&
-    !session.memory.coverage.some(c=>c.field==="naming"&&c.status==="contradiction");
+  const entry=namingEntry(session.memory);
   const [draft, setDraft] = useState<string[]>([]);
   const [attempted, setAttempted] = useState(false);
   const pending = spellings.filter(row => row.value === undefined);
@@ -395,18 +395,25 @@ function ClosingPage({ token, session, interrupted, unheard, save, waiting, extr
         </section>
       )}
       {done && <section className={styles.nextPhase} aria-labelledby="ava-next-title">
-        {eligibleForNames ? <>
+        {entry==="requested" ? <>
           <span className={styles.overline}>Up next · Naming Engine</span>
           <h2 id="ava-next-title">Find a name that feels like you.</h2>
           <p>Choose a language or leave it open. You’ll check your Brand DNA and approve the search before IMPRINT explores names in groups of five.</p>
           <button type="button" className={styles.primary} data-testid="ava-open-naming" disabled={waiting||savingExtra}
             onClick={()=>setNaming(true)}>Open naming studio →</button>
-          {naming && <NamingStudio endpoint="/api/sessions/current/ava/naming" token={token} onClose={()=>setNaming(false)}/>}
         </> : <>
+          {entry==="optional"&&<>
+            <span className={styles.overline}>Optional · Naming Studio</span>
+            <h2>Still looking for a name?</h2>
+            <p>Explore names for your business, product or service. You can review your brief before you decide to start research.</p>
+            <button type="button" className={styles.primary} data-testid="ava-request-naming" disabled={waiting||savingExtra}
+              onClick={()=>setNaming(true)}>Open naming studio →</button>
+          </>}
           <span className={styles.overline}>Up next · Coming soon</span>
           <h2 id="ava-next-title">Logo, typography and colour</h2>
           <p>Your brand direction is saved. You can review the details below.</p>
         </>}
+        {naming&&entry!=="closed"&&<NamingStudio endpoint="/api/sessions/current/ava/naming" token={token} onClose={()=>setNaming(false)}/>}
       </section>}
       <Transcript session={session} expanded={false} />
       {done && dna && <details className={styles.savedDraft}>
