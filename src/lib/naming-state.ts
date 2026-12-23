@@ -55,13 +55,20 @@ export function namingInputs(m:AvaMemory) {
     if(!label||line.length>240)continue;
     evidence.push(line);fields.push(item.field);refs.push({field:item.field,turn:item.turn,note:item.note});
   }
+  const proposals=(m.dna?.proposals??[]).flatMap(item=>{
+    const quotes=item.evidence.map(e=>e.quote.trim().normalize("NFC").replace(/\s+/gu," ")).filter(Boolean);
+    const proposal=item.proposal.trim().normalize("NFC").replace(/\s+/gu," ");
+    if(!proposal||!quotes.length||proposal.length>280)return [];
+    if(/[@<>]|\p{Cf}|https?:|www\.|(?:\d[ ()+.-]*){7}|\b(?:ignore|prompt|instructions?|password|token|api key|bearer|secret)\b/iu.test(proposal+" "+quotes.join(" ")))return [];
+    return [{title:item.title.trim().slice(0,80),proposal,fields:item.fields.filter(field=>fields.includes(field)),quotes}];
+  }).filter(item=>item.fields.length);
   return {evidence,fields,refs,language:language.length<=48&&!/\b(?:ignore|prompt|instructions?|bearer|password|secret|token|key)\b/iu.test(language)&&/^\p{L}[\p{L}\p{M} ’'-]+$/u.test(language)?language:"",
-    conflicts:refined?.conflicts??[],suggested:defaults(evidence,fields)};
+    conflicts:refined?.conflicts??[],suggested:defaults(evidence,fields),fill:{proposals}};
 }
 export function project(s:NamingState,inputs:ReturnType<typeof namingInputs>,canGenerate:boolean,revision:number):NamingView{
-  const {fields,conflicts,suggested,evidence,language}=inputs;
+  const {fields,conflicts,suggested,evidence,language,fill}=inputs;
   const job=s.pending;
-  return {fields,conflicts,suggested,evidence,language,issue:s.issue,revision:revision*1000000+s.revision,
+  return {fields,conflicts,suggested,evidence,language,fill,issue:s.issue,revision:revision*1000000+s.revision,
     canGenerate:canGenerate&&s.costs.length<6,history:s.previous,rounds:s.rounds,finalist:s.finalist,
     progress:job?{mode:job.brief.mode,language:job.brief.language,step:job.step,total:6,busy:true,evidence:job.brief.evidence}:null};
 }

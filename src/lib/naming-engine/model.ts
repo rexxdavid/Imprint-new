@@ -69,7 +69,7 @@ export function namingModel({key,send=fetch}:{key:string;send?:typeof fetch}):Mo
         process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1"&&
         process.env.IMPRINT_OPENROUTER_MODELS?.trim()===AVA_MODEL&&
         process.env.IMPRINT_OPENROUTER_RETENTION==="approved_safety_retention","provider_disabled");
-      check(job&&["generator","director","writer"].includes(job.role)&&typeof job.system==="string"&&job.system.trim(),"invalid_naming_job");
+      check(job&&["generator","director","writer","artDirector","visualReview"].includes(job.role)&&typeof job.system==="string"&&job.system.trim(),"invalid_naming_job");
       let data:string;
       try{data=JSON.stringify(job.data);}catch{throw new NamingModelError("invalid_naming_job");}
       check(typeof data==="string"&&Buffer.byteLength(job.system)+Buffer.byteLength(data)<=maxBytes,"invalid_naming_job");

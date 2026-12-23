@@ -13,6 +13,8 @@ import {routerSearch} from "./naming-engine/router-search";
 import {registryRdap,type MarketStudy} from "./naming-engine/research";
 import {runNaming} from "./naming-engine/run";
 import {present} from "./naming-presentation";
+import {withScene} from "./naming-scene";
+import type {ApprovedIllustration} from "./naming-illustration";
 import { changeNaming, fresh, namingInputs, NamingProblem, project, requireNaming, blank, type Work, type NamingState } from "./naming-state";
 import type { NamingAction, NamingRound } from "./naming-types";
 
@@ -105,7 +107,7 @@ async function startStep(token:string,body:Body|null,visitor:Visitor){
   });
 }
 
-const steps:Record<string,number>={research:1,pool:2,gates:3,preliminary:4,critic:5};
+const steps:Record<string,number>={research:1,pool:2,gates:3,preliminary:3,critic:4,stories:5};
 type Ready=Extract<Awaited<ReturnType<typeof runNaming>>,{status:"ready"}>;
 type Pool=Parameters<typeof present>[4];
 
@@ -170,10 +172,11 @@ async function perform(token:string,id:string,job:Work) {
       return saved;
     };
     const provider=avaProviderKey("text");
+    let illustration:ApprovedIllustration|undefined;
     const result=await runNaming({run,signal,refill:true,
       read:()=>checking??=check().finally(()=>{checking=undefined}),
       reserve:budget.reserve,
-      model:namingModel({key:provider,send:budget.modelSend}),
+      model:withScene(job.brief,namingModel({key:provider,send:budget.modelSend}),art=>{illustration=art}),
       search:routerSearch({key:provider,approvedExa:true,reserve:budget.approveSearch,send:budget.searchSend}),
       rdap:process.env.IMPRINT_ACCEPTANCE_SYNTHETIC==="1"?async()=>({status:"unknown" as const,url:null}):registryRdap(),
       ledger:{...ledger,
@@ -198,7 +201,7 @@ async function perform(token:string,id:string,job:Work) {
           return transaction(async()=>{
             const {state,work}=await active();
             requireNaming(r===run&&ready&&market&&pool,"generation_failed",502);
-            const round=present(run,work.brief,ready,market,pool);
+            const round=present(run,work.brief,ready,market,pool,illustration);
             requireNaming(round.ideas.length===names.length&&round.ideas.every((idea,i)=>idea.name===names[i]));
             if(!await ledger.publish(r,names,language))return false;
             const current=state.rounds[round.mode];
@@ -254,6 +257,6 @@ export async function handleNaming(request:Request,token:string,visitor:Visitor)
 
 export async function adminNaming(id:string) {
   const state=await read(id);
-  const view=project(state,{evidence:[],fields:[],language:"",refs:[],suggested:blank(),conflicts:[]},false,0);
+  const view=project(state,{evidence:[],fields:[],language:"",refs:[],suggested:blank(),conflicts:[],fill:{proposals:[]}},false,0);
   return json({...view,progress:null,costs:[...state.costs].reverse()});
 }
