@@ -73,3 +73,9 @@
 .readiness p{font-size:14px;color:#f2f4ed;margin:5px 0}
 .readiness summary{font-size:14px;color:var(--lemon);cursor:pointer;padding-top:10px}
 @media(max-width:680px){.readiness{grid-template-columns:1fr;gap:15px}}
+
+.breakdown{border-bottom:1px solid var(--rule);background:white;padding:0 18px}
+.breakdown summary,.entry summary,.proposal summary{cursor:pointer;font-size:14px;line-height:1.6;padding:12px 0}
+.breakdown[open]{padding-bottom:14px}
+.breakdown summary:focus-visible,.entry:focus-visible,.report summary:focus-visible{outline:3px solid #587407;outline-offset:2px}
+.proposal>div{min-width:0}

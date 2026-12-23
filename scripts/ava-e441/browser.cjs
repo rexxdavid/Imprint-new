@@ -27,7 +27,7 @@ const report = {
 let step = 'startup';
 const check = (name, ok) => { assert.ok(ok, name); report.checks.push(name); };
 const illustrated = line => typeof line==='string' && /^[^?？]+[?？]$/.test(line) &&
-  /“[^”]+”/.test(line) && line.trim().split(/\s+/).length<30 && line.length<=220;
+  /^[^“”]+, [^“”]+“[^”]+”/.test(line) && line.trim().split(/\s+/).length<30 && line.length<=220;
 
 // Exercise normal invitation handling. No founder context receives the admin cookie.
 async function invitations(...brands) {
@@ -396,6 +396,16 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await capture('admin-mobile');
     await screen.setViewportSize({width:320,height:568});
     check('All five discovery sections fit the narrowest phone layout',await fits() && await briefFits());
+    const refined = await tab('Refined Brand DNA','refined');
+    check('Refined DNA keeps the original, cites founder evidence and fits a narrow phone',
+      refined.includes('Original 100/100') && refined.includes('Where the score comes from') &&
+      await root.getByTestId('ava-refined-score').innerText()==='100/100' &&
+      await section('refined').getByRole('button',{name:'View answer 1',exact:true}).count()>0 && await fits());
+    await section('refined').getByRole('button',{name:'View answer 1',exact:true}).first().click();
+    await section('turn-1').waitFor();
+    check('A refined suggestion links back to the untouched interview',
+      (await section('turn-1').textContent()).includes(rich.answer) && await section('turn-1').getAttribute('data-selected')==='true');
+    await tab('Brand DNA','dna');
     step = 'follow a discovery section to the selected answer';
     await brief.getByRole('button',{name:/^View answer 1\b/i}).first().click();
     await section('turn-1').waitFor();
@@ -1467,7 +1477,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       && await details.locator('a').getAttribute('href') === reference.url);
     established.preparedOpening = saved.memory.question;
     check('The pending audience question stays hidden while the founder prepares their materials',
-      established.preparedOpening.includes('Who should benefit most from this refresh?') &&
+      illustrated(established.preparedOpening) && established.preparedOpening.includes('Who should benefit most from this refresh, ') &&
       saved.memory.focus === 'audience' && await beforeInterview());
     step = 'verify per-file consent, actual visual payload and provisional opening';
     check('File reviews default to off and an unconsented API review is denied before inference',
@@ -1537,7 +1547,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       expires >= startTime + 299000 && expires <= Date.now() + 301000 && extension > 0 && extension <= 120000 &&
       started.memory.coverage.some(row => row.field === 'audience' && row.status === 'missing'));
     check('The explicit start reveals the approved logo question with no review of the packaging or microphone activity',
-      established.question.includes(result.question) && calls().length === 2 && await noCapture() &&
+      established.question.includes(result.question.slice(0,-1)+", ") && calls().length === 2 && await noCapture() &&
       !await ui('review-consent-1').isVisible());
     await page.evaluate(() => window.scrollTo(0,0));
     await screenshot('established', true);
@@ -1550,7 +1560,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     established.followUp = await ui('question').innerText();
     check('The original review prompt and customer follow-up both show an example',
       illustrated(established.question) && illustrated(established.followUp) &&
-      established.followUp.endsWith('What still slows these commuters down when choosing parts before work?'));
+      established.followUp.startsWith('What still slows these commuters down when choosing parts before work, '));
     await click('review');
     await click('finish');
     await click('show-dna');
@@ -1771,7 +1781,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('Ava simplifies the question once and moves on when the founder still needs help',
       simpler.memory.question!==original && simpler.memory.focus==='brand' &&
       [original,simpler.memory.question,changed.memory.question].every(illustrated) &&
-      simpler.memory.question.endsWith('What does your business do?') && changed.memory.focus==='offer' &&
+      simpler.memory.question.startsWith('What does your business do, ') && changed.memory.focus==='offer' &&
       changed.memory.question!==simpler.memory.question && changed.receipts.length===2 &&
       changed.receipts.every(r=>r.outcome==='complete' && r.usage.length===0) && markers().length===beforeNav);
     const tangent=await submit('The football match starts at six.');

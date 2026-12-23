@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AvaCoverage, AvaEvidence } from "../src/lib/ava-supervisor";
 import { activity, discoveryReach, avaSummary, briefReadiness, fieldName, money, readingLabel, supportedQuote, type AvaReport } from "../src/lib/ava-report";
+import { refinedBrief } from "../src/lib/ava-refinement";
 import s from "./ava-report.module.css";
 
 type Props = {
@@ -10,7 +11,7 @@ type Props = {
   files: { id: string; filename: string; kind: string; assetKey: string }[];
   back: () => void; download: (kind:"json"|"txt") => void; copy: () => void; remove: () => void;
 };
-const pages = ["Brand DNA","Evidence","Transcript","Materials","Activity"] as const;
+const pages = ["Brand DNA","Refined Brand DNA","Evidence","Transcript","Materials","Activity"] as const;
 type Page = typeof pages[number];
 const time = (stamp?:string) => stamp && Number.isFinite(Date.parse(stamp))
   ? new Date(stamp).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"}) : "";
@@ -21,6 +22,7 @@ const elapsed = (ms?:number) => ms==null?"Unavailable":ms<1000?ms+" ms":(ms/1000
 export function AvaAdminReport({report,name,contact,started,files,busy,back,download,copy,remove}:Props) {
   const [page,setPage]=useState<Page>("Brand DNA");
   const [selected,setSelected]=useState<number>();
+  const [note,setNote]=useState<number>();
   const [filter,setFilter]=useState("all");
   const target=useRef<HTMLElement>(null);
   const {memory:m,receipts}=report, {dna,materials}=m;
@@ -40,7 +42,14 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
     }
   },[page,selected]);
 
-  function navigate(p:Page, answer?:number) { setSelected(answer); setPage(p); }
+  function navigate(p:Page, answer?:number, extra?:number) { setNote(extra); setSelected(answer); setPage(p); }
+  useEffect(()=>{
+    if(page==="Transcript" && note!=null) {
+      const el=document.getElementById("ava-note-"+note);
+      el?.focus({preventScroll:true});
+      el?.scrollIntoView({block:"center"});
+    }
+  },[page,note]);
   function quote(e:AvaEvidence,i:number) {
     if (!supportedQuote(m,e.turn,e.quote)) return <p key={i}>Source needs review</p>;
     return <div key={i} className={s.source}>
@@ -50,8 +59,8 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
   }
   const supplement = !!m.topUp?.length && <section className={s.section} data-testid="ava-report-topup">
     <h2>Details added after the interview</h2>
-    <p>Review these notes alongside the original answers before revising the draft. The score reflects the interview alone.</p>
-    <div className={s.grid}>{m.topUp.map(item=><article key={item.field} className={s.entry}>
+    <p>Review these notes alongside the original answers before revising the draft. The original score reflects the interview alone. See Refined Brand DNA for the working draft.</p>
+    <div className={s.grid}>{m.topUp.map((item,i)=><article tabIndex={-1} id={"ava-note-"+(i+1)} key={item.field} className={s.entry}>
       <header><h3>{fieldName(item.field)}</h3><span className={s.flag}>For review</span></header>
       <p>{item.question}</p><blockquote style={{overflowWrap:"anywhere",whiteSpace:"pre-wrap"}}>{item.answer}</blockquote>
     </article>)}</div>
@@ -106,6 +115,7 @@ export function AvaAdminReport({report,name,contact,started,files,busy,back,down
           <button className={s.line} onClick={()=>navigate("Transcript",row.turn)}>View answer {row.turn}</button>
         </article>)}
       </section>}
+    {page==="Refined Brand DNA" && <RefinedPanel memory={m} go={(turn,extra)=>navigate("Transcript",turn,extra)}/>}
     {page==="Brand DNA" && <div data-testid="ava-report-dna">
       <section className={s.readiness} data-testid="ava-readiness">
         <div>
@@ -374,4 +384,66 @@ export function DiscoveryBrief({rows,onGo,legacy=false}:{
       </section>;
     })}
   </section>;
+}
+
+function RefinedPanel({memory:m,go}:{memory:AvaReport["memory"];go:(turn?:number,note?:number)=>void}) {
+  const result=refinedBrief(m);
+  if(!result) return <section className={s.empty} data-testid="ava-report-refined">
+    <h2>Refined Brand DNA</h2><p>Finish the interview to see a working brief built from the founder’s answers.</p>
+  </section>;
+  const original=briefReadiness(m).score;
+  const delta=result.score-(original??0);
+  type Ref=(typeof result.sections)[number]["sources"][number];
+  const cite=(x:Ref,i:number)=><div key={i} className={s.source}>
+    <small>{fieldName(x.field)} · {x.kind==="Direct"?"Founder’s words":x.kind==="Note"?"Follow-up for review":x.kind==="Clue"?"Rough detail":x.kind}</small>
+    <blockquote>“{x.quote}”</blockquote>
+    <button type="button" className={s.line} onClick={()=>go(x.turn,x.note)}>{x.turn?"View answer "+x.turn:"View follow-up "+x.note}</button>
+  </div>;
+  return <div data-testid="ava-report-refined">
+    <section className={s.readiness}>
+      <div><small>REFINED SCORE</small><strong data-testid="ava-refined-score">{result.score}/100</strong>
+        <p>Original {original}/100 · {delta>0?"+":""}{delta} points</p></div>
+      <div><h2>Refined Brand DNA</h2>
+        <p>This measures how much we can use to develop a draft. Plans are still plans. Your original interview and its score stay unchanged.</p>
+        {!!result.notesTotal&&<p>{result.notesUsed} of {result.notesTotal} follow-up answers helped shape this draft. All are available in the transcript.</p>}
+        <details><summary>How the refined score works</summary>
+          <p>There are nine decisions. Each one counts once. A direct answer or correction earns 1 point, a stated plan earns ¾ and a useful clue or follow-up earns ½. We use the strongest source in each group and show the total out of 100.</p>
+          <p>The interview gives plans ½ and counts direct answers. The refined score gives some credit for a direction we can develop. Creative suggestions earn nothing. The score has no minimum and does not grant approval.</p>
+        </details>
+      </div>
+    </section>
+    {!!result.conflicts.length&&<p className={s.notice}>Check these conflicting details before using the draft · {result.conflicts.join(", ")}</p>}
+    <section className={s.section}>
+      <h2>Ideas worth trying</h2>
+      <p>These are suggestions for the strategist. Check the founder’s words behind each one before choosing a direction.</p>
+      {result.directions.map((d,i)=><article className={s.proposal} key={i}>
+        <div><small>{d===result.recommendation?"TRY FIRST":"ALTERNATIVE"} · {String(i+1).padStart(2,"0")}</small><h3>{d.title}</h3><p>{d.idea}</p>
+          <h3>Try it</h3><p>{d.test}</p></div>
+        <div><small>WHY THIS COULD FIT</small>{d.sources.slice(0,2).map(cite)}
+          {d.sources.length>2&&<details><summary>See more sources</summary>{d.sources.slice(2).map(cite)}</details>}
+        </div>
+      </article>)}
+      {!result.directions.length&&<p className={s.empty}>There’s too little detail for a specific direction. Start by checking what a customer could buy.</p>}
+    </section>
+    <section className={s.section}>
+      <h2>What shaped the draft</h2>
+      <p>A rough answer can help with more than one decision. Original quotes stay available for review.</p>
+      {result.needsName&&<p>The founder wants help finding a name. A name they like is a starting point, and any cultural link needs their confirmation.</p>}
+      <div className={s.grid}>{result.sections.map(section=><article key={section.title} className={s.entry}>
+        <h3>{section.title}</h3>{section.sources.slice(0,2).map(cite)}
+        {section.sources.length>2&&<details><summary>All other details ({section.sources.length-2})</summary>{section.sources.slice(2).map(cite)}</details>}
+      </article>)}</div>
+    </section>
+    <section className={s.section}>
+      <h2>Where the score comes from</h2>
+      {result.rows.map(row=><details className={s.breakdown} key={row.title}>
+        <summary><b>{row.title}</b> · {row.value} / 1 · {row.reason}</summary>{row.sources.map(cite)}
+        {!row.sources.length&&<p>This decision carries no points. Check the original evidence before using it.</p>}
+      </details>)}
+    </section>
+    {!!result.unresolved.length&&<section className={s.section}><h2>Still to check</h2>
+      <p>These details need confirmation, even where they inspired an idea.</p>
+      <div className={s.tags}>{result.unresolved.map(item=><span key={item} className={s.flag}>{item}</span>)}</div>
+    </section>}
+  </div>;
 }

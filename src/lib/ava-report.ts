@@ -1,3 +1,4 @@
+import { briefGroups, refinedBrief } from "./ava-refinement";
 import { invitedFields, namingDetailsOpen } from "./ava-examples";
 import type { AvaCoverage, AvaMemory, AvaTurn } from "./ava-supervisor";
 import { FIELD_LABELS } from "./questions";
@@ -67,9 +68,7 @@ type ScoreInput = {
 // Same eight practical fields and one identity signal as Ava's discovery review.
 // One answer can cover many fields. Repeats never add points.
 export function briefReadiness(memory: ScoreInput) {
-  const practical = ["brand","offer","audience","need","difference","launch","price","channels"];
-  const identity = ["personality","feeling","values"];
-  const groups = [...practical.map(key=>[key]),identity];
+  const groups = briefGroups;
   const backed = (row: ScoreRow) => row.verified ?? !!row.evidence?.some(e=>
     typeof e.quote === "string" && e.quote.trim() && memory.turns.some(t=>t.id===e.turn && t.answer?.includes(e.quote)));
   const conflict = memory.coverage.some(row=>row.status==="contradiction");
@@ -147,8 +146,8 @@ export function reportText(report: AvaReport) {
   if (readiness.conflict) lines.push("Resolve conflicting answers before using the draft.");
   if (report.simulated) lines.push("Simulated providers. No billable activity.");
   if (m.topUp?.length) {
-    lines.push("", "AFTER THE INTERVIEW · FOUNDER NOTES", "Review these details before revising the draft. Scores reflect the original conversation.");
-    for (const item of m.topUp) lines.push(fieldName(item.field)+"  ·  "+item.question, "Founder  ·  "+item.answer);
+    lines.push("", "AFTER THE INTERVIEW · FOUNDER NOTES", "Review these details before revising the draft. The original score reflects the interview alone.");
+    for (const [i,item] of m.topUp.entries()) lines.push("Follow-up "+(i+1)+" · "+fieldName(item.field)+"  ·  "+item.question, "Founder  ·  "+item.answer);
   }
   if (m.spellings?.length) {
     lines.push("", "SPELLING REVIEW", "Use confirmed spellings when reviewing the original draft. Plans and suggestions remain provisional.");
@@ -158,6 +157,17 @@ export function reportText(report: AvaReport) {
   if (dna) for (const p of dna.proposals) {
     lines.push("",p.title,p.proposal);
     for (const e of p.evidence) lines.push(supportedQuote(m,e.turn,e.quote) ? "Answer "+e.turn+"  “"+e.quote+"”" : "Source needs review");
+  }
+  const refined=refinedBrief(m);
+  if(refined) {
+    lines.push("", "REFINED BRAND DNA · WORKING DRAFT", "Original "+readiness.score+"/100 · Refined "+refined.score+"/100",
+      "Different measures. For drafting, each direct answer counts 1, each plan 0.75 and a useful clue or follow-up 0.5. One source per decision. Suggestions add nothing.",
+      ...refined.rows.map(r=>r.title+" · "+r.value+"/1 · "+r.reason));
+    for(const d of refined.directions) lines.push("",d.title,d.idea,"Try it · "+d.test,
+      "Based on · "+[...new Set(d.sources.map(x=>x.turn?"Answer "+x.turn:"Follow-up "+x.note))].join(", "));
+    if(refined.unresolved.length) lines.push("Still to check · "+refined.unresolved.join(", "));
+    if(refined.conflicts.length) lines.push("Resolve first · "+refined.conflicts.join(", "));
+    lines.push("Suggestions for strategist review. The original draft and transcript remain unchanged.");
   }
   lines.push("", "DISCOVERY EVIDENCE");
   for (const row of m.coverage) {

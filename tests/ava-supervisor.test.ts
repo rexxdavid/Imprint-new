@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { groupQuestions, invitedFields, withoutExample, sampleText } from "../src/lib/ava-examples";
-import { briefReadiness, discoveryReach } from "../src/lib/ava-report";
+import { avaSummary, briefReadiness, discoveryReach } from "../src/lib/ava-report";
 import type { AvaMaterials } from "../src/lib/ava-materials";
 import { topUpQuestions, validateTopUp, retainUnassessed, retainUnverifiedAnswer, spokenChoices, ordinarySpeech, acceptSpoken, AVA_MODEL, AvaSupervisorError, hasImportantGap, hasMeaningfulAnswer, initialMemory, MAX_AVA_TURNS, supervise } from "../src/lib/ava-supervisor";
 
@@ -299,7 +299,7 @@ test("open on the missing refresh decision and keep the established and new path
   assert.equal(state.coverage.filter(r=>r.status==="not_applicable").length,5);
   const empty={...m,assets:[],uploads:[],keep:"",change:""};
   assert.match(initialMemory(empty).question,/recognise/);
-  assert.match(initialMemory({...empty,keep:"Our name"}).question,/fall short/);
+  assert.match(initialMemory({...empty,keep:"Our name"}).question,/customers find confusing/);
   assert.match(initialMemory({...empty,stage:"new"}).question,/reach first/);
   assert.equal(initialMemory({...m,business:"We serve bicycle commuters."}).focus,"need");
   assert.match(initialMemory().question,/What are you building/);
@@ -347,8 +347,8 @@ test("only the separately reviewed upload can inform a visual opening, never est
   m.uploads.push({kind:"guidelines",type:"application/pdf",bytes:500,note:"Use clear headers.",
     review:{...reviewResult,question:"How should the headers help readers?"}});
   const start=initialMemory(m,0);
-  assert.ok(start.question.endsWith(reviewResult.question));
-  assert.ok(initialMemory(m).question.endsWith("How should the headers help readers?"));
+  assert.ok(questionBody(start.question).endsWith(reviewResult.question));
+  assert.ok(questionBody(initialMemory(m).question).endsWith("How should the headers help readers?"));
   assert.equal(start.focus,"difference");
   assert.ok(start.coverage.every(r=>!r.evidence.length));
   reply({updates:[update("difference",reviewResult.observations[0])]});
@@ -489,7 +489,7 @@ test("a disputed voice choice prevents early completion and survives a text corr
   assert.ok(!first.done && hasImportantGap(first));
   assert.deepEqual(first.voiceChecks?.[0].kinds,["logo","packaging"]);
   assert.equal(first.voiceChecks?.[0].status,"pending");
-  assert.match(first.question,/logo and packaging\?$/);
+  assert.match(questionBody(first.question),/logo and packaging\?$/);
   assert.equal(first.coverage.find(c=>c.field==="naming")?.status,"confirmed");
   assert.equal(first.coverage.find(c=>c.field==="vision")?.status,"missing");
   assert.doesNotMatch(JSON.stringify(first.turns[0].assessment), /refine|replace/);
@@ -539,7 +539,7 @@ test("time limits never force disputed instructions into the brief or silently c
   assert.deepEqual(m.dna?.facts.map(f=>f.field),["brand","naming"]);
   reply({updates:[update("brand",brand)]});
   const first=await supervise(initialMemory(),brand+" Keep or replace the name.","voice");
-  assert.match(first.question,/name\?$/);
+  assert.match(questionBody(first.question),/name\?$/);
   assert.equal(first.coverage.find(c=>c.field==="naming")?.status,"missing");
   reply({strategy});
   const end=await supervise(first,"","write",true);
@@ -1077,7 +1077,7 @@ for (const mode of ["write","voice"] as const) {
     const { calls }=gateway(t,true);
     const start=initialMemory();
     const picked=spokenChoices(start)[0];
-    for (const prompt of ["Can you rephrase the question?", "Ava, please explain that.", "What do you mean?", "Say it another way."]) {
+    for (const prompt of ["Can you rephrase the question?", "Ava, please explain that.", "What do you mean?", "Say it another way.", "I don’t understand the question.", "I am confused."]) {
       assert.equal(ordinarySpeech(start,prompt),false);
       const next=await supervise(start,prompt,mode);
       assert.equal(questionBody(next.question),"What does your business do?");
@@ -1325,7 +1325,7 @@ test("R28: extra time still covers a new naming brief and a real conflict beyond
 });
 
 for (const mode of ["voice","write"] as const) {
-  test("R28: five minutes ends optional polishing in "+mode+", including recovery",async t=>{
+  test("R29: minute five keeps useful clarifications open until answered or explicitly closed in "+mode+", including recovery",async t=>{
     const {reply,request}=gateway(t,mode==="voice");
     const run=(m:ReturnType<typeof initialMemory>,answer:string,extension:boolean)=>
       supervise(m,answer,mode,false,undefined,true,extension,false,true);
@@ -1336,28 +1336,32 @@ for (const mode of ["voice","write"] as const) {
     assert.equal(first.focus,"naming");
     const name="We’re keeping the name Morrow Skin.";
     const answer={updates:[update("naming",name)],questions:[audience],strategy};
-    // Under five minutes there is room for one specific clarification.
+    // A pending clarification survives minute five, even if the last answer arrives just after it.
     reply(answer);
     const early=await run(first,name,false);
     assert.equal(early.focus,"audience");
-    assert.ok(!early.done && !hasImportantGap(early));
+    assert.ok(!early.done && hasImportantGap(early));
     reply(answer);
     const end=await run(first,name,true);
     const prompt=JSON.parse(request(2).messages[1].content);
     assert.ok(prompt.nearEnd && prompt.inExtension);
     assert.deepEqual(prompt.importantBeforeAnswer,["naming"]);
-    assert.ok(end.done && !end.question && !hasImportantGap(end));
+    assert.ok(!end.done && end.question && hasImportantGap(end));
+    assert.equal(end.focus,"audience");
     assert.equal(end.coverage.find(r=>r.field==="audience")?.status,"partial");
     assert.equal(discoveryReach(end).total,15);
-    // If Ava offered the clarification just before the clock ran out, the
-    // closing assessment must not ask the model to improve that answer.
+    const buyer="People on night shifts.";
+    reply({updates:[update("audience",buyer)],strategy});
+    const answered=await run(structuredClone(early),buyer,true);
+    assert.ok(answered.done && !answered.question);
+    assert.equal(answered.coverage.find(r=>r.field==="audience")?.status,"confirmed");
     reply({strategy});
     const timedOut=await supervise(early,"",mode,true,undefined,true,true,false,true);
     assert.ok(timedOut.done && !timedOut.question);
-    assert.deepEqual(JSON.parse(request(3).messages[1].content).importantBeforeAnswer,[]);
+    assert.equal(JSON.parse(request(4).messages[1].content).finish,true);
     const failure=new AvaSupervisorError("ungrounded_strategy",first.usage[0]);
     const saved=retainUnverifiedAnswer(first,name,mode,failure,false,true);
-    assert.ok(saved?.done && !saved.question && saved.turns.at(-1)?.reviewRequired);
+    assert.ok(saved && !saved.done && saved.focus==="audience" && saved.turns.at(-1)?.reviewRequired);
     assert.equal(saved.turns.at(-1)?.answer,name);
     assert.deepEqual(saved.coverage,first.coverage);
   });
@@ -1685,4 +1689,107 @@ test("R28: naming intent and sales territory stay separate in the same answer, i
   const qs=topUpQuestions({...next,done:true});
   assert.ok(qs.length<=5 && qs.some(q=>q.field==="roots" && /meaning/i.test(q.question)));
   assert.ok(!qs.some(q=>q.field==="naming"));
+});
+
+for (const mode of ["voice","write"] as const) {
+  test("R29: 20 invitations with only 10 supported areas still allow a useful extension in "+mode, async t=>{
+    const {reply,request}=gateway(t,true);
+    const m=initialMemory(undefined,undefined,true);
+    const row=(field:string)=>m.coverage.find(r=>r.field===field)!;
+    for(const r of m.coverage) r.status="unknown";
+    for(const field of ["naming","offer","need","channels","feeling","ideas","limits"]) row(field).status="missing";
+    const prior=(focus:string,question:string,field:string,answer:string)=>{
+      const id=m.turns.length+1;
+      const r=row(field);
+      r.status=field==="offer"?"partial":"confirmed";
+      r.evidence=[{turn:id,quote:answer}];
+      m.turns.push({focus,question,mode,id,answer,assessment:[structuredClone(r)]});
+    };
+    prior("brand","What are you building?","brand","I run a travel business.");
+    prior("offer","What do people buy from you?","offer","Different trips.");
+    prior("audience","Who books?","audience","Parents.");
+    prior("need","What do families struggle with?","difference","We offer after-school trips.");
+    prior("price",groupQuestions.price,"price","A mid-range price.");
+    prior("personality",groupQuestions.personality,"personality","A gentle voice.");
+    prior("ideas",groupQuestions.ideas,"admired","I like the name Juniper.");
+    prior("origin","What gave you the idea?","origin","A bus trip.");
+    prior("competitors","Who else would they choose?","competitors","An independent guide.");
+    prior("style","What kind of name would fit?","style","A short name.");
+    prior("launch","Where will you start?","launch","My town.");
+    m.focus="limits"; m.question="Any words to avoid?";
+    const run=async(state:typeof m,text:string,updates:ReturnType<typeof update>[])=>{
+      reply({updates,questions:[{field:"ideas",question:"Which words do you like?"}]});
+      return supervise(structuredClone(state),text,mode,false,undefined,true,true,false,true);
+    };
+    const first=await run(m,"Not sure yet.",[]);
+    assert.equal(discoveryReach(first).explored,20);
+    assert.equal(avaSummary(first).supported,10);
+    assert.equal(first.focus,"offer");
+    assert.ok(!first.done && hasImportantGap(first));
+    assert.match(questionBody(first.question),/buy|book/);
+    assert.match(request(0).messages[0].content,/two or three distinct options/);
+    const detail="Guided walks.";
+    const second=await run(first,detail,[update("offer",detail)]);
+    assert.equal(second.focus,"need");
+    assert.ok(second.coverage.some(r=>r.field==="difference" && r.evidence[0].quote==="We offer after-school trips."));
+    const order=await run(second,"They have little time.",[update("need","little time")]);
+    assert.equal(order.focus,"channels");
+    assert.notEqual(questionBody(order.question),groupQuestions.price);
+    const ideas=await run(order,"Online.",[update("channels","Online")]);
+    assert.equal(ideas.focus,"ideas");
+    assert.notEqual(questionBody(ideas.question),groupQuestions.ideas);
+    const feeling=await run(ideas,"I prefer not to share.",[]);
+    assert.equal(feeling.focus,"feeling");
+    const end=await run(feeling,"Comfortable.",[update("feeling","Comfortable")]);
+    assert.ok(end.done && !end.question && !hasImportantGap(end));
+    assert.equal(end.coverage.find(r=>r.field==="ideas")?.status,"declined");
+    assert.equal(end.turns.length,m.turns.length+6);
+  });
+
+  test("R29: vague comparisons get a plain alternative, then one local rephrase before moving on in "+mode,async t=>{
+    const {reply,calls}=gateway(t,true);
+    const m=initialMemory();
+    for (const r of m.coverage) if(!["brand","competitors"].includes(r.field)) r.status="unknown";
+    reply({updates:[update("brand",brand)],questions:[
+      {field:"competitors",question:"What do they reach for on a busy workday?"},
+      {field:"competitors",question:"How does your positioning compare to another market segment?"}
+    ]});
+    const first=await supervise(m,brand,mode,false,undefined,true,true,false,true);
+    assert.equal(first.focus,"competitors");
+    assert.match(questionBody(first.question),/if yours wasn’t available/);
+    first.coverage.find(r=>r.field==="vision")!.status="missing";
+    const simple=await supervise(first,"I don't understand the question.",mode,false,undefined,true,true,false,true);
+    assert.equal(simple.focus,first.focus);
+    assert.equal(questionBody(simple.question),"Who else could they buy from?");
+    assert.notEqual(sampleText(simple.question),sampleText(first.question));
+    const next=await supervise(simple,"I still don't understand.",mode,false,undefined,true,true,false,true);
+    assert.equal(next.focus,"vision");
+    assert.equal(calls.length,1);
+    assert.deepEqual(next.coverage,first.coverage);
+    reply({});
+    const done=await supervise(next,"I don’t know.",mode,false,undefined,true,true,false,true);
+    assert.ok(done.done && !done.question);
+  });
+}
+
+test("R29: a plain spoken question replaces jargon and long provider wording on either channel", async t=>{
+  const {reply}=gateway(t,true);
+  for (const mode of ["voice","write"] as const) {
+    for (const question of [
+      "What is one thing you would never compromise on?",
+      "Which brand pillars guide your marketing?",
+      "What do you want to make sure every single customer knows after buying from you for the first time?",
+    ]) {
+      const m=initialMemory();
+      for (const r of m.coverage) if(!["brand","values"].includes(r.field)) r.status="unknown";
+      reply({updates:[update("brand",brand)],questions:[{field:"values",question}]});
+      const next=await supervise(m,brand,mode,false,undefined,false,false,false,true);
+      assert.equal(next.focus,"values");
+      assert.equal(questionBody(next.question),"What matters most in how you treat customers?");
+      assert.ok(next.question.startsWith("What matters most"));
+      assert.doesNotMatch(next.question,/compromise|pillar|market|every single/i);
+      const simpler=await supervise(next,"I don’t understand the question.",mode);
+      assert.equal(questionBody(simpler.question),"What do you always try to do for customers?");
+    }
+  }
 });
