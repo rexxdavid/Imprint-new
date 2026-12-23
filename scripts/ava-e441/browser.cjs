@@ -884,7 +884,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await ui('closing').waitFor();
     step = 'verify the post-interview journey for an existing brand';
     const closingCopy = await ui('closing').innerText();
-    check('A closing page without naming intent shows future identity steps without a composer, microphone or naming link',
+    check('An undecided founder sees future identity steps without a composer, microphone or automatic naming stage',
       closingCopy.includes('Your brand starts here.') && closingCopy.includes('Logo, typography and colour') && !await ui('open-naming').count() &&
       /coming\s+soon/i.test(closingCopy) && !await ui('answer').count() && !await ui('mic').count() &&
       !await ui('sphere').count() && !await ui('closing').locator('a').count());
@@ -902,6 +902,32 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('Founder spelling stays separate from the original answer with no microphone or provider call',
       (await ui('names-saved').innerText()).includes('Morow Skin') && (await ui('transcript').textContent()).includes(speech) &&
       await noCapture() && spellingLog() === beforeSpelling);
+    step = 'optional naming entry for an interview where Ava did not ask about naming';
+    const morrowNaming = replies.find(r=>r?.action==='finish').state.memory.coverage.find(c=>c.field==='naming');
+    check('Mentioning Morrow Skin left the naming decision open',
+      morrowNaming.status==='missing' && !morrowNaming.evidence.length && await ui('request-naming').isEnabled());
+    const requestsAfterFinish = [];
+    const observeEntry = req=>{
+      if (new URL(req.url()).pathname.startsWith('/api/')) requestsAfterFinish.push(req.method());
+    };
+    page.on('request',observeEntry);
+    const [optionalPreview] = await Promise.all([
+      page.waitForResponse(res=>res.url()===origin+sessionPath+'/naming'&&res.request().method()==='GET'),
+      click('request-naming'),
+    ]);
+    const preview = await optionalPreview.json();
+    await page.getByTestId('naming-start').waitFor();
+    check('Optional entry opens a brief without DNA approval or permission to contact providers',
+      optionalPreview.ok() && preview.canGenerate && !preview.progress && !Object.keys(preview.rounds).length &&
+      !await page.getByTestId('naming-approval').isChecked() && !await page.getByTestId('naming-consent').isChecked() &&
+      await page.getByTestId('naming-start').isDisabled());
+    await page.getByTestId('naming-close').click();
+    await page.getByTestId('naming-studio').waitFor({state:'detached'});
+    page.off('request',observeEntry);
+    check('Closing the optional brief leaves discovery unchanged without a write, microphone or provider call',
+      requestsAfterFinish.length===1 && requestsAfterFinish[0]==='GET' && spellingLog()===beforeSpelling &&
+      await noCapture() && await ui('request-naming').isVisible() && !await ui('open-naming').count() &&
+      (await ui('transcript').textContent()).includes(speech));
     step = 'download the participant transcript';
     const downloadBefore = observed;
     const [transcriptFile] = await Promise.all([page.waitForEvent('download'),click('download-transcript')]);
@@ -1721,6 +1747,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await ui('dna').waitFor();
     const direct = richReplies.find(row => row.action === 'consent')?.state;
     const complete = richReplies.find(row => row.action === 'answer')?.state;
+    check('Keeping Harbour Oats explicitly closes both naming entry points',
+      complete.memory.coverage.some(c=>c.field==='naming'&&c.evidence.some(e=>e.quote.includes('keeping the name Harbour Oats'))) &&
+      !await ui('open-naming').count() && !await ui('request-naming').count() && !await page.getByTestId('naming-studio').count());
     check('A fully covered interview has no additional form or prompts',
       !complete.topUp?.length && !await ui('topup').count() && !await ui('reopen-topup').count());
     check('With the important gaps closed, no extension remains and the original deadline is unchanged',

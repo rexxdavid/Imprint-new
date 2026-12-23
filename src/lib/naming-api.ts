@@ -4,7 +4,7 @@ import { allow } from "./limits";
 import { bounded, cleared, consented, Problem, snapshot } from "./ava-api";
 import { avaJobs, clientBudget } from "./ava-gate";
 import { avaProviderKey } from "./ava-runtime";
-import { namingDetailsOpen } from "./ava-examples";
+import { namingEntry } from "./naming-access";
 import {closingMemory} from "./ava-closing-review";
 import {createBudget} from "./naming-engine/budget";
 import {createLedger} from "./naming-engine/ledger";
@@ -39,8 +39,7 @@ async function open(token:string) {
   requireNaming(s.row.memory.done&&s.row.memory.turns.length&&!s.row.lease&&!s.row.busy,"unavailable",409);
   const state=await read(s.owner.id,true);
   const m=s.row.memory;
-  const refused=m.coverage.some(c=>c.field==="naming" && ["declined","not_applicable","contradiction"].includes(c.status));
-  const canGenerate=cleared()&&!refused&&namingDetailsOpen(m.coverage,m.startingFromScratch);
+  const canGenerate=cleared()&&namingEntry(m)!=="closed";
   const inputs=namingInputs(closingMemory(m));
   const view=()=>project(state,inputs,canGenerate,s.row.revision);
   return {s,state,view,canGenerate};
