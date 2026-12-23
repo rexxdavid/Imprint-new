@@ -11,7 +11,8 @@ type Status = "completed" | "failed" | "unavailable";
 type Hit = {url:string; title:string; description:string};
 export type Source = Hit & {checkedAt:string};
 type Purpose = "category"|"market"|"analogue"|"name-category"|"name-market"|"name-brand"|"meaning";
-export type Query = {purpose:Purpose; query:string; status:Status; checkedAt:string; results:Source[]};
+type SearchResult = {status:Status;results:Hit[];zeroResults?:"exa_receipt"};
+export type Query = {purpose:Purpose; query:string; status:Status; checkedAt:string; results:Source[];zeroResults?:"exa_receipt"};
 export type MarketStudy = {
   status:Status; queries:Query[]; competitors:string[]; crowded:string[]; references:Source[];
 };
@@ -20,9 +21,9 @@ export type DomainCheck = Registration & {domain:string; checkedAt:string};
 export type Screen = {
   name:string; status:Status; queries:Query[]; domains:DomainCheck[]; preliminary:true;
   conflict:"same_category"|"adjacent"|"unrelated"|"unknown"|"no_obvious_match";
-  meaning:"needs_review"|"no_obvious_match"|"unknown";
+  meaning:"definition_found"|"needs_review"|"no_obvious_match"|"unknown";
 };
-export type Search = (query:string, signal:AbortSignal)=>Promise<{status:Status;results:Hit[]}>;
+export type Search = (query:string, signal:AbortSignal)=>Promise<SearchResult>;
 export type Rdap = (domain:string, signal:AbortSignal)=>Promise<Registration>;
 export type Cache = {
   get(key:string):Promise<string|null>;
@@ -174,12 +175,25 @@ function combined(queries:Query[]):Status {
   return queries.some(x=>x.status==="failed")?"failed":
     queries.some(x=>x.status==="unavailable")?"unavailable":"completed";
 }
+// Result lists often have an article title ("Best X brands") instead of a
+// company name. Accept only compact, verbatim leads from an explicit list.
+// Never convert a model-written response or a domain into a competitor.
+function leads(hit:Source){
+  const title=hit.title.split(/\s*[|:–—]\s*|\s+-\s+/u)[0].trim();
+  if(!/^(?:\d|top\b|best\b|home\b|official\b)|\b(companies|brands|competitors|directory|review|list|guide|ranking)\b/i.test(title))
+    return [title];
+  const named=hit.description.match(/\b(?:companies|brands|competitors|manufacturers|retailers)\s*(?:include|such as|are|:)\s+([^.!?;[\]]+)/iu);
+  if(!named)return [];
+  const items=named[1].split(/\s*(?:,\s*(?:and\s+)?|\band\b)\s*/u);
+  if(items.length<2)return [];
+  return items.filter(s=>/^[\p{Lu}\p{Lt}][\p{L}\p{M}\d’'-]*(?: (?:&|[\p{Lu}\p{Lt}][\p{L}\p{M}\d’'-]*)){0,3}$/u.test(s.trim())).map(s=>s.trim());
+}
 function assessMarket(scope:ResearchScope,queries:Query[]):MarketStudy {
   // Distinct title leads are candidate competitors to investigate, never
   // certified market share. Snippets remain attached for independent review.
   const references=[...new Map(queries.flatMap(q=>q.results).map(r=>[r.url,r])).values()];
   const proposals=queries.filter(q=>q.purpose!=="analogue").flatMap(q=>q.results)
-    .map(hit=>hit.title.split(/\s*[|:–—]\s*|\s+-\s+/u)[0].trim())
+    .flatMap(leads)
     .filter(s=>s.length>=2 && s.length<=48 && s.split(" ").length<=5 &&
       !/^(?:\d|top\b|best\b|home\b|official\b)|\b(companies|brands|competitors|directory|review|list|guide|ranking)\b/i.test(s) &&
       !phrase(scope.subcategory+" "+scope.market,s) && /\p{L}/u.test(s));
@@ -193,22 +207,52 @@ function assessMarket(scope:ResearchScope,queries:Query[]):MarketStudy {
   const crowded=[...counts].filter(([,n])=>n>=2).map(([motif])=>motif);
   return {status:combined(queries),queries,competitors,crowded,references};
 }
+// A lexical entry is evidence for the critic. It is neither a business use
+// nor proof of translation or cultural fit. Require an explicit definition,
+// keep the source, and withhold ambiguous entries and marked usage.
+const concerning=/\b(?:slang|taboo|slur|obscene|vulgar|offensive|derogatory|pejorative|insult\w*|demeaning|disparaging|profane|profanity|offend\w*|rude|curse|abuse|abusive|racist|sexist|sexual|porn\w*|violence|violent|hateful|hate|kill\w*|death|dead|disease|poison\w*|drug\w*|scam\w*|fraud\w*|idiot|fool\w*|stupid|negative|controversial|informal|also means?|another meaning|multiple meanings|depending on|can mean|may mean)\b/i;
+function definition(scope:ResearchScope,name:string,hit:Hit){
+  const full=hit.title+" "+hit.description;
+  if(concerning.test(normal(full))||/\b(?:ltd|inc|llc|trademark|brand|company|shop|store|official|limited)\b/i.test(full))
+    return false;
+  if(scope.language&&!phrase(full,scope.language))return false;
+  const lexical=/\b(?:dictionar(?:y|ies)|lexicon|glossary|wiktionary|noun|adjective|adverb|verb)\b/i.test(full);
+  // Match the spelling attached to the gloss, even if the heading repeats
+  // it or another entry uses the same letters without tone marks.
+  const spelled=(s:string)=>s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu," ").trim();
+  const words=" "+spelled(full)+" ",key=" "+spelled(name)+" ";
+  for(let i=words.indexOf(key);i>=0;i=words.indexOf(key,i+1)){
+    const tail=words.slice(i+key.length);
+    if(/^(?:means|refers to|is the word for|translates to|literally means) [\p{L}\p{M}]+ /u.test(tail)||
+      lexical&&/^(?:noun|adjective|adverb|verb|definition|meaning|is) (?:[\p{L}\p{M}]+ ){2}/u.test(tail))
+      return true;
+  }
+  return false;
+}
+function checkMeaning(scope:ResearchScope,name:string,local:Query):Screen["meaning"] {
+  if(local.status!=="completed")return "unknown";
+  const matches=local.results.filter(hit=>phrase(hit.title+" "+hit.description,name));
+  if(!matches.length)return "no_obvious_match";
+  return matches.every(hit=>definition(scope,name,hit))?"definition_found":"needs_review";
+}
 function checkConflict(scope:ResearchScope,name:string,checks:Query[]):Screen["conflict"] {
   const words=normal(scope.subcategory).split(" ").filter(w=>w.length>2 &&
     !["the","and","for","business","company","service","product","brands"].includes(w));
   const broad=normal(scope.industry??"").split(" ").filter(w=>w.length>2);
   let match=false,unknownContext=false,adjacent=false;
-  for(const hit of checks.flatMap(q=>q.results)){
+  for(const q of checks)for(const hit of q.results){
     const text=hit.title+" "+hit.description;
     if(!phrase(text,name))continue;
-    match=true;
     const context=(" "+normal(text)+" ").replaceAll(" "+normal(name)+" "," ");
     if(phrase(context,scope.subcategory) || (words.length&&words.every(w=>phrase(context,w))))return "same_category";
+    if(definition(scope,name,hit))continue;
     if([...broad,...words].some(w=>phrase(context,w))) adjacent=true;
-    else if(!sectors.some(word=>phrase(context,word)))unknownContext=true;
+    else if(q.purpose!=="meaning"&&!sectors.some(word=>phrase(context,word)))unknownContext=true;
+    if(q.purpose!=="meaning")match=true;
   }
+  if(combined(checks)!=="completed")return "unknown";
   if(adjacent)return "adjacent";
-  if(unknownContext||combined(checks)!=="completed")return "unknown";
+  if(unknownContext)return "unknown";
   return match?"unrelated":"no_obvious_match";
 }
 function allowance(n:number|undefined,max:number) {
@@ -262,7 +306,9 @@ export function createResearch(options:Options={}) {
         const value=JSON.stringify({checkedAt,results});
         if(Buffer.byteLength(value)<=24000)await cache.set(key,value,lifetime).catch(()=>{});
       }
-      return answer("completed",results,checkedAt);
+      const completed=answer("completed",results,checkedAt);
+      if(!reusable&&!results.length&&raw.zeroResults==="exa_receipt")completed.zeroResults="exa_receipt";
+      return completed;
     }catch{signal.throwIfAborted();return answer("failed");}
   }
   async function market(input:ResearchScope){
@@ -299,10 +345,8 @@ export function createResearch(options:Options={}) {
         ["name-category",quoted+scope.subcategory],["name-market",quoted+scope.market],["name-brand",quoted+"brand company"],
         ["meaning",quoted+[scope.language,scope.market,"meaning slang dictionary"].filter(Boolean).join(" ")],
       ],2,lookup);
-      const conflict=checkConflict(scope,name,queries.slice(0,3));
-      const local=queries[3];
-      const meaning=local.status!=="completed"?"unknown":
-        local.results.some(r=>phrase(r.title+" "+r.description,name))?"needs_review":"no_obvious_match";
+      const conflict=checkConflict(scope,name,queries);
+      const meaning=checkMeaning(scope,name,queries[3]);
       // Only the explicit ASCII-friendly label is checked. Display the actual
       // queried domain separately so spelling variants are never implied.
       const key=normal(name).replace(/ /g,"");

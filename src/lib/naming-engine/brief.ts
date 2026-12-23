@@ -9,7 +9,17 @@ export type AvaRefinement=NonNullable<ReturnType<typeof refinedBrief>>;
 type Source=AvaRefinement["sections"][number]["sources"][number];
 type Evidence=Pick<Source,"field"|"quote"|"kind"|"note"|"turn">;
 type SourcePointer={field:string;turn?:number;note?:number};
-export type Choices={
+type AvaSpelling=NonNullable<AvaReport["memory"]["spellings"]>[number];
+// Earlier interviews record brand, candidate and place. The adapter also
+// accepts a language row when supplied by a newer spelling review.
+type Spelling=Pick<AvaSpelling,"heard"|"turn"|"value"> & {kind?:AvaSpelling["kind"]|"language"};
+type Guidance={
+  supplement?:{audience:string;channels:string;character:string};
+  // Private refinement data belongs to a single generator request. Never
+  // use it in a public query, external domain lookup, blind test or story.
+  notes?:string;feedback?:string[];prior?:string[];
+};
+export type Choices=Guidance & {
   // Compact public keywords are reviewed separately. They are routing
   // instructions, never upgrades to the underlying evidence.
   subcategory:string;businessModel:string;market:string;job:string;price:string;
@@ -18,7 +28,7 @@ export type Choices={
   language?:{status:"owner_confirmed";value:string;marksRequired:boolean;spellings:string[]};
   avoid:string[]; include:SourcePointer[];
 };
-export type BrandDnaToResearchBrief={
+export type BrandDnaToResearchBrief=Guidance & {
   version:typeof version;revision:number;publicScope:ResearchScope;businessModel:string;
   target:Choices["target"];balance:Choices["balance"];aesthetics:string[];freedom:Choices["freedom"];
   hard:Evidence[];soft:Evidence[];avoid:string[];lockedSpellings:string[];marksRequired:boolean;
@@ -34,6 +44,7 @@ export function field(v:unknown,n=140):string{
 function keyword(v:unknown,n=90) {
   const s=field(v,n);
   requireValue(/^[\p{L}\p{M}\p{N} &’',-]+$/u.test(s)&&/\p{L}/u.test(s)&&
+    !/(?:\d[ ,-]*){7}|\b(?:sk-or|email|phone|password|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/iu.test(s)&&
     !/^(?:unknown|tbd|not sure|any|not applicable|unsure|none|any language|no preference)$/i.test(s),"public_keywords_required");
   return s;
 }
@@ -45,6 +56,47 @@ function shortList(values:string[],limit:number) {
 }
 const kinds=["Direct","Plan","Clue","Note"] as const;
 const normalize=(s:string)=>s.toLowerCase().normalize("NFC").replace(/[^\p{L}\p{M}\p{N}]+/gu," ").trim();
+function guidance(c:Choices,selected:Evidence[]):Guidance{
+  const extra:Guidance={};
+  const has=(...keys:string[])=>selected.some(s=>keys.includes(s.field));
+  const privateText=(v:unknown,n:number)=>{
+    const value=field(v,n);
+    requireValue(!/\b(?:sk-(?:or|proj)-|[\w-]+\.(?:com|org|net|ng|co|io|ai)(?:\/|\b))|(?:\d[ ().+-]*){7}/iu.test(value),"unsafe_field");
+    return value;
+  };
+  if(c.supplement!==undefined){
+    // These are details for this naming approval alone. They are never
+    // written back to the interview or promoted to verified Direct facts.
+    const value=c.supplement;
+    requireValue(value&&typeof value==="object"&&!Array.isArray(value)&&
+      Object.keys(value).every(k=>["audience","channels","character"].includes(k)),"invalid_choices");
+    const entry=(v:unknown,covered:boolean)=>{
+      if(v===undefined||typeof v==="string"&&!v.trim()){
+        requireValue(covered,"incomplete_dna");
+        return "";
+      }
+      const t=privateText(v,140);
+      requireValue(/\p{L}/u.test(t)&&!/^(?:n a|tbd|none|unknown|not sure|no idea|skip|unsure)$/iu.test(normalize(t)),"incomplete_dna");
+      return t;
+    };
+    extra.supplement={audience:entry(value.audience,has("audience")),
+      channels:entry(value.channels,has("channels")),
+      character:entry(value.character,has("personality","feeling","values"))};
+  }else{
+    requireValue(has("audience")&&has("channels")&&has("feeling","personality","values")&&
+      has("need","difference")&&has("launch","reach")&&has("price"),"incomplete_dna");
+  }
+  if(c.notes!==undefined&&c.notes!=="")extra.notes=privateText(c.notes,220);
+  if(c.feedback!==undefined){
+    requireValue(Array.isArray(c.feedback)&&c.feedback.length<=20,"invalid_choices");
+    extra.feedback=c.feedback.map(v=>privateText(v,255));
+  }
+  if(c.prior!==undefined){
+    requireValue(Array.isArray(c.prior)&&c.prior.length<=120,"invalid_choices");
+    extra.prior=c.prior.map(v=>privateText(v,48));
+  }
+  return extra;
+}
 
 // The application supplies a trusted, saved report. Never trust a coverage
 // score, an approval string on an Ava report, or browser-authored evidence.
@@ -52,10 +104,9 @@ export function fromReport(report:Pick<AvaReport,"memory">,choices:Choices,revis
   requireValue(report.memory.done&&report.memory.turns.length,"finish_discovery");
   const refinement=refinedBrief(report.memory);
   requireValue(refinement,"finish_discovery");
-  const held=report.memory.spellings?.filter(s=>String(s.kind)==="language")??[];
-  return fromRefinement(refinement,choices,revision,held);
+  return fromRefinement(refinement,choices,revision,report.memory.spellings);
 }
-export function fromRefinement(d:AvaRefinement,c:Choices,revision:number,held:{heard:string;turn:number}[]=[]) {
+export function fromRefinement(d:AvaRefinement,c:Choices,revision:number,spellings:readonly Spelling[]=[]) {
   requireValue(Number.isSafeInteger(revision)&&revision>=0,"invalid_revision");
   requireValue(d&&Array.isArray(d.conflicts)&&!d.conflicts.length,"resolve_conflicts");
   requireValue(Array.isArray(c.include)&&c.include.length>0&&c.include.length<=30,"review_evidence");
@@ -65,8 +116,16 @@ export function fromRefinement(d:AvaRefinement,c:Choices,revision:number,held:{h
     const candidates=sources.filter(s=>s.field===ref.field&&s.turn===ref.turn&&s.note===ref.note);
     requireValue(candidates.length===1&&kinds.includes(candidates[0].kind),"unverified_detail");
     const s=candidates[0];
-    requireValue(!held.some(row=>row.turn===s.turn&&normalize(s.quote).includes(normalize(row.heard)))
-      &&!/\bin your back\b/i.test(s.quote),"confirm_spelling");
+    // Match whole spoken spans on their own turn. A skipped, unresolved or
+    // corrected spelling must never promote the original quote to a fact.
+    // Keep corrections in the approved choices, never rewrite the transcript.
+    const text=" "+normalize(s.quote)+" ";
+    const matches=spellings.filter(row=>row.turn===s.turn&&text.includes(" "+normalize(row.heard)+" "));
+    requireValue(!text.includes(" in your back ")&&matches.every(row=>
+      !!row.value&&row.value.normalize("NFC")===row.heard.normalize("NFC")),"confirm_spelling");
+    requireValue(matches.every(row=>row.kind!=="language"||
+      c.language?.status==="owner_confirmed"&&typeof c.language.value==="string"&&
+      c.language.value.normalize("NFC")===row.value?.normalize("NFC")),"confirm_language");
     const evidence:Evidence={field:field(s.field,32),kind:s.kind,quote:field(s.quote,300),turn:s.turn,note:s.note};
     return evidence;
   });
@@ -75,8 +134,8 @@ export function fromRefinement(d:AvaRefinement,c:Choices,revision:number,held:{h
   const soft=selected.filter(s=>s.kind!=="Direct");
   // A plan can provide direction even for a prelaunch brand. Approval never
   // rewrites a plan as a fact. Surprise mode uses exactly the same checks.
-  for(const group of [["brand","offer"],["audience"],["need","difference"],["launch","reach"],["channels"],["price"],["feeling","personality","values"]])
-    requireValue(selected.some(s=>group.includes(s.field)),"incomplete_dna");
+  requireValue(selected.some(s=>s.field==="brand"||s.field==="offer"),"incomplete_dna");
+  const extra=guidance(c,selected);
   requireValue(["business","product","service","collection"].includes(c.target)&&
     ["regional","balanced","global"].includes(c.balance)&&["close","inspired","surprise"].includes(c.freedom),"invalid_choices");
   const styles=shortList(c.aesthetics,3);
@@ -88,7 +147,7 @@ export function fromRefinement(d:AvaRefinement,c:Choices,revision:number,held:{h
   if(lang)publicScope.language=keyword(lang.value,48);
   const brief:NamingBrief={version,revision,publicScope,businessModel:field(c.businessModel,120),target:c.target,balance:c.balance,
     freedom:c.freedom,aesthetics:styles,hard,soft,avoid:shortList(c.avoid,20),lockedSpellings:lang?shortList(lang.spellings,10):[],
-    marksRequired:lang?.marksRequired??false};
+    marksRequired:lang?.marksRequired??false,...extra};
   return brief;
 }
 // Digest binds a server-recorded participant approval to this exact snapshot.

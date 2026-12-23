@@ -19,7 +19,7 @@ test("Ledger validates feedback, IDs and public cache envelopes before storage a
   assert.deepEqual(await store.lessons(["not_a_lesson"]),[]);
   await assert.rejects(store.decision("run","Sable","rate",11),/invalid_naming_record/);
   await assert.rejects(store.decision("run","Sable","save",4),/invalid_naming_record/);
-  await assert.rejects(store.reserve(["!"]),/invalid_naming_record/);
+  await assert.rejects(store.available(["!"]),/invalid_naming_record/);
   await assert.rejects(store.cache.set("private keyword",value,1),/invalid_naming_record/);
   await assert.rejects(store.cache.set(key,value.replace("https:","http:"),1),/invalid_naming_record/);
   await assert.rejects(store.cache.set(key,value,0),/invalid_naming_record/);
@@ -52,13 +52,18 @@ test("016 ledger isolates run events and market cache, serialises aliases, expir
   await a.event("one","study",{iteration:1});
   await a.event("one","study",{iteration:2});
   await assert.rejects(a.decision("one","Ferry","rate",8),/naming_run_unavailable/);
-  await a.event("one","published",{names:["Ferry","Ṣíbí"]});
-  await assert.rejects(a.event("one","published",{names:["Changed"]}),/naming_run_unavailable/);
+  const published=["Ferry","Ṣíbí","Phone","Garden","The Pier"];
+  assert.deepEqual(await a.available([...published,"Fone","Sibi"]),[true,true,true,true,true,false,false]);
+  assert.equal((await adapter.sql("select 1 from discovery_assessment_groups where evidence_key ~ ':(claim|sound):'")).length,0);
+  await assert.rejects(a.event("one","published",{names:published}),/invalid_naming_record/);
+  await assert.rejects(a.publish("one",["Ferry"]),/invalid_naming_record/);
+  assert.equal(await a.publish("one",published),true);
+  await assert.rejects(a.publish("one",["Changed","New","Extra","Other","Yet Another"]),/naming_run_unavailable/);
   await assert.rejects(a.decision("one","Ferrý","rate",7),/naming_run_unavailable/);
   await assert.rejects(b.decision("one","Ferry","save"),/naming_run_unavailable/);
   await a.decision("one","Ferry","rate",8,"Easy to say");
   const rows=await adapter.sql<{payload:unknown}>("select payload from discovery_assessment_groups where session_id='alpha' and group_no=4");
-  assert.equal(rows.length,5);
+  assert.equal(rows.length,5+published.length*2);
   const lessons=await a.lessons(["11C","11C","not_a_lesson"]);
   assert.equal(lessons.length,1);
   assert.equal(lessons[0].id,"11C");
@@ -69,11 +74,24 @@ test("016 ledger isolates run events and market cache, serialises aliases, expir
   await adapter.sql("update discovery_assessment_groups set payload='{}'::jsonb where evidence_key like 'naming:engine:v1:lesson:%'");
   await assert.rejects(a.lessons(["11C"]),/invalid_naming_record/);
 
-  const [x,y]=await Promise.all([a.reserve(["Ferry","Ferrý","The Pier"]),b.reserve(["Fer-ry","Sea Gate"])]);
-  assert.equal(Number(x[0])+Number(y[0]),1);
-  assert.equal(x[1],false);
-  assert.ok(x[2]&&y[1]);
-  assert.deepEqual(await a.reserve(["Phone","Fone","Ṣíbí","Sibi"]),[true,false,true,false]);
+  assert.deepEqual(await b.available(["Phone","Fone","Sibi","The pier","Changed","New"]),[false,false,false,false,true,true]);
+  assert.deepEqual(await b.available(["Fone","Sibi"],"Yorùbá"),[true,false]);
+  assert.equal(await b.publish("one",["Fone","Sea Gate","Candle","Band","Honey"],"Yorùbá"),true);
+  assert.equal((await adapter.sql("select 1 from discovery_assessment_groups where session_id='bravo' and evidence_key like 'naming:engine:v1:sound:%'")).length,0);
+  await a.start("two",{});
+  await b.start("two",{});
+  const left=["Trellis","Dune","Larch","Thimble","Well"];
+  const right=["Trel-lis","Queen","Sand","North","Box"];
+  // Both pass the early read, only one publication may commit. Nothing
+  // else from the losing collection can acquire a claim or accept ratings.
+  assert.ok((await a.available(left)).every(Boolean));
+  assert.ok((await b.available(right)).every(Boolean));
+  const [x,y]=await Promise.all([a.publish("two",left),b.publish("two",right)]);
+  assert.equal(Number(x)+Number(y),1);
+  assert.ok((await a.available((x?right:left).slice(1))).every(Boolean));
+  await assert.rejects((x?b:a).decision("two",x?"Queen":"Dune","save"),/naming_run_unavailable/);
+  await assert.rejects(a.publish("missing",["Novel","Double","Fifth","Room","Walnut"]),/naming_run_unavailable/);
+  assert.deepEqual(await a.available(["Novel","Double","Fifth","Room","Walnut"]),[true,true,true,true,true]);
   const claims=await adapter.sql("select evidence_key,payload from discovery_assessment_groups where evidence_key ~ ':(claim|sound):'");
   assert.ok(claims.length);
   assert.doesNotMatch(JSON.stringify(claims),/ferry|fer-ry|phone|sibi|ṣíbí|private draft/i);
@@ -84,5 +102,5 @@ test("016 ledger isolates run events and market cache, serialises aliases, expir
   assert.equal(await a.cache.get(key),null);
   await adapter.sql("delete from sessions where id='alpha'");
   assert.deepEqual(await adapter.sql("select 1 from discovery_assessment_groups where session_id='alpha'"),[]);
-  assert.deepEqual(await b.reserve(["Sibi","Sea Gate"]),[true,false]);
+  assert.deepEqual(await b.available(["Sibi","Sea Gate"]),[true,false]);
 });

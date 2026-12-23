@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {approval,fixture,founders,add} from "./naming-fixtures";
+import { spellingReview, confirmSpellings } from "../src/lib/ava-supervisor";
 import { refinedBrief } from "../src/lib/ava-refinement";
 import { approved, digest, fromRefinement, fromReport, version, type Approval, type Choices, type NamingBrief } from "../src/lib/naming-engine/brief";
 import { lessonsFor } from "../src/lib/naming-engine/techniques";
@@ -90,10 +91,90 @@ test("Cultural direction needs an explicitly confirmed language. Corrections nev
   assert.throws(()=>fromReport(report,{...choices,language:{...choices.language!,value:"any language"}},7),/public_keywords_required/);
   assert.throws(()=>fromReport(report,{...choices,language:{...choices.language!,status:"inferred"} as unknown as Choices["language"]},7),/confirm_language/);
   const phrase=add(memory,"style","confirmed","I would like it in your back.");
-  Object.assign(memory,{spellings:[{kind:"language",heard:"your back",turn:phrase.turn,value:"Yorùbá"}]});
+  // This speech error predates a dedicated language entry in Ava memory.
   choices.include.push(phrase);
   assert.throws(()=>fromReport(report,choices,7),/confirm_spelling/);
   choices.include.pop();
   assert.equal(digest(fromReport(report,choices,7)),digest(b));
   assert.equal(memory.turns.at(-1)?.answer,"I would like it in your back.");
+});
+
+test("Real Ava spelling rows hold selected raw spans until the owner confirms them exactly",()=>{
+  for(const [kind,field,quote,heard] of [
+    ["brand","brand","Our business is River Loaf.","River Loaf"],
+    ["candidate","ideas","I am considering the name Sibi.","Sibi"],
+    ["place","reach","We plan to expand to Abeokuta.","Abeokuta"],
+  ] as const){
+    const {memory,report,choices}=fixture();
+    for(const turn of memory.turns)turn.mode="write";
+    const ref=add(memory,field,"confirmed",quote);
+    memory.spellings=spellingReview(memory);
+    assert.deepEqual(memory.spellings,[{kind,turn:ref.turn,heard}]);
+    const selected={...choices,include:[...choices.include,ref]};
+    assert.doesNotThrow(()=>fromReport(report,choices,7));
+    assert.throws(()=>fromReport(report,selected,7),/confirm_spelling/);
+    const pending=memory.spellings;
+    for(const value of ["",kind==="candidate"?"Ṣíbí":"Corrected"]){
+      memory.spellings=confirmSpellings({...memory,spellings:pending},[value]);
+      assert.equal(memory.spellings?.[0].value,value);
+      assert.throws(()=>fromReport(report,selected,7),/confirm_spelling/);
+      assert.equal(memory.turns.at(-1)?.answer,quote);
+    }
+    memory.spellings=confirmSpellings({...memory,spellings:pending},[heard]);
+    const b=fromReport(report,selected,7);
+    assert.ok(b.hard.some(e=>e.quote===quote));
+    assert.equal(b.publicScope.language,undefined);
+    approved(b,approval(b));
+  }
+});
+
+test("A reviewed language still needs matching owner approval and the approved marks",()=>{
+  const {memory,choices}=fixture();
+  const ref=add(memory,"style","confirmed","I would like it in Yorùbá.");
+  const d=refinedBrief(memory)!;
+  const selected={...choices,include:[...choices.include,ref]};
+  const row={kind:"language" as const,turn:ref.turn,heard:"Yorùbá",value:"Yorùbá"};
+  const build=(value:string)=>fromRefinement(d,{...selected,language:{status:"owner_confirmed",value,
+    marksRequired:true,spellings:["Ṣíbí"]}},7,[row]);
+  assert.throws(()=>fromRefinement(d,selected,7,[row]),/confirm_language/);
+  assert.throws(()=>build("Yoruba"),/confirm_language/);
+  const b=build("Yorùbá".normalize("NFD"));
+  assert.equal(b.publicScope.language,"Yorùbá");
+  assert.deepEqual(b.lockedSpellings,["Ṣíbí"]);
+  assert.throws(()=>approved({...b,lockedSpellings:["Sibi"]},approval(b)),/approval_required/);
+});
+
+test("A short bakery interview needs approval of missing details without modifying Ava or overriding a conflict",()=>{
+  const {report,memory,choices}=fixture();
+  const brand=memory.coverage.find(c=>c.field==="brand")!;
+  const first=memory.turns[0];
+  first.answer=brand.evidence[0].quote="We run a bakery by the ferry pier.";
+  first.assessment=[structuredClone(brand)];
+  const before=structuredClone(report);
+  const c:Choices={...choices,subcategory:"Bakery",market:"Bristol",price:"Everyday",
+    job:"Buy breakfast before work",businessModel:"Bread at the counter",include:[choices.include[0]],
+    supplement:{audience:"Ferry commuters",channels:"Bakery counter",character:"Bright and approachable"},
+    notes:"I like crisp sounds",feedback:["Earlier · 6/10"],prior:["Earlier"]};
+  const brief=fromReport(report,c,7);
+  assert.deepEqual(brief.supplement,c.supplement);
+  assert.deepEqual(brief.hard.map(x=>x.quote),[first.answer]);
+  assert.deepEqual(brief.soft,[]);
+  assert.deepEqual(before,report);
+  assert.throws(()=>fromReport(report,{...c,supplement:undefined},7),/incomplete_dna/);
+  assert.throws(()=>fromReport(report,{...c,include:[choices.include[2]]},7),/incomplete_dna/);
+  for(const k of ["audience","channels","character"] as const){
+    for(const bad of ["", "  ", "not sure","not-sure","n/a"])
+      assert.throws(()=>fromReport(report,{...c,supplement:{...c.supplement!,[k]:bad}},7),/incomplete_dna/);
+    assert.throws(()=>fromReport(report,{...c,supplement:{...c.supplement!,[k]:"staff@example.org"}},7),/unsafe_field/);
+    assert.throws(()=>approved(fromReport(report,{...c,supplement:{...c.supplement!,[k]:"A different value"}},7),approval(brief)),/approval_required/);
+  }
+  assert.doesNotThrow(()=>fromReport(report,{...choices,supplement:{audience:"",channels:"",character:""}},7));
+  for(const patch of [{notes:"We prefer sharper words"},{feedback:["Earlier · 8/10"]},{prior:["Changed"]}])
+    assert.throws(()=>approved(fromReport(report,{...c,...patch},7),approval(brief)),/approval_required/);
+  for(const patch of [{notes:"x".repeat(221)},{notes:"See www.example.org"},{notes:"Visit example.com"},
+    {prior:["x".repeat(49)]},{feedback:["x".repeat(256)]},{feedback:Array(21).fill("More")},
+    {prior:Array(121).fill("More")},{feedback:["Call 080 555 1234"]}])
+    assert.throws(()=>fromReport(report,{...c,...patch},7),/invalid_choices|unsafe_field/);
+  memory.coverage.find(c=>c.field==="price")!.status="contradiction";
+  assert.throws(()=>fromReport(report,c,7),/resolve_conflicts/);
 });

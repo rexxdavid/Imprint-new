@@ -1,7 +1,7 @@
 import {approved,fromReport,requireValue,type Approval,type Choices} from "./brief";
 import type {AvaReport} from "../ava-report";
 import {editorialVersion,generator,director,writer,grade,pool,cards,type Model,type Job,type Score} from "./editor";
-import {gateNames,identity} from "./gates";
+import {gateNames,identity,ownerRivals} from "./gates";
 import {lessonsFor} from "./techniques";
 import {createResearch,type Screen,type Search,type Rdap} from "./research";
 import type {Ledger} from "./ledger";
@@ -20,7 +20,7 @@ export type RunContext={
 export const caps={models:6,modelCents:60,searches:52,domains:48,screened:12,refills:1};
 function screening(row:Screen) {
   if(row.conflict==="same_category")return "reject";
-  if(row.status!=="completed"||row.conflict==="unknown"||row.conflict==="adjacent"||row.meaning!=="no_obvious_match")
+  if(row.status!=="completed"||row.conflict==="unknown"||row.conflict==="adjacent"||!["no_obvious_match","definition_found"].includes(row.meaning))
     return "review";
   // Domain checks are independent. Unknown and taken remain attached to the
   // exact domain tested and never count as evidence of availability.
@@ -74,23 +74,24 @@ export async function runNaming(ctx:RunContext) {
     const market=await research.market(scope);
     await current();
     await event("research",market);
-    if(market.status!=="completed"||!market.competitors.length||
-      market.queries.filter(q=>q.purpose==="analogue"&&q.results.length).length<2)return stop("research_incomplete");
-    const seen:string[]=[],finished:{screen:Screen;score:Score}[]=[];
-    const ownerRivals=brief.hard.filter(s=>s.field==="competitors").map(s=>s.quote);
+    const analogues=market.queries.filter(q=>q.purpose==="analogue"&&q.results.length);
+    if(market.status!=="completed"||!market.competitors.length||analogues.length<2||
+      new Set(analogues.flatMap(q=>q.results.map(r=>r.url))).size<2)return stop("research_incomplete");
+    const seen:string[]=[...(brief.prior??[])],finished:{screen:Screen;score:Score}[]=[];
+    const named=ownerRivals(brief.hard.filter(s=>s.field==="competitors").map(s=>s.quote));
     for(let round=0;round<=(ctx.refill?caps.refills:0);round++){
       const batch=pool(await ask(generator(brief,market,lessons,seen)),brief,market);
       await event("pool",{round,...batch});
       const names=batch.candidates.map(c=>c.name);
-      const gates=gateNames(names,{competitors:[...market.competitors,...ownerRivals],history:seen,
+      const gates=gateNames(names,{competitors:[...market.competitors,...named],history:seen,
         language:scope.language,marksRequired:brief.marksRequired,lockedSpellings:brief.lockedSpellings,avoid:brief.avoid});
       seen.push(...names);
       for(const r of gates)if(!/^[\p{L}\p{M}\p{N} &,’'+()-]+$/u.test(r.name)||!/\p{L}/u.test(r.name)||/(?:\d[ ()-]*){7}/.test(r.name))
         r.reasons.push("invalid_public_keyword");
       const eligible=gates.filter(r=>!r.reasons.length);
-      const claimed=await ledger.reserve(eligible.map(r=>r.name));
-      requireValue(claimed.length===eligible.length,"history_unavailable");
-      eligible.forEach((r,i)=>{if(!claimed[i])r.reasons.push("previously_proposed")});
+      const available=await ledger.available(eligible.map(r=>r.name),scope.language);
+      requireValue(available.length===eligible.length&&available.every(v=>typeof v==="boolean"),"history_unavailable");
+      eligible.forEach((r,i)=>{if(!available[i])r.reasons.push("previously_proposed")});
       await event("gates",{round,decisions:gates});
       const remaining=caps.screened-screened;
       const shortlist=eligible.filter(r=>!r.reasons.length).slice(0,remaining).map(r=>r.name);
@@ -100,7 +101,10 @@ export async function runNaming(ctx:RunContext) {
       await current();
       await event("preliminary",{round,checks:checks.map(row=>({row,disposition:screening(row)}))});
       const survivors=checks.filter(row=>screening(row)==="editor");
-      if(survivors.length){
+      // Never spend a critic call when even a perfect score could not yield
+      // one complete collection. Preserve capacity for an authorised refill.
+      if(survivors.length&&(finished.length+survivors.length>=5||
+        ctx.refill&&round<caps.refills&&screened<caps.screened&&checks.every(c=>c.status==="completed"))){
         const scored=grade(await ask(director(brief,market,survivors)),survivors);
         await event("critic",{round,scored});
         for(const score of scored)if(score.pass)finished.push({score,screen:survivors.find(r=>r.name===score.name)!});
@@ -110,17 +114,23 @@ export async function runNaming(ctx:RunContext) {
     if(finished.length<5)return stop("insufficient_survivors");
     finished.sort((a,b)=>b.score.mean-a.score.mean||a.screen.name.localeCompare(b.screen.name));
     const selected=finished.slice(0,Math.floor(finished.length/5)*5);
-    const collections:ReturnType<typeof cards>[]=[];
+    const collections:(ReturnType<typeof cards>[number]&{critic:Score})[][]=[];
     for(let i=0;i<selected.length;i+=5){
-      const group=selected.slice(i,i+5).map(x=>x.screen);
-      collections.push(cards(await ask(writer(brief,group)),group));
+      const picks=selected.slice(i,i+5);
+      const group=picks.map(x=>x.screen);
+      const written=cards(await ask(writer(brief,group)),group);
+      collections.push(written.map(card=>{
+        const critic=picks.find(p=>p.score.name===card.name)?.score;
+        requireValue(critic?.pass,"missing_critique");
+        return {...card,critic};
+      }));
     }
     const shown=collections.flat();
     requireValue(new Set(shown.map(x=>identity(x.story))).size===shown.length,"repeated_story");
     await current();
     await event("stories",{collections,stats:stats()});
     await current();
-    await event("published",{names:shown.map(x=>x.name)});
+    if(!await ledger.publish(run,shown.map(x=>x.name),scope.language))return stop("history_changed");
     return {status:"ready" as const,collections,stats:stats()};
   }catch(error){
     // No raw response body, provider error string, credentials or transcript.

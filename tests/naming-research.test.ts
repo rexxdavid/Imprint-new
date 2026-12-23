@@ -9,6 +9,16 @@ const site=(title:string,description:string="",path="one")=>({title,description,
 const signal=new AbortController().signal;
 const none:Search=async()=>({status:"completed",results:[]});
 
+test("Roundup articles surface only verbatim compact company leads from explicit lists",async()=>{
+  const research=createResearch({search:async()=>({status:"completed",results:[
+    site("Top 10 snack brands in Lagos","Popular brands include Folly Foods, Mince Mill and Sugar Plum."),
+    site("Best companies","We visited two companies and enjoyed a warm meal.","second"),
+    site("Official list","Brands include flour, cocoa, butter and sugar.","third"),
+  ]})});
+  const study=await research.market(publicScope);
+  assert.deepEqual(study.competitors,["Folly Foods","Mince Mill","Sugar Plum"]);
+});
+
 test("Only public research terms are sent. Market sources and analogue queries use the actual price and emotional job",async()=>{
   const queries:string[]=[];
   const engine=createResearch({search:async q=>{
@@ -102,6 +112,49 @@ test("Per-run caps cover all queries and domains. Reject overflow and duplicates
   controller.abort();
   await assert.rejects(engine.market(publicScope),{name:"AbortError"});
   await assert.rejects(engine.screen(publicScope,["Hills"]),{name:"AbortError"});
+});
+
+test("Adjacent use cannot hide a failed or unavailable query, and direct evidence still blocks a collision",async()=>{
+  for(const status of ["failed","unavailable"] as const){
+    const service=createResearch({search:async q=>q.includes("brand company")?{status,results:[]}:
+      {status:"completed",results:[site("Gully","A food company")]}});
+    const [row]=await service.screen(publicScope,["Gully"]);
+    assert.equal(row.status,status);
+    assert.equal(row.queries[2].status,status);
+    assert.equal(row.conflict,"unknown");
+  }
+  const service=createResearch({search:async q=>({status:"completed",results:q.includes("slang")?
+    [site("Gully","A packaged snacks brand in Lagos")]:[]})});
+  const [row]=await service.screen(publicScope,["Gully"]);
+  assert.equal(row.conflict,"same_category");
+  assert.equal(row.meaning,"needs_review");
+});
+
+test("Clear dictionary definitions reach the critic with their sources. Ambiguity, slang and spelling drift stay held",async()=>{
+  const review=async(results:ReturnType<typeof site>[],language?:string,name="Cedar")=>{
+    const service=createResearch({search:async()=>({status:"completed",results})});
+    return (await service.screen({...publicScope,language},[name]))[0];
+  };
+  const tree=site("Cedar | Dictionary","Cedar is an evergreen tree.");
+  const ordinary=await review([tree]);
+  assert.equal(ordinary.meaning,"definition_found");
+  assert.equal(ordinary.conflict,"no_obvious_match");
+  assert.equal(ordinary.queries[3].results[0].url,tree.url);
+  assert.equal((await review([site("Dictionary","In Yorùbá, Ọ̀nà means path.")],"Yorùbá","Ọ̀nà")).meaning,
+    "definition_found");
+  assert.equal((await review([site("Dictionary","In Yorùbá, Ona means path.")],"Yorùbá","Ọ̀nà")).meaning,
+    "needs_review");
+  assert.equal((await review([site("Ọ̀nà | Yorùbá Dictionary","Ona means path.")],"Yorùbá","Ọ̀nà")).meaning,
+    "needs_review");
+  assert.equal((await review([site("Cedar","Cedar means tree.")])).meaning,"definition_found");
+  assert.equal((await review([tree],"Yorùbá")).meaning,"needs_review");
+  for(const snippet of [
+    "Cedar in context","Cedar can mean a tree.","Cedar means an offensive insult.",
+    "Cedar means a type of wood in slang.","Cedar is an official brand.",
+  ]){
+    const hit=site("Dictionary",snippet,"second");
+    assert.equal((await review([tree,hit])).meaning,"needs_review",snippet);
+  }
 });
 
 test("Firecrawl port sends the intended v2 web search only, protects credentials and rejects unusable responses",async()=>{

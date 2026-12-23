@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {approval,fixture,founders} from "./naming-fixtures";
+import {add,approval,fixture,founders} from "./naming-fixtures";
 import {digest,fromReport} from "../src/lib/naming-engine/brief";
 import {runNaming,type RunContext} from "../src/lib/naming-engine/run";
 import {failureLessons} from "../src/lib/naming-engine/techniques";
@@ -24,7 +24,8 @@ function replay(i=0) {
   const ledger:Ledger={
     async start(){},async event(_,stage,payload){events.push({stage,payload})},
     async decision(){throw Error("no automatic rating")},
-    async reserve(names){return names.map(n=>n!=="Ticket")},
+    async available(names){return names.map(n=>n!=="Ticket")},
+    async publish(_,names,language){events.push({stage:"published",payload:{names,language}});return true},
     async lessons(ids){return failureLessons.filter(l=>ids.includes(l.id))},
     cache:{get:async()=>null,set:async()=>{}}
   };
@@ -76,6 +77,16 @@ for(const [i,f] of founders.slice(0,4).entries())test("Zero follow-up control re
   assert.ok(shown.every(r=>![rejected,"Basket","Ticket","Undated"].includes(r.name)&&r.rating===null&&!r.saved&&
     r.screen.preliminary&&r.screen.domains.every(d=>d.status==="unknown")));
   assert.equal(events.at(-1)?.stage,"published");
+  assert.deepEqual((events.at(-1)?.payload as {names:string[]}).names,shown.map(c=>c.name));
+  for(const card of shown){
+    assert.equal(card.critic.name,card.name);
+    assert.equal(card.critic.mean,8.4);
+    assert.deepEqual(card.critic.scores,[9,8,9,8,8]);
+    assert.equal(card.critic.read,"A light sound");
+    assert.equal(card.critic.tradeoff,"Check how listeners spell it.");
+    assert.equal(card.critic.sentence,"I asked for "+card.name+" today.");
+    assert.equal(card.rating,null);
+  }
   assert.equal(events.filter(e=>e.stage==="pool").length,1);
 });
 test("Approval is tied to content, independent of object key order. Withdrawal ends the run before further calls",async()=>{
@@ -100,7 +111,7 @@ test("Incomplete research, unfunded calls and insufficient survivors cannot beco
   await assert.rejects(runNaming(b.ctx),/spend_limit/);
   assert.equal(b.jobs.length,0);
   const c=replay();
-  c.ctx.ledger.reserve=async ns=>ns.map(()=>false);
+  c.ctx.ledger.available=async ns=>ns.map(()=>false);
   c.ctx.refill=true;
   assert.equal((await runNaming(c.ctx)).status,"held");
   assert.equal(c.jobs.length,2);
@@ -117,4 +128,87 @@ test("Failed candidate searches are held. Forged names and malformed critique ca
   b.ctx.model=(j,s)=>j.role==="director"?Promise.resolve({value:{reviews:[]},costUSD:.02}):model(j,s);
   await assert.rejects(runNaming(b.ctx),/incomplete_critique/);
   assert.ok(!b.events.some(e=>e.stage==="published"));
+});
+
+test("Only the generator sees approved ratings, prior names and notes. Reused names are excluded before search",async()=>{
+  const {ctx,queries,jobs,events}=replay();
+  const input=await ctx.read();
+  const choices={...input.choices,supplement:{audience:"Private clue",channels:"",character:""},
+    feedback:["Banyan · 4/10 · Oversized tree image"],prior:["Banyan"],notes:"Prefer quieter words"};
+  const receipt=approval(fromReport(input.report,choices,input.revision));
+  ctx.read=async()=>({...input,choices,receipt});
+  const result=await runNaming(ctx);
+  assert.equal(result.status,"ready");
+  const generation=JSON.stringify(jobs[0].data);
+  assert.match(generation,/Oversized tree image/);
+  assert.match(generation,/Prefer quieter words/);
+  assert.match(generation,/"exclude":\["Banyan"\]/);
+  for(const job of jobs.slice(1)){
+    assert.doesNotMatch(JSON.stringify(job.data),/Banyan|Oversized tree image|Prefer quieter words/);
+    assert.match(JSON.stringify(job.data),/Private clue/);
+  }
+  assert.doesNotMatch(queries.join(" "),/Private clue|Banyan|Oversized tree image|Prefer quieter words/);
+  assert.ok(!result.collections.flat().some(c=>c.name==="Banyan"));
+  assert.ok(JSON.stringify(events.find(e=>e.stage==="gates")).includes("history_"));
+});
+
+test("One recycled outside source across both queries holds the run before paying for generation",async()=>{
+  const {ctx,jobs}=replay();
+  ctx.search=async()=>({status:"completed",results:[{url:"https://example.org/story",title:"Mill Park",description:"Single page."}]});
+  const output=await runNaming(ctx);
+  assert.equal(output.status,"held");
+  assert.equal(jobs.length,0);
+});
+
+test("Only final names acquire claims, and a concurrent winner prevents any partial publication",async()=>{
+  const {ctx,events}=replay();
+  let attempts=0;
+  ctx.ledger.publish=async(_,names)=>{
+    attempts++;
+    assert.equal(names.length,10);
+    assert.ok(!names.some(n=>["Basket","Ticket","Undated","Tinsel"].includes(n)));
+    return false;
+  };
+  const result=await runNaming(ctx);
+  assert.equal(attempts,1);
+  assert.equal(result.status,"held");
+  assert.deepEqual(result.collections,[]);
+  assert.ok(!events.some(e=>e.stage==="published"));
+  const b=replay();
+  const model=b.ctx.model;
+  b.ctx.model=async(j,s)=>{if(j.role==="writer")throw Error("timeout");return model(j,s)};
+  await assert.rejects(runNaming(b.ctx),/timeout/);
+  assert.ok(!b.events.some(e=>e.stage==="published"));
+});
+
+test("Owner competitor sentences are split before gates, and only Direct competitors veto a name",async()=>{
+  for(const status of ["confirmed","planned"] as const){
+    const {ctx,queries,events}=replay();
+    const input=await ctx.read();
+    const pointer=add(input.report.memory,"competitors",status,"Our main competitors are Banyan and Maple.");
+    input.choices.include.push(pointer);
+    input.receipt=approval(fromReport(input.report,input.choices,input.revision));
+    ctx.read=async()=>input;
+    await runNaming(ctx);
+    const decisions=(events.find(e=>e.stage==="gates")!.payload as {decisions:{name:string;reasons:string[]}[]}).decisions;
+    for(const name of ["Banyan","Maple"]){
+      const veto=decisions.find(r=>r.name===name)!.reasons.includes("competitor_exact");
+      assert.equal(veto,status==="confirmed");
+      if(veto)assert.ok(!queries.some(q=>q.startsWith('"'+name+'" ')));
+    }
+  }
+});
+
+test("A confirmed language travels with the read-only history check and with publication",async()=>{
+  const {ctx}=replay();
+  const input=await ctx.read();
+  input.choices.language={status:"owner_confirmed",value:"Yorùbá",marksRequired:false,spellings:[]};
+  input.receipt=approval(fromReport(input.report,input.choices,input.revision));
+  ctx.read=async()=>input;
+  const seen:(string|undefined)[]=[];
+  const original=ctx.ledger.available;
+  ctx.ledger.available=async(names,language)=>{seen.push(language);return original(names,language)};
+  ctx.ledger.publish=async(_,names,language)=>{seen.push(language);return names.length===10};
+  assert.equal((await runNaming(ctx)).status,"ready");
+  assert.deepEqual(seen,["Yorùbá","Yorùbá"]);
 });
