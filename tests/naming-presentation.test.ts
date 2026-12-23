@@ -97,10 +97,12 @@ test("Choose the scene from the subcategory, including weak categories, and vary
   assert.equal(hero("Coffee",true).palette,"clay");
   assert.equal(hero("Coffee").emphasis,"your cup?");
   for(const [label,art] of [
-    ["Coffee tables","property"],["Nigerian packaged snacks","food"],["Nigerian SME fintech","services"],
-    ["AI productivity tech","tech"],["Lagos architecture","property"],["Family skincare","skincare"],
+    ["Coffee tables","property"],["Nigerian packaged snacks","food"],["Nigerian SME fintech","fintech"],
+    ["AI productivity tech","tech"],["Lagos architecture","architecture"],["Family skincare","skincare"],
     ["Fashion accessories","fashion"],["Travel","travel"],["Music lessons","general"]
   ])assert.equal(hero(label).art,art);
+  assert.equal(present("run",brief("Family skincare"),ready(),market,pool).plan.illustration?.composition.subject,"Family skincare");
+  assert.doesNotMatch(present("run",brief("Family skincare"),ready(),market,pool).plan.illustration!.composition.subject,/coffee|bakery|bread/i);
   assert.match(hero("Music lessons").scenario,/Bristol/);
 });
 

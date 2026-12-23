@@ -13,6 +13,7 @@ import {routerSearch} from "./naming-engine/router-search";
 import {registryRdap,type MarketStudy} from "./naming-engine/research";
 import {runNaming} from "./naming-engine/run";
 import {present} from "./naming-presentation";
+import {approveIllustration} from "./naming-illustrate";
 import { changeNaming, fresh, namingInputs, NamingProblem, project, requireNaming, blank, type Work, type NamingState } from "./naming-state";
 import type { NamingAction, NamingRound } from "./naming-types";
 
@@ -105,7 +106,7 @@ async function startStep(token:string,body:Body|null,visitor:Visitor){
   });
 }
 
-const steps:Record<string,number>={research:1,pool:2,gates:3,preliminary:4,critic:5};
+const steps:Record<string,number>={research:1,pool:2,gates:3,preliminary:3,critic:4,stories:5};
 type Ready=Extract<Awaited<ReturnType<typeof runNaming>>,{status:"ready"}>;
 type Pool=Parameters<typeof present>[4];
 
@@ -193,12 +194,18 @@ async function perform(token:string,id:string,job:Work) {
           });
         },
         async publish(r,names,language){
+          // Art direction may use leftover model slots. Keep those provider
+          // calls outside the publication transaction.
+          const live=await active();
+          requireNaming(r===run&&ready&&market&&pool,"generation_failed",502);
+          const illustration=await approveIllustration({brief:live.work.brief,reserve:budget.reserve,
+            model:namingModel({key:avaProviderKey("text"),send:budget.modelSend}),signal});
           // db.transaction reuses its outer transaction. Commit publication,
           // cross-session claims and the review checkpoint as one unit.
           return transaction(async()=>{
             const {state,work}=await active();
             requireNaming(r===run&&ready&&market&&pool,"generation_failed",502);
-            const round=present(run,work.brief,ready,market,pool);
+            const round=present(run,work.brief,ready,market,pool,illustration);
             requireNaming(round.ideas.length===names.length&&round.ideas.every((idea,i)=>idea.name===names[i]));
             if(!await ledger.publish(r,names,language))return false;
             const current=state.rounds[round.mode];
