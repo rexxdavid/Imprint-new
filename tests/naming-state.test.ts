@@ -151,3 +151,36 @@ test("Invalid ratings, duplicate saves, fabricated names and incomplete sets nev
   s.rounds.open.ideas.pop();
   assert.throws(()=>apply(s,confirm),/invalid_review/);
 });
+
+test("Refine sends actual ratings and options. Explore more keeps the brief. Restore swaps full rounds for free",()=>{
+  const s=fresh();
+  const current=round("open"),prior=round("open"),other=round("cultural");
+  prior.ideas[0].name="Earlier";
+  current.ratings={0:9,1:1};
+  current.saved=[0];
+  s.rounds.open=current;
+  s.previous=[prior,other];
+  const preferences={styles:["Minimalist","Bold"],target:"business",freedom:"surprise",notes:"No puns"};
+  apply(s,{...start,intent:"refine",preferences});
+  assert.deepEqual(s.pending?.brief.preferences,preferences);
+  assert.deepEqual(s.pending?.feedback,["open0 · 9/10","open1 · 1/10"]);
+  assert.equal(s.pending?.previous.length,40);
+  assert.equal(s.pending?.previous[20],"Earlier");
+  assert.ok(!s.pending?.previous.includes("cultural0"));
+  apply(s,{action:"cancel"});
+  assert.throws(()=>apply(s,{...start,intent:"refine",preferences:{...preferences,styles:["Bold","Bold"]}}));
+  apply(s,{...start,include:[],intent:"more"});
+  assert.deepEqual(s.pending?.brief.evidence,[business]);
+  assert.deepEqual(s.pending?.feedback,[]);
+  apply(s,{action:"cancel"});
+  apply(s,{action:"restore",index:0});
+  assert.equal(s.rounds.open,prior);
+  assert.equal(s.previous[0],current);
+  assert.deepEqual(s.previous[0].saved,[0]);
+  assert.equal(s.calls,0);
+});
+
+test("Café and coffee tables should not lead to the same references",()=>{
+  assert.equal(researchShelf(["Offer · Direct · A neighbourhood café."])[0].sector,"Coffee");
+  assert.equal(researchShelf(["Offer · Direct · Oak coffee tables."])[0].sector,"Home and interiors");
+});

@@ -15,7 +15,7 @@ const lessons:[RegExp,string][]=[
   [/\b(property|real estate|apartments?|developer|housing)\b/i,"11H. A developer must span future addresses. A single residence can lean on place. Test an agent referral and development sign."],
   [/\b(agency|creative|design studio|branding|production studio)\b/i,"11I. Test a portfolio credit, pitch invitation and an introduction. Reject decorative studio suffixes and references that only insiders would appreciate."],
   [/\b(architects?|architecture|interiors?|furniture)\b/i,"11K. Differentiate practice from object or project. Test a drawing title block, client referral and building credit. Avoid architecture jargon used solely for effect."],
-  [/\b(coffee|tea|snack|food|drink|beverage|bread|bakery|packaged|grocery|chocolate|packets?|sachets?)\b/i,"11J. Test pack silhouette, retail shelf, quick order by voice and reorder by message. Prioritise sounds a buyer can repeat. Avoid forced slang, jokes and literal slogans."],
+  [/\b(coffee(?![- ]tables?\b)|tea|snack|food|drink|beverage|bread|bakery|packaged|grocery|chocolate|packets?|sachets?)\b/i,"11J. Test pack silhouette, retail shelf, quick order by voice and reorder by message. Prioritise sounds a buyer can repeat. Avoid forced slang, jokes and literal slogans."],
 ];
 
 export const styles=["Elegant","Minimalist","Artistic","Cultural","Playful","Bold","Contemporary","Institutional","Luxurious","Friendly","Expressive","Futuristic","Classic"];

@@ -859,11 +859,11 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await click('review');
     await click('finish');
     await ui('closing').waitFor();
-    step = 'download the participant transcript';
+    step = 'verify the post-interview journey for an existing brand';
     const closingCopy = await ui('closing').innerText();
     check('A closing page without naming intent shows future identity steps without a composer, microphone or naming link',
       closingCopy.includes('Your brand starts here.') && closingCopy.includes('Logo, typography and colour') && !await ui('open-naming').count() &&
-      closingCopy.includes('Coming soon') && !await ui('answer').count() && !await ui('mic').count() &&
+      /coming\s+soon/i.test(closingCopy) && !await ui('answer').count() && !await ui('mic').count() &&
       !await ui('sphere').count() && !await ui('closing').locator('a').count());
     step = 'confirm an uncertain voice spelling';
     const nameFields = ui('name-check').locator('input');
@@ -879,6 +879,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('Founder spelling stays separate from the original answer with no microphone or provider call',
       (await ui('names-saved').innerText()).includes('Morow Skin') && (await ui('transcript').textContent()).includes(speech) &&
       await noCapture() && spellingLog() === beforeSpelling);
+    step = 'download the participant transcript';
     const downloadBefore = observed;
     const [transcriptFile] = await Promise.all([page.waitForEvent('download'),click('download-transcript')]);
     const copy = readFileSync(await transcriptFile.path(),'utf8');
@@ -1826,11 +1827,13 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       assert.equal(res.status(),200);
       return await res.json();
     };
+    step='read the post-discovery naming brief';
     const named=await launch();
     await names('mode-open').click();
     check('Only selected Refined DNA appears in an opt-in, post-interview naming brief',
       named.evidence.some(e=>e.includes('bakery'))&&!named.evidence.some(e=>e.includes('football match'))&&
       !await names('consent').isChecked()&&await names('start').isDisabled()&&markers().length===beforeNames);
+    step='check the optional language and consent';
     await names('mode-cultural').click();
     await names('consent').check();
     check('Cultural naming needs an explicit language',await names('start').isDisabled());
@@ -1843,6 +1846,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     page.on('response',r=>{if(r.url()===namingURL)seenNames.push(r.status())});
     await names('start').click();
     await names('research').waitFor();
+    step='open the complete bakery collection';
     await names('review').waitFor();
     check('Six stages deliver the buyer scenario, a new category and five names first',
       (await names('review').innerText()).includes('the bag?')&&
@@ -1858,11 +1862,13 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     }
     await page.setViewportSize({width:390,height:844});
     await page.screenshot({path:'evidence/naming-mobile.png'});
+    step='save a name without applying a default rating';
     const [namesSaved]=await Promise.all([namePost('review'),names('save-0').click()]);
     const savedView=await namesSaved.json();
     assert.equal(namesSaved.status(),200);
     assert.deepEqual(savedView.rounds.open.saved,[0]);
     assert.deepEqual(savedView.rounds.open.ratings,{});
+    step='choose and confirm the bakery name';
     await names('choose-0').click();
     const [chosen]=await Promise.all([namePost('confirm'),names('confirm').click()]);
     await names('complete').waitFor();
@@ -1892,7 +1898,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     report.failure = { step, type: error.name, source: error.stack?.match(/browser\.cjs:\d+:\d+/)?.[0] };
     if (page && !page.isClosed()) {
       report.diagnostic = await page.evaluate(() => ({
-        controls: [...document.querySelectorAll('[data-testid^="ava-"]')].map(el => el.dataset.testid)
+        controls: [...document.querySelectorAll('[data-testid^="ava-"],[data-testid^="naming-"]')].map(el => el.dataset.testid)
           .filter(value => /^ava-[a-z-]+$/.test(value)), states: window.e441?.states, tracks: window.e441?.trackStates(),
       })).catch(() => null);
     }

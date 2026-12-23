@@ -170,3 +170,19 @@ test("Naming rejects provider and accounting failures, never retries or includes
   route.patch={padding:"X".repeat(131_073)};
   await assert.rejects(step(0),/oversized_naming_result/);
 });
+
+test("Exclude earlier rounds, reserved workshop names and all editorial references regardless of punctuation", async t=>{
+  const {step,route,calls}=mock(t);
+  const next={...brief,previous:["Quay-Crumb"],feedback:["Quay-Crumb · 9/10"],
+    preferences:{target:"product",styles:["Friendly"],freedom:"surprise",notes:"Easy to say"} as const};
+  const input={...next,preferences:{...next.preferences,styles:["Friendly"]}};
+  const plan=await step(0,{},input);
+  assert.deepEqual(calls[0].input.priorRatings,input.feedback);
+  assert.ok(JSON.stringify(calls[0].input.preferences).includes("Easy to say"));
+  await assert.rejects(step(1,plan.draft,input),NamingGenerationError);
+  assert.deepEqual(calls[1].input.exclude,input.previous);
+  for(const name of ["The Orange-Room","Nescafe","L.E.G.O."]) {
+    route.change=payload=>{(payload.pool as string[][])[0][0]=name};
+    await assert.rejects(step(1,plan.draft),NamingGenerationError);
+  }
+});

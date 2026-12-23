@@ -1,3 +1,4 @@
+import { studyNames } from "./naming-research";
 import { methodFor, preferenceLines } from "./naming-method";
 import { AVA_MODEL, MAX_AVA_COST_USD } from "./ava-supervisor";
 import { openRouterProviderPolicy } from "./llm";
@@ -61,7 +62,7 @@ function planFor(raw:unknown,brief:NamingBrief):NamingPlan {
   const palette=palettes.find(p=>p===hero.palette);
   check(art.includes(proposed) && palette);
   const offer=brief.evidence.filter(s=>/^(?:Business|Offer)\s*[:·]/iu.test(s)).join(" ");
-  const coffee=/(?:\bcoffee\b(?![- ]tables?\b)|\bespresso\b|\blatte\b|\bcappuccino\b|\bcafé(?!\p{L}))/iu.test(offer);
+  const coffee=/(?:\bcoffee\b(?![- ]tables?\b)|\bespresso\b|\blatte\b|\bcappuccino\b|\bcaf[ée](?!\p{L}))/iu.test(offer);
   const illustration=coffee && brief.sources[0].sector==="Coffee" ? "coffee" :
     proposed==="coffee" && !coffee ? "general" : proposed;
   const insight=clean(value.insight,520);
@@ -81,7 +82,7 @@ function poolFor(raw:unknown,brief:NamingBrief):string[][] {
   });
   const names=pool.flat();
   unique(names);
-  const blocked=new Set([...brief.sources.map(s=>identity(s.brand)),...(brief.previous??[]).map(identity)]);
+  const blocked=new Set([...studyNames.map(identity),...brief.sources.map(s=>identity(s.brand)),...(brief.previous??[]).map(identity)]);
   check(names.every(name=>!blocked.has(identity(name))));
   return pool;
 }
