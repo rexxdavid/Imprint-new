@@ -9,7 +9,7 @@ import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { clientBudget, clientProjection, clientStream, AVA_CLIENT_STREAM_SCOPE, AVA_AUDIO_SCOPE, AVA_STREAM_SCOPE, streamExercise, audioGranted, avaJobs as jobs, eligible, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
-import { topUpQuestions, validateTopUp, spellingReview, confirmSpellings, initialMemory, supervise, retainUnverifiedAnswer, spokenChoices, ordinarySpeech, acceptSpoken, hasImportantGap, hasMeaningfulAnswer, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
+import { topUpQuestions, validateTopUp, spellingReview, confirmSpellings, initialMemory, supervise, retainUnverifiedAnswer, spokenChoices, ordinarySpeech, acceptSpoken, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeOpening, realtimeTurn, closeConversation } from "./ava-realtime";
 import { readSpellingHeader } from "./ava-spelling";
 
@@ -54,9 +54,9 @@ const effectiveMode = (s: Snapshot) => voiceConsented(s) && voiceAvailable() ? s
 export const deadline = (row: Row) => row.expires_at?.getTime() ?? Infinity;
 const wrapWindow = 120_000;
 function hardDeadline(row: Row) {
-  const { memory } = row;
-  const extend = !memory.done && (!hasMeaningfulAnswer(memory) || hasImportantGap(memory));
-  return deadline(row) + (extend ? wrapWindow : 0);
+  // Five minutes changes pacing. Never withdraw time to answer a question
+  // already offered. The supervisor can still finish as soon as discovery ends.
+  return deadline(row) + (row.memory.done ? 0 : wrapWindow);
 }
 
 export async function snapshot(token: string, lock = false, create = false): Promise<Snapshot> {
