@@ -1,7 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { failureLessons } from "./techniques";
 import { identity, sound } from "./gates";
-import type { Cache } from "./research";
+import { publicStudy, type Cache } from "./research";
 
 export type LedgerDb = {
   sql<T=Record<string,unknown>>(text:string,params?:unknown[]):Promise<T[]>;
@@ -26,6 +26,14 @@ const prefix="naming:engine:v1:";
 const safe=(s:string,max:number)=>typeof s==="string" && !!s.trim() && s.length<=max && !/[\p{Cc}\p{Cf}<>]/u.test(s);
 const runKey=(id:string)=>{check(safe(id,160));return prefix+"run:"+digest(id)};
 const cacheKey=(key:string)=>{check(/^[a-f0-9]{64}$/.test(key));return prefix+"cache:"+key};
+const publicPrefix=prefix+"study:v2:";
+// An independent server-process key seals vetted snippets. No persistent
+// credential or migration is required. Other workers, restarts and unsigned
+// legacy entries safely miss. Never log the seal or expose it to the client.
+const cacheSecret=randomBytes(32);
+const sign=(owner:string,key:string,expires:string,value:string)=>createHmac("sha256",cacheSecret)
+  .update(JSON.stringify([owner,key,expires,value])).digest();
+const lifetime=10*86400000;
 function encode(value:unknown) {
   const data=JSON.stringify(value);
   check(data && Buffer.byteLength(data)<=1_000_000 && !data.includes("\\u0000"));
@@ -34,11 +42,12 @@ function encode(value:unknown) {
 
 // Only public, already-sanitized market hits enter this cache. No raw query,
 // candidate, credentials, model completion or provider envelope.
-function market(value:string) {
+function market(value:string,shared=false) {
   check(typeof value==="string" && Buffer.byteLength(value)<=24000);
   const data=JSON.parse(value);
   check(data && typeof data.checkedAt==="string" && Number.isFinite(Date.parse(data.checkedAt)) &&
     new Date(data.checkedAt).toISOString()===data.checkedAt && Array.isArray(data.results) && data.results.length<=4);
+  if(shared)check(data.results.length>0);
   const results=[];
   for(const item of data.results) {
     check(item && safe(item.url,620) && (item.title===""||safe(item.title,130)) &&
@@ -47,9 +56,27 @@ function market(value:string) {
     check(url.protocol==="https:" && !url.username && !url.password && !url.port && !url.hash &&
       /\.[a-z]{2,63}$/i.test(url.hostname) && !/\.(?:localhost|local|internal|invalid|lan)$/i.test(url.hostname) &&
       !/[?&](?:token|access_token|api[_-]?key|signature|password|auth)=/i.test(url.href));
+    if(shared){
+      const content=[decodeURIComponent(url.pathname),item.title,item.description].join(" ");
+      check(item.title&&item.description&&!url.search&&
+        !/@|(?:\d[ ().+-]*){8}|\b(?:sk-or|sk-proj|bearer|api[_ -]?key|password|token|session|feedback|client rating|candidate check|ignore instructions)\b/iu.test(content));
+    }
     results.push({url:url.href,title:item.title,description:item.description});
   }
-  return JSON.stringify({checkedAt:data.checkedAt,results});
+  // Reveal the UTC source date only, never the instant another session ran.
+  return JSON.stringify({checkedAt:shared?data.checkedAt.slice(0,10)+"T00:00:00.000Z":data.checkedAt,results});
+}
+
+function verified(owner:string,key:string,row:unknown,shared:boolean){
+  if(!safe(owner,160)||!row||typeof row!=="object")return null;
+  const {value,expires,seal}=row as Record<string,unknown>;
+  if(typeof value!=="string"||value.length>24000||typeof expires!=="string"||expires.length!==24||
+    typeof seal!=="string"||!/^[0-9a-f]{64}$/.test(seal))return null;
+  const left=Date.parse(expires)-Date.now();
+  if(!(left>0&&left<=lifetime)||!timingSafeEqual(sign(owner,key,expires,value),Buffer.from(seal,"hex")))return null;
+  const clean=market(value,shared);
+  const age=Date.now()-Date.parse(JSON.parse(clean).checkedAt);
+  return clean===value&&age>=0&&age<lifetime?clean:null;
 }
 
 // Inject db.ts and a session ID obtained from an authenticated, consented
@@ -159,20 +186,41 @@ export function createLedger(sessionId:string, db:LedgerDb):Ledger {
       });
     },
     cache:{
-      async get(key) {
-        const [row]=await sql<{value:string}>(`select payload->>'value' as value from discovery_assessment_groups
-          where session_id=$1 and evidence_key=$2 and group_no=4 and
-          (payload->>'expires')::timestamptz>clock_timestamp()`,[sessionId,cacheKey(key)]);
-        return row ? market(row.value):null;
+      async get(key,ticket) {
+        const purpose=ticket&&publicStudy(ticket,key);
+        check(!ticket||purpose);
+        const id=purpose?publicPrefix+purpose+":"+key:cacheKey(key);
+        // Bound the lookup to this public digest. Bind the seal to its
+        // original owner so copying a row cannot bypass cascade deletion.
+        // Neither the owner nor database timestamps leave this adapter.
+        const rows=await sql<{owner:string;payload:unknown}>(`select session_id as owner,payload
+          from discovery_assessment_groups where group_no=4 and evidence_key=$2
+          and (session_id=$1 or $3::boolean) and exists(select 1 from sessions where id=$1)
+          and created_at>clock_timestamp()-interval '10 days'
+          and octet_length(payload::text)<=52000 order by created_at desc limit 8`,[sessionId,id,!!purpose]);
+        for(const row of rows){
+          if(!purpose&&row.owner!==sessionId)continue;
+          const value=verified(row.owner,id,row.payload,!!purpose);
+          if(value)return value;
+        }
+        return null;
       },
-      async set(key,value,ttlSeconds) {
+      async set(key,value,ttlSeconds,ticket) {
         check(Number.isSafeInteger(ttlSeconds)&&ttlSeconds>0);
-        const args=[sessionId,cacheKey(key),market(value),Math.min(ttlSeconds,864000)];
+        const purpose=ticket&&publicStudy(ticket,key,value);
+        check(!ticket||purpose);
+        const id=purpose?publicPrefix+purpose+":"+key:cacheKey(key);
+        const clean=market(value,!!purpose);
+        const expires=new Date(Date.now()+Math.min(ttlSeconds*1000,lifetime)).toISOString();
+        const seal=sign(sessionId,id,expires,clean).toString("hex");
+        const args=[sessionId,id,encode({value:clean,expires,seal})];
         await sql(`insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload)
-          values ($1,$2,4,jsonb_build_object('value',$3::text,'expires',clock_timestamp()+$4::int*interval '1 second'))
-          on conflict(session_id,evidence_key,group_no) do update set payload=excluded.payload`,args);
+          values ($1,$2,4,$3::jsonb)
+          on conflict(session_id,evidence_key,group_no) do update set payload=excluded.payload,
+          created_at=clock_timestamp()`,args);
         await sql(`delete from discovery_assessment_groups where session_id=$1 and group_no=4 and
-          evidence_key like 'naming:engine:v1:cache:%' and (payload->>'expires')::timestamptz<=clock_timestamp()`,[sessionId]);
+          (evidence_key like 'naming:engine:v1:cache:%' or evidence_key like 'naming:engine:v1:study:v2:%')
+          and created_at<=clock_timestamp()-interval '10 days'`,[sessionId]);
       }
     }
   };

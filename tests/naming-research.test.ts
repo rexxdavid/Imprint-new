@@ -69,6 +69,24 @@ test("Only public market searches are cached. Expired, failed or malformed recor
   assert.deepEqual([...items.values()],["{}","{}","{}","{}"]);
 });
 
+test("Candidate and meaning queries bypass shared reads and writes. Empty or failed studies are never published",async()=>{
+  const visited:string[]=[];
+  const studyCache:Cache={
+    async get(_key,ticket){visited.push("get-"+ticket?.purpose);return null;},
+    async set(_key,_value,_ttl,ticket){visited.push("set-"+ticket?.purpose);},
+  };
+  const testStudy=createResearch({cache:studyCache,search:none});
+  await testStudy.screen(publicScope,["Pine"]);
+  assert.deepEqual(visited,[]);
+  await testStudy.market(publicScope);
+  assert.deepEqual(visited.sort(),["get-analogue","get-analogue","get-category","get-market"]);
+  visited.length=0;
+  await createResearch({cache:studyCache,search:async()=>({status:"failed",results:[]})}).market(publicScope);
+  assert.equal(visited.filter(s=>s.startsWith("set-")).length,0);
+  const malformed:Cache={...studyCache,get:async()=>JSON.stringify({checkedAt:new Date().toISOString(),results:[]})};
+  assert.equal((await createResearch({cache:malformed}).market(publicScope)).status,"unavailable");
+});
+
 test("Screen complete words with diacritics, category fit and explicit language. Failed or missing checks are not clean",async()=>{
   const samples=[
     ["Ṣíbí","Sibi","packaged snacks shop","same_category"],

@@ -467,6 +467,29 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       assets.every(x=>materials.includes(x.note) && materials.toLowerCase().includes(x.disposition)) &&
       materials.includes(reference.admire) && materials.includes(reference.avoid) &&
       materials.includes(established.observations[0]) && /unreadable|couldn.t|failed|unable|unavailable/i.test(materials));
+    await back();
+    const bakeryURL=await open('Ferry Corner');
+    await tab('Refined Brand DNA','refined');
+    step='verify the read-only Studio naming review and independent spend totals';
+    const [naming]=await Promise.all([
+      screen.waitForResponse(res=>res.url()===bakeryURL+'/naming'&&res.request().method()==='GET'),
+      screen.getByTestId('ava-admin-naming').click(),
+    ]);
+    assert.ok(naming.ok()&&naming.headers()['cache-control']?.includes('no-store'));
+    const review=await naming.json();
+    const cost=review.costs?.[0];
+    const invoice=await screen.getByTestId('naming-costs').innerText();
+    check('Studio separates model and search receipts without double counting search inference',
+      review.costs?.length===1&&cost.status==='complete'&&cost.models===4&&cost.queries===52&&
+      cost.unverified===0&&cost.reservedCents===196&&
+      Math.abs(cost.modelUSD-.012)<1e-9&&Math.abs(cost.searchUSD-.416)<1e-9&&
+      invoice.includes('$0.01200')&&invoice.includes('$0.41600')&&!/unverified/i.test(invoice));
+    await screen.getByTestId('naming-idea-0').waitFor();
+    check('The admin can inspect the bakery review without editing choices or starting research',
+      safe(JSON.stringify(review))&&review.canGenerate===false&&review.rounds.open.ideas[0].name==='Quay Crumb'&&
+      !await screen.locator('[data-testid="naming-start"],[data-testid="naming-save-0"],[data-testid="naming-choose-0"]').count()&&
+      providerLog()===before);
+    await screen.getByTestId('naming-close').click();
     if (JSON.parse(listing).sessions.some(s=>s.linkLabel === 'E441 control only')) {
       step = 'legacy interview remains available';
       await back();
@@ -859,11 +882,11 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await click('review');
     await click('finish');
     await ui('closing').waitFor();
-    step = 'download the participant transcript';
+    step = 'verify the post-interview journey for an existing brand';
     const closingCopy = await ui('closing').innerText();
-    check('Closing page previews the Naming Engine without an interview composer, microphone or active naming link',
-      closingCopy.includes('Your brand starts here.') && closingCopy.includes('Naming Engine') &&
-      closingCopy.includes('Coming soon') && !await ui('answer').count() && !await ui('mic').count() &&
+    check('A closing page without naming intent shows future identity steps without a composer, microphone or naming link',
+      closingCopy.includes('Your brand starts here.') && closingCopy.includes('Logo, typography and colour') && !await ui('open-naming').count() &&
+      /coming\s+soon/i.test(closingCopy) && !await ui('answer').count() && !await ui('mic').count() &&
       !await ui('sphere').count() && !await ui('closing').locator('a').count());
     step = 'confirm an uncertain voice spelling';
     const nameFields = ui('name-check').locator('input');
@@ -879,6 +902,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('Founder spelling stays separate from the original answer with no microphone or provider call',
       (await ui('names-saved').innerText()).includes('Morow Skin') && (await ui('transcript').textContent()).includes(speech) &&
       await noCapture() && spellingLog() === beforeSpelling);
+    step = 'download the participant transcript';
     const downloadBefore = observed;
     const [transcriptFile] = await Promise.all([page.waitForEvent('download'),click('download-transcript')]);
     const copy = readFileSync(await transcriptFile.path(),'utf8');
@@ -1723,7 +1747,6 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('Inspected consultation screens omit internal labels and the superseded twenty-minute estimate',
       publicScreens.length >= 12);
     await fourth.close();
-    await checkAdmin(browser,rich,established,assets,reference);
     // Isolated CI interview. Retain all navigation and unrelated speech in the
     // transcript without treating them as brand evidence or retrying the model.
     step='start a new business that needs a name';
@@ -1811,15 +1834,175 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       scratchResume.memory.startingFromScratch===true && scratchResume.revision===recoveredAnswer.revision &&
       scratchResume.expiresAt===scratchStart.expiresAt && await ui('question').innerText()===recoveredAnswer.memory.question &&
       !unexpected && await noCapture() && markers().slice(beforeNav)==='detour\nreturned\n');
+    step='finish a fictional bakery and launch naming from the original interview';
+    await submit('We run a bakery by the ferry pier. We sell fresh bread each morning.');
+    await click('review');
+    await click('finish');
+    await ui('closing').waitFor();
+    const beforeNames=markers().length;
+    const names=id=>page.getByTestId('naming-'+id);
+    const namingURL=origin+sessionPath+'/naming';
+    const namePost=action=>page.waitForResponse(res=>res.url()===namingURL &&
+      res.request().method()==='POST' && res.request().postDataJSON()?.action===action);
+    const launch=async()=> {
+      const [res]=await Promise.all([page.waitForResponse(r=>r.url()===namingURL&&r.request().method()==='GET'),click('open-naming')]);
+      assert.equal(res.status(),200);
+      return await res.json();
+    };
+    step='read the post-discovery naming brief';
+    const named=await launch();
+    await names('mode-open').click();
+    check('Only selected Refined DNA appears in an opt-in, post-interview naming brief',
+      named.evidence.some(e=>e.includes('bakery'))&&!named.evidence.some(e=>e.includes('football match'))&&
+      !await names('consent').isChecked()&&await names('start').isDisabled()&&markers().length===beforeNames);
+    step='check the naming scope, language, DNA approval and public search consent';
+    const fillScope=async()=>{
+      for(const [field,text] of Object.entries({subcategory:'Bakery',market:'Bristol',
+        businessModel:'Walk up sales at a pier kiosk',price:'Budget',job:'Quick breakfast'}))
+        await names(field).fill(text);
+      for(const [field,text] of Object.entries({audience:'Ferry commuters',
+        channels:'Tickets and orders at the pier kiosk',character:'Warm and friendly'}))
+        if(await names(field).isVisible())await names(field).fill(text);
+    };
+    await names('mode-cultural').click();
+    await fillScope();
+    await names('approval').check();
+    await names('consent').check();
+    check('Cultural naming needs an explicit language',await names('start').isDisabled());
+    await names('language').fill('Yorùbá');
+    check('A language edit clears both approvals',
+      !await names('approval').isChecked()&&!await names('consent').isChecked());
+    await names('mode-open').click();
+    await fillScope();
+    await names('approval').check();
+    check('Approving the brief alone cannot start public research',
+      !await names('consent').isChecked()&&await names('start').isDisabled());
+    await names('consent').check();
+    check('No provider is contacted before explicit start',
+      await names('start').isEnabled()&&markers().length===beforeNames);
+    step='generate fictional collections through the real engine and simulated providers';
+    const seenNames=[];
+    page.on('response',r=>{if(r.url()===namingURL)seenNames.push(r.status())});
+    const [namingStart]=await Promise.all([namePost('start'),names('start').click()]);
+    const postedNaming=namingStart.request().postDataJSON();
+    assert.ok(namingStart.ok()&&postedNaming.approval===true&&postedNaming.consent===true&&postedNaming.mode==='open'&&!postedNaming.language);
+    await names('research').waitFor();
+    step='open the screened bakery collection';
+    await names('review').waitFor({timeout:45000});
+    const expectedCalls='naming-search\n'.repeat(4)+'naming-generator\n'+'naming-search\n'.repeat(48)+
+      'naming-director\nnaming-writer\nnaming-writer\n';
+    check('Market and cross-industry study, candidate screening, blind review and two story batches run in order',
+      markers().slice(beforeNames)===expectedCalls);
+    check('Review begins with the bakery scenario and a collection of five',
+      (await names('review').innerText()).includes('the bag?')&&
+      await page.locator('[data-testid^="naming-idea-"]').count()===5);
+    const reviewChange=async button=>{
+      const [response]=await Promise.all([namePost('review'),button.click()]);
+      assert.equal(response.status(),200);
+      return (await response.json()).rounds.open;
+    };
+    step='switch collections and pass on one name with a reason';
+    const collectionButton=label=>names('review').getByRole('button',{name:label+' collection',exact:true});
+    await collectionButton('Next').click();
+    await names('idea-5').getByRole('button').first().click();
+    const declineReason='Too close to the name of the pier.';
+    await names('reason-5').fill(declineReason);
+    const declined=await reviewChange(names('reject-5'));
+    await names('idea-5').waitFor({state:'detached'});
+    check('A pass records the reason and hides the name without generating more',
+      declined.rejected.includes(5)&&declined.reasons[5]===declineReason&&
+      await page.locator('[data-testid^="naming-idea-"]').count()===4&&markers().slice(beforeNames)===expectedCalls);
+    await collectionButton('Previous').click();
+    step='responsive review, rating, shortlist and one finalist';
+    await names('idea-0').getByRole('button').first().click();
+    await names('choose-0').waitFor();
+    step='read the independent critique and open the preliminary screening details';
+    const critic=names('critic-0');
+    await critic.waitFor();
+    const rubric=await critic.textContent();
+    check('The card shows all five independent tests, a first impression and the tradeoff',
+      ['9.2','No-explanation test','Everyday conversation','Competitive environment','Brand application',
+        'Creative extensibility','A quick breakfast on the go.','Check spelling with commuters.']
+        .every(label=>rubric.includes(label)));
+    const screening=names('screening-0');
+    await screening.locator('summary').click();
+    const screeningText=await screening.innerText();
+    check('Preliminary screening shows the source, local meaning check and all four unknown registry results',
+      /preliminary/i.test(screeningText)&&/local meaning/i.test(screeningText)&&
+      ['com','ng','com.ng','co'].every(suffix=>screeningText.includes('quaycrumb.'+suffix+' · Unknown'))&&
+      await screening.locator('a[href="https://example.com/Fleet-Almanac"]').count()===1);
+    step='check an expanded review across screen sizes';
+    for (const width of [320,390,768,1366,1920]) {
+      await page.setViewportSize({width,height:820});
+      check('Expanded naming cards stay within '+width+'px',
+        await names('studio').evaluate(d=>d.scrollWidth<=d.clientWidth+2 && d.getBoundingClientRect().width<=innerWidth+2));
+    }
+    await page.setViewportSize({width:390,height:844});
+    await page.screenshot({path:'evidence/naming-mobile.png'});
+    step='save a name without applying a default rating';
+    const [namesSaved]=await Promise.all([namePost('review'),names('save-0').click()]);
+    const savedView=await namesSaved.json();
+    assert.equal(namesSaved.status(),200);
+    assert.deepEqual(savedView.rounds.open.saved,[0]);
+    assert.deepEqual(savedView.rounds.open.ratings,{});
+    const firstIdea=savedView.rounds.open.ideas[0];
+    assert.deepEqual(firstIdea.critic.scores,[10,9,9,9,9]);
+    assert.equal(firstIdea.critic.mean,9.2);
+    check('Client review omits Studio billing and keeps the director score separate from founder ratings',
+      !savedView.costs&&!await names('costs').count()&&firstIdea.name==='Quay Crumb');
+    step='save a rating and feedback, then clear the rating without losing the reason';
+    const namingFeedback='Easy to ask for before the ferry leaves.';
+    const ratingButton=label=>names('idea-0').getByRole('button',{name:label,exact:true});
+    const rated=await reviewChange(ratingButton('9 out of 10'));
+    assert.deepEqual(rated.ratings,{0:9});
+    await names('reason-0').fill(namingFeedback);
+    const commented=await reviewChange(names('comment-0'));
+    assert.equal(commented.reasons[0],namingFeedback);
+    const cleared=await reviewChange(ratingButton('Clear'));
+    check('Clearing a rating preserves the shortlist and feedback',
+      Object.keys(cleared.ratings).length===0&&cleared.saved[0]===0&&cleared.reasons[0]===namingFeedback);
+    step='choose and confirm the bakery name';
+    await names('choose-0').click();
+    const [chosen]=await Promise.all([namePost('confirm'),names('confirm').click()]);
+    await names('complete').waitFor();
+    const doneCopy=await names('complete').innerText();
+    check('Congratulations report the confirmed name and only future stages are marked coming soon',
+      chosen.status()===200&&doneCopy.includes('Congratulations')&&doneCopy.includes('Quay Crumb')&&
+      ['Logo','Typography','Colour'].every(t=>doneCopy.includes(t))&&(doneCopy.match(/coming soon/ig)||[]).length===3);
+    await page.screenshot({path:'evidence/naming-finalist.png'});
+    await names('close').click();
+    step='reload a confirmed finalist without regenerating names';
+    await page.reload({waitUntil:'domcontentloaded'});
+    const restoredNames=await launch();
+    await names('complete').waitFor();
+    const reopenedRound=restoredNames.rounds.open;
+    check('Only the ten surviving names return with the confirmed finalist, without new calls',
+      restoredNames.finalist?.index===0&&reopenedRound.ideas.length===10&&
+      reopenedRound.ideas.every(i=>!['Gate Seven','Sleepy Sun','Undated'].includes(i.name))&&
+      restoredNames.finalist.mode==='open'&&markers().slice(beforeNames)===expectedCalls);
+    check('The cleared rating and feedback survive reload',
+      Object.keys(reopenedRound.ratings).length===0&&reopenedRound.reasons[0]===namingFeedback);
+    await names('reopen').click();
+    await names('review').waitFor();
+    check('Reopen preserves the shortlist and first conversation',await names('save-0').getAttribute('aria-pressed')==='true'&&
+      seenNames.every(status=>status===200||status===202)&&!unexpected&&await noCapture());
+    await collectionButton('Next').click();
+    await names('idea-6').waitFor();
+    check('Names passed on stay hidden after reloading and reopening',
+      !await names('idea-5').count()&&reopenedRound.reasons[5]===declineReason&&markers().slice(beforeNames)===expectedCalls);
+    await names('close').click();
+    await persisted('Our first customers are ferry commuters in Bristol.');
     await detour.close();
+    // The admin can now inspect the completed bakery round in a fresh context.
+    await checkAdmin(browser,rich,established,assets,reference);
     report.passed = true;
   } catch (error) {
     // Never include exception text, request headers, invitation URL or the browser trace.
     report.failure = { step, type: error.name, source: error.stack?.match(/browser\.cjs:\d+:\d+/)?.[0] };
     if (page && !page.isClosed()) {
       report.diagnostic = await page.evaluate(() => ({
-        controls: [...document.querySelectorAll('[data-testid^="ava-"]')].map(el => el.dataset.testid)
-          .filter(value => /^ava-[a-z-]+$/.test(value)), states: window.e441?.states, tracks: window.e441?.trackStates(),
+        controls: [...document.querySelectorAll('[data-testid^="ava-"],[data-testid^="naming-"]')].map(el => el.dataset.testid)
+          .filter(value => /^(?:ava|naming)-[a-z0-9-]+$/.test(value)), states: window.e441?.states, tracks: window.e441?.trackStates(),
       })).catch(() => null);
     }
     process.exitCode = 1;
