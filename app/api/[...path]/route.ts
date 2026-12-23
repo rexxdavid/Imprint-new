@@ -1,6 +1,5 @@
 import { clientCode, validClientContact } from "../../../src/lib/ava-gate";
 import { approvedClientRuntime } from "../../../src/lib/ava-runtime";
-import { adminNaming, handleNaming } from "../../../src/lib/naming-api";
 import { handleAva } from "../../../src/lib/ava-api";
 import { handleReview } from "../../../src/lib/ava-review-api";
 import {createContinuation,claimContinuation,getContinuation,answerContinuation,continuationRecord,proposeContinuation,revokeContinuation} from "../../../src/lib/continuation";
@@ -102,7 +101,6 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
   if (key === "sessions/current" || key.startsWith("sessions/current/")) {
     const token = clientToken(request);
     if (!token) return json({ error: "This interview link isn't open on this device yet." }, 401);
-    if (key === "sessions/current/ava/naming") return handleNaming(request,token,visitor);
     if (key === "sessions/current/ava/review") return handleReview(request, token, visitor);
     if (key === "sessions/current/ava" || key === "sessions/current/ava/audio" || key === "sessions/current/ava/material") {
       return handleAva(request, token, visitor, key.endsWith("/audio"), key.endsWith("/material"));
@@ -230,12 +228,6 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
       const body=await readJson(request);
       const link=await createRepeatInterview(repeatMatch[1],clipText(body?.label,120));
       return link?json({link}):json({error:"A completed interview is required."},409);
-    }
-    const namingMatch=key.match(/^admin\/sessions\/([^/]+)\/naming$/);
-    if(request.method==="GET" && namingMatch) {
-      const detail=await adminSession(namingMatch[1]);
-      if(!detail?.record.ava_consultation)return json({error:"unavailable"},404);
-      return adminNaming(namingMatch[1]);
     }
     const sessionMatch = key.match(/^admin\/sessions\/([^/]+)$/);
     if (request.method === "DELETE" && sessionMatch) {

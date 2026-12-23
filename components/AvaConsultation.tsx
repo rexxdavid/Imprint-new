@@ -5,8 +5,7 @@ import type { AvaMemory, AvaMode } from "../src/lib/ava-supervisor";
 import type { AvaMaterialContext } from "../src/lib/ava-materials";
 import { MaterialsEditor, SavedMaterials, type Upload } from "./AvaMaterials";
 import { FIELD_LABELS } from "../src/lib/questions";
-import NamingStudio from "./naming/NamingStudio";
-import { sampleText, withoutExample, namingDetailsOpen } from "../src/lib/ava-examples";
+import { sampleText, withoutExample } from "../src/lib/ava-examples";
 import { discoveryReach } from "../src/lib/ava-report";
 import { spellingHeader } from "../src/lib/ava-spelling";
 import { ImprintMark } from "./ImprintMark";
@@ -288,21 +287,16 @@ const spellingQuestions = {
   brand: "How do you spell your brand name?",
   candidate: "How do you spell the name you’re considering?",
   place: "How do you spell the place you mentioned?",
-  language: "Which language did you mean for the name?",
 };
 
-function ClosingPage({ token, session, interrupted, unheard, save, waiting, extra, changeExtra, saveExtra, savingExtra }: {
-  token: string; session: Session; interrupted: boolean; unheard: boolean; save: (values: string[]) => void; waiting: boolean;
+function ClosingPage({ session, interrupted, unheard, save, waiting, extra, changeExtra, saveExtra, savingExtra }: {
+  session: Session; interrupted: boolean; unheard: boolean; save: (values: string[]) => void; waiting: boolean;
   extra: ExtraDraft; changeExtra: (value:ExtraDraft)=>void; saveExtra:(answers:ExtraAnswer[])=>void; savingExtra:boolean;
 }) {
   const { spellings = [] } = session.memory;
-  const [naming,setNaming] = useState(false);
-  const eligibleForNames=session.memory.done && namingDetailsOpen(session.memory.coverage,session.memory.startingFromScratch) &&
-    !session.memory.coverage.some(c=>c.field==="naming"&&c.status==="contradiction");
   const [draft, setDraft] = useState<string[]>([]);
   const [attempted, setAttempted] = useState(false);
-  const pending = spellings.filter(row => row.value === undefined);
-  const values = pending.map((_,i) => (draft[i] ?? "").trim().normalize("NFC"));
+  const values = spellings.map((_,i) => (draft[i] ?? "").trim().normalize("NFC"));
   const heading = useRef<HTMLHeadingElement>(null);
   const [failed, setFailed] = useState(false);
   const { turns, done, dna, question } = session.memory;
@@ -362,14 +356,12 @@ function ClosingPage({ token, session, interrupted, unheard, save, waiting, extr
       </div>
       <AdditionalAnswers session={session} draft={extra} change={changeExtra} save={saveExtra}
         waiting={waiting} saving={savingExtra} />
-      {pending.length > 0 ? (
+      {spellings.some(row => row.value === undefined) ? (
         <form className={styles.nameCheck} data-testid="ava-name-check" aria-labelledby="ava-name-title"
           onSubmit={event => { event.preventDefault(); if (!waiting) { setAttempted(true); save(values); } }}>
           <h2 id="ava-name-title">A quick spelling check</h2>
           <p>Type the spelling you’d like me to use. Leave anything you’re unsure of blank. Your original answers stay in the transcript.</p>
-          {spellings.map((row,i) => row.value &&
-            <p key={"saved-"+i}>Already saved · “{row.heard}” → <b>{row.value}</b></p>)}
-          {pending.map((row,i) => (
+          {spellings.map((row,i) => (
             <div className={styles.contactFields} key={i}>
               <label>{spellingQuestions[row.kind]}
                 <small>In answer {row.turn}, I heard “{row.heard}”.</small>
@@ -383,7 +375,7 @@ function ClosingPage({ token, session, interrupted, unheard, save, waiting, extr
               </label>
             </div>
           ))}
-          {attempted && !waiting && <p role="alert">I couldn’t confirm the save. Check your connection and spelling, then try again.</p>}
+          {attempted && !waiting && <p role="alert">I couldn’t confirm the save. Check your connection and enter just the names, then try again.</p>}
           <button type="submit" disabled={waiting} data-testid="ava-save-names" className={values.some(Boolean) ? styles.primary : undefined}>
             {waiting ? "Saving…" : values.some(Boolean) ? "Save spellings" : "Skip spelling check"}
           </button>
@@ -394,20 +386,11 @@ function ClosingPage({ token, session, interrupted, unheard, save, waiting, extr
           {spellings.map((row,i) => row.value && <p key={i}>Answer {row.turn} · “{row.heard}” → <b>{row.value}</b></p>)}
         </section>
       )}
-      {done && <section className={styles.nextPhase} aria-labelledby="ava-next-title">
-        {eligibleForNames ? <>
-          <span className={styles.overline}>Up next · Naming Engine</span>
-          <h2 id="ava-next-title">Find a name that feels like you.</h2>
-          <p>Use your Brand DNA to explore 20 names. Keep the brief open or choose a language. You’ll review the details before research starts.</p>
-          <button type="button" className={styles.primary} data-testid="ava-open-naming" disabled={waiting||savingExtra}
-            onClick={()=>setNaming(true)}>Open naming studio →</button>
-          {naming && <NamingStudio endpoint="/api/sessions/current/ava/naming" token={token} onClose={()=>setNaming(false)}/>}
-        </> : <>
-          <span className={styles.overline}>Up next · Coming soon</span>
-          <h2 id="ava-next-title">Logo, typography and colour</h2>
-          <p>Your brand direction is saved. You can review the details below.</p>
-        </>}
-      </section>}
+      <section className={styles.nextPhase} aria-labelledby="ava-next-title">
+        <div><span className={styles.overline}>Up next</span><span className={styles.soon}>Coming soon</span></div>
+        <h2 id="ava-next-title">Naming Engine</h2>
+        <p>Next, you’ll be able to explore names inspired by your story, the people you’re building for and the feeling you want to leave them with.</p>
+      </section>
       <Transcript session={session} expanded={false} />
       {done && dna && <details className={styles.savedDraft}>
         <summary data-testid="ava-show-dna">Review your Brand DNA <span>Draft</span></summary>
@@ -992,7 +975,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
           </button>
         </div>
       </div>
-      {closing && session ? <ClosingPage token={token} session={session} interrupted={!!voiceProblem} unheard={!!recognitionFailed}
+      {closing && session ? <ClosingPage session={session} interrupted={!!voiceProblem} unheard={!!recognitionFailed}
         extra={extra} changeExtra={setExtra} savingExtra={operation==="topup"}
         saveExtra={answers=>void sync({action:"topup",answers},session.revision)}
         waiting={waiting} save={values => void sync({action:"spellings", values},session.revision)} /> :

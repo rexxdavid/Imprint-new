@@ -717,14 +717,6 @@ export async function setSemanticConsent(token:string, consent:boolean, source:"
     update discovery_analysis_work set state='cancelled',lease_until=null,updated_at=now()
     where session_id in(select id from changed) and state in ('pending','running','unavailable')`,[row.id,consent]);
     // The Ava endpoint handles its own lease and revision within this transaction.
-    // A separate naming grant cannot outlive consent to use discovery.
-    // Keep completed reviews. Discard any unpublished research and its lease.
-    if(!consent) {
-      avaJobs.get(row.id)?.abort();
-      await sql(`update discovery_assessment_groups set payload=(payload-'pending') ||
-        jsonb_build_object('revision',(payload->>'revision')::int+1)
-        where session_id=$1 and group_no=3 and evidence_key='naming:v1:studio' and payload ? 'pending'`,[row.id]);
-    }
     // A legacy withdrawal must also defeat an older tab's stale positive consent.
     if (source === "legacy" && (!consent || row.semantic_consent !== consent) && await exclusiveAva(row)) {
       avaJobs.get(row.id)?.abort();

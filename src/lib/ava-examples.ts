@@ -1,4 +1,4 @@
-import type { AvaCoverage, AvaMemory, AvaTurn } from "./ava-supervisor";
+import type { AvaCoverage } from "./ava-supervisor";
 // The same line appears in text, in the transcript and in the approved
 // speech script. Both speech and the interview checks need one final '?'.
 // Examples are fictional and are never substituted for client statements.
@@ -279,38 +279,4 @@ export function namingDetailsOpen(coverage:AvaCoverage[], startingFromScratch=fa
     !naming.evidence.some(e=>fixedName.test(e.quote)) &&
     (startingFromScratch || namingInScope(naming) ||
       coverage.some(row=>row.area>15 && row.evidence.length && !["declined","unknown"].includes(row.status)));
-}
-
-// Ask for the spelling of a language the founder meant for the name.
-// A likely recognition error is a reason to ask, never an automatic translation.
-// Only return an exact transcript span. Never derive language from location or identity.
-export function namingLanguage(m:AvaMemory, t:AvaTurn) {
-  if (!["roots","style","naming","ideas"].includes(t.focus) ||
-      !namingDetailsOpen(m.coverage,m.startingFromScratch) ||
-      m.coverage.some(r=>["roots","style","naming"].includes(r.field) &&
-        (["declined","contradiction","not_applicable"].includes(r.status) ||
-         r.status==="corrected" && r.evidence.some(e=>e.turn>t.id))) ||
-      m.voiceChecks?.some(c=>c.turn===t.id || c.replyTurn===t.id && c.status!=="clarified")) return;
-  const foldLanguage=(s:string)=>s.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase();
-  const names=/^(?:yoruba|igbo|hausa|efik|ibibio|ijaw|edo|tiv|akan|twi|swahili|zulu|xhosa|wolof|english|french|arabic|pidgin)$/;
-  const declined=/\b(?:avoid|no|never|not|without|don['’]?t|no longer|instead|skip|rather not|no preference|any language|keep it broad)\b/i;
-  if (declined.test(t.answer) || m.turns.some(next=>next.id>t.id &&
-    ["roots","style","naming"].includes(next.focus) && declined.test(next.answer))) return;
-  for (const match of t.answer.matchAll(/your back|[\p{L}\p{M}]+/giu)) {
-    const heard=match[0], key=foldLanguage(heard);
-    if (key!=="your back" && !names.test(key)) continue;
-    const index=match.index??0;
-    // Ignore conversational fillers in the framing only. Keep the original span.
-    const before=t.answer.slice(0,index).split(/[.!?;]|\b(?:and|but)\b/i).at(-1)!
-      .replace(/\b(?:um+|uh+)\b|,/gi," ").replace(/\s+/g," ").trimStart();
-    const after=t.answer.slice(index+heard.length);
-    if (!/^(?:(?:I|we)(?: want| prefer| would like|['’]d like) (?:it |(?:the |my |our )?(?:brand )?name )?(?:to be )?)?(?:in |an? )?$/i.test(before)) continue;
-    if (key==="your back") {
-      if (!/\bin $/i.test(before) || !/^[ .!,;?]*$/.test(after)) continue;
-    } else if (!/^(?:(?: (?:name|word|language))?(?: please)?[ .!,;?]*$| (?:name|word) (?:that|from|with)\b)/i.test(after)) continue;
-    if (heard.length>60 || exampleEcho(t.question,heard,t.answer)) continue;
-    if (m.turns.some(x=>x.mode==="write" && ["roots","style","naming","ideas"].includes(x.focus) &&
-         (x.id>t.id || foldLanguage(x.answer).includes(key)))) continue;
-    return heard;
-  }
 }

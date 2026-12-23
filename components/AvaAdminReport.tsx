@@ -3,12 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { AvaCoverage, AvaEvidence } from "../src/lib/ava-supervisor";
 import { activity, discoveryReach, avaSummary, briefReadiness, fieldName, money, readingLabel, supportedQuote, type AvaReport } from "../src/lib/ava-report";
-import NamingStudio from "./naming/NamingStudio";
 import { refinedBrief } from "../src/lib/ava-refinement";
 import s from "./ava-report.module.css";
 
 type Props = {
-  sessionId:string; report: AvaReport; name: string; contact?: string; started: string; busy: boolean;
+  report: AvaReport; name: string; contact?: string; started: string; busy: boolean;
   files: { id: string; filename: string; kind: string; assetKey: string }[];
   back: () => void; download: (kind:"json"|"txt") => void; copy: () => void; remove: () => void;
 };
@@ -20,8 +19,7 @@ const gap = (row:AvaCoverage) => ["contradiction","partial","unknown","missing"]
 const readable = (value:string) => value.replaceAll("_"," ").replace(/^./,c=>c.toUpperCase());
 const elapsed = (ms?:number) => ms==null?"Unavailable":ms<1000?ms+" ms":(ms/1000).toFixed(2)+" s";
 
-export function AvaAdminReport({sessionId,report,name,contact,started,files,busy,back,download,copy,remove}:Props) {
-  const [showNames,setShowNames]=useState(false);
+export function AvaAdminReport({report,name,contact,started,files,busy,back,download,copy,remove}:Props) {
   const [page,setPage]=useState<Page>("Brand DNA");
   const [selected,setSelected]=useState<number>();
   const [note,setNote]=useState<number>();
@@ -117,11 +115,6 @@ export function AvaAdminReport({sessionId,report,name,contact,started,files,busy
           <button className={s.line} onClick={()=>navigate("Transcript",row.turn)}>View answer {row.turn}</button>
         </article>)}
       </section>}
-    {page==="Refined Brand DNA" && m.done && <section className={s.section}>
-      <h2>Naming studio</h2><p>View the client’s saved names, ratings and finalist. Only the client can start a round or confirm their choice.</p>
-      <button type="button" data-testid="ava-admin-naming" className={s.line} onClick={()=>setShowNames(true)}>View naming review →</button>
-      {showNames && <NamingStudio readOnly endpoint={"/api/admin/sessions/"+encodeURIComponent(sessionId)+"/naming"} onClose={()=>setShowNames(false)}/>}
-    </section>}
     {page==="Refined Brand DNA" && <RefinedPanel memory={m} go={(turn,extra)=>navigate("Transcript",turn,extra)}/>}
     {page==="Brand DNA" && <div data-testid="ava-report-dna">
       <section className={s.readiness} data-testid="ava-readiness">
@@ -399,7 +392,6 @@ function RefinedPanel({memory:m,go}:{memory:AvaReport["memory"];go:(turn?:number
     <h2>Refined Brand DNA</h2><p>Finish the interview to see a working brief built from the founder’s answers.</p>
   </section>;
   const original=briefReadiness(m).score;
-  const language=m.spellings?.find(row=>row.kind==="language" && row.value);
   const delta=result.score-(original??0);
   type Ref=(typeof result.sections)[number]["sources"][number];
   const cite=(x:Ref,i:number)=><div key={i} className={s.source}>
@@ -436,12 +428,7 @@ function RefinedPanel({memory:m,go}:{memory:AvaReport["memory"];go:(turn?:number
     <section className={s.section}>
       <h2>What shaped the draft</h2>
       <p>A rough answer can help with more than one decision. Original quotes stay available for review.</p>
-      {result.needsName&&<p>The founder wants help finding a name. A name they like is a starting point. Confirm any cultural connection with them.</p>}
-      {language&&<article className={s.entry}>
-        <h3>Language for the name</h3>
-        <p><b>{language.value}</b> · Confirmed in the spelling check</p>
-        <button type="button" className={s.line} onClick={()=>go(language.turn)}>View answer {language.turn}</button>
-      </article>}
+      {result.needsName&&<p>The founder wants help finding a name. A name they like is a starting point, and any cultural link needs their confirmation.</p>}
       <div className={s.grid}>{result.sections.map(section=><article key={section.title} className={s.entry}>
         <h3>{section.title}</h3>{section.sources.slice(0,2).map(cite)}
         {section.sources.length>2&&<details><summary>All other details ({section.sources.length-2})</summary>{section.sources.slice(2).map(cite)}</details>}

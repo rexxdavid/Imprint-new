@@ -1,0 +1,173 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createResearch,firecrawlSearch,registryRdap,type Cache,type Search,type ResearchScope} from "../src/lib/naming-engine/research";
+
+const publicScope:ResearchScope={
+  subcategory:"packaged snacks",market:"Lagos, Nigeria",job:"quick comfort",price:"affordable",industry:"food",
+};
+const site=(title:string,description:string="",path="one")=>({title,description,url:"https://sample.example/"+path});
+const signal=new AbortController().signal;
+const none:Search=async()=>({status:"completed",results:[]});
+
+test("Only public research terms are sent. Market sources and analogue queries use the actual price and emotional job",async()=>{
+  const queries:string[]=[];
+  const engine=createResearch({search:async q=>{
+    queries.push(q);
+    return {status:"completed",results:[
+      site("Rivermill | Packaged snacks"),site("Riverfold — Market snacks","","two"),
+      site("Best brands in Lagos","","three"),{url:"javascript:alert(1)",title:"Broken",description:""}]};
+  }});
+  const result=await engine.market({...publicScope,...{founder:"Private name",email:"hidden@example.net"}});
+  assert.equal(result.status,"completed");
+  assert.equal(queries.length,4);
+  assert.ok(queries[0].includes("packaged snacks Lagos, Nigeria"));
+  assert.ok(!queries.some(x=>/Private|@/.test(x)));
+  const cross=result.queries.filter(x=>x.purpose==="analogue");
+  assert.equal(cross.length,2);
+  assert.notEqual(cross[0].query,cross[1].query);
+  assert.ok(cross.every(x=>x.query.includes("affordable quick comfort")&&!x.query.includes("snacks")));
+  assert.deepEqual(result.competitors,["Rivermill","Riverfold"]);
+  assert.deepEqual(result.crowded,["riv…"]);
+  assert.equal(result.references.length,3);
+  assert.ok(result.references.every(x=>Date.parse(x.checkedAt)>0&&x.url.startsWith("https:")));
+  await assert.rejects(engine.market({...publicScope,job:"https://client.example/"}));
+  await assert.rejects(engine.market({...publicScope,market:"call +234 813 555 1234"}));
+  assert.equal(queries.length,4);
+});
+
+test("Only public market searches are cached. Expired, failed or malformed records cannot produce a false hit",async()=>{
+  const items=new Map<string,string>();
+  let time=Date.parse("2026-01-10T12:00:00.000Z");
+  const cache:Cache={get:async k=>items.get(k)??null,set:async(k,v,ttl)=>{
+    assert.match(k,/^[0-9a-f]{64}$/);assert.equal(ttl,864000);
+    items.set(k,v);
+  }};
+  const engine=createResearch({cache,now:()=>time,search:async()=>({status:"completed",results:[site("Larkspur")]})});
+  const a=await engine.market(publicScope);
+  time+=86400000*9;
+  assert.deepEqual(a,await engine.market(publicScope));
+  assert.equal(engine.usage.cached,4);
+  time+=86400000;
+  await engine.market(publicScope);
+  assert.equal(engine.usage.searches,8);
+  await engine.screen(publicScope,["Mistle"]);
+  assert.equal(items.size,4);
+  for(const key of items.keys())items.set(key,"{}");
+  const failed=await createResearch({cache,search:async()=>{throw Error("private failure");}}).market(publicScope);
+  assert.equal(failed.status,"failed");
+  assert.ok(!JSON.stringify(failed).includes("private failure"));
+  assert.deepEqual([...items.values()],["{}","{}","{}","{}"]);
+});
+
+test("Screen complete words with diacritics, category fit and explicit language. Failed or missing checks are not clean",async()=>{
+  const samples=[
+    ["Ṣíbí","Sibi","packaged snacks shop","same_category"],
+    ["Nest","Nest Foods","a food company","adjacent"],
+    ["Moss","Moss Travel","trains","unrelated"],
+    ["Ami","Family","packaged snacks","no_obvious_match"],
+    ["Leaf","Leaf","a brand","unknown"],
+  ];
+  for(const [name,match,description,want] of samples){
+    const service=createResearch({search:async q=>({status:"completed",results:q.includes("slang")?
+      [site("Dictionary",match+" in context")]:[site(match,description)]})});
+    const [screen]=await service.screen({...publicScope,language:"Yorùbá"},[name]);
+    assert.equal(screen.conflict,want,name);
+    assert.equal(screen.preliminary,true);
+    assert.equal(screen.queries.length,4);
+    assert.equal(screen.meaning,name==="Ami"?"no_obvious_match":"needs_review");
+    assert.ok(screen.queries[3].query.includes("Yorùbá Lagos, Nigeria"));
+    assert.ok(screen.domains.every(d=>d.status==="unknown"));
+    if(name==="Ṣíbí") assert.deepEqual(screen.domains.map(d=>d.domain),["sibi.com","sibi.ng","sibi.com.ng","sibi.co"]);
+  }
+  for(const status of ["failed","unavailable"] as const){
+    const [x]=await createResearch({search:async()=>({status,results:[]})}).screen(publicScope,["Mist"]);
+    assert.equal(x.status,status);assert.equal(x.conflict,"unknown");assert.equal(x.meaning,"unknown");
+    assert.doesNotMatch(x.queries[3].query,/Yorùbá|Igbo|undefined/);
+  }
+});
+
+test("Per-run caps cover all queries and domains. Reject overflow and duplicates before spending, obey aborts",async()=>{
+  const controller=new AbortController();
+  const engine=createResearch({search:none,maxSearches:6,maxDomains:3,signal:controller.signal,
+    rdap:async()=>({status:"unknown",url:null})});
+  await assert.rejects(engine.screen(publicScope,Array.from({length:13},(_,i)=>"Test"+i)));
+  await assert.rejects(engine.screen(publicScope,["Ṣíbí","Sibi"]));
+  await assert.rejects(engine.screen(publicScope,["Cedar","user@example.com"]));
+  assert.equal(engine.usage.searches,0);
+  await engine.market(publicScope);
+  const [screen]=await engine.screen(publicScope,["Cedar"]);
+  assert.equal(screen.status,"unavailable");
+  assert.equal(screen.conflict,"unknown");
+  assert.deepEqual(engine.usage,{searches:6,domains:3,cached:0});
+  controller.abort();
+  await assert.rejects(engine.market(publicScope),{name:"AbortError"});
+  await assert.rejects(engine.screen(publicScope,["Hills"]),{name:"AbortError"});
+});
+
+test("Firecrawl port sends the intended v2 web search only, protects credentials and rejects unusable responses",async()=>{
+  let calls=0;
+  const send:typeof fetch=async(url,init)=>{
+    assert.equal(url,"https://api.firecrawl.dev/v2/search");
+    assert.equal(init?.redirect,"error");assert.equal(init?.method,"POST");
+    assert.equal(new Headers(init?.headers).get("Authorization"),"Bearer fixture-only");
+    assert.deepEqual(JSON.parse(String(init?.body)),{query:"packaged snacks",limit:4,sources:["web"]});
+    calls++;
+    return Response.json({success:true,data:{web:[site("Quay")]}});
+  };
+  assert.equal((await firecrawlSearch(undefined,send)("packaged snacks",signal)).status,"unavailable");
+  const output=await firecrawlSearch("fixture-only",send)("packaged snacks",signal);
+  assert.equal(calls,1);
+  assert.deepEqual(output,{status:"completed",results:[site("Quay")]});
+  for(const response of [
+    Response.json({success:false,data:{web:[]}}),
+    Response.json({success:true,data:{web:[{url:"https://127.0.0.1/admin",title:"bad"}]}}),
+    Response.json({success:true,data:{web:[]}}, {status:429}),new Response("x".repeat(270000)),
+  ]){
+    assert.deepEqual(await firecrawlSearch("fixture-only",async()=>response)("phrase",signal),{status:"failed",results:[]});
+  }
+});
+
+test("RDAP follows a pinned IANA service only. Invalid 404, wrong domain, and redirects remain unknown",async()=>{
+  const requests:string[]=[];
+  const provider=registryRdap(async(url,init)=>{
+    requests.push(String(url));
+    assert.equal(init?.redirect,"error");
+    if(String(url)==="https://data.iana.org/rdap/dns.json")
+      return Response.json({services:[
+        [["ng"],["https://rdap.nic.net.ng/"]],[["co"],["https://unverified.example/"]],
+        [["com"],["https://rdap.verisign.com/com/v1/"]],
+      ]});
+    const name=String(url).split("/").at(-1);
+    if(name==="mist.com")return Response.json({objectClassName:"domain",ldhName:"MIST.COM"});
+    if(name==="mist.ng")return Response.json({errorCode:404},{status:404});
+    if(name==="mist.com.ng")return new Response("not found",{status:404});
+    if(name==="myst.com")return Response.redirect("https://other.example/");
+    return Response.json({objectClassName:"domain",ldhName:"wrong-domain.example"});
+  });
+  assert.equal((await provider("mist.com",signal)).status,"taken");
+  assert.equal((await provider("mist.ng",signal)).status,"not_found");
+  for(const domain of ["mist.com.ng","mist.co","myst.com","wrong.com","https://sample.example","one.ng/foo.com"])
+    assert.equal((await provider(domain,signal)).status,"unknown");
+  assert.equal(requests.length,6);
+  assert.ok(requests.every(r=>!r.includes("unverified")&&!r.includes("/foo")));
+});
+
+test("A rate limit closes the provider circuit. Query credentials cannot appear as sources. Unicode display names stay intact",async()=>{
+  let network=0;
+  const search=firecrawlSearch("fixture-only",async()=>{
+    network++;return Response.json({success:false},{status:429});
+  });
+  assert.equal((await search("study",signal)).status,"failed");
+  assert.equal((await search("again",signal)).status,"unavailable");
+  assert.equal(network,1);
+  const service=createResearch({search:async()=>({status:"completed",results:[site("Leak","", "a?token=hidden")]}),
+    rdap:async()=>{throw Error("unexpected DNS query");}});
+  const [screen]=await service.screen(publicScope,["朝日"]);
+  assert.equal(screen.status,"failed");
+  assert.equal(screen.conflict,"unknown");
+  assert.ok(!JSON.stringify(screen).includes("hidden"));
+  assert.equal(service.usage.domains,0);
+  assert.deepEqual(screen.domains.map(d=>d.domain),["朝日.com","朝日.ng","朝日.com.ng","朝日.co"]);
+  const [initials]=await createResearch({search:none}).screen(publicScope,["E.S."]);
+  assert.equal(initials.name,"E.S.");
+});

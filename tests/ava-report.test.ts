@@ -2,9 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { activity, discoveryReach, avaSummary, briefReadiness, studioSummary, reportText, supportedQuote, type AvaReport, type AvaReceipt } from "../src/lib/ava-report";
 
-import { closingMemory, savePendingSpellings } from "../src/lib/ava-closing-review";
-import { refinedBrief } from "../src/lib/ava-refinement";
-import { confirmSpellings, spellingReview, initialMemory } from "../src/lib/ava-supervisor";
+import { confirmSpellings, spellingReview } from "../src/lib/ava-supervisor";
 
 const report: AvaReport = {
   memory: {
@@ -177,108 +175,4 @@ test("a missing naming decision is a gap, while its five follow-ups depend on th
   naming.evidence=[{turn:2,quote:m.turns[1].answer}];
   assert.deepEqual(discoveryReach(m).untouched,fields);
   assert.equal(discoveryReach(m).total,9);
-});
-
-function spokenNaming(answer="I want, um, it to be in your back.") {
-  const m=initialMemory(undefined,undefined,true);
-  m.done=true;
-  m.turns=[
-    {id:1,mode:"voice",focus:"style",question:"What kind of name would you like?",answer,assessment:[]},
-    {id:2,mode:"voice",focus:"launch",question:"Where would you start?",answer:"We start in Lagos.",assessment:[]},
-  ];
-  return m;
-}
-
-test("The spelling check asks what language was meant and never substitutes one",()=>{
-  const m=spokenNaming("I like that sound, and I want, um, it to be in your back.");
-  const spelling=spellingReview(m);
-  assert.deepEqual(spelling,[{kind:"language",turn:1,heard:"your back"},{kind:"place",turn:2,heard:"Lagos"}]);
-  assert.doesNotMatch(JSON.stringify(spelling),/yor[uù]b[aá]/i);
-  const review={...m,spellings:spelling};
-  assert.deepEqual(closingMemory(review),review);
-  const saved={...m,spellings:savePendingSpellings(review,["Yorùbá".normalize("NFD"),"Lagos"])!};
-  assert.equal(saved.spellings[0].value,"Yorùbá");
-  assert.equal(saved.turns[0].answer,"I like that sound, and I want, um, it to be in your back.");
-  assert.equal(savePendingSpellings(saved,["Igbo","Lagos"]),undefined);
-  assert.deepEqual(refinedBrief(saved),refinedBrief(m));
-  assert.deepEqual(briefReadiness(saved),briefReadiness(m));
-  assert.match(reportText({...report,memory:saved}),/language.*“your back”.*“Yorùbá”/);
-});
-
-test("Language spelling preserves voice spelling, case, diacritics and alternatives",()=>{
-  for (const [answer,heard] of [
-    ["Yorùbá.","Yorùbá"],["Yorùbá".normalize("NFD"),"Yorùbá".normalize("NFD")],
-    ["I want it in yoruba.","yoruba"],["I’d like a Yoruba name.","Yoruba"],
-    ["We want a Yoruba name from Nigeria that means hope.","Yoruba"],
-    ["In Igbo please.","Igbo"],["An Efik name.","Efik"],["Hausa.","Hausa"],
-  ]) {
-    const m=spokenNaming(answer);
-    m.turns[0].focus="roots";
-    assert.deepEqual(spellingReview(m)[0],{kind:"language",turn:1,heard});
-  }
-  const review=closingMemory(spokenNaming());
-  assert.equal(savePendingSpellings(review,["Igbo"])?.[0].value,"Igbo");
-});
-
-test("Language spelling respects the naming scope and leaves personal and market statements alone",()=>{
-  const check=(m:ReturnType<typeof spokenNaming>)=>assert.equal(spellingReview(m).some(s=>s.kind==="language"),false);
-  for (const answer of ["I am Yoruba.","We launch in Lagos.","Our customers speak Yoruba.","I sell in Yoruba.",
-    "I don't want it in Yoruba.","Not Yoruba.","I prefer not to say.","I like the colour in your back garden.",
-    "I want it in your back pocket.","The pain in your back.","I want no cultural link.","Answer in Yoruba.",
-    "I speak Yoruba.","I want a Yoruba name. Keep it private.","I don’t understand the question."]) check(spokenNaming(answer));
-  const m=spokenNaming();
-  check({...m,startingFromScratch:false});
-  for(const focus of ["audience","need","launch","price","limits","admired"]) {
-    check({...m,turns:[{...m.turns[0],focus}]});
-  }
-  check({...m,turns:[{...m.turns[0],mode:"write"}]});
-  check({...m,turns:[{...m.turns[0],reviewRequired:true}]});
-  check({...m,turns:[...m.turns,{...m.turns[0],id:3,mode:"write",answer:"I meant English."}]});
-  check({...m,turns:[...m.turns,{...m.turns[0],id:3,answer:"No preference."}]});
-  check({...m,voiceChecks:[{turn:1,status:"declined",kinds:["name"],question:"What did you mean?"}]});
-  for(const field of ["naming","style","roots"]) {
-    const copy=structuredClone(m);
-    copy.coverage.find(r=>r.field===field)!.status="declined";
-    check(copy);
-  }
-});
-
-test("A saved or skipped place stays locked when a missing language question is offered on resume",()=>{
-  for (const value of ["Lagos",""]) {
-    const m=spokenNaming();
-    m.spellings=[{kind:"place",turn:2,heard:"Lagos",value}];
-    const original=structuredClone(m);
-    const view=closingMemory(m);
-    assert.deepEqual(view.spellings,[...m.spellings,{kind:"language",turn:1,heard:"your back"}]);
-    assert.deepEqual(m,original);
-    assert.deepEqual(closingMemory(view),view);
-    assert.equal(savePendingSpellings(m,["New place","Yorùbá"]),undefined);
-    for (const entry of ["Yorùbá",""]) {
-      const saved={...m,spellings:savePendingSpellings(m,[entry])!};
-      assert.deepEqual(saved.spellings[0],m.spellings[0]);
-      assert.deepEqual(saved.spellings[1],{kind:"language",turn:1,heard:"your back",value:entry});
-      assert.equal(savePendingSpellings(saved,["anything"]),undefined);
-      assert.deepEqual(closingMemory(saved),saved);
-      assert.deepEqual(m,original);
-    }
-  }
-});
-
-test("Additional language review cannot exceed five slots or change an old pending field order",()=>{
-  const m=spokenNaming();
-  assert.equal(closingMemory({...m,done:false}).spellings,undefined);
-  m.spellings=[{kind:"place",turn:2,heard:"Lagos"}];
-  assert.equal(savePendingSpellings(m,["Yoruba"]),undefined);
-  for(const value of [null,"https://x.org","a".repeat(61),"123456789","name\nline"]) {
-    assert.equal(savePendingSpellings(m,["Lagos",value]),undefined);
-  }
-  const saved=savePendingSpellings(m,["Lagos","Yoruba"])!;
-  assert.deepEqual(saved.map(s=>[s.kind,s.value]),[["place","Lagos"],["language","Yoruba"]]);
-  m.turns[1].answer="We start in Lagos. We expand to Kano. We expand to Ilorin. We expand to Enugu. We expand to Jos.";
-  m.spellings=spellingReview({...m,turns:[m.turns[1]]});
-  assert.equal(m.spellings.length,5);
-  assert.equal(closingMemory(m),m);
-  const fresh=spellingReview(m);
-  assert.equal(fresh.length,5);
-  assert.equal(fresh[0].kind,"language");
 });

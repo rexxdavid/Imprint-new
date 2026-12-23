@@ -212,7 +212,7 @@ export function AdminApp(){
             </table>}
         <div className="studio-table-foot">Showing {filtered.length} of {sessions.length} loaded records · Up to 200 recent interviews</div></div></section>}
       {page==="interviews"&&detail?.record.ava_consultation&&<AvaAdminReport
-        key={detail.session.id} sessionId={detail.session.id} name={clientName(detail.session)}
+        key={detail.session.id} name={clientName(detail.session)}
         contact={config?.clientAva ? [detail.session.name !== clientName(detail.session) ? detail.session.name : "", detail.session.email].filter(Boolean).join(" · ") : ""}
         started={dateLabel(detail.session.startedAt)}
         report={detail.record.ava_consultation} files={detail.files} busy={busy}

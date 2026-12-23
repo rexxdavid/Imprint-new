@@ -90,17 +90,6 @@ globalThis.fetch = async (resource, init) => {
       usage:{prompt_tokens:80,completion_tokens:31,cost:0.001},
       choices:[{finish_reason:'stop',message:{content:JSON.stringify(unreadable ? {observations:[],question:''} : visual)}}]});
   }
-  const naming = JSON.parse(parts);
-  if(naming.task==='imprint-naming-v1') {
-    if (request.model!=='openai/gpt-6.2-sol'||!naming.evidence.some(e=>e.includes('bakery'))||
-        /@example|e441-fixture-only|football match|https?:/.test(parts)) throw Error('Unexpected naming input');
-    const response=require('./naming-fixture.cjs')(naming);
-    appendFileSync('/tmp/e441-provider-calls.log','naming-'+naming.step+'\n');
-    await new Promise(r=>setTimeout(r,115));
-    return Response.json({model:request.model,provider:'OpenAI',
-      usage:{prompt_tokens:240,completion_tokens:400,cost:0.003},
-      choices:[{finish_reason:'stop',message:{content:JSON.stringify(response)}}]});
-  }
   const { turns, coverage, focus, finish, hasNewAnswer, materials } = JSON.parse(request.messages[1].content);
   const answer = turns.at(-1)?.answer || '';
   if (hasNewAnswer && !finish && ['The football match starts at six.','Our first customers are ferry commuters in Bristol.'].includes(answer)) {
@@ -180,8 +169,6 @@ globalThis.fetch = async (resource, init) => {
   add('brand',"Morrow Skin is a pre-launch skincare brand. We haven't sold anything yet.");
   add('offer','Our whole range is a fragrance-free cleanser and a moisturiser.');
   add('founder','I used to work on a skincare counter.');
-  add('brand','We run a bakery by the ferry pier.');
-  add('offer','We sell fresh bread each morning.');
   add('origin','I saw half-used bottles on bathroom shelves because a long routine was too much to keep up with.');
   add('launch',"We're starting in Lagos.");
   add('reach','I might try Abuja later, but that is only an idea.','assumption');
@@ -242,8 +229,6 @@ globalThis.fetch = async (resource, init) => {
   }
   const strategy = established ? [
     {title:'Positioning',proposal:'Test clearer carton labels for bicycle commuters before work.',fields:['audience','difference']},
-  ] : turns.some(t=>t.answer.includes('We run a bakery by the ferry pier.')) ? [
-    {title:'Positioning',proposal:'Explore a bakery stop on the morning crossing.',fields:['brand','offer']},
   ] : b2b ? [
     {title:'Positioning',proposal:'Test traceable returns for independent bookshops.',fields:['offer','values']},
     {title:'Proof',proposal:'Show the numbered receipt that the shop keeps after pickup.',fields:['difference']},

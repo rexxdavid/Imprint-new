@@ -1,7 +1,7 @@
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { materialEvidence, type AvaDisposition, type AvaMaterials } from "./ava-materials";
 import { openRouterProviderPolicy } from "./llm";
-import { namingLanguage, fixedName, namingDetailsOpen, groupQuestions, paired, invitedFields, withoutExample, withExample, exampleEcho, exampleClaim } from "./ava-examples";
+import { fixedName, namingDetailsOpen, groupQuestions, paired, invitedFields, withoutExample, withExample, exampleEcho, exampleClaim } from "./ava-examples";
 import { FIELD_LABELS, QUESTIONS } from "./questions";
 
 // The caller owns consent, QA session isolation, idempotency and spend reservations.
@@ -66,7 +66,7 @@ export type AvaDNA = {
   unresolved: AvaCoverage[]; research: AvaCoverage[];
   proposals: { title: string; proposal: string; fields: string[]; evidence: AvaEvidence[] }[];
 };
-type AvaSpelling = {turn:number; kind:"brand"|"candidate"|"place"|"language"; heard:string; value?:string};
+type AvaSpelling = {turn:number; kind:"brand"|"candidate"|"place"; heard:string; value?:string};
 export type AvaMemory = {
   startingFromScratch?:boolean;
   topUp?: {field:string;question:string;answer:string}[];
@@ -366,7 +366,7 @@ function navigation(answer: string) {
 }
 
 // Audio alone cannot verify orthography. Keep exact, attributed name spans only.
-// Never write on read or send these to a provider.
+// This runs once at completion. Never backfill an old interview or send these to a provider.
 export function spellingReview(m:AvaMemory) {
   const picks:AvaSpelling[] = [];
   const typed = [m.materials?.business,m.materials?.keep,m.materials?.change,
@@ -375,9 +375,6 @@ export function spellingReview(m:AvaMemory) {
   for (const t of m.turns) {
     if (t.mode!=="voice" || t.reviewRequired || refusal.test(t.answer) || unsafe(t.answer) || attachment.test(t.answer) ||
         /\b(?:skip|private|confidential|rather not|not sharing|don[’']t share|don[’']t save)\b/i.test(t.answer)) continue;
-    const language=namingLanguage(m,t);
-    if (language && !picks.some(p=>p.kind==="language"))
-      picks.push({turn:t.id,kind:"language",heard:language});
     for (const match of t.answer.matchAll(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}\p{N}'’-]*(?: (?:& )?\p{Lu}[\p{L}\p{M}\p{N}'’-]*){0,4}/gu)) {
       const heard=match[0], key=heard.normalize("NFC").toLowerCase();
       if (heard.length<2 || heard.length>60 || typed.includes(key) || /^(?:we|our|the|there|that|this|they|it|maybe|i|yes|no|none|unknown|tbd)$/i.test(heard)) continue;
@@ -397,7 +394,7 @@ export function spellingReview(m:AvaMemory) {
       picks.push({turn:t.id,kind,heard});
     }
   }
-  const order={brand:0,language:1,candidate:2,place:3};
+  const order={brand:0,candidate:1,place:2};
   return picks.sort((a,b)=>order[a.kind]-order[b.kind]).slice(0,5);
 }
 

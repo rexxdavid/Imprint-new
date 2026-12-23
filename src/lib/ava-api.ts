@@ -9,9 +9,8 @@ import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { clientBudget, clientProjection, clientStream, AVA_CLIENT_STREAM_SCOPE, AVA_AUDIO_SCOPE, AVA_STREAM_SCOPE, streamExercise, audioGranted, avaJobs as jobs, eligible, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
-import { topUpQuestions, validateTopUp, spellingReview, initialMemory, supervise, retainUnverifiedAnswer, spokenChoices, ordinarySpeech, acceptSpoken, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
+import { topUpQuestions, validateTopUp, spellingReview, confirmSpellings, initialMemory, supervise, retainUnverifiedAnswer, spokenChoices, ordinarySpeech, acceptSpoken, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeOpening, realtimeTurn, closeConversation } from "./ava-realtime";
-import { closingMemory, savePendingSpellings } from "./ava-closing-review";
 import { readSpellingHeader } from "./ava-spelling";
 
 // Locks are only held for local checks and receipts. Never hold a connection across inference.
@@ -77,8 +76,7 @@ export async function state(s: Snapshot) {
   const semantic = consented(s);
   const receipts = await store.receiptsFor(owner.id);
   return { revision:row.revision, liveInterview:owner.live_ava===true, mode:effectiveMode(s), voiceCheck:micCheck(s), streamExercise:streams(owner), followUpCheck:followUpCheck(s), checkSlots:remainingSlots(s),
-    semantic, audio:voiceConsented(s), voiceAvailable:voiceAvailable(), busy:row.busy,
-    memory:semantic && !row.busy && !row.lease ? closingMemory(row.memory) : row.memory,
+    semantic, audio:voiceConsented(s), voiceAvailable:voiceAvailable(), busy:row.busy, memory:row.memory,
     topUp:semantic && !row.busy && !row.lease ? topUpQuestions(row.memory) : [],
     topUpSaved:!!row.memory.topUp?.length,
     spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
@@ -106,7 +104,7 @@ async function preferences(token: string, body: Body) {
     } else if (body.action === "spellings") {
       if (!consented(s)) return bad("consent_required",403);
       if (row.busy || row.lease || !reviewClosed(s)) return bad("review_unavailable");
-      const spellings = savePendingSpellings(row.memory,body.values);
+      const spellings = confirmSpellings(row.memory,body.values);
       if (!spellings || Object.keys(body).some(k=>!["action","revision","values"].includes(k))) return bad("invalid_spelling",400);
       await store.replaceIntake(owner.id,{...row.memory,spellings});
       await sql("update sessions set updated_at=now() where id=$1",[owner.id]);

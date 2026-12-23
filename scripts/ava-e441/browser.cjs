@@ -859,11 +859,11 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await click('review');
     await click('finish');
     await ui('closing').waitFor();
-    step = 'verify the post-interview journey for an existing brand';
+    step = 'download the participant transcript';
     const closingCopy = await ui('closing').innerText();
-    check('A closing page without naming intent shows future identity steps without a composer, microphone or naming link',
-      closingCopy.includes('Your brand starts here.') && closingCopy.includes('Logo, typography and colour') && !await ui('open-naming').count() &&
-      /coming\s+soon/i.test(closingCopy) && !await ui('answer').count() && !await ui('mic').count() &&
+    check('Closing page previews the Naming Engine without an interview composer, microphone or active naming link',
+      closingCopy.includes('Your brand starts here.') && closingCopy.includes('Naming Engine') &&
+      closingCopy.includes('Coming soon') && !await ui('answer').count() && !await ui('mic').count() &&
       !await ui('sphere').count() && !await ui('closing').locator('a').count());
     step = 'confirm an uncertain voice spelling';
     const nameFields = ui('name-check').locator('input');
@@ -879,7 +879,6 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('Founder spelling stays separate from the original answer with no microphone or provider call',
       (await ui('names-saved').innerText()).includes('Morow Skin') && (await ui('transcript').textContent()).includes(speech) &&
       await noCapture() && spellingLog() === beforeSpelling);
-    step = 'download the participant transcript';
     const downloadBefore = observed;
     const [transcriptFile] = await Promise.all([page.waitForEvent('download'),click('download-transcript')]);
     const copy = readFileSync(await transcriptFile.path(),'utf8');
@@ -1812,85 +1811,6 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       scratchResume.memory.startingFromScratch===true && scratchResume.revision===recoveredAnswer.revision &&
       scratchResume.expiresAt===scratchStart.expiresAt && await ui('question').innerText()===recoveredAnswer.memory.question &&
       !unexpected && await noCapture() && markers().slice(beforeNav)==='detour\nreturned\n');
-    step='finish a fictional bakery and launch naming from the original interview';
-    await submit('We run a bakery by the ferry pier. We sell fresh bread each morning.');
-    await click('review');
-    await click('finish');
-    await ui('closing').waitFor();
-    const beforeNames=markers().length;
-    const names=id=>page.getByTestId('naming-'+id);
-    const namingURL=origin+sessionPath+'/naming';
-    const namePost=action=>page.waitForResponse(res=>res.url()===namingURL &&
-      res.request().method()==='POST' && res.request().postDataJSON()?.action===action);
-    const launch=async()=> {
-      const [res]=await Promise.all([page.waitForResponse(r=>r.url()===namingURL&&r.request().method()==='GET'),click('open-naming')]);
-      assert.equal(res.status(),200);
-      return await res.json();
-    };
-    step='read the post-discovery naming brief';
-    const named=await launch();
-    await names('mode-open').click();
-    check('Only selected Refined DNA appears in an opt-in, post-interview naming brief',
-      named.evidence.some(e=>e.includes('bakery'))&&!named.evidence.some(e=>e.includes('football match'))&&
-      !await names('consent').isChecked()&&await names('start').isDisabled()&&markers().length===beforeNames);
-    step='check the optional language and consent';
-    await names('mode-cultural').click();
-    await names('consent').check();
-    check('Cultural naming needs an explicit language',await names('start').isDisabled());
-    await names('language').fill('Yorùbá');
-    check('A language edit clears consent',!await names('consent').isChecked());
-    await names('mode-open').click();
-    await names('consent').check();
-    step='generate a fictional set with no live provider';
-    const seenNames=[];
-    page.on('response',r=>{if(r.url()===namingURL)seenNames.push(r.status())});
-    await names('start').click();
-    await names('research').waitFor();
-    step='open the complete bakery collection';
-    await names('review').waitFor();
-    check('Six stages deliver the buyer scenario, a new category and five names first',
-      (await names('review').innerText()).includes('the bag?')&&
-      await page.locator('[data-testid^="naming-idea-"]').count()===5&&
-      markers().slice(beforeNames)==='naming-0\nnaming-1\nnaming-2\nnaming-3\nnaming-4\nnaming-5\n');
-    step='responsive review, rating, shortlist and one finalist';
-    await names('idea-0').getByRole('button').first().click();
-    await names('choose-0').waitFor();
-    for (const width of [320,390,768,1366,1920]) {
-      await page.setViewportSize({width,height:820});
-      check('Expanded naming cards stay within '+width+'px',
-        await names('studio').evaluate(d=>d.scrollWidth<=d.clientWidth+2 && d.getBoundingClientRect().width<=innerWidth+2));
-    }
-    await page.setViewportSize({width:390,height:844});
-    await page.screenshot({path:'evidence/naming-mobile.png'});
-    step='save a name without applying a default rating';
-    const [namesSaved]=await Promise.all([namePost('review'),names('save-0').click()]);
-    const savedView=await namesSaved.json();
-    assert.equal(namesSaved.status(),200);
-    assert.deepEqual(savedView.rounds.open.saved,[0]);
-    assert.deepEqual(savedView.rounds.open.ratings,{});
-    step='choose and confirm the bakery name';
-    await names('choose-0').click();
-    const [chosen]=await Promise.all([namePost('confirm'),names('confirm').click()]);
-    await names('complete').waitFor();
-    const doneCopy=await names('complete').innerText();
-    check('Congratulations report the confirmed name and only future stages are marked coming soon',
-      chosen.status()===200&&doneCopy.includes('Congratulations')&&doneCopy.includes('Quay Crumb')&&
-      ['Logo','Typography','Colour'].every(t=>doneCopy.includes(t))&&(doneCopy.match(/coming soon/ig)||[]).length===3);
-    await page.screenshot({path:'evidence/naming-finalist.png'});
-    await names('close').click();
-    step='reload a confirmed finalist without regenerating names';
-    await page.reload({waitUntil:'domcontentloaded'});
-    const restoredNames=await launch();
-    await names('complete').waitFor();
-    check('A confirmed name and 20 candidates survive reload without a fresh call',
-      restoredNames.finalist?.index===0&&restoredNames.rounds.open.ideas.length===20&&
-      restoredNames.finalist.mode==='open'&&markers().slice(beforeNames).split('naming-').length===7);
-    await names('reopen').click();
-    await names('review').waitFor();
-    check('Reopen preserves the shortlist and first conversation',await names('save-0').getAttribute('aria-pressed')==='true'&&
-      seenNames.every(status=>status===200)&&!unexpected&&await noCapture());
-    await names('close').click();
-    await persisted('Our first customers are ferry commuters in Bristol.');
     await detour.close();
     report.passed = true;
   } catch (error) {
@@ -1898,7 +1818,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     report.failure = { step, type: error.name, source: error.stack?.match(/browser\.cjs:\d+:\d+/)?.[0] };
     if (page && !page.isClosed()) {
       report.diagnostic = await page.evaluate(() => ({
-        controls: [...document.querySelectorAll('[data-testid^="ava-"],[data-testid^="naming-"]')].map(el => el.dataset.testid)
+        controls: [...document.querySelectorAll('[data-testid^="ava-"]')].map(el => el.dataset.testid)
           .filter(value => /^ava-[a-z-]+$/.test(value)), states: window.e441?.states, tracks: window.e441?.trackStates(),
       })).catch(() => null);
     }
