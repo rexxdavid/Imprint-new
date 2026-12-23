@@ -53,6 +53,7 @@ test("Only completed, shareable evidence supplies source pointers and suggestion
   assert.doesNotMatch(JSON.stringify(details),/Contact|080|https:|www\.|Confidential|in your back/);
   assert.equal(details.language,"");
   assert.deepEqual(details.suggested,{...blank(),subcategory:"bakery",market:"Bristol"});
+  assert.deepEqual(details.fill,{proposals:[]});
   assert.deepEqual(namingInputs({...m,done:false}).evidence,[]);
   m.spellings[0].value="Yorùbá";
   assert.equal(namingInputs(m).language,"Yorùbá");

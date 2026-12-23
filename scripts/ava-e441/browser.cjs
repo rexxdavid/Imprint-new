@@ -917,10 +917,23 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     ]);
     const preview = await optionalPreview.json();
     await page.getByTestId('naming-start').waitFor();
+    const namingSurface = await page.getByTestId('naming-studio').evaluate(node => ({
+      tag: node.tagName, dialog: node.tagName === 'DIALOG' || !!node.closest('dialog'),
+      cream: getComputedStyle(node).backgroundColor, font: getComputedStyle(node).fontFamily,
+    }));
     check('Optional entry opens a brief without DNA approval or permission to contact providers',
       optionalPreview.ok() && preview.canGenerate && !preview.progress && !Object.keys(preview.rounds).length &&
       !await page.getByTestId('naming-approval').isChecked() && !await page.getByTestId('naming-consent').isChecked() &&
       await page.getByTestId('naming-start').isDisabled());
+    check('Naming continues the discovery page with the same logo, Privacy and Exit controls',
+      await ui('header').isVisible() && await ui('privacy').isVisible() && await ui('exit').isVisible() &&
+      await page.locator('.imprint-brand-lockup .wordmark').innerText() === 'imprint.' &&
+      !namingSurface.dialog && namingSurface.tag === 'SECTION' &&
+      !/Georgia|Times New Roman/i.test(namingSurface.font) &&
+      await page.getByTestId('naming-journey').textContent().then(text =>
+        ['Discovery','Refined Brand DNA','Naming','Finalist','Coming soon'].every(part => (text||'').includes(part))) &&
+      await page.getByTestId('naming-evidence').count() === 1 &&
+      await page.getByTestId('naming-fill-all').isVisible());
     await page.getByTestId('naming-close').click();
     await page.getByTestId('naming-studio').waitFor({state:'detached'});
     page.off('request',observeEntry);
@@ -1884,6 +1897,49 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('Only selected Refined DNA appears in an opt-in, post-interview naming brief',
       named.evidence.some(e=>e.includes('bakery'))&&!named.evidence.some(e=>e.includes('football match'))&&
       !await names('consent').isChecked()&&await names('start').isDisabled()&&markers().length===beforeNames);
+    check('The naming brief stays inside the discovery chrome on desktop and mobile',
+      await ui('header').isVisible() && await ui('privacy').isVisible() && await ui('exit').isVisible() &&
+      await names('studio').evaluate(node => node.tagName === 'SECTION' && !node.closest('dialog')));
+    await page.setViewportSize({width:1366,height:820});
+    check('Desktop naming brief stays within the viewport',
+      await names('studio').evaluate(node => node.scrollWidth <= node.clientWidth + 2));
+    await page.setViewportSize({width:390,height:844});
+    check('Mobile naming brief stays within the viewport',
+      await names('studio').evaluate(node => node.scrollWidth <= node.clientWidth + 2) &&
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
+    await page.screenshot({path:'evidence/naming-brief-mobile.png'});
+    await page.setViewportSize({width:1366,height:820});
+    await page.screenshot({path:'evidence/naming-brief-desktop.png'});
+    step='fill missing naming fields from the saved interview without a provider call';
+    await names('businessModel').fill('Keep this business model');
+    await names('approval').check();
+    await names('consent').check();
+    check('Fill with AI leaves an existing client answer unchanged',
+      await names('fill-businessModel').isDisabled() && await names('businessModel').inputValue() === 'Keep this business model');
+    await names('businessModel').fill('');
+    const beforeFill=markers().length;
+    await names('fill-all').click();
+    check('Fill all missing fields uses selected Brand DNA and clears both research approvals',
+      /bakery/i.test(await names('businessModel').inputValue()) && /bakery/i.test(await names('subcategory').inputValue()) &&
+      !await names('approval').isChecked() && !await names('consent').isChecked() &&
+      markers().length===beforeFill && markers().length===beforeNames);
+    await names('undo-fill').click();
+    check('Undo restores the brief after Fill all missing fields',
+      await names('businessModel').inputValue() === '' && !await names('approval').isChecked());
+    const businessIndex=named.fields.findIndex(field=>field==='brand'||field==='offer');
+    if (businessIndex>=0) {
+      const boxes=page.getByTestId('naming-evidence').locator('input[type=checkbox]');
+      for (let i=0;i<named.fields.length;i++) if (named.fields[i]==='brand'||named.fields[i]==='offer') {
+        if (await boxes.nth(i).isChecked()) await boxes.nth(i).uncheck();
+      }
+      await names('businessModel').fill('');
+      check('Deselected business evidence is not used by Fill with AI',
+        await names('fill-businessModel').isDisabled());
+      check('Fill with AI does not invent a business model after that evidence is removed',
+        await names('businessModel').inputValue() === '' && markers().length===beforeNames);
+      for (let i=0;i<named.fields.length;i++) if ((named.fields[i]==='brand'||named.fields[i]==='offer') && !await boxes.nth(i).isChecked())
+        await boxes.nth(i).check();
+    }
     step='check the naming scope, language, DNA approval and public search consent';
     const fillScope=async()=>{
       for(const [field,text] of Object.entries({subcategory:'Bakery',market:'Bristol',

@@ -13,9 +13,11 @@ export type NamingBrief = {scope:NamingScope;preferences?:NamingPreferences;mode
 export type NamingRound = NamingBrief & {run:string;rejected?:number[];reasons?:Record<string,string>;plan:NamingPlan; ideas:NamingIdea[]; saved:number[]; ratings:Record<string,number>};
 export type NamingChoice = {mode:NamingMode; index:number};
 export type NamingCost={at:number;modelUSD:number;searchUSD:number;unverified:number;queries:number;models:number;status:string};
+export type NamingFillProposal = { title:string; proposal:string; fields:string[]; quotes:string[] };
 export type NamingView = {
   costs?:NamingCost[];
   revision:number; canGenerate:boolean;fields:string[];conflicts:string[];suggested:NamingScope;issue?:string; evidence:string[]; language:string;
+  fill?:{proposals:NamingFillProposal[]};
   history?:NamingRound[]; rounds:Partial<Record<NamingMode,NamingRound>>; finalist:NamingChoice|null;
   progress:null | {mode:NamingMode; step:number; total:number; busy:boolean; evidence:string[]; language:string};
 };
