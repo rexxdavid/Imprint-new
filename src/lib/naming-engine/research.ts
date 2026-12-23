@@ -173,24 +173,6 @@ const sectors=[
   "education","toys","healthcare","hotels","hospitality","property","construction","architecture","interiors",
   "marketing","software","productivity","technology","telecom","energy","automotive","furniture","design",
 ];
-// Dedicated checkConflict vocabulary. marketQueries continues to use sectors
-// only, so analogue selection stays unchanged. same_category and adjacent
-// checks still run first and cannot be overridden by these terms.
-const unrelatedContexts=[
-  "clothing","apparel","shirt","shirts","top","tops","short","shorts","dress","dresses","shoes","shoe",
-  "handbag","handbags","purse","purses","bag","bags","accessories","accessory",
-  "cosmetics","cosmetic","nail","nails","polish","makeup","lipstick",
-  "publishing","publisher","press","book","books","author","authors","magazine","magazines",
-  "newsletter","newsletters","podcast","podcasts","youtube","blog","blogs","archive","colonist",
-  "electronics","smartphone","smartphones","phone","phones","pixel","iphone","case","cases",
-  "laptop","laptops","software","hardware","automation","semiconductor","semiconductors",
-  "maritime","vessel","vessels","ship","ships","sailing","boat","boats","yacht","yachts",
-  "aviation","airline","airlines",
-  "furniture","ceramic","ceramics","pottery","porcelain","sculpture","sculptures","gallery","galleries","museum","museums",
-  "gaming","game","games","film","films","movie","movies","cinema","album","albums","song","songs","audiomack",
-  "legal","law","lawyer","attorney","accounting","insurance","medical","clinic","clinics",
-  "hospital","hospitals","university","universities","school","schools",
-];
 function marketQueries(scope:ResearchScope):[Purpose,string][] {
   const {subcategory,market,price,job}=scope;
   const exclude=subcategory+" "+(scope.industry??"");
@@ -261,30 +243,52 @@ function definition(scope:ResearchScope,name:string,hit:Hit){
   }
   return false;
 }
+function concerningHit(hit:Hit){
+  return concerning.test(normal(hit.title+" "+hit.description));
+}
 function checkMeaning(scope:ResearchScope,name:string,local:Query):Screen["meaning"] {
   if(local.status!=="completed")return "unknown";
   const matches=local.results.filter(hit=>phrase(hit.title+" "+hit.description,name));
   if(!matches.length)return "no_obvious_match";
-  return matches.every(hit=>definition(scope,name,hit))?"definition_found":"needs_review";
+  if(matches.some(concerningHit))return "needs_review";
+  // Cultural checks still require an explicit definition for the confirmed
+  // language. Clean English pages and synonym lists do not block the editor.
+  if(scope.language)return matches.every(hit=>definition(scope,name,hit))?"definition_found":"needs_review";
+  return matches.some(hit=>definition(scope,name,hit))?"definition_found":"no_obvious_match";
+}
+// Compound nouns such as "coffee table" are a different product from a
+// "coffee" subcategory. Strip those tails before category matching.
+const compoundTails:Record<string,string[]>={coffee:["table","tables"]};
+function withoutCompounds(context:string,subcategory:string){
+  const sub=normal(subcategory),tails=compoundTails[sub];
+  if(!tails)return context;
+  let stripped=" "+normal(context)+" ";
+  for(const tail of tails)stripped=stripped.split(" "+sub+" "+tail+" ").join(" ");
+  return stripped;
+}
+function mentionsCategory(context:string,scope:ResearchScope,words:string[]){
+  const cleaned=withoutCompounds(context,scope.subcategory);
+  return phrase(cleaned,scope.subcategory)||(words.length>0&&words.every(w=>phrase(cleaned,w)));
 }
 function checkConflict(scope:ResearchScope,name:string,checks:Query[]):Screen["conflict"] {
   const words=normal(scope.subcategory).split(" ").filter(w=>w.length>2 &&
     !["the","and","for","business","company","service","product","brands"].includes(w));
   const broad=normal(scope.industry??"").split(" ").filter(w=>w.length>2);
-  let match=false,unknownContext=false,adjacent=false;
+  let match=false,adjacent=false;
   for(const q of checks)for(const hit of q.results){
     const text=hit.title+" "+hit.description;
     if(!phrase(text,name))continue;
     const context=(" "+normal(text)+" ").replaceAll(" "+normal(name)+" "," ");
-    if(phrase(context,scope.subcategory) || (words.length&&words.every(w=>phrase(context,w))))return "same_category";
+    if(mentionsCategory(context,scope,words))return "same_category";
     if(definition(scope,name,hit))continue;
-    if([...broad,...words].some(w=>phrase(context,w))) adjacent=true;
-    else if(q.purpose!=="meaning"&&![...sectors,...unrelatedContexts].some(word=>phrase(context,word)))unknownContext=true;
+    const cleaned=withoutCompounds(context,scope.subcategory);
+    if([...broad,...words].some(w=>phrase(cleaned,w))) adjacent=true;
     if(q.purpose!=="meaning")match=true;
   }
+  // Incomplete search stays unknown. Completed non-category hits are unrelated
+  // and keep their URLs for editorial review.
   if(combined(checks)!=="completed")return "unknown";
   if(adjacent)return "adjacent";
-  if(unknownContext)return "unknown";
   return match?"unrelated":"no_obvious_match";
 }
 function allowance(n:number|undefined,max:number) {
@@ -302,7 +306,7 @@ const lifetime=10*86400;
 export function createResearch(options:Options={}) {
   const now=options.now??Date.now,signal=options.signal??new AbortController().signal;
   const usage={searches:0,domains:0,cached:0};
-  const max=allowance(options.maxSearches,100),maxDomains=allowance(options.maxDomains,96);
+  const max=allowance(options.maxSearches,Number.MAX_SAFE_INTEGER),maxDomains=allowance(options.maxDomains,Number.MAX_SAFE_INTEGER);
   const stamp=()=>new Date(now()).toISOString();
   const cache=options.cache;
   async function lookup([purpose,query]:[Purpose,string]):Promise<Query>{
@@ -362,7 +366,7 @@ export function createResearch(options:Options={}) {
   }
   async function screen(input:ResearchScope,raw:readonly string[]):Promise<Screen[]>{
     const scope=scopeFor(input);
-    if(raw.length>12||new Set(raw.map(normal)).size!==raw.length)throw Error("invalid_screening_batch");
+    if(raw.length>32||new Set(raw.map(normal)).size!==raw.length)throw Error("invalid_screening_batch");
     const names=raw.map(n=>{
       // Initials, hyphens and apostrophes are part of the actual name.
       // Names must never be able to add a query operator or contact detail.

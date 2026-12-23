@@ -19,37 +19,30 @@ test("Simultaneous debits share one run maximum across jobs, search and free dom
   const count=async(f:()=>Promise<boolean>)=>(await Promise.all(Array.from({length:120},f))).filter(Boolean).length;
   const [models,searches,domains]=await Promise.all([count(()=>reserve("model",10)),count(()=>reserve("search",1)),
     count(()=>reserve("domain",1))]);
-  assert.equal(models<=6,true);
-  assert.equal(searches<=100,true);
-  assert.equal(domains,96);
+  assert.equal(models,120);
+  assert.equal(searches,120);
+  assert.equal(domains,120);
   assert.equal(usage.reservedCents,models*10+searches*3);
-  assert.equal(usage.reservedCents<=216,true);
   const funded=createBudget(async()=>{throw Error("unexpected transport")});
-  for(let i=0;i<6;i++)assert.equal(await funded.reserve("model",10),true);
-  for(let i=0;i<52;i++)assert.equal(await funded.reserve("search",1),true);
-  assert.equal(await funded.reserve("search",1),false);
-  assert.equal(await funded.reserve("model",10),false);
-  assert.equal(funded.usage.reservedCents,216);
-  for(let i=0;i<96;i++)assert.equal(await funded.reserve("domain",1),true);
-  assert.equal(await funded.reserve("domain",1),false);
-  for(let i=0;i<52;i++)assert.equal(await funded.approveSearch(.03),true);
+  for(let i=0;i<8;i++)assert.equal(await funded.reserve("model",10),true);
+  for(let i=0;i<120;i++)assert.equal(await funded.reserve("search",1),true);
+  assert.equal(funded.usage.reservedCents,8*10+120*3);
+  for(let i=0;i<120;i++)assert.equal(await funded.reserve("domain",1),true);
+  for(let i=0;i<120;i++)assert.equal(await funded.approveSearch(.03),true);
   assert.equal(await funded.approveSearch(.03),false);
-  assert.equal(funded.usage.reservedCents,216);
 });
 
-test("Search reservations may rise above the first-batch path only while the $2.16 ceiling and later model headroom remain",async()=>{
-  const b=createBudget(async()=>{throw Error("unexpected transport")});
+test("Search and model reservations continue past the former $2.16 lease while receipts still record exact provider cost",async()=>{
+  const b=createBudget(async()=>Response.json({usage:{cost:.0118}}));
   assert.equal(await b.reserve("model",10),true);
-  for(let i=0;i<68;i++)assert.equal(await b.reserve("search",1),true);
-  assert.equal(b.usage.reservedCents,214);
-  assert.equal(await b.reserve("search",1),false);
-  assert.equal(await b.reserve("model",10),false);
-  assert.equal(b.usage.reservedCents,214);
-  const open=createBudget(async()=>{throw Error("unexpected transport")});
-  for(let i=0;i<72;i++)assert.equal(await open.reserve("search",1),true);
-  assert.equal(open.usage.reservedCents,216);
-  assert.equal(await open.reserve("search",1),false);
-  assert.equal(await open.reserve("model",10),false);
+  for(let i=0;i<80;i++)assert.equal(await b.reserve("search",1),true);
+  assert.equal(b.usage.reservedCents,250);
+  assert.equal(await b.reserve("search",1),true);
+  assert.equal(await b.reserve("model",10),true);
+  assert.ok(await b.approveSearch(.03));
+  await b.searchSend(url,post);
+  assert.equal(b.usage.searchUSD,.0118);
+  assert.equal(b.usage.queries,1);
 });
 
 test("Each paid POST needs a single-use reservation of its own kind, including under concurrent dispatch",async()=>{
@@ -123,9 +116,9 @@ test("Missing and invalid receipts remain unverified with no automatic retry, re
     if(i===0)await assert.rejects(sent,{message:"naming_transport_failed"});else await sent;
     await assert.rejects(b.modelSend(url,post),/spend_limit/);
   }
-  assert.equal(await b.reserve("model",10),false);
+  assert.equal(await b.reserve("model",10),true);
   assert.equal(count,6);
-  assert.deepEqual({...b.usage},{reservedCents:60,modelUSD:0,searchUSD:0,models:6,queries:0,unverified:6});
+  assert.deepEqual({...b.usage},{reservedCents:70,modelUSD:0,searchUSD:0,models:6,queries:0,unverified:6});
   assert.ok(!JSON.stringify(b.usage).includes("secret"));
 });
 

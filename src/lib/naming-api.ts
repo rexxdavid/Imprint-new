@@ -100,8 +100,7 @@ async function startStep(token:string,body:Body|null,visitor:Visitor){
       if(body.action==="cancel")avaJobs.get(id)?.abort();
       return {response:json(view())};
     }
-    requireNaming(await allow("naming:session:"+id,3,perDay)&&
-      (s.owner.live_ava||(await allow("naming:qa:"+visitor.id,6,perDay)&&await allow("naming:qa",12,perDay))),"spend_limit",429);
+    requireNaming(s.owner.live_ava||(await allow("naming:qa:"+visitor.id,6,perDay)&&await allow("naming:qa",12,perDay)),"spend_limit",429);
     await persist(id,state);
     return {response:json(view()),job:{id,work:state.pending!}};
   });

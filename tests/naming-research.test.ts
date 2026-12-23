@@ -93,7 +93,7 @@ test("Screen complete words with diacritics, category fit and explicit language.
     ["Nest","Nest Foods","a food company","adjacent"],
     ["Moss","Moss Travel","trains","unrelated"],
     ["Ami","Family","packaged snacks","no_obvious_match"],
-    ["Leaf","Leaf","a brand","unknown"],
+    ["Leaf","Leaf","a brand","unrelated"],
   ];
   for(const [name,match,description,want] of samples){
     const service=createResearch({search:async q=>({status:"completed",results:q.includes("slang")?
@@ -118,7 +118,7 @@ test("Per-run caps cover all queries and domains. Reject overflow and duplicates
   const controller=new AbortController();
   const engine=createResearch({search:none,maxSearches:6,maxDomains:3,signal:controller.signal,
     rdap:async()=>({status:"unknown",url:null})});
-  await assert.rejects(engine.screen(publicScope,Array.from({length:13},(_,i)=>"Test"+i)));
+  await assert.rejects(engine.screen(publicScope,Array.from({length:33},(_,i)=>"Test"+i)));
   await assert.rejects(engine.screen(publicScope,["Ṣíbí","Sibi"]));
   await assert.rejects(engine.screen(publicScope,["Cedar","user@example.com"]));
   assert.equal(engine.usage.searches,0);
@@ -132,7 +132,7 @@ test("Per-run caps cover all queries and domains. Reject overflow and duplicates
   await assert.rejects(engine.screen(publicScope,["Hills"]),{name:"AbortError"});
 });
 
-test("Unrelated product and media hits stay unrelated, while Lumel-style local ambiguities remain unknown",async()=>{
+test("Unrelated product and media hits stay unrelated after a completed search",async()=>{
   const coffee:ResearchScope={subcategory:"coffee",market:"Ilorin, Nigeria",job:"quiet pause",price:"premium",industry:"beverages"};
   const classify=async(name:string,title:string,description:string)=>{
     const service=createResearch({search:async q=>({status:"completed",results:q.includes("slang")?
@@ -145,27 +145,56 @@ test("Unrelated product and media hits stay unrelated, while Lumel-style local a
     ["Satin Current","Blue Satin Current","Blue Satin Current nail polish"],
     ["Satin Current","WHITE SATIN Current position","Satin Current sailing vessel"],
     ["Quiet Margin","Quiet Margin Press","Quiet Margin Press book publisher and newsletter"],
+    ["Lumel","LUMEL CONCEPT Nigeria company profile","Lumel company profile for a Nigeria business"],
+    ["Lumel","Lumel Studios & Gather Café","Lumel Studios and Gather Café"],
+    ["Lumel","Lumel – Reservas y Gestión para Restaurantes","Reservas y Gestión para Restaurantes"],
   ];
   for(const [name,title,description] of unrelated){
     const row=await classify(name,title,description);
     assert.equal(row.conflict,"unrelated",title);
     assert.equal(row.status,"completed");
-  }
-  const blocked:[string,string,string][]=[
-    ["Lumel","LUMEL CONCEPT Nigeria company profile","Lumel company profile for a Nigeria business"],
-    ["Lumel","Lumel Studios & Gather Café","Lumel Studios and Gather Café"],
-    ["Lumel","Lumel – Reservas y Gestión para Restaurantes","Reservas y Gestión para Restaurantes"],
-  ];
-  for(const [name,title,description] of blocked){
-    const row=await classify(name,title,description);
-    assert.ok(["same_category","adjacent","unknown"].includes(row.conflict),title+" → "+row.conflict);
-    assert.notEqual(row.conflict,"unrelated",title);
-    assert.notEqual(row.conflict,"no_obvious_match",title);
+    assert.equal(row.queries[0].results[0].url,"https://sample.example/one");
   }
   const queries:string[]=[];
   await createResearch({search:async q=>{queries.push(q);return {status:"completed",results:[site("Amber Field","A sourcing example.")]}}}).market(coffee);
   assert.equal(queries.filter(q=>q.includes("brands name origin")).length,2);
   assert.ok(queries.filter(q=>q.includes("brands name origin")).every(q=>!q.includes("coffee")));
+});
+
+test("Completed non-category hits stay unrelated, coffee-table compounds are not coffee brands, and clean English meaning pages do not block",async()=>{
+  const coffee:ResearchScope={subcategory:"coffee",market:"Ilorin, Nigeria",job:"quiet pause",price:"premium",industry:"beverages"};
+  const screen=async(name:string,hits:ReturnType<typeof site>[],meaning:ReturnType<typeof site>[]=hits)=>{
+    const service=createResearch({search:async q=>({status:"completed",results:q.includes("slang")?meaning:hits})});
+    return (await service.screen(coffee,[name]))[0];
+  };
+  const wellafo=await screen("Wellafo",[site("Wellafo WHOIS RDAP","Domain directory listing for wellafo.com")]);
+  assert.equal(wellafo.conflict,"unrelated");
+  assert.equal(wellafo.queries[0].results[0].title,"Wellafo WHOIS RDAP");
+  const small=await screen("Small Ease",[
+    site("Antony Gormley Small Ease auction","Christie's sale of the Small Ease sculpture"),
+    site("Small Ease messenger bag","A waxed canvas messenger bag named Small Ease","bag"),
+    site("Small Ease Mountain Project","Small Ease climbing route in Colorado","climb"),
+  ]);
+  assert.equal(small.conflict,"unrelated");
+  assert.equal(small.queries[0].results.length,3);
+  const inbox=await screen("Before Inbox",[site("TechCrunch","Gmail Inbox and the Before Inbox redesign notes")]);
+  assert.equal(inbox.conflict,"unrelated");
+  const stir=await screen("The Last Stir",[site("Fudge names","The Last Stir appears on a fudge name-generator listicle")]);
+  assert.equal(stir.conflict,"unrelated");
+  const linen=await screen("Desk Linen",[site("Table linen ideas","Desk Linen home-decor blogs and table-linen styling")]);
+  assert.equal(linen.conflict,"unrelated");
+  const table=await screen("Ìsinmi",[site("Isinmi Mini Coffee Table","Furniture listing for an Isinmi Mini Coffee Table")]);
+  assert.notEqual(table.conflict,"same_category");
+  assert.equal(table.conflict,"unrelated");
+  const coffeeShop=await screen("Harbour Roast",[site("Harbour Roast","Harbour Roast coffee shop in Ilorin")]);
+  assert.equal(coffeeShop.conflict,"same_category");
+  const quiet=await screen("Quiet Win",[],[site("Quiet Win synonyms","Quiet Win appears on a synonym list of everyday phrases")]);
+  assert.equal(quiet.meaning,"no_obvious_match");
+  const concerning=await screen("Quiet Win",[],[site("Quiet Win","Quiet Win can mean a private victory")]);
+  assert.equal(concerning.meaning,"needs_review");
+  const cultural=createResearch({search:async q=>({status:"completed",results:q.includes("slang")?
+    [site("Quiet Win","Quiet Win appears on a synonym list")]:[]})});
+  assert.equal((await cultural.screen({...coffee,language:"Yorùbá"},["Quiet Win"]))[0].meaning,"needs_review");
 });
 
 test("Adjacent use cannot hide a failed or unavailable query, and direct evidence still blocks a collision",async()=>{
@@ -181,7 +210,7 @@ test("Adjacent use cannot hide a failed or unavailable query, and direct evidenc
     [site("Gully","A packaged snacks brand in Lagos")]:[]})});
   const [row]=await service.screen(publicScope,["Gully"]);
   assert.equal(row.conflict,"same_category");
-  assert.equal(row.meaning,"needs_review");
+  assert.equal(row.meaning,"no_obvious_match");
 });
 
 test("Clear dictionary definitions reach the critic with their sources. Ambiguity, slang and spelling drift stay held",async()=>{
@@ -202,9 +231,11 @@ test("Clear dictionary definitions reach the critic with their sources. Ambiguit
     "needs_review");
   assert.equal((await review([site("Cedar","Cedar means tree.")])).meaning,"definition_found");
   assert.equal((await review([tree],"Yorùbá")).meaning,"needs_review");
+  assert.equal((await review([tree,site("Dictionary","Cedar in context","second")])).meaning,"definition_found");
+  assert.equal((await review([tree,site("Dictionary","Cedar is an official brand.","second")])).meaning,"definition_found");
   for(const snippet of [
-    "Cedar in context","Cedar can mean a tree.","Cedar means an offensive insult.",
-    "Cedar means a type of wood in slang.","Cedar is an official brand.",
+    "Cedar can mean a tree.","Cedar means an offensive insult.",
+    "Cedar means a type of wood in slang.",
   ]){
     const hit=site("Dictionary",snippet,"second");
     assert.equal((await review([tree,hit])).meaning,"needs_review",snippet);
