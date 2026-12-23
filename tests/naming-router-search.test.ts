@@ -1,4 +1,4 @@
-import test,{beforeEach} from "node:test";
+import test,{beforeEach,afterEach} from "node:test";
 import assert from "node:assert/strict";
 import {createResearch} from "../src/lib/naming-engine/research";
 import {routerSearch,type RouterSearchOptions} from "../src/lib/naming-engine/router-search";
@@ -11,12 +11,11 @@ const flags={
   IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",IMPRINT_OPENROUTER_MODELS:"openai/gpt-6.2-sol",
   IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention",
 };
-beforeEach(t=>{
-  const old=Object.fromEntries(Object.keys(flags).map(k=>[k,process.env[k]]));
-  Object.assign(process.env,flags);
-  t.after(()=>{for(const [k,value] of Object.entries(old)){
+const old=Object.fromEntries(Object.keys(flags).map(k=>[k,process.env[k]]));
+beforeEach(()=>{Object.assign(process.env,flags)});
+afterEach(()=>{for(const [k,value] of Object.entries(old)){
     if(value===undefined)delete process.env[k];else process.env[k]=value;
-  }});
+  }
 });
 const citation={type:"url_citation",url_citation:{
   title:"Example Foods",url:"https://example.org/snacks",content:"Snack ranges and retailers in Lagos.",

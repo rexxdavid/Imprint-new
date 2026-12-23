@@ -1,0 +1,85 @@
+import { readJson } from "./research";
+import { caps, type RunContext } from "./run";
+
+type Charge="model"|"search";
+export type BudgetUsage=Readonly<{
+  reservedCents:number;models:number;queries:number;modelUSD:number;searchUSD:number;unverified:number;
+}>;
+const endpoint="https://openrouter.ai/api/v1/chat/completions";
+const metadata="https://openrouter.ai/api/v1/generation?id=";
+const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
+
+// One instance per run, shared by every worker and any refill. All checks and
+// debits finish before yielding. Receipts cannot replenish the allowance.
+export function createBudget(send:typeof fetch=fetch){
+  const available={model:0,search:0};
+  const counts={model:0,search:0,domain:0};
+  const totals={reservedCents:0,models:0,queries:0,modelUSD:0,searchUSD:0,unverified:0};
+  const metadataReads=new Set<string>();
+  let pending=0,overrun=false;
+  const reserve:RunContext["reserve"]=async(kind,units)=>{
+    if(overrun||typeof window!=="undefined")return false;
+    if(kind==="model"&&units===10&&counts.model<caps.models&&(counts.model+1)*10<=caps.modelCents){
+      counts.model++;available.model++;totals.reservedCents+=10;
+    }else if(kind==="search"&&units===1&&counts.search<caps.searches){
+      counts.search++;pending++;totals.reservedCents+=3;
+    }else if(kind==="domain"&&units===1&&counts.domain<caps.domains){
+      counts.domain++;
+    }else return false;
+    return true;
+  };
+  const approveSearch=async(maximumUSD:number)=>{
+    if(overrun||pending===0||maximumUSD!==.03)return false;
+    pending--;available.search++;
+    return true;
+  };
+
+  async function receipt(kind:Charge,res:Response){
+    if(!res.ok||res.redirected||Number(res.headers.get("content-length"))>262144)return;
+    // Bound the wait as well as bytes. Cancelling one branch of a cloned,
+    // oversized stream may otherwise wait for its still-unread sibling.
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try {
+      const payload=await Promise.race([readJson(res.clone()),
+        new Promise<undefined>(resolve=>{timer=setTimeout(()=>resolve(undefined),3000)})]);
+      if(!payload||!record(payload.usage))return;
+      const amount=payload.usage.cost;
+      if(typeof amount!=="number"||!Number.isFinite(amount)||amount<0||kind==="search"&&amount===0)return;
+      // The provider's search total already includes model and tool costs.
+      // Count even a reported overrun, then disable further calls.
+      const key=kind==="model"?"modelUSD":"searchUSD";
+      totals[key]+=amount;
+      totals.unverified--;
+      if(amount>(kind==="model" ? .10 : .03)){overrun=true;return}
+      if(kind==="search"&&typeof payload.id==="string"&&payload.id.length<=128&&/^gen-[a-zA-Z0-9-]+$/.test(payload.id))
+        metadataReads.add(metadata+payload.id);
+    }catch{/* Keep an unverified attempt. Never retain the provider body or exception. */}
+    finally{clearTimeout(timer)}
+  }
+  const wrap=(kind:Charge):typeof fetch=>async(input,init)=>{
+    const url=input instanceof Request?input.url:String(input);
+    const method=init?.method??(input instanceof Request?input.method:"GET");
+    if(overrun)throw Error("spend_limit");
+    const free=kind==="search"&&method==="GET"&&metadataReads.delete(url);
+    if(!free){
+      if(method!=="POST"||url!==endpoint||!available[kind])throw Error("spend_limit");
+      available[kind]--;
+      if(kind==="model")totals.models++;else totals.queries++;
+      totals.unverified++;
+    }
+    let res:Response;
+    try{res=await send(input,{...init,redirect:"error",cache:"no-store"})}
+    catch{throw Error("naming_transport_failed")}
+    if(!free)await receipt(kind,res);
+    return res;
+  };
+  const usage:BudgetUsage=Object.freeze({
+    get reservedCents(){return totals.reservedCents},
+    get models(){return totals.models},
+    get queries(){return totals.queries},
+    get modelUSD(){return totals.modelUSD},
+    get searchUSD(){return totals.searchUSD},
+    get unverified(){return totals.unverified},
+  });
+  return {reserve,approveSearch,searchSend:wrap("search"),modelSend:wrap("model"),usage};
+}
