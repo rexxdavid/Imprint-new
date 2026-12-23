@@ -19,6 +19,10 @@ afterEach(()=>{for(const [k,value] of Object.entries(old)){
 });
 const citation={type:"url_citation",url_citation:{
   title:"Example Foods",url:"https://example.org/snacks",content:"Snack ranges and retailers in Lagos.",
+  start_index:0,end_index:12,uncited:true,
+}};
+const cited={type:"url_citation",url_citation:{
+  title:"Example Foods",url:"https://example.org/snacks",content:"Snack ranges and retailers in Lagos.",
 }};
 const counters={web_search_requests:1,tool_calls_requested:1,tool_calls_executed:1};
 const usage={cost:0.008,prompt_tokens:150,completion_tokens:38,server_tool_use_details:counters};
@@ -137,7 +141,8 @@ test("Missing evidence, nonzero counts, mismatched metadata and model assertions
     {...empty,choices:[{finish_reason:"stop",message:{content:"No results",refusal:"No."}}]},
     {...empty,choices:[{finish_reason:"stop",message:{annotations:"bad"}}]},
     {...empty,usage:{...usage,server_tool_use_details:{...counters,web_search_requests:0}}},
-    {...reply([{...citation,uncited:true}]),id},{...reply([{type:"url_citation",url_citation:{}}]),id},
+    {...reply([{type:"url_citation",url_citation:{}}]),id},
+    {...reply([{...citation,url_citation:{...citation.url_citation,content:""}}]),id},
     { ...reply([]),choices:[{finish_reason:"stop",message:{content:"No results. num_search_results: 0"}}]},
   ]){
     const f=noHits(data);
@@ -149,17 +154,47 @@ test("Missing evidence, nonzero counts, mismatched metadata and model assertions
   assert.equal(f.calls.length,1);
 });
 
+test("Verified Exa url_citation annotations remain evidence when OpenRouter marks them uncited",async()=>{
+  const consulted={type:"url_citation",uncited:true,url_citation:{
+    url:"https://example.org/snacks",title:"Example Foods",
+    content:"Snack ranges and retailers in Lagos.",start_index:18,end_index:42,uncited:true,
+  }};
+  const {search,sent}=fixture({},reply([consulted,cited]));
+  assert.deepEqual(await search(query,signal),{status:"completed",results:[{
+    url:"https://example.org/snacks",title:"Example Foods",
+    description:"Snack ranges and retailers in Lagos.",
+  }]});
+  assert.equal(sent.length,1);
+  const prose=fixture({}, {
+    ...reply([]),
+    choices:[{finish_reason:"stop",message:{
+      content:"See [Example Foods](https://example.org/snacks) and https://example.org/made-up",
+      annotations:[],
+    }}],
+  });
+  assert.deepEqual(await prose.search(query,signal),{status:"unavailable",results:[]});
+  const quoted=noHits({...reply([citation]),id});
+  assert.deepEqual(await quoted.search(candidate,signal),{status:"completed",results:[{
+    url:citation.url_citation.url,title:"Example Foods",description:citation.url_citation.content,
+  }]});
+  assert.equal(quoted.calls.length,1);
+});
+
 test("Missing searches, missing snippets and URLs asserted only in the text cannot count as evidence",async()=>{
-  const noSnippet={...citation,url_citation:{title:"Example",url:"https://example.org"}};
+  const noSnippet={...citation,url_citation:{title:"Example",url:"https://example.org",uncited:true}};
   for(const data of [
-    reply([]),reply([noSnippet]),reply([{...citation,uncited:true}]),
+    reply([]),reply([noSnippet]),
+    reply([{...citation,url_citation:{...citation.url_citation,title:"",uncited:true}}]),
+    reply([{...citation,url_citation:{...citation.url_citation,content:"   ",uncited:true}}]),
     {...reply(),error:{message:"partial results"}},
     {...reply(),choices:[{finish_reason:"stop",message:{annotations:[citation],refusal:"Unable to check."}}]},
     reply([{...citation,url_citation:{...citation.url_citation,url:"http://127.0.0.1"}}]),
+    reply([{...citation,url_citation:{...citation.url_citation,url:"https://127.0.0.1/admin",uncited:true}}]),
     reply([{...citation,url_citation:{...citation.url_citation,content:key}}]),
     {...reply(),usage:{...usage,server_tool_use_details:{...counters,web_search_requests:0}}},
     {...reply(),usage:{...usage,server_tool_use_details:{...counters,tool_calls_executed:0}}},
     {...reply(),usage:{...usage,server_tool_use_details:{...counters,tool_calls_requested:2}}},
+    {...reply(),usage:{...usage,server_tool_use_details:undefined}},
   ]) {
     const {search,sent}=fixture({},data);
     assert.deepEqual(await search(query,signal),{status:"unavailable",results:[]});

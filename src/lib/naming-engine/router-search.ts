@@ -41,7 +41,9 @@ function citations(annotations:unknown[],key:string) {
   for(const a of annotations) {
     if(!record(a)||a.type!=="url_citation"||!record(a.url_citation))continue;
     const c=a.url_citation;
-    if(a.uncited===true||c.uncited===true)continue;
+    // OpenRouter sets uncited when a consulted Exa page is omitted from the
+    // model text. After a verified web_search execution, keep the annotation
+    // URL, title and snippet as the source record.
     const hit=cleanHit({url:c.url,title:c.title,description:c.content});
     if(!hit||!hit.title||!hit.description||!/\p{L}/u.test(hit.description)||
       [hit.url,hit.title,hit.description].some(part=>part.includes(key)))continue;
