@@ -2,7 +2,7 @@
 
 **Engines 21 (Logo Intelligence), 22 (Typography) and 23 (Colour Intelligence), plus the Shared Identity Context, Identity Visual Language Profile and the Identity Supervisor**
 
-- Status: V2 approved in principle. Phase 1 foundation is on `feature/identity-v1-foundation`. Phase 2 adds Part 9 visual discovery, Creative Research and Supervisor Gate 1. Phase 3 adds concept development, a default-off sketchbook adapter, 4-track reconstruction, blind critique, Supervisor Gate 2 and the real Early Club / SIDESTEP calibration fixtures. Phase 4 adds Engine 22 Typography, Engine 23 Colour and Supervisor Gate 3 around the selected logo. Phase 4 does not start Phase 5 automatically.
+- Status: V2 approved in principle. Phase 1 foundation is on `feature/identity-v1-foundation`. Phase 2 adds Part 9 visual discovery, Creative Research and Supervisor Gate 1. Phase 3 adds concept development, a default-off sketchbook adapter, 4-track reconstruction, blind critique, Supervisor Gate 2 and the real Early Club / SIDESTEP calibration fixtures. Phase 4 adds Engine 22 Typography, Engine 23 Colour and Supervisor Gate 3 around the selected logo. Phase 5 adds the continuous Supervisor, Gate 4, targeted refinement, customer approvals, admin exceptions and the versioned Asset Registry. Phase 5 does not start Phase 6 automatically.
 - Repository reference: `rexxdavid/Imprint-new`, branched from `feature/integrated-discovery-e229` at `25700847`.
 - Inputs: owner review of V2 (`REVIEW_FEEDBACK_V2`), Identity System audit, IMPRINT Master Source of Truth V219, and the recovered engine inventory.
 - Guiding principle: "The objective is not to teach IMPRINT how to produce a logo. It is to teach IMPRINT how to make brand identity design decisions."
@@ -428,11 +428,11 @@ Global rules: isolated non-deploying branches; zero pushes to `feature/integrate
 | **2. Visual discovery, research, territories** | Part 9 planner with `already_known_from_dna` skips; Creative Research Dossier; Supervisor Gate 1; sketch-storage proposal |
 | **3. Logo experimentation, rendering prototype, critique** | Divergence/convergence; sketch adapter (default off); Gate 2; reconstruction prototypes; real Early Club / SIDESTEP calibration fixtures; **mandatory human visual review** |
 | **4. Typography & Colour** | Around the selected logo; verified open-licence catalogue; rendered-font checks; WCAG matrix; Gate 3 |
-| **5. Supervisor, refinement, approvals, registry** | Gate 4; targeted refinement; invalidation without deletion |
+| **5. Supervisor, refinement, approvals, registry** | Continuous Supervisor Gate 1–4; Gate 4 production readiness; targeted refinement (max 2, $5 cap); customer approvals; admin exceptions; versioned Asset Registry; invalidation without deletion |
 | **6. Customer workspace & admin** | Behind flag; editorial presentation |
 | **7. Production validation & Studio handoff** | Production SVGs; manifest against v1 schema |
 
-Phase 3 does not proceed to Phase 4 automatically. Phase 4 does not proceed to Phase 5 automatically. Original sketch storage remains a proposal until approved. Phase 3 reconstruction proofs are vector constructions, not a substitute for missing original calibration artwork. Phase 4 specimen proofs preserve unverified and unspecified calibration provenance.
+Phase 3 does not proceed to Phase 4 automatically. Phase 4 does not proceed to Phase 5 automatically. Phase 5 does not proceed to Phase 6 automatically. Original sketch storage remains a proposal until approved. Phase 3 reconstruction proofs are vector constructions, not a substitute for missing original calibration artwork. Phase 4 specimen proofs preserve unverified and unspecified calibration provenance. Phase 5 Gate 4 records production SVG hygiene, licence, WCAG, Keep/Refine and calibration checks; pixel-level 16/32 px raster proofs remain a Phase 7 production-validation task.
 
 ---
 

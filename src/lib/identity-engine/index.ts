@@ -82,4 +82,14 @@ export {
   renderTypographyHierarchyHtml, renderTypographyPairingSvg, renderColourBoardHtml, writePhase4Samples,
 } from "./phase4-samples";
 export { remainingBudget, assertBudgetAvailable, recordSpend } from "./budget";
+export { runSupervisorGate4, gate4SeparatesVerdicts, gate4TechnicalWithoutApprovals, visualLanguageInfluenceTrace, technicalOverridesCreative } from "./supervisor-gate4";
+export { runContinuousSupervisor, orchestratorHonoursTechnicalOverride } from "./supervisor-orchestrator";
+export { emptyRefinementLedger, applyTargetedRefinement, refinementStopsWithoutDegrading, MAX_TARGETED_REFINEMENTS, DEFAULT_REFINEMENT_COST_USD, RefinementError } from "./refinement";
+export { emptyApprovalLedger, recordCustomerApproval, recordAdminException, hasCustomerApproval, hasAdminException, blockingTechnicalDefects } from "./approvals";
+export {
+  emptyAssetRegistry, registerVersionedAsset, recordRejectedDirection, recordUnselectedAlternative,
+  advanceRegistryStatus, mutateRegisteredAsset, approveRegisteredAsset, registryToIdentityAssets,
+  preservedCalibrationHistory, invalidateRegistryOnUpstreamChange, findRegistryAsset,
+} from "./asset-registry";
+export { persistPhase5Records } from "./phase5-persist";
 export * from "./types";

@@ -15,7 +15,7 @@ export function detectUpstreamChanges(previous: UpstreamSnapshot, next: Upstream
   return changed;
 }
 
-const DOWNSTREAM = ["name_intelligence", "visual_discovery", "research", "logo", "typography", "colour", "visual_language", "handoff"];
+const DOWNSTREAM = ["name_intelligence", "visual_discovery", "research", "logo", "typography", "colour", "visual_language", "approvals", "gate4", "handoff"];
 
 export function invalidateApprovals(input: {
   context: SharedIdentityContext;
