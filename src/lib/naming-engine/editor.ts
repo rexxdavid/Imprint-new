@@ -81,16 +81,19 @@ export function pool(value:unknown,brief:NamingBrief,market:MarketStudy) {
       market.queries.some(q=>q.purpose==="analogue"&&q.results.some(r=>r.url===market.references[source].url)),"ungrounded_analogue");
     return {source,interpretation:field(a.interpretation,320)};
   });
-  requireValue(analogues.length>=2&&analogues.length<=3&&new Set(analogues.map(a=>a.source)).size===analogues.length,"analogues");
+  requireValue(analogues.length>=2&&new Set(analogues.map(a=>a.source)).size===analogues.length,"analogues");
+  const keptAnalogues=analogues.slice(0,3);
+  requireValue(buckets.length===ids.length,"territories");
   const groups=buckets.map((b,i)=>{
     const candidates=list(b.candidates).map(obj);
-    requireValue(candidates.length>=bucketMin&&candidates.length<=bucketMax,"bucket_size");
-    return candidates.map(c=>({name:field(c.name,48),hook:field(c.hook,100),territory:ids[i]}));
+    requireValue(candidates.length>=1,"bucket_size");
+    return candidates.slice(0,bucketMax).map(c=>({name:field(c.name,48),hook:field(c.hook,100),territory:ids[i]}));
   });
   const candidates:Candidate[]=[];
-  for(let i=0;i<8;i++)for(const g of groups)if(g[i])candidates.push(g[i]);
-  requireValue(candidates.length>=poolMin&&candidates.length<=poolMax,"pool_size");
-  return {candidates,opening:field(raw.opening,400),analogues};
+  for(let i=0;i<bucketMax;i++)for(const g of groups)if(g[i])candidates.push(g[i]);
+  const kept=candidates.slice(0,poolMax);
+  requireValue(kept.length>=poolMin,"pool_size");
+  return {candidates:kept,opening:field(raw.opening,400),analogues:keptAnalogues};
 }
 function evidence(s:Screen){
   return {name:s.name,conflict:s.conflict,meaning:s.meaning,
