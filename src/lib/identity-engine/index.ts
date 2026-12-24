@@ -92,4 +92,11 @@ export {
   preservedCalibrationHistory, invalidateRegistryOnUpstreamChange, findRegistryAsset,
 } from "./asset-registry";
 export { persistPhase5Records } from "./phase5-persist";
+export { persistPhase6Records } from "./phase6-persist";
+export { IDENTITY_PROGRESS_STAGES, identityCheckpointProgress, progressNeverFabricates } from "./identity-progress";
+export {
+  CUSTOMER_STATUS_BADGES, buildCustomerWorkspaceView, buildAdminInspectionView,
+  customerApprovalGuards, refinementGuards, viewSeparatesVerdicts,
+} from "./identity-view";
+export { handleIdentityApi, identityApiStaysDisabled, IDENTITY_API_PREFIX } from "./identity-api";
 export * from "./types";
