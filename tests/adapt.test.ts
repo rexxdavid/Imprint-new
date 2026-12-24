@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { derive, type SavedAnswer } from "../src/lib/adapt";
-import { emptyStatus, normalizeStatus } from "../src/lib/status";
+import { emptyStatus, normalizeStatus, proposeRoute } from "../src/lib/status";
+import { buildExport } from "../src/lib/export";
 
 const FULL = "This is a full enough answer for now so we can move ahead together.";
 
@@ -81,19 +82,43 @@ test("voice splits price and place, and writing can send both", () => {
   assert.equal(write.prompt.input, "split10");
 });
 
-test("creative freedom is its own step and suggestions are not answers", () => {
+test("creative freedom is its own step and never generates names", () => {
   const answers = Array.from({ length: 19 }, (_, index) => answer(index + 1));
-  const choice = derive({ answers, followups: [], freedom: "", mode: "write" });
-  assert.equal(choice.prompt.phase, "freedom");
-  assert.ok(choice.prompt.choices?.includes("Surprise me"));
-  const after = derive({
-    answers: [...answers, answer(16, "Please suggest some names")],
-    followups: [],
-    freedom: "Surprise me",
-    mode: "write",
-  });
-  assert.match(after.suggestions[0]?.text ?? "", /not your answer|not a recommendation|consultant/i);
-  assert.equal(after.history.some((item) => item.answer.includes("Rough combinations")), false);
+  for (const mode of ["write", "voice"] as const) {
+    const choice = derive({ answers, followups: [], freedom: "", mode });
+    assert.equal(choice.prompt.phase, "freedom");
+    assert.ok(choice.prompt.choices?.includes("Surprise me"));
+    const legacy = [{ questionId: 16, text: "Rough combinations only: OldName" }];
+    for (const response of ["No name ideas yet", "Please suggest some names", "My own name idea is MyExample"]) {
+      const original = answers.map(row => row.questionId === 16 ? answer(16, response) : row);
+      const before = derive({ answers: original, followups: [], freedom: "", mode, suggestions: legacy });
+      assert.deepEqual(before.suggestions, []);
+      assert.equal(before.prompt.aside, "");
+      const after = derive({ answers: original, followups: [], freedom: "Surprise me", mode, suggestions: legacy });
+      assert.equal(after.prompt.questionId, 20);
+      assert.deepEqual(after.suggestions, []);
+      assert.equal(after.prompt.aside, "");
+      assert.equal(after.history.find(item => item.questionId === 16)?.answer, response);
+      const done = derive({ answers: [...original, answer(20)], followups: [], freedom: "Surprise me", mode, suggestions: legacy });
+      assert.equal(done.prompt.phase, "review");
+      assert.deepEqual(done.suggestions, []);
+      assert.equal(done.prompt.aside, "");
+      assert.ok(!JSON.stringify(done).includes("OldName"));
+    }
+  }
+});
+
+test("export omits legacy generated names but preserves client naming preferences", () => {
+  const answers = [answer(1), answer(16, "My own name idea is MyExample")];
+  const status = emptyStatus();
+  const derived = derive({ answers, followups: [], freedom: "Surprise me", mode: "write", status,
+    suggestions: [{ questionId: 16, text: "OldName" }] });
+  const record = buildExport({ sessionId: "synthetic", name: "", email: "", identity: "", scope: "",
+    freedom: "Surprise me", status, route: proposeRoute(status), derived, answers });
+  assert.deepEqual(record.suggestions, []);
+  assert.equal(record.creative_freedom, "Surprise me");
+  assert.deepEqual(record.raw_answers, answers);
+  assert.ok(!JSON.stringify(record).includes("OldName"));
 });
 
 test("a first answer covering founder, customer and competitors shortens those later questions", () => {
