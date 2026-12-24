@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {gateNames,identity,isEmptyCoinage,isGenericName,isOffCategoryFiller,isRoutineCaption,near,ownerRivals,sound} from "../src/lib/naming-engine/gates";
+import {gateNames,identity,isAbstractMashup,isEmptyCoinage,isGenericName,isOffCategoryFiller,isRoutineCaption,near,ownerRivals,sound} from "../src/lib/naming-engine/gates";
 import {failureLessons,lessonsFor,selectTechniques,techniques,validTerritories} from "../src/lib/naming-engine/techniques";
 
 const base={history:[],competitors:[]};
@@ -122,6 +122,15 @@ test("Reject literal routine captions while keeping coined, compound and three-w
     assert.ok(!isRoutineCaption(name),name);
   assert.ok(gateNames(["Keep One Here","Make Mine Coffee"],{...base,offer:"instant coffee"}).every(r=>r.reasons.includes("routine_caption")));
   assert.ok(!gateNames(["Eko Brew","Stirwell","North Star Coffee"],{...base,offer:"instant coffee"}).some(r=>r.reasons.length));
+});
+
+test("Reject abstract poetry mashups while keeping legitimate one-, two- and three-word names",()=>{
+  for(const name of ["Velvet Sprint","Quiet Flash","Dry Lightning","Slant Rain","Tender Riot","Pleat Arcade","Seam Current","Pocket Orbit"])
+    assert.ok(isAbstractMashup(name),name);
+  for(const name of ["Jester","Old Pond","Swift River","North Star Coffee","Eko Brew","Maki Oh"])
+    assert.ok(!isAbstractMashup(name),name);
+  assert.ok(gateNames(["Velvet Sprint","Quiet Flash"],{...base,offer:"clothing"}).every(r=>r.reasons.includes("abstract_mashup")));
+  assert.ok(!gateNames(["Jester","Old Pond","North Star Coffee"],{...base,offer:"clothing"}).some(r=>r.reasons.length));
 });
 
 test("Ban generic AI filler and slogans without discarding words just for their ending",()=>{

@@ -3,7 +3,7 @@ import type {AvaReport} from "../ava-report";
 import {editorialVersion,generator,director,writer,grade,pool,cards,collectionSize,runNameTarget,compareScores,allowsEmptyCoinage,namingLanguage,type Model,type Job,type Score} from "./editor";
 import {gateNames,identity,ownerRivals} from "./gates";
 import {lessonsFor} from "./techniques";
-import {createResearch,type Screen,type Search,type Rdap} from "./research";
+import {createResearch,studyVerified,type Screen,type Search,type Rdap} from "./research";
 import type {Ledger} from "./ledger";
 import { NamingModelError } from "./model";
 
@@ -91,9 +91,7 @@ export async function runNaming(ctx:RunContext) {
     const market=await research.market(scope);
     await current();
     await event("research",market);
-    const analogues=market.queries.filter(q=>q.purpose==="analogue"&&q.results.length);
-    if(market.status!=="completed"||!market.competitors.length||analogues.length<2||
-      new Set(analogues.flatMap(q=>q.results.map(r=>r.url))).size<2)return stop("research_incomplete");
+    if(!studyVerified(market))return stop("research_incomplete");
     const seen:string[]=[...(brief.prior??[])],finished:{screen:Screen;score:Score}[]=[];
     const named=ownerRivals(brief.hard.filter(s=>s.field==="competitors").map(s=>s.quote));
     for(let round=0;round<=(ctx.refill?caps.refills:0);round++){
@@ -136,7 +134,7 @@ export async function runNaming(ctx:RunContext) {
     }
     if(finished.length<caps.collection)return stop("insufficient_survivors");
     // Brand-fit ranking so Collection 1 holds names that already belong to
-    // this offer. Mean remains the pass floor.
+    // this offer. Mean remains the overall pass floor, with a category-fit floor.
     finished.sort((a,b)=>compareScores(a.score,b.score));
     const selected=finished.slice(0,Math.min(caps.shown,Math.floor(finished.length/caps.collection)*caps.collection));
     const collections:(ReturnType<typeof cards>[number]&{critic:Score})[][]=[];

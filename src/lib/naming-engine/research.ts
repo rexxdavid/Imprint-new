@@ -11,7 +11,7 @@ export type ResearchScope = {
 type Status = "completed" | "failed" | "unavailable";
 type Hit = {url:string; title:string; description:string};
 export type Source = Hit & {checkedAt:string};
-type Purpose = "category"|"market"|"analogue"|"name-category"|"name-market"|"name-brand"|"meaning";
+type Purpose = "category"|"market"|"analogue"|"cultural"|"name-category"|"name-market"|"name-brand"|"meaning";
 type SearchResult = {status:Status;results:Hit[];zeroResults?:"exa_receipt";error?:string};
 export type Query = {purpose:Purpose; query:string; status:Status; checkedAt:string; results:Source[];zeroResults?:"exa_receipt";error?:string};
 export type MarketStudy = {
@@ -26,7 +26,7 @@ export type Screen = {
 };
 export type Search = (query:string, signal:AbortSignal)=>Promise<SearchResult>;
 export type Rdap = (domain:string, signal:AbortSignal)=>Promise<Registration>;
-type StudyPurpose=Extract<Purpose,"category"|"market"|"analogue">;
+type StudyPurpose=Extract<Purpose,"category"|"market"|"analogue"|"cultural">;
 type StudyAccess={readonly purpose:StudyPurpose};
 // A public study is a capability issued here, never a browser-supplied flag.
 // Bind a write to the sanitized successful search, not just a query hash.
@@ -339,8 +339,8 @@ const sectors=[
   "education","toys","healthcare","hotels","hospitality","property","construction","architecture","interiors",
   "marketing","software","productivity","technology","telecom","energy","automotive","furniture","design",
 ];
-function marketQueries(scope:ResearchScope):[Purpose,string][] {
-  const {subcategory,market,price,job}=scope;
+function analogueSectors(scope:ResearchScope) {
+  const {subcategory,job}=scope;
   const exclude=subcategory+" "+(scope.industry??"");
   const nearby=/\b(comfort|calm|trust|reassurance|care|reliable)\b/i.test(job) ? ["hospitality","skincare","banking"] :
     /\b(status|style|pride|luxury|confidence)\b/i.test(job) ? ["fashion","hotels","automotive"] :
@@ -348,10 +348,63 @@ function marketQueries(scope:ResearchScope):[Purpose,string][] {
     /\b(?:coffee|tea|cocoa|espresso|caf[ée]|bakery|bread|chocolate|snack|drink|beverage|food|meal|restaurant)\b/i.test(exclude)?["hospitality","retail","travel"]:
     ["hospitality","retail","education"];
   const subject=normal(exclude).replace(/ /g,"");
-  const analogues=[...new Set([...nearby,...sectors])].filter(c=>!subject.includes(c.replace(/s$/,""))).slice(0,2);
+  return [...new Set([...nearby,...sectors])].filter(c=>!subject.includes(c.replace(/s$/,"")));
+}
+function marketQueries(scope:ResearchScope):[Purpose,string][] {
+  const {subcategory,market,price,job}=scope;
+  const analogues=analogueSectors(scope).slice(0,2);
   return [["category",subcategory+" "+market+" competing brands"],
     ["market",subcategory+" "+market+" "+price+" "+job+" products companies"],
-    ...analogues.map((c):[Purpose,string]=>["analogue",c+" "+price+" "+job+" brands name origin"])];
+    ...analogues.map((c):[Purpose,string]=>["analogue",c+" "+price+" "+job+" brand identity case study"])];
+}
+function fallbackQueries(scope:ResearchScope):[Purpose,string][] {
+  const {subcategory,market,price,job}=scope;
+  const extra=analogueSectors(scope).slice(2,4);
+  return [["category",subcategory+" "+market+" brands"],
+    ["market",subcategory+" "+market+" companies"],
+    ...extra.map((c):[Purpose,string]=>["analogue",c+" "+price+" brand design cultural reference"]),
+    ["analogue",analogueSectors(scope)[0]+" "+job+" brand identity case study"]];
+}
+const nigerianLanguages=["Yoruba","Igbo","Hausa"];
+function marketLanguages(market:string,language?:string) {
+  const confirmed=publicLanguage(language);
+  if(confirmed)return [confirmed];
+  const place=normal(market);
+  if(/\b(?:nigeria|lagos|ibadan|ilorin|abuja|kano|enugu|kaduna|phc|port harcourt)\b/.test(place))
+    return nigerianLanguages;
+  if(/\b(?:ghana|accra|kumasi)\b/.test(place))return ["Akan","Ga"];
+  if(/\b(?:kenya|nairobi)\b/.test(place))return ["Swahili"];
+  return [];
+}
+export function culturalQueryPlan(scope:ResearchScope,language=scope.language):[Purpose,string][] {
+  if(!language||(!isPreferenceLanguage(language)&&!publicLanguage(language)))return [];
+  const langs=marketLanguages(scope.market,language);
+  const queries:[Purpose,string][]=langs.slice(0,3).map(lang=>["cultural",lang+" "+scope.market+" naming heritage"]);
+  queries.push(["cultural",scope.market+" cultural design heritage"]);
+  queries.push(["cultural",scope.subcategory+" "+scope.market+" cultural brand names"]);
+  if(!langs.length)queries.push(["cultural",scope.market+" indigenous language expressions"]);
+  return queries;
+}
+function culturalFallbacks(scope:ResearchScope):[Purpose,string][] {
+  return [["cultural",scope.market+" design heritage brands"],
+    ["cultural",scope.subcategory+" "+scope.market+" heritage brands"]];
+}
+export function isLowSignalSource(hit:{url:string;title:string;description:string}) {
+  const host=hostOf(hit.url),blob=hit.title+" "+hit.description;
+  if(/(?:^|\.)(?:aarp|nerdwallet|investopedia|fool|bankrate|kiplinger|buzzfeed|ranker)\./i.test(host))
+    return true;
+  if(/^(?:\d+[\).\s]|top\s+\d+\b|best\s+\d+\b)/i.test(hit.title.trim()))return true;
+  if(/\b(?:\d+\s+(?:iconic|best|top|coolest|amazing)|with cooler perks|got their names|you need to know|personal[- ]finance|retirement planning|credit score)\b/i.test(blob))
+    return true;
+  if(/\b(?:listicle|roundup of|clickbait)\b/i.test(blob))return true;
+  return false;
+}
+export function studyVerified(study:MarketStudy) {
+  const analogues=study.queries.filter(q=>q.purpose==="analogue"&&q.results.length);
+  const cultural=study.queries.filter(q=>q.purpose==="cultural");
+  if(cultural.length&&!cultural.some(q=>q.status==="completed"))return false;
+  return study.status==="completed"&&study.competitors.length>0&&analogues.length>=2&&
+    new Set(analogues.flatMap(q=>q.results.map(r=>r.url))).size>=2;
 }
 function combined(queries:Query[]):Status {
   return queries.some(x=>x.status==="failed")?"failed":
@@ -373,8 +426,13 @@ function leads(hit:Source){
 function assessMarket(scope:ResearchScope,queries:Query[]):MarketStudy {
   // Distinct title leads are candidate competitors to investigate, never
   // certified market share. Snippets remain attached for independent review.
+  const cleaned=queries.map(q=>{
+    if(q.purpose!=="analogue"&&q.purpose!=="cultural")return q;
+    return {...q,results:q.results.filter(hit=>!isLowSignalSource(hit))};
+  });
+  queries=cleaned;
   const references=[...new Map(queries.flatMap(q=>q.results).map(r=>[r.url,r])).values()];
-  const proposals=queries.filter(q=>q.purpose!=="analogue").flatMap(q=>q.results)
+  const proposals=queries.filter(q=>q.purpose==="category"||q.purpose==="market").flatMap(q=>q.results)
     .flatMap(leads)
     .filter(s=>s.length>=2 && s.length<=48 && s.split(" ").length<=5 &&
       !/^(?:\d|top\b|best\b|home\b|official\b)|\b(companies|brands|competitors|directory|review|list|guide|ranking)\b/i.test(s) &&
@@ -387,7 +445,8 @@ function assessMarket(scope:ResearchScope,queries:Query[]):MarketStudy {
     for(const motif of [key.slice(0,3)+"…","…"+key.slice(-3)])counts.set(motif,(counts.get(motif)??0)+1);
   }
   const crowded=[...counts].filter(([,n])=>n>=2).map(([motif])=>motif);
-  return {status:combined(queries),queries,competitors,crowded,references};
+  const core=queries.filter(q=>q.purpose==="category"||q.purpose==="market"||q.purpose==="analogue");
+  return {status:combined(core.length?core:queries),queries,competitors,crowded,references};
 }
 // A lexical entry is evidence for the critic. It is neither a business use
 // nor proof of translation or cultural fit. Require an explicit definition,
@@ -529,7 +588,7 @@ export function createResearch(options:Options={}) {
   async function lookup([purpose,query]:[Purpose,string]):Promise<Query>{
     signal.throwIfAborted();
     const key=createHash("sha256").update("imprint-public-study-v1\n"+purpose+"\n"+query).digest("hex");
-    const reusable=cache&&(purpose==="category"||purpose==="market"||purpose==="analogue");
+    const reusable=cache&&(purpose==="category"||purpose==="market"||purpose==="analogue"||purpose==="cultural");
     const answer=(status:Status,hits:Hit[]=[],checkedAt=stamp(),error?:string):Query=>({purpose,query,status,checkedAt,
       results:hits.map(r=>({...r,checkedAt})),...(error?{error}:{})});
     if(reusable) {
@@ -566,10 +625,29 @@ export function createResearch(options:Options={}) {
     }catch{signal.throwIfAborted();return answer("failed",[],stamp(),"search_failed");}
   }
   async function market(input:ResearchScope){
+    const rawLanguage=typeof input.language==="string"?input.language.trim().normalize("NFC"):undefined;
     const scope=scopeFor(input);
-    const queries=await limited(marketQueries(scope),2,lookup);
+    const seen=new Set<string>();
+    const run=async(plan:[Purpose,string][])=>{
+      const fresh=plan.filter(([,query])=>{
+        if(seen.has(query))return false;
+        seen.add(query);
+        return true;
+      });
+      return limited(fresh,2,lookup);
+    };
+    const queries=await run(marketQueries(scope));
+    const cultural=culturalQueryPlan({...scope,language:rawLanguage},rawLanguage);
+    if(cultural.length)queries.push(...await run(cultural));
     signal.throwIfAborted();
-    return assessMarket(scope,queries);
+    let study=assessMarket(scope,queries);
+    if(!studyVerified(study)){
+      queries.push(...await run(fallbackQueries(scope)));
+      if(cultural.length)queries.push(...await run(culturalFallbacks(scope)));
+      signal.throwIfAborted();
+      study=assessMarket(scope,queries);
+    }
+    return study;
   }
   async function domainCheck(domain:string):Promise<DomainCheck>{
     signal.throwIfAborted();

@@ -10,7 +10,8 @@ const stamp=new Date().toISOString();
 const value=JSON.stringify({checkedAt:stamp,results:[hit]});
 const key="b".repeat(64);
 const scopeForStudy={subcategory:"packaged snacks",market:"Lagos",price:"affordable",job:"comfort"};
-const sampleSearch:Search=async()=>({status:"completed",results:[hit]});
+let sampleSeq=0;
+const sampleSearch:Search=async()=>({status:"completed",results:[{...hit,url:hit.url+"/n"+(++sampleSeq).toString(36).replace(/\d/g,d=>"abcdefghij"[Number(d)])}]});
 
 test("Ledger validates feedback, IDs and public cache envelopes before storage and ignores unknown lessons",async()=>{
   const disabled:LedgerDb={
