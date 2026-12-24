@@ -118,5 +118,17 @@ test("Decline incomplete collections, mismatched critics, unresolved screens and
   const failed=ready();
   failed.collections[0][0].screen.status="unavailable";
   assert.throws(()=>render(failed),/incomplete_review/);
+  const review=ready();
+  review.collections[0][0].screen.conflict="adjacent";
+  review.collections[0][0].screen.meaning="needs_review";
+  const reviewed=render(review).ideas[0];
+  assert.match(reviewed.screening!.join(" "),/nearby commercial use/i);
+  assert.match(reviewed.screening!.join(" "),/human check/i);
+  const blocked=ready();
+  blocked.collections[0][0].screen.conflict="same_category";
+  assert.throws(()=>render(blocked),/incomplete_review/);
+  const harmful=ready();
+  harmful.collections[0][0].screen.meaning="harmful";
+  assert.throws(()=>render(harmful),/incomplete_review/);
   assert.throws(()=>present("run",brief(),ready(),market,{...pool,analogues:[{source:0,interpretation:"Invalid"}]}),/ungrounded_analogue/);
 });
