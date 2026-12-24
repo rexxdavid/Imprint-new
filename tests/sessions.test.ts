@@ -115,3 +115,28 @@ test("V151 preserves historical answers and exports unique session identifiers",
   assert.equal(revisions[0].raw_transcript,"An original spoken answer.");
   assert.match(revisions.at(-1)!.answer,/corrected/);
 });
+
+test("completed review persists exact edited text and exports it without changing raw answers", async () => {
+  const {getReview,saveReview,exportForToken} = await import("../src/lib/sessions");
+  const c=await createSession({name:"Synthetic review fixture",email:"",mode:"write"});
+  assert.ok(c?.view); const id=c.view.id, token=c.token;
+  await saveStatus(token,{startingFromScratch:true},true);
+  // Seed only a synthetic, completed discovery fixture in the isolated test database.
+  for (let q=1;q<=20;q++) await sql("insert into answers(id,session_id,question_id,sub_key,answer,source) values($1,$2,$3,$4,$5,$6)",[`${id}-${q}`,id,q,"",`This is a sufficiently detailed fictional answer for question ${q}.`,"typed"]);
+  await sql("update sessions set creative_freedom=$2,phase='review' where id=$1",[id,"Surprise me"]);
+  const review=await getReview(token);assert.ok(review);
+  const first=review.items[0];assert.ok(first);
+  const corrected="Corrected wording for synthetic fixture.\nAge range 25–40.";
+  const items=review.items.map(item=>item.key===first.key?{...item,reviewed:corrected,status:"confirmed" as const}:item);
+  const saved=await saveReview(token,{evidenceHash:review.evidenceHash,items});assert.ok(saved);
+  const reloaded=await getReview(token);assert.ok(reloaded);
+  assert.equal(reloaded.items[0].reviewed,corrected);assert.equal(reloaded.items[0].original,first.original);assert.equal(reloaded.items[0].status,"confirmed");
+  const exported=await exportForToken(token);assert.ok(exported);
+  const draft=exported.record.review_draft as typeof reloaded;
+  assert.equal(draft.items[0].reviewed,corrected);
+  assert.equal((exported.record.raw_answers as {answer:string}[])[0].answer,first.original);
+  assert.ok(exported.text.includes(corrected));assert.ok(exported.text.includes(first.original));
+  assert.equal(await saveReview(token,{evidenceHash:"stale",items}),null);
+  assert.equal(await saveReview(token,{evidenceHash:review.evidenceHash,items:items.slice(1)}),null);
+  assert.equal((await getReview(token))?.items[0].reviewed,corrected);
+});

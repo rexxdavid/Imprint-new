@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "tsx --test tests/voices.test.ts && next build && node scripts/migrate.mjs",
+    "build": "tsx --test tests/voices.test.ts && next build",
+    "db:migrate": "node scripts/migrate.mjs",
     "start": "next start",
     "test": "env -u DATABASE_URL -u CURSOR_APP_ID NODE_ENV=production tsx --test tests/*.test.ts"
   },
