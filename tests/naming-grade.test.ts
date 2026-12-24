@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {grade} from "../src/lib/naming-engine/editor";
+import {brandFitScore,compareScores,director,generator,grade,writer} from "../src/lib/naming-engine/editor";
+import {fromReport} from "../src/lib/naming-engine/brief";
+import {fixture} from "./naming-fixtures";
+import type {MarketStudy} from "../src/lib/naming-engine/research";
 import type {Screen} from "../src/lib/naming-engine/research";
 
 function screen(name:string):Screen {
@@ -35,4 +38,44 @@ test("A high average with one low axis still passes when the mean is at least 5"
   const [row]=grade({reviews:[review("Amber",[10,10,6,10,10])]},[screen("Amber")]);
   assert.equal(row.mean,9.2);
   assert.equal(row.pass,true);
+});
+
+test("Brand-fit ranking keeps a low no-explanation name behind a real brand-matched name",()=>{
+  const invented=grade({reviews:[review("Nimoru",[4,8,8,8,8])]},[screen("Nimoru")])[0];
+  const matched=grade({reviews:[review("Desk Kettle",[7,6,6,7,6])]},[screen("Desk Kettle")])[0];
+  assert.equal(invented.pass,true);
+  assert.equal(matched.pass,true);
+  assert.ok(invented.mean>matched.mean);
+  assert.ok(brandFitScore(matched)>brandFitScore(invented));
+  assert.ok(compareScores(matched,invented)<0);
+});
+
+test("Generator, director and writer prompts keep real-name, screening and story guardrails",()=>{
+  const {report,choices}=fixture();
+  const brief=fromReport(report,choices,1);
+  const market:MarketStudy={status:"completed",queries:[
+    {purpose:"analogue",query:"hospitality",status:"completed",checkedAt:"2026-01-01T00:00:00Z",
+      results:[{url:"https://example.com/a",title:"A",description:"A",checkedAt:"2026-01-01T00:00:00Z"}]},
+    {purpose:"analogue",query:"apparel",status:"completed",checkedAt:"2026-01-01T00:00:00Z",
+      results:[{url:"https://example.com/b",title:"B",description:"B",checkedAt:"2026-01-01T00:00:00Z"}]},
+  ],competitors:["Rival"],crowded:[],references:[
+    {url:"https://example.com/a",title:"A",description:"A",checkedAt:"2026-01-01T00:00:00Z"},
+    {url:"https://example.com/b",title:"B",description:"B",checkedAt:"2026-01-01T00:00:00Z"},
+  ]};
+  const generated=generator(brief,market,[],[]);
+  assert.match(generated.system,/16–20 total/);
+  assert.match(generated.system,/syllable-salad/);
+  assert.match(generated.system,/moodboard/);
+  assert.match(generated.system,/Yoruba or Pidgin/);
+  assert.match(generated.system,/everyday idioms/);
+  assert.equal((generated.data as {coinedAllowed:boolean}).coinedAllowed,false);
+  const judged=director(brief,market,[screen("Desk Kettle")]);
+  assert.match(judged.system,/wrong industry/);
+  assert.match(judged.system,/noExplanation/);
+  assert.match(judged.system,/1–4/);
+  const written=writer(brief,[screen("Desk Kettle")]);
+  assert.match(written.system,/vivid real-life scene/);
+  assert.match(written.system,/commercial or channel reason/);
+  assert.match(written.system,/punchy memorable line/);
+  assert.match(written.system,/honest practical check/);
 });

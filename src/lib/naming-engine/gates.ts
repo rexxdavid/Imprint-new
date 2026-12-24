@@ -4,6 +4,7 @@ import { studyNames } from "./studies";
 export type GateOptions = {
   competitors:string[]; history:string[];
   language?:string; marksRequired?:boolean; lockedSpellings?:string[]; avoid?:string[];
+  offer?:string; allowInvented?:boolean;
 };
 export type GateResult = {name:string; reasons:string[]; warnings:string[]};
 
@@ -88,6 +89,38 @@ export function isGenericName(name:string) {
   return !tokens||/^(the )?(best|top|pro|global|digital)\b/.test(tokens)||
     tokens.split(" ").some(s=>filler.has(s))||
     /^(?:nexa|lumina|nexus|nova|synergi|synergy|quantum|smart|apex)(?:ai|pay|ify|tech|hub|labs?|bot|flow|app|genius)$/.test(identity(name));
+}
+
+// Ordinary English words that share the invented CVCVCV shape. Keep this
+// list small: it only stops false gates, never supplies names.
+const realCvWords=new Set([
+  "banana","camera","cinema","tomato","potato","kimono","bikini","safari","salami",
+  "wasabi","karate","pagoda","sonata","panini","casino","melody",
+]);
+// Empty invented salad: alternating consonant-vowel tokens with no English
+// hook. Real compounds, surnames and dictionary words stay eligible.
+export function isEmptyCoinage(name:string) {
+  const tokens=words(name).split(" ").filter(Boolean);
+  if(tokens.length!==1)return false;
+  const key=identity(name);
+  if(!/^[a-z]{6,8}$/.test(key)||realCvWords.has(key))return false;
+  if(/^[bcdfghjklmnpqrstvwxyz][aeiou][bcdfghjklmnpqrstvwxyz][aeiou][bcdfghjklmnpqrstvwxyz][aeiou]$/.test(key))
+    return true;
+  return /(?:umi|umee|elo|avi|oru|avo|ivi)$/.test(key);
+}
+
+const moodboard=new Set([
+  "linen","cotton","chambray","satin","porcelain","enamel","cashmere","velvet",
+  "chiffon","organza","tulle","ceramic",
+]);
+function allowsMaterialOffer(offer:string) {
+  return /\b(?:fashion|apparel|clothing|textile|fabric|linen|cotton|wear|beauty|skincare|cosmetic|fragrance|interior|furniture|ceramic|porcelain|homeware|decor|architecture|architect)\b/i.test(offer);
+}
+// Decor, textile and glaze vocabulary is filler unless the offer is actually
+// in that category. Category-true material names remain available.
+export function isOffCategoryFiller(name:string,offer="") {
+  if(allowsMaterialOffer(offer))return false;
+  return words(name).split(" ").some(token=>moodboard.has(token));
 }
 
 function campaign(name:string) {
@@ -201,6 +234,8 @@ export function gateNames(names:string[],opts:GateOptions):GateResult[] {
       return {name,reasons,warnings};
     }
     if(isGenericName(name))fail("generic");
+    if(!opts.allowInvented&&isEmptyCoinage(name))fail("empty_coinage");
+    if(isOffCategoryFiller(name,opts.offer??""))fail("off_category_filler");
     if(campaign(name))fail("campaign_phrase");
     if(studies.has(item.key)||appearedInExperiments(item.key))fail("research_reuse");
     if(avoids.some(word=>(" "+words(name)+" ").includes(" "+word+" ")||item.key===identity(word)))fail("owner_exclusion");

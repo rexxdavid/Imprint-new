@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {gateNames,identity,isGenericName,near,ownerRivals,sound} from "../src/lib/naming-engine/gates";
+import {gateNames,identity,isEmptyCoinage,isGenericName,isOffCategoryFiller,near,ownerRivals,sound} from "../src/lib/naming-engine/gates";
 import {failureLessons,lessonsFor,selectTechniques,techniques,validTerritories} from "../src/lib/naming-engine/techniques";
 
 const base={history:[],competitors:[]};
@@ -97,6 +97,21 @@ test("All 45 working techniques keep their handover numbering and require permis
   assert.ok(!validTerritories(["t29","t35","bad","t36"],true));
   assert.ok(!validTerritories(["t29","t29","t30","t31"],true));
   assert.ok(!validTerritories(["t29","t30","t31"],true));
+});
+
+test("Reject empty invented coinages and off-category moodboard filler unless the brief allows them",()=>{
+  for(const name of ["Nimoru","Tavumi","Mavelo","Velumee","Nolavi"])
+    assert.ok(isEmptyCoinage(name),name);
+  for(const name of ["Redial","Daydot","Camera","Sevenish","Same Again","Banana"])
+    assert.ok(!isEmptyCoinage(name),name);
+  assert.ok(gateNames(["Nimoru"],base)[0].reasons.includes("empty_coinage"));
+  assert.ok(!gateNames(["Nimoru"],{...base,allowInvented:true})[0].reasons.includes("empty_coinage"));
+  assert.ok(isOffCategoryFiller("Linen Hour","instant coffee sachets"));
+  assert.ok(isOffCategoryFiller("Cotton Fold","SME fintech"));
+  assert.ok(!isOffCategoryFiller("Linen Hour","linen apparel"));
+  assert.ok(gateNames(["Linen Hour"],{...base,offer:"packaged snacks"})[0].reasons.includes("off_category_filler"));
+  assert.ok(!gateNames(["Linen Hour"],{...base,offer:"linen apparel"})[0].reasons.includes("off_category_filler"));
+  assert.ok(!gateNames(["Desk Kettle","Same Again"],{...base,offer:"instant coffee"})[0].reasons.length);
 });
 
 test("Ban generic AI filler and slogans without discarding words just for their ending",()=>{

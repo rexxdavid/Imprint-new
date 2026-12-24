@@ -190,7 +190,15 @@ test("Completed non-category hits stay unrelated, coffee-table compounds are not
   assert.equal(coffeeShop.conflict,"same_category");
   const quiet=await screen("Quiet Win",[],[site("Quiet Win synonyms","Quiet Win appears on a synonym list of everyday phrases")]);
   assert.equal(quiet.meaning,"no_obvious_match");
-  const concerning=await screen("Quiet Win",[],[site("Quiet Win","Quiet Win can mean a private victory")]);
+  const idiom=await screen("Quiet Win",[],[site("Quiet Win","Quiet Win can mean a private victory")]);
+  assert.equal(idiom.meaning,"no_obvious_match");
+  const song=await screen("All Settled",[],[site("All Settled lyrics","All Settled song lyrics and a blog post about the phrase")]);
+  assert.equal(song.meaning,"no_obvious_match");
+  const editorial=await screen("Desk Kettle",[site("Desk Kettle essay","A quiet essay about a Desk Kettle and morning coffee")]);
+  assert.equal(editorial.conflict,"unrelated");
+  const rival=await screen("Desk Kettle",[site("Desk Kettle Coffee","Desk Kettle coffee shop and takeaway brand")]);
+  assert.equal(rival.conflict,"same_category");
+  const concerning=await screen("Quiet Win",[],[site("Quiet Win","Quiet Win has an offensive slang meaning")]);
   assert.equal(concerning.meaning,"needs_review");
   const cultural=createResearch({search:async q=>({status:"completed",results:q.includes("slang")?
     [site("Quiet Win","Quiet Win appears on a synonym list")]:[]})});
@@ -233,8 +241,9 @@ test("Clear dictionary definitions reach the critic with their sources. Ambiguit
   assert.equal((await review([tree],"Yorùbá")).meaning,"needs_review");
   assert.equal((await review([tree,site("Dictionary","Cedar in context","second")])).meaning,"definition_found");
   assert.equal((await review([tree,site("Dictionary","Cedar is an official brand.","second")])).meaning,"definition_found");
+  assert.equal((await review([tree,site("Dictionary","Cedar can mean a tree.","second")])).meaning,"definition_found");
   for(const snippet of [
-    "Cedar can mean a tree.","Cedar means an offensive insult.",
+    "Cedar means an offensive insult.",
     "Cedar means a type of wood in slang.",
   ]){
     const hit=site("Dictionary",snippet,"second");

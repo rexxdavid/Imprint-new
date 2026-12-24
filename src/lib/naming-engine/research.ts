@@ -267,7 +267,10 @@ function assessMarket(scope:ResearchScope,queries:Query[]):MarketStudy {
 // A lexical entry is evidence for the critic. It is neither a business use
 // nor proof of translation or cultural fit. Require an explicit definition,
 // keep the source, and withhold ambiguous entries and marked usage.
-const concerning=/\b(?:slang|taboo|slur|obscene|vulgar|offensive|derogatory|pejorative|insult\w*|demeaning|disparaging|profane|profanity|offend\w*|rude|curse|abuse|abusive|racist|sexist|sexual|porn\w*|violence|violent|hateful|hate|kill\w*|death|dead|disease|poison\w*|drug\w*|scam\w*|fraud\w*|idiot|fool\w*|stupid|negative|controversial|informal|also means?|another meaning|multiple meanings|depending on|can mean|may mean)\b/i;
+// Ordinary dictionary glosses, songs and idiom pages are not enough. Hold a
+// name only when a snippet shows a genuine negative, offensive, vulgar,
+// embarrassing or confusing double meaning in the target market.
+const concerning=/\b(?:slang|taboo|slur|obscene|vulgar|offensive|derogatory|pejorative|insult\w*|demeaning|disparaging|profane|profanity|offend\w*|rude|curse|abuse|abusive|racist|sexist|sexual|porn\w*|violence|violent|hateful|hate|kill\w*|death|dead|disease|poison\w*|drug\w*|scam\w*|fraud\w*|idiot|fool\w*|stupid|embarrass\w*|double entendre|vulgar meaning|offensive meaning|negative meaning|negative connotation)\b/i;
 function definition(scope:ResearchScope,name:string,hit:Hit){
   const full=hit.title+" "+hit.description;
   if(concerning.test(normal(full))||/\b(?:ltd|inc|llc|trademark|brand|company|shop|store|official|limited)\b/i.test(full))
@@ -313,6 +316,12 @@ function mentionsCategory(context:string,scope:ResearchScope,words:string[]){
   const cleaned=withoutCompounds(context,scope.subcategory);
   return phrase(cleaned,scope.subcategory)||(words.length>0&&words.every(w=>phrase(cleaned,w)));
 }
+const commercial=/\b(?:brand|brands|company|companies|shop|shops|store|stores|cafe|cafes|restaurant|restaurants|bakery|bakeries|product|products|ltd|limited|llc|inc|official|menu|founded|startup|kiosk|kiosks|outlet|outlets|foods|kitchen|roaster|roasters|sold|selling|sells)\b/i;
+// Co-occurrence of a name and a category word is not a competing brand.
+// same_category needs a commercial or product use in this category.
+function competingUse(text:string){
+  return commercial.test(text);
+}
 function checkConflict(scope:ResearchScope,name:string,checks:Query[]):Screen["conflict"] {
   const words=normal(scope.subcategory).split(" ").filter(w=>w.length>2 &&
     !["the","and","for","business","company","service","product","brands"].includes(w));
@@ -322,10 +331,10 @@ function checkConflict(scope:ResearchScope,name:string,checks:Query[]):Screen["c
     const text=hit.title+" "+hit.description;
     if(!phrase(text,name))continue;
     const context=(" "+normal(text)+" ").replaceAll(" "+normal(name)+" "," ");
-    if(mentionsCategory(context,scope,words))return "same_category";
+    if(mentionsCategory(context,scope,words)&&competingUse(text))return "same_category";
     if(definition(scope,name,hit))continue;
     const cleaned=withoutCompounds(context,scope.subcategory);
-    if([...broad,...words].some(w=>phrase(cleaned,w))) adjacent=true;
+    if(competingUse(text)&&[...broad,...words].some(w=>phrase(cleaned,w))) adjacent=true;
     if(q.purpose!=="meaning")match=true;
   }
   // Incomplete search stays unknown. Completed non-category hits are unrelated

@@ -38,20 +38,39 @@ function blindBrief(brief:NamingBrief) {
 }
 const publicEvidence=(study:MarketStudy)=>study.queries.map(q=>({purpose:q.purpose,query:q.query,
   results:q.results.map(r=>({title:r.title.slice(0,92),observation:r.description.slice(0,170),source:study.references.findIndex(e=>e.url===r.url)}))}));
+function briefText(brief:NamingBrief) {
+  return [brief.notes,brief.businessModel,brief.publicScope.subcategory,brief.publicScope.job,
+    ...(brief.feedback??[]),...brief.avoid,...brief.hard.map(e=>e.quote),...brief.soft.map(e=>e.quote)]
+    .filter(Boolean).join(" ");
+}
+export function wantsCoinedNames(brief:NamingBrief) {
+  if(brief.avoid.some(term=>/invented|coined|made[- ]up/i.test(term)))return false;
+  return /\b(?:invented(?: word| name)?|coined(?: word| name)?|made[- ]up (?:word|name)|abstract coinage)\b/i.test(briefText(brief));
+}
+export function founderNamedInBrief(brief:NamingBrief) {
+  return [...brief.hard,...brief.soft].some(e=>e.field==="founder"||e.field==="roots");
+}
 export function generator(brief:NamingBrief,market:MarketStudy,lessons:Lesson[],skip:string[]):Job {
   const cultural=!!brief.publicScope.language;
+  const coined=wantsCoinedNames(brief);
+  const founder=founderNamedInBrief(brief);
   const routes=selectTechniques(brief.publicScope.subcategory+" "+brief.businessModel,cultural);
   const data=publicEvidence(market);
   const sourceIds=[...new Set(data.filter(q=>q.purpose==="analogue").flatMap(q=>q.results.map(r=>r.source)))];
   return {role:"generator",system:[common,
     "You are IMPRINT's naming strategist. Choose 4–6 distinct techniques suited to the business model. The first style has priority. Surprise means creative distance within the brief. No default slang.",
     "Identify a crowded convention and an opening for actual buyers at this price. Interpret two distinct outside-industry sources using two different integer IDs in analogueSourceIds. Translate their emotional job into original ideas. Never copy a brand or claim historical origins.",
+    "Build real, memorable names from this Brand DNA: everyday idioms and customer speech, buying or repeat-order moments, lived daily rituals and timing, concrete objects or metaphors from the customer's world, crisp real-word compounds, and lived place or city touchpoints that fit naturally.",
+    coined?"The brief asks for an invented or coined word. A coined name still needs a clear spoken hook and must not be empty vowel-consonant salad.":"Do not invent empty syllable-salad or random vowel-consonant coinages. Every name must be a real word, a crisp everyday phrase, or a readable compound a customer can say once and remember.",
+    "Do not use generic aesthetic, moodboard, decor, textile or skincare filler unless this business is actually in that category. A name must belong to this offer, buyer and buying moment.",
     "Use any approved notes and actual ratings as taste guidance. Never repeat a prior suggestion, repackage a refusal or invent a reason for a score. Prefer distinctive expressions that will survive market, language and soundalike checks. Choose names that stand on their own before their story is revealed. Use brief hooks, under 100 characters.",
-    cultural?"Use only the confirmed naming language. Preserve required marks.":"Do not infer language, founder story or culture from location.",
+    founder?"A founder or personal name is in the brief. Personal or surname plays are allowed only when they fit that volunteered name.":"Do not invent a founder name or personal backstory.",
+    cultural?"Use only the confirmed naming language. Preserve required marks. A local reference must be a lived cultural or place touchpoint, never a translated dictionary noun forced in for colour.":"Do not infer language, founder story or culture from location. Never force local, cultural, Yoruba or Pidgin dictionary words. A lived place name is allowed only when it fits the brief naturally.",
     'Return {"opening":"...","analogues":[{"source":'+sourceIds[0]+',"interpretation":"..."}],"buckets":[{"id":"'+routes[0].id+'","candidates":[{"name":"...","hook":"..."}]}]}. Supply two distinct analogue entries. Opening under 300 characters and each interpretation under 240. Aim for five buckets of four names, 16–20 total. Strongest first per bucket. No stories, slogans, lookalikes, repeats or suffix rotations. Use only letters, spaces, numbers, apostrophes, ampersands or hyphens in names.'
   ].join("\n"),data:{brief:{...blindBrief(brief),notes:brief.notes,feedback:brief.feedback},market:data,analogueSourceIds:sourceIds,
     crowded:market.crowded,competitorLeads:market.competitors,traps:lessons,techniques:techniques.filter(t=>cultural||!t.requiresCulture).map(({id,label})=>({id,label})),
-    recommended:routes.map(t=>t.id),exclude:[...new Set([...(brief.prior??[]),...skip])]}};
+    recommended:routes.map(t=>t.id),exclude:[...new Set([...(brief.prior??[]),...skip])],
+    coinedAllowed:coined,founderNamed:founder}};
 }
 export function pool(value:unknown,brief:NamingBrief,market:MarketStudy) {
   const raw=obj(value),buckets=list(raw.buckets).map(obj),ids=buckets.map(b=>field(b.id,4));
@@ -83,8 +102,20 @@ export function director(brief:NamingBrief,study:MarketStudy,rows:Screen[]):Job 
   return {role:"director",system:[common,
     "You are an independent naming director. Judge every supplied exact name without a story. Do not improve, respell or add a name.",
     "Score 1–10 in order. No-explanation test, everyday conversation and spoken order in this customer’s channel, competitive environment and category distinctiveness, brand application at real scale, creative extensibility. Check awkward sounds and unwanted meanings. 5 ordinary, 7 strong, 9 exceptional.",
+    "A name that sounds like the wrong industry, or an empty invented word with no clear brand hook, must score 1–4 on noExplanation. Do not award high application or extension scores just because a blank or off-category name is unused. Brand fit comes before novelty.",
     'Return {"reviews":[{"name":"...","scores":[1,2,3,4,5],"read":"First impression","sentence":"Real customer sentence using exact name","tradeoff":"One concrete risk"}]}. Scores are five independent integers. For every supplied name copy its spelling, marks, punctuation and case verbatim into name and sentence. Keep each phrase under 130 characters.'
   ].join("\n"),data:{brief:blindBrief(brief),competitorLeads:study.competitors,tests,names:[...rows].sort((a,b)=>a.name.localeCompare(b.name)).map(evidence)}};
+}
+// Rank passing names by brand fit first. Mean remains the pass floor; a weak
+// no-explanation score cannot ride unused-name competition into Collection 1.
+type Ranked={name:string;mean:number;scores:number[]};
+export function brandFitScore(score:Ranked) {
+  const fit=score.scores[0]??0;
+  return score.mean+fit*0.15-(fit<6?1.25:0);
+}
+export function compareScores(a:Ranked,b:Ranked) {
+  const fitA=a.scores[0]>=6?1:0,fitB=b.scores[0]>=6?1:0;
+  return fitB-fitA||brandFitScore(b)-brandFitScore(a)||b.mean-a.mean||a.name.localeCompare(b.name);
 }
 export function grade(value:unknown,allowed:Screen[]):Score[]{
   const rows=list(obj(value).reviews).map(obj),expected=new Set(allowed.map(x=>x.name));
@@ -102,7 +133,8 @@ export function grade(value:unknown,allowed:Screen[]):Score[]{
 }
 export function writer(brief:NamingBrief,rows:Screen[]):Job{
   return {role:"writer",system:[common,
-    "Write one original client card for each finalist. Distinguish imaginative associations from literal meanings. No inferred founder history, made-up translations or historical origin claims. Use an imagined scene and speak to a real buyer. Preserve exact spelling, accents, punctuation and case in name and sentence. Keep the pronunciation and tagline under 80 characters each, the story under 400 and every other field under 180.",
+    "Write one original client card for each finalist. Distinguish imaginative associations from literal meanings. No inferred founder history, made-up translations or historical origin claims. Preserve exact spelling, accents, punctuation and case in name and sentence. Keep the pronunciation and tagline under 80 characters each, the story under 400 and every other field under 180.",
+    "Story: a vivid real-life scene with a specific buyer, place or moment. Why: a sharp commercial or channel reason this name helps the offer get chosen, remembered or reordered, never generic marketing fluff. Tagline: a punchy memorable line. Sentence: a natural customer sentence that uses the exact name. Risk: an honest practical check still worth doing.",
     'Return {"cards":[{"name":"exact name","pronunciation":"plain phonetics","origin":"creative route, never public history","meaning":"association","idea":"central idea","story":"imagined scene in 20–45 words","why":"link to brief","tagline":"short line","sentence":"everyday sentence with exact name","risk":"a real check needed"}]}.'
   ].join("\n"),data:{brief:blindBrief(brief),names:rows.map(evidence)}};
 }
