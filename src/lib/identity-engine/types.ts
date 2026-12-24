@@ -9,11 +9,31 @@ export const CONTEXT_VERSION = "shared-identity-context/v1" as const;
 export const VISUAL_DISCOVERY_VERSION = "visual-discovery/v1" as const;
 export const RESEARCH_DOSSIER_VERSION = "creative-research/v1" as const;
 export const GATE1_VERSION = "supervisor-gate1/v1" as const;
+export const GATE2_VERSION = "supervisor-gate2/v1" as const;
+export const CONCEPT_DEVELOPMENT_VERSION = "concept-development/v1" as const;
+export const EXPERIMENTATION_LOG_VERSION = "experimentation-log/v1" as const;
+export const RECONSTRUCTION_VERSION = "reconstruction/v1" as const;
+export const CALIBRATION_FIXTURE_VERSION = "calibration-fixture/v1" as const;
+export const BLIND_CRITIQUE_VERSION = "blind-critique/v1" as const;
 
 export type Provenance = "verified" | "supplied" | "interpreted";
 export type Confidence = "high" | "medium" | "low";
 export type Disposition = "keep" | "refine" | "replace" | "undecided" | "none";
 export type LogoStatus = "sketch" | "vector_draft" | "validated_vector" | "production_ready";
+export type Phase3AssetStatus = "sketch" | "reconstructed_draft" | "reviewed" | "production_ready" | "approved";
+export type ReconstructionTrack = "A" | "B" | "C" | "D";
+export type LogoApproach =
+  | "custom_wordmark"
+  | "lettermark"
+  | "monogram"
+  | "abstract_symbol"
+  | "emblem"
+  | "combination"
+  | "typographic_modification"
+  | "negative_space"
+  | "other";
+export type ConceptDisposition = "approved" | "unselected_alternative" | "rejected" | "exploring" | "eliminated";
+export type VerificationMark = "verified" | "unverified" | "unspecified" | "missing_original_artwork";
 export type NameSource = "naming_finalist" | "kept_existing_name" | "admin_entered";
 export type SourceFormat = "svg" | "pdf_vector" | "pdf_raster" | "png" | "jpg" | "webp" | "text";
 export type SourceIntegrity = "vector_source" | "raster_only" | "unknown";
@@ -510,7 +530,7 @@ export interface IdentityAssetRecord {
   kind: string;
   version: number;
   digest: string;
-  status: LogoStatus | "approved" | "rejected" | "needs_review";
+  status: LogoStatus | Phase3AssetStatus | "approved" | "rejected" | "needs_review";
   preserved: boolean;
 }
 
@@ -531,6 +551,11 @@ export interface IdentityState {
   visual_discovery?: VisualDiscoveryRecord;
   research?: CreativeResearchDossier;
   gate1?: SupervisorGate1Report;
+  gate2?: SupervisorGate2Report;
+  concepts?: LogoConcept[];
+  experimentation_log?: ExperimentationLog;
+  reconstruction?: ReconstructionResult;
+  calibration_refs?: VersionRef[];
   handoff?: StudioHandoffContract;
   assets: IdentityAssetRecord[];
   influence_traces: NameInfluenceTrace[];
@@ -581,4 +606,227 @@ export interface InterpretedNameFields {
   d12?: string[];
   conceptual_territories?: { id: string; territory: string; derived_from: string[]; why_rich: string }[];
   provenance?: Provenance;
+}
+
+export interface VectorModification {
+  id: string;
+  kind: "ligature" | "terminal_cut" | "ink_trap" | "optical_kerning" | "weight_adjust" | "width_adjust" | "slant" | "negative_space_boolean" | "counter_reshape" | "custom_glyph" | "baseline_shift" | "join_stroke" | "stack_align";
+  target: string;
+  params: Record<string, number | string>;
+  reason: string;
+}
+
+export interface GeometrySpec {
+  viewBox: string;
+  grid: number;
+  primitives: { kind: string; params: Record<string, number | string> }[];
+  symmetry?: "none" | "horizontal" | "vertical" | "rotational";
+  construction_notes: string[];
+}
+
+export interface LockupSpec {
+  layout: "horizontal" | "stacked";
+  clearspace_units: number;
+  clearspace_measure: "cap_height" | "x_height" | "mark_width";
+  symbol_to_wordmark_ratio: number;
+  optical_notes: string[];
+}
+
+export interface ReconstructionBlueprint {
+  track: ReconstructionTrack;
+  base_typeface?: { family: string; weight: number; licence: string; structural_match_reason: string; verification: VerificationMark };
+  planned_modifications?: VectorModification[];
+  geometry_spec?: GeometrySpec;
+  lockup?: LockupSpec;
+  curve_fitting?: { method: "deterministic_cubic_fit"; inspection_required: true; notes: string[] };
+  risks: string[];
+}
+
+export interface LogoConcept {
+  id: string;
+  name: string;
+  story: string;
+  territory_id: string;
+  territory: ExplorationTerritory;
+  approach: LogoApproach;
+  name_profile_links: string[];
+  dna_links: string[];
+  why_not_literal?: string;
+  reconstruction_track: ReconstructionTrack;
+  disposition: ConceptDisposition;
+}
+
+export interface SketchArtifact {
+  id: string;
+  concept_id: string;
+  status: "sketch";
+  origin: "image_model" | "vector_construction" | "uploaded_reference";
+  storage_ref: string;
+  prompt_digest?: string;
+  provider?: string;
+  model?: string;
+  ocr_spelling: { detected_text?: string; matches_name: boolean | "n/a" };
+  construction_blueprint?: ReconstructionBlueprint;
+  label: "sketch";
+}
+
+export interface ExperimentationRound {
+  round: number;
+  explored: string;
+  learned: string;
+  kept: string[];
+  dropped: { id: string; reason: string }[];
+}
+
+export interface ExperimentationLog {
+  schema: typeof EXPERIMENTATION_LOG_VERSION;
+  explorations: {
+    id: string;
+    concept_id: string;
+    territory: ExplorationTerritory;
+    story: string;
+    disposition: ConceptDisposition;
+    rejection_reason?: string;
+  }[];
+  rounds: ExperimentationRound[];
+  strongest: { concept_id: string; sketch_ids: string[]; rationale: string }[];
+  name_influence: NameInfluenceTrace;
+}
+
+export interface OcrSpellingResult {
+  approved_name: string;
+  detected_text: string;
+  normalized_approved: string;
+  normalized_detected: string;
+  matches_name: boolean;
+  blocked: boolean;
+  reason: string;
+}
+
+export interface SwapTestResult {
+  candidate_id: string;
+  compared_briefs: string[];
+  could_belong_to_other_brand: boolean;
+  generic: boolean;
+  explanation: string;
+}
+
+export interface BlindCritique {
+  schema: typeof BLIND_CRITIQUE_VERSION;
+  artifact_id: string;
+  saw_generator_rationale: false;
+  received: {
+    approved_name: true;
+    brand_dna: true;
+    name_intelligence: true;
+    visual_discovery: boolean;
+    asset_constraints: true;
+  };
+  verdict: CreativeEvaluation["verdict"];
+  why_this_brand_not_another: string;
+  originality: CreativeEvaluation["originality"];
+  restraint: CreativeEvaluation["restraint"];
+  non_transferability: CreativeEvaluation["non_transferability"];
+  swap_test: SwapTestResult;
+  defects: CreativeEvaluation["defects"];
+  calibration_notes: string[];
+}
+
+export interface HumanInspectionRecord {
+  by: string;
+  at: string;
+  approved: boolean;
+  notes: string;
+}
+
+export interface ReconstructionResult {
+  schema: typeof RECONSTRUCTION_VERSION;
+  blueprint: ReconstructionBlueprint;
+  svg: string;
+  status: Phase3AssetStatus;
+  track: ReconstructionTrack;
+  spelling: string;
+  live_text: false;
+  hygiene: TechnicalValidation;
+  human_inspection?: HumanInspectionRecord;
+  fidelity_notes: string;
+}
+
+export interface SupervisorGate2Report {
+  schema: typeof GATE2_VERSION;
+  gate: 2;
+  technical: {
+    status: "pass" | "fail";
+    checks: { id: string; passed: boolean; detail: string }[];
+  };
+  creative: {
+    verdict: CreativeEvaluation["verdict"];
+    notes: string;
+    defects: { id: string; check: string; severity: "blocking" | "warning"; element: string; detail: string; action: string }[];
+  };
+  supervisor: {
+    decision: "pass" | "targeted_refinement" | "blocked_missing_info";
+    reasons: string[];
+  };
+  status_ladder: Phase3AssetStatus;
+  keep_logo_redrawn: boolean;
+}
+
+export interface CalibrationColourRef {
+  name: string;
+  hex?: string;
+  verification: VerificationMark;
+}
+
+export interface CalibrationConceptRecord {
+  name: string;
+  classification: ConceptDisposition;
+  notes: string;
+}
+
+export interface CalibrationFixture {
+  schema: typeof CALIBRATION_FIXTURE_VERSION;
+  fixture: VersionRef;
+  brand: "Early Club" | "SIDESTEP" | string;
+  concept_name: string;
+  category: string;
+  personality: string[];
+  approved_logo: {
+    characteristics: string[];
+    immutable: true;
+    forbidden_alterations: string[];
+    rating?: string;
+    original_artwork: { status: "missing_original_artwork"; required_before: "image_based_visual_regression" };
+  };
+  approved_colour_direction: {
+    names: string[];
+    values: CalibrationColourRef[];
+    verification: VerificationMark;
+  };
+  approved_typography: {
+    families: { family: string; role: string; verification: VerificationMark }[];
+    forbidden_silent_substitutes: string[];
+    verification: VerificationMark;
+  };
+  approved_visual_language: {
+    devices: string[];
+    supporting_graphics: "intentional" | "restrained_none_forced";
+    notes: string[];
+  };
+  campaign_message?: string;
+  application_ratings?: { application: string; rating: string }[];
+  identity_drivers: string[];
+  approved_decisions: { area: "logo" | "typography" | "colour" | "graphics" | "photography" | "composition" | "packaging"; decision: string; why: string; asset_refs?: string[] }[];
+  rejected_directions: { direction: string; why_rejected: string; not_inherently_bad: boolean }[];
+  unselected_alternatives: CalibrationConceptRecord[];
+  principles_extracted: string[];
+  non_transferable_elements: string[];
+  visual_language_summary: string;
+  source_records: string[];
+  original_application_images: { status: "missing_original_artwork"; required_before: "image_based_visual_regression" };
+}
+
+export interface CrossFixtureCalibrationRule {
+  id: string;
+  rule: string;
 }

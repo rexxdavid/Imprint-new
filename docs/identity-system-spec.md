@@ -2,7 +2,7 @@
 
 **Engines 21 (Logo Intelligence), 22 (Typography) and 23 (Colour Intelligence), plus the Shared Identity Context, Identity Visual Language Profile and the Identity Supervisor**
 
-- Status: V2 approved in principle. Phase 1 foundation is on `feature/identity-v1-foundation`. Phase 2 adds Part 9 visual discovery, Creative Research and Supervisor Gate 1 on an isolated branch targeting that foundation.
+- Status: V2 approved in principle. Phase 1 foundation is on `feature/identity-v1-foundation`. Phase 2 adds Part 9 visual discovery, Creative Research and Supervisor Gate 1. Phase 3 adds concept development, a default-off sketchbook adapter, 4-track reconstruction, blind critique, Supervisor Gate 2 and the real Early Club / SIDESTEP calibration fixtures. Phase 3 ends at a mandatory human visual review; Phase 4 does not start automatically.
 - Repository reference: `rexxdavid/Imprint-new`, branched from `feature/integrated-discovery-e229` at `25700847`.
 - Inputs: owner review of V2 (`REVIEW_FEEDBACK_V2`), Identity System audit, IMPRINT Master Source of Truth V219, and the recovered engine inventory.
 - Guiding principle: "The objective is not to teach IMPRINT how to produce a logo. It is to teach IMPRINT how to make brand identity design decisions."
@@ -355,7 +355,9 @@ interface ProviderBenchmarkRecord {
 
 ### 2.9 Typography, colour, calibration
 
-Typography is developed around the selected logo, with verified licences, rendered-font checks and justification-based anti-habit monitoring. Colour is an architecture with flexible roles, a deterministic WCAG pair matrix, approximate CMYK, and no fabricated Pantone. Early Club and SIDESTEP remain contrasting calibration fixtures; original records are required before Phase 3.
+Typography is developed around the selected logo, with verified licences, rendered-font checks and justification-based anti-habit monitoring. Colour is an architecture with flexible roles, a deterministic WCAG pair matrix, approximate CMYK, and no fabricated Pantone.
+
+Phase 3 encodes the owner-supplied **Early Club — First Rise** and **SIDESTEP — The Flow** records as contrasting calibration fixtures. They are reasoning references, not templates. Original approved artwork and application images remain `missing_original_artwork`. Early Club HEX values are proposed and `unverified`. SIDESTEP font families and exact colours stay `unspecified`. `The Regulars` and `Morning Hello` are `unselected_alternative`, not rejected for creative inadequacy. Cross-fixture rules forbid transferring devices, forcing supporting graphics, or treating unselected concepts as failures.
 
 ### 2.10 StudioHandoffContract (preliminary v1)
 
@@ -422,20 +424,21 @@ Global rules: isolated non-deploying branches; zero pushes to `feature/integrate
 |---|---|
 | **1. Shared Identity Context, Name Intelligence, schemas, storage** | Versioned context; 12-dimension profile; Keep/Refine locks; visual language schema; `identity:v1:*` storage; preliminary Studio handoff; technical validators; default-off flag |
 | **2. Visual discovery, research, territories** | Part 9 planner with `already_known_from_dna` skips; Creative Research Dossier; Supervisor Gate 1; sketch-storage proposal |
-| **3. Logo experimentation, rendering prototype, critique** | Divergence/convergence; sketch adapter (default off); Gate 2; reconstruction prototypes; **mandatory human visual review** |
+| **3. Logo experimentation, rendering prototype, critique** | Divergence/convergence; sketch adapter (default off); Gate 2; reconstruction prototypes; real Early Club / SIDESTEP calibration fixtures; **mandatory human visual review** |
 | **4. Typography & Colour** | Around the selected logo; Gate 3 |
 | **5. Supervisor, refinement, approvals, registry** | Gate 4; targeted refinement; invalidation without deletion |
 | **6. Customer workspace & admin** | Behind flag; editorial presentation |
 | **7. Production validation & Studio handoff** | Production SVGs; manifest against v1 schema |
 
-Phase 2 does not proceed to Phase 3 automatically. Original sketch storage remains a proposal until approved.
+Phase 3 does not proceed to Phase 4 automatically. Original sketch storage remains a proposal until approved. Phase 3 reconstruction proofs are vector constructions, not a substitute for missing original calibration artwork.
 
 ---
 
 ## 6. Open items
 
-1. Supply original Early Club and SIDESTEP records before Phase 3 calibration.
-2. Settle dedicated original-sketch asset storage and retention before Phase 3. Do not introduce permanent raster storage or migrations without approval.
-3. Verify `gpt-image-1` availability, capabilities and cost before any later sketch work; keep the adapter replaceable.
+1. Link original Early Club and SIDESTEP approved artwork and application images before image-based visual regression. Written records are encoded; image slots remain `missing_original_artwork`.
+2. Settle dedicated original-sketch asset storage and retention. Do not introduce permanent raster storage or migrations without approval.
+3. Verify `gpt-image-1` availability, capabilities and cost before any later sketch work; keep the adapter replaceable. Live generation stays unauthorised.
 4. Confirm who performs the Phase 3 visual review and Track C vector inspection.
 5. Measure actual QA costs against the $5 trial cap before commercial limits.
+6. Verify Early Club HEX values against original artwork. Leave SIDESTEP fonts and colours unspecified until recovered.
