@@ -25,6 +25,9 @@ export const REFINEMENT_VERSION = "identity-refinement/v1" as const;
 export const APPROVALS_VERSION = "identity-approvals/v1" as const;
 export const ADMIN_EXCEPTION_VERSION = "admin-exception/v1" as const;
 export const ASSET_REGISTRY_VERSION = "asset-registry/v1" as const;
+export const STUDIO_HANDOFF_V1 = "studio-handoff/v1" as const;
+export const PRODUCTION_VALIDATOR_VERSION = "production-svg-validator/v1" as const;
+export const RENDER_PROOF_VERSION = "render-proofs/v1" as const;
 
 export type Provenance = "verified" | "supplied" | "interpreted";
 export type Confidence = "high" | "medium" | "low";
@@ -574,6 +577,7 @@ export interface IdentityState {
   colour?: ColourArchitectureContract;
   calibration_refs?: VersionRef[];
   handoff?: StudioHandoffContract;
+  production_handoff?: import("./studio-handoff").StudioHandoffV1;
   assets: IdentityAssetRecord[];
   influence_traces: NameInfluenceTrace[];
   cost_ledger: IdentityCostLedger;

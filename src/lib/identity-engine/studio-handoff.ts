@@ -1,0 +1,327 @@
+// Phase 7 Studio handoff manifest. Generation is refused unless Gate 4,
+// customer final approval, production validation and licence clearance pass.
+// Calibration provenance stays unverified or unspecified; original artwork
+// is never fabricated.
+
+import { hasAdminException, hasCustomerApproval } from "./approvals";
+import { sha256Svg, validateProductionSvg, deriveMonochromeVariant, canPromoteToProductionReady } from "./production-validator";
+import { compactProofSummary, evaluateRenderProofs, renderProofsPass } from "./render-proofs";
+import { commercialFontsNeedClearance } from "./typography-engine";
+import { contrastMatrix } from "./validators";
+import {
+  type ApprovalLedger,
+  type AssetRegistry,
+  type IdentityState,
+  type IdentityVisualLanguageProfile,
+  type VersionRef,
+} from "./types";
+
+export const STUDIO_HANDOFF_V1 = "studio-handoff/v1" as const;
+
+export interface StudioHandoffLogoVariant {
+  kind: "full_colour" | "mono_black" | "mono_white" | "icon_mark";
+  asset_id: string;
+  version: number;
+  sha256: string;
+  status: string;
+  svg_validation: ReturnType<typeof validateProductionSvg>;
+  render_proofs: ReturnType<typeof compactProofSummary>;
+}
+
+export interface StudioHandoffV1 {
+  contract_version: typeof STUDIO_HANDOFF_V1;
+  session_id: string;
+  generated_at: string;
+  identity_system: VersionRef;
+  brand_dna: {
+    ref: VersionRef;
+    approved_name: string;
+    audience: string;
+    positioning: string;
+    personality: string[];
+    industry: string;
+  };
+  name_intelligence: {
+    ref: VersionRef;
+    name: string;
+    conceptual_territories: string[];
+    literal_traps: string[];
+  };
+  logo_variants: StudioHandoffLogoVariant[];
+  typography: {
+    families: string[];
+    roles: { role: string; family: string; licence: string; availability: string; commercial_clearance_required: boolean }[];
+    licences: string[];
+    commercial_licence_clearance: boolean;
+    silent_font_swaps: false;
+    calibration_verification: string;
+  };
+  colour: {
+    roles: { role: string; name: string; hex: string; rgb: [number, number, number]; cmyk_approx: [number, number, number, number] }[];
+    cmyk_disclaimer: string;
+    pantone: { status: string; fabricated: false };
+    wcag_matrix: { a: string; b: string; ratio: number }[];
+    calibration_verification: string;
+  };
+  visual_language: IdentityVisualLanguageProfile;
+  audit: {
+    gates: { gate: 1 | 2 | 3 | 4; technical: string; creative: string; decision: string }[];
+    customer_approvals: ApprovalLedger["customer"];
+    admin_exceptions: ApprovalLedger["exceptions"];
+    registry_lineage: AssetRegistry["assets"];
+  };
+  approvals: {
+    customer: { at: string; ref: string };
+    technical_gate4: "pass";
+    admin_exceptions: { kind: string; by: string; reason: string; at: string }[];
+  };
+  provenance: {
+    original_artwork: "missing_original_artwork" | "supplied";
+    notes: string[];
+  };
+}
+
+export interface HandoffReadiness {
+  ok: boolean;
+  blockers: string[];
+}
+
+const BLOCKED_ASSET = new Set(["sketch", "reconstructed_draft", "vector_draft", "needs_review"]);
+
+function gateSummary(state: IdentityState) {
+  return ([1, 2, 3, 4] as const).map((gate) => {
+    const report = gate === 1 ? state.gate1 : gate === 2 ? state.gate2 : gate === 3 ? state.gate3 : state.gate4;
+    return {
+      gate,
+      technical: report?.technical.status ?? "pending",
+      creative: report?.creative.verdict ?? "pending",
+      decision: report?.supervisor.decision ?? "pending",
+    };
+  });
+}
+
+export function evaluateStudioHandoffReadiness(state: IdentityState): HandoffReadiness {
+  const blockers: string[] = [];
+  const approvals = state.approvals;
+  const exceptions = approvals?.exceptions ?? [];
+  const rasterKeep = state.context?.asset_locks.some((lock) => lock.asset === "logo" && lock.disposition === "keep" && lock.original_ref?.integrity === "raster_only");
+  const rasterException = hasAdminException(approvals, "raster_only_keep_logo");
+  const trackCException = hasAdminException(approvals, "track_c_human_inspection");
+  const fontException = hasAdminException(approvals, "commercial_font_licence");
+
+  if (!state.context) blockers.push("missing_identity_context");
+  if (!state.name_profile) blockers.push("missing_name_intelligence");
+  if (!state.typography) blockers.push("missing_typography");
+  if (!state.colour) blockers.push("missing_colour");
+  if (!state.gate4 || state.gate4.technical.status !== "pass" || state.gate4.supervisor.decision !== "pass") {
+    blockers.push("gate4_not_passed");
+  }
+  if (!hasCustomerApproval(approvals, "identity_system")) blockers.push("customer_final_approval_missing");
+  if (!hasCustomerApproval(approvals, "logo_direction")) blockers.push("customer_logo_approval_missing");
+
+  const registry = state.asset_registry;
+  const required = (registry?.assets ?? []).filter((asset) => asset.kind === "logo_variant" || asset.asset_id === "logo-primary");
+  if (!required.length && !state.reconstruction) blockers.push("missing_logo_asset");
+  for (const asset of required) {
+    if (BLOCKED_ASSET.has(asset.status)) blockers.push("blocked_asset_status:" + asset.asset_id + ":" + asset.status);
+  }
+  if (state.reconstruction && BLOCKED_ASSET.has(state.reconstruction.status)) {
+    blockers.push("blocked_reconstruction_status:" + state.reconstruction.status);
+  }
+  if (state.reconstruction && state.reconstruction.status !== "production_ready" && state.reconstruction.status !== "approved") {
+    if (!(rasterKeep && rasterException)) blockers.push("logo_not_production_ready");
+  }
+
+  if (state.typography) {
+    const silent = state.typography.rendered_verification.some((row) => row.silent_substitution || !row.rendered_matches);
+    if (silent) blockers.push("silent_font_swap");
+    if (commercialFontsNeedClearance(state.typography) && !fontException) blockers.push("commercial_font_uncleared");
+  }
+
+  if (state.reconstruction?.svg && !(rasterKeep && rasterException)) {
+    const promotion = canPromoteToProductionReady({
+      status: state.reconstruction.status === "approved" ? "approved" : "production_ready",
+      svg: state.reconstruction.svg,
+      raster_only_keep: !!rasterKeep,
+      track: state.reconstruction.track,
+      track_c_inspected: !!state.reconstruction.human_inspection?.approved,
+      gate4_passed: state.gate4?.technical.status === "pass" && state.gate4.supervisor.decision === "pass",
+      admin_exceptions: exceptions,
+    });
+    if (!promotion.ok) blockers.push(...promotion.reasons);
+    const proofs = evaluateRenderProofs(state.reconstruction.svg);
+    if (!renderProofsPass(proofs)) blockers.push("render_proofs_failed");
+  } else if (rasterKeep && !rasterException) {
+    blockers.push("raster_only_keep_requires_admin_exception");
+  }
+
+  if (state.reconstruction?.track === "C" && !state.reconstruction.human_inspection?.approved && !trackCException) {
+    blockers.push("track_c_requires_human_inspection");
+  }
+
+  return { ok: blockers.length === 0, blockers: [...new Set(blockers)] };
+}
+
+function variant(input: {
+  kind: StudioHandoffLogoVariant["kind"];
+  asset_id: string;
+  version: number;
+  status: string;
+  svg: string;
+}): StudioHandoffLogoVariant {
+  return {
+    kind: input.kind,
+    asset_id: input.asset_id,
+    version: input.version,
+    sha256: sha256Svg(input.svg),
+    status: input.status,
+    svg_validation: validateProductionSvg(input.svg),
+    render_proofs: compactProofSummary(evaluateRenderProofs(input.svg)),
+  };
+}
+
+export function buildStudioHandoffV1(state: IdentityState, at = new Date().toISOString()): StudioHandoffV1 {
+  const readiness = evaluateStudioHandoffReadiness(state);
+  if (!readiness.ok) {
+    const error = new Error("studio_handoff_blocked");
+    (error as Error & { blockers: string[] }).blockers = readiness.blockers;
+    throw error;
+  }
+  const context = state.context!;
+  const profile = state.name_profile!;
+  const typography = state.typography!;
+  const colour = state.colour!;
+  const svg = state.reconstruction?.svg ?? "";
+  const rasterKeep = context.asset_locks.some((lock) => lock.asset === "logo" && lock.disposition === "keep" && lock.original_ref?.integrity === "raster_only");
+  const logoAsset = state.asset_registry?.assets.find((asset) => asset.asset_id === "logo-primary");
+  const version = logoAsset?.version ?? 1;
+  const status = logoAsset?.status ?? state.reconstruction?.status ?? "production_ready";
+  const variants: StudioHandoffLogoVariant[] = [];
+  if (svg) {
+    const black = deriveMonochromeVariant(svg, "black_on_white");
+    const white = deriveMonochromeVariant(svg, "white_on_black");
+    variants.push(variant({ kind: "full_colour", asset_id: "logo-primary", version, status, svg }));
+    variants.push(variant({ kind: "mono_black", asset_id: "logo-mono-black", version, status, svg: black.svg }));
+    variants.push(variant({ kind: "mono_white", asset_id: "logo-mono-white", version, status, svg: white.svg }));
+    variants.push(variant({ kind: "icon_mark", asset_id: "logo-icon", version, status, svg }));
+  } else if (rasterKeep) {
+    variants.push({
+      kind: "full_colour",
+      asset_id: "logo-primary",
+      version,
+      sha256: logoAsset?.digest ?? "raster_only_keep",
+      status,
+        svg_validation: {
+        schema: "production-svg-validator/v1",
+        status: "pass",
+        sha256: logoAsset?.digest ?? "",
+        viewBox: null,
+        aspect_ratio: null,
+        checks: [{ id: "raster_only_keep", passed: true, detail: "admin_exception_covers_raster_only_keep" }],
+      },
+      render_proofs: { schema: "render-proofs/v1", status: "warning", proofs: [] },
+    });
+  }
+
+  const customer = state.approvals!.customer.find((item) => item.kind === "identity_system")!;
+  const language = state.visual_language ?? context.visual_language;
+  const notes = [
+    "Studio handoff records approved decisions and lineage. It is not a substitute for missing original artwork.",
+  ];
+  if (colour.calibration_colour_verification === "unverified") notes.push("Early Club HEX values remain unverified against original artwork.");
+  if (colour.calibration_colour_verification === "unspecified") notes.push("SIDESTEP fonts and colours remain unspecified; capability proofs do not invent recovered values.");
+  notes.push("Original approved artwork remains missing_original_artwork until owner records are linked.");
+
+  return {
+    contract_version: STUDIO_HANDOFF_V1,
+    session_id: context.session_id,
+    generated_at: at,
+    identity_system: context.context,
+    brand_dna: {
+      ref: context.dna,
+      approved_name: context.approved_name.value,
+      audience: context.audience.value,
+      positioning: context.positioning.value,
+      personality: context.personality.value,
+      industry: context.industry.value,
+    },
+    name_intelligence: {
+      ref: profile.profile,
+      name: profile.name.value,
+      conceptual_territories: profile.conceptual_territories.map((item) => item.territory),
+      literal_traps: profile.d10_literal_traps_to_avoid.value.map((item) => item.trap),
+    },
+    logo_variants: variants,
+    typography: {
+      families: [...new Set(typography.roles.map((role) => role.face.family))],
+      roles: typography.roles.map((role) => ({
+        role: role.role,
+        family: role.face.family,
+        licence: role.face.licence.type,
+        availability: role.face.availability,
+        commercial_clearance_required: role.face.commercial_clearance_required,
+      })),
+      licences: [...new Set(typography.roles.map((role) => role.face.licence.type + ":" + role.face.family))],
+      commercial_licence_clearance: !commercialFontsNeedClearance(typography) || hasAdminException(state.approvals, "commercial_font_licence"),
+      silent_font_swaps: false,
+      calibration_verification: typography.calibration_typography_verification,
+    },
+    colour: {
+      roles: colour.roles.map((role) => ({
+        role: role.role,
+        name: role.name,
+        hex: role.hex,
+        rgb: role.rgb,
+        cmyk_approx: role.cmyk_approx,
+      })),
+      cmyk_disclaimer: "CMYK values are approximate conversions from RGB and are not press-ready. They are not Pantone matches.",
+      pantone: { status: colour.pantone.status, fabricated: false },
+      wcag_matrix: colour.contrast_matrix.length ? colour.contrast_matrix : contrastMatrix(colour.roles.map((role) => role.hex)),
+      calibration_verification: colour.calibration_colour_verification,
+    },
+    visual_language: { ...language, supporting_graphic_devices: { ...language.supporting_graphic_devices, optional: true } },
+    audit: {
+      gates: gateSummary(state),
+      customer_approvals: state.approvals?.customer ?? [],
+      admin_exceptions: state.approvals?.exceptions ?? [],
+      registry_lineage: state.asset_registry?.assets ?? [],
+    },
+    approvals: {
+      customer: { at: customer.at, ref: customer.ref },
+      technical_gate4: "pass",
+      admin_exceptions: (state.approvals?.exceptions ?? []).filter((item) => item.approved).map((item) => ({
+        kind: item.kind,
+        by: item.actor,
+        reason: item.reason,
+        at: item.at,
+      })),
+    },
+    provenance: {
+      original_artwork: "missing_original_artwork",
+      notes,
+    },
+  };
+}
+
+export function validateStudioHandoffV1(manifest: StudioHandoffV1): { ok: boolean; errors: string[] } {
+  const errors: string[] = [];
+  if (manifest.contract_version !== STUDIO_HANDOFF_V1) errors.push("contract_version");
+  if (!manifest.session_id.trim()) errors.push("session_id");
+  if (!manifest.identity_system?.digest) errors.push("identity_system_ref");
+  if (!manifest.approvals.customer.ref) errors.push("customer_approval");
+  if (manifest.approvals.technical_gate4 !== "pass") errors.push("technical_gate4");
+  if (manifest.visual_language.supporting_graphic_devices.optional !== true) errors.push("supporting_graphics_must_be_optional");
+  if (manifest.typography.silent_font_swaps !== false) errors.push("silent_font_swaps");
+  if (!manifest.colour.cmyk_disclaimer.includes("approximate")) errors.push("cmyk_disclaimer");
+  if (manifest.colour.pantone.fabricated !== false) errors.push("fabricated_pantone");
+  if (!manifest.logo_variants.length) errors.push("logo_variants");
+  if (!manifest.audit.gates.some((gate) => gate.gate === 4 && gate.technical === "pass")) errors.push("gate4_audit");
+  return { ok: errors.length === 0, errors };
+}
+
+export function handoffBlockedError(error: unknown): string[] | null {
+  if (error instanceof Error && error.message === "studio_handoff_blocked") {
+    return (error as Error & { blockers?: string[] }).blockers ?? ["studio_handoff_blocked"];
+  }
+  return null;
+}

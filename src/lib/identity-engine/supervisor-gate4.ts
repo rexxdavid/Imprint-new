@@ -11,6 +11,8 @@ import { lookupCatalogueFont } from "./font-catalogue";
 import { auditNameInfluence, emptyInfluenceTrace } from "./influence";
 import { commercialFontsNeedClearance, typographySchemaComplete } from "./typography-engine";
 import { recordFontLicence, validateSvg } from "./validators";
+import { validateProductionSvg, verifyMonochromeVariants } from "./production-validator";
+import { evaluateRenderProofs } from "./render-proofs";
 import { validateVisualLanguageProfile } from "./visual-language";
 import { hasAdminException, hasCustomerApproval } from "./approvals";
 import {
@@ -131,9 +133,11 @@ export function gate4TechnicalWithoutApprovals(input: Gate4Input): SupervisorGat
   const influenceOk = missingEngines.length === 0 && influenceAudits.every((audit) => audit.status === "pass");
 
   const svgReports = logos.map((logo) => validateSvg(logo.svg, "production"));
+  const productionReports = logos.map((logo) => validateProductionSvg(logo.svg));
   const liveText = logos.some((logo) => /<\s*text[\s>]/i.test(logo.svg));
   const embedded = logos.some((logo) => /<\s*image[\s>]/i.test(logo.svg));
-  const hygieneOk = logos.length > 0 && svgReports.every((report) => report.status === "pass") && !liveText && !embedded;
+  const hygieneOk = logos.length > 0 && svgReports.every((report) => report.status === "pass")
+    && productionReports.every((report) => report.status === "pass") && !liveText && !embedded;
   const tracksCovered = (["A", "B", "C", "D"] as ReconstructionTrack[]).every((track) => logos.some((logo) => logo.track === track))
     || logos.length > 0;
   const productionReady = logos.length > 0 && logos.every((logo) => logo.status === "production_ready" || logo.status === "approved");
@@ -179,8 +183,26 @@ export function gate4TechnicalWithoutApprovals(input: Gate4Input): SupervisorGat
     && input.colour?.selected_logo.digest === selected
     && input.profile.profile.digest === input.context.name_profile.digest;
 
-  const smallSizeOk = hygieneOk && logos.every((logo) => /viewBox\s*=/.test(logo.svg));
-  const monoOk = !!input.colour?.accessibility.mono_ok && hygieneOk;
+  const proofSuites = logos.map((logo) => {
+    try {
+      return evaluateRenderProofs(logo.svg);
+    } catch {
+      return null;
+    }
+  });
+  const smallSizeOk = hygieneOk && proofSuites.every((suite) => !!suite && suite.proofs
+    .filter((proof) => proof.kind === "px16" || proof.kind === "px32")
+    .every((proof) => proof.verdict !== "fail"));
+  const monoDerived = logos.every((logo) => {
+    try {
+      return verifyMonochromeVariants(logo.svg).status === "pass";
+    } catch {
+      return false;
+    }
+  });
+  const monoOk = !!input.colour?.accessibility.mono_ok && hygieneOk && monoDerived && proofSuites.every((suite) => !!suite && suite.proofs
+    .filter((proof) => proof.kind === "mono_black_on_white" || proof.kind === "mono_white_on_black")
+    .every((proof) => proof.verdict !== "fail"));
 
   const checks = [
     check("schema_completeness", schemaOk, schemaOk ? "schema_ok" : "schema_incomplete"),
