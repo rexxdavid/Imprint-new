@@ -129,6 +129,16 @@ function campaign(name:string) {
     /^(?:in the meantime|have you eaten|you deserve|we (?:are|make|deliver|bring|do|build)|let s|lets|(?:have|did|do|can|are|would|will) you|(?:taste|feel|discover|try|find|unlock|own|order|keep|meet|make|get|enjoy|experience) (?:your|a|an|the|it|more|now|today)|(?:built|made|just) for you|buy now|order now|say hello to)\b/.test(normalized);
 }
 
+// Literal routine captions, desk instructions and ordering sentences are not
+// brand names. One-, two- and three-word names with real brand world stay eligible.
+export function isRoutineCaption(name:string) {
+  const normalized=words(name);
+  if(!normalized||normalized.split(" ").length<2)return false;
+  if(/^(?:i ll have(?: one)?|i will have|make mine|save me(?: some)?|keep one(?: here)?|just add|give me|get me|nothing but|take five|ease into(?: it)?)\b/.test(normalized))
+    return true;
+  return /^(?:spoon then screen|mug before mail|kettle before calls|before the inbox|stir at eight|cup on cue|morning stock|workday refill|at the kettle|between calls|after the rush|nine sharp|the on switch|first stir|just add quiet)\b/.test(normalized);
+}
+
 // Deliberately narrow Latin-script sound key. This is a preliminary guard
 // against obvious respellings. It does not establish pronunciation in a locale.
 export function sound(key:string) {
@@ -237,6 +247,7 @@ export function gateNames(names:string[],opts:GateOptions):GateResult[] {
     if(!opts.allowInvented&&isEmptyCoinage(name))fail("empty_coinage");
     if(isOffCategoryFiller(name,opts.offer??""))fail("off_category_filler");
     if(campaign(name))fail("campaign_phrase");
+    if(isRoutineCaption(name))fail("routine_caption");
     if(studies.has(item.key)||appearedInExperiments(item.key))fail("research_reuse");
     if(avoids.some(word=>(" "+words(name)+" ").includes(" "+word+" ")||item.key===identity(word)))fail("owner_exclusion");
     if(opts.marksRequired&&!opts.language?.trim())fail("unconfirmed_language");

@@ -1,9 +1,9 @@
 import {field,requireValue,type NamingBrief} from "./brief";
 import {identity} from "./gates";
-import type {Screen,MarketStudy} from "./research";
+import {isPreferenceLanguage,publicLanguage,type Screen,type MarketStudy} from "./research";
 import {validTerritories,techniques,selectTechniques} from "./techniques";
 
-export const editorialVersion="IMPRINT N05.1";
+export const editorialVersion="IMPRINT N05.2";
 // One naming run publishes at most two collections of five. The generator
 // pool is sized for that target so screening does not pay for unused names.
 export const collectionSize=5;
@@ -43,38 +43,77 @@ function briefText(brief:NamingBrief) {
     ...(brief.feedback??[]),...brief.avoid,...brief.hard.map(e=>e.quote),...brief.soft.map(e=>e.quote)]
     .filter(Boolean).join(" ");
 }
+const styleCraft:Record<string,string>={
+  Elegant:"sleek, refined and quietly confident, with the finish of a name you would print on a tin",
+  Minimalist:"clean, spare and uncluttered; one to three words with real brand world and rhythm",
+  Artistic:"crafted, image-rich and original, never generic moodboard filler",
+  Cultural:"rooted in real place, heritage or lived expression, tasteful rather than costume",
+  Playful:"lively and memorable, still a brand rather than a joke or caption",
+  Bold:"punchy, confident and distinctive at a glance",
+  Contemporary:"current, sharp and easy to own in a modern channel",
+  Institutional:"assured, durable and credible without hollow corporate filler",
+  Luxurious:"elevated, ownable and premium, never a cheesy pun or office joke",
+  Friendly:"warm and approachable, still distinctive enough to trademark in the mind",
+  Expressive:"characterful and vivid, with a spoken hook",
+  Futuristic:"forward, clean and coined or atmospheric rather than gadget slang",
+  Classic:"timeless, well-made and easy to say for years",
+};
+export function namingLanguage(brief:NamingBrief) {
+  return publicLanguage(brief.publicScope.language);
+}
+export function culturalBrief(brief:NamingBrief) {
+  return !!namingLanguage(brief)||brief.aesthetics.includes("Cultural")||isPreferenceLanguage(brief.publicScope.language);
+}
+export function styleDirection(brief:NamingBrief) {
+  const styles=brief.aesthetics;
+  const craft=styles.map(style=>style+": "+(styleCraft[style]??style)).join(" ");
+  const notes=brief.notes?" Founder notes and example brands are craft references for tone, sound and distinctiveness: "+brief.notes+". Match that level of brand-making. Never copy those names.":"";
+  return "Selected styles, in priority order: "+(styles.join(", ")||"none")+". The first style has priority. "+craft+notes;
+}
 export function wantsCoinedNames(brief:NamingBrief) {
-  if(brief.avoid.some(term=>/invented|coined|made[- ]up/i.test(term)))return false;
+  return !brief.avoid.some(term=>/invented|coined|made[- ]up/i.test(term));
+}
+export function allowsEmptyCoinage(brief:NamingBrief) {
+  if(!wantsCoinedNames(brief))return false;
   return /\b(?:invented(?: word| name)?|coined(?: word| name)?|made[- ]up (?:word|name)|abstract coinage)\b/i.test(briefText(brief));
 }
 export function founderNamedInBrief(brief:NamingBrief) {
   return [...brief.hard,...brief.soft].some(e=>e.field==="founder"||e.field==="roots");
 }
+function culturalInstruction(brief:NamingBrief) {
+  const language=namingLanguage(brief);
+  if(language)return "Use only the confirmed naming language "+language+". Preserve required marks. A local reference must be a lived cultural or place touchpoint, never a translated dictionary noun forced in for colour. Include cultural or place-rooted names in the pool.";
+  if(culturalBrief(brief))return "This is a Cultural brief. "+(isPreferenceLanguage(brief.publicScope.language)?"The language value is a creative preference such as Surprise, not a language name. Do not treat Surprise as a language. ":"")+"Draw authentically from the brand's real geographic and cultural context in the Brand DNA, including market, place, lived local language or expression, heritage or cultural imagery. Keep it natural and tasteful. Include cultural or place-rooted names in the pool. Never force dictionary translations.";
+  return "Do not infer language, founder story or culture from location. Never force local, cultural, Yoruba or Pidgin dictionary words. A lived place name is allowed only when it fits the brief naturally.";
+}
 export function generator(brief:NamingBrief,market:MarketStudy,lessons:Lesson[],skip:string[]):Job {
-  const cultural=!!brief.publicScope.language;
+  const cultural=culturalBrief(brief);
   const coined=wantsCoinedNames(brief);
   const founder=founderNamedInBrief(brief);
   const routes=selectTechniques(brief.publicScope.subcategory+" "+brief.businessModel,cultural);
   const data=publicEvidence(market);
   const sourceIds=[...new Set(data.filter(q=>q.purpose==="analogue").flatMap(q=>q.results.map(r=>r.source)))];
   return {role:"generator",system:[common,
-    "You are IMPRINT's naming strategist. Choose 4–6 distinct techniques suited to the business model. The first style has priority. Surprise means creative distance within the brief. No default slang.",
-    "Identify a crowded convention and an opening for actual buyers at this price. Interpret two distinct outside-industry sources using two different integer IDs in analogueSourceIds. Translate their emotional job into original ideas. Never copy a brand or claim historical origins.",
-    "Build real, memorable names from this Brand DNA: everyday idioms and customer speech, buying or repeat-order moments, lived daily rituals and timing, concrete objects or metaphors from the customer's world, crisp real-word compounds, and lived place or city touchpoints that fit naturally.",
-    coined?"The brief asks for an invented or coined word. A coined name still needs a clear spoken hook and must not be empty vowel-consonant salad.":"Do not invent empty syllable-salad or random vowel-consonant coinages. Every name must be a real word, a crisp everyday phrase, or a readable compound a customer can say once and remember.",
-    "Do not use generic aesthetic, moodboard, decor, textile or skincare filler unless this business is actually in that category. A name must belong to this offer, buyer and buying moment.",
-    "Use any approved notes and actual ratings as taste guidance. Never repeat a prior suggestion, repackage a refusal or invent a reason for a score. Prefer distinctive expressions that will survive market, language and soundalike checks. Choose names that stand on their own before their story is revealed. Use brief hooks, under 100 characters.",
+    "You are IMPRINT's naming strategist. Choose 4–6 distinct techniques suited to the business model. Surprise means creative distance within the brief. No default slang.",
+    styleDirection(brief),
+    "Identify a crowded convention and an opening for actual buyers at this price. Interpret two distinct outside-industry sources using two different integer IDs in analogueSourceIds. Translate their emotional job into original brand ideas. Never copy a brand or claim historical origins.",
+    "Build ownable, tasteful brand names a founder would print on a bottle, tin or storefront. Split the pool across genuinely distinct territories: coined or blended names, evocative or atmospheric names, sharp real-word or compound names"+(cultural?", and cultural or place-rooted names":"")+". A one-, two- or three-word name can all work when it has real brand world, taste and rhythm.",
+    "Do not write literal routine captions, desk or office instructions, ordering sentences, pack instructions or dry descriptive slogans. Names such as Spoon Then Screen, Mug Before Mail, Keep One Here, Make Mine Coffee, Kettle Before Calls or I'll Have One are captions, not brands.",
+    coined?"Tasteful coined, blended or evocative invented names are welcome, including names in the craft of admired examples. A coined name still needs a clear spoken hook and must not be empty syllable-salad.":"The brief excludes coined or invented names. Stay with real words, evocative compounds and atmospheric names. Do not invent empty syllable-salad.",
+    "Do not use generic aesthetic, moodboard, decor, textile or skincare filler unless this business is actually in that category. A name must belong to this offer, buyer and requested style.",
+    "Use any approved notes, example brands and actual ratings as active creative direction. Never repeat a prior suggestion, repackage a refusal or invent a reason for a score. Prefer distinctive expressions that will survive market, language and soundalike checks. Choose names that stand on their own before their story is revealed. Use brief hooks, under 100 characters.",
     founder?"A founder or personal name is in the brief. Personal or surname plays are allowed only when they fit that volunteered name.":"Do not invent a founder name or personal backstory.",
-    cultural?"Use only the confirmed naming language. Preserve required marks. A local reference must be a lived cultural or place touchpoint, never a translated dictionary noun forced in for colour.":"Do not infer language, founder story or culture from location. Never force local, cultural, Yoruba or Pidgin dictionary words. A lived place name is allowed only when it fits the brief naturally.",
+    culturalInstruction(brief),
     'Return {"opening":"...","analogues":[{"source":'+sourceIds[0]+',"interpretation":"..."}],"buckets":[{"id":"'+routes[0].id+'","candidates":[{"name":"...","hook":"..."}]}]}. Supply two distinct analogue entries. Opening under 300 characters and each interpretation under 240. Aim for five buckets of four names, 16–20 total. Strongest first per bucket. No stories, slogans, lookalikes, repeats or suffix rotations. Use only letters, spaces, numbers, apostrophes, ampersands or hyphens in names.'
   ].join("\n"),data:{brief:{...blindBrief(brief),notes:brief.notes,feedback:brief.feedback},market:data,analogueSourceIds:sourceIds,
     crowded:market.crowded,competitorLeads:market.competitors,traps:lessons,techniques:techniques.filter(t=>cultural||!t.requiresCulture).map(({id,label})=>({id,label})),
     recommended:routes.map(t=>t.id),exclude:[...new Set([...(brief.prior??[]),...skip])],
-    coinedAllowed:coined,founderNamed:founder}};
+    coinedAllowed:coined,founderNamed:founder,culturalMode:cultural,namingLanguage:namingLanguage(brief)??null,
+    styleDirection:styleDirection(brief)}};
 }
 export function pool(value:unknown,brief:NamingBrief,market:MarketStudy) {
   const raw=obj(value),buckets=list(raw.buckets).map(obj),ids=buckets.map(b=>field(b.id,4));
-  requireValue(validTerritories(ids,!!brief.publicScope.language),"territories");
+  requireValue(validTerritories(ids,culturalBrief(brief)),"territories");
   const analogues=list(raw.analogues).map(obj).map(a=>{
     const source=a.source;
     requireValue(typeof source==="number"&&Number.isInteger(source)&&source>=0&&!!market.references[source]&&
@@ -112,11 +151,14 @@ function evidence(s:Screen){
 export function director(brief:NamingBrief,study:MarketStudy,rows:Screen[]):Job {
   return {role:"director",system:[common,
     "You are an independent naming director. Judge every supplied exact name without a story. Do not improve, respell or add a name.",
-    "Score 1–10 in order. No-explanation test, everyday conversation and spoken order in this customer’s channel, competitive environment and category distinctiveness, brand application at real scale, creative extensibility. Check awkward sounds and unwanted meanings. 5 ordinary, 7 strong, 9 exceptional.",
-    "A name that sounds like the wrong industry, or an empty invented word with no clear brand hook, must score 1–4 on noExplanation. Do not award high application or extension scores just because a blank or off-category name is unused. Brand fit comes before novelty.",
+    styleDirection(brief),
+    "Score 1–10 in order. No-explanation test, everyday conversation and spoken order in this customer’s channel, competitive environment and category distinctiveness, brand application at real scale, creative extensibility. Check awkward sounds and unwanted meanings. Also weigh brand taste, distinctiveness, sound and rhythm, and alignment with the requested style and vibe. Ask whether you would actually be proud to print this on a bottle, tin or storefront and put it on Instagram. 5 ordinary, 7 strong, 9 exceptional.",
+    "A name that sounds like the wrong industry, or an empty invented word with no clear brand hook, must score 1–4 on noExplanation. Tasteful coined or blended names with a clear spoken hook can score well. Do not award high application or extension scores just because a blank or off-category name is unused. Brand fit and requested style come before novelty.",
+    "Penalize literal routine captions, pack instructions, ordering phrases, desk or office instructions and dry descriptive slogans. A name that reads like an instruction on a pack or an inventory count must score below 5 and cannot pass, even if it is easy to say. Names such as Cup on Cue, Make Mine Coffee, Keep One Here or Morning Stock are captions, not brands.",
     "Treat meaning=needs_review and conflict=adjacent as review notes, not automatic failures. Score the name on the five tests. Only a genuine same-category brand collision or a severe harmful meaning should sink competition.",
     'Return {"reviews":[{"name":"...","scores":[1,2,3,4,5],"read":"First impression","sentence":"Real customer sentence using exact name","tradeoff":"One concrete risk"}]}. Scores are five independent integers. For every supplied name copy its spelling, marks, punctuation and case verbatim into name and sentence. Keep each phrase under 130 characters.'
-  ].join("\n"),data:{brief:blindBrief(brief),competitorLeads:study.competitors,tests,names:[...rows].sort((a,b)=>a.name.localeCompare(b.name)).map(evidence)}};
+  ].join("\n"),data:{brief:blindBrief(brief),taste:{styles:brief.aesthetics,notes:brief.notes??"",direction:styleDirection(brief)},
+    competitorLeads:study.competitors,tests,names:[...rows].sort((a,b)=>a.name.localeCompare(b.name)).map(evidence)}};
 }
 // Rank passing names by brand fit first. Mean remains the pass floor; a weak
 // no-explanation score cannot ride unused-name competition into Collection 1.

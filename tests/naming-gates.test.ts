@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {gateNames,identity,isEmptyCoinage,isGenericName,isOffCategoryFiller,near,ownerRivals,sound} from "../src/lib/naming-engine/gates";
+import {gateNames,identity,isEmptyCoinage,isGenericName,isOffCategoryFiller,isRoutineCaption,near,ownerRivals,sound} from "../src/lib/naming-engine/gates";
 import {failureLessons,lessonsFor,selectTechniques,techniques,validTerritories} from "../src/lib/naming-engine/techniques";
 
 const base={history:[],competitors:[]};
@@ -89,6 +89,7 @@ test("All 45 working techniques keep their handover numbering and require permis
     assert.equal(open.length,count);
     assert.ok(validTerritories(open.map(t=>t.id),false));
     assert.ok(open.every(t=>!t.requiresCulture));
+    assert.ok(open.some(t=>["t36","t39","t38"].includes(t.id)));
     const chosen=selectTechniques("Everyday instant coffee in Lagos",true,count).map(t=>t.id);
     assert.ok(validTerritories(chosen,true));
     assert.ok(!validTerritories(chosen,false));
@@ -112,6 +113,15 @@ test("Reject empty invented coinages and off-category moodboard filler unless th
   assert.ok(gateNames(["Linen Hour"],{...base,offer:"packaged snacks"})[0].reasons.includes("off_category_filler"));
   assert.ok(!gateNames(["Linen Hour"],{...base,offer:"linen apparel"})[0].reasons.includes("off_category_filler"));
   assert.ok(!gateNames(["Desk Kettle","Same Again"],{...base,offer:"instant coffee"})[0].reasons.length);
+});
+
+test("Reject literal routine captions while keeping coined, compound and three-word brand names",()=>{
+  for(const name of ["Spoon Then Screen","Mug Before Mail","Keep One Here","Make Mine Coffee","Kettle Before Calls","I'll Have One","Cup on Cue","Morning Stock","Just Add Quiet"])
+    assert.ok(isRoutineCaption(name),name);
+  for(const name of ["Nescafé","Stirwell","Eko Brew","North Star Coffee","Desk Kettle","Blue Bottle","Before the First Call"])
+    assert.ok(!isRoutineCaption(name),name);
+  assert.ok(gateNames(["Keep One Here","Make Mine Coffee"],{...base,offer:"instant coffee"}).every(r=>r.reasons.includes("routine_caption")));
+  assert.ok(!gateNames(["Eko Brew","Stirwell","North Star Coffee"],{...base,offer:"instant coffee"}).some(r=>r.reasons.length));
 });
 
 test("Ban generic AI filler and slogans without discarding words just for their ending",()=>{

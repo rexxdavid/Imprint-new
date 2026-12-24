@@ -59,6 +59,11 @@ function keyword(s:string,max=90) {
 // Creative-freedom labels and other non-language preferences must never enter
 // a public meaning query or trigger cultural definition checks.
 const preferenceLanguage=/^(?:surprise(?: me)?|inspired|close|open|any(?: language)?|none|no preference|not sure|unsure|unknown|tbd|n\/?a)$/i;
+export function isPreferenceLanguage(language?:string){
+  if(!language)return false;
+  const value=language.trim().normalize("NFC");
+  return !!value&&preferenceLanguage.test(value);
+}
 export function publicLanguage(language?:string){
   if(!language)return;
   const value=language.trim().normalize("NFC");
@@ -339,7 +344,9 @@ function marketQueries(scope:ResearchScope):[Purpose,string][] {
   const exclude=subcategory+" "+(scope.industry??"");
   const nearby=/\b(comfort|calm|trust|reassurance|care|reliable)\b/i.test(job) ? ["hospitality","skincare","banking"] :
     /\b(status|style|pride|luxury|confidence)\b/i.test(job) ? ["fashion","hotels","automotive"] :
-    /\b(fun|joy|play|belonging|community)\b/i.test(job)?["music","toys","sports"]:["logistics","apparel","education"];
+    /\b(fun|joy|play|belonging|community)\b/i.test(job)?["music","toys","sports"]:
+    /\b(?:coffee|tea|cocoa|espresso|caf[ée]|bakery|bread|chocolate|snack|drink|beverage|food|meal|restaurant)\b/i.test(exclude)?["hospitality","retail","travel"]:
+    ["hospitality","retail","education"];
   const subject=normal(exclude).replace(/ /g,"");
   const analogues=[...new Set([...nearby,...sectors])].filter(c=>!subject.includes(c.replace(/s$/,""))).slice(0,2);
   return [["category",subcategory+" "+market+" competing brands"],

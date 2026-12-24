@@ -47,6 +47,22 @@ test("Only public research terms are sent. Market sources and analogue queries u
   assert.equal(queries.length,4);
 });
 
+test("Coffee comparison queries stay in brand-adjacent sectors instead of logistics or apparel analogues",async()=>{
+  const queries:string[]=[];
+  const engine=createResearch({search:async q=>{
+    queries.push(q);
+    return {status:"completed",results:[site("Rivermill | Coffee","A Lagos coffee brand.")]};
+  }});
+  const result=await engine.market({
+    subcategory:"instant coffee",market:"Lagos",job:"Make coffee between shifts",price:"premium",industry:"beverages",
+  });
+  const cross=result.queries.filter(x=>x.purpose==="analogue");
+  assert.equal(cross.length,2);
+  assert.ok(cross.every(x=>x.query.includes("premium Make coffee between shifts")));
+  assert.ok(cross.every(x=>!/\b(?:logistics|apparel)\b/i.test(x.query)));
+  assert.ok(cross.some(x=>/\b(?:hospitality|retail|travel)\b/i.test(x.query)));
+});
+
 test("Only public market searches are cached. Expired, failed or malformed records cannot produce a false hit",async()=>{
   const items=new Map<string,string>();
   let time=Date.parse("2026-01-10T12:00:00.000Z");
