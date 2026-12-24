@@ -6,6 +6,7 @@ import { fillMissingNamingFields, suggestNamingField, type FillField, type Namin
 import { directArt } from "../../src/lib/naming-art-direction";
 import { accentFor, HeroArt, CelebrationScene } from "./NamingArt";
 import { ImprintResearchStage, ResearchTransfer } from "./ImprintResearchMotion";
+import IdentityComingSoonGate from "../identity/IdentityComingSoonGate";
 import s from "./naming-studio.module.css";
 
 type Props = { endpoint:string; onClose:()=>void; initial?:NamingView;previewResult?:NamingView; token?:string; readOnly?:boolean };
@@ -642,9 +643,9 @@ function Studio({endpoint,onClose,initial,previewResult,token,readOnly=false}:Pr
             </div>
             <CelebrationScene round={winner} name={winner.ideas[pick.index].name}/>
           </div>
-          <div className={s.row+" "+s.coming}>
+          <IdentityComingSoonGate token={token} readOnly={readOnly} fallback={<div className={s.row+" "+s.coming}>
             {["Logo","Typography","Colour"].map(label=><div key={label}><h2>{label}</h2><p>Coming soon</p></div>)}
-          </div>
+          </div>} />
           <p className={s.little}>Check spelling, trademarks and availability before launch.</p>
           <div className={s.cluster}>
             <button className={s.pill+" "+s.primary} onClick={close}>Done</button>

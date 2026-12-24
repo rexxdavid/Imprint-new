@@ -19,6 +19,15 @@ export const TYPOGRAPHY_VERSION = "typography-engine/v1" as const;
 export const COLOUR_VERSION = "colour-architecture/v1" as const;
 export const GATE3_VERSION = "supervisor-gate3/v1" as const;
 export const FONT_CATALOGUE_VERSION = "font-catalogue/v1" as const;
+export const GATE4_VERSION = "supervisor-gate4/v1" as const;
+export const SUPERVISOR_ORCHESTRATOR_VERSION = "supervisor-orchestrator/v1" as const;
+export const REFINEMENT_VERSION = "identity-refinement/v1" as const;
+export const APPROVALS_VERSION = "identity-approvals/v1" as const;
+export const ADMIN_EXCEPTION_VERSION = "admin-exception/v1" as const;
+export const ASSET_REGISTRY_VERSION = "asset-registry/v1" as const;
+export const STUDIO_HANDOFF_V1 = "studio-handoff/v1" as const;
+export const PRODUCTION_VALIDATOR_VERSION = "production-svg-validator/v1" as const;
+export const RENDER_PROOF_VERSION = "render-proofs/v1" as const;
 
 export type Provenance = "verified" | "supplied" | "interpreted";
 export type Confidence = "high" | "medium" | "low";
@@ -534,7 +543,7 @@ export interface IdentityAssetRecord {
   kind: string;
   version: number;
   digest: string;
-  status: LogoStatus | Phase3AssetStatus | "approved" | "rejected" | "needs_review";
+  status: LogoStatus | Phase3AssetStatus | "approved" | "rejected" | "unselected_alternative" | "needs_review";
   preserved: boolean;
 }
 
@@ -557,6 +566,10 @@ export interface IdentityState {
   gate1?: SupervisorGate1Report;
   gate2?: SupervisorGate2Report;
   gate3?: SupervisorGate3Report;
+  gate4?: SupervisorGate4Report;
+  refinement_ledger?: RefinementLedger;
+  approvals?: ApprovalLedger;
+  asset_registry?: AssetRegistry;
   concepts?: LogoConcept[];
   experimentation_log?: ExperimentationLog;
   reconstruction?: ReconstructionResult;
@@ -564,6 +577,7 @@ export interface IdentityState {
   colour?: ColourArchitectureContract;
   calibration_refs?: VersionRef[];
   handoff?: StudioHandoffContract;
+  production_handoff?: import("./studio-handoff").StudioHandoffV1;
   assets: IdentityAssetRecord[];
   influence_traces: NameInfluenceTrace[];
   cost_ledger: IdentityCostLedger;
@@ -1004,4 +1018,138 @@ export interface SupervisorGate3Report {
     reasons: string[];
     refinement?: { engine: string; element: string; must_change: string; must_stay_intact: string[] };
   };
+}
+
+export type SupervisorDecision = "pass" | "targeted_refinement" | "blocked_missing_info";
+export type CreativeVerdict = CreativeEvaluation["verdict"];
+export type AssetRegistryStatus = Phase3AssetStatus | "rejected" | "unselected_alternative" | "needs_review";
+export type AdminExceptionKind = "raster_only_keep_logo" | "track_c_human_inspection" | "commercial_font_licence";
+export type CustomerApprovalKind = "logo_direction" | "identity_system";
+export type RefinementEngine = "logo" | "typography" | "colour" | "visual_language" | "system";
+
+export interface GateDefect {
+  id: string;
+  check: string;
+  severity: "blocking" | "warning";
+  element: string;
+  detail: string;
+  action: string;
+}
+
+export interface TargetedRefinementScope {
+  engine: RefinementEngine | string;
+  element: string;
+  must_change: string;
+  must_stay_intact: string[];
+}
+
+export interface SupervisorGate4Report {
+  schema: typeof GATE4_VERSION;
+  gate: 4;
+  technical: {
+    status: "pass" | "fail";
+    checks: { id: string; passed: boolean; detail: string }[];
+  };
+  creative: {
+    verdict: CreativeVerdict;
+    notes: string;
+    defects: GateDefect[];
+  };
+  supervisor: {
+    decision: SupervisorDecision;
+    reasons: string[];
+    refinement?: TargetedRefinementScope;
+  };
+  technical_overrides_creative: true;
+}
+
+export interface SupervisorOrchestratorReport {
+  schema: typeof SUPERVISOR_ORCHESTRATOR_VERSION;
+  gates: {
+    gate: 1 | 2 | 3 | 4;
+    decision: SupervisorDecision;
+    technical: "pass" | "fail";
+    creative: CreativeVerdict;
+  }[];
+  technical_invariants_override: true;
+  decision: SupervisorDecision;
+  reasons: string[];
+  refinement?: TargetedRefinementScope;
+  gate1?: SupervisorGate1Report;
+  gate2?: SupervisorGate2Report;
+  gate3?: SupervisorGate3Report;
+  gate4?: SupervisorGate4Report;
+}
+
+export interface RefinementLedgerEntry {
+  id: string;
+  at: string;
+  request: TargetedRefinementScope;
+  cost_usd: number;
+  status: "applied" | "blocked" | "budget_exhausted" | "refinement_limit";
+  mutated_asset_ids: string[];
+  preserved_asset_ids: string[];
+}
+
+export interface RefinementLedger {
+  schema: typeof REFINEMENT_VERSION;
+  max_refinements: 2;
+  used: number;
+  remaining: number;
+  entries: RefinementLedgerEntry[];
+}
+
+export interface CustomerApproval {
+  kind: CustomerApprovalKind;
+  at: string;
+  actor: string;
+  ref: string;
+  asset_ids: string[];
+  technical_gate_passed: true;
+}
+
+export interface AdminException {
+  schema: typeof ADMIN_EXCEPTION_VERSION;
+  id: string;
+  kind: AdminExceptionKind;
+  actor: string;
+  reason: string;
+  at: string;
+  asset_id?: string;
+  family?: string;
+  approved: boolean;
+}
+
+export interface ApprovalLedger {
+  schema: typeof APPROVALS_VERSION;
+  customer: CustomerApproval[];
+  exceptions: AdminException[];
+}
+
+export interface AssetHistoryEntry {
+  version: number;
+  digest: string;
+  status: AssetRegistryStatus;
+  at: string;
+  reason?: string;
+}
+
+export interface VersionedAssetRecord {
+  asset_id: string;
+  kind: string;
+  version: number;
+  digest: string;
+  status: AssetRegistryStatus;
+  preserved: true;
+  disposition?: ConceptDisposition;
+  track?: ReconstructionTrack;
+  payload_ref?: string;
+  immutable: boolean;
+  history: AssetHistoryEntry[];
+}
+
+export interface AssetRegistry {
+  schema: typeof ASSET_REGISTRY_VERSION;
+  session_id: string;
+  assets: VersionedAssetRecord[];
 }
