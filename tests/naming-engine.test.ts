@@ -323,7 +323,11 @@ test("A naming run asks for a 16–20 name pool and publishes at most two collec
       buckets:["t27","t29","t31","t38","t40"].map((id,j)=>({id,candidates:Array.from({length:5},(_,k)=>
         ({name:names[j+k*5],hook:"GENERATOR_PRIVATE_HOOK"}))}))}};
   };
-  await assert.rejects(runNaming(oversized.ctx),/bucket_size|pool_size/);
+  const oversizedOut=await runNaming(oversized.ctx);
+  assert.equal(oversizedOut.status,"ready");
+  assert.ok(oversizedOut.stats.screened>8&&oversizedOut.stats.screened<=20);
+  const oversizedPool=oversized.events.find(e=>e.stage==="pool")?.payload as {candidates:{name:string}[]};
+  assert.equal(oversizedPool.candidates.length,20);
 
   const capped=replay();
   const cappedModel=capped.ctx.model;
