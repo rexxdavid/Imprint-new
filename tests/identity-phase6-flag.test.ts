@@ -24,8 +24,8 @@ test("Identity endpoints stay 404 while IMPRINT_ENABLE_IDENTITY_SYSTEM is off", 
   delete process.env.IMPRINT_ENABLE_IDENTITY_SYSTEM;
   try {
     assert.equal(identitySystemEnabled({}), false);
-    for (const path of ["workspace", "approve", "refine", "generate", "admin/session-1", "admin/session-1/exception", "admin/session-1/track-c"]) {
-      const method = path === "workspace" || path.startsWith("admin/session-1") && !path.includes("exception") && !path.includes("track-c") ? "GET" : "POST";
+    for (const path of ["workspace", "handoff", "approve", "refine", "generate", "admin/session-1", "admin/session-1/handoff", "admin/session-1/exception", "admin/session-1/track-c"]) {
+      const method = path === "workspace" || path === "handoff" || path === "admin/session-1" || path === "admin/session-1/handoff" ? "GET" : "POST";
       const response = await identityCall(method, path, { revision: 0 });
       assert.equal(response.status, 404, path);
     }

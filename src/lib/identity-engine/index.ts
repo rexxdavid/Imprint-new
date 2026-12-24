@@ -93,6 +93,20 @@ export {
 } from "./asset-registry";
 export { persistPhase5Records } from "./phase5-persist";
 export { persistPhase6Records } from "./phase6-persist";
+export {
+  PRODUCTION_VALIDATOR_VERSION as PRODUCTION_SVG_VALIDATOR_VERSION,
+  validateProductionSvg, deriveMonochromeVariant, verifyMonochromeVariants,
+  canPromoteToProductionReady, assertProductionPromotion, parseViewBox, sha256Svg,
+} from "./production-validator";
+export {
+  evaluateRenderProofs, renderProofsPass, compactProofSummary, rasterizeSvg,
+} from "./render-proofs";
+export {
+  STUDIO_HANDOFF_V1 as STUDIO_HANDOFF_V1_CONTRACT, buildStudioHandoffV1, validateStudioHandoffV1,
+  evaluateStudioHandoffReadiness, handoffBlockedError,
+} from "./studio-handoff";
+export { persistPhase7Records } from "./phase7-persist";
+export { writePhase7Samples } from "./phase7-samples";
 export { IDENTITY_PROGRESS_STAGES, identityCheckpointProgress, progressNeverFabricates } from "./identity-progress";
 export {
   CUSTOMER_STATUS_BADGES, buildCustomerWorkspaceView, buildAdminInspectionView,
