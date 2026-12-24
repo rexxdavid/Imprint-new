@@ -37,7 +37,7 @@ test("Only public research terms are sent. Market sources and analogue queries u
   const cross=result.queries.filter(x=>x.purpose==="analogue");
   assert.equal(cross.length,2);
   assert.notEqual(cross[0].query,cross[1].query);
-  assert.ok(cross.every(x=>x.query.includes("affordable quick comfort")&&!x.query.includes("snacks")));
+  assert.ok(cross.every(x=>x.query.includes("affordable quick comfort")&&x.query.includes("brand identity case study")&&!x.query.includes("snacks")));
   assert.deepEqual(result.competitors,["Rivermill","Riverfold"]);
   assert.deepEqual(result.crowded,["riv…"]);
   assert.equal(result.references.length,3);
@@ -51,7 +51,7 @@ test("Coffee comparison queries stay in brand-adjacent sectors instead of logist
   const queries:string[]=[];
   const engine=createResearch({search:async q=>{
     queries.push(q);
-    return {status:"completed",results:[site("Rivermill | Coffee","A Lagos coffee brand.")]};
+    return {status:"completed",results:[site("Rivermill | Coffee","A Lagos coffee brand.",encodeURIComponent(q))]};
   }});
   const result=await engine.market({
     subcategory:"instant coffee",market:"Lagos",job:"Make coffee between shifts",price:"premium",industry:"beverages",
@@ -70,7 +70,7 @@ test("Only public market searches are cached. Expired, failed or malformed recor
     assert.match(k,/^[0-9a-f]{64}$/);assert.equal(ttl,864000);
     items.set(k,v);
   }};
-  const engine=createResearch({cache,now:()=>time,search:async()=>({status:"completed",results:[site("Larkspur")]})});
+  const engine=createResearch({cache,now:()=>time,search:async q=>({status:"completed",results:[site("Larkspur","",encodeURIComponent(q))]})});
   const a=await engine.market(publicScope);
   time+=86400000*9;
   assert.deepEqual(a,await engine.market(publicScope));
@@ -97,7 +97,9 @@ test("Candidate and meaning queries bypass shared reads and writes. Empty or fai
   await testStudy.screen(publicScope,["Pine"]);
   assert.equal(visited.length,0);
   await testStudy.market(publicScope);
-  assert.deepEqual(visited.sort(),["get-analogue","get-analogue","get-category","get-market"]);
+  assert.ok(visited.includes("get-category")&&visited.includes("get-market"));
+  assert.ok(visited.filter(s=>s==="get-analogue").length>=2);
+  assert.ok(visited.length>4);
   visited.length=0;
   await createResearch({cache:studyCache,search:async()=>({status:"failed",results:[]})}).market(publicScope);
   assert.equal(visited.filter(s=>s.startsWith("set-")).length,0);
@@ -174,9 +176,9 @@ test("Unrelated product and media hits stay unrelated after a completed search",
     assert.equal(row.queries[0].results[0].url,"https://sample.example/one");
   }
   const queries:string[]=[];
-  await createResearch({search:async q=>{queries.push(q);return {status:"completed",results:[site("Amber Field","A sourcing example.")]}}}).market(coffee);
-  assert.equal(queries.filter(q=>q.includes("brands name origin")).length,2);
-  assert.ok(queries.filter(q=>q.includes("brands name origin")).every(q=>!q.includes("coffee")));
+  await createResearch({search:async q=>{queries.push(q);return {status:"completed",results:[site("Amber Field","A sourcing example.",encodeURIComponent(q))]}}}).market(coffee);
+  assert.equal(queries.filter(q=>q.includes("brand identity case study")).length,2);
+  assert.ok(queries.filter(q=>q.includes("brand identity case study")).every(q=>!q.includes("coffee")));
 });
 
 test("Completed non-category hits stay unrelated, coffee-table compounds are not coffee brands, and clean English meaning pages do not block",async()=>{

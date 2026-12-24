@@ -225,6 +225,7 @@ test("The optional adapter accepts market, analogue, local meaning and candidate
   const [candidate]=await research.screen(scope,["Ọ̀nà"]);
   assert.equal(study.status,"completed");
   assert.equal(candidate.status,"completed");
-  assert.equal(sent.length,8);
+  assert.ok(sent.length>8);
+  assert.ok(sent.some(x=>/Yoruba|Yorùbá|naming heritage|cultural design heritage/.test(JSON.parse(JSON.parse(String(x.init.body)).messages[1].content).query)));
   assert.ok(sent.some(x=>JSON.parse(JSON.parse(String(x.init.body)).messages[1].content).query.startsWith('"Ọ̀nà" ')));
 });

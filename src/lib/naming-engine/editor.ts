@@ -97,11 +97,12 @@ export function generator(brief:NamingBrief,market:MarketStudy,lessons:Lesson[],
     "You are IMPRINT's naming strategist. Choose 4–6 distinct techniques suited to the business model. Surprise means creative distance within the brief. No default slang.",
     styleDirection(brief),
     "Identify a crowded convention and an opening for actual buyers at this price. Interpret two distinct outside-industry sources using two different integer IDs in analogueSourceIds. Translate their emotional job into original brand ideas. Never copy a brand or claim historical origins.",
-    "Build ownable, tasteful brand names a founder would print on a bottle, tin or storefront. Split the pool across genuinely distinct territories: coined or blended names, evocative or atmospheric names, sharp real-word or compound names"+(cultural?", and cultural or place-rooted names":"")+". A one-, two- or three-word name can all work when it has real brand world, taste and rhythm.",
+    "Build ownable, tasteful brand names a founder would print on a bottle, tin, neck tag or storefront. Split the pool across genuinely distinct territories: coined or blended names, evocative or atmospheric names, sharp real-word or compound names"+(cultural?", and cultural or place-rooted names":"")+". A one-, two- or three-word name can all work when it has real brand world, taste and rhythm. Ground every name in this category: it should look and sound like a real "+brief.publicScope.subcategory+" label, not a band, poem or unrelated product.",
+    "Do not write generic abstract Adjective + Noun poetry or band-name mashups such as Velvet Sprint, Quiet Flash, Dry Lightning, Slant Rain, Tender Riot or Pocket Orbit. Those two-word mood pairings are not wearable brands. Keep legitimate one-, two- and three-word names that belong to this offer.",
     "Do not write literal routine captions, desk or office instructions, ordering sentences, pack instructions or dry descriptive slogans. Names such as Spoon Then Screen, Mug Before Mail, Keep One Here, Make Mine Coffee, Kettle Before Calls or I'll Have One are captions, not brands.",
-    coined?"Tasteful coined, blended or evocative invented names are welcome, including names in the craft of admired examples. A coined name still needs a clear spoken hook and must not be empty syllable-salad.":"The brief excludes coined or invented names. Stay with real words, evocative compounds and atmospheric names. Do not invent empty syllable-salad.",
+    coined?"Tasteful coined, blended or evocative invented names are welcome, including names in the craft of admired examples. A coined name still needs a clear spoken hook and must not be empty syllable-salad or a clumsy blend.":"The brief excludes coined or invented names. Stay with real words, evocative compounds and atmospheric names. Do not invent empty syllable-salad.",
     "Do not use generic aesthetic, moodboard, decor, textile or skincare filler unless this business is actually in that category. A name must belong to this offer, buyer and requested style.",
-    "Use any approved notes, example brands and actual ratings as active creative direction. Never repeat a prior suggestion, repackage a refusal or invent a reason for a score. Prefer distinctive expressions that will survive market, language and soundalike checks. Choose names that stand on their own before their story is revealed. Use brief hooks, under 100 characters.",
+    "Use any approved notes, seed ideas, example brands, aesthetic styles and brand tension as active creative direction, including when freedom is surprise. Surprise means creative distance inside the brief, never permission to ignore notes such as a volunteered seed word, Affordable versus Luxury and quality, or the selected styles. Weave those signals into the naming territories. Never repeat a prior suggestion, repackage a refusal or invent a reason for a score. Prefer distinctive expressions that will survive market, language and soundalike checks. Choose names that stand on their own before their story is revealed. Use brief hooks, under 100 characters.",
     founder?"A founder or personal name is in the brief. Personal or surname plays are allowed only when they fit that volunteered name.":"Do not invent a founder name or personal backstory.",
     culturalInstruction(brief),
     'Return {"opening":"...","analogues":[{"source":'+sourceIds[0]+',"interpretation":"..."}],"buckets":[{"id":"'+routes[0].id+'","candidates":[{"name":"...","hook":"..."}]}]}. Supply two distinct analogue entries. Opening under 300 characters and each interpretation under 240. Aim for five buckets of four names, 16–20 total. Strongest first per bucket. No stories, slogans, lookalikes, repeats or suffix rotations. Use only letters, spaces, numbers, apostrophes, ampersands or hyphens in names.'
@@ -152,16 +153,16 @@ export function director(brief:NamingBrief,study:MarketStudy,rows:Screen[]):Job 
   return {role:"director",system:[common,
     "You are an independent naming director. Judge every supplied exact name without a story. Do not improve, respell or add a name.",
     styleDirection(brief),
-    "Score 1–10 in order. No-explanation test, everyday conversation and spoken order in this customer’s channel, competitive environment and category distinctiveness, brand application at real scale, creative extensibility. Check awkward sounds and unwanted meanings. Also weigh brand taste, distinctiveness, sound and rhythm, and alignment with the requested style and vibe. Ask whether you would actually be proud to print this on a bottle, tin or storefront and put it on Instagram. 5 ordinary, 7 strong, 9 exceptional.",
-    "A name that sounds like the wrong industry, or an empty invented word with no clear brand hook, must score 1–4 on noExplanation. Tasteful coined or blended names with a clear spoken hook can score well. Do not award high application or extension scores just because a blank or off-category name is unused. Brand fit and requested style come before novelty.",
-    "Penalize literal routine captions, pack instructions, ordering phrases, desk or office instructions and dry descriptive slogans. A name that reads like an instruction on a pack or an inventory count must score below 5 and cannot pass, even if it is easy to say. Names such as Cup on Cue, Make Mine Coffee, Keep One Here or Morning Stock are captions, not brands.",
+    "Score 1–10 in order. Category and brief fit without explanation (noExplanation), everyday conversation and spoken order in this customer’s channel, competitive environment and category distinctiveness, brand application at real scale, creative extensibility. The first score is category and brief fit. Check awkward sounds and unwanted meanings. Also weigh brand taste, distinctiveness, sound and rhythm, and alignment with the requested style, notes and vibe. Ask whether you would actually be proud to print this on a bottle, tin, neck tag or storefront and put it on Instagram. 5 ordinary, 7 strong, 9 exceptional.",
+    "A name that sounds like the wrong industry, a generic off-category label, an abstract Adjective + Noun poetry mashup, or an empty invented word with no clear brand hook, must score 1–4 on noExplanation and category fit. Names such as Crossbreeze, Curbglide, Velvet Sprint, Quiet Flash, Dry Lightning or Slant Rain fail fit when they belong to another category or read as band-name poetry. Tasteful coined or blended names with a clear spoken hook can score well. Do not award high application or extension scores just because a blank or off-category name is unused. Brand fit and requested style come before novelty. A candidate with category or brief fit below 5 cannot pass, even if the other scores lift the mean to 5 or above. If you flag off-category fit in the critique, score fit below 5.",
+    "Penalize literal routine captions, pack instructions, ordering phrases, desk or office instructions and dry descriptive slogans. A name that reads like an instruction on a pack or an inventory count must score below 5 and cannot pass, even if it is easy to say. Names such as Cup on Cue, Make Mine Coffee, Keep One Here or Morning Stock are captions, not brands. One-, two- and three-word names remain valid when they fit the category and brief.",
     "Treat meaning=needs_review and conflict=adjacent as review notes, not automatic failures. Score the name on the five tests. Only a genuine same-category brand collision or a severe harmful meaning should sink competition.",
     'Return {"reviews":[{"name":"...","scores":[1,2,3,4,5],"read":"First impression","sentence":"Real customer sentence using exact name","tradeoff":"One concrete risk"}]}. Scores are five independent integers. For every supplied name copy its spelling, marks, punctuation and case verbatim into name and sentence. Keep each phrase under 130 characters.'
   ].join("\n"),data:{brief:blindBrief(brief),taste:{styles:brief.aesthetics,notes:brief.notes??"",direction:styleDirection(brief)},
     competitorLeads:study.competitors,tests,names:[...rows].sort((a,b)=>a.name.localeCompare(b.name)).map(evidence)}};
 }
-// Rank passing names by brand fit first. Mean remains the pass floor; a weak
-// no-explanation score cannot ride unused-name competition into Collection 1.
+// Rank passing names by brand fit first. Mean remains the overall pass floor,
+// and category/brief fit below 5 is a hard fail even when the mean is 5 or more.
 type Ranked={name:string;mean:number;scores:number[]};
 export function brandFitScore(score:Ranked) {
   const fit=score.scores[0]??0;
@@ -182,8 +183,14 @@ export function grade(value:unknown,allowed:Screen[]):Score[]{
     const sentence=field(r.sentence,210);
     requireValue(exact(sentence,name),"missing_spoken_test");
     const mean=scores.reduce((a,b)=>a+b,0)/tests.length;
-    return {name,scores,read:field(r.read,200),sentence,tradeoff:field(r.tradeoff,240),mean,pass:mean>=5};
+    const read=field(r.read,200),tradeoff=field(r.tradeoff,240);
+    return {name,scores,read,sentence,tradeoff,mean,pass:criticPass(scores,mean,read,tradeoff)};
   });
+}
+const offCategoryCritique=/\b(?:off[- ]category|wrong (?:industry|category|offer)|sounds more like|than a (?:clothing|fashion|apparel)(?: label| brand)?|before an outfit|puts a \w+ in mind|not a (?:clothing|fashion|apparel) (?:label|brand))\b/i;
+export function criticPass(scores:number[],mean:number,read="",tradeoff="") {
+  if(!(mean>=5)||(scores[0]??0)<5)return false;
+  return !offCategoryCritique.test(read+" "+tradeoff);
 }
 export function writer(brief:NamingBrief,rows:Screen[]):Job{
   return {role:"writer",system:[common,
