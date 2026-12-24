@@ -2,12 +2,12 @@
 
 **Engines 21 (Logo Intelligence), 22 (Typography) and 23 (Colour Intelligence), plus the Shared Identity Context, Identity Visual Language Profile and the Identity Supervisor**
 
-- Status: V2 approved in principle. Phase 1 foundation is implemented on isolated branch `feature/identity-v1-foundation`.
+- Status: V2 approved in principle. Phase 1 foundation is on `feature/identity-v1-foundation`. Phase 2 adds Part 9 visual discovery, Creative Research and Supervisor Gate 1 on an isolated branch targeting that foundation.
 - Repository reference: `rexxdavid/Imprint-new`, branched from `feature/integrated-discovery-e229` at `25700847`.
 - Inputs: owner review of V2 (`REVIEW_FEEDBACK_V2`), Identity System audit, IMPRINT Master Source of Truth V219, and the recovered engine inventory.
 - Guiding principle: "The objective is not to teach IMPRINT how to produce a logo. It is to teach IMPRINT how to make brand identity design decisions."
 
-This document folds the six V2 tightening requirements into the architecture and foundation contracts. Phase 1 implements schemas, deterministic validators, versioned JSONB storage and tests. It does not run Part 9 discovery, Creative Research, image generation, or customer/admin UI.
+This document folds the six V2 tightening requirements into the architecture and foundation contracts. Phase 1 implements schemas, deterministic validators, versioned JSONB storage and tests. Phase 2 implements conversational Part 9 planning, Creative Research Dossier construction and Supervisor Gate 1 behind the default-off flag. It does not run image generation, vector reconstruction, or customer/admin UI.
 
 ---
 
@@ -189,11 +189,60 @@ Illustrative Early Club influences (possible interpretations, not mandatory choi
 
 ### 2.2 VisualDiscoveryRecord (Part 9; Phase 2)
 
-Preferences are inputs, not final decisions. Customer "no's" become hard constraints. Phase 1 stores the schema only.
+```ts
+type VisualQuestionId = "visual_world" | "logo_type" | "colour_preferences" | "typography_style" | "references" | "absolute_nos";
+interface VisualDiscoveryRecord {
+  schema: "visual-discovery/v1";
+  record: VersionRef;
+  name_source: "naming_finalist" | "kept_existing_name" | "admin_entered";
+  approved_name: string;
+  answers: Record<VisualQuestionId, {
+    status: "answered" | "already_known_from_dna" | "skipped_optional" | "unanswered";
+    value?: unknown;
+    provenance: Provenance;
+    source_ref?: string;
+    skip_reason?: string;
+  }>;
+  asked_by_ava: VisualQuestionId[];
+  inferred_applications: string[];
+  conflicts: { question: VisualQuestionId; with: string; note: string }[];
+  asset_decisions: { asset: AssetLock["asset"]; disposition: Disposition; source_ref?: string; note?: string }[];
+  customer_nos: string[];
+  reference_inspirations: { url?: string; admire: string; avoid: string; source_ref: string }[];
+  visual_language_inputs: {
+    supporting_graphics_optional: true;
+    prohibited_decorative_elements: string[];
+    notes: string[];
+    treatment?: "expressive" | "restrained" | "mixed";
+  };
+}
+```
+
+Preferences are inputs, not final decisions. Customer "no's" become hard constraints. Before asking, the planner maps each question to DNA, intake and upload evidence. Sufficient evidence marks the question `already_known_from_dna` and records an explicit skip reason plus `source_ref`. Applications are inferred from business information and never re-asked. Both Naming Engine finalists and kept existing names are supported. Live Ava conversation is unchanged while `IMPRINT_ENABLE_IDENTITY_SYSTEM` is off.
 
 ### 2.3 CreativeResearchDossier (Phase 2)
 
-The system never fakes research. If Firecrawl is unavailable, the dossier records `unavailable` and Gate 1 decides whether to block.
+```ts
+interface CreativeResearchDossier {
+  schema: "creative-research/v1";
+  dossier: VersionRef;
+  context_inputs: { dna: VersionRef; name_profile: VersionRef; visual_discovery: VersionRef };
+  competitors: { name: string; url: string; conventions_used: string[]; source: string }[];
+  category_conventions: { convention: string; prevalence: "common"|"occasional"|"rare"; evidence: string[] }[];
+  category_cliches: { cliche: string; why_avoid: string; evidence: string[] }[];
+  cross_industry_references: { reference: string; industry: string; principle_borrowed: string; not_to_copy: string; url: string; source: string }[];
+  visual_territories: { id: string; name: string; kind: "typographic"|"conceptual"|"symbolic"|"unexpected"; idea: string; name_profile_links: string[]; dna_links: string[]; differentiation: string; risks: string[] }[];
+  traps_union: { category_cliches: string[]; name_literal_traps: string[]; customer_nos: string[]; union: string[] };
+  name_influence: NameInfluenceTrace;
+  research_truthfulness: { searches_performed: number; sources: { url: string; title: string; retrieved_at: string; query: string; provider: string }[]; unavailable?: string; gaps: { field: string; reason: string }[]; fabricated_citations_rejected: string[] };
+}
+```
+
+The system never fakes research. Every cited competitor or benchmark carries a retrieved HTTPS source record. Fabricated or missing-source citations are rejected. If Firecrawl is unavailable, the dossier records `unavailable` and explicit gaps, and Gate 1 blocks. The traps union is category visual clichés ∪ Name Intelligence literal traps ∪ customer no's. Research always writes a `NameInfluenceTrace`.
+
+### 2.3.1 Supervisor Gate 1
+
+Gate 1 separates a technical/structural verdict from a creative strategy verdict. Technical checks cover schema completeness, source truthfulness, traps-union completeness, Keep/Refine lock integrity, upstream `needs_review` freshness and research availability. Creative checks detect ignored Name Intelligence, forced interpretations, overly literal metaphors, cliché or weak territories, and insufficient divergence. Defects are `blocking` or `warning`. The gate returns `pass`, `targeted_refinement` or `blocked_missing_info`.
 
 ### 2.4 SharedIdentityContext (versioned)
 
@@ -372,14 +421,14 @@ Global rules: isolated non-deploying branches; zero pushes to `feature/integrate
 | Phase | Deliverables |
 |---|---|
 | **1. Shared Identity Context, Name Intelligence, schemas, storage** | Versioned context; 12-dimension profile; Keep/Refine locks; visual language schema; `identity:v1:*` storage; preliminary Studio handoff; technical validators; default-off flag |
-| **2. Visual discovery, research, territories** | Part 9 via Ava; Creative Research Dossier; Supervisor Gate 1 |
+| **2. Visual discovery, research, territories** | Part 9 planner with `already_known_from_dna` skips; Creative Research Dossier; Supervisor Gate 1; sketch-storage proposal |
 | **3. Logo experimentation, rendering prototype, critique** | Divergence/convergence; sketch adapter (default off); Gate 2; reconstruction prototypes; **mandatory human visual review** |
 | **4. Typography & Colour** | Around the selected logo; Gate 3 |
 | **5. Supervisor, refinement, approvals, registry** | Gate 4; targeted refinement; invalidation without deletion |
 | **6. Customer workspace & admin** | Behind flag; editorial presentation |
 | **7. Production validation & Studio handoff** | Production SVGs; manifest against v1 schema |
 
-Phase 1 does not proceed to Phase 2 automatically.
+Phase 2 does not proceed to Phase 3 automatically. Original sketch storage remains a proposal until approved.
 
 ---
 

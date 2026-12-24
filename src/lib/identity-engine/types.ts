@@ -6,6 +6,9 @@ export const NAME_PROFILE_VERSION = "name-intelligence/v1" as const;
 export const VISUAL_LANGUAGE_VERSION = "visual-language/v1" as const;
 export const STUDIO_HANDOFF_VERSION = "studio-handoff/v1-preliminary" as const;
 export const CONTEXT_VERSION = "shared-identity-context/v1" as const;
+export const VISUAL_DISCOVERY_VERSION = "visual-discovery/v1" as const;
+export const RESEARCH_DOSSIER_VERSION = "creative-research/v1" as const;
+export const GATE1_VERSION = "supervisor-gate1/v1" as const;
 
 export type Provenance = "verified" | "supplied" | "interpreted";
 export type Confidence = "high" | "medium" | "low";
@@ -141,18 +144,206 @@ export type VisualQuestionId =
   | "references"
   | "absolute_nos";
 
+export type VisualAnswerStatus = "answered" | "already_known_from_dna" | "skipped_optional" | "unanswered";
+
+export type LogoTypePreference =
+  | "wordmark"
+  | "wordmark+letter monogram"
+  | "wordmark+independent symbol"
+  | "combination"
+  | "surprise_me";
+
+export interface VisualDiscoveryAnswer {
+  status: VisualAnswerStatus;
+  value?: unknown;
+  provenance: Provenance;
+  source_ref?: string;
+  skip_reason?: string;
+}
+
+export interface VisualWorldValue {
+  picks: string[];
+  primary?: string;
+}
+
+export interface AssetDecisionRecord {
+  asset: AssetLock["asset"];
+  disposition: Disposition;
+  source_ref?: string;
+  note?: string;
+}
+
+export interface ReferenceInspiration {
+  url?: string;
+  admire: string;
+  avoid: string;
+  source_ref: string;
+}
+
+export interface VisualLanguageInputs {
+  supporting_graphics_optional: true;
+  treatment?: "expressive" | "restrained" | "mixed";
+  photography_imagery_direction?: string;
+  composition_layout_principles?: string[];
+  shapes_patterns_textures?: string[];
+  whitespace_visual_density?: string;
+  visual_rhythm_hierarchy?: string[];
+  permitted_decorative_elements?: string[];
+  prohibited_decorative_elements: string[];
+  brand_specific_visual_rules?: string[];
+  notes: string[];
+}
+
 export interface VisualDiscoveryRecord {
-  schema: "visual-discovery/v1";
+  schema: typeof VISUAL_DISCOVERY_VERSION;
   record: VersionRef;
-  answers: Record<VisualQuestionId, {
-    status: "answered" | "already_known_from_dna" | "skipped_optional" | "unanswered";
-    value?: unknown;
-    provenance: Provenance;
-    source_ref?: string;
-  }>;
+  name_source: NameSource;
+  approved_name: string;
+  answers: Record<VisualQuestionId, VisualDiscoveryAnswer>;
   asked_by_ava: VisualQuestionId[];
   inferred_applications: string[];
   conflicts: { question: VisualQuestionId; with: string; note: string }[];
+  asset_decisions: AssetDecisionRecord[];
+  customer_nos: string[];
+  reference_inspirations: ReferenceInspiration[];
+  visual_language_inputs: VisualLanguageInputs;
+}
+
+export interface Part9QuestionPlan {
+  id: VisualQuestionId;
+  prompt: string;
+  confirm_instead?: string;
+  optional: boolean;
+}
+
+export interface Part9SkipRecord {
+  id: VisualQuestionId;
+  status: "already_known_from_dna" | "skipped_optional";
+  skip_reason: string;
+  source_ref: string;
+  value?: unknown;
+  provenance: Provenance;
+}
+
+export interface ResearchSourceRecord {
+  url: string;
+  title: string;
+  retrieved_at: string;
+  query: string;
+  provider: string;
+}
+
+export interface ResearchHit {
+  url: string;
+  title: string;
+  description: string;
+}
+
+export interface IdentityResearchSearchResult {
+  status: "completed" | "unavailable" | "failed";
+  results: ResearchHit[];
+  error?: string;
+}
+
+export interface IdentityResearchProvider {
+  id: string;
+  live_calls_authorised: boolean;
+  available(): boolean;
+  search(query: string, signal?: AbortSignal): Promise<IdentityResearchSearchResult>;
+}
+
+export interface CreativeTerritory {
+  id: string;
+  name: string;
+  kind: ExplorationTerritory;
+  idea: string;
+  name_profile_links: string[];
+  dna_links: string[];
+  differentiation: string;
+  risks: string[];
+}
+
+export interface TrapsUnion {
+  category_cliches: string[];
+  name_literal_traps: string[];
+  customer_nos: string[];
+  union: string[];
+}
+
+export interface CreativeResearchDossier {
+  schema: typeof RESEARCH_DOSSIER_VERSION;
+  dossier: VersionRef;
+  context_inputs: { dna: VersionRef; name_profile: VersionRef; visual_discovery: VersionRef };
+  approved_name: string;
+  name_source: NameSource;
+  competitors: {
+    name: string;
+    url: string;
+    logo_type?: string;
+    type_character?: string;
+    colour_behaviour?: string;
+    conventions_used: string[];
+    source: string;
+  }[];
+  category_conventions: { convention: string; prevalence: "common" | "occasional" | "rare"; evidence: string[] }[];
+  category_cliches: { cliche: string; why_avoid: string; evidence: string[] }[];
+  cross_industry_references: {
+    reference: string;
+    industry: string;
+    principle_borrowed: string;
+    not_to_copy: string;
+    url: string;
+    source: string;
+  }[];
+  visual_territories: CreativeTerritory[];
+  differentiation_opportunities: string[];
+  whitespace_opportunities: string[];
+  traps_to_avoid: string[];
+  traps_union: TrapsUnion;
+  name_influence: NameInfluenceTrace;
+  research_truthfulness: {
+    searches_performed: number;
+    sources: ResearchSourceRecord[];
+    unavailable?: string;
+    gaps: { field: string; reason: string }[];
+    fabricated_citations_rejected: string[];
+  };
+}
+
+export type Gate1CheckId =
+  | "schema_completeness"
+  | "source_truthfulness"
+  | "traps_union_complete"
+  | "asset_lock_integrity"
+  | "upstream_freshness"
+  | "research_availability";
+
+export interface Gate1Defect {
+  id: string;
+  check: string;
+  severity: "blocking" | "warning";
+  element: string;
+  detail: string;
+  action: string;
+}
+
+export interface SupervisorGate1Report {
+  schema: typeof GATE1_VERSION;
+  gate: 1;
+  technical: {
+    status: "pass" | "fail";
+    checks: { id: Gate1CheckId; passed: boolean; detail: string }[];
+  };
+  creative: {
+    verdict: "strong" | "promising_needs_refinement" | "weak" | "off_brand";
+    notes: string;
+    defects: Gate1Defect[];
+  };
+  supervisor: {
+    decision: "pass" | "targeted_refinement" | "blocked_missing_info";
+    reasons: string[];
+  };
+  defects: Gate1Defect[];
 }
 
 export interface AssetLock {
@@ -337,6 +528,9 @@ export interface IdentityState {
   context?: SharedIdentityContext;
   name_profile?: NameIntelligenceProfile;
   visual_language?: IdentityVisualLanguageProfile;
+  visual_discovery?: VisualDiscoveryRecord;
+  research?: CreativeResearchDossier;
+  gate1?: SupervisorGate1Report;
   handoff?: StudioHandoffContract;
   assets: IdentityAssetRecord[];
   influence_traces: NameInfluenceTrace[];
