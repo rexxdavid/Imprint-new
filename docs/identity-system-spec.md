@@ -2,7 +2,7 @@
 
 **Engines 21 (Logo Intelligence), 22 (Typography) and 23 (Colour Intelligence), plus the Shared Identity Context, Identity Visual Language Profile and the Identity Supervisor**
 
-- Status: V2 approved in principle. Phase 1 foundation is on `feature/identity-v1-foundation`. Phase 2 adds Part 9 visual discovery, Creative Research and Supervisor Gate 1. Phase 3 adds concept development, a default-off sketchbook adapter, 4-track reconstruction, blind critique, Supervisor Gate 2 and the real Early Club / SIDESTEP calibration fixtures. Phase 3 ends at a mandatory human visual review; Phase 4 does not start automatically.
+- Status: V2 approved in principle. Phase 1 foundation is on `feature/identity-v1-foundation`. Phase 2 adds Part 9 visual discovery, Creative Research and Supervisor Gate 1. Phase 3 adds concept development, a default-off sketchbook adapter, 4-track reconstruction, blind critique, Supervisor Gate 2 and the real Early Club / SIDESTEP calibration fixtures. Phase 4 adds Engine 22 Typography, Engine 23 Colour and Supervisor Gate 3 around the selected logo. Phase 5 adds the continuous Supervisor, Gate 4, targeted refinement, customer approvals, admin exceptions and the versioned Asset Registry. Phase 6 adds the flag-gated Identity API, editorial customer workspace and admin inspection UI. Phase 7 adds production SVG validation, 16/32 px and monochrome render proofs, and the `studio-handoff/v1` manifest behind the same default-off flag.
 - Repository reference: `rexxdavid/Imprint-new`, branched from `feature/integrated-discovery-e229` at `25700847`.
 - Inputs: owner review of V2 (`REVIEW_FEEDBACK_V2`), Identity System audit, IMPRINT Master Source of Truth V219, and the recovered engine inventory.
 - Guiding principle: "The objective is not to teach IMPRINT how to produce a logo. It is to teach IMPRINT how to make brand identity design decisions."
@@ -357,6 +357,8 @@ interface ProviderBenchmarkRecord {
 
 Typography is developed around the selected logo, with verified licences, rendered-font checks and justification-based anti-habit monitoring. Colour is an architecture with flexible roles, a deterministic WCAG pair matrix, approximate CMYK, and no fabricated Pantone.
 
+Phase 4 implements Engine 22 (`typography-engine.ts`, `font-catalogue.ts`, `anti-habit.ts`) and Engine 23 (`colour-engine.ts`, `colour-math.ts`) plus Supervisor Gate 3. Kept fonts and HEX values remain exact. Early Club HEX provenance stays `unverified`. SIDESTEP fonts and colours stay `unspecified`; capability proofs never invent recovered calibration values. Silent substitution of Newsreader or Inter for Early Club is blocked.
+
 Phase 3 encodes the owner-supplied **Early Club — First Rise** and **SIDESTEP — The Flow** records as contrasting calibration fixtures. They are reasoning references, not templates. Original approved artwork and application images remain `missing_original_artwork`. Early Club HEX values are proposed and `unverified`. SIDESTEP font families and exact colours stay `unspecified`. `The Regulars` and `Morning Hello` are `unselected_alternative`, not rejected for creative inadequacy. Cross-fixture rules forbid transferring devices, forcing supporting graphics, or treating unselected concepts as failures.
 
 ### 2.10 StudioHandoffContract (preliminary v1)
@@ -379,7 +381,7 @@ interface StudioHandoffContract {
 }
 ```
 
-The manifest is generated in Phase 7. Schema and versioning are fixed in Phase 1.
+The preliminary schema and versioning were fixed in Phase 1. Phase 7 generates the production `studio-handoff/v1` manifest after Gate 4, customer final approval, production SVG validation, render proofs and licence clearance. Sketch, `reconstructed_draft` and `needs_review` assets cannot enter the handoff.
 
 ---
 
@@ -425,12 +427,12 @@ Global rules: isolated non-deploying branches; zero pushes to `feature/integrate
 | **1. Shared Identity Context, Name Intelligence, schemas, storage** | Versioned context; 12-dimension profile; Keep/Refine locks; visual language schema; `identity:v1:*` storage; preliminary Studio handoff; technical validators; default-off flag |
 | **2. Visual discovery, research, territories** | Part 9 planner with `already_known_from_dna` skips; Creative Research Dossier; Supervisor Gate 1; sketch-storage proposal |
 | **3. Logo experimentation, rendering prototype, critique** | Divergence/convergence; sketch adapter (default off); Gate 2; reconstruction prototypes; real Early Club / SIDESTEP calibration fixtures; **mandatory human visual review** |
-| **4. Typography & Colour** | Around the selected logo; Gate 3 |
-| **5. Supervisor, refinement, approvals, registry** | Gate 4; targeted refinement; invalidation without deletion |
-| **6. Customer workspace & admin** | Behind flag; editorial presentation |
-| **7. Production validation & Studio handoff** | Production SVGs; manifest against v1 schema |
+| **4. Typography & Colour** | Around the selected logo; verified open-licence catalogue; rendered-font checks; WCAG matrix; Gate 3 |
+| **5. Supervisor, refinement, approvals, registry** | Continuous Supervisor Gate 1–4; Gate 4 production readiness; targeted refinement (max 2, $5 cap); customer approvals; admin exceptions; versioned Asset Registry; invalidation without deletion |
+| **6. Customer workspace & admin** | Behind flag; editorial presentation; truthful checkpoint progress; separate technical and creative verdicts; customer approval and scoped refinement; admin gates, defects, $5 ledger, registry, Track C inspection |
+| **7. Production validation & Studio handoff** | Production SVG validator; 16/32 px and monochrome render proofs; `studio-handoff/v1` manifest; flag-gated `GET /api/identity/handoff` and admin handoff |
 
-Phase 3 does not proceed to Phase 4 automatically. Original sketch storage remains a proposal until approved. Phase 3 reconstruction proofs are vector constructions, not a substitute for missing original calibration artwork.
+Phase 3 does not proceed to Phase 4 automatically. Phase 4 does not proceed to Phase 5 automatically. Phase 5 does not proceed to Phase 6 automatically. Phase 6 does not proceed to Phase 7 automatically. Original sketch storage remains a proposal until approved. Phase 3 reconstruction proofs are vector constructions, not a substitute for missing original calibration artwork. Phase 4 specimen proofs preserve unverified and unspecified calibration provenance. Phase 5 Gate 4 records production SVG hygiene, licence, WCAG, Keep/Refine and calibration checks. Phase 6 replaces the Naming Studio `"Coming soon"` placeholder only when `IMPRINT_ENABLE_IDENTITY_SYSTEM === "1"`. Identity HTTP lives under `/api/identity/*` and returns 404 while the flag is off. Live image generation stays unexposed unless both identity flags are `"1"`, and Phase 6 still refuses to run generation. Phase 7 adds a strict production SVG validator, dependency-free 16×16 / 32×32 / monochrome render proofs, and a versioned Studio handoff that refuses generation without Gate 4, customer final approval, production-ready assets and commercial-font clearance or a logged admin exception. Phase 7 proof artefacts live under `docs/phase7-samples/` and preserve `missing_original_artwork`, unverified Early Club HEX and unspecified SIDESTEP values.
 
 ---
 
