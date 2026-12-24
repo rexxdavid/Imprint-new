@@ -2,12 +2,12 @@
 
 **Engines 21 (Logo Intelligence), 22 (Typography) and 23 (Colour Intelligence), plus the Shared Identity Context, Identity Visual Language Profile and the Identity Supervisor**
 
-- Status: V2 approved in principle. Phase 1 foundation is implemented on isolated branch `feature/identity-v1-foundation`.
+- Status: V2 approved in principle. Phase 1 foundation is on `feature/identity-v1-foundation`. Phase 2 adds Part 9 visual discovery, Creative Research and Supervisor Gate 1. Phase 3 adds concept development, a default-off sketchbook adapter, 4-track reconstruction, blind critique, Supervisor Gate 2 and the real Early Club / SIDESTEP calibration fixtures. Phase 4 adds Engine 22 Typography, Engine 23 Colour and Supervisor Gate 3 around the selected logo. Phase 5 adds the continuous Supervisor, Gate 4, targeted refinement, customer approvals, admin exceptions and the versioned Asset Registry. Phase 6 adds the flag-gated Identity API, editorial customer workspace and admin inspection UI. Phase 7 adds production SVG validation, 16/32 px and monochrome render proofs, and the `studio-handoff/v1` manifest behind the same default-off flag.
 - Repository reference: `rexxdavid/Imprint-new`, branched from `feature/integrated-discovery-e229` at `25700847`.
 - Inputs: owner review of V2 (`REVIEW_FEEDBACK_V2`), Identity System audit, IMPRINT Master Source of Truth V219, and the recovered engine inventory.
 - Guiding principle: "The objective is not to teach IMPRINT how to produce a logo. It is to teach IMPRINT how to make brand identity design decisions."
 
-This document folds the six V2 tightening requirements into the architecture and foundation contracts. Phase 1 implements schemas, deterministic validators, versioned JSONB storage and tests. It does not run Part 9 discovery, Creative Research, image generation, or customer/admin UI.
+This document folds the six V2 tightening requirements into the architecture and foundation contracts. Phase 1 implements schemas, deterministic validators, versioned JSONB storage and tests. Phase 2 implements conversational Part 9 planning, Creative Research Dossier construction and Supervisor Gate 1 behind the default-off flag. It does not run image generation, vector reconstruction, or customer/admin UI.
 
 ---
 
@@ -189,11 +189,60 @@ Illustrative Early Club influences (possible interpretations, not mandatory choi
 
 ### 2.2 VisualDiscoveryRecord (Part 9; Phase 2)
 
-Preferences are inputs, not final decisions. Customer "no's" become hard constraints. Phase 1 stores the schema only.
+```ts
+type VisualQuestionId = "visual_world" | "logo_type" | "colour_preferences" | "typography_style" | "references" | "absolute_nos";
+interface VisualDiscoveryRecord {
+  schema: "visual-discovery/v1";
+  record: VersionRef;
+  name_source: "naming_finalist" | "kept_existing_name" | "admin_entered";
+  approved_name: string;
+  answers: Record<VisualQuestionId, {
+    status: "answered" | "already_known_from_dna" | "skipped_optional" | "unanswered";
+    value?: unknown;
+    provenance: Provenance;
+    source_ref?: string;
+    skip_reason?: string;
+  }>;
+  asked_by_ava: VisualQuestionId[];
+  inferred_applications: string[];
+  conflicts: { question: VisualQuestionId; with: string; note: string }[];
+  asset_decisions: { asset: AssetLock["asset"]; disposition: Disposition; source_ref?: string; note?: string }[];
+  customer_nos: string[];
+  reference_inspirations: { url?: string; admire: string; avoid: string; source_ref: string }[];
+  visual_language_inputs: {
+    supporting_graphics_optional: true;
+    prohibited_decorative_elements: string[];
+    notes: string[];
+    treatment?: "expressive" | "restrained" | "mixed";
+  };
+}
+```
+
+Preferences are inputs, not final decisions. Customer "no's" become hard constraints. Before asking, the planner maps each question to DNA, intake and upload evidence. Sufficient evidence marks the question `already_known_from_dna` and records an explicit skip reason plus `source_ref`. Applications are inferred from business information and never re-asked. Both Naming Engine finalists and kept existing names are supported. Live Ava conversation is unchanged while `IMPRINT_ENABLE_IDENTITY_SYSTEM` is off.
 
 ### 2.3 CreativeResearchDossier (Phase 2)
 
-The system never fakes research. If Firecrawl is unavailable, the dossier records `unavailable` and Gate 1 decides whether to block.
+```ts
+interface CreativeResearchDossier {
+  schema: "creative-research/v1";
+  dossier: VersionRef;
+  context_inputs: { dna: VersionRef; name_profile: VersionRef; visual_discovery: VersionRef };
+  competitors: { name: string; url: string; conventions_used: string[]; source: string }[];
+  category_conventions: { convention: string; prevalence: "common"|"occasional"|"rare"; evidence: string[] }[];
+  category_cliches: { cliche: string; why_avoid: string; evidence: string[] }[];
+  cross_industry_references: { reference: string; industry: string; principle_borrowed: string; not_to_copy: string; url: string; source: string }[];
+  visual_territories: { id: string; name: string; kind: "typographic"|"conceptual"|"symbolic"|"unexpected"; idea: string; name_profile_links: string[]; dna_links: string[]; differentiation: string; risks: string[] }[];
+  traps_union: { category_cliches: string[]; name_literal_traps: string[]; customer_nos: string[]; union: string[] };
+  name_influence: NameInfluenceTrace;
+  research_truthfulness: { searches_performed: number; sources: { url: string; title: string; retrieved_at: string; query: string; provider: string }[]; unavailable?: string; gaps: { field: string; reason: string }[]; fabricated_citations_rejected: string[] };
+}
+```
+
+The system never fakes research. Every cited competitor or benchmark carries a retrieved HTTPS source record. Fabricated or missing-source citations are rejected. If Firecrawl is unavailable, the dossier records `unavailable` and explicit gaps, and Gate 1 blocks. The traps union is category visual clichés ∪ Name Intelligence literal traps ∪ customer no's. Research always writes a `NameInfluenceTrace`.
+
+### 2.3.1 Supervisor Gate 1
+
+Gate 1 separates a technical/structural verdict from a creative strategy verdict. Technical checks cover schema completeness, source truthfulness, traps-union completeness, Keep/Refine lock integrity, upstream `needs_review` freshness and research availability. Creative checks detect ignored Name Intelligence, forced interpretations, overly literal metaphors, cliché or weak territories, and insufficient divergence. Defects are `blocking` or `warning`. The gate returns `pass`, `targeted_refinement` or `blocked_missing_info`.
 
 ### 2.4 SharedIdentityContext (versioned)
 
@@ -306,7 +355,11 @@ interface ProviderBenchmarkRecord {
 
 ### 2.9 Typography, colour, calibration
 
-Typography is developed around the selected logo, with verified licences, rendered-font checks and justification-based anti-habit monitoring. Colour is an architecture with flexible roles, a deterministic WCAG pair matrix, approximate CMYK, and no fabricated Pantone. Early Club and SIDESTEP remain contrasting calibration fixtures; original records are required before Phase 3.
+Typography is developed around the selected logo, with verified licences, rendered-font checks and justification-based anti-habit monitoring. Colour is an architecture with flexible roles, a deterministic WCAG pair matrix, approximate CMYK, and no fabricated Pantone.
+
+Phase 4 implements Engine 22 (`typography-engine.ts`, `font-catalogue.ts`, `anti-habit.ts`) and Engine 23 (`colour-engine.ts`, `colour-math.ts`) plus Supervisor Gate 3. Kept fonts and HEX values remain exact. Early Club HEX provenance stays `unverified`. SIDESTEP fonts and colours stay `unspecified`; capability proofs never invent recovered calibration values. Silent substitution of Newsreader or Inter for Early Club is blocked.
+
+Phase 3 encodes the owner-supplied **Early Club — First Rise** and **SIDESTEP — The Flow** records as contrasting calibration fixtures. They are reasoning references, not templates. Original approved artwork and application images remain `missing_original_artwork`. Early Club HEX values are proposed and `unverified`. SIDESTEP font families and exact colours stay `unspecified`. `The Regulars` and `Morning Hello` are `unselected_alternative`, not rejected for creative inadequacy. Cross-fixture rules forbid transferring devices, forcing supporting graphics, or treating unselected concepts as failures.
 
 ### 2.10 StudioHandoffContract (preliminary v1)
 
@@ -328,7 +381,7 @@ interface StudioHandoffContract {
 }
 ```
 
-The manifest is generated in Phase 7. Schema and versioning are fixed in Phase 1.
+The preliminary schema and versioning were fixed in Phase 1. Phase 7 generates the production `studio-handoff/v1` manifest after Gate 4, customer final approval, production SVG validation, render proofs and licence clearance. Sketch, `reconstructed_draft` and `needs_review` assets cannot enter the handoff.
 
 ---
 
@@ -372,21 +425,22 @@ Global rules: isolated non-deploying branches; zero pushes to `feature/integrate
 | Phase | Deliverables |
 |---|---|
 | **1. Shared Identity Context, Name Intelligence, schemas, storage** | Versioned context; 12-dimension profile; Keep/Refine locks; visual language schema; `identity:v1:*` storage; preliminary Studio handoff; technical validators; default-off flag |
-| **2. Visual discovery, research, territories** | Part 9 via Ava; Creative Research Dossier; Supervisor Gate 1 |
-| **3. Logo experimentation, rendering prototype, critique** | Divergence/convergence; sketch adapter (default off); Gate 2; reconstruction prototypes; **mandatory human visual review** |
-| **4. Typography & Colour** | Around the selected logo; Gate 3 |
-| **5. Supervisor, refinement, approvals, registry** | Gate 4; targeted refinement; invalidation without deletion |
-| **6. Customer workspace & admin** | Behind flag; editorial presentation |
-| **7. Production validation & Studio handoff** | Production SVGs; manifest against v1 schema |
+| **2. Visual discovery, research, territories** | Part 9 planner with `already_known_from_dna` skips; Creative Research Dossier; Supervisor Gate 1; sketch-storage proposal |
+| **3. Logo experimentation, rendering prototype, critique** | Divergence/convergence; sketch adapter (default off); Gate 2; reconstruction prototypes; real Early Club / SIDESTEP calibration fixtures; **mandatory human visual review** |
+| **4. Typography & Colour** | Around the selected logo; verified open-licence catalogue; rendered-font checks; WCAG matrix; Gate 3 |
+| **5. Supervisor, refinement, approvals, registry** | Continuous Supervisor Gate 1–4; Gate 4 production readiness; targeted refinement (max 2, $5 cap); customer approvals; admin exceptions; versioned Asset Registry; invalidation without deletion |
+| **6. Customer workspace & admin** | Behind flag; editorial presentation; truthful checkpoint progress; separate technical and creative verdicts; customer approval and scoped refinement; admin gates, defects, $5 ledger, registry, Track C inspection |
+| **7. Production validation & Studio handoff** | Production SVG validator; 16/32 px and monochrome render proofs; `studio-handoff/v1` manifest; flag-gated `GET /api/identity/handoff` and admin handoff |
 
-Phase 1 does not proceed to Phase 2 automatically.
+Phase 3 does not proceed to Phase 4 automatically. Phase 4 does not proceed to Phase 5 automatically. Phase 5 does not proceed to Phase 6 automatically. Phase 6 does not proceed to Phase 7 automatically. Original sketch storage remains a proposal until approved. Phase 3 reconstruction proofs are vector constructions, not a substitute for missing original calibration artwork. Phase 4 specimen proofs preserve unverified and unspecified calibration provenance. Phase 5 Gate 4 records production SVG hygiene, licence, WCAG, Keep/Refine and calibration checks. Phase 6 replaces the Naming Studio `"Coming soon"` placeholder only when `IMPRINT_ENABLE_IDENTITY_SYSTEM === "1"`. Identity HTTP lives under `/api/identity/*` and returns 404 while the flag is off. Live image generation stays unexposed unless both identity flags are `"1"`, and Phase 6 still refuses to run generation. Phase 7 adds a strict production SVG validator, dependency-free 16×16 / 32×32 / monochrome render proofs, and a versioned Studio handoff that refuses generation without Gate 4, customer final approval, production-ready assets and commercial-font clearance or a logged admin exception. Phase 7 proof artefacts live under `docs/phase7-samples/` and preserve `missing_original_artwork`, unverified Early Club HEX and unspecified SIDESTEP values.
 
 ---
 
 ## 6. Open items
 
-1. Supply original Early Club and SIDESTEP records before Phase 3 calibration.
-2. Settle dedicated original-sketch asset storage and retention before Phase 3. Do not introduce permanent raster storage or migrations without approval.
-3. Verify `gpt-image-1` availability, capabilities and cost before any later sketch work; keep the adapter replaceable.
+1. Link original Early Club and SIDESTEP approved artwork and application images before image-based visual regression. Written records are encoded; image slots remain `missing_original_artwork`.
+2. Settle dedicated original-sketch asset storage and retention. Do not introduce permanent raster storage or migrations without approval.
+3. Verify `gpt-image-1` availability, capabilities and cost before any later sketch work; keep the adapter replaceable. Live generation stays unauthorised.
 4. Confirm who performs the Phase 3 visual review and Track C vector inspection.
 5. Measure actual QA costs against the $5 trial cap before commercial limits.
+6. Verify Early Club HEX values against original artwork. Leave SIDESTEP fonts and colours unspecified until recovered.

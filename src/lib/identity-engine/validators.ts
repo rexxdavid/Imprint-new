@@ -90,7 +90,8 @@ export function validateSvg(svg: string, mode: "draft" | "production" = "draft")
     }
   }
   const nodes = pathNodeCount(svg);
-  const degenerate = /[Mm]\s*[Mm]|[Ll]\s*[Ll]/.test(svg);
+  const pathData = [...svg.matchAll(/\sd\s*=\s*["']([^"']+)["']/gi)].map((match) => match[1]).join(" ");
+  const degenerate = /[Mm]\s*[Mm]|[Ll]\s*[Ll]/.test(pathData);
   checks.push({
     id: "path_node_hygiene",
     passed: nodes <= 400 && !degenerate,

@@ -1,0 +1,113 @@
+{
+  "brand": "Early Club",
+  "provenance": [
+    "Reconstruction proof for First Rise. Not original approved artwork.",
+    "Original artwork: missing_original_artwork.",
+    "HEX #3B241A is proposed and unverified."
+  ],
+  "original_artwork": "missing_original_artwork",
+  "validation": {
+    "schema": "production-svg-validator/v1",
+    "status": "pass",
+    "sha256": "963a93319f5e16e428ea46b136a1d290f489bf60d204ad11a2f2ab70c1acae89",
+    "viewBox": {
+      "minX": 0,
+      "minY": 0,
+      "width": 299,
+      "height": 240
+    },
+    "aspect_ratio": 1.2458333333333333,
+    "checks": [
+      {
+        "id": "svg_root",
+        "passed": true,
+        "detail": "svg_root_present"
+      },
+      {
+        "id": "viewbox_aspect_ratio",
+        "passed": true,
+        "detail": "viewBox=0 0 299 240;aspect=1.2458"
+      },
+      {
+        "id": "finite_coordinates",
+        "passed": true,
+        "detail": "coordinates_finite"
+      },
+      {
+        "id": "no_live_text",
+        "passed": true,
+        "detail": "no_live_text"
+      },
+      {
+        "id": "no_embedded_image",
+        "passed": true,
+        "detail": "no_embedded_image"
+      },
+      {
+        "id": "no_script",
+        "passed": true,
+        "detail": "no_script"
+      },
+      {
+        "id": "no_event_handlers",
+        "passed": true,
+        "detail": "no_event_handlers"
+      },
+      {
+        "id": "no_external_references",
+        "passed": true,
+        "detail": "no_external_references"
+      },
+      {
+        "id": "svg_allowlist_hygiene",
+        "passed": true,
+        "detail": "allowlist_ok"
+      },
+      {
+        "id": "path_node_hygiene",
+        "passed": true,
+        "detail": "nodes=163"
+      },
+      {
+        "id": "url_references_local_only",
+        "passed": true,
+        "detail": "no_url_function"
+      },
+      {
+        "id": "legacy_production_hygiene",
+        "passed": true,
+        "detail": "legacy_hygiene_ok"
+      }
+    ]
+  },
+  "monochrome": {
+    "status": "pass",
+    "checks": [
+      {
+        "id": "mono_black_on_white_hygiene",
+        "passed": true,
+        "detail": "pass"
+      },
+      {
+        "id": "mono_white_on_black_hygiene",
+        "passed": true,
+        "detail": "pass"
+      },
+      {
+        "id": "mono_black_on_white_palette",
+        "passed": true,
+        "detail": "#FFFFFF,#000000"
+      },
+      {
+        "id": "mono_white_on_black_palette",
+        "passed": true,
+        "detail": "#000000,#FFFFFF"
+      },
+      {
+        "id": "mono_derivation_deterministic",
+        "passed": true,
+        "detail": "stable"
+      }
+    ]
+  }
+}

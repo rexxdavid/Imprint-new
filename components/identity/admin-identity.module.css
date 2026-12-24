@@ -1,0 +1,12 @@
+.panel { margin-top: 28px; }
+.kicker { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: #61645b; font-weight: 680; }
+.panel h2 { font-size: 28px; letter-spacing: -.04em; margin: 8px 0 12px; }
+.panel h3 { font-size: 16px; margin: 18px 0 8px; }
+.section { padding: 22px 0; border-top: 1px solid #dedfd6; }
+.panel p, .panel li { line-height: 1.55; }
+.badge { display: inline-block; border: 1px solid #dedfd6; border-radius: 999px; padding: 2px 9px; font-size: 12px; margin-right: 6px; }
+.form { max-width: 520px; display: grid; gap: 8px; margin-top: 10px; }
+.form input, .form textarea, .form select { width: 100%; border: 1px solid #cbcdc1; padding: 10px; font: inherit; }
+.form button, .open { min-height: 40px; border: 1px solid #d3d5ca; background: transparent; padding: 8px 14px; font: inherit; cursor: pointer; }
+.error { color: #752b1c; }
+.note { color: #61645b; font-size: 13px; }
