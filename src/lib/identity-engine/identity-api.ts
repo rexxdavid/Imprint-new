@@ -11,6 +11,10 @@ import { approveRegisteredAsset } from "./asset-registry";
 import { IdentityDisabledError, identitySystemEnabled, requireIdentitySystem } from "./flag";
 import { liveSketchGenerationAuthorised } from "./sketchbook-adapter";
 import { persistPhase6Records } from "./phase6-persist";
+import { persistPhase7Records } from "./phase7-persist";
+import { buildStudioHandoffV1, evaluateStudioHandoffReadiness, handoffBlockedError } from "./studio-handoff";
+import { validateProductionSvg } from "./production-validator";
+import { evaluateRenderProofs } from "./render-proofs";
 import { inspectTrackC } from "./reconstruction";
 import { applyTargetedRefinement, emptyRefinementLedger, RefinementError } from "./refinement";
 import { createIdentityStore, IdentityStoreError } from "./store";
@@ -95,6 +99,33 @@ export async function handleIdentityApi(
     if (key === "generate" || key.startsWith("generate/") || key === "sketches" || key.startsWith("sketches/")) {
       if (!live) return disabled();
       return json({ error: "live_generation_not_authorised_in_phase6" }, 403);
+    }
+
+    if (key === "handoff" && request.method === "GET") {
+      const token = clientToken(request);
+      if (!token) return json({ error: "This interview link isn't open on this device yet." }, 401);
+      const sessionId = await sessionIdFromToken(token);
+      if (!sessionId) return json({ error: "Not found." }, 404);
+      const store = storeFor(sessionId);
+      const state = await store.readState();
+      const readiness = evaluateStudioHandoffReadiness(state);
+      if (!readiness.ok) return json({ error: "studio_handoff_blocked", blockers: readiness.blockers }, 409);
+      try {
+        const handoff = buildStudioHandoffV1(state);
+        const stored = await persistPhase7Records({
+          store,
+          expectedRevision: state.revision,
+          state,
+          handoff,
+          validation: state.reconstruction?.svg ? validateProductionSvg(state.reconstruction.svg) : undefined,
+          proofs: state.reconstruction?.svg ? evaluateRenderProofs(state.reconstruction.svg) : undefined,
+        });
+        return json({ ...handoff, revision: stored.revision });
+      } catch (error) {
+        const blockers = handoffBlockedError(error);
+        if (blockers) return json({ error: "studio_handoff_blocked", blockers }, 409);
+        throw error;
+      }
     }
 
     if (key === "workspace" && request.method === "GET") {
@@ -186,7 +217,7 @@ export async function handleIdentityApi(
       return json(buildCustomerWorkspaceView({ ...stored, cost_ledger: result.cost_ledger }, live));
     }
 
-    const adminMatch = key.match(/^admin\/([^/]+)(?:\/(exception|track-c))?$/);
+    const adminMatch = key.match(/^admin\/([^/]+)(?:\/(exception|track-c|handoff))?$/);
     if (adminMatch) {
       const denied = await requireAdmin(request);
       if (denied) return denied;
@@ -198,6 +229,19 @@ export async function handleIdentityApi(
 
       if (!action && request.method === "GET") {
         return json(buildAdminInspectionView(sessionId, state, live));
+      }
+
+      if (action === "handoff" && request.method === "GET") {
+        const readiness = evaluateStudioHandoffReadiness(state);
+        if (!readiness.ok) return json({ error: "studio_handoff_blocked", blockers: readiness.blockers, inspection: buildAdminInspectionView(sessionId, state, live) }, 409);
+        try {
+          const handoff = buildStudioHandoffV1(state);
+          return json({ handoff, inspection: buildAdminInspectionView(sessionId, state, live) });
+        } catch (error) {
+          const blockers = handoffBlockedError(error);
+          if (blockers) return json({ error: "studio_handoff_blocked", blockers }, 409);
+          throw error;
+        }
       }
 
       if (action === "exception" && request.method === "POST") {

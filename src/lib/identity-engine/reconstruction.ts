@@ -6,6 +6,7 @@ import { keepLogoMustNotRedraw } from "./assets";
 import { requireIdentitySystem } from "./flag";
 import { assertOcrAllowsReconstruction, checkOcrSpelling } from "./ocr-check";
 import { assertReconstructionSource } from "./sketch-storage";
+import { assertProductionPromotion } from "./production-validator";
 import { advanceStatus } from "./status-ladder";
 import {
   assertProductionHygiene,
@@ -108,6 +109,7 @@ export function inspectTrackC(result: ReconstructionResult, inspection: HumanIns
     track: "C",
     human_inspection_passed: true,
   });
+  assertProductionPromotion({ from: "reviewed", to: production, svg: result.svg });
   return { ...result, status: production, human_inspection: inspection };
 }
 
@@ -122,6 +124,7 @@ export function promoteReconstruction(result: ReconstructionResult, to: Phase3As
   if (result.track === "C" && (next === "production_ready" || next === "approved") && !result.human_inspection?.approved) {
     throw new Error("track_c_requires_human_inspection");
   }
+  assertProductionPromotion({ from: result.status, to: next, svg: result.svg });
   return { ...result, status: next };
 }
 
