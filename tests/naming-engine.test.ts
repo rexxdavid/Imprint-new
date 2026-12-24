@@ -143,7 +143,13 @@ test("Only the generator sees approved ratings, prior names and notes. Reused na
   assert.match(generation,/Oversized tree image/);
   assert.match(generation,/Prefer quieter words/);
   assert.match(generation,/"exclude":\["Banyan"\]/);
-  for(const job of jobs.slice(1)){
+  assert.match(String(jobs[0].system),/Prefer quieter words/);
+  const directorJob=jobs.find(job=>job.role==="director");
+  assert.ok(directorJob);
+  assert.match(String(directorJob.system),/Prefer quieter words/);
+  assert.match(JSON.stringify(directorJob.data),/Prefer quieter words/);
+  assert.doesNotMatch(JSON.stringify(directorJob.data),/Banyan|Oversized tree image/);
+  for(const job of jobs.filter(job=>job.role==="writer")){
     assert.doesNotMatch(JSON.stringify(job.data),/Banyan|Oversized tree image|Prefer quieter words/);
     assert.match(JSON.stringify(job.data),/Private clue/);
   }
@@ -348,6 +354,8 @@ test("A naming run asks for a 16–20 name pool and publishes at most two collec
   assert.match(String(capped.jobs[0].system),/syllable-salad/);
   assert.match(String(capped.jobs[0].system),/moodboard/);
   assert.match(String(capped.jobs[0].system),/Yoruba or Pidgin/);
+  assert.match(String(capped.jobs[0].system),/coined or blended/);
+  assert.doesNotMatch(String(capped.jobs[0].system),/everyday idioms/);
 });
 
 test("Passing names with mean 5 and above fill collections from the highest critic mean",async()=>{

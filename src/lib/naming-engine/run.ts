@@ -1,6 +1,6 @@
 import {approved,fromReport,requireValue,type Approval,type Choices} from "./brief";
 import type {AvaReport} from "../ava-report";
-import {editorialVersion,generator,director,writer,grade,pool,cards,collectionSize,runNameTarget,compareScores,wantsCoinedNames,type Model,type Job,type Score} from "./editor";
+import {editorialVersion,generator,director,writer,grade,pool,cards,collectionSize,runNameTarget,compareScores,allowsEmptyCoinage,namingLanguage,type Model,type Job,type Score} from "./editor";
 import {gateNames,identity,ownerRivals} from "./gates";
 import {lessonsFor} from "./techniques";
 import {createResearch,type Screen,type Search,type Rdap} from "./research";
@@ -101,13 +101,13 @@ export async function runNaming(ctx:RunContext) {
       await event("pool",{round,...batch});
       const names=batch.candidates.map(c=>c.name);
       const gates=gateNames(names,{competitors:[...market.competitors,...named],history:seen,
-        language:scope.language,marksRequired:brief.marksRequired,lockedSpellings:brief.lockedSpellings,avoid:brief.avoid,
-        offer:scope.subcategory+" "+brief.businessModel,allowInvented:wantsCoinedNames(brief)});
+        language:namingLanguage(brief),marksRequired:brief.marksRequired,lockedSpellings:brief.lockedSpellings,avoid:brief.avoid,
+        offer:scope.subcategory+" "+brief.businessModel,allowInvented:allowsEmptyCoinage(brief)});
       seen.push(...names);
       for(const r of gates)if(!/^[\p{L}\p{M}\p{N} &,’'+()-]+$/u.test(r.name)||!/\p{L}/u.test(r.name)||/(?:\d[ ()-]*){7}/.test(r.name))
         r.reasons.push("invalid_public_keyword");
       const eligible=gates.filter(r=>!r.reasons.length);
-      const available=await ledger.available(eligible.map(r=>r.name),scope.language);
+      const available=await ledger.available(eligible.map(r=>r.name),namingLanguage(brief));
       requireValue(available.length===eligible.length&&available.every(v=>typeof v==="boolean"),"history_unavailable");
       eligible.forEach((r,i)=>{if(!available[i])r.reasons.push("previously_proposed")});
       await event("gates",{round,decisions:gates});
@@ -155,7 +155,7 @@ export async function runNaming(ctx:RunContext) {
     await current();
     await event("stories",{collections,stats:stats()});
     await current();
-    if(!await ledger.publish(run,shown.map(x=>x.name),scope.language))return stop("history_changed");
+    if(!await ledger.publish(run,shown.map(x=>x.name),namingLanguage(brief)))return stop("history_changed");
     return {status:"ready" as const,collections,stats:stats()};
   }catch(error){
     // No raw response body, provider error string, credentials or transcript.

@@ -28,23 +28,23 @@ const labs = [
   {id:"09",category:"Food delivery",
     match:/\b(?:(?:meal|food|takeaway|restaurant|grocery|lunch)[ -](?:ordering|delivery|courier)|deliver(?:ing)? (?:meals|food|groceries)|takeaway app)\b/i,
     trap:"Lab 09. A campaign question or a restaurant phrase can miss the delivery platform. Test a hungry customer recommending the service and saying its name at pickup.",
-    picks:[33,32,39,31,43,30]},
+    picks:[39,31,37,30,36,29]},
   {id:"11C",category:"SME fintech",
     match:/\b(?:fin[ -]?tech|finance|financial|banking|bank|payment[s]?|merchant services|loans?|accounting|wallets?|money transfer|lending)\b/i,
     trap:"Lab 11C. The ten rated SME fintech names averaged 5.8/10. Abstract corporate language fell flat. Test a merchant saying the name aloud and recognising a receipt. Avoid repeated Pay or Moni variants and claims about a licence.",
-    picks:[32,44,31,37,29,33]},
+    picks:[39,44,31,37,29,36]},
   {id:"11E",category:"AI productivity technology",
     match:/\b(?:ai|saas|artificial intelligence|productivity|workflow[s]?|software|automation|digital assistant|b2b tech)\b/i,
     trap:"Lab 11E. The AI productivity round scored 6/10 overall. Productivity metaphors alone lacked credibility. Distinguish a tool, a platform and a company. Test app search, spoken spelling, invitations and a buyer meeting.",
-    picks:[32,34,30,38,44,27]},
+    picks:[39,34,30,38,44,36]},
   {id:"11J",category:"Packaged snacks",
     match:/\b(?:snack[s]?|chips|crisps|confectionery|biscuits?|popcorn|crackers?|plantain chips|packaged (?:foods?|sweets?|nuts)|mass.market food)\b/i,
     trap:"Lab 11J. Nigerian packaged snacks scored 1/10 overall. Forced Pidgin, jokes, literal descriptions and weak sounds failed. Test a shop request, recall after hearing it once and recognition on a small pack. Never default to slang.",
-    picks:[44,31,33,30,37,32]},
+    picks:[44,31,39,30,37,36]},
   {id:"11K",category:"Architecture and interiors",
     match:/\b(?:architects?|architecture|architectural|interior[s]?|building design|space planning)\b/i,
     trap:"Lab 11K. The Lagos architecture direction was rejected without a numerical score. Putting Studio before a hollow coinage cannot establish a philosophy. Use project values, materials and actual practice details. Test a drawing credit and client referral.",
-    picks:[26,25,34,29,30,23]},
+    picks:[26,25,34,29,30,37]},
 ];
 export const failureLessons=labs.map(({id,category,trap})=>({id,category,trap}));
 export function lessonsFor(offer:string) {
@@ -63,18 +63,18 @@ export function selectTechniques(offer:string,cultural:boolean,count=5) {
   if(!Number.isInteger(count)||count<4||count>6)throw new RangeError("territory_count");
   const matches=labs.filter(lab=>lab.match.test(offer)).map(lab=>lab.picks);
   if(/\b(?:coffee(?![- ]tables?\b)|tea|drink[s]?|cocoa|beverages?|espresso|caf[ée]|bakery|baker|bread|chocolate)(?!\p{L})/iu.test(offer))
-    matches.push([33,32,30,37,43,7]);
+    matches.push([39,36,29,37,30,31]);
   if(/\b(?:hotel|restaurant|resort|hospitality|bistro|travel|food stall)\b/i.test(offer)&&!labs[0].match.test(offer))
-    matches.push([25,33,24,43,29,32]);
+    matches.push([25,29,24,37,39,31]);
   if(/\b(?:fashion|apparel|clothing|wear|beauty|perfume|skincare|fragrance)\b/i.test(offer))
-    matches.push([30,26,34,31,21,45]);
+    matches.push([30,26,34,31,21,39]);
   const order:number[]=[];
-  if(cultural)order.push(10);
+  if(cultural)order.push(10,11,7);
   if(/\b(?:childhood|founder memory|personal memory|my first|grew up)\b/i.test(offer))order.push(5);
   if(/\b(?:family business|family name|founder initials)\b/i.test(offer))order.push(2);
   for(let i=0;i<6;i++)for(const match of matches)order.push(match[i]);
-  // Prefer lived, real-word routes. Invented-word and sound-symbolism
-  // techniques stay available only when a brief asks for a coined name.
-  order.push(33,32,30,37,43,29,31,7);
+  // Split the pool across coined/blended, evocative, real-word compounds
+  // and, in Cultural mode, place-rooted routes. Ritual captions stay unused.
+  order.push(39,36,29,37,30,31,38,27);
   return Array.from(new Set(order)).slice(0,count).map(n=>techniques[n-1]);
 }
