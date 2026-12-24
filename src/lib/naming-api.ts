@@ -4,13 +4,14 @@ import { allow } from "./limits";
 import { bounded, cleared, consented, Problem, snapshot } from "./ava-api";
 import { avaJobs, clientBudget } from "./ava-gate";
 import { avaProviderKey } from "./ava-runtime";
+import { AVA_MODEL } from "./ava-supervisor";
 import { namingEntry } from "./naming-access";
 import {closingMemory} from "./ava-closing-review";
 import {createBudget} from "./naming-engine/budget";
 import {createLedger} from "./naming-engine/ledger";
 import {namingModel} from "./naming-engine/model";
 import {routerSearch} from "./naming-engine/router-search";
-import {firecrawlSearch,registryRdap,withSearchFallback,type MarketStudy,type Search} from "./naming-engine/research";
+import {firecrawlSearch,registryRdap,type MarketStudy,type Search} from "./naming-engine/research";
 import {runNaming} from "./naming-engine/run";
 import {present} from "./naming-presentation";
 import {withScene} from "./naming-scene";
@@ -19,13 +20,21 @@ import { changeNaming, fresh, namingInputs, NamingProblem, project, requireNamin
 import type { NamingAction, NamingRound } from "./naming-types";
 
 type Body=NamingAction & {revision:number};
+function namingFlags(){
+  return process.env.IMPRINT_ENABLE_CLIENT_AI==="1"&&process.env.IMPRINT_REALTIME_SEMANTIC==="1"&&
+    process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1"&&
+    process.env.IMPRINT_OPENROUTER_MODELS?.trim()===AVA_MODEL&&
+    process.env.IMPRINT_OPENROUTER_RETENTION==="approved_safety_retention";
+}
+function namingReady(){
+  return namingFlags()&&(cleared()||Boolean(process.env.OPENAI_API_KEY?.trim()));
+}
 export function namingSearch(budget:ReturnType<typeof createBudget>,key:string|undefined):Search{
-  const openrouter=routerSearch({key,approvedExa:true,reserve:budget.approveSearch,send:budget.searchSend});
   const firecrawlKey=process.env.FIRECRAWL_API_KEY?.trim();
-  if(!firecrawlKey)return openrouter;
-  // Prefer Firecrawl, then fall back to OpenRouter/Exa on 429, 402, network
-  // or circuit-breaker misses so a Free-plan limit cannot stall the run.
-  return withSearchFallback(firecrawlSearch(firecrawlKey,budget.searchSend),openrouter,budget.releaseFailedFirecrawl);
+  // Firecrawl stays the only web-research provider when its key is present.
+  // A 429 waits for the rate-limit window instead of failing over to OpenRouter.
+  if(firecrawlKey)return firecrawlSearch(firecrawlKey,budget.searchSend);
+  return routerSearch({key,approvedExa:true,reserve:budget.approveSearch,send:budget.searchSend});
 }
 const key="naming:v1:studio";
 const perDay=86_400_000;
@@ -49,7 +58,7 @@ async function open(token:string) {
   requireNaming(s.row.memory.done&&s.row.memory.turns.length&&!s.row.lease&&!s.row.busy,"unavailable",409);
   const state=await read(s.owner.id,true);
   const m=s.row.memory;
-  const canGenerate=cleared()&&namingEntry(m)!=="closed";
+  const canGenerate=namingReady()&&namingEntry(m)!=="closed";
   const inputs=namingInputs(closingMemory(m));
   const view=()=>project(state,inputs,canGenerate,s.row.revision);
   return {s,state,view,canGenerate};
@@ -164,7 +173,7 @@ async function perform(token:string,id:string,job:Work) {
     let checking:Promise<typeof saved>|undefined;
     const check=async()=>{
       signal.throwIfAborted();
-      requireNaming(cleared(),"unavailable",503);
+      requireNaming(namingReady(),"unavailable",503);
       const [valid]=await sql(`select 1 from sessions s join links l on l.id=s.link_id
         join discovery_assessment_groups a on a.session_id=s.id and a.group_no=1 and a.evidence_key='ava:v1:state'
         join discovery_assessment_groups n on n.session_id=s.id and n.group_no=3 and n.evidence_key=$2

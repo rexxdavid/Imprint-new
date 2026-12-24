@@ -179,6 +179,16 @@ test("Only final names acquire claims, and a concurrent winner prevents any part
   b.ctx.model=async(j,s)=>{if(j.role==="writer")throw Error("timeout");return model(j,s)};
   await assert.rejects(runNaming(b.ctx),/timeout/);
   assert.ok(!b.events.some(e=>e.stage==="published"));
+  const stopped=b.events.find(e=>e.stage==="stopped")?.payload as {error?:string;aborted?:boolean};
+  assert.equal(stopped.error,"generation_failed");
+  assert.equal(stopped.aborted,false);
+  const c=replay();
+  const {NamingModelError}=await import("../src/lib/naming-engine/model");
+  c.ctx.model=async()=>{throw new NamingModelError("naming_provider_error_402");};
+  await assert.rejects(runNaming(c.ctx),/naming_provider_error_402/);
+  const failed=c.events.find(e=>e.stage==="stopped")?.payload as {error?:string};
+  assert.equal(failed.error,"naming_provider_error_402");
+  assert.ok(!JSON.stringify(c.events).includes("private diagnostics"));
 });
 
 test("Owner competitor sentences are split before gates, and only Direct competitors veto a name",async()=>{

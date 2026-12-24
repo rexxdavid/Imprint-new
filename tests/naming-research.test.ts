@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createResearch,firecrawlSearch,registryRdap,type Cache,type Search,type ResearchScope} from "../src/lib/naming-engine/research";
+import {createResearch,firecrawlRetryAfterMs,firecrawlSearch,registryRdap,type Cache,type Search,type ResearchScope,type FirecrawlClock} from "../src/lib/naming-engine/research";
+
+const instant:FirecrawlClock={sleep:async()=>{}};
 
 const publicScope:ResearchScope={
   subcategory:"packaged snacks",market:"Lagos, Nigeria",job:"quick comfort",price:"affordable",industry:"food",
@@ -271,7 +273,7 @@ test("Firecrawl port sends the intended v2 web search only, protects credentials
     ()=>Response.json({success:true,data:{web:[]}}, {status:429,headers:{"retry-after":"60"}}),
     ()=>new Response("x".repeat(270000)),
   ]){
-    assert.deepEqual(await firecrawlSearch("fixture-only",async()=>response())("phrase",signal),{status:"failed",results:[]});
+    assert.deepEqual(await firecrawlSearch("fixture-only",async()=>response(),instant)("phrase",signal),{status:"failed",results:[]});
   }
 });
 
@@ -300,15 +302,18 @@ test("RDAP follows a pinned IANA service only. Invalid 404, wrong domain, and re
   assert.ok(requests.every(r=>!r.includes("unverified")&&!r.includes("/foo")));
 });
 
-test("A rate limit closes the provider circuit. Query credentials cannot appear as sources. Unicode display names stay intact",async()=>{
+test("A rate limit waits and retries Firecrawl. Query credentials cannot appear as sources. Unicode display names stay intact",async()=>{
   let network=0;
+  const waits:number[]=[];
   const limited=firecrawlSearch("fixture-only",async()=>{
     network++;return Response.json({success:false},{status:429,headers:{"retry-after":"60"}});
-  });
+  },{sleep:async ms=>{waits.push(ms);}});
   assert.equal((await limited("study",signal)).status,"failed");
-  assert.equal(network,1);
-  assert.equal((await limited("again",signal)).status,"unavailable");
-  assert.equal(network,1);
+  assert.equal(network,4);
+  assert.deepEqual(waits,[60_000,60_000,60_000]);
+  const again=network;
+  assert.equal((await limited("again",signal)).status,"failed");
+  assert.equal(network,again+1);
   const denied=firecrawlSearch("fixture-only",async()=>{
     network++;return Response.json({success:false},{status:401});
   });
@@ -330,4 +335,93 @@ test("A rate limit closes the provider circuit. Query credentials cannot appear 
   assert.deepEqual(screen.domains.map(d=>d.domain),["朝日.com","朝日.ng","朝日.com.ng","朝日.co"]);
   const [initials]=await createResearch({search:none}).screen(publicScope,["E.S."]);
   assert.equal(initials.name,"E.S.");
+});
+
+test("Coffee same_category ignores mid-sentence phrases, listicles and marketplace mug Brand fields",async()=>{
+  const coffee:ResearchScope={subcategory:"coffee",market:"Ilorin, Nigeria",job:"quiet pause",price:"premium",industry:"beverages"};
+  const classify=async(name:string,hit:{title:string;description:string;url:string})=>{
+    const service=createResearch({search:async q=>({status:"completed",results:q.includes("slang")?
+      [site("Dictionary",name+" in context")]:[hit]})});
+    return (await service.screen(coffee,[name]))[0].conflict;
+  };
+  assert.notEqual(await classify("Before the Call",{
+    title:"Before Duty Calls Coffee Company",
+    description:"The barista smiles right before the call comes in at the coffee counter.",
+    url:"https://sample.example/duty",
+  }),"same_category");
+  assert.notEqual(await classify("Before the Bridge",{
+    title:"Coffee Shops in Ilorin",
+    description:"A quiet table just before the bridge, with coffee and pastries.",
+    url:"https://sample.example/shops",
+  }),"same_category");
+  assert.notEqual(await classify("Unmute",{
+    title:"Unmute Yourself! Funny Coffee Mug",
+    description:"Brand: Unmute. Novelty coffee mug gift for the office.",
+    url:"https://www.amazon.com/unmute-mug",
+  }),"same_category");
+  assert.notEqual(await classify("Make Mine",{
+    title:"Make Mine An Irish Coffee Mugs Gift",
+    description:"Brand: Generic. Make Mine An Irish Coffee ceramic mug.",
+    url:"https://www.amazon.com/make-mine-mug",
+  }),"same_category");
+  assert.equal(await classify("Headroom",{
+    title:"Headroom Coffee",
+    description:"Headroom Coffee is a specialty coffee shop in Ilorin.",
+    url:"https://headroom.example/coffee",
+  }),"same_category");
+  assert.equal(await classify("Intermission",{
+    title:"Intermission Coffee",
+    description:"Intermission Coffee roasters and cafe.",
+    url:"https://intermission.example/coffee",
+  }),"same_category");
+});
+
+test("Firecrawl 429 waits for Retry-After, shares one cooldown across concurrent queries, then resumes",async()=>{
+  const waits:number[]=[];
+  let calls=0,limited=0;
+  const search=firecrawlSearch("fixture-only",async(_url,init)=>{
+    calls++;
+    const query=JSON.parse(String(init?.body)).query as string;
+    if(limited<2){
+      limited++;
+      return Response.json({success:false},{status:429,headers:{"retry-after":"12"}});
+    }
+    return Response.json({success:true,data:{web:[site("Quay",query)]}});
+  },{sleep:async ms=>{waits.push(ms);await new Promise(resolve=>setTimeout(resolve,25));}});
+  const [a,b]=await Promise.all([search("packaged snacks",signal),search("lagos snacks",signal)]);
+  assert.equal(a.status,"completed");
+  assert.equal(b.status,"completed");
+  assert.deepEqual(waits,[12_000]);
+  assert.ok(calls>=3);
+  assert.equal(firecrawlRetryAfterMs(null),61_000);
+  assert.equal(firecrawlRetryAfterMs("60"),60_000);
+});
+
+test("Firecrawl 402 fails fast without waiting or retrying remaining queries",async()=>{
+  let network=0;
+  const waits:number[]=[];
+  const search=firecrawlSearch("fixture-only",async()=>{
+    network++;
+    return Response.json({success:false},{status:402});
+  },{sleep:async ms=>{waits.push(ms);}});
+  assert.equal((await search("study",signal)).status,"failed");
+  assert.equal(network,1);
+  assert.equal((await search("again",signal)).status,"failed");
+  assert.equal(network,1);
+  assert.deepEqual(waits,[]);
+});
+
+test("A Firecrawl rate-limit wait honours AbortSignal and does not start another request",async()=>{
+  const controller=new AbortController();
+  let network=0;
+  const search=firecrawlSearch("fixture-only",async()=>{
+    network++;
+    return Response.json({success:false},{status:429});
+  },{sleep:async(_ms,abort)=>{
+    controller.abort();
+    abort.throwIfAborted();
+  }});
+  await assert.rejects(search("study",controller.signal),{name:"AbortError"});
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(network,1);
 });

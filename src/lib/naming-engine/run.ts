@@ -5,6 +5,21 @@ import {gateNames,identity,ownerRivals} from "./gates";
 import {lessonsFor} from "./techniques";
 import {createResearch,type Screen,type Search,type Rdap} from "./research";
 import type {Ledger} from "./ledger";
+import { NamingModelError } from "./model";
+
+const stopCodes=new Set([
+  "cancelled","provider_timeout","provider_disabled","provider_mismatch","unverified_usage","spend_limit",
+  "invalid_naming_job","invalid_naming_result","incomplete_naming_result","oversized_naming_result",
+  "naming_unavailable","naming_openai_unavailable","brief_changed","invalid_cost","history_unavailable",
+  "missing_critique","repeated_story","invalid_output","invalid_list","territories","analogues",
+  "bucket_size","pool_size","incomplete_critique","unrecognised_name","invalid_rubric","missing_spoken_test",
+  "incomplete_cards","unexpected_story","unverified_claim","generation_failed","naming_transport_failed",
+]);
+export function safeStopCode(error:unknown){
+  const code=error instanceof NamingModelError?error.code:error instanceof Error?error.message:"";
+  if(stopCodes.has(code)||/^naming_(?:provider|openai)_error_\d{3}$/.test(code))return code;
+  return "generation_failed";
+}
 
 // This is a server module. The authenticated owner, consent and spending
 // callbacks are mandatory. No credentials or privileged IDs come from a form.
@@ -144,7 +159,7 @@ export async function runNaming(ctx:RunContext) {
     return {status:"ready" as const,collections,stats:stats()};
   }catch(error){
     // No raw response body, provider error string, credentials or transcript.
-    await event("stopped",{aborted:signal.aborted,...stats()}).catch(()=>{});
+    await event("stopped",{aborted:signal.aborted,error:safeStopCode(error),...stats()}).catch(()=>{});
     throw error;
   }
 }
