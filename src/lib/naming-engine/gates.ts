@@ -129,6 +129,25 @@ function campaign(name:string) {
     /^(?:in the meantime|have you eaten|you deserve|we (?:are|make|deliver|bring|do|build)|let s|lets|(?:have|did|do|can|are|would|will) you|(?:taste|feel|discover|try|find|unlock|own|order|keep|meet|make|get|enjoy|experience) (?:your|a|an|the|it|more|now|today)|(?:built|made|just) for you|buy now|order now|say hello to)\b/.test(normalized);
 }
 
+// Generic abstract Adjective + Noun poetry or band-name mashups are not
+// wearable brands. Legitimate one-, two- and three-word names stay eligible.
+const mashupMood=new Set([
+  "velvet","quiet","dry","slant","tender","soft","pale","silent","hidden","distant",
+  "faint","wild","gentle","hollow","lucid",
+]);
+const mashupMotion=new Set([
+  "sprint","flash","lightning","rain","riot","current","orbit","arcade","thunder",
+  "storm","echo","drift","haze","glow","pulse","flare",
+]);
+const mashupCraft=new Set(["pleat","seam","pocket","hem","cuff","dart","yoke"]);
+export function isAbstractMashup(name:string) {
+  const tokens=words(name).split(" ").filter(Boolean);
+  if(tokens.length!==2)return false;
+  const [left,right]=tokens;
+  if(mashupMood.has(left)&&mashupMotion.has(right))return true;
+  return mashupCraft.has(left)&&mashupMotion.has(right);
+}
+
 // Literal routine captions, desk instructions and ordering sentences are not
 // brand names. One-, two- and three-word names with real brand world stay eligible.
 export function isRoutineCaption(name:string) {
@@ -248,6 +267,7 @@ export function gateNames(names:string[],opts:GateOptions):GateResult[] {
     if(isOffCategoryFiller(name,opts.offer??""))fail("off_category_filler");
     if(campaign(name))fail("campaign_phrase");
     if(isRoutineCaption(name))fail("routine_caption");
+    if(isAbstractMashup(name))fail("abstract_mashup");
     if(studies.has(item.key)||appearedInExperiments(item.key))fail("research_reuse");
     if(avoids.some(word=>(" "+words(name)+" ").includes(" "+word+" ")||item.key===identity(word)))fail("owner_exclusion");
     if(opts.marksRequired&&!opts.language?.trim())fail("unconfirmed_language");

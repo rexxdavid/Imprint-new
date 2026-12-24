@@ -72,7 +72,7 @@ for(const [i,f] of founders.slice(0,4).entries())test("Zero follow-up control re
   assert.ok(out.stats.screened>8&&out.stats.screened<=20);
   assert.equal(out.stats.searches,4+out.stats.screened*4);
   assert.equal(out.stats.domains,out.stats.screened*4);
-  assert.equal(queries.filter(q=>q.includes("brands name origin")).length,2);
+  assert.equal(queries.filter(q=>q.includes("brand identity case study")).length,2);
   const rejected=(jobs[1].data as {names:{name:string}[]}).names[0].name;
   assert.ok(shown.every(r=>![rejected,"Basket","Ticket","Undated"].includes(r.name)&&r.rating===null&&!r.saved&&
     r.screen.preliminary&&r.screen.domains.every(d=>d.status==="unknown")));
@@ -367,7 +367,7 @@ test("Passing names with mean 5 and above fill collections from the highest crit
     const scoresFor=(index:number)=>{
       if(index===0)return [4,5,4,5,4];
       if(index===1)return [5,5,5,5,5];
-      if(index===2)return [4,7,7,7,7];
+      if(index===2)return [5,7,7,7,7];
       const high=10-Math.min(index-3,4);
       return [high,high,high,high,high];
     };
@@ -382,7 +382,7 @@ test("Passing names with mean 5 and above fill collections from the highest crit
   assert.ok(failed.every(row=>row.mean<5));
   const passing=critic.filter(row=>row.pass).sort((a,b)=>compareScores(a,b));
   assert.ok(passing.some(row=>row.mean===5&&row.scores.includes(5)));
-  assert.ok(passing.some(row=>row.mean===6.4&&row.scores.includes(4)));
+  assert.ok(passing.some(row=>row.mean===6.6&&row.scores[0]===5&&row.scores.includes(7)));
   assert.ok(passing.every(row=>row.mean>=5));
   const expected=passing.slice(0,10).map(row=>row.name);
   const shown=out.collections.flat();
