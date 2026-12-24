@@ -153,3 +153,28 @@ test("Firecrawl searchSend accepts the Firecrawl URL after a search reservation 
   assert.equal(b.usage.searchUSD,0);
   await assert.rejects(b.searchSend(url,post),/spend_limit/);
 });
+
+test("OpenAI model fallback stays on the reserved slot and estimates cost from token usage",async t=>{
+  const flags={IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_REALTIME_SEMANTIC:"1",IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",
+    IMPRINT_OPENROUTER_MODELS:"openai/gpt-6.2-sol",IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention",
+    OPENAI_API_KEY:"openai-fixture-key"};
+  const old=Object.entries(flags).map(([k])=>[k,process.env[k]] as const);
+  t.after(()=>{for(const [k,v] of old){if(v===undefined)delete process.env[k];else process.env[k]=v}});
+  Object.assign(process.env,flags);
+  const openai="https://api.openai.com/v1/chat/completions";
+  const b=createBudget(async(input)=>{
+    if(String(input)===url)return new Response("no credit",{status:402});
+    assert.equal(String(input),openai);
+    return Response.json({model:"gpt-6.2-sol",usage:{prompt_tokens:100,completion_tokens:50},
+      choices:[{finish_reason:"stop",message:{content:'{"ok":true}'}}]});
+  });
+  await assert.rejects(b.modelSend(openai,post),/spend_limit/);
+  assert.ok(await b.reserve("model",10));
+  const job=namingModel({key:"openrouter-fixture",send:b.modelSend});
+  const result=await job({role:"director",system:"Judge a name.",data:{name:"Test"}},new AbortController().signal);
+  assert.deepEqual(result.value,{ok:true});
+  assert.equal(result.costUSD,(2*100+10*50)/1_000_000);
+  assert.equal(b.usage.models,1);
+  assert.equal(b.usage.modelUSD,(2*100+10*50)/1_000_000);
+  assert.equal(b.usage.unverified,1);
+});

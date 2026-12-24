@@ -61,7 +61,7 @@ function openRouterHit(){
       url_citation:{title:"Mill Park",url:"https://example.com/mill",content:"A Lagos mill."}}]}}]});
 }
 
-test("Firecrawl 429 or 402 falls back to routerSearch without counting the failed Firecrawl attempt as a successful query",async t=>{
+test("Firecrawl 429 stays on Firecrawl and retries after the rate-limit window without OpenRouter fallback",async t=>{
   const previous=process.env.FIRECRAWL_API_KEY;
   const oldFlags=Object.fromEntries(Object.keys(flags).map(k=>[k,process.env[k]]));
   t.after(()=>{
@@ -70,27 +70,55 @@ test("Firecrawl 429 or 402 falls back to routerSearch without counting the faile
   });
   Object.assign(process.env,flags);
   process.env.FIRECRAWL_API_KEY="firecrawl-fixture";
-  for(const status of [429,402]){
-    const urls:string[]=[];
-    const budget=createBudget(async(input)=>{
-      urls.push(String(input));
-      if(String(input)==="https://api.firecrawl.dev/v2/search")
-        return Response.json({success:false},{status});
-      return openRouterHit();
-    });
-    const search=namingSearch(budget,"openrouter-fixture");
-    assert.ok(await budget.reserve("search",1));
-    const result=await search("packaged snacks Lagos competing brands",signal);
-    assert.equal(result.status,"completed");
-    assert.deepEqual(result.results,[{url:"https://example.com/mill",title:"Mill Park",description:"A Lagos mill."}]);
-    assert.deepEqual(urls,["https://api.firecrawl.dev/v2/search","https://openrouter.ai/api/v1/chat/completions"]);
-    assert.equal(budget.usage.queries,1);
-    assert.equal(budget.usage.searchUSD,.008);
-    assert.equal(budget.usage.unverified,0);
-  }
+  const urls:string[]=[];
+  let firecrawlCalls=0;
+  const budget=createBudget(async(input)=>{
+    urls.push(String(input));
+    if(String(input)==="https://api.firecrawl.dev/v2/search"){
+      firecrawlCalls++;
+      if(firecrawlCalls===1)return Response.json({success:false},{status:429,headers:{"retry-after":"0.001"}});
+      return Response.json({success:true,data:{web:[{url:"https://example.com/mill",title:"Mill Park",description:"A Lagos mill."}]}});
+    }
+    return openRouterHit();
+  });
+  const search=namingSearch(budget,"openrouter-fixture");
+  assert.ok(await budget.reserve("search",1));
+  const started=Date.now();
+  const result=await search("packaged snacks Lagos competing brands",signal);
+  assert.ok(Date.now()-started<5_000);
+  assert.equal(result.status,"completed");
+  assert.deepEqual(result.results,[{url:"https://example.com/mill",title:"Mill Park",description:"A Lagos mill."}]);
+  assert.deepEqual(urls,["https://api.firecrawl.dev/v2/search","https://api.firecrawl.dev/v2/search"]);
+  assert.equal(budget.usage.queries,1);
+  assert.equal(budget.usage.searchUSD,0);
+  assert.equal(budget.usage.unverified,0);
 });
 
-test("A Firecrawl network failure falls back to routerSearch for that query",async t=>{
+test("Firecrawl 402 fails fast and does not fall back to routerSearch",async t=>{
+  const previous=process.env.FIRECRAWL_API_KEY;
+  const oldFlags=Object.fromEntries(Object.keys(flags).map(k=>[k,process.env[k]]));
+  t.after(()=>{
+    if(previous===undefined)delete process.env.FIRECRAWL_API_KEY;else process.env.FIRECRAWL_API_KEY=previous;
+    for(const [k,v] of Object.entries(oldFlags)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+  });
+  Object.assign(process.env,flags);
+  process.env.FIRECRAWL_API_KEY="firecrawl-fixture";
+  const urls:string[]=[];
+  const budget=createBudget(async(input)=>{
+    urls.push(String(input));
+    if(String(input)==="https://api.firecrawl.dev/v2/search")
+      return Response.json({success:false},{status:402});
+    return openRouterHit();
+  });
+  const search=namingSearch(budget,"openrouter-fixture");
+  assert.ok(await budget.reserve("search",1));
+  const result=await search("packaged snacks Lagos competing brands",signal);
+  assert.equal(result.status,"failed");
+  assert.deepEqual(urls,["https://api.firecrawl.dev/v2/search"]);
+  assert.equal(budget.usage.searchUSD,0);
+});
+
+test("A Firecrawl network failure stays failed and does not fall back to routerSearch",async t=>{
   const previous=process.env.FIRECRAWL_API_KEY;
   const oldFlags=Object.fromEntries(Object.keys(flags).map(k=>[k,process.env[k]]));
   t.after(()=>{
@@ -108,10 +136,9 @@ test("A Firecrawl network failure falls back to routerSearch for that query",asy
   const search=namingSearch(budget,"openrouter-fixture");
   assert.ok(await budget.reserve("search",1));
   const result=await search("packaged snacks Lagos competing brands",signal);
-  assert.equal(result.status,"completed");
-  assert.equal(urls.at(-1),"https://openrouter.ai/api/v1/chat/completions");
-  assert.equal(budget.usage.queries,1);
-  assert.equal(budget.usage.searchUSD,.008);
+  assert.equal(result.status,"failed");
+  assert.deepEqual(urls,["https://api.firecrawl.dev/v2/search"]);
+  assert.equal(budget.usage.searchUSD,0);
 });
 
 test("firecrawlSearch works through runNaming and createBudget without the OpenRouter endpoint check",async()=>{

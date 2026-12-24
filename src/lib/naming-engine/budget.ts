@@ -1,3 +1,4 @@
+import { estimateOpenAICost, namingModelAttempt, openaiEndpoint } from "./model";
 import { firecrawlAttempt, firecrawlEndpoint, readJson } from "./research";
 import { type RunContext } from "./run";
 
@@ -36,14 +37,7 @@ export function createBudget(send:typeof fetch=fetch){
     pending--;available.search++;
     return true;
   };
-  // Undo a failed Firecrawl debit so the same reservation can fund OpenRouter.
-  const releaseFailedFirecrawl=()=>{
-    pending++;
-    if(totals.queries>0)totals.queries--;
-    if(totals.unverified>0)totals.unverified--;
-  };
-
-  async function receipt(kind:Charge,res:Response){
+  async function receipt(kind:Charge,res:Response,url:string){
     if(!res.ok||res.redirected||Number(res.headers.get("content-length"))>262144)return;
     // Bound the wait as well as bytes. Cancelling one branch of a cloned,
     // oversized stream may otherwise wait for its still-unread sibling.
@@ -52,8 +46,14 @@ export function createBudget(send:typeof fetch=fetch){
       const payload=await Promise.race([readJson(res.clone()),
         new Promise<undefined>(resolve=>{timer=setTimeout(()=>resolve(undefined),3000)})]);
       if(!payload||!record(payload.usage))return;
-      const amount=payload.usage.cost;
-      if(typeof amount!=="number"||!Number.isFinite(amount)||amount<0||kind==="search"&&amount===0)return;
+      let amount=typeof payload.usage.cost==="number"?payload.usage.cost:NaN;
+      if(!Number.isFinite(amount)||amount<0){
+        const prompt=payload.usage.prompt_tokens,completion=payload.usage.completion_tokens;
+        if(kind!=="model"||url!==openaiEndpoint||typeof prompt!=="number"||typeof completion!=="number"||
+          !Number.isSafeInteger(prompt)||!Number.isSafeInteger(completion)||prompt<=0||completion<=0)return;
+        amount=estimateOpenAICost(prompt,completion);
+      }
+      if(kind==="search"&&amount===0)return;
       // The provider's search total already includes model and tool costs.
       // Count even a reported overrun, then disable further calls.
       const key=kind==="model"?"modelUSD":"searchUSD";
@@ -72,6 +72,8 @@ export function createBudget(send:typeof fetch=fetch){
     const free=kind==="search"&&method==="GET"&&metadataReads.delete(url);
     const firecrawl=kind==="search"&&method==="POST"&&url===firecrawlEndpoint;
     const firecrawlRetry=firecrawl&&firecrawlAttempt.getStore()?.started===true;
+    const openai=kind==="model"&&method==="POST"&&url===openaiEndpoint;
+    const modelRetry=openai&&namingModelAttempt.getStore()?.started===true;
     if(!free){
       if(firecrawl){
         // Firecrawl uses the same per-search reservation as OpenRouter, but
@@ -84,10 +86,18 @@ export function createBudget(send:typeof fetch=fetch){
           const scope=firecrawlAttempt.getStore();
           if(scope)scope.started=true;
         }
+      }else if(modelRetry){
+        // OpenRouter already consumed this model reservation. The OpenAI
+        // backup stays on the same slot and records its own receipt.
+        totals.unverified++;
       }else{
-        if(method!=="POST"||url!==endpoint||!available[kind])throw Error("spend_limit");
+        if(method!=="POST"||(url!==endpoint&&!openai)||!available[kind])throw Error("spend_limit");
         available[kind]--;
-        if(kind==="model")totals.models++;else totals.queries++;
+        if(kind==="model"){
+          totals.models++;
+          const scope=namingModelAttempt.getStore();
+          if(scope)scope.started=true;
+        }else totals.queries++;
         totals.unverified++;
       }
     }
@@ -103,7 +113,7 @@ export function createBudget(send:typeof fetch=fetch){
           const scope=firecrawlAttempt.getStore();
           if(scope)scope.counted=true;
         }
-      }else await receipt(kind,res);
+      }else await receipt(kind,res,url);
     }
     return res;
   };
@@ -115,5 +125,5 @@ export function createBudget(send:typeof fetch=fetch){
     get searchUSD(){return totals.searchUSD},
     get unverified(){return totals.unverified},
   });
-  return {reserve,approveSearch,releaseFailedFirecrawl,searchSend:wrap("search"),modelSend:wrap("model"),usage};
+  return {reserve,approveSearch,searchSend:wrap("search"),modelSend:wrap("model"),usage};
 }

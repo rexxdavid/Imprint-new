@@ -103,67 +103,133 @@ export async function readJson(res:Response) {
 // https://docs.firecrawl.dev/api-reference/endpoint/search
 export const firecrawlEndpoint="https://api.firecrawl.dev/v2/search";
 // Budget uses this to count one reserved query per search. `counted` is set
-// only after a successful Firecrawl HTTP response so a failed attempt can be
-// released before an OpenRouter fallback uses the same reservation.
-export type FirecrawlAttempt={started:boolean;counted:boolean;fallback:boolean};
+// only after a successful Firecrawl HTTP response. A 429 retry stays on the
+// same reservation.
+export type FirecrawlAttempt={started:boolean;counted:boolean};
 export const firecrawlAttempt=new AsyncLocalStorage<FirecrawlAttempt>();
-function markFirecrawl(update:Partial<FirecrawlAttempt>){
-  const scope=firecrawlAttempt.getStore();
-  if(scope)Object.assign(scope,update);
+export type FirecrawlClock={
+  now?:()=>number;
+  sleep?:(ms:number,signal:AbortSignal)=>Promise<void>;
+};
+const firecrawlWindowMs=61_000,firecrawlMaxWindows=3,firecrawlMaxRetryMs=120_000;
+function abortError(signal:AbortSignal){
+  return signal.reason instanceof Error?signal.reason:Object.assign(new Error("This operation was aborted"),{name:"AbortError"});
 }
-export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch):Search {
-  let blockedUntil=0;
+async function defaultSleep(ms:number,signal:AbortSignal){
+  if(ms<=0){signal.throwIfAborted();return;}
+  await new Promise<void>((resolve,reject)=>{
+    const timer=setTimeout(()=>{signal.removeEventListener("abort",onAbort);resolve();},ms);
+    const onAbort=()=>{clearTimeout(timer);reject(abortError(signal));};
+    if(signal.aborted){clearTimeout(timer);reject(abortError(signal));return;}
+    signal.addEventListener("abort",onAbort,{once:true});
+  });
+}
+export function firecrawlRetryAfterMs(header:string|null,now=Date.now()){
+  if(!header)return firecrawlWindowMs;
+  const trimmed=header.trim();
+  if(/^\d+(?:\.\d+)?$/.test(trimmed)){
+    const seconds=Number(trimmed);
+    if(!(seconds>0))return firecrawlWindowMs;
+    return Math.min(firecrawlMaxRetryMs,Math.ceil(seconds*1000));
+  }
+  const date=Date.parse(trimmed);
+  if(Number.isFinite(date)){
+    const wait=date-now;
+    if(wait<=0)return firecrawlWindowMs;
+    return Math.min(firecrawlMaxRetryMs,wait);
+  }
+  return firecrawlWindowMs;
+}
+export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clock:FirecrawlClock={}):Search {
+  const now=clock.now??Date.now;
+  const sleep=clock.sleep??defaultSleep;
   const token=key?.trim();
-  const run=async(query:string,signal:AbortSignal)=>{
-    if(!token||Date.now()<blockedUntil){
-      markFirecrawl({fallback:true});
-      return {status:"unavailable" as const,results:[]};
+  let authBlockedUntil=0,creditsExhausted=false,waitWindows=0;
+  let cooldown:Promise<void>|undefined;
+  let gate=Promise.resolve();
+  const exclusive=async<T>(fn:()=>T|Promise<T>)=>{
+    let release!:()=>void;
+    const previous=gate;
+    gate=new Promise<void>(resolve=>{release=resolve;});
+    await previous;
+    try{return await fn();}
+    finally{release();}
+  };
+  const pause=async(signal:AbortSignal)=>{
+    while(cooldown){
+      signal.throwIfAborted();
+      await cooldown;
     }
-    try {
-      const res=await send(firecrawlEndpoint,{
-        method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
-        body:JSON.stringify({query,limit:4,sources:["web"]}),redirect:"error",cache:"no-store",
-        signal:AbortSignal.any([signal,AbortSignal.timeout(9000)]),
-      });
-      if(res.status===429||res.status===402){
-        // Free-plan rate limits and exhausted credits should not stall a run.
-        blockedUntil=Date.now()+60000;
-        markFirecrawl({fallback:true});
-        await res.body?.cancel();
+  };
+  const beginCooldown=async(wait:number,signal:AbortSignal)=>{
+    return exclusive(async()=>{
+      if(cooldown)return true;
+      if(waitWindows>=firecrawlMaxWindows)return false;
+      waitWindows++;
+      const pending=sleep(wait,signal).finally(()=>{if(cooldown===pending)cooldown=undefined;});
+      cooldown=pending;
+      void pending.catch(()=>{});
+      return true;
+    });
+  };
+  const run=async(query:string,signal:AbortSignal)=>{
+    if(!token||creditsExhausted){
+      return {status:creditsExhausted?"failed" as const:"unavailable" as const,results:[]};
+    }
+    for(;;){
+      signal.throwIfAborted();
+      await pause(signal);
+      if(creditsExhausted){
         return {status:"failed" as const,results:[]};
       }
-      if(!res.ok) {
-        if([401,403].includes(res.status))blockedUntil=Date.now()+60000;
-        markFirecrawl({fallback:true});
-        await res.body?.cancel();
+      if(now()<authBlockedUntil){
+        return {status:"unavailable" as const,results:[]};
+      }
+      try {
+        const res=await send(firecrawlEndpoint,{
+          method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+          body:JSON.stringify({query,limit:4,sources:["web"]}),redirect:"error",cache:"no-store",
+          signal:AbortSignal.any([signal,AbortSignal.timeout(9000)]),
+        });
+        if(res.status===429){
+          // Stay on Firecrawl. Wait out the 60-second window, then retry this
+          // query and the rest of the research pass instead of failing over.
+          const wait=firecrawlRetryAfterMs(res.headers.get("retry-after"),now());
+          await res.body?.cancel();
+          if(!await beginCooldown(wait,signal)){
+            return {status:"failed" as const,results:[]};
+          }
+          await pause(signal);
+          continue;
+        }
+        if(res.status===402){
+          creditsExhausted=true;
+          await res.body?.cancel();
+          return {status:"failed" as const,results:[]};
+        }
+        if(!res.ok) {
+          if([401,403].includes(res.status))authBlockedUntil=now()+60000;
+          await res.body?.cancel();
+          return {status:"failed" as const,results:[]};
+        }
+        const data=await readJson(res);
+        const rows=object(data.data)?data.data.web:data.data;
+        if(data.success!==true || !Array.isArray(rows)) return {status:"failed" as const,results:[]};
+        const results=cleanHits(rows);
+        if(rows.length&&!results.length) return {status:"failed" as const,results:[]};
+        return {status:"completed" as const,results};
+      } catch(error) {
+        if(signal.aborted) {
+          if(error instanceof Error&&error.name==="AbortError")throw error;
+          return {status:"failed" as const,results:[]};
+        }
         return {status:"failed" as const,results:[]};
       }
-      const data=await readJson(res);
-      const rows=object(data.data)?data.data.web:data.data;
-      if(data.success!==true || !Array.isArray(rows)) return {status:"failed" as const,results:[]};
-      const results=cleanHits(rows);
-      if(rows.length&&!results.length) return {status:"failed" as const,results:[]};
-      return {status:"completed" as const,results};
-    } catch {
-      if(signal.aborted) return {status:"failed" as const,results:[]};
-      markFirecrawl({fallback:true});
-      return {status:"failed" as const,results:[]};
     }
   };
   return async(query,signal)=>{
     if(firecrawlAttempt.getStore())return run(query,signal);
-    return firecrawlAttempt.run({started:false,counted:false,fallback:false},()=>run(query,signal));
-  };
-}
-// Try the primary search first. On a Firecrawl Free-plan miss, use the
-// secondary adapter for that same query so candidate screening can finish.
-export function withSearchFallback(primary:Search,secondary:Search,release?:()=>void):Search {
-  return async(query,signal)=>{
-    const store:FirecrawlAttempt={started:false,counted:false,fallback:false};
-    const first=await firecrawlAttempt.run(store,()=>primary(query,signal));
-    if(first.status==="completed"||signal.aborted||!store.fallback)return first;
-    if(store.started&&!store.counted)release?.();
-    return secondary(query,signal);
+    return firecrawlAttempt.run({started:false,counted:false},()=>run(query,signal));
   };
 }
 
@@ -317,10 +383,26 @@ function mentionsCategory(context:string,scope:ResearchScope,words:string[]){
   return phrase(cleaned,scope.subcategory)||(words.length>0&&words.every(w=>phrase(cleaned,w)));
 }
 const commercial=/\b(?:brand|brands|company|companies|shop|shops|store|stores|cafe|cafes|restaurant|restaurants|bakery|bakeries|product|products|ltd|limited|llc|inc|official|menu|founded|startup|kiosk|kiosks|outlet|outlets|foods|kitchen|roaster|roasters|sold|selling|sells)\b/i;
+const listicleTitle=/(?:^(?:\d+[\).\s]|top\b|best\b|home\b|official\b)|\b(?:companies|brands|competitors|directory|review|list|guide|ranking|coffee shops|shops in)\b)/i;
+const giftGoods=/\b(?:mugs?|tumblers?|t-?shirts?|hoodies?|gifts?|souvenirs?)\b/i;
+function hostOf(url:string){
+  try{return new URL(url).hostname;}catch{return "";}
+}
+function marketplaceGift(hit:Hit){
+  const host=hostOf(hit.url),blob=hit.title+" "+hit.description;
+  if(/(?:^|\.)(?:amazon|etsy|ebay|walmart|aliexpress)\./i.test(host))return true;
+  return giftGoods.test(blob)&&(/\bBrand:\s*\S+/i.test(hit.description)||/\b(?:amazon|etsy)\b/i.test(blob));
+}
+function commercialSnippet(text:string){
+  return text.replace(/\bBrand:\s*[^.]{0,80}/gi," ");
+}
 // Co-occurrence of a name and a category word is not a competing brand.
 // same_category needs a commercial or product use in this category.
 function competingUse(text:string){
-  return commercial.test(text);
+  return commercial.test(commercialSnippet(text));
+}
+function brandTitle(hit:Hit,name:string){
+  return phrase(hit.title,name)&&!listicleTitle.test(hit.title)&&!marketplaceGift(hit);
 }
 function checkConflict(scope:ResearchScope,name:string,checks:Query[]):Screen["conflict"] {
   const words=normal(scope.subcategory).split(" ").filter(w=>w.length>2 &&
@@ -331,7 +413,9 @@ function checkConflict(scope:ResearchScope,name:string,checks:Query[]):Screen["c
     const text=hit.title+" "+hit.description;
     if(!phrase(text,name))continue;
     const context=(" "+normal(text)+" ").replaceAll(" "+normal(name)+" "," ");
-    if(mentionsCategory(context,scope,words)&&competingUse(text))return "same_category";
+    const titled=brandTitle(hit,name);
+    if(titled&&mentionsCategory(context,scope,words)&&(competingUse(text)||mentionsCategory(hit.title,scope,words)))
+      return "same_category";
     if(definition(scope,name,hit))continue;
     const cleaned=withoutCompounds(context,scope.subcategory);
     if(competingUse(text)&&[...broad,...words].some(w=>phrase(cleaned,w))) adjacent=true;
