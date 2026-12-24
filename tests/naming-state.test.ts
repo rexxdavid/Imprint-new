@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { initialMemory, type AvaMemory } from "../src/lib/ava-supervisor";
 import { approved, fromReport } from "../src/lib/naming-engine/brief";
-import { blank, changeNaming, fresh, namingInputs, project, type NamingState } from "../src/lib/naming-state";
+import { blank, changeNaming, fresh, namingInputs, project, NAMING_LEASE_MS, type NamingState } from "../src/lib/naming-state";
 import type { NamingAction, NamingMode, NamingRound } from "../src/lib/naming-types";
 import { add } from "./naming-fixtures";
 
@@ -71,7 +71,7 @@ test("Approval binds the selected evidence, public keywords, supplemental detail
   assert.equal(work.grant,"naming-openrouter-exa-rdap-v1");
   assert.equal(work.interview,12);
   assert.equal(work.epoch,3);
-  assert.ok(work.lease.until>work.at);
+  assert.equal(work.lease.until,work.at+NAMING_LEASE_MS);
   assert.deepEqual(brief.publicScope,{subcategory:"Bakery",price:"Budget",job:"Quick breakfast",market:"Bristol"});
   assert.equal(brief.supplement?.channels,"Pier kiosk");
   assert.ok(brief.hard.some(e=>e.field==="brand"));

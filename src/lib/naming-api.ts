@@ -16,7 +16,7 @@ import {runNaming} from "./naming-engine/run";
 import {present} from "./naming-presentation";
 import {withScene} from "./naming-scene";
 import type {ApprovedIllustration} from "./naming-illustration";
-import { changeNaming, fresh, namingInputs, NamingProblem, project, requireNaming, blank, type Work, type NamingState } from "./naming-state";
+import { changeNaming, fresh, namingInputs, NamingProblem, project, requireNaming, blank, refreshNamingLease, NAMING_HEARTBEAT_MS, NAMING_RUN_TIMEOUT_MS, type Work, type NamingState } from "./naming-state";
 import type { NamingAction, NamingRound } from "./naming-types";
 
 type Body=NamingAction & {revision:number};
@@ -129,8 +129,21 @@ type Pool=Parameters<typeof present>[4];
 
 async function perform(token:string,id:string,job:Work) {
   const controller=new AbortController();
-  const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(870_000)]);
+  const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(NAMING_RUN_TIMEOUT_MS)]);
   const {run}=job;
+  // Roll the lease while this worker is alive. Progress writes stay revision-
+  // stable so a pending Stop button does not go stale. A crashed process stops
+  // beating and the 15-minute lease still expires.
+  const beat=async()=>{
+    if(signal.aborted)return;
+    await transaction(async()=>{
+      const state=await read(id,true);
+      if(!refreshNamingLease(state,run))return;
+      await sql("update discovery_assessment_groups set payload=$3::jsonb where session_id=$1 and evidence_key=$2 and group_no=3",
+        [id,key,JSON.stringify(state)]);
+    });
+  };
+  let pulse:ReturnType<typeof setInterval>|undefined;
   // Commit each in-flight billable attempt before sending it. A restart
   // between a dispatch and its receipt must leave a visible unknown charge.
   const dispatch:typeof fetch=async(input,init)=>{
@@ -161,6 +174,8 @@ async function perform(token:string,id:string,job:Work) {
   let market:MarketStudy|undefined,pool:Pool|undefined,ready:Ready|undefined;
   let issue="generation_failed",delivered=false;
   try {
+    pulse=setInterval(()=>{void beat().catch(()=>{})},NAMING_HEARTBEAT_MS);
+    void beat().catch(()=>{});
     if(!(await clientBudget()))throw new NamingProblem("spend_limit",429);
     const saved=await transaction(async()=>{
       const {s,work}=await active();
@@ -239,6 +254,7 @@ async function perform(token:string,id:string,job:Work) {
     if(signal.aborted)issue="interrupted";
     else if(error instanceof Error&&["spend_limit","interview_changed","unavailable"].includes(error.message))issue=error.message;
   }finally{
+    if(pulse)clearInterval(pulse);
     if(avaJobs.get(id)===controller)avaJobs.delete(id);
   }
   if(!delivered)await transaction(async()=>{

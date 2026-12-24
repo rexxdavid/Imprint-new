@@ -11,6 +11,18 @@ export type Work={run:string;brief:NamingBrief;step:number;epoch:number;intervie
 export type NamingState={revision:number;rounds:Partial<Record<NamingMode,NamingRound>>;finalist:NamingChoice|null;
   pending?:Work;previous:NamingRound[];costs:NamingCost[];issue?:string};
 export const fresh=():NamingState=>({revision:0,rounds:{},finalist:null,previous:[],costs:[]});
+// Crash recovery still uses a 15-minute lease. Active workers roll that lease
+// forward so Firecrawl rate-limit waits can run past the original window.
+// The 45-minute ceiling is the last-resort stop for a runaway worker.
+export const NAMING_LEASE_MS=900_000;
+export const NAMING_HEARTBEAT_MS=30_000;
+export const NAMING_RUN_TIMEOUT_MS=2_700_000;
+export function refreshNamingLease(s:NamingState,run:string,now=Date.now()){
+  const work=s.pending;
+  if(!work||work.run!==run||work.lease.until<=now)return false;
+  work.lease.until=now+NAMING_LEASE_MS;
+  return true;
+}
 export class NamingProblem extends Error {
   constructor(readonly code:string,readonly status=409){super(code)}
 }
@@ -116,7 +128,7 @@ function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemor
   const approved=fromReport({memory:m},choices,revision);
   const receipt:Approval={version,revision,digest:digest(approved),approved:true,model:true,publicSearch:true};
   const at=Date.now();
-  s.pending={run:randomUUID(),brief,receipt,choices,at,step:0,epoch,interview:revision,lease:{until:at+900000},grant:"naming-openrouter-exa-rdap-v1"};
+  s.pending={run:randomUUID(),brief,receipt,choices,at,step:0,epoch,interview:revision,lease:{until:at+NAMING_LEASE_MS},grant:"naming-openrouter-exa-rdap-v1"};
   s.costs.push({at,models:0,queries:0,unverified:0,modelUSD:0,searchUSD:0,status:"working"});
   delete s.issue;
 }
