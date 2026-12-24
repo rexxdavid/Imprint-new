@@ -25,6 +25,8 @@ test("SVG hygiene rejects scripts, embedded images and production live text", ()
   assert.equal(validateSvg(live, "draft").status, "pass");
   assert.equal(validateSvg(live, "production").status, "fail");
   assert.equal(validateSvg(`<svg viewBox="0 0 32 32"><path d="M0 0" onclick="steal()"/></svg>`).status, "fail");
+  assert.equal(validateSvg(`<svg viewBox="0 0 32 32"><g fill="#1A1A1A"><ellipse cx="16" cy="16" rx="8" ry="6"/></g></svg>`, "production").status, "pass");
+  assert.equal(validateSvg(`<svg viewBox="0 0 32 32"><path d="M M 4 4 L L 8 8"/></svg>`, "production").status, "fail");
 });
 
 test("Font-check contract requires declared family to match rendered family and a verified licence", () => {

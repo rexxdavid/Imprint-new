@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AvaCoverage, AvaEvidence } from "../src/lib/ava-supervisor";
 import { activity, discoveryReach, avaSummary, briefReadiness, fieldName, money, readingLabel, supportedQuote, type AvaReport } from "../src/lib/ava-report";
 import NamingStudio from "./naming/NamingStudio";
+import AdminIdentityInspection from "./identity/AdminIdentityInspection";
 import { refinedBrief } from "../src/lib/ava-refinement";
 import s from "./ava-report.module.css";
 
@@ -121,6 +122,7 @@ export function AvaAdminReport({sessionId,report,name,contact,started,files,busy
       <h2>Naming studio</h2><p>View the client’s saved names, ratings and finalist. Only the client can start a round or confirm their choice.</p>
       <button type="button" data-testid="ava-admin-naming" className={s.line} onClick={()=>setShowNames(true)}>View naming review →</button>
       {showNames && <NamingStudio readOnly endpoint={"/api/admin/sessions/"+encodeURIComponent(sessionId)+"/naming"} onClose={()=>setShowNames(false)}/>}
+      <AdminIdentityInspection sessionId={sessionId}/>
     </section>}
     {page==="Refined Brand DNA" && <RefinedPanel memory={m} go={(turn,extra)=>navigate("Transcript",turn,extra)}/>}
     {page==="Brand DNA" && <div data-testid="ava-report-dna">
