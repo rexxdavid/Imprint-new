@@ -62,5 +62,24 @@ export {
   runCalibrationHarness,
 } from "./calibration-fixtures";
 export { persistPhase3Records } from "./phase3-persist";
+export {
+  FONT_CATALOGUE, catalogueVersion, lookupCatalogueFont, resolveTypefaceChoice,
+  catalogueIntegrity, assertNeverMarksCommercialAsOpen,
+} from "./font-catalogue";
+export { countFontUsage, evaluateFontAntiHabit, evaluateColourAntiHabit } from "./anti-habit";
+export {
+  developTypographySystem, verifyRenderedFontContract, inspectCssFontDeclarations,
+  typographySchemaComplete, commercialFontsNeedClearance,
+} from "./typography-engine";
+export {
+  preserveHex, hexToRgb, rgbToCmykApprox, hexToCmykApprox, exactContrast, wcagForPair,
+  fullContrastMatrix, findFabricatedPantone, rejectFabricatedPantone, licensedPantoneLibraryAvailable,
+} from "./colour-math";
+export { developColourArchitecture, colourSchemaComplete, keptHexPreserved } from "./colour-engine";
+export { runSupervisorGate3, gate3SeparatesVerdicts } from "./supervisor-gate3";
+export { persistPhase4Records, mapPhase4StudioHandoff } from "./phase4-persist";
+export {
+  renderTypographyHierarchyHtml, renderTypographyPairingSvg, renderColourBoardHtml, writePhase4Samples,
+} from "./phase4-samples";
 export { remainingBudget, assertBudgetAvailable, recordSpend } from "./budget";
 export * from "./types";
