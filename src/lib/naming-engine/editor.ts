@@ -95,8 +95,16 @@ export function pool(value:unknown,brief:NamingBrief,market:MarketStudy) {
   requireValue(kept.length>=poolMin,"pool_size");
   return {candidates:kept,opening:field(raw.opening,400),analogues:keptAnalogues};
 }
+function screeningNotes(s:Screen){
+  const notes:string[]=[];
+  if(s.meaning==="needs_review")notes.push("Meaning needs a human check. Ordinary dictionary, lyric or explainer pages are not a veto.");
+  if(s.meaning==="definition_found")notes.push("A possible definition surfaced. Check its meaning in context.");
+  if(s.conflict==="adjacent")notes.push("A nearby commercial use appeared. This is not a same-category brand conflict.");
+  if(s.conflict==="unrelated")notes.push("Matches appeared outside this category.");
+  return notes;
+}
 function evidence(s:Screen){
-  return {name:s.name,conflict:s.conflict,meaning:s.meaning,
+  return {name:s.name,conflict:s.conflict,meaning:s.meaning,notes:screeningNotes(s),
     domains:s.domains.map(d=>[d.domain,d.status]),hits:s.queries.flatMap(q=>q.results.slice(0,1).map(r=>[q.purpose,r.title.slice(0,66),r.description.slice(0,115)]))};
 }
 // New request. Never pass a thread ID, generator rationale, rank, territories,
@@ -106,6 +114,7 @@ export function director(brief:NamingBrief,study:MarketStudy,rows:Screen[]):Job 
     "You are an independent naming director. Judge every supplied exact name without a story. Do not improve, respell or add a name.",
     "Score 1–10 in order. No-explanation test, everyday conversation and spoken order in this customer’s channel, competitive environment and category distinctiveness, brand application at real scale, creative extensibility. Check awkward sounds and unwanted meanings. 5 ordinary, 7 strong, 9 exceptional.",
     "A name that sounds like the wrong industry, or an empty invented word with no clear brand hook, must score 1–4 on noExplanation. Do not award high application or extension scores just because a blank or off-category name is unused. Brand fit comes before novelty.",
+    "Treat meaning=needs_review and conflict=adjacent as review notes, not automatic failures. Score the name on the five tests. Only a genuine same-category brand collision or a severe harmful meaning should sink competition.",
     'Return {"reviews":[{"name":"...","scores":[1,2,3,4,5],"read":"First impression","sentence":"Real customer sentence using exact name","tradeoff":"One concrete risk"}]}. Scores are five independent integers. For every supplied name copy its spelling, marks, punctuation and case verbatim into name and sentence. Keep each phrase under 130 characters.'
   ].join("\n"),data:{brief:blindBrief(brief),competitorLeads:study.competitors,tests,names:[...rows].sort((a,b)=>a.name.localeCompare(b.name)).map(evidence)}};
 }

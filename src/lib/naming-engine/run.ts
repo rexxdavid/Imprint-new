@@ -36,12 +36,12 @@ export type RunContext={
 // round can screen every generated candidate and finish director scoring and
 // writing. Actual modelUSD and searchUSD receipts are still recorded.
 export const caps={refills:1,screenBatch:32,shown:runNameTarget,collection:collectionSize};
-function screening(row:Screen) {
-  if(row.conflict==="same_category")return "reject";
-  if(row.status!=="completed"||row.conflict==="unknown"||row.conflict==="adjacent"||!["no_obvious_match","definition_found"].includes(row.meaning))
+export function screening(row:Screen) {
+  if(row.conflict==="same_category"||row.meaning==="harmful")return "reject";
+  if(row.status!=="completed"||row.conflict==="unknown"||row.meaning==="unknown")
     return "review";
-  // Domain checks are independent. Unknown and taken remain attached to the
-  // exact domain tested and never count as evidence of availability.
+  // needs_review, adjacent, unrelated and no_obvious_match travel to the critic
+  // with their evidence. Domain checks stay independent and never reject a name.
   return "editor";
 }
 export async function runNaming(ctx:RunContext) {

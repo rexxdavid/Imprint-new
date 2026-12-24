@@ -201,7 +201,7 @@ test("Completed non-category hits stay unrelated, coffee-table compounds are not
   const rival=await screen("Desk Kettle",[site("Desk Kettle Coffee","Desk Kettle coffee shop and takeaway brand")]);
   assert.equal(rival.conflict,"same_category");
   const concerning=await screen("Quiet Win",[],[site("Quiet Win","Quiet Win has an offensive slang meaning")]);
-  assert.equal(concerning.meaning,"needs_review");
+  assert.equal(concerning.meaning,"harmful");
   const cultural=createResearch({search:async q=>({status:"completed",results:q.includes("slang")?
     [site("Quiet Win","Quiet Win appears on a synonym list")]:[]})});
   assert.equal((await cultural.screen({...coffee,language:"Yorùbá"},["Quiet Win"]))[0].meaning,"needs_review");
@@ -249,7 +249,7 @@ test("Clear dictionary definitions reach the critic with their sources. Ambiguit
     "Cedar means a type of wood in slang.",
   ]){
     const hit=site("Dictionary",snippet,"second");
-    assert.equal((await review([tree,hit])).meaning,"needs_review",snippet);
+    assert.equal((await review([tree,hit])).meaning,snippet.includes("offensive")?"harmful":"needs_review",snippet);
   }
 });
 
@@ -273,7 +273,11 @@ test("Firecrawl port sends the intended v2 web search only, protects credentials
     ()=>Response.json({success:true,data:{web:[]}}, {status:429,headers:{"retry-after":"60"}}),
     ()=>new Response("x".repeat(270000)),
   ]){
-    assert.deepEqual(await firecrawlSearch("fixture-only",async()=>response(),instant)("phrase",signal),{status:"failed",results:[]});
+    const failed=await firecrawlSearch("fixture-only",async()=>response(),instant)("phrase",signal);
+    assert.equal(failed.status,"failed");
+    assert.deepEqual(failed.results,[]);
+    assert.equal(typeof failed.error,"string");
+    assert.ok(failed.error);
   }
 });
 
@@ -308,12 +312,17 @@ test("A rate limit waits and retries Firecrawl. Query credentials cannot appear 
   const limited=firecrawlSearch("fixture-only",async()=>{
     network++;return Response.json({success:false},{status:429,headers:{"retry-after":"60"}});
   },{sleep:async ms=>{waits.push(ms);}});
-  assert.equal((await limited("study",signal)).status,"failed");
-  assert.equal(network,4);
-  assert.deepEqual(waits,[60_000,60_000,60_000]);
+  const exhausted=await limited("study",signal);
+  assert.equal(exhausted.status,"failed");
+  assert.equal(exhausted.error,"http_429");
+  assert.equal(network,17);
+  assert.equal(waits.length,16);
+  assert.ok(waits.every(ms=>ms===60_000));
   const again=network;
-  assert.equal((await limited("again",signal)).status,"failed");
-  assert.equal(network,again+1);
+  const later=await limited("again",signal);
+  assert.equal(later.status,"failed");
+  assert.equal(later.error,"http_429");
+  assert.equal(network,again+17);
   const denied=firecrawlSearch("fixture-only",async()=>{
     network++;return Response.json({success:false},{status:401});
   });

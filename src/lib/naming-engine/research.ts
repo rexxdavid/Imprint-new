@@ -12,8 +12,8 @@ type Status = "completed" | "failed" | "unavailable";
 type Hit = {url:string; title:string; description:string};
 export type Source = Hit & {checkedAt:string};
 type Purpose = "category"|"market"|"analogue"|"name-category"|"name-market"|"name-brand"|"meaning";
-type SearchResult = {status:Status;results:Hit[];zeroResults?:"exa_receipt"};
-export type Query = {purpose:Purpose; query:string; status:Status; checkedAt:string; results:Source[];zeroResults?:"exa_receipt"};
+type SearchResult = {status:Status;results:Hit[];zeroResults?:"exa_receipt";error?:string};
+export type Query = {purpose:Purpose; query:string; status:Status; checkedAt:string; results:Source[];zeroResults?:"exa_receipt";error?:string};
 export type MarketStudy = {
   status:Status; queries:Query[]; competitors:string[]; crowded:string[]; references:Source[];
 };
@@ -22,7 +22,7 @@ export type DomainCheck = Registration & {domain:string; checkedAt:string};
 export type Screen = {
   name:string; status:Status; queries:Query[]; domains:DomainCheck[]; preliminary:true;
   conflict:"same_category"|"adjacent"|"unrelated"|"unknown"|"no_obvious_match";
-  meaning:"definition_found"|"needs_review"|"no_obvious_match"|"unknown";
+  meaning:"definition_found"|"needs_review"|"no_obvious_match"|"unknown"|"harmful";
 };
 export type Search = (query:string, signal:AbortSignal)=>Promise<SearchResult>;
 export type Rdap = (domain:string, signal:AbortSignal)=>Promise<Registration>;
@@ -56,9 +56,19 @@ function keyword(s:string,max=90) {
     throw Error("invalid_public_keyword");
   return s.trim().normalize("NFC").replace(/ +/g," ");
 }
+// Creative-freedom labels and other non-language preferences must never enter
+// a public meaning query or trigger cultural definition checks.
+const preferenceLanguage=/^(?:surprise(?: me)?|inspired|close|open|any(?: language)?|none|no preference|not sure|unsure|unknown|tbd|n\/?a)$/i;
+export function publicLanguage(language?:string){
+  if(!language)return;
+  const value=language.trim().normalize("NFC");
+  if(!value||preferenceLanguage.test(value))return;
+  return value;
+}
 function scopeFor(s:ResearchScope):ResearchScope {
+  const language=publicLanguage(s.language);
   return {subcategory:keyword(s.subcategory),market:keyword(s.market),job:keyword(s.job),price:keyword(s.price,60),
-    ...(s.industry?{industry:keyword(s.industry)}:{}),...(s.language?{language:keyword(s.language,48)}:{})};
+    ...(s.industry?{industry:keyword(s.industry)}:{}),...(language?{language:keyword(language,48)}:{})};
 }
 // Accept public HTTPS result links for human review only. Never fetch them.
 export function cleanHit(raw:unknown):Hit|undefined {
@@ -111,7 +121,8 @@ export type FirecrawlClock={
   now?:()=>number;
   sleep?:(ms:number,signal:AbortSignal)=>Promise<void>;
 };
-const firecrawlWindowMs=61_000,firecrawlMaxWindows=3,firecrawlMaxRetryMs=120_000;
+const firecrawlWindowMs=61_000,firecrawlMaxRetryMs=120_000,firecrawlTimeoutMs=20_000;
+const firecrawlMaxQueryRetries=16,firecrawlMaxConcurrent=2,firecrawlTransientRetries=2;
 function abortError(signal:AbortSignal){
   return signal.reason instanceof Error?signal.reason:Object.assign(new Error("This operation was aborted"),{name:"AbortError"});
 }
@@ -140,13 +151,20 @@ export function firecrawlRetryAfterMs(header:string|null,now=Date.now()){
   }
   return firecrawlWindowMs;
 }
+function firecrawlFailure(error:string,status:"failed"|"unavailable"="failed"){
+  return {status,results:[] as Hit[],error};
+}
+function timeoutLike(error:unknown){
+  return error instanceof Error&&(error.name==="TimeoutError"||error.name==="AbortError"||/timeout/i.test(error.message));
+}
 export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clock:FirecrawlClock={}):Search {
   const now=clock.now??Date.now;
   const sleep=clock.sleep??defaultSleep;
   const token=key?.trim();
-  let authBlockedUntil=0,creditsExhausted=false,waitWindows=0;
+  let authBlockedUntil=0,creditsExhausted=false,inflight=0;
   let cooldown:Promise<void>|undefined;
   let gate=Promise.resolve();
+  const slotWaiters:Array<()=>void>=[];
   const exclusive=async<T>(fn:()=>T|Promise<T>)=>{
     let release!:()=>void;
     const previous=gate;
@@ -163,68 +181,102 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
   };
   const beginCooldown=async(wait:number,signal:AbortSignal)=>{
     return exclusive(async()=>{
-      if(cooldown)return true;
-      if(waitWindows>=firecrawlMaxWindows)return false;
-      waitWindows++;
+      if(cooldown)return;
       const pending=sleep(wait,signal).finally(()=>{if(cooldown===pending)cooldown=undefined;});
       cooldown=pending;
       void pending.catch(()=>{});
-      return true;
     });
   };
+  const acquire=async(signal:AbortSignal)=>{
+    signal.throwIfAborted();
+    if(inflight<firecrawlMaxConcurrent){inflight++;return;}
+    await new Promise<void>((resolve,reject)=>{
+      const onAbort=()=>{
+        const index=slotWaiters.indexOf(grant);
+        if(index>=0)slotWaiters.splice(index,1);
+        reject(abortError(signal));
+      };
+      const grant=()=>{signal.removeEventListener("abort",onAbort);inflight++;resolve();};
+      if(signal.aborted){reject(abortError(signal));return;}
+      slotWaiters.push(grant);
+      signal.addEventListener("abort",onAbort,{once:true});
+    });
+  };
+  const release=()=>{
+    inflight=Math.max(0,inflight-1);
+    slotWaiters.shift()?.();
+  };
   const run=async(query:string,signal:AbortSignal)=>{
-    if(!token||creditsExhausted){
-      return {status:creditsExhausted?"failed" as const:"unavailable" as const,results:[]};
-    }
-    for(;;){
-      signal.throwIfAborted();
-      await pause(signal);
-      if(creditsExhausted){
-        return {status:"failed" as const,results:[]};
-      }
-      if(now()<authBlockedUntil){
-        return {status:"unavailable" as const,results:[]};
-      }
-      try {
-        const res=await send(firecrawlEndpoint,{
-          method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
-          body:JSON.stringify({query,limit:4,sources:["web"]}),redirect:"error",cache:"no-store",
-          signal:AbortSignal.any([signal,AbortSignal.timeout(9000)]),
-        });
-        if(res.status===429){
-          // Stay on Firecrawl. Wait out the 60-second window, then retry this
-          // query and the rest of the research pass instead of failing over.
-          const wait=firecrawlRetryAfterMs(res.headers.get("retry-after"),now());
-          await res.body?.cancel();
-          if(!await beginCooldown(wait,signal)){
-            return {status:"failed" as const,results:[]};
+    if(!token)return firecrawlFailure("missing_key","unavailable");
+    if(creditsExhausted)return firecrawlFailure("http_402");
+    let rateRetries=0,transientRetries=0,held=false;
+    const drop=()=>{if(held){held=false;release();}};
+    try{
+      for(;;){
+        signal.throwIfAborted();
+        await pause(signal);
+        if(creditsExhausted)return firecrawlFailure("http_402");
+        if(now()<authBlockedUntil)return firecrawlFailure("http_401","unavailable");
+        await acquire(signal);
+        held=true;
+        try {
+          const res=await send(firecrawlEndpoint,{
+            method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+            body:JSON.stringify({query,limit:4,sources:["web"]}),redirect:"error",cache:"no-store",
+            signal:AbortSignal.any([signal,AbortSignal.timeout(firecrawlTimeoutMs)]),
+          });
+          if(res.status===429){
+            // Stay on Firecrawl. Wait out this rate-limit window, then retry.
+            // A naming screen needs ~80 searches, so a 10/min plan must be able
+            // to continue across as many windows as the run timeout allows.
+            const wait=firecrawlRetryAfterMs(res.headers.get("retry-after"),now());
+            await res.body?.cancel();
+            rateRetries++;
+            if(rateRetries>firecrawlMaxQueryRetries)return firecrawlFailure("http_429");
+            drop();
+            await beginCooldown(wait,signal);
+            continue;
           }
-          await pause(signal);
-          continue;
+          if(res.status===402){
+            creditsExhausted=true;
+            await res.body?.cancel();
+            return firecrawlFailure("http_402");
+          }
+          if(!res.ok) {
+            if([401,403].includes(res.status))authBlockedUntil=now()+60000;
+            await res.body?.cancel();
+            if(res.status>=500&&transientRetries<firecrawlTransientRetries){
+              transientRetries++;
+              drop();
+              await sleep(250*transientRetries,signal);
+              continue;
+            }
+            return firecrawlFailure("http_"+res.status);
+          }
+          const data=await readJson(res);
+          const rows=object(data.data)?data.data.web:data.data;
+          if(data.success!==true || !Array.isArray(rows)) return firecrawlFailure("invalid_response");
+          const results=cleanHits(rows);
+          if(rows.length&&!results.length) return firecrawlFailure("unusable_results");
+          return {status:"completed" as const,results};
+        } catch(error) {
+          if(signal.aborted) {
+            if(error instanceof Error&&error.name==="AbortError")throw error;
+            return firecrawlFailure("aborted");
+          }
+          if(timeoutLike(error)&&transientRetries<firecrawlTransientRetries){
+            transientRetries++;
+            drop();
+            await sleep(250*transientRetries,signal);
+            continue;
+          }
+          return firecrawlFailure(timeoutLike(error)?"timeout":"network");
+        } finally {
+          drop();
         }
-        if(res.status===402){
-          creditsExhausted=true;
-          await res.body?.cancel();
-          return {status:"failed" as const,results:[]};
-        }
-        if(!res.ok) {
-          if([401,403].includes(res.status))authBlockedUntil=now()+60000;
-          await res.body?.cancel();
-          return {status:"failed" as const,results:[]};
-        }
-        const data=await readJson(res);
-        const rows=object(data.data)?data.data.web:data.data;
-        if(data.success!==true || !Array.isArray(rows)) return {status:"failed" as const,results:[]};
-        const results=cleanHits(rows);
-        if(rows.length&&!results.length) return {status:"failed" as const,results:[]};
-        return {status:"completed" as const,results};
-      } catch(error) {
-        if(signal.aborted) {
-          if(error instanceof Error&&error.name==="AbortError")throw error;
-          return {status:"failed" as const,results:[]};
-        }
-        return {status:"failed" as const,results:[]};
       }
+    } finally {
+      drop();
     }
   };
   return async(query,signal)=>{
@@ -333,13 +385,14 @@ function assessMarket(scope:ResearchScope,queries:Query[]):MarketStudy {
 // A lexical entry is evidence for the critic. It is neither a business use
 // nor proof of translation or cultural fit. Require an explicit definition,
 // keep the source, and withhold ambiguous entries and marked usage.
-// Ordinary dictionary glosses, songs and idiom pages are not enough. Hold a
-// name only when a snippet shows a genuine negative, offensive, vulgar,
-// embarrassing or confusing double meaning in the target market.
-const concerning=/\b(?:slang|taboo|slur|obscene|vulgar|offensive|derogatory|pejorative|insult\w*|demeaning|disparaging|profane|profanity|offend\w*|rude|curse|abuse|abusive|racist|sexist|sexual|porn\w*|violence|violent|hateful|hate|kill\w*|death|dead|disease|poison\w*|drug\w*|scam\w*|fraud\w*|idiot|fool\w*|stupid|embarrass\w*|double entendre|vulgar meaning|offensive meaning|negative meaning|negative connotation)\b/i;
+// Ordinary dictionary glosses, songs and idiom pages are review notes for the
+// critic. Hard-drop only when a snippet shows a genuine severe, offensive or
+// harmful meaning in the target market.
+const harmful=/\b(?:taboo|slur|obscene|vulgar|offensive|derogatory|pejorative|insult\w*|demeaning|disparaging|profane|profanity|offend\w*|abuse|abusive|racist|sexist|sexual|porn\w*|hateful|hate speech|vulgar meaning|offensive meaning)\b/i;
+const concerning=/\b(?:slang|rude|curse|violence|violent|hate|kill\w*|death|dead|disease|poison\w*|drug\w*|scam\w*|fraud\w*|idiot|fool\w*|stupid|embarrass\w*|double entendre|negative meaning|negative connotation)\b/i;
 function definition(scope:ResearchScope,name:string,hit:Hit){
   const full=hit.title+" "+hit.description;
-  if(concerning.test(normal(full))||/\b(?:ltd|inc|llc|trademark|brand|company|shop|store|official|limited)\b/i.test(full))
+  if(harmful.test(normal(full))||concerning.test(normal(full))||/\b(?:ltd|inc|llc|trademark|brand|company|shop|store|official|limited)\b/i.test(full))
     return false;
   if(scope.language&&!phrase(full,scope.language))return false;
   const lexical=/\b(?:dictionar(?:y|ies)|lexicon|glossary|wiktionary|noun|adjective|adverb|verb)\b/i.test(full);
@@ -355,6 +408,9 @@ function definition(scope:ResearchScope,name:string,hit:Hit){
   }
   return false;
 }
+function harmfulHit(hit:Hit){
+  return harmful.test(normal(hit.title+" "+hit.description));
+}
 function concerningHit(hit:Hit){
   return concerning.test(normal(hit.title+" "+hit.description));
 }
@@ -362,9 +418,10 @@ function checkMeaning(scope:ResearchScope,name:string,local:Query):Screen["meani
   if(local.status!=="completed")return "unknown";
   const matches=local.results.filter(hit=>phrase(hit.title+" "+hit.description,name));
   if(!matches.length)return "no_obvious_match";
+  if(matches.some(harmfulHit))return "harmful";
   if(matches.some(concerningHit))return "needs_review";
   // Cultural checks still require an explicit definition for the confirmed
-  // language. Clean English pages and synonym lists do not block the editor.
+  // language. Ordinary dictionary, YouTube and Issuu pages stay review notes.
   if(scope.language)return matches.every(hit=>definition(scope,name,hit))?"definition_found":"needs_review";
   return matches.some(hit=>definition(scope,name,hit))?"definition_found":"no_obvious_match";
 }
@@ -401,8 +458,25 @@ function commercialSnippet(text:string){
 function competingUse(text:string){
   return commercial.test(commercialSnippet(text));
 }
+function socialPost(hit:Hit){
+  const host=hostOf(hit.url),blob=hit.title+" "+hit.description;
+  if(/(?:^|\.)(?:twitter|x|instagram|facebook|fb|reddit|tiktok|youtube|youtu|linkedin|threads|pinterest|tumblr)\./i.test(host))
+    return true;
+  return /\b(?:tweet(?:ed)?|instagram post|facebook post|reddit thread|tiktok|youtube video)\b/i.test(blob);
+}
 function brandTitle(hit:Hit,name:string){
-  return phrase(hit.title,name)&&!listicleTitle.test(hit.title)&&!marketplaceGift(hit);
+  return phrase(hit.title,name)&&!listicleTitle.test(hit.title)&&!marketplaceGift(hit)&&!socialPost(hit);
+}
+function titleLead(title:string){
+  return title.split(/\s*[|:–—]\s*|\s+-\s+/u)[0].trim();
+}
+// same_category needs the candidate as the brand itself, not a loosely similar
+// phrase or a social mention that happens to sit next to a category word.
+function primaryBrandTitle(hit:Hit,name:string){
+  if(!brandTitle(hit,name))return false;
+  const lead=normal(titleLead(hit.title)),key=normal(name);
+  if(!lead||!key)return false;
+  return lead===key||lead.startsWith(key+" ")||lead.endsWith(" "+key);
 }
 function checkConflict(scope:ResearchScope,name:string,checks:Query[]):Screen["conflict"] {
   const words=normal(scope.subcategory).split(" ").filter(w=>w.length>2 &&
@@ -413,12 +487,12 @@ function checkConflict(scope:ResearchScope,name:string,checks:Query[]):Screen["c
     const text=hit.title+" "+hit.description;
     if(!phrase(text,name))continue;
     const context=(" "+normal(text)+" ").replaceAll(" "+normal(name)+" "," ");
-    const titled=brandTitle(hit,name);
+    const titled=primaryBrandTitle(hit,name);
     if(titled&&mentionsCategory(context,scope,words)&&(competingUse(text)||mentionsCategory(hit.title,scope,words)))
       return "same_category";
     if(definition(scope,name,hit))continue;
     const cleaned=withoutCompounds(context,scope.subcategory);
-    if(competingUse(text)&&[...broad,...words].some(w=>phrase(cleaned,w))) adjacent=true;
+    if(!socialPost(hit)&&competingUse(text)&&[...broad,...words].some(w=>phrase(cleaned,w))) adjacent=true;
     if(q.purpose!=="meaning")match=true;
   }
   // Incomplete search stays unknown. Completed non-category hits are unrelated
@@ -449,8 +523,8 @@ export function createResearch(options:Options={}) {
     signal.throwIfAborted();
     const key=createHash("sha256").update("imprint-public-study-v1\n"+purpose+"\n"+query).digest("hex");
     const reusable=cache&&(purpose==="category"||purpose==="market"||purpose==="analogue");
-    const answer=(status:Status,hits:Hit[]=[],checkedAt=stamp()):Query=>({purpose,query,status,checkedAt,
-      results:hits.map(r=>({...r,checkedAt}))});
+    const answer=(status:Status,hits:Hit[]=[],checkedAt=stamp(),error?:string):Query=>({purpose,query,status,checkedAt,
+      results:hits.map(r=>({...r,checkedAt})),...(error?{error}:{})});
     if(reusable) {
       try {
         const data=await cache.get(key,access(purpose,key));
@@ -465,14 +539,15 @@ export function createResearch(options:Options={}) {
       }catch{ /* invalid cache entry is a miss */ }
     }
     signal.throwIfAborted();
-    if(!options.search||usage.searches>=max)return answer("unavailable");
+    if(!options.search||usage.searches>=max)return answer("unavailable",[],stamp(),"search_unavailable");
     usage.searches++;
     try {
       const raw=await options.search(query,signal);
       signal.throwIfAborted();
-      if(raw.status!=="completed")return answer(raw.status==="unavailable"?"unavailable":"failed");
+      if(raw.status!=="completed")return answer(raw.status==="unavailable"?"unavailable":"failed",[],stamp(),
+        raw.error||(raw.status==="unavailable"?"search_unavailable":"search_failed"));
       const results=cleanHits(raw.results);
-      if(raw.results.length&&!results.length)return answer("failed");
+      if(raw.results.length&&!results.length)return answer("failed",[],stamp(),"unusable_results");
       const checkedAt=stamp();
       if(reusable&&results.length){
         const value=JSON.stringify({checkedAt,results});
@@ -481,7 +556,7 @@ export function createResearch(options:Options={}) {
       const completed=answer("completed",results,checkedAt);
       if(!reusable&&!results.length&&raw.zeroResults==="exa_receipt")completed.zeroResults="exa_receipt";
       return completed;
-    }catch{signal.throwIfAborted();return answer("failed");}
+    }catch{signal.throwIfAborted();return answer("failed",[],stamp(),"search_failed");}
   }
   async function market(input:ResearchScope){
     const scope=scopeFor(input);
@@ -515,7 +590,7 @@ export function createResearch(options:Options={}) {
       const quoted='"'+name+'" ';
       const queries=await limited<[Purpose,string],Query>([
         ["name-category",quoted+scope.subcategory],["name-market",quoted+scope.market],["name-brand",quoted+"brand company"],
-        ["meaning",quoted+[scope.language,scope.market,"meaning slang dictionary"].filter(Boolean).join(" ")],
+        ["meaning",quoted+[publicLanguage(scope.language),scope.market,"meaning slang dictionary"].filter(Boolean).join(" ")],
       ],2,lookup);
       const conflict=checkConflict(scope,name,queries);
       const meaning=checkMeaning(scope,name,queries[3]);

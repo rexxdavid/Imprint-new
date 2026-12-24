@@ -42,8 +42,8 @@ function sources(market:MarketStudy,pool:Pool):NamingSource[] {
 function idea(card:Card):NamingIdea {
   const {screen,critic,name}=card;
   if(critic.name!==name||!critic.pass||critic.scores.length!==5||screen.name!==name||
-    screen.status!=="completed"||!["unrelated","no_obvious_match"].includes(screen.conflict)||
-    !["no_obvious_match","definition_found"].includes(screen.meaning))throw new Error("incomplete_review");
+    screen.status!=="completed"||!["unrelated","no_obvious_match","adjacent"].includes(screen.conflict)||
+    !["no_obvious_match","definition_found","needs_review"].includes(screen.meaning))throw new Error("incomplete_review");
   const links=new Map<string,string>();
   for(const q of screen.queries){
     const purpose=q.purpose==="meaning"?"Local meaning":q.purpose==="name-market"?"Market":
@@ -65,7 +65,9 @@ function idea(card:Card):NamingIdea {
     name,say:card.pronunciation,origin:card.origin,meaning:card.meaning,idea:card.idea,story:card.story,
     why:card.why,line:card.tagline,quote:card.sentence,risk:card.risk,
     critic:{mean:critic.mean,scores:[...critic.scores],read:critic.read,sentence:critic.sentence,tradeoff:critic.tradeoff},
-    screening:[card.notice,screen.conflict==="unrelated"?"A match appeared in a different field.":"No obvious competing use appeared in the results.",
+    screening:[card.notice,screen.conflict==="adjacent"?"A nearby commercial use appeared. Check that this is not the same offer.":
+      screen.conflict==="unrelated"?"A match appeared in a different field.":"No obvious competing use appeared in the results.",
+      screen.meaning==="needs_review"?"A public meaning page needs a human check. Ordinary dictionary or explainer results are not a veto.":
       screen.meaning==="definition_found"?"A possible definition surfaced. Check its meaning in context with a fluent speaker.":
         "No obvious local meaning surfaced. Check regional expressions with a fluent speaker."],
     domains,links:[...links].map(([url,title])=>({title,url}))

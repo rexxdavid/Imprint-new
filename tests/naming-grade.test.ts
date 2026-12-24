@@ -73,6 +73,8 @@ test("Generator, director and writer prompts keep real-name, screening and story
   assert.match(judged.system,/wrong industry/);
   assert.match(judged.system,/noExplanation/);
   assert.match(judged.system,/1–4/);
+  assert.match(judged.system,/needs_review/);
+  assert.match(judged.system,/adjacent/);
   const written=writer(brief,[screen("Desk Kettle")]);
   assert.match(written.system,/vivid real-life scene/);
   assert.match(written.system,/commercial or channel reason/);
