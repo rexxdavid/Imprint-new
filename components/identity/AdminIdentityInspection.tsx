@@ -1,0 +1,147 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { AdminInspectionView } from "../../src/lib/identity-engine/identity-view";
+import s from "./admin-identity.module.css";
+
+async function adminGet(sessionId: string): Promise<AdminInspectionView | null> {
+  const response = await fetch("/api/identity/admin/" + encodeURIComponent(sessionId), { credentials: "include", cache: "no-store" });
+  if (!response.ok) return null;
+  return await response.json() as AdminInspectionView;
+}
+
+async function adminPost(sessionId: string, action: "exception" | "track-c", body: unknown): Promise<AdminInspectionView> {
+  const response = await fetch("/api/identity/admin/" + encodeURIComponent(sessionId) + "/" + action, {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Request failed.");
+  return data as AdminInspectionView;
+}
+
+export default function AdminIdentityInspection({ sessionId }: { sessionId: string }) {
+  const [view, setView] = useState<AdminInspectionView | null>(null);
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState("");
+  const [actor, setActor] = useState("admin");
+  const [reason, setReason] = useState("");
+  const [family, setFamily] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    adminGet(sessionId).then((data) => { if (!cancelled) setView(data); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [sessionId]);
+
+  if (!view) return null;
+
+  async function submitException(kind: "raster_only_keep_logo" | "commercial_font_licence" | "track_c_human_inspection") {
+    setError("");
+    try {
+      const next = await adminPost(sessionId, "exception", {
+        revision: view!.revision,
+        kind,
+        actor,
+        reason,
+        family: family || undefined,
+      });
+      setView(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Exception could not be recorded.");
+    }
+  }
+
+  async function submitTrackC(approved: boolean) {
+    setError("");
+    try {
+      const next = await adminPost(sessionId, "track-c", {
+        revision: view!.revision,
+        actor,
+        reason,
+        notes: reason,
+        approved,
+      });
+      setView(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Track C inspection could not be recorded.");
+    }
+  }
+
+  return <section className={s.panel} data-testid="admin-identity-inspection">
+    <p className={s.kicker}>Identity inspection</p>
+    <h2>Supervisor, costs, registry and exceptions</h2>
+    <p className={s.note}>Technical verdicts and creative verdicts are listed separately. A technical pass is not a design-quality result.</p>
+    <button type="button" className={s.open} data-testid="admin-identity-open" onClick={() => setOpen((value) => !value)}>
+      {open ? "Hide identity inspection" : "View identity inspection →"}
+    </button>
+    {open && <>
+      <div className={s.section} data-testid="admin-identity-gates">
+        <h3>Supervisor Gates 1–4</h3>
+        {view.gates.map((gate) => (
+          <article key={gate.gate}>
+            <p><strong>Gate {gate.gate}</strong> · {gate.present ? "recorded" : "not yet recorded"}</p>
+            <p>Technical verdict · {gate.technical.status}</p>
+            <p>Creative verdict · {gate.creative.verdict}</p>
+            <p>Supervisor decision · {gate.supervisor.decision}</p>
+            {!!gate.creative.notes && <p>{gate.creative.notes}</p>}
+          </article>
+        ))}
+      </div>
+      <div className={s.section} data-testid="admin-identity-defects">
+        <h3>Defects · blocking vs warning</h3>
+        {view.defects.length === 0 ? <p>No structured defects recorded.</p> : view.defects.map((defect, index) => (
+          <p key={defect.gate + defect.check + index}><span className={s.badge}>{defect.severity}</span> Gate {defect.gate} · {defect.element} · {defect.detail}</p>
+        ))}
+      </div>
+      <div className={s.section} data-testid="admin-identity-costs">
+        <h3>$5 cost and refinement ledger</h3>
+        <p>Reserved ${view.cost.reserved_usd.toFixed(2)} · Spent ${view.cost.spent_usd.toFixed(2)} · Remaining ${view.cost.remaining_usd.toFixed(2)} · Cap ${view.cost.cap_usd.toFixed(2)}</p>
+        <p>Refinements {view.cost.refinement_used} / {view.cost.refinement_max}</p>
+        {view.cost.entries.map((entry, index) => (
+          <p key={entry.stage + index}>{entry.stage} · {entry.status} · reserved ${entry.reserved_usd.toFixed(2)} · spent ${entry.spent_usd.toFixed(2)}</p>
+        ))}
+      </div>
+      <div className={s.section} data-testid="admin-identity-registry">
+        <h3>Versioned asset registry</h3>
+        {view.registry.assets.map((asset) => (
+          <p key={asset.asset_id}>
+            <span className={s.badge}>{asset.status}</span>
+            {asset.asset_id} · {asset.kind} · v{asset.version}
+            {asset.needs_review ? " · needs_review" : ""}
+            {asset.disposition ? " · " + asset.disposition : ""}
+          </p>
+        ))}
+        {!!view.registry.rejected.length && <p>Rejected directions · {view.registry.rejected.join(", ")}</p>}
+        {!!view.registry.unselected_alternatives.length && <p>Unselected alternatives · {view.registry.unselected_alternatives.join(", ")}</p>}
+      </div>
+      <div className={s.section} data-testid="admin-identity-exceptions">
+        <h3>Track C inspection and admin exceptions</h3>
+        <p>Keep logo · {view.keep_logo.disposition ?? "none"} · integrity {view.keep_logo.integrity ?? "unknown"}{view.keep_logo.raster_only ? " · raster-only Keep logo" : ""}</p>
+        <p>Track C required · {view.track_c.required ? "yes" : "no"} · status {view.track_c.status ?? "none"}</p>
+        <p>SVG hygiene · {view.track_c.svg_hygiene.status}</p>
+        {view.track_c.svg_hygiene.checks.map((check) => (
+          <p key={check.id} className={s.note}>{check.id} · {check.passed ? "recorded pass" : "recorded fail"} · {check.detail}</p>
+        ))}
+        {view.commercial_fonts.map((font) => (
+          <p key={font.family}>Commercial font {font.family} · {font.clearance_recorded ? "clearance recorded" : "clearance outstanding"}</p>
+        ))}
+        {view.exceptions.map((item) => (
+          <p key={item.id}>{item.kind} · {item.actor} · {item.reason} · {item.at}</p>
+        ))}
+        <div className={s.form}>
+          <label>Actor<input value={actor} onChange={(event) => setActor(event.target.value)} /></label>
+          <label>Reason<textarea value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+          <label>Font family (licence clearance)<input value={family} onChange={(event) => setFamily(event.target.value)} /></label>
+          <button type="button" data-testid="admin-exception-raster" disabled={!reason.trim()} onClick={() => void submitException("raster_only_keep_logo")}>Record raster-only Keep exception</button>
+          <button type="button" data-testid="admin-exception-font" disabled={!reason.trim() || !family.trim()} onClick={() => void submitException("commercial_font_licence")}>Record commercial font clearance</button>
+          <button type="button" data-testid="admin-track-c-approve" disabled={!reason.trim() || !view.track_c.required} onClick={() => void submitTrackC(true)}>Sign off Track C inspection</button>
+        </div>
+        {error && <p className={s.error} role="alert">{error}</p>}
+      </div>
+    </>}
+  </section>;
+}
