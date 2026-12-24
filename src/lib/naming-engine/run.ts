@@ -1,6 +1,6 @@
 import {approved,fromReport,requireValue,type Approval,type Choices} from "./brief";
 import type {AvaReport} from "../ava-report";
-import {editorialVersion,generator,director,writer,grade,pool,cards,collectionSize,runNameTarget,type Model,type Job,type Score} from "./editor";
+import {editorialVersion,generator,director,writer,grade,pool,cards,collectionSize,runNameTarget,compareScores,wantsCoinedNames,type Model,type Job,type Score} from "./editor";
 import {gateNames,identity,ownerRivals} from "./gates";
 import {lessonsFor} from "./techniques";
 import {createResearch,type Screen,type Search,type Rdap} from "./research";
@@ -86,7 +86,8 @@ export async function runNaming(ctx:RunContext) {
       await event("pool",{round,...batch});
       const names=batch.candidates.map(c=>c.name);
       const gates=gateNames(names,{competitors:[...market.competitors,...named],history:seen,
-        language:scope.language,marksRequired:brief.marksRequired,lockedSpellings:brief.lockedSpellings,avoid:brief.avoid});
+        language:scope.language,marksRequired:brief.marksRequired,lockedSpellings:brief.lockedSpellings,avoid:brief.avoid,
+        offer:scope.subcategory+" "+brief.businessModel,allowInvented:wantsCoinedNames(brief)});
       seen.push(...names);
       for(const r of gates)if(!/^[\p{L}\p{M}\p{N} &,’'+()-]+$/u.test(r.name)||!/\p{L}/u.test(r.name)||/(?:\d[ ()-]*){7}/.test(r.name))
         r.reasons.push("invalid_public_keyword");
@@ -119,8 +120,9 @@ export async function runNaming(ctx:RunContext) {
       if(finished.length>=caps.shown||incomplete)break;
     }
     if(finished.length<caps.collection)return stop("insufficient_survivors");
-    // Highest critic mean first so Collection 1 holds the strongest five names.
-    finished.sort((a,b)=>b.score.mean-a.score.mean||a.screen.name.localeCompare(b.screen.name));
+    // Brand-fit ranking so Collection 1 holds names that already belong to
+    // this offer. Mean remains the pass floor.
+    finished.sort((a,b)=>compareScores(a.score,b.score));
     const selected=finished.slice(0,Math.min(caps.shown,Math.floor(finished.length/caps.collection)*caps.collection));
     const collections:(ReturnType<typeof cards>[number]&{critic:Score})[][]=[];
     for(let i=0;i<selected.length;i+=caps.collection){

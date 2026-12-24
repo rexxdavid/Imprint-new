@@ -5,7 +5,7 @@ import {digest,fromReport} from "../src/lib/naming-engine/brief";
 import {createBudget} from "../src/lib/naming-engine/budget";
 import {runNaming,type RunContext} from "../src/lib/naming-engine/run";
 import {failureLessons} from "../src/lib/naming-engine/techniques";
-import {type Job} from "../src/lib/naming-engine/editor";
+import {compareScores,type Job} from "../src/lib/naming-engine/editor";
 import {type Ledger} from "../src/lib/naming-engine/ledger";
 
 // Identical fixed inputs across four sectors deliberately exercise filtering
@@ -31,7 +31,7 @@ function replay(i=0) {
       queries.push(q);
       assert.doesNotMatch(q,/neighbour|@|secret|the founder|customer phone|staff room/i);
       if(q.startsWith('"')){
-        if(q.startsWith('"Basket"'))return {status:"completed",results:[{title:"Basket",url:"https://example.com/basket",description:"Basket "+choices.subcategory}]};
+        if(q.startsWith('"Basket"'))return {status:"completed",results:[{title:"Basket",url:"https://example.com/basket",description:"Basket "+choices.subcategory+" brand"}]};
         return {status:"completed",results:[]};
       }
       return {status:"completed",results:[{title:"Amber Field",url:"https://example.com/evidence-"+queries.length,description:"A sourcing example."}]};
@@ -211,7 +211,7 @@ test("Batch screening continues through the same generated pool only when the fi
     if(q.startsWith('"')){
       const name=quotedName(q);
       if(!screened.includes(name))screened.push(name);
-      if(screened.indexOf(name)<8)return {status:"completed",results:[{title:name,url:"https://example.com/"+encodeURIComponent(name),description:name+" "+short.brief.publicScope.subcategory}]};
+      if(screened.indexOf(name)<8)return {status:"completed",results:[{title:name,url:"https://example.com/"+encodeURIComponent(name),description:name+" "+short.brief.publicScope.subcategory+" brand"}]};
       return {status:"completed",results:[]};
     }
     return {status:"completed",results:[{title:"Amber Field",url:"https://example.com/evidence-"+short.queries.length,description:"A sourcing example."}]};
@@ -331,6 +331,9 @@ test("A naming run asks for a 16–20 name pool and publishes at most two collec
   assert.equal(out.collections.flat().length,10);
   assert.match(String(capped.jobs[0].system),/16–20 total/);
   assert.doesNotMatch(String(capped.jobs[0].system),/25–30 total/);
+  assert.match(String(capped.jobs[0].system),/syllable-salad/);
+  assert.match(String(capped.jobs[0].system),/moodboard/);
+  assert.match(String(capped.jobs[0].system),/Yoruba or Pidgin/);
 });
 
 test("Passing names with mean 5 and above fill collections from the highest critic mean",async()=>{
@@ -355,7 +358,7 @@ test("Passing names with mean 5 and above fill collections from the highest crit
   const failed=critic.filter(row=>!row.pass);
   assert.ok(failed.length>=1);
   assert.ok(failed.every(row=>row.mean<5));
-  const passing=critic.filter(row=>row.pass).sort((a,b)=>b.mean-a.mean||a.name.localeCompare(b.name));
+  const passing=critic.filter(row=>row.pass).sort((a,b)=>compareScores(a,b));
   assert.ok(passing.some(row=>row.mean===5&&row.scores.includes(5)));
   assert.ok(passing.some(row=>row.mean===6.4&&row.scores.includes(4)));
   assert.ok(passing.every(row=>row.mean>=5));
@@ -365,6 +368,10 @@ test("Passing names with mean 5 and above fill collections from the highest crit
   assert.deepEqual(shown.map(card=>card.name),expected);
   assert.deepEqual(out.collections[0].map(card=>card.name),expected.slice(0,5));
   assert.ok(shown.every(card=>card.critic.pass&&card.critic.mean>=5));
-  for(let i=1;i<shown.length;i++)assert.ok(shown[i-1].critic.mean>=shown[i].critic.mean);
+  for(let i=1;i<shown.length;i++)assert.ok(compareScores(shown[i-1].critic,shown[i].critic)<=0);
   assert.ok(!shown.some(card=>failed.some(row=>row.name===card.name)));
+  const weakFit=passing.find(row=>row.scores[0]<6);
+  const strongFit=passing.find(row=>row.scores[0]>=6);
+  if(weakFit&&strongFit)assert.ok(shown.findIndex(card=>card.name===strongFit.name)<shown.findIndex(card=>card.name===weakFit.name)||
+    !shown.some(card=>card.name===weakFit.name));
 });
