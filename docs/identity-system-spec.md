@@ -1,0 +1,392 @@
+# IMPRINT Identity System: Specification V2 (Phase 1 foundation)
+
+**Engines 21 (Logo Intelligence), 22 (Typography) and 23 (Colour Intelligence), plus the Shared Identity Context, Identity Visual Language Profile and the Identity Supervisor**
+
+- Status: V2 approved in principle. Phase 1 foundation is implemented on isolated branch `feature/identity-v1-foundation`.
+- Repository reference: `rexxdavid/Imprint-new`, branched from `feature/integrated-discovery-e229` at `25700847`.
+- Inputs: owner review of V2 (`REVIEW_FEEDBACK_V2`), Identity System audit, IMPRINT Master Source of Truth V219, and the recovered engine inventory.
+- Guiding principle: "The objective is not to teach IMPRINT how to produce a logo. It is to teach IMPRINT how to make brand identity design decisions."
+
+This document folds the six V2 tightening requirements into the architecture and foundation contracts. Phase 1 implements schemas, deterministic validators, versioned JSONB storage and tests. It does not run Part 9 discovery, Creative Research, image generation, or customer/admin UI.
+
+---
+
+## 0. What changed from V1, plus V2 tightenings
+
+| Prior position | Current position |
+|---|---|
+| Name Intelligence was mostly deterministic letterform analysis | 12 dimensions, with an explicit split between literal traps and conceptual territories |
+| Research sat inside logo stage A | A dedicated **Creative Research & Investigation** stage runs before any logo work |
+| Rendering adapter was in Phase 5 | Rendering prototype is in **Phase 3**, with a **mandatory human visual review** of real rendered logos before Phase 4 starts |
+| Vector route was vague | A **4-track reconstruction pipeline** chosen by mark type. Naive tracing is allowed only on Track C, and only with human inspection |
+| Supervisor ran at the end | **4 continuous Supervisor gates**, so a weak logo never gets typography or colour spent on it |
+| Quality meant passing validators | Technical correctness and creative excellence are reported **separately** and can never be conflated |
+| Anti-repetition rule was a reuse ban | **Justification-based** rule: reuse is fine when it is the best fit for this brand |
+| Colour was a palette | **Colour architecture** with flexible roles (2 to 7+) |
+| Early Club and SIDESTEP were examples | **Calibration fixtures** that store approved decisions, rejected directions, extracted principles and non-transferable elements |
+| Studio handoff was deferred to Phase 7 | **Preliminary StudioHandoffContract v1** is defined in Phase 1 |
+| Name Intelligence was stored for later use | **Active Name Intelligence:** every engine must record how relevant insights influenced its decisions; the Supervisor audits ignored, forced or overly literal use |
+| Logo exploration could collapse to style variants | **Creative divergence then convergence:** internal exploration, elimination, then 2–3 strongest directions |
+| Identity stopped at logo, type and colour | **Identity Visual Language Profile** lives inside Shared Identity Context and the Studio handoff |
+| Sketch storage could rely on compressed previews | **Preview-only WebP thumbnails (≤40 KB)**; originals stay reconstruction-grade; dedicated asset storage is decided before Phase 3 |
+| Blind critic saw DNA plus a short brief | Critic independently receives DNA, approved name, Name Intelligence, visual discovery and Keep/Refine constraints, and never the generator rationale |
+| Sketch provider could become a hard dependency | **Provider-independent `VisualRenderAdapter`** with a future benchmarking schema; `gpt-image-1` is the provisional default config only |
+
+---
+
+## 1. Architecture
+
+### 1.1 End-to-end flow
+
+```
+Ava: Approved Brand DNA (business, audience, positioning, personality, strategy, Keep/Refine/Replace)
+        │
+        ▼
+Approved Brand Name (Naming finalist OR kept existing name)  +  Deep 12-dimension Name Intelligence Profile
+        │
+        ▼
+Conversational Part 9 Visual Discovery via Ava (skips facts already known from DNA, intake or uploads)
+        │
+        ▼
+Creative Research & Investigation (competitors, cross-industry references, category conventions,
+                                    clichés/traps, visual territories, differentiation opportunities)
+        │
+        ▼ ── [SUPERVISOR GATE 1: Research & Territory Readiness]
+Shared Identity Context (versioned snapshot; asset locks; Refine allow/preserve lists;
+                         Identity Visual Language Profile)
+        │
+        ▼
+Engine 21 Logo: divergence across distinct territories → internal sketches → experimentation
+                → blind critique → 2–3 strongest directions
+        │
+        ▼ ── [SUPERVISOR GATE 2: Logo Concept & Sketch Gate]  blocks weak logos before typography/colour
+Customer selects logo direction
+        │
+        ▼
+Engine 22 Typography  +  Engine 23 Colour, both developed AROUND the selected logo
+        │
+        ▼ ── [SUPERVISOR GATE 3: Logo + Typography + Colour Coherence Gate]
+Final Identity System: refine approved sketch into final logo system + variations,
+                       visual language, customer approval, technical gates, Asset Registry
+        │
+        ▼ ── [SUPERVISOR GATE 4: Production & Studio-Readiness Gate]
+Preliminary Studio Handoff Contract v1  →  IMPRINT Studio (built later)
+```
+
+The Identity Supervisor is **one continuous service** invoked at four gates and on every targeted refinement.
+
+### 1.2 The four Supervisor gates
+
+Every gate returns `pass`, `targeted_refinement` or `blocked_missing_info`, together with evidence. A targeted refinement must name the exact engine, the exact element, what must change, and what must stay intact.
+
+Invariants (Keep locks, Refine preserve-lists, spelling, contrast floors, name coherence) are **hard code rules**. The LLM cannot override them.
+
+The Supervisor also audits **Name Intelligence use**: ignored relevant insights, forced interpretations, and overly literal visual metaphors are defects.
+
+### 1.3 Technical correctness vs creative excellence
+
+These are two separate result objects, stored and displayed separately.
+
+```ts
+interface TechnicalValidation {
+  status: "pass" | "fail";
+  checks: { id: TechnicalCheckId; passed: boolean; detail: string }[];
+}
+type TechnicalCheckId =
+  | "svg_allowlist_hygiene" | "no_embedded_image" | "no_live_text_in_production"
+  | "path_node_hygiene" | "viewbox_bounds" | "wcag_contrast_matrix"
+  | "rendered_font_verification" | "font_licence_recorded" | "keep_invariants"
+  | "refine_preserve_list" | "ocr_spelling" | "small_size_render_proof"
+  | "monochrome_render_proof" | "colour_value_consistency" | "version_reference_match";
+
+interface CreativeEvaluation {
+  verdict: "strong" | "promising_needs_refinement" | "weak" | "off_brand";
+  blind_critic: BlindCritique;
+  why_this_brand_not_another: string;
+  originality: { distinct_from_competitors: boolean; cliches_avoided: string[]; notes: string };
+  restraint: { unjustified_elements: string[]; decorative_additions: string[] };
+  non_transferability: { could_belong_to_other_brand: boolean; explanation: string };
+  calibration_comparison?: CalibrationComparison[];
+  defects: { element: string; defect: string; severity: "blocker" | "major" | "minor"; must_stay_intact: string[] }[];
+}
+
+interface IdentityQualityReport {
+  technical: TechnicalValidation;
+  creative: CreativeEvaluation;
+  supervisor: { gate: 1|2|3|4; decision: "pass"|"targeted_refinement"|"blocked_missing_info"; reasons: string[] };
+}
+```
+
+Rules:
+- A technical pass **never** upgrades a creative verdict.
+- The UI never shows technical checkmarks as evidence of design quality.
+- There are no numeric scores that can rubber-stamp weak work.
+
+---
+
+## 2. Engine contracts
+
+### 2.0 Common types
+
+```ts
+type Provenance = "verified" | "supplied" | "interpreted";
+interface Tagged<T> { value: T; provenance: Provenance; evidence?: string[]; confidence?: "high"|"medium"|"low" }
+interface VersionRef { id: string; version: number; digest: string }
+type Disposition = "keep" | "refine" | "replace" | "undecided" | "none";
+type LogoStatus = "sketch" | "vector_draft" | "validated_vector" | "production_ready";
+```
+
+### 2.1 NameIntelligenceProfile (12 dimensions) and active influence
+
+```ts
+interface NameIntelligenceProfile {
+  profile: VersionRef;
+  name: Tagged<string>;
+  name_source: "naming_finalist" | "kept_existing_name" | "admin_entered";
+  approved_name_ref: VersionRef;
+  brand_dna_ref: VersionRef;
+
+  d01_literal_and_implied_meaning: Tagged<{ literal: string[]; implied: string[] }>;
+  d02_cultural_origin_and_language: Tagged<{ origin?: string; language?: string; pronunciation_notes?: string; accuracy_flags: string[] }>;
+  d03_emotional_associations: Tagged<string[]>;
+  d04_pronunciation_rhythm_sound: Tagged<{ syllables: number; stress?: string; phonetic?: string; rhythm_notes: string }>;
+  d05_letterform_opportunities: Tagged<{
+      length: number; repeated_letters: string[]; ascenders: number; descenders: number;
+      counters: string[]; symmetry: "none"|"horizontal"|"vertical"|"rotational";
+      distinctive_letters: string[]; ligature_candidates: [string, string][];
+      notes: string[] }>;
+  d06_visual_metaphors: Tagged<string[]>;
+  d07_narrative_opportunities: Tagged<string[]>;
+  d08_category_expectations: Tagged<string[]>;
+  d09_unexpected_interpretations: Tagged<string[]>;
+  d10_literal_traps_to_avoid: Tagged<{ trap: string; why: string }[]>;
+  d11_influence: Tagged<{ typography: string[]; colour: string[]; art_direction: string[] }>;
+  d12_wider_identity_potential: Tagged<string[]>;
+
+  conceptual_territories: { id: string; territory: string; derived_from: string[]; why_rich: string }[];
+  gaps: { field: string; blocking: boolean; question_for_ava?: string }[];
+}
+
+interface NameInfluenceTrace {
+  engine: "research" | "logo" | "typography" | "colour" | "visual_language";
+  profile: VersionRef;
+  used: { dimension: NameDimensionId; insight: string; decision: string }[];
+  ignored_relevant: { dimension: NameDimensionId; insight: string; why_relevant: string }[];
+  overly_literal: { trap: string; treatment: string }[];
+  forced_interpretations: { dimension: NameDimensionId; note: string }[];
+}
+```
+
+Rules:
+- One profile is shared by all three engines and by visual language.
+- `d05` metrics are computed in code from spelling and tagged `verified`.
+- The LLM may later supply meaning, metaphor and culture; every field carries a provenance tag. Phase 1 does not call a model: missing interpreted dimensions become explicit gaps.
+- Literal traps (`d10`) stay separate from conceptual territories.
+- Every downstream engine **must** populate a `NameInfluenceTrace`. The Supervisor audits ignored insights, forced interpretations and overly literal metaphors.
+- If the approved name changes, a new profile version is created and downstream decisions that cite the old version are flagged `needs_review`. Nothing is deleted.
+
+Illustrative Early Club influences (possible interpretations, not mandatory choices): Early → optimism, beginnings, morning rituals; Club → community, belonging; letterforms → distinctive stacked wordmark; literal traps → generic sunrise, clock or coffee cup.
+
+### 2.2 VisualDiscoveryRecord (Part 9; Phase 2)
+
+Preferences are inputs, not final decisions. Customer "no's" become hard constraints. Phase 1 stores the schema only.
+
+### 2.3 CreativeResearchDossier (Phase 2)
+
+The system never fakes research. If Firecrawl is unavailable, the dossier records `unavailable` and Gate 1 decides whether to block.
+
+### 2.4 SharedIdentityContext (versioned)
+
+```ts
+interface AssetLock {
+  asset: "logo" | "colours" | "typography" | "guidelines" | "other" | "name";
+  disposition: Disposition;
+  original_ref?: { file_id?: string; source_format: "svg"|"pdf_vector"|"pdf_raster"|"png"|"jpg"|"webp"|"text"; integrity: "vector_source"|"raster_only"|"unknown" };
+  keep_invariants?: string[];
+  refine?: { may_change: string[]; must_preserve: string[] };
+  replace_reason?: string;
+}
+
+interface IdentityVisualLanguageProfile {
+  profile: VersionRef;
+  supporting_graphic_devices: { optional: true; devices: string[]; rationale: string };
+  photography_imagery_direction: string;
+  composition_layout_principles: string[];
+  shapes_patterns_textures: string[];
+  whitespace_visual_density: string;
+  visual_rhythm_hierarchy: string[];
+  treatment: "expressive" | "restrained" | "mixed";
+  permitted_decorative_elements: string[];
+  prohibited_decorative_elements: string[];
+  brand_specific_visual_rules: string[];
+}
+
+interface SharedIdentityContext {
+  context: VersionRef;
+  session_id: string;
+  dna: VersionRef; name_profile: VersionRef; visual_discovery: VersionRef; research: VersionRef;
+  visual_language: IdentityVisualLanguageProfile;
+  asset_locks: AssetLock[];
+  approved_name: Tagged<string>;
+  audience: Tagged<string>; positioning: Tagged<string>; personality: Tagged<string[]>; values: Tagged<string[]>;
+  emotional_objectives: Tagged<string[]>; founder_story?: Tagged<string>; narrative?: Tagged<string>;
+  industry: Tagged<string>; business_model?: Tagged<string>; applications: string[];
+  previous_feedback: { at: string; target: string; feedback: string; decision?: string }[];
+  approved_decisions: { stage: string; decision: string; ref: VersionRef }[];
+  selected_logo?: VersionRef;
+  missing_information: { field: string; blocking: boolean }[];
+  calibration_refs: VersionRef[];
+  upstream: { dna: VersionRef; approved_name: VersionRef; intake: VersionRef };
+  stale_decisions: { stage: string; reason: string; status: "needs_review"; preserved_asset_ids: string[] }[];
+}
+```
+
+Enforcement:
+- A **Keep** logo is never regenerated or redrawn. Original SVG or vector PDF is preferred. Raster-only sources are flagged for admin.
+- Under **Refine**, any change outside `may_change`, or touching `must_preserve`, fails the deterministic check.
+- Under **Replace**, new work is allowed, but original assets stay in the registry.
+- Supporting graphics in the visual language profile are **optional**. Some identities rely primarily on photography, typography and composition (SIDESTEP) rather than added devices (Early Club).
+
+### 2.5 Creative divergence and convergence (Logo Engine)
+
+Internal process, encoded in Phase 1 contracts:
+
+1. Creative research and investigation.
+2. Distinct exploration across typographic, conceptual, symbolic and unexpected territories.
+3. Internal sketching and experimentation. Aim for **12–20** explorations where appropriate and within budget. Quality outranks a fixed quota.
+4. Blind critique and elimination of weak, generic and repetitive concepts.
+5. Present **approximately 2–3** exceptional, genuinely differentiated directions. Two exceptional directions are better than five mediocre ones.
+
+Concepts that differ only by colour or style fail Gate 2.
+
+### 2.6 Sketch storage contract
+
+| Asset | Storage |
+|---|---|
+| Preview thumbnail | Temporary JSONB WebP, ≤40 KB |
+| Original generated sketch | Dedicated asset storage (decision required before Phase 3; no migration in Phase 1) |
+| Vector construction blueprint | Versioned JSON |
+| Final SVG | Asset registry |
+| Rejected explorations | Temporary storage with retention policy |
+| Approved identity assets | Persistent, versioned storage |
+
+Compressed thumbnails are **never** the sole source for vector reconstruction. Phase 1 keeps full-resolution sketch reference slots (`original_ref`) ready without adding tables.
+
+### 2.7 Independent creative evaluation
+
+The blind critic does **not** receive the generator's rationale. It **does** independently receive:
+
+- approved Brand DNA
+- approved name
+- Name Intelligence Profile
+- visual discovery preferences
+- Keep/Refine asset constraints
+
+Creative quality and technical correctness remain separate verdicts.
+
+### 2.8 Provider-independent visual adapter
+
+```ts
+interface VisualRenderAdapter {
+  id: string;
+  provider: string;
+  model: string;
+  renderSketch(brief: SketchBrief): Promise<SketchRenderResult>;
+}
+
+interface ProviderBenchmarkRecord {
+  provider: string; model: string; brief_digest: string;
+  originality: string; spelling_accuracy: string; instruction_adherence: string;
+  letterform_quality: string; reconstruction_difficulty: string;
+  speed_ms: number; cost_usd: number;
+}
+```
+
+`gpt-image-1` is the provisional default configuration. Phase 1 defines the interface and a disabled adapter that refuses live calls. No paid image generation is authorised in Phase 1.
+
+### 2.9 Typography, colour, calibration
+
+Typography is developed around the selected logo, with verified licences, rendered-font checks and justification-based anti-habit monitoring. Colour is an architecture with flexible roles, a deterministic WCAG pair matrix, approximate CMYK, and no fabricated Pantone. Early Club and SIDESTEP remain contrasting calibration fixtures; original records are required before Phase 3.
+
+### 2.10 StudioHandoffContract (preliminary v1)
+
+```ts
+interface StudioHandoffContract {
+  contract_version: "studio-handoff/v1-preliminary";
+  session_id: string;
+  identity_system: VersionRef;
+  visual_language: IdentityVisualLanguageProfile;
+  approved_assets: { asset_id: string; kind: "logo_variant"|"typography_specimen"|"colour_board"|"sketch_archive"; variant?: string; version: number; digest: string; status: LogoStatus }[];
+  design_rationale: { name_traceability: string; logo: string; typography: string; colour: string; visual_language: string; rejected_directions: { direction: string; why: string }[] };
+  visual_rules: { clearspace: string; minimum_sizes: { variant: string; px: number }[]; alignment: string[]; graphic_language?: string[] };
+  typography: { roles: unknown[]; hierarchy: string[]; licences: string[] };
+  colour_architecture: { roles: unknown[]; approved_pairs: unknown[]; proportions_note: string };
+  permitted_variations: string[];
+  prohibited_treatments: string[];
+  approvals: { customer: { at: string; ref: string }; technical_gate4: "pass"; admin_exception?: { by: string; reason: string } };
+  provenance: { prompt_versions: string[]; models: string[]; renderer_versions: string[] };
+}
+```
+
+The manifest is generated in Phase 7. Schema and versioning are fixed in Phase 1.
+
+---
+
+## 3. Technical pipeline (later phases)
+
+Image generation is the designer's sketchbook. Vector construction is the production workspace. Tracks: A wordmark/lettermark/monogram (never trace raster text), B geometric/abstract, C organic with mandatory human inspection, D combination lockups. Status ladder: `sketch` → `vector_draft` → `validated_vector` → `production_ready`. Phase 1 ships the SVG allowlist, path/node checks, WCAG maths, font-check contract and Keep-invariant guard that later gates will call.
+
+---
+
+## 4. Storage, flags, safety
+
+### 4.1 `discovery_assessment_groups`
+
+No new tables or migrations in Phase 1. Identity rows share existing slots and are separated by the `identity:v1:*` evidence_key namespace:
+
+- group 3: `identity:v1:state` (alongside `naming:v1:studio`)
+- group 4: snapshots, ledgers, preview thumbnails, with identity-specific prefixes so naming cleanup (`naming:engine:v1:cache:%`) never touches them
+
+Versioning: `revision` integer in the state payload, plus insert-only snapshot rows keyed `identity:v1:snapshot:<kind>:v<N>`.
+
+Concurrency: `SELECT … FOR UPDATE` inside a transaction, client `revision` check, `stale_revision` on mismatch. Each row stays within a ~50 KB budget.
+
+### 4.2 Feature flag
+
+All Identity System entry points sit behind `IMPRINT_ENABLE_IDENTITY_SYSTEM`, defaulting to disabled (`"0"` or unset). Phase 1 adds no live Ava/Naming routes or UI. `IMPRINT_ENABLE_CLIENT_AI` stays off without explicit approval.
+
+### 4.3 Approvals and invalidation
+
+When upstream Brand DNA, approved name, or intake assets change, affected downstream creative decisions are flagged `needs_review`. Previously approved assets are preserved, never silently destroyed.
+
+### 4.4 Cost control (skeleton)
+
+QA cap proposal: $5 per initial QA brand session, including up to 2 targeted refinements. Phase 1 stores the ledger schema only. Live generation remains unauthorised.
+
+---
+
+## 5. Seven-phase plan
+
+Global rules: isolated non-deploying branches; zero pushes to `feature/integrated-discovery-e229`; no QA or production deploys; Ava and Naming behaviour preserved.
+
+| Phase | Deliverables |
+|---|---|
+| **1. Shared Identity Context, Name Intelligence, schemas, storage** | Versioned context; 12-dimension profile; Keep/Refine locks; visual language schema; `identity:v1:*` storage; preliminary Studio handoff; technical validators; default-off flag |
+| **2. Visual discovery, research, territories** | Part 9 via Ava; Creative Research Dossier; Supervisor Gate 1 |
+| **3. Logo experimentation, rendering prototype, critique** | Divergence/convergence; sketch adapter (default off); Gate 2; reconstruction prototypes; **mandatory human visual review** |
+| **4. Typography & Colour** | Around the selected logo; Gate 3 |
+| **5. Supervisor, refinement, approvals, registry** | Gate 4; targeted refinement; invalidation without deletion |
+| **6. Customer workspace & admin** | Behind flag; editorial presentation |
+| **7. Production validation & Studio handoff** | Production SVGs; manifest against v1 schema |
+
+Phase 1 does not proceed to Phase 2 automatically.
+
+---
+
+## 6. Open items
+
+1. Supply original Early Club and SIDESTEP records before Phase 3 calibration.
+2. Settle dedicated original-sketch asset storage and retention before Phase 3. Do not introduce permanent raster storage or migrations without approval.
+3. Verify `gpt-image-1` availability, capabilities and cost before any later sketch work; keep the adapter replaceable.
+4. Confirm who performs the Phase 3 visual review and Track C vector inspection.
+5. Measure actual QA costs against the $5 trial cap before commercial limits.
