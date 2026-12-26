@@ -1,7 +1,7 @@
 name: IMPRINT isolated CI
 on:
   push:
-    branches: ['feature/ava-provider-policy', 'staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210', 'feature/integrated-discovery-e229', 'qa/release-completion-e380']
+    branches: ['fix/engine21-verify-image-route', 'feature/ava-provider-policy', 'staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210', 'feature/integrated-discovery-e229', 'qa/release-completion-e380']
   pull_request:
     branches: [main, 'feature/discovery-followup-v210']
   workflow_dispatch:

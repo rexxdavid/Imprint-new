@@ -6,7 +6,7 @@ import { approvedClientRuntime, avaProviderKey } from "../ava-runtime";
 import { json, readCookie, safeEqual, sha256 } from "../http";
 import { identitySystemEnabled } from "./flag";
 import { ensure, LogoError, object, readDesignBrief } from "./logo-engine";
-import { LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch } from "./logo-image";
+import { checkLogoImageRoute, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch } from "./logo-image";
 import { haltLogoTest, remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "./logo-meter";
 import { logoPublicTopic, researchLogo, StudyError, type LogoStudy } from "./logo-research";
 import type { LogoBrief } from "./logo-contract";
@@ -63,6 +63,7 @@ const errors:Record<string,string>={
   invalid_sketch_image:"The image provider did not return a valid full-resolution PNG.",
   invalid_sketch_response:"The image response could not be verified.",
   sketch_spend_limit:"The provider reported a cost above the reservation. Further testing is paused.",
+  invalid_sketch_usage:"OpenAI returned more image tokens than allowed. Testing is paused.",
   unverified_sketch_cost:"The sketch cost could not be verified. The reservation is being held.",
 };
 
@@ -71,8 +72,8 @@ function checkPublicText(text:string) {
     errors.logo_brief_not_shareable,"logo_brief_not_shareable");
 }
 
-type Services={ready:typeof liveReady;meter:typeof clientBudget;research:typeof researchLogo;draw:typeof renderLogoSketch};
-const services:Services={ready:liveReady,meter:clientBudget,research:researchLogo,draw:renderLogoSketch};
+type Services={ready:typeof liveReady;imageCheck:typeof checkLogoImageRoute;meter:typeof clientBudget;research:typeof researchLogo;draw:typeof renderLogoSketch};
+const services:Services={ready:liveReady,imageCheck:checkLogoImageRoute,meter:clientBudget,research:researchLogo,draw:renderLogoSketch};
 
 // Route handlers never accept services or flags from the network. Tests can
 // replace the transports while retaining real authentication and ledger SQL.
@@ -88,7 +89,8 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
   if (request.method==="GET") {
     const remainingCents=await remainingLogoCents();
     const heldCents=await unsettledLogoCents();
-    return json({authorized,heldCents,ready:allowed,message:allowed?"":blocked,remainingCents,studyCents,sketchCents,model:LOGO_IMAGE_MODEL});
+    const message=allowed?await api.imageCheck():blocked;
+    return json({authorized,heldCents,ready:allowed && !message,message,remainingCents,studyCents,sketchCents,model:"OpenAI direct · "+LOGO_IMAGE_MODEL});
   }
 
   try {
@@ -136,7 +138,11 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
     // enough headroom for a complete round before initiating research.
     const required=action==="research"?cents+3*sketchCents:cents;
     ensure(await remainingLogoCents()>=required,"The remaining test allowance is too small for this step.","budget_exhausted",402);
-    ensure(await api.meter(pending+required),"The provider balance or key could not be verified. No generation was requested.","meter_unavailable",402);
+    const problem=await api.imageCheck();
+    ensure(!problem,problem,"image_access_unavailable",503);
+    // The shared trial covers both providers. Only research uses the
+    // OpenRouter balance. Images go directly to OpenAI with no fallback.
+    if (action==="research") ensure(await api.meter(pending+cents),"The research balance or key could not be verified. No generation was requested.","meter_unavailable",402);
     ensure(await adminSessionValid(session) && logoTrialEnabled(env) && api.ready(),blocked,"trial_disabled",403);
     const reservation=await reserveLogoCall({requestId,run,action,index,cents});
     try {
@@ -154,7 +160,7 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
       const known=Object.prototype.hasOwnProperty.call(errors,code);
       const stage=studyError?.stage;
       const label=stage==="concepts"?"Concept development":stage==="critique"?"Independent review":"Public search";
-      let message=known ? errors[code] : status ? "OpenRouter declined the image request (HTTP "+status+")."
+      let message=known ? errors[code] : status ? "OpenAI declined the image request (HTTP "+status+")."
         : "The provider response could not be verified.";
       if (studyError?.overrun) message="Research exceeded its cost limit. Further testing is paused.";
       else if (action==="research") {

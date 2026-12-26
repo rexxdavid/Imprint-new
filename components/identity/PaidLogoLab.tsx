@@ -118,7 +118,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
             aria-pressed={i===version} onClick={()=>{setChosen(i);setFailed(false);}}>{i===0?"Original":"V"+(i+1)}</button>)}
         </div>{download}
       </div>}
-      {sketch && <p className={s.note}>{sketch.model} · {cost(sketch.costUSD)} reported</p>}
+      {sketch && <p className={s.note}>{sketch.model} · {cost(sketch.costUSD)} estimated from OpenAI usage</p>}
       <dialog className={s.dialog} ref={dialog} aria-label={"Enlarged "+detail}>
         <div className={s.row}>
           <span className={s.label}>{concept.title}</span>
@@ -368,7 +368,7 @@ export default function PaidLogoLab() {
               <label className={s.check}>
                 <input type="checkbox" data-testid="paid-consent" checked={consent} disabled={!canStart}
                   required onChange={e=>setConsent(e.target.checked)}/>
-                <span>I’ve reviewed the spelling and brief. Enable paid AI for this admin test only. Share the complete brief with OpenAI via OpenRouter and only the public search keywords with Exa.</span>
+                <span>I’ve reviewed the spelling and brief. Enable paid AI for this admin test only. Share the brief with OpenAI via OpenRouter for research, public keywords with Exa and drawing instructions directly with OpenAI for sketches.</span>
               </label>
               <p className={s.note}>Download the drawings before leaving. They remain on this page only until you reload or close it.</p>
               <button className={s.primary} type="submit" data-testid="paid-start" disabled={!consent||!canStart}>
@@ -403,8 +403,8 @@ export default function PaidLogoLab() {
             {accessPanel}
             <div className={s.summary}>
               <div className={s.row}><span>Research</span><strong>{cost(study.costUSD)}</strong></div>
-              <div className={s.row}><span>Reported total</span><strong>{completedCost}</strong></div>
-              <p className={s.note}>This total covers returned results only. The remaining budget can also reflect incomplete requests.</p>
+              <div className={s.row}><span>Estimated total</span><strong>{completedCost}</strong></div>
+              <p className={s.note}>Research uses the reported cost. Drawing estimates use OpenAI’s token counts at standard rates. The budget rounds each step up to the next cent and excludes pending holds.</p>
             </div>
           </div>
         </div>

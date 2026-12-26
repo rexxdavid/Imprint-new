@@ -31,10 +31,10 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   t.after(async()=>{ if(prior===undefined) delete process.env.IMPRINT_ADMIN_KEY;else process.env.IMPRINT_ADMIN_KEY=prior; await resetLocalDbForTests(); });
   await resetLocalDbForTests();
   const noNetwork=t.mock.method(globalThis,"fetch",async()=>{throw Error("unexpected network access");});
-  let researchCalls=0,images=0,meterOK=true;
+  let researchCalls=0,images=0,meterOK=true,imageProblem="",checks=0;
   const concept={title:"Pressure",idea:"A binding",construction:"Make the double o fold.",rationale:"Stitch the two parts."};
   const api={
-    ready:()=>true, meter:async()=>meterOK,
+    ready:()=>true, imageCheck:async()=>{checks++;return imageProblem;}, meter:async()=>meterOK,
     research:async()=>{researchCalls++;return {costUSD:0.10,findings:["stitched"],sources:[],explored:12,directions:[concept,{...concept,title:"Lost edge"}]};},
     draw:async()=>{images++;if(images===4)throw Error("sensitive text");return {image:"fixture",model:"fake",costUSD:0.08};},
   };
@@ -55,6 +55,13 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal((await call({...research,enableForTest:false})).status,403);
   assert.equal((await call({...research,publicTopic:"https://private.invalid"})).status,400);
   assert.equal((await call({...research,brief:{...research.brief,meaning:"name@example.invalid"}})).status,400);
+  assert.equal(checks,0);
+  imageProblem="Image model inaccessible";
+  assert.equal((await (await call()).json()).ready,false);
+  assert.equal((await call(research)).status,503);
+  assert.equal(researchCalls,0);
+  assert.equal(await remainingLogoCents(),500);
+  imageProblem="";
   meterOK=false;
   assert.equal((await call(research)).status,402);
   assert.equal(researchCalls,0);
@@ -72,7 +79,14 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal((await call({...draw,ticket:"x"+ticket})).status,403);
   assert.equal((await call({...draw,index:2})).status,400);
   assert.equal(images,0);
+  meterOK=false;
+  imageProblem="Access revoked";
+  assert.equal((await call(draw)).status,503);
+  assert.equal(images,0);
+  assert.equal(await remainingLogoCents(),490);
+  imageProblem="";
   assert.equal((await call(draw)).status,200);
+  meterOK=true;
   assert.equal((await call({...draw,requestId:randomUUID()})).status,409);
   assert.equal(images,1);
   const change=()=>action("refine",{ticket,index:0,feedback:"Close the gap"});
