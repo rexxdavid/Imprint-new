@@ -1,0 +1,190 @@
+// Only the application shell and its static assets reach loopback. Every
+// authenticated response is fictional. No cookies, model keys or paid calls.
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright");
+const assert=require("node:assert/strict");
+const {readFileSync}=require("node:fs");
+const origin="http://127.0.0.1:3037";
+const api=origin+"/api/identity/logo/client";
+const archiveScope="c1".repeat(32), key="a2".repeat(32);
+const project={
+  sourceRevision:"bd".repeat(32),nameSource:"naming",
+  sources:["Ava interview","Selected name","Name Intelligence"],
+  publicTopic:"London bookbinding",
+  brief:{name:"Folio Press",meaning:"A folio starts with one folded sheet.",
+    business:"A London bindery for small photographic editions.",audience:"First-time publishers.",
+    positioning:"We sew every book by hand.",personality:"Quiet and tactile.",use:"",
+    avoid:"Stock book symbols.",research:"Consider the way a sheet bends around the spine.",
+    preference:"open",format:"open"},
+};
+const study={sources:[{title:"Bookbinding",url:"https://example.org/binding"}],
+  findings:["A folded page forms the spine."],explored:3,costUSD:0.06,
+  directions:[
+    ["Turned corner","The first fold becomes the top of the F.","Lift the top corner of the F."],
+    ["Drawn taut","A stitch pulls the two initials together.","Join the F and P with a single loop."],
+    ["Between leaves","The space between pages opens up the type.","Give the letters a wider gap."],
+  ].map(([title,idea,construction])=>({title,idea,construction,source:1,
+    rationale:"The lettering echoes a hand-bound edition.",
+    process:{source:"Sketch a folded sheet.",extraction:"Trace its edge.",application:construction}}))};
+
+async function exercise(browser,width){
+  const page=await browser.newPage({viewport:{width,height:900},serviceWorkers:"block"});
+  page.setDefaultTimeout(12000);
+  const find=id=>page.getByTestId("paid-"+id);
+  const calls=[],unexpected=[],errors=[];
+  let signedIn=false,images=[],unlocks=0;
+  page.on("pageerror",e=>errors.push(e.message));
+  const capture=async stage=>{
+    await page.evaluate(()=>document.fonts.ready.then(()=>true));
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,stage);
+    assert.equal(await page.locator('a[href*="/admin"]').count(),0);
+    assert.doesNotMatch(await page.locator("body").innerText(),/\badmin\b|paid test|test allowance/i);
+    if(process.env.LOGO_SCREENSHOTS)await page.screenshot({
+      path:"/tmp/client-logo-"+stage+"-"+width+".jpg",type:"jpeg",quality:75,fullPage:true,animations:"disabled",
+    });
+  };
+  try{
+    await page.route("**/*",async route=>{
+      const req=route.request(),url=new URL(req.url());
+      if(req.url()===api&&req.method()==="GET"){
+        if(!signedIn)return route.fulfill({status:401,json:{error:"sign_in_required",message:"Open your interview to continue."}});
+        return route.fulfill({json:{project,ready:true,message:"",archiveScope}});
+      }
+      if(signedIn&&req.url()===api+"?archive=unlock"&&req.method()==="GET"){
+        unlocks++;
+        return route.fulfill({json:{archiveScope,key}});
+      }
+      if(signedIn&&req.url()===api&&req.method()==="POST"){
+        const request=req.postDataJSON();
+        calls.push(request);
+        if(request.action==="research")return route.fulfill({json:{ticket:"fixture-ticket",study}});
+        if(request.action==="draw"&&images[request.index])
+          return route.fulfill({json:{model:"fixture",image:images[request.index],costUSD:.05}});
+      }
+      if(url.origin===origin&&req.method()==="GET"&&!/^\/(?:api|admin)(?:\/|$)/.test(url.pathname))
+        return route.continue();
+      unexpected.push(req.method()+" "+url.pathname);
+      return route.abort();
+    });
+    const [denied,response]=await Promise.all([
+      page.waitForResponse(r=>r.url()===api&&r.request().method()==="GET"),page.goto(origin+"/logo"),
+    ]);
+    assert.equal(response.status(),200);
+    assert.equal(denied.status(),401);
+    await page.getByTestId("client-logo").locator("h1").waitFor();
+    assert.equal(await page.getByRole("link",{name:/Start with Ava/}).getAttribute("href"),"/");
+    assert.match(await page.locator("body").innerText(),/imprint/i);
+    assert.equal(await find("consent").count(),0);
+    assert.equal(await find("start").count(),0);
+    await capture("intro");
+    const naming=await browser.newPage({viewport:{width,height:900},serviceWorkers:"block"});
+    try{
+      await naming.route("**/*",route=>{
+        const url=new URL(route.request().url());
+        return url.origin===origin && !url.pathname.startsWith("/api/") && route.request().method()==="GET"?route.continue():route.abort();
+      });
+      await naming.goto(origin+"/naming-preview?screen=brief&industry=bakery&shot=1");
+      await naming.getByTestId("naming-brief").waitFor({timeout:10000});
+      assert.equal(await naming.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+      if(process.env.LOGO_SCREENSHOTS)await naming.screenshot({path:"/tmp/client-logo-naming-"+width+".jpg",quality:80,type:"jpeg",animations:"disabled"});
+      await naming.getByTestId("naming-mode-cultural").click();
+      await naming.getByTestId("naming-language").waitFor();
+      assert.equal(await naming.getByTestId("naming-start").isEnabled(),false);
+    }finally{await naming.close();}
+    images=await page.evaluate(titles=>titles.map((title,i)=>{
+      const c=document.createElement("canvas");c.width=720;c.height=540;
+      const ctx=c.getContext("2d");
+      ctx.fillStyle="#f8f6ed";ctx.fillRect(0,0,c.width,c.height);
+      ctx.textAlign="center";ctx.fillStyle="#24271d";
+      ctx.font="20px sans-serif";ctx.fillText("0"+(i+1)+"  /  "+title,360,116);
+      ctx.font=["bold 84px serif","italic 86px Georgia","63px sans-serif"][i];
+      ctx.fillText(i===2?"F O L I O   P R E S S":"Folio Press",360,286,618);
+      ctx.font="16px sans-serif";ctx.fillText("SYNTHETIC BROWSER FIXTURE",360,452);
+      return c.toDataURL();
+    }),study.directions.map(d=>d.title));
+    signedIn=true;
+    const scope={subcategory:"Bookbinding",businessModel:"Bespoke",market:"London",job:"Bind one edition",price:"",
+      balance:"balanced",audience:"Publishers",channels:"Direct",character:"Thoughtful",marksRequired:false,avoid:""};
+    const round={mode:"open",language:"",run:"book-review",scope,evidence:["Business — Hand-bound books"],sources:[],
+      plan:{groups:[],insight:"One sheet",crossover:"",hero:{subject:"",title:"",emphasis:"",scenario:"",art:"",palette:"clay"}},
+      saved:[0],ratings:{},ideas:[project.brief.name,"Fold","Margin","Leaf","Spread"].map(name=>({
+        name,say:name,meaning:"Folded paper",story:project.brief.meaning,why:"Hand binding",line:"",quote:"Bound by "+name,risk:"",
+      }))};
+    let namingReads=0;
+    await page.route(origin+"/api/sessions/current/ava/naming",route=>{
+      assert.equal(route.request().method(),"GET");
+      namingReads++;
+      return route.fulfill({json:{revision:2,canGenerate:false,fields:[],conflicts:[],suggested:scope,evidence:round.evidence,
+        language:"",rounds:{open:round},finalist:{mode:"open",index:0},progress:null}});
+    });
+    await page.route(origin+"/api/identity/workspace",route=>route.fulfill({json:{
+      schema:"identity-customer-workspace/v1",logo:{present:false},approvals:{},typography:{present:false},colour:{present:false},
+    }}));
+    await page.goto(origin+"/naming");
+    await page.getByTestId("naming-open-logo").waitFor();
+    assert.equal(namingReads,1);
+    assert.equal(await page.getByTestId("naming-complete").locator("h1").textContent(),project.brief.name);
+    await page.getByTestId("naming-open-logo").click();
+    const name=page.locator('input[name="name"]'),use=page.locator('input[name="use"]');
+    await name.waitFor({state:"attached"});
+    await use.waitFor();
+    assert.equal(await name.inputValue(),project.brief.name);
+    assert.equal(await name.evaluate(el=>el.readOnly),true);
+    assert.equal(await use.inputValue(),"");
+    assert.equal(await find("consent").isChecked(),false);
+    assert.equal(await find("start").isEnabled(),false);
+    await capture("brief");
+    await page.getByTestId("client-mark-monogram").click();
+    assert.equal(await find("initials").inputValue(),"FP");
+    await page.getByTestId("client-mark-none").click();
+    const placement="An imprint on the title page";
+    await use.fill(placement);
+    await find("consent").check();
+    assert.equal(calls.length,0);
+    await find("start").click();
+    await find("sketch").nth(2).waitFor();
+    await find("saved").first().waitFor();
+    assert.deepEqual(calls.map(c=>c.action),["research","draw","draw","draw"]);
+    assert.equal(calls[0].sourceRevision,project.sourceRevision);
+    assert.equal(calls[0].brief.name,project.brief.name);
+    assert.equal(calls[0].brief.use,placement);
+    assert.equal(calls[0].publicTopic,project.publicTopic);
+    assert.deepEqual(calls.slice(1).map(c=>c.index),[0,1,2]);
+    assert.ok(calls.slice(1).every(c=>c.ticket==="fixture-ticket"));
+    for(const c of calls){
+      assert.equal(c.confirmed,true);
+      for(const field of ["enableForTest","project","sessionId","archiveScope","key"])assert.ok(!(field in c),field);
+    }
+    for(const id of ["direction","sketch","choose"])assert.equal(await find(id).count(),3);
+    for(const [i,d] of study.directions.entries()){
+      assert.ok((await find("direction").nth(i).innerText()).includes(d.title));
+      assert.equal(await find("sketch").nth(i).getAttribute("src"),images[i]);
+    }
+    await find("choose").nth(1).click();
+    await find("saved").first().waitFor();
+    await capture("results");
+    const [file]=await Promise.all([page.waitForEvent("download"),find("case-zip").first().click()]);
+    const zip=readFileSync(await file.path());
+    assert.ok(zip.includes("process.json")&&zip.includes(placement));
+    assert.ok(!zip.includes("fixture-ticket")&&!zip.includes(key)&&!zip.includes(archiveScope));
+    assert.doesNotMatch(zip.toString("latin1"),/imprint_admin|requestId|sessionId/);
+    const before=unlocks;
+    assert.ok(before>0);
+    await page.goto(origin+"/logo");
+    await find("open-case").first().click();
+    await find("sketch").nth(2).waitFor();
+    assert.ok(unlocks>before);
+    assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
+    assert.equal(await find("sketch").count(),3);
+    assert.equal(calls.length,4);
+    assert.deepEqual(unexpected,[]);
+    assert.deepEqual(errors,[]);
+    console.log("Client logo journey passed at",width,"px including signed-out entry, three sketches, export and recovery.");
+  }finally{await page.close();}
+}
+
+async function run(){
+  const browser=await chromium.launch({headless:true});
+  try{for(const width of [390,1360])await exercise(browser,width);}
+  finally{await browser.close();}
+}
+run().catch(error=>{console.error(error);process.exitCode=1;});

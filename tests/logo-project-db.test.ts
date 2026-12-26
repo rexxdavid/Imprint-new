@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { handleIdentityApi } from "../src/lib/identity-engine/identity-api";
+import { handleClientLogo } from "../src/lib/identity-engine/logo-test-api";
+import { remainingLogoCents, unsettledLogoCents } from "../src/lib/identity-engine/logo-meter";
+import type { LogoBrief } from "../src/lib/identity-engine/logo-contract";
 import { ensureState, setGrant } from "../src/lib/ava-store";
 import { resetLocalDbForTests, sql, transaction } from "../src/lib/db";
 import { sha256 } from "../src/lib/http";
@@ -23,7 +28,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   // The database was already initialized in memory. These synthetic markers
   // qualify only E441 fictional sessions for Ava's existing eligibility check.
   const markers:Record<string,string|undefined> = {
-    IMPRINT_AVA_CLIENT:undefined, IMPRINT_AVA_CLIENT_KEY:undefined, IMPRINT_AVA_QA:"1",
+    IMPRINT_ADMIN_KEY:randomUUID(), IMPRINT_AVA_CLIENT:undefined, IMPRINT_AVA_CLIENT_KEY:undefined, IMPRINT_AVA_QA:"1",
     IMPRINT_ACCEPTANCE_SYNTHETIC:"1", GITHUB_ACTIONS:"true",
     IMPRINT_OPENROUTER_API_KEY:"e441-fixture-only", IMPRINT_ENABLE_CLIENT_AI:"0",
     DATABASE_URL:"postgresql://127.0.0.1/ava_qa", DATABASE_URL_UNPOOLED:"postgresql://127.0.0.1/ava_qa",
@@ -90,7 +95,126 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.deepEqual(await loadLogoProject(id),updated);
   assert.equal((await store.readState()).revision,1);
 
-  await setSemanticConsent(session.token,false,"ava");
+  // Real credentials, consent, storage and meter. Only transports are replaced.
+  const env={IMPRINT_ENABLE_IDENTITY_SYSTEM:"1",IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_REALTIME_SEMANTIC:"1",
+    IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention"};
+  const endpoint="https://example.invalid/api/identity/logo/client";
+  const request=(token:string,body?:unknown,query="",site="same-origin",cookie="")=>{
+    const headers=new Headers({"sec-fetch-site":site,"content-type":"application/json",cookie});
+    if(token)headers.set("authorization","Bearer "+token);
+    return new Request(endpoint+query,{headers,...(body?{method:"POST",body:JSON.stringify(body)}:{})});
+  };
+  const draws:string[]=[];
+  let checks=0,studies=0;
+  const api={
+    ready:()=>true,imageCheck:async()=>{checks++;return "";},meter:async()=>true,
+    research:async(brief:LogoBrief)=>{
+      studies++;
+      assert.deepEqual(brief,updated.brief);
+      return {sources:[{title:"Coffee",url:"https://example.org"}],findings:["Roast"],explored:3,costUSD:0.09,
+        directions:["Dawn","Steam","Shift"].map(title=>({title,source:1,idea:"Start with "+title,
+          construction:"Cut the edge for "+title,rationale:"Shows "+title}))};
+    },
+    draw:async(brief:LogoBrief,idea:{title:string})=>{
+      draws.push(idea.title);
+      assert.deepEqual(brief,updated.brief);
+      return {image:"fixture",model:"fixture",costUSD:0.08};
+    },
+  };
+  const call=(body?:unknown,query="",token=session.token)=>handleClientLogo(request(token,body,query),env,api);
+  const unlock="?archive=unlock";
+  assert.equal((await handleIdentityApi(request(session.token),["logo","client"],{})).status,404);
+  assert.equal((await handleIdentityApi(request(""),["logo","client"],env)).status,401);
+  assert.equal((await call(undefined,"","invalid")).status,401);
+  assert.equal((await call(undefined,"?sessionId="+id)).status,400);
+  for(const site of ["same-site","cross-site","none"]){
+    assert.equal((await handleClientLogo(request(session.token,undefined,"",site),env,api)).status,403);
+    assert.equal((await handleClientLogo(request(session.token,undefined,unlock,site),env,api)).status,403);
+  }
+  const imported=await call();
+  assert.equal(imported.status,200);
+  assert.match(imported.headers.get("cache-control")??"",/private, no-store/);
+  const view=await imported.json();
+  assert.equal(view.ready,true);
+  assert.deepEqual(view.project.brief,updated.brief);
+  assert.equal(view.project.sourceRevision,updated.sourceRevision);
+  assert.match(view.archiveScope,/^[0-9a-f]{64}$/);
+  assert.doesNotMatch(JSON.stringify(view),/sessionId|remainingCents|heldCents|admin|example\.invalid|"key"/i);
+  const archive=await (await call(undefined,unlock)).json();
+  assert.equal(archive.archiveScope,view.archiveScope);
+  assert.match(archive.key,/^[a-f0-9]{64}$/);
+  const fromCookie=await handleIdentityApi(request("",undefined,unlock,"same-origin","imprint_resume="+session.token),
+    ["logo","client"],env);
+  assert.deepEqual(await fromCookie.json(),archive);
+  assert.notEqual(archive.key,session.token);
+  const otherLink=await createLink("E441 fictional coffee two");
+  const other=await createSession({name:"Fictional Other",email:"other@example.invalid",mode:"write",linkCode:otherLink.code});
+  assert.ok(other);
+  const [{id:otherId}]=await sql<{id:string}>("select id from sessions where resume_token_hash=$1",[sha256(other.token)]);
+  await ensureState(otherId,memory);
+  await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[otherId]);
+  await setGrant(otherId,1,false,true,null,true);
+  assert.equal((await (await call(undefined,"",other.token)).json()).error,"name_required");
+  await sql("insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload) "+
+    "values ($1,'naming:v1:studio',3,$2::jsonb)",[otherId,JSON.stringify(naming)]);
+  const otherArchive=await (await call(undefined,unlock,other.token)).json();
+  assert.match(otherArchive.key,/^[0-9a-f]{64}$/);
+  assert.notEqual(archive.key,otherArchive.key);
+  assert.notEqual(archive.archiveScope,otherArchive.archiveScope);
+  const body={action:"research",confirmed:true,requestId:randomUUID(),brief:updated.brief,
+    publicTopic:"coffee Ilorin",sourceRevision:updated.sourceRevision};
+  for(const key of ["IMPRINT_ENABLE_IDENTITY_LIVE_SKETCHES","IMPRINT_ENABLE_CLIENT_AI","IMPRINT_ENABLE_ADMIN_LOGO_TEST"]){
+    const disabled={...env,[key]:"0"};
+    assert.equal((await (await handleClientLogo(request(session.token),disabled,api)).json()).ready,false);
+    assert.equal((await handleClientLogo(request(session.token,body),disabled,api)).status,403);
+  }
+  assert.equal((await call({...body,confirmed:false})).status,403);
+  assert.equal((await call({...body,project:{sessionId:id}})).status,400);
+  assert.equal((await call({...body,sessionId:otherId})).status,400);
+  assert.equal((await call({...body,sourceRevision:undefined})).status,400);
+  assert.equal((await call({...body,sourceRevision:initial.sourceRevision})).status,409);
+  assert.equal((await call({...body,brief:{...updated.brief,name:"Changed"}})).status,409);
+  assert.equal((await call(body,"",other.token)).status,409);
+  assert.equal(checks,0);
+  const fail=await handleClientLogo(request(session.token,body),env,{...api,imageCheck:async()=>"sensitive detail"});
+  assert.equal(fail.status,503);
+  assert.doesNotMatch(await fail.text(),/sensitive detail|remainingCents|heldCents/);
+  assert.equal(studies,0);
+  assert.equal(await remainingLogoCents(),1000);
+  const result=await call(body);
+  assert.equal(result.status,200,await result.clone().text());
+  const reply=await result.json();
+  assert.ok(reply.ticket);
+  const payload=Buffer.from(reply.ticket.split(".")[0],"base64url").toString("utf8");
+  assert.doesNotMatch(payload,/sessionId|remainingCents|heldCents|admin/i);
+  assert.deepEqual(Object.keys(reply).sort(),["study","ticket"]);
+  assert.ok(!payload.includes(id) && !payload.includes(session.token));
+  assert.equal((await call(body)).status,409);
+  assert.equal(studies,1);
+  const draw={action:"draw",ticket:reply.ticket,index:0,confirmed:true,requestId:randomUUID()};
+  assert.equal((await call(draw,"",other.token)).status,403);
+  assert.equal((await call({...draw,ticket:"x"+draw.ticket})).status,403);
+  assert.equal((await call({...draw,index:3})).status,400);
+  assert.equal((await call({...draw,project:{sessionId:otherId}})).status,400);
+  assert.equal(await remainingLogoCents(),991);
+  for(const index of [0,1,2]){
+    const image=await call({...draw,index,requestId:randomUUID()});
+    assert.equal(image.status,200,await image.clone().text());
+    assert.deepEqual(await image.json(),{image:"fixture",model:"fixture",costUSD:0.08});
+  }
+  assert.equal((await call(draw)).status,409);
+  assert.deepEqual(draws,["Dawn","Steam","Shift"]);
+  assert.equal(await remainingLogoCents(),967);
+  const refine={...draw,action:"refine",feedback:"Move the cut",requestId:randomUUID()};
+  const revoked=await handleClientLogo(request(session.token,refine),env,{
+    ...api,imageCheck:async()=>{await setSemanticConsent(session.token,false,"ava");return "";},
+  });
+  assert.equal((await revoked.json()).error,"consent_required");
   await assert.rejects(loadLogoProject(id),rejected("consent_required"));
+  assert.equal((await call(undefined,unlock)).status,403);
+  assert.equal((await call(refine)).status,403);
+  assert.equal(await remainingLogoCents(),967);
+  assert.equal(await unsettledLogoCents(),0);
+  assert.equal(draws.length,3);
   assert.equal(network.mock.callCount(),0);
 });

@@ -24,6 +24,7 @@ export type Evidence = {
 export type CaseRecord = {
   schema:"imprint-logo-study/1"; id:string; revision:number; created:string; updated:string;
   source?:Omit<LogoProject,"sessionId">;
+  clientStudy?:true;
   brief:LogoBrief; publicTopic:string; study?:Study; message?:string;
   choice:Choice|null; book:SketchBook; marks:Record<number,MarkVersion[]>;
   core?:Link; evidence:Evidence[];
@@ -32,13 +33,13 @@ export type CaseRecord = {
 export type Change = (patch:Partial<Pick<CaseRecord,"book"|"choice"|"marks"|"study"|"message"|"core"|"evidence">>,
   action:string, detail?:string)=>Promise<boolean>;
 
-export function initialCase(brief:LogoBrief,publicTopic:string,project?:LogoProject):CaseRecord {
+export function initialCase(brief:LogoBrief,publicTopic:string,project?:Omit<LogoProject,"sessionId">):CaseRecord {
   // Keep the original evidence and the reviewed inputs, never the session ID.
   const source=project ? {sourceRevision:project.sourceRevision,nameSource:project.nameSource,
     brief:{...project.brief},publicTopic:project.publicTopic,sources:[...project.sources]} : undefined;
   const now=new Date().toISOString();
   return {schema:"imprint-logo-study/1",id:crypto.randomUUID(),revision:0,created:now,updated:now,
-    ...(source?{source}:{}),brief,publicTopic,choice:null,book:{},marks:{},events:[],evidence:[]};
+    ...(source?{source}:{}),...(project && !("sessionId" in project)?{clientStudy:true as const}:{}),brief,publicTopic,choice:null,book:{},marks:{},events:[],evidence:[]};
 }
 export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:string,detail=""):CaseRecord {
   const updated=new Date().toISOString();
@@ -93,14 +94,14 @@ export async function corePackage(record:CaseRecord) {
   const mark=record.marks[link.index][link.mark];
   const svg=markSvg(mark.art,mark.ink);
   const assetId=record.id+"-d"+(link.index+1)+"-mark-v"+(link.mark+1);
-  return {schema:"core-element/admin-v1",scope:"admin_test",productionApproved:false,
-    assetId,kind:mark.kind,role:"protected_secondary_mark",version:link.mark+1,approvedForTestAt:link.at,
+  return {schema:record.clientStudy?"core-element/client-v1":"core-element/admin-v1",scope:record.clientStudy?"client_review":"admin_test",productionApproved:false,
+    assetId,kind:mark.kind,role:"protected_secondary_mark",version:link.mark+1,...(record.clientStudy?{selectedAt:link.at}:{approvedForTestAt:link.at}),
     parent:{study:record.id,direction:link.index+1,sketchVersion:link.version+1},
     sha256:await fingerprint(svg),svg,art:mark.art,ink:mark.ink,
     permittedUse:link.rules,story:mark.story,construction:mark.construction,
     ...(link.repeat?{derivative:{kind:"repeat",parent:assetId,svg:tileSvg(mark)}}:{})};
 }
-export async function markFiles(mark:MarkVersion,prefix:string,rules?:string) {
+export async function markFiles(mark:MarkVersion,prefix:string,rules?:string,clientStudy=false) {
   const files:{name:string;data:string|Uint8Array}[]=[];
   for(const [name,colour] of [["colour",mark.ink],["black","#000000"],["white","#ffffff"]]){
     const base=prefix+"/"+name;
@@ -109,7 +110,7 @@ export async function markFiles(mark:MarkVersion,prefix:string,rules?:string) {
       {name:base+".png",data:new Uint8Array(await (await markPng(mark.art,colour)).arrayBuffer())});
   }
   files.push({name:prefix+"/editable-source.json",data:JSON.stringify(mark,null,2)},
-    {name:prefix+"/usage.txt",data:[rules?"Approved for admin testing only":"Draft for review",mark.story,mark.construction,
+    {name:prefix+"/usage.txt",data:[rules?(clientStudy?"Selected for design review only":"Approved for admin testing only"):"Draft for review",mark.story,mark.construction,
       "Chosen ink "+mark.ink,"Use black on light surfaces and white on dark surfaces. Keep proportions and counters intact.",
       "The vector PDF is 50 mm square. Proof its smallest use and colour with the printer before production.",
       rules||"No usage approval recorded."].join("\n\n")});
@@ -118,7 +119,7 @@ export async function markFiles(mark:MarkVersion,prefix:string,rules?:string) {
 const label=(c:Choice|null)=>c?"Logo "+(c.index+1)+" v"+(c.version+1):"No selection";
 export async function casePackage(record:CaseRecord) {
   const files:{name:string;data:string|Uint8Array}[]=[];
-  const narrative=[record.brief.name,"Private logo study · Admin test",label(record.choice),
+  const narrative=[record.brief.name,record.clientStudy?"Private logo study · Client review":"Private logo study · Admin test",label(record.choice),
     ...(record.source?["Project evidence",record.source.sources.join(" · "),
       record.source.nameSource==="naming"?"Selected in Naming":"Existing name retained",
       "Source revision "+record.source.sourceRevision,
@@ -167,7 +168,7 @@ export async function casePackage(record:CaseRecord) {
   });
   if(record.core){
     const m=record.marks[record.core.index][record.core.mark];
-    files.push(...await markFiles(m,"core/mark",record.core.rules),
+    files.push(...await markFiles(m,"core/mark",record.core.rules,record.clientStudy),
       {name:"core/manifest.json",data:JSON.stringify(await corePackage(record),null,2)});
     if(record.core.repeat)files.push({name:"core/repeat.svg",data:tileSvg(m)});
   }

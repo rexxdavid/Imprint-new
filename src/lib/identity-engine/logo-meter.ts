@@ -2,17 +2,42 @@ import { sql, transaction } from "../db";
 import { sha256 } from "../http";
 import { ensure } from "./logo-engine";
 
-// One shared owner trial on the client database. This is not a daily, per-tab
+// One shared trial for all admins and clients. This is not a daily, per-tab
 // or per-login allowance. Store opaque event ids and integer cents only.
-export const LOGO_TEST_CENTS = 500;
+export const LOGO_TEST_CENTS = 1000;
+const originalLimit = 500;
 const prefix = "identity:paid-logo:1:";
 const total = prefix+"budget";
+const extension = prefix+"extension";
 const hold = prefix+"hold:";
 type Hold = {key:string; cents:number};
 
+// Keep the original row, its historical spend, all holds, and the >500
+// emergency stop intact. Store only the overflow in the existing limits table.
+// Older binaries continue to see a full allowance as exhausted at 500.
+async function spentCents(lock=false) {
+  if(lock) {
+    await sql("insert into request_limits(bucket,hits,window_start) values($1,0,now()) "+
+      "on conflict(bucket) do nothing",[total]);
+    // Lock before reading both buckets to see the last complete transaction.
+    await sql("select hits from request_limits where bucket=$1 for update",[total]);
+  }
+  const rows=await sql<{bucket:string;hits:number}>(
+    "select bucket,hits from request_limits where bucket in ($1,$2)",[total,extension]);
+  const first=rows.find(r=>r.bucket===total)?.hits??0;
+  const extra=rows.find(r=>r.bucket===extension)?.hits??0;
+  if(first>originalLimit || first<0 || extra<0 || extra>LOGO_TEST_CENTS-originalLimit)
+    return LOGO_TEST_CENTS+1;
+  return first+extra;
+}
+async function writeSpent(cents:number) {
+  ensure(Number.isSafeInteger(cents)&&cents>=0&&cents<=LOGO_TEST_CENTS,"Invalid cost.");
+  await sql("update request_limits set hits=$2 where bucket=$1",[total,Math.min(cents,originalLimit)]);
+  await sql("insert into request_limits(bucket,hits,window_start) values($1,$2,now()) "+
+    "on conflict(bucket) do update set hits=excluded.hits",[extension,Math.max(0,cents-originalLimit)]);
+}
 export async function remainingLogoCents() {
-  const [row] = await sql<{hits:number}>("select hits from request_limits where bucket=$1",[total]);
-  return Math.max(0,LOGO_TEST_CENTS-(row?.hits ?? 0));
+  return Math.max(0,LOGO_TEST_CENTS-await spentCents());
 }
 
 export async function reserveLogoCall(input:{requestId:string; cents:number; run:string; action:"research"|"draw"|"refine"; index?:number}) {
@@ -22,11 +47,9 @@ export async function reserveLogoCall(input:{requestId:string; cents:number; run
   return transaction(async()=>{
     // PostgreSQL serializes all competing spends on this single row. Keep
     // the debit if a process exits after dispatch or a receipt is missing.
-    const debited = await sql(
-      "insert into request_limits(bucket,hits,window_start) values($1,$2,now()) " +
-      "on conflict(bucket) do update set hits=request_limits.hits+excluded.hits " +
-      "where request_limits.hits+excluded.hits<=$3 returning hits", [total,cents,LOGO_TEST_CENTS]);
-    ensure(debited.length,"The remaining test allowance is too small for this step.","budget_exhausted",402);
+    const spent=await spentCents(true);
+    ensure(spent+cents<=LOGO_TEST_CENTS,"The remaining test allowance is too small for this step.","budget_exhausted",402);
+    await writeSpent(spent+cents);
     const once = async (bucket:string,amount:number) => {
       const inserted = await sql(
         "insert into request_limits(bucket,hits,window_start) values($1,$2,now()) on conflict(bucket) do nothing returning hits",
@@ -58,14 +81,16 @@ export async function settleLogoCall(reservation:Hold, usd:number) {
   ensure(Number.isFinite(usd) && usd>=0 && usd<=reservation.cents/100,"Missing provider receipt.","cost_unverified",502);
   const charged = Math.min(reservation.cents,Math.ceil(usd*100));
   return transaction(async()=>{
+    const spent=await spentCents(true);
     const updated = await sql("update request_limits set hits=$3 where bucket=$1 and hits=$2 returning hits",
       [reservation.key,reservation.cents,-charged]);
     ensure(updated.length,"This action was already settled.","duplicate_request",409);
-    await sql("update request_limits set hits=hits-$2 where bucket=$1 and hits<=$3",[total,reservation.cents-charged,LOGO_TEST_CENTS]);
+    if (spent<=LOGO_TEST_CENTS) await writeSpent(spent-reservation.cents+charged);
     return remainingLogoCents();
   });
 }
 
 export async function haltLogoTest() {
-  await sql("update request_limits set hits=greatest(hits,$2) where bucket=$1",[total,LOGO_TEST_CENTS+1]);
+  await sql("insert into request_limits(bucket,hits,window_start) values($1,$2,now()) "+
+    "on conflict(bucket) do update set hits=greatest(request_limits.hits,excluded.hits)",[total,originalLimit+1]);
 }

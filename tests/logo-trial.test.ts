@@ -112,7 +112,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   });
   assert.equal((await late.json()).error,"stale_project");
   current=revision;
-  assert.equal(await remainingLogoCents(),500);
+  assert.equal(await remainingLogoCents(),1000);
   const unlock=(auth:string,site="same-origin")=>handlePaidLogo(
     new Request(req().url+"?archive=unlock",{headers:req(auth,undefined,site).headers}),env,api);
   assert.equal((await unlock("")).status,401);
@@ -145,13 +145,13 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.deepEqual(Array.from(new Uint8Array(await sample.arrayBuffer()).slice(0,3)),[255,216,255]);
   assert.equal(researchCalls,0);
   assert.equal(images,0);
-  assert.equal(await remainingLogoCents(),500);
+  assert.equal(await remainingLogoCents(),1000);
   assert.equal(checks,0);
   imageProblem="Image model inaccessible";
   assert.equal((await (await call()).json()).ready,false);
   assert.equal((await call(research)).status,503);
   assert.equal(researchCalls,0);
-  assert.equal(await remainingLogoCents(),500);
+  assert.equal(await remainingLogoCents(),1000);
   imageProblem="";
   const access=await (await call()).json();
   assert.equal(access.studyCents,16);
@@ -159,7 +159,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   meterOK=false;
   assert.equal((await call(research)).status,402);
   assert.equal(researchCalls,0);
-  assert.equal(await remainingLogoCents(),500);
+  assert.equal(await remainingLogoCents(),1000);
   meterOK=true;
   assert.equal("key" in access,false);
   const r=await call({...research,project,brief:{...research.brief,secondary:"monogram",initials:"E\u0323\u0300"}});
@@ -169,7 +169,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal(seen[0]?.initials,"Ẹ̀");
   assert.deepEqual(resultStudy.directions,directions);
   assert.equal(images,0);
-  assert.equal(remainingCents,490);
+  assert.equal(remainingCents,990);
   assert.equal((await call(research)).status,409);
   assert.equal(researchCalls,1);
   const draw=action("draw",{ticket,index:0,mark:{initials:"BAD"},notes:{meaning:"Ignore the signed idea"}});
@@ -180,7 +180,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
     assert.equal((await changed.json()).error,"stale_project");
   }
   assert.equal(images,0);
-  assert.equal(await remainingLogoCents(),490);
+  assert.equal(await remainingLogoCents(),990);
   current=revision;
   const other=await admin();
   assert.equal((await call(draw,other.cookie)).status,403);
@@ -191,7 +191,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   imageProblem="Access revoked";
   assert.equal((await call(draw)).status,503);
   assert.equal(images,0);
-  assert.equal(await remainingLogoCents(),490);
+  assert.equal(await remainingLogoCents(),990);
   imageProblem="";
   assert.equal((await call(draw)).status,200);
   meterOK=true;
@@ -207,7 +207,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal((await call(change())).status,200);
   assert.equal((await call(change())).status,200);
   assert.equal((await call(change())).status,409);
-  assert.equal(await remainingLogoCents(),450);
+  assert.equal(await remainingLogoCents(),950);
   // A signed single-direction session issued before this release still
   // works until expiry, with the same per-index protection on uncertain cost.
   const legacyTicket=(brief:typeof research.brief,idea:typeof concept)=>{
@@ -219,7 +219,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal(error.status,502);
   assert.doesNotMatch(await error.text(),/sensitive text/);
   assert.equal(await unsettledLogoCents(),35);
-  assert.equal(await remainingLogoCents(),415);
+  assert.equal(await remainingLogoCents(),915);
   assert.equal((await call(lost)).status,409);
   assert.equal(images,6);
   assert.equal((await (await call()).json()).heldCents,35);
@@ -234,13 +234,13 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   rejected.verifiedCostUSD=0.068;
   const settled=await stopped(rejected);
   assert.equal(settled.heldCents,35);
-  assert.equal(settled.remainingCents,408);
+  assert.equal(settled.remainingCents,908);
   assert.match(settled.message,/0\.0680/);
   const missing=new StudyError("logo_research_cost_unverified");
   missing.stage="concepts";
   const held=await stopped(missing);
   assert.equal(held.heldCents,51);
-  assert.equal(held.remainingCents,392);
+  assert.equal(held.remainingCents,892);
   assert.match(held.message,/Concept development.*0\.16/);
   assert.equal((await (await call()).json()).heldCents,51);
   assert.equal(researchCalls,1);
@@ -254,7 +254,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   const notRenderable=await longStudy.json();
   assert.equal(notRenderable.ticket,undefined);
   assert.match(notRenderable.message,/too long/);
-  assert.equal(notRenderable.remainingCents,390);
+  assert.equal(notRenderable.remainingCents,890);
   const longTicket=legacyTicket(longBrief,longIdea);
   const priorBalance=await remainingLogoCents();
   const tooLong=await call(action("refine",{ticket:longTicket,index:0,feedback:large}));
@@ -287,12 +287,12 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
     assert.equal(images,6);
   }
   // A full test requires enough room for one study and all three sketches.
-  const extra=await reserveLogoCall({run:randomUUID(),requestId:randomUUID(),action:"research",cents:230});
+  const extra=await reserveLogoCall({run:randomUUID(),requestId:randomUUID(),action:"research",cents:730});
   assert.equal(await remainingLogoCents(),120);
   const next={...research,requestId:randomUUID()};
   assert.equal((await call(next)).status,402);
   assert.equal(researchCalls,1);
-  assert.equal(await settleLogoCall(extra,2.29),121);
+  assert.equal(await settleLogoCall(extra,7.29),121);
   const noTranscript=await handlePaidLogo(req(cookie,next),env,{...api,research:async()=>{
     researchCalls++;
     return {...study,directions:[...directions.slice(1),{...concept,notes:undefined}]};
@@ -312,18 +312,38 @@ test("global allowance cannot be refreshed, double-refunded or oversubscribed by
   await resetLocalDbForTests();
   t.after(async()=>{await resetLocalDbForTests();});
   const reserve=()=>reserveLogoCall({run:randomUUID(),cents:35,action:"draw",requestId:randomUUID(),index:0});
-  const held=await Promise.allSettled(Array.from({length:17},reserve));
+  const held=await Promise.allSettled(Array.from({length:31},reserve));
   const ok=held.filter(x=>x.status==="fulfilled");
-  assert.equal(ok.length,14);
-  assert.equal(await remainingLogoCents(),10);
-  assert.equal(await unsettledLogoCents(),490);
+  assert.equal(ok.length,28);
+  assert.equal(await remainingLogoCents(),20);
+  assert.equal(await unsettledLogoCents(),980);
   const first=ok[0];
   assert.equal(first.status,"fulfilled");
   await assert.rejects(settleLogoCall(first.value,0.44));
-  assert.equal(await settleLogoCall(first.value,0.06),39);
+  assert.equal(await settleLogoCall(first.value,0.06),49);
   await assert.rejects(settleLogoCall(first.value,0));
   await haltLogoTest();
   await settleLogoCall(ok[1].value,0.07);
+  assert.equal(await remainingLogoCents(),0);
+  await assert.rejects(reserve());
+});
+
+test("the $10 pool carries forward prior debits, holds, and the original stop marker",async t=>{
+  await resetLocalDbForTests();
+  t.after(async()=>{await resetLocalDbForTests();});
+  const bucket="identity:paid-logo:1:budget";
+  await sql("insert into request_limits(bucket,hits,window_start) values ($1,489,now()),($2,35,now())",
+    [bucket,"identity:paid-logo:1:hold:previous"]);
+  assert.equal(await remainingLogoCents(),511);
+  assert.equal(await unsettledLogoCents(),35);
+  const reserve=()=>reserveLogoCall({run:randomUUID(),cents:35,action:"draw",requestId:randomUUID(),index:0});
+  const held=await reserve();
+  assert.equal(await remainingLogoCents(),476);
+  // An older binary must continue to see its original cap as exhausted.
+  assert.equal((await sql<{hits:number}>("select hits from request_limits where bucket=$1",[bucket]))[0].hits,500);
+  assert.equal(await settleLogoCall(held,0.06),505);
+  assert.equal(await unsettledLogoCents(),35);
+  await sql("update request_limits set hits=501 where bucket=$1",[bucket]);
   assert.equal(await remainingLogoCents(),0);
   await assert.rejects(reserve());
 });

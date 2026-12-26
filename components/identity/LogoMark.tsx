@@ -111,7 +111,7 @@ export function LogoMark({record,change,index,version,disabled,view,setView}:{
       if(format==="svg")downloadFile(prefix+".svg",markSvg(art,ink),"image/svg+xml");
       if(format==="pdf")downloadFile(prefix+".pdf",markPdf(art,ink),"application/pdf");
       if(format==="png")downloadFile(prefix+".png",await markPng(art,ink));
-      if(format==="zip")downloadFile(prefix+".zip",caseZip(await markFiles(mark,"mark",approved?record.core?.rules:undefined)));
+      if(format==="zip")downloadFile(prefix+".zip",caseZip(await markFiles(mark,"mark",approved?record.core?.rules:undefined,record.clientStudy)));
     }catch{setError("The mark could not be exported. Your saved drawing is unchanged.");}
     finally{setWorking(false);}
   }
@@ -144,8 +144,8 @@ export function LogoMark({record,change,index,version,disabled,view,setView}:{
       <button className={s.primary} data-testid="paid-pin" disabled={disabled||!rules.trim()}
         onClick={()=>void change({core:{index,version,mark:revision,rules:rules.trim(),at:new Date().toISOString()}},
           "Mark approved for Core elements","Mark v"+(revision+1)+" · "+rules.trim())}>
-        {record.core?"Replace test mark":"Approve mark for Core elements"}</button>
-      <p className={s.note}>Confirm the shape, letters, colour and fit with the chosen logo. Approval applies only to this admin study.</p>
+        {record.core?"Replace selected mark":"Approve mark for Core elements"}</button>
+      <p className={s.note}>Confirm the shape, letters, colour and fit with the chosen logo. This choice applies to this study only.</p>
     </>}
   </section>;
 }
@@ -161,7 +161,7 @@ export function CoreMark({record,change,disabled}:{record:CaseRecord;change:Chan
       <img src={thumb(markSvg(mark.art,mark.ink))} alt="Protected standalone mark"/>
     </div>
     <div className={s.stack}>
-      <span className={s.label}>Core elements / Admin proof</span>
+      <span className={s.label}>Core elements / Proof</span>
       <h3>{record.study!.directions[link.index].title} · Mark v{link.mark+1}</h3>
       <p>{link.rules}</p>
       <p className={s.note}>The original is protected. A repeat has its own approval and file. Switching the selected logo or version releases this link.</p>

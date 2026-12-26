@@ -5,6 +5,8 @@ import type { AvaMemory, AvaMode } from "../src/lib/ava-supervisor";
 import type { AvaMaterialContext } from "../src/lib/ava-materials";
 import { MaterialsEditor, SavedMaterials, type Upload } from "./AvaMaterials";
 import { FIELD_LABELS } from "../src/lib/questions";
+import ClientLogo from "./identity/ClientLogo";
+import {LogoAccess} from "./identity/LogoAccess";
 import NamingStudio from "./naming/NamingStudio";
 import { sampleText, withoutExample } from "../src/lib/ava-examples";
 import { namingEntry } from "../src/lib/naming-access";
@@ -292,10 +294,10 @@ const spellingQuestions = {
   language: "Which language did you mean for the name?",
 };
 
-function ClosingPage({ token, session, interrupted, unheard, save, waiting, extra, changeExtra, saveExtra, savingExtra, onOpenNaming }: {
+function ClosingPage({ token, session, interrupted, unheard, save, waiting, extra, changeExtra, saveExtra, savingExtra, onOpenNaming, onOpenLogo }: {
   token: string; session: Session; interrupted: boolean; unheard: boolean; save: (values: string[]) => void; waiting: boolean;
   extra: ExtraDraft; changeExtra: (value:ExtraDraft)=>void; saveExtra:(answers:ExtraAnswer[])=>void; savingExtra:boolean;
-  onOpenNaming:()=>void;
+  onOpenNaming:()=>void; onOpenLogo:()=>void;
 }) {
   const { spellings = [] } = session.memory;
   const entry=namingEntry(session.memory);
@@ -409,10 +411,13 @@ function ClosingPage({ token, session, interrupted, unheard, save, waiting, extr
             <button type="button" className={styles.primary} data-testid="ava-request-naming" disabled={waiting||savingExtra}
               onClick={onOpenNaming}>Continue to naming →</button>
           </>}
+          <LogoAccess token={token} disabled={waiting||savingExtra} open={onOpenLogo} fallback={<>
           <span className={styles.overline}>Up next · Coming soon</span>
           <h2 id="ava-next-title">Logo, typography and colour</h2>
           <p>Your brand direction is saved. You can review the details below.</p>
+          </>}/>
         </>}
+        {entry==="requested"&&<LogoAccess token={token} disabled={waiting||savingExtra} open={onOpenLogo}/>}
       </section>}
       <Transcript session={session} expanded={false} />
       {done && dna && <details className={styles.savedDraft}>
@@ -589,6 +594,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   }, []);
   const [continuing, setContinuing] = useState(false);
   const [naming, setNaming] = useState(false);
+  const [logo,setLogo]=useState(false);
   const [localCapture,setLocalCapture]=useState(false);
   const continuation = useRef<AbortController | null>(null);
   const restart = useRef(0);
@@ -980,6 +986,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
         {recording && secondsLeft <= 5 && <small>{secondsLeft}s left</small>}
       </div>
   );
+  if(logo&&closing&&session)return <main><ClientLogo token={token} back={()=>setLogo(false)}/></main>;
   return (
     <main className={styles.page} data-testid="ava-consultation"
       data-stage={naming && closing ? "naming" : closing ? "complete" : privacy ? "privacy" : editing || preparing || completed || reviewing ? "review" : "interview"}
@@ -1000,12 +1007,12 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
         </div>
       </div>
       {closing && session && naming && namingEntry(session.memory)!=="closed" ?
-        <NamingStudio endpoint="/api/sessions/current/ava/naming" token={token} onClose={()=>setNaming(false)} /> :
+        <NamingStudio endpoint="/api/sessions/current/ava/naming" token={token} onLogo={()=>setLogo(true)} onClose={()=>setNaming(false)} /> :
       closing && session ? <ClosingPage token={token} session={session} interrupted={!!voiceProblem} unheard={!!recognitionFailed}
         extra={extra} changeExtra={setExtra} savingExtra={operation==="topup"}
         saveExtra={answers=>void sync({action:"topup",answers},session.revision)}
         waiting={waiting} save={values => void sync({action:"spellings", values},session.revision)}
-        onOpenNaming={()=>setNaming(true)} /> :
+        onOpenLogo={()=>setLogo(true)} onOpenNaming={()=>setNaming(true)} /> :
       <div className={styles.layout}>
         <div className={styles.presence} data-state={phase}>
           <div className={styles.orbit}><AvaSphere phase={phase} level={level} /></div>

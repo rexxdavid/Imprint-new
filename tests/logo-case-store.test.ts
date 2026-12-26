@@ -10,8 +10,10 @@ type RequestStub={result?:unknown;onsuccess?:()=>void};
 // A tiny asynchronous storage double. The app still uses real Web Crypto.
 // The browser test exercises native IndexedDB transactions.
 function fixture(t:TestContext) {
-  const rows={index:new Map<string,Row>(),records:new Map<string,Row>()};
-  const database={
+  const empty=()=>({index:new Map<string,Row>(),records:new Map<string,Row>()});
+  const rows=empty();
+  const databases=new Map([["imprint-logo-cases-v1",rows]]);
+  const database=(rows:ReturnType<typeof empty>)=>({
     close(){},
     transaction(){
       const tx={
@@ -40,11 +42,12 @@ function fixture(t:TestContext) {
       };
       return tx;
     },
-  };
+  });
   const original=Object.getOwnPropertyDescriptor(globalThis,"indexedDB");
   Object.defineProperty(globalThis,"indexedDB",{configurable:true,value:{
-    open(){
-      const req:RequestStub={result:database};
+    open(name:string){
+      if(!databases.has(name))databases.set(name,empty());
+      const req:RequestStub={result:database(databases.get(name)!)};
       queueMicrotask(()=>req.onsuccess?.());
       return req;
     },
@@ -53,18 +56,19 @@ function fixture(t:TestContext) {
     if(original)Object.defineProperty(globalThis,"indexedDB",original);
     else Reflect.deleteProperty(globalThis,"indexedDB");
   });
-  const access={key:"af".repeat(32),allowed:true};
+  const access={key:"af".repeat(32),allowed:true,client:false,archiveScope:undefined as string|undefined,token:""};
   const send=t.mock.method(globalThis,"fetch",async(url:string,init:RequestInit)=>{
-    assert.equal(url,"/api/identity/logo/test?archive=unlock");
+    assert.equal(url,access.client?"/api/identity/logo/client?archive=unlock":"/api/identity/logo/test?archive=unlock");
+    assert.equal(new Headers(init.headers).get("authorization"),access.token ? "Bearer "+access.token : null);
     assert.equal(init.method,"GET");
     assert.equal(init.cache,"no-store");
     assert.equal(init.credentials,"same-origin");
     assert.equal(init.mode,"same-origin");
     assert.equal(init.redirect,"error");
     assert.equal(init.body,undefined);
-    return Response.json(access.allowed?{key:access.key}:{authorized:false});
+    return Response.json(access.allowed?{key:access.key,archiveScope:access.archiveScope}:{authorized:false});
   });
-  return {rows,access,send};
+  return {rows,databases,access,send};
 }
 
 function example(revision=1){
@@ -98,6 +102,67 @@ test("the case archive protects both list and artwork and rechecks admin access 
   assert.equal(rows.records.get(record.id)?.revision,1);
 });
 
+test("client archives separate projects and the admin archive even with identical study IDs",async t=>{
+  const {access,databases}=fixture(t);
+  const a={token:"client-credential",archiveScope:"a1".repeat(32)};
+  const b={token:"",archiveScope:"b2".repeat(32)};
+  const record=example();
+  await saveCase(record);
+  Object.assign(access,a,{client:true});
+  assert.deepEqual(await listCases(a),[]);
+  await saveCase(record,a);
+  assert.deepEqual(await loadCase(record.id,a),record);
+  Object.assign(access,b);
+  assert.deepEqual(await listCases(b),[]);
+  await assert.rejects(loadCase(record.id,b),/missing/);
+  const other=example();
+  other.brief.name="Independent";
+  await saveCase(other,b);
+  assert.equal((await listCases(b))[0].name,"Independent");
+  assert.deepEqual(await loadCase(record.id,b),other);
+  const first=databases.get("imprint-logo-client-v1-"+a.archiveScope)!;
+  const second=databases.get("imprint-logo-client-v1-"+b.archiveScope)!;
+  assert.equal(databases.size,3);
+  assert.doesNotMatch([...databases.keys()].join(),/client-credential|afafafaf/);
+  // Even if two scopes receive the same mock key, a copied row's authenticated
+  // database name must not match a different project's archive.
+  second.records.set(record.id,first.records.get(record.id)!);
+  await assert.rejects(loadCase(record.id,b),/original interview/);
+  Object.assign(access,{client:false,archiveScope:undefined});
+  assert.deepEqual(await loadCase(record.id),record);
+});
+
+test("client saves, lists and reads require matching live scope and never try the admin endpoint",async t=>{
+  const {access,databases,send}=fixture(t);
+  const client={token:"client-bearer",archiveScope:"c1".repeat(32)};
+  Object.assign(access,client,{client:true});
+  const record=example();
+  await saveCase(record,client);
+  assert.equal((await listCases(client))[0].name,record.brief.name);
+  assert.deepEqual(await loadCase(record.id,client),record);
+  assert.equal(send.mock.callCount(),3);
+  for(const changed of ["d2".repeat(32),undefined]){
+    access.archiveScope=changed;
+    await assert.rejects(saveCase(example(2),client),/original interview/);
+    await assert.rejects(listCases(client),/original interview/);
+    await assert.rejects(loadCase(record.id,client),/original interview/);
+  }
+  access.archiveScope=client.archiveScope;
+  access.allowed=false;
+  await assert.rejects(listCases(client),/original interview/);
+  await assert.rejects(listCases({...client,archiveScope:""}),/original interview/);
+  assert.equal(send.mock.callCount(),10);
+  for(const {arguments:[url]} of send.mock.calls)assert.equal(url,"/api/identity/logo/client?archive=unlock");
+  assert.equal(databases.size,2);
+  access.allowed=true;
+  const sameAsKey={...client,archiveScope:access.key};
+  access.archiveScope=access.key;
+  await assert.rejects(listCases(sameAsKey),/original interview/);
+  assert.equal(databases.size,2);
+  access.archiveScope=client.archiveScope;
+  assert.deepEqual(await loadCase(record.id,client),record);
+});
+
 test("only the next revision may commit and a damaged or substituted envelope stays locked",async t=>{
   const {rows}=fixture(t);
   const {id}=example();
@@ -120,7 +185,8 @@ test("only the next revision may commit and a damaged or substituted envelope st
 test("persistence refuses nested provider authority, cookies and request identifiers",async t=>{
   const {rows}=fixture(t);
   for(const part of [{ticket:"never"},{requestId:"never"},{api_key:"never"},{token:"never"},{key:"never"},
-    {text:"Bearer secret"},{note:"imprint_admin=private"},{auth:{session:"secret"}}]){
+    {text:"Bearer secret"},{note:"imprint_admin=private"},{note:"imprint_resume=private"},
+    {archiveScope:"opaque"},{sessionId:"private"},{auth:{session:"secret"}}]){
     await assert.rejects(saveCase({...example(),unsafe:[part]} as CaseRecord),/credentials/);
   }
   assert.equal(rows.records.size,0);

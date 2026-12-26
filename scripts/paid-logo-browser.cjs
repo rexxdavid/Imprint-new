@@ -150,7 +150,7 @@ async function run(){
       const find=name=>page.getByTestId("paid-"+name);
       const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
       const errors=[];page.on("pageerror",e=>errors.push(e.message));
-      const response=await page.goto(root+"/logo");
+      const response=await page.goto(root+"/logo?mode=admin");
       assert.equal(response.status(),200);
       await page.getByRole("link",{name:/Sign in at/}).waitFor();
       assert.equal(await find("start").isEnabled(),false);
