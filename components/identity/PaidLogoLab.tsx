@@ -86,6 +86,7 @@ function saveResearch(name:string,study:Study,choice:Choice|null) {
     lines.push("",serial(i+1)+" / "+d.title,d.idea,d.rationale,"How the mark is built",d.construction);
     if(d.notes)lines.push("Starting point — "+d.notes.origin,"Change — "+d.notes.revision,
       "Meaning — "+d.notes.meaning,"To test — "+d.notes.test);
+    if(d.mark)lines.push("Secondary mark — "+d.mark.kind,d.mark.story,d.mark.construction);
     if(d.source)lines.push("Source "+d.source);
   });
   lines.push("","Research cost in USD "+study.costUSD,"",...study.findings,
@@ -269,7 +270,7 @@ export default function PaidLogoLab() {
   const maximum=access ? access.studyCents+3*access.sketchCents : 0;
   const minimum=access ? access.sketchCents : 0;
   const funds=!!access && access.remainingCents>=(study ? minimum : maximum);
-  const canStart=enough && funds && !checking && !busy && !archive.reading && !(study && archive.failure);
+  const canStart=enough && funds && !checking && !busy && !archive.reading && (study?!archive.failure:!archive.saving);
   const checkAccess=useCallback(async()=>{
     if (pending.current) return;
     check.current?.abort();
@@ -321,6 +322,7 @@ export default function PaidLogoLab() {
     setStage(feedback ? {index,message:"Redrawing direction "+serial(index+1)+"…"} : stageFor(index,research.study.directions.length));
     if(!await archive.change({},feedback?"Refinement requested":"Drawing requested","Logo "+(index+1)+(feedback?" · "+feedback:"")))
       throw Error("The study couldn’t be saved. No drawing was requested.");
+    if(stop.current)throw Error("Drawing stopped before the next request.");
     const receipt=await request<Omit<Sketch,"at"> & Cost>({action:feedback?"refine":"draw",ticket:research.ticket,index,...(feedback?{feedback}:{})});
     updateBudget(receipt);
     if (!/^data:image\/(?:png|jpe?g|webp);base64,[a-z0-9+/]+=*$/i.test(receipt.image)) {
@@ -337,7 +339,7 @@ export default function PaidLogoLab() {
   }
   async function start(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (pending.current || !consent || !canStart || study) return;
+    if (pending.current || !consent || !canStart || study || archive.saving) return;
     const topic=publicTopic.trim().replace(/\s+/g," ");
     if (topic.length<2 || topic.length>85 || topic.split(" ").length>10 ||
         /[@<>\r\n]|(?:https?:|www\.)|(?:\d[ ().+-]*){7}/i.test(topic)) {
@@ -375,7 +377,7 @@ export default function PaidLogoLab() {
   }
   async function draw(index:number,feedback?:string) {
     if (!result?.ticket || !canDraw || pending.current || !canStart || (feedback && !refinements)) return false;
-    pending.current=true;setError("");
+    pending.current=true;stop.current=false;setError("");
     try { await sketch(result,index,feedback);return true; }
     catch(e) { report(e);void archive.change({},"Drawing interrupted","Logo "+(index+1));return false; }
     finally { pending.current=false;setStage(null); }
@@ -597,7 +599,8 @@ export default function PaidLogoLab() {
             {study.sources.map((source,i)=>{
               const link=safeLink(source.url);
               return link ? <a className={s.source} key={i} href={link.href} rel="noopener noreferrer" target="_blank">
-                <span>{source.title||link.hostname}<small>{link.hostname}</small></span><span aria-hidden="true">↗</span>
+                <span>{source.title||link.hostname}<small>{link.hostname}</small>
+                  {source.description && <small>{source.description}</small>}</span><span aria-hidden="true">↗</span>
               </a> : null;
             })}
           </details>

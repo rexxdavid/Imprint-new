@@ -1,6 +1,6 @@
 import { useState, useRef, type PointerEvent } from "react";
 import { markSvg,markPng,markPdf,parseMarkArt,type MarkArt } from "../../src/lib/identity-engine/mark-art";
-import { type CaseRecord,type Change,type Choice,type MarkVersion, sameChoice,markFiles, filePart,
+import { type CaseRecord,type Change,type MarkVersion, sameChoice,markFiles, filePart,
   corePackage,tileSvg,downloadFile } from "../../src/lib/identity-engine/logo-case";
 import {caseZip} from "../../src/lib/identity-engine/logo-case-store";
 import s from "./paid-logo.module.css";
@@ -116,7 +116,7 @@ export function LogoMark({record,change,index,version,disabled}:{
     finally{setWorking(false);}
   }
   return <section className={s.companion} data-testid="paid-mark">
-    <div className={s.row}><span className={s.label}>{mark?.kind==="monogram"?"Monogram · "+mark.initials:"Standalone symbol"}</span>
+    <div className={s.row}><span className={s.label}>{(mark?.kind??record.brief.secondary)==="monogram"?"Monogram · "+(mark?.initials??record.brief.initials):mark?.kind==="symbol"||record.brief.secondary==="symbol"?"Standalone symbol":"Secondary mark"}</span>
       {mark && <span className={s.note}>{approved?"Approved for test":"Draft"} · v{revision+1}</span>}</div>
     {mark ? <>
       <div className={s.specimen} style={{background:paper(mark.ink)}}>

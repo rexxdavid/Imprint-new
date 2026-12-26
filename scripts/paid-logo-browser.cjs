@@ -262,6 +262,26 @@ async function run(){
       await find("tile").waitFor();
       await find("saved").first().waitFor();
       await fits();
+      if(process.env.LOGO_SCREENSHOTS){
+        await find("mark").first().evaluate(el=>el.scrollIntoView({block:"start"}));
+        await page.screenshot({path:"/tmp/logo-trio-mark-"+width+".jpg",quality:65,type:"jpeg"});
+      }
+      const journal=name=>page.getByTestId("journal-"+name);
+      const addEntry=async(note)=>{
+        await journal("note").fill(note);
+        await journal("submit").click();
+        await page.waitForFunction(()=>document.querySelector('[data-testid="journal-note"]')?.value==="");
+        await find("saved").first().waitFor();
+      };
+      await addEntry("The letter spacing suits short spines.");
+      await journal("kind").selectOption("artwork");
+      await journal("construction").fill("Fold the F around the inner edge of the book.");
+      const master=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M10 10H45V20H20V90H10Z"/></svg>');
+      await journal("file").setInputFiles({name:"master.svg",mimeType:"image/svg+xml",buffer:master});
+      await journal("confirm").check();
+      await addEntry("Synthetic fixture approved for a blind impression.");
+      await journal("kind").selectOption("application");
+      await addEntry("The short spine uses the independent mark below the title.");
       const zip=await exported("case-zip","zip");
       const files=caseFiles(zip);
       for(const name of ["core/manifest.json","core/mark/editable-source.json","core/repeat.svg","process.json",
@@ -279,6 +299,12 @@ async function run(){
       const record=JSON.parse(files.get("process.json").toString());
       assert.equal(record.brief.initials,"FP");
       assert.equal(record.choice.index,0);
+      assert.ok(record.events.some(e=>e.action==="Feedback" && /letter spacing/.test(e.detail)));
+      assert.deepEqual(record.evidence.map(e=>e.kind),["artwork","application"]);
+      assert.match(record.evidence[0].details,/Fold the F/);
+      assert.deepEqual(files.get(record.evidence[0].original),master);
+      assert.deepEqual(record.evidence[1].core,record.core);
+      assert.deepEqual(record.evidence[1].choice,record.choice);
       assert.equal(record.core.repeat,true);
       assert.equal(record.study.directions.length,3);
       for(const [i,img] of images.entries()) {
@@ -294,6 +320,27 @@ async function run(){
       await find("tile").waitFor();
       assert.deepEqual(await selected(),["true","false","false"]);
       assert.equal(await find("sketch").count(),3);
+      assert.equal(requests.length,12);
+      assert.equal(await find("refine").count(),0);
+      const card=find("mark").first();
+      await card.getByRole("button",{name:"Refine mark"}).click();
+      await card.locator('input[type=color]').fill("#004433");
+      await card.getByLabel("What changed and why?").fill("Try a deeper green on unbleached stock.");
+      await card.getByRole("button",{name:"Save mark version"}).click();
+      await card.getByRole("button",{name:"Mark v2"}).waitFor();
+      await find("saved").first().waitFor();
+      assert.ok((await exported("mark-svg","svg")).toString().includes("#004433"));
+      assert.match(await find("core").innerText(),/Mark v1/);
+      await find("choose").nth(1).click();
+      await find("core").waitFor({state:"detached"});
+      await find("saved").first().waitFor();
+      await reset(false);
+      await find("secondary").selectOption("symbol");
+      assert.equal(await find("initials").count(),0);
+      await page.route(unlock,route=>route.fulfill({status:401,json:{error:"admin_required"}}));
+      await find("consent").check();
+      await find("start").click();
+      await page.getByText(/No paid request was sent/).first().waitFor();
       assert.equal(requests.length,12);
       assert.equal(new Set(requests.map(x=>x.requestId)).size,requests.length);
       assert.deepEqual(errors,[]);
