@@ -1,0 +1,145 @@
+import type { LogoBrief, SketchConcept, SecondaryMark } from "./logo-contract";
+import { markSvg, markPng, markPdf, parseMarkArt } from "./mark-art";
+import { caseZip } from "./logo-case-store";
+
+export type Study = {
+  findings:string[]; sources:{title:string;url:string;description?:string}[]; explored:number;
+  directions:SketchConcept[]; costUSD:number;
+};
+export type Choice = {index:number;version:number};
+export type Sketch = {image:string; model:string; costUSD:number; feedback?:string; at:string};
+export type SketchBook = Record<number,Sketch[]>;
+export type MarkVersion = SecondaryMark & {ink:string; reason:string; at:string};
+export type Link = Choice & {mark:number; at:string; rules:string; repeat?:boolean};
+export type Evidence = {
+  kind:"artwork"|"application"; name:string; at:string; details:string;
+  file?:string; extension?:string; choice:Choice; core?:Link; sha256?:string;
+};
+export type CaseRecord = {
+  schema:"imprint-logo-study/1"; id:string; revision:number; created:string; updated:string;
+  brief:LogoBrief; publicTopic:string; study?:Study; message?:string;
+  choice:Choice|null; book:SketchBook; marks:Record<number,MarkVersion[]>;
+  core?:Link; evidence:Evidence[];
+  events:{at:string;action:string;detail:string;choice:Choice|null;core?:Link}[];
+};
+export type Change = (patch:Partial<Pick<CaseRecord,"book"|"choice"|"marks"|"study"|"message"|"core"|"evidence">>,
+  action:string, detail?:string)=>Promise<boolean>;
+
+export function initialCase(brief:LogoBrief,publicTopic:string):CaseRecord {
+  const now=new Date().toISOString();
+  return {schema:"imprint-logo-study/1",id:crypto.randomUUID(),revision:0,created:now,updated:now,
+    brief,publicTopic,choice:null,book:{},marks:{},events:[],evidence:[]};
+}
+export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:string,detail=""):CaseRecord {
+  const updated=new Date().toISOString();
+  const next={...current,...patch,updated,revision:current.revision+1};
+  if (next.choice && !next.book[next.choice.index]?.[next.choice.version]) throw Error("Choose a saved sketch.");
+  if (next.core && !sameChoice(next.choice,next.core)) {
+    if(patch.core)throw Error("Use a mark from the selected sketch.");
+    delete next.core;
+  }
+  if (next.core && !next.marks[next.core.index]?.[next.core.mark]) throw Error("Missing mark artwork.");
+  next.events=[...current.events,{at:updated,action,detail,choice:next.choice,core:next.core}];
+  return next;
+}
+export function sameChoice(a:Choice|null|undefined,b:Choice|null|undefined) {
+  return !!a && !!b && a.index===b.index && a.version===b.version;
+}
+export function markVersions(study:Study) {
+  const marks:CaseRecord["marks"]={};
+  study.directions.forEach((concept,index)=>{
+    if(concept.mark)marks[index]=[{...concept.mark,art:parseMarkArt(concept.mark.art),at:new Date().toISOString(),
+      ink:"#111111",reason:"Original design"}];
+  });
+  return marks;
+}
+
+export const filePart=(s:string)=>s.replace(/[^\p{L}\p{M}0-9_-]+/gu,"-").slice(0,48)||"IMPRINT";
+export function downloadFile(filename:string,body:string|Blob|Uint8Array,mime="application/octet-stream"){
+  const blob=body instanceof Blob?body:new Blob([typeof body==="string"?body:new Uint8Array(body)],{type:mime});
+  const link=document.createElement("a");
+  const url=URL.createObjectURL(blob);
+  link.href=url;link.download=filename;document.body.appendChild(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+export function bytes(data:string) {
+  const value=atob(data.slice(data.indexOf(",")+1));
+  return Uint8Array.from(value,c=>c.charCodeAt(0));
+}
+export async function fingerprint(body:string|Uint8Array) {
+  const hash=await crypto.subtle.digest("SHA-256",typeof body==="string"?new TextEncoder().encode(body):new Uint8Array(body));
+  return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,"0")).join("");
+}
+export function tileSvg(mark:MarkVersion) {
+  const paths=parseMarkArt(mark.art).paths.map(d=>'<path d="'+d+'" fill-rule="evenodd"/>').join("");
+  if(!/^#[0-9a-f]{6}$/i.test(mark.ink))throw Error("Check the colour.");
+  const cells=[[10,10],[130,10],[70,130],[190,130]];
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" fill="'+mark.ink+'">'+
+    cells.map(([x,y])=>'<g transform="translate('+x+' '+y+') scale(0.4)">'+paths+'</g>').join("")+'</svg>';
+}
+export async function corePackage(record:CaseRecord) {
+  const link=record.core;
+  if(!link || !sameChoice(record.choice,link))throw Error("Select and confirm a standalone mark first.");
+  const mark=record.marks[link.index][link.mark];
+  const svg=markSvg(mark.art,mark.ink);
+  const assetId=record.id+"-d"+(link.index+1)+"-mark-v"+(link.mark+1);
+  return {schema:"core-element/admin-v1",scope:"admin_test",productionApproved:false,
+    assetId,kind:mark.kind,role:"protected_secondary_mark",version:link.mark+1,approvedForTestAt:link.at,
+    parent:{study:record.id,direction:link.index+1,sketchVersion:link.version+1},
+    sha256:await fingerprint(svg),svg,art:mark.art,ink:mark.ink,
+    permittedUse:link.rules,story:mark.story,construction:mark.construction,
+    ...(link.repeat?{derivative:{kind:"repeat",parent:assetId,svg:tileSvg(mark)}}:{})};
+}
+export async function markFiles(mark:MarkVersion,prefix:string,rules?:string) {
+  const files:{name:string;data:string|Uint8Array}[]=[];
+  for(const [name,colour] of [["colour",mark.ink],["black","#000000"],["white","#ffffff"]]){
+    const base=prefix+"/"+name;
+    files.push({name:base+".svg",data:markSvg(mark.art,colour)},
+      {name:base+".pdf",data:markPdf(mark.art,colour)},
+      {name:base+".png",data:new Uint8Array(await (await markPng(mark.art,colour)).arrayBuffer())});
+  }
+  files.push({name:prefix+"/editable-source.json",data:JSON.stringify(mark,null,2)},
+    {name:prefix+"/usage.txt",data:[rules?"Approved for admin testing only":"Draft for review",mark.story,mark.construction,
+      "Chosen ink "+mark.ink,"Use black on light surfaces and white on dark surfaces. Keep proportions and counters intact.",
+      "The vector PDF is 50 mm square. Proof its smallest use and colour with the printer before production.",
+      rules||"No usage approval recorded."].join("\n\n")});
+  return files;
+}
+const label=(c:Choice|null)=>c?"Logo "+(c.index+1)+" v"+(c.version+1):"No selection";
+export async function casePackage(record:CaseRecord) {
+  const files:{name:string;data:string|Uint8Array}[]=[];
+  const narrative=[record.brief.name,"Private logo study · Admin test",label(record.choice),
+    "Brief",...Object.entries(record.brief).filter(([,v])=>v).map(([k,v])=>k+" — "+v),
+    "Public keywords — "+record.publicTopic,"Findings",...(record.study?.findings??[])];
+  const book:Record<number,object[]>={};
+  for(const [i,d] of (record.study?.directions??[]).entries()) {
+    narrative.push("",(i+1)+" / "+d.title,d.idea,d.rationale,d.construction,
+      ...Object.values(d.notes??{}),d.mark?.story??"");
+    book[i]=[];
+    for(const [v,{image,...rest}] of (record.book[i]??[]).entries()){
+      const name="sketches/logo-"+(i+1)+"-v"+(v+1)+"."+(image.match(/^data:image\/(png|jpeg|webp);/)?.[1]??"png");
+      const data=bytes(image);
+      files.push({name,data});
+      book[i].push({...rest,original:name,sha256:await fingerprint(data)});
+    }
+    for(const [v,mark] of (record.marks[i]??[]).entries())files.push({
+      name:"marks/logo-"+(i+1)+"-v"+(v+1)+".svg",data:markSvg(mark.art,mark.ink)});
+  }
+  narrative.push("","Sources",...(record.study?.sources??[]).map((s,i)=>(i+1)+". "+s.title+" — "+s.url),
+    "","Process",...record.events.map(e=>[e.at,label(e.choice),e.action,e.detail].filter(Boolean).join(" · ")));
+  const evidence=record.evidence.map(({file,...item},index)=>{
+    if(!file)return item;
+    const name="evidence/"+item.kind+"-"+(index+1)+"."+item.extension;
+    files.push({name,data:bytes(file)});
+    return {...item,original:name};
+  });
+  if(record.core){
+    const m=record.marks[record.core.index][record.core.mark];
+    files.push(...await markFiles(m,"core/mark",record.core.rules),
+      {name:"core/manifest.json",data:JSON.stringify(await corePackage(record),null,2)});
+    if(record.core.repeat)files.push({name:"core/repeat.svg",data:tileSvg(m)});
+  }
+  files.push({name:"case-study.txt",data:narrative.join("\n")},
+    {name:"process.json",data:JSON.stringify({...record,book,evidence},null,2)});
+  return caseZip(files);
+}

@@ -3,22 +3,20 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ImprintMark } from "../ImprintMark";
 import type { LogoBrief, SketchConcept as Concept } from "../../src/lib/identity-engine/logo-contract";
+import { logoInitials } from "../../src/lib/identity-engine/logo-contract";
+import { bytes, downloadFile, casePackage, filePart, markVersions, type Study, type Choice, type CaseRecord, type Change, type SketchBook, type Sketch } from "../../src/lib/identity-engine/logo-case";
+import { useLogoCases } from "./useLogoCases";
+import { LogoMark, CoreMark } from "./LogoMark";
+import { CaseJournal } from "./CaseJournal";
 import s from "./paid-logo.module.css";
 
 type Access = {
   authorized:boolean; ready:boolean; message:string; model:string;
   heldCents?:number; remainingCents:number; studyCents:number; sketchCents:number;
 };
-type Study = {
-  findings:string[]; sources:{title:string;url:string}[]; explored:number;
-  directions:Concept[]; costUSD:number;
-};
-type Choice = { index:number; version:number };
 type Research = { ticket?:string; message?:string; study:Study; remainingCents:number };
-type Sketch = { image:string; model:string; costUSD:number; remainingCents:number };
-type SketchBook = Record<number,Sketch[]>;
 type Stage = { index:number; message:string };
-type Field = Exclude<keyof LogoBrief,"preference"|"format">;
+type Field = Exclude<keyof LogoBrief,"preference"|"format"|"secondary"|"initials">;
 type Cost = {remainingCents:number; heldCents?:number};
 const endpoint = "/api/identity/logo/test";
 const blank:LogoBrief = {name:"",meaning:"",business:"",audience:"",personality:"",
@@ -130,13 +128,14 @@ const reviewPrompts=[
   ["Unclear lettering or notes","Preserve the construction. Correct spelling and accents, enlarge the handwriting and point each note at the exact feature it explains."],
 ] as const;
 
-function Drawing({name,index,concept,versions,canPay,refinements,price,active,draw,choice,choose,canDraw,queued}:{
+function Drawing({name,index,concept,versions,canPay,refinements,price,active,draw,choice,choose,canDraw,queued,record,change,locked}:{
+  record:CaseRecord|null; change:Change; locked:boolean;
   name:string; index:number; concept:Concept; versions:Sketch[]; canPay:boolean;
   refinements:number; price:string; active:boolean; canDraw:boolean; queued:boolean;
   choice:Choice|null; choose:(choice:Choice|null)=>void;
   draw:(index:number,feedback?:string)=>Promise<boolean>;
 }) {
-  const [chosen,setChosen]=useState<number|null>(null);
+  const [chosen,setChosen]=useState<number|null>(()=>!canDraw && choice?.index===index?choice.version:null);
   const [editing,setEditing]=useState(false);
   const [feedback,setFeedback]=useState("");
   const [failed,setFailed]=useState(false);
@@ -147,8 +146,8 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
   const extension=sketch?.image.match(/^data:image\/(png|jpe?g|webp);base64,/i)?.[1]?.toLowerCase();
   const filename=name.replace(/[^\p{L}\p{M}0-9_-]+/gu,"-").slice(0,48)+"-sketch-"+serial(index+1)+"-v"+(version+1)+"."+extension;
   const detail=name+" · "+concept.title+" · Sketch "+(index+1)+", version "+(version+1);
-  const download=sketch && extension && <a href={sketch.image} download={filename}
-    data-testid="paid-download" className={s.link}>Download full size <span aria-hidden="true">↓</span></a>;
+  const download=sketch && extension && <button type="button" onClick={()=>downloadFile(filename,bytes(sketch.image),"image/"+extension)}
+    data-testid="paid-download" className={s.link}>Download full size <span aria-hidden="true">↓</span></button>;
   async function submit(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!canPay || !refinements || feedback.trim().length<4) return;
@@ -213,9 +212,11 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
         </dl>
       </details>}
       {sketch && <p className={s.note}>{sketch.model} · {cost(sketch.costUSD)} estimated from OpenAI usage</p>}
+      {record && record.brief.secondary && record.brief.secondary!=="none" && sketch &&
+        <LogoMark record={record} change={change} index={index} version={version} disabled={locked}/>}
       {!sketch ? (canDraw && !queued && !active && <button type="button" className={s.primary} data-testid="paid-draw"
         disabled={!canPay} onClick={()=>void draw(index)}>Draw this logo · up to {price}</button>) :
-        !refinements ? <p className={s.note}>Both refinements have been used.</p> :
+        !canDraw ? null : !refinements ? <p className={s.note}>Both refinements have been used.</p> :
         !editing ? <button type="button" className={s.secondary} data-testid="paid-refine"
           onClick={()=>setEditing(true)} disabled={!canPay}>Refine direction</button> :
         <form className={s.edit} onSubmit={submit}>
@@ -239,6 +240,8 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
 }
 
 export default function PaidLogoLab() {
+  const archive=useLogoCases();
+  const [packing,setPacking]=useState(false);
   const [access,setAccess]=useState<Access|null>(null);
   const [checking,setChecking]=useState(true);
   const [accessError,setAccessError]=useState("");
@@ -257,7 +260,8 @@ export default function PaidLogoLab() {
   const busy=stage!==null;
   const study=result?.study;
   const versions=Object.values(book);
-  const canDraw=!!result?.ticket && study?.directions.length===3;
+  const hasTrio=study?.directions.length===3 && (!!result?.ticket || !result?.message);
+  const canDraw=!!result?.ticket && hasTrio;
   const refinements=Math.max(0,2-versions.reduce((n,rows)=>n+Math.max(0,rows.length-1),0));
   const costs=study ? [study.costUSD,...versions.flat().map(v=>v.costUSD)] : [];
   const completedCost=costs.every(n=>Number.isFinite(n)&&n>=0) ? cost(costs.reduce((sum,n)=>sum+n,0)) : "unconfirmed";
@@ -265,7 +269,7 @@ export default function PaidLogoLab() {
   const maximum=access ? access.studyCents+3*access.sketchCents : 0;
   const minimum=access ? access.sketchCents : 0;
   const funds=!!access && access.remainingCents>=(study ? minimum : maximum);
-  const canStart=enough && funds && !checking && !busy;
+  const canStart=enough && funds && !checking && !busy && !archive.reading && !(study && archive.failure);
   const checkAccess=useCallback(async()=>{
     if (pending.current) return;
     check.current?.abort();
@@ -290,11 +294,14 @@ export default function PaidLogoLab() {
     return ()=>{ check.current?.abort();stop.current=true; };
   },[checkAccess]);
   useEffect(()=>{
-    if (!busy && !study) return;
+    if(access?.authorized)void archive.reload();
+  },[access?.authorized,archive.reload]);
+  useEffect(()=>{
+    if (!busy && !archive.saving && !archive.failure) return;
     function leaving(e:BeforeUnloadEvent) { e.preventDefault();e.returnValue=true; }
     window.addEventListener("beforeunload",leaving);
     return ()=>window.removeEventListener("beforeunload",leaving);
-  },[busy,study]);
+  },[busy,archive.saving,archive.failure]);
 
   function focus(ref:{current:HTMLDivElement|null}) {
     requestAnimationFrame(()=>{ref.current?.focus({preventScroll:true});ref.current?.scrollIntoView({block:"start"});});
@@ -312,12 +319,20 @@ export default function PaidLogoLab() {
   async function sketch(research:Research,index:number,feedback?:string) {
     if(!research.ticket || !research.study.directions[index])throw new Error("Choose a logo from this set.");
     setStage(feedback ? {index,message:"Redrawing direction "+serial(index+1)+"…"} : stageFor(index,research.study.directions.length));
-    const receipt=await request<Sketch>({action:feedback?"refine":"draw",ticket:research.ticket,index,...(feedback?{feedback}:{})});
+    if(!await archive.change({},feedback?"Refinement requested":"Drawing requested","Logo "+(index+1)+(feedback?" · "+feedback:"")))
+      throw Error("The study couldn’t be saved. No drawing was requested.");
+    const receipt=await request<Omit<Sketch,"at"> & Cost>({action:feedback?"refine":"draw",ticket:research.ticket,index,...(feedback?{feedback}:{})});
     updateBudget(receipt);
     if (!/^data:image\/(?:png|jpe?g|webp);base64,[a-z0-9+/]+=*$/i.test(receipt.image)) {
       throw new Error("The image service returned no usable drawing. Check the remaining budget before continuing.");
     }
-    setBook(old=>({...old,[index]:[...(old[index]??[]),receipt]}));
+    const previous=archive.current.current!.book;
+    const saved:Sketch={image:receipt.image,model:receipt.model,costUSD:receipt.costUSD,at:new Date().toISOString(),feedback};
+    const next={...previous,[index]:[...(previous[index]??[]),saved]};
+    setBook(next);
+    if(!await archive.change({book:next},feedback?"Refinement received":"Original sketch received",
+      "Logo "+(index+1)+" · v"+next[index].length))
+      throw Error("The drawing is on this page. Download a ZIP before leaving. Further drawing has stopped.");
     return receipt;
   }
   async function start(e:FormEvent<HTMLFormElement>) {
@@ -328,10 +343,15 @@ export default function PaidLogoLab() {
         /[@<>\r\n]|(?:https?:|www\.)|(?:\d[ ().+-]*){7}/i.test(topic)) {
       setError("Use 2–85 characters and up to 10 public keywords. Leave out names, contact details and URLs."); focus(status); return;
     }
+    if(brief.secondary==="monogram" && !/^(?:\p{L}\p{M}{0,5}){1,3}$/u.test(brief.initials??"")){
+      setError("Use one to three letters for your monogram.");focus(status);return;
+    }
     pending.current=true;stop.current=false;
     setError("");setStopping(false);
     setStage({index:-1,message:"Researching the market and developing three logo stories…"});focus(status);
     try {
+      if(!await archive.begin(brief,topic))throw Error("Couldn’t save this brief. No paid request was sent.");
+      if(stop.current){await archive.change({},"Stopped before research");return;}
       const fresh=await request<Research>({action:"research",brief,publicTopic:topic});
       updateBudget(fresh);
       if (!Array.isArray(fresh.study?.directions) || fresh.study.directions.length>3 ||
@@ -340,6 +360,8 @@ export default function PaidLogoLab() {
       }
       setResult(fresh);
       focus(status);
+      if(!await archive.change({study:fresh.study,marks:markVersions(fresh.study),message:fresh.message},
+        "Research completed",fresh.message??fresh.study.directions.map(d=>d.title).join(" · ")))return;
       if(!fresh.ticket || fresh.study.directions.length!==3) return;
       let remaining=fresh.remainingCents;
       for(let i=0;i<fresh.study.directions.length;i++){
@@ -347,27 +369,54 @@ export default function PaidLogoLab() {
         if (remaining<minimum) throw new Error("There are insufficient funds for the next sketch. Earlier results remain available.");
         remaining=(await sketch(fresh,i)).remainingCents;
       }
-    } catch(e) { report(e);setConsent(false); }
+      if(stop.current)await archive.change({},"Admin stopped generation");
+    } catch(e) { report(e);setConsent(false);void archive.change({},"Generation interrupted"); }
     finally { pending.current=false; setStage(null);setStopping(false); }
   }
   async function draw(index:number,feedback?:string) {
     if (!result?.ticket || !canDraw || pending.current || !canStart || (feedback && !refinements)) return false;
     pending.current=true;setError("");
     try { await sketch(result,index,feedback);return true; }
-    catch(e) { report(e);return false; }
+    catch(e) { report(e);void archive.change({},"Drawing interrupted","Logo "+(index+1));return false; }
     finally { pending.current=false;setStage(null); }
   }
   function reset() {
     if (pending.current) return;
     choose(null);setBook({});setResult(null);setConsent(false);setResetting(false);setError("");
-    void checkAccess();focus(top);
+    archive.reset();void archive.reload();void checkAccess();focus(top);
+  }
+  async function restore(id:string) {
+    if(pending.current||archive.reading||!access?.authorized)return;
+    pending.current=true;
+    try{
+      const saved=await archive.reopen(id);
+      if(!saved)return;
+      setBrief(saved.brief);setTopic(saved.publicTopic);setBook(saved.book);choose(saved.choice);
+      setResult(saved.study?{study:saved.study,message:saved.message,remainingCents:access.remainingCents}:null);
+      setConsent(false);setResetting(false);
+      setError(saved.study?"":"Only the brief was recovered. Starting a new test requires fresh consent.");
+      focus(top);
+    } finally {pending.current=false;}
+  }
+  async function exportStudy(){
+    if(!archive.record||packing)return;
+    setPacking(true);
+    try{downloadFile(filePart(archive.record.brief.name)+"-case-study.zip",await casePackage(archive.record));}
+    catch{setError("Couldn’t create the ZIP. Keep this page open and download the individual files.");focus(status);}
+    finally{setPacking(false);}
+  }
+  function select(next:Choice|null){
+    choose(next);
+    void archive.change({choice:next},next?"Logo selected":"Selection cleared",
+      next?study!.directions[next.index].title+" · v"+(next.version+1):"");
   }
   function field(key:Field,label:string,placeholder:string,rows=1,optional=false) {
     const props={
       name:key, value:brief[key], required:!optional, placeholder,
       maxLength:key==="name"?48:key==="research"?800:320,
       onChange:(e:{currentTarget:{value:string}})=>{
-        const value=e.currentTarget.value;setBrief(old=>({...old,[key]:value}));setConsent(false);setError("");
+        const value=e.currentTarget.value;setBrief(old=>({...old,[key]:value,...(key==="name" && old.secondary==="monogram" &&
+          (!old.initials || old.initials===logoInitials(old.name))?{initials:logoInitials(value)}:{})}));setConsent(false);setError("");
       }
     };
     return <label className={s.field}>
@@ -404,6 +453,7 @@ export default function PaidLogoLab() {
           </button>}
       </div>}
     </div>
+    {archive.failure && <p role="alert" className={s.warn}>Changes aren’t saved. {archive.failure} {study?"Download the ZIP before leaving.":""}</p>}
     {error && <p className={s.warn} role="alert">{error} No automatic retry was made.</p>}
   </div>;
 
@@ -428,6 +478,16 @@ export default function PaidLogoLab() {
           </button>
           </div>
           {accessPanel}
+          {access?.authorized && <div className={s.savedList}>
+            {archive.listError && <p className={s.warn} role="alert">{archive.listError}</p>}
+            {!!archive.list.length && <>
+              <span className={s.label}>On this browser · {archive.list.length} saved</span>
+              {archive.list.map(item=><button key={item.id} type="button" className={s.link} data-testid="paid-open-case"
+                disabled={busy||checking||archive.reading||!item.updated} onClick={()=>void restore(item.id)}>
+                {item.name} {item.updated && <small>{new Date(item.updated).toLocaleString()}</small>} ↗
+              </button>)}
+            </>}
+          </div>}
         </div>
         <form className={s.form} onSubmit={start}>
           <fieldset className={s.fields} disabled={busy}>
@@ -443,6 +503,25 @@ export default function PaidLogoLab() {
             <h2>How it should feel</h2>
             {field("personality","Brand character","Quiet, precise, tactile")}
             {field("use","Where will the logo appear?","An impression on a linen cover")}
+            {access?.authorized && <>
+              <label className={s.field}>Would you like a mark that works without the full name?
+                <select data-testid="paid-secondary" value={brief.secondary??"none"} onChange={e=>{
+                  const secondary=e.target.value as LogoBrief["secondary"];
+                  setBrief(old=>({...old,secondary,initials:secondary==="monogram"?logoInitials(old.name):undefined}));
+                  setConsent(false);setError("");
+                }}>
+                  <option value="none">Just the logo</option>
+                  <option value="monogram">Logo with a monogram</option>
+                  <option value="symbol">Logo with a standalone symbol</option>
+                  <option value="surprise">Surprise me</option>
+                </select>
+              </label>
+              {brief.secondary==="monogram" && <label className={s.field}>Letters to combine · one to three
+                <input data-testid="paid-initials" type="text" required maxLength={24} value={brief.initials??""}
+                  onChange={e=>{setBrief({...brief,initials:e.target.value.normalize("NFC")});setConsent(false);setError("");}}/>
+              </label>}
+              {brief.secondary && brief.secondary!=="none" && <p className={s.note}>Each direction explores the logo, the separate mark and how they fit together. Review the editable mark independently. No extra image requests.</p>}
+            </>}
             {field("avoid","What should the artist avoid?","Common symbols, clichés or colours",2,true)}
             {field("research","Reference notes","Useful observations, materials or cultural context",3,true)}
             <div className={s.rule}/>
@@ -463,7 +542,7 @@ export default function PaidLogoLab() {
                   required onChange={e=>setConsent(e.target.checked)}/>
                 <span>I’ve reviewed the spelling and brief. Enable paid AI for this admin test only. Share the brief with OpenAI via OpenRouter for research, public keywords with Exa and drawing instructions directly with OpenAI for sketches.</span>
               </label>
-              <p className={s.note}>Download the drawings before leaving. They remain on this page only until you reload or close it.</p>
+              <p className={s.note}>Studies save automatically in this browser, encrypted for admin access. Download a private ZIP before changing devices, clearing site data or rotating the admin key.</p>
               <button className={s.primary} type="submit" data-testid="paid-start" disabled={!consent||!canStart}>
                 {busy?"Working…":"Generate 3 logos"} <span aria-hidden="true">→</span>
               </button>
@@ -479,21 +558,35 @@ export default function PaidLogoLab() {
           <div className={s.row}>
             <p className={s.lead} aria-live="polite">{choice
               ? "Your choice · "+study.directions[choice.index].title+" · v"+(choice.version+1)
-              : canDraw ? "Choose the logo that feels most like "+brief.name+"." : "Research and design notes"}</p>
+              : hasTrio ? "Choose the logo that feels most like "+brief.name+"." : "Research and design notes"}</p>
             <button type="button" data-testid="paid-save-study" className={s.link}
               onClick={()=>saveResearch(brief.name,study,choice)}>Download stories and research ↓</button>
           </div>
-          <p className={s.note}>Your choice stays in this tab. Download the sketches and stories before reloading or leaving.</p>
+          {access?.authorized && archive.record && <div className={s.archiveBar}>
+            <div>
+              {archive.failure ? <strong>Save interrupted</strong> : archive.saving ? "Saving…" :
+                <strong data-testid="paid-saved">Saved in this browser</strong>}
+              <p className={s.note}>The private ZIP contains your brief, original artwork and decision history. Keep a copy before clearing browser data or changing the admin key.</p>
+              {!result?.ticket && hasTrio && <p className={s.note}>Reopened for review. Paid drawing access stays in the original session.</p>}
+            </div>
+            <button type="button" className={s.secondary} data-testid="paid-case-zip" disabled={packing||busy||archive.saving}
+              onClick={()=>void exportStudy()}>{packing?"Preparing…":"Download case study ZIP ↓"}</button>
+          </div>}
         </div>
         {progress}
-        {!canDraw && <p role="alert" className={s.warn}>{result?.message || "A full set of three logos was unavailable. No image requests were sent."}</p>}
-        {canDraw && <section className={s.gallery} aria-label="Compare three logos">
+        {!hasTrio && <p role="alert" className={s.warn}>{result?.message || "A full set of three logos was unavailable. No image requests were sent."}</p>}
+        {hasTrio && <section className={s.gallery} aria-label="Compare three logos">
           {study.directions.map((concept,index)=><Drawing key={index} name={brief.name} index={index}
-            concept={concept} versions={book[index]??[]} active={stage?.index===index} canPay={canStart}
-            choice={choice} choose={choose} canDraw={canDraw} queued={!!stage && stage.index<index && !book[stage.index]}
+            concept={concept} versions={book[index]??[]} active={stage?.index===index} canPay={canStart&&canDraw}
+            record={access?.authorized?archive.record:null} change={archive.change} locked={busy||!!archive.failure}
+            choice={choice} choose={select} canDraw={canDraw} queued={!!stage && stage.index<index && !book[stage.index]}
             refinements={refinements} price={minimum>0 ? dollars(minimum) : "unavailable"} draw={draw}/>)}
         </section>}
-        {!canDraw && study.directions.map((d,index)=><div className={s.draft} key={index}>
+        {access?.authorized && archive.record && <>
+          <CoreMark record={archive.record} change={archive.change} disabled={busy||!!archive.failure}/>
+          <CaseJournal record={archive.record} change={archive.change} disabled={busy||!!archive.failure}/>
+        </>}
+        {!hasTrio && study.directions.map((d,index)=><div className={s.draft} key={index}>
           <h3>{d.title}</h3><p>{d.idea}</p><p>{d.rationale}</p>
         </div>)}
         <div className={s.research}>
@@ -519,9 +612,9 @@ export default function PaidLogoLab() {
         </div>
         <div className={s.reset}>
           {resetting ? <>
-            <p>Clear the research and sketches from this page? Download your files first. The brief will stay and the budget won’t reset.</p>
+            <p>{archive.failure?"Some changes haven’t saved. Download your ZIP first.":"This closes the view. The saved study stays on this browser."} The brief stays and the budget won’t reset.</p>
             <div className={s.inline}>
-              <button type="button" className={s.secondary} onClick={reset} disabled={busy}>Clear results</button>
+              <button type="button" className={s.secondary} onClick={reset} disabled={busy||archive.saving||packing}>Clear results</button>
               <button type="button" className={s.link} onClick={()=>setResetting(false)}>Cancel</button>
             </div>
           </> : <button type="button" className={s.link} disabled={busy} onClick={()=>setResetting(true)}>Return to the brief</button>}

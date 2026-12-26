@@ -202,3 +202,38 @@ test("unexpired directions from before notes can still produce a study",async t=
   await renderLogoSketch({...brief,format:"symbol"},concept);
   assert.equal(send.mock.callCount(),1);
 });
+
+test("an annotated family and the standalone construction use the same image request",async t=>{
+  cleared(t);
+  const mark={kind:"monogram" as const,initials:"Àm",story:"Two stems repeat the fold in the name.",
+    construction:"Keep the diagonal open between the stems.",art:{paths:["M10 90L43 10H57L90 90H71L50 30L29 90Z"]},
+    raw:"unrelated secret"};
+  const send=t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
+    const {prompt,n}=JSON.parse(String(init.body));
+    assert.equal(n,1);
+    assert.match(prompt,/isolated secondary mark/);
+    assert.match(prompt,/combined lockup/);
+    assert.match(prompt,/full primary wordmark/);
+    assert.match(prompt,/Secondary silhouette/);
+    assert.match(prompt,/Keep the diagonal open between the stems/);
+    assert.match(prompt,/"initials":"Àm"/);
+    assert.match(prompt,/INSIDE the image/);
+    assert.doesNotMatch(prompt,/unrelated secret|exactly once in the developed mark/);
+    assert.ok(Buffer.byteLength(prompt)<=10000);
+    return Response.json(receipt);
+  });
+  await renderLogoSketch({...brief,secondary:"monogram",initials:"Àm"},{...concept,mark});
+  assert.equal(send.mock.callCount(),1);
+});
+
+test("a missing optional vector still permits a combined study, never invented coordinates",async t=>{
+  cleared(t);
+  t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
+    const {prompt}=JSON.parse(String(init.body));
+    assert.match(prompt,/combined lockup/);
+    assert.match(prompt,/"kind":"symbol"/);
+    assert.doesNotMatch(prompt,/Secondary silhouette|undefined/);
+    return Response.json(receipt);
+  });
+  await renderLogoSketch({...brief,secondary:"symbol"},concept);
+});

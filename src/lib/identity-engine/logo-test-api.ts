@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHmac } from "node:crypto";
-import { adminSessionValid, openAdminSession } from "../auth";
+import { adminSessionValid, configuredAdminKey, openAdminSession } from "../auth";
 import { bounded, Problem } from "../ava-api";
 import { clientBudget } from "../ava-gate";
 import { approvedClientRuntime, avaProviderKey } from "../ava-runtime";
@@ -10,7 +10,7 @@ import { identitySystemEnabled } from "./flag";
 import { ensure, LogoError, object, readDesignBrief } from "./logo-engine";
 import { checkLogoImageRoute, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch, validSketchBrief } from "./logo-image";
 import { haltLogoTest, remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "./logo-meter";
-import { isLogoTrio, LOGO_RESEARCH_CENTS, logoPublicTopic, researchLogo, StudyError, type LogoStudy } from "./logo-research";
+import { isLogoTrio, LOGO_RESEARCH_CENTS, logoPublicTopic, researchLogo, secondaryBrief, StudyError, type LogoStudy } from "./logo-research";
 import type { LogoBrief } from "./logo-contract";
 import { LIVE_SKETCH_FLAG } from "./sketchbook-adapter";
 
@@ -83,6 +83,20 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
   let session="";
   try { session=openAdminSession(readCookie(request,"imprint_admin")) ?? ""; } catch { /* malformed cookies are anonymous */ }
   const authorized=await adminSessionValid(session);
+  // An authenticated local archive remains accessible even if paid tests
+  // are disabled. No key material is included in ordinary access replies.
+  if (request.method==="GET" && new URL(request.url).searchParams.get("archive")==="unlock") {
+    const secret=configuredAdminKey();
+    if (!authorized || !secret) return json({error:"admin_required"},401);
+    if (request.headers.get("sec-fetch-site")!=="same-origin")return json({error:"same_origin_required"},403);
+    // This key is specific to this installation's admin secret and purpose.
+    // Rotating that secret also retires access to prior local ciphertext.
+    const key=createHmac("sha256",secret).update("imprint/logo-case/archive/aes-gcm/v1\0").digest("hex");
+    return Response.json({key},{headers:{
+      "cache-control":"private, no-store","cross-origin-resource-policy":"same-origin",
+      "x-content-type-options":"nosniff","vary":"Cookie, Sec-Fetch-Site",
+    }});
+  }
   if (!authorized) return request.method==="GET" ? json({authorized:false,ready:false,
       message:"Sign in to IMPRINT admin to run paid logo tests.",remainingCents:0,studyCents,sketchCents,model:LOGO_IMAGE_MODEL})
     : json({error:"admin_required",message:"Please sign in to IMPRINT admin."},401);
@@ -118,6 +132,8 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
     let run:string, index:number|undefined, execute:()=>Promise<{costUSD:number;result:Record<string,unknown>}>;
     if (action==="research") {
       const brief=readDesignBrief(body.brief);
+      try { Object.assign(brief,secondaryBrief(body.brief,brief.name)); }
+      catch { throw new LogoError("invalid_secondary_mark","Check the secondary mark choice and use one to three letters for the initials."); }
       checkPublicText(JSON.stringify(brief));
       let topic:string;
       try { topic=logoPublicTopic(typeof body.publicTopic==="string"?body.publicTopic:""); }
