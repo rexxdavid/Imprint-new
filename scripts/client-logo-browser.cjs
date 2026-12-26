@@ -54,11 +54,19 @@ async function exercise(browser,width){
   await page.addInitScript(()=>{
     const seen=window.__studyTransitions=[];
     const selector='[data-testid^="transition-"], [data-testid="logo-to-type"]';
+    // React can insert the shell and a descendant in one mutation batch.
+    // Count each mounted screen once, even if the ancestor query also sees it.
+    const mounted=new WeakSet();
+    function recordScreen(element){
+      if(mounted.has(element))return;
+      mounted.add(element);
+      seen.push(element.dataset.testid);
+    }
     new MutationObserver(records=>{
       for(const record of records)for(const node of record.addedNodes){
         if(!(node instanceof Element))continue;
-        if(node.matches(selector))seen.push(node.dataset.testid);
-        for(const child of node.querySelectorAll(selector))seen.push(child.dataset.testid);
+        if(node.matches(selector))recordScreen(node);
+        for(const child of node.querySelectorAll(selector))recordScreen(child);
       }
     }).observe(document,{childList:true,subtree:true});
   });
@@ -152,17 +160,17 @@ async function exercise(browser,width){
       await naming.getByTestId("naming-language").waitFor();
       assert.equal(await naming.getByTestId("naming-start").isEnabled(),false);
     }finally{await naming.close();}
-    images=await page.evaluate(titles=>titles.map((title,i)=>{
-      const c=document.createElement("canvas");c.width=720;c.height=540;
+    images=await page.evaluate(({titles,square})=>titles.map((title,i)=>{
+      const c=document.createElement("canvas");c.width=720;c.height=square?720:540;
       const ctx=c.getContext("2d");
       ctx.fillStyle="#f8f6ed";ctx.fillRect(0,0,c.width,c.height);
       ctx.textAlign="center";ctx.fillStyle="#24271d";
       ctx.font="20px sans-serif";ctx.fillText("0"+(i+1)+"  /  "+title,360,116);
       ctx.font=["bold 84px serif","italic 86px Georgia","63px sans-serif"][i];
-      ctx.fillText(i===2?"F O L I O   P R E S S":"Folio Press",360,286,618);
-      ctx.font="16px sans-serif";ctx.fillText("SYNTHETIC BROWSER FIXTURE",360,452);
+      ctx.fillText(i===2?"F O L I O   P R E S S":"Folio Press",360,square?426:286,618);
+      ctx.font="16px sans-serif";ctx.fillText("SYNTHETIC BROWSER FIXTURE",360,square?640:452);
       return c.toDataURL();
-    }),study.directions.map(d=>d.title));
+    }),{titles:study.directions.map(d=>d.title),square:width===828});
     signedIn=true;
     const scope={subcategory:"Bookbinding",businessModel:"Bespoke",market:"London",job:"Bind one edition",price:"",
       balance:"balanced",audience:"Publishers",channels:"Direct",character:"Thoughtful",marksRequired:false,avoid:""};
@@ -328,6 +336,13 @@ async function exercise(browser,width){
     assert.doesNotMatch(await typography.innerText(),/clipped excer/);
     await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
     assert.equal(await pairs.nth(1).getAttribute("aria-pressed"),"true");
+    const roles=await typography.locator("dl dd").evaluateAll(elements=>elements.map(el=>{
+      const css=getComputedStyle(el);
+      return {family:css.fontFamily.replace(/['"]/g,""),weight:css.fontWeight};
+    }));
+    assert.equal(roles.length,3);
+    assert.deepEqual(roles.map(r=>r.weight),["700","400","400"]);
+    assert.ok(roles.every(r=>r.family===roles[0].family && confirmation.includes(r.family)));
     await capture("typography");
     const palette=page.getByTestId("client-palette");
     const swatches=palette.getByTestId("palette-choice");
@@ -372,6 +387,7 @@ async function exercise(browser,width){
     assert.deepEqual(saved.choice,{index:1,version:0});
     for(const preference of [saved.typography,saved.palette,saved.review])
       assert.deepEqual(preference.logo,saved.choice);
+    assert.equal(saved.typography.optics.sampled,width===828,"Only the square sheet has a suitable logo crop.");
     assert.equal(saved.palette.typeAt,saved.typography.at);
     assert.equal(saved.review.typeAt,saved.typography.at);
     assert.equal(saved.review.paletteAt,saved.palette.at);
