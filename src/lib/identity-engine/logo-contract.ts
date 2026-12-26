@@ -34,9 +34,8 @@ export interface SecondaryMark {
   art: MarkArt;
 }
 
-// The four short lines are the approved copy for the sketch page.
-// When missing, the artist derives the four captions inside the same drawing
-// request. No transcript is shown unless validated copy is available.
+// These are proposed design notes for the review panel. They are not
+// a transcript of the lettering that the image model actually rendered.
 export interface SketchNotes {
   origin: string;
   revision: string;
@@ -49,6 +48,7 @@ export interface SketchConcept {
   idea: string;
   construction: string;
   rationale: string;
+  process?: { source:string; extraction:string; application:string };
   notes?: SketchNotes;
   mark?: SecondaryMark;
   // One-based reference into the public evidence for this design.

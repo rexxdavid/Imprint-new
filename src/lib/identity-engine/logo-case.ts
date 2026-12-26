@@ -1,5 +1,7 @@
 import type { LogoBrief, SketchConcept, SecondaryMark } from "./logo-contract";
 import { markSvg, markPng, markPdf, parseMarkArt } from "./mark-art";
+import type {LogoCrop} from "./logo-crop";
+import {renderProof} from "./logo-proof";
 import { caseZip } from "./logo-case-store";
 
 export type Study = {
@@ -7,7 +9,11 @@ export type Study = {
   directions:SketchConcept[]; costUSD:number;
 };
 export type Choice = {index:number;version:number};
-export type Sketch = {image:string; model:string; costUSD:number; feedback?:string; at:string};
+export type Sketch = {image:string; model:string; costUSD:number; feedback?:string; at:string;
+  // Undefined means an older sheet which may already contain a hand-drawn
+  // companion. A null crop is a new study with no safe pairing yet.
+  crop?:LogoCrop|null;
+};
 export type SketchBook = Record<number,Sketch[]>;
 export type MarkVersion = SecondaryMark & {ink:string; reason:string; at:string};
 export type Link = Choice & {mark:number; at:string; rules:string; repeat?:boolean};
@@ -114,13 +120,30 @@ export async function casePackage(record:CaseRecord) {
   const book:Record<number,object[]>={};
   for(const [i,d] of (record.study?.directions??[]).entries()) {
     narrative.push("",(i+1)+" / "+d.title,d.idea,d.rationale,d.construction,
-      ...Object.values(d.notes??{}),d.mark?.story??"");
+      ...(d.process?["Proposed working drawings",d.process.source,d.process.extraction,d.process.application]:[]),
+      ...(d.notes?["Design intent",...Object.values(d.notes).filter(Boolean)]:[]),d.mark?.story??"");
     book[i]=[];
     for(const [v,{image,...rest}] of (record.book[i]??[]).entries()){
       const name="sketches/logo-"+(i+1)+"-v"+(v+1)+"."+(image.match(/^data:image\/(png|jpeg|webp);/)?.[1]??"png");
       const data=bytes(image);
       files.push({name,data});
-      book[i].push({...rest,original:name,sha256:await fingerprint(data)});
+      const proofs:{file:string;markVersion:number;sha256:string}[]=[];
+      const history=record.marks[i]??[];
+      if(rest.crop!==undefined && history.length){
+        const versions=new Set([0,history.length-1]);
+        if(record.core?.index===i && record.core.version===v)versions.add(record.core.mark);
+        for(const revision of versions){
+          const file="proofs/logo-"+(i+1)+"-v"+(v+1)+"-mark-"+(revision+1)+".png";
+          try{
+            const png=new Uint8Array(await (await renderProof(image,history[revision],rest.crop)).arrayBuffer());
+            proofs.push({file,markVersion:revision+1,sha256:await fingerprint(png)});
+            files.push({name:file,data:png});
+          }catch{
+            narrative.push("Preview unavailable for "+name+" and mark "+(revision+1)+". See originals.");
+          }
+        }
+      }
+      book[i].push({...rest,original:name,sha256:await fingerprint(data),...(proofs.length?{proofs}:{})});
     }
     for(const [v,mark] of (record.marks[i]??[]).entries())files.push({
       name:"marks/logo-"+(i+1)+"-v"+(v+1)+".svg",data:markSvg(mark.art,mark.ink)});

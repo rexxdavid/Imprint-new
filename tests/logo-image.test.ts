@@ -168,8 +168,9 @@ test("dated direct model with standard token counts stays under the allowance",a
   assert.ok(sketch.costUSD<=LOGO_IMAGE_RESERVATION_USD);
 });
 
-test("one page contains working studies, four specific notes and a developed mark in the same paid request",async t=>{
+test("one page traces a visible feature without dictating captions or inventing a rejection",async t=>{
   cleared(t);
+  const process={source:"A folded sheet seen on edge.",extraction:"Trace the angle of the crease.",application:"Place the crease inside the m."};
   const notes={origin:"Two folded leaves",revision:"Tight gap reads as a block",
     meaning:"Twin stems echo the leaves",test:"Test the counter on cloth"};
   const send=t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
@@ -177,16 +178,19 @@ test("one page contains working studies, four specific notes and a developed mar
     assert.equal(body.n,1);
     assert.equal(body.size,"1024x1024");
     assert.match(body.prompt,/annotated logo development sheet/);
-    assert.match(body.prompt,/weaker variation/);
-    assert.match(body.prompt,/directional arrows/);
+    assert.match(body.prompt,/Make the idea legible with the words covered/);
+    assert.match(body.prompt,/exact feature it names/);
+    assert.match(body.prompt,/lower half for ONE complete primary logo/);
+    assert.doesNotMatch(body.prompt,/weaker variation|verbatim|strike it|crossed-out variation|Handwrite FOUR/);
+    for(const part of Object.values(process))assert.ok(body.prompt.includes(part));
     assert.match(body.prompt,/INSIDE the image/);
     assert.match(body.prompt,/Requested format: monogram/);
     assert.doesNotMatch(body.prompt,/pencils, captions, labels|Folio Press|8 mm|unrelated secret/);
-    for(const note of Object.values(notes))assert.equal(body.prompt.split(note).length,2);
+    for(const note of Object.values(notes))assert.equal(body.prompt.split(note).length,1);
     assert.ok(Buffer.byteLength(body.prompt)<10000);
     return Response.json(receipt);
   });
-  await renderLogoSketch({...brief,format:"monogram"},{...concept,notes:{...notes,...{raw:"unrelated secret"}}});
+  await renderLogoSketch({...brief,format:"monogram"},{...concept,process:{...process,...{raw:"unrelated secret"}},notes:{...notes,...{raw:"unrelated secret"}}});
   assert.equal(send.mock.callCount(),1);
 });
 
@@ -194,7 +198,7 @@ test("unexpired directions from before notes can still produce a study",async t=
   cleared(t);
   const send=t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
     const {prompt}=JSON.parse(String(init.body));
-    assert.match(prompt,/Derive the four short notes/);
+    assert.match(prompt,/Derive the three working drawings/);
     assert.match(prompt,/symbol-only/);
     assert.doesNotMatch(prompt,/undefined/);
     return Response.json(receipt);
@@ -203,7 +207,7 @@ test("unexpired directions from before notes can still produce a study",async t=
   assert.equal(send.mock.callCount(),1);
 });
 
-test("an annotated family and the standalone construction use the same image request",async t=>{
+test("only the primary is commissioned, never a second interpretation of the vector",async t=>{
   cleared(t);
   const mark={kind:"monogram" as const,initials:"Àm",story:"Two stems repeat the fold in the name.",
     construction:"Keep the diagonal open between the stems.",art:{paths:["M10 90L43 10H57L90 90H71L50 30L29 90Z"]},
@@ -211,12 +215,12 @@ test("an annotated family and the standalone construction use the same image req
   const send=t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
     const {prompt,n}=JSON.parse(String(init.body));
     assert.equal(n,1);
-    assert.match(prompt,/isolated secondary mark/);
+    assert.match(prompt,/Do not draw a separate symbol/);
     assert.match(prompt,/combined lockup/);
     assert.match(prompt,/full primary wordmark/);
-    assert.match(prompt,/Secondary silhouette/);
+    assert.doesNotMatch(prompt,/Secondary silhouette|M10 90L43|initials":/);
     assert.match(prompt,/Keep the diagonal open between the stems/);
-    assert.match(prompt,/"initials":"Àm"/);
+    assert.match(prompt,/Related geometry for reference only/);
     assert.match(prompt,/INSIDE the image/);
     assert.doesNotMatch(prompt,/unrelated secret|exactly once in the developed mark/);
     assert.ok(Buffer.byteLength(prompt)<=10000);
@@ -226,12 +230,12 @@ test("an annotated family and the standalone construction use the same image req
   assert.equal(send.mock.callCount(),1);
 });
 
-test("a missing optional vector still permits a combined study, never invented coordinates",async t=>{
+test("a missing optional vector permits a primary study without fabricating a companion",async t=>{
   cleared(t);
   t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
     const {prompt}=JSON.parse(String(init.body));
     assert.match(prompt,/combined lockup/);
-    assert.match(prompt,/"kind":"symbol"/);
+    assert.match(prompt,/full primary wordmark only/);
     assert.doesNotMatch(prompt,/Secondary silhouette|undefined/);
     return Response.json(receipt);
   });

@@ -186,3 +186,11 @@
   .savedList { max-width:none; }
 }
 @media(max-height:1020px){ .intro:has(.savedList) { position:static; } }
+.paper[data-proof=true]{ aspect-ratio:100/126; }
+.proof { margin-top:12px; }
+.frame { position:relative; touch-action:none; cursor:crosshair; overflow:hidden; user-select:none; }
+.frame img { display:block; width:100%; pointer-events:none; }
+.frame span { position:absolute; outline:2px solid var(--green); box-shadow:0 0 0 1200px #14251755; pointer-events:none; }
+.edges { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.edges label { display:grid; text-transform:capitalize; font-size:14px; }
+.edges input { width:100%; accent-color:var(--green); }

@@ -7,6 +7,9 @@ import { logoInitials } from "../../src/lib/identity-engine/logo-contract";
 import { bytes, downloadFile, casePackage, filePart, markVersions, type Study, type Choice, type CaseRecord, type Change, type SketchBook, type Sketch } from "../../src/lib/identity-engine/logo-case";
 import { useLogoCases } from "./useLogoCases";
 import { LogoMark, CoreMark } from "./LogoMark";
+import { ProofControls, useSketchProof } from "./SketchProof";
+import { detectCrop } from "../../src/lib/identity-engine/logo-proof";
+import type {LogoCrop} from "../../src/lib/identity-engine/logo-crop";
 import { CaseJournal } from "./CaseJournal";
 import s from "./paid-logo.module.css";
 
@@ -84,8 +87,9 @@ function saveResearch(name:string,study:Study,choice:Choice|null) {
     : "No logo selected"];
   study.directions.forEach((d,i)=>{
     lines.push("",serial(i+1)+" / "+d.title,d.idea,d.rationale,"How the mark is built",d.construction);
+    if(d.process)lines.push("Proposed working drawings",d.process.source,d.process.extraction,d.process.application);
     if(d.notes)lines.push("Starting point — "+d.notes.origin,"Change — "+d.notes.revision,
-      "Meaning — "+d.notes.meaning,"To test — "+d.notes.test);
+      "Meaning — "+d.notes.meaning,...(d.notes.test?["To test — "+d.notes.test]:[]));
     if(d.mark)lines.push("Secondary mark — "+d.mark.kind,d.mark.story,d.mark.construction);
     if(d.source)lines.push("Source "+d.source);
   });
@@ -124,12 +128,13 @@ function FoldStudy() {
 }
 
 const reviewPrompts=[
-  ["Feels generic","Keep the strongest idea. Show how a specific detail of this name or the way the product is made changes the form. Cross out the interchangeable version and annotate the difference."],
-  ["Missing process","Show the starting observation, the rejected variation, the correction and the resulting mark. Link each step with arrows and short handwritten notes."],
+  ["Feels generic","Find a specific detail in this name or product. Build it into a letter or joint that stays recognisable at small sizes. Keep it visible when the notes are covered."],
+  ["Missing process","Draw the source, trace the exact edge or movement, then fit it into the letter. Keep the direction and count consistent. Explain each change in ordinary words."],
   ["Unclear lettering or notes","Preserve the construction. Correct spelling and accents, enlarge the handwriting and point each note at the exact feature it explains."],
 ] as const;
 
-function Drawing({name,index,concept,versions,canPay,refinements,price,active,draw,choice,choose,canDraw,queued,record,change,locked}:{
+function Drawing({name,index,concept,versions,canPay,refinements,price,active,draw,choice,choose,canDraw,queued,record,change,locked,frame}:{
+  frame:(index:number,version:number,crop:LogoCrop|null)=>void;
   record:CaseRecord|null; change:Change; locked:boolean;
   name:string; index:number; concept:Concept; versions:Sketch[]; canPay:boolean;
   refinements:number; price:string; active:boolean; canDraw:boolean; queued:boolean;
@@ -144,6 +149,10 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
   const version=chosen ?? versions.length-1;
   const sketch=versions[version];
   const selected=choice?.index===index && choice.version===version;
+  const [view,setView]=useState<number|null>(null);
+  const history=record?.marks[index]??[];
+  const revision=view??history.length-1;
+  const proof=useSketchProof(sketch,history[revision]);
   const extension=sketch?.image.match(/^data:image\/(png|jpe?g|webp);base64,/i)?.[1]?.toLowerCase();
   const filename=name.replace(/[^\p{L}\p{M}0-9_-]+/gu,"-").slice(0,48)+"-sketch-"+serial(index+1)+"-v"+(version+1)+"."+extension;
   const detail=name+" · "+concept.title+" · Sketch "+(index+1)+", version "+(version+1);
@@ -162,14 +171,17 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
       {selected && <span className={s.badge}>Your choice</span>}
     </div>
     <div>
-      <figure className={s.paper}>
+      <figure className={s.paper} data-proof={!!proof?.url}>
         {sketch && extension ? <>
           <button className={s.art} type="button" onClick={()=>dialog.current?.showModal()} aria-label={"Enlarge "+detail}>
-            <img data-testid="paid-sketch" src={sketch.image} alt={detail} onError={()=>setFailed(true)} />
+            <img data-testid="paid-sketch" src={proof?.url??sketch.image} alt={detail} onError={()=>setFailed(true)} />
           </button>
           {failed && <p className={s.warn}>The preview couldn’t open. Download the original file to inspect it.</p>}
         </> : <p className={s.waiting}>{active ? "Drawing…" : queued ? "Up next" : "Undrawn"}</p>}
       </figure>
+      {proof && <ProofControls key={version+"-"+revision} result={proof} filename={filename} revision={revision}
+        disabled={locked} apply={crop=>frame(index,version,crop)}/>}
+      {sketch && sketch.crop===undefined && history.length>0 && <p className={s.note}>Earlier study. The hand-drawn symbol may differ from the editable mark below.</p>}
       {sketch && versions.length>1 && <div className={s.row}>
         <div className={s.inline}>
           {versions.map((_,i)=><button type="button" key={i} className={s.version}
@@ -182,7 +194,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
           <span className={s.label}>{concept.title}</span>
           <button className={s.link} type="button" onClick={()=>dialog.current?.close()}>Close ×</button>
         </div>
-        {sketch && extension && <img src={sketch.image} alt={detail}/>}
+        {sketch && extension && <img src={proof?.url??sketch.image} alt={detail}/>}
       </dialog>
     </div>
     <div className={s.description}>
@@ -203,18 +215,24 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
       <details><summary>How the mark is built</summary><p>{concept.construction}</p>
         {concept.source && <p className={s.note}>Research source {concept.source}</p>}
       </details>
-      {concept.notes && <details className={s.transcript} data-testid="paid-notes">
-        <summary>{version>0?"Original sketch notes":"Sketch notes"}</summary>
-        <dl>
+      {(concept.notes || concept.process) && <details className={s.transcript} data-testid="paid-notes">
+        <summary>{version>0?"Original design intent":"Design intent"}</summary>
+        {concept.process && <dl>
+          <dt>Source</dt><dd>{concept.process.source}</dd>
+          <dt>Trace</dt><dd>{concept.process.extraction}</dd>
+          <dt>In the logo</dt><dd>{concept.process.application}</dd>
+        </dl>}
+        {concept.notes && <dl>
           <dt>Starting point</dt><dd>{concept.notes.origin}</dd>
           <dt>What changes</dt><dd>{concept.notes.revision}</dd>
           <dt>What it means</dt><dd>{concept.notes.meaning}</dd>
-          <dt>Still to test</dt><dd>{concept.notes.test}</dd>
-        </dl>
+          {concept.notes.test && <><dt>Still to test</dt><dd>{concept.notes.test}</dd></>}
+        </dl>}
+        <p className={s.note}>These are the planning notes. Check that the drawing makes sense with the handwriting covered.</p>
       </details>}
       {sketch && <p className={s.note}>{sketch.model} · {cost(sketch.costUSD)} estimated from OpenAI usage</p>}
       {record && record.brief.secondary && record.brief.secondary!=="none" && sketch &&
-        <LogoMark record={record} change={change} index={index} version={version} disabled={locked}/>}
+        <LogoMark view={view} setView={setView} record={record} change={change} index={index} version={version} disabled={locked}/>}
       {!sketch ? (canDraw && !queued && !active && <button type="button" className={s.primary} data-testid="paid-draw"
         disabled={!canPay} onClick={()=>void draw(index)}>Draw this logo · up to {price}</button>) :
         !canDraw ? null : !refinements ? <p className={s.note}>Both refinements have been used.</p> :
@@ -328,8 +346,11 @@ export default function PaidLogoLab() {
     if (!/^data:image\/(?:png|jpe?g|webp);base64,[a-z0-9+/]+=*$/i.test(receipt.image)) {
       throw new Error("The image service returned no usable drawing. Check the remaining budget before continuing.");
     }
-    const previous=archive.current.current!.book;
     const saved:Sketch={image:receipt.image,model:receipt.model,costUSD:receipt.costUSD,at:new Date().toISOString(),feedback};
+    if(archive.current.current!.brief.secondary && archive.current.current!.brief.secondary!=="none"){
+      saved.crop=await detectCrop(receipt.image).catch(()=>null);
+    }
+    const previous=archive.current.current!.book;
     const next={...previous,[index]:[...(previous[index]??[]),saved]};
     setBook(next);
     if(!await archive.change({book:next},feedback?"Refinement received":"Original sketch received",
@@ -406,6 +427,16 @@ export default function PaidLogoLab() {
     try{downloadFile(filePart(archive.record.brief.name)+"-case-study.zip",await casePackage(archive.record));}
     catch{setError("Couldn’t create the ZIP. Keep this page open and download the individual files.");focus(status);}
     finally{setPacking(false);}
+  }
+  function frame(index:number,version:number,crop:LogoCrop|null){
+    const book=archive.current.current?.book;
+    if(!book?.[index]?.[version]||busy||archive.failure)return;
+    const previous=book[index][version].crop;
+    if(previous===undefined)return;
+    const next={...book,[index]:book[index].map((row,i)=>i===version?{...row,crop}:row)};
+    setBook(next);
+    void archive.change({book:next},"Pairing crop changed",
+      "Logo "+(index+1)+" · v"+(version+1)+" · "+JSON.stringify({previous,crop}));
   }
   function select(next:Choice|null){
     choose(next);
@@ -580,7 +611,7 @@ export default function PaidLogoLab() {
         {hasTrio && <section className={s.gallery} aria-label="Compare three logos">
           {study.directions.map((concept,index)=><Drawing key={index} name={brief.name} index={index}
             concept={concept} versions={book[index]??[]} active={stage?.index===index} canPay={canStart&&canDraw}
-            record={access?.authorized?archive.record:null} change={archive.change} locked={busy||!!archive.failure}
+            frame={frame} record={access?.authorized?archive.record:null} change={archive.change} locked={busy||!!archive.failure}
             choice={choice} choose={select} canDraw={canDraw} queued={!!stage && stage.index<index && !book[stage.index]}
             refinements={refinements} price={minimum>0 ? dollars(minimum) : "unavailable"} draw={draw}/>)}
         </section>}

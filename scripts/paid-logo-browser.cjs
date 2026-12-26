@@ -8,13 +8,19 @@ const sample={authorized:true,ready:true,message:"",remainingCents:500,studyCent
 const directions=[
   {title:"Tension",source:1,idea:"The thread pulls two pages together as the book is sewn.",
     construction:"Pull a join into the gutter.",rationale:"The joining stroke shows how Folio Press binds every copy by hand.",
-    notes:{origin:"Hand sewing",revision:"Open up the counter",meaning:"The loop is a stitch",test:"Try it on cloth"}},
+    process:{source:"Draw one stitch between two leaves.",extraction:"Trace the loop as the thread pulls taut.",
+      application:"Fit the tightened loop into the bowl of P."},
+    notes:{origin:"A loop joins two pages",revision:"Opened the loop inside P",meaning:"The loop is a stitch",test:"Will it print on cloth?"}},
   {title:"Outset",source:1,idea:"A single folded sheet gives a folio its name.",
     construction:"Cut a diagonal into the arm of the F.",rationale:"The notch recalls the first fold of an edition.",
-    notes:{origin:"One folded sheet",revision:"Shorten the lower arm",meaning:"The cut marks the fold",test:"Check the linen impression"}},
+    process:{source:"Draw one turned paper corner.",extraction:"Trace the diagonal between the two edges.",
+      application:"Cut the top arm of F along that diagonal."},
+    notes:{origin:"One folded sheet",revision:"Cut the corner of F",meaning:"The cut marks the fold",test:"Will linen hold the edge?"}},
   {title:"Interval",source:1,idea:"A pause between photographs leaves space to look again.",
     construction:"Space the counters along a measured baseline.",rationale:"The gap mirrors how a photographer sequences a book.",
-    notes:{origin:"Facing photographs",revision:"Widen the gap",meaning:"White space gives a pause",test:"Print at title page size"}},
+    process:{source:"Draw two facing photographs.",extraction:"Measure the white strip between their inner edges.",
+      application:"Repeat that spacing between the strokes of F and P."},
+    notes:{origin:"Facing photographs",revision:"Widened the gap between letters",meaning:"White space gives a pause",test:"Is the gap visible in print?"}},
 ];
 const marks=[
   "M10 10H45V20H20V42H40V52H20V90H10ZM50 10H90V55H60V90H50ZM60 20V45H80V20Z",
@@ -83,12 +89,39 @@ async function run(){
         ctx.fillText("TEST FIXTURE",68,135);
         return c.toDataURL();
       }));
+      // The lower wordmark is deliberately absent on the last sheet.
+      // The proof can still show its independent master, never an invented crop.
+      const pairedImages=await page.evaluate(()=>[0,1,2].map(i=>{
+        const c=document.createElement("canvas");
+        c.width=c.height=600;
+        const ctx=c.getContext("2d");
+        ctx.fillStyle="#f4f1e8";
+        ctx.fillRect(0,0,600,600);
+        ctx.strokeStyle="#605c54";
+        ctx.lineWidth=3;
+        for(let n=0;n<3;n++){
+          const x=110+150*n;
+          ctx.beginPath();
+          ctx.moveTo(x,140);
+          ctx.quadraticCurveTo(x+22,80+i*8,x+74,86+n*8);
+          ctx.stroke();
+        }
+        if(i<2){
+          ctx.textAlign="center";
+          ctx.fillStyle="#000000";
+          ctx.font="bold 64px "+(i===0?"sans-serif":"serif");
+          ctx.fillText("FOLIO PRESS",300,466,490);
+        }
+        return c.toDataURL("image/png");
+      }));
+      let sheets=images;
       await page.route(root+path,async route=>{
         if(route.request().method()==="GET")return route.fulfill({json:sample});
         const obj=route.request().postDataJSON();
         assert.ok(obj.confirmed&&obj.enableForTest);
         requests.push(obj);
         if(obj.action==="research"){
+          sheets=obj.brief.secondary==="monogram"?pairedImages:images;
           const choices=incomplete?directions.slice(0,2):obj.brief.secondary==="monogram"?
             directions.map((d,i)=>({...d,mark:{kind:"monogram",initials:obj.brief.initials,art:{paths:[marks[i]]},
               story:"The F and P carry the same idea as "+d.title+".",
@@ -98,15 +131,15 @@ async function run(){
           return route.fulfill({json:{study,remainingCents:492,...(incomplete?{message}:{ticket:"synthetic-ticket"})}});
         }
         if(hold && obj.index===0)await hold;
-        return route.fulfill({json:{model:sample.model,costUSD:.05,image:images[obj.index],remainingCents:490-5*requests.length}});
+        return route.fulfill({json:{model:sample.model,costUSD:.05,image:sheets[obj.index],remainingCents:490-5*requests.length}});
       });
       async function reset(confirm=true){
         await page.getByRole("button",{name:"Return to the brief"}).click();
         await page.getByRole("button",{name:"Clear results"}).click();
         if(confirm)await find("consent").check();
       }
-      async function exported(name,extension){
-        const [file]=await Promise.all([page.waitForEvent("download"),find(name).first().click()]);
+      async function exported(name,extension,scope=page){
+        const [file]=await Promise.all([page.waitForEvent("download"),scope.getByTestId("paid-"+name).first().click()]);
         assert.ok(file.suggestedFilename().endsWith("."+extension));
         return require("node:fs").readFileSync(await file.path());
       }
@@ -174,7 +207,7 @@ async function run(){
       await page.getByText("The loop is a stitch").first().waitFor();
       await find("refine").first().click();
       await page.getByRole("button",{name:"Feels generic"}).click();
-      assert.match(await find("direction").first().locator("textarea").inputValue(),/interchangeable/);
+      assert.match(await find("direction").first().locator("textarea").inputValue(),/specific detail/);
       assert.equal(requests.length,4);
       await find("direction").first().locator("textarea").fill("Open up the counter");
       await fits();
@@ -232,6 +265,53 @@ async function run(){
       assert.equal(await find("mark").count(),3);
       assert.ok(await find("mark").first().isVisible());
       assert.equal(await find("core").count(),0);
+      const waitForProofs=()=>page.waitForFunction(()=>{
+        const art=[...document.querySelectorAll('[data-testid="paid-sketch"]')];
+        return art.length===3 && art.every(img=>img.src.startsWith("blob:") && img.complete && img.naturalWidth>0);
+      },undefined,{timeout:30000});
+      await waitForProofs();
+      const proofs=[];
+      for(const [i,source] of pairedImages.entries()){
+        const card=find("direction").nth(i);
+        const status=card.getByTestId(i===2?"paid-no-crop":"paid-lockup");
+        await status.waitFor();
+        assert.ok((await status.innerText()).trim().length>0);
+        assert.equal(await card.getByTestId(i===2?"paid-lockup":"paid-no-crop").count(),0);
+        const proof=await exported("proof-download","png",card);
+        proofs.push(proof);
+        assert.equal(proof.readUInt32BE(0),0x89504e47);
+        assert.deepEqual([proof.readUInt32BE(16),proof.readUInt32BE(20)],[600,756]);
+        const result=await page.evaluate(async({source,png,i})=>{
+          const pixels=async uri=>{
+            const img=new Image();
+            img.src=uri;
+            await img.decode();
+            const c=document.createElement("canvas");
+            c.width=img.naturalWidth;c.height=img.naturalHeight;
+            const ctx=c.getContext("2d");
+            ctx.drawImage(img,0,0);
+            return ctx.getImageData(0,0,c.width,c.height).data;
+          };
+          const original=await pixels(source);
+          const combined=await pixels("data:image/png;base64,"+png);
+          const centre=i===2?300:90,side=156*.53;
+          function sample(x,y){
+            const p=4*(600*Math.floor(678+(y-50)*side/100)+Math.floor(centre+(x-50)*side/100));
+            return Array.from(combined.slice(p,p+4));
+          }
+          let rightInk=0;
+          for(let y=625;y<730;y++)for(let x=360;x<590;x++)if(combined[(y*600+x)*4]<90)rightInk++;
+          return {same:original.every((v,k)=>v===combined[k]),stem:sample(15,35),counter:sample(70,30),rightInk};
+        },{source,png:proof.toString("base64"),i});
+        assert.equal(result.same,true,"full source retained above footer");
+        assert.deepEqual(result.stem,[17,17,17,255]);
+        assert.deepEqual(result.counter,[248,245,238,255]);
+        if(i<2)assert.ok(result.rightInk>200,"cropped lettering in lockup");
+        else assert.equal(result.rightInk,0,"no speculative lockup");
+      }
+      if(process.env.LOGO_SCREENSHOTS){
+        await find("sketch").first().screenshot({path:"/tmp/logo-trio-proof-"+width+".jpg",quality:92,type:"jpeg"});
+      }
       await fits();
       const svg=(await exported("mark-svg","svg")).toString("utf8");
       assert.ok(svg.includes('d="'+marks[0]+'"'));
@@ -307,8 +387,10 @@ async function run(){
       assert.deepEqual(record.evidence[1].choice,record.choice);
       assert.equal(record.core.repeat,true);
       assert.equal(record.study.directions.length,3);
-      for(const [i,img] of images.entries()) {
+      for(const [i,img] of pairedImages.entries()) {
+        assert.deepEqual(record.study.directions[i].process,directions[i].process);
         assert.deepEqual(files.get("sketches/logo-"+(i+1)+"-v1.png"),Buffer.from(img.split(",")[1],"base64"));
+        assert.deepEqual(files.get("proofs/logo-"+(i+1)+"-v1-mark-1.png"),proofs[i]);
       }
       assert.doesNotMatch(zip.toString("latin1"),/synthetic-ticket|imprint_admin|api[_ -]?key|access_token|requestId/i);
       assert.ok(!zip.includes(archiveKey));
@@ -316,12 +398,24 @@ async function run(){
       await page.reload();
       await find("open-case").first().click();
       await find("sketch").nth(2).waitFor();
+      await waitForProofs();
       await find("core").waitFor();
       await find("tile").waitFor();
       assert.deepEqual(await selected(),["true","false","false"]);
       assert.equal(await find("sketch").count(),3);
       assert.equal(requests.length,12);
       assert.equal(await find("refine").count(),0);
+      const second=find("direction").nth(1);
+      await second.getByTestId("paid-crop").click();
+      await second.getByRole("button",{name:"Remove pairing"}).click();
+      await second.getByTestId("paid-no-crop").waitFor();
+      await find("saved").first().waitFor();
+      await second.getByTestId("paid-crop").click();
+      await second.getByRole("button",{name:"Start with the lower half"}).click();
+      await second.getByTestId("paid-crop-apply").click();
+      await second.getByTestId("paid-lockup").waitFor();
+      await find("saved").first().waitFor();
+      assert.equal(requests.length,12);
       const card=find("mark").first();
       await card.getByRole("button",{name:"Refine mark"}).click();
       await card.locator('input[type=color]').fill("#004433");
