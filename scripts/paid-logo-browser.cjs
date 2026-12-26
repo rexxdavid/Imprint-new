@@ -119,8 +119,9 @@ async function linkedBrief(browser,width,failed){
     if(!failed){
       await consent.check();
       await start.click();
-      await page.getByRole("alert").first().waitFor();
-      assert.match((await page.getByRole("alert").allTextContents()).join(" "),/This source changed\. Reload the brief\./);
+      const notice=page.getByTestId("paid-logo-lab").getByRole("alert").filter({hasText:/\S/}).first();
+      await notice.waitFor();
+      assert.match(await notice.textContent(),/This source changed\. Reload the brief\./);
       assert.equal(await page.getByText(/Changes aren’t saved/).count(),0);
       assert.equal(calls.length,2);
       const request=calls[1].body;
