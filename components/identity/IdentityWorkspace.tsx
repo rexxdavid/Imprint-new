@@ -1,5 +1,6 @@
 "use client";
 
+import LogoLab from "./LogoLab";
 import { useState } from "react";
 import type { CustomerWorkspaceView } from "../../src/lib/identity-engine/identity-view";
 import s from "./identity-workspace.module.css";
@@ -65,6 +66,9 @@ export default function IdentityWorkspace({ view, token, onView }: Props) {
       setBusy(false);
     }
   }
+
+  if (!view.logo.present && !view.approvals.logo_direction && !view.approvals.identity_system &&
+    !view.typography.present && !view.colour.present) return <LogoLab token={token} />;
 
   const language = view.visual_language;
   return <article className={s.lab} data-testid="identity-workspace" data-presentation="editorial-lab-02">

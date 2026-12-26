@@ -199,6 +199,9 @@ export function developLogoConcepts(input: {
     territory: item.territory,
     verdict: item.verdict,
     distinct: item.distinct,
+    score: [implied, ritual, unexpected, metaphor, personality, ...input.research.differentiation_opportunities]
+      .filter(text => text.length > 3 && item.story.toLowerCase().includes(text.toLowerCase())).length * 2
+      + (input.research.visual_territories.some(t => t.id === item.territory_id) ? 1 : 0),
   })));
   for (const item of converged.eliminated) {
     if (!eliminated.some((row) => row.id === item.id)) eliminated.push(item);
@@ -225,7 +228,7 @@ export function developLogoConcepts(input: {
     kept: [...strongestIds],
     dropped: eliminated,
   });
-  const strongest = finalConcepts.filter((item) => strongestIds.has(item.id)).slice(0, 3);
+  const strongest = converged.presented.map(pick => finalConcepts.find(item => item.id === pick.id)!);
   log = recordStrongest(log, strongest.map((item) => ({
     concept_id: item.id,
     sketch_ids: [],

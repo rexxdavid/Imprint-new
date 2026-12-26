@@ -17,7 +17,7 @@ export function planCreativeExploration(input: { complexity?: "simple" | "standa
   };
 }
 
-export function convergeDirections<T extends { id: string; territory: ExplorationTerritory; verdict: "strong" | "promising_needs_refinement" | "weak" | "off_brand"; distinct: boolean }>(
+export function convergeDirections<T extends { id: string; territory: ExplorationTerritory; verdict: "strong" | "promising_needs_refinement" | "weak" | "off_brand"; distinct: boolean; score?: number }>(
   candidates: T[],
 ): { presented: T[]; eliminated: { id: string; reason: string }[] } {
   const eliminated: { id: string; reason: string }[] = [];
@@ -37,9 +37,16 @@ export function convergeDirections<T extends { id: string; territory: Exploratio
       continue;
     }
     strong.push(candidate);
-    seenTerritory.add(candidate.territory);
+
   }
-  const presented = strong.slice(0, 3);
-  if (presented.length > 3) presented.length = 3;
+  const presented: T[] = [];
+  const score = (item: T) => (Number.isFinite(item.score) ? item.score! : 0) - (seenTerritory.has(item.territory) ? 3 : 0);
+  while (strong.length && presented.length < 3) {
+    strong.sort((a,b) => score(b) - score(a) || a.id.localeCompare(b.id));
+    const best = strong.shift()!;
+    seenTerritory.add(best.territory);
+    presented.push(best);
+  }
+  for (const item of strong) eliminated.push({ id: item.id, reason: "lower_rank_after_comparison" });
   return { presented, eliminated };
 }
