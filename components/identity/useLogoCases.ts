@@ -48,8 +48,11 @@ export function useLogoCases(){
   };
   async function begin(brief:LogoBrief,topic:string,project?:LogoProject){
     const record=initialCase(brief,topic,project);
-    reset(project ? capture(record,{},"Project brief imported",project.sources.join(" · ")) : record);
-    return change({},"Brief confirmed","Admin test · research and three sketches requested");
+    reset(record);
+    // Start every new archive at revision 1. Keep the import and approval
+    // together so a failed save cannot be mistaken for a confirmed test.
+    const detail=project ? "Imported from "+project.sources.join(" · ") : "Admin test";
+    return change({},"Brief confirmed",detail+" · research and three sketches requested");
   }
   return {record,change,begin,reset,reopen,reload,list,listError,saving,failure,reading,current};
 }
