@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ImprintMark } from "../ImprintMark";
+import { ImprintResearchStage } from "../naming/ImprintResearchMotion";
 import type { LogoBrief, LogoProject, SketchConcept as Concept } from "../../src/lib/identity-engine/logo-contract";
 import { logoInitials } from "../../src/lib/identity-engine/logo-contract";
 import { bytes, downloadFile, casePackage, filePart, markVersions, type Study, type Choice, type CaseRecord, type Change, type SketchBook, type Sketch } from "../../src/lib/identity-engine/logo-case";
@@ -21,7 +22,7 @@ type Access = {
   heldCents?:number; remainingCents:number; studyCents:number; sketchCents:number;
 };
 type Research = { ticket?:string; message?:string; study:Study; remainingCents?:number };
-type Stage = { index:number; message:string };
+type Stage = { index:number; message:string } | { index:-1; phase:"research" };
 type Field = Exclude<keyof LogoBrief,"preference"|"format"|"secondary"|"initials">;
 type Cost = {remainingCents?:number; heldCents?:number};
 const endpoint = "/api/identity/logo/test";
@@ -289,6 +290,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const pending=useRef(false),stop=useRef(false),check=useRef<AbortController|null>(null);
   const status=useRef<HTMLDivElement>(null),top=useRef<HTMLDivElement>(null);
   const busy=stage!==null;
+  const researching=stage!==null && "phase" in stage && stage.phase==="research";
   const study=result?.study;
   const versions=Object.values(book);
   const hasTrio=study?.directions.length===3 && (!!result?.ticket || !result?.message);
@@ -406,10 +408,11 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     }
     pending.current=true;stop.current=false;
     setError("");setStopping(false);
-    setStage({index:-1,message:"Researching the market and developing three logo stories…"});focus(status);
+    setStage({index:-1,message:"Saving the logo brief…"});
     try {
       if(!await archive.begin(brief,topic,client?.project??project))throw Error("Couldn’t save this brief. No paid request was sent.");
       if(stop.current){await archive.change({},"Stopped before research");return;}
+      setStage({index:-1,phase:"research"});focus(status);
       const fresh=await request<Research>({action:"research",brief,publicTopic:topic,
         ...(client?{sourceRevision:client.project.sourceRevision}:project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})},undefined,client);
       updateBudget(fresh);
@@ -417,6 +420,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
           !Array.isArray(fresh.study.findings) || !fresh.study.sources?.length) {
         throw new Error("The research was incomplete. No drawings were requested.");
       }
+      setStage({index:-1,message:"Saving the research…"});
       setResult(fresh);
       focus(status);
       if(!await archive.change({study:fresh.study,marks:markVersions(fresh.study),message:fresh.message},
@@ -519,16 +523,21 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       <button className={s.link} data-testid="paid-check" type="button" onClick={()=>void checkAccess()} disabled={busy||checking}>Check access</button>
     </div>
   </div>;
+  const stopButton=<button type="button" className={s.link} disabled={stopping}
+    data-testid={researching?"logo-stop-research":undefined} onClick={()=>{stop.current=true;setStopping(true);}}>
+    {stopping?"Stopping after this request…":"Stop after this request"}
+  </button>;
   const progress=<div className={s.status} tabIndex={-1} ref={status}>
-    <div role="status" aria-live="polite">
-      {stage && <div className={s.activity}>
+    {researching?<ImprintResearchStage context="logo" caption="Logo research"
+      title={"Exploring ideas for "+brief.name}
+      detail="We’re looking at your market and the story behind your name to develop three distinct logo ideas.">
+      {stopButton}
+    </ImprintResearchStage>:<div role="status" aria-live="polite">
+      {stage && "message" in stage && <div className={s.activity}>
         <p><span className={s.pulse}/>{stage.message}</p>
-        {(stage.index===-1 || study && stage.index<study.directions.length-1 && !book[stage.index]) &&
-          <button type="button" className={s.link} disabled={stopping} onClick={()=>{stop.current=true;setStopping(true);}}>
-            {stopping?"Stopping after this request…":"Stop after this request"}
-          </button>}
+        {(stage.index===-1 || study && stage.index<study.directions.length-1 && !book[stage.index]) && stopButton}
       </div>}
-    </div>
+    </div>}
     {client&&archive.listError&&<p role="alert" className={s.warn}>{archive.listError}</p>}
     {archive.failure && <p role="alert" className={s.warn}>Changes aren’t saved. {archive.failure} {study?"Download the ZIP before leaving.":""}</p>}
     {error && <p className={s.warn} role="alert">{error} No automatic retry was made.</p>}
@@ -536,10 +545,10 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
 
   if(client&&!study)return <div className={clientStyle.page} ref={top} tabIndex={-1} data-testid="client-logo">
     <LogoHeader back={back} disabled={busy||archive.saving}/>
-    <ClientLogoBrief client={client} brief={brief} setBrief={setBrief} topic={publicTopic} setTopic={setTopic}
+    {researching?progress:<ClientLogoBrief client={client} brief={brief} setBrief={setBrief} topic={publicTopic} setTopic={setTopic}
       consent={consent} confirm={value=>{setConsent(value);setError("")}} canStart={canStart}
       busy={busy} start={start} progress={progress} saved={archive.list} restore={restore}
-      warning={archive.listError||archive.failure||error} reload={reload}/>
+      warning={archive.listError||archive.failure||error} reload={reload}/>}
   </div>;
   return <div className={s.lab+(client?" "+clientStyle.results:"")} data-testid="paid-logo-lab">
     <div className={s.wrap} tabIndex={-1} ref={top}>
@@ -549,7 +558,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
         <a href="/logo?mode=vector" target="_blank" rel="noopener noreferrer" className={s.link}>Vector layout tool ↗</a>
       </div>}
 
-      {!study ? <div className={s.split}>
+      {researching?progress:!study ? <div className={s.split}>
         <div className={s.intro}>
           <span className={s.label}>Identity System / 01</span>
           <h1>Logo<br/><em>sketchbook</em></h1>

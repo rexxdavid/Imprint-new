@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useId } from "react";
 import { paint, type ApprovedIllustration } from "../../src/lib/naming-illustration";
 import { localIllustration } from "../../src/lib/naming-art-direction";
 import type { NamingRound } from "../../src/lib/naming-types";
@@ -42,21 +42,40 @@ export function HeroArt({round, className}:{round:Brief; className?:string}) {
   </div>;
 }
 
-export function CelebrationScene({round,name}:{round:Brief;name:string}) {
-  const motif=round.plan.hero.art;
-  const surface=motif==="cup"||motif==="loaf"?"bag":motif==="cake"||motif==="mushroom"||motif==="crate"?"box":"ticket";
-  const size=Math.max(4.8,Math.min(10,77/Math.max(1,...name.split(/\s+/).map(w=>Array.from(w.normalize("NFC")).length))));
-  return <div className={styles.scene} aria-hidden="true" style={{"--art":accentFor(round),"--type-size":size+"cqw"} as CSSProperties}>
-    <div className={styles.sceneArt}><ArtOrFallback round={round} className={styles.art}/></div>
-    <div className={styles.pack} data-surface={surface}><div className={styles.bag}>
-      {round.scope.subcategory.length<34&&<small>{round.scope.subcategory}</small>}
-      <b dir="auto">{name}</b><i/>
-      {round.scope.market.length<28&&<small>{round.scope.market}</small>}
-    </div></div>
-    <svg className={styles.rays} viewBox="0 0 100 90" fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round">
-      <path d="M34 12l22 31M10 54l27 9M81 3l-3 28"/>
-    </svg>
-  </div>;
+// A stack of die-cut paper impressions. The initial is a typographic
+// celebration of the selection and is never handed off as brand artwork.
+const edge=Array.from({length:20},(_,i)=>{
+  const a=i*Math.PI/10;
+  const at=(d:number,r:number)=>[Math.cos(a+d*Math.PI/10)*r,Math.sin(a+d*Math.PI/10)*r]
+    .map(n=>n.toFixed(2)).join(" ");
+  return (i===0?"M"+at(0,145):"")+" C"+at(.19,145)+" "+at(.20,160)+" "+at(.5,160)+
+    " C"+at(.80,160)+" "+at(.81,145)+" "+at(1,145);
+}).join(" ")+"Z";
+
+export function CelebrationScene({name}:{name:string}) {
+  const id="name-stamp-"+useId().replace(/:/g,"");
+  const initial=name.normalize("NFC").match(/[\p{L}\p{N}]\p{M}*/u)?.[0]??"";
+  return <svg viewBox="0 0 444 410" aria-hidden="true" focusable="false" width="100%">
+    <defs>
+      <path id={id} d={edge}/>
+      <path id={id+"-spark"} d="M0 -27C2 -8 5 -3 21 0C5 3 2 8 0 27C-2 8 -5 3 -21 0C-5 -3 -2 -8 0 -27Z"/>
+    </defs>
+    <g transform="translate(231,183) rotate(-11)" stroke="currentColor" strokeWidth="1.4">
+      {Array.from({length:12},(_,i)=>
+        <use key={i} href={"#"+id} transform={"translate("+(-2.55*(12-i))+" "+(2.6*(12-i))+")"} fill="var(--paper)"/>)}
+      <use href={"#"+id} fill="var(--lime)"/>
+      <circle r="132" strokeWidth="1" fill="none"/>
+      <circle r="124" strokeDasharray="1 5.09" strokeWidth="2.4" fill="none"/>
+      <text textAnchor="middle" x="-4" y="60" fill="currentColor" stroke="none"
+        fontFamily="Georgia, 'Times New Roman', serif" fontWeight="bold" fontSize="182" fontStyle="italic">{initial}</text>
+    </g>
+    <g fill="currentColor">
+      <use href={"#"+id+"-spark"} transform="translate(65,60) rotate(5)"/>
+      <use href={"#"+id+"-spark"} transform="translate(387,316) scale(1.25) rotate(9)"/>
+      <use href={"#"+id+"-spark"} transform="translate(409,278) scale(.55)"/>
+      <circle cx="36" cy="91" r="5"/><circle cx="343" cy="350" r="4"/>
+    </g>
+  </svg>;
 }
 
 export default function NamingArt({round}:{round:Brief}) {

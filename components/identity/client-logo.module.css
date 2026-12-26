@@ -1,18 +1,30 @@
 .page,.results {
   --ink:#22241e; --muted:#606458; --paper:#fffefa; --line:#dcdfd5; --accent:#d9f476;
+  --imprint-nav-height:68px;
   background:var(--paper); color:var(--ink); min-height:100svh; color-scheme:light;
   font:16px/1.5 system-ui,-apple-system,sans-serif; -webkit-font-smoothing:antialiased;
   overflow-wrap:anywhere;
 }
 .page * {box-sizing:border-box; min-width:0}
 .page:focus {outline:none}
-.head {min-height:69px; border-bottom:1px solid #22241e17; padding:10px clamp(20px,5vw,80px);display:flex;align-items:center;justify-content:space-between;gap:16px}
+.head {
+  position:sticky;top:0;z-index:40;background:#fffefa;border-bottom:1px solid #22241e17;
+  min-height:var(--imprint-nav-height);padding:10px clamp(20px,5vw,80px);
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+}
+.head :global(.imprint-brand-lockup) {flex:none}
+.intro :is(input,textarea,button,summary,a,[role=status]),.results :is(input,textarea,select,button,summary,a,[role=status]) {
+  scroll-margin-block-start:calc(var(--imprint-nav-height) + 18px);
+}
 .head a,.head button,.results .head button,.results .head a {display:flex;gap:9px;align-items:center;min-height:42px;padding:0;background:none;border:0;text-decoration:none;font:500 14px/1.3 system-ui,sans-serif;color:var(--muted)}
 .head a:hover,.head button:hover {color:var(--ink)}
-.results .head {padding-inline:0}
+.results .head {
+  margin-inline:clamp(-88px,-6vw,-18px);
+  padding-inline:clamp(18px,6vw,88px);
+}
 .results h1 {font-weight:560;letter-spacing:-.06em}
 .page :is(a,button,summary,input,textarea):focus-visible {outline:2px solid #637329;outline-offset:4px}
-.intro,.naming {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:clamp(45px,8vw,144px);max-width:1430px;min-height:calc(100svh - 69px);margin:auto;padding:clamp(38px,5vw,78px) clamp(30px,7.5vw,128px)}
+.intro,.naming {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:clamp(45px,8vw,144px);max-width:1430px;min-height:calc(100svh - var(--imprint-nav-height));margin:auto;padding:clamp(38px,5vw,78px) clamp(30px,7.5vw,128px)}
 .intro:has(form) {align-items:start;padding-top:clamp(38px,4.35vw,72px);gap:clamp(44px,6.5vw,108px)}
 .introText {width:100%;max-width:540px}
 .introText h1 {margin:18px 0;letter-spacing:-.062em;font-size:clamp(44px,5vw,80px);line-height:1.015;font-weight:555;text-wrap:balance}
@@ -26,7 +38,7 @@
 .minor,.saved button {width:fit-content;display:block;padding:10px 0;color:var(--ink);font-weight:550;font-size:14px;text-decoration:underline;text-underline-offset:4px;background:none;border:0;margin-top:10px}
 .loading {min-height:64svh;display:grid;place-items:center;color:var(--muted)}
 .figure {display:grid;justify-items:center;align-self:center;width:100%;max-width:535px;margin-inline:auto}
-.intro:has(form) .figure {position:sticky;top:max(24px,calc(50svh - 20vw));align-self:start}
+.intro:has(form) .figure {position:sticky;top:max(calc(var(--imprint-nav-height) + 16px),calc(50svh - 20vw));align-self:start}
 .art {width:100%;max-height:61svh;overflow:visible}
 .finished {animation:ink .4s both}
 @keyframes ink { from {opacity:.28} to {opacity:1} }
@@ -66,35 +78,79 @@
 .consent input {flex:none;accent-color:#283219;width:18px;height:18px;margin:2px 0}
 .page form .primary {margin:20px 0 5px}
 .page form [role=alert] {color:#8b331f;font-size:15px;margin-top:12px}
-@media(max-width:900px) {
-  .intro,.naming {padding-inline:5vw;gap:4vw}
-  .intro:has(form) {grid-template-columns:.7fr 1fr;gap:4vw}
-  .pair {grid-template-columns:1fr}
-  .tabs button {padding-inline:10px}
+/* At tablet widths, give the form its own row beneath the opening spread. */
+@media(max-width:1049px) {
+  .intro,.naming {padding-inline:5vw;gap:5vw}
+  .introText h1 {font-size:clamp(42px,5.8vw,58px);letter-spacing:-.055em;line-height:1.045}
+  .tabs {gap:2px}
+  .tabs button {padding:8px 12px;min-height:44px}
+  .intro:has(form) {
+    max-width:864px;grid-template-columns:minmax(0,1fr) 40%;gap:0 5%;
+    align-content:start;padding-block:clamp(24px,4vw,38px) 56px;
+  }
+  .intro:has(form) .introText {display:contents}
+  .intro:has(form) .figure {position:static;grid-column:2;grid-row:1/4;align-self:center}
+  .intro:has(form) .art {width:min(100%,232px)}
+  .intro:has(form) .label {align-self:end}
+  .intro:has(form) h1 {font-size:clamp(38px,5.8vw,56px);align-self:center}
+  .intro:has(form) h1 strong {display:block}
+  .intro:has(form) .introText>p {grid-column:1;align-self:start}
+  .introText :is(.saved,form) {grid-column:1/-1;margin:24px 0 0}
+  .introText .details {margin-top:0}
+  .introText .edit {gap:18px}
+  .options {gap:12px}
 }
 @media(max-width:740px) {
-  .head {min-height:63px;padding:9px 5vw}
-  .head :global(.wordmark) {font-size:28px}
+  .page,.results {--imprint-nav-height:64px}
+  .head {padding:8px 5vw;gap:10px}
+  .head :global(.wordmark) {font-size:28px;letter-spacing:-.075em}
   .head :global(.imprint-brand-lockup) {gap:7px}
   .head :global(.imprint-mark) {width:30px;height:30px;font-size:14px}
-  .head a {font-size:13px;gap:5px}
-  .intro,.naming,.intro:has(form) {grid-template-columns:1fr;justify-items:center;align-content:center;gap:30px;min-height:calc(100svh - 63px);padding:24px max(21px,6vw) 42px}
-  .introText {max-width:510px}
-  .introText h1,.introText:has(form) h1 {font-size:clamp(39px,9.7vw,54px);margin:13px 0}
-  .introText p {font-size:16px}
-  .art {max-height:clamp(195px,31svh,315px)}
-  .intro:has(form) {padding-top:32px;align-content:start}
-  .intro:has(form) .figure,.intro:has(form) .introText {grid-column:1;grid-row:1;width:100%;max-width:510px}
-  .intro:has(form) .figure {position:static;justify-items:end;pointer-events:none}
-  .intro:has(form) .art {width:28%;margin-top:19px}
-  .intro:has(form) .tabs {display:none}
-  .intro:has(form) h1 {width:72%;min-height:clamp(73px,20vw,110px);font-size:clamp(32px,8.8vw,53px)}
-  .tabs {margin:0}
-  .primary {margin-top:19px;min-height:53px}
-  .type {padding:4% 7% 4% 0}
-  .options button {font-size:14px;padding:11px 23px 11px 10px}
-  .options button::after {right:8px;top:13px}
-  .options small {font-size:12px}
+  .head a,.head button {font-size:13px;gap:5px}
+  .tabs button {font-size:12px;padding-inline:10px}
+}
+@media(max-width:680px),(max-width:860px) and (min-height:950px) {
+  .intro:not(:has(form)),.naming {
+    grid-template-columns:minmax(0,1fr);max-width:570px;text-align:center;
+    justify-items:center;align-content:center;gap:0;padding:26px 6vw 37px;
+  }
+  .intro:not(:has(form)) .introText,.naming .introText {display:contents}
+  .intro:not(:has(form)) .figure,.naming .type {grid-row:3;margin-bottom:clamp(14px,2.3svh,28px)}
+  .intro:not(:has(form)) .art {max-height:clamp(138px,28svh,330px)}
+  .type {padding:6% 8% 6% 0;font-size:clamp(114px,27vw,195px)}
+  .introText h1 {font-size:clamp(36px,9.6vw,56px);line-height:1.04;margin:12px 0 18px}
+  .introText p {font-size:16px;line-height:1.48}
+  .primary {margin-top:20px;min-height:52px}
+}
+@media(max-width:640px) {
+  .intro:has(form) {grid-template-columns:minmax(0,1fr) 35%;column-gap:3%;padding:26px 5vw 46px}
+  .intro:has(form) .figure {display:contents}
+  .intro:has(form) .art {grid-column:2;grid-row:1/3;align-self:center;width:100%}
+  .intro:has(form) .label {font-size:10px;letter-spacing:.1em}
+  .label span {margin:0 3px}
+  .intro:has(form) h1 {font-size:clamp(32px,8.8vw,47px);margin:12px 0;align-self:start}
+  .intro:has(form) .tabs {grid-row:3;grid-column:1/-1;margin:10px 0 16px}
+  .tabs {padding:3px;border-radius:30px;background:#f2f4ec}
+  .tabs button {flex:1 0 auto;justify-content:center;padding-inline:9px;font-size:13px}
+  .tabs button[aria-pressed=true] {background:white;box-shadow:0 1px 4px #22241e19}
+  .intro:has(form) .introText>p {grid-column:1/-1}
+  .introText :is(.saved,form) {margin-top:20px}
+  .introText .edit {gap:16px}
   .details summary span {font-size:12px}
+  .options {gap:9px}
+  .options button {font-size:14px;padding:12px 24px 12px 11px}
+  .options button::after {right:9px;top:15px}
+  .options small {font-size:12px}
+  .primary {width:100%}
+  .pair {grid-template-columns:1fr}
+  .consent {font-size:14px}
+}
+@media(max-width:360px) {
+  .head a {font-size:12px}
+  .head :global(.wordmark) {font-size:25px}
+  .intro:has(form) .label {font-size:9px}
+  .details summary {font-size:14px;gap:5px}
+  .options button {padding-left:8px}
+  .options small {font-size:11px}
 }
 @media (prefers-reduced-motion:reduce){.finished{animation:none}.primary{transition:none}}

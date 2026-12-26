@@ -30,8 +30,8 @@ export default function ClientNaming(){
   },[refresh]);
   if(stage==="logo")return <ClientLogo token={token} back={()=>{setStage("loading");setRefresh(n=>n+1)}}/>;
   return <div className={s.page}>
-    <LogoHeader/>
-    {stage==="naming"?<NamingStudio startingView={startingView} endpoint={endpoint} token={token} onLogo={()=>setStage("logo")} onClose={()=>window.location.assign("/")}/>:
+    {stage!=="naming"&&<LogoHeader/>}
+    {stage==="naming"?<NamingStudio standalone startingView={startingView} endpoint={endpoint} token={token} onLogo={()=>setStage("logo")} onClose={()=>window.location.assign("/")}/>:
     stage==="loading"?<div role="status" className={s.loading}>Opening your naming brief…</div>:
     <section className={s.naming}>
       <div className={s.type} aria-hidden="true">Aa<span>.</span></div>

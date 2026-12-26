@@ -1,7 +1,8 @@
 /* E398: brand introduction is outside the numbered discovery journey. */
-.imprint-entry{position:relative;isolation:isolate;min-height:100vh;min-height:100svh;background:var(--paper);overflow:hidden}
-.imprint-entry-ready{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;justify-content:space-between;padding:28px clamp(24px,5vw,84px) 26px}
+.imprint-entry{position:relative;isolation:isolate;min-height:100vh;min-height:100svh;background:var(--paper);overflow:clip}
+.imprint-entry-ready{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;justify-content:space-between;padding:0 clamp(24px,5vw,84px) 26px}
 .entry-topline,.entry-bottomline{display:flex;align-items:center;justify-content:space-between;gap:20px}
+.entry-topline{position:sticky;top:0;z-index:1;background:var(--paper);padding:18px 0 10px}
 .entry-topline .wordmark{font-size:34px}.entry-caption,.entry-bottomline,.entry-eyebrow,.entry-next{font-size:11px;letter-spacing:.13em;text-transform:uppercase}
 .entry-caption,.entry-bottomline{color:var(--muted)}
 .entry-ready-content{width:100%;max-width:900px;margin:48px auto;text-align:center;display:flex;align-items:center;flex-direction:column}
@@ -52,7 +53,7 @@
 @keyframes imprint-form-in{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
 @media(min-width:801px) and (max-height:720px){.intro-original-mark .imprint-mark{width:44px;height:44px;font-size:22px;margin-bottom:18px}.intro-message h1{font-size:clamp(70px,10vw,130px)}}
 @media(max-width:800px){
- .imprint-entry-ready{padding:22px 22px 20px}.entry-caption{font-size:9px}.entry-ready-content{margin:42px auto}.entry-ready-content h1{font-size:clamp(45px,10.5vw,76px)}
+ .imprint-entry-ready{padding:0 22px 20px}.entry-topline{padding:14px 0 8px}.entry-caption{font-size:9px}.entry-ready-content{margin:42px auto}.entry-ready-content h1{font-size:clamp(45px,10.5vw,76px)}
  .entry-topline .wordmark{font-size:30px}.entry-bottomline{font-size:8px;letter-spacing:.08em}.entry-start{min-height:56px}
  .intro-brand-content{padding:28px 26px 30px}.intro-overline{padding-right:0}.intro-overline span+span{display:none}.intro-skip{top:16px;right:18px;font-size:11px}
  .intro-message{margin:70px auto 42px}.intro-message h1{font-size:clamp(76px,16vw,130px)}.intro-message p{max-width:300px;font-size:16px}.intro-baseline{font-size:9px}

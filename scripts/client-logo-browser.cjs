@@ -27,10 +27,18 @@ const study={sources:[{title:"Bookbinding",url:"https://example.org/binding"}],
     process:{source:"Sketch a folded sheet.",extraction:"Trace its edge.",application:construction}}))};
 
 async function exercise(browser,width){
-  const page=await browser.newPage({viewport:{width,height:900},serviceWorkers:"block"});
+  const page=await browser.newPage({viewport:{width,height:width===828?737:width===320?640:width===390?844:900},serviceWorkers:"block"});
   page.setDefaultTimeout(12000);
   const find=id=>page.getByTestId("paid-"+id);
   const calls=[],unexpected=[],errors=[];
+  let finishResearch;
+  const held=new Promise(resolve=>{finishResearch=resolve});
+  const checkHeader=async (tab,header)=>{
+    await tab.evaluate(()=>scrollTo(0,document.body.scrollHeight));
+    await tab.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))));
+    assert.ok(Math.abs((await header.boundingBox()).y)<2,"Header moved at "+width+"px");
+    await tab.evaluate(()=>scrollTo(0,0));
+  };
   let signedIn=false,images=[],unlocks=0;
   page.on("pageerror",e=>errors.push(e.message));
   const capture=async stage=>{
@@ -56,7 +64,10 @@ async function exercise(browser,width){
       if(signedIn&&req.url()===api&&req.method()==="POST"){
         const request=req.postDataJSON();
         calls.push(request);
-        if(request.action==="research")return route.fulfill({json:{ticket:"fixture-ticket",study}});
+        if(request.action==="research"){
+          await held;
+          return route.fulfill({json:{ticket:"fixture-ticket",study}});
+        }
         if(request.action==="draw"&&images[request.index])
           return route.fulfill({json:{model:"fixture",image:images[request.index],costUSD:.05}});
       }
@@ -76,7 +87,7 @@ async function exercise(browser,width){
     assert.equal(await find("consent").count(),0);
     assert.equal(await find("start").count(),0);
     await capture("intro");
-    const naming=await browser.newPage({viewport:{width,height:900},serviceWorkers:"block"});
+    const naming=await browser.newPage({viewport:{width,height:width===828?737:width===320?640:width===390?844:900},serviceWorkers:"block"});
     try{
       await naming.route("**/*",route=>{
         const url=new URL(route.request().url());
@@ -86,6 +97,7 @@ async function exercise(browser,width){
       await naming.getByTestId("naming-brief").waitFor({timeout:10000});
       assert.equal(await naming.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
       if(process.env.LOGO_SCREENSHOTS)await naming.screenshot({path:"/tmp/client-logo-naming-"+width+".jpg",quality:80,type:"jpeg",animations:"disabled"});
+      await checkHeader(naming,naming.getByTestId("naming-nav"));
       await naming.getByTestId("naming-mode-cultural").click();
       await naming.getByTestId("naming-language").waitFor();
       assert.equal(await naming.getByTestId("naming-start").isEnabled(),false);
@@ -105,9 +117,10 @@ async function exercise(browser,width){
     const scope={subcategory:"Bookbinding",businessModel:"Bespoke",market:"London",job:"Bind one edition",price:"",
       balance:"balanced",audience:"Publishers",channels:"Direct",character:"Thoughtful",marksRequired:false,avoid:""};
     const round={mode:"open",language:"",run:"book-review",scope,evidence:["Business — Hand-bound books"],sources:[],
-      plan:{groups:[],insight:"One sheet",crossover:"",hero:{subject:"",title:"",emphasis:"",scenario:"",art:"",palette:"clay"}},
+      plan:{groups:["The bindery"],insight:"One sheet",crossover:"",hero:{subject:"",title:"",emphasis:"",scenario:"",art:"",palette:"clay"}},
       saved:[0],ratings:{},ideas:[project.brief.name,"Fold","Margin","Leaf","Spread"].map(name=>({
-        name,say:name,meaning:"Folded paper",story:project.brief.meaning,why:"Hand binding",line:"",quote:"Bound by "+name,risk:"",
+        name,say:"FOH-lee-oh Press",meaning:"Folded paper",story:project.brief.meaning,why:"Hand binding",line:"",
+        idea:"A folded sheet becomes the start of a book.",quote:"Who bound this edition for "+name+"?",risk:"",
       }))};
     let namingReads=0;
     await page.route(origin+"/api/sessions/current/ava/naming",route=>{
@@ -123,6 +136,12 @@ async function exercise(browser,width){
     await page.getByTestId("naming-open-logo").waitFor();
     assert.equal(namingReads,1);
     assert.equal(await page.getByTestId("naming-complete").locator("h1").textContent(),project.brief.name);
+    assert.equal(await page.getByTestId("naming-export").count(),1);
+    assert.equal(((await page.locator("body").innerText()).match(/Congratulations/gi)||[]).length,1);
+    const next=await page.getByTestId("naming-open-logo").boundingBox();
+    assert.ok(next.y+next.height<=page.viewportSize().height,"Next step off screen at "+width);
+    await capture("winner");
+    await checkHeader(page,page.getByTestId("naming-nav"));
     await page.getByTestId("naming-open-logo").click();
     const name=page.locator('input[name="name"]'),use=page.locator('input[name="use"]');
     await name.waitFor({state:"attached"});
@@ -133,6 +152,7 @@ async function exercise(browser,width){
     assert.equal(await find("consent").isChecked(),false);
     assert.equal(await find("start").isEnabled(),false);
     await capture("brief");
+    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
     await page.getByTestId("client-mark-monogram").click();
     assert.equal(await find("initials").inputValue(),"FP");
     await page.getByTestId("client-mark-none").click();
@@ -141,7 +161,22 @@ async function exercise(browser,width){
     await find("consent").check();
     assert.equal(calls.length,0);
     await find("start").click();
+    try{
+      const animation=page.getByTestId("logo-fingerprint");
+      await animation.waitFor();
+      assert.ok((await page.getByTestId("logo-research").locator("h1").innerText()).includes(project.brief.name));
+      await page.getByTestId("logo-stop-research").waitFor();
+      const pause=page.getByTestId("logo-pause-motion");
+      await pause.click();
+      assert.equal(await animation.getAttribute("data-paused"),"true");
+      await pause.click();
+      await page.emulateMedia({reducedMotion:"reduce"});
+      assert.equal(await pause.isVisible(),false);
+      await capture("research");
+      await page.emulateMedia({reducedMotion:"no-preference"});
+    }finally{finishResearch();}
     await find("sketch").nth(2).waitFor();
+    assert.equal(await page.getByTestId("logo-research").count(),0);
     await find("saved").first().waitFor();
     assert.deepEqual(calls.map(c=>c.action),["research","draw","draw","draw"]);
     assert.equal(calls[0].sourceRevision,project.sourceRevision);
@@ -184,7 +219,7 @@ async function exercise(browser,width){
 
 async function run(){
   const browser=await chromium.launch({headless:true});
-  try{for(const width of [390,1360])await exercise(browser,width);}
+  try{for(const width of [390,828,1360,320])await exercise(browser,width);}
   finally{await browser.close();}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});
