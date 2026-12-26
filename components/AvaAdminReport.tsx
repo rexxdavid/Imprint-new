@@ -9,6 +9,7 @@ import { refinedBrief } from "../src/lib/ava-refinement";
 import s from "./ava-report.module.css";
 
 type Props = {
+  logoBriefEnabled?: boolean;
   sessionId:string; report: AvaReport; name: string; contact?: string; started: string; busy: boolean;
   files: { id: string; filename: string; kind: string; assetKey: string }[];
   back: () => void; download: (kind:"json"|"txt") => void; copy: () => void; remove: () => void;
@@ -21,7 +22,7 @@ const gap = (row:AvaCoverage) => ["contradiction","partial","unknown","missing"]
 const readable = (value:string) => value.replaceAll("_"," ").replace(/^./,c=>c.toUpperCase());
 const elapsed = (ms?:number) => ms==null?"Unavailable":ms<1000?ms+" ms":(ms/1000).toFixed(2)+" s";
 
-export function AvaAdminReport({sessionId,report,name,contact,started,files,busy,back,download,copy,remove}:Props) {
+export function AvaAdminReport({sessionId,logoBriefEnabled=false,report,name,contact,started,files,busy,back,download,copy,remove}:Props) {
   const [showNames,setShowNames]=useState(false);
   const [page,setPage]=useState<Page>("Brand DNA");
   const [selected,setSelected]=useState<number>();
@@ -30,6 +31,8 @@ export function AvaAdminReport({sessionId,report,name,contact,started,files,busy
   const target=useRef<HTMLElement>(null);
   const {memory:m,receipts}=report, {dna,materials}=m;
   const summary=avaSummary(m), meter=activity(receipts), readiness=briefReadiness(m);
+  const logoBriefHref=logoBriefEnabled && m.done && summary.turns>0 && sessionId
+    ? `/logo#project=${encodeURIComponent(sessionId)}` as const : undefined;
   const reach=discoveryReach(m);
   const intake=(r:AvaCoverage)=>reach.intakeNaming && r.field==="naming";
   const open=(r:AvaCoverage)=>!intake(r) && !reach.conditional.has(r.field) && gap(r);
@@ -121,8 +124,14 @@ export function AvaAdminReport({sessionId,report,name,contact,started,files,busy
     {page==="Refined Brand DNA" && m.done && <section className={s.section}>
       <h2>Naming studio</h2><p>View the client’s saved names, ratings and finalist. Only the client can start a round or confirm their choice.</p>
       <button type="button" data-testid="ava-admin-naming" className={s.line} onClick={()=>setShowNames(true)}>View naming review →</button>
-      {showNames && <NamingStudio readOnly endpoint={"/api/admin/sessions/"+encodeURIComponent(sessionId)+"/naming"} onClose={()=>setShowNames(false)}/>}
+      {showNames && <NamingStudio readOnly endpoint={"/api/admin/sessions/"+encodeURIComponent(sessionId)+"/naming"}
+        adminLogoBriefHref={logoBriefHref} onClose={()=>setShowNames(false)}/>}
       <AdminIdentityInspection sessionId={sessionId}/>
+    </section>}
+    {page==="Refined Brand DNA" && logoBriefHref && <section className={s.section}>
+      <h2>Logo Engine</h2>
+      <p>Review the interview evidence and the client’s chosen or existing name before starting a three-logo test.</p>
+      <a className={s.line} data-testid="ava-admin-logo-brief" href={logoBriefHref} target="_blank" rel="noreferrer">Open logo brief <span aria-hidden="true">↗</span></a>
     </section>}
     {page==="Refined Brand DNA" && <RefinedPanel memory={m} go={(turn,extra)=>navigate("Transcript",turn,extra)}/>}
     {page==="Brand DNA" && <div data-testid="ava-report-dna">

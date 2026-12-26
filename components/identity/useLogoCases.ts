@@ -1,5 +1,5 @@
 import {useCallback,useRef,useState} from "react";
-import type {LogoBrief} from "../../src/lib/identity-engine/logo-contract";
+import type {LogoBrief,LogoProject} from "../../src/lib/identity-engine/logo-contract";
 import {capture, initialCase, type Change, type CaseRecord} from "../../src/lib/identity-engine/logo-case";
 import {saveCase, loadCase, listCases} from "../../src/lib/identity-engine/logo-case-store";
 
@@ -46,9 +46,13 @@ export function useLogoCases(){
     pending.current=work;
     return work;
   };
-  async function begin(brief:LogoBrief,topic:string){
-    reset(initialCase(brief,topic));
-    return change({},"Brief confirmed","Admin test · research and three sketches requested");
+  async function begin(brief:LogoBrief,topic:string,project?:LogoProject){
+    const record=initialCase(brief,topic,project);
+    reset(record);
+    // Start every new archive at revision 1. Keep the import and approval
+    // together so a failed save cannot be mistaken for a confirmed test.
+    const detail=project ? "Imported from "+project.sources.join(" · ") : "Admin test";
+    return change({},"Brief confirmed",detail+" · research and three sketches requested");
   }
   return {record,change,begin,reset,reopen,reload,list,listError,saving,failure,reading,current};
 }

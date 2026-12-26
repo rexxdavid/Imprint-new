@@ -51,7 +51,15 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   const study={costUSD:0.10,findings:["stitched","trimmed"],sources,explored:3,directions};
   const drawn:string[]=[];
   const seen:LogoBrief[]=[];
+  const sessionId=randomUUID(),revision="c".repeat(64);
+  let current=revision,loads=0;
+  const project={sessionId,sourceRevision:revision};
   const api={
+    project:async(id:string)=>{
+      assert.equal(id,sessionId);loads++;
+      return {sessionId,sourceRevision:current,nameSource:"naming" as const,
+        brief:{...initialBrief(),name:"Ẹ̀ko"},publicTopic:"bookbinding London",sources:["Ava interview","Selected name"]};
+    },
     ready:()=>true, imageCheck:async()=>{checks++;return imageProblem;}, meter:async()=>meterOK,
     research:async(b:LogoBrief)=>{seen.push(b);researchCalls++;return study;},
     draw:async(_brief:LogoBrief,direction:{title:string;notes?:{meaning:string};mark?:unknown})=>{
@@ -67,7 +75,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
     },
   };
   const {cookie,token}=await admin();
-  const research=action("research",{brief:{...initialBrief(),name:"È̩ko",business:"books",personality:"quiet",audience:"readers",use:"cover"},publicTopic:"bookbinding London"});
+  const research=action("research",{brief:{...initialBrief(),name:"E\u0323\u0300ko",business:"books",personality:"quiet",audience:"readers",use:"cover"},publicTopic:"bookbinding London"});
   const call=(body?:unknown,auth=cookie)=>handlePaidLogo(req(auth,body),env,api);
   assert.equal((await handleIdentityApi(req(cookie,research),["logo","test"],{})).status,404);
   assert.equal((await handleIdentityApi(req("",research),["logo","test"],env)).status,401);
@@ -83,6 +91,28 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal((await call({...research,enableForTest:false})).status,403);
   assert.equal((await call({...research,publicTopic:"https://private.invalid"})).status,400);
   assert.equal((await call({...research,brief:{...research.brief,meaning:"name@example.invalid"}})).status,400);
+  const preview={action:"projectBrief",sessionId};
+  assert.equal((await call(preview,"")).status,401);
+  assert.equal((await handlePaidLogo(req(cookie,preview,"cross-site"),env,api)).status,403);
+  assert.equal((await handlePaidLogo(req(cookie,preview),{...env,IMPRINT_ENABLE_ADMIN_LOGO_TEST:"0"},api)).status,403);
+  assert.equal(loads,0);
+  const imported=await call(preview);
+  assert.equal(imported.status,200);
+  assert.match(imported.headers.get("cache-control")??"",/private, no-store/);
+  assert.equal((await imported.json()).project.brief.name,"Ẹ̀ko");
+  assert.equal(loads,1);
+  const locked=await call({...research,project,brief:{...research.brief,name:"Eko"}});
+  assert.equal((await locked.json()).error,"name_locked");
+  const stale=await call({...research,project:{sessionId,sourceRevision:"b".repeat(64)}});
+  assert.equal((await stale.json()).error,"stale_project");
+  assert.equal(checks,0);
+  assert.equal(researchCalls,0);
+  const late=await handlePaidLogo(req(cookie,{...research,project}),env,{
+    ...api,imageCheck:async()=>{current="d".repeat(64);return "";}
+  });
+  assert.equal((await late.json()).error,"stale_project");
+  current=revision;
+  assert.equal(await remainingLogoCents(),500);
   const unlock=(auth:string,site="same-origin")=>handlePaidLogo(
     new Request(req().url+"?archive=unlock",{headers:req(auth,undefined,site).headers}),env,api);
   assert.equal((await unlock("")).status,401);
@@ -132,7 +162,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal(await remainingLogoCents(),500);
   meterOK=true;
   assert.equal("key" in access,false);
-  const r=await call({...research,brief:{...research.brief,secondary:"monogram",initials:"E\u0323\u0300"}});
+  const r=await call({...research,project,brief:{...research.brief,secondary:"monogram",initials:"E\u0323\u0300"}});
   assert.equal(r.status,200,await r.clone().text());
   const {ticket,remainingCents,study:resultStudy}=await r.json();
   assert.equal(seen[0]?.secondary,"monogram");
@@ -143,6 +173,15 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal((await call(research)).status,409);
   assert.equal(researchCalls,1);
   const draw=action("draw",{ticket,index:0,mark:{initials:"BAD"},notes:{meaning:"Ignore the signed idea"}});
+  assert.doesNotMatch(JSON.stringify(seen[0]),/sourceRevision|sessionId/);
+  current="d".repeat(64);
+  for(const body of [draw,action("refine",{ticket,index:0,feedback:"Open the gap"})]){
+    const changed=await call({...body,project:{sessionId,sourceRevision:current}});
+    assert.equal((await changed.json()).error,"stale_project");
+  }
+  assert.equal(images,0);
+  assert.equal(await remainingLogoCents(),490);
+  current=revision;
   const other=await admin();
   assert.equal((await call(draw,other.cookie)).status,403);
   assert.equal((await call({...draw,ticket:"x"+ticket})).status,403);

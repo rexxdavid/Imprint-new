@@ -21,6 +21,17 @@ export interface LogoBrief {
   initials?: string;
 }
 
+// Keep the session reference in memory. Persist only the reviewed evidence.
+export type LogoProject = {
+  sessionId:string;
+  sourceRevision:string;
+  nameSource:"naming"|"kept";
+  brief:LogoBrief;
+  publicTopic:string;
+  sources:string[];
+};
+export type LogoProjectRef = Pick<LogoProject,"sessionId"|"sourceRevision">;
+
 export function logoInitials(name:string) {
   return (name.normalize("NFC").match(/\p{L}[\p{L}\p{M}]*/gu) ?? [])
     .slice(0,3).map(word=>word.match(/^\p{L}\p{M}*/u)?.[0] ?? "").join("");

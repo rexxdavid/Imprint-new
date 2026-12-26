@@ -46,10 +46,105 @@ function caseFiles(bytes){
   assert.equal(bytes.readUInt16LE(bytes.length-12),files.size);
   return files;
 }
+// Isolate linked projects from manual studies. Hold the free lookup open
+// so an authorised session alone cannot enable payment while it loads.
+async function linkedBrief(browser,width,failed){
+  const sessionId="6ca220c0-c517-4b0f-9597-187ec331d9a2";
+  const fields={
+    name:"Àmì",meaning:"A mark left by hand.",business:"Hand binding small editions.",
+    audience:"Artists publishing their first book.",personality:"Warm and quiet.",
+    positioning:"Every section is sewn by hand.",use:"",
+    research:"Compare the intervals between stitches.",avoid:"Open book silhouettes.",
+  };
+  const project={sessionId,sourceRevision:"b".repeat(64),nameSource:"naming",
+    brief:{...fields,preference:"open",format:"open"},publicTopic:"book binding",
+    sources:["Ava interview","Selected name"]};
+  const message="This project is unavailable for review.";
+  const page=await browser.newPage({viewport:{width,height:900},serviceWorkers:"block"});
+  page.setDefaultTimeout(12500);
+  const consent=page.getByTestId("paid-consent"),start=page.getByTestId("paid-start");
+  const calls=[],errors=[];
+  let release;
+  const waiting=new Promise(resolve=>{release=resolve});
+  page.on("pageerror",e=>errors.push(e.message));
+  try {
+    await page.route("**/*",async route=>{
+      const req=route.request(),url=new URL(req.url());
+      if(url.origin!==root)return route.abort();
+      if(req.method()==="GET"){
+        if(req.url()===root+path)return route.fulfill({json:sample});
+        if(req.url()===root+path+"?archive=unlock")return route.fulfill({json:{key:"a".repeat(64)}});
+        if(!url.pathname.startsWith("/api/"))return route.continue();
+      }
+      const body=req.method()==="POST"?req.postDataJSON():null;
+      calls.push({url:req.url(),method:req.method(),body});
+      if(req.url()===root+path&&body?.action==="research"){
+        return route.fulfill({status:409,json:{error:"stale_project",message:"This source changed. Reload the brief."}});
+      }
+      if(req.url()!==root+path||body?.action!=="projectBrief")return route.abort();
+      await waiting;
+      return failed?route.fulfill({status:404,json:{error:"not_found",message}}):route.fulfill({json:{project}});
+    });
+    const lookup=page.waitForRequest(req=>req.method()==="POST"&&req.url()===root+path);
+    await Promise.all([lookup,page.goto(root+"/logo#project="+sessionId)]);
+    assert.equal(await consent.isEnabled(),false);
+    assert.equal(await consent.isChecked(),false);
+    assert.equal(await start.isEnabled(),false);
+    release();
+    if(failed){
+      const error=page.getByTestId("project-brief-error");
+      await error.waitFor();
+      assert.ok((await error.textContent()).includes(message));
+      assert.equal(await consent.isEnabled(),false);
+      assert.equal(await page.getByTestId("project-brief").count(),0);
+    }else{
+      const banner=page.getByTestId("project-brief");
+      await banner.waitFor();
+      await page.waitForFunction(value=>document.querySelector('input[name="name"]')?.value===value,fields.name);
+      const labels=await banner.textContent();
+      for(const source of project.sources)assert.ok(labels.includes(source),source);
+      for(const [key,value] of Object.entries({...fields,publicTopic:project.publicTopic})){
+        assert.equal(await page.locator('form [name="'+key+'"]').inputValue(),value,key);
+      }
+      assert.equal(await page.locator('input[name="name"]').evaluate(input=>input.readOnly),true);
+      const use=page.locator('input[name="use"]');
+      assert.equal(await use.isEditable(),true);
+      await use.fill("Spines on short editions.");
+      await page.locator('[data-testid="paid-consent"]:enabled').waitFor({state:"attached"});
+    }
+    assert.equal(await consent.isChecked(),false);
+    assert.equal(await start.isEnabled(),false);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+    assert.deepEqual(calls,[{url:root+path,method:"POST",body:{action:"projectBrief",sessionId}}]);
+    if(!failed){
+      await consent.check();
+      await start.click();
+      const notice=page.getByTestId("paid-logo-lab").getByRole("alert").filter({hasText:/\S/}).first();
+      await notice.waitFor();
+      assert.match(await notice.textContent(),/This source changed\. Reload the brief\./);
+      assert.equal(await page.getByText(/Changes aren’t saved/).count(),0);
+      assert.equal(calls.length,2);
+      const request=calls[1].body;
+      assert.deepEqual(request.project,{sessionId,sourceRevision:project.sourceRevision});
+      assert.equal(request.brief.name,fields.name);
+      assert.equal(request.brief.use,"Spines on short editions.");
+      assert.equal(request.brief.sessionId,undefined);
+      assert.equal(request.publicTopic,project.publicTopic);
+      assert.equal(await consent.isChecked(),false);
+      assert.equal(await start.isEnabled(),false);
+    }
+    assert.deepEqual(errors,[]);
+  }finally{
+    release();
+    await page.close();
+  }
+}
 async function run(){
   const browser=await chromium.launch({headless:true});
   try {
     for(const width of [390,1360]){
+      await linkedBrief(browser,width,false);
+      await linkedBrief(browser,width,true);
       const page=await browser.newPage({viewport:{width,height:900}});
       page.setDefaultTimeout(12500);
       const find=name=>page.getByTestId("paid-"+name);

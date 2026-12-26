@@ -9,7 +9,9 @@ import { ImprintResearchStage, ResearchTransfer } from "./ImprintResearchMotion"
 import IdentityComingSoonGate from "../identity/IdentityComingSoonGate";
 import s from "./naming-studio.module.css";
 
-type Props = { endpoint:string; onClose:()=>void; initial?:NamingView;previewResult?:NamingView; token?:string; readOnly?:boolean };
+type Props = { endpoint:string; onClose:()=>void; initial?:NamingView;previewResult?:NamingView; token?:string; readOnly?:boolean;
+  adminLogoBriefHref?:`/logo#project=${string}`;
+};
 type Send = (action:NamingAction)=>void;
 const modes:NamingMode[] = ["open","cultural"];
 const words = (m:NamingMode, lang:string)=>m==="open" ? "Open brief" : lang || "Cultural brief";
@@ -482,7 +484,7 @@ const messages:Record<string,string>={
   interview_changed:"The interview changed. Close the studio and reopen it to see the current details."
 };
 
-function Studio({endpoint,onClose,initial,previewResult,token,readOnly=false}:Props) {
+function Studio({endpoint,onClose,initial,previewResult,token,readOnly=false,adminLogoBriefHref}:Props) {
   const studio=useRef<HTMLElement>(null);
   const dialog=useRef<HTMLDialogElement>(null);
   const [view,setView]=useState<NamingView|undefined>(initial);
@@ -635,6 +637,11 @@ function Studio({endpoint,onClose,initial,previewResult,token,readOnly=false}:Pr
               <h1 tabIndex={-1} lang={winner.mode==="cultural"?"yo":"en"}><mark>{winner.ideas[pick.index].name}</mark></h1>
               <p>{directArt(winner).congratulations} Here’s how it might sound the first time someone asks for it.</p>
               <blockquote>{quote(winner.ideas[pick.index].quote)}</blockquote>
+              {readOnly && adminLogoBriefHref && !token && !initial && !previewResult && !view.progress &&
+                winner.mode===pick.mode && winner.saved.includes(pick.index) && !winner.rejected?.includes(pick.index) &&
+                <p>Review this name’s story alongside the client’s Brand DNA.{" "}
+                  <a className={s.link} data-testid="naming-admin-logo-brief" href={adminLogoBriefHref} target="_blank" rel="noreferrer">Open logo brief <span aria-hidden="true">↗</span></a>
+                </p>}
               <div className={s.cluster}>
                 <button className={s.pill+" "+s.primary} onClick={()=>{setMode(pick.mode);setBrowse(true);top()}}>Review names <Icon d={right}/></button>
                 {!readOnly&&<button className={s.plain} data-testid="naming-reopen" disabled={busy} onClick={()=>void load({action:"reopen"})}>Change selection</button>}

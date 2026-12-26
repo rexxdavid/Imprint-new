@@ -106,7 +106,7 @@ function Metric({label, value, icon, selected, onClick}:{
 }
 function Empty({title,body,icon="file"}:{title:string;body:string;icon?:IconName}){return <div className="studio-empty"><div className="studio-empty-icon"><Icon name={icon}/></div><h3>{title}</h3><p>{body}</p></div>}
 
-export function AdminApp(){
+export function AdminApp({logoBriefEnabled=false}:{logoBriefEnabled?:boolean}){
   const [authed,setAuthed]=useState(false),[checking,setChecking]=useState(true),[busy,setBusy]=useState(false);
   const [key,setKey]=useState(""),[error,setError]=useState(""),[notice,setNotice]=useState("");
   const [sessions,setSessions]=useState<SessionRow[]>([]),[links,setLinks]=useState<ClientLink[]>([]);
@@ -213,6 +213,7 @@ export function AdminApp(){
         <div className="studio-table-foot">Showing {filtered.length} of {sessions.length} loaded records · Up to 200 recent interviews</div></div></section>}
       {page==="interviews"&&detail?.record.ava_consultation&&<AvaAdminReport
         key={detail.session.id} sessionId={detail.session.id} name={clientName(detail.session)}
+        logoBriefEnabled={logoBriefEnabled}
         contact={config?.clientAva ? [detail.session.name !== clientName(detail.session) ? detail.session.name : "", detail.session.email].filter(Boolean).join(" · ") : ""}
         started={dateLabel(detail.session.startedAt)}
         report={detail.record.ava_consultation} files={detail.files} busy={busy}

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ImprintMark } from "../ImprintMark";
-import type { LogoBrief, SketchConcept as Concept } from "../../src/lib/identity-engine/logo-contract";
+import type { LogoBrief, LogoProject, SketchConcept as Concept } from "../../src/lib/identity-engine/logo-contract";
 import { logoInitials } from "../../src/lib/identity-engine/logo-contract";
 import { bytes, downloadFile, casePackage, filePart, markVersions, type Study, type Choice, type CaseRecord, type Change, type SketchBook, type Sketch } from "../../src/lib/identity-engine/logo-case";
 import { useLogoCases } from "./useLogoCases";
@@ -56,16 +56,17 @@ class RequestError extends Error {
 }
 
 async function request<T>(payload?:Record<string,unknown>, signal?:AbortSignal):Promise<T> {
+  const preview=payload?.action==="projectBrief";
   let response:Response;
   try {
     response = await fetch(endpoint,{
       method:payload ? "POST" : "GET", credentials:"same-origin", cache:"no-store",
       redirect:"error", signal,
       headers:payload ? {"content-type":"application/json"} : undefined,
-      body:payload ? JSON.stringify({...payload,confirmed:true,enableForTest:true,requestId:crypto.randomUUID()}) : undefined,
+      body:payload ? JSON.stringify(preview ? payload : {...payload,confirmed:true,enableForTest:true,requestId:crypto.randomUUID()}) : undefined,
     });
   } catch {
-    throw new RequestError(payload ? "The connection dropped. The last request may have been billed. Check the remaining budget before continuing." :
+    throw new RequestError(preview ? "Couldn’t load this project. No generation was requested." : payload ? "The connection dropped. The last request may have been billed. Check the remaining budget before continuing." :
       "We couldn’t check access. Try again when the connection is stable.",0);
   }
   const data = await response.json().catch(()=>null);
@@ -266,6 +267,13 @@ export default function PaidLogoLab() {
   const [accessError,setAccessError]=useState("");
   const [brief,setBrief]=useState<LogoBrief>(blank);
   const [publicTopic,setTopic]=useState("");
+  const [projectId,setProjectId]=useState<string|null>(null);
+  const [project,setProject]=useState<LogoProject>();
+  const [projectError,setProjectError]=useState("");
+  const [refresh,setRefresh]=useState(0);
+  const linked=projectId!==null;
+  const needsProject=linked && (!project || project.sessionId!==projectId || !access?.authorized);
+  const historical=!!archive.record?.source && !project;
   const [consent,setConsent]=useState(false);
   const [result,setResult]=useState<Research|null>(null);
   const [choice,choose]=useState<Choice|null>(null);
@@ -288,7 +296,7 @@ export default function PaidLogoLab() {
   const maximum=access ? access.studyCents+3*access.sketchCents : 0;
   const minimum=access ? access.sketchCents : 0;
   const funds=!!access && access.remainingCents>=(study ? minimum : maximum);
-  const canStart=enough && funds && !checking && !busy && !archive.reading && (study?!archive.failure:!archive.saving);
+  const canStart=!needsProject && !historical && enough && funds && !checking && !busy && !archive.reading && (study?!archive.failure:!archive.saving);
   const checkAccess=useCallback(async()=>{
     if (pending.current) return;
     check.current?.abort();
@@ -309,9 +317,29 @@ export default function PaidLogoLab() {
     }
   },[]);
   useEffect(()=>{
+    // Admin opens a fresh tab. Only the project ID travels in the fragment.
+    const params=new URLSearchParams(window.location.hash.slice(1));
+    setProjectId(params.get("project"));
     void checkAccess();
     return ()=>{ check.current?.abort();stop.current=true; };
   },[checkAccess]);
+  useEffect(()=>{
+    if(project && access && !access.authorized && !study) {
+      setProject(undefined);setBrief(blank);setTopic("");setConsent(false);
+    }
+    if(projectId===null || !access?.authorized || project || study)return;
+    const controller=new AbortController();
+    setProjectError("");setConsent(false);
+    void request<{project:LogoProject}>({action:"projectBrief",sessionId:projectId},controller.signal)
+      .then(({project:loaded})=>{
+        if(controller.signal.aborted)return;
+        if(!loaded || loaded.sessionId!==projectId || !loaded.brief?.name ||
+           !/^[a-f0-9]{64}$/.test(loaded.sourceRevision) || !Array.isArray(loaded.sources))
+          throw Error("Check the approved name and reopen the project in Admin.");
+        setBrief(loaded.brief);setTopic(loaded.publicTopic);setProject(loaded);
+      }).catch(e=>{if(!controller.signal.aborted)setProjectError(messageFor(e));});
+    return ()=>controller.abort();
+  },[projectId,access?.authorized,project,refresh,study]);
   useEffect(()=>{
     if(access?.authorized)void archive.reload();
   },[access?.authorized,archive.reload]);
@@ -373,9 +401,10 @@ export default function PaidLogoLab() {
     setError("");setStopping(false);
     setStage({index:-1,message:"Researching the market and developing three logo stories…"});focus(status);
     try {
-      if(!await archive.begin(brief,topic))throw Error("Couldn’t save this brief. No paid request was sent.");
+      if(!await archive.begin(brief,topic,project))throw Error("Couldn’t save this brief. No paid request was sent.");
       if(stop.current){await archive.change({},"Stopped before research");return;}
-      const fresh=await request<Research>({action:"research",brief,publicTopic:topic});
+      const fresh=await request<Research>({action:"research",brief,publicTopic:topic,
+        ...(project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})});
       updateBudget(fresh);
       if (!Array.isArray(fresh.study?.directions) || fresh.study.directions.length>3 ||
           !Array.isArray(fresh.study.findings) || !fresh.study.sources?.length) {
@@ -406,10 +435,11 @@ export default function PaidLogoLab() {
   function reset() {
     if (pending.current) return;
     choose(null);setBook({});setResult(null);setConsent(false);setResetting(false);setError("");
+    if (historical) {setBrief(blank);setTopic("");}
     archive.reset();void archive.reload();void checkAccess();focus(top);
   }
   async function restore(id:string) {
-    if(pending.current||archive.reading||!access?.authorized)return;
+    if(linked||pending.current||archive.reading||!access?.authorized)return;
     pending.current=true;
     try{
       const saved=await archive.reopen(id);
@@ -445,7 +475,8 @@ export default function PaidLogoLab() {
   }
   function field(key:Field,label:string,placeholder:string,rows=1,optional=false) {
     const props={
-      name:key, value:brief[key], required:!optional, placeholder,
+      name:key, value:brief[key], required:!optional, readOnly:key==="name" && linked,
+      placeholder:linked ? "" : placeholder,
       maxLength:key==="name"?48:key==="research"?800:320,
       onChange:(e:{currentTarget:{value:string}})=>{
         const value=e.currentTarget.value;setBrief(old=>({...old,[key]:value,...(key==="name" && old.secondary==="monogram" &&
@@ -453,7 +484,10 @@ export default function PaidLogoLab() {
       }
     };
     return <label className={s.field}>
-      <span>{label}{optional && <small> · optional</small>}</span>
+      <span>{label}{optional && <small> · optional</small>}
+        {key==="name" && project && <small> · {project.nameSource==="naming"?"Selected in Naming":"Existing name"} · locked</small>}
+        {project && !optional && key!=="name" && !brief[key].trim() && <small> · add for this test</small>}
+      </span>
       {rows===1 ? <input type="text" {...props} pattern={optional?undefined:".*\\S.*"}/> : <textarea {...props} rows={rows}/>}
     </label>;
   }
@@ -503,15 +537,32 @@ export default function PaidLogoLab() {
           <span className={s.label}>Identity System / 01</span>
           <h1>Logo<br/><em>sketchbook</em></h1>
           <p className={s.lead}>Get three distinct logos for your brand. Each comes with its story and a sketch showing how the idea took shape. You choose which one to take forward.</p>
-          <div className={s.examples}>
+          {linked ? <div className={s.project} aria-live="polite">
+            {projectError ? <div role="alert" data-testid="project-brief-error">
+              <p>{projectError}</p>
+              <button type="button" className={s.link} onClick={()=>setRefresh(v=>v+1)}>Reload project</button>
+            </div> : project && access?.authorized ? <div data-testid="project-brief">
+              <span className={s.label}>From your project</span>
+              <h3>{project.brief.name}</h3>
+              <p>{project.sources.join(" · ")}</p>
+              <p className={s.note}>Review the brief and fill in any gaps. Edits here apply only to this logo test.</p>
+              <button type="button" className={s.link} disabled={busy||archive.saving}
+                onClick={()=>{setConsent(false);setProject(undefined);setError("");setBrief(blank);setTopic("");archive.reset();}}>
+                Reload original brief
+              </button>
+            </div> : access?.authorized && <p>Loading the project brief…</p>}
+            <a href="/admin" className={s.link} target="_blank" rel="noreferrer">Project reports ↗</a>
+          </div> : <div className={s.examples}>
+          {access?.authorized && <a className={s.link} href="/admin" target="_blank" rel="noreferrer"
+            title="Open the logo brief from a completed Ava report or naming review">Use an IMPRINT project ↗</a>}
           {access?.authorized && !busy && <FoldStudy/>}
           <button className={s.link} data-testid="paid-example" type="button" disabled={busy}
-            onClick={()=>{setBrief(example);setTopic("independent bookbinding London");setConsent(false);setError("");}}>
+            onClick={()=>{archive.reset();setBrief(example);setTopic("independent bookbinding London");setConsent(false);setError("");}}>
             Try Folio Press <span aria-hidden="true">↘</span>
           </button>
-          </div>
+          </div>}
           {accessPanel}
-          {access?.authorized && <div className={s.savedList}>
+          {access?.authorized && !linked && <div className={s.savedList}>
             {archive.listError && <p className={s.warn} role="alert">{archive.listError}</p>}
             {!!archive.list.length && <>
               <span className={s.label}>On this browser · {archive.list.length} saved</span>
@@ -523,7 +574,8 @@ export default function PaidLogoLab() {
           </div>}
         </div>
         <form className={s.form} onSubmit={start}>
-          <fieldset className={s.fields} disabled={busy}>
+          <fieldset className={s.fields} disabled={busy||needsProject||historical}>
+            {historical && <p className={s.note}>Saved project brief. For a new test, open the current project in Admin.</p>}
             <span className={s.label}>01 / The brief</span>
             <h2>The name & its story</h2>
             {field("name","Brand name","Include any accents")}
@@ -562,7 +614,7 @@ export default function PaidLogoLab() {
             <h2>What to look up</h2>
             <label className={s.field}>Public search keywords
               <input name="publicTopic" type="text" value={publicTopic} minLength={2} maxLength={85} required
-                placeholder="independent bookbinding London" onChange={e=>{setTopic(e.target.value);setConsent(false);setError("");}}/>
+                placeholder={linked?"Public category and market":"independent bookbinding London"} onChange={e=>{setTopic(e.target.value);setConsent(false);setError("");}}/>
             </label>
             <p className={s.note}>Use up to ten public keywords about the category and market. Keep contact details, URLs and confidential material out of all fields.</p>
             <div className={s.confirm}>
@@ -646,7 +698,7 @@ export default function PaidLogoLab() {
         </div>
         <div className={s.reset}>
           {resetting ? <>
-            <p>{archive.failure?"Some changes haven’t saved. Download your ZIP first.":"This closes the view. The saved study stays on this browser."} The brief stays and the budget won’t reset.</p>
+            <p>{archive.failure?"Some changes haven’t saved. Download your ZIP first.":"This closes the view. The saved study stays on this browser."} {historical?"Reopen the brief from Admin.":"The brief stays."} The budget won’t reset.</p>
             <div className={s.inline}>
               <button type="button" className={s.secondary} onClick={reset} disabled={busy||archive.saving||packing}>Clear results</button>
               <button type="button" className={s.link} onClick={()=>setResetting(false)}>Cancel</button>

@@ -1,4 +1,4 @@
-import type { LogoBrief, SketchConcept, SecondaryMark } from "./logo-contract";
+import type { LogoBrief, LogoProject, SketchConcept, SecondaryMark } from "./logo-contract";
 import { markSvg, markPng, markPdf, parseMarkArt } from "./mark-art";
 import type {LogoCrop} from "./logo-crop";
 import {renderProof} from "./logo-proof";
@@ -23,6 +23,7 @@ export type Evidence = {
 };
 export type CaseRecord = {
   schema:"imprint-logo-study/1"; id:string; revision:number; created:string; updated:string;
+  source?:Omit<LogoProject,"sessionId">;
   brief:LogoBrief; publicTopic:string; study?:Study; message?:string;
   choice:Choice|null; book:SketchBook; marks:Record<number,MarkVersion[]>;
   core?:Link; evidence:Evidence[];
@@ -31,10 +32,13 @@ export type CaseRecord = {
 export type Change = (patch:Partial<Pick<CaseRecord,"book"|"choice"|"marks"|"study"|"message"|"core"|"evidence">>,
   action:string, detail?:string)=>Promise<boolean>;
 
-export function initialCase(brief:LogoBrief,publicTopic:string):CaseRecord {
+export function initialCase(brief:LogoBrief,publicTopic:string,project?:LogoProject):CaseRecord {
+  // Keep the original evidence and the reviewed inputs, never the session ID.
+  const source=project ? {sourceRevision:project.sourceRevision,nameSource:project.nameSource,
+    brief:{...project.brief},publicTopic:project.publicTopic,sources:[...project.sources]} : undefined;
   const now=new Date().toISOString();
   return {schema:"imprint-logo-study/1",id:crypto.randomUUID(),revision:0,created:now,updated:now,
-    brief,publicTopic,choice:null,book:{},marks:{},events:[],evidence:[]};
+    ...(source?{source}:{}),brief,publicTopic,choice:null,book:{},marks:{},events:[],evidence:[]};
 }
 export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:string,detail=""):CaseRecord {
   const updated=new Date().toISOString();
@@ -115,6 +119,11 @@ const label=(c:Choice|null)=>c?"Logo "+(c.index+1)+" v"+(c.version+1):"No select
 export async function casePackage(record:CaseRecord) {
   const files:{name:string;data:string|Uint8Array}[]=[];
   const narrative=[record.brief.name,"Private logo study · Admin test",label(record.choice),
+    ...(record.source?["Project evidence",record.source.sources.join(" · "),
+      record.source.nameSource==="naming"?"Selected in Naming":"Existing name retained",
+      "Source revision "+record.source.sourceRevision,
+      "Imported brief",...Object.entries(record.source.brief).filter(([,v])=>v).map(([k,v])=>k+" — "+v),
+      "Suggested public keywords — "+record.source.publicTopic]:[]),
     "Brief",...Object.entries(record.brief).filter(([,v])=>v).map(([k,v])=>k+" — "+v),
     "Public keywords — "+record.publicTopic,"Findings",...(record.study?.findings??[])];
   const book:Record<number,object[]>={};

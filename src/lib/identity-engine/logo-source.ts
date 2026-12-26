@@ -27,6 +27,8 @@ function combine(...parts: unknown[]): string {
   return [...new Set(parts.map(clean).filter(Boolean))].join(" · ");
 }
 
+export { clean as cleanLogoText };
+
 function keptName(memory: Inputs["memory"]): string {
   if (!memory?.done) return "";
   const m = memory.materials;
@@ -42,7 +44,13 @@ function keptName(memory: Inputs["memory"]): string {
 }
 
 // One session snapshot. A reopened naming decision supersedes its identity cache.
-export function projectLogoSource(sessionId: string, { naming, identity, memory }: Inputs): LogoSource {
+export function projectLogoSource(sessionId: string, inputs: Inputs): LogoSource {
+  return resolveLogoSource(sessionId, inputs).source;
+}
+
+// Server-only provenance for the admin brief. Keep the vector source and its
+// existing fingerprint independent of the extra details and UI labels.
+export function resolveLogoSource(sessionId: string, { naming, identity, memory }: Inputs) {
   const choice = naming?.finalist;
   const round = choice && !naming?.pending && (choice.mode === "open" || choice.mode === "cultural")
     ? naming?.rounds?.[choice.mode] : undefined;
@@ -110,7 +118,7 @@ export function projectLogoSource(sessionId: string, { naming, identity, memory 
   const fingerprint = digestOf({ version: "logo-source/v1", sessionId, result,
     selection: choice ?? null, run: brief?.run, dna: ctx?.dna, nameRef: ctx?.upstream.approved_name,
     profile: intelligence?.profile, discovery: discovery?.record, research: research?.dossier });
-  return { ...result, fingerprint };
+  return { source: { ...result, fingerprint }, selected, brief, ctx, intelligence, discovery, research };
 }
 
 // The caller resolves the authenticated token and verifies consent first.
