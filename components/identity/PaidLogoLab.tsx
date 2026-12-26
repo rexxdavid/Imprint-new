@@ -12,15 +12,18 @@ import { detectCrop } from "../../src/lib/identity-engine/logo-proof";
 import type {LogoCrop} from "../../src/lib/identity-engine/logo-crop";
 import { CaseJournal } from "./CaseJournal";
 import s from "./paid-logo.module.css";
+import clientStyle from "./client-logo.module.css";
+import {ClientLogoBrief,type ClientAccess} from "./ClientLogoBrief";
+import {LogoHeader} from "./LogoIntroduction";
 
 type Access = {
   authorized:boolean; ready:boolean; message:string; model:string;
   heldCents?:number; remainingCents:number; studyCents:number; sketchCents:number;
 };
-type Research = { ticket?:string; message?:string; study:Study; remainingCents:number };
+type Research = { ticket?:string; message?:string; study:Study; remainingCents?:number };
 type Stage = { index:number; message:string };
 type Field = Exclude<keyof LogoBrief,"preference"|"format"|"secondary"|"initials">;
-type Cost = {remainingCents:number; heldCents?:number};
+type Cost = {remainingCents?:number; heldCents?:number};
 const endpoint = "/api/identity/logo/test";
 const blank:LogoBrief = {name:"",meaning:"",business:"",audience:"",personality:"",
   positioning:"",use:"",research:"",avoid:"",format:"open",preference:"open"};
@@ -55,24 +58,25 @@ class RequestError extends Error {
   constructor(message:string, readonly status:number, readonly remainingCents?:number, readonly heldCents?:number) { super(message); }
 }
 
-async function request<T>(payload?:Record<string,unknown>, signal?:AbortSignal):Promise<T> {
+async function request<T>(payload?:Record<string,unknown>, signal?:AbortSignal, client?:ClientAccess):Promise<T> {
   const preview=payload?.action==="projectBrief";
   let response:Response;
   try {
-    response = await fetch(endpoint,{
+    response = await fetch(client?"/api/identity/logo/client":endpoint,{
       method:payload ? "POST" : "GET", credentials:"same-origin", cache:"no-store",
       redirect:"error", signal,
-      headers:payload ? {"content-type":"application/json"} : undefined,
-      body:payload ? JSON.stringify(preview ? payload : {...payload,confirmed:true,enableForTest:true,requestId:crypto.randomUUID()}) : undefined,
+      headers:payload ? {"content-type":"application/json",...(client?.token?{authorization:"Bearer "+client.token}:{})} : undefined,
+      body:payload ? JSON.stringify(preview ? payload : {...payload,confirmed:true,...(client?{}:{enableForTest:true}),requestId:crypto.randomUUID()}) : undefined,
     });
   } catch {
+    if(client)throw new RequestError("The connection dropped. Check the saved sketches before starting again.",0);
     throw new RequestError(preview ? "Couldn’t load this project. No generation was requested." : payload ? "The connection dropped. The last request may have been billed. Check the remaining budget before continuing." :
       "We couldn’t check access. Try again when the connection is stable.",0);
   }
   const data = await response.json().catch(()=>null);
   if (!response.ok || !data || data.error) {
     const message = typeof data?.message === "string" && data.message ? data.message :
-      response.status === 401 ? "Sign in as an administrator, then check access again." :
+      response.status === 401 ? (client?"Reopen your interview to continue.":"Sign in as an administrator, then check access again.") :
       response.status === 429 ? "The test limit has been reached. Check your remaining budget." :
       "The service couldn’t complete this request. Check access and budget before trying again.";
     throw new RequestError(message,response.status,data?.remainingCents,data?.heldCents);
@@ -231,11 +235,11 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
         </dl>}
         <p className={s.note}>These are the planning notes. Check that the drawing makes sense with the handwriting covered.</p>
       </details>}
-      {sketch && <p className={s.note}>{sketch.model} · {cost(sketch.costUSD)} estimated from OpenAI usage</p>}
+      {price && sketch && <p className={s.note}>{sketch.model} · {cost(sketch.costUSD)} estimated from OpenAI usage</p>}
       {record && record.brief.secondary && record.brief.secondary!=="none" && sketch &&
         <LogoMark view={view} setView={setView} record={record} change={change} index={index} version={version} disabled={locked}/>}
       {!sketch ? (canDraw && !queued && !active && <button type="button" className={s.primary} data-testid="paid-draw"
-        disabled={!canPay} onClick={()=>void draw(index)}>Draw this logo · up to {price}</button>) :
+        disabled={!canPay} onClick={()=>void draw(index)}>Draw this logo{price && " · up to "+price}</button>) :
         !canDraw ? null : !refinements ? <p className={s.note}>Both refinements have been used.</p> :
         !editing ? <button type="button" className={s.secondary} data-testid="paid-refine"
           onClick={()=>setEditing(true)} disabled={!canPay}>Refine direction</button> :
@@ -249,9 +253,9 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
             <textarea rows={4} value={feedback} maxLength={300} minLength={4} required disabled={active}
               placeholder="Keep the angled join. Open up the space around it." onChange={e=>setFeedback(e.target.value)}/>
           </label>
-          <p className={s.note}>This sends the original concept and your feedback to the image model for a fresh drawing. The previous image stays here. {refinements} of 2 refinements left for this test.</p>
+          <p className={s.note}>This sends the original concept and your feedback to the image model for a fresh drawing. The previous image stays here. {refinements} of 2 refinements left.</p>
           <div className={s.inline}>
-            <button type="submit" className={s.primary} data-testid="paid-submit-refine" disabled={!canPay||feedback.trim().length<4}>Redraw · up to {price}</button>
+            <button type="submit" className={s.primary} data-testid="paid-submit-refine" disabled={!canPay||feedback.trim().length<4}>Redraw{price && " · up to "+price}</button>
             <button type="button" className={s.link} disabled={active} onClick={()=>setEditing(false)}>Cancel</button>
           </div>
         </form>}
@@ -259,21 +263,21 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
   </article>;
 }
 
-export default function PaidLogoLab() {
-  const archive=useLogoCases();
+export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;back?:()=>void;reload?:()=>void}) {
+  const archive=useLogoCases(client);
   const [packing,setPacking]=useState(false);
   const [access,setAccess]=useState<Access|null>(null);
-  const [checking,setChecking]=useState(true);
+  const [checking,setChecking]=useState(!client);
   const [accessError,setAccessError]=useState("");
-  const [brief,setBrief]=useState<LogoBrief>(blank);
-  const [publicTopic,setTopic]=useState("");
+  const [brief,setBrief]=useState<LogoBrief>(client?.project.brief??blank);
+  const [publicTopic,setTopic]=useState(client?.project.publicTopic??"");
   const [projectId,setProjectId]=useState<string|null>(null);
   const [project,setProject]=useState<LogoProject>();
   const [projectError,setProjectError]=useState("");
   const [refresh,setRefresh]=useState(0);
   const linked=projectId!==null;
   const needsProject=linked && (!project || project.sessionId!==projectId || !access?.authorized);
-  const historical=!!archive.record?.source && !project;
+  const historical=!client && !!archive.record?.source && !project;
   const [consent,setConsent]=useState(false);
   const [result,setResult]=useState<Research|null>(null);
   const [choice,choose]=useState<Choice|null>(null);
@@ -292,10 +296,10 @@ export default function PaidLogoLab() {
   const refinements=Math.max(0,2-versions.reduce((n,rows)=>n+Math.max(0,rows.length-1),0));
   const costs=study ? [study.costUSD,...versions.flat().map(v=>v.costUSD)] : [];
   const completedCost=costs.every(n=>Number.isFinite(n)&&n>=0) ? cost(costs.reduce((sum,n)=>sum+n,0)) : "unconfirmed";
-  const enough=!!access?.authorized && access.ready && !accessError;
+  const enough=client?client.ready:!!access?.authorized && access.ready && !accessError;
   const maximum=access ? access.studyCents+3*access.sketchCents : 0;
   const minimum=access ? access.sketchCents : 0;
-  const funds=!!access && access.remainingCents>=(study ? minimum : maximum);
+  const funds=!!client || !!access && access.remainingCents>=(study ? minimum : maximum);
   const canStart=!needsProject && !historical && enough && funds && !checking && !busy && !archive.reading && (study?!archive.failure:!archive.saving);
   const checkAccess=useCallback(async()=>{
     if (pending.current) return;
@@ -317,12 +321,13 @@ export default function PaidLogoLab() {
     }
   },[]);
   useEffect(()=>{
+    if(client)return ()=>{stop.current=true;};
     // Admin opens a fresh tab. Only the project ID travels in the fragment.
     const params=new URLSearchParams(window.location.hash.slice(1));
     setProjectId(params.get("project"));
     void checkAccess();
     return ()=>{ check.current?.abort();stop.current=true; };
-  },[checkAccess]);
+  },[checkAccess,client]);
   useEffect(()=>{
     if(project && access && !access.authorized && !study) {
       setProject(undefined);setBrief(blank);setTopic("");setConsent(false);
@@ -341,8 +346,8 @@ export default function PaidLogoLab() {
     return ()=>controller.abort();
   },[projectId,access?.authorized,project,refresh,study]);
   useEffect(()=>{
-    if(access?.authorized)void archive.reload();
-  },[access?.authorized,archive.reload]);
+    if(client||access?.authorized)void archive.reload();
+  },[client,access?.authorized,archive.reload]);
   useEffect(()=>{
     if (!busy && !archive.saving && !archive.failure) return;
     function leaving(e:BeforeUnloadEvent) { e.preventDefault();e.returnValue=true; }
@@ -354,7 +359,9 @@ export default function PaidLogoLab() {
     requestAnimationFrame(()=>{ref.current?.focus({preventScroll:true});ref.current?.scrollIntoView({block:"start"});});
   }
   function updateBudget(receipt:Cost) {
-    setAccess(previous=>previous ? {...previous,remainingCents:receipt.remainingCents,heldCents:receipt.heldCents??previous.heldCents} : null);
+    const remainingCents=receipt.remainingCents;
+    if(client||typeof remainingCents!=="number")return;
+    setAccess(previous=>previous ? {...previous,remainingCents,heldCents:receipt.heldCents??previous.heldCents} : null);
   }
   function report(e:unknown) {
     if (e instanceof RequestError) {
@@ -369,10 +376,10 @@ export default function PaidLogoLab() {
     if(!await archive.change({},feedback?"Refinement requested":"Drawing requested","Logo "+(index+1)+(feedback?" · "+feedback:"")))
       throw Error("The study couldn’t be saved. No drawing was requested.");
     if(stop.current)throw Error("Drawing stopped before the next request.");
-    const receipt=await request<Omit<Sketch,"at"> & Cost>({action:feedback?"refine":"draw",ticket:research.ticket,index,...(feedback?{feedback}:{})});
+    const receipt=await request<Omit<Sketch,"at"> & Cost>({action:feedback?"refine":"draw",ticket:research.ticket,index,...(feedback?{feedback}:{})},undefined,client);
     updateBudget(receipt);
     if (!/^data:image\/(?:png|jpe?g|webp);base64,[a-z0-9+/]+=*$/i.test(receipt.image)) {
-      throw new Error("The image service returned no usable drawing. Check the remaining budget before continuing.");
+      throw new Error("The image service returned no usable drawing.");
     }
     const saved:Sketch={image:receipt.image,model:receipt.model,costUSD:receipt.costUSD,at:new Date().toISOString(),feedback};
     if(archive.current.current!.brief.secondary && archive.current.current!.brief.secondary!=="none"){
@@ -401,10 +408,10 @@ export default function PaidLogoLab() {
     setError("");setStopping(false);
     setStage({index:-1,message:"Researching the market and developing three logo stories…"});focus(status);
     try {
-      if(!await archive.begin(brief,topic,project))throw Error("Couldn’t save this brief. No paid request was sent.");
+      if(!await archive.begin(brief,topic,client?.project??project))throw Error("Couldn’t save this brief. No paid request was sent.");
       if(stop.current){await archive.change({},"Stopped before research");return;}
       const fresh=await request<Research>({action:"research",brief,publicTopic:topic,
-        ...(project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})});
+        ...(client?{sourceRevision:client.project.sourceRevision}:project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})},undefined,client);
       updateBudget(fresh);
       if (!Array.isArray(fresh.study?.directions) || fresh.study.directions.length>3 ||
           !Array.isArray(fresh.study.findings) || !fresh.study.sources?.length) {
@@ -418,10 +425,10 @@ export default function PaidLogoLab() {
       let remaining=fresh.remainingCents;
       for(let i=0;i<fresh.study.directions.length;i++){
         if (stop.current) break;
-        if (remaining<minimum) throw new Error("There are insufficient funds for the next sketch. Earlier results remain available.");
+        if (!client && (remaining===undefined||remaining<minimum)) throw new Error("There are insufficient funds for the next sketch. Earlier results remain available.");
         remaining=(await sketch(fresh,i)).remainingCents;
       }
-      if(stop.current)await archive.change({},"Admin stopped generation");
+      if(stop.current)await archive.change({},"Generation stopped");
     } catch(e) { report(e);setConsent(false);void archive.change({},"Generation interrupted"); }
     finally { pending.current=false; setStage(null);setStopping(false); }
   }
@@ -435,17 +442,19 @@ export default function PaidLogoLab() {
   function reset() {
     if (pending.current) return;
     choose(null);setBook({});setResult(null);setConsent(false);setResetting(false);setError("");
+    if(client){reload?.();return;}
     if (historical) {setBrief(blank);setTopic("");}
     archive.reset();void archive.reload();void checkAccess();focus(top);
   }
   async function restore(id:string) {
-    if(linked||pending.current||archive.reading||!access?.authorized)return;
+    if(linked||pending.current||archive.reading||(!client&&!access?.authorized))return;
     pending.current=true;
     try{
       const saved=await archive.reopen(id);
       if(!saved)return;
+      if(client&&!saved.study){archive.reset();setError("This study ended before any results were saved. Your current brief is ready to review.");return;}
       setBrief(saved.brief);setTopic(saved.publicTopic);setBook(saved.book);choose(saved.choice);
-      setResult(saved.study?{study:saved.study,message:saved.message,remainingCents:access.remainingCents}:null);
+      setResult(saved.study?{study:saved.study,message:saved.message,remainingCents:access?.remainingCents}:null);
       setConsent(false);setResetting(false);
       setError(saved.study?"":"Only the brief was recovered. Starting a new test requires fresh consent.");
       focus(top);
@@ -524,13 +533,20 @@ export default function PaidLogoLab() {
     {error && <p className={s.warn} role="alert">{error} No automatic retry was made.</p>}
   </div>;
 
-  return <div className={s.lab} data-testid="paid-logo-lab">
+  if(client&&!study)return <div className={clientStyle.page} ref={top} tabIndex={-1} data-testid="client-logo">
+    <LogoHeader back={back} disabled={busy||archive.saving}/>
+    <ClientLogoBrief client={client} brief={brief} setBrief={setBrief} topic={publicTopic} setTopic={setTopic}
+      consent={consent} confirm={value=>{setConsent(value);setError("")}} canStart={canStart}
+      busy={busy} start={start} progress={progress} saved={archive.list} restore={restore}
+      warning={archive.listError||archive.failure||error} reload={reload}/>
+  </div>;
+  return <div className={s.lab+(client?" "+clientStyle.results:"")} data-testid="paid-logo-lab">
     <div className={s.wrap} tabIndex={-1} ref={top}>
-      <div className={s.top}>
-        <div className="imprint-brand-lockup"><ImprintMark decorative/><span className={s.wordmark}>IMPRINT</span></div>
+      {client?<LogoHeader back={back} disabled={busy||archive.saving||packing}/>:<div className={s.top}>
+        <div className="imprint-brand-lockup"><ImprintMark decorative/><span className={s.wordmark}>imprint.</span></div>
         <span className={s.label}>Lab 02 / Logo</span>
         <a href="/logo?mode=vector" target="_blank" rel="noopener noreferrer" className={s.link}>Vector layout tool ↗</a>
-      </div>
+      </div>}
 
       {!study ? <div className={s.split}>
         <div className={s.intro}>
@@ -647,12 +663,12 @@ export default function PaidLogoLab() {
             <button type="button" data-testid="paid-save-study" className={s.link}
               onClick={()=>saveResearch(brief.name,study,choice)}>Download stories and research ↓</button>
           </div>
-          {access?.authorized && archive.record && <div className={s.archiveBar}>
+          {(client||access?.authorized) && archive.record && <div className={s.archiveBar}>
             <div>
               {archive.failure ? <strong>Save interrupted</strong> : archive.saving ? "Saving…" :
                 <strong data-testid="paid-saved">Saved in this browser</strong>}
-              <p className={s.note}>The private ZIP contains your brief, original artwork and decision history. Keep a copy before clearing browser data or changing the admin key.</p>
-              {!result?.ticket && hasTrio && <p className={s.note}>Reopened for review. Paid drawing access stays in the original session.</p>}
+              <p className={s.note}>The private ZIP contains your brief, original artwork and decision history. Keep a copy before clearing browser data.</p>
+              {!result?.ticket && hasTrio && <p className={s.note}>Reopened for review. Further drawing is available only in the original session.</p>}
             </div>
             <button type="button" className={s.secondary} data-testid="paid-case-zip" disabled={packing||busy||archive.saving}
               onClick={()=>void exportStudy()}>{packing?"Preparing…":"Download case study ZIP ↓"}</button>
@@ -663,11 +679,11 @@ export default function PaidLogoLab() {
         {hasTrio && <section className={s.gallery} aria-label="Compare three logos">
           {study.directions.map((concept,index)=><Drawing key={index} name={brief.name} index={index}
             concept={concept} versions={book[index]??[]} active={stage?.index===index} canPay={canStart&&canDraw}
-            frame={frame} record={access?.authorized?archive.record:null} change={archive.change} locked={busy||!!archive.failure}
+            frame={frame} record={client||access?.authorized?archive.record:null} change={archive.change} locked={busy||!!archive.failure}
             choice={choice} choose={select} canDraw={canDraw} queued={!!stage && stage.index<index && !book[stage.index]}
-            refinements={refinements} price={minimum>0 ? dollars(minimum) : "unavailable"} draw={draw}/>)}
+            refinements={refinements} price={client?"":minimum>0 ? dollars(minimum) : "unavailable"} draw={draw}/>)}
         </section>}
-        {access?.authorized && archive.record && <>
+        {(client||access?.authorized) && archive.record && <>
           <CoreMark record={archive.record} change={archive.change} disabled={busy||!!archive.failure}/>
           <CaseJournal record={archive.record} change={archive.change} disabled={busy||!!archive.failure}/>
         </>}
@@ -687,20 +703,20 @@ export default function PaidLogoLab() {
               </a> : null;
             })}
           </details>
-          <div>
+          {!client&&<div>
             {accessPanel}
             <div className={s.summary}>
               <div className={s.row}><span>Research</span><strong>{cost(study.costUSD)}</strong></div>
               <div className={s.row}><span>Estimated total</span><strong>{completedCost}</strong></div>
               <p className={s.note}>Research uses the reported cost. Drawing estimates use OpenAI’s token counts at standard rates. The budget rounds each step up to the next cent and excludes pending holds.</p>
             </div>
-          </div>
+          </div>}
         </div>
         <div className={s.reset}>
           {resetting ? <>
-            <p>{archive.failure?"Some changes haven’t saved. Download your ZIP first.":"This closes the view. The saved study stays on this browser."} {historical?"Reopen the brief from Admin.":"The brief stays."} The budget won’t reset.</p>
+            <p>{archive.failure?"Some changes haven’t saved. Download your ZIP first.":"This closes the view. The saved study stays on this browser."} {historical?"Reopen the brief from Admin.":client?"You’ll return to your current project.":"The brief stays."} {!client&&"The budget won’t reset."}</p>
             <div className={s.inline}>
-              <button type="button" className={s.secondary} onClick={reset} disabled={busy||archive.saving||packing}>Clear results</button>
+              <button type="button" className={s.secondary} onClick={reset} disabled={busy||archive.saving||packing}>{client?"Close study":"Clear results"}</button>
               <button type="button" className={s.link} onClick={()=>setResetting(false)}>Cancel</button>
             </div>
           </> : <button type="button" className={s.link} disabled={busy} onClick={()=>setResetting(true)}>Return to the brief</button>}

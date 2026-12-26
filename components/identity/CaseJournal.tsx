@@ -5,7 +5,7 @@ import {fingerprint,type CaseRecord,type Change,type Evidence} from "../../src/l
 import s from "./paid-logo.module.css";
 
 const topics={
-  feedback:["Feedback","What did the client say?"],
+  feedback:["Feedback","What would you keep or change?"],
   decision:["Design decision","What was accepted, rejected or changed, and why?"],
   artwork:["Approved primary artwork","Who approved this artwork, when and why?"],
   application:["Brand application","Where was the logo used and how did it inform the design?"],
@@ -109,7 +109,7 @@ export function CaseJournal({record,change,disabled}:{record:CaseRecord;change:C
         </>}
         {artwork && <label className={s.inline}>
           <input type="checkbox" name="confirmed" data-testid="journal-confirm" required disabled={blocked}/>
-          I confirm the client approved this exact file outside the test. This entry records that decision only.
+          I confirm this exact file was approved separately. This entry records that decision only.
         </label>}
         {error && <p role="alert" className={s.warn}>{error}</p>}
         <button data-testid="journal-submit" type="submit" className={s.secondary} disabled={blocked}>Add to journal</button>

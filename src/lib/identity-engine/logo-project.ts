@@ -3,6 +3,7 @@ import { clientProjection, eligible, onlyMaterialFiles, type Identity } from "..
 import { readState } from "../ava-store";
 import type { AvaMemory } from "../ava-supervisor";
 import { sql, transaction } from "../db";
+import { sha256 } from "../http";
 import { namingInputs, type NamingState } from "../naming-state";
 import { digestOf } from "./digest";
 import type { LogoProject } from "./logo-contract";
@@ -123,18 +124,33 @@ export function projectLogoBrief(sessionId:string, records:Records):LogoProject 
   return {sessionId,sourceRevision,nameSource,brief,publicTopic,sources};
 }
 
-// Called only after admin authentication. Match Ava's eligibility rules and lock
-// order. This transaction never writes, reserves money or contacts a provider.
+// Admin lookup accepts an interview ID only after admin authentication.
 export async function loadLogoProject(sessionId:string):Promise<LogoProject> {
   ensure(typeof sessionId==="string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId),
     unavailable,"project_unavailable",404);
+  return readProject({sessionId});
+}
+
+const resume = "Open your saved interview to continue.";
+export async function loadClientLogoProject(token:string):Promise<LogoProject> {
+  ensure(token,resume,"sign_in_required",401);
+  return readProject({tokenHash:sha256(token)});
+}
+
+// The client path always resolves the credential in the locked owner query.
+// Neither a caller-supplied ID nor a second session cookie can select a project.
+async function readProject(access:{sessionId:string}|{tokenHash:string}):Promise<LogoProject> {
+  const client="tokenHash" in access;
   try {
     return await transaction(async()=>{
       const [owner] = await sql<Owner>(
         "select s.id,s.respondent_name,s.respondent_email,s.semantic_consent,s.semantic_consent_revision," +
         "l.label as link_label," + clientProjection + " from sessions s join links l on s.link_id=l.id " +
-        "where s.id=$1 and s.phase='status' and l.repeat_of_session_id is null " +
-        "and not exists(select 1 from answers where session_id=s.id) for update of s",[sessionId]);
+        (client ? "where s.resume_token_hash=$1 " : "where s.id=$1 ") +
+        "and s.phase='status' and l.repeat_of_session_id is null " +
+        "and not exists(select 1 from answers where session_id=s.id) for update of s",
+        [client ? access.tokenHash : access.sessionId]);
+      if(client)ensure(owner,resume,"sign_in_required",401);
       ensure(owner && eligible(owner) && await onlyMaterialFiles(owner.id),unavailable,"project_unavailable",404);
       const [interview] = await sql<Interview>(readState+" for update",[owner.id]);
       ensure(interview,"Finish the interview before loading this brief.","brief_unavailable",409);

@@ -1,7 +1,6 @@
 // Flag-gated Identity HTTP handlers. Disabled systems return 404 so live
-// Ava and Naming routes stay unchanged. Customer sketch generation remains
-// closed. The separate admin-only logo trial requires an explicit per-run
-// grant, an active client key and a durable test reservation.
+// Ava and Naming routes stay unchanged. Client and admin logo requests have
+// separate authentication and explicit grants, with a single spend ledger.
 
 import { adminSessionValid, openAdminSession } from "../auth";
 import { sql, transaction } from "../db";
@@ -9,7 +8,7 @@ import { assertSameOrigin, clientToken, json, readCookie, readJson, sha256 } fro
 import { emptyApprovalLedger, recordAdminException, recordCustomerApproval } from "./approvals";
 import { approveRegisteredAsset } from "./asset-registry";
 import { IdentityDisabledError, identitySystemEnabled, requireIdentitySystem } from "./flag";
-import { handlePaidLogo } from "./logo-test-api";
+import { handleClientLogo, handlePaidLogo } from "./logo-test-api";
 import { handleLogoRequest } from "./logo-api";
 import { liveSketchGenerationAuthorised } from "./sketchbook-adapter";
 import { persistPhase6Records } from "./phase6-persist";
@@ -97,6 +96,7 @@ export async function handleIdentityApi(
     }
     const live = liveSketchGenerationAuthorised(envOf(env));
     const key = path.join("/");
+    if (key === "logo/client") return await handleClientLogo(request,env);
     if (key === "logo/test") return await handlePaidLogo(request,env);
     if (key === "logo") return await handleLogoRequest(request);
 
