@@ -85,3 +85,40 @@ export async function renderProof(source:string,mark:{art:MarkArt;ink:string},cr
     canvas.toBlob(blob=>blob ? resolve(blob) : reject(new Error("proof_png_unavailable")),"image/png");
   });
 }
+
+// Optical evidence, not a quality verdict. Only sample the selected artwork,
+// never the handwritten notes, surrounding page or the supplementary symbol.
+export async function wordmarkOptics(source:string,saved?:LogoCrop|null){
+  const {image,width,height}=await sheet(source);
+  const crop=saved===undefined?await detectCrop(source):saved;
+  if(!crop || ![crop.x,crop.y,crop.width,crop.height].every(Number.isFinite) ||
+    crop.width<12||crop.height<8||crop.x<0||crop.y<0||crop.x+crop.width>width||crop.y+crop.height>height)return;
+  const scale=Math.min(1,512/Math.max(crop.width,crop.height));
+  const w=Math.round(crop.width*scale),h=Math.round(crop.height*scale);
+  if(w<10||h<7)return;
+  const {ctx}=surface(w,h);
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,w,h);
+  ctx.drawImage(image,crop.x,crop.y,crop.width,crop.height,0,0,w,h);
+  const px=ctx.getImageData(0,0,w,h).data;
+  const luma=new Float32Array(w*h);
+  let ink=0;
+  for(let i=0;i<luma.length;i++){
+    luma[i]=(px[4*i]+2*px[4*i+1]+px[4*i+2])/4;
+    if(luma[i]<140)ink++;
+  }
+  const density=ink/(w*h);
+  if(density<.025||density>.9)return;
+  // Histogram dispersion of edge orientations. A proxy for varied contours,
+  // not a claim that individual glyphs, curves or letter spacing were identified.
+  const bins=Array(12).fill(0) as number[];
+  let count=0;
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+    const i=y*w+x;
+    const dx=luma[i+1]-luma[i-1],dy=luma[i+w]-luma[i-w];
+    if(dx*dx+dy*dy<4096)continue;
+    bins[(Math.round(12*Math.atan2(dy,dx)/Math.PI)+12)%12]++;count++;
+  }
+  if(count<18)return;
+  const entropy=bins.reduce((sum,n)=>n?sum-(n/count)*Math.log(n/count):sum,0);
+  return {sampled:true,ink:density,aspect:crop.width/crop.height,roundness:entropy/Math.log(12)};
+}

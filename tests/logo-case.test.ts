@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { capture, casePackage, corePackage, initialCase, markVersions, sameChoice, tileSvg,
-  type CaseRecord, type Link, type Study, type TypePreference } from "../src/lib/identity-engine/logo-case";
+  type CaseRecord, type Link, type Study, type TypePreference, type PalettePreference, type ReviewPreference } from "../src/lib/identity-engine/logo-case";
 import { markSvg } from "../src/lib/identity-engine/mark-art";
 
 const at="2026-12-25T12:00:00.000Z";
@@ -111,6 +111,72 @@ test("the case export names the selected type and explains its role as a study p
   assert.equal(prior.typography,undefined);
   assert.deepEqual(prior.events.at(-2).typography,typePick);
   assert.doesNotMatch(reset.get("case-study.txt")!.toString(),/Typography preference ·/);
+});
+
+const palette:PalettePreference={logo:choice,typeAt:at,at:"2026-12-25T12:02:00.000Z",
+  id:"stitch",title:"Thread and paper",rationale:"Use one bright accent on the stitched seam.",contrast:21,
+  roles:[{role:"Ground",name:"Paper",hex:"#FFFFFF",proportion:70},
+    {role:"Text",name:"Ink",hex:"#000000",proportion:25},
+    {role:"Accent",name:"Thread",hex:"#aB2211",proportion:5}]};
+const review:ReviewPreference={logo:choice,typeAt:at,paletteAt:palette.at,at:"2026-12-25T12:03:00.000Z"};
+function studyReview(){
+  const {selected}=fixture();
+  const paired=capture({...selected,clientStudy:true},{typography:{...typePick,bodyWeight:500,
+    optics:{sampled:true,aspect:2.3,ink:0.21,roundness:0.3}}},"Type");
+  const coloured=capture(paired,{palette},"Colour");
+  return {paired,coloured,reviewed:capture(coloured,{review},"Reviewed")};
+}
+
+test("a palette belongs to one pairing and the review pins all three selections",async()=>{
+  const {paired,coloured,reviewed}=studyReview();
+  assert.throws(()=>capture(fixture().selected,{palette},"Missing typography"),/type pairing/);
+  for(const mismatch of [{logo:{...choice,version:0}},{typeAt:"older"}]){
+    assert.throws(()=>capture(paired,{palette:{...palette,...mismatch}},"Wrong pair"),/type pairing/);
+    await assert.rejects(casePackage({...reviewed,palette:{...palette,...mismatch}}),/type pairing/);
+  }
+  assert.throws(()=>capture(paired,{review},"No palette"),/together/);
+  for(const mismatch of [{logo:{...choice,version:0}},{typeAt:"older"},{paletteAt:"older"}]){
+    assert.throws(()=>capture(coloured,{review:{...review,...mismatch}},"Wrong review"),/together/);
+    await assert.rejects(casePackage({...reviewed,review:{...review,...mismatch}}),/together/);
+  }
+  const next=capture(reviewed,{core:undefined},"Unrelated update");
+  assert.deepEqual(next.review,review);
+  assert.notEqual(next.events.at(-1)?.palette?.roles,palette.roles);
+  assert.notEqual(next.events.at(-1)?.typography?.optics,paired.typography?.optics);
+  for(const patch of [{choice:{...choice,version:0}},{choice:null},{typography:undefined},
+    {typography:{...typePick,display:"Fraunces"}},{palette:undefined},{palette:{...palette,id:"other"}}]){
+    const changed=capture(reviewed,patch,"Changed selection");
+    assert.equal(changed.review,undefined);
+    if(!patch.palette)assert.equal(changed.palette,undefined);
+    assert.deepEqual(changed.events.at(-2)?.review,review);
+    assert.deepEqual(changed.events.at(-2)?.palette,palette);
+    assert.equal(changed.events.at(-1)?.review,undefined);
+  }
+  const files=await unpack(reviewed);
+  const archive=JSON.parse(files.get("process.json")!.toString());
+  assert.deepEqual(archive.review,review);
+  assert.deepEqual(archive.palette,palette);
+  assert.equal(archive.typography.optics.aspect,2.3);
+  const text=files.get("case-study.txt")!.toString();
+  for(const item of [palette.title,palette.rationale,"Thread #aB2211 · 5%","Instrument Sans (500)",
+    review.paletteAt,review.at,"Study only. No production approval."])assert.ok(text.includes(item));
+});
+
+test("style cues stay local to the archived project and protected preferences cannot be replaced",()=>{
+  const {selected}=fixture();
+  for(const lock of ["keep","refine"] as const){
+    const styleEvidence={typeLock:lock,colourLock:lock,typeSignals:["serif"],colourSignals:["teal"],research:["linen"]};
+    const project={brief:selected.brief,publicTopic:"",sourceRevision:"a".repeat(64),
+      nameSource:"kept" as const,sources:["Ava interview"],styleEvidence};
+    const imported=initialCase(selected.brief,"",project);
+    assert.deepEqual(imported.source?.styleEvidence,styleEvidence);
+    assert.equal("styleEvidence" in imported.brief,false);
+    styleEvidence.typeSignals.push("bold");
+    assert.deepEqual(imported.source?.styleEvidence?.typeSignals,["serif"]);
+    const current={...selected,source:imported.source,clientStudy:true as const};
+    assert.throws(()=>capture(current,{typography:typePick},"Overwrite"),/typography is protected/);
+    assert.throws(()=>capture({...current,typography:typePick},{palette},"Overwrite"),/colours are protected/);
+  }
 });
 
 test("Core elements pins the exact approved vector and requires a separate decision to include a repeat",async()=>{

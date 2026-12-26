@@ -8,6 +8,7 @@ import { accentFor, HeroArt, CelebrationScene } from "./NamingArt";
 import { ImprintResearchStage, ResearchTransfer } from "./ImprintResearchMotion";
 import { ImprintMark } from "../ImprintMark";
 import IdentityComingSoonGate from "../identity/IdentityComingSoonGate";
+import SectionTransition, {useSectionOpening} from "../identity/SectionTransition";
 import s from "./naming-studio.module.css";
 
 type Props = { endpoint:string; onClose:()=>void; initial?:NamingView;startingView?:NamingView;previewResult?:NamingView; token?:string; readOnly?:boolean;
@@ -658,6 +659,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   const briefing=generation&&!active&&!researching&&!complete;
   const firstBrief=briefing&&!!view&&!Object.keys(view.rounds).length&&!view.history?.length;
   const close=()=>{current.current?.abort();onClose()};
+  const opening=useSectionOpening("naming",firstBrief&&!!onLogo&&!initial&&!previewResult&&!readOnly&&!view?.issue&&!error);
   const chosen=pending!==null&&active?active.ideas[pending]:null;
   return <section ref={studio} style={{"--art":art} as CSSProperties} aria-label="IMPRINT naming"
     data-testid="naming-studio" data-standalone={ownHeader||undefined} className={s.studio}>
@@ -673,6 +675,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
         <Icon d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/><span>Export<span className={s.wideText}> review</span></span>
       </button>}
     </nav>
+    {opening.pending?opening.show&&<SectionTransition to="naming" onComplete={()=>{opening.complete();top()}}/>:
     <div className={s.wrap+(briefing?" "+s.briefWrap:complete?" "+s.winnerWrap:"")}>
       {!!error&&<div className={s.error} role="alert">{error}<button className={s.link} disabled={busy} onClick={()=>void load()}>Refresh</button></div>}
       {readOnly&&!!view?.costs?.length&&<section className={s.costs} data-testid="naming-costs">
@@ -765,8 +768,8 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
             </>:
                 <p className={s.blank}>{readOnly?"Names will appear here when the client completes a naming round.":"Naming is unavailable right now. Your interview is saved."}</p>}
           </>}
-      {!complete&&<div data-testid="naming-journey" className={s.foot+" "+s.little}>{initial?"Preview · Export your review before leaving.":readOnly?"Studio review · Read only":onLogo?"Discovery · Refined Brand DNA · Naming · Finalist · Logo · Typography and colour · Coming soon":"Discovery · Refined Brand DNA · Naming · Finalist · Logo, typography and colour · Coming soon"}</div>}
-    </div>
+      {!complete&&<div data-testid="naming-journey" className={s.foot+" "+s.little}>{initial?"Preview · Export your review before leaving.":readOnly?"Studio review · Read only":onLogo?"Discovery · Refined Brand DNA · Naming · Finalist · Logo · Typography · Colour · Identity review":"Discovery · Refined Brand DNA · Naming · Finalist · Logo, typography and colour · Coming soon"}</div>}
+    </div>}
     <dialog ref={dialog} className={s.dialog} aria-labelledby="naming-confirm-title" onClose={()=>setPending(null)}>
       {chosen&&<>
         <h2 id="naming-confirm-title">Choose {chosen.name}?</h2>

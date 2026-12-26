@@ -25,11 +25,16 @@ export function useLogoCases(client?:ClientArchive){
     current.current=next;setRecord(next);setSaving(false);setFailure("");
     pending.current=Promise.resolve(true);
   }
-  async function reopen(id:string) {
+  async function reopen(id:string,project?:Omit<LogoProject,"sessionId">) {
     setReading(true);
     try {
       const data=await loadCase(id,client);
       if(data.schema!=="imprint-logo-study/1")throw Error("Unknown study format.");
+      // Upgrade pre-research studies only from their own authenticated project revision.
+      if(client && data.clientStudy && data.source && project?.styleEvidence &&
+        data.source.sourceRevision===project.sourceRevision){
+        data.source={...data.source,styleEvidence:structuredClone(project.styleEvidence)};
+      }
       reset(data);setListError("");return data;
     }catch(e){setListError(why(e));return null;}
     finally{setReading(false);}

@@ -17,7 +17,7 @@ import clientStyle from "./client-logo.module.css";
 import {ClientLogoBrief,type ClientAccess} from "./ClientLogoBrief";
 import {LogoHeader,NextArrow} from "./LogoIntroduction";
 import LogoTypeTransition from "./LogoTypeTransition";
-import ClientTypography from "./ClientTypography";
+import StudyJourney from "./StudyJourney";
 
 type Access = {
   authorized:boolean; ready:boolean; message:string; model:string;
@@ -466,7 +466,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     if(linked||pending.current||archive.reading||(!client&&!access?.authorized))return;
     pending.current=true;
     try{
-      const saved=await archive.reopen(id);
+      const saved=await archive.reopen(id,client?.project);
       if(!saved)return;
       if(client&&!saved.study){archive.reset();setError("This study ended before any results were saved. Your current brief is ready to review.");return;}
       setBrief(saved.brief);setTopic(saved.publicTopic);setBook(saved.book);choose(saved.choice);
@@ -569,11 +569,11 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
 
   if(client && screen!=="logos" && choice && archive.record && study){
     return <div className={clientStyle.page} data-testid="client-logo">
-      <LogoHeader back={returnToLogos} toLogos disabled={archive.saving}/>
       {screen==="transition"
-        ?<LogoTypeTransition name={brief.name} onComplete={()=>setScreen("type")}/>
-        :<ClientTypography record={archive.record} choice={choice} change={archive.change}
-          saving={archive.saving} failure={archive.failure} />}
+        ?<><LogoHeader back={returnToLogos} toLogos disabled={archive.saving}/>
+          <LogoTypeTransition name={brief.name} onComplete={()=>setScreen("type")}/></>
+        :<StudyJourney record={archive.record} choice={choice} change={archive.change}
+          project={client.project} back={returnToLogos} saving={archive.saving} failure={archive.failure} />}
     </div>;
   }
   if(client&&!study)return <div className={clientStyle.page} ref={top} tabIndex={-1} data-testid="client-logo">
