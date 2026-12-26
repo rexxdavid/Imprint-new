@@ -80,11 +80,11 @@ function MarkEditor({base,save}:{base?:MarkVersion;save:(art:MarkArt,ink:string,
   </form>;
 }
 
-export function LogoMark({record,change,index,version,disabled}:{
+export function LogoMark({record,change,index,version,disabled,view,setView}:{
+  view:number|null;setView:(next:number|null)=>void;
   record:CaseRecord;change:Change;index:number;version:number;disabled:boolean;
 }) {
   const history=record.marks[index]??[];
-  const [view,setView]=useState<number|null>(null);
   const [edit,setEdit]=useState(false);
   const [rules,setRules]=useState("");
   const [error,setError]=useState("");

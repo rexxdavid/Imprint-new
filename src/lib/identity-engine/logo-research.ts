@@ -126,18 +126,19 @@ const designer = base + " " + [
   "Read the name, its meaning and letterforms, the positioning, audience, product, ritual, cultural context, references, intended use and exclusions together.",
   "Extract 2–4 findings from at least two different sites. For each, copy 2–8 consecutive words from ONE supplied title or description as cue. State a specific design implication. Identify gaps honestly. A search title cannot establish a visual trend.",
   "Start each logo from a different concrete observation. For example a peculiar feature of the name, something the business does differently, or an experience its audience will recognise. Choose the angles that fit this brief. Respect the requested format throughout.",
-  "Each needs a different silhouette and a different way of making meaning. Changing the layout, font, weight or colour of the same device is insufficient. Avoid default initials, stock icons, badges and generic metaphors. If a competitor could use the exact form with its name substituted, make it more specific.",
+  "Give each a distinct silhouette and way of making meaning. A new layout, font, weight or colour alone is insufficient. Avoid stock icons, default initials, generic slashes, detached ornaments and grafted metaphors. Make all three, including the third, recognisable without explanation at small size. Replace hidden or interchangeable details with a clear, brand-specific feature.",
   "Give each a short evocative title. In idea, tell the owner the story in two short, plain sentences (under 50 words). Start with a true detail from their brief. Explain exactly how it became a visible part of this logo, such as a cut, joint, stroke, counter or interval. Avoid slogans and invented brand history.",
   "In rationale, explain in one sentence why that particular choice would matter to this audience or work on the stated surface. Build on the research without quoting it. Use source for the number of a relevant cited finding’s source. Keep numbers, citations and production instructions out of the story.",
   "In construction, give a letterer precise black-ink instructions under 55 words. Describe proportions, overall silhouette, the identifying gesture and where it sits. Keep the exact name legible in the developed design when the format includes it.",
-  "For every logo write four distinct short handwritten notes, 2–8 words each, specific to that drawing. origin names the starting observation. revision explains a weaker variation or what to change. meaning links a visible feature to its significance. test suggests a small-scale or real-use check. Never claim it has passed. Omit source numbers and private details.",
-  'Return {"findings":[{"source":1,"cue":"exact phrase","implication":"design inference"}],"concepts":[{"title":"short title","source":1,"idea":"the story behind this logo","rationale":"why it fits","construction":"drawing instructions","notes":{"origin":"...","revision":"...","meaning":"...","test":"..."}}]}. Use integer source IDs and exactly three objects in concepts.',
+  "For each process give three concrete drawing instructions under 16 words each. In source, draw one visible detail grounded in the name, evidence or physical object. In extraction, zoom in and trace its exact edge, direction, count or spacing. In application, scale and transfer that same geometry into a named part of the primary logo. For typography alone, start with the actual letters and isolate a stroke or gap. Keep counts, angles and spacing consistent throughout.",
+  "For the case study write distinct notes in ordinary language, 2–8 words each. origin states a visible fact. revision describes the physical change made. meaning says where to spot it and why. test is an optional off-sheet question about the intended use only. Omit citations and private details. Never invent criticism, rejections, crossed-out logos or test results. No tests or failure claims on the drawing.",
+  'Return {"findings":[{"source":1,"cue":"exact phrase","implication":"design inference"}],"concepts":[{"title":"short title","source":1,"idea":"the story behind this logo","rationale":"why it fits","construction":"drawing instructions","process":{"source":"draw","extraction":"trace","application":"transfer"},"notes":{"origin":"...","revision":"...","meaning":"...","test":"..."}}]}. Use integer citation IDs and exactly three objects in concepts.',
 ].join(" ");
 
 function designInstructions(brand:LogoBrief) {
   if(!brand.secondary || brand.secondary==="none")return designer;
   return designer+" "+[
-    "For each of the three concepts design one distinct secondary mark alongside the primary logo. Keep the full name as the primary. Include the shared design gesture in the main construction and at least one sketch note.",
+    "Design a distinct secondary mark for each full-name primary. Identify the shared gesture in the primary construction. Check every claimed count, direction and proportion against the actual editable paths. Match the story, process and notes to that geometry.",
     brand.secondary==="surprise"
       ? "Choose a monogram or independent symbol for each direction based on its story."
       : "Use the secondary kind requested in brand.secondary for every concept.",
@@ -216,7 +217,7 @@ function parseDraft(value: unknown, sources: Source[], brand:LogoBrief) {
         directions.push({
           source, title:text(v.title,100,creative,2), idea:text(v.idea,550,creative,12),
           rationale:text(v.rationale,450,creative,12), construction:text(v.construction,560,creative,24),
-          notes:notesFor(v.notes), mark:parseCompanion(v.mark,brand,seen),
+          process:processFor(v.process), notes:notesFor(v.notes), mark:parseCompanion(v.mark,brand,seen),
         });
       } catch(err) {
         if (!(err instanceof StudyError)) throw err;
@@ -224,6 +225,26 @@ function parseDraft(value: unknown, sources: Source[], brand:LogoBrief) {
     }
   }
   return {findings,directions};
+}
+
+// Use only a complete drawing plan. Older studies and malformed plans can
+// still be drawn from the idea and construction in the same image request.
+function processFor(value:unknown):SketchConcept["process"] {
+  if(value===undefined)return;
+  try {
+    const v=object(value,creative);
+    const instruction=(raw:unknown)=>{
+      const copy=text(raw,160,creative,5);
+      check(/\p{L}/u.test(copy) && copy.split(" ").length<=24,creative);
+      return copy;
+    };
+    const plan={source:instruction(v.source),extraction:instruction(v.extraction),application:instruction(v.application)};
+    check(new Set(Object.values(plan).map(norm)).size===3,creative);
+    return plan;
+  } catch(error) {
+    if(error instanceof StudyError)return undefined;
+    throw error;
+  }
 }
 
 function notesFor(value:unknown):SketchNotes | undefined {
@@ -234,7 +255,8 @@ function notesFor(value:unknown):SketchNotes | undefined {
       check(norm(copy).length>=3 && /\p{L}/u.test(copy) && copy.split(" ").length<=10,creative);
       return copy;
     };
-    const notes={origin:line(v.origin),revision:line(v.revision),meaning:line(v.meaning),test:line(v.test)};
+    const notes={origin:line(v.origin),revision:line(v.revision),meaning:line(v.meaning),
+      test:v.test===undefined || v.test===""?"":line(v.test)};
     check(new Set(Object.values(notes).map(norm)).size===4,creative);
     return notes;
   } catch(error) {
@@ -246,8 +268,7 @@ function notesFor(value:unknown):SketchNotes | undefined {
 // This checks structure and exact repetition only. The owner evaluates
 // the visual differences and chooses a direction after seeing the drawings.
 export function isLogoTrio(directions:SketchConcept[]) {
-  // Missing margin copy is recoverable within the same image request.
-  // Untrusted or malformed copy has already been removed by parseDraft.
+  // The case notes are optional. Invalid copy was removed by parseDraft.
   return directions.length===3 && directions.every(d=>d.notes===undefined || !!notesFor(d.notes)) &&
     (["title","idea","construction"] as const).every(key=>
       new Set(directions.map(d=>norm(d[key]))).size===3);
