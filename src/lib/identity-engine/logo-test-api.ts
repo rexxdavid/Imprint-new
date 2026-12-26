@@ -8,7 +8,7 @@ import { approvedClientRuntime, avaProviderKey } from "../ava-runtime";
 import { json, readCookie, safeEqual, sha256 } from "../http";
 import { identitySystemEnabled } from "./flag";
 import { ensure, LogoError, object, readDesignBrief } from "./logo-engine";
-import { checkLogoImageRoute, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch } from "./logo-image";
+import { checkLogoImageRoute, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch, validSketchBrief } from "./logo-image";
 import { haltLogoTest, remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "./logo-meter";
 import { logoPublicTopic, researchLogo, StudyError, type LogoStudy } from "./logo-research";
 import type { LogoBrief } from "./logo-contract";
@@ -138,6 +138,8 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
       const feedback=action==="refine" && typeof body.feedback==="string" ? body.feedback.trim() : "";
       ensure(action!=="refine" || (feedback.length>=4 && feedback.length<=300),"Describe one change in 4–300 characters.");
       checkPublicText(feedback);
+      ensure(validSketchBrief(ticket.brief,ticket.directions[id],feedback),
+        "The drawing instructions are too long or contain private text. No drawing was requested or reserved.","invalid_sketch_brief");
       execute=async()=>{
         const sketch=await api.draw(ticket.brief,ticket.directions[id],feedback);
         return {costUSD:sketch.costUSD,result:sketch};

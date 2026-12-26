@@ -135,6 +135,20 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal((await (await call()).json()).heldCents,61);
   assert.equal(researchCalls,1);
   assert.equal(images,4);
+  const large="書".repeat(300);
+  const longStudy=await handlePaidLogo(req(cookie,{...research,requestId:randomUUID(),
+    brief:{...research.brief,meaning:large,business:large,personality:large,positioning:large,avoid:large,audience:large,use:large,research:large}
+  }),env,{...api,research:async()=>({costUSD:0.02,findings:[],sources:[],explored:12,directions:[
+    {...concept,idea:large,construction:large+large,rationale:large+large},concept,
+  ]})});
+  assert.equal(longStudy.status,200);
+  const longTicket=(await longStudy.json()).ticket;
+  const priorBalance=await remainingLogoCents();
+  const tooLong=await call(action("refine",{ticket:longTicket,index:0,feedback:large}));
+  assert.equal((await tooLong.json()).error,"invalid_sketch_brief");
+  assert.equal(await remainingLogoCents(),priorBalance);
+  assert.equal(await unsettledLogoCents(),61);
+  assert.equal(images,4);
   await logoutAdmin(token);
   assert.equal((await call(research)).status,401);
   assert.equal(noNetwork.mock.callCount(),0);

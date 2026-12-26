@@ -148,6 +148,22 @@ function artDirection(b: LogoBrief, c: Concept, feedback: string) {
   ].filter(Boolean).join("\n");
 }
 
+function validatedPrompt(brief:LogoBrief,concept:Concept,feedback:string,key:string) {
+  const prompt = artDirection(brief,concept,feedback);
+  requireValid(Buffer.byteLength(prompt)<=maxPromptBytes && (!key || !prompt.includes(key)) &&
+    !/\bsk-(?:or-v1|proj)-[\w-]+/i.test(prompt),"invalid_sketch_brief");
+  return prompt;
+}
+
+// Validate the exact UTF-8 request before consuming the one-time draw slot.
+// The transport repeats this check with the current credential at dispatch.
+export function validSketchBrief(brief:LogoBrief,concept:Concept,feedback:string) {
+  try {
+    validatedPrompt(brief,concept,feedback,directImageKey());
+    return true;
+  } catch { return false; }
+}
+
 async function readReply(response: Response): Promise<ImageReply> {
   const provider = response.headers.get("x-provider-name");
   if (!response.ok || response.redirected || !response.body || (provider && provider.toLowerCase() !== "openai")
@@ -218,9 +234,7 @@ export async function renderLogoSketch(brief:LogoBrief, concept:Concept, feedbac
   Promise<{image:string;model:string;costUSD:number}> {
   const key=directImageKey();
   requireValid(key,"sketch_provider_disabled");
-  const prompt = artDirection(brief,concept,feedback);
-  requireValid(Buffer.byteLength(prompt)<=maxPromptBytes && !prompt.includes(key) &&
-    !/\bsk-(?:or-v1|proj)-[\w-]+/i.test(prompt),"invalid_sketch_brief");
+  const prompt=validatedPrompt(brief,concept,feedback,key);
   const signal = AbortSignal.timeout(98_000);
   let reply: ImageReply;
   try {
