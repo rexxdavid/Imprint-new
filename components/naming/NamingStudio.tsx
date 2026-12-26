@@ -12,6 +12,7 @@ import s from "./naming-studio.module.css";
 
 type Props = { endpoint:string; onClose:()=>void; initial?:NamingView;startingView?:NamingView;previewResult?:NamingView; token?:string; readOnly?:boolean;
   onLogo?:()=>void;
+  standalone?:boolean;
   adminLogoBriefHref?:`/logo#project=${string}`;
 };
 type Send = (action:NamingAction)=>void;
@@ -523,7 +524,7 @@ const messages:Record<string,string>={
   interview_changed:"The interview changed. Close the studio and reopen it to see the current details."
 };
 
-function Studio({endpoint,onClose,initial,startingView,previewResult,token,readOnly=false,adminLogoBriefHref,onLogo}:Props) {
+function Studio({endpoint,onClose,initial,startingView,previewResult,token,readOnly=false,adminLogoBriefHref,onLogo,standalone}:Props) {
   const studio=useRef<HTMLElement>(null);
   const dialog=useRef<HTMLDialogElement>(null);
   const [view,setView]=useState<NamingView|undefined>(initial??startingView);
@@ -640,7 +641,12 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   useEffect(()=>{ if(pending!==null) dialog.current?.showModal(); else dialog.current?.close(); },[pending]);
   const pick=view?.finalist;
   const winner=pick&&view?.rounds[pick.mode];
-  const complete=pick&&winner&&!browse;
+  const finalist=pick&&winner?.ideas[pick.index];
+  const complete=pick&&winner&&finalist&&!browse;
+  const ownHeader=standalone||!!initial;
+  const summary=finalist?.idea?.trim()||finalist?.meaning?.trim()||finalist?.why?.trim();
+  const origin=finalist?.origin?.trim()||finalist?.story?.trim();
+  const nameLength=Array.from(finalist?.name.normalize("NFC")??"").length;
   const old=view?.history?.[historyIndex];
   const active=complete?winner:old??view?.rounds[mode];
   const art=active?accentFor(active):"#22241e";
@@ -654,16 +660,20 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   const close=()=>{current.current?.abort();onClose()};
   const chosen=pending!==null&&active?active.ideas[pending]:null;
   return <section ref={studio} style={{"--art":art} as CSSProperties} aria-label="IMPRINT naming"
-    data-testid="naming-studio" className={s.studio}>
+    data-testid="naming-studio" data-standalone={ownHeader||undefined} className={s.studio}>
     <ResearchTransfer research={researching} run={transferRun} paused={paused} step={view?.progress?.step}/>
-    <div className={s.wrap+(briefing?" "+s.briefWrap:"")}>
-      {briefing&&initial&&<div className={"imprint-brand-lockup "+s.previewBrand}><ImprintMark decorative/><span className="wordmark">imprint.</span></div>}
-      <div className={s.nav}>
-        <button className={s.back} data-testid="naming-close" onClick={close}><Icon d={left}/>{readOnly?"Close review":"Back to Brand DNA"}</button>
-        <div className={s.cluster}>
-          {view&&Object.keys(view.rounds).length>0&&<button data-testid="naming-export" className={s.link} onClick={()=>download(view,readOnly)}>Export review</button>}
-        </div>
-      </div>
+    <nav className={s.nav} data-testid="naming-nav" aria-label="Naming">
+      {ownHeader&&<div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>}
+      <button type="button" className={s.back} data-testid="naming-close" onClick={close}
+        aria-label={readOnly?"Close review":"Back to Brand DNA"}>
+        <Icon d={left}/>{readOnly?"Close review":<span><span className={s.wideText}>Back to </span>Brand DNA</span>}
+      </button>
+      {view&&Object.keys(view.rounds).length>0&&<button type="button" data-testid="naming-export"
+        className={s.export} aria-label="Export review" onClick={()=>download(view,readOnly)}>
+        <Icon d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/><span>Export<span className={s.wideText}> review</span></span>
+      </button>}
+    </nav>
+    <div className={s.wrap+(briefing?" "+s.briefWrap:complete?" "+s.winnerWrap:"")}>
       {!!error&&<div className={s.error} role="alert">{error}<button className={s.link} disabled={busy} onClick={()=>void load()}>Refresh</button></div>}
       {readOnly&&!!view?.costs?.length&&<section className={s.costs} data-testid="naming-costs">
         <h3>Naming research · Reported costs in USD</h3>
@@ -675,31 +685,39 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
       {!view?busy&&<p role="status" className={s.blank}>Opening your naming studio…</p>:
         complete?<section className={s.finished} data-testid="naming-complete">
           <div className={s.finish}>
-            <div>
-              <div className={s.label}><span className={s.tickMark}><Icon d={tick}/></span> Congratulations!</div>
-              <h1 tabIndex={-1} lang={winner.mode==="cultural"?"yo":"en"}><mark>{winner.ideas[pick.index].name}</mark></h1>
-              <p>{directArt(winner).congratulations} Here’s how it might sound the first time someone asks for it.</p>
-              <blockquote>{quote(winner.ideas[pick.index].quote)}</blockquote>
+            <div className={s.seal}><CelebrationScene name={finalist.name}/></div>
+            <div className={s.verdict}>
+              <div className={s.success}><span><Icon d={tick}/></span> Congratulations!</div>
+              <h1 tabIndex={-1} lang={winner.mode==="cultural"?"yo":undefined} dir="auto"
+                style={{"--name-scale":Math.min(19,155/Math.min(14,Math.max(1,nameLength)))+"cqi"} as CSSProperties}>{finalist.name}</h1>
+              {finalist.say&&finalist.say.trim()!==finalist.name.trim()&&<div className={s.pronunciation}>
+                <span>Pronounced</span> <bdi>{finalist.say}</bdi>
+              </div>}
+              {summary&&<p>{summary}</p>}
               {readOnly && adminLogoBriefHref && !token && !initial && !previewResult && !view.progress &&
                 winner.mode===pick.mode && winner.saved.includes(pick.index) && !winner.rejected?.includes(pick.index) &&
-                <p>Review this name’s story alongside the client’s Brand DNA.{" "}
-                  <a className={s.link} data-testid="naming-admin-logo-brief" href={adminLogoBriefHref} target="_blank" rel="noreferrer">Open logo brief <span aria-hidden="true">↗</span></a>
-                </p>}
-              <div className={s.cluster}>
-                <button className={s.pill+" "+s.primary} onClick={()=>{setMode(pick.mode);setBrowse(true);top()}}>Review names <Icon d={right}/></button>
-                {!readOnly&&<button className={s.plain} data-testid="naming-reopen" disabled={busy} onClick={()=>void load({action:"reopen"})}>Change selection</button>}
-                <button className={s.link} data-testid="naming-export" onClick={()=>download(view,readOnly)}>Export review</button>
-              </div>
+                <p><a className={s.link} data-testid="naming-admin-logo-brief" href={adminLogoBriefHref} target="_blank" rel="noreferrer">Open logo brief <span aria-hidden="true">↗</span></a></p>}
             </div>
-            <CelebrationScene round={winner} name={winner.ideas[pick.index].name}/>
+            <IdentityComingSoonGate token={token} readOnly={readOnly} actionClass={s.nextLogo}
+              onLogo={initial||previewResult?undefined:onLogo} fallback={<div className={s.row+" "+s.coming}>
+                {["Logo","Typography","Colour"].map(label=><div key={label}><h2>{label}</h2><p>Coming soon</p></div>)}
+              </div>} />
+            <div className={s.follow}>
+              <button type="button" onClick={()=>{setMode(pick.mode);setBrowse(true);top()}}>Review names</button>
+              {!readOnly&&<button type="button" data-testid="naming-reopen" disabled={busy} onClick={()=>void load({action:"reopen"})}>Change selection</button>}
+            </div>
           </div>
-          <IdentityComingSoonGate token={token} readOnly={readOnly} onLogo={initial||previewResult?undefined:onLogo} fallback={<div className={s.row+" "+s.coming}>
-            {["Logo","Typography","Colour"].map(label=><div key={label}><h2>{label}</h2><p>Coming soon</p></div>)}
-          </div>} />
-          <p className={s.little}>Check spelling, trademarks and availability before launch.</p>
-          <div className={s.cluster}>
-            <button className={s.pill+" "+s.primary} onClick={close}>Done</button>
+          <div className={s.context}>
+            {origin&&origin!==summary&&<div>
+              <h2 className={s.over}>Behind the name</h2>
+              <p>{origin}</p>
+            </div>}
+            {finalist.quote?.trim()&&<div>
+              <h2 className={s.over}>In conversation</h2>
+              <blockquote>{quote(finalist.quote)}</blockquote>
+            </div>}
           </div>
+          <p className={s.beforeLaunch}>Check spelling, trademarks and availability before launch.</p>
         </section>:researching?
           <><ImprintResearchStage shared step={view.progress?.step??0} total={view.progress?.total??6} paused={paused}/>
             <p className={s.little} style={{textAlign:"center"}}>{previewResult?"Preview · Simulated research, no charges.":"This can take a few minutes. You can leave this page and return to the same interview."}</p>
@@ -747,7 +765,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
             </>:
                 <p className={s.blank}>{readOnly?"Names will appear here when the client completes a naming round.":"Naming is unavailable right now. Your interview is saved."}</p>}
           </>}
-      <div data-testid="naming-journey" className={s.foot+" "+s.little}>{initial?"Preview · Export your review before leaving.":readOnly?"Studio review · Read only":onLogo?"Discovery · Refined Brand DNA · Naming · Finalist · Logo · Typography and colour · Coming soon":"Discovery · Refined Brand DNA · Naming · Finalist · Logo, typography and colour · Coming soon"}</div>
+      {!complete&&<div data-testid="naming-journey" className={s.foot+" "+s.little}>{initial?"Preview · Export your review before leaving.":readOnly?"Studio review · Read only":onLogo?"Discovery · Refined Brand DNA · Naming · Finalist · Logo · Typography and colour · Coming soon":"Discovery · Refined Brand DNA · Naming · Finalist · Logo, typography and colour · Coming soon"}</div>}
     </div>
     <dialog ref={dialog} className={s.dialog} aria-labelledby="naming-confirm-title" onClose={()=>setPending(null)}>
       {chosen&&<>

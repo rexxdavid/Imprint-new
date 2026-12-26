@@ -37,6 +37,8 @@
 .lab .top, .lab .bar, .lab .actions, .lab .line, .lab .group { display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; }
 .lab .top, .lab .bar, .lab .line { justify-content: space-between; }
 .lab .top { border-bottom: 1px solid var(--line); min-height: 82px; padding: 12px 0; }
+.lab[data-standalone=true] .top { position: sticky; top: 0; z-index: 40; background: var(--paper); }
+.lab[data-standalone=true] :is(input,textarea,select,button,summary,a) { scroll-margin-block-start: 105px; }
 .lab .bar { border-block: 1px solid var(--line); padding-block: 7px; }
 .lab .actions { margin-top: 20px; }
 .lab .wordmark { font: 850 29px/1 system-ui,sans-serif; letter-spacing: -.09em; }

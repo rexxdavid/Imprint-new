@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { researchStage } from "../../src/lib/naming-progress";
 import styles from "./naming-art.module.css";
 
@@ -25,8 +25,8 @@ function ImprintPrint() {
   </svg>;
 }
 
-export function ImprintFingerprint({paused=false}:{paused?:boolean}) {
-  return <div className={styles.finger} data-paused={paused||undefined} aria-hidden="true">
+export function ImprintFingerprint({paused=false,testId}:{paused?:boolean;testId?:string}) {
+  return <div className={styles.finger} data-testid={testId} data-paused={paused||undefined} aria-hidden="true">
     <ImprintPrint/>
     <span className={styles.stamp}>i.</span>
   </div>;
@@ -99,18 +99,31 @@ export function ResearchTransfer({research,run,paused,step}:{
   </div>;
 }
 
-export function ImprintResearchStage({
-  step, total=6, caption, paused=false, shared=false,
-}:{step:number; total?:number; caption?:string; paused?:boolean; shared?:boolean}) {
-  const stage = researchStage(step);
-  return <section className={styles.stage} data-testid="naming-research">
-    {shared?<div aria-hidden="true" className={styles.slot} data-print-slot=""/>:<ImprintFingerprint paused={paused}/>}
-    <div className={styles.caption}>{caption ?? "Research · "+stage.label+" / "+String(total).padStart(2,"0")}</div>
+type ResearchProps =
+  | {step:number; total?:number; caption?:string; paused?:boolean; shared?:boolean}
+  | {context:string; caption:string; title:string; detail:string; children?:ReactNode};
+
+// Naming supplies real worker checkpoints. A single research request only
+// supplies its subject and actions, so it never displays invented progress.
+export function ImprintResearchStage(props:ResearchProps) {
+  const [paused,setPaused]=useState(false);
+  const stage="step" in props
+    ? {...researchStage(props.step),context:"naming",total:props.total??6,shared:props.shared,paused:props.paused}
+    : {...props,index:-1,total:0,shared:false,paused,label:""};
+  return <section className={styles.stage} data-testid={stage.context+"-research"}
+    data-indeterminate={stage.total===0||undefined}>
+    {stage.shared?<div aria-hidden="true" className={styles.slot} data-print-slot=""/>:
+      <ImprintFingerprint paused={stage.paused} testId={stage.context+"-fingerprint"}/>}
+    <div className={styles.caption}>{props.caption ?? "Research · "+stage.label+" / "+String(stage.total).padStart(2,"0")}</div>
     <h1 tabIndex={-1}>{stage.title}</h1>
     <p role="status" aria-live="polite">{stage.detail}</p>
-    <div className={styles.steps} aria-hidden="true">
-      {Array.from({length:total},(_,i)=><i key={i} className={i===stage.index?styles.active:i<stage.index?styles.done:undefined}/>)}
-    </div>
+    {"step" in props?<div className={styles.steps} aria-hidden="true">
+      {Array.from({length:stage.total},(_,i)=><i key={i} className={i===stage.index?styles.active:i<stage.index?styles.done:undefined}/>)}
+    </div>:<div className={styles.researchControls}>
+      <button type="button" className={styles.motionControl} data-testid={stage.context+"-pause-motion"}
+        onClick={()=>setPaused(value=>!value)}>{paused?"Resume motion":"Pause motion"}</button>
+      {props.children}
+    </div>}
   </section>;
 }
 

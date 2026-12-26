@@ -170,7 +170,7 @@ html:has(.interview-shell){scroll-behavior:auto;overflow-anchor:none}
 @media(prefers-reduced-motion:reduce){.client-welcome *,.client-assets *{animation:none!important;transition:none!important}}
 
 /* V193 — focus interview. Only the question/history region scrolls at ordinary viewport heights. */
-.client-header.focus-header{position:relative;min-height:0;height:52px;padding:6px clamp(12px,3vw,28px);box-shadow:none}
+.client-header.focus-header{min-height:0;height:52px;padding:6px clamp(12px,3vw,28px);box-shadow:none}
 .focus-header .imprint-brand-lockup{gap:7px}.focus-header .imprint-brand-lockup .imprint-mark{width:28px;height:28px;font-size:14px}.focus-header .wordmark{font-size:28px}
 .focus-header>div:first-child>.tag,.focus-header .client-header-right>.tag{display:none}
 .interview-shell.focus-interview{height:calc(100vh - 52px);height:calc(100dvh - 52px);padding:8px clamp(10px,3vw,24px) max(8px,env(safe-area-inset-bottom));max-width:880px;display:flex;flex-direction:column;min-width:0}

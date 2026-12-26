@@ -9,11 +9,13 @@ export default function IdentityComingSoonGate({
   token,
   readOnly,
   onLogo,
+  actionClass,
 }: {
   fallback: ReactNode;
   token?: string;
   readOnly?: boolean;
   onLogo?:()=>void;
+  actionClass:string;
 }) {
   const [view, setView] = useState<CustomerWorkspaceView | null>(null);
   useEffect(() => {
@@ -33,12 +35,10 @@ export default function IdentityComingSoonGate({
   if (!view) return <>{fallback}</>;
   if(onLogo&&!readOnly&&!view.logo.present&&!view.approvals.logo_direction&&!view.approvals.identity_system&&
     !view.typography.present&&!view.colour.present){
-    return <div style={{display:"flex",justifyContent:"center",marginBlock:24}}>
-      <button type="button" data-testid="naming-open-logo" onClick={onLogo}
-        style={{border:"none",background:"var(--accent)",color:"var(--ink)",borderRadius:50,padding:"16px 26px",fontSize:16}}>
-        Continue to your logo <span aria-hidden="true">→</span>
-      </button>
-    </div>;
+    return <button type="button" data-testid="naming-open-logo" className={actionClass} onClick={onLogo}>
+      Continue to your logo
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg>
+    </button>;
   }
   return <IdentityWorkspace view={view} token={token} onView={setView} />;
 }

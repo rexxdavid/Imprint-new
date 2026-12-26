@@ -9,6 +9,8 @@ export type Study = {
   directions:SketchConcept[]; costUSD:number;
 };
 export type Choice = {index:number;version:number};
+// An exploratory pairing for one sketch, separate from production approvals.
+export type TypePreference = {logo:Choice; display:string; weight:number; body:string; at:string; rationale:string};
 export type Sketch = {image:string; model:string; costUSD:number; feedback?:string; at:string;
   // Undefined means an older sheet which may already contain a hand-drawn
   // companion. A null crop is a new study with no safe pairing yet.
@@ -27,10 +29,10 @@ export type CaseRecord = {
   clientStudy?:true;
   brief:LogoBrief; publicTopic:string; study?:Study; message?:string;
   choice:Choice|null; book:SketchBook; marks:Record<number,MarkVersion[]>;
-  core?:Link; evidence:Evidence[];
-  events:{at:string;action:string;detail:string;choice:Choice|null;core?:Link}[];
+  core?:Link; typography?:TypePreference; evidence:Evidence[];
+  events:{at:string;action:string;detail:string;choice:Choice|null;core?:Link;typography?:TypePreference}[];
 };
-export type Change = (patch:Partial<Pick<CaseRecord,"book"|"choice"|"marks"|"study"|"message"|"core"|"evidence">>,
+export type Change = (patch:Partial<Pick<CaseRecord,"book"|"choice"|"marks"|"study"|"message"|"core"|"typography"|"evidence">>,
   action:string, detail?:string)=>Promise<boolean>;
 
 export function initialCase(brief:LogoBrief,publicTopic:string,project?:Omit<LogoProject,"sessionId">):CaseRecord {
@@ -50,7 +52,12 @@ export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:st
     delete next.core;
   }
   if (next.core && !next.marks[next.core.index]?.[next.core.mark]) throw Error("Missing mark artwork.");
-  next.events=[...current.events,{at:updated,action,detail,choice:next.choice,core:next.core}];
+  if(next.typography && !sameChoice(next.choice,next.typography.logo)){
+    if(patch.typography)throw Error("Choose typography for the selected sketch.");
+    delete next.typography;
+  }
+  next.events=[...current.events,{at:updated,action,detail,choice:next.choice,core:next.core,
+    ...(next.typography?{typography:{...next.typography,logo:{...next.typography.logo}}}:{})}];
   return next;
 }
 export function sameChoice(a:Choice|null|undefined,b:Choice|null|undefined) {
@@ -157,6 +164,13 @@ export async function casePackage(record:CaseRecord) {
     }
     for(const [v,mark] of (record.marks[i]??[]).entries())files.push({
       name:"marks/logo-"+(i+1)+"-v"+(v+1)+".svg",data:markSvg(mark.art,mark.ink)});
+  }
+  if(record.typography){
+    const {logo,display,weight,body,rationale}=record.typography;
+    if(!sameChoice(record.choice,logo)||!record.book[logo.index]?.[logo.version])
+      throw Error("Choose typography for the selected sketch.");
+    narrative.push("","Typography preference · "+label(logo),"Study only. No production approval.",
+      "Display — "+display+" ("+weight+")","Body — "+body,rationale);
   }
   narrative.push("","Sources",...(record.study?.sources??[]).map((s,i)=>(i+1)+". "+s.title+" — "+s.url),
     "","Process",...record.events.map(e=>[e.at,label(e.choice),e.action,e.detail].filter(Boolean).join(" · ")));

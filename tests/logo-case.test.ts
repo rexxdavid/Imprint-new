@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { capture, casePackage, corePackage, initialCase, markVersions, sameChoice, tileSvg,
-  type CaseRecord, type Link, type Study } from "../src/lib/identity-engine/logo-case";
+  type CaseRecord, type Link, type Study, type TypePreference } from "../src/lib/identity-engine/logo-case";
 import { markSvg } from "../src/lib/identity-engine/mark-art";
 
 const at="2026-12-25T12:00:00.000Z";
@@ -72,6 +72,45 @@ test("a mark belongs to one saved direction and sketch version, and changing eit
     assert.equal(capture(next,{choice},"Reselect").core,undefined);
   }
   assert.deepEqual(linked.core,link);
+});
+
+const typePick:TypePreference={logo:choice,display:"Playfair Display",weight:700,body:"Instrument Sans",at,
+  rationale:"Fine strokes recall the stitched seam."};
+
+test("a type preference belongs to one sketch version and preserves its history independently of the mark",async()=>{
+  const {saved,selected,linked}=fixture();
+  assert.throws(()=>capture(saved,{typography:typePick},"Prefer type"),/selected sketch/);
+  const paired=capture(linked,{typography:typePick},"Prefer type");
+  assert.deepEqual(await corePackage(paired),await corePackage(linked));
+  assert.deepEqual(capture(paired,{choice:{...choice},core:undefined},"Release mark").typography,typePick);
+  for(const replacement of [{index:2,version:0},{index:1,version:0},null]){
+    if(replacement)assert.throws(()=>capture(selected,{typography:{...typePick,logo:replacement}},"Mismatch"),/selected sketch/);
+    const changed=capture(paired,{choice:replacement},"Change choice");
+    assert.equal(changed.typography,undefined);
+    assert.deepEqual(changed.events[3].typography,typePick);
+    assert.equal(changed.events[4].typography,undefined);
+    assert.equal(capture(changed,{choice},"Reselect").typography,undefined);
+  }
+  const second=capture(paired,{typography:{...typePick,display:"Fraunces"}},"New pairing");
+  assert.equal(second.typography?.display,"Fraunces");
+  assert.deepEqual(second.events[3].typography,typePick);
+  assert.equal(capture(second,{typography:undefined},"Clear pairing").typography,undefined);
+});
+
+test("the case export names the selected type and explains its role as a study preference",async()=>{
+  const {selected}=fixture();
+  const paired=capture({...selected,clientStudy:true},{typography:typePick},"Type preference saved");
+  const files=await unpack(paired);
+  assert.deepEqual(JSON.parse(files.get("process.json")!.toString()).typography,typePick);
+  const story=files.get("case-study.txt")!.toString();
+  for(const text of ["Typography preference · Logo 2 v2","Study only. No production approval.",
+    "Playfair Display (700)","Instrument Sans",typePick.rationale])assert.ok(story.includes(text));
+  await assert.rejects(casePackage({...paired,choice:null}),/selected sketch/);
+  const reset=await unpack(capture(paired,{choice:null},"Cleared"));
+  const prior=JSON.parse(reset.get("process.json")!.toString());
+  assert.equal(prior.typography,undefined);
+  assert.deepEqual(prior.events.at(-2).typography,typePick);
+  assert.doesNotMatch(reset.get("case-study.txt")!.toString(),/Typography preference ·/);
 });
 
 test("Core elements pins the exact approved vector and requires a separate decision to include a repeat",async()=>{

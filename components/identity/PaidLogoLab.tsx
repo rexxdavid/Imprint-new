@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ImprintMark } from "../ImprintMark";
+import { ImprintResearchStage } from "../naming/ImprintResearchMotion";
 import type { LogoBrief, LogoProject, SketchConcept as Concept } from "../../src/lib/identity-engine/logo-contract";
 import { logoInitials } from "../../src/lib/identity-engine/logo-contract";
 import { bytes, downloadFile, casePackage, filePart, markVersions, type Study, type Choice, type CaseRecord, type Change, type SketchBook, type Sketch } from "../../src/lib/identity-engine/logo-case";
@@ -14,14 +15,16 @@ import { CaseJournal } from "./CaseJournal";
 import s from "./paid-logo.module.css";
 import clientStyle from "./client-logo.module.css";
 import {ClientLogoBrief,type ClientAccess} from "./ClientLogoBrief";
-import {LogoHeader} from "./LogoIntroduction";
+import {LogoHeader,NextArrow} from "./LogoIntroduction";
+import LogoTypeTransition from "./LogoTypeTransition";
+import ClientTypography from "./ClientTypography";
 
 type Access = {
   authorized:boolean; ready:boolean; message:string; model:string;
   heldCents?:number; remainingCents:number; studyCents:number; sketchCents:number;
 };
 type Research = { ticket?:string; message?:string; study:Study; remainingCents?:number };
-type Stage = { index:number; message:string };
+type Stage = { index:number; message:string } | { index:-1; phase:"research" };
 type Field = Exclude<keyof LogoBrief,"preference"|"format"|"secondary"|"initials">;
 type Cost = {remainingCents?:number; heldCents?:number};
 const endpoint = "/api/identity/logo/test";
@@ -146,7 +149,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
   choice:Choice|null; choose:(choice:Choice|null)=>void;
   draw:(index:number,feedback?:string)=>Promise<boolean>;
 }) {
-  const [chosen,setChosen]=useState<number|null>(()=>!canDraw && choice?.index===index?choice.version:null);
+  const [chosen,setChosen]=useState<number|null>(()=>choice?.index===index?choice.version:null);
   const [editing,setEditing]=useState(false);
   const [feedback,setFeedback]=useState("");
   const [failed,setFailed]=useState(false);
@@ -211,7 +214,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
       </div>
       {sketch && <div className={s.row}>
         <button type="button" data-testid="paid-choose" className={s.choose}
-          aria-pressed={selected} aria-label={"Choose "+concept.title+", version "+(version+1)}
+          disabled={record?.clientStudy&&locked} aria-pressed={selected} aria-label={"Choose "+concept.title+", version "+(version+1)}
           onClick={()=>choose(selected?null:{index,version})}>
           {selected?"✓ Selected":"Choose this logo"}
         </button>
@@ -281,6 +284,16 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const [consent,setConsent]=useState(false);
   const [result,setResult]=useState<Research|null>(null);
   const [choice,choose]=useState<Choice|null>(null);
+  const [screen,setScreen]=useState<"logos"|"transition"|"type">("logos");
+  const [selecting,setSelecting]=useState(false);
+  function showTypography() {
+    window.scrollTo(0,0);
+    setScreen(window.matchMedia("(prefers-reduced-motion: reduce)").matches?"type":"transition");
+  }
+  function returnToLogos(){
+    setScreen("logos");
+    focus(top);
+  }
   const [book,setBook]=useState<SketchBook>({});
   const [stage,setStage]=useState<Stage|null>(null);
   const [stopping,setStopping]=useState(false);
@@ -289,6 +302,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const pending=useRef(false),stop=useRef(false),check=useRef<AbortController|null>(null);
   const status=useRef<HTMLDivElement>(null),top=useRef<HTMLDivElement>(null);
   const busy=stage!==null;
+  const researching=stage!==null && "phase" in stage && stage.phase==="research";
   const study=result?.study;
   const versions=Object.values(book);
   const hasTrio=study?.directions.length===3 && (!!result?.ticket || !result?.message);
@@ -406,10 +420,11 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     }
     pending.current=true;stop.current=false;
     setError("");setStopping(false);
-    setStage({index:-1,message:"Researching the market and developing three logo stories…"});focus(status);
+    setStage({index:-1,message:"Saving the logo brief…"});
     try {
       if(!await archive.begin(brief,topic,client?.project??project))throw Error("Couldn’t save this brief. No paid request was sent.");
       if(stop.current){await archive.change({},"Stopped before research");return;}
+      setStage({index:-1,phase:"research"});focus(status);
       const fresh=await request<Research>({action:"research",brief,publicTopic:topic,
         ...(client?{sourceRevision:client.project.sourceRevision}:project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})},undefined,client);
       updateBudget(fresh);
@@ -417,6 +432,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
           !Array.isArray(fresh.study.findings) || !fresh.study.sources?.length) {
         throw new Error("The research was incomplete. No drawings were requested.");
       }
+      setStage({index:-1,message:"Saving the research…"});
       setResult(fresh);
       focus(status);
       if(!await archive.change({study:fresh.study,marks:markVersions(fresh.study),message:fresh.message},
@@ -477,10 +493,22 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     void archive.change({book:next},"Pairing crop changed",
       "Logo "+(index+1)+" · v"+(version+1)+" · "+JSON.stringify({previous,crop}));
   }
-  function select(next:Choice|null){
-    choose(next);
-    void archive.change({choice:next},next?"Logo selected":"Selection cleared",
-      next?study!.directions[next.index].title+" · v"+(next.version+1):"");
+  async function select(next:Choice|null){
+    if(client && (busy||selecting||archive.saving||archive.failure||!archive.record))return;
+    const detail=next?study!.directions[next.index].title+" · v"+(next.version+1):"";
+    if(!client){
+      choose(next);
+      void archive.change({choice:next},next?"Logo selected":"Selection cleared",detail);
+      return;
+    }
+    setSelecting(true);
+    try {
+      // The study owns the choice. Do not advance on an interrupted or conflicting save.
+      const saved=await archive.change({choice:next},next?"Logo selected":"Selection cleared",detail);
+      choose(next);
+      if(!saved){focus(status);return;}
+      if(next)showTypography();
+    } finally {setSelecting(false);}
   }
   function field(key:Field,label:string,placeholder:string,rows=1,optional=false) {
     const props={
@@ -519,27 +547,41 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       <button className={s.link} data-testid="paid-check" type="button" onClick={()=>void checkAccess()} disabled={busy||checking}>Check access</button>
     </div>
   </div>;
+  const stopButton=<button type="button" className={s.link} disabled={stopping}
+    data-testid={researching?"logo-stop-research":undefined} onClick={()=>{stop.current=true;setStopping(true);}}>
+    {stopping?"Stopping after this request…":"Stop after this request"}
+  </button>;
   const progress=<div className={s.status} tabIndex={-1} ref={status}>
-    <div role="status" aria-live="polite">
-      {stage && <div className={s.activity}>
+    {researching?<ImprintResearchStage context="logo" caption="Logo research"
+      title={"Exploring ideas for "+brief.name}
+      detail="We’re looking at your market and the story behind your name to develop three distinct logo ideas.">
+      {stopButton}
+    </ImprintResearchStage>:<div role="status" aria-live="polite">
+      {stage && "message" in stage && <div className={s.activity}>
         <p><span className={s.pulse}/>{stage.message}</p>
-        {(stage.index===-1 || study && stage.index<study.directions.length-1 && !book[stage.index]) &&
-          <button type="button" className={s.link} disabled={stopping} onClick={()=>{stop.current=true;setStopping(true);}}>
-            {stopping?"Stopping after this request…":"Stop after this request"}
-          </button>}
+        {(stage.index===-1 || study && stage.index<study.directions.length-1 && !book[stage.index]) && stopButton}
       </div>}
-    </div>
+    </div>}
     {client&&archive.listError&&<p role="alert" className={s.warn}>{archive.listError}</p>}
     {archive.failure && <p role="alert" className={s.warn}>Changes aren’t saved. {archive.failure} {study?"Download the ZIP before leaving.":""}</p>}
     {error && <p className={s.warn} role="alert">{error} No automatic retry was made.</p>}
   </div>;
 
+  if(client && screen!=="logos" && choice && archive.record && study){
+    return <div className={clientStyle.page} data-testid="client-logo">
+      <LogoHeader back={returnToLogos} toLogos disabled={archive.saving}/>
+      {screen==="transition"
+        ?<LogoTypeTransition name={brief.name} onComplete={()=>setScreen("type")}/>
+        :<ClientTypography record={archive.record} choice={choice} change={archive.change}
+          saving={archive.saving} failure={archive.failure} />}
+    </div>;
+  }
   if(client&&!study)return <div className={clientStyle.page} ref={top} tabIndex={-1} data-testid="client-logo">
     <LogoHeader back={back} disabled={busy||archive.saving}/>
-    <ClientLogoBrief client={client} brief={brief} setBrief={setBrief} topic={publicTopic} setTopic={setTopic}
+    {researching?progress:<ClientLogoBrief client={client} brief={brief} setBrief={setBrief} topic={publicTopic} setTopic={setTopic}
       consent={consent} confirm={value=>{setConsent(value);setError("")}} canStart={canStart}
       busy={busy} start={start} progress={progress} saved={archive.list} restore={restore}
-      warning={archive.listError||archive.failure||error} reload={reload}/>
+      warning={archive.listError||archive.failure||error} reload={reload}/>}
   </div>;
   return <div className={s.lab+(client?" "+clientStyle.results:"")} data-testid="paid-logo-lab">
     <div className={s.wrap} tabIndex={-1} ref={top}>
@@ -549,7 +591,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
         <a href="/logo?mode=vector" target="_blank" rel="noopener noreferrer" className={s.link}>Vector layout tool ↗</a>
       </div>}
 
-      {!study ? <div className={s.split}>
+      {researching?progress:!study ? <div className={s.split}>
         <div className={s.intro}>
           <span className={s.label}>Identity System / 01</span>
           <h1>Logo<br/><em>sketchbook</em></h1>
@@ -664,6 +706,9 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
             <button type="button" data-testid="paid-save-study" className={s.link}
               onClick={()=>saveResearch(brief.name,study,choice)}>Download stories and research ↓</button>
           </div>
+          {client&&choice&&archive.record&&!archive.failure&&<button type="button" className={s.primary}
+            disabled={busy||selecting||archive.saving||packing} data-testid="continue-typography"
+            onClick={showTypography}>Continue to typography <NextArrow/></button>}
           {(client||access?.authorized) && archive.record && <div className={s.archiveBar}>
             <div>
               {archive.failure ? <strong>Save interrupted</strong> : archive.saving ? "Saving…" :
@@ -679,8 +724,8 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
         {!hasTrio && <p role="alert" className={s.warn}>{result?.message || "A full set of three logos was unavailable. No image requests were sent."}</p>}
         {hasTrio && <section className={s.gallery} aria-label="Compare three logos">
           {study.directions.map((concept,index)=><Drawing key={index} name={brief.name} index={index}
-            concept={concept} versions={book[index]??[]} active={stage?.index===index} canPay={canStart&&canDraw}
-            frame={frame} record={client||access?.authorized?archive.record:null} change={archive.change} locked={busy||!!archive.failure}
+            concept={concept} versions={book[index]??[]} active={stage?.index===index} canPay={canStart&&canDraw&&(!client||(!archive.saving&&!selecting))}
+            frame={frame} record={client||access?.authorized?archive.record:null} change={archive.change} locked={busy||!!archive.failure||!!client&&(archive.saving||selecting||packing)}
             choice={choice} choose={select} canDraw={canDraw} queued={!!stage && stage.index<index && !book[stage.index]}
             refinements={refinements} price={client?"":minimum>0 ? dollars(minimum) : "unavailable"} draw={draw}/>)}
         </section>}

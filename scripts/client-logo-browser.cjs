@@ -27,11 +27,19 @@ const study={sources:[{title:"Bookbinding",url:"https://example.org/binding"}],
     process:{source:"Sketch a folded sheet.",extraction:"Trace its edge.",application:construction}}))};
 
 async function exercise(browser,width){
-  const page=await browser.newPage({viewport:{width,height:900},serviceWorkers:"block"});
+  const page=await browser.newPage({viewport:{width,height:width===828?737:width===320?640:width===390?844:900},serviceWorkers:"block"});
   page.setDefaultTimeout(12000);
   const find=id=>page.getByTestId("paid-"+id);
   const calls=[],unexpected=[],errors=[];
-  let signedIn=false,images=[],unlocks=0;
+  let finishResearch;
+  const held=new Promise(resolve=>{finishResearch=resolve});
+  const checkHeader=async (tab,header)=>{
+    await tab.evaluate(()=>scrollTo(0,document.body.scrollHeight));
+    await tab.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))));
+    assert.ok(Math.abs((await header.boundingBox()).y)<2,"Header moved at "+width+"px");
+    await tab.evaluate(()=>scrollTo(0,0));
+  };
+  let signedIn=false,images=[],unlocks=0,holdSave;
   page.on("pageerror",e=>errors.push(e.message));
   const capture=async stage=>{
     await page.evaluate(()=>document.fonts.ready.then(()=>true));
@@ -51,12 +59,16 @@ async function exercise(browser,width){
       }
       if(signedIn&&req.url()===api+"?archive=unlock"&&req.method()==="GET"){
         unlocks++;
+        if(holdSave)await holdSave;
         return route.fulfill({json:{archiveScope,key}});
       }
       if(signedIn&&req.url()===api&&req.method()==="POST"){
         const request=req.postDataJSON();
         calls.push(request);
-        if(request.action==="research")return route.fulfill({json:{ticket:"fixture-ticket",study}});
+        if(request.action==="research"){
+          await held;
+          return route.fulfill({json:{ticket:"fixture-ticket",study}});
+        }
         if(request.action==="draw"&&images[request.index])
           return route.fulfill({json:{model:"fixture",image:images[request.index],costUSD:.05}});
       }
@@ -76,7 +88,7 @@ async function exercise(browser,width){
     assert.equal(await find("consent").count(),0);
     assert.equal(await find("start").count(),0);
     await capture("intro");
-    const naming=await browser.newPage({viewport:{width,height:900},serviceWorkers:"block"});
+    const naming=await browser.newPage({viewport:{width,height:width===828?737:width===320?640:width===390?844:900},serviceWorkers:"block"});
     try{
       await naming.route("**/*",route=>{
         const url=new URL(route.request().url());
@@ -86,6 +98,7 @@ async function exercise(browser,width){
       await naming.getByTestId("naming-brief").waitFor({timeout:10000});
       assert.equal(await naming.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
       if(process.env.LOGO_SCREENSHOTS)await naming.screenshot({path:"/tmp/client-logo-naming-"+width+".jpg",quality:80,type:"jpeg",animations:"disabled"});
+      await checkHeader(naming,naming.getByTestId("naming-nav"));
       await naming.getByTestId("naming-mode-cultural").click();
       await naming.getByTestId("naming-language").waitFor();
       assert.equal(await naming.getByTestId("naming-start").isEnabled(),false);
@@ -105,9 +118,10 @@ async function exercise(browser,width){
     const scope={subcategory:"Bookbinding",businessModel:"Bespoke",market:"London",job:"Bind one edition",price:"",
       balance:"balanced",audience:"Publishers",channels:"Direct",character:"Thoughtful",marksRequired:false,avoid:""};
     const round={mode:"open",language:"",run:"book-review",scope,evidence:["Business — Hand-bound books"],sources:[],
-      plan:{groups:[],insight:"One sheet",crossover:"",hero:{subject:"",title:"",emphasis:"",scenario:"",art:"",palette:"clay"}},
+      plan:{groups:["The bindery"],insight:"One sheet",crossover:"",hero:{subject:"",title:"",emphasis:"",scenario:"",art:"",palette:"clay"}},
       saved:[0],ratings:{},ideas:[project.brief.name,"Fold","Margin","Leaf","Spread"].map(name=>({
-        name,say:name,meaning:"Folded paper",story:project.brief.meaning,why:"Hand binding",line:"",quote:"Bound by "+name,risk:"",
+        name,say:"FOH-lee-oh Press",meaning:"Folded paper",story:project.brief.meaning,why:"Hand binding",line:"",
+        idea:"A folded sheet becomes the start of a book.",quote:"Who bound this edition for "+name+"?",risk:"",
       }))};
     let namingReads=0;
     await page.route(origin+"/api/sessions/current/ava/naming",route=>{
@@ -123,6 +137,13 @@ async function exercise(browser,width){
     await page.getByTestId("naming-open-logo").waitFor();
     assert.equal(namingReads,1);
     assert.equal(await page.getByTestId("naming-complete").locator("h1").textContent(),project.brief.name);
+    assert.equal(await page.getByTestId("naming-export").count(),1);
+    assert.equal(((await page.locator("body").innerText()).match(/Congratulations/gi)||[]).length,1);
+    const next=await page.getByTestId("naming-open-logo").boundingBox();
+    assert.ok(next.y+next.height<=page.viewportSize().height,"Next step off screen at "+width);
+    assert.ok(next.height<=60,"Logo button label wrapped at "+width);
+    await capture("winner");
+    await checkHeader(page,page.getByTestId("naming-nav"));
     await page.getByTestId("naming-open-logo").click();
     const name=page.locator('input[name="name"]'),use=page.locator('input[name="use"]');
     await name.waitFor({state:"attached"});
@@ -133,6 +154,13 @@ async function exercise(browser,width){
     assert.equal(await find("consent").isChecked(),false);
     assert.equal(await find("start").isEnabled(),false);
     await capture("brief");
+    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    const symbol=page.getByTestId("client-mark-symbol");
+    assert.match(await symbol.innerText(),/Logo \+ icon/);
+    await symbol.click();
+    assert.equal(await symbol.getAttribute("aria-pressed"),"true");
+    assert.equal(await find("initials").count(),0);
+    assert.equal(await page.getByText("You can download the mark separately from your full logo.").count(),1);
     await page.getByTestId("client-mark-monogram").click();
     assert.equal(await find("initials").inputValue(),"FP");
     await page.getByTestId("client-mark-none").click();
@@ -141,7 +169,22 @@ async function exercise(browser,width){
     await find("consent").check();
     assert.equal(calls.length,0);
     await find("start").click();
+    try{
+      const animation=page.getByTestId("logo-fingerprint");
+      await animation.waitFor();
+      assert.ok((await page.getByTestId("logo-research").locator("h1").innerText()).includes(project.brief.name));
+      await page.getByTestId("logo-stop-research").waitFor();
+      const pause=page.getByTestId("logo-pause-motion");
+      await pause.click();
+      assert.equal(await animation.getAttribute("data-paused"),"true");
+      await pause.click();
+      await page.emulateMedia({reducedMotion:"reduce"});
+      assert.equal(await pause.isVisible(),false);
+      await capture("research");
+      await page.emulateMedia({reducedMotion:"no-preference"});
+    }finally{finishResearch();}
     await find("sketch").nth(2).waitFor();
+    assert.equal(await page.getByTestId("logo-research").count(),0);
     await find("saved").first().waitFor();
     assert.deepEqual(calls.map(c=>c.action),["research","draw","draw","draw"]);
     assert.equal(calls[0].sourceRevision,project.sourceRevision);
@@ -159,7 +202,66 @@ async function exercise(browser,width){
       assert.ok((await find("direction").nth(i).innerText()).includes(d.title));
       assert.equal(await find("sketch").nth(i).getAttribute("src"),images[i]);
     }
-    await find("choose").nth(1).click();
+    const transition=page.getByTestId("logo-to-type");
+    const typography=page.getByTestId("client-typography");
+    const pairs=page.getByTestId("type-choice");
+    const selected=page.getByTestId("type-selected");
+    const continueType=page.getByTestId("continue-typography");
+    const reduced=width===320||width===828;
+    await page.emulateMedia({reducedMotion:reduced?"reduce":"no-preference"});
+    // Watch for even a short-lived transition in reduced-motion mode.
+    const observed=await page.evaluateHandle(()=>{
+      let seen=false;
+      const selector='[data-testid="logo-to-type"]';
+      const observer=new MutationObserver(records=>{
+        for(const record of records)for(const node of record.addedNodes)
+          if(node instanceof Element&&(node.matches(selector)||node.querySelector(selector)))seen=true;
+      });
+      observer.observe(document.body,{childList:true,subtree:true});
+      return ()=>{observer.disconnect();return seen;};
+    });
+    // Every encrypted save needs its own unlock before the IndexedDB write.
+    // A click alone must not send the client to the next stage.
+    let releaseSave;
+    holdSave=new Promise(resolve=>{releaseSave=resolve});
+    try{
+      await Promise.all([
+        page.waitForRequest(r=>r.method()==="GET"&&r.url()===api+"?archive=unlock"),
+        find("choose").nth(1).click(),
+      ]);
+      assert.equal(await transition.count(),0);
+      assert.equal(await typography.count(),0);
+      assert.equal(await find("sketch").count(),3);
+    }finally{releaseSave();holdSave=undefined;}
+    if(!reduced){
+      await transition.waitFor();
+      if(process.env.LOGO_SCREENSHOTS)await page.screenshot({
+        path:"/tmp/client-logo-type-animation-"+width+".jpg",type:"jpeg",quality:80,animations:"allow",
+      });
+    }
+    await typography.waitFor();
+    assert.equal(await observed.evaluate(check=>check()),!reduced);
+    await observed.dispose();
+    assert.equal(await transition.isVisible(),false);
+    await pairs.nth(1).waitFor();
+    assert.equal(await pairs.count(),3);
+    await page.waitForFunction(()=>document.querySelectorAll('[data-testid="type-choice"]:enabled').length===3);
+    assert.equal(await typography.getByText("Drawn taut · v1",{exact:true}).count(),1);
+    assert.equal(await typography.locator("img").getAttribute("src"),images[1]);
+    const faces=await page.evaluate(()=>Array.from(document.fonts).filter(f=>f.status==="loaded").map(f=>f.family.replace(/['"]/g,"")));
+    for(const family of ["Nunito Sans","Figtree","Instrument Sans","Playfair Display","Libre Franklin","Source Sans 3"])
+      assert.ok(faces.includes(family),"Missing font "+family+" in "+faces.join(", "));
+    assert.equal(await selected.isVisible(),false);
+    await pairs.nth(1).click();
+    await selected.waitFor();
+    const confirmation=(await selected.innerText()).trim();
+    assert.ok(confirmation.length>0);
+    await capture("typography");
+    await page.getByTestId("type-back").click();
+    await find("sketch").nth(2).waitFor();
+    assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
+    assert.equal(await typography.isVisible(),false);
+    assert.equal(calls.length,4);
     await find("saved").first().waitFor();
     await capture("results");
     const [file]=await Promise.all([page.waitForEvent("download"),find("case-zip").first().click()]);
@@ -175,16 +277,22 @@ async function exercise(browser,width){
     assert.ok(unlocks>before);
     assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
     assert.equal(await find("sketch").count(),3);
+    assert.equal(await typography.isVisible(),false);
+    await continueType.click();
+    await typography.waitFor();
+    await selected.waitFor();
+    assert.equal((await selected.innerText()).trim(),confirmation);
+    assert.equal(new URL(page.url()).pathname,"/logo");
     assert.equal(calls.length,4);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
-    console.log("Client logo journey passed at",width,"px including signed-out entry, three sketches, export and recovery.");
+    console.log("Client logo journey passed at",width,"px including signed-out entry, three sketches, typography, export and recovery.");
   }finally{await page.close();}
 }
 
 async function run(){
   const browser=await chromium.launch({headless:true});
-  try{for(const width of [390,1360])await exercise(browser,width);}
+  try{for(const width of [390,828,1360,320])await exercise(browser,width);}
   finally{await browser.close();}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

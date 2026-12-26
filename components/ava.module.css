@@ -54,7 +54,7 @@
 .call small { flex-basis: 100%; text-align: center; }
 .page .sessionBar {
   position: sticky;
-  z-index: 5;
+  z-index: 40;
   top: 0;
   isolation: isolate;
   background: var(--ava-bg);
@@ -408,7 +408,20 @@
 .preparation .actions { align-items: center; }
 
 .closing { width: min(100%, 690px); margin-inline: auto; padding: clamp(36px, 8svh, 96px) 0 50px; }
-.page[data-stage="naming"] { padding-bottom: max(28px, env(safe-area-inset-bottom)); }
+.page[data-stage="naming"] {
+  --imprint-nav-height: calc(68px + env(safe-area-inset-top, 0px));
+  padding-bottom: max(28px, env(safe-area-inset-bottom));
+}
+@media (max-width: 740px) {
+  .page[data-stage="naming"] {
+    --imprint-nav-height: calc(64px + env(safe-area-inset-top, 0px));
+  }
+}
+.page[data-stage="naming"] .sessionBar {
+  height: var(--imprint-nav-height);
+  padding-block: env(safe-area-inset-top, 0px) 0;
+  flex-wrap: nowrap;
+}
 .signoff { display: grid; gap: 20px; justify-items: start; }
 .signoff h1 { font-size: clamp(40px, 5.5vw, 74px); line-height: 1.07; font-weight: 550; letter-spacing: -.052em; text-wrap: balance; outline: none; }
 .signoff em { font-style: normal; background: linear-gradient(transparent 67%, var(--accent) 67%, var(--accent) 90%, transparent 90%); }
