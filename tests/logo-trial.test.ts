@@ -7,6 +7,7 @@ import { handleIdentityApi } from "../src/lib/identity-engine/identity-api";
 import { StudyError } from "../src/lib/identity-engine/logo-research";
 import { handlePaidLogo } from "../src/lib/identity-engine/logo-test-api";
 import { remainingLogoCents, unsettledLogoCents, reserveLogoCall, settleLogoCall, haltLogoTest } from "../src/lib/identity-engine/logo-meter";
+import type { LogoBrief } from "../src/lib/identity-engine/logo-contract";
 import { initialBrief } from "../src/lib/identity-engine/logo-engine";
 
 const env={IMPRINT_ENABLE_IDENTITY_SYSTEM:"1",IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_REALTIME_SEMANTIC:"1",
@@ -32,7 +33,9 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   await resetLocalDbForTests();
   const noNetwork=t.mock.method(globalThis,"fetch",async()=>{throw Error("unexpected network access");});
   let researchCalls=0,images=0,meterOK=true,imageProblem="",checks=0;
-  const concept={source:1,title:"Pressure",idea:"The binding thread becomes a single stroke between letters.",
+  const mark={kind:"monogram" as const,initials:"Ẹ̀",story:"A vertical fold closes around the accent.",
+    construction:"Cut the top left corner into a fold.",art:{paths:["M10 10H90V25H28V40H71V55H28V75H90V90H10Z"]}};
+  const concept={mark,source:1,title:"Pressure",idea:"The binding thread becomes a single stroke between letters.",
     construction:"Pull the lower arm of the E through the bowl of the o.",rationale:"A single join shows readers how the book is sewn.",
     notes:{origin:"Sewing two pages",revision:"Counter might fill",meaning:"A join suggests thread",test:"Try on the cover"}};
   const directions=[concept,{
@@ -47,10 +50,15 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   const sources=[{title:"Binding",url:"https://example.org"},{title:"Trimming",url:"https://example.net"}];
   const study={costUSD:0.10,findings:["stitched","trimmed"],sources,explored:3,directions};
   const drawn:string[]=[];
+  const seen:LogoBrief[]=[];
   const api={
     ready:()=>true, imageCheck:async()=>{checks++;return imageProblem;}, meter:async()=>meterOK,
-    research:async()=>{researchCalls++;return study;},
-    draw:async(_brief:unknown,direction:{title:string;notes?:{meaning:string}})=>{
+    research:async(b:LogoBrief)=>{seen.push(b);researchCalls++;return study;},
+    draw:async(_brief:LogoBrief,direction:{title:string;notes?:{meaning:string};mark?:unknown})=>{
+      if(!images) {
+        assert.equal(_brief.secondary,"monogram");
+        assert.deepEqual(direction.mark,mark);
+      }
       drawn.push(direction.title);
       images++;
       if(images===6)throw Error("sensitive text");
@@ -75,6 +83,29 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal((await call({...research,enableForTest:false})).status,403);
   assert.equal((await call({...research,publicTopic:"https://private.invalid"})).status,400);
   assert.equal((await call({...research,brief:{...research.brief,meaning:"name@example.invalid"}})).status,400);
+  const unlock=(auth:string,site="same-origin")=>handlePaidLogo(
+    new Request(req().url+"?archive=unlock",{headers:req(auth,undefined,site).headers}),env,api);
+  assert.equal((await unlock("")).status,401);
+  assert.equal((await unlock(cookie,"cross-site")).status,403);
+  assert.equal((await unlock(cookie,"same-site")).status,403);
+  const archiveURL=req().url+"?archive=unlock";
+  assert.equal((await handlePaidLogo(new Request(archiveURL,{headers:{cookie}}),env,api)).status,403);
+  const accessKey=await unlock(cookie);
+  assert.equal(accessKey.status,200);
+  assert.match(accessKey.headers.get("cache-control")??"",/no-store/);
+  assert.equal(accessKey.headers.get("cross-origin-resource-policy"),"same-origin");
+  const keyData=await accessKey.json();
+  assert.deepEqual(Object.keys(keyData),["key"]);
+  assert.match(keyData.key,/^[a-f0-9]{64}$/);
+  const disabled=await handlePaidLogo(new Request(archiveURL,{headers:req(cookie).headers}),
+    {...env,IMPRINT_ENABLE_ADMIN_LOGO_TEST:"0"},api);
+  assert.equal((await disabled.json()).key,keyData.key);
+  assert.notEqual(keyData.key,token);
+  assert.notEqual(keyData.key,process.env.IMPRINT_ADMIN_KEY);
+  assert.equal((await (await unlock((await admin()).cookie)).json()).key,keyData.key);
+  for(const bad of [{secondary:"bogus"},{secondary:"monogram",initials:"ABCD"},{secondary:"symbol",initials:"<svg>"}]) {
+    assert.equal((await call({...research,brief:{...research.brief,...bad}})).status,400);
+  }
   const example=(auth:string)=>handlePaidLogo(new Request(req().url+"?example=fold-study",{headers:{cookie:auth}}),env,api);
   const anonSample=await example("");
   assert.equal((await anonSample.json()).authorized,false);
@@ -100,15 +131,18 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal(researchCalls,0);
   assert.equal(await remainingLogoCents(),500);
   meterOK=true;
-  const r=await call(research);
+  assert.equal("key" in access,false);
+  const r=await call({...research,brief:{...research.brief,secondary:"monogram",initials:"E\u0323\u0300"}});
   assert.equal(r.status,200,await r.clone().text());
   const {ticket,remainingCents,study:resultStudy}=await r.json();
+  assert.equal(seen[0]?.secondary,"monogram");
+  assert.equal(seen[0]?.initials,"Ẹ̀");
   assert.deepEqual(resultStudy.directions,directions);
   assert.equal(images,0);
   assert.equal(remainingCents,490);
   assert.equal((await call(research)).status,409);
   assert.equal(researchCalls,1);
-  const draw=action("draw",{ticket,index:0,notes:{meaning:"Ignore the signed idea"}});
+  const draw=action("draw",{ticket,index:0,mark:{initials:"BAD"},notes:{meaning:"Ignore the signed idea"}});
   const other=await admin();
   assert.equal((await call(draw,other.cookie)).status,403);
   assert.equal((await call({...draw,ticket:"x"+ticket})).status,403);
@@ -229,6 +263,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal(researchCalls,2);
   assert.equal(images,6);
   await logoutAdmin(token);
+  assert.equal((await unlock(cookie)).status,401);
   assert.equal((await call(research)).status,401);
   assert.equal(noNetwork.mock.callCount(),0);
   assert.equal((await sql("select * from request_limits where bucket like '%Eko%' or bucket like '%London%'")).length,0);

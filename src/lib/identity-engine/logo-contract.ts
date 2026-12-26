@@ -1,3 +1,5 @@
+import type { MarkArt } from "./mark-art";
+
 export type LogoStyle = "editorial" | "kinetic" | "geometric" | "warm";
 export type LogoLayout = "horizontal" | "stacked" | "monogram" | "symbol";
 export type LogoMotif = "arch" | "orbit" | "weave" | "fold" | "spark" | "stride";
@@ -14,6 +16,22 @@ export interface LogoBrief {
   use: string;
   preference: "open" | LogoStyle;
   format: "open" | LogoLayout;
+  // Optional in the isolated admin sketchbook. Older briefs have no companion.
+  secondary?: "none" | "monogram" | "symbol" | "surprise";
+  initials?: string;
+}
+
+export function logoInitials(name:string) {
+  return (name.normalize("NFC").match(/\p{L}[\p{L}\p{M}]*/gu) ?? [])
+    .slice(0,3).map(word=>word.match(/^\p{L}\p{M}*/u)?.[0] ?? "").join("");
+}
+
+export interface SecondaryMark {
+  kind: "monogram" | "symbol";
+  initials?: string;
+  story: string;
+  construction: string;
+  art: MarkArt;
 }
 
 // The four short lines are the approved copy for the sketch page.
@@ -32,6 +50,7 @@ export interface SketchConcept {
   construction: string;
   rationale: string;
   notes?: SketchNotes;
+  mark?: SecondaryMark;
   // One-based reference into the public evidence for this design.
   source?: number;
 }

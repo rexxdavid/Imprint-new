@@ -203,7 +203,8 @@ export function buildStudioHandoffV1(state: IdentityState, at = new Date().toISO
     variants.push(variant({ kind: "full_colour", asset_id: "logo-primary", version, status, svg }));
     variants.push(variant({ kind: "mono_black", asset_id: "logo-mono-black", version, status, svg: black.svg }));
     variants.push(variant({ kind: "mono_white", asset_id: "logo-mono-white", version, status, svg: white.svg }));
-    variants.push(variant({ kind: "icon_mark", asset_id: "logo-icon", version, status, svg }));
+    // There is no authorised standalone master in a primary reconstruction.
+    // Never turn a full logo or a local admin study into a production icon.
   } else if (rasterKeep) {
     variants.push({
       kind: "full_colour",
@@ -315,6 +316,12 @@ export function validateStudioHandoffV1(manifest: StudioHandoffV1): { ok: boolea
   if (!manifest.colour.cmyk_disclaimer.includes("approximate")) errors.push("cmyk_disclaimer");
   if (manifest.colour.pantone.fabricated !== false) errors.push("fabricated_pantone");
   if (!manifest.logo_variants.length) errors.push("logo_variants");
+  const icons = manifest.logo_variants.filter(v => v.kind === "icon_mark");
+  if (icons.length > 1 || icons.some(icon => icon.status !== "approved" || !icon.sha256 ||
+    icon.svg_validation?.status !== "pass" || manifest.logo_variants.some(v =>
+      v.kind !== "icon_mark" && (v.asset_id === icon.asset_id || v.sha256 === icon.sha256)))) {
+    errors.push("independent_icon_required");
+  }
   if (!manifest.audit.gates.some((gate) => gate.gate === 4 && gate.technical === "pass")) errors.push("gate4_audit");
   return { ok: errors.length === 0, errors };
 }

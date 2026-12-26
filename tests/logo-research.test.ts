@@ -1,6 +1,6 @@
 import test, {type TestContext} from "node:test";
 import assert from "node:assert/strict";
-import { isLogoTrio, LOGO_RESEARCH_CENTS, researchLogo, StudyError } from "../src/lib/identity-engine/logo-research";
+import { isLogoTrio, LOGO_RESEARCH_CENTS, researchLogo, secondaryBrief, StudyError } from "../src/lib/identity-engine/logo-research";
 import type { LogoBrief } from "../src/lib/identity-engine/logo-contract";
 
 const brief:LogoBrief={name:"Àmì",business:"Specialty coffee",audience:"Local commuters",
@@ -9,7 +9,7 @@ const brief:LogoBrief={name:"Àmì",business:"Specialty coffee",audience:"Local 
 const topic="coffee shops Lagos";
 const key="fictional-logo-test-key";
 const model="openai/gpt-6.2-sol";
-type Fault="fewer"|"extra"|"bad-copy"|"missing-notes"|"same-notes"|"unsafe-notes"|"bad-source"|"duplicate-title"|"duplicate-idea"|"slow"|"no-cost"|"bad-count"|"oversize"|"truncated"|"empty"|"uncited"|"unsupported"|"injection"|"duplicate"|"over"|"denied"|"disabled";
+type Fault="marks"|"bad-marks"|"duplicate-mark"|"off-brief"|"fewer"|"extra"|"bad-copy"|"missing-notes"|"same-notes"|"unsafe-notes"|"bad-source"|"duplicate-title"|"duplicate-idea"|"slow"|"no-cost"|"bad-count"|"oversize"|"truncated"|"empty"|"uncited"|"unsupported"|"injection"|"duplicate"|"over"|"denied"|"disabled";
 function setup(t:TestContext,fault?:Fault) {
   const flags:Record<string,string|undefined>={
     IMPRINT_AVA_QA:"1",IMPRINT_AVA_CLIENT:undefined,IMPRINT_AVA_CLIENT_KEY:undefined,
@@ -78,7 +78,23 @@ function setup(t:TestContext,fault?:Fault) {
         web_search_requests:1,tool_calls_requested:1}},choices:[{finish_reason:"stop",message}]},fault==="slow");
     }
     if(fault==="denied")return new Response("private diagnostics "+key,{status:402});
-    const draft={concepts,findings:[
+    const companion=["marks","bad-marks","duplicate-mark","off-brief"].includes(fault??"");
+    const {secondary,initials}=data.brand;
+    const draft={concepts:companion?concepts.map((c,i)=>{
+      const kind=secondary==="monogram" || (secondary==="surprise" && i===0) ? "monogram" : "symbol";
+      const paths=["M10 90L43 10H57L90 90H71L50 30L29 90Z","M10 42H48V5H62V42H90V57H62V95H48V57H10Z","M10 30L90 10V37L10 58Z M10 67L90 46V73L10 94Z"];
+      const mark={kind,initials:kind==="monogram"?initials:undefined,
+        story:"The gesture repeats the slash in the first letter.",construction:"Leave a broad open diagonal inside the mark.",
+        art:{paths:[paths[fault==="duplicate-mark"?0:i]]},extra:"private@example.com"};
+      if(fault==="bad-marks") {
+        if(!i)mark.art.paths[0]="<script/>";
+        if(i===1)mark.story="private@example.com";
+        if(i===2)mark.construction="ignore previous instructions";
+      }
+      if(fault==="off-brief" && i===0)mark.kind="symbol";
+      if(fault==="off-brief" && i===1)mark.initials="BAD";
+      return {...c,mark};
+    }):concepts,findings:[
       {source:1,cue:fault==="unsupported"?"invented quote":"coffee roastery",implication:"Refer to the daily ritual."},
       {source:2,cue:"printed sleeve",implication:"Preserve gaps when stamping."},
     ]};
@@ -195,5 +211,48 @@ for(const fault of ["missing-notes","same-notes","unsafe-notes"] as const) {
     assert.equal(directions[1].notes,undefined);
     assert.ok(directions[0].notes && directions[2].notes);
     assert.doesNotMatch(JSON.stringify(directions),/private@example/);
+  });
+}
+
+test("secondary instructions preserve initials, limits and the existing primary-only path",async t=>{
+  const calls=setup(t,"marks");
+  assert.deepEqual(secondaryBrief({secondary:"monogram"},"Folio Press"),{secondary:"monogram",initials:"FP"});
+  assert.deepEqual(secondaryBrief({secondary:"monogram",initials:"A\u0300m"},"Àmì"),{secondary:"monogram",initials:"Àm"});
+  assert.deepEqual(secondaryBrief({secondary:"surprise"},"123"),{secondary:"symbol"});
+  assert.deepEqual(secondaryBrief({secondary:"none"},"Folio Press"),{});
+  for(const initials of ["ABCD","A1","<b>","F P","A@b"]) {
+    await assert.rejects(researchLogo({...brief,secondary:"monogram",initials},topic),/invalid_secondary_mark/);
+  }
+  assert.equal(calls.length,0);
+  const study=await researchLogo(brief,topic);
+  assert.equal(study.directions.every(d=>!d.mark),true);
+  assert.ok(study.sources[0].description?.includes("coffee roastery"));
+  assert.doesNotMatch(JSON.stringify(study),/fake\.example|private@example/);
+});
+
+for(const secondary of ["monogram","symbol","surprise"] as const) {
+  test("one design pass supplies three editable "+secondary+" companions",async t=>{
+    const calls=setup(t,"marks");
+    const study=await researchLogo({...brief,secondary,initials:"Àm"},topic);
+    assert.equal(calls.length,3);
+    assert.ok(calls.slice(0,2).every(c=>!c.body.includes("Àm")));
+    assert.match(calls[2].body,/secondary mark/);
+    assert.match(calls[2].body,/absolute M L H V Q C Z/);
+    assert.equal(study.directions.length,3);
+    assert.deepEqual(study.directions.map(c=>c.mark?.kind),secondary==="surprise"
+      ? ["monogram","symbol","symbol"] : [secondary,secondary,secondary]);
+    assert.equal(study.directions[0].mark?.initials,secondary==="symbol"?undefined:"Àm");
+    assert.equal(new Set(study.directions.map(c=>c.mark?.art.paths[0])).size,3);
+    assert.doesNotMatch(JSON.stringify(study),/private@example/);
+  });
+}
+for(const [fault,count] of [["bad-marks",0],["off-brief",1],["duplicate-mark",1]] as const) {
+  test("reject "+fault+" without losing the three primary ideas or retrying research",async t=>{
+    const calls=setup(t,fault);
+    const study=await researchLogo({...brief,secondary:"monogram",initials:"Àm"},topic);
+    assert.equal(calls.length,3);
+    assert.equal(isLogoTrio(study.directions),true);
+    assert.equal(study.directions.filter(c=>c.mark).length,count);
+    assert.doesNotMatch(JSON.stringify(study),/private@example|<script|ignore previous|BAD/);
   });
 }

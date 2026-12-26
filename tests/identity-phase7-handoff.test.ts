@@ -24,6 +24,10 @@ test("studio-handoff/v1 succeeds when Gate 4, customer approval and validation p
   const manifest = buildStudioHandoffV1(early, "2026-12-24T00:00:00.000Z");
   assert.equal(manifest.contract_version, "studio-handoff/v1");
   assert.equal(validateStudioHandoffV1(manifest).ok, true);
+  assert.equal(manifest.logo_variants.some(v => v.kind === "icon_mark"), false);
+  const duplicate = validateStudioHandoffV1({...manifest, logo_variants: [...manifest.logo_variants,
+    {...manifest.logo_variants[0], kind:"icon_mark", asset_id:"logo-icon", status:"approved"}]});
+  assert.ok(duplicate.errors.includes("independent_icon_required"));
   assert.equal(manifest.visual_language.supporting_graphic_devices.optional, true);
   assert.equal(manifest.typography.silent_font_swaps, false);
   assert.match(manifest.colour.cmyk_disclaimer, /approximate/);

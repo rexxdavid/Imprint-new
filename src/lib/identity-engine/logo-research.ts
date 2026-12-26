@@ -6,11 +6,12 @@ import { namingModel, NamingModelError } from "../naming-engine/model";
 import { cleanHit, isLowSignalSource } from "../naming-engine/research";
 import { routerSearch } from "../naming-engine/router-search";
 import { analyseLetterforms } from "./letterforms";
-import type { LogoBrief, SketchConcept, SketchNotes } from "./logo-contract";
+import { logoInitials, type LogoBrief, type SecondaryMark, type SketchConcept, type SketchNotes } from "./logo-contract";
+import { parseMarkArt } from "./mark-art";
 
 export type LogoStudy = {
   findings: string[];
-  sources: {title: string; url: string}[];
+  sources: {title: string; url: string; description?: string}[];
   explored: number;
   directions: SketchConcept[];
   costUSD: number;
@@ -77,6 +78,24 @@ function text(value: unknown, max: number, error: string, min = 1) {
   check(clean.length >= min && !privateData.test(clean) && !commands.test(clean), error);
   return clean;
 }
+// Check optional owner instructions both at the API boundary (before a
+// reservation) and before creating any provider request.
+export function secondaryBrief(value:unknown,name:string):Pick<LogoBrief,"secondary"|"initials"> {
+  const error="invalid_secondary_mark";
+  const {secondary,initials}=object(value,error);
+  check(secondary===undefined || secondary==="none" || secondary==="symbol" ||
+    secondary==="monogram" || secondary==="surprise",error);
+  check(initials===undefined || (typeof initials==="string" && initials.length<=24),error);
+  const letters=(initials??"").trim().normalize("NFC");
+  check(!letters || /^(?:\p{L}\p{M}{0,5}){1,3}$/u.test(letters),error);
+  if(!secondary || secondary==="none")return {};
+  if(secondary==="symbol")return {secondary};
+  const chosen=letters || logoInitials(name);
+  if (!chosen && secondary==="surprise")return {secondary:"symbol"};
+  check(chosen.length<=24 && /^(?:\p{L}\p{M}{0,5}){1,3}$/u.test(chosen),error);
+  return {secondary,initials:chosen};
+}
+
 function safeBrief(b: LogoBrief): LogoBrief {
   const error = "logo_brief_not_shareable";
   check(b && typeof b === "object", error);
@@ -86,7 +105,7 @@ function safeBrief(b: LogoBrief): LogoBrief {
   return {name:text(b.name,48,error), business:text(b.business,320,error), audience:text(b.audience,320,error),
     personality:text(b.personality,320,error), use:text(b.use,320,error),
     positioning:optional(b.positioning), meaning:optional(b.meaning), research:optional(b.research,800),
-    avoid:optional(b.avoid), format:b.format, preference:b.preference};
+    avoid:optional(b.avoid), format:b.format, preference:b.preference,...secondaryBrief(b,b.name)};
 }
 export function logoPublicTopic(raw: string) {
   const error = "logo_public_topic_invalid";
@@ -115,13 +134,59 @@ const designer = base + " " + [
   'Return {"findings":[{"source":1,"cue":"exact phrase","implication":"design inference"}],"concepts":[{"title":"short title","source":1,"idea":"the story behind this logo","rationale":"why it fits","construction":"drawing instructions","notes":{"origin":"...","revision":"...","meaning":"...","test":"..."}}]}. Use integer source IDs and exactly three objects in concepts.',
 ].join(" ");
 
+function designInstructions(brand:LogoBrief) {
+  if(!brand.secondary || brand.secondary==="none")return designer;
+  return designer+" "+[
+    "For each of the three concepts design one distinct secondary mark alongside the primary logo. Keep the full name as the primary. Include the shared design gesture in the main construction and at least one sketch note.",
+    brand.secondary==="surprise"
+      ? "Choose a monogram or independent symbol for each direction based on its story."
+      : "Use the secondary kind requested in brand.secondary for every concept.",
+    "For a monogram, use exactly brand.initials including accents and case. Design the letter shapes themselves around that concept's distinctive feature. For a symbol, use no letters. Preserve open counters and intentional space at small sizes.",
+    'Add this object inside each concept: "mark":{"kind":"monogram or symbol","initials":"only for monogram","story":"one sentence linking a visible detail to the main logo and a real use","construction":"how to draw this companion alone","art":{"paths":["closed path data"]}}.',
+    "Use original filled silhouettes on a 100 by 100 canvas with a quiet margin. Author each outline mathematically. Match the described construction, optically balance the mass and remove overlap. Supply 1–8 short SVG path data strings. No XML, attributes, live text, strokes or transforms.",
+    "Use uppercase absolute M L H V Q C Z only. Every contour starts with M and closes with Z. Separate numbers with spaces. Coordinates 0 to 100, at most 3 decimals. Place counters in the same path with even-odd fill.",
+    "Keep each mark under 400 path characters and its story and construction under 30 words each. Keep the complete JSON under 3000 tokens. Never recycle geometry between directions.",
+  ].join(" ");
+}
+
+// Only safe, editable and independently usable geometry is a companion.
+// A malformed optional field must not erase a complete primary concept.
+function parseCompanion(value:unknown,brand:LogoBrief,seen:Set<string>):SecondaryMark|undefined {
+  if(!brand.secondary || brand.secondary==="none" || !value)return;
+  try {
+    const v=object(value,creative);
+    const kind=v.kind;
+    check((kind==="monogram" || kind==="symbol") && (brand.secondary==="surprise" || kind===brand.secondary),creative);
+    if(kind==="monogram")check(!!brand.initials && text(v.initials,24,creative)===brand.initials,creative);
+    const story=text(v.story,440,creative,10),construction=text(v.construction,480,creative,10);
+    let art:SecondaryMark["art"];
+    try { art=parseMarkArt(v.art); } catch { return; }
+    const key=JSON.stringify([...art.paths].sort());
+    if(seen.has(key))return;
+    seen.add(key);
+    return {kind,...(kind==="monogram"?{initials:brand.initials}:{}),story,construction,art};
+  } catch(err) {
+    if(!(err instanceof StudyError))throw err;
+  }
+}
+
+// Only vetted public evidence is included in the downloadable case record.
+function publicEvidence(row:Source,key:string) {
+  const copy=row.description+" "+row.title;
+  if(commands.test(copy) || privateData.test(copy) || copy.includes(key) || row.url.includes(key))return false;
+  try {
+    const url=new URL(row.url);
+    return (url.protocol==="https:" || url.protocol==="http:") && !url.username && !url.password &&
+      !Array.from(url.searchParams.keys()).some(name=>/(?:token|password|signature|api[-_]?key|credential)/i.test(name));
+  } catch { return false; }
+}
 function host(source: Source) { return new URL(source.url).hostname.replace(/^www\./,""); }
 function lookup(n: unknown, length: number, error: string) {
   check(typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= length, error);
   return n;
 }
 function norm(s: string) { return s.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu," ").trim(); }
-function parseDraft(value: unknown, sources: Source[]) {
+function parseDraft(value: unknown, sources: Source[], brand:LogoBrief) {
   const result = object(value,creative);
   check(Array.isArray(result.findings) && result.findings.length >= 2 && result.findings.length <= 5,insufficient);
   const hosts = new Set<string>(), cited = new Set<number>();
@@ -141,6 +206,7 @@ function parseDraft(value: unknown, sources: Source[]) {
   // Preserve verified findings and safe copy if a response is malformed.
   // Never trim an oversized pool into an arbitrary set of three.
   const directions: SketchConcept[]=[];
+  const seen=new Set<string>();
   if (Array.isArray(result.concepts) && result.concepts.length<=3) {
     for (const item of result.concepts) {
       try {
@@ -150,7 +216,7 @@ function parseDraft(value: unknown, sources: Source[]) {
         directions.push({
           source, title:text(v.title,100,creative,2), idea:text(v.idea,550,creative,12),
           rationale:text(v.rationale,450,creative,12), construction:text(v.construction,560,creative,24),
-          notes:notesFor(v.notes),
+          notes:notesFor(v.notes), mark:parseCompanion(v.mark,brand,seen),
         });
       } catch(err) {
         if (!(err instanceof StudyError)) throw err;
@@ -214,8 +280,7 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string): Promi
       const result = await search(query,signal);
       if(result.status!=="completed")return null;
       return result.results.map(cleanHit).filter((row):row is Source=>!!row && !!row.title && !!row.description &&
-        !isLowSignalSource(row) && !commands.test(row.description+" "+row.title) &&
-        !privateData.test(row.description+" "+row.title));
+        !isLowSignalSource(row) && publicEvidence(row,key));
     }));
     const {usage}=budget;
     overrun=usage.searchUSD>0.06;
@@ -233,7 +298,7 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string): Promi
       check(await budget.reserve("model",10),cost);
       const limit=AbortSignal.timeout(43_000);
       try {
-        const reply=await model({role:"generator",system:designer,data},AbortSignal.any([signal,limit]));
+        const reply=await model({role:"generator",system:designInstructions(brand),data},AbortSignal.any([signal,limit]));
         check(usage.unverified===0 && usage.models===posts-2 && posts===verified+1,cost);
         verified=posts;
         verifiedUSD=usage.modelUSD+usage.searchUSD;
@@ -250,11 +315,11 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string): Promi
     const inputs={brand,publicTopic:topic,letters:analyseLetterforms(brand.name),
       sources:sources.map(({title,description},i)=>({id:i+1,title,description}))};
     phase=creative;
-    const {findings,directions}=parseDraft(await generate(inputs),sources);
+    const {findings,directions}=parseDraft(await generate(inputs),sources,brand);
     const charged = usage.modelUSD+usage.searchUSD;
     check(posts===3 && usage.models===1 && usage.unverified===0 && Number.isFinite(charged) &&
       charged<=LOGO_RESEARCH_CENTS/100,cost);
-    return {sources:sources.map(({url,title})=>({url,title})),
+    return {sources:sources.map(({url,title,description})=>({url,title,description})),
       findings:findings.map(f=>"“"+f.cue+"” [Source "+f.source+"] — "+f.implication),
       explored:directions.length,directions,costUSD:Number(charged.toFixed(9))};
   } catch (err) {
