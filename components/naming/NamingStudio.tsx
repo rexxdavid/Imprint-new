@@ -10,7 +10,7 @@ import { ImprintMark } from "../ImprintMark";
 import IdentityComingSoonGate from "../identity/IdentityComingSoonGate";
 import s from "./naming-studio.module.css";
 
-type Props = { endpoint:string; onClose:()=>void; initial?:NamingView;previewResult?:NamingView; token?:string; readOnly?:boolean;
+type Props = { endpoint:string; onClose:()=>void; initial?:NamingView;startingView?:NamingView;previewResult?:NamingView; token?:string; readOnly?:boolean;
   onLogo?:()=>void;
   adminLogoBriefHref?:`/logo#project=${string}`;
 };
@@ -523,11 +523,12 @@ const messages:Record<string,string>={
   interview_changed:"The interview changed. Close the studio and reopen it to see the current details."
 };
 
-function Studio({endpoint,onClose,initial,previewResult,token,readOnly=false,adminLogoBriefHref,onLogo}:Props) {
+function Studio({endpoint,onClose,initial,startingView,previewResult,token,readOnly=false,adminLogoBriefHref,onLogo}:Props) {
   const studio=useRef<HTMLElement>(null);
   const dialog=useRef<HTMLDialogElement>(null);
-  const [view,setView]=useState<NamingView|undefined>(initial);
-  const [mode,setMode]=useState<NamingMode>(initial?.finalist?.mode??initial?.progress?.mode??(initial?.rounds.cultural&&!initial.rounds.open?"cultural":"open"));
+  const [view,setView]=useState<NamingView|undefined>(initial??startingView);
+  const [mode,setMode]=useState<NamingMode>(()=>view?.finalist?.mode??view?.progress?.mode??
+    (!view?.rounds.open&&(view?.rounds.cultural||startingView?.language)?"cultural":"open"));
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [toast,setToast]=useState("");
@@ -629,7 +630,7 @@ function Studio({endpoint,onClose,initial,previewResult,token,readOnly=false,adm
   },[view,busy,readOnly,initial]);
   useEffect(()=>{
     const trigger=document.activeElement;
-    if(!initial)void load();
+    if(!initial&&!startingView)void load();
     top();
     return ()=>{
       current.current?.abort();current.current=null;reading.current=false;

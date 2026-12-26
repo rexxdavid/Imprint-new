@@ -1,6 +1,7 @@
 "use client";
 
 import {useEffect,useState} from "react";
+import type {NamingView} from "../../src/lib/naming-types";
 import ClientLogo,{publicInterview} from "../identity/ClientLogo";
 import {LogoHeader,NextArrow} from "../identity/LogoIntroduction";
 import NamingStudio from "./NamingStudio";
@@ -8,6 +9,7 @@ import s from "../identity/client-logo.module.css";
 
 const endpoint="/api/sessions/current/ava/naming";
 export default function ClientNaming(){
+  const [startingView,setStartingView]=useState<NamingView>();
   const [token,setToken]=useState("");
   const [stage,setStage]=useState<"loading"|"ava"|"naming"|"logo"|"held"|"retry">("loading");
   const [refresh,setRefresh]=useState(0);
@@ -19,15 +21,17 @@ export default function ClientNaming(){
     void fetch(endpoint,{credentials:"same-origin",cache:"no-store",redirect:"error",signal:controller.signal,
       headers:credential?{authorization:"Bearer "+credential}:{}}).then(async response=>{
       const view=await response.json();
-      if(!controller.signal.aborted)setStage(response.status>=500?"retry":!response.ok||!view?.rounds?"ava":
+      if(controller.signal.aborted)return;
+      setStartingView(response.ok&&view?.rounds?view:undefined);
+      setStage(response.status>=500?"retry":!response.ok||!view?.rounds?"ava":
         !view.canGenerate&&!view.progress&&!Object.keys(view.rounds).length?"held":"naming");
     }).catch(()=>{if(!controller.signal.aborted)setStage("retry")});
     return ()=>controller.abort();
   },[refresh]);
-  if(stage==="logo")return <ClientLogo token={token} back={()=>setStage("naming")}/>;
+  if(stage==="logo")return <ClientLogo token={token} back={()=>{setStage("loading");setRefresh(n=>n+1)}}/>;
   return <div className={s.page}>
     <LogoHeader/>
-    {stage==="naming"?<NamingStudio endpoint={endpoint} token={token} onLogo={()=>setStage("logo")} onClose={()=>window.location.assign("/")}/>:
+    {stage==="naming"?<NamingStudio startingView={startingView} endpoint={endpoint} token={token} onLogo={()=>setStage("logo")} onClose={()=>window.location.assign("/")}/>:
     stage==="loading"?<div role="status" className={s.loading}>Opening your naming brief…</div>:
     <section className={s.naming}>
       <div className={s.type} aria-hidden="true">Aa<span>.</span></div>

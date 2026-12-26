@@ -82,7 +82,14 @@ test("Core elements pins the exact approved vector and requires a separate decis
   assert.equal(initial.productionApproved,false);
   assert.equal(initial.role,"protected_secondary_mark");
   assert.equal(initial.permittedUse,link.rules);
+  assert.ok("approvedForTestAt" in initial);
   assert.equal(initial.approvedForTestAt,at);
+  const client=await corePackage({...linked,clientStudy:true});
+  assert.equal(client.scope,"client_review");
+  assert.equal(client.productionApproved,false);
+  assert.ok("selectedAt" in client);
+  assert.equal(client.selectedAt,at);
+  assert.equal("approvedForTestAt" in client,false);
   assert.deepEqual(initial.parent,{study:linked.id,direction:2,sketchVersion:2});
   assert.equal(initial.svg,markSvg(original.art,original.ink));
   assert.equal(initial.sha256,sha(initial.svg));

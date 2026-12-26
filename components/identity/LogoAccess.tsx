@@ -17,5 +17,6 @@ export function LogoAccess({token,open,disabled,fallback}:{token:string;open:()=
     return ()=>control.abort();
   },[token,disabled]);
   if(!name)return <>{fallback}</>;
-  return <button type="button" data-testid="ava-open-logo" onClick={open} disabled={disabled}>Design the logo for {name} →</button>;
+  return <>{fallback&&<h2 id="ava-next-title">Your logo</h2>}
+    <button type="button" data-testid="ava-open-logo" onClick={open} disabled={disabled}>Design the logo for {name} →</button></>;
 }

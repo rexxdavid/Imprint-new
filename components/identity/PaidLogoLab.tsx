@@ -529,6 +529,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
           </button>}
       </div>}
     </div>
+    {client&&archive.listError&&<p role="alert" className={s.warn}>{archive.listError}</p>}
     {archive.failure && <p role="alert" className={s.warn}>Changes aren’t saved. {archive.failure} {study?"Download the ZIP before leaving.":""}</p>}
     {error && <p className={s.warn} role="alert">{error} No automatic retry was made.</p>}
   </div>;
