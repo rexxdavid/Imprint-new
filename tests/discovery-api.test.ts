@@ -69,7 +69,8 @@ test("isolated discovery API: resume, session isolation, review save/readback, e
   assert.equal((await call("GET","sessions/current/review",undefined,otherCookie)).status,409);
   // Complete only this synthetic fixture in the isolated PGlite database.
   // No claim that this fixture tests every interactive question transition.
-  for (let q=2;q<=20;q++) await sql("insert into answers(id,session_id,question_id,sub_key,answer,source) values($1,$2,$3,$4,$5,$6)",[id+"-"+q,id,q,"","This is a sufficiently detailed fictional answer for question "+q+".","typed"]);
+  for (let q=2;q<=20;q++) if(q!==10) await sql("insert into answers(id,session_id,question_id,sub_key,answer,source) values($1,$2,$3,$4,$5,$6)",[id+"-"+q,id,q,"","This is a sufficiently detailed fictional answer for question "+q+".","typed"]);
+  for(const [part,value] of [["price","Mid-range"],["channel","Website"]]) await sql("insert into answers(id,session_id,question_id,sub_key,answer,source) values($1,$2,$3,$4,$5,$6)",[id+"-10-"+part,id,10,part,value,"typed"]);
   await sql("update sessions set creative_freedom=$2,phase='review' where id=$1",[id,"Surprise me"]);
   const reviewResponse = await call("GET","sessions/current/review",undefined,resume);
   assert.equal(reviewResponse.status,200);

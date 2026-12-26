@@ -1,0 +1,282 @@
+import type { NamingBrief, NamingHero, NamingRound } from "./naming-types";
+import {
+  RENDERER_VERSION, illustrationCacheKey, reviewPlan, validatePlan,
+  type ApprovedIllustration, type IllustrationBrief, type IllustrationPlan, type PaintToken, type PlanLayer, type PlanShape,
+} from "./naming-illustration";
+
+export type ArtDirection = {
+  subject: string;
+  personality: string;
+  title: string;
+  emphasis: string;
+  scenario: string;
+  intro: string;
+  congratulations: string;
+  packTop: string;
+  packBottom: string;
+  groups: string[];
+  palette: NamingHero["palette"];
+  dna: string;
+  key: string;
+  motif: string;
+};
+
+type BriefLike = Pick<NamingBrief, "scope"|"mode"|"evidence"|"language"> & {
+  preferences?: NamingBrief["preferences"];
+  evidenceIds?: string[];
+};
+
+const excerpt = (line:string) => line.split(" · ").slice(2).join(" · ").trim();
+const evidenceId = (line:string, index:number) => {
+  const field = line.split(" · ")[0]?.trim().toLowerCase().replace(/\s+/g, "-") || "evidence";
+  return field+"-"+index;
+};
+
+function haystack(brief:BriefLike) {
+  return [
+    brief.scope.subcategory, brief.scope.businessModel, brief.scope.job, brief.scope.character,
+    brief.scope.audience, brief.scope.channels, brief.preferences?.notes ?? "",
+    ...brief.evidence.map(excerpt),
+  ].join(" ");
+}
+function offerText(brief:BriefLike) {
+  return [brief.scope.subcategory, brief.scope.businessModel, brief.scope.job, brief.scope.channels].join(" ");
+}
+
+const OBJECTS: [RegExp, string][] = [
+  [/\b(?:coffee|espresso|latte|cappuccino|cafe|café)\b(?![- ]tables?)/i, "cup"],
+  [/\b(?:cake|wedding cake)\b/i, "cake"],
+  [/\b(?:baker(?:y|ies)|bread|loaf|pastr(?:y|ies))\b/i, "loaf"],
+  [/\b(?:serum|skincare|bottle)\b/i, "bottle"],
+  [/\b(?:fashion|garment|shirt|dress|clothing)\b/i, "garment"],
+  [/\b(?:architect(?:ure)?|courtyard|building)\b/i, "structure"],
+  [/\b(?:fintech|ledger|till|bookkeeping|receipt)\b/i, "ledger"],
+  [/\b(?:telescope|telescopes)\b/i, "instrument"],
+  [/\bmushrooms?\b/i, "mushroom"],
+  [/\bpianos?\b/i, "keys"],
+  [/\b(?:sensor|crate|cold[- ]chain|temperature)\b/i, "crate"],
+  [/\b(?:bicycle|courier|bike)\b/i, "wheel"],
+  [/\b(?:software|screen|apps?|tech|productivity)\b/i, "screen"],
+];
+
+export function buildIllustrationBrief(brief:BriefLike): IllustrationBrief | null {
+  const evidenceIds = brief.evidenceIds ?? brief.evidence.map(evidenceId);
+  if (!brief.evidence.length || !brief.scope.subcategory.trim()) return null;
+  const text = offerText(brief);
+  const objects = OBJECTS.filter(([pattern]) => pattern.test(text)).map(([, name]) => name);
+  const offer = brief.scope.subcategory.trim();
+  return {
+    offer,
+    audience: brief.scope.audience.trim(),
+    job: brief.scope.job.trim(),
+    market: brief.scope.market.trim(),
+    outcome: brief.scope.job.trim() || offer,
+    objects,
+    personality: brief.scope.character.trim() || "Clear and considered",
+    culturalPermission: brief.mode==="cultural" ? brief.language : "",
+    exclusions: brief.scope.avoid.split(",").map(s => s.trim()).filter(Boolean),
+    evidenceIds,
+    moment: brief.scope.job.trim() || "A customer asks for it by name",
+    subject: objects[0] || offer,
+    supportingDetail: brief.scope.market.trim() || brief.scope.channels.trim() || "everyday use",
+    surface: objects.includes("bag") || objects.includes("loaf") ? "bag" : "pack",
+  };
+}
+
+function paletteFor(brief:IllustrationBrief): PaintToken[] {
+  if (brief.objects.includes("cup")) return ["teal","warm","cocoa","cream","ink"];
+  if (brief.objects.includes("loaf") || brief.objects.includes("cake")) return ["forest","gold","clay","cream","ink"];
+  if (brief.objects.includes("bottle")) return ["berry","gold","cream","shadow","ink"];
+  if (brief.objects.includes("garment")) return ["plum","gold","cream","ink","paper"];
+  if (brief.objects.includes("structure") || brief.objects.includes("ledger") || brief.objects.includes("instrument"))
+    return ["ocean","gold","cream","shadow","ink"];
+  return ["ink","lime","cream","shadow","paper"];
+}
+
+const ellipse = (cx:number, cy:number, rx:number, ry:number, fillToken:PaintToken): PlanShape =>
+  ({kind:"ellipse", points:[cx,cy,rx,ry], fillToken});
+const rect = (x:number, y:number, w:number, h:number, fillToken:PaintToken, rx?:number): PlanShape =>
+  ({kind:"rect", points:rx===undefined?[x,y,w,h]:[x,y,w,h,rx], fillToken});
+const poly = (points:number[], fillToken:PaintToken): PlanShape => ({kind:"polygon", points, fillToken});
+const line = (x1:number, y1:number, x2:number, y2:number, strokeToken:PaintToken, width=4): PlanShape =>
+  ({kind:"line", points:[x1,y1,x2,y2], strokeToken, width});
+const curve = (points:number[], strokeToken:PaintToken, width=4): PlanShape =>
+  ({kind:"bezier", points, strokeToken, width});
+
+function subjectLayers(brief:IllustrationBrief, paint:PaintToken[]): PlanLayer[] {
+  const accent = paint[0], gold = "gold", cream = "cream";
+  const wash: PlanLayer = {role:"base", shapes:[ellipse(140,215,88,10,"shadow")]};
+  const object = brief.objects[0];
+  if (object==="cup") return [wash, {role:"subject", transform:"rotate(-8 142 132)", shapes:[
+    ellipse(142,132,100,100,accent), curve([188,128,230,132,228,176,188,168],cream,14),
+    ellipse(142,132,73,73,"ink"), ellipse(142,128,73,73,cream), ellipse(142,128,62,62,"cocoa"),
+    curve([100,128,110,54,210,140,144,132],"warm",4),
+  ]}];
+  if (object==="loaf") return [wash, {role:"subject", transform:"rotate(-16 142 132)", shapes:[
+    ellipse(142,148,92,42,"clay"), ellipse(142,128,92,40,gold),
+    poly([90,118,108,86,126,118], cream), poly([132,112,150,78,168,112], cream),
+  ]}];
+  if (object==="cake") return [wash, {role:"subject", shapes:[
+    rect(72,112,140,90,"clay",12),rect(78,118,128,78,cream,10), rect(78,108,128,22,"berry",8), ellipse(142,108,64,16,gold),
+  ]}];
+  if (object==="bottle") return [wash, {role:"subject", transform:"rotate(10 142 132)", shapes:[
+    rect(118,48,48,28, "ink", 10), rect(108,76,68,128, accent, 16), rect(118,118,48,46, cream),
+  ]}];
+  if (object==="garment") return [wash, {role:"subject", transform:"rotate(-10 142 132)", shapes:[
+    poly([112,48,58,78,78,128,108,112,104,206,180,206,176,112,206,128,226,78,172,48], accent),
+    poly([112,48,142,86,172,48], "ink"),
+  ]}];
+  if (object==="structure") return [wash, {role:"subject", shapes:[
+    poly([48,196,142,78,236,196], accent), rect(118,132,48,64, cream), ellipse(188,86,22,22, gold),
+  ]}];
+  if (object==="ledger") return [wash, {role:"subject", transform:"rotate(-8 142 132)", shapes:[
+    rect(62,70,160,124, accent, 14), rect(78,86,128,92, cream, 8),
+    line(94,112,186,112,"ink",4), line(94,136,168,136,"ink",4), ellipse(176,164,12,12,gold),
+  ]}];
+  if (object==="instrument") return [wash, {role:"subject", transform:"rotate(-18 142 132)", shapes:[
+    rect(78,108,128,28, accent, 12), ellipse(206,122,16,16, gold),
+    line(118,136,96,196,"ink",5), line(142,136,142,200,"ink",5), line(166,136,188,196,"ink",5),
+  ]}];
+  if (object==="mushroom") return [wash, {role:"subject",shapes:[
+    rect(125,95,30,104,"clay",14),rect(129,101,21,87,cream,9),
+    ellipse(140,93,65,46,"cocoa"),ellipse(140,113,61,26,"shadow"),
+    curve([82,113,115,98,171,115,198,112],"cocoa",4),
+    rect(60,165,158,45,"gold",4),line(67,176,211,176,"clay",5),
+  ]}];
+  if (object==="keys") return [wash, {role:"subject", shapes:[
+    rect(52,112,182,84, "ink", 8),rect(58,118,170,72, cream, 6), rect(78,118,16,44,"ink"), rect(118,118,16,44,"ink"), rect(158,118,16,44,"ink"),
+    line(196,78,214,118, gold, 6),
+  ]}];
+  if (object==="crate") return [wash, {role:"subject", shapes:[
+    rect(70,108,146,92, accent, 8), rect(86,124,114,60, cream, 4), rect(168,86,42,28, gold, 4),
+    line(176,100,202,100,"ink",3),
+  ]}];
+  if (object==="wheel") return [wash, {role:"subject", shapes:[
+    ellipse(142,140,54,54,"none"), 
+    {kind:"ellipse", points:[142,140,54,54], strokeToken:accent, width:8},
+    line(142,140,186,108, "ink", 5), line(142,140,104,176, "ink", 5),
+  ]}];
+  if (object==="screen") return [wash, {role:"subject", transform:"rotate(-8 142 132)", shapes:[
+    rect(58,72,170,120, accent, 16), rect(72,88,142,78, cream, 6), line(88,128,150,108, gold, 5),
+  ]}];
+  // A missing scene may be filled from the already approved naming pass.
+  // A paper card would give unrelated businesses the same identity.
+  return [];
+}
+
+export function composePlan(brief:BriefLike): IllustrationPlan | null {
+  const illustration = buildIllustrationBrief(brief);
+  if (!illustration?.objects.length) return null;
+  const paints = paletteFor(illustration);
+  const direction = directArt(brief);
+  return {
+    version: RENDERER_VERSION,
+    evidenceIds: illustration.evidenceIds,
+    subject: illustration.subject,
+    action: illustration.job || illustration.offer,
+    setting: illustration.market || "the first market",
+    supportingDetail: illustration.supportingDetail,
+    headline: direction.title+" "+direction.emphasis,
+    customerMoment: direction.scenario,
+    altText: illustration.subject+" for "+illustration.offer,
+    paletteTokens: paints,
+    viewBox: [0,0,285,264],
+    layers: subjectLayers(illustration, paints),
+    nameArea: {x:78, y:168, width:128, height:42, angle:-8},
+  };
+}
+
+function headline(brief:BriefLike) {
+  const text = offerText(brief);
+  const market = brief.scope.market.trim() || "your city";
+  if (/\btelescopes?\b/i.test(text))
+    return {title:"Clear skies", emphasis:"tonight?", scenario:"A friend wants to see the moon up close. Where would you tell them to rent a telescope?"};
+  if (/\bmushrooms?\b/i.test(text))
+    return {title:"What’s growing", emphasis:"up there?", scenario:"A grower asks who delivers your mushroom spawn. Which name would you pass on?"};
+  if (/\bpianos?\b/i.test(text))
+    return {title:"Who keeps you", emphasis:"in tune?", scenario:"The piano needs work before the next lesson. Who would you call?"};
+  if (/\b(?:cold[- ]chain|temperature sensor)\b/i.test(text))
+    return {title:"Still cold", emphasis:"on arrival?", scenario:"A driver wants a way to check the temperature on the road. Which name would you suggest?"};
+  if (/\bcake\b/i.test(text))
+    return {title:"Who made", emphasis:"the cake?", scenario:"Someone at the table wants to order one too. What name would you give them?"};
+  if (/\b(?:baker(?:y|ies)|bread|pastr(?:y|ies)|cake)\b/i.test(text))
+    return {title:"What’s in", emphasis:"the bag?", scenario:"Someone asks where it came from. Which name would you say out loud?"};
+  if (/\b(?:coffee|espresso|latte|cafe|café)\b/i.test(text) && !/\bcoffee[- ]tables?\b/i.test(text))
+    return {title:"What’s in", emphasis:"your cup?", scenario:"You’re texting a friend who’s at the shop. Which coffee would you ask for by name?"};
+  if (/\b(?:skin ?care|serum|beauty)\b/i.test(text))
+    return {title:"What’s on", emphasis:"your shelf?", scenario:"You’re sharing a favourite find. Which name would they recognise later?"};
+  if (/\b(?:fashion|clothing|garment)\b/i.test(text))
+    return {title:"Who are", emphasis:"you wearing?", scenario:"Someone asks where you found it. Picture each name on the label."};
+  if (/\b(?:architect|architecture|courtyard)\b/i.test(text))
+    return {title:"Who shaped", emphasis:"this space?", scenario:"A guest asks who brought the rooms together. Which name would they remember?"};
+  if (/\b(?:fintech|ledger|till|bookkeeping)\b/i.test(text))
+    return {title:"Who closes", emphasis:"the books?", scenario:"A shop owner asks who you trust with the day’s figures."};
+  const offer=brief.scope.subcategory.trim().toLocaleLowerCase("en");
+  return {title:"Who would you", emphasis:"recommend?", scenario:offer
+    ? "A friend in "+market+" asks about "+offer+". Which name would you send them?"
+    : "A friend needs a recommendation. Which name comes to mind first?"};
+}
+
+export function classifyMotif(brief:BriefLike) {
+  return buildIllustrationBrief(brief)?.objects[0] || "object";
+}
+
+export function directArt(brief:BriefLike, collectionCount=2): ArtDirection {
+  const subject = brief.scope.subcategory.trim() || "this business";
+  const personality = brief.scope.character.trim() || brief.preferences?.styles[0] || "Clear and considered";
+  const scene = headline(brief);
+  const job = brief.scope.job.trim();
+  const market = brief.scope.market.trim();
+  return {
+    motif: classifyMotif(brief),
+    subject, personality, ...scene,
+    intro: "IMPRINT already has your discovery conversation. Check the details we’ll use to name your "+subject.toLowerCase()+".",
+    congratulations: "Congratulations! You’ve named your "+subject.toLowerCase()+".",
+    packTop: subject,
+    packBottom: market || "Made for everyday use",
+    groups: [job || "First impression", market ? "In "+market : "Word of mouth", personality, "Worth coming back for"].slice(0, Math.max(1, collectionCount)),
+    palette: brief.mode==="cultural" ? "clay" : "forest",
+    dna: haystack(brief),
+    key: illustrationCacheKey({
+      session: JSON.stringify(brief.evidence),
+      briefVersion: JSON.stringify([Object.entries(brief.scope).sort(), brief.language, brief.preferences?.styles, brief.preferences?.notes]),
+      direction: brief.mode,
+    }),
+  };
+}
+
+export function localIllustration(brief:BriefLike, cached?:ApprovedIllustration|null): ApprovedIllustration {
+  const direction = directArt(brief);
+  if (cached?.key===direction.key && cached.plan) {
+    const allowed=buildIllustrationBrief(brief)?.evidenceIds ?? [];
+    const plan=validatePlan(cached.plan, allowed, direction.dna);
+    if (plan && reviewPlan(plan, direction.dna).ok) return {...cached,plan};
+  }
+  const plan = composePlan(brief);
+  const allowed = plan?.evidenceIds ?? [];
+  const valid = plan && validatePlan(plan, allowed, direction.dna);
+  if (!valid || !reviewPlan(valid, direction.dna).ok)
+    return {key:direction.key, renderer:RENDERER_VERSION, source:"fallback", fallback:true, plan:null};
+  return {key:direction.key, renderer:RENDERER_VERSION, source:"local", fallback:false, plan:valid};
+}
+
+export function illustrationForRound(round:NamingRound): ApprovedIllustration {
+  return localIllustration(round, round.plan.illustration ?? null);
+}
+
+export function artDirectorJob(brief:BriefLike) {
+  const illustration = buildIllustrationBrief(brief);
+  return {
+    role: "artDirector" as const,
+    system: "Return only a valid IllustrationPlan JSON for this brief. Use paint tokens, numeric shapes and the approved evidence IDs. No SVG markup.",
+    data: illustration,
+  };
+}
+
+export function acceptDirectedArt(value:unknown, brief:BriefLike): ApprovedIllustration | null {
+  const illustration = buildIllustrationBrief(brief);
+  if (!illustration) return null;
+  const plan = validatePlan(value, illustration.evidenceIds, haystack(brief));
+  if (!plan || !reviewPlan(plan, haystack(brief)).ok) return null;
+  return {key:directArt(brief).key, renderer:RENDERER_VERSION, source:"repair", fallback:false, plan};
+}

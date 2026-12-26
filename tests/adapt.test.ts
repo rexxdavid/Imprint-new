@@ -10,22 +10,25 @@ function answer(questionId: number, text = FULL, subKey = ""): SavedAnswer {
   return { questionId, subKey, answer: text, source: "typed", presentedLead: "", presentedAsk: "" };
 }
 
-test("a rich first answer skips what it already covered and bridges the next question", () => {
+test("a rich first answer does not replace explicit product discovery", () => {
   const rich = "It's a linen shirt brand for young professionals in Lagos. We sell ready-to-wear shirts and a small made-to-measure service. It's affordable and people buy on Instagram.";
-  const view = derive({ answers: [answer(1, rich)], followups: [], freedom: "", mode: "write" });
-  assert.equal(view.prompt.questionId, 3);
-  assert.ok(view.skips.some((skip) => skip.questionId === 2));
-  assert.match(view.prompt.lead, /already told me about products and services/i);
+  for (const mode of ["write", "voice"] as const) {
+    const view = derive({ answers: [answer(1, rich)], followups: [], freedom: "", mode, realtimeClarification: false });
+    assert.equal(view.prompt.questionId, 2);
+    assert.ok(!view.skips.some((skip) => skip.questionId === 2));
+    assert.ok(!view.resolved.includes(2));
+  }
 });
 
-test("when the audience is already known, question 7 acknowledges it instead of repeating it", () => {
+test("an audience mention does not replace explicit audience discovery", () => {
   const rich = "It's a linen shirt brand for young professionals in Lagos. We sell ready-to-wear shirts and a small made-to-measure service. It's affordable and people buy on Instagram.";
-  const answers = [answer(1, rich), answer(3), answer(4), answer(5, "We'll start in Lagos and eventually I'd love other cities.")];
-  const view = derive({ answers, followups: [], freedom: "", mode: "write" });
-  assert.equal(view.prompt.questionId, 7);
-  assert.equal(view.prompt.lead.includes(view.prompt.ask) ? view.prompt.ask : view.prompt.ask, "What would make them fall in love with your brand?");
-  assert.match(view.prompt.lead, /people you're building this for/);
-  assert.ok(view.skips.some((skip) => skip.questionId === 6));
+  const answers = [answer(1, rich), answer(2), answer(3), answer(4), answer(5, "We'll start in Lagos and eventually I'd love other cities.")];
+  for (const mode of ["write", "voice"] as const) {
+    const view = derive({ answers, followups: [], freedom: "", mode, realtimeClarification: false });
+    assert.equal(view.prompt.questionId, 6);
+    assert.ok(!view.skips.some((skip) => skip.questionId === 6));
+    assert.ok(!view.resolved.includes(6));
+  }
 });
 
 test("a vague audience gets one follow-up and not sure does not", () => {
@@ -75,7 +78,7 @@ test("voice splits price and place, and writing can send both", () => {
   const voice = derive({ answers: base, followups: [], freedom: "", mode: "voice" });
   assert.equal(voice.prompt.questionId, 10);
   assert.equal(voice.prompt.subKey, "price");
-  assert.match(voice.prompt.ask, /affordable, high-end/);
+  assert.equal(voice.prompt.ask, "Would your prices be low, high, or somewhere in between?");
   const channel = derive({ answers: [...base, answer(10, "Middle of the market.", "price")], followups: [], freedom: "", mode: "voice" });
   assert.equal(channel.prompt.subKey, "channel");
   const write = derive({ answers: base, followups: [], freedom: "", mode: "write" });
@@ -83,7 +86,8 @@ test("voice splits price and place, and writing can send both", () => {
 });
 
 test("creative freedom is its own step and never generates names", () => {
-  const answers = Array.from({ length: 19 }, (_, index) => answer(index + 1));
+  const answers = Array.from({ length: 19 }, (_, index) => answer(index + 1)).filter(a=>a.questionId!==10);
+  answers.push(answer(10,"Mid-range","price"),answer(10,"Website","channel"));
   for (const mode of ["write", "voice"] as const) {
     const choice = derive({ answers, followups: [], freedom: "", mode });
     assert.equal(choice.prompt.phase, "freedom");
@@ -121,21 +125,26 @@ test("export omits legacy generated names but preserves client naming preference
   assert.ok(!JSON.stringify(record).includes("OldName"));
 });
 
-test("a first answer covering founder, customer and competitors shortens those later questions", () => {
+test("founder, audience and competitor mentions do not resolve their explicit questions", () => {
   const rich = "This is a calm tableware studio in Lagos for everyday meals at home. I trained as a ceramicist and spent years buying homeware before I began it. The people I picture are neighbours furnishing a first flat, often in their thirties, who want pieces they can use on a Tuesday. Aesop and a quiet local bakery are the names I keep wishing I had thought of first.";
-  const answers = [answer(1, rich)];
-  const seen = new Map<number, string>();
-  let view = derive({ answers, followups: [], freedom: "", mode: "write" });
-  for (let step = 0; step < 12 && view.prompt.phase === "question"; step++) {
-    seen.set(view.prompt.questionId, view.prompt.ask);
-    if ([3, 6, 9].every((id) => view.skips.some((skip) => skip.questionId === id) || /anything else about/i.test(seen.get(id) ?? ""))) break;
-    answers.push(answer(view.prompt.questionId, "Not sure yet", view.prompt.subKey));
-    view = derive({ answers, followups: [], freedom: "", mode: "write" });
-  }
-  for (const id of [3, 6, 9]) {
-    const skipped = view.skips.some((skip) => skip.questionId === id);
-    const ask = seen.get(id) ?? "";
-    assert.ok(skipped || /anything else about/i.test(ask), `question ${id} was neither skipped nor shortened (${ask})`);
+  for (const mode of ["write", "voice"] as const) {
+    const answers = [answer(1, rich)];
+    const seen = new Set<number>();
+    let view = derive({ answers, followups: [], freedom: "", mode, realtimeClarification: false });
+    for (let step = 0; step < 12 && view.prompt.phase === "question"; step++) {
+      seen.add(view.prompt.questionId);
+      if ([3, 6, 9].includes(view.prompt.questionId)) {
+        assert.ok(!view.resolved.includes(view.prompt.questionId));
+        assert.doesNotMatch(view.prompt.ask, /anything else about/i);
+      }
+      if (view.prompt.questionId === 9) break;
+      answers.push(answer(view.prompt.questionId, "Not sure yet", view.prompt.subKey));
+      view = derive({ answers, followups: [], freedom: "", mode, realtimeClarification: false });
+    }
+    for (const id of [3, 6, 9]) {
+      assert.ok(seen.has(id), `question ${id} was not asked`);
+      assert.ok(!view.skips.some((skip) => skip.questionId === id));
+    }
   }
 });
 
@@ -145,5 +154,5 @@ test("scratch still asks what the new name should cover", () => {
   answers.push(answer(10, "Affordable.", "price"), answer(10, "Markets.", "channel"));
   const view = derive({ answers, followups: [], freedom: "", mode: "write", status });
   assert.equal(view.prompt.questionId, 15);
-  assert.match(view.prompt.ask, /We'll create a new name/);
+  assert.equal(view.prompt.ask, "What are we naming: your business, a product, or something else?");
 });

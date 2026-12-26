@@ -1,0 +1,49 @@
+name: IMPRINT QA release staging
+on:
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        required: true
+        type: string
+        description: Exact tested commit
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: imprint-qa-deployment
+  cancel-in-progress: false
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    environment: imprint-qa
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_SHA: ${{ inputs.release_sha }}
+      QA_SSH_KEY: ${{ secrets.QA_SSH_KEY }}
+      QA_KNOWN_HOSTS: ${{ secrets.QA_KNOWN_HOSTS }}
+      QA_SSH_TARGET: ${{ vars.QA_SSH_TARGET }}
+    steps:
+      - name: Verify and stage tested image
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$QA_SSH_TARGET" =~ ^imprint-deploy@[a-zA-Z0-9.-]+$ ]]
+          test -n "$QA_SSH_KEY"
+          test -n "$QA_KNOWN_HOSTS"
+          for workflow in independent-ci.yml cloud-image.yml; do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$RELEASE_SHA&branch=feature%2Fintegrated-discovery-e229&status=success" | jq -er --arg sha "$RELEASE_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .conclusion=="success")][0].id')
+          done
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n "imprint-cloud-image-$RELEASE_SHA" -D "$dir"
+          cd "$dir"
+          digest=$(sha256sum imprint-image.tar.gz | cut -d' ' -f1)
+          test "$(cat imprint-image.tar.gz.sha256)" = "$digest  imprint-image.tar.gz"
+          bytes=$(stat -c %s imprint-image.tar.gz)
+          test "$bytes" -le 800000000
+          printf '%s\n' "$QA_SSH_KEY" > key
+          printf '%s\n' "$QA_KNOWN_HOSTS" > known_hosts
+          ssh -T -i key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20 -o ClearAllForwardings=yes "$QA_SSH_TARGET" "stage $RELEASE_SHA $digest $bytes" < imprint-image.tar.gz

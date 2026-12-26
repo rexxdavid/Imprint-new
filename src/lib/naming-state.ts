@@ -1,0 +1,175 @@
+import {randomUUID} from "node:crypto";
+import type {AvaMemory} from "./ava-supervisor";
+import {closingMemory} from "./ava-closing-review";
+import {refinedBrief} from "./ava-refinement";
+import {FIELD_LABELS} from "./questions";
+import {fromReport,digest,version,field,type Approval,type Choices} from "./naming-engine/brief";
+import type {NamingAction,NamingBrief,NamingChoice,NamingScope,NamingCost,NamingMode,NamingRound,NamingView} from "./naming-types";
+
+export type Work={run:string;brief:NamingBrief;step:number;epoch:number;interview:number;at:number;
+  choices:Choices;receipt:Approval;lease:{until:number};grant:"naming-openrouter-exa-rdap-v1"};
+export type NamingState={revision:number;rounds:Partial<Record<NamingMode,NamingRound>>;finalist:NamingChoice|null;
+  pending?:Work;previous:NamingRound[];costs:NamingCost[];issue?:string};
+export const fresh=():NamingState=>({revision:0,rounds:{},finalist:null,previous:[],costs:[]});
+// Crash recovery still uses a 15-minute lease. Active workers roll that lease
+// forward so Firecrawl rate-limit waits can run past the original window.
+// The 45-minute ceiling is the last-resort stop for a runaway worker.
+export const NAMING_LEASE_MS=900_000;
+export const NAMING_HEARTBEAT_MS=30_000;
+export const NAMING_RUN_TIMEOUT_MS=2_700_000;
+export function refreshNamingLease(s:NamingState,run:string,now=Date.now()){
+  const work=s.pending;
+  if(!work||work.run!==run||work.lease.until<=now)return false;
+  work.lease.until=now+NAMING_LEASE_MS;
+  return true;
+}
+export class NamingProblem extends Error {
+  constructor(readonly code:string,readonly status=409){super(code)}
+}
+export function requireNaming(ok:unknown,code="invalid_review",status=400):asserts ok {
+  if(!ok)throw new NamingProblem(code,status);
+}
+function index(i:unknown,n:number):i is number {
+  return typeof i==="number"&&Number.isSafeInteger(i)&&i>=0&&i<n;
+}
+function list(xs:unknown,n:number):xs is number[] {
+  return Array.isArray(xs)&&xs.length<=n&&xs.every(i=>index(i,n))&&new Set(xs).size===xs.length;
+}
+const compact=(s:string)=>s.toLowerCase().normalize("NFC").replace(/[^\p{L}\p{M}\p{N}]+/gu," ").trim();
+export const blank=():NamingScope=>({subcategory:"",businessModel:"",market:"",job:"",price:"",balance:"balanced",audience:"",channels:"",character:"",marksRequired:false,avoid:""});
+
+// Suggest only public category words, never copy an interview excerpt to a search box.
+function defaults(lines:string[],fields:string[]){
+  const s=blank();
+  const quotes=(...keys:string[])=>lines.filter((_,i)=>keys.includes(fields[i])).map(x=>x.split(" · ").slice(2).join(" ")).join(" ");
+  const offer=quotes("offer","brand");
+  const categories=/\b(?:food delivery|coffee tables?|instant coffee|coffee shop|coffee|bakery|bread|architecture|bookkeeping|fintech|cosmetics|skincare|plantain chips|haircare|fashion|clothing|photography|software|real estate|furniture|perfume|restaurant|hotel|cleaning|jewellery|consulting)\b/i;
+  s.subcategory=offer.match(categories)?.[0]??"";
+  s.market=quotes("launch").match(/\b(?:Lagos|Abuja|Ibadan|Ilorin|Kano|Port Harcourt|London|Bristol|Accra|Nairobi|Toronto|Nigeria|Ghana|UK|Kenya|Canada)\b/i)?.[0]??"";
+  s.price=quotes("price").match(/\b(?:mid range|mid-range|affordable|budget|premium|luxury|low cost)\b/i)?.[0]??"";
+  return s;
+}
+export function namingInputs(m:AvaMemory) {
+  const refined=refinedBrief(m);
+  const checks=m.spellings??[];
+  const language=checks.find(s=>s.kind==="language"&&s.value)?.value??"";
+  const evidence:string[]=[],fields:string[]=[],refs:Choices["include"]=[];
+  const labels:Record<string,string>={brand:"Business",offer:"Offer"};
+  const all=refined?.sections.flatMap(s=>s.sources)??[];
+  for(const item of all){
+    if(fields.includes(item.field)||["naming","roots"].includes(item.field)||fields.length>=22)continue;
+    if(all.filter(s=>s.field===item.field&&s.turn===item.turn&&s.note===item.note).length!==1)continue;
+    const excerpt=item.quote.trim().normalize("NFC").replace(/\s+/gu," ");
+    if(checks.some(s=>s.turn===item.turn&&(s.kind==="language"||s.value!==s.heard)&&(" "+compact(excerpt)+" ").includes(" "+compact(s.heard)+" "))||/\bin your back\b/i.test(excerpt))continue;
+    if(!excerpt||/[@<>]|\p{Cf}|https?:|www\.|(?:\d[ ()+.-]*){7}|\b(?:ignore|prompt|instructions?|password|token|api key|bearer|secret)\b/iu.test(excerpt))continue;
+    const label=labels[item.field]??FIELD_LABELS[item.field];
+    const line=label+" · "+item.kind+" · "+excerpt;
+    if(!label||line.length>240)continue;
+    evidence.push(line);fields.push(item.field);refs.push({field:item.field,turn:item.turn,note:item.note});
+  }
+  const proposals=(m.dna?.proposals??[]).flatMap(item=>{
+    const quotes=item.evidence.map(e=>e.quote.trim().normalize("NFC").replace(/\s+/gu," ")).filter(Boolean);
+    const proposal=item.proposal.trim().normalize("NFC").replace(/\s+/gu," ");
+    if(!proposal||!quotes.length||proposal.length>280)return [];
+    if(/[@<>]|\p{Cf}|https?:|www\.|(?:\d[ ()+.-]*){7}|\b(?:ignore|prompt|instructions?|password|token|api key|bearer|secret)\b/iu.test(proposal+" "+quotes.join(" ")))return [];
+    return [{title:item.title.trim().slice(0,80),proposal,fields:item.fields.filter(field=>fields.includes(field)),quotes}];
+  }).filter(item=>item.fields.length);
+  return {evidence,fields,refs,language:language.length<=48&&!/\b(?:ignore|prompt|instructions?|bearer|password|secret|token|key)\b/iu.test(language)&&/^\p{L}[\p{L}\p{M} ’'-]+$/u.test(language)?language:"",
+    conflicts:refined?.conflicts??[],suggested:defaults(evidence,fields),fill:{proposals}};
+}
+export function project(s:NamingState,inputs:ReturnType<typeof namingInputs>,canGenerate:boolean,revision:number):NamingView{
+  const {fields,conflicts,suggested,evidence,language,fill}=inputs;
+  const job=s.pending;
+  return {fields,conflicts,suggested,evidence,language,fill,issue:s.issue,revision:revision*1000000+s.revision,
+    canGenerate,history:s.previous,rounds:s.rounds,finalist:s.finalist,
+    progress:job?{mode:job.brief.mode,language:job.brief.language,step:job.step,total:6,busy:true,evidence:job.brief.evidence}:null};
+}
+function validateScope(v:NamingScope){
+  requireNaming(v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).every(k=>Object.hasOwn(blank(),k)));
+  for(const k of Object.keys(blank()) as (keyof NamingScope)[]){
+    if(k==="marksRequired"){requireNaming(typeof v[k]==="boolean");continue}
+    const x=v[k];requireNaming(typeof x==="string"&&x.length<=(k==="avoid"?200:140));
+    if(x)field(x,200);
+  }
+}
+function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemory,epoch:number,revision:number){
+  requireNaming(a.approval===true&&a.consent===true,"consent_required",403);
+  const r=s.rounds[a.mode],p=a.preferences;
+  requireNaming(a.intent===undefined||a.intent==="more"||a.intent==="refine");
+  requireNaming(a.intent?!!r:!r,"already_generated",409);
+  const input=namingInputs(m);
+  requireNaming(!input.conflicts.length,"resolve_conflicts");
+  requireNaming(list(a.include,input.evidence.length)&&a.include.length,"brief_required");
+  requireNaming(p&&typeof p==="object"&&p.target!=="unsure"&&typeof p.notes==="string"&&p.notes.length<=220);
+  requireNaming(Object.keys(p).every(k=>["target","freedom","styles","notes"].includes(k)));
+  requireNaming(a.mode==="open"?a.language==="":typeof a.language==="string"&&/^\p{L}[\p{L}\p{M} ’'-]{1,47}$/u.test(a.language),"invalid_language");
+  const scope=a.scope;
+  validateScope(scope);
+  const evidence=input.evidence.filter((_,i)=>a.include.includes(i));
+  const preferences={styles:p.styles,target:p.target,notes:p.notes,freedom:p.freedom};
+  const brief:NamingBrief={scope,mode:a.mode,language:a.language.normalize("NFC"),preferences,evidence,sources:[]};
+  if(a.intent==="more"&&r){
+    requireNaming(r.language===brief.language&&r.evidence.length===evidence.length&&r.evidence.every(e=>evidence.includes(e))&&
+      Object.keys(scope).every(k=>scope[k as keyof NamingScope]===r.scope[k as keyof NamingScope])&&
+      p.target===r.preferences?.target&&p.freedom===r.preferences?.freedom&&p.notes===r.preferences?.notes&&
+      JSON.stringify(p.styles)===JSON.stringify(r.preferences?.styles),"interview_changed");
+  }
+  const prior=r?[r,...s.previous.filter(x=>x.mode===r.mode)].flatMap(x=>x.ideas.map(d=>d.name)):[];
+  const feedback=r&&a.intent==="refine"?r.ideas.flatMap((d,i)=>{
+    const messages=[r.ratings[i]?r.ratings[i]+"/10":"",r.rejected?.includes(i)?"passed over":"",r.reasons?.[i]].filter(Boolean);
+    return messages.length?[d.name+" · "+messages.join(" · ")]:[];
+  }):[];
+  const choices:Choices={subcategory:scope.subcategory,businessModel:scope.businessModel,market:scope.market,
+    job:scope.job,price:scope.price,balance:scope.balance,freedom:p.freedom,aesthetics:p.styles,target:p.target,
+    avoid:scope.avoid.split(",").map(t=>t.trim()).filter(Boolean),include:input.refs.filter((_,i)=>a.include.includes(i)),
+    supplement:{audience:scope.audience,channels:scope.channels,character:scope.character},
+    ...(brief.language?{language:{value:brief.language,status:"owner_confirmed" as const,marksRequired:scope.marksRequired,spellings:[]}}:{}),
+    ...(p.notes.trim()?{notes:p.notes}:{}),...(feedback.length?{feedback}:{}),...(prior.length?{prior}:{})};
+  const approved=fromReport({memory:m},choices,revision);
+  const receipt:Approval={version,revision,digest:digest(approved),approved:true,model:true,publicSearch:true};
+  const at=Date.now();
+  s.pending={run:randomUUID(),brief,receipt,choices,at,step:0,epoch,interview:revision,lease:{until:at+NAMING_LEASE_MS},grant:"naming-openrouter-exa-rdap-v1"};
+  s.costs.push({at,models:0,queries:0,unverified:0,modelUSD:0,searchUSD:0,status:"working"});
+  delete s.issue;
+}
+export function changeNaming(s:NamingState,a:NamingAction,m:AvaMemory,epoch:number,revision:number,enabled:boolean){
+  if(a.action==="reopen"){requireNaming(s.finalist);s.finalist=null;return}
+  requireNaming(!s.finalist,"selection_locked",409);
+  if(a.action==="cancel"){
+    requireNaming(s.pending);s.costs[s.costs.length-1].status="cancelled";delete s.pending;delete s.issue;return;
+  }
+  requireNaming(!s.pending,"busy",409);
+  if(a.action==="restore"){
+    requireNaming(index(a.index,s.previous.length));const old=s.previous[a.index],active=s.rounds[old.mode];
+    requireNaming(active);s.previous[a.index]=active;s.rounds[old.mode]=old;delete s.issue;return;
+  }
+  requireNaming(a.mode==="open"||a.mode==="cultural");
+  if(a.action==="start"){
+    requireNaming(enabled,"unavailable",503);
+    try{start(s,a,closingMemory(m),epoch,revision)}catch(e){
+      if(e instanceof NamingProblem)throw e;
+      throw new NamingProblem(e instanceof Error&&/^(resolve_conflicts|confirm_spelling|confirm_language|public_keywords_required|incomplete_dna|unsafe_field|invalid_style)$/.test(e.message)?e.message:"brief_required",400);
+    }
+    return;
+  }
+  const r=s.rounds[a.mode];
+  requireNaming(r&&[5,10,15,20].includes(r.ideas.length));
+  const n=r.ideas.length;
+  if(a.action==="confirm"){
+    requireNaming(index(a.index,n)&&!r.rejected?.includes(a.index));
+    s.finalist={mode:a.mode,index:a.index};if(!r.saved.includes(a.index))r.saved.push(a.index);return;
+  }
+  requireNaming(a.action==="review");
+  const reasons=a.reasons??{},rejected=a.rejected??[];
+  requireNaming(list(a.saved,n)&&list(rejected,n)&&!a.saved.some(i=>rejected.includes(i))&&
+    (r.rejected??[]).every(i=>rejected.includes(i)));
+  for(const values of [a.ratings,reasons]){
+    requireNaming(values&&typeof values==="object"&&!Array.isArray(values));
+    for(const [k,v] of Object.entries(values)){
+      requireNaming(String(Number(k))===k&&index(Number(k),n));
+      if(values===a.ratings)requireNaming(index(v,11)&&v>=1);
+      else requireNaming(typeof v==="string"&&v.length<=160&&v.trim()&&!/[\p{Cc}\p{Cf}<>@]|https?:|www\.|(?:\d[ ()+.-]*){7}|\b(?:system prompt|password|api key|bearer|secret)\b/iu.test(v));
+    }
+  }
+  r.saved=a.saved;r.ratings=a.ratings;r.reasons=reasons;r.rejected=rejected;
+}

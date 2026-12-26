@@ -58,7 +58,7 @@ export function FollowupPanel({token,mode,onChanged}:{token:string;mode:"write"|
     <button type="button" disabled={locked} onClick={()=>void request({action:"answer",revision:session.revision,field:session.next!.field,defer:true})}>Skip for now</button></div>
   </>}
   {session?.state==="assessment_unavailable"&&<><p>Assessment is unavailable. Any saved answers remain intact. Retry or contact your consultant.</p><button type="button" disabled={busy} onClick={()=>void request({action:"retry",revision:session.revision})}>Retry assessment</button></>}
-  {session?.state==="stale"&&<p>Your original discovery changed. Your follow-up history is preserved; ask your consultant to review the updated evidence.</p>}
+  {session?.state==="stale"&&<><p>Your original discovery changed. Earlier follow-up history remains archived. Reassess the updated answers before continuing.</p><label><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to AI reassessment of my updated answers.</label><button type="button" disabled={!consent||busy} onClick={()=>void request({action:"restart",revision:session.revision,consent:true})}>Reassess updated discovery</button></>}
   {session?.state==="review"&&<p>Your follow-up is saved for consultant review. {session.unresolved.length?"Some details still need clarification. ":""}This does not approve your brand brief.</p>}
   {session&&<button type="button" disabled={locked} onClick={()=>void request()}>Reload saved follow-up</button>}
   <p role="status" aria-live="polite">{busy?"Saving and checking your answers…":status}</p>

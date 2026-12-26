@@ -1,0 +1,37 @@
+name: IMPRINT E404 public admin focused checks
+on:
+  push:
+    branches: [feature/public-admin-e404]
+permissions:
+  contents: read
+jobs:
+  admin-boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      IMPRINT_ENABLE_CLIENT_AI: '0'
+      IMPRINT_REALTIME_SEMANTIC: '0'
+      IMPRINT_SEMANTIC_PROVIDER_CLEARED: '0'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Link and administrator security tests only
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          npm ci --onnxruntime-node-install-cuda=skip
+          NODE_ENV=production npx tsx --test tests/public-client-links.test.ts tests/public-admin-auth.test.ts 2>&1 | tee evidence/admin-tests.txt
+          npx tsc --noEmit 2>&1 | tee evidence/typecheck.txt
+          npx next build 2>&1 | tee evidence/build.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: imprint-e404-admin-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 90

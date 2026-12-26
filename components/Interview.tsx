@@ -1,7 +1,12 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import AvaConsultation, { AvaWelcome } from "./AvaConsultation";
 import { ImprintMark } from "./ImprintMark";
+import { ClientIntro } from "./ClientIntro";
+import { DISCOVERY_ENTRY_LABEL } from "../src/lib/client-intro";
+import "./client-intro.css";
+import { readClientLocation, saveClientLocation, reviewWasOpen, rememberReviewOpen } from "../src/lib/client-navigation";
 import { FollowupPanel } from "./FollowupPanel";
 import { ColourFields, FontFields, UploadFields } from "./AssetFields";
 import { reviewMatches, type ReviewItem } from "../src/lib/review";
@@ -36,10 +41,14 @@ type HistoryItem = {
   followups: { prompt: string; answer: string }[];
 };
 type View = {
+  avaAvailable?: boolean;
   id: string;
   phase: string;
   mode: "write" | "voice";
   followupEnabled?: boolean;
+  interviewRevision?: number | null;
+  semanticAvailable?: boolean;
+  semanticConsent?: boolean;
   respondentName: string;
   respondentEmail: string;
   identity: string;
@@ -57,23 +66,44 @@ type View = {
 
 const STORE = "imprint-discovery-v146";
 const inviteStore = (code:string) => code ? STORE + ":invite:" + code : STORE;
+const PUBLIC_STORE = STORE + ":public-ava";
+const PUBLIC_LOCATION = "public:ava";
+
+// Only an explicit null from a successful current-session GET proves removal.
+// A different tab may already have saved a newer session during that request.
+function forgetMissingPublic(credential: string) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PUBLIC_STORE) || "null");
+    if (saved?.token === credential) localStorage.removeItem(PUBLIC_STORE);
+    else if (typeof saved?.token === "string" && !saved.linkCode) return saved.token as string;
+  } catch { /* A blocked store must not trap the participant on Resume. */ }
+  return "";
+}
 
 function bubbles(prompt: { lead?: string; ask?: string; aside?: string; playIntro?: boolean }, withIntro: boolean): string[] {
   return [withIntro && prompt.playIntro ? INTRO : "", prompt.lead ?? "", prompt.ask ?? "", prompt.aside ?? ""].filter((line) => line.trim());
 }
 
-async function api(token: string, path: string, method: string, body?: unknown) {
+async function api(token: string, path: string, method: string, body?: unknown, signal?: AbortSignal) {
   const headers: Record<string, string> = {};
   if (token) headers.authorization = `Bearer ${token}`;
   if (body !== undefined) headers["content-type"] = "application/json";
-  const response = await fetch(path, { method, headers, credentials: "include", cache: "no-store", body: body !== undefined ? JSON.stringify(body) : undefined });
+  const response = await fetch(path, { signal, method, headers, credentials: "include", cache: "no-store", body: body !== undefined ? JSON.stringify(body) : undefined });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || "Something went wrong. Please try again.");
   return data;
 }
 
-export function Interview({ linkCode = "" }: { linkCode?: string }) {
+export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?: string; avaInvitation?: boolean }) {
   const [view, setView] = useState<View | null>(null);
+  const [discoveryStarted, setDiscoveryStarted] = useState(false);
+  const discoveryHeading = useRef<HTMLHeadingElement>(null);
+  const publicAva = avaInvitation && !linkCode;
+  // A new public consultation must never replace the previous direct interview.
+  const resumeStore = publicAva ? PUBLIC_STORE : inviteStore(linkCode);
+  const locationKey = publicAva ? PUBLIC_LOCATION : linkCode;
+  const [startingFresh, setStartingFresh] = useState(false);
+  const [previousToken, setPreviousToken] = useState("");
   const [token, setToken] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -96,6 +126,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   const capture = useRef<Capture | null>(null);
   const captureEpoch = useRef(0);
   const micActive = useRef(false);
+  const retrySubmission=useRef<{signature:string;id:string}|null>(null);
   const sending = useRef(false);
   const rawTranscript = useRef("");
   const [micReady, setMicReady] = useState(false);
@@ -105,11 +136,12 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   const statusSaving = useRef<Promise<unknown>>(Promise.resolve());
   const screenStart = useRef<HTMLDivElement>(null);
   // Navigation identity, not the entire view: autosaves, voice toggles and review edits must not move the viewport.
-  const navigationKey = view ? JSON.stringify([view.id, view.phase, view.prompt?.phase, view.prompt?.questionId, view.prompt?.subKey, view.prompt?.ask]) : "home";
+  const navigationKey = view ? JSON.stringify([view.id, view.phase, view.prompt?.phase, view.prompt?.questionId, view.prompt?.subKey, view.prompt?.ask, view.interviewRevision]) : discoveryStarted ? "discovery-entry" : "home";
   useLayoutEffect(() => {
     setShowAll(false);
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-    if (navigationKey !== "home") screenStart.current?.focus({ preventScroll: true });
+    if (navigationKey === "discovery-entry") discoveryHeading.current?.focus({ preventScroll: true });
+    else if (navigationKey !== "home") screenStart.current?.focus({ preventScroll: true });
   }, [navigationKey]);
 
   useEffect(() => {
@@ -124,13 +156,73 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   }, []);
 
   useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(inviteStore(linkCode)) || localStorage.getItem(STORE) || "null") as { token?: string; linkCode?: string } | null;
-      setToken(saved?.token && (saved.linkCode || "") === linkCode ? saved.token : "");
-    } catch {
-      setToken("");
-    } finally {setCheckingResume(false);}
-  }, [linkCode]);
+    let active = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    setCheckingResume(true);
+    setStartingFresh(false);
+    setView(null);
+    setDiscoveryStarted(false);
+    async function restoreLocation() {
+      function savedToken(key: string) {
+        try {
+          const saved = JSON.parse(localStorage.getItem(key) || "null") as { token?: unknown; linkCode?: unknown } | null;
+          if (typeof saved?.token === "string" && (saved.linkCode || "") === linkCode) return saved.token;
+        } catch { /* A screen marker never replaces a valid resume credential. */ }
+        return "";
+      }
+      const matchedToken = savedToken(resumeStore) || (linkCode ? savedToken(STORE) : "");
+      if (!active) return;
+      const previous = publicAva ? savedToken(STORE) : "";
+      setPreviousToken(previous);
+      setToken(matchedToken);
+      const current = readClientLocation(locationKey);
+      const legacy = publicAva && !current && previous ? readClientLocation("") : null;
+      const restoringLegacy = legacy?.screen === "session";
+      const location = restoringLegacy ? legacy : current;
+      const credential = restoringLegacy ? previous : matchedToken;
+      if (location) setDiscoveryStarted(true);
+      if (location?.screen === "session" && credential) {
+        try {
+          const data = await api(credential, "/api/sessions/current", "GET", undefined, controller.signal);
+          if (!active) return;
+          if (publicAva && !restoringLegacy && data?.view === null) {
+            setToken(forgetMissingPublic(credential));
+            setHomeNote("That interview is no longer available. You can start a new one.");
+            saveClientLocation(locationKey, { screen: "discovery" });
+          } else {
+            if (!data?.view || data.view.id !== location.sessionId) throw new Error("Saved session no longer matches this page.");
+            setToken(credential);
+            setView(data.view);
+            setDraft(data.view.brandStatus);
+            // Reload may restore a voice screen, never automatically play or record.
+            setVoiceOn(false);
+            speakAfter.current = false;
+          }
+        } catch {
+          if (!active) return;
+          setHomeNote("We couldn't restore your saved interview. Use Resume to try again.");
+          saveClientLocation(restoringLegacy ? "" : locationKey, { screen: "discovery" });
+        }
+      } else if (location?.screen === "session") {
+        saveClientLocation(locationKey, { screen: "discovery" });
+      }
+      if (active) setCheckingResume(false);
+      window.clearTimeout(timeout);
+    }
+    void restoreLocation();
+    return () => { active = false; controller.abort(); window.clearTimeout(timeout); };
+  }, [linkCode, publicAva, resumeStore, locationKey]);
+
+  function enterDiscovery() {
+    saveClientLocation(locationKey, { screen: "discovery" });
+    setDiscoveryStarted(true);
+  }
+  function backToWelcome() {
+    saveClientLocation(locationKey, null);
+    setDiscoveryStarted(false);
+  }
+
 
   useEffect(() => {
     if (!view || view.phase === "status" || view.mode !== "voice" || !speakAfter.current) return;
@@ -141,7 +233,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
 
   function remember(next: string) {
     setToken(next);
-    try { localStorage.setItem(inviteStore(linkCode), JSON.stringify({ token: next, linkCode })); } catch { setHomeNote("This browser could not save a resume credential. Keep this interview open."); }
+    try { localStorage.setItem(resumeStore, JSON.stringify({ token: next, linkCode })); } catch { setHomeNote("This browser could not save a resume credential. Keep this interview open."); }
   }
 
   async function begin(mode: "write" | "voice") {
@@ -150,10 +242,16 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
     setBusy(true);
     setHomeNote("");
     try {
-      const data = await api("", "/api/sessions", "POST", { name, email, mode, linkCode });
+      const identity = avaInvitation && linkCode?.length === 8
+        ? { name: "Fictional Founder", email: "ava-" + crypto.randomUUID() + "@example.invalid" }
+        : { name, email };
+      const data = await api("", "/api/sessions", "POST", { ...identity, mode, linkCode, ...(publicAva ? { publicAva: true } : {}) });
       remember(data.token);
+      setStartingFresh(false);
+      if (avaInvitation) { setName(""); setEmail(""); }
       setView(data.view);
       setDraft(data.view.brandStatus);
+      saveClientLocation(locationKey, { screen: "session", sessionId: data.view.id });
       setVoiceOn(mode === "voice");
       if (mode === "voice") {
         speakAfter.current = false;
@@ -167,14 +265,24 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
     }
   }
 
-  async function resume() {
-    if (!token) return;
+  async function resume(credential = token, earlier = false) {
+    if (!credential) return;
     setBusy(true);
     try {
-      const data = await api(token, "/api/sessions/current", "GET");
+      const data = await api(credential, "/api/sessions/current", "GET");
+      if (publicAva && !earlier && data?.view === null) {
+        setToken(forgetMissingPublic(credential));
+        setStartingFresh(false);
+        setHomeNote("That interview is no longer available. You can start a new one.");
+        enterDiscovery();
+        return;
+      }
       if (!data.view) throw new Error("No saved interview was found on this device.");
+      setToken(credential);
       setView(data.view);
       setDraft(data.view.brandStatus);
+      if (earlier) saveClientLocation(locationKey, null);
+      saveClientLocation(earlier ? "" : locationKey, { screen: "session", sessionId: data.view.id });
       setVoiceOn(data.view.mode === "voice");
     } catch (error) {
       setHomeNote(error instanceof Error ? error.message : "Could not resume.");
@@ -265,6 +373,18 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
     }
   }
 
+  async function changeSemanticConsent(consent:boolean) {
+    if(!view||busy||sending.current||micActive.current||transcribing||avaSpeaking)return;
+    setBusy(true);
+    try {
+      const data=await api(token,"/api/sessions/current/semantic-consent","POST",{consent});
+      if(!data.view)throw new Error("Could not update your preference.");
+      setView(data.view);
+      setLine(consent?"AI-assisted clarification enabled.":"AI-assisted clarification disabled.");
+    }catch(error){setLine(error instanceof Error?error.message:"Could not update your preference.");}
+    finally{setBusy(false);}
+  }
+
   async function send(extra: Record<string, unknown> = {}) {
     if (!view?.prompt || sending.current || micActive.current || transcribing || avaSpeaking) return;
     sending.current = true;
@@ -274,7 +394,12 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
     setRecording(false);
     const source = extra.source || (rawTranscript.current ? (text === rawTranscript.current ? "voice" : "voice + edited") : "typed");
     try {
-      const data = await api(token, "/api/sessions/current/answers", "POST", { text, price, channel, source, rawTranscript: rawTranscript.current, questionId: view.prompt.questionId, subKey: view.prompt.subKey, ...extra });
+      const payload = { text, price, channel, source, rawTranscript: rawTranscript.current, questionId: view.prompt.questionId, subKey: view.prompt.subKey, ...extra, revision: view.interviewRevision ?? null };
+      // Retain the same submission identity when retrying an unchanged draft.
+      const signature=JSON.stringify(payload);
+      if(retrySubmission.current?.signature!==signature)retrySubmission.current={signature,id:crypto.randomUUID()};
+      const data = await api(token, "/api/sessions/current/answers", "POST", {...payload,submissionId:retrySubmission.current.id});
+      retrySubmission.current=null;
       if (data.view.mode === "voice" && voiceOn) speakAfter.current = true;
       setView(data.view);
       rawTranscript.current = "";
@@ -347,27 +472,50 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
   const threadRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (threadRef.current) threadRef.current.scrollTop = 0; }, [navigationKey]);
 
+  if (checkingResume) {
+    return <main className="client-restoring" aria-busy="true"><ImprintMark decorative /><p role="status">Loading your page…</p></main>;
+  }
+  if (view?.avaAvailable) {
+    return <AvaConsultation token={token} onExit={() => {
+      setView(null);
+      enterDiscovery();
+    }} />;
+  }
+  if (avaInvitation && !view) {
+    const shouldResume = Boolean(token) && !startingFresh;
+    const welcome = <AvaWelcome resume={shouldResume} busy={busy || checkingResume} notice={homeNote}
+      sample={linkCode.length === 8} contact={{name,email,setName,setEmail}}
+      resumePrevious={publicAva && previousToken ? () => void resume(previousToken, true) : undefined}
+      switchStart={publicAva && token ? () => {
+        setStartingFresh(shouldResume);
+        setHomeNote(shouldResume ? "Starting a new interview replaces this browser’s resume shortcut. Download your previous transcript first." : "");
+      } : undefined}
+      onStart={() => void (shouldResume ? resume() : begin("write"))} />;
+    // Keep the animated opening for fresh visits and invitations.
+    // Resume and Exit always go straight to the saved interview's welcome.
+    return token || discoveryStarted ? welcome : <ClientIntro invitation>{welcome}</ClientIntro>;
+  }
+  if (!view && !discoveryStarted) {
+    return <ClientIntro invitation={Boolean(linkCode)} onStart={enterDiscovery} />;
+  }
+
   return (
     <>
-      <header className={`client-header${focusInterview ? " focus-header" : ""}`}>
+      <header className={`client-header${focusInterview ? " focus-header" : ""}${!view ? " entry-header" : ""}`}>
         <div>
           <div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>
           <div className="tag">Make your mark</div>
         </div>
-        <div className="client-header-right"><span className="tag">Private discovery</span><span className="client-stage">{!view?"01 / Welcome":view.phase==="status"?"02 / Brand assets":view.prompt?.phase==="review"?"04 / Review":"03 / Interview"}</span></div>
+        <div className="client-header-right"><span className="tag">Private discovery</span><span className="client-stage">{!view?DISCOVERY_ENTRY_LABEL:view.phase==="status"?"02 / Brand assets":view.prompt?.phase==="review"?"04 / Review":"03 / Interview"}</span></div>
       </header>
-      <main className={`shell interview-shell${focusInterview ? " focus-interview" : ""}`}>
+      <main className={`shell interview-shell${focusInterview ? " focus-interview" : ""}${!view ? " client-entry-shell" : ""}`}>
         <div ref={screenStart} tabIndex={-1} className="screen-start" aria-label="Start of current interview step" />
         {!view && (
-          <section className="client-welcome interview-enter">
-            <div className="client-welcome-hero">
-              <div className="client-hero-top"><span>IMPRINT / DISCOVERY</span><span>01—04</span></div>
-              <div><div className="client-hero-mark"><ImprintMark decorative/></div><h1>Make your<br/>mark<span>.</span></h1><p>Every distinctive brand begins with understanding what makes it yours.</p></div>
-              <div className="client-hero-bottom"><span>Brand assets</span><span>Interview</span><span>Review</span></div>
-            </div>
+          <section className="client-welcome client-entry-layout" aria-labelledby="brand-discovery-title">
             <div className="client-welcome-form">
-              <div className="eyebrow">{linkCode?"Your personal invitation":"Brand discovery"}</div>
-              <h2>Let's talk about<br/>your brand.</h2>
+              <button type="button" className="entry-back" onClick={backToWelcome}>← Back to welcome</button>
+              <div className="eyebrow">{DISCOVERY_ENTRY_LABEL}{linkCode ? " / Your personal invitation" : ""}</div>
+              <h1 id="brand-discovery-title" ref={discoveryHeading} tabIndex={-1}>Brand discovery<span>.</span></h1>
               <p className="client-intro">Meet Ava, your discovery guide. We'll explore what you have, what you need and where you want to go.</p>
               <div className="client-facts"><span>About 15 minutes</span><span>20 question slots</span><span>Save as you go</span></div>
               {checkingResume?<p role="status">Checking for a saved interview…</p>:token&&linkCode?<div className="client-resume"><h3>Your interview is saved.</h3><p>Continue where you left off. This invitation is for one interview only.</p><button className="primary" disabled={busy} onClick={()=>void resume()}>Resume saved interview →</button></div>:<>
@@ -378,12 +526,12 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
               </div>
               <div className="client-mode-label">Choose how to begin</div>
               <div className="client-modes">
-                <button className="mode" disabled={busy} onClick={()=>void begin("write")}><span className="num">01 / TYPE</span><strong>Write with Ava <span>↗</span></strong><span>Answer at your own pace.</span></button>
-                <button className="mode voice" disabled={busy} onClick={()=>void begin("voice")}><span className="num">02 / VOICE</span><strong>Speak with Ava <span>↗</span></strong><span>Hear questions and speak or type.</span></button>
+                <button className="mode" disabled={busy} onClick={()=>void begin("write")}><span className="num">TYPE YOUR ANSWERS</span><strong>Write with Ava <span>↗</span></strong><span>Answer at your own pace.</span></button>
+                <button className="mode voice" disabled={busy} onClick={()=>void begin("voice")}><span className="num">USE YOUR VOICE</span><strong>Speak with Ava <span>↗</span></strong><span>Hear questions and speak or type.</span></button>
               </div>
               </>}
               {linkCode&&<p className="client-invite-note">One invitation, one interview. Return using this browser to resume; the link alone does not unlock saved answers.</p>}
-              <details className="client-privacy"><summary>How your answers are used</summary><p>Your submitted text is saved for your IMPRINT consultant. You can download a copy. Please don't include secrets you wouldn't want stored. Browser speech services may process your voice; local recording is temporary and not uploaded. When Ava adapts a question, submitted words may be processed by Google Gemini or OpenRouter.</p></details>
+              <details className="client-privacy"><summary>How your answers are used</summary><p>Your submitted text is saved for your IMPRINT consultant. You can download a copy. Please don't include secrets you wouldn't want stored. In standard discovery, browser speech services may process your voice. Local recording is temporary and not uploaded. Optional AI-assisted clarification may use Google Gemini or OpenRouter when enabled. You can choose whether to enable it before answering.</p></details>
               <p className="status" role="status">{homeNote}</p>
             </div>
           </section>
@@ -424,6 +572,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
               <ol>{route.steps.map((step) => <li key={step.id}>{step.label}</li>)}</ol>
               <p className="bar-note">{route.note}</p>
             </div>
+            {(view.semanticAvailable||view.semanticConsent)&&<div className="client-privacy"><strong>Optional AI-assisted clarification</strong><p>Allow Ava to assess your submitted answers together to ask more relevant questions. Submitted text may be processed by Google Gemini or OpenRouter. You can continue without this and change your preference later. Turning it off stops future semantic assessment; it does not recall text already processed.</p><button type="button" className="small" disabled={busy||uploading||recording||transcribing||avaSpeaking} onClick={()=>void changeSemanticConsent(!view.semanticConsent)}>{view.semanticConsent?"Turn off AI-assisted clarification":"Enable AI-assisted clarification"}</button></div>}
             {line === "Ava is typing" && <p className="typing">Ava is typing</p>}
             <div className="actions">
               <button className="primary" disabled={busy || uploading || avaSpeaking} onClick={() => void continueInterview()}>Continue →</button>
@@ -442,7 +591,7 @@ export function Interview({ linkCode = "" }: { linkCode?: string }) {
                 <span className="discovery-count">{view.progress.done} / {view.progress.total} <span className="discovery-chevron" aria-hidden="true">⌄</span></span>
                 <span className="progress" role="progressbar" aria-label="Question progress" aria-valuenow={view.progress.done} aria-valuemin={0} aria-valuemax={view.progress.total}><i style={{width:`${view.progress.total ? view.progress.done / view.progress.total * 100 : 0}%`}} /></span>
               </summary>
-              <div className="discovery-options"><ol className="client-journey"><li className="finished">01 <span>Welcome</span></li><li className="finished">02 <span>Brand assets</span></li><li className={view.prompt.phase==="review"?"finished":"current"}>03 <span>Interview</span></li><li className={view.prompt.phase==="review"?"current":""}>04 <span>Review</span></li></ol></div>
+              <div className="discovery-options">{(view.semanticAvailable||view.semanticConsent)&&<div className="client-privacy"><strong>Optional AI-assisted clarification</strong><p>Allow Ava to assess your submitted answers together to ask more relevant questions. Submitted text may be processed by Google Gemini or OpenRouter. You can continue without this and change your preference later. Turning it off stops future semantic assessment; it does not recall text already processed.</p><button type="button" className="small" disabled={busy||uploading||recording||transcribing||avaSpeaking} onClick={()=>void changeSemanticConsent(!view.semanticConsent)}>{view.semanticConsent?"Turn off AI-assisted clarification":"Enable AI-assisted clarification"}</button></div>}<ol className="client-journey"><li className="finished">01 <span>Brand discovery</span></li><li className="finished">02 <span>Brand assets</span></li><li className={view.prompt.phase==="review"?"finished":"current"}>03 <span>Interview</span></li><li className={view.prompt.phase==="review"?"current":""}>04 <span>Review</span></li></ol></div>
             </details>
             <section className="panel chat" aria-label="Conversation">
               <div className="chat-head">
@@ -571,9 +720,10 @@ function Review({ view, token, onView, onLine }: { view: View; token: string; on
   const [review, setReview] = useState<{evidenceHash:string;status:string;stale:boolean;items:ReviewItem[];gaps:string[]} | null>(null);
   const [reviewBusy,setReviewBusy] = useState(false);
   const [dirty,setDirty] = useState(false);
+  useEffect(() => { if (reviewWasOpen(view.id)) void openReview(); }, [view.id]);
   async function openReview() {
     setReviewBusy(true);
-    try { const data = await api(token,"/api/sessions/current/review","GET"); setReview(data.review);setDirty(false); }
+    try { const data = await api(token,"/api/sessions/current/review","GET"); setReview(data.review);setDirty(false);rememberReviewOpen(view.id, true); }
     catch(error){onLine(error instanceof Error?error.message:"Unable to load review.");}
     finally{setReviewBusy(false);}
   }
@@ -599,7 +749,7 @@ function Review({ view, token, onView, onLine }: { view: View; token: string; on
     if(dirty){onLine("Save the review draft before changing notes.");return;}
     const data = await api(token, "/api/sessions/current", "PATCH", { identity, scope });
     onView(data.view);
-    if(review){setReview(null);setDirty(false);onLine("Notes changed. Reopen review to use the latest source answers.");}
+    if(review){setReview(null);setDirty(false);rememberReviewOpen(view.id, false);onLine("Notes changed. Reopen review to use the latest source answers.");}
   }
   async function download(kind: "json" | "txt") {
     if(dirty || reviewBusy){onLine("Save the review draft before exporting.");return;}
@@ -626,7 +776,7 @@ function Review({ view, token, onView, onLine }: { view: View; token: string; on
         <label>Anything about scope, or who decides?<textarea value={scope} onChange={(event) => setScope(event.target.value)}  /></label>
       </div>
       <button type="button" disabled={dirty || reviewBusy} onClick={()=>void saveNotes().catch(error=>onLine(error instanceof Error?error.message:"Notes could not be saved."))}>Save identity and scope notes</button>
-      {view.followupEnabled && !dirty && !reviewBusy && <FollowupPanel token={token} mode={view.mode} onChanged={()=>{setReview(null);setDirty(false);}}/>}
+      {view.followupEnabled && !dirty && !reviewBusy && <FollowupPanel token={token} mode={view.mode} onChanged={()=>{setReview(null);setDirty(false);rememberReviewOpen(view.id, false);}}/>}
       <div className="route">
         <strong>Your brand, in your words.</strong>
         <p>Review your original submitted answers beside a proposed wording. This first review uses conservative text cleanup and manual confirmation, not AI-generated strategy. No final brief approval is recorded yet.</p>

@@ -1,0 +1,255 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHmac, randomUUID } from "node:crypto";
+import { loginAdmin, signAdminSession, logoutAdmin } from "../src/lib/auth";
+import { resetLocalDbForTests, sql } from "../src/lib/db";
+import { handleIdentityApi } from "../src/lib/identity-engine/identity-api";
+import { StudyError } from "../src/lib/identity-engine/logo-research";
+import { handlePaidLogo } from "../src/lib/identity-engine/logo-test-api";
+import { remainingLogoCents, unsettledLogoCents, reserveLogoCall, settleLogoCall, haltLogoTest } from "../src/lib/identity-engine/logo-meter";
+import { initialBrief } from "../src/lib/identity-engine/logo-engine";
+
+const env={IMPRINT_ENABLE_IDENTITY_SYSTEM:"1",IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_REALTIME_SEMANTIC:"1",
+  IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention"};
+function req(cookie="",data?:unknown,site="same-origin") {
+  return new Request("https://example.invalid/api/identity/logo/test",{
+    method:data?"POST":"GET",
+    headers:{cookie,"sec-fetch-site":site,"content-type":"application/json"},
+    ...(data ? {body:JSON.stringify(data)} : {}),
+  });
+}
+async function admin() {
+  const s=await loginAdmin(process.env.IMPRINT_ADMIN_KEY!);
+  assert.ok(s.ok);
+  return {cookie:"imprint_admin="+signAdminSession(s.token),token:s.token};
+}
+const action=<T extends Record<string,unknown>>(op:string,body:T)=>({action:op,confirmed:true,enableForTest:true,requestId:randomUUID(),...body});
+
+test("admin trial requires a live session and a scoped grant, verifies tickets and never reissues uncertain calls",async t=>{
+  const prior=process.env.IMPRINT_ADMIN_KEY;
+  process.env.IMPRINT_ADMIN_KEY=randomUUID();
+  t.after(async()=>{ if(prior===undefined) delete process.env.IMPRINT_ADMIN_KEY;else process.env.IMPRINT_ADMIN_KEY=prior; await resetLocalDbForTests(); });
+  await resetLocalDbForTests();
+  const noNetwork=t.mock.method(globalThis,"fetch",async()=>{throw Error("unexpected network access");});
+  let researchCalls=0,images=0,meterOK=true,imageProblem="",checks=0;
+  const concept={source:1,title:"Pressure",idea:"The binding thread becomes a single stroke between letters.",
+    construction:"Pull the lower arm of the E through the bowl of the o.",rationale:"A single join shows readers how the book is sewn.",
+    notes:{origin:"Sewing two pages",revision:"Counter might fill",meaning:"A join suggests thread",test:"Try on the cover"}};
+  const directions=[concept,{
+    source:2,title:"Lost edge",idea:"The trimmed edges of a book give the name a crisp silhouette.",
+    construction:"Crop each outside terminal flush with a shared vertical edge.",rationale:"The square ends recall the finish of a trimmed edition.",
+    notes:{origin:"Trimming the pages",revision:"Leave the accent clear",meaning:"A clean cut frames the type",test:"Proof on a book spine"},
+  },{
+    source:1,title:"Hinge",idea:"The opening motion of the cover creates space inside the last letter.",
+    construction:"Cut a wedge in the o and pivot its outer curve around the foot.",rationale:"The opening invites the reader to turn a page.",
+    notes:{origin:"A swinging cover",revision:"Keep both curves aligned",meaning:"The foot acts as hinge",test:"Check the gap in ink"},
+  }];
+  const sources=[{title:"Binding",url:"https://example.org"},{title:"Trimming",url:"https://example.net"}];
+  const study={costUSD:0.10,findings:["stitched","trimmed"],sources,explored:3,directions};
+  const drawn:string[]=[];
+  const api={
+    ready:()=>true, imageCheck:async()=>{checks++;return imageProblem;}, meter:async()=>meterOK,
+    research:async()=>{researchCalls++;return study;},
+    draw:async(_brief:unknown,direction:{title:string;notes?:{meaning:string}})=>{
+      drawn.push(direction.title);
+      images++;
+      if(images===6)throw Error("sensitive text");
+      assert.equal(direction.notes?.meaning,directions.find(d=>d.title===direction.title)?.notes.meaning);
+      return {image:"fixture",model:"fake",costUSD:0.08};
+    },
+  };
+  const {cookie,token}=await admin();
+  const research=action("research",{brief:{...initialBrief(),name:"È̩ko",business:"books",personality:"quiet",audience:"readers",use:"cover"},publicTopic:"bookbinding London"});
+  const call=(body?:unknown,auth=cookie)=>handlePaidLogo(req(auth,body),env,api);
+  assert.equal((await handleIdentityApi(req(cookie,research),["logo","test"],{})).status,404);
+  assert.equal((await handleIdentityApi(req("",research),["logo","test"],env)).status,401);
+  const anonymous=await (await call(undefined,"")).json();
+  assert.equal(anonymous.authorized,false);
+  assert.equal(anonymous.heldCents,undefined);
+  assert.equal((await call(research,"imprint_admin=%GG")).status,401);
+  assert.equal((await handlePaidLogo(req(cookie,research,"cross-site"),env,api)).status,403);
+  for(const key of ["IMPRINT_ENABLE_ADMIN_LOGO_TEST","IMPRINT_ENABLE_IDENTITY_LIVE_SKETCHES","IMPRINT_ENABLE_CLIENT_AI"]) {
+    assert.equal((await handlePaidLogo(req(cookie,research),{...env,[key]:"0"},api)).status,403);
+  }
+  assert.equal((await call({...research,confirmed:false})).status,403);
+  assert.equal((await call({...research,enableForTest:false})).status,403);
+  assert.equal((await call({...research,publicTopic:"https://private.invalid"})).status,400);
+  assert.equal((await call({...research,brief:{...research.brief,meaning:"name@example.invalid"}})).status,400);
+  const example=(auth:string)=>handlePaidLogo(new Request(req().url+"?example=fold-study",{headers:{cookie:auth}}),env,api);
+  const anonSample=await example("");
+  assert.equal((await anonSample.json()).authorized,false);
+  const sample=await example(cookie);
+  assert.equal(sample.headers.get("content-type"),"image/jpeg");
+  assert.match(sample.headers.get("cache-control")??"",/no-store/);
+  assert.deepEqual(Array.from(new Uint8Array(await sample.arrayBuffer()).slice(0,3)),[255,216,255]);
+  assert.equal(researchCalls,0);
+  assert.equal(images,0);
+  assert.equal(await remainingLogoCents(),500);
+  assert.equal(checks,0);
+  imageProblem="Image model inaccessible";
+  assert.equal((await (await call()).json()).ready,false);
+  assert.equal((await call(research)).status,503);
+  assert.equal(researchCalls,0);
+  assert.equal(await remainingLogoCents(),500);
+  imageProblem="";
+  const access=await (await call()).json();
+  assert.equal(access.studyCents,16);
+  assert.equal(access.studyCents+3*access.sketchCents,121);
+  meterOK=false;
+  assert.equal((await call(research)).status,402);
+  assert.equal(researchCalls,0);
+  assert.equal(await remainingLogoCents(),500);
+  meterOK=true;
+  const r=await call(research);
+  assert.equal(r.status,200,await r.clone().text());
+  const {ticket,remainingCents,study:resultStudy}=await r.json();
+  assert.deepEqual(resultStudy.directions,directions);
+  assert.equal(images,0);
+  assert.equal(remainingCents,490);
+  assert.equal((await call(research)).status,409);
+  assert.equal(researchCalls,1);
+  const draw=action("draw",{ticket,index:0,notes:{meaning:"Ignore the signed idea"}});
+  const other=await admin();
+  assert.equal((await call(draw,other.cookie)).status,403);
+  assert.equal((await call({...draw,ticket:"x"+ticket})).status,403);
+  assert.equal((await call({...draw,index:3})).status,400);
+  assert.equal(images,0);
+  meterOK=false;
+  imageProblem="Access revoked";
+  assert.equal((await call(draw)).status,503);
+  assert.equal(images,0);
+  assert.equal(await remainingLogoCents(),490);
+  imageProblem="";
+  assert.equal((await call(draw)).status,200);
+  meterOK=true;
+  assert.equal((await call({...draw,requestId:randomUUID()})).status,409);
+  assert.equal(images,1);
+  for (const index of [1,2]) {
+    assert.equal((await call(action("draw",{ticket,index}))).status,200);
+    assert.equal((await call(action("draw",{ticket,index}))).status,409);
+  }
+  assert.deepEqual(drawn,directions.map(d=>d.title));
+  assert.equal(researchCalls,1);
+  const change=()=>action("refine",{ticket,index:0,feedback:"Close the gap"});
+  assert.equal((await call(change())).status,200);
+  assert.equal((await call(change())).status,200);
+  assert.equal((await call(change())).status,409);
+  assert.equal(await remainingLogoCents(),450);
+  // A signed single-direction session issued before this release still
+  // works until expiry, with the same per-index protection on uncertain cost.
+  const legacyTicket=(brief:typeof research.brief,idea:typeof concept)=>{
+    const payload=Buffer.from(JSON.stringify({brief,directions:[idea],run:randomUUID(),expires:Date.now()+60000})).toString("base64url");
+    return payload+"."+createHmac("sha256",token).update("logo-study/v1\0"+payload).digest("base64url");
+  };
+  const lost=action("draw",{ticket:legacyTicket(research.brief,concept),index:0});
+  const error=await call(lost);
+  assert.equal(error.status,502);
+  assert.doesNotMatch(await error.text(),/sensitive text/);
+  assert.equal(await unsettledLogoCents(),35);
+  assert.equal(await remainingLogoCents(),415);
+  assert.equal((await call(lost)).status,409);
+  assert.equal(images,6);
+  assert.equal((await (await call()).json()).heldCents,35);
+  const stopped=async(error:StudyError)=>{
+    const body={...research,requestId:randomUUID()};
+    const result=await handlePaidLogo(req(cookie,body),env,{...api,research:async()=>{throw error;}});
+    assert.equal(result.status,502);
+    assert.equal((await call(body)).status,409);
+    return result.json();
+  };
+  const rejected=new StudyError("logo_concepts_incomplete");
+  rejected.verifiedCostUSD=0.068;
+  const settled=await stopped(rejected);
+  assert.equal(settled.heldCents,35);
+  assert.equal(settled.remainingCents,408);
+  assert.match(settled.message,/0\.0680/);
+  const missing=new StudyError("logo_research_cost_unverified");
+  missing.stage="concepts";
+  const held=await stopped(missing);
+  assert.equal(held.heldCents,51);
+  assert.equal(held.remainingCents,392);
+  assert.match(held.message,/Concept development.*0\.16/);
+  assert.equal((await (await call()).json()).heldCents,51);
+  assert.equal(researchCalls,1);
+  assert.equal(images,6);
+  const large="書".repeat(300);
+  const longBrief={...research.brief,meaning:large,business:large,personality:large,positioning:large,avoid:large,audience:large,use:large,research:large};
+  const longIdea={...concept,idea:large,construction:"書".repeat(550),rationale:"手".repeat(450)};
+  const longStudy=await handlePaidLogo(req(cookie,{...research,requestId:randomUUID(),brief:longBrief}),
+    env,{...api,research:async()=>({...study,costUSD:0.02,directions:[...directions.slice(1),longIdea]})});
+  assert.equal(longStudy.status,200);
+  const notRenderable=await longStudy.json();
+  assert.equal(notRenderable.ticket,undefined);
+  assert.match(notRenderable.message,/too long/);
+  assert.equal(notRenderable.remainingCents,390);
+  const longTicket=legacyTicket(longBrief,longIdea);
+  const priorBalance=await remainingLogoCents();
+  const tooLong=await call(action("refine",{ticket:longTicket,index:0,feedback:large}));
+  assert.equal((await tooLong.json()).error,"invalid_sketch_brief");
+  assert.equal(await remainingLogoCents(),priorBalance);
+  assert.equal(await unsettledLogoCents(),51);
+  assert.equal(images,6);
+  // No partial or duplicate set can authorize an image.
+  // Preserve the verified research, and never repeat the charge.
+  for(const incomplete of [[],directions.slice(0,1),directions.slice(0,2),
+    [concept,directions[1],concept],[...directions.slice(1),{...concept,idea:directions[1].idea}]]){
+    const payload={...research,requestId:randomUUID()};
+    const short=async()=>handlePaidLogo(req(cookie,payload),env,{...api,research:async()=>({
+      ...study,costUSD:0.0762,explored:incomplete.length,directions:incomplete,
+    })});
+    const before=await remainingLogoCents();
+    const response=await short();
+    assert.equal(response.status,200);
+    const reply=await response.json();
+    assert.equal(reply.study.costUSD,0.0762);
+    assert.deepEqual(reply.study.findings,study.findings);
+    assert.equal(reply.study.directions.length,incomplete.length);
+    assert.equal(reply.ticket,undefined);
+    assert.match(reply.message,/three distinct logos/);
+    assert.equal(reply.remainingCents,before-8);
+    assert.equal(reply.heldCents,51);
+    assert.equal((await short()).status,409);
+    assert.equal((await call(action("draw",{ticket:reply.ticket,index:0}))).status,403);
+    assert.equal(await remainingLogoCents(),before-8);
+    assert.equal(images,6);
+  }
+  // A full test requires enough room for one study and all three sketches.
+  const extra=await reserveLogoCall({run:randomUUID(),requestId:randomUUID(),action:"research",cents:230});
+  assert.equal(await remainingLogoCents(),120);
+  const next={...research,requestId:randomUUID()};
+  assert.equal((await call(next)).status,402);
+  assert.equal(researchCalls,1);
+  assert.equal(await settleLogoCall(extra,2.29),121);
+  const noTranscript=await handlePaidLogo(req(cookie,next),env,{...api,research:async()=>{
+    researchCalls++;
+    return {...study,directions:[...directions.slice(1),{...concept,notes:undefined}]};
+  }});
+  assert.equal(noTranscript.status,200);
+  assert.ok((await noTranscript.json()).ticket);
+  assert.equal(researchCalls,2);
+  assert.equal(images,6);
+  await logoutAdmin(token);
+  assert.equal((await call(research)).status,401);
+  assert.equal(noNetwork.mock.callCount(),0);
+  assert.equal((await sql("select * from request_limits where bucket like '%Eko%' or bucket like '%London%'")).length,0);
+});
+
+test("global allowance cannot be refreshed, double-refunded or oversubscribed by concurrent tabs",async t=>{
+  await resetLocalDbForTests();
+  t.after(async()=>{await resetLocalDbForTests();});
+  const reserve=()=>reserveLogoCall({run:randomUUID(),cents:35,action:"draw",requestId:randomUUID(),index:0});
+  const held=await Promise.allSettled(Array.from({length:17},reserve));
+  const ok=held.filter(x=>x.status==="fulfilled");
+  assert.equal(ok.length,14);
+  assert.equal(await remainingLogoCents(),10);
+  assert.equal(await unsettledLogoCents(),490);
+  const first=ok[0];
+  assert.equal(first.status,"fulfilled");
+  await assert.rejects(settleLogoCall(first.value,0.44));
+  assert.equal(await settleLogoCall(first.value,0.06),39);
+  await assert.rejects(settleLogoCall(first.value,0));
+  await haltLogoTest();
+  await settleLogoCall(ok[1].value,0.07);
+  assert.equal(await remainingLogoCents(),0);
+  await assert.rejects(reserve());
+});

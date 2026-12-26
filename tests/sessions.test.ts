@@ -78,7 +78,7 @@ test("admin sign-in rejects a wrong key and accepts the configured one", async (
   assert.equal(first?.source, "voice");
 });
 
-test("stored model fields are applied on the next read, and a session can be deleted", async () => {
+test("stored model fields cannot bypass explicit questions, and a session can be deleted", async () => {
   const created = await createSession({ name: "TEST - delete", email: "", mode: "write" });
   if (!created?.view) throw new Error("could not start");
   await saveStatus(created.token, { startingFromScratch: true }, true);
@@ -92,9 +92,9 @@ test("stored model fields are applied on the next read, and a session can be del
   ]);
   await saveAnswer(created.token, { text: "A small studio.", source: "typed" });
   const saved = await saveAnswer(created.token, { text: "Not sure yet", source: "typed" });
-  assert.ok(saved?.prompt && saved.prompt.questionId !== 3);
+  assert.equal(saved?.prompt?.questionId, 3);
   const again = await getSession(created.token);
-  assert.equal(again?.prompt?.questionId === 3, false);
+  assert.equal(again?.prompt?.questionId, 3);
   const diagnostic = await latestExtraction();
   assert.equal(diagnostic.sessionId, created.view!.id);
   assert.equal(await deleteSession(created.view!.id), true);
@@ -122,7 +122,8 @@ test("completed review persists exact edited text and exports it without changin
   assert.ok(c?.view); const id=c.view.id, token=c.token;
   await saveStatus(token,{startingFromScratch:true},true);
   // Seed only a synthetic, completed discovery fixture in the isolated test database.
-  for (let q=1;q<=20;q++) await sql("insert into answers(id,session_id,question_id,sub_key,answer,source) values($1,$2,$3,$4,$5,$6)",[`${id}-${q}`,id,q,"",`This is a sufficiently detailed fictional answer for question ${q}.`,"typed"]);
+  for (let q=1;q<=20;q++) if(q!==10) await sql("insert into answers(id,session_id,question_id,sub_key,answer,source) values($1,$2,$3,$4,$5,$6)",[`${id}-${q}`,id,q,"",`This is a sufficiently detailed fictional answer for question ${q}.`,"typed"]);
+  for(const [part,value] of [["price","Mid-range"],["channel","Website"]]) await sql("insert into answers(id,session_id,question_id,sub_key,answer,source) values($1,$2,$3,$4,$5,$6)",[id+"-10-"+part,id,10,part,value,"typed"]);
   await sql("update sessions set creative_freedom=$2,phase='review' where id=$1",[id,"Surprise me"]);
   const review=await getReview(token);assert.ok(review);
   const first=review.items[0];assert.ok(first);
@@ -139,4 +140,49 @@ test("completed review persists exact edited text and exports it without changin
   assert.equal(await saveReview(token,{evidenceHash:"stale",items}),null);
   assert.equal(await saveReview(token,{evidenceHash:review.evidenceHash,items:items.slice(1)}),null);
   assert.equal((await getReview(token))?.items[0].reviewed,corrected);
+});
+
+test("live starts ignore old session quotas while bursts, single-use invitations and budget checks still apply", async () => {
+  // Pin the database before simulating the live configuration. beforeEach refuses remote databases.
+  await sql("insert into request_limits (bucket,hits,window_start) values ('session-create:test',20,now()),('session-create:global',20,now())");
+  const start = { name: "", email: "", mode: "voice" as const, publicAva: true };
+  const prior = process.env, fetchBefore = globalThis.fetch;
+  const db = "postgresql://fake:synthetic@imprint-test-db:5432/imprint_test";
+  const calls: string[] = [];
+  try {
+    globalThis.fetch = async input => {
+      calls.push(String(input));
+      return Response.json({ data: { limit:10, limit_reset:null, is_management_key:false, limit_remaining:10, usage:0 } });
+    };
+    process.env = {
+      NODE_ENV:"production", DATABASE_URL:db, DATABASE_URL_UNPOOLED:db, IMPRINT_REQUIRE_DATABASE:"1",
+      IMPRINT_ENABLE_CLIENT_AI:"1", IMPRINT_REALTIME_SEMANTIC:"1", IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",
+      IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention", IMPRINT_OPENROUTER_MODELS:"openai/gpt-6.2-sol",
+      IMPRINT_ENABLE_FOLLOWUP:"0", IMPRINT_REALTIME_LOCAL:"0", IMPRINT_AVA_CLIENT:"1",
+      IMPRINT_AVA_CLIENT_CAP_USD:"10", IMPRINT_AVA_CLIENT_KEY:"sk-or-v1-"+"0".repeat(64),
+    };
+    assert.equal(await createSession({...start,publicAva:false}),null);
+    const first = await createSession(start);
+    assert.ok(first?.view?.avaAvailable);
+    assert.equal(first.view.semanticConsent,false);
+    await sql("update request_limits set hits=20,window_start=now() where bucket='ava:start-burst:ip:test'");
+    assert.equal(await createSession(start),null);
+    assert.equal((await getSession(first.token))?.id,first.view.id);
+    assert.ok((await createSession(start,"another"))?.view);
+    assert.ok((await createSession(start,{trusted:false,id:"none"}))?.view);
+    await sql("update request_limits set window_start=now()-interval '11 seconds' where bucket='ava:start-burst:ip:test'");
+    const second = await createSession(start);
+    assert.ok(second?.view);
+    assert.notEqual(second.token,first.token);
+    const code = "ava1"+"a".repeat(32);
+    await sql("insert into links(id,code,label) values($1,$2,$3)",["test-entry",code,"Example interview"]);
+    const invite = {...start,publicAva:false,linkCode:code};
+    assert.ok((await createSession(invite))?.view);
+    await assert.rejects(createSession(invite),/already been used/);
+    assert.deepEqual(calls,Array(5).fill("https://openrouter.ai/api/v1/key"));
+  } finally {
+    globalThis.fetch=fetchBefore;
+    process.env=prior;
+    await resetLocalDbForTests();
+  }
 });

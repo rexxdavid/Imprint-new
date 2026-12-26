@@ -1,0 +1,325 @@
+// Flag-gated Identity HTTP handlers. Disabled systems return 404 so live
+// Ava and Naming routes stay unchanged. Customer sketch generation remains
+// closed. The separate admin-only logo trial requires an explicit per-run
+// grant, an active client key and a durable test reservation.
+
+import { adminSessionValid, openAdminSession } from "../auth";
+import { sql, transaction } from "../db";
+import { assertSameOrigin, clientToken, json, readCookie, readJson, sha256 } from "../http";
+import { emptyApprovalLedger, recordAdminException, recordCustomerApproval } from "./approvals";
+import { approveRegisteredAsset } from "./asset-registry";
+import { IdentityDisabledError, identitySystemEnabled, requireIdentitySystem } from "./flag";
+import { handlePaidLogo } from "./logo-test-api";
+import { handleLogoRequest } from "./logo-api";
+import { liveSketchGenerationAuthorised } from "./sketchbook-adapter";
+import { persistPhase6Records } from "./phase6-persist";
+import { persistPhase7Records } from "./phase7-persist";
+import { buildStudioHandoffV1, evaluateStudioHandoffReadiness, handoffBlockedError } from "./studio-handoff";
+import { validateProductionSvg } from "./production-validator";
+import { evaluateRenderProofs } from "./render-proofs";
+import { inspectTrackC } from "./reconstruction";
+import { applyTargetedRefinement, emptyRefinementLedger, RefinementError } from "./refinement";
+import { createIdentityStore, IdentityStoreError } from "./store";
+import { buildAdminInspectionView, buildCustomerWorkspaceView, customerApprovalGuards } from "./identity-view";
+import type { AdminExceptionKind, CustomerApprovalKind, IdentityState, TargetedRefinementScope } from "./types";
+
+export const IDENTITY_API_PREFIX = "identity";
+
+function disabled(): Response {
+  return json({ error: "Not found." }, 404);
+}
+
+function envOf(env?: Record<string, string | undefined>) {
+  return env ?? process.env;
+}
+
+async function sessionIdFromToken(token: string): Promise<string | null> {
+  const [row] = await sql<{ id: string }>("select id from sessions where resume_token_hash=$1", [sha256(token)]);
+  return row?.id ?? null;
+}
+
+async function sessionExists(id: string): Promise<boolean> {
+  const [row] = await sql<{ id: string }>("select id from sessions where id=$1", [id]);
+  return !!row;
+}
+
+function storeFor(sessionId: string) {
+  return createIdentityStore(sessionId, { sql, transaction });
+}
+
+async function readState(sessionId: string): Promise<IdentityState> {
+  return storeFor(sessionId).readState();
+}
+
+function requireRevision(body: Record<string, unknown> | null, state: IdentityState): void {
+  if (!body || !Number.isSafeInteger(body.revision) || body.revision !== state.revision) {
+    throw new IdentityStoreError("stale_revision", 409);
+  }
+}
+
+function asKind(value: unknown): CustomerApprovalKind | null {
+  return value === "logo_direction" || value === "identity_system" ? value : null;
+}
+
+function asExceptionKind(value: unknown): AdminExceptionKind | null {
+  return value === "raster_only_keep_logo" || value === "track_c_human_inspection" || value === "commercial_font_licence"
+    ? value
+    : null;
+}
+
+function refinementScope(body: Record<string, unknown>): TargetedRefinementScope {
+  const must = Array.isArray(body.must_stay_intact) ? body.must_stay_intact.filter((item): item is string => typeof item === "string" && item.trim().length > 0) : [];
+  return {
+    engine: typeof body.engine === "string" ? body.engine.trim() : "",
+    element: typeof body.element === "string" ? body.element.trim() : "",
+    must_change: typeof body.must_change === "string" ? body.must_change.trim() : "",
+    must_stay_intact: must,
+  };
+}
+
+async function requireAdmin(request: Request): Promise<Response | null> {
+  const admin = openAdminSession(readCookie(request, "imprint_admin")) ?? "";
+  if (!(await adminSessionValid(admin))) return json({ error: "Sign in required." }, 401);
+  return null;
+}
+
+export async function handleIdentityApi(
+  request: Request,
+  path: string[],
+  env: Record<string, string | undefined> = process.env,
+): Promise<Response> {
+  if (!identitySystemEnabled(envOf(env))) return disabled();
+  try {
+    requireIdentitySystem(envOf(env));
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      const csrf = assertSameOrigin(request);
+      if (csrf) return csrf;
+    }
+    const live = liveSketchGenerationAuthorised(envOf(env));
+    const key = path.join("/");
+    if (key === "logo/test") return await handlePaidLogo(request,env);
+    if (key === "logo") return await handleLogoRequest(request);
+
+    if (key === "generate" || key.startsWith("generate/") || key === "sketches" || key.startsWith("sketches/")) {
+      if (!live) return disabled();
+      return json({ error: "live_generation_not_authorised_in_phase6" }, 403);
+    }
+
+    if (key === "handoff" && request.method === "GET") {
+      const token = clientToken(request);
+      if (!token) return json({ error: "This interview link isn't open on this device yet." }, 401);
+      const sessionId = await sessionIdFromToken(token);
+      if (!sessionId) return json({ error: "Not found." }, 404);
+      const store = storeFor(sessionId);
+      const state = await store.readState();
+      const readiness = evaluateStudioHandoffReadiness(state);
+      if (!readiness.ok) return json({ error: "studio_handoff_blocked", blockers: readiness.blockers }, 409);
+      try {
+        const handoff = buildStudioHandoffV1(state);
+        const stored = await persistPhase7Records({
+          store,
+          expectedRevision: state.revision,
+          state,
+          handoff,
+          validation: state.reconstruction?.svg ? validateProductionSvg(state.reconstruction.svg) : undefined,
+          proofs: state.reconstruction?.svg ? evaluateRenderProofs(state.reconstruction.svg) : undefined,
+        });
+        return json({ ...handoff, revision: stored.revision });
+      } catch (error) {
+        const blockers = handoffBlockedError(error);
+        if (blockers) return json({ error: "studio_handoff_blocked", blockers }, 409);
+        throw error;
+      }
+    }
+
+    if (key === "workspace" && request.method === "GET") {
+      const token = clientToken(request);
+      if (!token) return json({ error: "This interview link isn't open on this device yet." }, 401);
+      const sessionId = await sessionIdFromToken(token);
+      if (!sessionId) return json({ error: "Not found." }, 404);
+      const state = await readState(sessionId);
+      return json(buildCustomerWorkspaceView(state, live));
+    }
+
+    if (key === "approve" && request.method === "POST") {
+      const token = clientToken(request);
+      if (!token) return json({ error: "This interview link isn't open on this device yet." }, 401);
+      const sessionId = await sessionIdFromToken(token);
+      if (!sessionId) return json({ error: "Not found." }, 404);
+      const body = await readJson(request);
+      const kind = asKind(body?.kind);
+      if (!kind) return json({ error: "invalid_approval_kind" }, 400);
+      const store = storeFor(sessionId);
+      const state = await store.readState();
+      requireRevision(body, state);
+      const guards = customerApprovalGuards(state);
+      if (kind === "logo_direction" && !guards.can_approve_logo) {
+        return json({ error: guards.logo_block_reason ?? "cannot_approve_logo" }, 409);
+      }
+      if (kind === "identity_system" && !guards.can_approve_system) {
+        return json({ error: guards.system_block_reason ?? "cannot_approve_system" }, 409);
+      }
+      const technical_status = kind === "logo_direction"
+        ? (state.gate2?.technical.status ?? "fail")
+        : (state.gate4?.technical.status ?? "fail");
+      let approvals = recordCustomerApproval(state.approvals ?? emptyApprovalLedger(), {
+        kind,
+        actor: "customer",
+        ref: kind + ":" + sessionId,
+        asset_ids: kind === "logo_direction" ? ["logo-primary"] : ["logo-primary", "typography", "colour"],
+        technical_status,
+        env,
+      });
+      let registry = state.asset_registry;
+      if (registry && kind === "identity_system") {
+        const logo = registry.assets.find((asset) => asset.asset_id === "logo-primary");
+        if (logo && (logo.status === "production_ready" || logo.status === "approved")) {
+          registry = approveRegisteredAsset(registry, { asset_id: "logo-primary", env });
+        }
+      }
+      const stored = await persistPhase6Records({
+        store,
+        expectedRevision: state.revision,
+        state: { ...state, approvals },
+        approvals,
+        registry,
+      });
+      return json(buildCustomerWorkspaceView(stored, live));
+    }
+
+    if (key === "refine" && request.method === "POST") {
+      const token = clientToken(request);
+      if (!token) return json({ error: "This interview link isn't open on this device yet." }, 401);
+      const sessionId = await sessionIdFromToken(token);
+      if (!sessionId) return json({ error: "Not found." }, 404);
+      const body = await readJson(request);
+      if (!body) return json({ error: "invalid_refinement_scope" }, 400);
+      const store = storeFor(sessionId);
+      const state = await store.readState();
+      requireRevision(body, state);
+      const registry = state.asset_registry ?? { schema: "asset-registry/v1" as const, session_id: sessionId, assets: [] };
+      const target = typeof body.target_asset_id === "string" && body.target_asset_id.trim()
+        ? [body.target_asset_id.trim()]
+        : registry.assets.filter((asset) => asset.kind === "logo_variant").map((asset) => asset.asset_id);
+      const result = applyTargetedRefinement({
+        ledger: state.refinement_ledger ?? emptyRefinementLedger(),
+        cost_ledger: state.cost_ledger,
+        request: refinementScope(body),
+        registry,
+        target_asset_ids: target.length ? target : ["logo-primary"],
+        customer_refinement_requested: true,
+        env,
+      });
+      if (result.status !== "applied") return json({ error: result.status, refinement: result.ledger }, 409);
+      const stored = await persistPhase6Records({
+        store,
+        expectedRevision: state.revision,
+        state: { ...state, cost_ledger: result.cost_ledger, refinement_ledger: result.ledger, asset_registry: result.registry },
+        refinement: result.ledger,
+        registry: result.registry,
+      });
+      return json(buildCustomerWorkspaceView({ ...stored, cost_ledger: result.cost_ledger }, live));
+    }
+
+    const adminMatch = key.match(/^admin\/([^/]+)(?:\/(exception|track-c|handoff))?$/);
+    if (adminMatch) {
+      const denied = await requireAdmin(request);
+      if (denied) return denied;
+      const sessionId = decodeURIComponent(adminMatch[1]);
+      if (!(await sessionExists(sessionId))) return json({ error: "Not found." }, 404);
+      const action = adminMatch[2];
+      const store = storeFor(sessionId);
+      const state = await store.readState();
+
+      if (!action && request.method === "GET") {
+        return json(buildAdminInspectionView(sessionId, state, live));
+      }
+
+      if (action === "handoff" && request.method === "GET") {
+        const readiness = evaluateStudioHandoffReadiness(state);
+        if (!readiness.ok) return json({ error: "studio_handoff_blocked", blockers: readiness.blockers, inspection: buildAdminInspectionView(sessionId, state, live) }, 409);
+        try {
+          const handoff = buildStudioHandoffV1(state);
+          return json({ handoff, inspection: buildAdminInspectionView(sessionId, state, live) });
+        } catch (error) {
+          const blockers = handoffBlockedError(error);
+          if (blockers) return json({ error: "studio_handoff_blocked", blockers }, 409);
+          throw error;
+        }
+      }
+
+      if (action === "exception" && request.method === "POST") {
+        const body = await readJson(request);
+        requireRevision(body, state);
+        const kind = asExceptionKind(body?.kind);
+        const actor = typeof body?.actor === "string" ? body.actor : "";
+        const reason = typeof body?.reason === "string" ? body.reason : "";
+        if (!kind) return json({ error: "invalid_exception_kind" }, 400);
+        const approvals = recordAdminException(state.approvals ?? emptyApprovalLedger(), {
+          kind,
+          actor,
+          reason,
+          asset_id: typeof body?.asset_id === "string" ? body.asset_id : undefined,
+          family: typeof body?.family === "string" ? body.family : undefined,
+          approved: body?.approved !== false,
+          env,
+        });
+        const stored = await persistPhase6Records({
+          store,
+          expectedRevision: state.revision,
+          state: { ...state, approvals },
+          approvals,
+        });
+        return json(buildAdminInspectionView(sessionId, stored, live));
+      }
+
+      if (action === "track-c" && request.method === "POST") {
+        const body = await readJson(request);
+        requireRevision(body, state);
+        if (!state.reconstruction || state.reconstruction.track !== "C") {
+          return json({ error: "track_c_inspection_not_required" }, 409);
+        }
+        const actor = typeof body?.actor === "string" ? body.actor.trim() : "";
+        const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+        const notes = typeof body?.notes === "string" ? body.notes.trim() : reason;
+        if (!actor || !reason) return json({ error: "approval_actor_required" }, 400);
+        const reconstruction = inspectTrackC(state.reconstruction, {
+          by: actor,
+          at: new Date().toISOString(),
+          approved: body?.approved !== false,
+          notes,
+        });
+        const approvals = recordAdminException(state.approvals ?? emptyApprovalLedger(), {
+          kind: "track_c_human_inspection",
+          actor,
+          reason,
+          asset_id: typeof body?.asset_id === "string" ? body.asset_id : "logo-primary",
+          approved: body?.approved !== false,
+          env,
+        });
+        const stored = await persistPhase6Records({
+          store,
+          expectedRevision: state.revision,
+          state: { ...state, reconstruction, approvals },
+          approvals,
+          reconstruction,
+        });
+        return json(buildAdminInspectionView(sessionId, stored, live));
+      }
+    }
+
+    return disabled();
+  } catch (error) {
+    if (error instanceof IdentityDisabledError) return disabled();
+    if (error instanceof IdentityStoreError) return json({ error: error.code }, error.status);
+    if (error instanceof RefinementError) return json({ error: error.code }, 409);
+    if (error instanceof Error && /approval_|cannot_approve|logo_direction|inspection_|track_c/.test(error.message)) {
+      return json({ error: error.message }, 409);
+    }
+    throw error;
+  }
+}
+
+export function identityApiStaysDisabled(env: Record<string, string | undefined>): boolean {
+  return !identitySystemEnabled(env);
+}
