@@ -140,6 +140,7 @@ async function exercise(browser,width){
     assert.equal(((await page.locator("body").innerText()).match(/Congratulations/gi)||[]).length,1);
     const next=await page.getByTestId("naming-open-logo").boundingBox();
     assert.ok(next.y+next.height<=page.viewportSize().height,"Next step off screen at "+width);
+    assert.ok(next.height<=60,"Logo button label wrapped at "+width);
     await capture("winner");
     await checkHeader(page,page.getByTestId("naming-nav"));
     await page.getByTestId("naming-open-logo").click();
@@ -153,6 +154,12 @@ async function exercise(browser,width){
     assert.equal(await find("start").isEnabled(),false);
     await capture("brief");
     await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    const symbol=page.getByTestId("client-mark-symbol");
+    assert.match(await symbol.innerText(),/Logo \+ icon/);
+    await symbol.click();
+    assert.equal(await symbol.getAttribute("aria-pressed"),"true");
+    assert.equal(await find("initials").count(),0);
+    assert.equal(await page.getByText("You can download the mark separately from your full logo.").count(),1);
     await page.getByTestId("client-mark-monogram").click();
     assert.equal(await find("initials").inputValue(),"FP");
     await page.getByTestId("client-mark-none").click();

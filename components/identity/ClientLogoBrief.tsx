@@ -17,8 +17,8 @@ type Props={
 };
 const options=[
   ["none","Logo only","Your brand name"],
-  ["monogram","Monogram","Your initials"],
-  ["symbol","Symbol","A separate icon"],
+  ["monogram","Monogram","Logo + initials"],
+  ["symbol","Symbol","Logo + icon"],
   ["surprise","Surprise me","Let the idea lead"],
 ] as const;
 

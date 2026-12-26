@@ -177,7 +177,7 @@
   .verdict h1{margin:9px 0 7px;font-size:clamp(33px,var(--name-scale),78px)}
   .pronunciation{font-size:15px}
   .verdict p{margin:12px auto 0;font-size:16px;max-width:34ch;text-wrap:balance}
-  .finish .nextLogo{width:100%;max-width:370px;margin-top:22px;min-height:53px}
+  .finish .nextLogo{width:100%;max-width:370px;margin-top:22px;min-height:53px;padding-inline:14px;gap:14px}
   .follow{align-self:center;justify-content:center;gap:0 21px;margin-top:5px}
   .studio .follow button{font-size:13px}
   .context{grid-template-columns:minmax(0,1fr);padding:24px 0 12px}
