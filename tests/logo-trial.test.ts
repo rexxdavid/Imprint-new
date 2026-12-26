@@ -1,0 +1,112 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { loginAdmin, signAdminSession, logoutAdmin } from "../src/lib/auth";
+import { resetLocalDbForTests, sql } from "../src/lib/db";
+import { handleIdentityApi } from "../src/lib/identity-engine/identity-api";
+import { handlePaidLogo } from "../src/lib/identity-engine/logo-test-api";
+import { remainingLogoCents, unsettledLogoCents, reserveLogoCall, settleLogoCall, haltLogoTest } from "../src/lib/identity-engine/logo-meter";
+import { initialBrief } from "../src/lib/identity-engine/logo-engine";
+
+const env={IMPRINT_ENABLE_IDENTITY_SYSTEM:"1",IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_REALTIME_SEMANTIC:"1",
+  IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention"};
+function req(cookie="",data?:unknown,site="same-origin") {
+  return new Request("https://example.invalid/api/identity/logo/test",{
+    method:data?"POST":"GET",
+    headers:{cookie,"sec-fetch-site":site,"content-type":"application/json"},
+    ...(data ? {body:JSON.stringify(data)} : {}),
+  });
+}
+async function admin() {
+  const s=await loginAdmin(process.env.IMPRINT_ADMIN_KEY!);
+  assert.ok(s.ok);
+  return {cookie:"imprint_admin="+signAdminSession(s.token),token:s.token};
+}
+const action=<T extends Record<string,unknown>>(op:string,body:T)=>({action:op,confirmed:true,enableForTest:true,requestId:randomUUID(),...body});
+
+test("admin trial requires a live session and a scoped grant, verifies tickets and never reissues uncertain calls",async t=>{
+  const prior=process.env.IMPRINT_ADMIN_KEY;
+  process.env.IMPRINT_ADMIN_KEY=randomUUID();
+  t.after(async()=>{ if(prior===undefined) delete process.env.IMPRINT_ADMIN_KEY;else process.env.IMPRINT_ADMIN_KEY=prior; await resetLocalDbForTests(); });
+  await resetLocalDbForTests();
+  const noNetwork=t.mock.method(globalThis,"fetch",async()=>{throw Error("unexpected network access");});
+  let researchCalls=0,images=0,meterOK=true;
+  const concept={title:"Pressure",idea:"A binding",construction:"Make the double o fold.",rationale:"Stitch the two parts."};
+  const api={
+    ready:()=>true, meter:async()=>meterOK,
+    research:async()=>{researchCalls++;return {costUSD:0.10,findings:["stitched"],sources:[],explored:12,directions:[concept,{...concept,title:"Lost edge"}]};},
+    draw:async()=>{images++;if(images===4)throw Error("sensitive text");return {image:"fixture",model:"fake",costUSD:0.08};},
+  };
+  const {cookie,token}=await admin();
+  const research=action("research",{brief:{...initialBrief(),name:"È̩ko",business:"books",personality:"quiet",audience:"readers",use:"cover"},publicTopic:"bookbinding London"});
+  const call=(body?:unknown,auth=cookie)=>handlePaidLogo(req(auth,body),env,api);
+  assert.equal((await handleIdentityApi(req(cookie,research),["logo","test"],{})).status,404);
+  assert.equal((await handleIdentityApi(req("",research),["logo","test"],env)).status,401);
+  assert.equal((await (await call(undefined,"")).json()).authorized,false);
+  assert.equal((await call(research,"imprint_admin=%GG")).status,401);
+  assert.equal((await handlePaidLogo(req(cookie,research,"cross-site"),env,api)).status,403);
+  for(const key of ["IMPRINT_ENABLE_ADMIN_LOGO_TEST","IMPRINT_ENABLE_IDENTITY_LIVE_SKETCHES","IMPRINT_ENABLE_CLIENT_AI"]) {
+    assert.equal((await handlePaidLogo(req(cookie,research),{...env,[key]:"0"},api)).status,403);
+  }
+  assert.equal((await call({...research,confirmed:false})).status,403);
+  assert.equal((await call({...research,enableForTest:false})).status,403);
+  assert.equal((await call({...research,publicTopic:"https://private.invalid"})).status,400);
+  assert.equal((await call({...research,brief:{...research.brief,meaning:"name@example.invalid"}})).status,400);
+  meterOK=false;
+  assert.equal((await call(research)).status,402);
+  assert.equal(researchCalls,0);
+  assert.equal(await remainingLogoCents(),500);
+  meterOK=true;
+  const r=await call(research);
+  assert.equal(r.status,200,await r.clone().text());
+  const {ticket,remainingCents}=await r.json();
+  assert.equal(remainingCents,490);
+  assert.equal((await call(research)).status,409);
+  assert.equal(researchCalls,1);
+  const draw=action("draw",{ticket,index:0});
+  const other=await admin();
+  assert.equal((await call(draw,other.cookie)).status,403);
+  assert.equal((await call({...draw,ticket:"x"+ticket})).status,403);
+  assert.equal((await call({...draw,index:2})).status,400);
+  assert.equal(images,0);
+  assert.equal((await call(draw)).status,200);
+  assert.equal((await call({...draw,requestId:randomUUID()})).status,409);
+  assert.equal(images,1);
+  const change=()=>action("refine",{ticket,index:0,feedback:"Close the gap"});
+  assert.equal((await call(change())).status,200);
+  assert.equal((await call(change())).status,200);
+  assert.equal((await call(change())).status,409);
+  assert.equal(await remainingLogoCents(),466);
+  const lost=action("draw",{ticket,index:1});
+  const error=await call(lost);
+  assert.equal(error.status,502);
+  assert.doesNotMatch(await error.text(),/sensitive text/);
+  assert.equal(await unsettledLogoCents(),35);
+  assert.equal(await remainingLogoCents(),431);
+  assert.equal((await call(lost)).status,409);
+  assert.equal(images,4);
+  await logoutAdmin(token);
+  assert.equal((await call(research)).status,401);
+  assert.equal(noNetwork.mock.callCount(),0);
+  assert.equal((await sql("select * from request_limits where bucket like '%Eko%' or bucket like '%London%'")).length,0);
+});
+
+test("global allowance cannot be refreshed, double-refunded or oversubscribed by concurrent tabs",async t=>{
+  await resetLocalDbForTests();
+  t.after(async()=>{await resetLocalDbForTests();});
+  const reserve=()=>reserveLogoCall({run:randomUUID(),cents:35,action:"draw",requestId:randomUUID(),index:0});
+  const held=await Promise.allSettled(Array.from({length:17},reserve));
+  const ok=held.filter(x=>x.status==="fulfilled");
+  assert.equal(ok.length,14);
+  assert.equal(await remainingLogoCents(),10);
+  assert.equal(await unsettledLogoCents(),490);
+  const first=ok[0];
+  assert.equal(first.status,"fulfilled");
+  await assert.rejects(settleLogoCall(first.value,0.44));
+  assert.equal(await settleLogoCall(first.value,0.06),39);
+  await assert.rejects(settleLogoCall(first.value,0));
+  await haltLogoTest();
+  await settleLogoCall(ok[1].value,0.07);
+  assert.equal(await remainingLogoCents(),0);
+  await assert.rejects(reserve());
+});

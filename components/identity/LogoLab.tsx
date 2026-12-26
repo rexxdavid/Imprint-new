@@ -89,9 +89,9 @@ function BriefForm({ view, standalone, step, go, save, busy }: {
   }
   return <div className={s.split}>
     <div className={s.intro}>
-      <span className={s.sub}>Identity System / {standalone ? "Logo test" : "Logo"}</span>
-      <Heading className={s.headline}>Find your<br/><em>mark.</em></Heading>
-      <p className={s.summary}>Start with the story behind your name. Compare logo directions, refine the details and download your choice as a vector.</p>
+      <span className={s.sub}>Identity System / {standalone ? "Vector test" : "Vector layout"}</span>
+      <Heading className={s.headline}>Vector<br/><em>layouts.</em></Heading>
+      <p className={s.summary}>This tool arranges a fixed set of letters and symbols. Use it to compare layouts, adjust spacing and export SVGs. It does no web research or AI sketching.</p>
       <Study/>
     </div>
     <form onSubmit={submit} className={s.form} data-testid="logo-brief">
@@ -147,7 +147,7 @@ function BriefForm({ view, standalone, step, go, save, busy }: {
           {!!view.directions.length && <button type="button" className={s.text} disabled={busy} onClick={() => go("gallery")}>Cancel</button>}
         </div>
         <button type="submit" className={s.primary} data-testid="logo-continue" disabled={busy || (step === 3 && !confirmed)}>
-          {busy ? "Drawing directions…" : step === 3 ? "Explore logos" : "Continue"}<span aria-hidden="true">→</span>
+          {busy ? "Drawing layouts…" : step === 3 ? "Preview layouts" : "Continue"}<span aria-hidden="true">→</span>
         </button>
       </div>
     </form>
@@ -394,6 +394,7 @@ export default function LogoLab({ token, standalone = false }: Props) {
         {standalone ? <div className="imprint-brand-lockup"><ImprintMark decorative/><span className={s.wordmark}>IMPRINT</span></div> :
           <span className={s.sub}>Your logo</span>}
         <div className={s.group}>
+          {standalone && <a className={s.text} href="/logo">AI sketchbook</a>}
           <span className={s.index}>Lab 02 / {standalone ? "Test session" : "Logo design"}</span>
           {standalone && view && <button type="button" disabled={busy} className={s.text} onClick={() => setClearing(!clearing)}>Clear test</button>}
         </div>
@@ -416,10 +417,10 @@ export default function LogoLab({ token, standalone = false }: Props) {
       {view && page !== "gallery" &&
         <BriefForm view={view} standalone={standalone} step={page} go={go} save={save} busy={blocked}/>}
       {view && page === "gallery" && <div key={view.revision} className={s.gallery}>
-        <span className={s.sub}>Logo directions / Version {view.revision}</span>
+        <span className={s.sub}>Vector layouts / Version {view.revision}</span>
         <Heading className={s.headline}>{view.brief.name}</Heading>
         <div className={s.bar}>
-          <span className={s.note}>{view.directions.length} directions from {view.explored} studies</span>
+          <span className={s.note}>{view.directions.length} vector layouts</span>
           {!standalone || !view.approvedId ?
             <button className={s.text} type="button" disabled={blocked} onClick={() => go(1)}>Edit brief & explore again</button>
             : <button type="button" className={s.text} disabled={blocked} onClick={() => setClearing(true)}>Start another test</button>}
@@ -429,7 +430,7 @@ export default function LogoLab({ token, standalone = false }: Props) {
         {!standalone && <Versions view={view} save={save} busy={blocked}/>}
       </div>}
       <p className={s.foot}>{standalone ? "Test session · Drawings are generated on the server. Only this tab saves the test. Customer projects stay unchanged. " : ""}
-        These vector studies use original drawn letterforms. Review spelling, legibility and originality before production.</p>
+        These are layout tests. Review spelling, legibility and originality before production.</p>
     </div>
   </section>;
 }
