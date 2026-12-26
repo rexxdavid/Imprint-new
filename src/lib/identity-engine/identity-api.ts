@@ -9,6 +9,7 @@ import { assertSameOrigin, clientToken, json, readCookie, readJson, sha256 } fro
 import { emptyApprovalLedger, recordAdminException, recordCustomerApproval } from "./approvals";
 import { approveRegisteredAsset } from "./asset-registry";
 import { IdentityDisabledError, identitySystemEnabled, requireIdentitySystem } from "./flag";
+import { handleLogoRequest } from "./logo-api";
 import { liveSketchGenerationAuthorised } from "./sketchbook-adapter";
 import { persistPhase6Records } from "./phase6-persist";
 import { persistPhase7Records } from "./phase7-persist";
@@ -95,6 +96,7 @@ export async function handleIdentityApi(
     }
     const live = liveSketchGenerationAuthorised(envOf(env));
     const key = path.join("/");
+    if (key === "logo") return await handleLogoRequest(request);
 
     if (key === "generate" || key.startsWith("generate/") || key === "sketches" || key.startsWith("sketches/")) {
       if (!live) return disabled();

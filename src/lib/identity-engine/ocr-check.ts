@@ -5,7 +5,7 @@
 import type { OcrSpellingResult } from "./types";
 
 export function normalizeLogoText(value: string): string {
-  return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  return value.normalize("NFC").toLowerCase().trim().replace(/\s+/gu, " ");
 }
 
 export function checkOcrSpelling(input: {
@@ -31,7 +31,7 @@ export function checkOcrSpelling(input: {
     };
   }
   const matches_name = normalized_detected === normalized_approved;
-  const garbled = detected_text.length > 0 && normalized_detected.length < Math.max(2, Math.floor(normalized_approved.length * 0.5));
+  const garbled = detected_text.length > 0 && normalized_detected.length < Math.max(1, Math.floor(normalized_approved.length * 0.5));
   return {
     approved_name,
     detected_text,
