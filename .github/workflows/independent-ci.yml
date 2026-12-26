@@ -68,7 +68,7 @@ jobs:
                 const origin='http://127.0.0.1:3037';
                 await page.route('**/*',route=>{
                   const req=route.request(),u=new URL(req.url());
-                  if(req.method()==='GET'&&u.origin===origin&&!u.pathname.startsWith('/api/'))return route.continue();
+                  if(req.method()==='GET'&&u.origin===origin&&(!u.pathname.startsWith('/api/')||req.url()===origin+'/api/identity/logo?preview=1'))return route.continue();
                   return route.abort();
                 });
                 const inspect=async (select,screen)=>{
