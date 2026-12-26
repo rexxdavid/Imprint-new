@@ -282,13 +282,13 @@ type Intent="more"|"refine";
 const terms=[
   ["subcategory","What do you offer?","Handmade furniture",90],
   ["market","Where will you launch?","Lagos, Nigeria",90],
-  ["job","What problem do you solve?","Furnish a small space",90],
+  ["job","What problem do you solve?","Save time on a busy morning",90],
   ["price","What’s the price range?","Everyday, affordable",60]
 ] as const;
 const extraFields=[
-  ["businessModel","How does the business make money?","We build pieces to order and sell directly.",120],
-  ["audience","Who is it for?","People furnishing a first home",140],
-  ["channels","Where can they buy it?","Online or at our showroom",140],
+  ["businessModel","How does the business make money?","We sell directly to customers.",120],
+  ["audience","Who is it for?","Busy parents and young professionals",140],
+  ["channels","Where can they buy it?","Online and in local shops",140],
   ["character","How should your brand feel?","Warm, calm and familiar",140]
 ] as const;
 const clean=(value:string)=>value.trim().normalize("NFC");
@@ -407,7 +407,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
       <h1 tabIndex={-1}>{more?"Explore more names.":intent?"Refine your direction.":<>Let’s name your <span>{direction.subject.toLowerCase()}.</span></>}</h1>
       <p>{more?"We’ll use the same brief to explore a fresh set of names.":intent?
         "Your ratings and feedback will guide this round. Tell us what you’d like to change.":
-        "Each name comes with its story, how to say it and how it sounds in conversation."}</p>
+        "Explore up to 20 names. Each comes with a story, a pronunciation guide and an example in conversation."}</p>
       <TypeStudy/>
     </div>
     <div className={s.sheet}>

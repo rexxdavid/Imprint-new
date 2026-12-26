@@ -83,9 +83,12 @@
   .introText h1,.introText:has(form) h1 {font-size:clamp(39px,9.7vw,54px);margin:13px 0}
   .introText p {font-size:16px}
   .art {max-height:clamp(195px,31svh,315px)}
-  .intro:has(form) .figure {position:static;display:none}
-  .intro:has(form) {padding-top:35px;align-content:start}
-  .intro:has(form) .introText {position:relative}
+  .intro:has(form) {padding-top:32px;align-content:start}
+  .intro:has(form) .figure,.intro:has(form) .introText {grid-column:1;grid-row:1;width:100%;max-width:510px}
+  .intro:has(form) .figure {position:static;justify-items:end;pointer-events:none}
+  .intro:has(form) .art {width:28%;margin-top:19px}
+  .intro:has(form) .tabs {display:none}
+  .intro:has(form) h1 {width:72%;min-height:clamp(73px,20vw,110px);font-size:clamp(32px,8.8vw,53px)}
   .tabs {margin:0}
   .primary {margin-top:19px;min-height:53px}
   .type {padding:4% 7% 4% 0}

@@ -16,7 +16,7 @@ type Props={
   saved:{id:string;name:string;updated:string}[]; restore:(id:string)=>void; warning:string; reload?:()=>void;
 };
 const options=[
-  ["none","Logo only","Your full name"],
+  ["none","Logo only","Your brand name"],
   ["monogram","Monogram","Your initials"],
   ["symbol","Symbol","A separate icon"],
   ["surprise","Surprise me","Let the idea lead"],
@@ -62,7 +62,7 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
           </div>
         </details>
         <div className={s.pair}>
-          {field("use","Where will it appear?","e.g. Book spines, covers")}
+          {field("use","Where will it appear?","e.g. Packaging, signs")}
           <label className={s.field}>Public search terms
             <input name="publicTopic" type="text" value={topic} minLength={2} maxLength={85} required placeholder="Category and market"
               onChange={e=>{setTopic(e.currentTarget.value);confirm(false)}}/>

@@ -102,7 +102,28 @@ async function exercise(browser,width){
       return c.toDataURL();
     }),study.directions.map(d=>d.title));
     signedIn=true;
-    await page.reload();
+    const scope={subcategory:"Bookbinding",businessModel:"Bespoke",market:"London",job:"Bind one edition",price:"",
+      balance:"balanced",audience:"Publishers",channels:"Direct",character:"Thoughtful",marksRequired:false,avoid:""};
+    const round={mode:"open",language:"",run:"book-review",scope,evidence:["Business — Hand-bound books"],sources:[],
+      plan:{groups:[],insight:"One sheet",crossover:"",hero:{subject:"",title:"",emphasis:"",scenario:"",art:"",palette:"clay"}},
+      saved:[0],ratings:{},ideas:[project.brief.name,"Fold","Margin","Leaf","Spread"].map(name=>({
+        name,say:name,meaning:"Folded paper",story:project.brief.meaning,why:"Hand binding",line:"",quote:"Bound by "+name,risk:"",
+      }))};
+    let namingReads=0;
+    await page.route(origin+"/api/sessions/current/ava/naming",route=>{
+      assert.equal(route.request().method(),"GET");
+      namingReads++;
+      return route.fulfill({json:{revision:2,canGenerate:false,fields:[],conflicts:[],suggested:scope,evidence:round.evidence,
+        language:"",rounds:{open:round},finalist:{mode:"open",index:0},progress:null}});
+    });
+    await page.route(origin+"/api/identity/workspace",route=>route.fulfill({json:{
+      schema:"identity-customer-workspace/v1",logo:{present:false},approvals:{},typography:{present:false},colour:{present:false},
+    }}));
+    await page.goto(origin+"/naming");
+    await page.getByTestId("naming-open-logo").waitFor();
+    assert.equal(namingReads,1);
+    assert.equal(await page.getByTestId("naming-complete").locator("h1").textContent(),project.brief.name);
+    await page.getByTestId("naming-open-logo").click();
     const name=page.locator('input[name="name"]'),use=page.locator('input[name="use"]');
     await name.waitFor({state:"attached"});
     await use.waitFor();
@@ -148,7 +169,7 @@ async function exercise(browser,width){
     assert.doesNotMatch(zip.toString("latin1"),/imprint_admin|requestId|sessionId/);
     const before=unlocks;
     assert.ok(before>0);
-    await page.reload();
+    await page.goto(origin+"/logo");
     await find("open-case").first().click();
     await find("sketch").nth(2).waitFor();
     assert.ok(unlocks>before);
