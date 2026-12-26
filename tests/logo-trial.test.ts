@@ -32,11 +32,11 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   await resetLocalDbForTests();
   const noNetwork=t.mock.method(globalThis,"fetch",async()=>{throw Error("unexpected network access");});
   let researchCalls=0,images=0,meterOK=true,imageProblem="",checks=0;
-  const concept={title:"Pressure",idea:"A binding",construction:"Make the double o fold.",rationale:"Stitch the two parts."};
+  const concept={notes:{origin:"Sewing two pages",revision:"Counter might fill",meaning:"A join suggests thread",test:"Try on the cover"},title:"Pressure",idea:"A binding",construction:"Make the double o fold.",rationale:"Stitch the two parts."};
   const api={
     ready:()=>true, imageCheck:async()=>{checks++;return imageProblem;}, meter:async()=>meterOK,
     research:async()=>{researchCalls++;return {costUSD:0.10,findings:["stitched"],sources:[],explored:12,directions:[concept,{...concept,title:"Lost edge"}]};},
-    draw:async()=>{images++;if(images===4)throw Error("sensitive text");return {image:"fixture",model:"fake",costUSD:0.08};},
+    draw:async(_brief:unknown,direction:{notes?:{meaning:string}})=>{assert.equal(direction.notes?.meaning,concept.notes.meaning);images++;if(images===4)throw Error("sensitive text");return {image:"fixture",model:"fake",costUSD:0.08};},
   };
   const {cookie,token}=await admin();
   const research=action("research",{brief:{...initialBrief(),name:"È̩ko",business:"books",personality:"quiet",audience:"readers",use:"cover"},publicTopic:"bookbinding London"});
@@ -55,6 +55,16 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal((await call({...research,enableForTest:false})).status,403);
   assert.equal((await call({...research,publicTopic:"https://private.invalid"})).status,400);
   assert.equal((await call({...research,brief:{...research.brief,meaning:"name@example.invalid"}})).status,400);
+  const example=(auth:string)=>handlePaidLogo(new Request(req().url+"?example=fold-study",{headers:{cookie:auth}}),env,api);
+  const anonSample=await example("");
+  assert.equal((await anonSample.json()).authorized,false);
+  const sample=await example(cookie);
+  assert.equal(sample.headers.get("content-type"),"image/jpeg");
+  assert.match(sample.headers.get("cache-control")??"",/no-store/);
+  assert.deepEqual(Array.from(new Uint8Array(await sample.arrayBuffer()).slice(0,3)),[255,216,255]);
+  assert.equal(researchCalls,0);
+  assert.equal(images,0);
+  assert.equal(await remainingLogoCents(),500);
   assert.equal(checks,0);
   imageProblem="Image model inaccessible";
   assert.equal((await (await call()).json()).ready,false);
@@ -73,7 +83,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal(remainingCents,490);
   assert.equal((await call(research)).status,409);
   assert.equal(researchCalls,1);
-  const draw=action("draw",{ticket,index:0});
+  const draw=action("draw",{ticket,index:0,notes:{meaning:"Ignore the signed idea"}});
   const other=await admin();
   assert.equal((await call(draw,other.cookie)).status,403);
   assert.equal((await call({...draw,ticket:"x"+ticket})).status,403);
@@ -124,6 +134,20 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.match(held.message,/Concept development.*0\.26/);
   assert.equal((await (await call()).json()).heldCents,61);
   assert.equal(researchCalls,1);
+  assert.equal(images,4);
+  const large="書".repeat(300);
+  const longStudy=await handlePaidLogo(req(cookie,{...research,requestId:randomUUID(),
+    brief:{...research.brief,meaning:large,business:large,personality:large,positioning:large,avoid:large,audience:large,use:large,research:large}
+  }),env,{...api,research:async()=>({costUSD:0.02,findings:[],sources:[],explored:12,directions:[
+    {...concept,idea:large,construction:large+large,rationale:large+large},concept,
+  ]})});
+  assert.equal(longStudy.status,200);
+  const longTicket=(await longStudy.json()).ticket;
+  const priorBalance=await remainingLogoCents();
+  const tooLong=await call(action("refine",{ticket:longTicket,index:0,feedback:large}));
+  assert.equal((await tooLong.json()).error,"invalid_sketch_brief");
+  assert.equal(await remainingLogoCents(),priorBalance);
+  assert.equal(await unsettledLogoCents(),61);
   assert.equal(images,4);
   await logoutAdmin(token);
   assert.equal((await call(research)).status,401);

@@ -2,14 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ImprintMark } from "../ImprintMark";
-import type { LogoBrief } from "../../src/lib/identity-engine/logo-contract";
+import type { LogoBrief, SketchConcept as Concept } from "../../src/lib/identity-engine/logo-contract";
 import s from "./paid-logo.module.css";
 
 type Access = {
   authorized:boolean; ready:boolean; message:string; model:string;
   heldCents?:number; remainingCents:number; studyCents:number; sketchCents:number;
 };
-type Concept = { title:string; idea:string; construction:string; rationale:string };
 type Study = {
   findings:string[]; sources:{title:string;url:string}[]; explored:number;
   directions:Concept[]; costUSD:number;
@@ -78,6 +77,36 @@ async function request<T>(payload?:Record<string,unknown>, signal?:AbortSignal):
   return data as T;
 }
 
+function FoldStudy() {
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [shown,setShown]=useState(false);
+  const [failed,setFailed]=useState(false);
+  const sheet=endpoint+"?example=fold-study";
+  return <>
+    <button className={s.link} type="button" data-testid="paid-preview" onClick={()=>{
+      setShown(true);setFailed(false);dialog.current?.showModal();
+    }}>View annotated sketch <span aria-hidden="true">↗</span></button>
+    <dialog className={s.dialog} ref={dialog} aria-label="Folio Press fold study" onClose={()=>setShown(false)}>
+      <div className={s.row}>
+        <span className={s.label}>Folio Press / Reference sheet</span>
+        <button className={s.link} type="button" onClick={()=>dialog.current?.close()}>Close ×</button>
+      </div>
+      {shown && <img src={sheet} alt="The block resembles a C. A folded sheet inspires two cuts in an F. The chosen fold reappears in the P. The seam still needs a small linen proof." onError={()=>setFailed(true)}/>}
+      {failed ? <p role="alert" className={s.warn}>Couldn’t load the reference. Close this window and check access.</p>
+        : <div className={s.row}>
+          <p className={s.note}>Illustrated example only. The 8 mm linen test is still to come.</p>
+          <a className={s.link} href={sheet} download="Folio-Press-Fold-Study.jpg">Download example ↓</a>
+        </div>}
+    </dialog>
+  </>;
+}
+
+const reviewPrompts=[
+  ["Feels generic","Keep the strongest idea. Show how a specific detail of this name or the way the product is made changes the form. Cross out the interchangeable version and annotate the difference."],
+  ["Missing process","Show the starting observation, the rejected variation, the correction and the resulting mark. Link each step with arrows and short handwritten notes."],
+  ["Unclear lettering or notes","Preserve the construction. Correct spelling and accents, enlarge the handwriting and point each note at the exact feature it explains."],
+] as const;
+
 function Drawing({name,index,concept,versions,canPay,refinements,price,active,draw}:{
   name:string; index:number; concept:Concept; versions:Sketch[]; canPay:boolean;
   refinements:number; price:string; active:boolean;
@@ -133,12 +162,27 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
       <p className={s.lead}>{concept.idea}</p>
       <p>{concept.rationale}</p>
       <details><summary>How the mark is built</summary><p>{concept.construction}</p></details>
+      {concept.notes && <details className={s.transcript} data-testid="paid-notes">
+        <summary>{version>0?"Original sketch notes":"Sketch notes"}</summary>
+        <dl>
+          <dt>Starting point</dt><dd>{concept.notes.origin}</dd>
+          <dt>What changes</dt><dd>{concept.notes.revision}</dd>
+          <dt>What it means</dt><dd>{concept.notes.meaning}</dd>
+          <dt>Still to test</dt><dd>{concept.notes.test}</dd>
+        </dl>
+      </details>}
+      {sketch && <p className={s.note}>For review. Check the lettering, follow each arrow and ask whether another brand could use this mark unchanged.</p>}
       {!sketch ? <button type="button" className={s.primary} data-testid="paid-draw"
         disabled={!canPay} onClick={()=>void draw(index)}>Draw this sketch · up to {price}</button> :
         !refinements ? <p className={s.note}>Both refinements have been used.</p> :
         !editing ? <button type="button" className={s.secondary} data-testid="paid-refine"
           onClick={()=>setEditing(true)} disabled={!canPay}>Refine direction</button> :
         <form className={s.edit} onSubmit={submit}>
+          <div className={s.issues} role="group" aria-label="Refinement suggestions">
+            {reviewPrompts.map(([label,prompt])=><button key={label} type="button" className={s.secondary}
+              disabled={active || feedback.length+prompt.length+1>300 || feedback.includes(prompt)}
+              onClick={()=>setFeedback(old=>[old.trim(),prompt].filter(Boolean).join(" "))}>{label}</button>)}
+          </div>
           <label className={s.field}>What should change or stay?
             <textarea rows={4} value={feedback} maxLength={300} minLength={4} required disabled={active}
               placeholder="Keep the angled join. Open up the space around it." onChange={e=>setFeedback(e.target.value)}/>
@@ -329,11 +373,14 @@ export default function PaidLogoLab() {
         <div className={s.intro}>
           <span className={s.label}>Identity System / 01</span>
           <h1>Logo<br/><em>sketchbook</em></h1>
-          <p className={s.lead}>Start with the meaning of your name. Explore the market, compare two or three ideas and see how each takes shape in a drawing.</p>
+          <p className={s.lead}>See how a brand becomes a mark. Each sketch traces an idea from its first rough shapes to a developed drawing, with handwritten notes on what changed and why.</p>
+          <div className={s.examples}>
+          {access?.authorized && !busy && <FoldStudy/>}
           <button className={s.link} data-testid="paid-example" type="button" disabled={busy}
             onClick={()=>{setBrief(example);setTopic("independent bookbinding London");setConsent(false);setError("");}}>
             Try Folio Press <span aria-hidden="true">↘</span>
           </button>
+          </div>
           {accessPanel}
         </div>
         <form className={s.form} onSubmit={start}>
@@ -383,7 +430,7 @@ export default function PaidLogoLab() {
         <div className={s.resultHead}>
           <span className={s.label}>Research & sketches</span>
           <h1>{brief.name}</h1>
-          <p>Download any sketches you want to keep before closing or reloading this page. Check the spelling and design before developing production artwork.</p>
+          <p>Download your sheets before leaving. Compare the handwriting with the sketch notes and review each drawing before developing production artwork.</p>
         </div>
         {progress}
         <div className={s.research}>

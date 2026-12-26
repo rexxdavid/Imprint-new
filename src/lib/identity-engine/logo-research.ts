@@ -7,13 +7,13 @@ import { cleanHit, isLowSignalSource } from "../naming-engine/research";
 import { routerSearch } from "../naming-engine/router-search";
 import { digestOf } from "./digest";
 import { analyseLetterforms } from "./letterforms";
-import type { LogoBrief } from "./logo-contract";
+import type { LogoBrief, SketchConcept, SketchNotes } from "./logo-contract";
 
 export type LogoStudy = {
   findings: string[];
   sources: {title: string; url: string}[];
   explored: number;
-  directions: {title: string; idea: string; construction: string; rationale: string}[];
+  directions: SketchConcept[];
   costUSD: number;
 };
 
@@ -109,6 +109,8 @@ const designer = base + " " + [
   "Where the evidence does not establish category conventions, label the gap. Never infer a visual trend from a search title.",
   "Develop exactly 12 substantially different concepts, three each in typographic, conceptual, symbolic and unexpected territories. Vary the core idea, not decoration, colour, weight or layout.",
   "Consider negative space, the product ritual, uncommon cross-industry principles, custom joins, counters, sound and restraint. A supporting symbol is optional.",
+  "Build the visual logic into the drawing. Show how an observed action, detail of the name or product constraint changes a specific stroke, join, counter, proportion, interval or silhouette. A generic shape with a story attached is weak.",
+  "Try replacing the name with a neighbour in the category. If the same construction and explanation work unchanged, develop a more particular solution before submitting it.",
   "Do not default to initials, stock icons, generic badges or a font plus a picture. Respect any chosen format across territories.",
   "Express one proprietary visual idea per concept. Describe an actual silhouette, construction and precise intervention that a letterer could draw in black ink. Keep each construction under 50 words.",
   "Use a source number from the findings as the relevant reference for each idea. Reject literal traps and preserve legibility when reduced on the actual intended surface.",
@@ -118,9 +120,13 @@ const director = base + " " + [
   "Independently critique the anonymous, shuffled logo concepts. You have no sketches yet. Never evaluate visual rendering quality here.",
   "Verify that the cited evidence supports its stated cue. Mark a direction down if its argument overstates the source. Reject borrowed visual language, literal traps, cliché, unworkable drawing instructions and violations of the brief.",
   "Compare ownability within this market, relevance to the exact name and intended audience, ingenuity, legibility in one ink at actual size and ease of reconstruction.",
+  "Apply a name swap test to every ID. Assign transferable=true if another business in this category could use the same drawing unchanged apart from the name. Reject it even if the accompanying story is persuasive. Look for a likely unintended letter, literal cliché or unrelated industry reading.",
   "Review every ID once on its merits. Score 1–10 using integers. Reserve 8–10 for original, brief-specific, drawable ideas worth sketching. Score a weaker near-duplicate below 8. Never fill a quota.",
   "Write one concise sentence per concept explaining the practical advantage or weakness for this particular brand. Do not repeat the prompt. No unsupported facts.",
-  'Shape: {"reviews":[{"id":1,"score":8,"rationale":"why this drawing succeeds or fails for this brand and its intended use"}]}.',
+  "Return id, score, transferable (boolean) and rationale for every review. Only for scores 8–10 with transferable=false, also supply notes for a designer to handwrite beside the visual studies.",
+  "Write four distinct, concrete, plain-language notes, 2–8 words each. origin: the specific starting observation from this brief or a supported finding. revision: what a weaker construction might resemble or why you would change it. meaning: link a visible feature to the name, product or experience. test: one proposed test on the intended surface or at the size of use. Do not claim it has passed.",
+  "Match the notes to this particular construction. Do not repeat the full name, use source numbers, copy website text, prescribe decoration, describe unseen artwork as observed, or invent a history of trials.",
+  'Shape: {"reviews":[{"id":1,"score":8,"transferable":false,"rationale":"why this is specific to this brand and drawable","notes":{"origin":"...","revision":"...","meaning":"...","test":"..."}},{"id":2,"score":4,"transferable":true,"rationale":"specific weakness"}]}. Include every ID.',
 ].join(" ");
 
 function host(source: Source) { return new URL(source.url).hostname.replace(/^www\./,""); }
@@ -164,6 +170,25 @@ function parseDraft(value: unknown, sources: Source[]) {
   return {findings,concepts};
 }
 
+// A high score alone cannot qualify an interchangeable idea. A malformed
+// candidate loses eligibility without discarding other complete reviews.
+function notesFor(value:unknown):SketchNotes | undefined {
+  try {
+    const v=object(value,critique);
+    const line=(raw:unknown)=>{
+      const copy=text(raw,76,critique,4);
+      check(norm(copy).length>=3 && /\p{L}/u.test(copy) && copy.split(" ").length<=10,critique);
+      return copy;
+    };
+    const notes={origin:line(v.origin),revision:line(v.revision),meaning:line(v.meaning),test:line(v.test)};
+    check(new Set(Object.values(notes).map(norm)).size===4,critique);
+    return notes;
+  } catch(error) {
+    if(error instanceof StudyError)return undefined;
+    throw error;
+  }
+}
+
 function shortlist(value: unknown, concepts: Concept[]) {
   const {reviews}=object(value,critique);
   check(Array.isArray(reviews) && reviews.length===concepts.length,critique);
@@ -173,15 +198,20 @@ function shortlist(value: unknown, concepts: Concept[]) {
     const id=lookup(v.id,concepts.length,critique);
     check(!seen.has(id),critique);
     seen.add(id);
-    return {id,concept:concepts[id-1],score:lookup(v.score,10,critique),rationale:text(v.rationale,460,critique,12)};
+    const score=lookup(v.score,10,critique);
+    const notes=score>=8 && v.transferable===false ? notesFor(v.notes) : undefined;
+    return {id,concept:concepts[id-1],score,notes,rationale:text(v.rationale,460,critique,12)};
   }).sort((a,b)=>b.score-a.score || a.id-b.id);
   const chosen: typeof scored = [];
   for(const row of scored) {
     if(row.score<8 || chosen.length>=3)break;
-    if(!chosen.some(x=>x.concept.territory===row.concept.territory))chosen.push(row);
+    const notes=row.notes;
+    if(!notes || chosen.some(x=>x.concept.territory===row.concept.territory ||
+      (x.notes && norm(x.notes.meaning)===norm(notes.meaning))))continue;
+    chosen.push(row);
   }
   check(chosen.length>=2,critique);
-  return chosen.map(({concept:{title,idea,construction,source},rationale})=>({title,idea,construction,
+  return chosen.map(({concept:{title,idea,construction,source},rationale,notes})=>({title,idea,construction,notes,
     rationale:rationale+" [Source "+source+"]"}));
 }
 
