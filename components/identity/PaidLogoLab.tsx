@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ImprintMark } from "../ImprintMark";
-import type { LogoBrief, SketchConcept as Concept } from "../../src/lib/identity-engine/logo-contract";
+import type { LogoBrief, SketchConcept as Concept, ConceptReview } from "../../src/lib/identity-engine/logo-contract";
 import s from "./paid-logo.module.css";
 
 type Access = {
@@ -11,9 +11,9 @@ type Access = {
 };
 type Study = {
   findings:string[]; sources:{title:string;url:string}[]; explored:number;
-  directions:Concept[]; costUSD:number;
+  directions:Concept[]; review?:ConceptReview[]; costUSD:number;
 };
-type Research = { ticket:string; study:Study; remainingCents:number };
+type Research = { ticket?:string; study:Study; remainingCents:number };
 type Sketch = { image:string; model:string; costUSD:number; remainingCents:number };
 type SketchBook = Record<number,Sketch[]>;
 type Stage = { index:number; message:string };
@@ -75,6 +75,66 @@ async function request<T>(payload?:Record<string,unknown>, signal?:AbortSignal):
     throw new RequestError(message,response.status,data?.remainingCents,data?.heldCents);
   }
   return data as T;
+}
+
+const outcomes:Record<ConceptReview["outcome"],string>={
+  shortlisted:"Shortlisted",incomplete:"Incomplete or conflicting review",
+  transferable:"Could fit another brand",score:"Below 8 out of 10",
+  notes:"Incomplete sketch notes",similar:"Similar direction already selected",limit:"Outside the top three",
+};
+
+function pauseForReview(study:Study) {
+  return study.directions.length<2 || !!study.review?.some(r=>r.outcome==="incomplete" || r.outcome==="notes");
+}
+
+// The download contains only the visible, validated research and decisions.
+// No render ticket, cookies, request IDs, raw model output or private brief.
+function saveResearch(name:string,study:Study) {
+  const lines=[name,"Logo research and concept review","Research cost in USD "+study.costUSD,
+    "",...study.findings,"","Sources",...study.sources.map((s,i)=>(i+1)+". "+s.title+" — "+s.url),
+    "","Concept review"];
+  for(const r of study.review??[])lines.push("",r.title+" — "+outcomes[r.outcome]+(r.score?" ("+r.score+"/10)":""),
+    r.idea,r.construction,"Source "+r.source,r.rationale??"No complete review available.");
+  for(const d of study.directions)lines.push("",d.title,"Drawing instructions",d.construction,d.rationale,
+    ...(d.notes?[d.notes.origin,d.notes.revision,d.notes.meaning,d.notes.test]:[]));
+  const link=document.createElement("a");
+  const url=URL.createObjectURL(new Blob([lines.join("\n")],{type:"text/plain;charset=utf-8"}));
+  link.href=url;
+  link.download=(name.replace(/[^\p{L}\p{M}0-9_-]+/gu,"-").slice(0,48)||"IMPRINT")+"-research.txt";
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+
+function Review({name,study,started}:{name:string;study:Study;started:boolean}) {
+  const count=study.directions.length,paused=pauseForReview(study);
+  const rows=study.review??[];
+  const held=rows.filter(row=>row.outcome!=="shortlisted");
+  const coverage=rows.filter(row=>row.outcome==="incomplete").length;
+  const reasons=Object.entries(outcomes).flatMap(([key,label])=>{
+    const n=held.filter(r=>r.outcome===key).length;
+    return n?[{key,label,n}]:[];
+  });
+  return <section className={s.review} data-testid="paid-review">
+    {paused && <div role="status">
+      <h3>{count===0?"Research complete. No direction is ready to draw.":count===1?"One direction is ready to draw.":"Some reviews need attention."}</h3>
+      {coverage>0 && <p>{coverage} of {study.explored} ideas had missing or conflicting reviews. These ideas were left unscored.</p>}
+      {!started && <p>{count===0?"No image request was sent. The research and review are available below.":"Automatic drawing is paused. Review the shortlisted work below and choose which sketch to draw. Your research will be reused."}</p>}
+      {!!reasons.length && <ul>{reasons.map(r=><li key={r.key}><strong>{r.n}</strong> · {r.label}</li>)}</ul>}
+    </div>}
+    <div className={s.row}>
+      <button type="button" data-testid="paid-save-study" className={s.link} onClick={()=>saveResearch(name,study)}>Download research and review ↓</button>
+      <span className={s.note}>Research · {cost(study.costUSD)}</span>
+    </div>
+    {rows.length>0 && <details>
+      <summary>Review all {rows.length} ideas</summary>
+      {rows.map((row,index)=><div className={s.reviewRow} key={index}>
+        <div className={s.row}><strong>{row.title}</strong><span>{outcomes[row.outcome]}{row.score?" · "+row.score+"/10":""}</span></div>
+        <p>{row.idea}</p>
+        <p>{row.construction} <small>[Source {row.source}]</small></p>
+        {row.rationale && <p><strong>Reviewer</strong> · {row.rationale}</p>}
+      </div>)}
+    </details>}
+  </section>;
 }
 
 function FoldStudy() {
@@ -267,6 +327,7 @@ export default function PaidLogoLab() {
     setError(messageFor(e));focus(status);
   }
   async function sketch(research:Research,index:number,feedback?:string) {
+    if(!research.ticket || !research.study.directions[index])throw new Error("Choose a shortlisted direction to draw.");
     setStage(feedback ? {index,message:"Redrawing direction "+serial(index+1)+"…"} : stageFor(index,research.study.directions.length));
     const receipt=await request<Sketch>({action:feedback?"refine":"draw",ticket:research.ticket,index,...(feedback?{feedback}:{})});
     updateBudget(receipt);
@@ -290,11 +351,14 @@ export default function PaidLogoLab() {
     try {
       const fresh=await request<Research>({action:"research",brief,publicTopic:topic});
       updateBudget(fresh);
-      if (!fresh.ticket || !Array.isArray(fresh.study?.directions) || ![2,3].includes(fresh.study.directions.length) ||
+      if (!Array.isArray(fresh.study?.directions) || fresh.study.directions.length>3 ||
+          (fresh.study.directions.length>0 && !fresh.ticket) ||
           !Array.isArray(fresh.study.findings) || !fresh.study.sources?.length) {
         throw new Error("The research was incomplete. No drawings were requested.");
       }
       setResult(fresh);
+      focus(status);
+      if(pauseForReview(fresh.study))return;
       let remaining=fresh.remainingCents;
       for(let i=0;i<fresh.study.directions.length;i++){
         if (stop.current) break;
@@ -305,7 +369,7 @@ export default function PaidLogoLab() {
     finally { pending.current=false; setStage(null);setStopping(false); }
   }
   async function draw(index:number,feedback?:string) {
-    if (!result || pending.current || !canStart || (feedback && !refinements)) return false;
+    if (!result?.ticket || pending.current || !canStart || (feedback && !refinements)) return false;
     pending.current=true;setError("");
     try { await sketch(result,index,feedback);return true; }
     catch(e) { report(e);return false; }
@@ -342,7 +406,7 @@ export default function PaidLogoLab() {
       <p>Open the admin page in a new tab and sign in with your existing IMPRINT admin key. Return here and check access. Your brief stays on this page.</p>
       <a className={s.primary} href="/admin" target="_blank" rel="noopener noreferrer">Sign in at /admin <span aria-hidden="true">↗</span></a>
     </>}
-    {enough && !funds && <p>There isn’t enough left for {study?"another sketch":"a complete test"}. No further requests will be sent.</p>}
+    {enough && !funds && (!study || study.directions.length>0) && <p>There isn’t enough left for {study?"another sketch":"a complete test"}. No further requests will be sent.</p>}
     <div className={s.row}>
       {enough && <span className={s.note}>{access?.model}</span>}
       <button className={s.link} data-testid="paid-check" type="button" onClick={()=>void checkAccess()} disabled={busy||checking}>Check access</button>
@@ -411,7 +475,7 @@ export default function PaidLogoLab() {
               <div className={s.row}>
                 <strong>Paid test</strong>{enough && <strong>Up to {dollars(maximum)}</strong>}
               </div>
-              {enough && access && <p>Research and concept development up to {dollars(access.studyCents)}, then two or three sketches up to {dollars(access.sketchCents)} each. Optional redraws cost extra.</p>}
+              {enough && access && <p>Research and concept development up to {dollars(access.studyCents)}, then up to three sketches at {dollars(access.sketchCents)} each. If fewer than two ideas qualify or a review is incomplete, drawing pauses. You keep the research. Optional redraws cost extra.</p>}
               <label className={s.check}>
                 <input type="checkbox" data-testid="paid-consent" checked={consent} disabled={!canStart}
                   required onChange={e=>setConsent(e.target.checked)}/>
@@ -430,9 +494,10 @@ export default function PaidLogoLab() {
         <div className={s.resultHead}>
           <span className={s.label}>Research & sketches</span>
           <h1>{brief.name}</h1>
-          <p>Download your sheets before leaving. Compare the handwriting with the sketch notes and review each drawing before developing production artwork.</p>
+          <p>Download your research and any sketches before leaving. Reloading clears this session’s results.</p>
         </div>
         {progress}
+        <Review name={brief.name} study={study} started={versions.length>0 || busy || !!error}/>
         <div className={s.research}>
           <div>
             <span className={s.label}>{study.explored} ideas considered · {study.directions.length} shortlisted</span>
