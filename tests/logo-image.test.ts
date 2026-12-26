@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
-import { LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch } from "../src/lib/identity-engine/logo-image";
+import { checkLogoImageRoute, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch } from "../src/lib/identity-engine/logo-image";
 import type { LogoBrief } from "../src/lib/identity-engine/logo-contract";
 
-const key="synthetic-sketch-test-credential";
+const key="sk-"+"synthetic-sketch-test-credential";
 const brief:LogoBrief={
   name:"Àmì",meaning:"A mark",business:"Small press",audience:"Poets",personality:"Quiet confidence",
   positioning:"Hand-bound volumes",research:"Old presses https://example.invalid/ref or private@example.invalid",
@@ -15,7 +15,7 @@ const concept={title:"Pressure",idea:"Impression",construction:"Pinch the inside
 function cleared(t:TestContext) {
   const env:Record<string,string|undefined>={
     IMPRINT_AVA_QA:"1",IMPRINT_AVA_CLIENT:undefined,IMPRINT_AVA_CLIENT_KEY:undefined,
-    IMPRINT_OPENROUTER_API_KEY:key,IMPRINT_ENABLE_IDENTITY_SYSTEM:"1",
+    OPENAI_API_KEY:key,IMPRINT_OPENROUTER_API_KEY:"sk-or-fixture-do-not-use",IMPRINT_ENABLE_IDENTITY_SYSTEM:"1",
     IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",
     IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention",
   };
@@ -49,12 +49,13 @@ function fixture(width=1024){
   ]).toString("base64");
 }
 const original=fixture();
-const receipt={data:[{b64_json:original,media_type:"image/png"}],usage:{prompt_tokens:800,completion_tokens:1756,cost:0.05668}};
+const receipt={data:[{b64_json:original,media_type:"image/png"}],usage:{input_tokens:800,output_tokens:1756,total_tokens:2556,
+  input_tokens_details:{text_tokens:800,image_tokens:0},output_tokens_details:{image_tokens:1756,text_tokens:0}}};
 
 test("one direction uses approved OpenAI routing, bounded raster output, exact name and review notes",async t=>{
   cleared(t);
   const send=t.mock.method(globalThis,"fetch",async(url:unknown,init:RequestInit)=>{
-    assert.equal(url,"https://openrouter.ai/api/v1/images");
+    assert.equal(url,"https://api.openai.com/v1/images/generations");
     assert.equal(init.redirect,"error");
     assert.equal(init.cache,"no-store");
     assert.ok(init.signal);
@@ -64,8 +65,12 @@ test("one direction uses approved OpenAI routing, bounded raster output, exact n
     assert.equal(body.n,1);
     assert.equal(body.quality,"high");
     assert.equal(body.size,"1024x1024");
-    assert.equal(body.response_format,"b64_json");
-    assert.deepEqual(body.provider,{only:["openai"],allow_fallbacks:false,data_collection:"deny",zdr:false});
+    assert.equal(body.output_format,"png");
+    assert.equal(body.response_format,undefined);
+    assert.equal(body.provider,undefined);
+    assert.equal(body.background,"opaque");
+    assert.equal(body.stream,false);
+    assert.equal(body.model,"gpt-image-2.6-flare");
     assert.match(body.prompt,/Àmì/);
     assert.match(body.prompt,/Pinch the inside/);
     assert.match(body.prompt,/Widen the joins/);
@@ -74,7 +79,7 @@ test("one direction uses approved OpenAI routing, bounded raster output, exact n
   });
   const input={...brief,secret:"secret field"};
   assert.deepEqual(await renderLogoSketch(input,concept,"Widen the joins"),{
-    image:"data:image/png;base64,"+original,model:LOGO_IMAGE_MODEL,costUSD:receipt.usage.cost,
+    image:"data:image/png;base64,"+original,model:LOGO_IMAGE_MODEL,costUSD:0.05668,
   });
   assert.equal(send.mock.callCount(),1);
 });
@@ -82,7 +87,7 @@ test("one direction uses approved OpenAI routing, bounded raster output, exact n
 test("sketch transport remains off for missing provider clearance, missing key or unbounded input",async t=>{
   cleared(t);
   const send=t.mock.method(globalThis,"fetch",async()=>{throw Error("network disabled")});
-  for(const flag of ["IMPRINT_ENABLE_IDENTITY_SYSTEM","IMPRINT_ENABLE_CLIENT_AI","IMPRINT_OPENROUTER_API_KEY",
+  for(const flag of ["IMPRINT_ENABLE_IDENTITY_SYSTEM","IMPRINT_ENABLE_CLIENT_AI","OPENAI_API_KEY",
     "IMPRINT_SEMANTIC_PROVIDER_CLEARED","IMPRINT_OPENROUTER_RETENTION"]) {
     const previous=process.env[flag];
     delete process.env[flag];
@@ -109,9 +114,13 @@ test("a redirect, URL, bad PNG, wrong model, unverified or excess charge never r
     Response.json({...receipt,data:[...receipt.data,...receipt.data]}),
     Response.json({...receipt,model:"different"}),
     Response.json({...receipt,usage:{}}),
-    Response.json({...receipt,usage:{cost:-1}}),
-    Response.json({...receipt,usage:{cost:LOGO_IMAGE_RESERVATION_USD+0.01}}),
-    Response.json({...receipt,usage:{cost:0.1,completion_tokens:99999}}),
+    Response.json({...receipt,usage:{cost:0.01}}),
+    Response.json({...receipt,usage:{...receipt.usage,total_tokens:0}}),
+    Response.json({...receipt,usage:{...receipt.usage,input_tokens_details:{text_tokens:799,image_tokens:1}}}),
+    Response.json({...receipt,usage:{...receipt.usage,output_tokens_details:{image_tokens:100,text_tokens:5}}}),
+    Response.json({...receipt,usage:{...receipt.usage,output_tokens:10000,total_tokens:10800,output_tokens_details:undefined}}),
+    Response.json({...receipt,size:"512x512"}),
+    Response.json({...receipt,output_format:"jpeg"}),
   ];
   const total=responses.length;
   const send=t.mock.method(globalThis,"fetch",async()=>responses.shift()!);
@@ -119,4 +128,42 @@ test("a redirect, URL, bad PNG, wrong model, unverified or excess charge never r
     await assert.rejects(renderLogoSketch(brief,concept),/^(Error: )?(sketch_provider_\d+|invalid_sketch_\w+|unverified_sketch_cost|sketch_spend_limit)$/);
     assert.equal(send.mock.callCount(),i+1);
   }
+});
+
+test("model check has no prompt, cannot dispatch a generation or use router credentials",async t=>{
+  cleared(t);
+  const model={id:LOGO_IMAGE_MODEL,object:"model"};
+  const replies=[Response.json(model),Response.json({...model,id:LOGO_IMAGE_MODEL+"-other"}),
+    Response.json({...model,error:{}}),new Response("private diagnostics",{status:403}),
+    new Response("private diagnostics",{status:404}),new Response("private diagnostics",{status:401}),
+    new Response(" ".repeat(16385)+JSON.stringify(model))];
+  const send=t.mock.method(globalThis,"fetch",async(url:unknown,init:RequestInit)=>{
+    assert.equal(url,"https://api.openai.com/v1/models/"+LOGO_IMAGE_MODEL);
+    assert.equal(init.method,"GET");
+    assert.equal(init.body,undefined);
+    assert.equal(init.redirect,"error");
+    assert.equal(init.cache,"no-store");
+    assert.equal(new Headers(init.headers).get("authorization"),"Bearer "+key);
+    assert.ok(init.signal);
+    return replies.shift()!;
+  });
+  assert.equal(await checkLogoImageRoute(),"");
+  for(let i=0;i<6;i++){
+    const message=await checkLogoImageRoute();
+    assert.ok(message);
+    assert.doesNotMatch(message,/private diagnostics|synthetic-sketch/);
+  }
+  process.env.OPENAI_API_KEY="sk-or-v1-"+"a".repeat(64);
+  assert.ok(await checkLogoImageRoute());
+  await assert.rejects(renderLogoSketch(brief,concept),/sketch_provider_disabled/);
+  assert.equal(send.mock.callCount(),7);
+});
+
+test("dated direct model with standard token counts stays under the allowance",async t=>{
+  cleared(t);
+  t.mock.method(globalThis,"fetch",async()=>Response.json({...receipt,model:LOGO_IMAGE_MODEL+"-2026-11-04",
+    usage:{input_tokens:12000,output_tokens:9000,total_tokens:21000,input_tokens_details:{text_tokens:12000,image_tokens:0}}}));
+  const sketch=await renderLogoSketch(brief,concept);
+  assert.equal(sketch.costUSD,0.33);
+  assert.ok(sketch.costUSD<=LOGO_IMAGE_RESERVATION_USD);
 });
