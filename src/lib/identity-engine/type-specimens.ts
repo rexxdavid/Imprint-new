@@ -27,3 +27,18 @@ export function typeSpecimens(brief:LogoBrief, direction:SketchConcept, feedback
     score: (cues.test(feedback)?4:0)+(cues.test(intent)?2:0)+(cues.test(context)?1:0),
   })).sort((a,b)=>b.score-a.score);
 }
+
+// Brief fields are joined excerpts, clipped to fit the research request.
+// Never display the clipped end as if it were a finished piece of copy.
+export function typeSampleText(brief:LogoBrief, direction:SketchConcept) {
+  const name=brief.name.toLocaleLowerCase();
+  const passages=[brief.meaning,brief.positioning,brief.business,direction.idea].flatMap(value=>
+    value.split(/\s+·\s+/).map(part=>part.trim()).filter(Boolean));
+  const sentences=passages.flatMap(part=>{
+    if(part.length<=180 && /[.!?。！？]["'’”)]?$/.test(part))return [part];
+    if(typeof Intl.Segmenter==="undefined")return [];
+    return Array.from(new Intl.Segmenter(undefined,{granularity:"sentence"}).segment(part),
+      item=>item.segment.trim()).filter(item=>item.length<=180 && /[.!?。！？]["'’”)]?$/.test(item));
+  });
+  return sentences.find(item=>item.toLocaleLowerCase().includes(name)) ?? sentences[0] ?? brief.name;
+}

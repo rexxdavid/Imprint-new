@@ -10,7 +10,7 @@ const project={
   sourceRevision:"bd".repeat(32),nameSource:"naming",
   sources:["Ava interview","Selected name","Name Intelligence"],
   publicTopic:"London bookbinding",
-  brief:{name:"Folio Press",meaning:"A folio starts with one folded sheet.",
+  brief:{name:"Folio Press",meaning:"A folio starts with one folded sheet. · Each Folio Press edition starts at the bindery. · A clipped excer",
     business:"A London bindery for small photographic editions.",audience:"First-time publishers.",
     positioning:"We sew every book by hand.",personality:"Quiet and tactile.",use:"",
     avoid:"Stock book symbols.",research:"Consider the way a sheet bends around the spine.",
@@ -235,6 +235,10 @@ async function exercise(browser,width){
     }finally{releaseSave();holdSave=undefined;}
     if(!reduced){
       await transition.waitFor();
+      await page.waitForFunction(()=>{
+        const letter=document.querySelector('[data-testid="logo-to-type"] svg g:last-child path:last-child');
+        return letter && Number(getComputedStyle(letter).opacity)>.8;
+      });
       if(process.env.LOGO_SCREENSHOTS)await page.screenshot({
         path:"/tmp/client-logo-type-animation-"+width+".jpg",type:"jpeg",quality:80,animations:"allow",
       });
@@ -256,6 +260,9 @@ async function exercise(browser,width){
     await selected.waitFor();
     const confirmation=(await selected.innerText()).trim();
     assert.ok(confirmation.length>0);
+    assert.ok((await typography.innerText()).includes("Each Folio Press edition starts at the bindery."));
+    assert.doesNotMatch(await typography.innerText(),/clipped excer/);
+    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
     await capture("typography");
     await page.getByTestId("type-back").click();
     await find("sketch").nth(2).waitFor();
