@@ -137,3 +137,12 @@
 @media(prefers-reduced-motion:reduce) {
   .lab * { animation:none!important; transition:none!important; }
 }
+
+.review { margin-top:26px; max-width:860px; }
+.review>[role=status] { border-left:3px solid var(--green); background:#ecf0de; padding:20px 24px; margin-bottom:8px; }
+.review p { margin-top:8px; }
+.review ul { display:flex; gap:6px 24px; flex-wrap:wrap; list-style:none; margin:13px 0 0; padding:0; font-size:14px; }
+.review summary { padding:12px 0; font-weight:600; cursor:pointer; }
+.reviewRow { border-top:1px solid var(--line); padding:18px 0; }
+.reviewRow span { font-size:14px; color:var(--green); }
+.reviewRow small { white-space:nowrap; }

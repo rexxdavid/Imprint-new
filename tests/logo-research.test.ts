@@ -9,7 +9,7 @@ const brief:LogoBrief={name:"Àmì",business:"Specialty coffee",audience:"Local 
 const topic="coffee shops Lagos";
 const key="fictional-logo-test-key";
 const model="openai/gpt-6.2-sol";
-type Fault="transferable"|"missing-notes"|"same-notes"|"unsafe-notes"|"slow"|"no-cost"|"bad-count"|"oversize"|"truncated"|"empty"|"uncited"|"unsupported"|"injection"|"duplicate"|"weak"|"missing"|"over"|"denied"|"disabled";
+type Fault="same-territory"|"duplicate-review"|"bad-score"|"bad-copy"|"no-reviews"|"missing-flag"|"three"|"transferable"|"missing-notes"|"same-notes"|"unsafe-notes"|"slow"|"no-cost"|"bad-count"|"oversize"|"truncated"|"empty"|"uncited"|"unsupported"|"injection"|"duplicate"|"weak"|"missing"|"over"|"denied"|"disabled";
 function setup(t:TestContext,fault?:Fault) {
   const flags:Record<string,string|undefined>={
     IMPRINT_AVA_QA:"1",IMPRINT_AVA_CLIENT:undefined,IMPRINT_AVA_CLIENT_KEY:undefined,
@@ -27,7 +27,7 @@ function setup(t:TestContext,fault?:Fault) {
   const calls:{url:string; data:Record<string,unknown>; body:string}[]=[];
   const territories=["typographic","conceptual","symbolic","unexpected"];
   const concepts=Array.from({length:12},(_,i)=>({
-    territory:territories[i%4],source:1+i%2,title:"Direction "+i,
+    territory:territories[fault==="same-territory" && i===9?3:i%4],source:1+i%2,title:"Direction "+i,
     idea:"Specific association for the approved spelling "+i,
     construction:"Hand letter a distinct counter and asymmetric join "+(fault==="duplicate"?1:i),
   }));
@@ -69,17 +69,24 @@ function setup(t:TestContext,fault?:Fault) {
       const notes={
         origin:"Morning sleeve stamp",
         revision:"Tight counters may fill",
-        meaning:n===11 || fault==="same-notes"?"A join marks each regular":"The accent echoes the handle",
+        meaning:n===8?"Keep the diagonal like a handle":n===11 || fault==="same-notes"?"A join marks each regular":"The accent echoes the handle",
         test:fault==="unsafe-notes"?"Call private@example.com":"Check gaps on the sleeve",
       };
       // The highest-scoring generic candidate must still be rejected.
-      return {id:c.id,score:fault==="weak"?5:n===11||n===10?10:n===9?9:6,
+      return {id:c.id,score:fault==="weak"?5:n===11||n===10?10:n===9?9:fault==="three" && n===8?8:6,
         transferable:n===10 || (fault==="transferable" && n===11),
         notes:fault==="missing-notes" && n===11?undefined:notes,
         rationale:"This construction stays legible on the sleeve stamp."};
     });
-    if(fault==="missing")reviews?.pop();
-    const message={content:JSON.stringify(reviews?{reviews}:draft)};
+    if(reviews) {
+      const candidate=reviews.find((r:{score:number;transferable:boolean})=>r.score===10 && !r.transferable);
+      if(fault==="missing")reviews.splice(reviews.indexOf(candidate),1);
+      if(fault==="duplicate-review")reviews.push({...candidate,score:7});
+      if(fault==="bad-score")candidate.score="10";
+      if(fault==="bad-copy")candidate.rationale="secret@example.org";
+      if(fault==="missing-flag")delete candidate.transferable;
+    }
+    const message={content:JSON.stringify(reviews?fault==="no-reviews"?{}:{reviews}:draft)};
     if (fault==="oversize")return new Response(" ".repeat(131073)+JSON.stringify({usage}));
     if (fault==="truncated")return new Response('{"usage":{"cost":0.01},');
     return reply({...base,usage:{...usage,cost:fault==="over"?1:fault==="no-cost"?undefined:0.025,
@@ -120,12 +127,9 @@ test("private input and unapproved web keywords stop before any provider",async 
   assert.equal(calls.length,0);
 });
 for(const [fault,expected,max] of [
-  ["transferable","logo_critique_incomplete",4],["missing-notes","logo_critique_incomplete",4],
-  ["same-notes","logo_critique_incomplete",4],["unsafe-notes","logo_critique_incomplete",4],
   ["empty","logo_research_unavailable",2],["uncited","logo_research_unavailable",2],
   ["unsupported","logo_research_insufficient",3],["injection","logo_research_insufficient",2],
-  ["duplicate","logo_concepts_incomplete",3],["weak","logo_critique_incomplete",4],
-  ["missing","logo_critique_incomplete",4],["over","logo_research_cost_unverified",3],
+  ["duplicate","logo_concepts_incomplete",3],["over","logo_research_cost_unverified",3],
   ["denied","logo_concepts_incomplete",3],["disabled","logo_research_disabled",0],
 ] as const) {
   test("logo research stops safely with "+fault+" evidence or provider state",async t=>{
@@ -144,7 +148,7 @@ test("slow search and concept bodies count the original receipt exactly once wit
   assert.equal(result.directions.length,2);
 });
 for (const [fault,expected] of [
-  ["unsupported",0.043],["weak",0.068],["transferable",0.068],["no-cost",undefined],["bad-count",undefined],
+  ["unsupported",0.043],["no-cost",undefined],["bad-count",undefined],
   ["oversize",undefined],["truncated",undefined],["over",undefined],
 ] as const) {
   test("settlement requires every receipt when research returns "+fault,async t=>{
@@ -152,11 +156,37 @@ for (const [fault,expected] of [
     await assert.rejects(researchLogo(brief,topic),(e:unknown)=>{
       assert.ok(e instanceof StudyError);
       assert.equal(e.verifiedCostUSD,expected);
-      assert.equal(e.stage,expected===0.068?"critique":"concepts");
+      assert.equal(e.stage,"concepts");
       assert.equal(e.overrun,fault==="over");
       if(fault==="no-cost" || fault==="bad-count")assert.equal(e.message,"logo_research_cost_unverified");
       return true;
     });
-    assert.equal(calls.length,expected===0.068?4:3);
+    assert.equal(calls.length,3);
+  });
+}
+
+for(const [fault,count,reason] of [
+  ["weak",0,"score"],["transferable",1,"transferable"],["missing-notes",1,"notes"],
+  ["same-notes",1,"similar"],["same-territory",1,"similar"],["unsafe-notes",0,"notes"],
+  ["missing",1,"incomplete"],["duplicate-review",1,"incomplete"],["bad-score",1,"incomplete"],
+  ["bad-copy",1,"incomplete"],["missing-flag",1,"incomplete"],["no-reviews",0,"incomplete"],["three",3,"shortlisted"],
+] as const) {
+  test("preserve research when the independent review returns "+fault,async t=>{
+    const calls=setup(t,fault);
+    const study=await researchLogo(brief,topic);
+    assert.equal(calls.length,4);
+    assert.equal(study.costUSD,0.068);
+    assert.equal(study.sources.length,2);
+    assert.equal(study.findings.length,2);
+    assert.equal(study.explored,12);
+    assert.equal(study.review?.length,12);
+    assert.equal(study.directions.length,count);
+    assert.equal(study.review?.filter(r=>r.outcome==="shortlisted").length,count);
+    const target=reason==="similar"?"Direction 9":"Direction 11";
+    const row=study.review?.find(r=>r.title===target);
+    assert.equal(row?.outcome,reason);
+    if(reason==="incomplete")assert.equal(row?.score,undefined);
+    assert.ok(study.directions.every(d=>d.notes && d.title!=="Direction 10"));
+    assert.doesNotMatch(JSON.stringify(study),/secret@example|private@example|fictional-logo-test-key/);
   });
 }

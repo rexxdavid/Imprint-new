@@ -149,6 +149,32 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal(await remainingLogoCents(),priorBalance);
   assert.equal(await unsettledLogoCents(),61);
   assert.equal(images,4);
+  // A short list settles once, and the ticket authorizes only the
+  // independently accepted directions. No image is dispatched by research.
+  for(const count of [0,1]){
+    const payload={...research,requestId:randomUUID()};
+    const short=async()=>handlePaidLogo(req(cookie,payload),env,{...api,research:async()=>({
+      costUSD:0.0762,findings:["Single sheet"],sources:[{title:"Printing",url:"https://example.org"}],
+      explored:12,directions:count?[concept]:[],
+    })});
+    const before=await remainingLogoCents();
+    const response=await short();
+    assert.equal(response.status,200);
+    const reply=await response.json();
+    assert.equal(reply.study.costUSD,0.0762);
+    assert.equal(reply.study.directions.length,count);
+    assert.equal(typeof reply.ticket,count?"string":"undefined");
+    assert.equal(reply.remainingCents,before-8);
+    assert.equal(reply.heldCents,61);
+    assert.equal((await short()).status,409);
+    assert.equal((await call(action("draw",{ticket:reply.ticket,index:count}))).status,count?400:403);
+    assert.equal(await remainingLogoCents(),before-8);
+    assert.equal(images,4);
+    if(count){
+      assert.equal((await call(action("draw",{ticket:reply.ticket,index:0}))).status,200);
+      assert.equal(images,5);
+    }
+  }
   await logoutAdmin(token);
   assert.equal((await call(research)).status,401);
   assert.equal(noNetwork.mock.callCount(),0);

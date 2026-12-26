@@ -56,7 +56,7 @@ const errors:Record<string,string>={
   logo_brief_not_shareable:"Remove private details, URLs and contact information before sharing the brief.",
   logo_research_timeout:"Research timed out. No image request was sent.",
   logo_concepts_incomplete:"The concept response did not meet the research and originality checks. No sketches were produced.",
-  logo_critique_incomplete:"The review found fewer than two distinct, brand-specific ideas with complete sketch notes. No drawings were requested.",
+  logo_critique_incomplete:"The review response could not be verified. No drawings were requested.",
   logo_research_cost_unverified:"The provider cost could not be verified.",
   logo_research_disabled:"The research provider is unavailable.",
   sketch_provider_disabled:"The image provider is disabled.",
@@ -126,6 +126,7 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
       run=sha256(requestId);
       execute=async()=>{
         const study=await api.research(brief,topic);
+        if(!study.directions.length)return {costUSD:study.costUSD,result:{study}};
         const ticket=seal({run,brief,directions:study.directions,expires:Date.now()+7200000},session);
         return {costUSD:study.costUSD,result:{ticket,study}};
       };
