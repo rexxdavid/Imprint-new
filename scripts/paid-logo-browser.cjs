@@ -1,0 +1,60 @@
+// Loopback only. Exercise the real signed-out boundary, then use browser
+// fixtures to test the paid journey without any credentials or provider.
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright");
+const assert=require("node:assert/strict");
+const root="http://127.0.0.1:3037";
+const path="/api/identity/logo/test";
+const sample={authorized:true,ready:true,message:"",remainingCents:500,studyCents:26,sketchCents:35,model:"test image model"};
+const first={title:"Tension",idea:"Pinch the two counters.",construction:"Pull a join into the gutter.",rationale:"A tiny seam on a book."};
+async function run(){
+  const browser=await chromium.launch({headless:true});
+  try {
+    for(const width of [390,1360]){
+      const page=await browser.newPage({viewport:{width,height:900}});
+      page.setDefaultTimeout(12500);
+      const find=name=>page.getByTestId("paid-"+name);
+      const errors=[];page.on("pageerror",e=>errors.push(e.message));
+      const response=await page.goto(root+"/logo");
+      assert.equal(response.status(),200);
+      await page.getByRole("link",{name:/Sign in at/}).waitFor();
+      assert.equal(await find("start").isEnabled(),false);
+      if(process.env.LOGO_SCREENSHOTS)await page.screenshot({path:"/tmp/logo-access-"+width+".jpg",quality:58,type:"jpeg"});
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+      const denied=await page.request.post(root+path,{headers:{"sec-fetch-site":"same-origin"},data:{confirmed:true,enableForTest:true}});
+      assert.equal(denied.status(),401);
+      const requests=[];
+      const png=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=200;c.height=200;return c.toDataURL()});
+      await page.route(root+path,async route=>{
+        if(route.request().method()==="GET")return route.fulfill({json:sample});
+        const obj=route.request().postDataJSON();
+        assert.ok(obj.confirmed&&obj.enableForTest);
+        requests.push(obj);
+        const json=obj.action==="research"?{ticket:"synthetic",study:{sources:[{title:"London binding",url:"https://example.org"}],findings:["Hand bound."],costUSD:.1,explored:12,directions:[first,{...first,title:"Outset"}]},remainingCents:490}
+          :{model:sample.model,costUSD:.05,image:png,remainingCents:490-5*requests.length};
+        return route.fulfill({json});
+      });
+      await find("check").click();
+      await page.getByText("Admin test enabled").first().waitFor();
+      await find("example").click();
+      assert.equal(requests.length,0);
+      await find("consent").check();
+      await find("start").click();
+      await find("sketch").nth(1).waitFor();
+      assert.deepEqual(requests.map(x=>x.action),["research","draw","draw"]);
+      assert.equal(requests[0].brief.name,"Folio Press");
+      assert.deepEqual(requests.slice(1).map(x=>x.index),[0,1]);
+      assert.equal(await find("download").count(),2);
+      await find("refine").first().click();
+      await find("direction").first().locator("textarea").fill("Open up the counter");
+      await find("submit-refine").click();
+      await find("refine").first().waitFor();
+      assert.equal(requests[3].action,"refine");
+      assert.equal(new Set(requests.map(x=>x.requestId)).size,4);
+      assert.deepEqual(errors,[]);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+      console.log("Owner test at",width,"passed with real anonymous denial, simulated research, two sketches and one targeted redraw.");
+      await page.close();
+    }
+  }finally{await browser.close()}
+}
+run().catch(e=>{console.error(e);process.exitCode=1});
