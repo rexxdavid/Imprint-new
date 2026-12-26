@@ -3,7 +3,7 @@
 import {useEffect,useRef,useState} from "react";
 import {sameChoice,type CaseRecord,type Choice,type Change,type Sketch} from "../../src/lib/identity-engine/logo-case";
 import {detectCrop} from "../../src/lib/identity-engine/logo-proof";
-import {typeSpecimens} from "../../src/lib/identity-engine/type-specimens";
+import {typeSpecimens,typeSampleText} from "../../src/lib/identity-engine/type-specimens";
 import "@fontsource/figtree/400.css";
 import "@fontsource/nunito-sans/800.css";
 import "@fontsource/playfair-display/700.css";
@@ -75,7 +75,7 @@ export default function ClientTypography({record,choice,change,saving,failure}:P
       rationale:pair.reason,at:new Date().toISOString()};
     void change({typography},"Typography selected",label+" · "+pair.display+" + "+pair.body);
   }
-  const paragraph=(brief.meaning||brief.positioning||brief.business||direction.idea).trim();
+  const paragraph=typeSampleText(brief,direction);
   const title=line.trim()||brief.name;
   return <section className={s.stage} data-testid="client-typography">
     <div className={s.intro}>
