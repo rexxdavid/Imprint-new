@@ -78,7 +78,7 @@ html:has(.interview-shell){scroll-behavior:auto;overflow-anchor:none}
 .asset-swatch,.asset-font-list>div{display:flex;align-items:center;justify-content:space-between;gap:7px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px;min-width:0;overflow-wrap:anywhere}
 .asset-swatch>span{width:23px;height:23px;border:1px solid #9996;border-radius:3px;flex:none}
 .asset-swatch button,.asset-font-list button{padding:3px 7px;border:0;background:transparent;font-size:16px}
-.asset-font-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.asset-font-controls{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(136px,1fr);gap:8px}
 .asset-font-controls select{min-width:0;width:100%;padding:10px 8px;border:1px solid var(--line);border-radius:8px;background:#fbfbf6;color:var(--ink);font:inherit;font-size:14px}
 .asset-font-preview{padding:9px 12px;border:1px solid var(--line);background:#f6f5ef;border-radius:8px;font-size:36px;line-height:1.2}
 .asset-font-preview small{display:block;font:11px/1.4 system-ui;color:var(--muted);margin-top:4px}
@@ -96,7 +96,7 @@ html:has(.interview-shell){scroll-behavior:auto;overflow-anchor:none}
 .studio-brand .imprint-brand-lockup{gap:8px}
 .studio-brand .imprint-brand-lockup .imprint-mark{width:30px;height:30px;font-size:14px}
 .asset-font-controls input{min-width:0;font-size:14px;padding:10px 8px}
-.asset-font-controls{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}
+@media(max-width:480px){.asset-font-controls{grid-template-columns:minmax(0,1fr)}}
 .studio-font-research{display:grid;gap:5px;margin-top:7px;font-size:12px}
 .studio-font-research a{color:#465f2d;text-underline-offset:3px;overflow-wrap:anywhere}
 
@@ -176,7 +176,7 @@ html:has(.interview-shell){scroll-behavior:auto;overflow-anchor:none}
 .interview-shell.focus-interview{height:calc(100vh - 52px);height:calc(100dvh - 52px);padding:8px clamp(10px,3vw,24px) max(8px,env(safe-area-inset-bottom));max-width:880px;display:flex;flex-direction:column;min-width:0}
 .focus-interview .layout{display:flex;flex:1;flex-direction:column;gap:6px;min-height:0;align-items:stretch}
 .discovery-menu{position:relative;z-index:5;min-width:0;border:1px solid var(--line);background:var(--panel);border-radius:5px}
-.discovery-menu summary{list-style:none;cursor:pointer;padding:8px 12px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 12px;color:var(--ink);min-height:43px}
+.discovery-menu summary{list-style:none;cursor:pointer;padding:8px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 12px;color:var(--ink);min-height:43px}
 .discovery-menu summary::-webkit-details-marker{display:none}
 .discovery-menu summary:focus-visible,.focus-interview summary:focus-visible{outline:2px solid #758c28;outline-offset:-2px}
 .discovery-menu .discovery-label{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:12px;line-height:1.2}
@@ -225,5 +225,23 @@ html:has(.interview-shell){scroll-behavior:auto;overflow-anchor:none}
 .focus-interview+.client-footer{display:none}
 @media(max-width:720px){.focus-interview .chat-head{padding:6px 10px}.focus-interview .thread{padding:8px 11px}.focus-interview .composer{padding:7px 10px}.focus-interview .response-actions button,.focus-interview .voice-controls button{font-size:12px;min-height:44px}.focus-interview .client-active-question h2{font-size:clamp(21px,5.7vw,28px)}.focus-interview .client-ava{margin-bottom:4px}.focus-interview .composer textarea{height:70px;min-height:60px}.focus-interview .choices{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-height:560px){.interview-shell.focus-interview{height:auto;min-height:calc(100dvh - 52px)}.focus-interview .panel.chat{overflow:visible}.focus-interview .thread{flex:none;max-height:185px;min-height:85px}.focus-interview .composer{position:sticky;bottom:0}.focus-interview .composer textarea{height:60px;min-height:55px}.focus-interview .client-active-question h2{font-size:21px}}
-@media(max-width:380px){.focus-interview .response-actions button{font-size:11px}.discovery-menu summary{padding-inline:9px}.discovery-menu .discovery-label{gap:4px}}
+@media(max-width:380px){.focus-interview .response-actions button{font-size:11px}.discovery-menu summary{padding-inline-start:9px}.discovery-menu .discovery-label{gap:4px}}
 @media(prefers-reduced-motion:reduce){.discovery-chevron{transition:none!important}}
+
+/* Reserve a clear gap between the selected text and the chevron.
+   Keep platform arrows in forced colours and leave list boxes alone. */
+@media not all and (forced-colors: active) {
+  :root select:not([multiple]):is(:not([size]), [size="0"], [size="1"]) {
+    -webkit-appearance: none;
+    appearance: none;
+    padding-inline-end: 42px;
+    text-overflow: ellipsis;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 9'%3E%3Cpath d='M1.5 1.75 7 7.25 12.5 1.75' fill='none' stroke='%2322241e' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-size: 14px 9px;
+    background-position: right 14px center;
+  }
+  :root select:not([multiple]):is(:not([size]), [size="0"], [size="1"]):dir(rtl) {
+    background-position: left 14px center;
+  }
+}
