@@ -8,7 +8,7 @@ import { identitySystemEnabled } from "./flag";
 import { ensure, LogoError, object, readDesignBrief } from "./logo-engine";
 import { LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch } from "./logo-image";
 import { haltLogoTest, remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "./logo-meter";
-import { logoPublicTopic, researchLogo, type LogoStudy } from "./logo-research";
+import { logoPublicTopic, researchLogo, StudyError, type LogoStudy } from "./logo-research";
 import type { LogoBrief } from "./logo-contract";
 import { LIVE_SKETCH_FLAG } from "./sketchbook-adapter";
 
@@ -55,7 +55,7 @@ const errors:Record<string,string>={
   logo_research_timeout:"Research timed out. No image request was sent.",
   logo_concepts_incomplete:"The concept response did not meet the research and originality checks. No sketches were produced.",
   logo_critique_incomplete:"The second review could not verify two strong distinct concepts. No sketches were produced.",
-  logo_research_cost_unverified:"Research has no reliable cost receipt. Its reservation is being held.",
+  logo_research_cost_unverified:"The provider cost could not be verified.",
   logo_research_disabled:"The research provider is unavailable.",
   sketch_provider_disabled:"The image provider is disabled.",
   sketch_provider_timeout:"The image request timed out. It may have been billed and will not be repeated automatically.",
@@ -87,7 +87,8 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
   const allowed=logoTrialEnabled(env) && api.ready();
   if (request.method==="GET") {
     const remainingCents=await remainingLogoCents();
-    return json({authorized,ready:allowed,message:allowed?"":blocked,remainingCents,studyCents,sketchCents,model:LOGO_IMAGE_MODEL});
+    const heldCents=await unsettledLogoCents();
+    return json({authorized,heldCents,ready:allowed,message:allowed?"":blocked,remainingCents,studyCents,sketchCents,model:LOGO_IMAGE_MODEL});
   }
 
   try {
@@ -142,20 +143,31 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
       const {costUSD,result}=await execute();
       if (!Number.isFinite(costUSD) || costUSD>cents/100) throw Error("sketch_spend_limit");
       const remainingCents=await settleLogoCall(reservation,costUSD);
-      return json({...result,remainingCents});
+      return json({...result,remainingCents,heldCents:await unsettledLogoCents()});
     } catch (error) {
       const code=error instanceof Error ? error.message : "";
-      if (code==="sketch_spend_limit" || code==="invalid_sketch_usage") await haltLogoTest();
+      const studyError=action==="research" && error instanceof StudyError ? error : undefined;
+      const verified=studyError?.verifiedCostUSD;
+      if (studyError?.overrun || code==="sketch_spend_limit" || code==="invalid_sketch_usage") await haltLogoTest();
+      else if (verified!==undefined) await settleLogoCall(reservation,verified);
       const status=code.match(/^sketch_provider_([1-5]\d\d)$/)?.[1];
       const known=Object.prototype.hasOwnProperty.call(errors,code);
-      return json({error:known || status ? code : "provider_failed",
-        message:known ? errors[code] : status ? "OpenRouter declined the image request (HTTP "+status+"). No automatic retry was made."
-          : "The provider response could not be verified. The allowance for this step is held.",
-        remainingCents:await remainingLogoCents()},502);
+      const stage=studyError?.stage;
+      const label=stage==="concepts"?"Concept development":stage==="critique"?"Independent review":"Public search";
+      let message=known ? errors[code] : status ? "OpenRouter declined the image request (HTTP "+status+")."
+        : "The provider response could not be verified.";
+      if (studyError?.overrun) message="Research exceeded its cost limit. Further testing is paused.";
+      else if (action==="research") {
+        if (stage && code==="logo_research_cost_unverified") message=label+" stopped because the provider cost could not be verified.";
+        message+=verified!==undefined ? " The provider reported $"+verified.toFixed(4)+" for completed research."
+          : " $"+(cents/100).toFixed(2)+" is reserved for this attempt.";
+      }
+      return json({error:known || status ? code : "provider_failed",message,
+        remainingCents:await remainingLogoCents(),heldCents:await unsettledLogoCents()},502);
     }
   } catch (e) {
     if(e instanceof LogoError || e instanceof Problem) return json({error:e.code,message:e instanceof LogoError?e.message:"Check the request size.",
-      remainingCents:await remainingLogoCents()},e.status);
+      remainingCents:await remainingLogoCents(),heldCents:await unsettledLogoCents()},e.status);
     return json({error:"trial_unavailable",message:"The test could not be completed safely. Check the budget before starting again."},503);
   }
 }
