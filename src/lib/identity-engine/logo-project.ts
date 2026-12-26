@@ -67,7 +67,8 @@ export function projectLogoBrief(sessionId:string, records:Records):LogoProject 
   ensure(!naming?.pending,"Finish or stop the current Naming run first.","naming_busy",409);
   const intake = [...(memory.materials?.assets ?? []),...(memory.materials?.uploads ?? [])];
   const protectedLogo = intake.some(a=>a.kind === "logo" && a.disposition === "keep") ||
-    identity.context?.asset_locks.some(a=>a.asset === "logo" && a.disposition === "keep");
+    identity.context?.asset_locks.some(a=>a.asset === "logo" && a.disposition === "keep") ||
+    identity.visual_discovery?.asset_decisions.some(a=>a.asset === "logo" && a.disposition === "keep");
   ensure(!protectedLogo,"The existing logo is marked for retention.","logo_kept",409);
   ensure(!logoApproved && !identity.context?.selected_logo && !identity.reconstruction &&
     !identity.approvals?.customer.length && !identity.production_handoff &&
@@ -82,7 +83,10 @@ export function projectLogoBrief(sessionId:string, records:Records):LogoProject 
   ensure(chosen ? !kept : kept,needsName,"name_required",409);
   const inputs = namingInputs(closingMemory(memory));
   const evidence = chosen ? memory : confirmedMemory(memory,inputs);
-  const current = identity.stale_decisions.some(s=>/name|naming|dna|discovery|research/i.test(s.stage)) ? null : identity;
+  const stale = [...identity.stale_decisions,...(identity.context?.stale_decisions ?? [])];
+  const current = stale.some(s=>/name|naming|dna|discovery|research|context/i.test(s.stage)) ? null :
+    identity.gate1 && (identity.gate1.technical.status !== "pass" || identity.gate1.supervisor.decision !== "pass")
+    ? {...identity,research:undefined} : identity;
   const {source,selected,brief:round,ctx,intelligence,discovery,research} =
     resolveLogoSource(sessionId,{memory:evidence,naming,identity:current});
   ensure(source.lockedName && source.name === safe(source.name) && source.name.length <= 48 &&
@@ -99,10 +103,16 @@ export function projectLogoBrief(sessionId:string, records:Records):LogoProject 
 
   brief.business = excerpts(320,source.business);
   brief.audience = excerpts(320,source.audience);
-  brief.personality = excerpts(320,source.personality);
+  brief.personality = excerpts(320,source.personality,...(ctx?.values.value ?? []),...(ctx?.emotional_objectives.value ?? []));
   brief.positioning = excerpts(320,source.positioning);
   brief.meaning = excerpts(320,source.meaning,selected?.why);
-  brief.research = excerpts(800,source.research,...(intelligence?.d06_visual_metaphors.value ?? []));
+  const say = safe(selected?.say);
+  const language = safe(round?.language);
+  brief.research = excerpts(800,language && "Naming language — "+language,
+    say && "Pronunciation from Naming — "+say,
+    ...(intelligence?.d06_visual_metaphors.value ?? []),source.research,
+    ...(intelligence?.d07_narrative_opportunities.value ?? []),
+    ...(intelligence?.d09_unexpected_interpretations.value ?? []));
   brief.avoid = excerpts(320,source.avoid);
   // A sales channel does not establish where the logo will be applied.
   brief.use = excerpts(320,...(ctx?.applications ?? []));

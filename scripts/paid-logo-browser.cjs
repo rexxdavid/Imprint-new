@@ -78,6 +78,9 @@ async function linkedBrief(browser,width,failed){
       }
       const body=req.method()==="POST"?req.postDataJSON():null;
       calls.push({url:req.url(),method:req.method(),body});
+      if(req.url()===root+path&&body?.action==="research"){
+        return route.fulfill({status:409,json:{error:"stale_project",message:"This source changed. Reload the brief."}});
+      }
       if(req.url()!==root+path||body?.action!=="projectBrief")return route.abort();
       await waiting;
       return failed?route.fulfill({status:404,json:{error:"not_found",message}}):route.fulfill({json:{project}});
@@ -113,6 +116,20 @@ async function linkedBrief(browser,width,failed){
     assert.equal(await start.isEnabled(),false);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
     assert.deepEqual(calls,[{url:root+path,method:"POST",body:{action:"projectBrief",sessionId}}]);
+    if(!failed){
+      await consent.check();
+      await start.click();
+      await page.getByText("This source changed. Reload the brief.",{exact:false}).first().waitFor();
+      assert.equal(calls.length,2);
+      const request=calls[1].body;
+      assert.deepEqual(request.project,{sessionId,sourceRevision:project.sourceRevision});
+      assert.equal(request.brief.name,fields.name);
+      assert.equal(request.brief.use,"Spines on short editions.");
+      assert.equal(request.brief.sessionId,undefined);
+      assert.equal(request.publicTopic,project.publicTopic);
+      assert.equal(await consent.isChecked(),false);
+      assert.equal(await start.isEnabled(),false);
+    }
     assert.deepEqual(errors,[]);
   }finally{
     release();

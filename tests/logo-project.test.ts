@@ -42,6 +42,8 @@ test("admin brief uses the current finalist, approved Ava evidence and public ca
   assert.match(result.brief.audience,/Night workers/);
   assert.match(result.brief.meaning,/short pause/);
   assert.match(result.brief.research,/quiet forms/);
+  data.naming!.rounds.open!.ideas[1].say="Ah-mee";
+  assert.match(projectLogoBrief(id,data).brief.research,/Pronunciation from Naming — Ah-mee/);
   assert.equal(result.brief.use,"");
   assert.equal(result.publicTopic,"Instant coffee Ilorin");
   assert.deepEqual(result.sources,["Ava interview","Selected name"]);
@@ -101,6 +103,11 @@ test("matching Name Intelligence, applications and Creative Research carry over 
   const stale = projectLogoBrief(id,data);
   assert.doesNotMatch(JSON.stringify(stale),/Name Intelligence|Creative Research|Steam curls|empty space|break in the rhythm/);
   assert.notEqual(stale.sourceRevision,result.sourceRevision);
+  context.name_profile = name_profile.profile;
+  context.stale_decisions.push({stage:"brand_dna",reason:"Offer corrected",status:"needs_review",preserved_asset_ids:[]});
+  const revised = projectLogoBrief(id,data);
+  assert.equal(revised.brief.use,"");
+  assert.doesNotMatch(JSON.stringify(revised),/Carton seam|Shared Identity Context|Creative Research/);
 });
 
 test("revision binds the session, grant, interview, selected name and approved evidence but ignores ratings", () => {
