@@ -1,6 +1,6 @@
 import test, {type TestContext} from "node:test";
 import assert from "node:assert/strict";
-import { researchLogo, StudyError } from "../src/lib/identity-engine/logo-research";
+import { isLogoTrio, LOGO_RESEARCH_CENTS, researchLogo, StudyError } from "../src/lib/identity-engine/logo-research";
 import type { LogoBrief } from "../src/lib/identity-engine/logo-contract";
 
 const brief:LogoBrief={name:"Àmì",business:"Specialty coffee",audience:"Local commuters",
@@ -9,7 +9,7 @@ const brief:LogoBrief={name:"Àmì",business:"Specialty coffee",audience:"Local 
 const topic="coffee shops Lagos";
 const key="fictional-logo-test-key";
 const model="openai/gpt-6.2-sol";
-type Fault="same-territory"|"duplicate-review"|"bad-score"|"bad-copy"|"no-reviews"|"missing-flag"|"three"|"transferable"|"missing-notes"|"same-notes"|"unsafe-notes"|"slow"|"no-cost"|"bad-count"|"oversize"|"truncated"|"empty"|"uncited"|"unsupported"|"injection"|"duplicate"|"weak"|"missing"|"over"|"denied"|"disabled";
+type Fault="fewer"|"extra"|"bad-copy"|"missing-notes"|"same-notes"|"unsafe-notes"|"bad-source"|"duplicate-title"|"duplicate-idea"|"slow"|"no-cost"|"bad-count"|"oversize"|"truncated"|"empty"|"uncited"|"unsupported"|"injection"|"duplicate"|"weak"|"missing"|"over"|"denied"|"disabled";
 function setup(t:TestContext,fault?:Fault) {
   const flags:Record<string,string|undefined>={
     IMPRINT_AVA_QA:"1",IMPRINT_AVA_CLIENT:undefined,IMPRINT_AVA_CLIENT_KEY:undefined,
@@ -25,12 +25,30 @@ function setup(t:TestContext,fault?:Fault) {
   }
   apply(flags);t.after(()=>apply(previous));
   const calls:{url:string; data:Record<string,unknown>; body:string}[]=[];
-  const territories=["typographic","conceptual","symbolic","unexpected"];
-  const concepts=Array.from({length:12},(_,i)=>({
-    territory:territories[fault==="same-territory" && i===9?3:i%4],source:1+i%2,title:"Direction "+i,
-    idea:"Specific association for the approved spelling "+i,
-    construction:"Hand letter a distinct counter and asymmetric join "+(fault==="duplicate"?1:i),
-  }));
+  const concepts=[
+    {source:1,title:"First light",idea:"The first roast starts before sunrise. A cut inside the A catches the first sliver of daylight.",
+      rationale:"The slice of light gives early commuters a familiar signal.",
+      construction:"Draw one rising slash of white inside the broad A without touching its accent.",
+      notes:{origin:"The first roast",revision:"Keep the accent separate",meaning:"Daybreak cuts the counter",test:"Check on a narrow sleeve"}},
+    {source:2,title:"A regular’s mark",idea:"Each regular gets a mark on their sleeve. The ending stroke of the m turns into a tally.",
+      rationale:"It echoes a small act of recognition at the counter.",
+      construction:"Bend the last leg of the m below the baseline into a short tick.",
+      notes:{origin:"A regular returns",revision:"Shorten the tail",meaning:"A tally for each visit",test:"Stamp on rough paper"}},
+    {source:1,title:"Changeover",idea:"The roast changes every day. Two arcs trade places in the bowls of the m.",
+      rationale:"Regulars can see the change in rhythm as they read.",
+      construction:"Build the m with a broad left arc and a narrow right arc on one shared stem.",
+      notes:{origin:"A different roast",revision:"Open the smaller arch",meaning:"Two beats alternate",test:"Check both arcs in ink"}},
+  ];
+  if(fault==="fewer")concepts.pop();
+  if(fault==="extra")concepts.push({...concepts[0]});
+  if(fault==="duplicate")concepts[2].construction=concepts[0].construction.toUpperCase();
+  if(fault==="duplicate-title")concepts[1].title=concepts[0].title+"!";
+  if(fault==="duplicate-idea")concepts[1].idea=concepts[0].idea;
+  if(fault==="bad-copy")concepts[0].rationale="Call private@example.org";
+  if(fault==="bad-source")concepts[0].source=8;
+  if(fault==="missing-notes")concepts[1].notes.origin="";
+  if(fault==="same-notes")concepts[1].notes.meaning=concepts[1].notes.revision;
+  if(fault==="unsafe-notes")concepts[1].notes.test="Contact private@example.org";
   function reply(value:unknown,delay:boolean) {
     if (!delay) return Response.json(value);
     const bytes=new TextEncoder().encode(JSON.stringify(value));
@@ -64,42 +82,21 @@ function setup(t:TestContext,fault?:Fault) {
       {source:1,cue:fault==="unsupported"?"invented quote":"coffee roastery",implication:"Refer to the daily ritual."},
       {source:2,cue:"printed sleeve",implication:"Preserve gaps when stamping."},
     ]};
-    const reviews=data.cards?.map((c:{id:number;idea:string})=>{
-      const n=concepts.findIndex(x=>x.idea===c.idea);
-      const notes={
-        origin:"Morning sleeve stamp",
-        revision:"Tight counters may fill",
-        meaning:n===8?"Keep the diagonal like a handle":n===11 || fault==="same-notes"?"A join marks each regular":"The accent echoes the handle",
-        test:fault==="unsafe-notes"?"Call private@example.com":"Check gaps on the sleeve",
-      };
-      // The highest-scoring generic candidate must still be rejected.
-      return {id:c.id,score:fault==="weak"?5:n===11||n===10?10:n===9?9:fault==="three" && n===8?8:6,
-        transferable:n===10 || (fault==="transferable" && n===11),
-        notes:fault==="missing-notes" && n===11?undefined:notes,
-        rationale:"This construction stays legible on the sleeve stamp."};
-    });
-    if(reviews) {
-      const candidate=reviews.find((r:{score:number;transferable:boolean})=>r.score===10 && !r.transferable);
-      if(fault==="missing")reviews.splice(reviews.indexOf(candidate),1);
-      if(fault==="duplicate-review")reviews.push({...candidate,score:7});
-      if(fault==="bad-score")candidate.score="10";
-      if(fault==="bad-copy")candidate.rationale="secret@example.org";
-      if(fault==="missing-flag")delete candidate.transferable;
-    }
-    const message={content:JSON.stringify(reviews?fault==="no-reviews"?{}:{reviews}:draft)};
+    const message={content:JSON.stringify(draft)};
     if (fault==="oversize")return new Response(" ".repeat(131073)+JSON.stringify({usage}));
     if (fault==="truncated")return new Response('{"usage":{"cost":0.01},');
     return reply({...base,usage:{...usage,cost:fault==="over"?1:fault==="no-cost"?undefined:0.025,
       prompt_tokens:fault==="bad-count"?0:500},
-      choices:[{finish_reason:"stop",message}]},fault==="slow" && !reviews);
+      choices:[{finish_reason:"stop",message}]},fault==="slow");
   });
   return calls;
 }
 
-test("real source annotations, independent blind review and verified receipts are required for sketches",async t=>{
+test("one design pass returns three equally available stories and notes in original order",async t=>{
   const calls=setup(t);
   const result=await researchLogo(brief,topic);
-  assert.equal(calls.length,4);
+  assert.equal(LOGO_RESEARCH_CENTS,16);
+  assert.equal(calls.length,3);
   for(const call of calls) {
     assert.equal(call.url,"https://openrouter.ai/api/v1/chat/completions");
     assert.equal(JSON.parse(call.body).provider.allow_fallbacks,false);
@@ -108,16 +105,23 @@ test("real source annotations, independent blind review and verified receipts ar
   assert.deepEqual(calls.slice(0,2).map(c=>c.data),[
     {query:topic+" competing brands"},{query:topic+" brand identity case study"}]);
   assert.deepEqual(calls[2].data.brand,brief);
-  assert.deepEqual(calls[3].data.brand,brief);
-  assert.doesNotMatch(calls[3].body,/Direction 11|fake\.example/);
+  assert.ok(calls[2].data.letters);
+  const prompt=JSON.parse(calls[2].body).messages[0].content;
+  assert.match(prompt,/exactly three distinct logos/);
+  assert.match(prompt,/tell the owner the story/);
+  assert.doesNotMatch(calls[2].body,/shortlist|12 substantially|fake\.example/);
   assert.deepEqual(result.sources.map(s=>s.url),["https://roaster.example/menu","https://type.example/coffee"]);
   assert.match(result.findings[0],/coffee roastery/);
-  assert.equal(result.explored,12);
-  assert.deepEqual(result.directions.map(d=>d.title),["Direction 11","Direction 9"]);
-  assert.equal(result.directions[0].notes?.meaning,"A join marks each regular");
-  assert.equal(result.directions[1].notes?.test,"Check gaps on the sleeve");
-  assert.match(calls[3].body,/name swap test/);
-  assert.equal(result.costUSD,0.068);
+  assert.equal(result.explored,3);
+  assert.deepEqual(result.directions.map(d=>d.title),["First light","A regular’s mark","Changeover"]);
+  assert.equal(isLogoTrio(result.directions),true);
+  assert.equal("review" in result,false);
+  assert.deepEqual(result.directions.map(d=>d.source),[1,2,1]);
+  assert.match(result.directions[0].idea,/sunrise/);
+  assert.match(result.directions[0].rationale,/commuters/);
+  assert.equal(result.directions[1].notes?.meaning,"A tally for each visit");
+  assert.equal(result.directions[2].notes?.test,"Check both arcs in ink");
+  assert.equal(result.costUSD,0.043);
 });
 test("private input and unapproved web keywords stop before any provider",async t=>{
   const calls=setup(t);
@@ -129,7 +133,7 @@ test("private input and unapproved web keywords stop before any provider",async 
 for(const [fault,expected,max] of [
   ["empty","logo_research_unavailable",2],["uncited","logo_research_unavailable",2],
   ["unsupported","logo_research_insufficient",3],["injection","logo_research_insufficient",2],
-  ["duplicate","logo_concepts_incomplete",3],["over","logo_research_cost_unverified",3],
+  ["over","logo_research_cost_unverified",3],
   ["denied","logo_concepts_incomplete",3],["disabled","logo_research_disabled",0],
 ] as const) {
   test("logo research stops safely with "+fault+" evidence or provider state",async t=>{
@@ -143,9 +147,9 @@ for(const [fault,expected,max] of [
 test("slow search and concept bodies count the original receipt exactly once without a retry",async t=>{
   const calls=setup(t,"slow");
   const result=await researchLogo(brief,topic);
-  assert.equal(calls.length,4);
-  assert.equal(result.costUSD,0.068);
-  assert.equal(result.directions.length,2);
+  assert.equal(calls.length,3);
+  assert.equal(result.costUSD,0.043);
+  assert.equal(result.directions.length,3);
 });
 for (const [fault,expected] of [
   ["unsupported",0.043],["no-cost",undefined],["bad-count",undefined],
@@ -165,28 +169,19 @@ for (const [fault,expected] of [
   });
 }
 
-for(const [fault,count,reason] of [
-  ["weak",0,"score"],["transferable",1,"transferable"],["missing-notes",1,"notes"],
-  ["same-notes",1,"similar"],["same-territory",1,"similar"],["unsafe-notes",0,"notes"],
-  ["missing",1,"incomplete"],["duplicate-review",1,"incomplete"],["bad-score",1,"incomplete"],
-  ["bad-copy",1,"incomplete"],["missing-flag",1,"incomplete"],["no-reviews",0,"incomplete"],["three",3,"shortlisted"],
+for(const [fault,count] of [
+  ["fewer",2],["extra",0],["missing-notes",3],["same-notes",3],["unsafe-notes",3],
+  ["duplicate",3],["duplicate-title",3],["duplicate-idea",3],["bad-copy",2],["bad-source",2],
 ] as const) {
-  test("preserve research when the independent review returns "+fault,async t=>{
+  test("keep verified findings but never authorize an invalid trio with "+fault,async t=>{
     const calls=setup(t,fault);
     const study=await researchLogo(brief,topic);
-    assert.equal(calls.length,4);
-    assert.equal(study.costUSD,0.068);
+    assert.equal(calls.length,3);
+    assert.equal(study.costUSD,0.043);
     assert.equal(study.sources.length,2);
     assert.equal(study.findings.length,2);
-    assert.equal(study.explored,12);
-    assert.equal(study.review?.length,12);
     assert.equal(study.directions.length,count);
-    assert.equal(study.review?.filter(r=>r.outcome==="shortlisted").length,count);
-    const target=reason==="similar"?"Direction 9":"Direction 11";
-    const row=study.review?.find(r=>r.title===target);
-    assert.equal(row?.outcome,reason);
-    if(reason==="incomplete")assert.equal(row?.score,undefined);
-    assert.ok(study.directions.every(d=>d.notes && d.title!=="Direction 10"));
-    assert.doesNotMatch(JSON.stringify(study),/secret@example|private@example|fictional-logo-test-key/);
+    assert.equal(isLogoTrio(study.directions),false);
+    assert.doesNotMatch(JSON.stringify(study),/private@example|fictional-logo-test-key/);
   });
 }

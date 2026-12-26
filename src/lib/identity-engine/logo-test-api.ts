@@ -10,11 +10,11 @@ import { identitySystemEnabled } from "./flag";
 import { ensure, LogoError, object, readDesignBrief } from "./logo-engine";
 import { checkLogoImageRoute, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch, validSketchBrief } from "./logo-image";
 import { haltLogoTest, remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "./logo-meter";
-import { logoPublicTopic, researchLogo, StudyError, type LogoStudy } from "./logo-research";
+import { isLogoTrio, LOGO_RESEARCH_CENTS, logoPublicTopic, researchLogo, StudyError, type LogoStudy } from "./logo-research";
 import type { LogoBrief } from "./logo-contract";
 import { LIVE_SKETCH_FLAG } from "./sketchbook-adapter";
 
-const studyCents=26, sketchCents=Math.ceil(LOGO_IMAGE_RESERVATION_USD*100);
+const studyCents=LOGO_RESEARCH_CENTS, sketchCents=Math.ceil(LOGO_IMAGE_RESERVATION_USD*100);
 type Env=Record<string,string|undefined>;
 type Ticket={expires:number;run:string;brief:LogoBrief;directions:LogoStudy["directions"]};
 const blocked="Paid logo tests are disabled on this server.";
@@ -46,7 +46,7 @@ function open(value:unknown,session:string):Ticket {
   const [payload,mac]=value.split(".");
   ensure(safeEqual(sign(payload,session),mac),invalidTicket,"invalid_ticket",403);
   const ticket=JSON.parse(Buffer.from(payload,"base64url").toString("utf8")) as Ticket;
-  ensure(ticket.expires>Date.now(),"This two-hour review has expired. Download any drawings you want to keep.","expired_ticket",409);
+  ensure(ticket.expires>Date.now(),"This two-hour session has expired. Download any drawings you want to keep.","expired_ticket",409);
   return ticket;
 }
 
@@ -55,8 +55,7 @@ const errors:Record<string,string>={
   logo_research_insufficient:"The search did not find enough independent sources. Try a more specific public category and market.",
   logo_brief_not_shareable:"Remove private details, URLs and contact information before sharing the brief.",
   logo_research_timeout:"Research timed out. No image request was sent.",
-  logo_concepts_incomplete:"The concept response did not meet the research and originality checks. No sketches were produced.",
-  logo_critique_incomplete:"The review response could not be verified. No drawings were requested.",
+  logo_concepts_incomplete:"The designer did not return three distinct logos with complete stories and sketch notes. No drawings were requested.",
   logo_research_cost_unverified:"The provider cost could not be verified.",
   logo_research_disabled:"The research provider is unavailable.",
   sketch_provider_disabled:"The image provider is disabled.",
@@ -126,7 +125,14 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
       run=sha256(requestId);
       execute=async()=>{
         const study=await api.research(brief,topic);
-        if(!study.directions.length)return {costUSD:study.costUSD,result:{study}};
+        // Check all three prompts before authorizing the first image. A
+        // partial set still returns the research and settles its cost once.
+        if (!isLogoTrio(study.directions)) {
+          return {costUSD:study.costUSD,result:{study,message:errors.logo_concepts_incomplete}};
+        }
+        if (!study.directions.every(direction=>validSketchBrief(brief,direction,""))) {
+          return {costUSD:study.costUSD,result:{study,message:"One or more drawing instructions were too long or contained private text. No drawings were requested."}};
+        }
         const ticket=seal({run,brief,directions:study.directions,expires:Date.now()+7200000},session);
         return {costUSD:study.costUSD,result:{ticket,study}};
       };
@@ -173,7 +179,7 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
       const status=code.match(/^sketch_provider_([1-5]\d\d)$/)?.[1];
       const known=Object.prototype.hasOwnProperty.call(errors,code);
       const stage=studyError?.stage;
-      const label=stage==="concepts"?"Concept development":stage==="critique"?"Independent review":"Public search";
+      const label=stage==="concepts"?"Concept development":"Public search";
       let message=known ? errors[code] : status ? "OpenAI declined the image request (HTTP "+status+")."
         : "The provider response could not be verified.";
       if (studyError?.overrun) message="Research exceeded its cost limit. Further testing is paused.";

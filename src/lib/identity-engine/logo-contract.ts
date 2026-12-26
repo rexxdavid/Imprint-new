@@ -31,18 +31,8 @@ export interface SketchConcept {
   construction: string;
   rationale: string;
   notes?: SketchNotes;
-}
-
-// Only shortlisted concepts can appear in a drawing ticket. The review
-// belongs to the admin's report and never grants rendering authority.
-export interface ConceptReview {
-  title: string;
-  idea: string;
-  construction: string;
-  source: number;
-  score?: number;
-  rationale?: string;
-  outcome: "shortlisted" | "incomplete" | "transferable" | "score" | "notes" | "similar" | "limit";
+  // One-based reference into the public evidence for this design.
+  source?: number;
 }
 
 export interface LogoDirection {

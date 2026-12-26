@@ -296,17 +296,17 @@ Enforcement:
 - Under **Replace**, new work is allowed, but original assets stay in the registry.
 - Supporting graphics in the visual language profile are **optional**. Some identities rely primarily on photography, typography and composition (SIDESTEP) rather than added devices (Early Club).
 
-### 2.5 Creative divergence and convergence (Logo Engine)
+### 2.5 Three logo choices (Engine 21)
 
-Internal process, encoded in Phase 1 contracts:
+The live sketchbook follows one path from a reviewed brief to three logos.
 
-1. Creative research and investigation.
-2. Distinct exploration across typographic, conceptual, symbolic and unexpected territories.
-3. Internal sketching and experimentation. Aim for **12–20** explorations where appropriate and within budget. Quality outranks a fixed quota.
-4. Blind critique and elimination of weak, generic and repetitive concepts.
-5. Present **approximately 2–3** exceptional, genuinely differentiated directions. Two exceptional directions are better than five mediocre ones.
+1. Study the name, meaning, audience, business, actual use, exclusions and verified public research.
+2. Develop three independent design ideas directly from that evidence. Give each a distinct starting point and recognisable form. A change of layout, colour or weight alone is insufficient.
+3. Explain the story of each logo in ordinary language. Connect a fact from the brief to an identifiable design decision, then explain how the result suits the customer or intended use.
+4. Draw all three as separate annotated sketch sheets. Give the developed mark the most space. Show the starting observation, a weaker variation, the refinement, what the visible change means and a proposed small-scale test.
+5. Present three equally prominent options. The owner can enlarge, choose, switch, download or request a specific refinement. No option is preselected. The selected version stays selected until the owner changes it.
 
-Concepts that differ only by colour or style fail Gate 2.
+The earlier exploration pool and blind elimination experiments are outside this path. No creative score, ranking or additional shortlist stage controls the three drawings. Structural checks prevent repeated or unsafe instructions from triggering image requests. They cannot establish originality, visual accuracy or creative quality. Sketch selection is a preference in the current tab. Production approval remains a separate decision.
 
 ### 2.6 Sketch storage contract
 
@@ -451,7 +451,9 @@ The isolated logo test at /logo uses the authenticated IMPRINT administrator ses
 
 The owner trial uses a separate activation decision on each request. It requires the existing Identity System switch, the approved client runtime, the existing provider policy and the administrator's scoped grant. An explicit off on IMPRINT_ENABLE_IDENTITY_LIVE_SKETCHES or IMPRINT_ENABLE_ADMIN_LOGO_TEST stops this path. The customer image switch retains its off-by-default behaviour. This trial does not alter any Studio setting.
 
-Only the approved public keywords go to the two Exa searches through OpenRouter. The reviewed brief and evidence drive a concept round across four territories, with a separate anonymous comparison. Two or three selected ideas can be rendered as individual original PNG sketches. An admin may request up to two further interpretations of a concept per round. An image is evidence for review only. It cannot advance a production gate, approve a mark or silently replace an asset. Source spelling, visual legibility, creative quality and originality require review.
+Only the approved public keywords go to the two Exa searches through OpenRouter. One design pass uses the brief and the evidence to return exactly three concepts, each with its story, rationale, source, construction and four sketch notes. The research allowance is $0.16. The three individual OpenAI drawings have allowances of $0.35 each, for a total initial reservation estimate of $1.21. The owner can stop after the request in progress. An incomplete or unrenderable set retains verified findings and safe design text for download without issuing a drawing ticket. A stopped run retains any completed drawings. No partial set is promoted as the owner's choice.
+
+Choosing or changing the selected version makes no provider call. The downloaded text includes the stories, sources and current preference. An admin may request up to two paid redraws per round. All versions remain available in the tab until the results are cleared. A sketch cannot advance a production gate, approve a mark or silently replace an asset. Source spelling, visual legibility, creative quality and originality require review.
 
 The $5 trial allowance is shared across admin sessions on the client deployment. A persistent counter reserves the full planned cost before each job. Verified receipts are rounded up to cents, with uncertain attempts held at the reservation. Duplicate requests and repeat draws of a selected idea are blocked. No automatic retry, secondary image provider or vector substitute runs after a failure. The image API does not offer a per-call dollar ceiling. Reservations are application-side controls and an unexpected overrun stops further testing.
 
