@@ -9,7 +9,7 @@ const brief:LogoBrief={name:"Àmì",business:"Specialty coffee",audience:"Local 
 const topic="coffee shops Lagos";
 const key="fictional-logo-test-key";
 const model="openai/gpt-6.2-sol";
-type Fault="slow"|"no-cost"|"bad-count"|"oversize"|"truncated"|"empty"|"uncited"|"unsupported"|"injection"|"duplicate"|"weak"|"missing"|"over"|"denied"|"disabled";
+type Fault="transferable"|"missing-notes"|"same-notes"|"unsafe-notes"|"slow"|"no-cost"|"bad-count"|"oversize"|"truncated"|"empty"|"uncited"|"unsupported"|"injection"|"duplicate"|"weak"|"missing"|"over"|"denied"|"disabled";
 function setup(t:TestContext,fault?:Fault) {
   const flags:Record<string,string|undefined>={
     IMPRINT_AVA_QA:"1",IMPRINT_AVA_CLIENT:undefined,IMPRINT_AVA_CLIENT_KEY:undefined,
@@ -66,7 +66,16 @@ function setup(t:TestContext,fault?:Fault) {
     ]};
     const reviews=data.cards?.map((c:{id:number;idea:string})=>{
       const n=concepts.findIndex(x=>x.idea===c.idea);
-      return {id:c.id,score:fault==="weak"?5:n===11?10:n===9?9:6,
+      const notes={
+        origin:"Morning sleeve stamp",
+        revision:"Tight counters may fill",
+        meaning:n===11 || fault==="same-notes"?"A join marks each regular":"The accent echoes the handle",
+        test:fault==="unsafe-notes"?"Call private@example.com":"Check gaps on the sleeve",
+      };
+      // The highest-scoring generic candidate must still be rejected.
+      return {id:c.id,score:fault==="weak"?5:n===11||n===10?10:n===9?9:6,
+        transferable:n===10 || (fault==="transferable" && n===11),
+        notes:fault==="missing-notes" && n===11?undefined:notes,
         rationale:"This construction stays legible on the sleeve stamp."};
     });
     if(fault==="missing")reviews?.pop();
@@ -98,6 +107,9 @@ test("real source annotations, independent blind review and verified receipts ar
   assert.match(result.findings[0],/coffee roastery/);
   assert.equal(result.explored,12);
   assert.deepEqual(result.directions.map(d=>d.title),["Direction 11","Direction 9"]);
+  assert.equal(result.directions[0].notes?.meaning,"A join marks each regular");
+  assert.equal(result.directions[1].notes?.test,"Check gaps on the sleeve");
+  assert.match(calls[3].body,/name swap test/);
   assert.equal(result.costUSD,0.068);
 });
 test("private input and unapproved web keywords stop before any provider",async t=>{
@@ -108,6 +120,8 @@ test("private input and unapproved web keywords stop before any provider",async 
   assert.equal(calls.length,0);
 });
 for(const [fault,expected,max] of [
+  ["transferable","logo_critique_incomplete",4],["missing-notes","logo_critique_incomplete",4],
+  ["same-notes","logo_critique_incomplete",4],["unsafe-notes","logo_critique_incomplete",4],
   ["empty","logo_research_unavailable",2],["uncited","logo_research_unavailable",2],
   ["unsupported","logo_research_insufficient",3],["injection","logo_research_insufficient",2],
   ["duplicate","logo_concepts_incomplete",3],["weak","logo_critique_incomplete",4],
@@ -130,7 +144,7 @@ test("slow search and concept bodies count the original receipt exactly once wit
   assert.equal(result.directions.length,2);
 });
 for (const [fault,expected] of [
-  ["unsupported",0.043],["weak",0.068],["no-cost",undefined],["bad-count",undefined],
+  ["unsupported",0.043],["weak",0.068],["transferable",0.068],["no-cost",undefined],["bad-count",undefined],
   ["oversize",undefined],["truncated",undefined],["over",undefined],
 ] as const) {
   test("settlement requires every receipt when research returns "+fault,async t=>{
@@ -138,11 +152,11 @@ for (const [fault,expected] of [
     await assert.rejects(researchLogo(brief,topic),(e:unknown)=>{
       assert.ok(e instanceof StudyError);
       assert.equal(e.verifiedCostUSD,expected);
-      assert.equal(e.stage,fault==="weak"?"critique":"concepts");
+      assert.equal(e.stage,expected===0.068?"critique":"concepts");
       assert.equal(e.overrun,fault==="over");
       if(fault==="no-cost" || fault==="bad-count")assert.equal(e.message,"logo_research_cost_unverified");
       return true;
     });
-    assert.equal(calls.length,fault==="weak"?4:3);
+    assert.equal(calls.length,expected===0.068?4:3);
   });
 }

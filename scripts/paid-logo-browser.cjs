@@ -5,7 +5,7 @@ const assert=require("node:assert/strict");
 const root="http://127.0.0.1:3037";
 const path="/api/identity/logo/test";
 const sample={authorized:true,ready:true,message:"",remainingCents:500,studyCents:26,sketchCents:35,model:"test image model"};
-const first={title:"Tension",idea:"Pinch the two counters.",construction:"Pull a join into the gutter.",rationale:"A tiny seam on a book."};
+const first={notes:{origin:"Twice folded",revision:"Open up the counter",meaning:"The loop is a stitch",test:"Try it on cloth"},title:"Tension",idea:"Pinch the two counters.",construction:"Pull a join into the gutter.",rationale:"A tiny seam on a book."};
 async function run(){
   const browser=await chromium.launch({headless:true});
   try {
@@ -23,6 +23,7 @@ async function run(){
       const denied=await page.request.post(root+path,{headers:{"sec-fetch-site":"same-origin"},data:{confirmed:true,enableForTest:true}});
       assert.equal(denied.status(),401);
       const requests=[];
+      await page.route(root+path+"?example=fold-study",route=>route.fulfill({path:"scripts/fixtures/folio-fold-study.jpg",contentType:"image/jpeg"}));
       const png=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=200;c.height=200;return c.toDataURL()});
       await page.route(root+path,async route=>{
         if(route.request().method()==="GET")return route.fulfill({json:sample});
@@ -35,6 +36,12 @@ async function run(){
       });
       await find("check").click();
       await page.getByText("Admin test enabled").first().waitFor();
+      await find("preview").click();
+      const preview=page.getByRole("dialog",{name:"Folio Press fold study"});
+      await preview.locator("img").evaluate(img=>img.decode());
+      assert.equal(await preview.locator("img").evaluate(img=>img.naturalWidth>1000),true);
+      assert.equal(await preview.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
+      await preview.getByRole("button",{name:/Close/}).click();
       await find("example").click();
       assert.equal(requests.length,0);
       await find("consent").check();
@@ -44,7 +51,12 @@ async function run(){
       assert.equal(requests[0].brief.name,"Folio Press");
       assert.deepEqual(requests.slice(1).map(x=>x.index),[0,1]);
       assert.equal(await find("download").count(),2);
+      await find("notes").first().locator("summary").click();
+      await page.getByText("The loop is a stitch").first().waitFor();
       await find("refine").first().click();
+      await page.getByRole("button",{name:"Feels generic"}).click();
+      assert.match(await find("direction").first().locator("textarea").inputValue(),/interchangeable/);
+      assert.equal(requests.length,3);
       await find("direction").first().locator("textarea").fill("Open up the counter");
       await find("submit-refine").click();
       await find("refine").first().waitFor();

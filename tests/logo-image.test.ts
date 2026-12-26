@@ -167,3 +167,38 @@ test("dated direct model with standard token counts stays under the allowance",a
   assert.equal(sketch.costUSD,0.33);
   assert.ok(sketch.costUSD<=LOGO_IMAGE_RESERVATION_USD);
 });
+
+test("one page contains working studies, four specific notes and a developed mark in the same paid request",async t=>{
+  cleared(t);
+  const notes={origin:"Two folded leaves",revision:"Tight gap reads as a block",
+    meaning:"Twin stems echo the leaves",test:"Test the counter on cloth"};
+  const send=t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
+    const body=JSON.parse(String(init.body));
+    assert.equal(body.n,1);
+    assert.equal(body.size,"1024x1024");
+    assert.match(body.prompt,/annotated logo development sheet/);
+    assert.match(body.prompt,/weaker variation/);
+    assert.match(body.prompt,/directional arrows/);
+    assert.match(body.prompt,/INSIDE the image/);
+    assert.match(body.prompt,/Requested format: monogram/);
+    assert.doesNotMatch(body.prompt,/pencils, captions, labels|Folio Press|8 mm|unrelated secret/);
+    for(const note of Object.values(notes))assert.equal(body.prompt.split(note).length,2);
+    assert.ok(Buffer.byteLength(body.prompt)<10000);
+    return Response.json(receipt);
+  });
+  await renderLogoSketch({...brief,format:"monogram"},{...concept,notes:{...notes,...{raw:"unrelated secret"}}});
+  assert.equal(send.mock.callCount(),1);
+});
+
+test("unexpired directions from before notes can still produce a study",async t=>{
+  cleared(t);
+  const send=t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
+    const {prompt}=JSON.parse(String(init.body));
+    assert.match(prompt,/Derive the four short notes/);
+    assert.match(prompt,/symbol-only/);
+    assert.doesNotMatch(prompt,/undefined/);
+    return Response.json(receipt);
+  });
+  await renderLogoSketch({...brief,format:"symbol"},concept);
+  assert.equal(send.mock.callCount(),1);
+});

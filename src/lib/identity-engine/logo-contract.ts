@@ -16,6 +16,23 @@ export interface LogoBrief {
   format: "open" | LogoLayout;
 }
 
+// The four short lines are the approved copy for the sketch page.
+// Keep this optional for signed, unexpired studies from the previous release.
+export interface SketchNotes {
+  origin: string;
+  revision: string;
+  meaning: string;
+  test: string;
+}
+
+export interface SketchConcept {
+  title: string;
+  idea: string;
+  construction: string;
+  rationale: string;
+  notes?: SketchNotes;
+}
+
 export interface LogoDirection {
   id: string;
   title: string;

@@ -45,7 +45,17 @@
 .intro>.label,.resultHead>.label { display:inline-flex; align-items:center; gap:10px; }
 .intro>.label::before,.resultHead>.label::before { content:""; width:8px; height:8px; display:block; background:var(--green); border-radius:50%; }
 .intro .lead { max-width:33ch; }
-.intro>.link { margin:10px 0 25px; }
+.examples,.issues { display:flex; align-items:center; flex-wrap:wrap; gap:5px 18px; }
+.examples { margin:10px 0 25px; max-width:460px; }
+.lab .issues .secondary { padding:8px 12px; min-height:39px; font-size:13px; }
+.issues { gap:7px; }
+.transcript dl { display:grid; grid-template-columns:auto 1fr; column-gap:18px; row-gap:11px; margin:0 0 12px; }
+.transcript dt { font-size:13px; color:var(--muted); padding-top:2px; }
+.transcript dd { margin:0; font:italic 18px/1.3 Georgia,serif; }
+@media(max-width:480px) {
+  .transcript dl { grid-template-columns:1fr; gap:1px; }
+  .transcript dd { margin-bottom:10px; }
+}
 .access,.summary,.confirm,.edit,.reset { font-size:14px; display:grid; align-content:start; gap:13px; }
 .access { max-width:440px; border-block:1px solid var(--line); padding:18px 0 8px; }
 .access .link { margin-left:auto; }
@@ -115,7 +125,7 @@
   .research,.direction { padding-top:24px; }
   .direction { margin-top:42px; gap:20px; }
   .description { gap:14px; }
-  .intro>.link { margin:4px 0 12px; }
+  .examples { margin:4px 0 12px; }
 }
 @media(max-width:420px) {
   .top { gap:4px 10px; }

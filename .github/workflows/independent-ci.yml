@@ -1,7 +1,7 @@
 name: IMPRINT isolated CI
 on:
   push:
-    branches: ['feature/ava-provider-policy', 'staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210', 'feature/integrated-discovery-e229', 'qa/release-completion-e380']
+    branches: ['feat/engine21-annotated-sketchbook', 'feature/ava-provider-policy', 'staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210', 'feature/integrated-discovery-e229', 'qa/release-completion-e380']
   pull_request:
     branches: [main, 'feature/discovery-followup-v210']
   workflow_dispatch:
@@ -27,6 +27,43 @@ jobs:
       - run: npm test
       - run: npx tsc --noEmit
       - run: npm run build
+  logo-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --onnxruntime-node-install-cuda=skip
+      - run: npx tsc --noEmit
+      - run: npm run build
+      - name: Exercise the owner and free paths on loopback without any paid calls
+        env:
+          PLAYWRIGHT_MODULE: /tmp/imprint-browser/node_modules/playwright
+          LOGO_SCREENSHOTS: '1'
+        run: |
+          set -eu
+          npm install --prefix /tmp/imprint-browser --no-audit --no-fund playwright@1.57.0
+          /tmp/imprint-browser/node_modules/.bin/playwright install chromium
+          IMPRINT_ENABLE_IDENTITY_SYSTEM=1 ./node_modules/.bin/next start -H 127.0.0.1 -p 3037 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:3037/logo -o /dev/null; then break; fi
+            sleep 1
+          done
+          node scripts/paid-logo-browser.cjs
+          node scripts/logo-browser.cjs
+      - name: Review only the empty sign-in screen
+        if: always()
+        run: |
+          for img in /tmp/logo-access-*.jpg; do
+            if [ -f "$img" ]; then echo "Capture $img"; base64 -w 1800 "$img"; echo 'Capture complete'; fi
+          done
   postgres-migration:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

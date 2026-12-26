@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { createHmac } from "node:crypto";
 import { adminSessionValid, openAdminSession } from "../auth";
 import { bounded, Problem } from "../ava-api";
@@ -54,7 +56,7 @@ const errors:Record<string,string>={
   logo_brief_not_shareable:"Remove private details, URLs and contact information before sharing the brief.",
   logo_research_timeout:"Research timed out. No image request was sent.",
   logo_concepts_incomplete:"The concept response did not meet the research and originality checks. No sketches were produced.",
-  logo_critique_incomplete:"The second review could not verify two strong distinct concepts. No sketches were produced.",
+  logo_critique_incomplete:"The review found fewer than two distinct, brand-specific ideas with complete sketch notes. No drawings were requested.",
   logo_research_cost_unverified:"The provider cost could not be verified.",
   logo_research_disabled:"The research provider is unavailable.",
   sketch_provider_disabled:"The image provider is disabled.",
@@ -85,6 +87,15 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
   if (!authorized) return request.method==="GET" ? json({authorized:false,ready:false,
       message:"Sign in to IMPRINT admin to run paid logo tests.",remainingCents:0,studyCents,sketchCents,model:LOGO_IMAGE_MODEL})
     : json({error:"admin_required",message:"Please sign in to IMPRINT admin."},401);
+  // Reference artwork only. Never run a model, issue a ticket, or change
+  // the trial ledger to show the signed-in owner a worked example.
+  if (request.method==="GET" && new URL(request.url).searchParams.get("example")==="fold-study") {
+    const sheet=await readFile(join(process.cwd(),"scripts","fixtures","folio-fold-study.jpg"));
+    return new Response(new Uint8Array(sheet),{headers:{
+      "content-type":"image/jpeg","cache-control":"private, no-store","x-content-type-options":"nosniff",
+      "cross-origin-resource-policy":"same-origin",
+    }});
+  }
   const allowed=logoTrialEnabled(env) && api.ready();
   if (request.method==="GET") {
     const remainingCents=await remainingLogoCents();
