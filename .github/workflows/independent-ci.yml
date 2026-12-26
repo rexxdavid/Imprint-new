@@ -93,9 +93,14 @@ jobs:
                 await page.emulateMedia({forcedColors:'active'});
                 assert.ok(await balance.evaluate(el=>getComputedStyle(el).appearance!=='none'&&getComputedStyle(el).backgroundImage==='none'));
                 await page.emulateMedia({forcedColors:'none'});
+                await page.route(origin+'/api/identity/logo/test',r=>r.fulfill({json:{authorized:true,ready:false,message:'Layout preview'}}));
                 await page.goto(origin+'/logo?mode=admin');
                 await inspect(page.getByTestId('paid-secondary'),'secondary');
                 await page.goto(origin+'/logo?mode=vector');
+                await page.getByRole('button',{name:'Try an example'}).click();
+                await page.getByTestId('logo-continue').click();
+                await page.locator('input[name=personality]').waitFor();
+                await page.getByTestId('logo-continue').click();
                 await inspect(page.locator('select').first(),'character');
                 await page.close();
               }
