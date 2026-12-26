@@ -209,6 +209,14 @@ export function explore(brief: LogoBrief, round: number) {
     picks.push(next);
   }
   ensure(picks.length >= 2, "We couldn't produce two distinct, clean drawings within these constraints. Review exclusions or request custom lettering.", "insufficient_directions",422);
+  // Always offer a full spelling alongside initials so the name can be reviewed.
+  if (picks.every(p=>p.drawing.layout === "monogram")) {
+    const word = pool.filter(p=>p.drawing.layout !== "monogram").sort((a,b)=>b.score-a.score)[0];
+    ensure(word, "A full-name drawing needs custom lettering. Review your exclusions.", "full_name_required",422);
+    picks.pop()!.study.reason = "full_name_needed";
+    word.study.reason = "selected";
+    picks.push(word);
+  }
   const draft: LogoDraft = {brief,round,choices:picks.map(x=>x.drawing),explored:studies.length,approvedId:null};
   return {draft,studies};
 }
@@ -226,13 +234,16 @@ function direction(brief: LogoBrief, d: Drawing): LogoDirection {
   const beat = letters.repeated_letters.length ? "Use the repeated " + letters.repeated_letters.join(", ").toUpperCase()
     + " to set the rhythm." : "Keep the distinctive outline of “" + brief.name + "” intact.";
   const intent = brief.meaning || brief.positioning || brief.personality;
+  const link = "The brief calls for “" + excerpt(brief.personality) + "”. ";
+  const surface = compact.test(brief.use) ? "The shorter width leaves room for larger letters on a small surface."
+    : "The two lines give the name a clear reading order with less horizontal space.";
   const story = layout === "symbol" ? "For “" + excerpt(intent) + "”, " + symbolism[d.motif][1] + ". The full name remains beside it."
     : layout === "monogram" ? "Distil “" + brief.name + "” into a small signature for repeat encounters. Pair it with the full name on first contact."
-    : layout === "stacked" ? "Give “" + brief.name + "” a compact silhouette. The line break brings the two halves of the name into conversation."
-    : "Let the name carry the idea of “" + excerpt(intent) + "” on its own. " + beat;
-  const rationale = character[style].story + " " + (spacing > 1 ? "The wider spacing gives the shapes room to breathe."
+    : layout === "stacked" ? "Set “" + brief.name + "” in two lines. " + surface
+    : "Keep “" + brief.name + "” on one line so the entire name reads in a single glance. " + beat;
+  const rationale = link + character[style].story + " " + (spacing > 1 ? "The wider spacing gives the shapes room to breathe."
     : "Close spacing ties the shapes into a single silhouette.");
-  const review = "Test on " + excerpt(brief.use).replace(/[.!?]$/,"") + ". " +
+  const review = "Try the intended use (“" + excerpt(brief.use).replace(/[.!?]$/,"") + "”). " +
     (layout === "monogram" ? "Can someone who knows the brand recognise it from the initials alone?"
       : accent(brief.name) ? "Check every accent and dot against “" + brief.name + "” at the smallest size."
       : layout === "symbol" ? "Does the emblem still read beside the word at a distance?"

@@ -48,10 +48,11 @@ async function run() {
       assert.doesNotMatch(svg,/<script|<image|<text/i);
       const before = await first.locator("img").getAttribute("src");
       await button("Refine",first).click();
-      await first.locator('input[type="color"]').fill("#7f1f46");
+      await first.locator('input[type="color"]').fill("#fafafa");
       await button("Apply changes",first).click();
       await page.getByText(/Updated\. Review the new drawing/).waitFor();
       assert.notEqual(await first.locator("img").getAttribute("src"),before);
+      assert.equal(await first.locator("[data-mode]").getAttribute("data-mode"),"dark");
       await button("Select direction",first).click();
       await first.getByRole("checkbox").check();
       await button("Confirm test approval",first).click();

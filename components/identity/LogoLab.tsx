@@ -89,7 +89,7 @@ function BriefForm({ view, standalone, step, go, save, busy }: {
   }
   return <div className={s.split}>
     <div className={s.intro}>
-      <span className={s.sub}>Identity System / Logo</span>
+      <span className={s.sub}>Identity System / {standalone ? "Logo test" : "Logo"}</span>
       <Heading className={s.headline}>Find your<br/><em>mark.</em></Heading>
       <p className={s.summary}>Start with the story behind your name. Compare logo directions, refine the details and download your choice as a vector.</p>
       <Study/>
@@ -107,7 +107,7 @@ function BriefForm({ view, standalone, step, go, save, busy }: {
         {step === 1 && <>
           {textField("name", "Brand name", "Exactly as it should appear")}
           {textField("business", "What do you make or do?", "Hand-bound books, printed in small runs", 2)}
-          {textField("audience", "Who is it for?", "Photographers publishing their first book")}
+          {textField("audience", "Who is it for?", "First-time photo book makers")}
           {standalone && !brief.name && !brief.business && !brief.audience &&
             <div><button type="button" className={s.text} onClick={() => { setBrief(sample); setConfirmed(false); }}>Try an example</button></div>}
         </>}
@@ -118,7 +118,7 @@ function BriefForm({ view, standalone, step, go, save, busy }: {
           {textField("research", "Research or references", "A detail from the market or a point of inspiration", 2, true)}
         </>}
         {step === 3 && <>
-          {textField("use", "Where will the logo appear most?", "Stamped onto the cover of a book")}
+          {textField("use", "Where will the logo appear most?", "Stamped on a book cover")}
           <div className={s.pair}>
             <label className={s.field}>Character<select value={brief.preference} onChange={e => update("preference", e.target.value as LogoBrief["preference"])}>
               <option value="open">Explore freely</option><StyleOptions/>
@@ -154,6 +154,12 @@ function BriefForm({ view, standalone, step, go, save, busy }: {
   </div>;
 }
 
+function lightInk(ink: string) {
+  const [r,g,b] = [1,3,5].map(i=>Number.parseInt(ink.slice(i,i+2),16)/255)
+    .map(v=>v<=0.04045 ? v/12.92 : ((v+0.055)/1.055)**2.4);
+  return 0.2126*r+0.7152*g+0.0722*b > 0.27;
+}
+
 function Direction({ d, index, view, save, busy, standalone }: {
   d: LogoDirection; index: number; view: LogoLabView; save: Save; busy: boolean; standalone: boolean;
 }) {
@@ -177,7 +183,7 @@ function Direction({ d, index, view, save, busy, standalone }: {
   }
   return <section className={s.spread} aria-label={"Direction " + (index + 1) + ", " + d.title} data-testid="logo-direction">
     <figure>
-      <div className={s.canvas} data-mode={mode}>
+      <div className={s.canvas} data-mode={mode === "colour" && lightInk(d.ink) ? "dark" : mode}>
         <span className={s.index}>{serial(index+1)} / {proofLabel[mode]}</span>
         <img src={src} alt={view.brief.name + " — " + d.title + ", " + proofLabel[mode]} />
       </div>
@@ -282,7 +288,8 @@ function readTest(): LogoLabView | null {
     const test = JSON.parse(sessionStorage.getItem(storageKey) || "null") as LogoLabView | null;
     if (!test?.brief?.name || !Number.isSafeInteger(test.revision) || !Array.isArray(test.directions) ||
       !test.directions.length || !test.directions.every(d => [d.svg, d.black, d.white].every(svg =>
-        typeof svg === "string" && svg.trim().startsWith("<svg") && !/<(?:script|foreignObject|image|use)\b|\bon\w+\s*=|javascript:/i.test(svg)))) return null;
+        typeof svg === "string" && svg.length < 50000 &&
+        /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 \d+ \d+">(?:<path fill="#[A-Fa-f0-9]{6}" fill-rule="evenodd" d="[MLCQZ0-9. ,\-]+"\/>)+<\/svg>$/.test(svg)))) return null;
     return test;
   } catch { return null; }
 }
@@ -421,7 +428,7 @@ export default function LogoLab({ token, standalone = false }: Props) {
           standalone={standalone} save={save} busy={blocked}/>)}
         {!standalone && <Versions view={view} save={save} busy={blocked}/>}
       </div>}
-      <p className={s.foot}>{standalone ? "Test session · Your work stays in this tab. It won’t change a customer project. " : ""}
+      <p className={s.foot}>{standalone ? "Test session · Drawings are generated on the server. Only this tab saves the test. Customer projects stay unchanged. " : ""}
         These vector studies use original drawn letterforms. Review spelling, legibility and originality before production.</p>
     </div>
   </section>;
