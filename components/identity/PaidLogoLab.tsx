@@ -7,7 +7,7 @@ import s from "./paid-logo.module.css";
 
 type Access = {
   authorized:boolean; ready:boolean; message:string; model:string;
-  remainingCents:number; studyCents:number; sketchCents:number;
+  heldCents?:number; remainingCents:number; studyCents:number; sketchCents:number;
 };
 type Concept = { title:string; idea:string; construction:string; rationale:string };
 type Study = {
@@ -19,7 +19,7 @@ type Sketch = { image:string; model:string; costUSD:number; remainingCents:numbe
 type SketchBook = Record<number,Sketch[]>;
 type Stage = { index:number; message:string };
 type Field = Exclude<keyof LogoBrief,"preference"|"format">;
-type Cost = {remainingCents:number};
+type Cost = {remainingCents:number; heldCents?:number};
 const endpoint = "/api/identity/logo/test";
 const blank:LogoBrief = {name:"",meaning:"",business:"",audience:"",personality:"",
   positioning:"",use:"",research:"",avoid:"",format:"open",preference:"open"};
@@ -51,7 +51,7 @@ function messageFor(error:unknown) {
   return error instanceof Error ? error.message : "The request failed. Check your access before trying again.";
 }
 class RequestError extends Error {
-  constructor(message:string, readonly status:number, readonly remainingCents?:number) { super(message); }
+  constructor(message:string, readonly status:number, readonly remainingCents?:number, readonly heldCents?:number) { super(message); }
 }
 
 async function request<T>(payload?:Record<string,unknown>, signal?:AbortSignal):Promise<T> {
@@ -73,7 +73,7 @@ async function request<T>(payload?:Record<string,unknown>, signal?:AbortSignal):
       response.status === 401 ? "Sign in as an administrator, then check access again." :
       response.status === 429 ? "The test limit has been reached. Check your remaining budget." :
       "The service couldn’t complete this request. Check access and budget before trying again.";
-    throw new RequestError(message,response.status,data?.remainingCents);
+    throw new RequestError(message,response.status,data?.remainingCents,data?.heldCents);
   }
   return data as T;
 }
@@ -213,11 +213,11 @@ export default function PaidLogoLab() {
     requestAnimationFrame(()=>{ref.current?.focus({preventScroll:true});ref.current?.scrollIntoView({block:"start"});});
   }
   function updateBudget(receipt:Cost) {
-    setAccess(previous=>previous ? {...previous,remainingCents:receipt.remainingCents} : null);
+    setAccess(previous=>previous ? {...previous,remainingCents:receipt.remainingCents,heldCents:receipt.heldCents??previous.heldCents} : null);
   }
   function report(e:unknown) {
     if (e instanceof RequestError) {
-      if (typeof e.remainingCents==="number") updateBudget({remainingCents:e.remainingCents});
+      if (typeof e.remainingCents==="number") updateBudget({remainingCents:e.remainingCents,heldCents:e.heldCents});
       if ([401,403,0].includes(e.status)) {setAccess(null);setConsent(false);}
     }
     setError(messageFor(e));focus(status);
@@ -290,6 +290,9 @@ export default function PaidLogoLab() {
       <span className={s.label}>{checking?"Checking access…":!access?.authorized?"Admin access":enough?"Admin test enabled":"Testing unavailable"}</span>
       {access?.authorized && Number.isFinite(access.remainingCents) && <strong>{dollars(access.remainingCents)} remaining</strong>}
     </div>
+    {access?.authorized && (access.heldCents??0)>0 && <p className={s.note} data-testid="paid-holds">
+      {dollars(access.heldCents??0)} reserved pending verification. The remaining budget already excludes this amount. Actual charges are unconfirmed.
+    </p>}
     {!checking && (accessError || !enough) && <p>{accessError || access?.message || "The paid test isn’t available yet."}</p>}
     {!checking && !access?.authorized && <>
       <p>Open the admin page in a new tab and sign in with your existing IMPRINT admin key. Return here and check access. Your brief stays on this page.</p>

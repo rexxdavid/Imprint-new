@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { loginAdmin, signAdminSession, logoutAdmin } from "../src/lib/auth";
 import { resetLocalDbForTests, sql } from "../src/lib/db";
 import { handleIdentityApi } from "../src/lib/identity-engine/identity-api";
+import { StudyError } from "../src/lib/identity-engine/logo-research";
 import { handlePaidLogo } from "../src/lib/identity-engine/logo-test-api";
 import { remainingLogoCents, unsettledLogoCents, reserveLogoCall, settleLogoCall, haltLogoTest } from "../src/lib/identity-engine/logo-meter";
 import { initialBrief } from "../src/lib/identity-engine/logo-engine";
@@ -42,7 +43,9 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   const call=(body?:unknown,auth=cookie)=>handlePaidLogo(req(auth,body),env,api);
   assert.equal((await handleIdentityApi(req(cookie,research),["logo","test"],{})).status,404);
   assert.equal((await handleIdentityApi(req("",research),["logo","test"],env)).status,401);
-  assert.equal((await (await call(undefined,"")).json()).authorized,false);
+  const anonymous=await (await call(undefined,"")).json();
+  assert.equal(anonymous.authorized,false);
+  assert.equal(anonymous.heldCents,undefined);
   assert.equal((await call(research,"imprint_admin=%GG")).status,401);
   assert.equal((await handlePaidLogo(req(cookie,research,"cross-site"),env,api)).status,403);
   for(const key of ["IMPRINT_ENABLE_ADMIN_LOGO_TEST","IMPRINT_ENABLE_IDENTITY_LIVE_SKETCHES","IMPRINT_ENABLE_CLIENT_AI"]) {
@@ -84,6 +87,29 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal(await unsettledLogoCents(),35);
   assert.equal(await remainingLogoCents(),431);
   assert.equal((await call(lost)).status,409);
+  assert.equal(images,4);
+  assert.equal((await (await call()).json()).heldCents,35);
+  const stopped=async(error:StudyError)=>{
+    const body={...research,requestId:randomUUID()};
+    const result=await handlePaidLogo(req(cookie,body),env,{...api,research:async()=>{throw error;}});
+    assert.equal(result.status,502);
+    assert.equal((await call(body)).status,409);
+    return result.json();
+  };
+  const rejected=new StudyError("logo_critique_incomplete");
+  rejected.verifiedCostUSD=0.068;
+  const settled=await stopped(rejected);
+  assert.equal(settled.heldCents,35);
+  assert.equal(settled.remainingCents,424);
+  assert.match(settled.message,/0\.0680/);
+  const missing=new StudyError("logo_research_cost_unverified");
+  missing.stage="concepts";
+  const held=await stopped(missing);
+  assert.equal(held.heldCents,61);
+  assert.equal(held.remainingCents,398);
+  assert.match(held.message,/Concept development.*0\.26/);
+  assert.equal((await (await call()).json()).heldCents,61);
+  assert.equal(researchCalls,1);
   assert.equal(images,4);
   await logoutAdmin(token);
   assert.equal((await call(research)).status,401);

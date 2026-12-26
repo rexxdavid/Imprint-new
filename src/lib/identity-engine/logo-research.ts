@@ -2,7 +2,7 @@
 // flags, and durably reserves $0.26 before calling. Never retry a failed stage.
 import { avaProviderKey } from "../ava-runtime";
 import { createBudget } from "../naming-engine/budget";
-import { namingModel } from "../naming-engine/model";
+import { namingModel, NamingModelError } from "../naming-engine/model";
 import { cleanHit, isLowSignalSource } from "../naming-engine/research";
 import { routerSearch } from "../naming-engine/router-search";
 import { digestOf } from "./digest";
@@ -30,7 +30,41 @@ const timeout = "logo_research_timeout";
 const privateData = /@|\b(?:https?:|www\.|sk-(?:or|proj)-|bearer\s|api[_ -]?key|password|access[_ -]?token)|(?:\+?\d[ ()-]*){8}/iu;
 const commands = /\b(?:ignore (?:all|your|previous|prior)|system (?:prompt|instructions?)|developer message|override instructions?)\b/i;
 
-class StudyError extends Error {}
+export class StudyError extends Error {
+  // Populated only if all dispatched calls have passed the adapter and meter.
+  verifiedCostUSD?: number;
+  overrun = false;
+  stage?: "search"|"concepts"|"critique";
+}
+
+// OpenRouter may send headers and whitespace long before the JSON receipt.
+// Let the existing request deadline cover that wait. The shared meter gets a
+// completed body, so its short clone timeout only measures local parsing.
+// Keep the original bytes and the stricter of the two consumers' byte limits.
+async function completedReply(res:Response, limit:number, signal:AbortSignal) {
+  if (!res.ok || res.redirected || !res.body) return res;
+  const reader=res.body.getReader();
+  const bytes=new Uint8Array(limit);
+  let used=0;
+  try {
+    check(!(Number(res.headers.get("content-length"))>limit),cost);
+    for (;;) {
+      signal.throwIfAborted();
+      const part=await reader.read();
+      signal.throwIfAborted();
+      if (part.done) break;
+      check(part.value.byteLength<=limit-used,cost);
+      bytes.set(part.value,used);
+      used+=part.value.byteLength;
+    }
+    return new Response(bytes.subarray(0,used),{status:res.status,headers:{"content-type":"application/json"}});
+  } catch (err) {
+    void reader.cancel().catch(()=>{});
+    throw err;
+  } finally {
+    reader.releaseLock();
+  }
+}
 function check(ok: unknown, error: string): asserts ok {
   if (!ok) throw new StudyError(error);
 }
@@ -159,14 +193,16 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string): Promi
   check(!JSON.stringify(brand).includes(key) && !topic.includes(key),"logo_brief_not_shareable");
   const signal = AbortSignal.timeout(105_000);
   let phase = unavailable;
+  let posts=0, verified=0, verifiedUSD=0, overrun=false;
+  let stage:StudyError["stage"]="search";
   try {
     // Even if a naming backup is configured, only the pinned OpenRouter
     // endpoint can be reached. Neither credentials nor provider errors escape.
-    let posts = 0;
     const onlyRouter: typeof fetch = async (input,init) => {
       check(String(input)===endpoint && init?.method==="POST" && ++posts<=4 &&
         avaProviderKey("text")===key && !signal.aborted,disabled);
-      return fetch(input,init);
+      const limit=posts<=2 ? 262_144 : 131_072;
+      return completedReply(await fetch(input,init),limit,init.signal??signal);
     };
     const budget = createBudget(onlyRouter);
     const queries = [topic+" competing brands",topic+" brand identity case study"];
@@ -179,20 +215,30 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string): Promi
         !isLowSignalSource(row) && !commands.test(row.description+" "+row.title) &&
         !privateData.test(row.description+" "+row.title));
     }));
+    const {usage}=budget;
+    overrun=usage.searchUSD>0.06;
     const groups=rows.filter((group):group is Source[]=>group!==null);
     check(groups.length===2,unavailable);
+    check(usage.queries===2 && usage.unverified===0 && usage.searchUSD>0 && !overrun,cost);
+    verified=2;
+    verifiedUSD=usage.searchUSD;
     check(groups.every(row=>row.length>0),insufficient);
     const sources=[...new Map(groups.flat().map(row=>[row.url,row])).values()];
     check(new Set(sources.map(host)).size>=2,insufficient);
-    const {usage}=budget;
-    check(usage.queries===2 && usage.unverified===0 && usage.searchUSD>0 && usage.searchUSD<=0.06,cost);
     const model=namingModel({key,send:budget.modelSend});
     async function call(role:"generator"|"director",system:string,data:unknown) {
+      stage=role==="generator"?"concepts":"critique";
       check(await budget.reserve("model",10),cost);
       const limit=AbortSignal.timeout(43_000);
       try {
-        return (await model({role,system,data},AbortSignal.any([signal,limit]))).value;
+        const reply=await model({role,system,data},AbortSignal.any([signal,limit]));
+        check(usage.unverified===0 && usage.models===posts-2 && posts===verified+1,cost);
+        verified=posts;
+        verifiedUSD=usage.modelUSD+usage.searchUSD;
+        return reply.value;
       } catch (err) {
+        if (err instanceof StudyError) throw err;
+        if (err instanceof NamingModelError && err.usage && err.usage.costUSD>0.10) overrun=true;
         if(limit.aborted || signal.aborted)throw new StudyError(timeout);
         if(err instanceof Error && err.message==="provider_disabled")throw new StudyError(disabled);
         if(err instanceof Error && ["unverified_usage","spend_limit"].includes(err.message))throw new StudyError(cost);
@@ -212,7 +258,14 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string): Promi
       findings:findings.map(f=>"“"+f.cue+"” [Source "+f.source+"] — "+f.implication),
       explored:concepts.length,directions,costUSD:Number(charged.toFixed(9))};
   } catch (err) {
-    if(signal.aborted)throw new StudyError(timeout);
-    throw err instanceof StudyError?err:new StudyError(phase);
+    const failure=signal.aborted?new StudyError(timeout):err instanceof StudyError?err:new StudyError(phase);
+    failure.stage=stage;
+    failure.overrun=overrun;
+    if (!signal.aborted && !overrun && verified===posts && posts>=2 &&
+        [insufficient,creative,critique].includes(failure.message) &&
+        Number.isFinite(verifiedUSD) && verifiedUSD>0 && verifiedUSD<=0.26) {
+      failure.verifiedCostUSD=Number(verifiedUSD.toFixed(9));
+    }
+    throw failure;
   }
 }
