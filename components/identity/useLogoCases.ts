@@ -1,5 +1,5 @@
 import {useCallback,useRef,useState} from "react";
-import type {LogoBrief} from "../../src/lib/identity-engine/logo-contract";
+import type {LogoBrief,LogoProject} from "../../src/lib/identity-engine/logo-contract";
 import {capture, initialCase, type Change, type CaseRecord} from "../../src/lib/identity-engine/logo-case";
 import {saveCase, loadCase, listCases} from "../../src/lib/identity-engine/logo-case-store";
 
@@ -46,8 +46,9 @@ export function useLogoCases(){
     pending.current=work;
     return work;
   };
-  async function begin(brief:LogoBrief,topic:string){
-    reset(initialCase(brief,topic));
+  async function begin(brief:LogoBrief,topic:string,project?:LogoProject){
+    const record=initialCase(brief,topic,project);
+    reset(project ? capture(record,{},"Project brief imported",project.sources.join(" · ")) : record);
     return change({},"Brief confirmed","Admin test · research and three sketches requested");
   }
   return {record,change,begin,reset,reopen,reload,list,listError,saving,failure,reading,current};

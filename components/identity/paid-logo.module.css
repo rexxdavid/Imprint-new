@@ -194,3 +194,11 @@
 .edges { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
 .edges label { display:grid; text-transform:capitalize; font-size:14px; }
 .edges input { width:100%; accent-color:var(--green); }
+
+.project { margin:22px 0; max-width:440px; }
+.project>div { padding:18px 20px 9px; background:#ecf0de; }
+.project h3 { margin:7px 0 4px; }
+.project p { font-size:15px; }
+.project .note { margin-top:10px; }
+.lab .project button { justify-content:flex-start; }
+.lab .field input[readonly] { color:var(--green); font-weight:600; }

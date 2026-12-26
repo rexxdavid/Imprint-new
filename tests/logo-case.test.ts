@@ -103,6 +103,24 @@ test("Core elements pins the exact approved vector and requires a separate decis
 });
 
 // Inspect the stored entries without an external unzip dependency.
+test("project archive keeps the imported and reviewed brief without a session identifier",async()=>{
+  const {start}=fixture();
+  const project={sessionId:"private-session-id",sourceRevision:"a".repeat(64),nameSource:"naming" as const,
+    brief:{...start.brief,use:""},sources:["Ava interview","Selected name"],publicTopic:"printmaking"};
+  const imported=initialCase(start.brief,start.publicTopic,project);
+  const files=await unpack(imported);
+  const raw=files.get("process.json")!.toString();
+  const archived=JSON.parse(raw);
+  assert.equal(archived.source.brief.use,"");
+  assert.equal(archived.brief.use,"Spine");
+  assert.equal(archived.source.sourceRevision,project.sourceRevision);
+  const story=files.get("case-study.txt")!.toString();
+  assert.match(story,/Selected in Naming/);
+  assert.match(story,/Imported brief/);
+  assert.match(story,/Spine/);
+  assert.doesNotMatch(raw+story,/sessionId|private-session-id/);
+});
+
 async function unpack(record:CaseRecord) {
   const raw=Buffer.from(await (await casePackage(record)).arrayBuffer());
   const files=new Map<string,Buffer>();
