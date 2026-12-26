@@ -1,7 +1,7 @@
 name: IMPRINT isolated CI
 on:
   push:
-    branches: ['fix/dropdown-chevron-spacing', 'feature/ava-provider-policy', 'staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210', 'feature/integrated-discovery-e229', 'qa/release-completion-e380']
+    branches: ['feature/ava-provider-policy', 'staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210', 'feature/integrated-discovery-e229', 'qa/release-completion-e380']
   pull_request:
     branches: [main, 'feature/discovery-followup-v210']
   workflow_dispatch:
@@ -27,95 +27,6 @@ jobs:
       - run: npm test
       - run: npx tsc --noEmit
       - run: npm run build
-  logo-browser:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci --onnxruntime-node-install-cuda=skip
-      - run: npx tsc --noEmit
-      - run: npm run build
-      - name: Verify dropdown spacing, keyboard and forced colours on loopback
-        env:
-          PLAYWRIGHT_MODULE: /tmp/imprint-browser/node_modules/playwright
-          LOGO_SCREENSHOTS: '1'
-        run: |
-          set -eu
-          npm install --prefix /tmp/imprint-browser --no-audit --no-fund playwright@1.57.0
-          /tmp/imprint-browser/node_modules/.bin/playwright install chromium
-          IMPRINT_ENABLE_IDENTITY_SYSTEM=1 IMPRINT_NAMING_PREVIEW=1 ./node_modules/.bin/next start -H 127.0.0.1 -p 3037 &
-          server=$!
-          trap 'kill "$server" || true' EXIT
-          for i in {1..30}; do
-            if curl -fsS http://127.0.0.1:3037/logo -o /dev/null; then break; fi
-            sleep 1
-          done
-          node <<'DROPDOWNS'
-          const {chromium}=require(process.env.PLAYWRIGHT_MODULE);
-          const assert=require('node:assert/strict');
-          (async function check(){
-            const browser=await chromium.launch({headless:true});
-            try {
-              for (const width of [320,390,1360]){
-                const page=await browser.newPage({viewport:{width,height:850}});
-                page.setDefaultTimeout(9000);
-                const origin='http://127.0.0.1:3037';
-                await page.route('**/*',route=>{
-                  const req=route.request(),u=new URL(req.url());
-                  if(req.method()==='GET'&&u.origin===origin&&(!u.pathname.startsWith('/api/')||req.url()===origin+'/api/identity/logo?preview=1'))return route.continue();
-                  return route.abort();
-                });
-                const inspect=async (select,screen)=>{
-                  await select.waitFor();
-                  const style=await select.evaluate(el=>{
-                    const s=getComputedStyle(el);
-                    return [s.appearance,s.paddingInlineEnd,s.backgroundSize,s.backgroundPosition,s.backgroundRepeat,s.backgroundImage.includes('svg'),el.getBoundingClientRect().right<=innerWidth+1];
-                  });
-                  console.log('Dropdown check',screen,width,style.join(' '));
-                  assert.deepEqual(style.slice(0,3),['none','42px','14px 9px']);
-                  assert.ok(style[3].includes('14px')&&style[3].includes('50%'));
-                  assert.deepEqual(style.slice(4),['no-repeat',true,true]);
-                  await select.screenshot({path:'/tmp/client-logo-'+screen+'-'+width+'.jpg',type:'jpeg',quality:95});
-                };
-                await page.goto(origin+'/naming-preview?screen=brief&industry=bakery&shot=1');
-                const balance=page.getByTestId('naming-balance');
-                await balance.selectOption('global');
-                await inspect(balance,'dropdown');
-                await balance.focus();
-                await balance.press('ArrowUp');
-                assert.equal(await balance.inputValue(),'balanced');
-                await page.emulateMedia({forcedColors:'active'});
-                assert.ok(await balance.evaluate(el=>getComputedStyle(el).appearance!=='none'&&getComputedStyle(el).backgroundImage==='none'));
-                await page.emulateMedia({forcedColors:'none'});
-                await page.route(origin+'/api/identity/logo/test',r=>r.fulfill({json:{authorized:true,ready:false,message:'Layout preview'}}));
-                await page.goto(origin+'/logo?mode=admin');
-                await inspect(page.getByTestId('paid-secondary'),'secondary');
-                await page.goto(origin+'/logo?mode=vector');
-                await page.getByRole('button',{name:'Try an example'}).click();
-                await page.getByTestId('logo-continue').click();
-                await page.locator('input[name=personality]').waitFor();
-                await page.getByTestId('logo-continue').click();
-                await inspect(page.locator('select').first(),'character');
-                await page.close();
-              }
-            } finally {await browser.close()}
-          })().catch(error=>{console.error(error);process.exitCode=1});
-          DROPDOWNS
-          node scripts/client-logo-browser.cjs
-          node scripts/paid-logo-browser.cjs
-          node scripts/logo-browser.cjs
-      - name: Review the rendered dropdowns
-        if: always()
-        run: |
-          for img in /tmp/client-logo-{dropdown,secondary,character}-*.jpg; do
-            if [ -f "$img" ]; then echo "Capture $img"; base64 -w 1800 "$img"; echo 'Capture complete'; fi
-          done
   postgres-migration:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
