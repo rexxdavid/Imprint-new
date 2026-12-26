@@ -1,28 +1,26 @@
 // Server-only Engine 21. The route admits a consented owner, checks identity
-// flags, and durably reserves $0.26 before calling. Never retry a failed stage.
+// flags, and durably reserves $0.16 before calling. Never retry a failed stage.
 import { avaProviderKey } from "../ava-runtime";
 import { createBudget } from "../naming-engine/budget";
 import { namingModel, NamingModelError } from "../naming-engine/model";
 import { cleanHit, isLowSignalSource } from "../naming-engine/research";
 import { routerSearch } from "../naming-engine/router-search";
-import { digestOf } from "./digest";
 import { analyseLetterforms } from "./letterforms";
-import type { LogoBrief, SketchConcept, SketchNotes, ConceptReview } from "./logo-contract";
+import type { LogoBrief, SketchConcept, SketchNotes } from "./logo-contract";
 
 export type LogoStudy = {
   findings: string[];
   sources: {title: string; url: string}[];
   explored: number;
   directions: SketchConcept[];
-  review?: ConceptReview[];
   costUSD: number;
 };
 
 type Source = {title: string; url: string; description: string};
-type Concept = {territory: string; source: number; title: string; idea: string; construction: string};
+// Two searches (3 cents each) and a single design pass (10 cents).
+export const LOGO_RESEARCH_CENTS = 2 * 3 + 10;
 const endpoint = "https://openrouter.ai/api/v1/chat/completions";
 const creative = "logo_concepts_incomplete";
-const critique = "logo_critique_incomplete";
 const insufficient = "logo_research_insufficient";
 const cost = "logo_research_cost_unverified";
 const unavailable = "logo_research_unavailable";
@@ -35,7 +33,7 @@ export class StudyError extends Error {
   // Populated only if all dispatched calls have passed the adapter and meter.
   verifiedCostUSD?: number;
   overrun = false;
-  stage?: "search"|"concepts"|"critique";
+  stage?: "search"|"concepts";
 }
 
 // OpenRouter may send headers and whitespace long before the JSON receipt.
@@ -105,32 +103,16 @@ const base = [
   "Respect every exclusion and the approved spelling, case and diacritics. Never borrow a competitor's design, illustrator's style or recognizable device.",
 ].join(" ");
 const designer = base + " " + [
-  "You are a senior identity designer preparing a sketchbook. Study the supplied business, customer behaviour, intended surface, meaning, local associations, positioning and physical letterforms.",
-  "First extract 2–4 findings from at least two distinct sites. For each, copy 2–8 consecutive words from ONE provided description or title as cue. Propose a precise design implication.",
-  "Where the evidence does not establish category conventions, label the gap. Never infer a visual trend from a search title.",
-  "Develop exactly 12 substantially different concepts, three each in typographic, conceptual, symbolic and unexpected territories. Vary the core idea, not decoration, colour, weight or layout.",
-  "Consider negative space, the product ritual, uncommon cross-industry principles, custom joins, counters, sound and restraint. A supporting symbol is optional.",
-  "Build the visual logic into the drawing. Show how an observed action, detail of the name or product constraint changes a specific stroke, join, counter, proportion, interval or silhouette. A generic shape with a story attached is weak.",
-  "Try replacing the name with a neighbour in the category. If the same construction and explanation work unchanged, develop a more particular solution before submitting it.",
-  "Do not default to initials, stock icons, generic badges or a font plus a picture. Respect any chosen format across territories.",
-  "Before writing these twelve, sketch alternatives mentally. For each starting idea, identify the predictable version and rework it into a more specific construction. Test how it would read without the rationale. Keep only the strongest solution to each problem.",
-  "Express one proprietary visual idea per concept. Describe an actual silhouette, construction and precise intervention that a letterer could draw in black ink. Keep each construction under 50 words.",
-  "Use a source number from the findings as the relevant reference for each idea. Reject literal traps and preserve legibility when reduced on the actual intended surface.",
-  'Shape: {"findings":[{"source":1,"cue":"short exact phrase","implication":"a design inference"}],"concepts":[{"territory":"typographic","source":1,"title":"short concept name","idea":"why this particular name or product suggests this idea","construction":"concrete drawing instructions"}]}. Use integer source IDs.',
-].join(" ");
-const director = base + " " + [
-  "Independently critique the anonymous, shuffled logo concepts. You have no sketches yet. Never evaluate visual rendering quality here.",
-  "Verify that the cited evidence supports its stated cue. Mark a direction down if its argument overstates the source. Reject borrowed visual language, literal traps, cliché, unworkable drawing instructions and violations of the brief.",
-  "Compare ownability within this market, relevance to the exact name and intended audience, ingenuity, legibility in one ink at actual size and ease of reconstruction.",
-  "Apply a name swap test to every ID. Assign transferable=true if another business in this category could use the same drawing unchanged apart from the name. Reject it even if the accompanying story is persuasive. Look for a likely unintended letter, literal cliché or unrelated industry reading.",
-  "A familiar technique is allowed. Judge the exact execution and its dependence on this brief. Distinguish an idea that fits any company from a specific letterform or action that another company could not use unchanged.",
-  "Review every ID once on its merits. Score 1–10 using integers. Reserve 8–10 for original, brief-specific, drawable ideas worth sketching. Score a weaker near-duplicate below 8. Never fill a quota.",
-  "Write one concise sentence per concept explaining the practical advantage or weakness for this particular brand. For a rejected idea identify the most useful concrete change to try. Do not repeat the prompt. No unsupported facts.",
-  "Return id, score, transferable (boolean) and rationale for every review. Only for scores 8–10 with transferable=false, also supply notes for a designer to handwrite beside the visual studies.",
-  "Write four distinct, concrete, plain-language notes, 2–8 words each. origin: the specific starting observation from this brief or a supported finding. revision: what a weaker construction might resemble or why you would change it. meaning: link a visible feature to the name, product or experience. test: one proposed test on the intended surface or at the size of use. Do not claim it has passed.",
-  "Match the notes to this particular construction. Do not repeat the full name, use source numbers, copy website text, prescribe decoration, describe unseen artwork as observed, or invent a history of trials.",
-  "Before returning, check all IDs, ensure transferable is a JSON boolean and finish any missing sketch notes for every qualifying candidate. The four notes are required even when only one idea qualifies.",
-  'Shape: {"reviews":[{"id":1,"score":8,"transferable":false,"rationale":"why this is specific to this brand and drawable","notes":{"origin":"...","revision":"...","meaning":"...","test":"..."}},{"id":2,"score":4,"transferable":true,"rationale":"specific weakness"}]}. Include every ID.',
+  "Design exactly three distinct logos for this brand. Give each equal attention and leave the choice to the owner. Return only these three, in presentation order. Never rank, score or pick a favourite.",
+  "Read the name, its meaning and letterforms, the positioning, audience, product, ritual, cultural context, references, intended use and exclusions together.",
+  "Extract 2–4 findings from at least two different sites. For each, copy 2–8 consecutive words from ONE supplied title or description as cue. State a specific design implication. Identify gaps honestly. A search title cannot establish a visual trend.",
+  "Start each logo from a different concrete observation. For example a peculiar feature of the name, something the business does differently, or an experience its audience will recognise. Choose the angles that fit this brief. Respect the requested format throughout.",
+  "Each needs a different silhouette and a different way of making meaning. Changing the layout, font, weight or colour of the same device is insufficient. Avoid default initials, stock icons, badges and generic metaphors. If a competitor could use the exact form with its name substituted, make it more specific.",
+  "Give each a short evocative title. In idea, tell the owner the story in two short, plain sentences (under 50 words). Start with a true detail from their brief. Explain exactly how it became a visible part of this logo, such as a cut, joint, stroke, counter or interval. Avoid slogans and invented brand history.",
+  "In rationale, explain in one sentence why that particular choice would matter to this audience or work on the stated surface. Build on the research without quoting it. Use source for the number of a relevant cited finding’s source. Keep numbers, citations and production instructions out of the story.",
+  "In construction, give a letterer precise black-ink instructions under 55 words. Describe proportions, overall silhouette, the identifying gesture and where it sits. Keep the exact name legible in the developed design when the format includes it.",
+  "For every logo write four distinct short handwritten notes, 2–8 words each, specific to that drawing. origin names the starting observation. revision explains a weaker variation or what to change. meaning links a visible feature to its significance. test suggests a small-scale or real-use check. Never claim it has passed. Omit source numbers and private details.",
+  'Return {"findings":[{"source":1,"cue":"exact phrase","implication":"design inference"}],"concepts":[{"title":"short title","source":1,"idea":"the story behind this logo","rationale":"why it fits","construction":"drawing instructions","notes":{"origin":"...","revision":"...","meaning":"...","test":"..."}}]}. Use integer source IDs and exactly three objects in concepts.',
 ].join(" ");
 
 function host(source: Source) { return new URL(source.url).hostname.replace(/^www\./,""); }
@@ -156,36 +138,38 @@ function parseDraft(value: unknown, sources: Source[]) {
     return {source,cue,implication:text(v.implication,360,insufficient,10)};
   });
   check(hosts.size >= 2,insufficient);
-  check(Array.isArray(result.concepts) && result.concepts.length >= 12 && result.concepts.length <= 20,creative);
-  const territories = ["typographic","conceptual","symbolic","unexpected"];
-  const concepts: Concept[] = result.concepts.map(item=>{
-    const v=object(item,creative);
-    const territory=text(v.territory,32,creative).toLowerCase();
-    const source=lookup(v.source,sources.length,creative);
-    check(territories.includes(territory) && cited.has(source),creative);
-    return {territory,source,title:text(v.title,100,creative,2),idea:text(v.idea,390,creative,12),
-      construction:text(v.construction,560,creative,24)};
-  });
-  check(territories.every(t=>concepts.some(c=>c.territory===t)),creative);
-  for(const key of ["title","idea","construction"] as const)
-    check(new Set(concepts.map(c=>norm(c[key]))).size===concepts.length,creative);
-  // The director receives no creator, title, rank, territory or generation order.
-  concepts.sort((a,b)=>digestOf(a.construction).localeCompare(digestOf(b.construction)));
-  return {findings,concepts};
+  // Preserve verified findings and safe copy if a response is malformed.
+  // Never trim an oversized pool into an arbitrary set of three.
+  const directions: SketchConcept[]=[];
+  if (Array.isArray(result.concepts) && result.concepts.length<=3) {
+    for (const item of result.concepts) {
+      try {
+        const v=object(item,creative);
+        const source=lookup(v.source,sources.length,creative);
+        check(cited.has(source),creative);
+        directions.push({
+          source, title:text(v.title,100,creative,2), idea:text(v.idea,550,creative,12),
+          rationale:text(v.rationale,450,creative,12), construction:text(v.construction,560,creative,24),
+          notes:notesFor(v.notes),
+        });
+      } catch(err) {
+        if (!(err instanceof StudyError)) throw err;
+      }
+    }
+  }
+  return {findings,directions};
 }
 
-// A high score alone cannot qualify an interchangeable idea. A malformed
-// candidate loses eligibility without discarding other complete reviews.
 function notesFor(value:unknown):SketchNotes | undefined {
   try {
-    const v=object(value,critique);
+    const v=object(value,creative);
     const line=(raw:unknown)=>{
-      const copy=text(raw,76,critique,4);
-      check(norm(copy).length>=3 && /\p{L}/u.test(copy) && copy.split(" ").length<=10,critique);
+      const copy=text(raw,76,creative,4);
+      check(norm(copy).length>=3 && /\p{L}/u.test(copy) && copy.split(" ").length<=10,creative);
       return copy;
     };
     const notes={origin:line(v.origin),revision:line(v.revision),meaning:line(v.meaning),test:line(v.test)};
-    check(new Set(Object.values(notes).map(norm)).size===4,critique);
+    check(new Set(Object.values(notes).map(norm)).size===4,creative);
     return notes;
   } catch(error) {
     if(error instanceof StudyError)return undefined;
@@ -193,53 +177,14 @@ function notesFor(value:unknown):SketchNotes | undefined {
   }
 }
 
-function shortlist(value:unknown, concepts:Concept[]) {
-  const raw=object(value,critique).reviews;
-  // Count references first. A repeated ID invalidates both occurrences
-  // regardless of order or score. Never infer a match from array position.
-  const byId=new Map<number,Record<string,unknown> | null>();
-  if(Array.isArray(raw))for(const item of raw) {
-    if(!item || typeof item!=="object" || Array.isArray(item))continue;
-    const v=item as Record<string,unknown>;
-    const id=v.id;
-    if(typeof id!=="number" || !Number.isSafeInteger(id) || id<1 || id>concepts.length)continue;
-    byId.set(id,byId.has(id)?null:v);
-  }
-  const review:ConceptReview[]=concepts.map(({title,idea,construction,source})=>
-    ({title,idea,construction,source,outcome:"incomplete"}));
-  const eligible:{index:number;score:number;notes:SketchNotes;rationale:string}[]=[];
-  for(const [index,row] of review.entries()) {
-    const v=byId.get(index+1);
-    if(!v || typeof v.transferable!=="boolean")continue;
-    try {
-      const score=lookup(v.score,10,critique);
-      const rationale=text(v.rationale,460,critique,12);
-      row.score=score;
-      row.rationale=rationale;
-      if(v.transferable){row.outcome="transferable";continue;}
-      if(score<8){row.outcome="score";continue;}
-      const notes=notesFor(v.notes);
-      if(!notes){row.outcome="notes";continue;}
-      eligible.push({index,score,notes,rationale});
-    } catch(err) {
-      if(!(err instanceof StudyError))throw err;
-    }
-  }
-  const directions:SketchConcept[]=[];
-  const territories=new Set<string>(), meanings=new Set<string>();
-  for(const {index,notes,rationale} of eligible.sort((a,b)=>b.score-a.score || a.index-b.index)) {
-    const row=review[index];
-    const {title,idea,construction,source,territory}=concepts[index];
-    if(territories.has(territory) || meanings.has(norm(notes.meaning))) {
-      row.outcome="similar";continue;
-    }
-    if(directions.length>=3){row.outcome="limit";continue;}
-    territories.add(territory);
-    meanings.add(norm(notes.meaning));
-    row.outcome="shortlisted";
-    directions.push({title,idea,construction,notes,rationale:rationale+" [Source "+source+"]"});
-  }
-  return {directions,review};
+// This checks structure and exact repetition only. The owner evaluates
+// the visual differences and chooses a direction after seeing the drawings.
+export function isLogoTrio(directions:SketchConcept[]) {
+  // Missing margin copy is recoverable within the same image request.
+  // Untrusted or malformed copy has already been removed by parseDraft.
+  return directions.length===3 && directions.every(d=>d.notes===undefined || !!notesFor(d.notes)) &&
+    (["title","idea","construction"] as const).every(key=>
+      new Set(directions.map(d=>norm(d[key]))).size===3);
 }
 
 export async function researchLogo(brief: LogoBrief, publicTopic: string): Promise<LogoStudy> {
@@ -256,7 +201,7 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string): Promi
     // Even if a naming backup is configured, only the pinned OpenRouter
     // endpoint can be reached. Neither credentials nor provider errors escape.
     const onlyRouter: typeof fetch = async (input,init) => {
-      check(String(input)===endpoint && init?.method==="POST" && ++posts<=4 &&
+      check(String(input)===endpoint && init?.method==="POST" && ++posts<=3 &&
         avaProviderKey("text")===key && !signal.aborted,disabled);
       const limit=posts<=2 ? 262_144 : 131_072;
       return completedReply(await fetch(input,init),limit,init.signal??signal);
@@ -283,12 +228,12 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string): Promi
     const sources=[...new Map(groups.flat().map(row=>[row.url,row])).values()];
     check(new Set(sources.map(host)).size>=2,insufficient);
     const model=namingModel({key,send:budget.modelSend});
-    async function call(role:"generator"|"director",system:string,data:unknown) {
-      stage=role==="generator"?"concepts":"critique";
+    async function generate(data:unknown) {
+      stage="concepts";
       check(await budget.reserve("model",10),cost);
       const limit=AbortSignal.timeout(43_000);
       try {
-        const reply=await model({role,system,data},AbortSignal.any([signal,limit]));
+        const reply=await model({role:"generator",system:designer,data},AbortSignal.any([signal,limit]));
         check(usage.unverified===0 && usage.models===posts-2 && posts===verified+1,cost);
         verified=posts;
         verifiedUSD=usage.modelUSD+usage.searchUSD;
@@ -305,22 +250,20 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string): Promi
     const inputs={brand,publicTopic:topic,letters:analyseLetterforms(brand.name),
       sources:sources.map(({title,description},i)=>({id:i+1,title,description}))};
     phase=creative;
-    const {findings,concepts}=parseDraft(await call("generator",designer,inputs),sources);
-    phase=critique;
-    const cards=concepts.map(({idea,construction,source},i)=>({id:i+1,idea,construction,source}));
-    const {directions,review}=shortlist(await call("director",director,{...inputs,findings,cards}),concepts);
+    const {findings,directions}=parseDraft(await generate(inputs),sources);
     const charged = usage.modelUSD+usage.searchUSD;
-    check(posts===4 && usage.models===2 && usage.unverified===0 && Number.isFinite(charged) && charged<=0.26,cost);
+    check(posts===3 && usage.models===1 && usage.unverified===0 && Number.isFinite(charged) &&
+      charged<=LOGO_RESEARCH_CENTS/100,cost);
     return {sources:sources.map(({url,title})=>({url,title})),
       findings:findings.map(f=>"“"+f.cue+"” [Source "+f.source+"] — "+f.implication),
-      explored:concepts.length,directions,review,costUSD:Number(charged.toFixed(9))};
+      explored:directions.length,directions,costUSD:Number(charged.toFixed(9))};
   } catch (err) {
     const failure=signal.aborted?new StudyError(timeout):err instanceof StudyError?err:new StudyError(phase);
     failure.stage=stage;
     failure.overrun=overrun;
     if (!signal.aborted && !overrun && verified===posts && posts>=2 &&
-        [insufficient,creative,critique].includes(failure.message) &&
-        Number.isFinite(verifiedUSD) && verifiedUSD>0 && verifiedUSD<=0.26) {
+        [insufficient,creative].includes(failure.message) &&
+        Number.isFinite(verifiedUSD) && verifiedUSD>0 && verifiedUSD<=LOGO_RESEARCH_CENTS/100) {
       failure.verifiedCostUSD=Number(verifiedUSD.toFixed(9));
     }
     throw failure;

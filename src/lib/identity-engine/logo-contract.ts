@@ -17,7 +17,8 @@ export interface LogoBrief {
 }
 
 // The four short lines are the approved copy for the sketch page.
-// Keep this optional for signed, unexpired studies from the previous release.
+// When missing, the artist derives the four captions inside the same drawing
+// request. No transcript is shown unless validated copy is available.
 export interface SketchNotes {
   origin: string;
   revision: string;
@@ -31,18 +32,8 @@ export interface SketchConcept {
   construction: string;
   rationale: string;
   notes?: SketchNotes;
-}
-
-// Only shortlisted concepts can appear in a drawing ticket. The review
-// belongs to the admin's report and never grants rendering authority.
-export interface ConceptReview {
-  title: string;
-  idea: string;
-  construction: string;
-  source: number;
-  score?: number;
-  rationale?: string;
-  outcome: "shortlisted" | "incomplete" | "transferable" | "score" | "notes" | "similar" | "limit";
+  // One-based reference into the public evidence for this design.
+  source?: number;
 }
 
 export interface LogoDirection {
