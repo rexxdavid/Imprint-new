@@ -26,7 +26,7 @@ This document folds the six V2 tightening requirements into the architecture and
 | Early Club and SIDESTEP were examples | **Calibration fixtures** that store approved decisions, rejected directions, extracted principles and non-transferable elements |
 | Studio handoff was deferred to Phase 7 | **Preliminary StudioHandoffContract v1** is defined in Phase 1 |
 | Name Intelligence was stored for later use | **Active Name Intelligence:** every engine must record how relevant insights influenced its decisions; the Supervisor audits ignored, forced or overly literal use |
-| Logo exploration could collapse to style variants | **Creative divergence then convergence:** internal exploration, elimination, then 2–3 strongest directions |
+| Logo exploration could collapse to style variants | Develop three distinct logos directly from the brief and research. Each has its own story, form and annotated sketch. The owner chooses. |
 | Identity stopped at logo, type and colour | **Identity Visual Language Profile** lives inside Shared Identity Context and the Studio handoff |
 | Sketch storage could rely on compressed previews | **Preview-only WebP thumbnails (≤40 KB)**; originals stay reconstruction-grade; dedicated asset storage is decided before Phase 3 |
 | Blind critic saw DNA plus a short brief | Critic independently receives DNA, approved name, Name Intelligence, visual discovery and Keep/Refine constraints, and never the generator rationale |
@@ -56,11 +56,10 @@ Shared Identity Context (versioned snapshot; asset locks; Refine allow/preserve 
                          Identity Visual Language Profile)
         │
         ▼
-Engine 21 Logo: divergence across distinct territories → internal sketches → experimentation
-                → blind critique → 2–3 strongest directions
+Engine 21 Logo: three distinct logos → annotated sketches and stories → owner preference
         │
         ▼ ── [SUPERVISOR GATE 2: Logo Concept & Sketch Gate]  blocks weak logos before typography/colour
-Customer selects logo direction
+Customer confirms the selected logo direction
         │
         ▼
 Engine 22 Typography  +  Engine 23 Colour, both developed AROUND the selected logo
@@ -451,7 +450,7 @@ The isolated logo test at /logo uses the authenticated IMPRINT administrator ses
 
 The owner trial uses a separate activation decision on each request. It requires the existing Identity System switch, the approved client runtime, the existing provider policy and the administrator's scoped grant. An explicit off on IMPRINT_ENABLE_IDENTITY_LIVE_SKETCHES or IMPRINT_ENABLE_ADMIN_LOGO_TEST stops this path. The customer image switch retains its off-by-default behaviour. This trial does not alter any Studio setting.
 
-Only the approved public keywords go to the two Exa searches through OpenRouter. One design pass uses the brief and the evidence to return exactly three concepts, each with its story, rationale, source, construction and four sketch notes. The research allowance is $0.16. The three individual OpenAI drawings have allowances of $0.35 each, for a total initial reservation estimate of $1.21. The owner can stop after the request in progress. An incomplete or unrenderable set retains verified findings and safe design text for download without issuing a drawing ticket. A stopped run retains any completed drawings. No partial set is promoted as the owner's choice.
+Only the approved public keywords go to the two Exa searches through OpenRouter. One design pass uses the brief and the evidence to return exactly three concepts, each with its story, rationale, source, construction and four sketch notes. If the supplied margin copy is missing or malformed, discard it. The same drawing request asks the artist to derive the four handwritten annotations from the verified concept. Never invent a transcript. The research allowance is $0.16. The three individual OpenAI drawings have allowances of $0.35 each, for a total initial reservation estimate of $1.21. The owner can stop after the request in progress. An incomplete or unrenderable set retains verified findings and safe design text for download without issuing a drawing ticket. A stopped run retains any completed drawings. No partial set is promoted as the owner's choice.
 
 Choosing or changing the selected version makes no provider call. The downloaded text includes the stories, sources and current preference. An admin may request up to two paid redraws per round. All versions remain available in the tab until the results are cleared. A sketch cannot advance a production gate, approve a mark or silently replace an asset. Source spelling, visual legibility, creative quality and originality require review.
 

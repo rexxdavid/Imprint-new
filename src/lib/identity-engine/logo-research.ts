@@ -180,7 +180,9 @@ function notesFor(value:unknown):SketchNotes | undefined {
 // This checks structure and exact repetition only. The owner evaluates
 // the visual differences and chooses a direction after seeing the drawings.
 export function isLogoTrio(directions:SketchConcept[]) {
-  return directions.length===3 && directions.every(d=>!!notesFor(d.notes)) &&
+  // Missing margin copy is recoverable within the same image request.
+  // Untrusted or malformed copy has already been removed by parseDraft.
+  return directions.length===3 && directions.every(d=>d.notes===undefined || !!notesFor(d.notes)) &&
     (["title","idea","construction"] as const).every(key=>
       new Set(directions.map(d=>norm(d[key]))).size===3);
 }

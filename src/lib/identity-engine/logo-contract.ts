@@ -17,7 +17,8 @@ export interface LogoBrief {
 }
 
 // The four short lines are the approved copy for the sketch page.
-// Keep this optional for signed, unexpired studies from the previous release.
+// When missing, the artist derives the four captions inside the same drawing
+// request. No transcript is shown unless validated copy is available.
 export interface SketchNotes {
   origin: string;
   revision: string;

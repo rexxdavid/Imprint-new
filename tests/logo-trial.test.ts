@@ -189,10 +189,10 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal(await remainingLogoCents(),priorBalance);
   assert.equal(await unsettledLogoCents(),51);
   assert.equal(images,6);
-  // No partial, duplicate or unannotated set can authorize an image.
+  // No partial or duplicate set can authorize an image.
   // Preserve the verified research, and never repeat the charge.
   for(const incomplete of [[],directions.slice(0,1),directions.slice(0,2),
-    [concept,directions[1],concept],[...directions.slice(1),{...concept,notes:undefined}]]){
+    [concept,directions[1],concept],[...directions.slice(1),{...concept,idea:directions[1].idea}]]){
     const payload={...research,requestId:randomUUID()};
     const short=async()=>handlePaidLogo(req(cookie,payload),env,{...api,research:async()=>({
       ...study,costUSD:0.0762,explored:incomplete.length,directions:incomplete,
@@ -220,7 +220,12 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal((await call(next)).status,402);
   assert.equal(researchCalls,1);
   assert.equal(await settleLogoCall(extra,2.29),121);
-  assert.equal((await call(next)).status,200);
+  const noTranscript=await handlePaidLogo(req(cookie,next),env,{...api,research:async()=>{
+    researchCalls++;
+    return {...study,directions:[...directions.slice(1),{...concept,notes:undefined}]};
+  }});
+  assert.equal(noTranscript.status,200);
+  assert.ok((await noTranscript.json()).ticket);
   assert.equal(researchCalls,2);
   assert.equal(images,6);
   await logoutAdmin(token);

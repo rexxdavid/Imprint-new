@@ -104,7 +104,7 @@ async function run(){
       for(const id of ["direction","sketch","download","story","choose"])assert.equal(await find(id).count(),3,id);
       for(const [i,d] of directions.entries()){
         const card=find("direction").nth(i);
-        assert.equal(await card.getByText(d.title,{exact:true}).first().isVisible(),true);
+        assert.equal(await card.getByRole("heading",{name:d.title,exact:true}).isVisible(),true);
         const story=card.getByTestId("paid-story");
         assert.equal(await story.isVisible(),true);
         const words=await story.innerText();
@@ -142,6 +142,12 @@ async function run(){
       assert.equal(requests[4].action,"refine");
       assert.equal(requests[4].index,0);
       assert.equal(requests[4].feedback,"Open up the counter");
+      assert.equal(requests.length,5);
+      // Redrawing must never silently replace the chosen version.
+      assert.match(await download(),/Selected logo 01 · Tension · v1/);
+      assert.deepEqual(await selected(),["false","false","false"]);
+      await find("choose").first().click();
+      assert.match(await download(),/Selected logo 01 · Tension · v2/);
       assert.equal(requests.length,5);
 
       // Hold the first reply until the owner stops the series. The in-flight

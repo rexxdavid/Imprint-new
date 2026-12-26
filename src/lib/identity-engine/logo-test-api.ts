@@ -55,7 +55,7 @@ const errors:Record<string,string>={
   logo_research_insufficient:"The search did not find enough independent sources. Try a more specific public category and market.",
   logo_brief_not_shareable:"Remove private details, URLs and contact information before sharing the brief.",
   logo_research_timeout:"Research timed out. No image request was sent.",
-  logo_concepts_incomplete:"The designer did not return three distinct logos with complete stories and sketch notes. No drawings were requested.",
+  logo_concepts_incomplete:"The designer did not return three distinct logos with complete stories and drawing instructions. No drawings were requested.",
   logo_research_cost_unverified:"The provider cost could not be verified.",
   logo_research_disabled:"The research provider is unavailable.",
   sketch_provider_disabled:"The image provider is disabled.",

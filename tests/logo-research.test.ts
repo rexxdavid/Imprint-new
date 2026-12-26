@@ -9,7 +9,7 @@ const brief:LogoBrief={name:"Àmì",business:"Specialty coffee",audience:"Local 
 const topic="coffee shops Lagos";
 const key="fictional-logo-test-key";
 const model="openai/gpt-6.2-sol";
-type Fault="fewer"|"extra"|"bad-copy"|"missing-notes"|"same-notes"|"unsafe-notes"|"bad-source"|"duplicate-title"|"duplicate-idea"|"slow"|"no-cost"|"bad-count"|"oversize"|"truncated"|"empty"|"uncited"|"unsupported"|"injection"|"duplicate"|"weak"|"missing"|"over"|"denied"|"disabled";
+type Fault="fewer"|"extra"|"bad-copy"|"missing-notes"|"same-notes"|"unsafe-notes"|"bad-source"|"duplicate-title"|"duplicate-idea"|"slow"|"no-cost"|"bad-count"|"oversize"|"truncated"|"empty"|"uncited"|"unsupported"|"injection"|"duplicate"|"over"|"denied"|"disabled";
 function setup(t:TestContext,fault?:Fault) {
   const flags:Record<string,string|undefined>={
     IMPRINT_AVA_QA:"1",IMPRINT_AVA_CLIENT:undefined,IMPRINT_AVA_CLIENT_KEY:undefined,
@@ -170,7 +170,7 @@ for (const [fault,expected] of [
 }
 
 for(const [fault,count] of [
-  ["fewer",2],["extra",0],["missing-notes",3],["same-notes",3],["unsafe-notes",3],
+  ["fewer",2],["extra",0],
   ["duplicate",3],["duplicate-title",3],["duplicate-idea",3],["bad-copy",2],["bad-source",2],
 ] as const) {
   test("keep verified findings but never authorize an invalid trio with "+fault,async t=>{
@@ -183,5 +183,17 @@ for(const [fault,count] of [
     assert.equal(study.directions.length,count);
     assert.equal(isLogoTrio(study.directions),false);
     assert.doesNotMatch(JSON.stringify(study),/private@example|fictional-logo-test-key/);
+  });
+}
+
+for(const fault of ["missing-notes","same-notes","unsafe-notes"] as const) {
+  test("a complete trio can use in-image annotations without a second pass for "+fault,async t=>{
+    const calls=setup(t,fault);
+    const {directions}=await researchLogo(brief,topic);
+    assert.equal(calls.length,3);
+    assert.equal(isLogoTrio(directions),true);
+    assert.equal(directions[1].notes,undefined);
+    assert.ok(directions[0].notes && directions[2].notes);
+    assert.doesNotMatch(JSON.stringify(directions),/private@example/);
   });
 }
