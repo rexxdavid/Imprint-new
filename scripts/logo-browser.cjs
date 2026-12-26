@@ -21,7 +21,7 @@ async function run() {
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,"horizontal overflow on "+stage);
         if (process.env.LOGO_SCREENSHOTS) await page.screenshot({path:"/tmp/logo-"+stage+"-"+width+".jpg",quality:57,type:"jpeg"});
       };
-      await page.goto("http://127.0.0.1:3037/logo");
+      await page.goto("http://127.0.0.1:3037/logo?mode=vector");
       await button("Try an example").waitFor();
       await capture("brief");
       await button("Try an example").click();

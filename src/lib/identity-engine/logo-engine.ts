@@ -59,7 +59,7 @@ export function initialBrief(source?: LogoSource): LogoBrief {
   }
   return brief;
 }
-export function readBrief(raw: unknown): LogoBrief {
+export function readDesignBrief(raw: unknown): LogoBrief {
   const input = object(raw);
   const brief = initialBrief();
   for (const key of fields) {
@@ -71,6 +71,10 @@ export function readBrief(raw: unknown): LogoBrief {
   }
   brief.preference = input.preference === "open" ? "open" : choice(input.preference, styles);
   brief.format = input.format === "open" ? "open" : choice(input.format, layouts);
+  return brief;
+}
+export function readBrief(raw: unknown): LogoBrief {
+  const brief=readDesignBrief(raw);
   ensure(supportedLogoName(brief.name), "This lettering set cannot draw every character in the name yet. Keep the approved spelling and request a custom drawing.", "unsupported_lettering", 422);
   return brief;
 }

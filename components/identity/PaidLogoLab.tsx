@@ -1,0 +1,423 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { ImprintMark } from "../ImprintMark";
+import type { LogoBrief } from "../../src/lib/identity-engine/logo-contract";
+import s from "./paid-logo.module.css";
+
+type Access = {
+  authorized:boolean; ready:boolean; message:string; model:string;
+  remainingCents:number; studyCents:number; sketchCents:number;
+};
+type Concept = { title:string; idea:string; construction:string; rationale:string };
+type Study = {
+  findings:string[]; sources:{title:string;url:string}[]; explored:number;
+  directions:Concept[]; costUSD:number;
+};
+type Research = { ticket:string; study:Study; remainingCents:number };
+type Sketch = { image:string; model:string; costUSD:number; remainingCents:number };
+type SketchBook = Record<number,Sketch[]>;
+type Stage = { index:number; message:string };
+type Field = Exclude<keyof LogoBrief,"preference"|"format">;
+type Cost = {remainingCents:number};
+const endpoint = "/api/identity/logo/test";
+const blank:LogoBrief = {name:"",meaning:"",business:"",audience:"",personality:"",
+  positioning:"",use:"",research:"",avoid:"",format:"open",preference:"open"};
+const example:LogoBrief = {
+  ...blank, name:"Folio Press",
+  business:"An independent London bookbinder producing short runs of photographic books.",
+  audience:"Photographers publishing their first limited editions.",
+  meaning:"A folio starts with one sheet folded in half. The fold is the moment a photograph becomes part of a book.",
+  positioning:"Each edition is hand-sewn, even when there are only ten copies.",
+  personality:"Understated, precise and tactile, with one unexpected detail.",
+  use:"A small blind impression on a linen cover and a single-colour imprint on a title page.",
+  research:"Consider the rhythm of sewing stations, the tension in a thread and the gap between two pages.",
+  avoid:"Open-book silhouettes, pen nibs, stock crests and simulated embossed mockups.",
+};
+const dollars = (cents:number) => "$"+(cents/100).toFixed(2);
+const cost = (value:number) => Number.isFinite(value) && value>=0
+  ? value>0 && value<0.0001 ? "under $0.0001" : "$"+value.toFixed(4) : "unconfirmed";
+const serial = (n:number) => String(n).padStart(2,"0");
+function safeLink(value:string) {
+  try {
+    const url = new URL(value);
+    return /^https?:$/.test(url.protocol) && !url.username && !url.password ? url : null;
+  } catch { return null; }
+}
+function stageFor(index:number,total:number) {
+  return { index, message:"Drawing sketch "+(index+1)+" of "+total+"…" };
+}
+function messageFor(error:unknown) {
+  return error instanceof Error ? error.message : "The request failed. Check your access before trying again.";
+}
+class RequestError extends Error {
+  constructor(message:string, readonly status:number, readonly remainingCents?:number) { super(message); }
+}
+
+async function request<T>(payload?:Record<string,unknown>, signal?:AbortSignal):Promise<T> {
+  let response:Response;
+  try {
+    response = await fetch(endpoint,{
+      method:payload ? "POST" : "GET", credentials:"same-origin", cache:"no-store",
+      redirect:"error", signal,
+      headers:payload ? {"content-type":"application/json"} : undefined,
+      body:payload ? JSON.stringify({...payload,confirmed:true,enableForTest:true,requestId:crypto.randomUUID()}) : undefined,
+    });
+  } catch {
+    throw new RequestError(payload ? "The connection dropped. The last request may have been billed. Check the remaining budget before continuing." :
+      "We couldn’t check access. Try again when the connection is stable.",0);
+  }
+  const data = await response.json().catch(()=>null);
+  if (!response.ok || !data || data.error) {
+    const message = typeof data?.message === "string" && data.message ? data.message :
+      response.status === 401 ? "Sign in as an administrator, then check access again." :
+      response.status === 429 ? "The test limit has been reached. Check your remaining budget." :
+      "The service couldn’t complete this request. Check access and budget before trying again.";
+    throw new RequestError(message,response.status,data?.remainingCents);
+  }
+  return data as T;
+}
+
+function Drawing({name,index,concept,versions,canPay,refinements,price,active,draw}:{
+  name:string; index:number; concept:Concept; versions:Sketch[]; canPay:boolean;
+  refinements:number; price:string; active:boolean;
+  draw:(index:number,feedback?:string)=>Promise<boolean>;
+}) {
+  const [chosen,setChosen]=useState<number|null>(null);
+  const [editing,setEditing]=useState(false);
+  const [feedback,setFeedback]=useState("");
+  const [failed,setFailed]=useState(false);
+  const dialog=useRef<HTMLDialogElement>(null);
+  const version=chosen ?? versions.length-1;
+  const sketch=versions[version];
+  const extension=sketch?.image.match(/^data:image\/(png|jpe?g|webp);base64,/i)?.[1]?.toLowerCase();
+  const filename=name.replace(/[^\p{L}\p{M}0-9_-]+/gu,"-").slice(0,48)+"-sketch-"+serial(index+1)+"-v"+(version+1)+"."+extension;
+  const detail=name+" · "+concept.title+" · Sketch "+(index+1)+", version "+(version+1);
+  const download=sketch && extension && <a href={sketch.image} download={filename}
+    data-testid="paid-download" className={s.link}>Download full size <span aria-hidden="true">↓</span></a>;
+  async function submit(e:FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!canPay || !refinements || feedback.trim().length<4) return;
+    if (await draw(index,feedback.trim())) {
+      setChosen(null); setEditing(false); setFailed(false); setFeedback("");
+    }
+  }
+  return <article className={s.direction} data-testid="paid-direction">
+    <div>
+      <figure className={s.paper}>
+        {sketch && extension ? <>
+          <button className={s.art} type="button" onClick={()=>dialog.current?.showModal()} aria-label={"Enlarge "+detail}>
+            <img data-testid="paid-sketch" src={sketch.image} alt={detail} onError={()=>setFailed(true)} />
+          </button>
+          {failed && <p className={s.warn}>The preview couldn’t open. Download the original file to inspect it.</p>}
+        </> : <p className={s.waiting}>{active ? "Drawing…" : "No sketch yet"}</p>}
+      </figure>
+      {sketch && <div className={s.row}>
+        <div className={s.inline}>
+          {versions.map((_,i)=><button type="button" key={i} className={s.version}
+            aria-pressed={i===version} onClick={()=>{setChosen(i);setFailed(false);}}>{i===0?"Original":"V"+(i+1)}</button>)}
+        </div>{download}
+      </div>}
+      {sketch && <p className={s.note}>{sketch.model} · {cost(sketch.costUSD)} reported</p>}
+      <dialog className={s.dialog} ref={dialog} aria-label={"Enlarged "+detail}>
+        <div className={s.row}>
+          <span className={s.label}>{concept.title}</span>
+          <button className={s.link} type="button" onClick={()=>dialog.current?.close()}>Close ×</button>
+        </div>
+        {sketch && extension && <img src={sketch.image} alt={detail}/>}
+      </dialog>
+    </div>
+    <div className={s.description}>
+      <span className={s.label}>Direction / {serial(index+1)}</span>
+      <h3>{concept.title}</h3>
+      <p className={s.lead}>{concept.idea}</p>
+      <p>{concept.rationale}</p>
+      <details><summary>How the mark is built</summary><p>{concept.construction}</p></details>
+      {!sketch ? <button type="button" className={s.primary} data-testid="paid-draw"
+        disabled={!canPay} onClick={()=>void draw(index)}>Draw this sketch · up to {price}</button> :
+        !refinements ? <p className={s.note}>Both refinements have been used.</p> :
+        !editing ? <button type="button" className={s.secondary} data-testid="paid-refine"
+          onClick={()=>setEditing(true)} disabled={!canPay}>Refine direction</button> :
+        <form className={s.edit} onSubmit={submit}>
+          <label className={s.field}>What should change or stay?
+            <textarea rows={4} value={feedback} maxLength={300} minLength={4} required disabled={active}
+              placeholder="Keep the angled join. Open up the space around it." onChange={e=>setFeedback(e.target.value)}/>
+          </label>
+          <p className={s.note}>This sends the original concept and your feedback to the image model for a fresh drawing. The previous image stays here. {refinements} of 2 refinements left for this test.</p>
+          <div className={s.inline}>
+            <button type="submit" className={s.primary} data-testid="paid-submit-refine" disabled={!canPay||feedback.trim().length<4}>Redraw · up to {price}</button>
+            <button type="button" className={s.link} disabled={active} onClick={()=>setEditing(false)}>Cancel</button>
+          </div>
+        </form>}
+    </div>
+  </article>;
+}
+
+export default function PaidLogoLab() {
+  const [access,setAccess]=useState<Access|null>(null);
+  const [checking,setChecking]=useState(true);
+  const [accessError,setAccessError]=useState("");
+  const [brief,setBrief]=useState<LogoBrief>(blank);
+  const [publicTopic,setTopic]=useState("");
+  const [consent,setConsent]=useState(false);
+  const [result,setResult]=useState<Research|null>(null);
+  const [book,setBook]=useState<SketchBook>({});
+  const [stage,setStage]=useState<Stage|null>(null);
+  const [stopping,setStopping]=useState(false);
+  const [error,setError]=useState("");
+  const [resetting,setResetting]=useState(false);
+  const pending=useRef(false),stop=useRef(false),check=useRef<AbortController|null>(null);
+  const status=useRef<HTMLDivElement>(null),top=useRef<HTMLDivElement>(null);
+  const busy=stage!==null;
+  const study=result?.study;
+  const versions=Object.values(book);
+  const refinements=Math.max(0,2-versions.reduce((n,rows)=>n+Math.max(0,rows.length-1),0));
+  const costs=study ? [study.costUSD,...versions.flat().map(v=>v.costUSD)] : [];
+  const completedCost=costs.every(n=>Number.isFinite(n)&&n>=0) ? cost(costs.reduce((sum,n)=>sum+n,0)) : "unconfirmed";
+  const enough=!!access?.authorized && access.ready && !accessError;
+  const maximum=access ? access.studyCents+3*access.sketchCents : 0;
+  const minimum=access ? access.sketchCents : 0;
+  const funds=!!access && access.remainingCents>=(study ? minimum : maximum);
+  const canStart=enough && funds && !checking && !busy;
+  const checkAccess=useCallback(async()=>{
+    if (pending.current) return;
+    check.current?.abort();
+    const controller = new AbortController();
+    check.current = controller;
+    setChecking(true);setAccessError("");
+    try {
+      const info=await request<Access>(undefined,controller.signal);
+      if (controller.signal.aborted) return;
+      if (info.authorized && info.ready && (![info.remainingCents,info.sketchCents,info.studyCents].every(n=>Number.isSafeInteger(n)&&n>=0)
+          || !info.sketchCents || !info.studyCents)) throw new Error("The cost estimate is unavailable. Check again before starting.");
+      setAccess(info);
+      if (!info.authorized || !info.ready) setConsent(false);
+    } catch (e) {
+      if (!controller.signal.aborted) { setAccess(null);setConsent(false);setAccessError(messageFor(e)); }
+    } finally {
+      if (!controller.signal.aborted) setChecking(false);
+    }
+  },[]);
+  useEffect(()=>{
+    void checkAccess();
+    return ()=>{ check.current?.abort();stop.current=true; };
+  },[checkAccess]);
+  useEffect(()=>{
+    if (!busy && !study) return;
+    function leaving(e:BeforeUnloadEvent) { e.preventDefault();e.returnValue=true; }
+    window.addEventListener("beforeunload",leaving);
+    return ()=>window.removeEventListener("beforeunload",leaving);
+  },[busy,study]);
+
+  function focus(ref:{current:HTMLDivElement|null}) {
+    requestAnimationFrame(()=>{ref.current?.focus({preventScroll:true});ref.current?.scrollIntoView({block:"start"});});
+  }
+  function updateBudget(receipt:Cost) {
+    setAccess(previous=>previous ? {...previous,remainingCents:receipt.remainingCents} : null);
+  }
+  function report(e:unknown) {
+    if (e instanceof RequestError) {
+      if (typeof e.remainingCents==="number") updateBudget({remainingCents:e.remainingCents});
+      if ([401,403,0].includes(e.status)) {setAccess(null);setConsent(false);}
+    }
+    setError(messageFor(e));focus(status);
+  }
+  async function sketch(research:Research,index:number,feedback?:string) {
+    setStage(feedback ? {index,message:"Redrawing direction "+serial(index+1)+"…"} : stageFor(index,research.study.directions.length));
+    const receipt=await request<Sketch>({action:feedback?"refine":"draw",ticket:research.ticket,index,...(feedback?{feedback}:{})});
+    updateBudget(receipt);
+    if (!/^data:image\/(?:png|jpe?g|webp);base64,[a-z0-9+/]+=*$/i.test(receipt.image)) {
+      throw new Error("The image service returned no usable drawing. Check the remaining budget before continuing.");
+    }
+    setBook(old=>({...old,[index]:[...(old[index]??[]),receipt]}));
+    return receipt;
+  }
+  async function start(e:FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (pending.current || !consent || !canStart || study) return;
+    const topic=publicTopic.trim().replace(/\s+/g," ");
+    if (topic.length<2 || topic.length>85 || topic.split(" ").length>10 ||
+        /[@<>\r\n]|(?:https?:|www\.)|(?:\d[ ().+-]*){7}/i.test(topic)) {
+      setError("Use 2–85 characters and up to 10 public keywords. Leave out names, contact details and URLs."); focus(status); return;
+    }
+    pending.current=true;stop.current=false;
+    setError("");setStopping(false);
+    setStage({index:-1,message:"Researching the category and developing concepts…"});focus(status);
+    try {
+      const fresh=await request<Research>({action:"research",brief,publicTopic:topic});
+      updateBudget(fresh);
+      if (!fresh.ticket || !Array.isArray(fresh.study?.directions) || ![2,3].includes(fresh.study.directions.length) ||
+          !Array.isArray(fresh.study.findings) || !fresh.study.sources?.length) {
+        throw new Error("The research was incomplete. No drawings were requested.");
+      }
+      setResult(fresh);
+      let remaining=fresh.remainingCents;
+      for(let i=0;i<fresh.study.directions.length;i++){
+        if (stop.current) break;
+        if (remaining<minimum) throw new Error("There are insufficient funds for the next sketch. Earlier results remain available.");
+        remaining=(await sketch(fresh,i)).remainingCents;
+      }
+    } catch(e) { report(e);setConsent(false); }
+    finally { pending.current=false; setStage(null);setStopping(false); }
+  }
+  async function draw(index:number,feedback?:string) {
+    if (!result || pending.current || !canStart || (feedback && !refinements)) return false;
+    pending.current=true;setError("");
+    try { await sketch(result,index,feedback);return true; }
+    catch(e) { report(e);return false; }
+    finally { pending.current=false;setStage(null); }
+  }
+  function reset() {
+    if (pending.current) return;
+    setBook({});setResult(null);setConsent(false);setResetting(false);setError("");
+    void checkAccess();focus(top);
+  }
+  function field(key:Field,label:string,placeholder:string,rows=1,optional=false) {
+    const props={
+      name:key, value:brief[key], required:!optional, placeholder,
+      maxLength:key==="name"?48:key==="research"?800:320,
+      onChange:(e:{currentTarget:{value:string}})=>{
+        const value=e.currentTarget.value;setBrief(old=>({...old,[key]:value}));setConsent(false);setError("");
+      }
+    };
+    return <label className={s.field}>
+      <span>{label}{optional && <small> · optional</small>}</span>
+      {rows===1 ? <input type="text" {...props} pattern={optional?undefined:".*\\S.*"}/> : <textarea {...props} rows={rows}/>}
+    </label>;
+  }
+  const accessPanel=<div className={s.access} aria-live="polite">
+    <div className={s.row}>
+      <span className={s.label}>{checking?"Checking access…":!access?.authorized?"Admin access":enough?"Admin test enabled":"Testing unavailable"}</span>
+      {access?.authorized && Number.isFinite(access.remainingCents) && <strong>{dollars(access.remainingCents)} remaining</strong>}
+    </div>
+    {!checking && (accessError || !enough) && <p>{accessError || access?.message || "The paid test isn’t available yet."}</p>}
+    {!checking && !access?.authorized && <>
+      <p>Open the admin page in a new tab and sign in with your existing IMPRINT admin key. Return here and check access. Your brief stays on this page.</p>
+      <a className={s.primary} href="/admin" target="_blank" rel="noopener noreferrer">Sign in at /admin <span aria-hidden="true">↗</span></a>
+    </>}
+    {enough && !funds && <p>There isn’t enough left for {study?"another sketch":"a complete test"}. No further requests will be sent.</p>}
+    <div className={s.row}>
+      {enough && <span className={s.note}>{access?.model}</span>}
+      <button className={s.link} data-testid="paid-check" type="button" onClick={()=>void checkAccess()} disabled={busy||checking}>Check access</button>
+    </div>
+  </div>;
+  const progress=<div className={s.status} tabIndex={-1} ref={status}>
+    <div role="status" aria-live="polite">
+      {stage && <div className={s.activity}>
+        <p><span className={s.pulse}/>{stage.message}</p>
+        {(stage.index===-1 || study && stage.index<study.directions.length-1 && !book[stage.index]) &&
+          <button type="button" className={s.link} disabled={stopping} onClick={()=>{stop.current=true;setStopping(true);}}>
+            {stopping?"Stopping after this request…":"Stop after this request"}
+          </button>}
+      </div>}
+    </div>
+    {error && <p className={s.warn} role="alert">{error} No automatic retry was made.</p>}
+  </div>;
+
+  return <div className={s.lab} data-testid="paid-logo-lab">
+    <div className={s.wrap} tabIndex={-1} ref={top}>
+      <div className={s.top}>
+        <div className="imprint-brand-lockup"><ImprintMark decorative/><span className={s.wordmark}>IMPRINT</span></div>
+        <span className={s.label}>Lab 02 / Logo</span>
+        <a href="/logo?mode=vector" target="_blank" rel="noopener noreferrer" className={s.link}>Vector layout tool ↗</a>
+      </div>
+
+      {!study ? <div className={s.split}>
+        <div className={s.intro}>
+          <span className={s.label}>Identity System / 01</span>
+          <h1>Logo<br/><em>sketchbook</em></h1>
+          <p className={s.lead}>Start with the meaning of your name. Explore the market, compare two or three ideas and see how each takes shape in a drawing.</p>
+          <button className={s.link} data-testid="paid-example" type="button" disabled={busy}
+            onClick={()=>{setBrief(example);setTopic("independent bookbinding London");setConsent(false);setError("");}}>
+            Try Folio Press <span aria-hidden="true">↘</span>
+          </button>
+          {accessPanel}
+        </div>
+        <form className={s.form} onSubmit={start}>
+          <fieldset className={s.fields} disabled={busy}>
+            <span className={s.label}>01 / The brief</span>
+            <h2>The name & its story</h2>
+            {field("name","Brand name","Include any accents")}
+            {field("meaning","What does the name mean?","Origin, pronunciation or the story behind it",2,true)}
+            {field("business","What do you offer?","Hand-bound books in small editions",2)}
+            {field("audience","Who is it for?","Independent photographers")}
+            {field("positioning","Why choose this business?","Every copy is sewn by hand",2,true)}
+            <div className={s.rule}/>
+            <span className={s.label}>02 / Art direction</span>
+            <h2>How it should feel</h2>
+            {field("personality","Brand character","Quiet, precise, tactile")}
+            {field("use","Where will the logo appear?","An impression on a linen cover")}
+            {field("avoid","What should the artist avoid?","Common symbols, clichés or colours",2,true)}
+            {field("research","Reference notes","Useful observations, materials or cultural context",3,true)}
+            <div className={s.rule}/>
+            <span className={s.label}>03 / Market research</span>
+            <h2>What to look up</h2>
+            <label className={s.field}>Public search keywords
+              <input name="publicTopic" type="text" value={publicTopic} minLength={2} maxLength={85} required
+                placeholder="independent bookbinding London" onChange={e=>{setTopic(e.target.value);setConsent(false);setError("");}}/>
+            </label>
+            <p className={s.note}>Use up to ten public keywords about the category and market. Keep contact details, URLs and confidential material out of all fields.</p>
+            <div className={s.confirm}>
+              <div className={s.row}>
+                <strong>Paid test</strong>{enough && <strong>Up to {dollars(maximum)}</strong>}
+              </div>
+              {enough && access && <p>Research and concept development up to {dollars(access.studyCents)}, then two or three sketches up to {dollars(access.sketchCents)} each. Optional redraws cost extra.</p>}
+              <label className={s.check}>
+                <input type="checkbox" data-testid="paid-consent" checked={consent} disabled={!canStart}
+                  required onChange={e=>setConsent(e.target.checked)}/>
+                <span>I’ve reviewed the spelling and brief. Enable paid AI for this admin test only. Share the complete brief with OpenAI via OpenRouter and only the public search keywords with Exa.</span>
+              </label>
+              <p className={s.note}>Download the drawings before leaving. They remain on this page only until you reload or close it.</p>
+              <button className={s.primary} type="submit" data-testid="paid-start" disabled={!consent||!canStart}>
+                {busy?"Working…":"Start paid test"} <span aria-hidden="true">→</span>
+              </button>
+              {!enough && !checking && <button className={s.link} type="button" onClick={()=>focus(top)}>Review admin access ↑</button>}
+            </div>
+          </fieldset>
+          {progress}
+        </form>
+      </div> : <div data-testid="paid-results">
+        <div className={s.resultHead}>
+          <span className={s.label}>Research & sketches</span>
+          <h1>{brief.name}</h1>
+          <p>Download any sketches you want to keep before closing or reloading this page. Check the spelling and design before developing production artwork.</p>
+        </div>
+        {progress}
+        <div className={s.research}>
+          <div>
+            <span className={s.label}>{study.explored} ideas considered · {study.directions.length} shortlisted</span>
+            <h2>Research notes</h2>
+            {study.findings.map((finding,i)=><p key={i}>{finding}</p>)}
+            <h3>Sources</h3>
+            {study.sources.map((source,i)=>{
+              const link=safeLink(source.url);
+              return link ? <a className={s.source} key={i} href={link.href} rel="noopener noreferrer" target="_blank">
+                <span>{source.title||link.hostname}<small>{link.hostname}</small></span><span aria-hidden="true">↗</span>
+              </a> : null;
+            })}
+          </div>
+          <div>
+            {accessPanel}
+            <div className={s.summary}>
+              <div className={s.row}><span>Research</span><strong>{cost(study.costUSD)}</strong></div>
+              <div className={s.row}><span>Reported total</span><strong>{completedCost}</strong></div>
+              <p className={s.note}>This total covers returned results only. The remaining budget can also reflect incomplete requests.</p>
+            </div>
+          </div>
+        </div>
+        {study.directions.map((concept,index)=><Drawing key={index} name={brief.name} index={index}
+          concept={concept} versions={book[index]??[]} active={stage?.index===index} canPay={canStart}
+          refinements={refinements} price={minimum>0 ? dollars(minimum) : "unavailable"} draw={draw}/>)}
+        <div className={s.reset}>
+          {resetting ? <>
+            <p>Clear the research and sketches from this page? Download your files first. The brief will stay and the budget won’t reset.</p>
+            <div className={s.inline}>
+              <button type="button" className={s.secondary} onClick={reset} disabled={busy}>Clear results</button>
+              <button type="button" className={s.link} onClick={()=>setResetting(false)}>Cancel</button>
+            </div>
+          </> : <button type="button" className={s.link} disabled={busy} onClick={()=>setResetting(true)}>Return to the brief</button>}
+        </div>
+      </div>}
+    </div>
+  </div>;
+}

@@ -444,3 +444,15 @@ Phase 3 does not proceed to Phase 4 automatically. Phase 4 does not proceed to P
 4. Confirm who performs the Phase 3 visual review and Track C vector inspection.
 5. Measure actual QA costs against the $5 trial cap before commercial limits.
 6. Verify Early Club HEX values against original artwork. Leave SIDESTEP fonts and colours unspecified until recovered.
+
+## Engine 21 owner test
+
+The isolated logo test at /logo uses the authenticated IMPRINT administrator session. The reviewed test brief and public keywords are independent of customer records. An administrator grants one paid round with a checked consent box and a deliberate start. Loading the page, checking access and opening the separate vector layout tool never invoke a model. The public, customer and general sketch generation endpoints have no access to this grant.
+
+The owner trial uses a separate activation decision on each request. It requires the existing Identity System switch, the approved client runtime, the existing provider policy and the administrator's scoped grant. An explicit off on IMPRINT_ENABLE_IDENTITY_LIVE_SKETCHES or IMPRINT_ENABLE_ADMIN_LOGO_TEST stops this path. The customer image switch retains its off-by-default behaviour. This trial does not alter any Studio setting.
+
+Only the approved public keywords go to the two Exa searches through OpenRouter. The reviewed brief and evidence drive a concept round across four territories, with a separate anonymous comparison. Two or three selected ideas can be rendered as individual original PNG sketches. An admin may request up to two further interpretations of a concept per round. An image is evidence for review only. It cannot advance a production gate, approve a mark or silently replace an asset. Source spelling, visual legibility, creative quality and originality require review.
+
+The $5 trial allowance is shared across admin sessions on the client deployment. A persistent counter reserves the full planned cost before each job. Verified receipts are rounded up to cents, with uncertain attempts held at the reservation. Duplicate requests and repeat draws of a selected idea are blocked. No automatic retry, secondary image provider or vector substitute runs after a failure. The image API does not offer a per-call dollar ceiling. Reservations are application-side controls and an unexpected overrun stops further testing.
+
+Research tickets expire after two hours and are bound to the admin session. Full-resolution sketches are returned to the current page for download. Only opaque identifiers and integer accounting data are saved in the existing limits table. The trial creates no customer record, artwork storage infrastructure or schema changes. Closing the page loses undownloaded drawings.
