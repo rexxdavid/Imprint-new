@@ -15,7 +15,9 @@ import { CaseJournal } from "./CaseJournal";
 import s from "./paid-logo.module.css";
 import clientStyle from "./client-logo.module.css";
 import {ClientLogoBrief,type ClientAccess} from "./ClientLogoBrief";
-import {LogoHeader} from "./LogoIntroduction";
+import {LogoHeader,NextArrow} from "./LogoIntroduction";
+import LogoTypeTransition from "./LogoTypeTransition";
+import ClientTypography from "./ClientTypography";
 
 type Access = {
   authorized:boolean; ready:boolean; message:string; model:string;
@@ -147,7 +149,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
   choice:Choice|null; choose:(choice:Choice|null)=>void;
   draw:(index:number,feedback?:string)=>Promise<boolean>;
 }) {
-  const [chosen,setChosen]=useState<number|null>(()=>!canDraw && choice?.index===index?choice.version:null);
+  const [chosen,setChosen]=useState<number|null>(()=>choice?.index===index?choice.version:null);
   const [editing,setEditing]=useState(false);
   const [feedback,setFeedback]=useState("");
   const [failed,setFailed]=useState(false);
@@ -212,7 +214,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
       </div>
       {sketch && <div className={s.row}>
         <button type="button" data-testid="paid-choose" className={s.choose}
-          aria-pressed={selected} aria-label={"Choose "+concept.title+", version "+(version+1)}
+          disabled={record?.clientStudy&&locked} aria-pressed={selected} aria-label={"Choose "+concept.title+", version "+(version+1)}
           onClick={()=>choose(selected?null:{index,version})}>
           {selected?"✓ Selected":"Choose this logo"}
         </button>
@@ -282,6 +284,16 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const [consent,setConsent]=useState(false);
   const [result,setResult]=useState<Research|null>(null);
   const [choice,choose]=useState<Choice|null>(null);
+  const [screen,setScreen]=useState<"logos"|"transition"|"type">("logos");
+  const [selecting,setSelecting]=useState(false);
+  function showTypography() {
+    window.scrollTo(0,0);
+    setScreen(window.matchMedia("(prefers-reduced-motion: reduce)").matches?"type":"transition");
+  }
+  function returnToLogos(){
+    setScreen("logos");
+    focus(top);
+  }
   const [book,setBook]=useState<SketchBook>({});
   const [stage,setStage]=useState<Stage|null>(null);
   const [stopping,setStopping]=useState(false);
@@ -481,10 +493,22 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     void archive.change({book:next},"Pairing crop changed",
       "Logo "+(index+1)+" · v"+(version+1)+" · "+JSON.stringify({previous,crop}));
   }
-  function select(next:Choice|null){
-    choose(next);
-    void archive.change({choice:next},next?"Logo selected":"Selection cleared",
-      next?study!.directions[next.index].title+" · v"+(next.version+1):"");
+  async function select(next:Choice|null){
+    if(client && (busy||selecting||archive.saving||archive.failure||!archive.record))return;
+    const detail=next?study!.directions[next.index].title+" · v"+(next.version+1):"";
+    if(!client){
+      choose(next);
+      void archive.change({choice:next},next?"Logo selected":"Selection cleared",detail);
+      return;
+    }
+    setSelecting(true);
+    try {
+      // The study owns the choice. Do not advance on an interrupted or conflicting save.
+      const saved=await archive.change({choice:next},next?"Logo selected":"Selection cleared",detail);
+      choose(next);
+      if(!saved){focus(status);return;}
+      if(next)showTypography();
+    } finally {setSelecting(false);}
   }
   function field(key:Field,label:string,placeholder:string,rows=1,optional=false) {
     const props={
@@ -543,6 +567,15 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     {error && <p className={s.warn} role="alert">{error} No automatic retry was made.</p>}
   </div>;
 
+  if(client && screen!=="logos" && choice && archive.record && study){
+    return <div className={clientStyle.page} data-testid="client-logo">
+      <LogoHeader back={returnToLogos} toLogos disabled={archive.saving}/>
+      {screen==="transition"
+        ?<LogoTypeTransition name={brief.name} onComplete={()=>setScreen("type")}/>
+        :<ClientTypography record={archive.record} choice={choice} change={archive.change}
+          saving={archive.saving} failure={archive.failure} />}
+    </div>;
+  }
   if(client&&!study)return <div className={clientStyle.page} ref={top} tabIndex={-1} data-testid="client-logo">
     <LogoHeader back={back} disabled={busy||archive.saving}/>
     {researching?progress:<ClientLogoBrief client={client} brief={brief} setBrief={setBrief} topic={publicTopic} setTopic={setTopic}
@@ -673,6 +706,9 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
             <button type="button" data-testid="paid-save-study" className={s.link}
               onClick={()=>saveResearch(brief.name,study,choice)}>Download stories and research ↓</button>
           </div>
+          {client&&choice&&archive.record&&!archive.failure&&<button type="button" className={s.primary}
+            disabled={busy||selecting||archive.saving||packing} data-testid="continue-typography"
+            onClick={showTypography}>Continue to typography <NextArrow/></button>}
           {(client||access?.authorized) && archive.record && <div className={s.archiveBar}>
             <div>
               {archive.failure ? <strong>Save interrupted</strong> : archive.saving ? "Saving…" :
@@ -688,8 +724,8 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
         {!hasTrio && <p role="alert" className={s.warn}>{result?.message || "A full set of three logos was unavailable. No image requests were sent."}</p>}
         {hasTrio && <section className={s.gallery} aria-label="Compare three logos">
           {study.directions.map((concept,index)=><Drawing key={index} name={brief.name} index={index}
-            concept={concept} versions={book[index]??[]} active={stage?.index===index} canPay={canStart&&canDraw}
-            frame={frame} record={client||access?.authorized?archive.record:null} change={archive.change} locked={busy||!!archive.failure}
+            concept={concept} versions={book[index]??[]} active={stage?.index===index} canPay={canStart&&canDraw&&(!client||(!archive.saving&&!selecting))}
+            frame={frame} record={client||access?.authorized?archive.record:null} change={archive.change} locked={busy||!!archive.failure||!!client&&(archive.saving||selecting||packing)}
             choice={choice} choose={select} canDraw={canDraw} queued={!!stage && stage.index<index && !book[stage.index]}
             refinements={refinements} price={client?"":minimum>0 ? dollars(minimum) : "unavailable"} draw={draw}/>)}
         </section>}

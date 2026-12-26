@@ -8,26 +8,6 @@ on:
 permissions:
   contents: read
 jobs:
-  type-specimens:
-    runs-on: ubuntu-latest
-    timeout-minutes: 4
-    steps:
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22'
-      - name: Resolve open font versions and verify necessary styles
-        run: |
-          mkdir specimens && cd specimens
-          npm init -y >/dev/null
-          npm install --ignore-scripts --no-fund --no-audit --save-exact @fontsource/figtree @fontsource/instrument-sans @fontsource/libre-franklin @fontsource/nunito-sans @fontsource/playfair-display @fontsource/source-sans-3
-          node <<'JS'
-          const lock=require('./package-lock.json');
-          const fs=require('fs');
-          for(const [k,v] of Object.entries(lock.packages)){
-            if(!k) continue;
-            console.log('Font package '+JSON.stringify([k,v,fs.existsSync(k+'/LICENSE'), fs.readdirSync(k).filter(x=>/^([478]00|latin-ext-[478]00)\.css$/.test(x))]));
-          }
-          JS
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -82,7 +62,7 @@ jobs:
       - name: Review responsive naming, logo and shared research layouts
         if: always()
         run: |
-          for img in /tmp/client-logo-{winner,naming,brief,research,intro}-*.jpg; do
+          for img in /tmp/client-logo-{winner,naming,brief,research,intro,typography,type-animation}-*.jpg; do
             if [ -f "$img" ]; then echo "Capture $img"; base64 -w 1800 "$img"; echo 'Capture complete'; fi
           done
   postgres-migration:

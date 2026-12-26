@@ -4,10 +4,10 @@ import { useId, useState, type ReactNode } from "react";
 import { ImprintMark } from "../ImprintMark";
 import s from "./client-logo.module.css";
 
-export function LogoHeader({back,disabled=false}:{back?:()=>void;disabled?:boolean}){
+export function LogoHeader({back,disabled=false,toLogos=false}:{back?:()=>void;disabled?:boolean;toLogos?:boolean}){
   return <div className={s.head}>
     <div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>
-    {back?<button type="button" onClick={back} disabled={disabled}>Back <span aria-hidden="true">↖</span></button>:
+    {back?<button type="button" onClick={back} disabled={disabled} data-testid={toLogos?"type-back":undefined}>{toLogos?"Back to logos":"Back"} <span aria-hidden="true">↖</span></button>:
       <a href="/" aria-disabled={disabled} onClick={e=>{if(disabled)e.preventDefault()}}>Brand discovery <span aria-hidden="true">↗</span></a>}
   </div>;
 }

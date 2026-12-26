@@ -39,7 +39,7 @@ async function exercise(browser,width){
     assert.ok(Math.abs((await header.boundingBox()).y)<2,"Header moved at "+width+"px");
     await tab.evaluate(()=>scrollTo(0,0));
   };
-  let signedIn=false,images=[],unlocks=0;
+  let signedIn=false,images=[],unlocks=0,holdSave;
   page.on("pageerror",e=>errors.push(e.message));
   const capture=async stage=>{
     await page.evaluate(()=>document.fonts.ready.then(()=>true));
@@ -59,6 +59,7 @@ async function exercise(browser,width){
       }
       if(signedIn&&req.url()===api+"?archive=unlock"&&req.method()==="GET"){
         unlocks++;
+        if(holdSave)await holdSave;
         return route.fulfill({json:{archiveScope,key}});
       }
       if(signedIn&&req.url()===api&&req.method()==="POST"){
@@ -201,7 +202,66 @@ async function exercise(browser,width){
       assert.ok((await find("direction").nth(i).innerText()).includes(d.title));
       assert.equal(await find("sketch").nth(i).getAttribute("src"),images[i]);
     }
-    await find("choose").nth(1).click();
+    const transition=page.getByTestId("logo-to-type");
+    const typography=page.getByTestId("client-typography");
+    const pairs=page.getByTestId("type-choice");
+    const selected=page.getByTestId("type-selected");
+    const continueType=page.getByTestId("continue-typography");
+    const reduced=width===320||width===828;
+    await page.emulateMedia({reducedMotion:reduced?"reduce":"no-preference"});
+    // Watch for even a short-lived transition in reduced-motion mode.
+    const observed=await page.evaluateHandle(()=>{
+      let seen=false;
+      const selector='[data-testid="logo-to-type"]';
+      const observer=new MutationObserver(records=>{
+        for(const record of records)for(const node of record.addedNodes)
+          if(node instanceof Element&&(node.matches(selector)||node.querySelector(selector)))seen=true;
+      });
+      observer.observe(document.body,{childList:true,subtree:true});
+      return ()=>{observer.disconnect();return seen;};
+    });
+    // Every encrypted save needs its own unlock before the IndexedDB write.
+    // A click alone must not send the client to the next stage.
+    let releaseSave;
+    holdSave=new Promise(resolve=>{releaseSave=resolve});
+    try{
+      await Promise.all([
+        page.waitForRequest(r=>r.method()==="GET"&&r.url()===api+"?archive=unlock"),
+        find("choose").nth(1).click(),
+      ]);
+      assert.equal(await transition.count(),0);
+      assert.equal(await typography.count(),0);
+      assert.equal(await find("sketch").count(),3);
+    }finally{releaseSave();holdSave=undefined;}
+    if(!reduced){
+      await transition.waitFor();
+      if(process.env.LOGO_SCREENSHOTS)await page.screenshot({
+        path:"/tmp/client-logo-type-animation-"+width+".jpg",type:"jpeg",quality:80,animations:"allow",
+      });
+    }
+    await typography.waitFor();
+    assert.equal(await observed.evaluate(check=>check()),!reduced);
+    await observed.dispose();
+    assert.equal(await transition.isVisible(),false);
+    await pairs.nth(1).waitFor();
+    assert.equal(await pairs.count(),3);
+    await page.waitForFunction(()=>document.querySelectorAll('[data-testid="type-choice"]:enabled').length===3);
+    assert.equal(await typography.getByText("Drawn taut · v1",{exact:true}).count(),1);
+    assert.equal(await typography.locator("img").getAttribute("src"),images[1]);
+    const faces=await page.evaluate(()=>Array.from(document.fonts).filter(f=>f.status==="loaded").map(f=>f.family.replace(/['"]/g,"")));
+    for(const family of ["Nunito Sans","Figtree","Instrument Sans","Playfair Display","Libre Franklin","Source Sans 3"])
+      assert.ok(faces.includes(family),"Missing font "+family+" in "+faces.join(", "));
+    assert.equal(await selected.isVisible(),false);
+    await pairs.nth(1).click();
+    await selected.waitFor();
+    const confirmation=(await selected.innerText()).trim();
+    assert.ok(confirmation.length>0);
+    await capture("typography");
+    await page.getByTestId("type-back").click();
+    await find("sketch").nth(2).waitFor();
+    assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
+    assert.equal(await typography.isVisible(),false);
+    assert.equal(calls.length,4);
     await find("saved").first().waitFor();
     await capture("results");
     const [file]=await Promise.all([page.waitForEvent("download"),find("case-zip").first().click()]);
@@ -217,10 +277,16 @@ async function exercise(browser,width){
     assert.ok(unlocks>before);
     assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
     assert.equal(await find("sketch").count(),3);
+    assert.equal(await typography.isVisible(),false);
+    await continueType.click();
+    await typography.waitFor();
+    await selected.waitFor();
+    assert.equal((await selected.innerText()).trim(),confirmation);
+    assert.equal(new URL(page.url()).pathname,"/logo");
     assert.equal(calls.length,4);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
-    console.log("Client logo journey passed at",width,"px including signed-out entry, three sketches, export and recovery.");
+    console.log("Client logo journey passed at",width,"px including signed-out entry, three sketches, typography, export and recovery.");
   }finally{await page.close();}
 }
 
