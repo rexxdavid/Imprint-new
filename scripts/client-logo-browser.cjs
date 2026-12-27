@@ -3,6 +3,7 @@
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright");
 const assert=require("node:assert/strict");
 const {readFileSync}=require("node:fs");
+const {createHash}=require("node:crypto");
 const origin="http://127.0.0.1:3037";
 const api=origin+"/api/identity/logo/client";
 const archiveScope="c1".repeat(32), key="a2".repeat(32);
@@ -18,22 +19,31 @@ const project={
     avoid:"Stock book symbols.",research:"Consider the way a sheet bends around the spine.",
     preference:"open",format:"open"},
 };
-const study={sources:[{title:"Bookbinding",url:"https://example.org/binding"}],
+function logoStudy(width) {
+  // Keep a full name for the test that traces the two initials locally.
+  // All the other second directions are true standalone monograms.
+  const trace=width===828;
+  return {references:[{source:1,digest:"a".repeat(64),observation:"A slim spine leaves little room for ornament.",
+    avoid:"Do not borrow the reference's folded bird."}],sources:[{title:"Bookbinding",url:"https://example.org/binding"}],
   findings:["A folded page forms the spine."],explored:3,costUSD:0.06,
   directions:[
     ["Turned corner","The first fold becomes the top of the F.","Lift the top corner of the F."],
-    ["Drawn taut","A stitch pulls the two initials together.","Join the F and P with a single loop."],
+    ["Drawn taut",trace?"A stitch tensions the name along its baseline.":"A stitch pulls the two initials together.",
+      trace?"Pull the complete name onto a taut line.":"Join the F and P with a single loop."],
     ["Between leaves","The space between pages opens up the type.","Give the letters a wider gap."],
   ].map(([title,idea,construction],index)=>({title,idea,construction,source:1,
-    strategy:{form:["typographic-symbol","monogram","wordmark"][index],
+    strategy:{form:["typographic-symbol",trace?"wordmark":"monogram","wordmark"][index],
+      presentation:index===2 || (index===1 && trace)?"name":"symbol",insight:"Keep the binding edge visible on a narrow spine.",
       technique:index===2?"negative-space":"direct",basis:project.designEvidence[0],feature:construction,
       why:"The signature stays legible along a narrow spine."},
     rationale:"The lettering echoes a hand-bound edition.",
     process:{source:"Sketch a folded sheet.",extraction:"Trace its edge.",application:construction}}))};
+}
 
 // The study ZIP uses stored entries. Check the actual current choices rather
 // than matching strings in an older event, a sketch or the case narrative.
-function exportedStudy(zip){
+function exportedFiles(zip){
+  const files=new Map();
   let offset=0;
   while(offset+30<=zip.length&&zip.readUInt32LE(offset)===0x04034b50){
     assert.equal(zip.readUInt16LE(offset+8),0);
@@ -41,14 +51,17 @@ function exportedStudy(zip){
     const data=offset+30+nameLength+zip.readUInt16LE(offset+28);
     const end=data+size;
     assert.ok(end<=zip.length);
-    if(zip.toString("utf8",offset+30,offset+30+nameLength)==="process.json")
-      return JSON.parse(zip.toString("utf8",data,end));
+    const name=zip.toString("utf8",offset+30,offset+30+nameLength);
+    assert.ok(!files.has(name),"Repeated archive path "+name);
+    files.set(name,zip.subarray(data,end));
     offset=end;
   }
-  assert.fail("Missing process.json in the case study");
+  assert.ok(files.has("process.json"));
+  return files;
 }
 
 async function exercise(browser,width){
+  const study=logoStudy(width);
   const page=await browser.newPage({viewport:{width,height:width===828?737:width===320?640:width===390?844:900},serviceWorkers:"block"});
   page.setDefaultTimeout(15000);
   const reduced=width===320||width===828;
@@ -154,8 +167,19 @@ async function exercise(browser,width){
           await held;
           return route.fulfill({json:{ticket:"fixture-ticket",study}});
         }
-        if(request.action==="draw"&&images[request.index])
-          return route.fulfill({json:{model:"fixture",image:images[request.index],costUSD:.05}});
+        const art=images[request.index];
+        if(request.action==="draw"&&art){
+          assert.equal(request.ticket,"fixture-ticket");
+          return route.fulfill({json:{rough:art.rough,chosen:"left",observation:"The left outline holds its shape at small sizes.",
+            revision:"Enlarge the white gap at the join.",costUSD:.05,continuation:"fixture-continuation-"+request.index}});
+        }
+        if(request.action==="develop"&&art){
+          assert.equal(request.ticket,"fixture-continuation-"+request.index);
+          const rework=request.index===0;
+          return route.fulfill({json:{model:"fixture",image:art.master,costUSD:.06,verdict:rework?"rework":"ready",
+            fidelity:"pass",creative:rework?"rework":"pass",critique:rework?"This fold could identify any printer.":"The ink holds together at spine size.",
+            feature:"The fold has a clean, open edge."}});
+        }
       }
       if(url.origin===origin&&req.method()==="GET"&&!/^\/(?:api|admin)(?:\/|$)/.test(url.pathname))
         return route.continue();
@@ -189,17 +213,28 @@ async function exercise(browser,width){
       await naming.getByTestId("naming-language").waitFor();
       assert.equal(await naming.getByTestId("naming-start").isEnabled(),false);
     }finally{await naming.close();}
-    images=await page.evaluate(({titles,square})=>titles.map((title,i)=>{
-      const c=document.createElement("canvas");c.width=720;c.height=square?720:540;
+    // Supply two alternative roughs and a separately rendered ink mark.
+    // No precomposed annotations or assets from a real client are used.
+    images=await page.evaluate(directions=>directions.map(({strategy},i)=>{
+      const c=document.createElement("canvas");c.width=c.height=1024;
       const ctx=c.getContext("2d");
-      ctx.fillStyle="#f8f6ed";ctx.fillRect(0,0,c.width,c.height);
-      ctx.textAlign="center";ctx.fillStyle="#24271d";
-      ctx.font="20px sans-serif";ctx.fillText("0"+(i+1)+"  /  "+title,360,116);
-      ctx.font=["bold 84px serif","italic 86px Georgia","63px sans-serif"][i];
-      ctx.fillText(i===2?"F O L I O   P R E S S":"Folio Press",360,square?426:286,618);
-      ctx.font="16px sans-serif";ctx.fillText("SYNTHETIC BROWSER FIXTURE",360,square?640:452);
-      return c.toDataURL();
-    }),{titles:study.directions.map(d=>d.title),square:width===828||width===1360});
+      const white=()=>{ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);};
+      const text=i===0?"F":strategy.presentation==="symbol"?"FP":i===2?"F O L I O  P R E S S":"Folio Press";
+      function print(x,font,colour,maxWidth){
+        ctx.fillStyle=colour;ctx.textAlign="center";ctx.textBaseline="middle";
+        ctx.font=font;ctx.fillText(text,x,512,maxWidth);
+      }
+      white();
+      const size=strategy.presentation==="symbol"?244:76;
+      print(256,"italic "+size+"px Georgia","#555",440);
+      print(768,"bold "+size+"px sans-serif","#777",433);
+      const rough=c.toDataURL("image/png");
+      white();
+      const font=i===0?"bold 594px serif":i===2?"bold 90px sans-serif":
+        strategy.presentation==="symbol"?"italic 430px Georgia":"italic 140px Georgia";
+      print(512,font,"#101010",888);
+      return {rough,master:c.toDataURL("image/png")};
+    }),study.directions);
     signedIn=true;
     const scope={subcategory:"Bookbinding",businessModel:"Bespoke",market:"London",job:"Bind one edition",price:"",
       balance:"balanced",audience:"Publishers",channels:"Direct",character:"Thoughtful",marksRequired:false,avoid:""};
@@ -289,30 +324,55 @@ async function exercise(browser,width){
     await find("sketch").nth(2).waitFor();
     assert.equal(await page.getByTestId("logo-research").count(),0);
     await find("saved").first().waitFor();
-    assert.deepEqual(calls.map(c=>c.action),["research","draw","draw","draw"]);
+    assert.deepEqual(calls.map(c=>c.action),["research","draw","develop","draw","develop","draw","develop"]);
+    assert.equal(calls[0].visualConsent,true);
     assert.equal(calls[0].sourceRevision,project.sourceRevision);
     assert.equal(calls[0].brief.name,project.brief.name);
     assert.equal(calls[0].brief.use,placement);
     assert.equal(calls[0].brief.secondary,companion);
     assert.deepEqual(calls[0].designEvidence,project.designEvidence);
     assert.equal(calls[0].publicTopic,project.publicTopic);
-    assert.deepEqual(calls.slice(1).map(c=>c.index),[0,1,2]);
-    assert.ok(calls.slice(1).every(c=>c.ticket==="fixture-ticket"));
+    assert.deepEqual(calls.slice(1).map(c=>c.index),[0,0,1,1,2,2]);
+    assert.ok(calls.slice(1).every(c=>c.ticket===(c.action==="draw"?"fixture-ticket":"fixture-continuation-"+c.index)));
     for(const c of calls){
       assert.equal(c.confirmed,true);
       for(const field of ["enableForTest","project","sessionId","archiveScope","key","styleEvidence"])assert.ok(!(field in c),field);
     }
     for(const id of ["direction","sketch","choose"])assert.equal(await find(id).count(),3);
+    const sheets=[];
     for(const [i,d] of study.directions.entries()){
       assert.ok((await find("direction").nth(i).innerText()).includes(d.title));
-      assert.equal(await find("sketch").nth(i).getAttribute("src"),images[i]);
+      const sheet=await find("sketch").nth(i).evaluate(async image=>{
+        await image.decode();
+        return {src:image.src,width:image.naturalWidth,height:image.naturalHeight};
+      });
+      assert.deepEqual([sheet.width,sheet.height],[1536,1536]);
+      assert.ok(sheet.src.startsWith("data:image/png;base64,")&&sheet.src!==images[i].master&&sheet.src!==images[i].rough);
+      sheets.push(sheet.src);
     }
+    const evidence=page.getByTestId("visual-evidence").first();
+    const researchPanel=page.getByText("Research and sources",{exact:true}).first();
+    const collapsed=!await evidence.isVisible();
+    if(collapsed)await researchPanel.click();
+    await evidence.waitFor();
+    assert.ok((await page.locator("body").innerText()).includes(study.references[0].observation));
+    if(collapsed)await researchPanel.click();
+    const rework=page.getByTestId("critique-rework");
+    await find("choose").first().click();
+    await rework.first().waitFor();
     await page.getByRole("button",{name:"Hide stories",exact:true}).click();
     assert.equal(await find("story").count(),0);
     await page.getByRole("button",{name:"64 px reverse",exact:true}).click();
+    const proofs=page.getByRole("img",{name:/reduced to 64 pixels/});
+    await proofs.nth(2).waitFor();
+    assert.equal(await proofs.count(),3);
+    assert.ok(await proofs.evaluateAll(canvases=>canvases.every(c=>{
+      const rgba=c.getContext("2d").getImageData(0,0,64,64).data;
+      return c.width===64 && c.height===64 && rgba.some((v,i)=>i%4===0&&v<145);
+    })));
     await page.getByRole("button",{name:"As drawn",exact:true}).click();
     await page.getByRole("button",{name:"Show stories",exact:true}).click();
-    assert.ok((await find("direction").nth(1).innerText()).toLowerCase().includes("monogram"));
+    assert.ok((await find("direction").nth(1).innerText()).toLowerCase().includes(width===828?"wordmark":"monogram"));
     assert.equal(await find("mark").count(),0);
     assert.equal(await page.getByTestId("client-mark").count(),0);
     const transition=page.getByTestId("logo-to-type");
@@ -328,7 +388,13 @@ async function exercise(browser,width){
     assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
     assert.equal(await transition.count(),0);
     assert.equal(unlocks,beforePreview);
+    assert.equal(await rework.first().isVisible(),false);
     await capture("wordmarks");
+    const [sheetFile]=await Promise.all([
+      page.waitForEvent("download"),find("download").nth(1).click(),
+    ]);
+    assert.equal(sheetFile.suggestedFilename(),"Folio-Press-sketch-02-v1.png");
+    assert.ok(readFileSync(await sheetFile.path()).equals(Buffer.from(sheets[1].split(",")[1],"base64")));
     let releaseSave;
     holdSave=new Promise(resolve=>{releaseSave=resolve});
     try{
@@ -368,7 +434,7 @@ async function exercise(browser,width){
       await page.getByTestId("mark-check").check();
       await accept.click();
       await page.getByTestId("mark-saved").waitFor();
-      assert.equal(calls.length,4);
+      assert.equal(calls.length,7);
       await page.getByTestId("mark-to-type").click();
     }
     if(!reduced){
@@ -390,7 +456,7 @@ async function exercise(browser,width){
     assert.equal(await pairs.count(),3);
     await page.waitForFunction(()=>document.querySelectorAll('[data-testid="type-choice"]:enabled').length===3);
     assert.equal(await typography.getByText("Drawn taut · v1",{exact:true}).count(),1);
-    assert.equal(await typography.locator("img").getAttribute("src"),images[1]);
+    assert.ok(await typography.locator("img").getAttribute("src")===sheets[1],"Typography lost the selected sheet.");
     const catalogue=["Atkinson Hyperlegible","Bricolage Grotesque","DM Sans","Figtree","Fraunces",
       "IBM Plex Sans","IBM Plex Serif","Instrument Sans","Inter","Karla","Libre Franklin","Literata",
       "Lora","Manrope","Merriweather","Newsreader","Noto Sans","Noto Serif","Nunito Sans","Outfit",
@@ -458,14 +524,38 @@ async function exercise(browser,width){
     await find("sketch").nth(2).waitFor();
     assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
     assert.equal(await typography.isVisible(),false);
-    assert.equal(calls.length,4);
+    assert.equal(calls.length,7);
     await find("saved").first().waitFor();
     await capture("results");
     const [file]=await Promise.all([page.waitForEvent("download"),find("case-zip").first().click()]);
     const zip=readFileSync(await file.path());
     assert.ok(zip.includes("process.json")&&zip.includes(placement));
-    const saved=exportedStudy(zip);
-    assert.deepEqual(saved.study.directions.map(d=>d.strategy.form),["typographic-symbol","monogram","wordmark"]);
+    const files=exportedFiles(zip);
+    const saved=JSON.parse(files.get("process.json").toString("utf8"));
+    assert.ok(!files.get("process.json").includes("data:image/"),"Study manifest must link to original files.");
+    assert.ok(!zip.includes("fixture-continuation-"));
+    assert.deepEqual(saved.study.references,study.references);
+    assert.deepEqual(saved.study.directions.map(d=>d.strategy.form),["typographic-symbol",width===828?"wordmark":"monogram","wordmark"]);
+    assert.deepEqual(saved.study.directions.map(d=>d.strategy.presentation),["symbol",width===828?"name":"symbol","name"]);
+    assert.deepEqual(Object.keys(saved.drafts??{}),[]);
+    function checkAsset(meta,path,src){
+      assert.equal(meta.original,path);
+      const data=files.get(path);
+      assert.ok(data&&data.equals(Buffer.from(src.split(",")[1],"base64")),path+" must preserve the exact image.");
+      assert.equal(meta.sha256,createHash("sha256").update(data).digest("hex"));
+    }
+    for(let i=0;i<3;i++){
+      const sketch=saved.book[i][0],dev=sketch.development;
+      assert.equal(dev.chosen,"left");
+      assert.equal(dev.verdict,i===0?"rework":"ready");
+      assert.match(dev.revision,/white gap/);
+      assert.ok(dev.feature&&dev.critique&&dev.observation&&dev.reviewedAt);
+      assert.ok(sketch.crop.y>=744&&sketch.crop.y+sketch.crop.height<=1300,"Crop contains non-artwork");
+      const stem="logo-"+(i+1)+"-v1";
+      checkAsset(sketch,"sketches/"+stem+".png",sheets[i]);
+      checkAsset(dev.rough,"development/"+stem+"-roughs.png",images[i].rough);
+      checkAsset(dev.master,"development/"+stem+"-ink.png",images[i].master);
+    }
     assert.ok(zip.includes("Why this form"));
     assert.deepEqual(saved.choice,{index:1,version:0});
     for(const preference of [saved.typography,saved.palette,saved.review])
@@ -473,6 +563,9 @@ async function exercise(browser,width){
     if(companion!=="none"){
       assert.deepEqual(Object.keys(saved.marks),["1"]);
       assert.equal(saved.core.index,1);
+      const proof=saved.book[1][0].proofs.find(p=>p.markVersion===saved.core.mark+1);
+      assert.equal(proof.file,"proofs/logo-2-v1-mark-"+(saved.core.mark+1)+".png");
+      assert.equal(proof.sha256,createHash("sha256").update(files.get(proof.file)).digest("hex"));
       const mark=saved.marks[1][saved.core.mark];
       assert.equal(mark.kind,companion);
       if(companion==="symbol"){
@@ -490,7 +583,7 @@ async function exercise(browser,width){
       }
       assert.ok(zip.includes("core/mark/colour.svg")&&zip.includes("core/mark/colour.png")&&zip.includes("core/mark/colour.pdf"));
     }
-    assert.equal(saved.typography.optics.sampled,width===828||width===1360,"Only the square sheet has a suitable logo crop.");
+    assert.equal(saved.typography.optics.sampled,true,"Use the actual ink crop at every screen width.");
     assert.equal(saved.palette.typeAt,saved.typography.at);
     assert.equal(saved.review.typeAt,saved.typography.at);
     assert.equal(saved.review.paletteAt,saved.palette.at);
@@ -505,6 +598,7 @@ async function exercise(browser,width){
     assert.equal(await appearances("transition-logo"),0);
     await find("sketch").nth(2).waitFor();
     assert.ok(unlocks>before);
+    for(let i=0;i<3;i++)assert.ok(await find("sketch").nth(i).getAttribute("src")===sheets[i],"Recovered a different sheet.");
     assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
     assert.equal(await find("sketch").count(),3);
     assert.equal(await typography.isVisible(),false);
@@ -549,11 +643,11 @@ async function exercise(browser,width){
       assert.equal(await confirmed.count(),0,"Stale review was restored");
     }
     assert.equal(new URL(page.url()).pathname,"/logo");
-    assert.equal(calls.length,4);
+    assert.equal(calls.length,7);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
     assert.equal(symbolCalls.length,companion==="symbol"?1:0);
-    console.log("Client logo journey passed at",width,"px including signed-out entry, three sketches, typography, colour, identity review, export and recovery.");
+    console.log("Client logo journey passed at",width,"px including signed-out entry, visual research, three rough and ink studies, independent critique, typography, colour, identity review, export and recovery.");
   }finally{await page.close();}
 }
 

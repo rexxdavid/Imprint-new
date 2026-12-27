@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import test, {type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import { isLogoTrio, LOGO_RESEARCH_CENTS, researchLogo, researchSymbols, secondaryBrief, StudyError } from "../src/lib/identity-engine/logo-research";
@@ -125,7 +126,8 @@ function setup(t:TestContext,fault?:Fault) {
   t.mock.method(globalThis,"fetch",async (url:string,init:RequestInit)=>{
     const body=String(init.body);
     const wire=JSON.parse(body);
-    const data=JSON.parse(wire.messages[1].content);
+    const content=wire.messages[1].content;
+    const data=JSON.parse(Array.isArray(content)?content[0].text:content);
     calls.push({url:String(url),data,body});
     const base={model,provider:"OpenAI"};
     const usage={prompt_tokens:500,completion_tokens:150,cost:0.009};
@@ -141,12 +143,16 @@ function setup(t:TestContext,fault?:Fault) {
         web_search_requests:1,tool_calls_requested:1}},choices:[{finish_reason:"stop",message}]},fault==="slow");
     }
     if(fault==="denied")return new Response("private diagnostics "+key,{status:402});
+    if(Array.isArray(content)){
+      const references=[1,2].map(source=>({source,observation:"A narrow band crosses the lower edge of the pack.",avoid:"Explore open edges instead of banding."}));
+      return reply({...base,usage,choices:[{finish_reason:"stop",message:{content:JSON.stringify({references})}}]},false);
+    }
     const companion=["marks","bad-marks","duplicate-mark","off-brief"].includes(fault??"");
     const {secondary,initials}=data.brand;
     const planned=concepts.map((c,i)=>({...c,
       ...(data.plan?{strategy:{
         form:["typographic-symbol","pictorial","wordmark"][i],technique:i===0?"negative-space":"direct",basis:i+1,
-        feature:c.notes.origin,why:"A recognisable signature on the sleeve at first contact."
+        feature:c.notes.origin,...(data.references?{insight:"Break the edge instead of using the band."}:{}),why:"A recognisable signature on the sleeve at first contact."
       }}:{}),
       process:fault==="legacy-plan"?undefined:{...c.process,extra:"private@example.org"},
       notes:fault==="optional-proof"?{...c.notes,test:undefined}:c.notes}));
@@ -490,4 +496,28 @@ test("unsafe private strategy evidence stops before a search",async t=>{
   const calls=setup(t);
   await assert.rejects(researchLogo(brief,topic,"adaptive",["Reach us at private@example.org"]),/not_shareable/);
   assert.equal(calls.length,0);
+});
+
+test("visual planning reads pixels before design and cannot turn a service quotation into a design reference",async t=>{
+  const calls=setup(t);
+  const images=await Promise.all([1,2].map(async source=>({source,digest:String(source).repeat(64),
+    image:"data:image/jpeg;base64,"+(await sharp({create:{width:240,height:140,channels:3,background:source===1?"#444":"#ddd"}}).jpeg().toBuffer()).toString("base64")})));
+  const study=await researchLogo(brief,topic,"visual",["A reviewed fact"],async()=>images);
+  assert.equal(calls.length,4);
+  const parts=JSON.parse(calls[2].body).messages[1].content;
+  assert.deepEqual(parts.slice(1).map((p:{image_url:{url:string}})=>p.image_url.url),images.map(x=>x.image));
+  assert.doesNotMatch(calls[2].body,/morning service|A reviewed fact/);
+  assert.doesNotMatch(calls[3].body,/data:image|morning service|complete approved name readable/);
+  assert.match(calls[3].body,/narrow band/);
+  assert.equal(study.references?.length,2);
+  assert.equal(study.costUSD,.052);
+  assert.deepEqual(study.directions.map(d=>d.strategy?.presentation),["symbol","symbol","name"]);
+  assert.ok(study.directions.every(d=>d.strategy?.insight));
+  assert.ok(!JSON.stringify(study).includes("data:image"));
+});
+test("unusable public pages stop before concept or image charges",async t=>{
+  const calls=setup(t);
+  await assert.rejects(researchLogo(brief,topic,"visual",[],async()=>[]),(error:StudyError)=>
+    error.message==="logo_visual_evidence_missing" && Math.abs(error.verifiedCostUSD!-.018)<.000001);
+  assert.equal(calls.length,2);
 });
