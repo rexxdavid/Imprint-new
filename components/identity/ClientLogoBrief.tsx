@@ -80,13 +80,13 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
           <input required maxLength={24} data-testid="paid-initials" value={brief.initials??""}
             onChange={e=>update({initials:e.target.value.normalize("NFC")})}/>
         </label>}
-        {brief.secondary&&brief.secondary!=="none"&&<p className={s.hint}>You can download the mark separately from your full logo.</p>}
+        {brief.secondary&&brief.secondary!=="none"&&<p className={s.hint}>Choose from three wordmarks first. We’ll develop a separate, downloadable {brief.secondary==="monogram"?"monogram":"icon"} from the lettering you choose.</p>}
         {ready?<><label className={s.consent}>
           <input data-testid="paid-consent" type="checkbox" required checked={consent} disabled={!canStart} onChange={e=>confirm(e.target.checked)}/>
           <span>I’ve reviewed the brief. I agree to share it with OpenAI via OpenRouter for research, public search terms with Exa and drawing instructions with OpenAI.</span>
         </label>
         <button type="submit" data-testid="paid-start" className={s.primary} disabled={!canStart||!consent}>
-          {busy?"Creating your logos…":"Generate 3 logos"} <NextArrow/>
+          {busy?"Creating your logos…":brief.secondary&&brief.secondary!=="none"?"Generate 3 wordmarks":"Generate 3 logos"} <NextArrow/>
         </button></>:<p role="status">{client.message||"Generation is unavailable right now. You can still review this brief."}</p>}
         {(!ready||warning)&&<button type="button" className={s.minor} onClick={reload}>Reload brief</button>}
       </fieldset>

@@ -1,4 +1,5 @@
 import type { LogoBrief, LogoProject, SketchConcept, SecondaryMark } from "./logo-contract";
+import type { PaletteStudy } from "./palette-study";
 import { markSvg, markPng, markPdf, parseMarkArt } from "./mark-art";
 import type {LogoCrop} from "./logo-crop";
 import {renderProof} from "./logo-proof";
@@ -10,38 +11,57 @@ export type Study = {
 };
 export type Choice = {index:number;version:number};
 // An exploratory pairing for one sketch, separate from production approvals.
-export type TypePreference = {logo:Choice; display:string; weight:number; body:string; at:string; rationale:string};
+export type TypePreference = {
+  logo:Choice; display:string; weight:number; body:string; bodyWeight?:number; at:string; rationale:string;
+  optics?:{ink:number; aspect:number; roundness:number; sampled:boolean};
+};
+export type PalettePreference = PaletteStudy & {logo:Choice; typeAt:string; at:string};
+export type ReviewPreference = {logo:Choice; typeAt:string; paletteAt:string; at:string};
+type Preferences = {typography?:TypePreference; palette?:PalettePreference; review?:ReviewPreference};
 export type Sketch = {image:string; model:string; costUSD:number; feedback?:string; at:string;
   // Undefined means an older sheet which may already contain a hand-drawn
   // companion. A null crop is a new study with no safe pairing yet.
   crop?:LogoCrop|null;
 };
 export type SketchBook = Record<number,Sketch[]>;
-export type MarkVersion = SecondaryMark & {ink:string; reason:string; at:string};
+export type TraceSource = {
+  logo:Choice; crop:LogoCrop; boxes:LogoCrop[]; mode:"outline"|"openings"; adjusted:boolean;
+};
+export type MarkVersion = SecondaryMark & {ink:string; reason:string; at:string; trace?:TraceSource};
 export type Link = Choice & {mark:number; at:string; rules:string; repeat?:boolean};
 export type Evidence = {
   kind:"artwork"|"application"; name:string; at:string; details:string;
   file?:string; extension?:string; choice:Choice; core?:Link; sha256?:string;
 };
-export type CaseRecord = {
+export type CaseRecord = Preferences & {
   schema:"imprint-logo-study/1"; id:string; revision:number; created:string; updated:string;
   source?:Omit<LogoProject,"sessionId">;
   clientStudy?:true;
   brief:LogoBrief; publicTopic:string; study?:Study; message?:string;
   choice:Choice|null; book:SketchBook; marks:Record<number,MarkVersion[]>;
-  core?:Link; typography?:TypePreference; evidence:Evidence[];
-  events:{at:string;action:string;detail:string;choice:Choice|null;core?:Link;typography?:TypePreference}[];
+  core?:Link; evidence:Evidence[];
+  events:(Preferences & {at:string;action:string;detail:string;choice:Choice|null;core?:Link})[];
 };
-export type Change = (patch:Partial<Pick<CaseRecord,"book"|"choice"|"marks"|"study"|"message"|"core"|"typography"|"evidence">>,
+export type Change = (patch:Partial<Pick<CaseRecord,"book"|"choice"|"marks"|"study"|"message"|"core"|"evidence">> & Preferences,
   action:string, detail?:string)=>Promise<boolean>;
 
 export function initialCase(brief:LogoBrief,publicTopic:string,project?:Omit<LogoProject,"sessionId">):CaseRecord {
   // Keep the original evidence and the reviewed inputs, never the session ID.
   const source=project ? {sourceRevision:project.sourceRevision,nameSource:project.nameSource,
-    brief:{...project.brief},publicTopic:project.publicTopic,sources:[...project.sources]} : undefined;
+    brief:{...project.brief},publicTopic:project.publicTopic,sources:[...project.sources],
+    ...(project.styleEvidence ? {styleEvidence:structuredClone(project.styleEvidence)} : {})} : undefined;
   const now=new Date().toISOString();
   return {schema:"imprint-logo-study/1",id:crypto.randomUUID(),revision:0,created:now,updated:now,
     ...(source?{source}:{}),...(project && !("sessionId" in project)?{clientStudy:true as const}:{}),brief,publicTopic,choice:null,book:{},marks:{},events:[],evidence:[]};
+}
+const paletteError="Choose a palette for the selected sketch and type pairing.";
+const reviewError="Review the selected sketch, type pairing and palette together.";
+function paletteMatches({choice,typography,palette}:CaseRecord){
+  return !!palette && !!typography && sameChoice(choice,palette.logo) && palette.typeAt===typography.at;
+}
+function reviewMatches({choice,typography,palette,review}:CaseRecord){
+  return !!review && !!typography && !!palette && sameChoice(choice,review.logo) &&
+    review.typeAt===typography.at && review.paletteAt===palette.at;
 }
 export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:string,detail=""):CaseRecord {
   const updated=new Date().toISOString();
@@ -52,12 +72,32 @@ export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:st
     delete next.core;
   }
   if (next.core && !next.marks[next.core.index]?.[next.core.mark]) throw Error("Missing mark artwork.");
+  if(next.core){
+    const parent=next.marks[next.core.index][next.core.mark].trace?.logo;
+    if(parent&&!sameChoice(parent,next.core))throw Error("This mark belongs to another sketch version.");
+  }
+  const rules=current.source?.styleEvidence;
+  if(patch.typography && rules && rules.typeLock!=="open")throw Error("The existing typography is protected.");
+  if(patch.palette && rules && rules.colourLock!=="open")throw Error("The existing colours are protected.");
   if(next.typography && !sameChoice(next.choice,next.typography.logo)){
     if(patch.typography)throw Error("Choose typography for the selected sketch.");
     delete next.typography;
   }
-  next.events=[...current.events,{at:updated,action,detail,choice:next.choice,core:next.core,
-    ...(next.typography?{typography:{...next.typography,logo:{...next.typography.logo}}}:{})}];
+  // Each new preference supersedes its descendants, even if two selections
+  // have the same millisecond timestamp. Never revive an old review by going back.
+  if(next.palette && (!paletteMatches(next) || (patch.typography && !patch.palette))){
+    if(patch.palette)throw Error(paletteError);
+    delete next.palette;
+  }
+  const markChanged=next.core?.mark!==current.core?.mark || next.core?.at!==current.core?.at;
+  if(next.review && (!reviewMatches(next) || (patch.palette && !patch.review) || markChanged)){
+    if(patch.review)throw Error(reviewError);
+    delete next.review;
+  }
+  next.events=[...current.events,structuredClone({at:updated,action,detail,choice:next.choice,core:next.core,
+    ...(next.typography?{typography:next.typography}:{}),
+    ...(next.palette?{palette:next.palette}:{}),
+    ...(next.review?{review:next.review}:{})})];
   return next;
 }
 export function sameChoice(a:Choice|null|undefined,b:Choice|null|undefined) {
@@ -146,13 +186,15 @@ export async function casePackage(record:CaseRecord) {
       files.push({name,data});
       const proofs:{file:string;markVersion:number;sha256:string}[]=[];
       const history=record.marks[i]??[];
-      if(rest.crop!==undefined && history.length){
+      if((rest.crop!==undefined||history.some(mark=>mark.trace?.logo.version===v)) && history.length){
         const versions=new Set([0,history.length-1]);
         if(record.core?.index===i && record.core.version===v)versions.add(record.core.mark);
         for(const revision of versions){
+          const trace=history[revision].trace;
+          if(trace&&!sameChoice(trace.logo,{index:i,version:v}))continue;
           const file="proofs/logo-"+(i+1)+"-v"+(v+1)+"-mark-"+(revision+1)+".png";
           try{
-            const png=new Uint8Array(await (await renderProof(image,history[revision],rest.crop)).arrayBuffer());
+            const png=new Uint8Array(await (await renderProof(image,history[revision],trace?.crop??rest.crop??null)).arrayBuffer());
             proofs.push({file,markVersion:revision+1,sha256:await fingerprint(png)});
             files.push({name:file,data:png});
           }catch{
@@ -166,11 +208,23 @@ export async function casePackage(record:CaseRecord) {
       name:"marks/logo-"+(i+1)+"-v"+(v+1)+".svg",data:markSvg(mark.art,mark.ink)});
   }
   if(record.typography){
-    const {logo,display,weight,body,rationale}=record.typography;
+    const {logo,display,weight,body,bodyWeight,rationale}=record.typography;
     if(!sameChoice(record.choice,logo)||!record.book[logo.index]?.[logo.version])
       throw Error("Choose typography for the selected sketch.");
     narrative.push("","Typography preference · "+label(logo),"Study only. No production approval.",
-      "Display — "+display+" ("+weight+")","Body — "+body,rationale);
+      "Display — "+display+" ("+weight+")","Body — "+body+(bodyWeight?" ("+bodyWeight+")":""),rationale);
+  }
+  if(record.palette){
+    if(!paletteMatches(record))throw Error(paletteError);
+    const {logo,title,rationale,roles}=record.palette;
+    narrative.push("","Colour preference · "+label(logo),title,rationale,
+      ...roles.map(({role,name,hex,proportion})=>role+" — "+name+" "+hex+" · "+proportion+"%"));
+  }
+  if(record.review){
+    if(!reviewMatches(record))throw Error(reviewError);
+    narrative.push("","Identity study reviewed · "+label(record.review.logo),"Reviewed "+record.review.at,
+      "Typography selected "+record.review.typeAt,"Palette selected "+record.review.paletteAt,
+      "Study only. No production approval.");
   }
   narrative.push("","Sources",...(record.study?.sources??[]).map((s,i)=>(i+1)+". "+s.title+" — "+s.url),
     "","Process",...record.events.map(e=>[e.at,label(e.choice),e.action,e.detail].filter(Boolean).join(" · ")));

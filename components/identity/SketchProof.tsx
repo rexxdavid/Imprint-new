@@ -21,7 +21,7 @@ export function useSketchProof(sketch?:Sketch,mark?:MarkVersion) {
 }
 
 type Point={x:number;y:number};
-function Frame({sketch,apply,disabled}:{sketch:Sketch;apply:(crop:LogoCrop|null)=>void;disabled:boolean}){
+export function Frame({sketch,apply,disabled}:{sketch:Sketch;apply:(crop:LogoCrop|null)=>void;disabled:boolean}){
   const origin=useRef<Point|null>(null);
   const [size,setSize]=useState({w:0,h:0});
   const [draft,setDraft]=useState(sketch.crop);
@@ -39,7 +39,7 @@ function Frame({sketch,apply,disabled}:{sketch:Sketch;apply:(crop:LogoCrop|null)
   }
   const bounds=draft && w && h ? {left:draft.x,top:draft.y,right:draft.x+draft.width,bottom:draft.y+draft.height}:null;
   return <div className={s.stack}>
-    <p className={s.note}>Drag around the complete logo or adjust the edges below. This only changes the small pairing. The original sheet stays intact.</p>
+    <p className={s.note}>Drag around the complete logo or adjust the edges below. This sets the source area for your mark. The original sheet stays intact.</p>
     <div className={s.frame} onPointerDown={e=>{
       if(!w||!h||!e.isPrimary)return;
       e.currentTarget.setPointerCapture(e.pointerId);origin.current=point(e);

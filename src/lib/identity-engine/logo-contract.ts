@@ -21,6 +21,15 @@ export interface LogoBrief {
   initials?: string;
 }
 
+// Browser-only study cues. Keep them outside the provider brief and drawing ticket.
+export type LogoStyleEvidence = {
+  typeLock:"open"|"keep"|"refine";
+  colourLock:"open"|"keep"|"refine";
+  typeSignals:string[];
+  colourSignals:string[];
+  research:string[];
+};
+
 // Keep the session reference in memory. Persist only the reviewed evidence.
 export type LogoProject = {
   sessionId:string;
@@ -29,6 +38,7 @@ export type LogoProject = {
   brief:LogoBrief;
   publicTopic:string;
   sources:string[];
+  styleEvidence?:LogoStyleEvidence;
 };
 export type LogoProjectRef = Pick<LogoProject,"sessionId"|"sourceRevision">;
 

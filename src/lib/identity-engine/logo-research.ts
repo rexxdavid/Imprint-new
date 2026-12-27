@@ -135,7 +135,9 @@ const designer = base + " " + [
   'Return {"findings":[{"source":1,"cue":"exact phrase","implication":"design inference"}],"concepts":[{"title":"short title","source":1,"idea":"the story behind this logo","rationale":"why it fits","construction":"drawing instructions","process":{"source":"draw","extraction":"trace","application":"transfer"},"notes":{"origin":"...","revision":"...","meaning":"...","test":"..."}}]}. Use integer citation IDs and exactly three objects in concepts.',
 ].join(" ");
 
-function designInstructions(brand:LogoBrief) {
+function designInstructions(brand:LogoBrief,mode?:"wordmark") {
+  if(mode==="wordmark")return designer+" "+
+    "All three directions must be full-name wordmarks. Make each idea visible in the distinctive geometry of a named letter, joint or counter. Explain and trace that detail in the lettering itself. Do not plan, draw or describe a separate mark, monogram, stock icon or lockup. Omit the mark field and all vector paths.";
   if(!brand.secondary || brand.secondary==="none")return designer;
   return designer+" "+[
     "Design a distinct secondary mark for each full-name primary. Identify the shared gesture in the primary construction. Check every claimed count, direction and proportion against the actual editable paths. Match the story, process and notes to that geometry.",
@@ -274,7 +276,7 @@ export function isLogoTrio(directions:SketchConcept[]) {
       new Set(directions.map(d=>norm(d[key]))).size===3);
 }
 
-export async function researchLogo(brief: LogoBrief, publicTopic: string): Promise<LogoStudy> {
+export async function researchLogo(brief: LogoBrief, publicTopic: string, mode?:"wordmark"): Promise<LogoStudy> {
   const key = avaProviderKey("text");
   const topic = logoPublicTopic(publicTopic);
   const brand = safeBrief(brief);
@@ -319,7 +321,7 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string): Promi
       check(await budget.reserve("model",10),cost);
       const limit=AbortSignal.timeout(43_000);
       try {
-        const reply=await model({role:"generator",system:designInstructions(brand),data},AbortSignal.any([signal,limit]));
+        const reply=await model({role:"generator",system:designInstructions(brand,mode),data},AbortSignal.any([signal,limit]));
         check(usage.unverified===0 && usage.models===posts-2 && posts===verified+1,cost);
         verified=posts;
         verifiedUSD=usage.modelUSD+usage.searchUSD;

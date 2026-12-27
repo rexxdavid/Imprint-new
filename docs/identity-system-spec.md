@@ -360,6 +360,22 @@ Phase 4 implements Engine 22 (`typography-engine.ts`, `font-catalogue.ts`, `anti
 
 Phase 3 encodes the owner-supplied **Early Club — First Rise** and **SIDESTEP — The Flow** records as contrasting calibration fixtures. They are reasoning references, not templates. Original approved artwork and application images remain `missing_original_artwork`. Early Club HEX values are proposed and `unverified`. SIDESTEP font families and exact colours stay `unspecified`. `The Regulars` and `Morning Hello` are `unselected_alternative`, not rejected for creative inadequacy. Cross-fixture rules forbid transferring devices, forcing supporting graphics, or treating unselected concepts as failures.
 
+#### Client wordmarks first
+
+For a requested symbol, monogram or surprise, research three full-name wordmarks. Reserve the companion decision until the client has selected and successfully saved a version. The client comparison uses the original sheets. Legacy marks remain available in the private archive.
+
+Develop one mark on device from the chosen lettering. Use the concept to suggest a crop, with the client able to inspect and adjust it. Trace the highlighted contour, enclosed negative spaces or requested initials into editable paths. Require visible review before attaching a mark for later use. A tracing failure offers reframing or continuation with just the wordmark. Never silently substitute a template. Preserve the selected source coordinates and sketch version in the decision history. Replacing a mark invalidates existing review. A different sketch cannot inherit its link. This step makes no image or model request.
+
+#### Client study after sketch selection
+
+The design study uses the selected sketch version and the saved evidence from Ava, Naming and logo research. A matching project revision can supply additional type and colour preferences, exclusions and Name Intelligence cues. Protected assets pause general suggestions. These inputs stay out of drawing requests. Section openings can be skipped and respect reduced motion.
+
+Typography measures the name and a passage from the brief using locally served, open-licence faces. It compares headline proportions and ink coverage, supporting lowercase height and reading width. A reliable wordmark crop adds its aspect ratio, ink coverage and contour variation. If the crop is unavailable, disclose that limitation and use the sketch concept. The research panel shows the measured families and eligible pair count. Show primary headlines, supporting text, subheadings, captions and digital controls before the first choice.
+
+Colour uses the chosen pairing, sketch, brief, preferences and saved market evidence. Each proposal records colour roles, proportions, HEX values and text contrast on the specified background. A single text pairing cannot establish contrast for every combination.
+
+The encrypted browser study links the pairing, palette and direction confirmation to their exact predecessors. A replacement clears dependent selections and preserves earlier decisions in the journal. The private ZIP includes the versioned choices. Study confirmation confers no production approvals and cannot open Core elements or Studio. These comparisons do not start a paid call or a fresh competitor search.
+
 ### 2.10 StudioHandoffContract (preliminary v1)
 
 ```ts

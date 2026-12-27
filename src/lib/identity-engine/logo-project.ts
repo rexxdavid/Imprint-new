@@ -6,12 +6,13 @@ import { sql, transaction } from "../db";
 import { sha256 } from "../http";
 import { namingInputs, type NamingState } from "../naming-state";
 import { digestOf } from "./digest";
-import type { LogoProject } from "./logo-contract";
+import { FONT_CATALOGUE } from "./font-catalogue";
+import type { LogoProject, LogoStyleEvidence } from "./logo-contract";
 import { ensure, initialBrief, LogoError } from "./logo-engine";
 import { logoPublicTopic } from "./logo-research";
 import { cleanLogoText, resolveLogoSource } from "./logo-source";
 import { createIdentityStore, IDENTITY_STATE_GROUP } from "./store";
-import { IDENTITY_SCHEMA_VERSION, type CreativeResearchDossier, type IdentityState } from "./types";
+import { IDENTITY_SCHEMA_VERSION, type CreativeResearchDossier, type IdentityState, type VisualDiscoveryAnswer } from "./types";
 
 type Interview = {
   revision:number; consent_revision:number|null; memory:AvaMemory; lease:string|null; busy:boolean;
@@ -55,7 +56,68 @@ function confirmedMemory(memory:AvaMemory,inputs:ReturnType<typeof namingInputs>
   return {...memory,coverage};
 }
 
-export function projectLogoBrief(sessionId:string, records:Records):LogoProject {
+// Allow only recognised design terms, open catalogue families and RGB hex
+// values. The client never receives the underlying free text, links or files.
+const character = "warm cool bright dark light soft bold playful restrained quiet minimal muted neutral expressive classic contemporary elegant premium modern precise contrast friendly organic tactile technical editorial industrial";
+const typeCues = new Set((character+" serif sans slab rounded round angular geometric straight curved compact condensed wide narrow italic italics script handwritten grotesk humanist monospaced stacked weight heavy thin display uppercase lowercase legible accessible").split(" "));
+const colourCues = new Set((character+" monochrome black white grey gray pastel vibrant vivid saturated earthy red reds scarlet crimson burgundy vermilion wine maroon cherry ruby orange oranges terracotta rust copper coral peach brown umber tan yellow yellows gold mustard amber cream beige ochre sand lime olive chartreuse citron green greens emerald sage mint forest moss khaki teal aqua turquoise cyan seafoam blue blues navy azure cobalt cerulean sapphire purple purples violet lavender plum lilac indigo mauve pink pinks rose magenta fuchsia blush raspberry").split(" "));
+const researchCues = new Set([...typeCues,...colourCues,
+  ..."stitch stitching thread seam binding book books fold folded paper page pages print linen cotton textile woven fabric coffee roast cocoa espresso clay kiln ceramic sunrise daylight dawn energy motion speed sport kinetic garden botanical leaf plant ocean water wave river steel metal grid architecture sky dusk night moon orbit bloom flower".split(" ")]);
+const families = FONT_CATALOGUE.filter(font=>font.availability==="catalogue_verified" && font.licence.redistribution_allowed);
+const familyPattern = families.map(f=>f.family.replace(/[.*+?^$()|[\]\\]/g,"\\$&")).join("|");
+const tokens = new RegExp("#[a-f0-9]{6}\\b|\\b(?:"+familyPattern+"|sans[ -]serif|[a-z]+)\\b","gi");
+function signals(cues:Set<string>,positive:unknown[],negative:unknown[]=[]){
+  const include=new Set<string>(),exclude=new Set<string>();
+  function collect(input:unknown,avoid:boolean){
+    for(const part of safe(input).split(/[.;·]|\bbut\b/i)){
+      const no=part.search(/\b(avoid|exclude|excluding|dislike|never|no|not|without|reject|hate|don't|don’t)\b/i);
+      for(const match of part.matchAll(tokens)){
+        const raw=match[0],word=raw.toLowerCase().replace(/^sans[ -]serif$/,"sans");
+        const family=cues===typeCues && families.find(f=>f.family.toLowerCase()===word);
+        const signal=family ? family.family : cues.has(word) ? word : cues===colourCues && raw.startsWith("#") ? raw : "";
+        if(signal)(avoid || (no>=0 && match.index>=no) ? exclude : include).add(signal);
+      }
+    }
+  }
+  positive.forEach(value=>collect(value,false));
+  negative.forEach(value=>collect(value,true));
+  return [...Array.from(exclude,x=>"avoid "+x),...[...include].filter(x=>!exclude.has(x))];
+}
+function preference(answer?:VisualDiscoveryAnswer){
+  const value=answer?.status==="answered" || answer?.status==="already_known_from_dna" ? answer.value : undefined;
+  const row=value && typeof value==="object" && !Array.isArray(value) ? value as Record<string,unknown> : {};
+  return {preferred:[value,row.note,row.preferred,row.picks].flat(),avoid:[row.avoid].flat(),
+    disposition:answer?.source_ref==="intake:keep" ? "keep" : row.disposition};
+}
+function styleEvidence(records:Records,resolved:ReturnType<typeof resolveLogoSource>):LogoStyleEvidence {
+  const {identity,interview:{memory:{materials}}}=records;
+  const {intelligence,discovery,research,source}=resolved;
+  const intake=[...(materials?.assets??[]),...(materials?.uploads??[])];
+  const decisions=[...(identity.context?.asset_locks??[]),...(identity.visual_discovery?.asset_decisions??[])];
+  // Restrictions survive stale creative evidence. No general-purpose pairing
+  // or palette generator can prove compliance with a limited refine permission.
+  function lock(asset:"typography"|"colours"):LogoStyleEvidence["typeLock"]{
+    const type=asset==="typography";
+    const keep=type ? /\b(typography|fonts?|typefaces?|wordmark)\b/i : /\b(colou?rs?|palette)\b/i;
+    const answer=identity.visual_discovery?.answers?.[type?"typography_style":"colour_preferences"];
+    const rules=[...intake.filter(a=>a.kind===asset).map(a=>a.disposition),
+      ...decisions.filter(a=>a.asset===asset).map(a=>a.disposition),preference(answer).disposition];
+    if(keep.test(materials?.keep??"") || rules.includes("keep"))return "keep";
+    return rules.includes("refine")?"refine":"open";
+  }
+  const type=preference(discovery?.answers?.typography_style);
+  const colour=preference(discovery?.answers?.colour_preferences);
+  const influence=intelligence?.d11_influence?.value;
+  const notes=(kind:string)=>intake.filter(a=>a.kind===kind && a.disposition!=="replace").map(a=>a.note);
+  const avoid=discovery?.customer_nos??[];
+  return {typeLock:lock("typography"),colourLock:lock("colours"),
+    typeSignals:signals(typeCues,[...type.preferred,...notes("typography"),...(influence?.typography??[])],[...type.avoid,...avoid]),
+    colourSignals:signals(colourCues,[...colour.preferred,...notes("colours"),...(influence?.colour??[])],[...colour.avoid,...avoid]),
+    research:signals(researchCues,[...source.research.split(" · "),...(research?.whitespace_opportunities??[]),
+      ...(influence?.art_direction??[])])};
+}
+
+export function projectLogoBrief(sessionId:string, records:Records, client=false):LogoProject {
   const {owner,interview,naming,identity,logoApproved} = records;
   ensure(owner.id === sessionId && identity.schema === IDENTITY_SCHEMA_VERSION &&
     (!identity.context || identity.context.session_id === sessionId),unavailable,"project_unavailable",404);
@@ -88,8 +150,8 @@ export function projectLogoBrief(sessionId:string, records:Records):LogoProject 
   const current = stale.some(s=>/name|naming|dna|discovery|research|context/i.test(s.stage)) ? null :
     identity.gate1 && (identity.gate1.technical.status !== "pass" || identity.gate1.supervisor.decision !== "pass")
     ? {...identity,research:undefined} : identity;
-  const {source,selected,brief:round,ctx,intelligence,discovery,research} =
-    resolveLogoSource(sessionId,{memory:evidence,naming,identity:current});
+  const resolved=resolveLogoSource(sessionId,{memory:evidence,naming,identity:current});
+  const {source,selected,brief:round,ctx,intelligence,discovery,research}=resolved;
   ensure(source.lockedName && source.name === safe(source.name) && source.name.length <= 48 &&
     (!chosen || (selected && round?.run && round.evidence?.length)),needsName,"name_required",409);
   ensure(!round || round.evidence.every(line=>inputs.evidence.includes(line)),
@@ -121,7 +183,8 @@ export function projectLogoBrief(sessionId:string, records:Records):LogoProject 
   const sourceRevision = digestOf({version:"logo-project/v1",sessionId,source:source.fingerprint,
     consent:interview.consent_revision,interview:interview.revision,nameSource,
     approvedEvidence:round?.evidence,scope:round?.scope,brief,publicTopic,sources});
-  return {sessionId,sourceRevision,nameSource,brief,publicTopic,sources};
+  return {sessionId,sourceRevision,nameSource,brief,publicTopic,sources,
+    ...(client?{styleEvidence:styleEvidence(records,resolved)}:{})};
 }
 
 // Admin lookup accepts an interview ID only after admin authentication.
@@ -167,7 +230,7 @@ async function readProject(access:{sessionId:string}|{tokenHash:string}):Promise
       if (!identity.research && identity.context?.research?.version) {
         identity.research = await store.getSnapshot<CreativeResearchDossier>("research",identity.context.research.version) ?? undefined;
       }
-      return projectLogoBrief(owner.id,{owner,interview,identity,...result});
+      return projectLogoBrief(owner.id,{owner,interview,identity,...result},client);
     });
   } catch (error) {
     if (error instanceof LogoError) throw error;

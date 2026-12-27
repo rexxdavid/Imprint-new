@@ -3,6 +3,7 @@
 import {useEffect,useState} from "react";
 import PaidLogoLab from "./PaidLogoLab";
 import {LogoHeader,LogoIntro,NextArrow} from "./LogoIntroduction";
+import SectionTransition, {useSectionOpening} from "./SectionTransition";
 import type {ClientAccess} from "./ClientLogoBrief";
 import s from "./client-logo.module.css";
 
@@ -63,7 +64,12 @@ export default function ClientLogo({token,back}:Props){
     return ()=>controller.abort();
   },[token,attempt,embedded]);
   const retry=()=>setAttempt(n=>n+1);
+  const opening=useSectionOpening("logo",!!state&&typeof state==="object"&&state.ready&&attempt===0);
   if(state==="admin")return <PaidLogoLab/>;
+  if(opening.pending&&state&&typeof state==="object")return <div className={s.page} data-testid="client-logo">
+    <LogoHeader back={back}/>
+    {opening.show&&<SectionTransition to="logo" name={state.project.brief.name} onComplete={opening.complete}/>}
+  </div>;
   if(state&&typeof state==="object")return <PaidLogoLab key={state.archiveScope} client={state} back={back} reload={retry}/>;
   const copy=state?guidance[state]:null;
   return <div className={s.page} data-testid="client-logo">

@@ -10,6 +10,8 @@ const project={
   sourceRevision:"bd".repeat(32),nameSource:"naming",
   sources:["Ava interview","Selected name","Name Intelligence"],
   publicTopic:"London bookbinding",
+  styleEvidence:{typeLock:"open",colourLock:"open",typeSignals:["editorial"],colourSignals:["warm"],
+    research:["An edition can be identified by its stitching."]},
   brief:{name:"Folio Press",meaning:"A folio starts with one folded sheet. · Each Folio Press edition starts at the bindery. · A clipped excer",
     business:"A London bindery for small photographic editions.",audience:"First-time publishers.",
     positioning:"We sew every book by hand.",personality:"Quiet and tactile.",use:"",
@@ -26,9 +28,63 @@ const study={sources:[{title:"Bookbinding",url:"https://example.org/binding"}],
     rationale:"The lettering echoes a hand-bound edition.",
     process:{source:"Sketch a folded sheet.",extraction:"Trace its edge.",application:construction}}))};
 
+// The study ZIP uses stored entries. Check the actual current choices rather
+// than matching strings in an older event, a sketch or the case narrative.
+function exportedStudy(zip){
+  let offset=0;
+  while(offset+30<=zip.length&&zip.readUInt32LE(offset)===0x04034b50){
+    assert.equal(zip.readUInt16LE(offset+8),0);
+    const size=zip.readUInt32LE(offset+18),nameLength=zip.readUInt16LE(offset+26);
+    const data=offset+30+nameLength+zip.readUInt16LE(offset+28);
+    const end=data+size;
+    assert.ok(end<=zip.length);
+    if(zip.toString("utf8",offset+30,offset+30+nameLength)==="process.json")
+      return JSON.parse(zip.toString("utf8",data,end));
+    offset=end;
+  }
+  assert.fail("Missing process.json in the case study");
+}
+
 async function exercise(browser,width){
   const page=await browser.newPage({viewport:{width,height:width===828?737:width===320?640:width===390?844:900},serviceWorkers:"block"});
-  page.setDefaultTimeout(12000);
+  page.setDefaultTimeout(15000);
+  const reduced=width===320||width===828;
+  const setMotion=()=>page.emulateMedia({reducedMotion:reduced?"reduce":"no-preference"});
+  // Observe even a transient flash, including on a direct navigation.
+  await page.addInitScript(()=>{
+    const seen=window.__studyTransitions=[];
+    const selector='[data-testid^="transition-"], [data-testid="logo-to-type"]';
+    // React can insert the shell and a descendant in one mutation batch.
+    // Count each mounted screen once, even if the ancestor query also sees it.
+    const mounted=new WeakSet();
+    function recordScreen(element){
+      if(mounted.has(element))return;
+      mounted.add(element);
+      seen.push(element.dataset.testid);
+    }
+    new MutationObserver(records=>{
+      for(const record of records)for(const node of record.addedNodes){
+        if(!(node instanceof Element))continue;
+        if(node.matches(selector))recordScreen(node);
+        for(const child of node.querySelectorAll(selector))recordScreen(child);
+      }
+    }).observe(document,{childList:true,subtree:true});
+  });
+  const appearances=id=>page.evaluate(id=>window.__studyTransitions.filter(value=>value===id).length,id);
+  const advance=async(button,id,target,skip=false)=>{
+    const before=await appearances(id);
+    await button.click();
+    if(!reduced){
+      const screen=page.getByTestId(id);
+      await screen.waitFor();
+      const action=screen.getByRole("button",{name:"Skip"});
+      assert.ok(await action.isVisible());
+      if(skip)await action.click();
+    }
+    await target.waitFor();
+    assert.equal(await appearances(id),before+Number(!reduced),id+" count");
+    assert.equal(await page.getByTestId(id).count(),0);
+  };
   const find=id=>page.getByTestId("paid-"+id);
   const calls=[],unexpected=[],errors=[];
   let finishResearch;
@@ -87,6 +143,7 @@ async function exercise(browser,width){
     assert.match(await page.locator("body").innerText(),/imprint/i);
     assert.equal(await find("consent").count(),0);
     assert.equal(await find("start").count(),0);
+    assert.equal(await appearances("transition-logo"),0);
     await capture("intro");
     const naming=await browser.newPage({viewport:{width,height:width===828?737:width===320?640:width===390?844:900},serviceWorkers:"block"});
     try{
@@ -103,17 +160,17 @@ async function exercise(browser,width){
       await naming.getByTestId("naming-language").waitFor();
       assert.equal(await naming.getByTestId("naming-start").isEnabled(),false);
     }finally{await naming.close();}
-    images=await page.evaluate(titles=>titles.map((title,i)=>{
-      const c=document.createElement("canvas");c.width=720;c.height=540;
+    images=await page.evaluate(({titles,square})=>titles.map((title,i)=>{
+      const c=document.createElement("canvas");c.width=720;c.height=square?720:540;
       const ctx=c.getContext("2d");
       ctx.fillStyle="#f8f6ed";ctx.fillRect(0,0,c.width,c.height);
       ctx.textAlign="center";ctx.fillStyle="#24271d";
       ctx.font="20px sans-serif";ctx.fillText("0"+(i+1)+"  /  "+title,360,116);
       ctx.font=["bold 84px serif","italic 86px Georgia","63px sans-serif"][i];
-      ctx.fillText(i===2?"F O L I O   P R E S S":"Folio Press",360,286,618);
-      ctx.font="16px sans-serif";ctx.fillText("SYNTHETIC BROWSER FIXTURE",360,452);
+      ctx.fillText(i===2?"F O L I O   P R E S S":"Folio Press",360,square?426:286,618);
+      ctx.font="16px sans-serif";ctx.fillText("SYNTHETIC BROWSER FIXTURE",360,square?640:452);
       return c.toDataURL();
-    }),study.directions.map(d=>d.title));
+    }),{titles:study.directions.map(d=>d.title),square:width===828||width===1360});
     signedIn=true;
     const scope={subcategory:"Bookbinding",businessModel:"Bespoke",market:"London",job:"Bind one edition",price:"",
       balance:"balanced",audience:"Publishers",channels:"Direct",character:"Thoughtful",marksRequired:false,avoid:""};
@@ -123,9 +180,11 @@ async function exercise(browser,width){
         name,say:"FOH-lee-oh Press",meaning:"Folded paper",story:project.brief.meaning,why:"Hand binding",line:"",
         idea:"A folded sheet becomes the start of a book.",quote:"Who bound this edition for "+name+"?",risk:"",
       }))};
-    let namingReads=0;
+    let namingReads=0,finalistReady=false;
     await page.route(origin+"/api/sessions/current/ava/naming",route=>{
       assert.equal(route.request().method(),"GET");
+      if(!finalistReady)return route.fulfill({json:{revision:1,canGenerate:true,fields:[],conflicts:[],suggested:scope,
+        evidence:round.evidence,language:"",rounds:{},finalist:null,progress:null}});
       namingReads++;
       return route.fulfill({json:{revision:2,canGenerate:false,fields:[],conflicts:[],suggested:scope,evidence:round.evidence,
         language:"",rounds:{open:round},finalist:{mode:"open",index:0},progress:null}});
@@ -133,9 +192,23 @@ async function exercise(browser,width){
     await page.route(origin+"/api/identity/workspace",route=>route.fulfill({json:{
       schema:"identity-customer-workspace/v1",logo:{present:false},approvals:{},typography:{present:false},colour:{present:false},
     }}));
+    await setMotion();
+    await page.goto(origin+"/naming");
+    if(!reduced){
+      const opening=page.getByTestId("transition-naming");
+      await opening.waitFor();
+      await opening.getByRole("button",{name:"Skip"}).click();
+    }
+    await page.getByTestId("naming-brief").waitFor();
+    assert.equal(await appearances("transition-naming"),Number(!reduced));
+    await page.reload();
+    await page.getByTestId("naming-brief").waitFor();
+    assert.equal(await appearances("transition-naming"),0);
+    finalistReady=true;
     await page.goto(origin+"/naming");
     await page.getByTestId("naming-open-logo").waitFor();
     assert.equal(namingReads,1);
+    assert.equal(await appearances("transition-naming"),0);
     assert.equal(await page.getByTestId("naming-complete").locator("h1").textContent(),project.brief.name);
     assert.equal(await page.getByTestId("naming-export").count(),1);
     assert.equal(((await page.locator("body").innerText()).match(/Congratulations/gi)||[]).length,1);
@@ -144,10 +217,10 @@ async function exercise(browser,width){
     assert.ok(next.height<=60,"Logo button label wrapped at "+width);
     await capture("winner");
     await checkHeader(page,page.getByTestId("naming-nav"));
-    await page.getByTestId("naming-open-logo").click();
     const name=page.locator('input[name="name"]'),use=page.locator('input[name="use"]');
+    await advance(page.getByTestId("naming-open-logo"),"transition-logo",use);
+    await page.emulateMedia({reducedMotion:"no-preference"});
     await name.waitFor({state:"attached"});
-    await use.waitFor();
     assert.equal(await name.inputValue(),project.brief.name);
     assert.equal(await name.evaluate(el=>el.readOnly),true);
     assert.equal(await use.inputValue(),"");
@@ -160,10 +233,11 @@ async function exercise(browser,width){
     await symbol.click();
     assert.equal(await symbol.getAttribute("aria-pressed"),"true");
     assert.equal(await find("initials").count(),0);
-    assert.equal(await page.getByText("You can download the mark separately from your full logo.").count(),1);
+    assert.equal(await page.getByText(/Choose from three wordmarks first\..*downloadable icon/).count(),1);
     await page.getByTestId("client-mark-monogram").click();
     assert.equal(await find("initials").inputValue(),"FP");
-    await page.getByTestId("client-mark-none").click();
+    const companion=width===828?"monogram":width===1360?"symbol":"none";
+    await page.getByTestId("client-mark-"+companion).click();
     const placement="An imprint on the title page";
     await use.fill(placement);
     await find("consent").check();
@@ -190,36 +264,27 @@ async function exercise(browser,width){
     assert.equal(calls[0].sourceRevision,project.sourceRevision);
     assert.equal(calls[0].brief.name,project.brief.name);
     assert.equal(calls[0].brief.use,placement);
+    assert.equal(calls[0].brief.secondary,companion);
     assert.equal(calls[0].publicTopic,project.publicTopic);
     assert.deepEqual(calls.slice(1).map(c=>c.index),[0,1,2]);
     assert.ok(calls.slice(1).every(c=>c.ticket==="fixture-ticket"));
     for(const c of calls){
       assert.equal(c.confirmed,true);
-      for(const field of ["enableForTest","project","sessionId","archiveScope","key"])assert.ok(!(field in c),field);
+      for(const field of ["enableForTest","project","sessionId","archiveScope","key","styleEvidence"])assert.ok(!(field in c),field);
     }
     for(const id of ["direction","sketch","choose"])assert.equal(await find(id).count(),3);
     for(const [i,d] of study.directions.entries()){
       assert.ok((await find("direction").nth(i).innerText()).includes(d.title));
       assert.equal(await find("sketch").nth(i).getAttribute("src"),images[i]);
     }
+    assert.equal(await find("mark").count(),0);
+    assert.equal(await page.getByTestId("client-mark").count(),0);
     const transition=page.getByTestId("logo-to-type");
     const typography=page.getByTestId("client-typography");
     const pairs=page.getByTestId("type-choice");
     const selected=page.getByTestId("type-selected");
     const continueType=page.getByTestId("continue-typography");
-    const reduced=width===320||width===828;
-    await page.emulateMedia({reducedMotion:reduced?"reduce":"no-preference"});
-    // Watch for even a short-lived transition in reduced-motion mode.
-    const observed=await page.evaluateHandle(()=>{
-      let seen=false;
-      const selector='[data-testid="logo-to-type"]';
-      const observer=new MutationObserver(records=>{
-        for(const record of records)for(const node of record.addedNodes)
-          if(node instanceof Element&&(node.matches(selector)||node.querySelector(selector)))seen=true;
-      });
-      observer.observe(document.body,{childList:true,subtree:true});
-      return ()=>{observer.disconnect();return seen;};
-    });
+    await setMotion();
     // Every encrypted save needs its own unlock before the IndexedDB write.
     // A click alone must not send the client to the next stage.
     let releaseSave;
@@ -233,6 +298,21 @@ async function exercise(browser,width){
       assert.equal(await typography.count(),0);
       assert.equal(await find("sketch").count(),3);
     }finally{releaseSave();holdSave=undefined;}
+    if(companion!=="none"){
+      const studio=page.getByTestId("client-mark");
+      await studio.waitFor();
+      assert.equal(await typography.count(),0);
+      assert.equal(await appearances("logo-to-type"),0);
+      await capture("mark");
+      const accept=page.getByTestId("select-mark");
+      await accept.waitFor();
+      assert.equal(await accept.isEnabled(),false);
+      await page.getByTestId("mark-check").check();
+      await accept.click();
+      await page.getByTestId("mark-saved").waitFor();
+      assert.equal(calls.length,4);
+      await page.getByTestId("mark-to-type").click();
+    }
     if(!reduced){
       await transition.waitFor();
       await page.waitForFunction(()=>{
@@ -244,17 +324,28 @@ async function exercise(browser,width){
       });
     }
     await typography.waitFor();
-    assert.equal(await observed.evaluate(check=>check()),!reduced);
-    await observed.dispose();
+    assert.equal(await appearances("logo-to-type"),Number(!reduced));
     assert.equal(await transition.isVisible(),false);
+    for(const role of ["Primary","Supporting","Additional roles"])
+      await typography.getByText(role,{exact:true}).first().waitFor();
     await pairs.nth(1).waitFor();
     assert.equal(await pairs.count(),3);
     await page.waitForFunction(()=>document.querySelectorAll('[data-testid="type-choice"]:enabled').length===3);
     assert.equal(await typography.getByText("Drawn taut · v1",{exact:true}).count(),1);
     assert.equal(await typography.locator("img").getAttribute("src"),images[1]);
-    const faces=await page.evaluate(()=>Array.from(document.fonts).filter(f=>f.status==="loaded").map(f=>f.family.replace(/['"]/g,"")));
+    const catalogue=["Atkinson Hyperlegible","Bricolage Grotesque","DM Sans","Figtree","Fraunces",
+      "IBM Plex Sans","IBM Plex Serif","Instrument Sans","Inter","Karla","Libre Franklin","Literata",
+      "Lora","Manrope","Merriweather","Newsreader","Noto Sans","Noto Serif","Nunito Sans","Outfit",
+      "Playfair Display","Plus Jakarta Sans","Recursive","Roboto","Source Sans 3","Source Serif 4",
+      "Space Grotesk","Work Sans"];
+    const loaded=await page.evaluate(async()=>{
+      await document.fonts.ready;
+      return Array.from(document.fonts).filter(f=>f.status==="loaded").map(f=>f.family.replace(/['"]/g,""));
+    });
+    const missing=catalogue.filter(name=>!loaded.includes(name));
+    assert.ok(catalogue.length-missing.length>=26,"Missing Latin study fonts: "+missing.join(", "));
     for(const family of ["Nunito Sans","Figtree","Instrument Sans","Playfair Display","Libre Franklin","Source Sans 3"])
-      assert.ok(faces.includes(family),"Missing font "+family+" in "+faces.join(", "));
+      assert.ok(loaded.includes(family),"Missing font "+family);
     assert.equal(await selected.isVisible(),false);
     await pairs.nth(1).click();
     await selected.waitFor();
@@ -263,7 +354,44 @@ async function exercise(browser,width){
     assert.ok((await typography.innerText()).includes("Each Folio Press edition starts at the bindery."));
     assert.doesNotMatch(await typography.innerText(),/clipped excer/);
     await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    assert.equal(await pairs.nth(1).getAttribute("aria-pressed"),"true");
+    const roles=await typography.locator("dl dd").evaluateAll(elements=>elements.map(el=>{
+      const css=getComputedStyle(el);
+      return {family:css.fontFamily.replace(/['"]/g,""),weight:css.fontWeight};
+    }));
+    assert.equal(roles.length,3);
+    assert.deepEqual(roles.map(r=>r.weight),["700","400","400"]);
+    assert.ok(roles.every(r=>r.family===roles[0].family && confirmation.includes(r.family)));
     await capture("typography");
+    const palette=page.getByTestId("client-palette");
+    const swatches=palette.getByTestId("palette-choice");
+    const paletteSaved=palette.getByTestId("palette-selected");
+    const review=page.getByTestId("identity-review");
+    const confirmed=page.getByTestId("study-confirmed");
+    await advance(page.getByTestId("continue-colour"),"transition-colour",palette);
+    assert.equal(await swatches.count(),3);
+    assert.equal(await paletteSaved.count(),0);
+    await swatches.nth(1).click();
+    await paletteSaved.waitFor();
+    assert.equal(await swatches.nth(1).getAttribute("aria-pressed"),"true");
+    const colourChoice=(await paletteSaved.innerText()).trim();
+    const colours=await palette.locator("code").allTextContents();
+    assert.ok(colours.length>=2&&colours.every(c=>/^#[a-f0-9]{6}$/i.test(c)));
+    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    await capture("palette");
+    await advance(page.getByTestId("continue-review"),"transition-review",review);
+    assert.equal(await confirmed.count(),0);
+    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    await capture("identity");
+    await page.getByTestId("confirm-study").click();
+    await confirmed.waitFor();
+    await page.getByTestId("review-back").click();
+    await paletteSaved.waitFor();
+    assert.equal((await paletteSaved.innerText()).trim(),colourChoice);
+    assert.deepEqual(await palette.locator("code").allTextContents(),colours);
+    await page.getByTestId("palette-back").click();
+    await selected.waitFor();
+    assert.equal((await selected.innerText()).trim(),confirmation);
     await page.getByTestId("type-back").click();
     await find("sketch").nth(2).waitFor();
     assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
@@ -274,12 +402,36 @@ async function exercise(browser,width){
     const [file]=await Promise.all([page.waitForEvent("download"),find("case-zip").first().click()]);
     const zip=readFileSync(await file.path());
     assert.ok(zip.includes("process.json")&&zip.includes(placement));
+    const saved=exportedStudy(zip);
+    assert.deepEqual(saved.choice,{index:1,version:0});
+    for(const preference of [saved.typography,saved.palette,saved.review])
+      assert.deepEqual(preference.logo,saved.choice);
+    if(companion!=="none"){
+      assert.deepEqual(Object.keys(saved.marks),["1"]);
+      assert.equal(saved.core.index,1);
+      const mark=saved.marks[1][saved.core.mark];
+      assert.equal(mark.kind,companion);
+      assert.deepEqual(mark.trace.logo,saved.choice);
+      assert.equal(mark.trace.boxes.length,companion==="monogram"?2:1);
+      if(companion==="monogram"){
+        assert.equal(mark.art.paths.length,2);
+        assert.equal(mark.art.paths[1].match(/M/g)?.length,2,"P must retain its enclosed counter");
+      }
+      assert.ok(zip.includes("core/mark/colour.svg")&&zip.includes("core/mark/colour.png")&&zip.includes("core/mark/colour.pdf"));
+    }
+    assert.equal(saved.typography.optics.sampled,width===828||width===1360,"Only the square sheet has a suitable logo crop.");
+    assert.equal(saved.palette.typeAt,saved.typography.at);
+    assert.equal(saved.review.typeAt,saved.typography.at);
+    assert.equal(saved.review.paletteAt,saved.palette.at);
+    assert.ok(colourChoice.includes(saved.palette.title));
+    assert.deepEqual(saved.palette.roles.map(r=>r.hex),colours);
     assert.ok(!zip.includes("fixture-ticket")&&!zip.includes(key)&&!zip.includes(archiveScope));
     assert.doesNotMatch(zip.toString("latin1"),/imprint_admin|requestId|sessionId/);
     const before=unlocks;
     assert.ok(before>0);
     await page.goto(origin+"/logo");
     await find("open-case").first().click();
+    assert.equal(await appearances("transition-logo"),0);
     await find("sketch").nth(2).waitFor();
     assert.ok(unlocks>before);
     assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
@@ -289,11 +441,36 @@ async function exercise(browser,width){
     await typography.waitFor();
     await selected.waitFor();
     assert.equal((await selected.innerText()).trim(),confirmation);
+    assert.equal(await pairs.nth(1).getAttribute("aria-pressed"),"true");
+    await advance(page.getByTestId("continue-colour"),"transition-colour",palette,true);
+    await paletteSaved.waitFor();
+    assert.equal(await swatches.nth(1).getAttribute("aria-pressed"),"true");
+    assert.equal((await paletteSaved.innerText()).trim(),colourChoice);
+    assert.deepEqual(await palette.locator("code").allTextContents(),colours);
+    await advance(page.getByTestId("continue-review"),"transition-review",review,true);
+    await confirmed.waitFor();
+    // Changing the colours and then choosing the original palette again
+    // must not revive a review made against an earlier saved version.
+    if(width===828){
+      await page.getByTestId("review-back").click();
+      await paletteSaved.waitFor();
+      for(const index of [0,1]){
+        await swatches.nth(index).click();
+        await page.waitForFunction(i=>{
+          const option=document.querySelectorAll('[data-testid="palette-choice"]')[i];
+          return option?.getAttribute("aria-pressed")==="true"&&!option.disabled;
+        },index);
+      }
+      assert.deepEqual(await palette.locator("code").allTextContents(),colours);
+      await advance(page.getByTestId("continue-review"),"transition-review",review);
+      await page.getByTestId("confirm-study").waitFor();
+      assert.equal(await confirmed.count(),0,"Stale review was restored");
+    }
     assert.equal(new URL(page.url()).pathname,"/logo");
     assert.equal(calls.length,4);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
-    console.log("Client logo journey passed at",width,"px including signed-out entry, three sketches, typography, export and recovery.");
+    console.log("Client logo journey passed at",width,"px including signed-out entry, three sketches, typography, colour, identity review, export and recovery.");
   }finally{await page.close();}
 }
 

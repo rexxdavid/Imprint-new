@@ -4,6 +4,7 @@ import { buildSharedIdentityContext } from "../src/lib/identity-engine/context";
 import { versionRef } from "../src/lib/identity-engine/digest";
 import { LogoError, readDesignBrief } from "../src/lib/identity-engine/logo-engine";
 import { loadLogoProject, projectLogoBrief } from "../src/lib/identity-engine/logo-project";
+import { planPart9Discovery, recordPart9Answer } from "../src/lib/identity-engine/part9-discovery";
 import { freshIdentityState } from "../src/lib/identity-engine/store";
 import { RESEARCH_DOSSIER_VERSION } from "../src/lib/identity-engine/types";
 import { blank, changeNaming, fresh, namingInputs, type NamingState } from "../src/lib/naming-state";
@@ -87,13 +88,18 @@ test("matching Name Intelligence, applications and Creative Research carry over 
     schema:RESEARCH_DOSSIER_VERSION,dossier:context.research,approved_name:"Àmì",name_source:"naming_finalist",
     context_inputs:{dna:context.dna,name_profile:context.name_profile,visual_discovery:context.visual_discovery},
     competitors:[],category_conventions:[],category_cliches:[],cross_industry_references:[],visual_territories:[],
-    differentiation_opportunities:["Use the empty space between stamps"],whitespace_opportunities:[],traps_to_avoid:["Steam curls"],
+    differentiation_opportunities:["Use the empty space between stamps"],whitespace_opportunities:["Print on woven linen"],traps_to_avoid:["Steam curls"],
     traps_union:{category_cliches:[],name_literal_traps:[],customer_nos:[],union:[]},
     name_influence:{engine:"research",profile:context.name_profile,used:[],ignored_relevant:[],overly_literal:[],forced_interpretations:[]},
     research_truthfulness:{searches_performed:0,sources:[],gaps:[],fabricated_citations_rejected:[]},
   }};
   const result = projectLogoBrief(id,data);
   assert.ok(result.sources.includes("Name Intelligence") && result.sources.includes("Creative Research"));
+  const client=projectLogoBrief(id,data,true);
+  assert.ok(client.styleEvidence?.research.includes("linen"));
+  assert.equal(client.sourceRevision,result.sourceRevision);
+  assert.deepEqual(client.brief,result.brief);
+  assert.equal("styleEvidence" in result,false);
   assert.match(result.brief.research,/empty space/);
   assert.match(result.brief.research,/break in the rhythm/);
   assert.match(result.brief.avoid,/Steam curls/);
@@ -101,6 +107,7 @@ test("matching Name Intelligence, applications and Creative Research carry over 
   assert.doesNotMatch(JSON.stringify(result),/Hidden founder/);
   context.name_profile = {...context.name_profile,version:99};
   const stale = projectLogoBrief(id,data);
+  assert.ok(!projectLogoBrief(id,data,true).styleEvidence?.research.includes("linen"));
   assert.doesNotMatch(JSON.stringify(stale),/Name Intelligence|Creative Research|Steam curls|empty space|break in the rhythm/);
   assert.notEqual(stale.sourceRevision,result.sourceRevision);
   context.name_profile = name_profile.profile;
@@ -108,6 +115,61 @@ test("matching Name Intelligence, applications and Creative Research carry over 
   const revised = projectLogoBrief(id,data);
   assert.equal(revised.brief.use,"");
   assert.doesNotMatch(JSON.stringify(revised),/Carton seam|Shared Identity Context|Creative Research/);
+});
+
+test("the client receives bounded style cues and exclusions, separate from the drawing brief",()=>{
+  const data=project(),naming=data.naming as NamingState;
+  const env={IMPRINT_ENABLE_IDENTITY_SYSTEM:"1"};
+  const {context,name_profile}=buildSharedIdentityContext({session_id:id,naming,
+    interpreted:{d11:{typography:["Rounded expressive letterforms"],colour:["warm cream"],art_direction:["woven paper"]}}});
+  let discovery=planPart9Discovery({naming,env}).record;
+  discovery=recordPart9Answer(discovery,"typography_style",{note:"Libre Franklin, avoid serif",
+    file:"portrait.jpg",preferred:["contact@example.com","Avenir Next"]},{env});
+  discovery=recordPart9Answer(discovery,"colour_preferences",{note:"Use #aB2211 and teal, no red",
+    avoid:["bright orange"],url:"https://example.invalid",photo:"data:image/png;base64,AAAA"},{env});
+  context.visual_discovery=discovery.record;
+  data.identity={...data.identity,context,name_profile,visual_discovery:discovery};
+  const {styleEvidence,brief,...projectFields}=projectLogoBrief(id,data,true);
+  assert.ok(styleEvidence);
+  assert.equal(styleEvidence.typeLock,"open");
+  assert.equal(styleEvidence.colourLock,"open");
+  assert.deepEqual(styleEvidence.typeSignals,["avoid serif","Libre Franklin","rounded","expressive"]);
+  for(const cue of ["#aB2211","teal","avoid red","avoid orange","warm","cream"])assert.ok(styleEvidence.colourSignals.includes(cue));
+  assert.ok(styleEvidence.research.includes("woven"));
+  assert.doesNotMatch(JSON.stringify(styleEvidence),/example|portrait|data:image|Avenir|letterforms|Private Respondent/);
+  assert.deepEqual({brief,...projectFields},projectLogoBrief(id,data));
+  assert.doesNotMatch(JSON.stringify(brief),/#aB2211|Libre Franklin|rounded|woven/i);
+  context.visual_discovery={...discovery.record,version:99};
+  const stale=projectLogoBrief(id,data,true).styleEvidence!;
+  assert.deepEqual(stale.typeSignals,["rounded","expressive"]);
+  assert.deepEqual(stale.colourSignals,["warm","cream"]);
+  data.owner.semantic_consent=false;
+  assert.throws(()=>projectLogoBrief(id,data,true),code("consent_required"));
+});
+
+test("keep overrides refine and stale preferences never open an existing asset for changes",()=>{
+  const data=project(),naming=data.naming as NamingState;
+  const env={IMPRINT_ENABLE_IDENTITY_SYSTEM:"1"};
+  const {context,name_profile}=buildSharedIdentityContext({session_id:id,naming,
+    intake:[{kind:"typography",disposition:"refine",may_change:["spacing"],must_preserve:["family"]}]});
+  const discovery=planPart9Discovery({naming,env,intake:[{kind:"colours",disposition:"keep",note:"blue"}]}).record;
+  context.visual_discovery=discovery.record;
+  data.identity={...data.identity,context,name_profile,visual_discovery:discovery};
+  const cues=()=>projectLogoBrief(id,data,true).styleEvidence!;
+  assert.equal(cues().typeLock,"refine");
+  assert.equal(cues().colourLock,"keep");
+  assert.ok(cues().colourSignals.includes("blue"));
+  context.stale_decisions.push({stage:"discovery",reason:"Changed",status:"needs_review",preserved_asset_ids:[]});
+  assert.equal(cues().colourLock,"keep");
+  assert.deepEqual(cues().colourSignals,[]);
+  data.interview.memory.materials={stage:"established",business:"",references:[],keep:"",change:"",
+    assets:[{kind:"typography",note:"Figtree",disposition:"keep"},{kind:"colours",note:"",disposition:"refine"}],uploads:[]};
+  assert.equal(cues().typeLock,"keep");
+  assert.equal(cues().colourLock,"keep");
+  data.identity=freshIdentityState();
+  assert.equal(cues().colourLock,"refine");
+  data.interview.memory.materials.keep="Retain the palette";
+  assert.equal(cues().colourLock,"keep");
 });
 
 test("revision binds the session, grant, interview, selected name and approved evidence but ignores ratings", () => {

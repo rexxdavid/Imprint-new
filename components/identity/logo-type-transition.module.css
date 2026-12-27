@@ -1,25 +1,3 @@
-.stage {
-  display:grid;
-  align-content:center;
-  justify-items:center;
-  min-height:calc(100svh - var(--imprint-nav-height,68px));
-  padding:18px 5vw;
-  color:var(--ink,#22241e);
-  background:var(--paper,#fffefa);
-  text-align:center;
-}
-.art {
-  width:min(100%,480px,70svh);
-  display:block;
-  margin-bottom:clamp(12px,3svh,36px);
-}
-.art > *, .art path {
-  transform-box:fill-box;
-  transform-origin:center;
-  animation-duration:var(--sequence);
-  animation-fill-mode:both;
-  animation-timing-function:cubic-bezier(.35,.03,.15,1);
-}
 .ring {animation-name:register}
 .seal {animation-name:punctuate}
 .check {stroke-dasharray:1;animation-name:draw}
@@ -54,37 +32,4 @@
 @keyframes lower {
   0%,44% {opacity:0;transform:translate(15px,30px) rotate(9deg)}
   65%,100% {opacity:1;transform:translate(0,0) rotate(0)}
-}
-.copy {min-width:0;max-width:100%;overflow-wrap:anywhere}
-.copy p {font-size:clamp(14px,1.25vw,17px);color:var(--muted,#606458);margin:0}
-.copy bdi {font-weight:600;color:var(--ink,#22241e)}
-.copy h1 {
-  font:560 clamp(30px,6.8vw,56px)/1.07 system-ui,-apple-system,sans-serif;
-  letter-spacing:-.056em;
-  margin:10px 0 0;
-  outline:0;
-}
-.copy button {
-  display:inline-flex;
-  gap:8px;
-  align-items:center;
-  justify-content:center;
-  margin-top:clamp(14px,4svh,38px);
-  min-height:44px;
-  padding:8px 14px;
-  background:transparent;
-  color:inherit;
-  border:0;
-  font:550 14px/1.3 system-ui,-apple-system,sans-serif;
-}
-.copy button:hover {text-decoration:underline;text-underline-offset:4px}
-.copy button:focus-visible {outline:2px solid #637329;outline-offset:2px}
-@media(max-height:480px) and (min-width:560px) {
-  .stage {grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:3vw}
-  .art {margin:0;max-height:54svh}
-  .copy h1 {font-size:clamp(26px,4.4vw,40px)}
-}
-@media(prefers-reduced-motion:reduce) {
-  .stage {display:none}
-  .stage * {animation:none}
 }

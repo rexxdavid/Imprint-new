@@ -4,10 +4,14 @@ import { useId, useState, type ReactNode } from "react";
 import { ImprintMark } from "../ImprintMark";
 import s from "./client-logo.module.css";
 
-export function LogoHeader({back,disabled=false,toLogos=false}:{back?:()=>void;disabled?:boolean;toLogos?:boolean}){
+export function LogoHeader({back,disabled=false,toLogos=false,destination}:{
+  back?:()=>void;disabled?:boolean;toLogos?:boolean;destination?:"type"|"palette"
+}){
+  const testId=destination==="palette"?"review-back":destination==="type"?"palette-back":toLogos?"type-back":undefined;
+  const label=destination==="palette"?"Back to colour":destination==="type"?"Back to typography":toLogos?"Back to logos":"Back";
   return <div className={s.head}>
     <div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>
-    {back?<button type="button" onClick={back} disabled={disabled} data-testid={toLogos?"type-back":undefined}>{toLogos?"Back to logos":"Back"} <span aria-hidden="true">↖</span></button>:
+    {back?<button type="button" onClick={back} disabled={disabled} data-testid={testId}>{label} <span aria-hidden="true">↖</span></button>:
       <a href="/" aria-disabled={disabled} onClick={e=>{if(disabled)e.preventDefault()}}>Brand discovery <span aria-hidden="true">↗</span></a>}
   </div>;
 }
