@@ -62,7 +62,7 @@ jobs:
       - name: Review responsive naming, logo and shared research layouts
         if: always()
         run: |
-          for img in /tmp/client-logo-{winner,naming,brief,research,intro,typography,type-animation,palette,identity}-*.jpg; do
+          for img in /tmp/client-logo-{winner,naming,brief,research,intro,typography,type-animation,palette,identity,mark}-*.jpg; do
             if [ -f "$img" ]; then echo "Capture $img"; base64 -w 1800 "$img"; echo 'Capture complete'; fi
           done
   postgres-migration:

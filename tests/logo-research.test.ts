@@ -275,6 +275,20 @@ test("secondary instructions preserve initials, limits and the existing primary-
   assert.doesNotMatch(JSON.stringify(study),/fake\.example|private@example/);
 });
 
+test("deferred client research asks for lettering alone and discards unsolicited companion vectors",async t=>{
+  const calls=setup(t,"marks");
+  const primary={...brief,format:"horizontal" as const};
+  const study=await researchLogo(primary,topic,"wordmark");
+  assert.equal(calls.length,3);
+  assert.deepEqual(calls[2].data.brand,primary);
+  const prompt=JSON.parse(calls[2].body).messages[0].content;
+  assert.match(prompt,/full-name wordmarks/);
+  assert.match(prompt,/distinctive geometry of a named letter/);
+  assert.doesNotMatch(prompt,/editable paths|absolute M L H V Q C Z/);
+  assert.ok(isLogoTrio(study.directions));
+  assert.ok(study.directions.every(d=>!d.mark));
+});
+
 for(const secondary of ["monogram","symbol","surprise"] as const) {
   test("one design pass supplies three editable "+secondary+" companions",async t=>{
     const calls=setup(t,"marks");

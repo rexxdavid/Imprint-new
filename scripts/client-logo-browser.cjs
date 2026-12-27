@@ -170,7 +170,7 @@ async function exercise(browser,width){
       ctx.fillText(i===2?"F O L I O   P R E S S":"Folio Press",360,square?426:286,618);
       ctx.font="16px sans-serif";ctx.fillText("SYNTHETIC BROWSER FIXTURE",360,square?640:452);
       return c.toDataURL();
-    }),{titles:study.directions.map(d=>d.title),square:width===828});
+    }),{titles:study.directions.map(d=>d.title),square:width===828||width===1360});
     signedIn=true;
     const scope={subcategory:"Bookbinding",businessModel:"Bespoke",market:"London",job:"Bind one edition",price:"",
       balance:"balanced",audience:"Publishers",channels:"Direct",character:"Thoughtful",marksRequired:false,avoid:""};
@@ -233,10 +233,11 @@ async function exercise(browser,width){
     await symbol.click();
     assert.equal(await symbol.getAttribute("aria-pressed"),"true");
     assert.equal(await find("initials").count(),0);
-    assert.equal(await page.getByText("You can download the mark separately from your full logo.").count(),1);
+    assert.equal(await page.getByText(/Choose from three wordmarks first\..*downloadable icon/).count(),1);
     await page.getByTestId("client-mark-monogram").click();
     assert.equal(await find("initials").inputValue(),"FP");
-    await page.getByTestId("client-mark-none").click();
+    const companion=width===828?"monogram":width===1360?"symbol":"none";
+    await page.getByTestId("client-mark-"+companion).click();
     const placement="An imprint on the title page";
     await use.fill(placement);
     await find("consent").check();
@@ -263,6 +264,7 @@ async function exercise(browser,width){
     assert.equal(calls[0].sourceRevision,project.sourceRevision);
     assert.equal(calls[0].brief.name,project.brief.name);
     assert.equal(calls[0].brief.use,placement);
+    assert.equal(calls[0].brief.secondary,companion);
     assert.equal(calls[0].publicTopic,project.publicTopic);
     assert.deepEqual(calls.slice(1).map(c=>c.index),[0,1,2]);
     assert.ok(calls.slice(1).every(c=>c.ticket==="fixture-ticket"));
@@ -275,6 +277,8 @@ async function exercise(browser,width){
       assert.ok((await find("direction").nth(i).innerText()).includes(d.title));
       assert.equal(await find("sketch").nth(i).getAttribute("src"),images[i]);
     }
+    assert.equal(await find("mark").count(),0);
+    assert.equal(await page.getByTestId("client-mark").count(),0);
     const transition=page.getByTestId("logo-to-type");
     const typography=page.getByTestId("client-typography");
     const pairs=page.getByTestId("type-choice");
@@ -294,6 +298,21 @@ async function exercise(browser,width){
       assert.equal(await typography.count(),0);
       assert.equal(await find("sketch").count(),3);
     }finally{releaseSave();holdSave=undefined;}
+    if(companion!=="none"){
+      const studio=page.getByTestId("client-mark");
+      await studio.waitFor();
+      assert.equal(await typography.count(),0);
+      assert.equal(await appearances("logo-to-type"),0);
+      await capture("mark");
+      const accept=page.getByTestId("select-mark");
+      await accept.waitFor();
+      assert.equal(await accept.isEnabled(),false);
+      await page.getByTestId("mark-check").check();
+      await accept.click();
+      await page.getByTestId("mark-saved").waitFor();
+      assert.equal(calls.length,4);
+      await page.getByTestId("mark-to-type").click();
+    }
     if(!reduced){
       await transition.waitFor();
       await page.waitForFunction(()=>{
@@ -387,7 +406,16 @@ async function exercise(browser,width){
     assert.deepEqual(saved.choice,{index:1,version:0});
     for(const preference of [saved.typography,saved.palette,saved.review])
       assert.deepEqual(preference.logo,saved.choice);
-    assert.equal(saved.typography.optics.sampled,width===828,"Only the square sheet has a suitable logo crop.");
+    if(companion!=="none"){
+      assert.deepEqual(Object.keys(saved.marks),["1"]);
+      assert.equal(saved.core.index,1);
+      const mark=saved.marks[1][saved.core.mark];
+      assert.equal(mark.kind,companion);
+      assert.deepEqual(mark.trace.logo,saved.choice);
+      assert.equal(mark.trace.boxes.length,companion==="monogram"?2:1);
+      assert.ok(zip.includes("core/mark/colour.svg")&&zip.includes("core/mark/colour.png")&&zip.includes("core/mark/colour.pdf"));
+    }
+    assert.equal(saved.typography.optics.sampled,width===828||width===1360,"Only the square sheet has a suitable logo crop.");
     assert.equal(saved.palette.typeAt,saved.typography.at);
     assert.equal(saved.review.typeAt,saved.typography.at);
     assert.equal(saved.review.paletteAt,saved.palette.at);

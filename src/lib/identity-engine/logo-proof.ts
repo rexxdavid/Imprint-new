@@ -36,6 +36,18 @@ export async function detectCrop(source:string):Promise<LogoCrop|null> {
   return findLogoCrop(ctx.getImageData(0,0,width,height).data,width,height);
 }
 
+/** Give the local tracing tool only the actual wordmark pixels, in source order. */
+export async function readWordmark(source:string,crop:LogoCrop){
+  const {image,width,height}=await sheet(source);
+  const {x,y,width:w,height:h}=crop;
+  if(![x,y,w,h].every(Number.isInteger)||x<0||y<0||w<12||h<12||w>2048||h>2048||
+     w*h>2097152||x+w>width||y+h>height)throw Error("invalid_wordmark_crop");
+  const {canvas,ctx}=surface(w,h);
+  ctx.fillStyle="#ffffff";ctx.fillRect(0,0,w,h);
+  ctx.drawImage(image,x,y,w,h,0,0,w,h);
+  return {canvas,ctx,crop};
+}
+
 /** Keep the full sketch intact and append the same vector master alone and, when selected, beside the actual logo crop. */
 export async function renderProof(source:string,mark:{art:MarkArt;ink:string},crop:LogoCrop|null):Promise<Blob> {
   const {ink}=mark;

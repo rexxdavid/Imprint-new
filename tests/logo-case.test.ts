@@ -313,3 +313,21 @@ test("approved export pairs the manifest, editable source, usage and three colou
     assert.ok(painted.includes(ink+":"+mark.art.paths[0]));
   }
 });
+
+test("a client trace is tied to its actual artwork version and changing a mark invalidates review",()=>{
+  const {selected}=fixture();
+  const original=selected.marks[1][0],box={x:0,y:0,width:48,height:64};
+  const trace={logo:choice,crop:box,boxes:[box],mode:"outline" as const,adjusted:false};
+  const traced={...selected,clientStudy:true as const,marks:{1:[{...original,trace}]}};
+  const linked=capture(traced,{core:link},"Select derived mark");
+  const changed=capture(linked,{choice:{index:1,version:0}},"Change version");
+  assert.equal(changed.core,undefined);
+  assert.throws(()=>capture(changed,{core:{...link,version:0}},"Reattach old mark"),/another sketch version/);
+  assert.equal(changed.marks[1][0].trace?.logo.version,1);
+  const paired=capture(linked,{typography:typePick},"Choose type");
+  const palette:PalettePreference={id:"test",title:"Paper",roles:[],contrast:15,rationale:"Black ink",
+    logo:choice,typeAt:typePick.at,at};
+  const reviewed=capture(capture(paired,{palette},"Choose colours"),
+    {review:{logo:choice,typeAt:typePick.at,paletteAt:at,at}},"Review");
+  assert.equal(capture(reviewed,{core:undefined},"Release mark").review,undefined);
+});

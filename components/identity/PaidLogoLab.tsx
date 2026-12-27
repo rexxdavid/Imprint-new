@@ -18,6 +18,7 @@ import {ClientLogoBrief,type ClientAccess} from "./ClientLogoBrief";
 import {LogoHeader,NextArrow} from "./LogoIntroduction";
 import LogoTypeTransition from "./LogoTypeTransition";
 import StudyJourney from "./StudyJourney";
+import ClientMark from "./ClientMark";
 
 type Access = {
   authorized:boolean; ready:boolean; message:string; model:string;
@@ -160,7 +161,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
   const [view,setView]=useState<number|null>(null);
   const history=record?.marks[index]??[];
   const revision=view??history.length-1;
-  const proof=useSketchProof(sketch,history[revision]);
+  const proof=useSketchProof(sketch,record?.clientStudy?undefined:history[revision]);
   const extension=sketch?.image.match(/^data:image\/(png|jpe?g|webp);base64,/i)?.[1]?.toLowerCase();
   const filename=name.replace(/[^\p{L}\p{M}0-9_-]+/gu,"-").slice(0,48)+"-sketch-"+serial(index+1)+"-v"+(version+1)+"."+extension;
   const detail=name+" · "+concept.title+" · Sketch "+(index+1)+", version "+(version+1);
@@ -189,7 +190,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
       </figure>
       {proof && <ProofControls key={version+"-"+revision} result={proof} filename={filename} revision={revision}
         disabled={locked} apply={crop=>frame(index,version,crop)}/>}
-      {sketch && sketch.crop===undefined && history.length>0 && <p className={s.note}>Earlier study. The hand-drawn symbol may differ from the editable mark below.</p>}
+      {!record?.clientStudy && sketch && sketch.crop===undefined && history.length>0 && <p className={s.note}>Earlier study. The hand-drawn symbol may differ from the editable mark below.</p>}
       {sketch && versions.length>1 && <div className={s.row}>
         <div className={s.inline}>
           {versions.map((_,i)=><button type="button" key={i} className={s.version}
@@ -220,7 +221,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
         </button>
         {download}
       </div>}
-      <details><summary>How the mark is built</summary><p>{concept.construction}</p>
+      <details><summary>{record?.clientStudy?"How the logo is built":"How the mark is built"}</summary><p>{concept.construction}</p>
         {concept.source && <p className={s.note}>Research source {concept.source}</p>}
       </details>
       {(concept.notes || concept.process) && <details className={s.transcript} data-testid="paid-notes">
@@ -239,7 +240,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
         <p className={s.note}>These are the planning notes. Check that the drawing makes sense with the handwriting covered.</p>
       </details>}
       {price && sketch && <p className={s.note}>{sketch.model} · {cost(sketch.costUSD)} estimated from OpenAI usage</p>}
-      {record && record.brief.secondary && record.brief.secondary!=="none" && sketch &&
+      {record && !record.clientStudy && record.brief.secondary && record.brief.secondary!=="none" && sketch &&
         <LogoMark view={view} setView={setView} record={record} change={change} index={index} version={version} disabled={locked}/>}
       {!sketch ? (canDraw && !queued && !active && <button type="button" className={s.primary} data-testid="paid-draw"
         disabled={!canPay} onClick={()=>void draw(index)}>Draw this logo{price && " · up to "+price}</button>) :
@@ -284,8 +285,10 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const [consent,setConsent]=useState(false);
   const [result,setResult]=useState<Research|null>(null);
   const [choice,choose]=useState<Choice|null>(null);
-  const [screen,setScreen]=useState<"logos"|"transition"|"type">("logos");
+  const [screen,setScreen]=useState<"logos"|"mark"|"transition"|"type">("logos");
   const [selecting,setSelecting]=useState(false);
+  const wantsMark=!!client && !!brief.secondary && brief.secondary!=="none";
+  function openMark(){window.scrollTo(0,0);setScreen("mark");}
   function showTypography() {
     window.scrollTo(0,0);
     setScreen(window.matchMedia("(prefers-reduced-motion: reduce)").matches?"type":"transition");
@@ -435,7 +438,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       setStage({index:-1,message:"Saving the research…"});
       setResult(fresh);
       focus(status);
-      if(!await archive.change({study:fresh.study,marks:markVersions(fresh.study),message:fresh.message},
+      if(!await archive.change({study:fresh.study,marks:client?{}:markVersions(fresh.study),message:fresh.message},
         "Research completed",fresh.message??fresh.study.directions.map(d=>d.title).join(" · ")))return;
       if(!fresh.ticket || fresh.study.directions.length!==3) return;
       let remaining=fresh.remainingCents;
@@ -507,7 +510,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       const saved=await archive.change({choice:next},next?"Logo selected":"Selection cleared",detail);
       choose(next);
       if(!saved){focus(status);return;}
-      if(next)showTypography();
+      if(next){if(wantsMark)openMark();else showTypography();}
     } finally {setSelecting(false);}
   }
   function field(key:Field,label:string,placeholder:string,rows=1,optional=false) {
@@ -569,7 +572,11 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
 
   if(client && screen!=="logos" && choice && archive.record && study){
     return <div className={clientStyle.page} data-testid="client-logo">
-      {screen==="transition"
+      {screen==="mark"?<>
+        <LogoHeader back={returnToLogos} toLogos disabled={archive.saving}/>
+        <ClientMark record={archive.record} choice={choice} change={archive.change}
+          failure={archive.failure} saving={archive.saving} onContinue={showTypography}/>
+      </>:screen==="transition"
         ?<><LogoHeader back={returnToLogos} toLogos disabled={archive.saving}/>
           <LogoTypeTransition name={brief.name} onComplete={()=>setScreen("type")}/></>
         :<StudyJourney record={archive.record} choice={choice} change={archive.change}
@@ -702,10 +709,13 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
           <div className={s.row}>
             <p className={s.lead} aria-live="polite">{choice
               ? "Your choice · "+study.directions[choice.index].title+" · v"+(choice.version+1)
-              : hasTrio ? "Choose the logo that feels most like "+brief.name+"." : "Research and design notes"}</p>
+              : hasTrio ? wantsMark?"Choose a wordmark for "+brief.name+". We’ll develop its companion from your selection.":"Choose the logo that feels most like "+brief.name+"." : "Research and design notes"}</p>
             <button type="button" data-testid="paid-save-study" className={s.link}
               onClick={()=>saveResearch(brief.name,study,choice)}>Download stories and research ↓</button>
           </div>
+          {wantsMark&&choice&&archive.record&&!archive.failure&&<button type="button" className={s.secondary}
+            disabled={busy||selecting||archive.saving||packing} data-testid="open-mark"
+            onClick={openMark}>{archive.record.core?"Review your mark":"Develop your mark"}</button>}
           {client&&choice&&archive.record&&!archive.failure&&<button type="button" className={s.primary}
             disabled={busy||selecting||archive.saving||packing} data-testid="continue-typography"
             onClick={showTypography}>Continue to typography <NextArrow/></button>}

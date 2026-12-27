@@ -24,7 +24,10 @@ export type Sketch = {image:string; model:string; costUSD:number; feedback?:stri
   crop?:LogoCrop|null;
 };
 export type SketchBook = Record<number,Sketch[]>;
-export type MarkVersion = SecondaryMark & {ink:string; reason:string; at:string};
+export type TraceSource = {
+  logo:Choice; crop:LogoCrop; boxes:LogoCrop[]; mode:"outline"|"openings"; adjusted:boolean;
+};
+export type MarkVersion = SecondaryMark & {ink:string; reason:string; at:string; trace?:TraceSource};
 export type Link = Choice & {mark:number; at:string; rules:string; repeat?:boolean};
 export type Evidence = {
   kind:"artwork"|"application"; name:string; at:string; details:string;
@@ -69,6 +72,10 @@ export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:st
     delete next.core;
   }
   if (next.core && !next.marks[next.core.index]?.[next.core.mark]) throw Error("Missing mark artwork.");
+  if(next.core){
+    const parent=next.marks[next.core.index][next.core.mark].trace?.logo;
+    if(parent&&!sameChoice(parent,next.core))throw Error("This mark belongs to another sketch version.");
+  }
   const rules=current.source?.styleEvidence;
   if(patch.typography && rules && rules.typeLock!=="open")throw Error("The existing typography is protected.");
   if(patch.palette && rules && rules.colourLock!=="open")throw Error("The existing colours are protected.");
@@ -82,7 +89,8 @@ export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:st
     if(patch.palette)throw Error(paletteError);
     delete next.palette;
   }
-  if(next.review && (!reviewMatches(next) || (patch.palette && !patch.review))){
+  const markChanged=next.core?.mark!==current.core?.mark || next.core?.at!==current.core?.at;
+  if(next.review && (!reviewMatches(next) || (patch.palette && !patch.review) || markChanged)){
     if(patch.review)throw Error(reviewError);
     delete next.review;
   }
@@ -178,13 +186,15 @@ export async function casePackage(record:CaseRecord) {
       files.push({name,data});
       const proofs:{file:string;markVersion:number;sha256:string}[]=[];
       const history=record.marks[i]??[];
-      if(rest.crop!==undefined && history.length){
+      if((rest.crop!==undefined||history.some(mark=>mark.trace?.logo.version===v)) && history.length){
         const versions=new Set([0,history.length-1]);
         if(record.core?.index===i && record.core.version===v)versions.add(record.core.mark);
         for(const revision of versions){
+          const trace=history[revision].trace;
+          if(trace&&!sameChoice(trace.logo,{index:i,version:v}))continue;
           const file="proofs/logo-"+(i+1)+"-v"+(v+1)+"-mark-"+(revision+1)+".png";
           try{
-            const png=new Uint8Array(await (await renderProof(image,history[revision],rest.crop)).arrayBuffer());
+            const png=new Uint8Array(await (await renderProof(image,history[revision],trace?.crop??rest.crop??null)).arrayBuffer());
             proofs.push({file,markVersion:revision+1,sha256:await fingerprint(png)});
             files.push({name:file,data:png});
           }catch{

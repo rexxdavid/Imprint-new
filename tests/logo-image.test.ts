@@ -236,7 +236,8 @@ test("a missing optional vector permits a primary study without fabricating a co
     const {prompt}=JSON.parse(String(init.body));
     assert.match(prompt,/combined lockup/);
     assert.match(prompt,/full primary wordmark only/);
-    assert.doesNotMatch(prompt,/Secondary silhouette|undefined/);
+    assert.match(prompt,/distinctive geometry of the letters/);
+    assert.doesNotMatch(prompt,/Secondary silhouette|undefined|editable master|Related geometry for reference|shared geometry/);
     return Response.json(receipt);
   });
   await renderLogoSketch({...brief,secondary:"symbol"},concept);

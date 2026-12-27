@@ -205,6 +205,54 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal((await call(draw)).status,409);
   assert.deepEqual(draws,["Dawn","Steam","Shift"]);
   assert.equal(await remainingLogoCents(),967);
+  // The same signed client path defers every companion choice. Even if a
+  // research adapter includes old companion data, it cannot reach the ticket,
+  // original drawings, or a later redraw of the primary wordmark.
+  for(const [secondary,format,expectedFormat] of [
+    ["monogram","symbol","horizontal"],["symbol","stacked","stacked"],["surprise","open","horizontal"]
+  ] as const){
+    const primary={...updated.brief,format:expectedFormat};
+    const selection={secondary,...(secondary==="monogram"?{initials:"DB"}:{})};
+    const requested={...updated.brief,...selection,format};
+    const drawingBrief={...primary,...selection,...(secondary==="surprise"?{initials:"D"}:{})};
+    const legacy={kind:"symbol" as const,story:"Legacy story",construction:"Legacy gesture",art:{paths:["M1 1H60V60Z"]}};
+    const sent:string[]=[];
+    const deferred={
+      ...api,
+      research:async(brief:LogoBrief,topic:string,mode?:"wordmark")=>{
+        assert.deepEqual(brief,primary);
+        assert.equal(topic,body.publicTopic);
+        assert.equal(mode,"wordmark");
+        return {costUSD:0.09,findings:["Roast"],sources:[{title:"Coffee",url:"https://example.org"}],explored:3,
+          directions:["Dawn","Steam","Shift"].map(title=>({title,source:1,idea:"Start with "+title,
+            construction:"Cut the edge for "+title,rationale:"Shows "+title,mark:legacy}))};
+      },
+      draw:async(brief:LogoBrief,direction:{title:string;mark?:unknown},feedback="")=>{
+        assert.deepEqual(brief,drawingBrief);
+        assert.ok(!("mark" in direction));
+        sent.push(direction.title+feedback);
+        return {image:"fixture",model:"fixture",costUSD:0.08};
+      },
+    };
+    const dispatch=(input:unknown)=>handleClientLogo(request(session.token,input),env,deferred);
+    const study=await dispatch({...body,brief:requested,requestId:randomUUID()});
+    assert.equal(study.status,200,await study.clone().text());
+    const result=await study.json();
+    const signed=JSON.parse(Buffer.from(result.ticket.split(".")[0],"base64url").toString("utf8"));
+    assert.deepEqual(signed.brief,drawingBrief);
+    assert.deepEqual(signed.directions,result.study.directions);
+    assert.doesNotMatch(JSON.stringify(result.study),/"mark"|Legacy gesture|Legacy story|M1 1H60/);
+    for(const index of [0,1,2]){
+      const response=await dispatch({...draw,ticket:result.ticket,index,requestId:randomUUID(),mark:legacy});
+      assert.equal(response.status,200,await response.clone().text());
+    }
+    const changed=await dispatch({...draw,action:"refine",ticket:result.ticket,index:1,
+      feedback:"Open the counter",requestId:randomUUID(),mark:legacy});
+    assert.equal(changed.status,200,await changed.clone().text());
+    assert.deepEqual(sent,["Dawn","Steam","Shift","SteamOpen the counter"]);
+  }
+  const balance=967-3*(9+4*8);
+  assert.equal(await remainingLogoCents(),balance);
   const refine={...draw,action:"refine",feedback:"Move the cut",requestId:randomUUID()};
   const revoked=await handleClientLogo(request(session.token,refine),env,{
     ...api,imageCheck:async()=>{await setSemanticConsent(session.token,false,"ava");return "";},
@@ -213,7 +261,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   await assert.rejects(loadLogoProject(id),rejected("consent_required"));
   assert.equal((await call(undefined,unlock)).status,403);
   assert.equal((await call(refine)).status,403);
-  assert.equal(await remainingLogoCents(),967);
+  assert.equal(await remainingLogoCents(),balance);
   assert.equal(await unsettledLogoCents(),0);
   assert.equal(draws.length,3);
   assert.equal(network.mock.callCount(),0);

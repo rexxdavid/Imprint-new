@@ -91,6 +91,10 @@ function projectRef(raw:unknown):LogoProjectRef {
 type Services={project?:typeof loadLogoProject;ready:typeof liveReady;imageCheck:typeof checkLogoImageRoute;meter:typeof clientBudget;research:typeof researchLogo;draw:typeof renderLogoSketch};
 const services:Services={ready:liveReady,imageCheck:checkLogoImageRoute,meter:clientBudget,research:researchLogo,draw:renderLogoSketch};
 
+function primaryOnly({mark: _mark,...primary}:LogoStudy["directions"][number]){
+  return primary;
+}
+
 const unavailable="Logo generation is unavailable right now. You can still review your brief.";
 const changed="Your project changed. Open the latest brief before continuing.";
 const resume="Open your saved interview to continue.";
@@ -236,24 +240,31 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
         ensure(typeof body.sourceRevision==="string" && /^[a-f0-9]{64}$/.test(body.sourceRevision),changed,"invalid_project");
         sourceRevision=body.sourceRevision;
       } else if(body.project!==undefined)project=projectRef(body.project);
-      try { Object.assign(brief,secondaryBrief(body.brief,brief.name)); }
+      let companion:ReturnType<typeof secondaryBrief>;
+      try { companion=secondaryBrief(body.brief,brief.name); }
       catch { throw new LogoError("invalid_secondary_mark","Check the secondary mark choice and use one to three letters for the initials."); }
-      checkPublicText(JSON.stringify(brief));
+      // Keep the request in the reviewed brief. Client research sees only
+      // the primary wordmark, before there is any lettering to derive a mark from.
+      const deferred=client && !!companion.secondary;
+      if(deferred && brief.format!=="stacked")brief.format="horizontal";
+      const drawingBrief={...brief,...companion};
+      checkPublicText(JSON.stringify(drawingBrief));
       let topic:string;
       try { topic=logoPublicTopic(typeof body.publicTopic==="string"?body.publicTopic:""); }
       catch { throw new LogoError("invalid_topic","Use 2–85 characters and up to ten public category and market keywords."); }
       run=sha256(client?session+"."+requestId:requestId);
       execute=async()=>{
-        const study=await api.research(brief,topic);
+        const result=deferred ? await api.research(brief,topic,"wordmark") : await api.research(drawingBrief,topic);
+        const study=deferred ? {...result,directions:result.directions.map(primaryOnly)} : result;
         // Check all three prompts before authorizing the first image. A
         // partial set still returns the research and settles its cost once.
         if (!isLogoTrio(study.directions)) {
           return {costUSD:study.costUSD,result:{study,message:errors.logo_concepts_incomplete}};
         }
-        if (!study.directions.every(direction=>validSketchBrief(brief,direction,""))) {
+        if (!study.directions.every(direction=>validSketchBrief(drawingBrief,direction,""))) {
           return {costUSD:study.costUSD,result:{study,message:"One or more drawing instructions were too long or contained private text. No drawings were requested."}};
         }
-        const ticket=seal({run,brief,...(client?{sourceRevision}:project?{project}:{}),
+        const ticket=seal({run,brief:drawingBrief,...(client?{sourceRevision}:project?{project}:{}),
           directions:study.directions,expires:Date.now()+7200000},session);
         return {costUSD:study.costUSD,result:{ticket,study}};
       };
@@ -270,10 +281,13 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       const feedback=action==="refine" && typeof body.feedback==="string" ? body.feedback.trim() : "";
       ensure(action!=="refine" || (feedback.length>=4 && feedback.length<=300),"Describe one change in 4–300 characters.");
       checkPublicText(feedback);
-      ensure(validSketchBrief(ticket.brief,ticket.directions[id],feedback),
+      // Also isolate primary redraws made with an unexpired pre-change ticket.
+      const direction=client && ticket.brief.secondary && ticket.brief.secondary!=="none"
+        ? primaryOnly(ticket.directions[id]) : ticket.directions[id];
+      ensure(validSketchBrief(ticket.brief,direction,feedback),
         "The drawing instructions are too long or contain private text. No drawing was requested or reserved.","invalid_sketch_brief");
       execute=async()=>{
-        const sketch=await api.draw(ticket.brief,ticket.directions[id],feedback);
+        const sketch=await api.draw(ticket.brief,direction,feedback);
         return {costUSD:sketch.costUSD,result:sketch};
       };
     }
