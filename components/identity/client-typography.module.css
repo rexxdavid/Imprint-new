@@ -38,7 +38,7 @@
 .title{line-height:1.1;letter-spacing:-.034em;text-wrap:balance}
 .sheet p{font-size:clamp(16px,3.7cqi,21px);max-width:40ch;color:var(--ink);text-wrap:pretty}
 .roles{margin:14px 0 0}
-.roles>div{display:grid;grid-template-columns:36% 1fr;gap:12px;align-items:baseline;margin-top:10px}
+.roles>div{display:grid;grid-template-columns:max(120px,36%) 1fr;gap:12px;align-items:baseline;margin-top:10px}
 .roles dd{margin:0;line-height:1.35;font-size:19px}
 .roles div:nth-child(2) dd{font-size:13px}
 .roles div:last-child dd{font-size:15px}
@@ -58,6 +58,8 @@
   padding:15px clamp(14px,1.6vw,24px);border-radius:16px;margin-bottom:12px;
   line-height:1.1;background:transparent;font-synthesis:none;scroll-margin-block-start:calc(var(--imprint-nav-height) + 15px);
 }
+.jump{display:none}
+.proof{scroll-margin-top:calc(var(--imprint-nav-height) + 10px)}
 .pair:hover:enabled{border-color:#818679}
 .letters{letter-spacing:-.065em;justify-self:start}
 .names{font-size:clamp(16px,1.35vw,20px);letter-spacing:-.02em;line-height:1.33}
@@ -79,10 +81,10 @@
 @media(max-width:750px){
   .stage{width:min(90%,530px);padding-top:24px}
   .grid{grid-template-columns:minmax(0,1fr);gap:24px}
-  .intro{grid-template-columns:minmax(0,1fr) 30%;padding-bottom:18px}
+  .intro{grid-template-columns:minmax(0,1fr) 30%;padding-bottom:18px;row-gap:0}
   .intro>div{display:contents}
   .stage h1{font-size:clamp(30px,8.7vw,48px);margin:8px 0;grid-area:2/1}
-  .intro p{grid-area:3/1/4/3;font-size:15px;margin-top:6px}
+  .intro p{grid-area:3/1/4/3;font-size:14px;margin-top:4px}
   .intro .tag{font-size:10px;grid-area:1/1/2/3}
   .reference{grid-area:2/2}
   .reference figcaption{font-size:11px;margin-top:4px}
@@ -92,6 +94,8 @@
   .role{margin-top:16px;padding-top:13px}
   .sheet p{font-size:16px;margin-top:11px}
   .tools{padding-bottom:3px}
+  .tools .tag{font-size:10px}
+  .stage .jump{display:inline-flex;min-height:44px;align-items:center;border:0;padding:0;background:none;text-decoration:underline;text-underline-offset:4px;font-weight:560;font-size:14px;color:var(--ink)}
   .stage .next{width:100%}
   .stage .explain{margin-top:15px;font-size:14px}
   .pair{padding:10px 14px;font-size:34px}

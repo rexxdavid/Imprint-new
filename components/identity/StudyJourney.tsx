@@ -75,7 +75,7 @@ function StudyReview({record,choice,saving,failure,change}:Omit<Props,"back"|"pr
   }
   return <section className={s.stage} data-testid="identity-review">
     <span className={s.tag}>Identity System / Review</span>
-    <h1 ref={h} tabIndex={-1}>{brief.name}, together.</h1>
+    <h1 ref={h} tabIndex={-1}>Review {brief.name}</h1>
     <div className={s.grid}>
       <div>
         <div className={s.art}>
@@ -91,7 +91,7 @@ function StudyReview({record,choice,saving,failure,change}:Omit<Props,"back"|"pr
         <p style={{fontFamily:'"'+type.body+'"',fontWeight:type.bodyWeight??400}}>{record.study!.directions[choice.index].idea}</p>
       </div>
     </div>
-    <div className={s.colour}><h2>{palette.title}</h2><span>Text contrast {palette.contrast.toFixed(2)} to 1</span></div>
+    <div className={s.colour}><h2>{palette.title}</h2><span>Text contrast {palette.contrast.toFixed(1)}∶1</span></div>
     <div className={s.strip} aria-hidden="true">
       {palette.roles.map(r=><i key={r.role} style={{background:r.hex,flex:r.proportion}}/>)}
     </div>

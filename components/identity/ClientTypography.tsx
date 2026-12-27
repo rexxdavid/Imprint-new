@@ -45,6 +45,7 @@ export default function ClientTypography({record,choice,change,saving,failure,on
   const [error,setError]=useState(false);
   const [line,setLine]=useState(brief.name);
   const [editing,setEditing]=useState(false);
+  const proof=useRef<HTMLDivElement>(null);
   const heading=useRef<HTMLHeadingElement>(null);
   const text=useRef<HTMLInputElement>(null);
   useEffect(()=>{
@@ -103,9 +104,9 @@ export default function ClientTypography({record,choice,change,saving,failure,on
     {saved&&!active&&<aside role="alert">Your saved pair, {saved.display} and {saved.body}, is unavailable.
       You’re previewing another option. Your choice stays saved until you choose a replacement. {retryButton}</aside>}
     <div className={s.grid}>
-      <div className={s.proof}>
+      <div className={s.proof} ref={proof} tabIndex={-1}>
         <div className={s.tools}>
-          <span className={s.tag}>{sample.angle} / Type sample</span>
+          <span className={s.tag}>{sample.angle}</span>
           <button type="button" onClick={()=>setEditing(!editing)} aria-expanded={editing}>
             {editing?"Done":"Edit sample"}
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d={editing?"M5 12l5 5L20 6":"M4 16 16 4l4 4L8 20l-5 1zM13 7l4 4"}/></svg>
@@ -137,15 +138,21 @@ export default function ClientTypography({record,choice,change,saving,failure,on
             data-testid="type-choice" aria-pressed={pair===active} disabled={saving||!!failure}
             onClick={()=>save(pair)}>
             <span className={s.letters} style={{fontFamily:'"'+pair.display+'"',fontWeight:pair.weight}} aria-hidden="true">Aa</span>
-            <span className={s.names}>{pair.display}<small>{pair.body}</small></span>
+            <span className={s.names}>
+              <span style={{fontFamily:'"'+pair.display+'"',fontWeight:pair.weight}}>{pair.display}</span>
+              <small style={{fontFamily:'"'+pair.body+'"',fontWeight:400}}>{pair.body}</small>
+            </span>
             <span aria-hidden="true" className={s.check}>{pair===active?"✓":""}</span>
           </button>)}
         </div>
+        {active&&<button type="button" className={s.jump} onClick={()=>{
+          proof.current?.focus({preventScroll:true});proof.current?.scrollIntoView({block:"start"});
+        }}>See {brief.name} in this pairing ↑</button>}
         <p className={s.explain}>{sample.reason} {sample.support}</p>
         <details className={s.research}>
           <summary>What informed this pairing?</summary>
-          <p>We set “{brief.name}” in {samples.length} of {studyFonts.length} open-licence families that could be measured here.
-            We compared your name, brief, sketch notes and {market.length?market.length+" saved market sources":"available research"} on this device.</p>
+          <p>We could measure “{brief.name}” in {samples.length} of the {studyFonts.length} open-licence families.
+            We compared your name, brief, sketch notes and {market.length?market.length+" saved market "+(market.length===1?"source":"sources"):"available research"} on this device.</p>
           <p>{optics.sampled?"The selected logo measures "+optics.aspect.toFixed(1)+" times as wide as it is tall, with "+Math.round(optics.ink*100)+"% ink coverage.":
             "The sketch has no reliable logo crop. We used its concept and construction notes without measuring the artwork."}
             {headline&&" The headline sample measures "+headline.nameAspect.toFixed(1)+" times as wide as it is tall."}
