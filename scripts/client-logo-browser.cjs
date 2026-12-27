@@ -537,6 +537,20 @@ async function exercise(browser,width){
     const paletteSaved=palette.getByTestId("palette-selected");
     const review=page.getByTestId("identity-review");
     const confirmed=page.getByTestId("study-confirmed");
+    const checkReview=async saved=>{
+      const next=review.getByTestId("next-stage");
+      assert.equal(await review.locator('a[download],a[href^="blob:"],a[href^="data:"]').count(),0);
+      assert.doesNotMatch(await review.innerText(),/\bzip\b|download study/i);
+      assert.equal(await review.getByRole("button",{name:/download|export/i}).count(),0);
+      assert.equal(await review.getByTestId("confirm-study").count(),Number(!saved));
+      assert.equal(await next.count(),Number(saved));
+      if(saved){
+        assert.ok(await next.getByRole("heading",{name:"Core elements",exact:true}).isVisible());
+        assert.match(await next.innerText(),/next stage after full identity approval/i);
+        assert.equal(await next.locator("a,button,[role=button],[role=link]").count(),0);
+        assert.ok(await next.evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth+1));
+      }
+    };
     const treatment=page.getByTestId("client-logo-colour");
     const proofColour=page.getByTestId("logo-colour-proof");
     const colourSaved=page.getByTestId("logo-colour-selected");
@@ -659,11 +673,14 @@ async function exercise(browser,width){
     await enterProduction();
     await advance(page.getByTestId("continue-review"),"transition-review",review);
     assert.equal(await confirmed.count(),0);
+    await checkReview(false);
     await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
     assert.equal(await page.getByTestId("review-logo-colour").getAttribute("data-ink"),selectedInk);
     await capture("identity");
     await page.getByTestId("confirm-study").click();
     await confirmed.waitFor();
+    await checkReview(true);
+    await capture("identity-confirmed");
     await backToTreatment();
     await page.getByTestId("logo-colour-back").click();
     await paletteSaved.waitFor();
@@ -797,6 +814,7 @@ async function exercise(browser,width){
     await enterProduction(true);
     await advance(page.getByTestId("continue-review"),"transition-review",review,true);
     await confirmed.waitFor();
+    await checkReview(true);
     // Changing the colours and then choosing the original palette again
     // must not revive a review made against an earlier saved version.
     if(width===828){
@@ -822,6 +840,7 @@ async function exercise(browser,width){
       await advance(page.getByTestId("continue-review"),"transition-review",review);
       await page.getByTestId("confirm-study").waitFor();
       assert.equal(await confirmed.count(),0,"Stale review was restored");
+      await checkReview(false);
     }
     assert.equal(new URL(page.url()).pathname,"/logo");
     assert.equal(calls.length,7);

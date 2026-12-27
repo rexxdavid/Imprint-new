@@ -1,13 +1,12 @@
 "use client";
 
 import {useEffect,useRef,useState} from "react";
-import {casePackage,currentLogoColour,currentProduction,downloadFile,filePart,sameChoice,type CaseRecord,type Choice,type Change} from "../../src/lib/identity-engine/logo-case";
+import {currentLogoColour,currentProduction,sameChoice,type CaseRecord,type Choice,type Change} from "../../src/lib/identity-engine/logo-case";
 import type {LogoProject} from "../../src/lib/identity-engine/logo-contract";
 import {typeSampleText} from "../../src/lib/identity-engine/type-specimens";
 import {LogoHeader,NextArrow} from "./LogoIntroduction";
 import ClientTypography from "./ClientTypography";
 import ClientLogoColour from "./ClientLogoColour";
-import {logoColourPng} from "./LogoColourArt";
 import ClientProduction from "./ClientProduction";
 import ClientPalette from "./ClientPalette";
 import {IdentitySpecimen,ColourKey} from "./IdentitySpecimen";
@@ -106,8 +105,6 @@ function StudyReview({record,choice,saving,failure,change,line,back,onMark,toTyp
   line:string;toType:()=>void;toColour:()=>void;toLogoColour:()=>void;toProduction:()=>void;
 }){
   const {brief,typography:type,palette,review,core}=record;
-  const [exporting,setExporting]=useState(false);
-  const [exportError,setExportError]=useState(false);
   const h=useRef<HTMLHeadingElement>(null);
   useEffect(()=>{h.current?.focus({preventScroll:true});},[]);
   const treatment=currentLogoColour(record);
@@ -117,15 +114,9 @@ function StudyReview({record,choice,saving,failure,change,line,back,onMark,toTyp
   const confirmed=review&&review.productionDigest===proof.digest&&review.logoColourAt===treatment.at&&sameChoice(review.logo,choice)&&review.typeAt===type.at&&review.paletteAt===palette.at;
   const mark=core&&sameChoice(core,choice)?record.marks[core.index]?.[core.mark]:undefined;
   const title=record.study!.directions[choice.index].title+" · v"+(choice.version+1);
-  async function download(){
-    setExportError(false);setExporting(true);
-    try{downloadFile(filePart(brief.name)+"-case-study.zip",await casePackage(record,logoColourPng));}
-    catch{setExportError(true);}
-    finally{setExporting(false);}
-  }
   const items=[
     {name:"Logo",detail:title,action:back},
-    ...(onMark||mark?[{name:mark?.kind==="monogram"?"Monogram":"Symbol",detail:mark?"Selected for Core elements":"Logo only",action:onMark}]:[]),
+    ...(onMark||mark?[{name:mark?.kind==="monogram"?"Monogram":"Symbol",detail:mark?"Selected":"Logo only",action:onMark}]:[]),
     {name:"Typography",detail:type.display+" and "+type.body,action:toType},
     {name:"Palette",detail:palette.title,action:toColour},
     {name:"Logo colour",detail:treatment.title+" · "+treatment.ink+" on "+treatment.paper,action:toLogoColour},
@@ -142,24 +133,26 @@ function StudyReview({record,choice,saving,failure,change,line,back,onMark,toTyp
         <p className={ui.description}>Open any part to compare your choices.</p>
         <div className={ui.choices}>
           {items.map(({name,detail,action})=><button key={name} type="button" className={ui.choice}
-            disabled={!action||saving||!!failure||exporting} onClick={action}>
+            disabled={!action||saving||!!failure} onClick={action}>
             <span><small>{name}</small>{detail}</span>
             {action&&<NextArrow/>}
           </button>)}
         </div>
-        <div className={ui.status} role="status">
-          {failure|| (saving?"Saving…":exportError?"Couldn’t prepare your study. Try downloading again.":
-            confirmed?<span data-testid="study-confirmed">Direction confirmed. Core elements comes next after final identity approval.</span>:null)}
+        <div className={ui.status} role="status" aria-atomic="true">
+          {failure||(saving?"Saving…":confirmed?<div data-testid="study-confirmed">
+            Identity direction confirmed.
+            <div className={s.nextStage} data-testid="next-stage">
+              <p>Next stage after full identity approval</p>
+              <h2>Core elements</h2>
+              <p>See how different layouts, imagery and graphic details could work for {brief.name}.</p>
+            </div>
+          </div>:null)}
         </div>
-        <p className={s.note}>Saved in this browser for design review. Final files unlock at delivery after the case study and guidelines.</p>
-        <div className={s.actions}>
-          {!confirmed&&<button type="button" className={ui.next} data-testid="confirm-study" disabled={saving||!!failure||exporting}
-            onClick={()=>void change({review:{productionDigest:proof.digest,logo:choice,typeAt:type.at,paletteAt:palette.at,logoColourAt:treatment.at,at:new Date().toISOString()}},
-              "Identity direction confirmed",title+" · "+type.display+" + "+type.body+" · "+palette.title+" · "+treatment.title)}>
-            Confirm identity direction</button>}
-          <button type="button" className={confirmed?ui.next:s.download} disabled={saving||exporting} onClick={download}>
-            {exporting?"Preparing…":"Download study ZIP ↓"}</button>
-        </div>
+        <p className={s.note}>{!failure&&!saving&&"Your study stays in this browser. "}Final files unlock after your case study and brand guidelines.</p>
+        {!confirmed&&<button type="button" className={ui.next} data-testid="confirm-study" disabled={saving||!!failure}
+          onClick={()=>void change({review:{productionDigest:proof.digest,logo:choice,typeAt:type.at,paletteAt:palette.at,logoColourAt:treatment.at,at:new Date().toISOString()}},
+            "Identity direction confirmed",title+" · "+type.display+" + "+type.body+" · "+palette.title+" · "+treatment.title)}>
+          Confirm identity direction</button>}
       </div>
     </div>
   </section>;

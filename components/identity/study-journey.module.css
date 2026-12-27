@@ -1,3 +1,5 @@
 .note{font-size:14px;color:var(--muted)}
-.actions{display:flex;align-items:baseline;gap:4px 20px;flex-wrap:wrap}
-.actions .download{font-size:14px;background:none;border:0;padding:0;min-height:44px;text-decoration:underline;text-underline-offset:4px;font-weight:550}
+.nextStage{margin:16px 0;padding:16px 0 16px 18px;border-left:4px solid var(--accent);color:var(--ink)}
+.nextStage p:first-child{color:var(--muted)}
+.nextStage h2{margin:4px 0 8px;font-size:clamp(24px,2.2vw,32px)}
+.nextStage p:last-child{font-size:16px}
