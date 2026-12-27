@@ -1,7 +1,7 @@
 name: IMPRINT isolated CI
 on:
   push:
-    branches: ['feature/ava-provider-policy', 'staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210', 'feature/integrated-discovery-e229', 'qa/release-completion-e380']
+    branches: ['feature/identity-review-next-stage-checks', 'feature/ava-provider-policy', 'staging/independent-v178', 'staging/neon-v183', 'feature/discovery-followup-v210', 'feature/integrated-discovery-e229', 'qa/release-completion-e380']
   pull_request:
     branches: [main, 'feature/discovery-followup-v210']
   workflow_dispatch:
@@ -27,6 +27,81 @@ jobs:
       - run: npm test
       - run: npx tsc --noEmit
       - run: npm run build
+  logo-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --onnxruntime-node-install-cuda=skip
+      - run: npx tsc --noEmit
+      - run: npm run build
+      - name: Exercise the owner and free paths on loopback without any paid calls
+        env:
+          PLAYWRIGHT_MODULE: /tmp/imprint-browser/node_modules/playwright
+          LOGO_SCREENSHOTS: '1'
+        run: |
+          set -eu
+          npm install --prefix /tmp/imprint-browser --no-audit --no-fund playwright@1.57.0
+          /tmp/imprint-browser/node_modules/.bin/playwright install chromium
+          IMPRINT_ENABLE_IDENTITY_SYSTEM=1 IMPRINT_NAMING_PREVIEW=1 ./node_modules/.bin/next start -H 127.0.0.1 -p 3037 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:3037/logo -o /dev/null; then break; fi
+            sleep 1
+          done
+          ./node_modules/.bin/esbuild src/lib/identity-engine/production-files.ts --bundle --platform=browser --global-name=LibraryProofs --outfile=/tmp/logo-files.js
+          node <<'BROWSER'
+          const {chromium}=require(process.env.PLAYWRIGHT_MODULE);
+          (async()=>{
+            const browser=await chromium.launch({headless:true});
+            try {
+              const page=await browser.newPage();
+              await page.addScriptTag({path:'/tmp/logo-files.js'});
+              const result=await page.evaluate(async()=>{
+                const art=[{id:"logo",shape:{width:100,height:100,paths:["M5 5L95 5L95 95L5 95Z M32 32L68 32L68 68L32 68Z"]}}];
+                const colours=[{ink:"#016344",paper:"#ffffff",title:"Primary"}];
+                const files=LibraryProofs.productionFiles(art,colours,"logo");
+                const out={};
+                for(const file of files){
+                  const extension=file.name.split('.').pop();
+                  const data=await file.render();
+                  if(!data.length)throw Error("Empty file "+file.name);
+                  if(extension==="png"||extension==="webp"){
+                    const bitmap=await createImageBitmap(new Blob([data]));
+                    const size=bitmap.width;
+                    const c=document.createElement("canvas");
+                    c.width=c.height=100;
+                    const ctx=c.getContext("2d");
+                    ctx.drawImage(bitmap,0,0,100,100);
+                    bitmap.close();
+                    const alpha=(x,y)=>ctx.getImageData(x,y,1,1).data[3];
+                    if(size>=512&&(alpha(50,50)>8||alpha(20,20)<245))throw Error("Counter or ink lost in "+file.name);
+                    out[extension]=Math.max(out[extension]||0,size);
+                  }else out[extension]=data.length;
+                }
+                return out;
+              });
+              console.log("Real Chromium proof encodings",result);
+              if(result.png!==4096||result.webp!==4096||!result.ico||!result.pdf||!result.svg||!result.eps)throw Error("Missing formats");
+            } finally {await browser.close();}
+          })().catch(e=>{console.error(e);process.exitCode=1;});
+          BROWSER
+          node scripts/client-logo-browser.cjs
+          node scripts/paid-logo-browser.cjs
+          node scripts/logo-browser.cjs
+      - name: Review responsive naming, logo and shared research layouts
+        if: always()
+        run: |
+          for img in /tmp/client-logo-identity-confirmed-{320,1360}.jpg; do
+            if [ -f "$img" ]; then echo "Capture $img"; base64 -w 1800 "$img"; echo 'Capture complete'; fi
+          done
   postgres-migration:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
