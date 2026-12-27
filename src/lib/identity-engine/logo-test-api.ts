@@ -361,14 +361,19 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       name=ticket.brief.name;
       run=ticket.run;
       const id=body.index;
-      ensure(typeof id==="number" && Number.isInteger(id) && id>=0 && id<ticket.directions.length,"Choose one of the researched ideas.");
+      // One-use continuations need only their signed direction. Older tickets
+      // carried all three. The stage and original index are bound above.
+      const compact=ticket.next && ticket.directions.length===1;
+      ensure(typeof id==="number" && Number.isInteger(id) && id>=0 && id<3 &&
+        (compact || id<ticket.directions.length),"Choose one of the researched ideas.");
       index=id;
       const feedback=action==="refine" && typeof body.feedback==="string" ? body.feedback.trim() : "";
       ensure(action!=="refine" || (feedback.length>=4 && feedback.length<=300),"Describe one change in 4–300 characters.");
       checkPublicText(feedback);
       // Also isolate primary redraws made with an unexpired pre-change ticket.
+      const original=ticket.directions[compact?0:id];
       const direction=client && ticket.brief.secondary && ticket.brief.secondary!=="none"
-        ? primaryOnly(ticket.directions[id]) : ticket.directions[id];
+        ? primaryOnly(original) : original;
       ensure((visual?validDevelopmentBrief:validSketchBrief)(ticket.brief,direction,feedback),
         "The drawing instructions are too long or contain private text. No drawing was requested or reserved.","invalid_sketch_brief");
       if(visual && ticket.next){
@@ -381,9 +386,13 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       }else if(visual){
         execute=async()=>{
           const {sample,...result}=await (api.rough??studyRoughs)(ticket.brief,direction,feedback);
+          // A rejected pair still has a real receipt. Settle only this phase.
+          // No signed authority to buy an edit leaves the server.
+          if(result.chosen==="neither")return {costUSD:result.costUSD,result};
+          if(!sample || (result.chosen!=="left" && result.chosen!=="right"))throw new ReviewError(result.costUSD);
           // Keep the selected image in a signed, short-lived continuation. No
           // client-selected image, URL, revision or substitute can reach edits.
-          const continuation=seal({...ticket,next:{index:id,nonce:requestId,sample,revision:result.revision,feedback}},session);
+          const continuation=seal({...ticket,directions:[direction],next:{index:id,nonce:requestId,sample,revision:result.revision,feedback}},session);
           if(continuation.length>62700)throw new ReviewError(result.costUSD);
           return {costUSD:result.costUSD,result:{...result,continuation}};
         };

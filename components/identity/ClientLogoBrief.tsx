@@ -37,7 +37,7 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
   };
   return <LogoIntro>
     <h1>A logo for <strong>{brief.name}</strong></h1>
-    <p>Compare three directions shaped by your story. Each starts with pencil studies and develops into a logo, which may be a symbol, lettering or both.</p>
+    <p>Explore three directions shaped by your story. Compare the logos, then open their annotated sketches to see how each idea developed.</p>
     {saved.length>0&&<details className={s.saved} open>
       <summary>Your saved sketches ({saved.length})</summary>
       {saved.map(item=><button key={item.id} type="button" data-testid="paid-open-case" disabled={busy} onClick={()=>restore(item.id)}>
@@ -76,7 +76,7 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
         </div>
         <p className={s.hint}>Use up to ten public keywords. Leave out names and contact details.</p>
         <div className={s.options} role="group" aria-label="Additional brand mark">
-          <div>Would you like a separate mark?</div>
+          <div>Would you like a mark you can use on its own?</div>
           {options.map(([value,title,subtitle])=><button key={value} type="button" data-testid={"client-mark-"+value}
             aria-pressed={(brief.secondary??"none")===value} onClick={()=>update({secondary:value,initials:value==="monogram"?logoInitials(brief.name):undefined})}>
             {title}<small>{subtitle}</small>
@@ -87,8 +87,8 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
             onChange={e=>update({initials:e.target.value.normalize("NFC")})}/>
         </label>}
         {brief.secondary==="monogram"?<p className={s.hint}>Choose a logo first. You can develop a monogram from its lettering when the name is present.</p>
-          :brief.secondary&&brief.secondary!=="none"&&<p className={s.hint}>Choose a logo first. Then you can research a separate downloadable icon for your brand. Any logo type is still possible.</p>}
-        {ready&&<p className={s.hint}>This test reserves up to $2.96 from the shared allowance for research, six drawing steps and independent AI reviews. You choose the direction.</p>}
+          :brief.secondary&&brief.secondary!=="none"&&<p className={s.hint}>Choose a logo first. You can take a downloadable icon directly from its artwork for free, or request separate symbol research.</p>}
+        {ready&&<p className={s.hint}>This study uses up to $2.96 from the shared test allowance. An independent AI review checks the pencil sketches before inking and the finished logo before selection. You’ll see any direction that needs more work.</p>}
         {ready?<><label className={s.consent}>
           <input data-testid="paid-consent" type="checkbox" required checked={consent} disabled={!canStart} onChange={e=>confirm(e.target.checked)}/>
           <span>I agree to share the reviewed brief, Brand DNA, visual references and drawings with OpenAI via OpenRouter for research and critique. IMPRINT will search Exa using public keywords, visit public image sources anonymously and send drawing instructions and sketches directly to OpenAI for drawing and editing.</span>

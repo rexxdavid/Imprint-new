@@ -62,6 +62,9 @@ function exportedFiles(zip){
 
 async function exercise(browser,width){
   const study=logoStudy(width);
+  const reuse=width===390, rejected=width===375;
+  let icon;
+  if(reuse)Object.assign(study.directions[1].strategy,{form:"combination",presentation:"lockup"});
   const page=await browser.newPage({viewport:{width,height:width===828?737:width===320?640:width===390?844:900},serviceWorkers:"block"});
   page.setDefaultTimeout(15000);
   const reduced=width===320||width===828;
@@ -170,6 +173,8 @@ async function exercise(browser,width){
         const art=images[request.index];
         if(request.action==="draw"&&art){
           assert.equal(request.ticket,"fixture-ticket");
+          if(rejected&&request.index===0)return route.fulfill({json:{rough:art.rough,chosen:"neither",
+            observation:"Both pairs are generic folds.",revision:"Start from the hand-sewn binding.",costUSD:.05}});
           return route.fulfill({json:{rough:art.rough,chosen:"left",observation:"The left outline holds its shape at small sizes.",
             revision:"Enlarge the white gap at the join.",costUSD:.05,continuation:"fixture-continuation-"+request.index}});
         }
@@ -232,6 +237,12 @@ async function exercise(browser,width){
       white();
       const font=i===0?"bold 594px serif":i===2?"bold 90px sans-serif":
         strategy.presentation==="symbol"?"italic 430px Georgia":"italic 140px Georgia";
+      if(strategy.presentation==="lockup"){
+        for(const [radius,colour] of [[180,"#111"],[95,"#fff"]]){
+          ctx.fillStyle=colour;ctx.beginPath();ctx.arc(512,340,radius,0,2*Math.PI);ctx.fill();
+        }
+        ctx.translate(0,256);
+      }
       print(512,font,"#101010",888);
       return {rough,master:c.toDataURL("image/png")};
     }),study.directions);
@@ -321,6 +332,21 @@ async function exercise(browser,width){
       await capture("research");
       await page.emulateMedia({reducedMotion:"no-preference"});
     }finally{finishResearch();}
+    if(rejected){
+      await find("sketch").nth(1).waitFor();
+      await page.getByTestId("rough-rework").waitFor();
+      assert.equal(await page.getByTestId("rough-rework-image").getAttribute("src"),images[0].rough);
+      assert.equal(await find("choose").count(),3);
+      assert.deepEqual(calls.map(c=>c.action),["research","draw","draw","develop","draw","develop"]);
+      assert.equal(await page.getByTestId("use-wordmark").count(),0);
+      await find("refine").first().waitFor();
+      await find("choose").nth(1).click();
+      await page.getByTestId("critique-ready").waitFor();
+      assert.equal(await page.getByTestId("use-wordmark").isEnabled(),true);
+      assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
+      console.log("Rejected pencil pair retained without authorising ink. Remaining two directions reviewed.");
+      return;
+    }
     await find("sketch").nth(2).waitFor();
     assert.equal(await page.getByTestId("logo-research").count(),0);
     await find("saved").first().waitFor();
@@ -360,6 +386,11 @@ async function exercise(browser,width){
     const rework=page.getByTestId("critique-rework");
     await find("choose").first().click();
     await rework.first().waitFor();
+    assert.equal(await page.getByTestId("use-wordmark").isDisabled(),true);
+    await page.getByTestId("inspect-ink").click();
+    await page.getByTestId("ink-master").waitFor();
+    assert.equal(await page.getByTestId("ink-master").getAttribute("src"),images[0].master);
+    await page.keyboard.press("Escape");
     await page.getByRole("button",{name:"Hide stories",exact:true}).click();
     assert.equal(await find("story").count(),0);
     await page.getByRole("button",{name:"64 px reverse",exact:true}).click();
@@ -372,7 +403,7 @@ async function exercise(browser,width){
     })));
     await page.getByRole("button",{name:"As drawn",exact:true}).click();
     await page.getByRole("button",{name:"Show stories",exact:true}).click();
-    assert.ok((await find("direction").nth(1).innerText()).toLowerCase().includes(width===828?"wordmark":"monogram"));
+    assert.ok((await find("direction").nth(1).innerText()).toLowerCase().includes(reuse?"combination":width===828?"wordmark":"monogram"));
     assert.equal(await find("mark").count(),0);
     assert.equal(await page.getByTestId("client-mark").count(),0);
     const transition=page.getByTestId("logo-to-type");
@@ -412,7 +443,19 @@ async function exercise(browser,width){
       assert.equal(await typography.count(),0);
       assert.equal(await appearances("logo-to-type"),0);
       await capture("mark");
-      if(companion==="symbol"){
+      if(reuse){
+        const original=page.getByTestId("component-original");
+        await original.waitFor();
+        await page.getByTestId("component-trace").waitFor();
+        assert.equal(await page.getByTestId("component-source").getAttribute("src"),images[1].master);
+        icon=await original.getAttribute("src");
+        assert.notEqual(icon,images[1].master);
+        assert.equal(await original.evaluate(img=>img.naturalWidth>=360&&img.naturalHeight<550),true);
+        const [file]=await Promise.all([page.waitForEvent("download"),page.getByTestId("component-download").click()]);
+        assert.ok(readFileSync(await file.path()).equals(Buffer.from(icon.split(",")[1],"base64")));
+        assert.equal(symbolCalls.length,0);
+        await capture("icon");
+      }else if(companion==="symbol"){
         assert.equal(symbolCalls.length,0);
         await page.getByTestId("research-symbol").click();
         try{await page.getByTestId("mark-fingerprint").waitFor();}finally{unveilSymbols();}
@@ -535,8 +578,8 @@ async function exercise(browser,width){
     assert.ok(!files.get("process.json").includes("data:image/"),"Study manifest must link to original files.");
     assert.ok(!zip.includes("fixture-continuation-"));
     assert.deepEqual(saved.study.references,study.references);
-    assert.deepEqual(saved.study.directions.map(d=>d.strategy.form),["typographic-symbol",width===828?"wordmark":"monogram","wordmark"]);
-    assert.deepEqual(saved.study.directions.map(d=>d.strategy.presentation),["symbol",width===828?"name":"symbol","name"]);
+    assert.deepEqual(saved.study.directions.map(d=>d.strategy.form),["typographic-symbol",reuse?"combination":width===828?"wordmark":"monogram","wordmark"]);
+    assert.deepEqual(saved.study.directions.map(d=>d.strategy.presentation),["symbol",reuse?"lockup":width===828?"name":"symbol","name"]);
     assert.deepEqual(Object.keys(saved.drafts??{}),[]);
     function checkAsset(meta,path,src){
       assert.equal(meta.original,path);
@@ -568,7 +611,15 @@ async function exercise(browser,width){
       assert.equal(proof.sha256,createHash("sha256").update(files.get(proof.file)).digest("hex"));
       const mark=saved.marks[1][saved.core.mark];
       assert.equal(mark.kind,companion);
-      if(companion==="symbol"){
+      if(reuse){
+        assert.deepEqual(mark.component.logo,saved.choice);
+        assert.equal(mark.component.source,"master");
+        checkAsset(mark.component,"marks/logo-2-v1-source.png",icon);
+        assert.ok(files.get("core/mark/source.png").equals(files.get(mark.component.original)));
+        assert.equal(JSON.parse(files.get("core/manifest.json")).component.sha256,mark.component.sha256);
+        assert.equal(saved.symbolStudies?.length??0,0);
+        assert.equal(await page.locator('[data-testid="identity-specimen"] svg[aria-label="Selected symbol"]').count(),0);
+      }else if(companion==="symbol"){
         assert.equal(mark.trace,undefined);
         assert.deepEqual(mark.origin,{logo:saved.choice,study:0,direction:1});
         assert.equal(saved.symbolStudies[0].directions.length,3);
@@ -606,7 +657,8 @@ async function exercise(browser,width){
       await page.getByTestId("open-mark").click();
       await page.getByTestId("mark-saved").waitFor();
       assert.equal(await page.getByTestId("research-symbol").count(),0);
-      assert.equal(symbolCalls.length,1);
+      assert.equal(symbolCalls.length,reuse?0:1);
+      if(reuse)assert.equal(await page.getByTestId("component-original").getAttribute("src"),icon);
       await page.getByTestId("identity-nav-logos").click();
       await find("sketch").nth(2).waitFor();
     }
@@ -646,14 +698,14 @@ async function exercise(browser,width){
     assert.equal(calls.length,7);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
-    assert.equal(symbolCalls.length,companion==="symbol"?1:0);
+    assert.equal(symbolCalls.length,!reuse&&companion==="symbol"?1:0);
     console.log("Client logo journey passed at",width,"px including signed-out entry, visual research, three rough and ink studies, independent critique, typography, colour, identity review, export and recovery.");
   }finally{await page.close();}
 }
 
 async function run(){
   const browser=await chromium.launch({headless:true});
-  try{for(const width of [390,828,1360,320])await exercise(browser,width);}
+  try{for(const width of [390,828,1360,320,375])await exercise(browser,width);}
   finally{await browser.close();}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

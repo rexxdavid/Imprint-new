@@ -75,6 +75,10 @@ export interface LogoStrategy {
   basis?:string;
   presentation?:"name"|"symbol"|"lockup";
   insight?:string;
+  // Drawing proposals only. The actual sketches and independent observations
+  // live in Development. Keep earlier tickets with no proposals readable.
+  studies?:{left:string;right:string};
+  standaloneUse?:string;
 }
 
 export interface SketchConcept {

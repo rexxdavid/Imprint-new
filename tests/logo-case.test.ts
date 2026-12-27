@@ -331,3 +331,45 @@ test("a client trace is tied to its actual artwork version and changing a mark i
     {review:{logo:choice,typeAt:typePick.at,paletteAt:at,at}},"Review");
   assert.equal(capture(reviewed,{core:undefined},"Release mark").review,undefined);
 });
+
+test("both pencil studies can be rejected and survive a new attempt without becoming selectable",async()=>{
+  const {saved}=fixture();
+  const rejected={chosen:"neither" as const,rough:image("two roughs"),observation:"Both are generic swooshes.",
+    revision:"Study the fold of the paper.",costUSD:0.04,at};
+  const one=capture(saved,{drafts:{0:rejected}},"Neither drawing works");
+  const two=capture(one,{drafts:{0:{...rejected,rough:image("new roughs"),chosen:"right"}}},"Replace pair");
+  assert.equal(two.roughHistory?.length,1);
+  const files=await unpack(two);
+  const manifest=JSON.parse(files.get("process.json")!.toString());
+  assert.equal(manifest.roughHistory[0].chosen,"neither");
+  assert.equal(files.get(manifest.roughHistory[0].rough.original)?.toString(),"two roughs");
+  assert.equal(files.get(manifest.drafts[0].rough.original)?.toString(),"new roughs");
+  assert.ok(!files.get("process.json")!.includes("data:image/"));
+  const ink={...sketch("ink"),development:{...rejected,chosen:"right" as const,rough:image("new roughs"),
+    master:image("master"),verdict:"ready" as const,creative:"rework" as const,fidelity:"pass" as const,
+    critique:"Fits every press.",feature:"A fold.",reviewedAt:at}};
+  const after=capture(two,{drafts:{},book:{...two.book,0:[...two.book[0],ink]}},"Ink needs rework");
+  assert.equal(after.roughHistory?.length,1);
+  assert.throws(()=>capture(after,{choice:{index:0,version:1}},"Select"),/Refine/);
+  assert.ok(capture(after,{choice:{index:0,version:0}},"Select earlier drawing").choice);
+});
+
+test("icon exports retain the source pixels, version, separate reviewed trace and crop evidence",async()=>{
+  const {selected}=fixture();
+  const component={logo:choice,source:"sketch" as const,crop:{x:5,y:10,width:64,height:48},
+    png:image("original pixels"),sha256:sha("original pixels")};
+  const mark={...selected.marks[1][0],component};
+  const linked=capture(selected,{core:link,marks:{1:[mark]}},"Use the original icon");
+  const core=await corePackage(linked);
+  assert.equal(core.component?.sha256,component.sha256);
+  assert.equal(JSON.stringify(core).includes("data:image/"),false);
+  const detached=capture(linked,{choice:{...choice,version:0}},"Change logo version");
+  assert.equal(detached.core,undefined);
+  assert.throws(()=>capture(detached,{core:{...link,version:0}},"Reconnect old icon"),/another sketch version/);
+  const files=await unpack(detached);
+  const manifest=JSON.parse(files.get("process.json")!.toString());
+  assert.equal(files.get(manifest.marks[1][0].component.original)?.toString(),"original pixels");
+  assert.ok(!files.get("process.json")!.includes("data:image/"));
+  const damaged={...linked,marks:{1:[{...mark,component:{...component,png:image("changed")}}]}};
+  await assert.rejects(corePackage(damaged),/saved crop/);
+});

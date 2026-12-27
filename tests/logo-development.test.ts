@@ -178,11 +178,12 @@ test("two independent visual reviews use actual pencil and ink pixels and catch 
     }
     assert.equal(url,"https://openrouter.ai/api/v1/chat/completions");
     const visual=body.messages[1].content;
-    assert.equal(visual.length,calls.length===2?3:4);
+    assert.equal(visual.length,calls.length===4?4:3);
     assert.ok(visual.slice(1).every((x:{image_url:{url:string}})=>x.image_url.url.startsWith("data:image/jpeg;base64,")));
     assert.ok(!JSON.stringify(visual[0]).includes(concept.idea));
     assert.equal(body.provider.allow_fallbacks,false);
-    const value=calls.length===2?{chosen:"right",observation:"The right study is more open.",revision:"Widen the opening."}:
+    const value=calls.length===6?{chosen:"neither",observation:"Both are generic instructions for opening a lid.",revision:"Explore the silhouette of the join."}:
+      calls.length===2?{chosen:"right",observation:"The right study is more open.",revision:"Widen the opening."}:
       {creative:"pass",fidelity:"rework",critique:"The post changed sides.",feature:"The closing stroke is now on the other side."};
     return Response.json({model,provider:"OpenAI",usage:{prompt_tokens:1100,completion_tokens:152,cost:.007},
       choices:[{finish_reason:"stop",message:{content:JSON.stringify(value)}}]});
@@ -196,4 +197,11 @@ test("two independent visual reviews use actual pencil and ink pixels and catch 
   assert.equal(finished.verdict,"rework");
   assert.equal(finished.costUSD,.06458);
   assert.equal(calls.length,4);
+  const rejected=await studyRoughs(clean,concept,"");
+  assert.equal(rejected.chosen,"neither");
+  assert.equal(rejected.sample,"");
+  assert.ok(rejected.rough.endsWith(rough));
+  assert.equal(rejected.costUSD,.06368);
+  assert.equal(calls.length,6);
+  assert.equal(calls.filter(url=>url.endsWith("edits")).length,1);
 });

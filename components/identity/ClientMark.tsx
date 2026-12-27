@@ -8,6 +8,7 @@ import type {LogoCrop} from "../../src/lib/identity-engine/logo-crop";
 import {detectCrop,readWordmark} from "../../src/lib/identity-engine/logo-proof";
 import {suggestMarkFocus,trimNeighbour} from "../../src/lib/identity-engine/mark-focus";
 import SymbolWorkbench from "./SymbolWorkbench";
+import LogoComponent from "./LogoComponent";
 import {traceParts} from "../../src/lib/identity-engine/mark-trace";
 import {markSvg,markPdf,markPng} from "../../src/lib/identity-engine/mark-art";
 import {logoInitials,type LogoProject} from "../../src/lib/identity-engine/logo-contract";
@@ -39,19 +40,29 @@ function Exports({mark,name,rules}:{mark:MarkVersion;name:string;rules?:string})
 }
 
 export default function ClientMark(props:Props & {project:Omit<LogoProject,"sessionId">;token:string;onBusyChange:(busy:boolean)=>void}){
-  if(props.record.brief.secondary==="monogram"){
-    const strategy=props.record.study?.directions[props.choice.index]?.strategy;
-    if(strategy?.presentation==="symbol"&&["abstract","pictorial","mascot","emblem"].includes(strategy.form)){
-      return <section className={s.stage} data-testid="client-mark">
-        <span className={s.label}>Identity System / Monogram</span>
-        <h1>This symbol stands on its own</h1>
-        <p>There are no letters to trace in this direction. You can keep the symbol and continue, or choose a logo with lettering to trace a monogram.</p>
-        <button type="button" className={s.cta} data-testid="mark-to-type" disabled={props.saving||!!props.failure} onClick={props.onContinue}>Continue to typography →</button>
-      </section>;
-    }
-    return <Monogram {...props}/>;
-  }
-  return <SymbolWorkbench {...props} Exports={Exports}/>;
+  const {record,choice,project}=props;
+  const {index,version}=choice;
+  const {secondary}=record.brief;
+  const strategy=record.study?.directions[index]?.strategy;
+  const linked=record.core&&sameChoice(record.core,choice)?record.marks[index]?.[record.core.mark]:undefined;
+  const monogram=secondary==="monogram";
+  const alternative=monogram||secondary==="symbol"||secondary==="surprise";
+  const graphicOnly=strategy?.presentation==="symbol"&&["abstract","pictorial","mascot","emblem"].includes(strategy.form);
+  const [reuse,setReuse]=useState(()=>linked?!!linked.component:!alternative||
+    (monogram?graphicOnly:graphicOnly||strategy?.presentation==="lockup"||strategy?.form==="combination"));
+  const [busy,setBusy]=useState(false);
+  function activity(value:boolean){setBusy(value);props.onBusyChange(value);}
+  return <>
+    {alternative&&!(monogram&&graphicOnly)&&<div className={s.modes} role="group" aria-label="Icon source">
+      <button type="button" data-testid="use-logo-icon" aria-pressed={reuse} disabled={busy||props.saving}
+        onClick={()=>setReuse(true)}>From my logo</button>
+      <button type="button" data-testid="research-new-icon" aria-pressed={!reuse} disabled={busy||props.saving}
+        onClick={()=>setReuse(false)}>{monogram?"Trace initials":"New symbol"}</button>
+    </div>}
+    {reuse?<LogoComponent key={record.id+"-"+index+"-"+version} {...props}
+      stale={record.source?.sourceRevision!==project.sourceRevision} onBusyChange={activity} Exports={Exports}/>:
+      monogram?<Monogram {...props}/>:<SymbolWorkbench {...props} Exports={Exports} onBusyChange={activity}/>}
+  </>;
 }
 
 function Monogram({record,choice,change,saving,failure,onContinue}:Props){
@@ -62,7 +73,7 @@ function Monogram({record,choice,change,saving,failure,onContinue}:Props){
   const [source,setSource]=useState<Source|null>();
   const [framing,setFraming]=useState(false);
   const [override,setOverride]=useState<LogoCrop>();
-  const [edit,setEdit]=useState(!linked);
+  const [edit,setEdit]=useState(!linked||!!linked.component);
   const [custom,setCustom]=useState<LogoCrop[]>();
   const [rules,setRules]=useState(core?.rules??"Use the mark on its own or beside the logo. Keep its proportions and clear space.");
   const [checked,setChecked]=useState(false);
@@ -188,7 +199,7 @@ function Monogram({record,choice,change,saving,failure,onContinue}:Props){
       </div>
     </div>}
     <div className={s.footer}>
-      {edit&&linked&&<button type="button" className={s.link} onClick={()=>{setEdit(false);setFraming(false);}}>Keep selected mark</button>}
+      {edit&&linked&&!linked.component&&<button type="button" className={s.link} onClick={()=>{setEdit(false);setFraming(false);}}>Keep selected mark</button>}
       <button type="button" data-testid="mark-to-type" className={edit?s.link:s.cta} disabled={saving||!!failure}
         onClick={onContinue}>{edit&&!linked?"Continue without a mark":edit?"Continue with saved mark":"Continue to typography"} →</button>
     </div>

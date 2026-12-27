@@ -26,8 +26,8 @@ export type Development = {
   rough:string; master:string; chosen:"left"|"right"; observation:string;
   revision:string; fidelity?:"pass"|"rework";creative?:"pass"|"rework"; verdict:"ready"|"rework"; critique:string; feature:string; reviewedAt:string;
 };
-export type Draft = Omit<Development,"master"|"verdict"|"critique"|"feature"|"reviewedAt"> &
-  {at:string;costUSD:number;feedback?:string};
+export type Draft = Omit<Development,"chosen"|"master"|"verdict"|"critique"|"feature"|"reviewedAt"> &
+  {chosen:"left"|"right"|"neither";at:string;costUSD:number;feedback?:string};
 export type Sketch = {development?:Development; image:string; model:string; costUSD:number; feedback?:string; at:string;
   // Undefined means an older sheet which may already contain a hand-drawn
   // companion. A null crop is a new study with no safe pairing yet.
@@ -37,7 +37,8 @@ export type SketchBook = Record<number,Sketch[]>;
 export type TraceSource = {
   logo:Choice; crop:LogoCrop; boxes:LogoCrop[]; mode:"outline"|"openings"; adjusted:boolean;
 };
-export type MarkVersion = SecondaryMark & {ink:string; reason:string; at:string; trace?:TraceSource; origin?:{logo:Choice;study:number;direction:number}};
+export type LogoComponent = {logo:Choice;source:"master"|"sketch";crop:LogoCrop;sha256:string;png:string};
+export type MarkVersion = SecondaryMark & {component?:LogoComponent;ink:string; reason:string; at:string; trace?:TraceSource; origin?:{logo:Choice;study:number;direction:number}};
 export type Link = Choice & {mark:number; at:string; rules:string; repeat?:boolean};
 export type Evidence = {
   kind:"artwork"|"application"; name:string; at:string; details:string;
@@ -49,6 +50,7 @@ export type CaseRecord = Preferences & {
   clientStudy?:true;
   brief:LogoBrief; publicTopic:string; study?:Study; message?:string;
   drafts?:Record<number,Draft>;
+  roughHistory?:(Draft & {index:number})[];
   choice:Choice|null; book:SketchBook; marks:Record<number,MarkVersion[]>;
   symbolStudies?:(SymbolStudy & {at:string;input:SymbolInput;focus:string;logo:Choice})[];
   core?:Link; evidence:Evidence[];
@@ -76,10 +78,30 @@ function reviewMatches({choice,typography,palette,review}:CaseRecord){
   return !!review && !!typography && !!palette && sameChoice(choice,review.logo) &&
     review.typeAt===typography.at && review.paletteAt===palette.at;
 }
+// Older one-shot studies have no review. Preserve them without promoting
+// an explicit rework verdict or an inconsistent partial pass.
+export function selectableSketch(sketch?:Sketch):boolean {
+  if(!sketch)return false;
+  const d=sketch.development;
+  return !d || (d.verdict==="ready" && d.creative==="pass" && d.fidelity==="pass");
+}
 export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:string,detail=""):CaseRecord {
   const updated=new Date().toISOString();
   const next={...current,...patch,updated,revision:current.revision+1};
   if (next.choice && !next.book[next.choice.index]?.[next.choice.version]) throw Error("Choose a saved sketch.");
+  if(next.choice && (!sameChoice(current.choice,next.choice) || patch.choice || patch.core || patch.typography || patch.palette || patch.review)
+    && !selectableSketch(next.book[next.choice.index]?.[next.choice.version]))
+    throw Error("Refine this logo before choosing it.");
+  if("drafts" in patch){
+    for(const [id,previous] of Object.entries(current.drafts??{})){
+      const index=Number(id);
+      const pending=next.drafts?.[index];
+      if(pending?.at===previous.at && pending.rough===previous.rough)continue;
+      const completed=next.book[index]?.slice(current.book[index]?.length??0)
+        .some(s=>s.development?.rough===previous.rough);
+      if(previous.chosen==="neither"||!completed)next.roughHistory=[...(next.roughHistory??[]),{...previous,index}];
+    }
+  }
   if (next.core && !sameChoice(next.choice,next.core)) {
     if(patch.core)throw Error("Use a mark from the selected sketch.");
     delete next.core;
@@ -87,7 +109,16 @@ export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:st
   if (next.core && !next.marks[next.core.index]?.[next.core.mark]) throw Error("Missing mark artwork.");
   if(next.core){
     const selected=next.marks[next.core.index][next.core.mark];
-    const parent=selected.origin?.logo??selected.trace?.logo;
+    const parent=selected.component?.logo??selected.origin?.logo??selected.trace?.logo;
+    if(selected.component){
+      const {source,crop,sha256,png}=selected.component;
+      if(selected.origin||selected.trace||selected.kind!=="symbol" ||
+        (source!=="master"&&source!=="sketch") ||
+        (source==="master"&&!next.book[next.core.index][next.core.version].development?.master) ||
+        ![crop.x,crop.y,crop.width,crop.height].every(Number.isSafeInteger) ||
+        crop.x<0||crop.y<0||crop.width<1||crop.height<1||!png.startsWith("data:image/png;base64,")||
+        !/^[a-f0-9]{64}$/.test(sha256))throw Error("Check the original icon and its source.");
+    }
     if(selected.origin){
       const study=next.symbolStudies?.[selected.origin.study];
       if(!study || !sameChoice(study.logo,next.core) ||
@@ -155,16 +186,23 @@ export function tileSvg(mark:MarkVersion) {
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" fill="'+mark.ink+'">'+
     cells.map(([x,y])=>'<g transform="translate('+x+' '+y+') scale(0.4)">'+paths+'</g>').join("")+'</svg>';
 }
+async function componentMetadata(component:LogoComponent) {
+  const {png,...info}=component;
+  if(await fingerprint(bytes(png))!==info.sha256)throw Error("The icon no longer matches the saved crop.");
+  return info;
+}
 export async function corePackage(record:CaseRecord) {
   const link=record.core;
   if(!link || !sameChoice(record.choice,link))throw Error("Select and confirm a standalone mark first.");
   const mark=record.marks[link.index][link.mark];
+  if(mark.component&&!sameChoice(mark.component.logo,link))throw Error("The icon belongs to another logo version.");
   const svg=markSvg(mark.art,mark.ink);
   const assetId=record.id+"-d"+(link.index+1)+"-mark-v"+(link.mark+1);
   return {schema:record.clientStudy?"core-element/client-v1":"core-element/admin-v1",scope:record.clientStudy?"client_review":"admin_test",productionApproved:false,
     assetId,kind:mark.kind,role:"protected_secondary_mark",version:link.mark+1,...(record.clientStudy?{selectedAt:link.at}:{approvedForTestAt:link.at}),
     parent:{study:record.id,direction:link.index+1,sketchVersion:link.version+1},
     sha256:await fingerprint(svg),svg,art:mark.art,ink:mark.ink,
+    ...(mark.component?{component:await componentMetadata(mark.component)}:{}),
     permittedUse:link.rules,story:mark.story,construction:mark.construction,
     ...(link.repeat?{derivative:{kind:"repeat",parent:assetId,svg:tileSvg(mark)}}:{})};
 }
@@ -176,7 +214,9 @@ export async function markFiles(mark:MarkVersion,prefix:string,rules?:string,cli
       {name:base+".pdf",data:markPdf(mark.art,colour)},
       {name:base+".png",data:new Uint8Array(await (await markPng(mark.art,colour)).arrayBuffer())});
   }
-  files.push({name:prefix+"/editable-source.json",data:JSON.stringify(mark,null,2)},
+  const editable=mark.component?{...mark,component:{...await componentMetadata(mark.component),original:"source.png"}}:mark;
+  if(mark.component)files.push({name:prefix+"/source.png",data:bytes(mark.component.png)});
+  files.push({name:prefix+"/editable-source.json",data:JSON.stringify(editable,null,2)},
     {name:prefix+"/usage.txt",data:[rules?(clientStudy?"Selected for design review only":"Approved for admin testing only"):"Draft for review",mark.story,mark.construction,
       "Chosen ink "+mark.ink,"Use black on light surfaces and white on dark surfaces. Keep proportions and counters intact.",
       "The vector PDF is 50 mm square. Proof its smallest use and colour with the printer before production.",
@@ -209,6 +249,12 @@ export async function casePackage(record:CaseRecord) {
     files.push({name,data});
     return {original:name,sha256:await fingerprint(data)};
   }
+  const roughHistory=[];
+  for(const [version,{index,rough,...detail}] of (record.roughHistory??[]).entries()){
+    roughHistory.push({...detail,index,rough:await original("development/logo-"+(index+1)+"-previous-"+(version+1)+"-roughs.png",rough)});
+    narrative.push("","Logo "+(index+1)+" · "+(detail.chosen==="neither"?"Both roughs rejected":"Unfinished pair")+" · "+detail.at,
+      "Review — "+detail.observation,"Proposed change — "+detail.revision);
+  }
   const drafts:Record<number,object>={};
   for(const [key,draft] of Object.entries(record.drafts??{})){
     const i=Number(key);
@@ -216,7 +262,7 @@ export async function casePackage(record:CaseRecord) {
     const {chosen,observation,revision,at,costUSD,feedback}=draft;
     drafts[i]={chosen,observation,revision,at,costUSD,feedback,
       rough:await original("development/logo-"+(i+1)+"-pending-roughs.png",draft.rough)};
-    narrative.push("","Logo "+(i+1)+" · Work in progress · "+at,
+    narrative.push("","Logo "+(i+1)+(chosen==="neither"?" · Both roughs rejected · ":" · Work in progress · ")+at,
       "Rough review — "+observation,"Chosen study — "+chosen,"Requested edit — "+revision);
   }
   for(const [n,study] of (record.symbolStudies??[]).entries()){
@@ -228,11 +274,13 @@ export async function casePackage(record:CaseRecord) {
     }
   }
   const book:Record<number,object[]>={};
+  const marks:Record<number,object[]>={};
   for(const [i,d] of (record.study?.directions??[]).entries()) {
     narrative.push("",(i+1)+" / "+d.title,d.idea,d.rationale,d.construction,
       ...(d.strategy?["Logo type — "+logoFormLabel(d.strategy.form)+" · "+techniques[d.strategy.technique],
         "Why this form — "+d.strategy.why,"Feature to look for — "+d.strategy.feature,
         ...(d.strategy.insight?["Visual contrast — "+d.strategy.insight]:[]),"Brief evidence — "+d.strategy.basis,"Public source "+d.source]:[]),
+      ...(d.strategy?.studies?["Proposed pencil alternatives","A — "+d.strategy.studies.left,"B — "+d.strategy.studies.right]:[]),
       ...(d.process?["Proposed working drawings",d.process.source,d.process.extraction,d.process.application]:[]),
       ...(d.notes?["Design intent",...Object.values(d.notes).filter(Boolean)]:[]),d.mark?.story??"");
     book[i]=[];
@@ -258,11 +306,12 @@ export async function casePackage(record:CaseRecord) {
         if(record.core?.index===i && record.core.version===v)versions.add(record.core.mark);
         for(const revision of versions){
           const trace=history[revision].trace;
-          const parent=history[revision].origin?.logo??trace?.logo;
+          const component=history[revision].component;
+          const parent=component?.logo??history[revision].origin?.logo??trace?.logo;
           if(parent&&!sameChoice(parent,{index:i,version:v}))continue;
           const file="proofs/logo-"+(i+1)+"-v"+(v+1)+"-mark-"+(revision+1)+".png";
           try{
-            const png=new Uint8Array(await (await renderProof(image,history[revision],trace?.crop??rest.crop??null)).arrayBuffer());
+            const png=new Uint8Array(await (await renderProof(image,history[revision],component?null:trace?.crop??rest.crop??null)).arrayBuffer());
             proofs.push({file,markVersion:revision+1,sha256:await fingerprint(png)});
             files.push({name:file,data:png});
           }catch{
@@ -272,8 +321,18 @@ export async function casePackage(record:CaseRecord) {
       }
       book[i].push({...rest,...sheet,development:processFiles,...(proofs.length?{proofs}:{})});
     }
-    for(const [v,mark] of (record.marks[i]??[]).entries())files.push({
-      name:"marks/logo-"+(i+1)+"-v"+(v+1)+".svg",data:markSvg(mark.art,mark.ink)});
+    for(const [v,mark] of (record.marks[i]??[]).entries()){
+      const stem="marks/logo-"+(i+1)+"-v"+(v+1);
+      files.push({name:stem+".svg",data:markSvg(mark.art,mark.ink)});
+      const {component,...details}=mark;
+      if(component){
+        const info=await componentMetadata(component);
+        const source=await original(stem+"-source.png",component.png);
+        (marks[i]??=[]).push({...details,component:{...info,...source}});
+        narrative.push("","Icon v"+(v+1)+" from "+label(component.logo),"Original crop — "+source.original,
+          "Crop SHA-256 — "+source.sha256,mark.construction,mark.reason);
+      }else (marks[i]??=[]).push(details);
+    }
   }
   if(record.typography){
     const {logo,display,weight,body,bodyWeight,rationale}=record.typography;
@@ -309,6 +368,6 @@ export async function casePackage(record:CaseRecord) {
     if(record.core.repeat)files.push({name:"core/repeat.svg",data:tileSvg(m)});
   }
   files.push({name:"case-study.txt",data:narrative.join("\n")},
-    {name:"process.json",data:JSON.stringify({...record,book,evidence,drafts:record.drafts?drafts:undefined},null,2)});
+    {name:"process.json",data:JSON.stringify({...record,book,evidence,marks:{...record.marks,...marks},roughHistory:record.roughHistory?roughHistory:undefined,drafts:record.drafts?drafts:undefined},null,2)});
   return caseZip(files);
 }

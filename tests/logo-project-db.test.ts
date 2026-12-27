@@ -273,6 +273,16 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.deepEqual(draws,["Dawn","Steam","Shift"]);
   assert.deepEqual(finishes,draws);
   assert.equal(await remainingLogoCents(),967);
+  // The rejected pair is still paid once and returned intact. Even a buggy
+  // reviewer returning sample bytes must not mint an ink permission.
+  const stopped=await handleClientLogo(request(session.token,{...draw,action:"refine",feedback:"Change the silhouette",requestId:randomUUID()}),env,{
+    ...api,rough:async()=>({...roughReceipt,chosen:"neither" as const,sample}),
+  });
+  assert.equal(stopped.status,200);
+  assert.deepEqual(await stopped.json(),{...roughReceipt,chosen:"neither"});
+  assert.equal(await remainingLogoCents(),963);
+  await rejectedStage({...draw,action:"develop",requestId:randomUUID()});
+  assert.equal(finishes.length,3);
   // Every companion permits a brand-led main logo. Even if a
   // research adapter includes old companion data, it cannot reach the ticket,
   // original drawings, or a later redraw of the main logo.
@@ -332,7 +342,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     assert.deepEqual(sent,["Dawn","Steam","Shift","SteamOpen the counter"]);
     assert.deepEqual(developed,sent);
   }
-  const beforeSymbols=967-3*(9+4*8);
+  const beforeSymbols=963-3*(9+4*8);
   assert.equal(await remainingLogoCents(),beforeSymbols);
 
   // A symbol gets its own review after wordmark selection. The owner sees the
