@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { clientSheetCopy } from "../src/lib/identity-engine/logo-development-sheet";
 import { studyRoughs, finishStudy } from "../src/lib/identity-engine/logo-review";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
@@ -178,11 +179,12 @@ test("two independent visual reviews use actual pencil and ink pixels and catch 
     }
     assert.equal(url,"https://openrouter.ai/api/v1/chat/completions");
     const visual=body.messages[1].content;
-    assert.equal(visual.length,calls.length===4?4:3);
+    assert.equal(visual.length,calls.length===4||calls.length===8?4:3);
     assert.ok(visual.slice(1).every((x:{image_url:{url:string}})=>x.image_url.url.startsWith("data:image/jpeg;base64,")));
     assert.ok(!JSON.stringify(visual[0]).includes(concept.idea));
     assert.equal(body.provider.allow_fallbacks,false);
-    const value=calls.length===6?{chosen:"neither",observation:"Both are generic instructions for opening a lid.",revision:"Explore the silhouette of the join."}:
+    const value=calls.length===8?{creative:"rework",fidelity:"pass",critique:"This feels like software.",feature:"A single cut opens at the base."}:
+      calls.length===6?{chosen:"neither",observation:"Both are generic instructions for opening a lid.",revision:"Explore the silhouette of the join."}:
       calls.length===2?{chosen:"right",observation:"The right study is more open.",revision:"Widen the opening."}:
       {creative:"pass",fidelity:"rework",critique:"The post changed sides.",feature:"The closing stroke is now on the other side."};
     return Response.json({model,provider:"OpenAI",usage:{prompt_tokens:1100,completion_tokens:152,cost:.007},
@@ -204,4 +206,41 @@ test("two independent visual reviews use actual pencil and ink pixels and catch 
   assert.equal(rejected.costUSD,.06368);
   assert.equal(calls.length,6);
   assert.equal(calls.filter(url=>url.endsWith("edits")).length,1);
+  const other=await finishStudy(clean,concept,{sample:draft.sample,feedback:"",revision:draft.revision});
+  assert.equal(other.creative,"rework");
+  assert.equal(other.verdict,"rework");
+  assert.equal(other.fidelity,"pass");
+  assert.equal(other.critique,"This feels like software.");
+  assert.equal(calls.length,8);
+});
+
+test("client presentation removes only the reserved stamp on old sheets and leaves clean PNGs byte-identical",async t=>{
+  const source="data:image/png;base64,"+fixture(1536);
+  const copy="data:image/png;base64,AAAA";
+  const fills:number[][]=[];
+  let stamped=false;
+  class SheetImage {
+    naturalWidth=1536; naturalHeight=1536;
+    async decode(){}
+  }
+  const ctx={
+    fillRect:(...box:number[])=>fills.push(box),
+    drawImage:()=>{},
+    getImageData:(...box:number[])=>{
+      assert.deepEqual(box,[768,668,768,70]);
+      return {data:new Uint8ClampedArray([255,255,255,stamped?0:255])};
+    },
+    canvas:{toDataURL:()=>copy},
+  };
+  for(const [key,value] of Object.entries({Image:SheetImage,document:{createElement:()=>({getContext:()=>ctx})}})){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key);
+    t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else Reflect.deleteProperty(globalThis,key);});
+    Object.defineProperty(globalThis,key,{value,configurable:true});
+  }
+  assert.equal(await clientSheetCopy(source),source);
+  assert.deepEqual(fills,[[0,0,1536,1536]]);
+  stamped=true;
+  assert.equal(await clientSheetCopy(source),copy);
+  assert.deepEqual(fills.slice(1),[[0,0,1536,1536],[768,668,768,70]]);
+  await assert.rejects(clientSheetCopy("https://example.invalid/sketch.png"),/original PNG/);
 });

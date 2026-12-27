@@ -125,11 +125,6 @@ export async function composeDevelopmentSheet(title:string,development:Developme
   rule(658);
 
   label("INK STUDY",margin,694,ink);
-  if(development.verdict==="rework"){
-    ctx.textAlign="right";
-    label("NEEDS REFINEMENT",size-margin,694);
-    ctx.textAlign="left";
-  }
   const crop=place(ctx,master,{x:margin,y:744,width:size-2*margin,height:556});
   rule(1336);
   label("VISIBLE DETAIL",margin,1381);
@@ -137,4 +132,23 @@ export async function composeDevelopmentSheet(title:string,development:Developme
   const image=ctx.canvas.toDataURL("image/png");
   if(!image.startsWith("data:image/png;base64,"))throw Error("Unable to save the annotated sheet.");
   return {image,crop};
+}
+
+// Earlier sheets printed an internal review stamp in the right half of the
+// ink heading. Clean only that reserved label band on a presentation copy.
+// The artwork starts at y=744. The archived PNG and its hash stay intact.
+export async function clientSheetCopy(source:string) {
+  const image=await raster(source);
+  if(image.naturalWidth!==size||image.naturalHeight!==size)
+    throw Error("Unrecognised sketch layout.");
+  const ctx=surface(size,size);
+  ctx.drawImage(image,0,0);
+  const x=size/2,y=668,w=size/2,h=70;
+  const band=ctx.getImageData(x,y,w,h).data;
+  if(!band.some(value=>value!==255))return source;
+  ctx.fillStyle="#fff";
+  ctx.fillRect(x,y,w,h);
+  const copy=ctx.canvas.toDataURL("image/png");
+  if(!copy.startsWith("data:image/png;base64,"))throw Error("Unable to display sketch.");
+  return copy;
 }
