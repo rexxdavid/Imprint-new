@@ -224,12 +224,12 @@ async function symbolPreview(token:string,session:string,body:Record<string,unkn
     ].filter(([,detail])=>detail && !project.symbolEvidence?.some(line=>line.endsWith(" — "+detail)))
       .map(([label,detail])=>label+" — "+detail)])];
     const wordmark={index:w.index,version:w.version,title:w.title,idea:w.idea,
-      construction:w.construction,feedback:w.feedback} as SymbolInput["wordmark"];
+      construction:w.construction,feedback:w.feedback,primary:w.primary,optics:w.optics} as SymbolInput["wordmark"];
     input={brief:full,topic,wordmark,facts};
-    validateSymbolInput(input,focus);
+    input.wordmark=validateSymbolInput(input,focus).wordmark;
     checkPublicText(JSON.stringify(input));
   }catch{
-    throw new LogoError("invalid_symbol_brief","Check the selected wordmark and symbol brief. Use public category and market keywords without your brand name or contact details.");
+    throw new LogoError("invalid_symbol_brief","Check the selected logo and symbol brief. Use public category and market keywords without your brand name or contact details.");
   }
   const preview=sign(JSON.stringify({scope:"symbol/v1",revision:project.sourceRevision,input}),session);
   return {input,preview,focus};

@@ -7,7 +7,7 @@ import { cleanHit, isLowSignalSource } from "../naming-engine/research";
 import { routerSearch } from "../naming-engine/router-search";
 import { analyseLetterforms } from "./letterforms";
 import { logoInitials, type LogoBrief, type SymbolInput, type SymbolIdea, type SymbolStudy, type SecondaryMark, type SketchConcept, type SketchNotes } from "./logo-contract";
-import { planLogo, type LogoPlan } from "./logo-strategy";
+import { forms, techniques, planLogo, type LogoPlan } from "./logo-strategy";
 import type { LogoStrategy } from "./logo-contract";
 import { parseMarkArt } from "./mark-art";
 
@@ -318,13 +318,13 @@ export function isLogoTrio(directions:SketchConcept[]) {
 }
 
 const symbolInstructions=base+" "+[
-  "You are designing a standalone, non-letter symbol AFTER the owner selected a wordmark. Return three original black silhouettes. If saved evidence and the reviewed brief disagree, respect the reviewed brief and its exclusions. Never trace, crop or extract a letter, counter, initial, monogram or the spelling. No text.",
-  "Read the full reviewed brief plus numbered brand facts. The name story is context only. The wordmark is a written design intent, not an image. Use its weight, rhythm or contrast for compatibility only. Keep the wordmark unchanged.",
+  "You are designing a standalone, non-letter symbol AFTER the owner selected a primary logo. Return three original black silhouettes. If saved evidence and the reviewed brief disagree, respect the reviewed brief and its exclusions. Never trace, crop or extract a letter, counter, initial, monogram or the spelling. No text.",
+  "Read the full reviewed brief plus numbered brand facts. The name story is context only. The wordmark field describes the selected primary logo. Keep the wordmark unchanged, including any integral symbol. If primary is supplied, consider its form and defining feature. A related standalone device should reinforce that identity without adding a competing badge. The written intent is not an image. If optics are supplied they measure the whole selected crop: width/height, ink coverage and variation of edge directions. Use them to balance weight, rhythm or contrast only. Never claim to have seen the logo or inferred a particular shape from measurements.",
   "Identify what this business does differently and the customer moment it serves. Explore the founder's story where known, behaviour, product mechanics, materials, culture, positioning, values, physical use and emotional outcome. Respect exclusions and feedback. Never invent a ritual or biography.",
   "Study competing conventions and avoid literal category shortcuts. If this outline and story could be transferred unchanged to a rival, discard it. Look beyond the category for a spatial analogy. For surprise, favour the most unexpected meaningful connection.",
   "Choose three genuinely different ideas. Give each a different silhouette, gesture and combination of two numbered brand facts. Turn a specific relationship between the two into a visible joint, void or contour. Test the idea mentally at 24px, in reverse and without a caption. Remove incidental detail. Never claim a test passed.",
   "Write 2–4 findings citing at least two different sites. Copy 2–8 consecutive words from a supplied title or description into cue. Give a relevant design implication. Each concept must cite one source used in findings.",
-  "Use a short title and plain language. In story (under 55 words), connect the two facts to an exact visible feature. In construction identify its geometry and how it sits beside this wordmark. In distinction give the commonplace alternative avoided, what makes this specific, and one risk to check.",
+  "Use a short title and plain language. In story (under 55 words), connect the two facts to an exact visible feature. In construction identify its geometry and how it sits beside this logo. In distinction give the commonplace alternative avoided, what makes this specific, and one risk to check.",
   "Draw actual editable closed outlines on a 100 by 100 square with a clear margin and robust gaps. Use 1–6 short paths, uppercase absolute M L H V Q C Z only, coordinates 0 through 100. Begin each contour with M and close it with Z. Even-odd fill per path, put holes inside the same path. No SVG tags, arcs, strokes, transforms or colours. Check that the paths depict the concept.",
   'Return {"findings":[{"source":1,"cue":"exact words","implication":"design consequence"}],"concepts":[{"title":"...","facts":[1,2],"source":1,"story":"...","construction":"...","distinction":"...","art":{"paths":["..."]}}]}. IDs are positive integers. Exactly three concepts, no ranking.',
 ].join(" ");
@@ -367,8 +367,24 @@ export function validateSymbolInput(input:SymbolInput,focus:string){
   const w=input.wordmark;
   check(w && Number.isInteger(w.index) && w.index>=0 && w.index<3 &&
     Number.isSafeInteger(w.version) && w.version>=0 && w.version<=2,error);
-  const wordmark={index:w.index,version:w.version,title:text(w.title,100,error),
+  const wordmark:SymbolInput["wordmark"]={index:w.index,version:w.version,title:text(w.title,100,error),
     idea:text(w.idea,550,error),construction:text(w.construction,560,error),feedback:text(w.feedback,300,error,0)};
+  if(w.primary!==undefined){
+    const p=object(w.primary,error);
+    check(typeof p.form==="string"&&Object.hasOwn(forms,p.form)&&
+      typeof p.technique==="string"&&Object.hasOwn(techniques,p.technique),error);
+    wordmark.primary={form:w.primary.form,technique:w.primary.technique,feature:text(p.feature,200,error,5)};
+  }
+  if(w.optics!==undefined){
+    const m=object(w.optics,error);
+    const sample=(x:unknown,max:number)=>{
+      check(typeof x==="number"&&Number.isFinite(x)&&x>=0&&x<=max,error);
+      return Math.round(x*1000)/1000;
+    };
+    const aspect=sample(m.aspect,80),ink=sample(m.ink,1),edgeVariation=sample(m.edgeVariation,1);
+    check(aspect>0&&ink>0&&ink<1,error);
+    wordmark.optics={aspect,ink,edgeVariation};
+  }
   check(input.facts.length>=2&&input.facts.length<=42,error);
   const facts=input.facts.map(s=>text(s,560,error));
   const data={brand,wordmark,facts:facts.map((fact,i)=>({id:i+1,fact})),publicTopic:topic,focus:text(focus,300,error,0)};
@@ -413,7 +429,7 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
     };
     const budget = createBudget(onlyRouter);
     const queries = symbol?[topic+" customer rituals and product experience competing brands",topic+" symbol and visual conventions brand identity case study"]:plan?
-      [topic+" customer experience and competing brands",topic+" identity design case study logo applications and visual conventions"]:
+      [topic+" customer experience and competing brands",topic+" logo applications and visual conventions brand identity case study"]:
       [topic+" competing brands",topic+" brand identity case study"];
     const rows = await Promise.all(queries.map(async query=>{
       check(await budget.reserve("search",1),cost);

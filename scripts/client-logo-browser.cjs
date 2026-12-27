@@ -127,6 +127,8 @@ async function exercise(browser,width){
         if(request.action==="symbolBrief"){
           assert.equal(request.confirmed,undefined);
           assert.equal(request.wordmark.title,"Drawn taut");
+          assert.equal(request.wordmark.primary.form,"monogram");
+          assert.ok(!JSON.stringify(request).includes("data:image/"));
           assert.equal(request.sourceRevision,project.sourceRevision);
           const input={brief:request.brief,wordmark:request.wordmark,topic:request.publicTopic,
             facts:[project.brief.positioning,project.brief.audience]};

@@ -266,7 +266,9 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     action:"symbolBrief",brief:{...updated.brief,secondary:"symbol"},
     publicTopic:body.publicTopic,sourceRevision:updated.sourceRevision,
     wordmark:{index:0,version:0,title:"Tapered cut",idea:"A narrow cut opens into a broad terminal.",
-      construction:"Taper the stroke at the end of each letter.",feedback:""},
+      construction:"Taper the stroke at the end of each letter.",feedback:"",
+      primary:{form:"pictorial",technique:"direct",feature:"Two arcs meet"},
+      optics:{ink:0.32,aspect:2.81,edgeVariation:0.7}},
   };
   const symbolStudy:SymbolStudy={
     costUSD:0.067,explored:3,findings:["A shared kettle marks a break on the night shift."],
@@ -312,6 +314,8 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal((await symbolCall({...symbol,confirmed:false})).status,403);
   assert.equal((await symbolCall({...symbol,sourceRevision:initial.sourceRevision})).status,409);
   assert.equal((await symbolCall({...symbol,wordmark:{...symbol.wordmark,version:1}})).status,409);
+  assert.equal((await symbolCall({...symbol,wordmark:{...symbol.wordmark,optics:{...symbol.wordmark.optics,ink:0.5}}})).status,409);
+  assert.equal((await symbolCall({...symbol,wordmark:{...symbol.wordmark,optics:{...symbol.wordmark.optics,ink:8}}})).status,400);
   assert.equal((await symbolCall({...symbol,brief:{...symbol.brief,positioning:"A different story"}})).status,409);
   assert.equal((await symbolCall(symbol,other.token)).status,409);
   assert.deepEqual(sentSymbols,[]);

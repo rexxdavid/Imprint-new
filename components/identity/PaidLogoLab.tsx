@@ -139,8 +139,8 @@ function FoldStudy() {
 }
 
 const reviewPrompts=[
-  ["Feels generic","Find a specific detail in this name or product. Build it into a letter or joint that stays recognisable at small sizes. Keep it visible when the notes are covered."],
-  ["Missing process","Draw the source, trace the exact edge or movement, then fit it into the letter. Keep the direction and count consistent. Explain each change in ordinary words."],
+  ["Feels generic","Use a distinctive detail from this business or its customer experience. Make it visible in the chosen form at small sizes with the notes covered."],
+  ["Missing process","Draw the source, trace the exact edge or movement, then show where it appears in the finished logo. Keep the direction and count consistent. Explain each change in ordinary words."],
   ["Unclear lettering or notes","Preserve the construction. Correct spelling and accents, enlarge the handwriting and point each note at the exact feature it explains."],
 ] as const;
 
@@ -219,6 +219,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
         {!review&&<><span className={s.label}>The story</span>
         <p>{concept.idea}</p></>}
         <p>{concept.rationale}</p>
+        {!review&&concept.strategy&&<p>{concept.strategy.why}</p>}
       </div>
       {!review && sketch && <div className={s.row}>
         <button type="button" data-testid="paid-choose" className={s.choose}
@@ -229,6 +230,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
         {download}
       </div>}
       <details><summary>{record?.clientStudy?"How the logo is built":"How the mark is built"}</summary><p>{concept.construction}</p>
+        {concept.strategy?.basis&&<p className={s.note}>{concept.strategy.basis}</p>}
         {concept.source && <p className={s.note}>Research source {concept.source}</p>}
       </details>
       {(concept.notes || concept.process) && <details className={s.transcript} data-testid="paid-notes">

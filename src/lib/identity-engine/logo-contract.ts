@@ -128,7 +128,10 @@ export type LogoRequest = LogoAction & {revision: number; sourceRevision?: strin
 // Only the owner preview and the dedicated, post-selection symbol study carry these facts.
 export type SymbolInput = {
   brief:LogoBrief; facts:string[]; topic:string;
-  wordmark:{index:number;version:number;title:string;idea:string;construction:string;feedback:string};
+  wordmark:{index:number;version:number;title:string;idea:string;construction:string;feedback:string;
+    primary?:Pick<LogoStrategy,"form"|"technique"|"feature">;
+    optics?:{aspect:number;ink:number;edgeVariation:number}};
+
 };
 export type SymbolIdea = {
   title:string; anchors:string[]; story:string; construction:string; distinction:string;

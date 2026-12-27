@@ -1,6 +1,6 @@
 import { logoInitials, type LogoBrief, type LogoStrategy } from "./logo-contract";
 
-const forms:Record<LogoStrategy["form"],string>={
+export const forms:Record<LogoStrategy["form"],string>={
   wordmark:"Wordmark",lettermark:"Lettermark",monogram:"Monogram",abstract:"Abstract symbol",
   pictorial:"Pictorial mark",emblem:"Emblem",mascot:"Mascot",combination:"Combination mark",
   "typographic-symbol":"Typographic symbol",

@@ -5,6 +5,8 @@ import type {LogoProject,SymbolInput,SymbolStudy} from "../../src/lib/identity-e
 import {filePart,sameChoice,type CaseRecord,type Change,type Choice,type MarkVersion} from "../../src/lib/identity-engine/logo-case";
 import {markSvg} from "../../src/lib/identity-engine/mark-art";
 import {ImprintResearchStage} from "../naming/ImprintResearchMotion";
+import {wordmarkOptics} from "../../src/lib/identity-engine/logo-proof";
+import {logoFormLabel} from "../../src/lib/identity-engine/logo-strategy";
 import {SelectedSketch} from "./IdentitySpecimen";
 import {NextArrow} from "./LogoIntroduction";
 import ui from "./identity-specimen.module.css";
@@ -33,6 +35,8 @@ function Evidence({input}:{input:SymbolInput}){
     {input.brief.research&&<p><b>Creative research</b> · {input.brief.research}</p>}
     {input.brief.avoid&&<p><b>Avoid</b> · {input.brief.avoid}</p>}
     <p><b>Chosen direction</b> · {input.wordmark.idea} {input.wordmark.construction} {input.wordmark.feedback}</p>
+    {input.wordmark.primary&&<p><b>{logoFormLabel(input.wordmark.primary.form)}</b> · {input.wordmark.primary.feature}</p>}
+    {input.wordmark.optics&&<p>Selected artwork · {input.wordmark.optics.aspect}× as wide as tall · {Math.round(input.wordmark.optics.ink*100)}% ink · {Math.round(input.wordmark.optics.edgeVariation*100)}% edge variation</p>}
   </details>;
 }
 export default function SymbolWorkbench({record,project,token,choice,change,saving,failure,onContinue,onBusyChange,Exports}:Props){
@@ -73,17 +77,26 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
     if(view!=="research"||stale)return;
     const controller=new AbortController();
     setPreview(undefined);
-    void post<Preview>(token,{action:"symbolBrief",...request},controller.signal).then(data=>{
+    async function prepare(){
+      const strategy=concept.strategy;
+      const crop=strategy ? await wordmarkOptics(sketch.image,sketch.crop).catch(()=>undefined) : undefined;
+      if(controller.signal.aborted)return;
+      const wordmark={...request.wordmark,
+        ...(strategy?{primary:{form:strategy.form,technique:strategy.technique,feature:strategy.feature}}:{}),
+        ...(crop?{optics:{aspect:crop.aspect,ink:crop.ink,edgeVariation:crop.roundness}}:{})};
+      return post<Preview>(token,{action:"symbolBrief",...request,wordmark},controller.signal);
+    }
+    void prepare().then(data=>{
       if(!controller.signal.aborted)setPreview(data);
     }).catch(e=>{if(!controller.signal.aborted)setError(e.message||"Couldn’t load the symbol brief.");});
     return ()=>controller.abort();
-  },[view,stale,request,token]);
+  },[view,stale,request,token,sketch.image,sketch.crop,concept.strategy]);
   async function research(){
     if(!preview?.ready||lock.current||disabled)return;
     lock.current=true;onBusyChange(true);setBusy(true);setError("");window.scrollTo(0,0);
     try{
       if(!await change({},"Symbol research requested",concept.title+" · "+focus))return;
-      const {study:result}=await post<{study:SymbolStudy}>(token,{...request,action:"symbol",
+      const {study:result}=await post<{study:SymbolStudy}>(token,{...request,wordmark:preview.input.wordmark,action:"symbol",
         requestId:crypto.randomUUID(),confirmed:true,preview:preview.preview,focus:focus.trim()});
       if(!result?.directions?.length)throw Error("No usable symbol came back. No automatic retry was made.");
       const study={...result,at:new Date().toISOString(),input:preview.input,focus:focus.trim(),logo:choice};
@@ -138,7 +151,7 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
             <label className={s.focus}>What should we explore or avoid? <span>Optional</span>
               <textarea value={focus} maxLength={300} rows={3} onChange={e=>setFocus(e.target.value)}
                 placeholder="A ritual, a detail customers notice, or something to change…"/></label>
-            <p className={s.note}>Public search uses “{preview.input.topic}”. OpenAI via OpenRouter receives your brief, Brand DNA, logo notes and feedback. Each study costs up to $0.16 from the shared budget.</p>
+            <p className={s.note}>Public search uses “{preview.input.topic}”. OpenAI via OpenRouter receives your brief, Brand DNA, logo notes{preview.input.wordmark.optics?", local artwork measurements":""} and feedback. The original drawing stays on this device. Each study costs up to $0.16 from the shared budget.</p>
             {!preview.ready&&<p role="status">New research is unavailable. Your current choices are safe.</p>}
             <button type="button" className={ui.next} data-testid="research-symbol" disabled={disabled||!preview.ready}
               onClick={()=>void research()}>Research my symbol <NextArrow/></button>
