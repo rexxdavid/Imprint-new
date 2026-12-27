@@ -1,0 +1,27 @@
+name: Review PR77 release receipt
+on:
+  push:
+    branches: ['feature/pr77-release-receipt']
+permissions:
+  actions: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check the saved non-secret preflight for the stopped release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17960570767/zip" > "$RUNNER_TEMP/status.zip"
+          echo "b0d204481d0630add875319638eb4708b648f4c3e63601e2bb74a7cda2306a16  $RUNNER_TEMP/status.zip" | sha256sum -c -
+          python3 - <<'PY'
+          import os,json,zipfile
+          with zipfile.ZipFile(os.environ['RUNNER_TEMP']+'/status.zip') as z:
+            for f in z.infolist():
+              if f.filename.split('/')[-1] not in ('preflight.json','release.jsonl') or f.file_size>16384: continue
+              for line in z.read(f).splitlines():
+                row=json.loads(line)
+                print(json.dumps({k:row[k] for k in ('at','event','mode','public_healthy','free_bytes','qa_image','client_image','automatic_releases_enabled','reason','sha') if k in row}))
+          PY
