@@ -20,8 +20,14 @@ export type TypePreference = {
 };
 export type PalettePreference = PaletteStudy & {logo:Choice; typeAt:string; at:string};
 export type LogoColourPreference = LogoColourOption & {logo:Choice; paletteAt:string; markAt?:string; mark?:number; at:string};
-export type ReviewPreference = {logo:Choice; typeAt:string; paletteAt:string; logoColourAt?:string; at:string};
-type Preferences = {typography?:TypePreference; palette?:PalettePreference; logoColour?:LogoColourPreference; review?:ReviewPreference};
+// Browser study metadata only. No value here grants delivery or Studio access.
+export type ProductionProof={
+  engine:"logo-production/1"; logo:Choice; colourAt:string; paletteAt:string; typeAt:string;
+  markAt?:string; mark?:number; digest:string; checkedAt:string; delivery:"locked";
+  iconFrom:"logo"|"mark"; smallWarning:boolean; fileCount:number; comparisons:{id:string;score:number}[];
+};
+export type ReviewPreference = {productionDigest?:string;logo:Choice; typeAt:string; paletteAt:string; logoColourAt?:string; at:string};
+type Preferences = {production?:ProductionProof;typography?:TypePreference; palette?:PalettePreference; logoColour?:LogoColourPreference; review?:ReviewPreference};
 // Each version owns the actual roughs, subsequent ink drawing and reviews.
 // The temporary authority to commission an edit belongs only in memory.
 export type Development = {
@@ -82,9 +88,26 @@ export function currentLogoColour(record:CaseRecord){
     colour.paletteAt!==palette.at||colour.markAt!==core?.at||colour.mark!==core?.mark)return;
   if(logoColourOptions(palette).some(o=>o.id===colour.id&&o.ink===colour.ink&&o.paper===colour.paper))return colour;
 }
-function reviewMatches({choice,typography,palette,logoColour,review}:CaseRecord){
+export function currentProduction(record:CaseRecord){
+  const proof=record.production,colour=currentLogoColour(record),link=record.core;
+  if(!proof||!colour||proof.engine!=="logo-production/1"||proof.delivery!=="locked"||
+    !sameChoice(record.choice,proof.logo)||proof.colourAt!==colour.at||proof.typeAt!==record.typography?.at||
+    proof.paletteAt!==record.palette?.at||proof.markAt!==link?.at||proof.mark!==link?.mark||
+    proof.iconFrom!==(link?"mark":"logo")||typeof proof.smallWarning!=="boolean"||
+    !Number.isInteger(proof.fileCount)||proof.fileCount<1||!Number.isFinite(Date.parse(proof.checkedAt))||
+    !/^[a-f0-9]{64}$/.test(proof.digest)||!Array.isArray(proof.comparisons))return;
+  const mark=link&&record.marks[link.index]?.[link.mark];
+  if(link&&!mark)return;
+  const ids=mark?(mark.component||mark.trace?["logo","mark"]:["logo","mark","horizontal","stacked"]):["logo"];
+  if(proof.comparisons.length!==ids.length||!ids.every((id,i)=>{
+    const sample=proof.comparisons[i];
+    return sample?.id===id&&Number.isFinite(sample.score)&&sample.score>=0.86&&sample.score<=1;
+  }))return;
+  return proof;
+}
+function reviewMatches({choice,typography,palette,logoColour,production,review}:CaseRecord){
   return !!review && !!typography && !!palette && sameChoice(choice,review.logo) &&
-    review.typeAt===typography.at && review.paletteAt===palette.at && review.logoColourAt===logoColour?.at;
+    review.typeAt===typography.at && review.paletteAt===palette.at && review.logoColourAt===logoColour?.at && review.productionDigest===production?.digest;
 }
 // The combined verdict is historical review data. A critic's preference alone
 // cannot veto a usable drawing. Fail closed on partial or inconsistent records.
@@ -98,7 +121,7 @@ export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:st
   const updated=new Date().toISOString();
   const next={...current,...patch,updated,revision:current.revision+1};
   if (next.choice && !next.book[next.choice.index]?.[next.choice.version]) throw Error("Choose a saved sketch.");
-  if(next.choice && (!sameChoice(current.choice,next.choice) || patch.choice || patch.core || patch.typography || patch.palette || patch.logoColour || patch.review)
+  if(next.choice && (!sameChoice(current.choice,next.choice) || patch.choice || patch.core || patch.typography || patch.palette || patch.logoColour || patch.production || patch.review)
     && !selectableSketch(next.book[next.choice.index]?.[next.choice.version]))
     throw Error("Refine this logo before choosing it.");
   if("drafts" in patch){
@@ -137,8 +160,8 @@ export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:st
     if(parent&&!sameChoice(parent,next.core))throw Error("This mark belongs to another sketch version.");
   }
   const rules=current.source?.styleEvidence;
-  if(patch.typography && rules && rules.typeLock!=="open")throw Error("The existing typography is protected.");
-  if((patch.palette || patch.logoColour) && rules && rules.colourLock!=="open")throw Error("The existing colours are protected.");
+  if((patch.typography||patch.production) && rules && rules.typeLock!=="open")throw Error("The existing typography is protected.");
+  if((patch.palette || patch.logoColour || patch.production) && rules && rules.colourLock!=="open")throw Error("The existing colours are protected.");
   if(next.typography && !sameChoice(next.choice,next.typography.logo)){
     if(patch.typography)throw Error("Choose typography for the selected sketch.");
     delete next.typography;
@@ -154,10 +177,20 @@ export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:st
     if(patch.logoColour)throw Error("Choose a logo colour for this palette and artwork.");
     delete next.logoColour;
   }
+  const pick=next.choice;
+  const before=pick&&current.book[pick.index]?.[pick.version],after=pick&&next.book[pick.index]?.[pick.version];
+  const link=next.core;
+  const replaced=(patch.book && (before?.image!==after?.image || before?.development?.master!==after?.development?.master ||
+    JSON.stringify(before?.crop)!==JSON.stringify(after?.crop))) ||
+    (patch.marks && link && JSON.stringify(current.marks[link.index]?.[link.mark])!==JSON.stringify(next.marks[link.index]?.[link.mark]));
+  if(next.production && (!currentProduction(next)||replaced||markChanged||patch.logoColour||patch.palette||patch.typography)){
+    if(patch.production)throw Error("Check the production preview for the current logo and colours.");
+    delete next.production;
+  }
   // Old studies remain readable and exportable. A new client confirmation
   // must always pin the exact treatment that was shown for this artwork.
-  if(patch.review && next.clientStudy && !currentLogoColour(next))throw Error(reviewError);
-  if(next.review && (!reviewMatches(next) || ((patch.palette||patch.logoColour) && !patch.review) || markChanged)){
+  if(patch.review && next.clientStudy && !currentProduction(next))throw Error(reviewError);
+  if(next.review && (!reviewMatches(next) || ((patch.palette||patch.logoColour||patch.production) && !patch.review) || markChanged || replaced)){
     if(patch.review)throw Error(reviewError);
     delete next.review;
   }
@@ -165,6 +198,7 @@ export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:st
     ...(next.typography?{typography:next.typography}:{}),
     ...(next.palette?{palette:next.palette}:{}),
     ...(next.logoColour?{logoColour:next.logoColour}:{}),
+    ...(next.production?{production:next.production}:{}),
     ...(next.review?{review:next.review}:{})})];
   return next;
 }
@@ -377,6 +411,13 @@ export async function casePackage(record:CaseRecord,renderColour?:ColourRenderer
         files.push({name:"colour/"+part+".png",data:new Uint8Array(await png.arrayBuffer())});
       }
     }
+  }
+  if(record.production){
+    const proof=currentProduction(record);
+    if(!proof)throw Error("Check the production preview for this version.");
+    narrative.push("","Logo production preview · "+label(proof.logo),
+      "Checked "+proof.checkedAt+" · "+proof.comparisons.map(c=>c.id).join(", "),
+      "Individual production files and final delivery remain locked.");
   }
   if(record.review){
     if(!reviewMatches(record))throw Error(reviewError);
