@@ -97,6 +97,7 @@ function saveResearch(name:string,study:Study,choice:Choice|null) {
     : "No logo selected"];
   study.directions.forEach((d,i)=>{
     lines.push("",serial(i+1)+" / "+d.title,d.idea,d.rationale,"How the mark is built",d.construction);
+    if(d.strategy)lines.push(d.strategy.form,d.strategy.technique,d.strategy.why,d.strategy.feature,d.strategy.basis??"");
     if(d.process)lines.push("Proposed working drawings",d.process.source,d.process.extraction,d.process.application);
     if(d.notes)lines.push("Starting point — "+d.notes.origin,"Change — "+d.notes.revision,
       "Meaning — "+d.notes.meaning,...(d.notes.test?["To test — "+d.notes.test]:[]));
@@ -410,7 +411,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       throw new Error("The image service returned no usable drawing.");
     }
     const saved:Sketch={image:receipt.image,model:receipt.model,costUSD:receipt.costUSD,at:new Date().toISOString(),feedback};
-    if(archive.current.current!.brief.secondary && archive.current.current!.brief.secondary!=="none"){
+    if(research.study.directions[index].strategy || (archive.current.current!.brief.secondary && archive.current.current!.brief.secondary!=="none")){
       saved.crop=await detectCrop(receipt.image).catch(()=>null);
     }
     const previous=archive.current.current!.book;
@@ -440,7 +441,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       if(stop.current){await archive.change({},"Stopped before research");return;}
       setStage({index:-1,phase:"research"});focus(status);
       const fresh=await request<Research>({action:"research",brief,publicTopic:topic,
-        ...(client?{sourceRevision:client.project.sourceRevision}:project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})},undefined,client);
+        ...(client?{sourceRevision:client.project.sourceRevision,designEvidence:client.project.designEvidence}:project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})},undefined,client);
       updateBudget(fresh);
       if (!Array.isArray(fresh.study?.directions) || fresh.study.directions.length>3 ||
           !Array.isArray(fresh.study.findings) || !fresh.study.sources?.length) {
@@ -767,7 +768,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
             <div role="status">{archive.failure?"Save interrupted":archive.saving?"Saving…":
               <strong data-testid="paid-saved">Saved in this browser</strong>}</div>
             <p className={s.note}>The private ZIP includes the brief, original artwork and decisions. Download it before clearing your browser.</p>
-            {!result?.ticket&&hasTrio&&<p className={s.note}>Only the original session can request new wordmark drawings.</p>}
+            {!result?.ticket&&hasTrio&&<p className={s.note}>Only the original session can request new logo drawings.</p>}
           </div>}
           <div className={s.inline}>
             <button type="button" className={s.link} data-testid="paid-save-study"

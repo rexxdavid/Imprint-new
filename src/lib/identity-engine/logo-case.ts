@@ -1,3 +1,4 @@
+import { logoFormLabel, techniques } from "./logo-strategy";
 import type { LogoBrief, LogoProject, SketchConcept, SecondaryMark, SymbolInput, SymbolStudy } from "./logo-contract";
 import type { PaletteStudy } from "./palette-study";
 import { markSvg, markPng, markPdf, parseMarkArt } from "./mark-art";
@@ -50,6 +51,7 @@ export function initialCase(brief:LogoBrief,publicTopic:string,project?:Omit<Log
   // Keep the original evidence and the reviewed inputs, never the session ID.
   const source=project ? {sourceRevision:project.sourceRevision,nameSource:project.nameSource,
     brief:{...project.brief},publicTopic:project.publicTopic,sources:[...project.sources],
+    ...(project.designEvidence?.length ? {designEvidence:[...project.designEvidence]} : {}),
     ...(project.styleEvidence ? {styleEvidence:structuredClone(project.styleEvidence)} : {})} : undefined;
   const now=new Date().toISOString();
   return {schema:"imprint-logo-study/1",id:crypto.randomUUID(),revision:0,created:now,updated:now,
@@ -179,6 +181,7 @@ export async function casePackage(record:CaseRecord) {
       record.source.nameSource==="naming"?"Selected in Naming":"Existing name retained",
       "Source revision "+record.source.sourceRevision,
       "Imported brief",...Object.entries(record.source.brief).filter(([,v])=>v).map(([k,v])=>k+" — "+v),
+      ...(record.source.designEvidence??[]),
       "Suggested public keywords — "+record.source.publicTopic]:[]),
     "Brief",...Object.entries(record.brief).filter(([,v])=>v).map(([k,v])=>k+" — "+v),
     "Public keywords — "+record.publicTopic,"Findings",...(record.study?.findings??[])];
@@ -193,6 +196,9 @@ export async function casePackage(record:CaseRecord) {
   const book:Record<number,object[]>={};
   for(const [i,d] of (record.study?.directions??[]).entries()) {
     narrative.push("",(i+1)+" / "+d.title,d.idea,d.rationale,d.construction,
+      ...(d.strategy?["Logo type — "+logoFormLabel(d.strategy.form)+" · "+techniques[d.strategy.technique],
+        "Why this form — "+d.strategy.why,"Feature to look for — "+d.strategy.feature,
+        "Brief evidence — "+d.strategy.basis,"Public source "+d.source]:[]),
       ...(d.process?["Proposed working drawings",d.process.source,d.process.extraction,d.process.application]:[]),
       ...(d.notes?["Design intent",...Object.values(d.notes).filter(Boolean)]:[]),d.mark?.story??"");
     book[i]=[];

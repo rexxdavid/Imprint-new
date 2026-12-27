@@ -47,7 +47,7 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
   const [direction,setDirection]=useState(0);
   const [checked,setChecked]=useState(false);
   const [reverse,setReverse]=useState(false);
-  const [rules,setRules]=useState(core?.rules??"Keep the proportions and clear space. Use alone or beside the wordmark.");
+  const [rules,setRules]=useState(core?.rules??"Keep the proportions and clear space. Use alone or beside the logo.");
   const [focus,setFocus]=useState("");
   const [preview,setPreview]=useState<Preview>();
   const [error,setError]=useState("");
@@ -106,7 +106,7 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
   }
   if(busy||view==="research"&&!preview&&!error&&!stale&&!failure)return <ImprintResearchStage context="mark"
     caption="Identity System / Symbol" title={busy?"Designing for "+brief.name:"Gathering your story"}
-    detail={busy?"Exploring what makes your brand distinctive and drawing possible symbols.":"Bringing your Brand DNA and chosen wordmark together."}/>;
+    detail={busy?"Exploring what makes your brand distinctive and drawing possible symbols.":"Bringing your Brand DNA and chosen logo together."}/>;
   const word=<SelectedSketch sketch={sketch} label={brief.name+" · "+concept.title}/>;
   const prefix=filePart(brief.name)+"-symbol-"+(saved?"v"+((core?.mark??0)+1):"study-"+(round+1)+"-"+(direction+1));
   return <section className={ui.stage} data-testid="client-mark">
@@ -114,7 +114,7 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
       <div className={ui.proof}>
         {view==="research"?<>
           <div className={s.lettering}>{word}</div>
-          <div className={s.caption}><span>Selected wordmark</span><b>{concept.title} · v{version+1}</b></div>
+          <div className={s.caption}><span>Selected logo</span><b>{concept.title} · v{version+1}</b></div>
         </>:mark&&<>
           <div ref={board} className={s.board} data-reverse={reverse} tabIndex={-1}>
             <div className={s.caption}><span>{brief.name}</span>
@@ -138,7 +138,7 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
             <label className={s.focus}>What should we explore or avoid? <span>Optional</span>
               <textarea value={focus} maxLength={300} rows={3} onChange={e=>setFocus(e.target.value)}
                 placeholder="A ritual, a detail customers notice, or something to change…"/></label>
-            <p className={s.note}>Public search uses “{preview.input.topic}”. OpenAI via OpenRouter receives your brief, Brand DNA, wordmark notes and feedback. Each study costs up to $0.16 from the shared budget.</p>
+            <p className={s.note}>Public search uses “{preview.input.topic}”. OpenAI via OpenRouter receives your brief, Brand DNA, logo notes and feedback. Each study costs up to $0.16 from the shared budget.</p>
             {!preview.ready&&<p role="status">New research is unavailable. Your current choices are safe.</p>}
             <button type="button" className={ui.next} data-testid="research-symbol" disabled={disabled||!preview.ready}
               onClick={()=>void research()}>Research my symbol <NextArrow/></button>

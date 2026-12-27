@@ -95,6 +95,22 @@ function primaryOnly({mark: _mark,...primary}:LogoStudy["directions"][number]){
   return primary;
 }
 
+// Use the same vetted project evidence exposed to the owner for a symbol
+// study. Never include raw interview turns, contact data or style controls.
+// Bound this separately from public excerpts and the editable brief.
+function designEvidence(facts:string[]=[]){
+  const rows:string[]=[];
+  let total=0;
+  for(const line of facts){
+    if(!line || line.length>420 || /[\p{Cf}\p{Cs}\u0000]/u.test(line))continue;
+    try {checkPublicText(line);}catch{continue;}
+    total+=Buffer.byteLength(JSON.stringify(line));
+    if(total>3200 || rows.length>=12)break;
+    rows.push(line);
+  }
+  return rows;
+}
+
 const unavailable="Logo generation is unavailable right now. You can still review your brief.";
 const changed="Your project changed. Open the latest brief before continuing.";
 const resume="Open your saved interview to continue.";
@@ -126,7 +142,7 @@ export async function handleClientLogo(request:Request,env:Env,api:Services=serv
     ensure(token,resume,"sign_in_required",401);
     const secret=configuredAdminKey();
     if(request.method==="GET"){
-      const {sessionId,...project}=await loadClientLogoProject(token);
+      const {sessionId,symbolEvidence,...project}=await loadClientLogoProject(token,!unlock);
       const archiveScope=sha256("imprint/client-logo/archive-scope/v1\0"+sessionId);
       if(unlock){
         ensure(secret,"This project’s archive is unavailable.","archive_unavailable",503);
@@ -134,7 +150,7 @@ export async function handleClientLogo(request:Request,env:Env,api:Services=serv
         return clientReply({archiveScope,key});
       }
       const ready=!!secret && logoTrialEnabled(env) && api.ready() && await remainingLogoCents()>=studyCents+3*sketchCents;
-      return clientReply({project,archiveScope,ready,message:ready?"":unavailable});
+      return clientReply({project:{...project,designEvidence:designEvidence(symbolEvidence)},archiveScope,ready,message:ready?"":unavailable});
     }
     ensure(secret,unavailable,"trial_disabled",403);
     const session=createHmac("sha256",secret).update("imprint/client-logo/ticket/v1\0"+token).digest("hex");
@@ -253,6 +269,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     let project:LogoProjectRef|undefined;
     let sourceRevision:string|undefined;
     let name:string;
+    let reviewed:string[]=[];
     async function checkProject() {
       if(token!==undefined){
         if(action==="symbol"){
@@ -260,7 +277,8 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
           ensure(current.preview===body.preview,changed,"stale_project",409);
           return;
         }
-        const current=await loadClientLogoProject(token);
+        const current=await loadClientLogoProject(token,reviewed.length>0);
+        if(reviewed.length)ensure(JSON.stringify(designEvidence(current.symbolEvidence))===JSON.stringify(reviewed),changed,"stale_project",409);
         ensure(current.sourceRevision===sourceRevision,changed,"stale_project",409);
         ensure(current.brief.name===name,"Change the name in your original project first.","name_locked",409);
         return;
@@ -296,10 +314,15 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       let companion:ReturnType<typeof secondaryBrief>;
       try { companion=secondaryBrief(body.brief,brief.name); }
       catch { throw new LogoError("invalid_secondary_mark","Check the secondary mark choice and use one to three letters for the initials."); }
-      // Keep the request in the reviewed brief. Client research sees only
-      // the primary wordmark, before there is any lettering to derive a mark from.
-      const deferred=client && !!companion.secondary;
-      if(deferred && brief.format!=="stacked")brief.format="horizontal";
+      // Companion choice controls a separate, later deliverable. It must
+      // never constrain the primary's layout or silently generate a second asset.
+      if(client && body.designEvidence!==undefined){
+        ensure(Array.isArray(body.designEvidence) && body.designEvidence.length<=12 &&
+          body.designEvidence.every(v=>typeof v==="string" && v.length<=420),changed,"invalid_project");
+        reviewed=body.designEvidence;
+      }
+      if(client)brief.format="open";
+      const adaptive=client || (!companion.secondary && brief.format==="open");
       const drawingBrief={...brief,...companion};
       checkPublicText(JSON.stringify(drawingBrief));
       let topic:string;
@@ -307,11 +330,11 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       catch { throw new LogoError("invalid_topic","Use 2–85 characters and up to ten public category and market keywords."); }
       run=sha256(client?session+"."+requestId:requestId);
       execute=async()=>{
-        const result=deferred ? await api.research(brief,topic,"wordmark") : await api.research(drawingBrief,topic);
-        const study=deferred ? {...result,directions:result.directions.map(primaryOnly)} : result;
+        const result=adaptive ? await api.research(drawingBrief,topic,"adaptive",reviewed) : await api.research(drawingBrief,topic);
+        const study=client ? {...result,directions:result.directions.map(primaryOnly)} : result;
         // Check all three prompts before authorizing the first image. A
         // partial set still returns the research and settles its cost once.
-        if (!isLogoTrio(study.directions)) {
+        if (!isLogoTrio(study.directions) || (client && study.directions.some(d=>!d.strategy))) {
           return {costUSD:study.costUSD,result:{study,message:errors.logo_concepts_incomplete}};
         }
         if (!study.directions.every(direction=>validSketchBrief(drawingBrief,direction,""))) {

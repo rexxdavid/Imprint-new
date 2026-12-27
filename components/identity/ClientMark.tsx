@@ -53,7 +53,7 @@ function Monogram({record,choice,change,saving,failure,onContinue}:Props){
   const [override,setOverride]=useState<LogoCrop>();
   const [edit,setEdit]=useState(!linked);
   const [custom,setCustom]=useState<LogoCrop[]>();
-  const [rules,setRules]=useState(core?.rules??"Use the mark on its own or beside the wordmark. Keep its proportions and clear space.");
+  const [rules,setRules]=useState(core?.rules??"Use the mark on its own or beside the logo. Keep its proportions and clear space.");
   const [checked,setChecked]=useState(false);
   const [focus,setFocus]=useState(0);
   const initials=brief.initials||logoInitials(brief.name);
@@ -86,9 +86,9 @@ function Monogram({record,choice,change,saving,failure,onContinue}:Props){
     if(!art)return;
     const mark:MarkVersion={kind,art,ink:"#151612",at:"",initials,
       story:"The initials come directly from the highlighted lettering in “"+concept.title+"”.",
-      construction:"Trace the selected initials from wordmark v"+(version+1)+
+      construction:"Trace the selected initials from logo v"+(version+1)+
         (boxes.length>1?". Align the shapes on a shared baseline.":". Preserve the original proportions."),
-      reason:custom?"Adjusted the source detail.":"Derived from the chosen wordmark.",
+      reason:custom?"Adjusted the source detail.":"Derived from the chosen logo.",
       trace:{logo:choice,crop:source.crop,boxes,mode:"outline",adjusted:!!custom||!!override}};
     return {mark};
   },[source,boxes,initials,kind,choice,brief.name,concept,version,override,custom]);
@@ -111,7 +111,7 @@ function Monogram({record,choice,change,saving,failure,onContinue}:Props){
     <h1>{brief.name} in a {kind}</h1>
     {failure&&<p role="alert">{failure}</p>}
     {edit&&(!source||framing)?<div className={s.frame}>
-      <h2>Frame the wordmark</h2>
+      <h2>Frame the logo</h2>
       <p>Leave out the notes and pencil studies. We’ll use the letters inside your frame.</p>
       <Frame sketch={{...sketch,crop:source?.crop}} disabled={saving} apply={crop=>{
         if(crop){setSource(undefined);setOverride({...crop});reset();setFraming(false);}
@@ -119,7 +119,7 @@ function Monogram({record,choice,change,saving,failure,onContinue}:Props){
       }}/>
     </div>:<div className={s.grid}>
       <div className={s.source}>
-        <h2>{edit?"From the wordmark":"Selected wordmark"}</h2>
+        <h2>{edit?"From the logo":"Selected logo"}</h2>
         {source&&<div className={s.word}>
           <img src={source.url} alt={brief.name+" · "+concept.title}/>
           {edit&&boxes?.map((b,i)=><span key={i} data-active={focus===i} style={{
@@ -172,8 +172,8 @@ function Monogram({record,choice,change,saving,failure,onContinue}:Props){
           <button type="button" className={s.cta} data-testid="select-mark" disabled={!checked||saving||!!failure||!rules.trim()}
             onClick={()=>void approve()}>{saving?"Saving…":linked?"Replace selected mark":"Use this "+kind}</button></>:
           <><p data-testid="mark-saved" role="status">Saved for Core elements in this study.</p>
-            <button type="button" className={s.link} onClick={()=>{reset();setEdit(true);}}>Refine from wordmark</button></>}
-        </>:<p role="status">We couldn’t isolate {initials} in this area. Adjust the frame or keep the wordmark on its own.</p>}
+            <button type="button" className={s.link} onClick={()=>{reset();setEdit(true);}}>Refine from logo</button></>}
+        </>:<p role="status">We couldn’t isolate {initials} in this area. Adjust the frame or keep the logo on its own.</p>}
       </div>
     </div>}
     <div className={s.footer}>

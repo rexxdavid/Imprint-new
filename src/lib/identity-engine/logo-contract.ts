@@ -40,6 +40,7 @@ export type LogoProject = {
   sources:string[];
   styleEvidence?:LogoStyleEvidence;
   symbolEvidence?:string[];
+  designEvidence?:string[];
 };
 export type LogoProjectRef = Pick<LogoProject,"sessionId"|"sourceRevision">;
 
@@ -65,7 +66,17 @@ export interface SketchNotes {
   test: string;
 }
 
+// Earlier encrypted studies and existing drawing tickets have no strategy.
+export interface LogoStrategy {
+  form:"wordmark"|"lettermark"|"monogram"|"abstract"|"pictorial"|"emblem"|"mascot"|"combination"|"typographic-symbol";
+  technique:"direct"|"negative-space"|"illustrated"|"dynamic";
+  why:string;
+  feature:string;
+  basis?:string;
+}
+
 export interface SketchConcept {
+  strategy?:LogoStrategy;
   title: string;
   idea: string;
   construction: string;
