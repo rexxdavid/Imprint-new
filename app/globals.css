@@ -45,8 +45,8 @@ html:has(.interview-shell){scroll-behavior:auto;overflow-anchor:none}
 .interview-shell .review-composer{position:relative;bottom:auto;z-index:1}
 .interview-shell button{transition:background-color .2s,border-color .2s,box-shadow .2s,transform .18s}
 .interview-shell button:active:not(:disabled){transform:translateY(1px)}
-.interview-shell .mode{transition:transform .24s cubic-bezier(.2,.75,.25,1),border-color .2s,box-shadow .24s}
-@media(hover:hover){.interview-shell .mode:hover:not(:disabled){transform:translateY(-4px);box-shadow:0 12px 24px rgba(34,36,30,.08)}}
+.interview-shell .mode{transition:background-color .18s}
+@media(hover:hover){.interview-shell .mode:hover:not(:disabled){background:var(--soft)}}
 .interview-shell .progress i{transition:width .45s cubic-bezier(.2,.75,.25,1)}
 .interview-shell .choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}
 .interview-shell .choices button{text-align:left}
@@ -227,6 +227,61 @@ html:has(.interview-shell){scroll-behavior:auto;overflow-anchor:none}
 @media(max-height:560px){.interview-shell.focus-interview{height:auto;min-height:calc(100dvh - 52px)}.focus-interview .panel.chat{overflow:visible}.focus-interview .thread{flex:none;max-height:185px;min-height:85px}.focus-interview .composer{position:sticky;bottom:0}.focus-interview .composer textarea{height:60px;min-height:55px}.focus-interview .client-active-question h2{font-size:21px}}
 @media(max-width:380px){.focus-interview .response-actions button{font-size:11px}.discovery-menu summary{padding-inline-start:9px}.discovery-menu .discovery-label{gap:4px}}
 @media(prefers-reduced-motion:reduce){.discovery-chevron{transition:none!important}}
+
+/* Client surfaces use the same typefaces already shipped in the specimen catalogue. */
+:root {
+  --imprint-ui: "Instrument Sans", system-ui, sans-serif;
+  --imprint-display: "Newsreader", Georgia, serif;
+  --imprint-paper: #fffcf6;
+  --imprint-ink: #20241d;
+  --imprint-lime: #def67e;
+  --imprint-line: #deded4;
+  --imprint-muted: #575d53;
+  --imprint-client-nav-height: calc(68px + env(safe-area-inset-top, 0px));
+}
+@media (max-width:740px) {
+  :root { --imprint-client-nav-height: calc(64px + env(safe-area-inset-top, 0px)); }
+}
+body:has(> .client-header), .imprint-entry, .client-restoring {
+  --ink: var(--imprint-ink);
+  --paper: var(--imprint-paper);
+  --panel: var(--imprint-paper);
+  --line: var(--imprint-line);
+  --muted: var(--imprint-muted);
+  --accent: var(--imprint-lime);
+  font-family: var(--imprint-ui);
+  color: var(--ink);
+  background: var(--paper);
+}
+.client-header { background: var(--panel); box-shadow: none; }
+.client-header:not(.focus-header), .imprint-entry .entry-topline {
+  min-height: var(--imprint-client-nav-height);
+  padding-block: env(safe-area-inset-top, 0px) 0;
+  border-bottom: 1px solid var(--line);
+}
+.client-header:not(.focus-header) { padding-inline: max(16px, 5vw); }
+.client-header .client-stage { font-size: clamp(12px, 1.35vw, 15px); color: var(--muted); }
+:is(.interview-shell, .client-followup) :is(button, summary, input, select, textarea) { scroll-margin-top: calc(var(--imprint-client-nav-height) + 12px); }
+:is(.interview-shell, .client-followup) :focus-visible { outline: 3px solid #4f78ae; outline-offset: 3px; }
+:is(.interview-shell, .client-followup) button.primary { background: var(--accent); color: var(--ink); border-color: transparent; border-radius: 99px; }
+:is(.interview-shell, .client-followup) button.primary:enabled:hover { background: #cfea60; }
+.interview-shell .client-assets { border: 0; box-shadow: none; padding-inline: 0; }
+.client-assets .asset-grid { gap: 0 clamp(20px, 4vw, 56px); }
+.client-assets .asset-grid .asset-card { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; overflow: visible; }
+.client-assets .asset-card > .asset { min-height: 66px; font-size: 17px; padding-inline: 10px; }
+.client-assets .asset-card > .asset:enabled:hover { background: var(--soft); }
+.client-assets .asset-card > .asset.on { background: #f2f5dc; }
+.client-assets .asset-card > .field { padding-inline: 10px; }
+.client-followup { width: min(90%, 700px); margin: clamp(32px, 7svh, 78px) auto; overflow-wrap: anywhere; }
+.client-followup h1 { font-size: clamp(38px, 4.1vw, 62px); letter-spacing: -.055em; text-wrap: balance; line-height: 1; }
+.client-followup p { color: var(--muted); }
+.client-followup .route, .client-followup details, .interview-shell .review-composer > .route { border-top: 1px solid var(--line); border-radius: 0; background: transparent; padding: 18px 0; }
+.client-followup summary { cursor: pointer; font-weight: 600; }
+.client-followup textarea { margin-block: 16px; width: 100%; background: white; min-height: 142px; font-size: 16px; }
+.client-followup input { accent-color: var(--ink); }
+.client-followup .actions { align-items: center; margin: 0; }
+.client-followup button { min-height: 44px; border-radius: 99px; }
+.client-followup > button:not(.primary) { border: 0; padding-inline: 0; color: var(--muted); text-decoration: underline; text-underline-offset: 4px; }
 
 /* Reserve a clear gap between the selected text and the chevron.
    Keep platform arrows in forced colours and leave list boxes alone. */

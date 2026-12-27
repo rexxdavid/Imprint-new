@@ -36,7 +36,6 @@ export default function ClientNaming(){
     <section className={s.naming}>
       <div className={s.type} aria-hidden="true">Aa<span>.</span></div>
       <div className={s.introText}>
-        <div className={s.label}>Brand discovery <span>/</span> Naming</div>
         <h1>{stage==="held"?"Your name, your choice.":stage==="retry"?"Let’s reconnect.":"Let’s name your brand."}</h1>
         <p>{stage==="held"?"No naming round is available for this project. If you’re keeping your name, you can continue to your logo.":
           stage==="retry"?"We couldn’t open your naming brief. No research has been requested.":

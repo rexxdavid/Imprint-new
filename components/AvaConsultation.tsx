@@ -46,7 +46,6 @@ export function AvaWelcome({ resume, busy, notice, onStart, sample, contact, res
         <div className={styles.orbit}><AvaSphere phase="idle" level={level} /></div>
       </div>
       <section className={styles.welcome} aria-labelledby="ava-title">
-        <div className={styles.overline}>Brand discovery with Ava</div>
         <h1 id="ava-title">{resume ? "Welcome back." : "Tell me about your brand."}</h1>
         <p>{resume ? "Pick up where you left off with Ava. If you’ve finished, you can review your transcript and fill in any remaining details." :
           "I’m Ava, your AI brand strategist. We’ll talk through your idea and shape a first draft of your Brand DNA."}</p>
@@ -357,7 +356,7 @@ function ClosingPage({ token, session, interrupted, unheard, save, waiting, extr
             : "Your answer is saved. We couldn’t verify Ava’s full spoken reply."}
           {!done && question && <p data-testid="ava-saved-reply">Ava · {question}</p>}
         </div>}
-        <button className={styles.primary} data-testid="ava-download-transcript" type="button" onClick={download}>
+        <button className={done ? undefined : styles.primary} data-testid="ava-download-transcript" type="button" onClick={download}>
           Download transcript <span aria-hidden="true">↓</span>
         </button>
         {failed && <p role="alert">Open the transcript below to copy your answers.</p>}
@@ -396,34 +395,32 @@ function ClosingPage({ token, session, interrupted, unheard, save, waiting, extr
           {spellings.map((row,i) => row.value && <p key={i}>Answer {row.turn} · “{row.heard}” → <b>{row.value}</b></p>)}
         </section>
       )}
+      {done && dna && <details className={styles.savedDraft}>
+        <summary data-testid="ava-show-dna">Review your Brand DNA <span>Draft</span></summary>
+        <BrandDNA memory={session.memory} />
+      </details>}
+      <Transcript session={session} expanded={false} />
       {done && <section className={styles.nextPhase} aria-labelledby="ava-next-title">
         {entry==="requested" ? <>
-          <span className={styles.overline}>Up next · Naming Engine</span>
           <h2 id="ava-next-title">Find a name that feels like you.</h2>
           <p>Choose a language or leave it open. You’ll check your Brand DNA and approve the search before IMPRINT explores names in groups of five.</p>
           <button type="button" className={styles.primary} data-testid="ava-open-naming" disabled={waiting||savingExtra}
             onClick={onOpenNaming}>Continue to naming →</button>
         </> : <>
           {entry==="optional"&&<>
-            <span className={styles.overline}>Optional · Naming</span>
             <h2>Still looking for a name?</h2>
             <p>Explore names for your business, product or service. You can review your brief before you decide to start research.</p>
             <button type="button" className={styles.primary} data-testid="ava-request-naming" disabled={waiting||savingExtra}
               onClick={onOpenNaming}>Continue to naming →</button>
           </>}
           <LogoAccess token={token} disabled={waiting||savingExtra} open={onOpenLogo} fallback={<>
-          <span className={styles.overline}>Up next · Coming soon</span>
+          <span className={styles.overline}>Coming soon</span>
           <h2 id="ava-next-title">Logo, typography and colour</h2>
-          <p>Your brand direction is saved. You can review the details below.</p>
+          <p>Your brand direction is saved. You can revisit your answers in the transcript above.</p>
           </>}/>
         </>}
         {entry==="requested"&&<LogoAccess token={token} disabled={waiting||savingExtra} open={onOpenLogo}/>}
       </section>}
-      <Transcript session={session} expanded={false} />
-      {done && dna && <details className={styles.savedDraft}>
-        <summary data-testid="ava-show-dna">Review your Brand DNA <span>Draft</span></summary>
-        <BrandDNA memory={session.memory} />
-      </details>}
     </section>
   );
 }

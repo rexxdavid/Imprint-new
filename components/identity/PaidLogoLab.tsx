@@ -15,10 +15,11 @@ import { CaseJournal } from "./CaseJournal";
 import s from "./paid-logo.module.css";
 import clientStyle from "./client-logo.module.css";
 import {ClientLogoBrief,type ClientAccess} from "./ClientLogoBrief";
-import {LogoHeader,NextArrow} from "./LogoIntroduction";
+import {LogoHeader} from "./LogoIntroduction";
 import LogoTypeTransition from "./LogoTypeTransition";
 import StudyJourney from "./StudyJourney";
 import ClientMark from "./ClientMark";
+import WordmarkComparison from "./WordmarkComparison";
 
 type Access = {
   authorized:boolean; ready:boolean; message:string; model:string;
@@ -142,7 +143,8 @@ const reviewPrompts=[
   ["Unclear lettering or notes","Preserve the construction. Correct spelling and accents, enlarge the handwriting and point each note at the exact feature it explains."],
 ] as const;
 
-function Drawing({name,index,concept,versions,canPay,refinements,price,active,draw,choice,choose,canDraw,queued,record,change,locked,frame}:{
+function Drawing({name,index,concept,versions,canPay,refinements,price,active,draw,choice,choose,canDraw,queued,record,change,locked,frame,review}:{
+  review?:{version:number;latest:()=>void};
   frame:(index:number,version:number,crop:LogoCrop|null)=>void;
   record:CaseRecord|null; change:Change; locked:boolean;
   name:string; index:number; concept:Concept; versions:Sketch[]; canPay:boolean;
@@ -155,7 +157,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
   const [feedback,setFeedback]=useState("");
   const [failed,setFailed]=useState(false);
   const dialog=useRef<HTMLDialogElement>(null);
-  const version=chosen ?? versions.length-1;
+  const version=review?.version ?? chosen ?? versions.length-1;
   const sketch=versions[version];
   const selected=choice?.index===index && choice.version===version;
   const [view,setView]=useState<number|null>(null);
@@ -171,27 +173,31 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
     e.preventDefault();
     if (!canPay || !refinements || feedback.trim().length<4) return;
     if (await draw(index,feedback.trim())) {
-      setChosen(null); setEditing(false); setFailed(false); setFeedback("");
+      review?.latest(); setChosen(null); setEditing(false); setFailed(false); setFeedback("");
     }
   }
-  return <article className={s.direction} data-testid="paid-direction" data-selected={selected}>
-    <div className={s.row}>
+  return <article className={review?s.sketchDetails:s.direction} data-testid={review?"wordmark-detail":"paid-direction"} data-selected={selected}>
+    {!review&&<div className={s.row}>
       <span className={s.label}>Logo / {serial(index+1)}</span>
       {selected && <span className={s.badge}>Your choice</span>}
-    </div>
+    </div>}
     <div>
-      <figure className={s.paper} data-proof={!!proof?.url}>
+      {(!review||sketch)&&<figure className={s.paper} data-proof={!!proof?.url}>
         {sketch && extension ? <>
           <button className={s.art} type="button" onClick={()=>dialog.current?.showModal()} aria-label={"Enlarge "+detail}>
-            <img data-testid="paid-sketch" src={proof?.url??sketch.image} alt={detail} onError={()=>setFailed(true)} />
+            <img data-testid={review?"wordmark-sheet":"paid-sketch"} src={proof?.url??sketch.image} alt={detail} onError={()=>setFailed(true)} />
           </button>
           {failed && <p className={s.warn}>The preview couldn’t open. Download the original file to inspect it.</p>}
         </> : <p className={s.waiting}>{active ? "Drawing…" : queued ? "Up next" : "Undrawn"}</p>}
-      </figure>
+      </figure>}
+      {review&&sketch&&<div className={s.row}>
+        <button type="button" className={s.link} onClick={()=>dialog.current?.showModal()}>Enlarge sketch</button>
+        {download}
+      </div>}
       {proof && <ProofControls key={version+"-"+revision} result={proof} filename={filename} revision={revision}
         disabled={locked} apply={crop=>frame(index,version,crop)}/>}
       {!record?.clientStudy && sketch && sketch.crop===undefined && history.length>0 && <p className={s.note}>Earlier study. The hand-drawn symbol may differ from the editable mark below.</p>}
-      {sketch && versions.length>1 && <div className={s.row}>
+      {!review && sketch && versions.length>1 && <div className={s.row}>
         <div className={s.inline}>
           {versions.map((_,i)=><button type="button" key={i} className={s.version}
             aria-pressed={i===version} onClick={()=>{setChosen(i);setFailed(false);}}>{i===0?"Original":"V"+(i+1)}</button>)}
@@ -207,13 +213,13 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
       </dialog>
     </div>
     <div className={s.description}>
-      <h3>{concept.title}</h3>
-      <div className={s.story} data-testid="paid-story">
-        <span className={s.label}>The story</span>
-        <p>{concept.idea}</p>
+      <h3>{review?"Behind the sketch":concept.title}</h3>
+      <div className={s.story} data-testid={review?"wordmark-rationale":"paid-story"}>
+        {!review&&<><span className={s.label}>The story</span>
+        <p>{concept.idea}</p></>}
         <p>{concept.rationale}</p>
       </div>
-      {sketch && <div className={s.row}>
+      {!review && sketch && <div className={s.row}>
         <button type="button" data-testid="paid-choose" className={s.choose}
           disabled={record?.clientStudy&&locked} aria-pressed={selected} aria-label={"Choose "+concept.title+", version "+(version+1)}
           onClick={()=>choose(selected?null:{index,version})}>
@@ -287,6 +293,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const [choice,choose]=useState<Choice|null>(null);
   const [screen,setScreen]=useState<"logos"|"mark"|"transition"|"type">("logos");
   const [selecting,setSelecting]=useState(false);
+  const [markBusy,setMarkBusy]=useState(false);
   const wantsMark=!!client && !!brief.secondary && brief.secondary!=="none";
   function openMark(){window.scrollTo(0,0);setScreen("mark");}
   function showTypography() {
@@ -366,14 +373,18 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     if(client||access?.authorized)void archive.reload();
   },[client,access?.authorized,archive.reload]);
   useEffect(()=>{
-    if (!busy && !archive.saving && !archive.failure) return;
+    if (!busy && !markBusy && !archive.saving && !archive.failure) return;
     function leaving(e:BeforeUnloadEvent) { e.preventDefault();e.returnValue=true; }
     window.addEventListener("beforeunload",leaving);
     return ()=>window.removeEventListener("beforeunload",leaving);
-  },[busy,archive.saving,archive.failure]);
+  },[busy,markBusy,archive.saving,archive.failure]);
 
   function focus(ref:{current:HTMLDivElement|null}) {
-    requestAnimationFrame(()=>{ref.current?.focus({preventScroll:true});ref.current?.scrollIntoView({block:"start"});});
+    requestAnimationFrame(()=>{
+      ref.current?.focus({preventScroll:true});
+      if(client&&ref===top)window.scrollTo(0,0);
+      else ref.current?.scrollIntoView({block:"start"});
+    });
   }
   function updateBudget(receipt:Cost) {
     const remainingCents=receipt.remainingCents;
@@ -508,8 +519,8 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     try {
       // The study owns the choice. Do not advance on an interrupted or conflicting save.
       const saved=await archive.change({choice:next},next?"Logo selected":"Selection cleared",detail);
-      choose(next);
       if(!saved){focus(status);return;}
+      choose(next);
       if(next){if(wantsMark)openMark();else showTypography();}
     } finally {setSelecting(false);}
   }
@@ -570,16 +581,20 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     {error && <p className={s.warn} role="alert">{error} No automatic retry was made.</p>}
   </div>;
 
+  const stale=!!client&&!!archive.record&&archive.record.source?.sourceRevision!==client.project.sourceRevision;
+  const pendingChange=busy||selecting||markBusy||archive.saving||packing;
+  const locked=pendingChange||!!archive.failure||stale||!archive.record;
   if(client && screen!=="logos" && choice && archive.record && study){
     return <div className={clientStyle.page} data-testid="client-logo">
       {screen==="mark"?<>
-        <LogoHeader back={returnToLogos} toLogos disabled={archive.saving}/>
-        <ClientMark record={archive.record} choice={choice} change={archive.change}
+        <LogoHeader stage="mark" markLabel={brief.secondary==="monogram"?"Monogram":"Symbol"} back={returnToLogos} toLogos disabled={pendingChange}
+          onLogos={returnToLogos} onType={locked?undefined:showTypography}/>
+        <ClientMark project={client.project} token={client.token} onBusyChange={setMarkBusy} record={archive.record} choice={choice} change={archive.change}
           failure={archive.failure} saving={archive.saving} onContinue={showTypography}/>
       </>:screen==="transition"
         ?<><LogoHeader back={returnToLogos} toLogos disabled={archive.saving}/>
           <LogoTypeTransition name={brief.name} onComplete={()=>setScreen("type")}/></>
-        :<StudyJourney record={archive.record} choice={choice} change={archive.change}
+        :<StudyJourney onMark={wantsMark?openMark:undefined} record={archive.record} choice={choice} change={archive.change}
           project={client.project} back={returnToLogos} saving={archive.saving} failure={archive.failure} />}
     </div>;
   }
@@ -590,9 +605,11 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       busy={busy} start={start} progress={progress} saved={archive.list} restore={restore}
       warning={archive.listError||archive.failure||error} reload={reload}/>}
   </div>;
-  return <div className={s.lab+(client?" "+clientStyle.results:"")} data-testid="paid-logo-lab">
+  const clientHeader=client&&<LogoHeader stage={hasTrio?"logos":undefined} markLabel={brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={wantsMark} back={back} disabled={pendingChange}
+    onMark={choice&&wantsMark&&!locked?openMark:undefined} onType={choice&&!locked?showTypography:undefined}/>;
+  const lab=<div className={s.lab+(client?" "+s.client:"")} data-testid="paid-logo-lab">
     <div className={s.wrap} tabIndex={-1} ref={top}>
-      {client?<LogoHeader back={back} disabled={busy||archive.saving||packing}/>:<div className={s.top}>
+      {!client&&<div className={s.top}>
         <div className="imprint-brand-lockup"><ImprintMark decorative/><span className={s.wordmark}>imprint.</span></div>
         <span className={s.label}>Lab 02 / Logo</span>
         <a href="/logo?mode=vector" target="_blank" rel="noopener noreferrer" className={s.link}>Vector layout tool ↗</a>
@@ -703,23 +720,29 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
           {progress}
         </form>
       </div> : <div data-testid="paid-results">
-        <div className={s.resultHead}>
+        {client?<>{progress}
+          {stale&&<p className={s.warn} role="alert">Your brief has changed. You can still view and download this earlier study.</p>}
+          {hasTrio?<WordmarkComparison key={archive.record?.id} name={brief.name}
+            study={study} book={book} record={archive.record} choice={choice}
+            stageIndex={stage?.index} saving={selecting} locked={locked} select={select}
+            openMark={wantsMark?openMark:undefined} showTypography={showTypography}
+            details={(index,version,latest)=><Drawing index={index} name={brief.name} concept={study.directions[index]}
+              versions={book[index]??[]} review={{version,latest}} record={archive.record} change={archive.change}
+              locked={locked} active={stage?.index===index} queued={!!stage&&stage.index<index&&!book[stage.index]}
+              choice={choice} choose={select} frame={frame} draw={draw} canDraw={canDraw} price=""
+              canPay={canStart&&canDraw&&!locked} refinements={refinements}/>}
+          />:<div className={s.resultHead}><h1>Research for {brief.name}</h1></div>}
+        </>:<div className={s.resultHead}>
           <span className={s.label}>Identity System / Logo</span>
           <h1>{brief.name}</h1>
           <div className={s.row}>
             <p className={s.lead} aria-live="polite">{choice
               ? "Your choice · "+study.directions[choice.index].title+" · v"+(choice.version+1)
-              : hasTrio ? wantsMark?"Choose a wordmark for "+brief.name+". We’ll develop its companion from your selection.":"Choose the logo that feels most like "+brief.name+"." : "Research and design notes"}</p>
+              : hasTrio ? "Choose the logo that feels most like "+brief.name+"." : "Research and design notes"}</p>
             <button type="button" data-testid="paid-save-study" className={s.link}
               onClick={()=>saveResearch(brief.name,study,choice)}>Download stories and research ↓</button>
           </div>
-          {wantsMark&&choice&&archive.record&&!archive.failure&&<button type="button" className={s.secondary}
-            disabled={busy||selecting||archive.saving||packing} data-testid="open-mark"
-            onClick={openMark}>{archive.record.core?"Review your mark":"Develop your mark"}</button>}
-          {client&&choice&&archive.record&&!archive.failure&&<button type="button" className={s.primary}
-            disabled={busy||selecting||archive.saving||packing} data-testid="continue-typography"
-            onClick={showTypography}>Continue to typography <NextArrow/></button>}
-          {(client||access?.authorized) && archive.record && <div className={s.archiveBar}>
+          {access?.authorized && archive.record && <div className={s.archiveBar}>
             <div>
               {archive.failure ? <strong>Save interrupted</strong> : archive.saving ? "Saving…" :
                 <strong data-testid="paid-saved">Saved in this browser</strong>}
@@ -729,25 +752,41 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
             <button type="button" className={s.secondary} data-testid="paid-case-zip" disabled={packing||busy||archive.saving}
               onClick={()=>void exportStudy()}>{packing?"Preparing…":"Download case study ZIP ↓"}</button>
           </div>}
-        </div>
-        {progress}
+        </div>}
+        {!client&&progress}
         {!hasTrio && <p role="alert" className={s.warn}>{result?.message || "A full set of three logos was unavailable. No image requests were sent."}</p>}
-        {hasTrio && <section className={s.gallery} aria-label="Compare three logos">
+        {!client && hasTrio && <section className={s.gallery} aria-label="Compare three logos">
           {study.directions.map((concept,index)=><Drawing key={index} name={brief.name} index={index}
-            concept={concept} versions={book[index]??[]} active={stage?.index===index} canPay={canStart&&canDraw&&(!client||(!archive.saving&&!selecting))}
-            frame={frame} record={client||access?.authorized?archive.record:null} change={archive.change} locked={busy||!!archive.failure||!!client&&(archive.saving||selecting||packing)}
+            concept={concept} versions={book[index]??[]} active={stage?.index===index} canPay={canStart&&canDraw}
+            frame={frame} record={access?.authorized?archive.record:null} change={archive.change} locked={busy||!!archive.failure}
             choice={choice} choose={select} canDraw={canDraw} queued={!!stage && stage.index<index && !book[stage.index]}
-            refinements={refinements} price={client?"":minimum>0 ? dollars(minimum) : "unavailable"} draw={draw}/>)}
+            refinements={refinements} price={minimum>0 ? dollars(minimum) : "unavailable"} draw={draw}/>)}
         </section>}
+        {client&&<div className={s.files}>
+          {archive.record&&<div>
+            <div role="status">{archive.failure?"Save interrupted":archive.saving?"Saving…":
+              <strong data-testid="paid-saved">Saved in this browser</strong>}</div>
+            <p className={s.note}>The private ZIP includes the brief, original artwork and decisions. Download it before clearing your browser.</p>
+            {!result?.ticket&&hasTrio&&<p className={s.note}>Only the original session can request new wordmark drawings.</p>}
+          </div>}
+          <div className={s.inline}>
+            <button type="button" className={s.link} data-testid="paid-save-study"
+              onClick={()=>saveResearch(brief.name,study,choice)}>Download stories and research</button>
+            {archive.record&&<button type="button" className={s.link} data-testid="paid-case-zip"
+              disabled={pendingChange} onClick={()=>void exportStudy()}>{packing?"Preparing…":"Download case study ZIP"}</button>}
+          </div>
+        </div>}
         {(client||access?.authorized) && archive.record && <>
-          <CoreMark record={archive.record} change={archive.change} disabled={busy||!!archive.failure}/>
-          <CaseJournal record={archive.record} change={archive.change} disabled={busy||!!archive.failure}/>
+          <CoreMark record={archive.record} change={archive.change} disabled={client?locked:busy||!!archive.failure}/>
+          {client?<details className={s.history}><summary>Creative journal and history</summary>
+            <CaseJournal record={archive.record} change={archive.change} disabled={locked}/>
+          </details>:<CaseJournal record={archive.record} change={archive.change} disabled={busy||!!archive.failure}/>}
         </>}
         {!hasTrio && study.directions.map((d,index)=><div className={s.draft} key={index}>
           <h3>{d.title}</h3><p>{d.idea}</p><p>{d.rationale}</p>
         </div>)}
         <div className={s.research}>
-          <details open={!canDraw}>
+          <details open={client?!hasTrio:!canDraw}>
             <summary>Research and sources</summary>
             {study.findings.map((finding,i)=><p key={i}>{finding}</p>)}
             <h3>Sources</h3>
@@ -780,4 +819,5 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       </div>}
     </div>
   </div>;
+  return client?<div className={clientStyle.page}>{clientHeader}{lab}</div>:lab;
 }

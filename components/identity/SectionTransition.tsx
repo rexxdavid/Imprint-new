@@ -59,7 +59,7 @@ export function TransitionFrame({testId,title,caption,duration,children,onComple
   useLayoutEffect(() => { if(visible) heading.current?.focus({preventScroll:true}); }, [visible]);
 
   if (!visible) return null;
-  return <section className={s.stage} data-testid={testId} style={{"--sequence":duration+"ms"} as CSSProperties}>
+  return <section className={s.stage} data-testid={testId} data-identity={testId==="transition-colour"||testId==="transition-review"} style={{"--sequence":duration+"ms"} as CSSProperties}>
     <svg viewBox="0 0 480 260" className={s.art} aria-hidden="true" focusable="false">
       {children}
     </svg>
@@ -113,10 +113,12 @@ function Logo() {
   </>;
 }
 
-function Colour() {
+type Preview={display?:string;weight?:number;colours?:string[]};
+function Colour({colours}:Preview) {
+  const swatches=colours??["#22241e","#376758","#eba78a","#f2eace","var(--highlight)"];
   return <>
-    {["#22241e","#376758","#eba78a","#f2eace","var(--highlight)"].map((fill,i)=>
-      <g key={fill} className={s.swatch} style={{"--angle":(i-2)*32+"deg"} as CSSProperties}>
+    {swatches.map((fill,i)=>
+      <g key={i} className={s.swatch} style={{"--angle":(i-(swatches.length-1)/2)*(swatches.length<4?44:32)+"deg"} as CSSProperties}>
         <rect x="200" y="24" width="80" height="214" rx="6" fill={fill} stroke="currentColor" strokeWidth="1.5"/>
         <path d="M201 75H279M201 126H279M201 177H279" fill="none" stroke="currentColor" opacity=".25"/>
         <path d="M201 75H279V126H201ZM201 126H279V177H201Z" fill="#fff" opacity=".14"/>
@@ -127,12 +129,13 @@ function Colour() {
   </>;
 }
 
-function Review() {
+function Review({display,weight,colours}:Preview) {
+  const swatches=colours??["currentColor","#376758","var(--highlight)"];
   return <g stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
     <g className={s.cover}>
       <path d="M240 56 87 41V210L240 226Z" fill="currentColor"/>
-      <path d="M240 48C188 26 138 28 95 35V202Q174 189 240 221Z" fill="var(--highlight)"/>
-      <g transform="rotate(4 165 120)" fill="currentColor" stroke="none">
+      <path d="M240 48C188 26 138 28 95 35V202Q174 189 240 221Z" fill={colours?.[0]??"var(--highlight)"}/>
+      <g transform="rotate(4 165 120)" fill={colours?.[1]??"currentColor"} stroke="none">
         <circle cx="161" cy="89" r="12"/>
         <path d="M149 108H173V159H149Z"/>
         <circle cx="193" cy="149" r="11"/>
@@ -142,17 +145,18 @@ function Review() {
       <path d="M240 56 393 41V210L240 226Z" fill="currentColor"/>
       <path d="M240 48C292 26 342 28 385 35V202Q306 189 240 221Z" fill="var(--paper,#fffefa)"/>
       <g transform="rotate(-4 306 128)">
-        <text x="263" y="118" fontSize="73" fontFamily="Georgia,serif" letterSpacing="-5" fill="currentColor" stroke="none">Aa</text>
+        <text x="263" y="118" fontSize="73" fontFamily={display??"Georgia,serif"} fontWeight={weight??400} letterSpacing="-5" fill="currentColor" stroke="none">Aa</text>
         <path d="M263 132H358M263 140H331" strokeWidth="1"/>
-        {["currentColor","#376758","var(--highlight)"].map((fill,i)=>
-          <circle key={fill} className={s.chip} cx={278+27*i} cy="166" r="15" fill={fill}
+        {swatches.map((fill,i)=>
+          <circle key={i} className={s.chip} cx={310+(i-(swatches.length-1)/2)*24} cy="166" r="13" fill={fill}
             strokeWidth="1" style={{animationDelay:70*i+"ms"}}/>)}
       </g>
     </g>
   </g>;
 }
 
-export default function SectionTransition({to,name,onComplete}:Completion & {to:Destination;name?:string}) {
+export default function SectionTransition({to,name,onComplete,display,weight,colours}:Completion & Preview & {to:Destination;name?:string}) {
+  const safe=colours?.filter(hex=>/^#[0-9a-f]{6}$/i.test(hex)).slice(0,4);
   const stages = {
     naming:{title:"Let’s find a name.", caption:"From your Brand DNA", Art:Naming},
     logo:{title:"Next, your logo.", caption:name?<bdi>{name}</bdi>:"Identity System", Art:Logo},
@@ -161,5 +165,5 @@ export default function SectionTransition({to,name,onComplete}:Completion & {to:
   };
   const {title,caption,Art}=stages[to];
   return <TransitionFrame key={to} testId={"transition-"+to} title={title} caption={caption} duration={1650}
-    onComplete={onComplete}><Art/></TransitionFrame>;
+    onComplete={onComplete}><Art display={display} weight={weight} colours={safe&&safe.length>1?safe:undefined}/></TransitionFrame>;
 }

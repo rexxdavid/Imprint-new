@@ -6,7 +6,7 @@ import { namingModel, NamingModelError } from "../naming-engine/model";
 import { cleanHit, isLowSignalSource } from "../naming-engine/research";
 import { routerSearch } from "../naming-engine/router-search";
 import { analyseLetterforms } from "./letterforms";
-import { logoInitials, type LogoBrief, type SecondaryMark, type SketchConcept, type SketchNotes } from "./logo-contract";
+import { logoInitials, type LogoBrief, type SymbolInput, type SymbolIdea, type SymbolStudy, type SecondaryMark, type SketchConcept, type SketchNotes } from "./logo-contract";
 import { parseMarkArt } from "./mark-art";
 
 export type LogoStudy = {
@@ -189,7 +189,7 @@ function lookup(n: unknown, length: number, error: string) {
   return n;
 }
 function norm(s: string) { return s.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu," ").trim(); }
-function parseDraft(value: unknown, sources: Source[], brand:LogoBrief) {
+function parseFindings(value: unknown, sources: Source[]) {
   const result = object(value,creative);
   check(Array.isArray(result.findings) && result.findings.length >= 2 && result.findings.length <= 5,insufficient);
   const hosts = new Set<string>(), cited = new Set<number>();
@@ -206,6 +206,10 @@ function parseDraft(value: unknown, sources: Source[], brand:LogoBrief) {
     return {source,cue,implication:text(v.implication,360,insufficient,10)};
   });
   check(hosts.size >= 2,insufficient);
+  return {findings,cited,result};
+}
+function parseDraft(value: unknown, sources: Source[], brand:LogoBrief) {
+  const {findings,cited,result}=parseFindings(value,sources);
   // Preserve verified findings and safe copy if a response is malformed.
   // Never trim an oversized pool into an arbitrary set of three.
   const directions: SketchConcept[]=[];
@@ -276,12 +280,82 @@ export function isLogoTrio(directions:SketchConcept[]) {
       new Set(directions.map(d=>norm(d[key]))).size===3);
 }
 
+const symbolInstructions=base+" "+[
+  "You are designing a standalone, non-letter symbol AFTER the owner selected a wordmark. Return three original black silhouettes. If saved evidence and the reviewed brief disagree, respect the reviewed brief and its exclusions. Never trace, crop or extract a letter, counter, initial, monogram or the spelling. No text.",
+  "Read the full reviewed brief plus numbered brand facts. The name story is context only. The wordmark is a written design intent, not an image. Use its weight, rhythm or contrast for compatibility only. Keep the wordmark unchanged.",
+  "Identify what this business does differently and the customer moment it serves. Explore the founder's story where known, behaviour, product mechanics, materials, culture, positioning, values, physical use and emotional outcome. Respect exclusions and feedback. Never invent a ritual or biography.",
+  "Study competing conventions and avoid literal category shortcuts. If this outline and story could be transferred unchanged to a rival, discard it. Look beyond the category for a spatial analogy. For surprise, favour the most unexpected meaningful connection.",
+  "Choose three genuinely different ideas. Give each a different silhouette, gesture and combination of two numbered brand facts. Turn a specific relationship between the two into a visible joint, void or contour. Test the idea mentally at 24px, in reverse and without a caption. Remove incidental detail. Never claim a test passed.",
+  "Write 2–4 findings citing at least two different sites. Copy 2–8 consecutive words from a supplied title or description into cue. Give a relevant design implication. Each concept must cite one source used in findings.",
+  "Use a short title and plain language. In story (under 55 words), connect the two facts to an exact visible feature. In construction identify its geometry and how it sits beside this wordmark. In distinction give the commonplace alternative avoided, what makes this specific, and one risk to check.",
+  "Draw actual editable closed outlines on a 100 by 100 square with a clear margin and robust gaps. Use 1–6 short paths, uppercase absolute M L H V Q C Z only, coordinates 0 through 100. Begin each contour with M and close it with Z. Even-odd fill per path, put holes inside the same path. No SVG tags, arcs, strokes, transforms or colours. Check that the paths depict the concept.",
+  'Return {"findings":[{"source":1,"cue":"exact words","implication":"design consequence"}],"concepts":[{"title":"...","facts":[1,2],"source":1,"story":"...","construction":"...","distinction":"...","art":{"paths":["..."]}}]}. IDs are positive integers. Exactly three concepts, no ranking.',
+].join(" ");
+
+function parseSymbols(value:unknown,sources:Source[],facts:string[]){
+  const {result,findings,cited}=parseFindings(value,sources);
+  check(Array.isArray(result.concepts) && result.concepts.length<=3,creative);
+  const directions:SymbolIdea[]=[];
+  for(const candidate of result.concepts){
+    try{
+      const v=object(candidate,creative);
+      check(Array.isArray(v.facts) && v.facts.length===2,creative);
+      const anchors=v.facts.map(n=>facts[lookup(n,facts.length,creative)-1]);
+      check(anchors[0]!==anchors[1],creative);
+      const source=lookup(v.source,sources.length,creative);
+      check(cited.has(source),creative);
+      const title=text(v.title,100,creative,2),story=text(v.story,560,creative,20);
+      const construction=text(v.construction,480,creative,15),distinction=text(v.distinction,450,creative,12);
+      const art=parseMarkArt(v.art);
+      const key=(a:SymbolIdea["art"])=>[...a.paths].sort().join("|");
+      if(directions.some(d=>norm(d.title)===norm(title)||norm(d.story)===norm(story)||
+        norm(d.construction)===norm(construction)||key(d.art)===key(art)))continue;
+      directions.push({title,anchors,source,story,construction,distinction,art});
+    }catch(err){
+      // Never manufacture a substitute or automatically bill for a replacement.
+      if(!(err instanceof StudyError) && !(err instanceof Error && err.message==="invalid_mark_art"))throw err;
+    }
+  }
+  check(directions.length,creative);
+  return {directions,findings};
+}
+
+// Validate again at the provider boundary, independently of the owner-only API.
+export function validateSymbolInput(input:SymbolInput,focus:string){
+  const error="logo_brief_not_shareable";
+  const {initials:_unused,...brand}=safeBrief(input.brief);
+  const topic=logoPublicTopic(input.topic);
+  check((brand.secondary==="symbol"||brand.secondary==="surprise") &&
+    !(" "+norm(topic)+" ").includes(" "+norm(brand.name)+" "),error);
+  const w=input.wordmark;
+  check(w && Number.isInteger(w.index) && w.index>=0 && w.index<3 &&
+    Number.isSafeInteger(w.version) && w.version>=0 && w.version<=2,error);
+  const wordmark={index:w.index,version:w.version,title:text(w.title,100,error),
+    idea:text(w.idea,550,error),construction:text(w.construction,560,error),feedback:text(w.feedback,300,error,0)};
+  check(input.facts.length>=2&&input.facts.length<=42,error);
+  const facts=input.facts.map(s=>text(s,560,error));
+  const data={brand,wordmark,facts:facts.map((fact,i)=>({id:i+1,fact})),publicTopic:topic,focus:text(focus,300,error,0)};
+  check(Buffer.byteLength(JSON.stringify(data))+Buffer.byteLength(symbolInstructions)<=23000,error);
+  return data;
+}
+
+export async function researchSymbols(input:SymbolInput,focus:string):Promise<SymbolStudy>{
+  const data=validateSymbolInput(input,focus);
+  return runStudy(data.brand,data.publicTopic,(reply,sources)=>parseSymbols(reply,sources,data.facts.map(row=>row.fact)),undefined,data);
+}
+
 export async function researchLogo(brief: LogoBrief, publicTopic: string, mode?:"wordmark"): Promise<LogoStudy> {
+  return runStudy(brief,publicTopic,parseDraft,mode);
+}
+type DesignData=ReturnType<typeof validateSymbolInput>;
+async function runStudy<T>(brief:LogoBrief,publicTopic:string,
+  parse:(reply:unknown,sources:Source[],brand:LogoBrief)=>{findings:ReturnType<typeof parseFindings>["findings"];directions:T[]},
+  mode?:"wordmark",symbol?:DesignData){
   const key = avaProviderKey("text");
   const topic = logoPublicTopic(publicTopic);
   const brand = safeBrief(brief);
   check(typeof window==="undefined" && key && !/[^!-~]/.test(key),disabled);
-  check(!JSON.stringify(brand).includes(key) && !topic.includes(key),"logo_brief_not_shareable");
+  check(!JSON.stringify(symbol??brand).includes(key) && !topic.includes(key),"logo_brief_not_shareable");
   const signal = AbortSignal.timeout(105_000);
   let phase = unavailable;
   let posts=0, verified=0, verifiedUSD=0, overrun=false;
@@ -296,7 +370,7 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string, mode?:
       return completedReply(await fetch(input,init),limit,init.signal??signal);
     };
     const budget = createBudget(onlyRouter);
-    const queries = [topic+" competing brands",topic+" brand identity case study"];
+    const queries = symbol?[topic+" customer rituals and product experience competing brands",topic+" symbol and visual conventions brand identity case study"]:[topic+" competing brands",topic+" brand identity case study"];
     const rows = await Promise.all(queries.map(async query=>{
       check(await budget.reserve("search",1),cost);
       const search = routerSearch({key,approvedExa:true,reserve:budget.approveSearch,send:budget.searchSend});
@@ -321,7 +395,7 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string, mode?:
       check(await budget.reserve("model",10),cost);
       const limit=AbortSignal.timeout(43_000);
       try {
-        const reply=await model({role:"generator",system:designInstructions(brand,mode),data},AbortSignal.any([signal,limit]));
+        const reply=await model({role:"generator",system:symbol?symbolInstructions:designInstructions(brand,mode),data},AbortSignal.any([signal,limit]));
         check(usage.unverified===0 && usage.models===posts-2 && posts===verified+1,cost);
         verified=posts;
         verifiedUSD=usage.modelUSD+usage.searchUSD;
@@ -335,10 +409,19 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string, mode?:
         throw new StudyError(phase);
       }
     }
-    const inputs={brand,publicTopic:topic,letters:analyseLetterforms(brand.name),
-      sources:sources.map(({title,description},i)=>({id:i+1,title,description}))};
+    const evidence=sources.map(({title,description},i)=>({id:i+1,title,description}));
+    const inputs=symbol?{...symbol,sources:evidence}:{brand,publicTopic:topic,letters:analyseLetterforms(brand.name),sources:evidence};
+    if(symbol){
+      // Keep complete brand context. Shorten excerpts before hitting the model byte limit.
+      while(Buffer.byteLength(symbolInstructions)+Buffer.byteLength(JSON.stringify(inputs))>28000){
+        const longest=evidence.reduce((a,b)=>a.description.length>b.description.length?a:b);
+        check(longest.description.length>72,insufficient);
+        longest.description=longest.description.slice(0,Math.max(72,longest.description.length-100));
+      }
+    }
     phase=creative;
-    const {findings,directions}=parseDraft(await generate(inputs),sources,brand);
+    const response=await generate(inputs);
+    const {findings,directions}=parse(response,sources,brand);
     const charged = usage.modelUSD+usage.searchUSD;
     check(posts===3 && usage.models===1 && usage.unverified===0 && Number.isFinite(charged) &&
       charged<=LOGO_RESEARCH_CENTS/100,cost);

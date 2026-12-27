@@ -39,6 +39,7 @@ export type LogoProject = {
   publicTopic:string;
   sources:string[];
   styleEvidence?:LogoStyleEvidence;
+  symbolEvidence?:string[];
 };
 export type LogoProjectRef = Pick<LogoProject,"sessionId"|"sourceRevision">;
 
@@ -112,3 +113,17 @@ export type LogoAction =
   | {action: "restore"; version: number};
 
 export type LogoRequest = LogoAction & {revision: number; sourceRevision?: string; recipe?: unknown};
+
+// Only the owner preview and the dedicated, post-selection symbol study carry these facts.
+export type SymbolInput = {
+  brief:LogoBrief; facts:string[]; topic:string;
+  wordmark:{index:number;version:number;title:string;idea:string;construction:string;feedback:string};
+};
+export type SymbolIdea = {
+  title:string; anchors:string[]; story:string; construction:string; distinction:string;
+  source:number; art:MarkArt;
+};
+export type SymbolStudy = {
+  findings:string[]; sources:{title:string;url:string;description?:string}[];
+  directions:SymbolIdea[]; costUSD:number; explored:number;
+};

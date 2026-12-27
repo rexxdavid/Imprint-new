@@ -639,8 +639,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
           mode && getComputedStyle(mode).backgroundColor, el.scrollWidth <= innerWidth + 2];
       });
       check(name + ' uses IMPRINT white and ink even under OS dark mode',
-        palette[0] === 'light' && palette[1] === 'rgb(255, 254, 250)' && palette[2] === 'rgb(34, 36, 30)' &&
-        palette[3] === 'none' && palette[5] && (!selected || palette[4] === 'rgb(214, 243, 106)'));
+        palette[0] === 'light' && palette[1] === 'rgb(255, 252, 246)' && palette[2] === 'rgb(32, 36, 29)' &&
+        palette[3] === 'none' && palette[5] && (!selected || palette[4] === 'rgb(222, 246, 126)'));
     };
     const persisted = text => page.waitForFunction(sentence =>
       document.querySelector('[data-testid="ava-transcript"]')?.textContent.includes(sentence), text);
@@ -667,8 +667,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       await ui('welcome').evaluate(el => {
         const style = getComputedStyle(el);
         const button = el.querySelector('button');
-        return style.backgroundColor === 'rgb(255, 254, 250)' && style.color === 'rgb(34, 36, 30)' &&
-          getComputedStyle(button).backgroundColor === 'rgb(214, 243, 106)' &&
+        return style.backgroundColor === 'rgb(255, 252, 246)' && style.color === 'rgb(32, 36, 29)' &&
+          getComputedStyle(button).backgroundColor === 'rgb(222, 246, 126)' &&
           button.checkVisibility({ opacityProperty: true }) && !document.querySelector('.imprint-intro-veil');
       }));
     await screenshot('entry');
