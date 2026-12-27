@@ -143,7 +143,11 @@ function setup(t:TestContext,fault?:Fault) {
     if(fault==="denied")return new Response("private diagnostics "+key,{status:402});
     const companion=["marks","bad-marks","duplicate-mark","off-brief"].includes(fault??"");
     const {secondary,initials}=data.brand;
-    const planned=concepts.map(c=>({...c,
+    const planned=concepts.map((c,i)=>({...c,
+      ...(data.plan?{strategy:{
+        form:["typographic-symbol","pictorial","wordmark"][i],technique:i===0?"negative-space":"direct",basis:i+1,
+        feature:c.notes.origin,why:"A recognisable signature on the sleeve at first contact."
+      }}:{}),
       process:fault==="legacy-plan"?undefined:{...c.process,extra:"private@example.org"},
       notes:fault==="optional-proof"?{...c.notes,test:undefined}:c.notes}));
     const draft={concepts:companion?planned.map((c,i)=>{
@@ -460,3 +464,30 @@ for(const [fault,message,charge] of [
     assert.equal(calls.length,searchOnly?2:3);
   });
 }
+
+test("adaptive directions use the whole reviewed context, independently of the optional companion",async t=>{
+  const calls=setup(t);
+  const context=["Founder story — Two sisters change shifts together."];
+  const result=await researchLogo({...brief,secondary:"symbol"},topic,"adaptive",context);
+  assert.equal(calls.length,3);
+  assert.ok(!calls.slice(0,2).some(c=>c.body.includes("Two sisters")||c.body.includes(brief.name)));
+  const plan=calls[2].data.plan as {available:string[];anchors:{value:string}[]};
+  assert.ok(plan.anchors.some(a=>a.value===context[0]));
+  assert.ok(!plan.available.includes("monogram"));
+  assert.ok(plan.available.includes("mascot"));
+  assert.equal(isLogoTrio(result.directions),true);
+  assert.deepEqual(result.directions.map(d=>d.strategy?.form),["typographic-symbol","pictorial","wordmark"]);
+  assert.equal(result.directions[0].strategy?.technique,"negative-space");
+  assert.equal(result.directions[0].strategy?.basis,"Offer — "+brief.business);
+  assert.ok(result.directions.every(d=>!d.mark));
+  const sameForm=result.directions.map(d=>({...d,strategy:{...d.strategy!,form:"wordmark" as const}}));
+  assert.ok(isLogoTrio(sameForm));
+  sameForm[1].strategy.feature=sameForm[0].strategy.feature;
+  assert.equal(isLogoTrio(sameForm),false);
+  assert.equal(isLogoTrio([{...result.directions[0],strategy:undefined},...result.directions.slice(1)]),false);
+});
+test("unsafe private strategy evidence stops before a search",async t=>{
+  const calls=setup(t);
+  await assert.rejects(researchLogo(brief,topic,"adaptive",["Reach us at private@example.org"]),/not_shareable/);
+  assert.equal(calls.length,0);
+});

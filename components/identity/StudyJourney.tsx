@@ -102,8 +102,8 @@ function StudyReview({record,choice,saving,failure,change,line,back,onMark,toTyp
     finally{setExporting(false);}
   }
   const items=[
-    {name:"Wordmark",detail:title,action:back},
-    ...(onMark||mark?[{name:mark?.kind==="monogram"?"Monogram":"Symbol",detail:mark?"Selected for Core elements":"Wordmark only",action:onMark}]:[]),
+    {name:"Logo",detail:title,action:back},
+    ...(onMark||mark?[{name:mark?.kind==="monogram"?"Monogram":"Symbol",detail:mark?"Selected for Core elements":"Logo only",action:onMark}]:[]),
     {name:"Typography",detail:type.display+" and "+type.body,action:toType},
     {name:"Colour",detail:palette.title,action:toColour},
   ];
