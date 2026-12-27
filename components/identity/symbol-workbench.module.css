@@ -33,3 +33,13 @@
   .lockup{height:72px;padding:10px 16%}
   .caption{font-size:13px}
 }
+.downloads button,.jump{border:0;min-height:44px;padding:0;background:none;font:550 14px/1.4 var(--imprint-ui);color:var(--ink);text-decoration:underline;text-underline-offset:4px}
+.downloads>div{justify-content:flex-start;gap:0 clamp(16px,2vw,28px)}
+.jump{display:none}
+@media(max-width:760px){
+  .downloads>div{gap:0 10px;justify-content:space-between}
+  .downloads button{font-size:13px;white-space:nowrap}
+  .jump{display:block}
+  .board{scroll-margin-top:118px}
+  .board:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+}

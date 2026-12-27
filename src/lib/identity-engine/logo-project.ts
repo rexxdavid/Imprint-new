@@ -201,6 +201,7 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     add("Character",source.personality,...(ctx?.personality.value??[]));
     add("Applications",...(ctx?.applications??[]));
     add("Market",round?.scope.market,round?.scope.price);
+    add("Customer touchpoints",round?.scope.channels);
     for(const line of round?.evidence??inputs.evidence){
       const [label,kind,...parts]=line.split(" · ");
       if(kind==="Direct" && safe(label))add(label,parts.join(" · "));

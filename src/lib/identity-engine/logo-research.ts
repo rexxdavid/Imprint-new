@@ -281,7 +281,7 @@ export function isLogoTrio(directions:SketchConcept[]) {
 }
 
 const symbolInstructions=base+" "+[
-  "You are designing a standalone, non-letter symbol AFTER the owner selected a wordmark. Return three original black silhouettes. Never trace, crop or extract a letter, counter, initial, monogram or the spelling. No text.",
+  "You are designing a standalone, non-letter symbol AFTER the owner selected a wordmark. Return three original black silhouettes. If saved evidence and the reviewed brief disagree, respect the reviewed brief and its exclusions. Never trace, crop or extract a letter, counter, initial, monogram or the spelling. No text.",
   "Read the full reviewed brief plus numbered brand facts. The name story is context only. The wordmark is a written design intent, not an image. Use its weight, rhythm or contrast for compatibility only. Keep the wordmark unchanged.",
   "Identify what this business does differently and the customer moment it serves. Explore the founder's story where known, behaviour, product mechanics, materials, culture, positioning, values, physical use and emotional outcome. Respect exclusions and feedback. Never invent a ritual or biography.",
   "Study competing conventions and avoid literal category shortcuts. If this outline and story could be transferred unchanged to a rival, discard it. Look beyond the category for a spatial analogy. For surprise, favour the most unexpected meaningful connection.",
@@ -323,7 +323,7 @@ function parseSymbols(value:unknown,sources:Source[],facts:string[]){
 // Validate again at the provider boundary, independently of the owner-only API.
 export function validateSymbolInput(input:SymbolInput,focus:string){
   const error="logo_brief_not_shareable";
-  const brand=safeBrief(input.brief);
+  const {initials:_unused,...brand}=safeBrief(input.brief);
   const topic=logoPublicTopic(input.topic);
   check((brand.secondary==="symbol"||brand.secondary==="surprise") &&
     !(" "+norm(topic)+" ").includes(" "+norm(brand.name)+" "),error);

@@ -53,7 +53,7 @@ function Journey(props:Props){
   const canNavigate=!transitioning&&!stale&&!saving&&!failure;
   const canAdvance=canNavigate&&ready&&!protectedType&&!protectedColour;
   const header=<LogoHeader disabled={saving} toLogos={onType} stage={onType?"type":review?"review":"colour"}
-    onLogos={back} includeMark={!!onMark} onMark={canNavigate?onMark:undefined}
+    onLogos={back} markLabel={record.brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={!!onMark} onMark={canNavigate?onMark:undefined}
     onType={!onType&&canNavigate?()=>go("type"):undefined}
     onColour={(canAdvance&&onType&&type)||(canNavigate&&step==="review"&&type)?()=>go(onType?"to-colour":"colour"):undefined}
     onReview={canAdvance&&palette&&!review?()=>go("to-review"):undefined}

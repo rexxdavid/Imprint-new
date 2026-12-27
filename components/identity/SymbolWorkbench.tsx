@@ -53,6 +53,7 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
   const lock=useRef(false);
+  const board=useRef<HTMLDivElement>(null);
   const stale=record.source?.sourceRevision!==project.sourceRevision;
   const disabled=!!failure||saving||busy||stale;
   const request=useMemo(()=>({brief,publicTopic:record.publicTopic,sourceRevision:record.source?.sourceRevision,
@@ -115,7 +116,7 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
           <div className={s.lettering}>{word}</div>
           <div className={s.caption}><span>Selected wordmark</span><b>{concept.title} · v{version+1}</b></div>
         </>:mark&&<>
-          <div className={s.board} data-reverse={reverse}>
+          <div ref={board} className={s.board} data-reverse={reverse} tabIndex={-1}>
             <div className={s.caption}><span>{brief.name}</span>
               <button type="button" aria-pressed={reverse} onClick={()=>setReverse(!reverse)}>◐ Reverse</button></div>
             <img className={s.icon} alt={"Separate symbol for "+brief.name} src={src(mark.art,reverse?"#fffcf6":mark.ink)}/>
@@ -123,7 +124,7 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
               <img width={px} height={px} alt="" src={src(mark.art,reverse?"#fffcf6":mark.ink)}/>{px}px</span>)}</div>
           </div>
           <div className={s.lockup}><img alt="" src={src(mark.art)}/>{word}</div>
-          <Exports name={prefix} mark={mark} rules={saved?core?.rules:undefined}/>
+          <div className={s.downloads}><Exports name={prefix} mark={mark} rules={saved?core?.rules:undefined}/></div>
         </>}
       </div>
       <div className={ui.controls}>
@@ -137,7 +138,7 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
             <label className={s.focus}>What should we explore or avoid? <span>Optional</span>
               <textarea value={focus} maxLength={300} rows={3} onChange={e=>setFocus(e.target.value)}
                 placeholder="A ritual, a detail customers notice, or something to change…"/></label>
-            <p className={s.note}>Public search uses “{preview.input.topic}”. The design model receives your brief, Brand DNA, wordmark notes and feedback. Each study costs up to $0.16 from the shared budget.</p>
+            <p className={s.note}>Public search uses “{preview.input.topic}”. OpenAI via OpenRouter receives your brief, Brand DNA, wordmark notes and feedback. Each study costs up to $0.16 from the shared budget.</p>
             {!preview.ready&&<p role="status">New research is unavailable. Your current choices are safe.</p>}
             <button type="button" className={ui.next} data-testid="research-symbol" disabled={disabled||!preview.ready}
               onClick={()=>void research()}>Research my symbol <NextArrow/></button>
@@ -153,6 +154,9 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
               data-testid="symbol-option" aria-pressed={direction===i} disabled={disabled} onClick={()=>{setDirection(i);setChecked(false);}}>
               <img alt="" width="38" height="38" src={src(d.art)}/><span>{d.title}</span><span aria-hidden="true" className={ui.pick}/></button>)}</div>
           </>}
+          {!saved&&<button type="button" className={s.jump} onClick={()=>{
+            board.current?.focus({preventScroll:true});board.current?.scrollIntoView({block:"start"});
+          }}>View at small sizes ↑</button>}
           <p className={ui.description} aria-live="polite">{mark.story}</p>
           {idea&&study&&<>
             <details className={s.details}><summary>Why it fits {brief.name}</summary>

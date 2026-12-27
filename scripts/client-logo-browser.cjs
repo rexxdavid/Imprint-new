@@ -343,6 +343,11 @@ async function exercise(browser,width){
         assert.equal(symbolCalls.length,1);
         await symbols.nth(1).click();
         assert.equal(await symbols.nth(1).getAttribute("aria-pressed"),"true");
+        const downloads=await studio.getByRole("button",{name:/^(SVG|PNG|PDF|All files) ↓$/}).evaluateAll(buttons=>buttons.map(b=>b.getBoundingClientRect().top));
+        assert.equal(downloads.length,4);
+        assert.ok(Math.max(...downloads)-Math.min(...downloads)<2,"Symbol exports must fit on one line");
+        await studio.getByRole("button",{name:/Reverse/}).click();
+        assert.equal(await studio.getByRole("button",{name:/Reverse/}).getAttribute("aria-pressed"),"true");
         await capture("symbol");
       }
       const accept=page.getByTestId("select-mark");

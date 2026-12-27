@@ -587,7 +587,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   if(client && screen!=="logos" && choice && archive.record && study){
     return <div className={clientStyle.page} data-testid="client-logo">
       {screen==="mark"?<>
-        <LogoHeader stage="mark" back={returnToLogos} toLogos disabled={pendingChange}
+        <LogoHeader stage="mark" markLabel={brief.secondary==="monogram"?"Monogram":"Symbol"} back={returnToLogos} toLogos disabled={pendingChange}
           onLogos={returnToLogos} onType={locked?undefined:showTypography}/>
         <ClientMark project={client.project} token={client.token} onBusyChange={setMarkBusy} record={archive.record} choice={choice} change={archive.change}
           failure={archive.failure} saving={archive.saving} onContinue={showTypography}/>
@@ -605,7 +605,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       busy={busy} start={start} progress={progress} saved={archive.list} restore={restore}
       warning={archive.listError||archive.failure||error} reload={reload}/>}
   </div>;
-  const clientHeader=client&&<LogoHeader stage={hasTrio?"logos":undefined} includeMark={wantsMark} back={back} disabled={pendingChange}
+  const clientHeader=client&&<LogoHeader stage={hasTrio?"logos":undefined} markLabel={brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={wantsMark} back={back} disabled={pendingChange}
     onMark={choice&&wantsMark&&!locked?openMark:undefined} onType={choice&&!locked?showTypography:undefined}/>;
   const lab=<div className={s.lab+(client?" "+s.client:"")} data-testid="paid-logo-lab">
     <div className={s.wrap} tabIndex={-1} ref={top}>
