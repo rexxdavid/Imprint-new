@@ -541,6 +541,90 @@ async function exercise(browser,width){
     const proofColour=page.getByTestId("logo-colour-proof");
     const colourSaved=page.getByTestId("logo-colour-selected");
     const enterColour=(skip=false)=>advance(page.getByTestId("continue-logo-colour"),"transition-logo-colour",treatment,skip);
+    const production=page.getByTestId("client-production");
+    const checkedProof=production.getByTestId("production-selected");
+    const waitForProof=()=>production.locator('[data-ready="true"]').waitFor();
+    const enterProduction=async(saved=false,changed=false)=>{
+      const ink=await proofColour.getAttribute("data-ink");
+      await advance(page.getByTestId("continue-production"),"transition-production",production,saved);
+      await waitForProof();
+      await production.getByTestId("production-locked").waitFor();
+      assert.equal(await production.locator('a[download],a[href^="blob:"],a[href^="data:"]').count(),0);
+      assert.equal(await production.getByRole("button",{name:/download|export/i}).count(),0);
+      assert.equal(await production.getByRole("link",{name:/download|export/i}).count(),0);
+      const original=production.getByTestId("production-original");
+      const vector=production.getByTestId("production-vector");
+      // Both previews must have actual ink in the saved colour as well as clear pixels.
+      for(const canvas of [original,vector]){
+        await canvas.waitFor();
+        const pixels=await canvas.evaluate(c=>{
+          const data=c.getContext("2d").getImageData(0,0,c.width,c.height).data;
+          let clear=false,colour;
+          for(let i=0;i<data.length;i+=4){
+            if(data[i+3]===0)clear=true;
+            if(data[i+3]===255&&!colour)colour="#"+[...data.slice(i,i+3)].map(v=>v.toString(16).padStart(2,"0")).join("");
+            if(clear&&colour)break;
+          }
+          return {clear,colour};
+        });
+        assert.deepEqual(pixels,{clear:true,colour:ink.toLowerCase()});
+      }
+      assert.equal(await vector.getAttribute("data-ink"),ink);
+      const icons=production.getByTestId("production-favicon");
+      assert.deepEqual(await icons.evaluateAll(list=>list.map(c=>{
+        const data=c.getContext("2d").getImageData(0,0,c.width,c.height).data;
+        return [c.width,c.height,c.clientWidth,c.clientHeight,data.some((v,i)=>i%4===3&&v>0)];
+      })),[16,32,48].map(n=>[n,n,n,n,true]));
+      const checker=production.getByTestId("production-transparent");
+      await checker.click();
+      assert.equal(await checker.getAttribute("aria-pressed"),"true");
+      assert.match(await vector.evaluate(c=>getComputedStyle(c.closest('[data-transparent]')).backgroundImage),/gradient/);
+      await checker.click();
+      assert.equal(await checker.getAttribute("aria-pressed"),"false");
+      const save=production.getByTestId("apply-production");
+      const check=production.getByTestId("production-check");
+      if(!saved){
+        assert.equal(await checkedProof.count(),0,"Changed artwork must be checked again");
+        assert.equal(await check.isChecked(),false);
+        assert.equal(await save.isEnabled(),false);
+        assert.equal(await production.getByTestId("continue-review").count(),0);
+        if(!changed){
+          await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+          await capture("production");
+          const inks=production.getByTestId("production-colour");
+          for(const which of ["Black","White"]){
+            const swatch=inks.filter({hasText:which});
+            if(await swatch.count()){
+              await swatch.first().click();
+              await waitForProof();
+              assert.equal((await vector.getAttribute("data-ink")).toLowerCase(),which==="Black"?"#000000":"#ffffff");
+            }
+          }
+          await inks.first().click();
+          await waitForProof();
+          const designs=production.getByTestId("production-design");
+          if(companion!=="none"){
+            await designs.nth(1).click();
+            await waitForProof();
+            assert.equal(await designs.nth(1).getAttribute("aria-pressed"),"true");
+            await capture("production-mark");
+            await designs.first().click();
+            await waitForProof();
+          }
+        }
+        await check.check();
+        await save.click();
+      }
+      await checkedProof.waitFor();
+      assert.equal(await check.count(),0);
+      assert.equal(await save.count(),0);
+    };
+    const backToTreatment=async()=>{
+      await page.getByTestId("review-back").click();
+      await checkedProof.waitFor();
+      await page.getByTestId("production-back").click();
+      await colourSaved.waitFor();
+    };
     await advance(page.getByTestId("continue-colour"),"transition-colour",palette);
     assert.equal(await swatches.count(),3);
     assert.equal(await paletteSaved.count(),0);
@@ -572,6 +656,7 @@ async function exercise(browser,width){
     await colourSaved.waitFor();
     await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
     await capture("logo-colour");
+    await enterProduction();
     await advance(page.getByTestId("continue-review"),"transition-review",review);
     assert.equal(await confirmed.count(),0);
     await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
@@ -579,8 +664,7 @@ async function exercise(browser,width){
     await capture("identity");
     await page.getByTestId("confirm-study").click();
     await confirmed.waitFor();
-    await page.getByTestId("review-back").click();
-    await colourSaved.waitFor();
+    await backToTreatment();
     await page.getByTestId("logo-colour-back").click();
     await paletteSaved.waitFor();
     assert.equal((await paletteSaved.innerText()).trim(),colourChoice);
@@ -661,6 +745,12 @@ async function exercise(browser,width){
     }
     assert.equal(saved.typography.optics.sampled,true,"Use the actual ink crop at every screen width.");
     assert.equal(saved.palette.typeAt,saved.typography.at);
+    assert.equal(saved.production.delivery,"locked");
+    assert.equal(saved.production.iconFrom,companion==="none"?"logo":"mark");
+    assert.equal(saved.review.productionDigest,saved.production.digest);
+    assert.equal(saved.production.colourAt,saved.logoColour.at);
+    assert.ok(saved.production.comparisons.every(c=>c.score>=.86));
+    assert.ok(![...files.keys()].some(p=>/^production\/|^delivery\/|favicon|\.eps$/.test(p)));
     assert.equal(saved.review.typeAt,saved.typography.at);
     assert.equal(saved.review.paletteAt,saved.palette.at);
     assert.equal(saved.review.logoColourAt,saved.logoColour.at);
@@ -704,14 +794,14 @@ async function exercise(browser,width){
     await enterColour(true);
     await colourSaved.waitFor();
     assert.equal(await proofColour.getAttribute("data-ink"),selectedInk);
+    await enterProduction(true);
     await advance(page.getByTestId("continue-review"),"transition-review",review,true);
     await confirmed.waitFor();
     // Changing the colours and then choosing the original palette again
     // must not revive a review made against an earlier saved version.
     if(width===828){
-      await page.getByTestId("review-back").click();
-    await colourSaved.waitFor();
-    await page.getByTestId("logo-colour-back").click();
+      await backToTreatment();
+      await page.getByTestId("logo-colour-back").click();
       await paletteSaved.waitFor();
       for(const index of [0,1]){
         await swatches.nth(index).click();
@@ -728,6 +818,7 @@ async function exercise(browser,width){
       assert.equal(await colourSaved.count(),0);
       await page.getByTestId("apply-logo-colour").click();
       await colourSaved.waitFor();
+      await enterProduction(false,true);
       await advance(page.getByTestId("continue-review"),"transition-review",review);
       await page.getByTestId("confirm-study").waitFor();
       assert.equal(await confirmed.count(),0,"Stale review was restored");
@@ -737,7 +828,7 @@ async function exercise(browser,width){
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
     assert.equal(symbolCalls.length,!reuse&&companion==="symbol"?1:0);
-    console.log("Client logo journey passed at",width,"px including signed-out entry, visual research, three rough and ink studies, independent critique, typography, colour, identity review, export and recovery.");
+    console.log("Client logo journey passed at",width,"px including signed-out entry, visual research, three rough and ink studies, independent critique, typography, colour, production previews, identity review, export and recovery.");
   }finally{await page.close();}
 }
 
