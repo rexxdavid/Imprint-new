@@ -234,7 +234,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
         return {image:"fixture",model:"fixture",costUSD:0.08};
       },
     };
-    const dispatch=(input:unknown)=>handleClientLogo(request(session.token,input),env,deferred);
+    const dispatch=(input:unknown):Promise<Response>=>handleClientLogo(request(session.token,input),env,deferred);
     const study=await dispatch({...body,brief:requested,requestId:randomUUID()});
     assert.equal(study.status,200,await study.clone().text());
     const result=await study.json();
