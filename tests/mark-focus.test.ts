@@ -101,3 +101,14 @@ test("empty and malformed input never claims a detected mark",()=>{
   assert.equal(run().confident,false);
   assert.deepEqual(suggestMarkFocus(data,NaN,height,brief,concept).boxes,[]);
 });
+
+test("a sloping P keeps its complete bowl when its projection overlaps the next letter",()=>{
+  const {width,height,data,rect,run}=fixture([12,24,12]);
+  data.fill(0);
+  rect(3,8,4,30);rect(3,8,14,4);
+  rect(21,7,5,32);rect(21,7,25,4);rect(41,7,5,13);rect(21,17,25,4);
+  rect(36,25,4,14);rect(36,25,16,4);
+  const target=run({name:"F Pr",initials:"FP",secondary:"monogram"}).boxes[1];
+  assert.ok(target.x<=21&&target.x+target.width>=46&&target.height>=32);
+  assert.equal(data.length,width*height*4);
+});

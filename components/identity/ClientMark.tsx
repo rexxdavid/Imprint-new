@@ -6,7 +6,7 @@ import {caseZip} from "../../src/lib/identity-engine/logo-case-store";
 import {downloadFile,filePart,markFiles,sameChoice,type CaseRecord,type Change,type Choice,type MarkVersion} from "../../src/lib/identity-engine/logo-case";
 import type {LogoCrop} from "../../src/lib/identity-engine/logo-crop";
 import {detectCrop,readWordmark} from "../../src/lib/identity-engine/logo-proof";
-import {suggestMarkFocus} from "../../src/lib/identity-engine/mark-focus";
+import {suggestMarkFocus,trimNeighbour} from "../../src/lib/identity-engine/mark-focus";
 import {isolateOpenings} from "../../src/lib/identity-engine/mark-openings";
 import {traceParts} from "../../src/lib/identity-engine/mark-trace";
 import {markSvg,markPdf,markPng} from "../../src/lib/identity-engine/mark-art";
@@ -77,7 +77,10 @@ export default function ClientMark({record,choice,change,saving,failure,onContin
     if(monogram && (boxes.length!==(initials.match(/\p{L}/gu)??[]).length ||
       !(initials.match(/\p{L}\p{M}*/gu)??[]).every(c=>brief.name.normalize("NFC").toUpperCase().includes(c.toUpperCase()))))return;
     if(!monogram&&boxes.length===1&&boxes[0].width>source.crop.width*.91&&brief.name.length>2)return;
-    const slices=boxes.map(b=>source.ctx.getImageData(b.x,b.y,b.width,b.height));
+    const slices=boxes.map(b=>{
+      const image=source.ctx.getImageData(b.x,b.y,b.width,b.height);
+      return !custom&&(monogram||boxes.length>1)?trimNeighbour(image):image;
+    });
     const counters=monogram?[]:slices.map(isolateOpenings);
     const holes=counters.length&&counters.every(c=>c!==null)?traceParts(counters):null;
     const useInner=!!holes&&(inside??suggestedInside);

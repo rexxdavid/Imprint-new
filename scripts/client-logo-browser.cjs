@@ -413,6 +413,10 @@ async function exercise(browser,width){
       assert.equal(mark.kind,companion);
       assert.deepEqual(mark.trace.logo,saved.choice);
       assert.equal(mark.trace.boxes.length,companion==="monogram"?2:1);
+      if(companion==="monogram"){
+        assert.equal(mark.art.paths.length,2);
+        assert.equal(mark.art.paths[1].match(/M/g)?.length,2,"P must retain its enclosed counter");
+      }
       assert.ok(zip.includes("core/mark/colour.svg")&&zip.includes("core/mark/colour.png")&&zip.includes("core/mark/colour.pdf"));
     }
     assert.equal(saved.typography.optics.sampled,width===828||width===1360,"Only the square sheet has a suitable logo crop.");
