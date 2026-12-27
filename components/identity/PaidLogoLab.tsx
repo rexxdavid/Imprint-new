@@ -307,7 +307,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
             <textarea rows={4} value={feedback} maxLength={300} minLength={4} required disabled={active}
               placeholder="Keep the angled join. Open up the space around it." onChange={e=>setFeedback(e.target.value)}/>
           </label>
-          <p className={s.note}>{visual?"Your feedback starts two new pencil sketches and an independent review. Only a successful sketch proceeds to ink. This uses up to $0.90 from the test allowance. The original work stays in your study.":"This sends the original concept and your feedback to the image model for a fresh drawing. The previous image stays here."} {refinements} of 2 refinements left.</p>
+          <p className={s.note}>{visual?"Your feedback starts two new pencil sketches and an independent review. Only a successful sketch proceeds to ink. This uses up to $0.90 from the shared generation budget. The original work stays in your study.":"This sends the original concept and your feedback to the image model for a fresh drawing. The previous image stays here."} {refinements} of 2 refinements left.</p>
           <div className={s.inline}>
             <button type="submit" className={s.primary} data-testid="paid-submit-refine" disabled={!canPay||feedback.trim().length<4}>Redraw{price && " · up to "+price}</button>
             <button type="button" className={s.link} disabled={active} onClick={()=>setEditing(false)}>Cancel</button>
