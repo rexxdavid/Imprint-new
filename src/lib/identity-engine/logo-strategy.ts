@@ -29,7 +29,7 @@ export function planLogo(brand:LogoBrief, context:string[]) {
     ...context.map(line=>["Brand DNA",line]),
   ].filter(([,v])=>!!v).map(([label,value],i)=>({id:i+1,label,value}));
   return {available,techniques:Object.keys(techniques),anchors,
-    possibleLetters:letters,firstEncounter:"Make the complete approved name readable.",
+    possibleLetters:letters,firstEncounter:"Choose what must be recognised. The name may appear as a separate caption outside the mark.",
     hardestUse:brand.use, companionRequested:brand.secondary??"none"};
 }
 

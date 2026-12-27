@@ -37,7 +37,7 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
   };
   return <LogoIntro>
     <h1>A logo for <strong>{brief.name}</strong></h1>
-    <p>Your brand story guides the choice of logo type. Compare three annotated sketches and see why each approach fits.</p>
+    <p>Compare three directions shaped by your story. Each starts with pencil studies and develops into a logo, which may be a symbol, lettering or both.</p>
     {saved.length>0&&<details className={s.saved} open>
       <summary>Your saved sketches ({saved.length})</summary>
       {saved.map(item=><button key={item.id} type="button" data-testid="paid-open-case" disabled={busy} onClick={()=>restore(item.id)}>
@@ -86,11 +86,12 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
           <input required maxLength={24} data-testid="paid-initials" value={brief.initials??""}
             onChange={e=>update({initials:e.target.value.normalize("NFC")})}/>
         </label>}
-        {brief.secondary==="monogram"?<p className={s.hint}>Choose a logo first. Then use the lettering to build your separate monogram.</p>
+        {brief.secondary==="monogram"?<p className={s.hint}>Choose a logo first. You can develop a monogram from its lettering when the name is present.</p>
           :brief.secondary&&brief.secondary!=="none"&&<p className={s.hint}>Choose a logo first. Then you can research a separate downloadable icon for your brand. Any logo type is still possible.</p>}
+        {ready&&<p className={s.hint}>This test reserves up to $2.96 from the shared allowance for research, six drawing steps and independent AI reviews. You choose the direction.</p>}
         {ready?<><label className={s.consent}>
           <input data-testid="paid-consent" type="checkbox" required checked={consent} disabled={!canStart} onChange={e=>confirm(e.target.checked)}/>
-          <span>I’ve reviewed the brief and Brand DNA. I agree to share them with OpenAI via OpenRouter for research, public search terms with Exa and drawing instructions with OpenAI.</span>
+          <span>I agree to share the reviewed brief, Brand DNA, visual references and drawings with OpenAI via OpenRouter for research and critique. IMPRINT will search Exa using public keywords, visit public image sources anonymously and send drawing instructions and sketches directly to OpenAI for drawing and editing.</span>
         </label>
         <button type="submit" data-testid="paid-start" className={s.primary} disabled={!canStart||!consent}>
           {busy?"Creating your logos…":"Generate 3 logos"} <NextArrow/>
