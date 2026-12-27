@@ -1,0 +1,68 @@
+name: Review PR79 release receipt
+on:
+  push:
+    branches: ['feature/pr79-release-receipt']
+permissions:
+  actions: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify the paired release receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17984154606/zip" > "$RUNNER_TEMP/status.zip"
+          echo "909a495dd0b9ac49ab746903f4485e70d8a4c737fcfa947174edfbaf9bdbb6a1  $RUNNER_TEMP/status.zip" | sha256sum -c -
+          python3 - <<'PY'
+          import os,json,zipfile
+          rows=[]
+          with zipfile.ZipFile(os.environ['RUNNER_TEMP']+'/status.zip') as z:
+            for f in z.infolist():
+              if f.filename.split('/')[-1] not in ('preflight.json','release.jsonl','confirmation.jsonl') or f.file_size>65536: continue
+              for line in z.read(f).splitlines():
+                if not line.strip(): continue
+                row=json.loads(line)
+                rows.append(row)
+                print(json.dumps({k:row[k] for k in ('at','event','mode','public_healthy','free_bytes','qa_image','client_image','automatic_releases_enabled','reason','sha','image_id','artifact_id') if k in row}))
+          assert rows
+          sha='5b3420c21a563487c6be0206e2d506db9572d918'
+          assert any(r.get("event")=="paired_release_awaiting_confirmation" and r.get("sha")==sha for r in rows)
+          assert any(r.get("event")=="paired_automation_enabled" and r.get("sha")==sha and r.get("automatic_releases_enabled") is True for r in rows)
+          PY
+      - name: Verify the public logo page and its published interface without an account
+        run: |
+          python3 - <<'PY'
+          import urllib.request as http, re, html.parser
+          class LocalOnly(http.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=http.build_opener(LocalOnly)
+          def read(path):
+              req=http.Request('https://imprintstudio.duckdns.org'+path,headers={'Cache-Control':'no-cache'})
+              with opener.open(req,timeout=15) as r:
+                  assert r.status==200
+                  return r.read(4000000)
+          class Sources(html.parser.HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.paths=[]
+              def handle_starttag(self,tag,attrs):
+                  path=dict(attrs).get('src') or ''
+                  if tag=='script' and re.fullmatch(r'/_next/static/chunks/[A-Za-z0-9_/%.-]+[.]js(?:[?][a-zA-Z0-9_=&.-]*)?',path) and '..' not in path and path not in self.paths:
+                      self.paths.append(path)
+          page=read('/logo')
+          assert b'/_next/' in page
+          print('GET /logo returned HTTP 200')
+          sources=Sources()
+          sources.feed(page.decode('utf-8'))
+          markers=[b'Download pencil studies',b'Independent AI critique',b'Generate 3 logos']
+          found=set()
+          for path in reversed(sources.paths[:30]):
+              js=read(path)
+              found.update(m for m in markers if m in js)
+              if len(found)==len(markers): break
+          print('Published interface labels verified',len(found),'of',len(markers))
+          assert len(found)==len(markers)
+          PY
