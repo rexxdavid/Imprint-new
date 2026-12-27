@@ -39,7 +39,18 @@ function Exports({mark,name,rules}:{mark:MarkVersion;name:string;rules?:string})
 }
 
 export default function ClientMark(props:Props & {project:Omit<LogoProject,"sessionId">;token:string;onBusyChange:(busy:boolean)=>void}){
-  if(props.record.brief.secondary==="monogram")return <Monogram {...props}/>;
+  if(props.record.brief.secondary==="monogram"){
+    const strategy=props.record.study?.directions[props.choice.index]?.strategy;
+    if(strategy?.presentation==="symbol"&&["abstract","pictorial","mascot","emblem"].includes(strategy.form)){
+      return <section className={s.stage} data-testid="client-mark">
+        <span className={s.label}>Identity System / Monogram</span>
+        <h1>This symbol stands on its own</h1>
+        <p>There are no letters to trace in this direction. You can keep the symbol and continue, or choose a logo with lettering to trace a monogram.</p>
+        <button type="button" className={s.action} onClick={props.onContinue}>Continue to typography →</button>
+      </section>;
+    }
+    return <Monogram {...props}/>;
+  }
   return <SymbolWorkbench {...props} Exports={Exports}/>;
 }
 

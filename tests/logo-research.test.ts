@@ -145,7 +145,7 @@ function setup(t:TestContext,fault?:Fault) {
     if(fault==="denied")return new Response("private diagnostics "+key,{status:402});
     if(Array.isArray(content)){
       const references=[1,2].map(source=>({source,observation:"A narrow band crosses the lower edge of the pack.",avoid:"Explore open edges instead of banding."}));
-      return reply({...base,usage,choices:[{finish_reason:"stop",message:{content:JSON.stringify({references})}}]});
+      return reply({...base,usage,choices:[{finish_reason:"stop",message:{content:JSON.stringify({references})}}]},false);
     }
     const companion=["marks","bad-marks","duplicate-mark","off-brief"].includes(fault??"");
     const {secondary,initials}=data.brand;
