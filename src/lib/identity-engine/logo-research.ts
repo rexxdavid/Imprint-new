@@ -341,16 +341,16 @@ export function validateSymbolInput(input:SymbolInput,focus:string){
 
 export async function researchSymbols(input:SymbolInput,focus:string):Promise<SymbolStudy>{
   const data=validateSymbolInput(input,focus);
-  return runStudy(data.brand,data.publicTopic,undefined,data);
+  return runStudy(data.brand,data.publicTopic,(reply,sources)=>parseSymbols(reply,sources,data.facts.map(row=>row.fact)),undefined,data);
 }
 
 export async function researchLogo(brief: LogoBrief, publicTopic: string, mode?:"wordmark"): Promise<LogoStudy> {
-  return runStudy(brief,publicTopic,mode);
+  return runStudy(brief,publicTopic,parseDraft,mode);
 }
 type DesignData=ReturnType<typeof validateSymbolInput>;
-function runStudy(brief:LogoBrief,publicTopic:string,mode?:"wordmark"):Promise<LogoStudy>;
-function runStudy(brief:LogoBrief,publicTopic:string,mode:undefined,symbol:DesignData):Promise<SymbolStudy>;
-async function runStudy(brief:LogoBrief,publicTopic:string,mode?:"wordmark",symbol?:DesignData){
+async function runStudy<T>(brief:LogoBrief,publicTopic:string,
+  parse:(reply:unknown,sources:Source[],brand:LogoBrief)=>{findings:ReturnType<typeof parseFindings>["findings"];directions:T[]},
+  mode?:"wordmark",symbol?:DesignData){
   const key = avaProviderKey("text");
   const topic = logoPublicTopic(publicTopic);
   const brand = safeBrief(brief);
@@ -421,7 +421,7 @@ async function runStudy(brief:LogoBrief,publicTopic:string,mode?:"wordmark",symb
     }
     phase=creative;
     const response=await generate(inputs);
-    const {findings,directions}=symbol?parseSymbols(response,sources,symbol.facts.map(row=>row.fact)):parseDraft(response,sources,brand);
+    const {findings,directions}=parse(response,sources,brand);
     const charged = usage.modelUSD+usage.searchUSD;
     check(posts===3 && usage.models===1 && usage.unverified===0 && Number.isFinite(charged) &&
       charged<=LOGO_RESEARCH_CENTS/100,cost);
