@@ -22,8 +22,8 @@ const first=critic+" "+[
 ].join(" ");
 const last=critic+" "+[
   "Image one is the selected rough. Image two is the actual developed ink drawing. Image three is the reduced proof. Inspect independently. Did a joint move to the wrong side, a count change, a shape disappear or a letter become wrong? Is the intended type of mark actually delivered? Judge craft and whether the result could fit an unrelated business unchanged. A requested change may alter the rough. Reject a weak concept even if well drawn.",
-  "Give separate judgments for observed fidelity and creative quality. Fidelity covers source structure, spelling, deliberate edits and small-size legibility. Creative quality covers recognisability, relevance and craft. Mark the affected judgment rework for an accidental reversal, misspelling, missing name when required, awkward joins, feature lost at reduction, swappable stock icon or weak fit. A strong drawing can work without literally spelling out the product. Never award customer approval.",
-  'Return {"fidelity":"pass or rework","creative":"pass or rework","critique":"specific independent judgment describing a strength or necessary correction in 28 words or fewer","feature":"the distinctive detail actually visible in the ink and its connection or limitation for this brand in 20 words or fewer"}.'
+  "Give separate judgments for observed fidelity and creative quality. Fidelity covers source structure, spelling, deliberate edits and small-size legibility. Creative quality covers recognisability, relevance and craft. Only mark fidelity rework for a specific visible fault such as an accidental reversal, misspelling, missing required name, unintended overlap or a defining feature lost at reduction. Record weak fit, generic styling or a category association only under creative quality. Never downgrade fidelity because of taste. A strong drawing can work without literally spelling out the product. Never award customer approval.",
+  'Return {"fidelity":"pass or rework","creative":"pass or rework","critique":"specific independent judgment describing a strength or necessary correction in 28 words or fewer","feature":"a client-facing observation of a specific visible detail and how it works, in 20 words or fewer. No ratings, criticism or instructions"}.'
 ].join(" ");
 function note(raw:unknown,max:number){
   if(typeof raw!=="string"||raw.trim().length<5||raw.length>max||
@@ -104,6 +104,7 @@ export async function finishStudy(brief:LogoBrief,c:SketchConcept,next:Continuat
       return v;
     };
     const fidelity=label(value.fidelity),creative=label(value.creative);
+    // Keep the combined assessment in the private history. Selection uses the separate fidelity result.
     const verdict:"ready"|"rework"=fidelity==="pass"&&creative==="pass"?"ready":"rework";
     return {image:art.image,model:art.model,costUSD,verdict,fidelity,creative,
       critique:note(value.critique,340),feature:note(value.feature,260)};

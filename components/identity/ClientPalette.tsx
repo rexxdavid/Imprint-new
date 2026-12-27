@@ -98,8 +98,8 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
             "Preview any palette before saving your choice."}
         </div>
         <div className={s.actions}>
-          {applied?<button type="button" data-testid="continue-review" disabled={saving||!!failure}
-            className={ui.next} onClick={onContinue}>Review your identity <NextArrow/></button>:
+          {applied?<button type="button" data-testid="continue-logo-colour" disabled={saving||!!failure}
+            className={ui.next} onClick={onContinue}>Apply colours to your logo <NextArrow/></button>:
             <button type="button" data-testid="apply-palette" disabled={saving||!!failure}
               className={ui.next} onClick={()=>onSelect(sample)}>Use this palette</button>}
           <button type="button" className={s.jump} onClick={()=>{

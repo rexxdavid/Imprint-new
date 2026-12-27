@@ -119,7 +119,8 @@ export function CaseJournal({record,change,disabled}:{record:CaseRecord;change:C
       <summary>Process history · {record.events.length} entries</summary>
       <ol className={s.stack}>
         {record.events.map((event,i)=><li key={i}>
-          <strong>{event.action}</strong>
+          <strong>{record.clientStudy&&event.action==="Visual review requested rework"?"Ink drawing received":
+            record.clientStudy&&event.action==="Both pencil studies need rework"?"Pencil studies saved without ink":event.action}</strong>
           <p className={s.note}>{new Date(event.at).toLocaleString()}
             {event.choice && " · Logo "+(event.choice.index+1)+" v"+(event.choice.version+1)}
             {event.core && " · Core mark v"+(event.core.mark+1)}</p>

@@ -7,15 +7,15 @@ import nav from "./logo-header.module.css";
 
 type Step="logos"|"mark"|"type"|"colour"|"review";
 type HeaderProps={
-  back?:()=>void;disabled?:boolean;toLogos?:boolean;destination?:"type"|"palette";
+  back?:()=>void;disabled?:boolean;toLogos?:boolean;destination?:"type"|"palette"|"logo-colour";
   stage?:Step;markLabel?:string;includeMark?:boolean;onLogos?:()=>void;onMark?:()=>void;
   onType?:()=>void;onColour?:()=>void;onReview?:()=>void;
 };
 
 export function LogoHeader({back,disabled=false,toLogos=false,destination,stage,
   onLogos,onMark,onType,onColour,onReview,markLabel="Mark",includeMark=!!onMark}:HeaderProps){
-  const testId=destination==="palette"?"review-back":destination==="type"?"palette-back":toLogos?"type-back":undefined;
-  const label=destination==="palette"?"Back to colour":destination==="type"?"Back to typography":toLogos?"Back to logos":"Back";
+  const testId=destination==="logo-colour"?"review-back":destination==="palette"?"logo-colour-back":destination==="type"?"palette-back":toLogos?"type-back":undefined;
+  const label=destination==="logo-colour"?"Back to logo colour":destination==="palette"?"Back to palette":destination==="type"?"Back to typography":toLogos?"Back to logos":"Back";
   const steps:[Step,string,(()=>void)|undefined][]=[
     ["logos","Logo",onLogos],["mark",markLabel,onMark],["type","Typography",onType],
     ["colour","Colour",onColour],["review","Review",onReview],

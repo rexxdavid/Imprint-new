@@ -3,7 +3,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import s from "./section-transition.module.css";
 
-type Destination = "naming"|"logo"|"colour"|"review";
+type Destination = "naming"|"logo"|"colour"|"logo-colour"|"review";
 type Completion = {onComplete:()=>void};
 type Frame = Completion & {testId:string; title:string; caption:ReactNode; duration:number; children:ReactNode};
 
@@ -59,7 +59,7 @@ export function TransitionFrame({testId,title,caption,duration,children,onComple
   useLayoutEffect(() => { if(visible) heading.current?.focus({preventScroll:true}); }, [visible]);
 
   if (!visible) return null;
-  return <section className={s.stage} data-testid={testId} data-identity={testId==="transition-colour"||testId==="transition-review"} style={{"--sequence":duration+"ms"} as CSSProperties}>
+  return <section className={s.stage} data-testid={testId} data-identity={testId==="transition-colour"||testId==="transition-logo-colour"||testId==="transition-review"} style={{"--sequence":duration+"ms"} as CSSProperties}>
     <svg viewBox="0 0 480 260" className={s.art} aria-hidden="true" focusable="false">
       {children}
     </svg>
@@ -161,6 +161,7 @@ export default function SectionTransition({to,name,onComplete,display,weight,col
     naming:{title:"Let’s find a name.", caption:"From your Brand DNA", Art:Naming},
     logo:{title:"Next, your logo.", caption:name?<bdi>{name}</bdi>:"Identity System", Art:Logo},
     colour:{title:"Next, colour.", caption:name?<>Typography selected for <bdi>{name}</bdi></>:"Typography selected", Art:Colour},
+    "logo-colour":{title:"Your logo in colour.", caption:name?<bdi>{name}</bdi>:"Identity System", Art:Colour},
     review:{title:"Review your identity.", caption:name?<bdi>{name}</bdi>:"Identity System", Art:Review},
   };
   const {title,caption,Art}=stages[to];
