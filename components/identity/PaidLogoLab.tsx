@@ -5,6 +5,8 @@ import { ImprintMark } from "../ImprintMark";
 import { ImprintResearchStage } from "../naming/ImprintResearchMotion";
 import type { LogoBrief, LogoProject, SketchConcept as Concept } from "../../src/lib/identity-engine/logo-contract";
 import { logoInitials } from "../../src/lib/identity-engine/logo-contract";
+import { composeDevelopmentSheet } from "../../src/lib/identity-engine/logo-development-sheet";
+import type { Development, Draft } from "../../src/lib/identity-engine/logo-case";
 import { bytes, downloadFile, casePackage, filePart, markVersions, type Study, type Choice, type CaseRecord, type Change, type SketchBook, type Sketch } from "../../src/lib/identity-engine/logo-case";
 import { useLogoCases } from "./useLogoCases";
 import { LogoMark, CoreMark } from "./LogoMark";
@@ -219,6 +221,14 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
         {!review&&<><span className={s.label}>The story</span>
         <p>{concept.idea}</p></>}
         <p>{concept.rationale}</p>
+        {sketch?.development&&<div>
+          <p><strong>Rough review</strong> {sketch.development.observation}</p>
+          <p><strong>Requested edit</strong> {sketch.development.revision}</p>
+          <div className={s.row}>
+            <button className={s.link} type="button" onClick={()=>downloadFile(filename.replace(/\.png$/,"-roughs.png"),bytes(sketch.development!.rough),"image/png")}>Download pencil studies</button>
+            <button className={s.link} type="button" onClick={()=>downloadFile(filename.replace(/\.png$/,"-ink.png"),bytes(sketch.development!.master),"image/png")}>Download ink drawing</button>
+          </div>
+        </div>}
         {!review&&concept.strategy&&<p>{concept.strategy.why}</p>}
       </div>
       {!review && sketch && <div className={s.row}>
@@ -229,8 +239,9 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
         </button>
         {download}
       </div>}
-      <details><summary>{record?.clientStudy?"How the logo is built":"How the mark is built"}</summary><p>{concept.construction}</p>
+      <details><summary>{sketch?.development?"Original design brief":record?.clientStudy?"How the logo is built":"How the mark is built"}</summary><p>{concept.construction}</p>
         {concept.strategy?.basis&&<p className={s.note}>{concept.strategy.basis}</p>}
+        {concept.strategy?.insight&&<p>{concept.strategy.insight}</p>}
         {concept.source && <p className={s.note}>Research source {concept.source}</p>}
       </details>
       {(concept.notes || concept.process) && <details className={s.transcript} data-testid="paid-notes">
@@ -266,7 +277,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
             <textarea rows={4} value={feedback} maxLength={300} minLength={4} required disabled={active}
               placeholder="Keep the angled join. Open up the space around it." onChange={e=>setFeedback(e.target.value)}/>
           </label>
-          <p className={s.note}>This sends the original concept and your feedback to the image model for a fresh drawing. The previous image stays here. {refinements} of 2 refinements left.</p>
+          <p className={s.note}>{sketch.development?"Your feedback starts two new pencil alternatives, a developed version and fresh AI reviews. Up to $0.90 from the test allowance. Your previous version stays here.":"This sends the original concept and your feedback to the image model for a fresh drawing. The previous image stays here."} {refinements} of 2 refinements left.</p>
           <div className={s.inline}>
             <button type="submit" className={s.primary} data-testid="paid-submit-refine" disabled={!canPay||feedback.trim().length<4}>Redraw{price && " · up to "+price}</button>
             <button type="button" className={s.link} disabled={active} onClick={()=>setEditing(false)}>Cancel</button>
@@ -403,23 +414,47 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   }
   async function sketch(research:Research,index:number,feedback?:string) {
     if(!research.ticket || !research.study.directions[index])throw new Error("Choose a logo from this set.");
-    setStage(feedback ? {index,message:"Redrawing direction "+serial(index+1)+"…"} : stageFor(index,research.study.directions.length));
+    setStage(client && research.study.references?.length ? {index,message:"Sketching two alternatives and comparing them · "+(index+1)+" of 3…"} : feedback ? {index,message:"Redrawing direction "+serial(index+1)+"…"} : stageFor(index,research.study.directions.length));
     if(!await archive.change({},feedback?"Refinement requested":"Drawing requested","Logo "+(index+1)+(feedback?" · "+feedback:"")))
       throw Error("The study couldn’t be saved. No drawing was requested.");
     if(stop.current)throw Error("Drawing stopped before the next request.");
-    const receipt=await request<Omit<Sketch,"at"> & Cost>({action:feedback?"refine":"draw",ticket:research.ticket,index,...(feedback?{feedback}:{})},undefined,client);
+    const drawing=await request<Omit<Sketch,"at"> & Cost & Partial<Draft> & {continuation?:string}>({action:feedback?"refine":"draw",ticket:research.ticket,index,...(feedback?{feedback}:{})},undefined,client);
+    let receipt:Omit<Sketch,"at"> & Cost=drawing;
+    let drafts=archive.current.current!.drafts;
+    if(client && research.study.references?.length){
+      if(!drawing.continuation || !drawing.rough || !drawing.chosen || !drawing.observation || !drawing.revision)
+        throw Error("The roughs couldn’t be verified. No ink drawing was requested.");
+      const draft:Draft={rough:drawing.rough,chosen:drawing.chosen,observation:drawing.observation,
+        revision:drawing.revision,at:new Date().toISOString(),feedback,costUSD:drawing.costUSD};
+      drafts={...drafts,[index]:draft};
+      if(!await archive.change({drafts},"Pencil studies reviewed","Logo "+(index+1)+" · "+draft.observation+" · "+draft.revision))
+        throw Error("The pencil studies couldn’t be saved. No edit was requested.");
+      if(stop.current)throw Error("Pencil studies saved. Stopped before the ink drawing.");
+      setStage({index,message:"Developing the selected sketch and checking it against the original · "+(index+1)+" of 3…"});
+      const art=await request<{image:string;model:string;costUSD:number}&Pick<Development,"fidelity"|"creative"|"critique"|"feature"|"verdict">>(
+        {action:"develop",index,ticket:drawing.continuation},undefined,client);
+      if(!art.image || !art.critique || !art.feature || !["ready","rework"].includes(art.verdict))
+        throw Error("The final review is missing. Your pencil studies are saved.");
+      const development:Development={rough:draft.rough,chosen:draft.chosen,observation:draft.observation,revision:draft.revision,
+        master:art.image,feature:art.feature,critique:art.critique,verdict:art.verdict,
+        fidelity:art.fidelity,creative:art.creative,reviewedAt:new Date().toISOString()};
+      const sheet=await composeDevelopmentSheet(research.study.directions[index].title,development);
+      receipt={...sheet,development,model:art.model,costUSD:Number((draft.costUSD+art.costUSD).toFixed(9))};
+      drafts={...drafts}; delete drafts[index];
+    }
     updateBudget(receipt);
     if (!/^data:image\/(?:png|jpe?g|webp);base64,[a-z0-9+/]+=*$/i.test(receipt.image)) {
       throw new Error("The image service returned no usable drawing.");
     }
     const saved:Sketch={image:receipt.image,model:receipt.model,costUSD:receipt.costUSD,at:new Date().toISOString(),feedback};
-    if(research.study.directions[index].strategy || (archive.current.current!.brief.secondary && archive.current.current!.brief.secondary!=="none")){
+    if(receipt.development){saved.development=receipt.development;saved.crop=receipt.crop;}
+    else if(research.study.directions[index].strategy || (archive.current.current!.brief.secondary && archive.current.current!.brief.secondary!=="none")){
       saved.crop=await detectCrop(receipt.image).catch(()=>null);
     }
     const previous=archive.current.current!.book;
     const next={...previous,[index]:[...(previous[index]??[]),saved]};
     setBook(next);
-    if(!await archive.change({book:next},feedback?"Refinement received":"Original sketch received",
+    if(!await archive.change({book:next,...(drafts?{drafts}:{})},receipt.development?.verdict==="rework"?"Visual review requested rework":feedback?"Refinement received":"Original sketch received",
       "Logo "+(index+1)+" · v"+next[index].length))
       throw Error("The drawing is on this page. Download a ZIP before leaving. Further drawing has stopped.");
     return receipt;
@@ -443,7 +478,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       if(stop.current){await archive.change({},"Stopped before research");return;}
       setStage({index:-1,phase:"research"});focus(status);
       const fresh=await request<Research>({action:"research",brief,publicTopic:topic,
-        ...(client?{sourceRevision:client.project.sourceRevision,designEvidence:client.project.designEvidence}:project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})},undefined,client);
+        ...(client?{visualConsent:true,sourceRevision:client.project.sourceRevision,designEvidence:client.project.designEvidence}:project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})},undefined,client);
       updateBudget(fresh);
       if (!Array.isArray(fresh.study?.directions) || fresh.study.directions.length>3 ||
           !Array.isArray(fresh.study.findings) || !fresh.study.sources?.length) {
@@ -571,12 +606,12 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const progress=<div className={s.status} tabIndex={-1} ref={status}>
     {researching?<ImprintResearchStage context="logo" caption="Logo research"
       title={"Exploring ideas for "+brief.name}
-      detail="We’re looking at your market and the story behind your name to develop three distinct logo ideas.">
+      detail={client?"We’re studying visual references from your market alongside your brand story to shape three directions.":"We’re looking at your market and the story behind your name to develop three distinct logo ideas."}>
       {stopButton}
     </ImprintResearchStage>:<div role="status" aria-live="polite">
       {stage && "message" in stage && <div className={s.activity}>
         <p><span className={s.pulse}/>{stage.message}</p>
-        {(stage.index===-1 || study && stage.index<study.directions.length-1 && !book[stage.index]) && stopButton}
+        {(stage.index===-1 || client || study && stage.index<study.directions.length-1 && !book[stage.index]) && stopButton}
       </div>}
     </div>}
     {client&&archive.listError&&<p role="alert" className={s.warn}>{archive.listError}</p>}
@@ -791,12 +826,17 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
         <div className={s.research}>
           <details open={client?!hasTrio:!canDraw}>
             <summary>Research and sources</summary>
-            {study.findings.map((finding,i)=><p key={i}>{finding}</p>)}
+            {study.references?.length?<div data-testid="visual-evidence">
+              <h3>What we saw</h3>
+              {study.references.map(ref=><div key={ref.source}><p><strong>Source {ref.source}</strong> {ref.observation}</p>
+                <p>{ref.avoid}</p></div>)}
+              <p className={s.note}>Only the numbered observations above come from image review. The links include other search results.</p>
+            </div>:study.findings.map((finding,i)=><p key={i}>{finding}</p>)}
             <h3>Sources</h3>
             {study.sources.map((source,i)=>{
               const link=safeLink(source.url);
               return link ? <a className={s.source} key={i} href={link.href} rel="noopener noreferrer" target="_blank">
-                <span>{source.title||link.hostname}<small>{link.hostname}</small>
+                <span>{study.references?.length?(i+1)+". ":""}{source.title||link.hostname}<small>{link.hostname}</small>
                   {source.description && <small>{source.description}</small>}</span><span aria-hidden="true">↗</span>
               </a> : null;
             })}

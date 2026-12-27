@@ -155,7 +155,7 @@ export default function WordmarkComparison({name,study,book,record,choice,stageI
       })}
     </div>
     {adaptive&&<div className={v.observations} role="status">
-      {mode!=="original"&&<p>Single-colour previews use the original crops. Check the name and fine gaps at this size.</p>}
+      {mode!=="original"&&<p>Single-colour previews use the original crops. Check the silhouette, spacing and any lettering at this size.</p>}
       {overlap.length>0&&<p>Similar silhouettes at 64 px in {overlap.map(([a,b])=>
         title(a)+" and "+title(b)).join(", ")}. Can you tell them apart?</p>}
     </div>}
@@ -172,10 +172,14 @@ export default function WordmarkComparison({name,study,book,record,choice,stageI
             <p data-testid="paid-story">{concept.idea}</p>
             {concept.strategy&&<div className={v.reason}>
               <p><strong>Why this form</strong> {concept.strategy.why}</p>
-              <p><strong>Look for</strong> {concept.strategy.feature}</p>
+              <p><strong>Look for</strong> {sketch?.development?.feature??concept.strategy.feature}</p>
+              {sketch?.development&&<p data-testid={sketch.development.verdict==="rework"?"critique-rework":"critique-ready"}>
+                <strong>{sketch.development.verdict==="rework"?"Needs refinement":"Independent AI critique"}</strong> {sketch.development.critique}
+              </p>}
             </div>}
           </>}
         </div>
+        {blind&&sketch?.development?.verdict==="rework"&&<p className={s.warning}>Review flagged this direction. Show stories to read the critique.</p>}
         {sketch&&!chosen&&choice&&affected&&<p className={s.warning} data-testid="wordmark-warning" role="status">
           Switching to this {noun} clears the current {affected}. Your previous choices stay in the history.
         </p>}

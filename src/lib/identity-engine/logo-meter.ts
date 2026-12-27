@@ -40,7 +40,7 @@ export async function remainingLogoCents() {
   return Math.max(0,LOGO_TEST_CENTS-await spentCents());
 }
 
-export async function reserveLogoCall(input:{requestId:string; cents:number; run:string; action:"research"|"symbol"|"draw"|"refine"; index?:number}) {
+export async function reserveLogoCall(input:{requestId:string; cents:number; run:string; action:"research"|"symbol"|"draw"|"refine"|"develop"; index?:number}) {
   const {requestId,cents,run,action,index} = input;
   ensure(Number.isSafeInteger(cents) && cents>0 && cents<=LOGO_TEST_CENTS,"Invalid cost.");
   const key = hold+sha256(requestId);
@@ -58,6 +58,8 @@ export async function reserveLogoCall(input:{requestId:string; cents:number; run
     };
     await once(key,cents);
     if (action==="draw") await once(prefix+"draw:"+sha256(run+"."+index),1);
+    // A continuation is bound to a unique signed rough, including for revisions.
+    if (action==="develop") await once(prefix+"develop:"+sha256(run),1);
     if (action==="refine") {
       const refinements = await sql(
         "insert into request_limits(bucket,hits,window_start) values($1,1,now()) " +

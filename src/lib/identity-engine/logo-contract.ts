@@ -73,6 +73,8 @@ export interface LogoStrategy {
   why:string;
   feature:string;
   basis?:string;
+  presentation?:"name"|"symbol"|"lockup";
+  insight?:string;
 }
 
 export interface SketchConcept {

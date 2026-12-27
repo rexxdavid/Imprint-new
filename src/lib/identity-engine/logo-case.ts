@@ -7,6 +7,7 @@ import {renderProof} from "./logo-proof";
 import { caseZip } from "./logo-case-store";
 
 export type Study = {
+  references?:{source:number;digest:string;observation:string;avoid:string}[];
   findings:string[]; sources:{title:string;url:string;description?:string}[]; explored:number;
   directions:SketchConcept[]; costUSD:number;
 };
@@ -19,7 +20,15 @@ export type TypePreference = {
 export type PalettePreference = PaletteStudy & {logo:Choice; typeAt:string; at:string};
 export type ReviewPreference = {logo:Choice; typeAt:string; paletteAt:string; at:string};
 type Preferences = {typography?:TypePreference; palette?:PalettePreference; review?:ReviewPreference};
-export type Sketch = {image:string; model:string; costUSD:number; feedback?:string; at:string;
+// Each version owns the actual roughs, subsequent ink drawing and reviews.
+// The temporary authority to commission an edit belongs only in memory.
+export type Development = {
+  rough:string; master:string; chosen:"left"|"right"; observation:string;
+  revision:string; fidelity?:"pass"|"rework";creative?:"pass"|"rework"; verdict:"ready"|"rework"; critique:string; feature:string; reviewedAt:string;
+};
+export type Draft = Omit<Development,"master"|"verdict"|"critique"|"feature"|"reviewedAt"> &
+  {at:string;costUSD:number;feedback?:string};
+export type Sketch = {development?:Development; image:string; model:string; costUSD:number; feedback?:string; at:string;
   // Undefined means an older sheet which may already contain a hand-drawn
   // companion. A null crop is a new study with no safe pairing yet.
   crop?:LogoCrop|null;
@@ -39,12 +48,13 @@ export type CaseRecord = Preferences & {
   source?:Omit<LogoProject,"sessionId">;
   clientStudy?:true;
   brief:LogoBrief; publicTopic:string; study?:Study; message?:string;
+  drafts?:Record<number,Draft>;
   choice:Choice|null; book:SketchBook; marks:Record<number,MarkVersion[]>;
   symbolStudies?:(SymbolStudy & {at:string;input:SymbolInput;focus:string;logo:Choice})[];
   core?:Link; evidence:Evidence[];
   events:(Preferences & {at:string;action:string;detail:string;choice:Choice|null;core?:Link})[];
 };
-export type Change = (patch:Partial<Pick<CaseRecord,"book"|"choice"|"marks"|"symbolStudies"|"study"|"message"|"core"|"evidence">> & Preferences,
+export type Change = (patch:Partial<Pick<CaseRecord,"drafts"|"book"|"choice"|"marks"|"symbolStudies"|"study"|"message"|"core"|"evidence">> & Preferences,
   action:string, detail?:string)=>Promise<boolean>;
 
 export function initialCase(brief:LogoBrief,publicTopic:string,project?:Omit<LogoProject,"sessionId">):CaseRecord {
@@ -185,6 +195,30 @@ export async function casePackage(record:CaseRecord) {
       "Suggested public keywords — "+record.source.publicTopic]:[]),
     "Brief",...Object.entries(record.brief).filter(([,v])=>v).map(([k,v])=>k+" — "+v),
     "Public keywords — "+record.publicTopic,"Findings",...(record.study?.findings??[])];
+  if(record.study?.references?.length) {
+    narrative.push("","Visual references");
+    for(const ref of record.study.references){
+      narrative.push("Source "+ref.source+" · "+ref.observation,"Avoid — "+ref.avoid,
+        "Reference image digest — "+ref.digest);
+    }
+  }
+  // Files contain the original bytes. The manifest points to those files
+  // instead of embedding another set of large base64 strings.
+  async function original(name:string,image:string){
+    const data=bytes(image);
+    files.push({name,data});
+    return {original:name,sha256:await fingerprint(data)};
+  }
+  const drafts:Record<number,object>={};
+  for(const [key,draft] of Object.entries(record.drafts??{})){
+    const i=Number(key);
+    if(!Number.isSafeInteger(i)||i<0||i>2)throw Error("Invalid rough index.");
+    const {chosen,observation,revision,at,costUSD,feedback}=draft;
+    drafts[i]={chosen,observation,revision,at,costUSD,feedback,
+      rough:await original("development/logo-"+(i+1)+"-pending-roughs.png",draft.rough)};
+    narrative.push("","Logo "+(i+1)+" · Work in progress · "+at,
+      "Rough review — "+observation,"Chosen study — "+chosen,"Requested edit — "+revision);
+  }
   for(const [n,study] of (record.symbolStudies??[]).entries()){
     narrative.push("","Symbol research "+(n+1)+" · "+label(study.logo),study.focus,...study.input.facts,...study.findings,
       ...study.sources.map((source,i)=>"["+(i+1)+"] "+source.title+" · "+source.url));
@@ -198,14 +232,25 @@ export async function casePackage(record:CaseRecord) {
     narrative.push("",(i+1)+" / "+d.title,d.idea,d.rationale,d.construction,
       ...(d.strategy?["Logo type — "+logoFormLabel(d.strategy.form)+" · "+techniques[d.strategy.technique],
         "Why this form — "+d.strategy.why,"Feature to look for — "+d.strategy.feature,
-        "Brief evidence — "+d.strategy.basis,"Public source "+d.source]:[]),
+        ...(d.strategy.insight?["Visual contrast — "+d.strategy.insight]:[]),"Brief evidence — "+d.strategy.basis,"Public source "+d.source]:[]),
       ...(d.process?["Proposed working drawings",d.process.source,d.process.extraction,d.process.application]:[]),
       ...(d.notes?["Design intent",...Object.values(d.notes).filter(Boolean)]:[]),d.mark?.story??"");
     book[i]=[];
-    for(const [v,{image,...rest}] of (record.book[i]??[]).entries()){
+    for(const [v,{image,development,...rest}] of (record.book[i]??[]).entries()){
       const name="sketches/logo-"+(i+1)+"-v"+(v+1)+"."+(image.match(/^data:image\/(png|jpeg|webp);/)?.[1]??"png");
-      const data=bytes(image);
-      files.push({name,data});
+      const sheet=await original(name,image);
+      let processFiles;
+      if(development){
+        const {chosen,observation,revision,feature,critique,verdict,reviewedAt}=development;
+        const stem="development/logo-"+(i+1)+"-v"+(v+1);
+        processFiles={chosen,observation,revision,feature,critique,verdict,reviewedAt,fidelity:development.fidelity,creative:development.creative,
+          rough:await original(stem+"-roughs.png",development.rough),
+          master:await original(stem+"-ink.png",development.master)};
+        narrative.push("","Development · "+label({index:i,version:v}),
+          "Rough review — "+observation,"Chosen study — "+chosen,
+          "Requested edit — "+revision,"Visible detail — "+feature,
+          "Independent review · "+reviewedAt+" · "+verdict,critique);
+      }
       const proofs:{file:string;markVersion:number;sha256:string}[]=[];
       const history=record.marks[i]??[];
       if((rest.crop!==undefined||history.some(mark=>mark.trace?.logo.version===v)) && history.length){
@@ -225,7 +270,7 @@ export async function casePackage(record:CaseRecord) {
           }
         }
       }
-      book[i].push({...rest,original:name,sha256:await fingerprint(data),...(proofs.length?{proofs}:{})});
+      book[i].push({...rest,...sheet,development:processFiles,...(proofs.length?{proofs}:{})});
     }
     for(const [v,mark] of (record.marks[i]??[]).entries())files.push({
       name:"marks/logo-"+(i+1)+"-v"+(v+1)+".svg",data:markSvg(mark.art,mark.ink)});
@@ -264,6 +309,6 @@ export async function casePackage(record:CaseRecord) {
     if(record.core.repeat)files.push({name:"core/repeat.svg",data:tileSvg(m)});
   }
   files.push({name:"case-study.txt",data:narrative.join("\n")},
-    {name:"process.json",data:JSON.stringify({...record,book,evidence},null,2)});
+    {name:"process.json",data:JSON.stringify({...record,book,evidence,drafts:record.drafts?drafts:undefined},null,2)});
   return caseZip(files);
 }

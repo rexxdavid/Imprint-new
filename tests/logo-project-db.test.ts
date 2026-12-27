@@ -104,23 +104,45 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     if(token)headers.set("authorization","Bearer "+token);
     return new Request(endpoint+query,{headers,...(body?{method:"POST",body:JSON.stringify(body)}:{})});
   };
-  const draws:string[]=[];
+  const draws:string[]=[],finishes:string[]=[];
+  const references=[{source:1,digest:"a".repeat(64),observation:"Three dark arcs repeat along the pack.",
+    avoid:"Avoid a row of identical arcs on the seal."}];
+  const sample="data:image/png;base64,"+Buffer.from("selected drawing fixture").toString("base64");
+  const roughReceipt={rough:"fixture",chosen:"left" as const,observation:"The wider gap is visible on the left.",
+    revision:"Widen the central opening a little more.",costUSD:0.04};
+  const finalReceipt={image:"fixture",model:"fixture",costUSD:0.04,
+    verdict:"ready" as const,fidelity:"pass" as const,creative:"pass" as const,
+    critique:"The opening is clear and keeps the shift silhouette.",feature:"A single open gap."};
+  type Next={sample:string;revision:string;feedback:string};
+  const verifySample=(next:Next)=>{
+    assert.equal(next.sample,sample);
+    assert.equal(next.revision,roughReceipt.revision);
+  };
   let checks=0,studies=0;
   const strategy=(feature:string)=>({form:"pictorial" as const,technique:"direct" as const,
+    presentation:"symbol" as const,insight:"Leave the seal open instead of repeating arcs.",
     why:"A visible reference for night workers.",feature});
   const api={
     ready:()=>true,imageCheck:async()=>{checks++;return "";},meter:async()=>true,
-    research:async(brief:LogoBrief)=>{
+    research:async(brief:LogoBrief,_topic:string,mode?:string)=>{
       studies++;
+      assert.equal(mode,"visual");
       assert.deepEqual(brief,updated.brief);
-      return {sources:[{title:"Coffee",url:"https://example.org"}],findings:["Roast"],explored:3,costUSD:0.09,
+      return {references,sources:[{title:"Coffee",url:"https://example.org"}],findings:["Roast"],explored:3,costUSD:0.09,
         directions:["Dawn","Steam","Shift"].map(title=>({title,source:1,strategy:strategy(title+" silhouette"),idea:"Start with "+title,
           construction:"Cut the edge for "+title,rationale:"Shows "+title}))};
     },
-    draw:async(brief:LogoBrief,idea:{title:string})=>{
+    draw:async()=>{throw Error("The one-shot path cannot serve this study");},
+    rough:async(brief:LogoBrief,idea:{title:string})=>{
       draws.push(idea.title);
       assert.deepEqual(brief,updated.brief);
-      return {image:"fixture",model:"fixture",costUSD:0.08};
+      return {...roughReceipt,sample};
+    },
+    finish:async(brief:LogoBrief,idea:{title:string},next:Next)=>{
+      assert.deepEqual(brief,updated.brief);
+      verifySample(next);
+      finishes.push(idea.title+next.feedback);
+      return finalReceipt;
     },
   };
   const call=(body?:unknown,query="",token=session.token)=>handleClientLogo(request(token,body,query),env,api);
@@ -163,9 +185,18 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.match(otherArchive.key,/^[0-9a-f]{64}$/);
   assert.notEqual(archive.key,otherArchive.key);
   assert.notEqual(archive.archiveScope,otherArchive.archiveScope);
-  const body={action:"research",confirmed:true,requestId:randomUUID(),brief:updated.brief,
+  const body={action:"research",visualConsent:true,confirmed:true,requestId:randomUUID(),brief:updated.brief,
     publicTopic:"coffee Ilorin",sourceRevision:updated.sourceRevision,designEvidence:view.project.designEvidence};
   assert.ok(body.designEvidence.length);
+  for(const visualConsent of [false,undefined]){
+    assert.equal((await call({...body,visualConsent})).status,403);
+  }
+  // Check headroom for all six image stages and visual calls before starting.
+  const tight=await reserveLogoCall({requestId:randomUUID(),run:randomUUID(),action:"research",cents:1000-295});
+  assert.equal((await (await call()).json()).ready,false);
+  assert.equal((await call({...body,requestId:randomUUID()})).status,402);
+  assert.equal(studies,0);
+  await settleLogoCall(tight,0);
   assert.equal((await call({...body,designEvidence:["Invented story"]})).status,409);
   for(const key of ["IMPRINT_ENABLE_IDENTITY_LIVE_SKETCHES","IMPRINT_ENABLE_CLIENT_AI","IMPRINT_ENABLE_ADMIN_LOGO_TEST"]){
     const disabled={...env,[key]:"0"};
@@ -189,6 +220,8 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal(result.status,200,await result.clone().text());
   const reply=await result.json();
   assert.ok(reply.ticket);
+  assert.deepEqual(reply.study.references,references);
+  assert.equal(reply.study.directions[0].strategy.presentation,"symbol");
   const payload=Buffer.from(reply.ticket.split(".")[0],"base64url").toString("utf8");
   assert.doesNotMatch(payload,/sessionId|remainingCents|heldCents|admin/i);
   assert.deepEqual(Object.keys(reply).sort(),["study","ticket"]);
@@ -201,13 +234,44 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal((await call({...draw,index:3})).status,400);
   assert.equal((await call({...draw,project:{sessionId:otherId}})).status,400);
   assert.equal(await remainingLogoCents(),991);
+  const continueDrawing=async(photo:Response,index:number)=>{
+    assert.equal(photo.status,200,await photo.clone().text());
+    const {continuation,...publicRough}=await photo.json();
+    assert.deepEqual(publicRough,roughReceipt);
+    assert.equal(typeof continuation,"string");
+    assert.ok(continuation && continuation!==reply.ticket);
+    return {action:"develop",ticket:continuation,index,confirmed:true,requestId:randomUUID()};
+  };
+  const rejectedStage=async(input:unknown)=>{
+    const response=await call(input);
+    assert.ok([400,403,409].includes(response.status),"wrong stage must fail before dispatch: "+response.status);
+  };
+  await rejectedStage({...draw,action:"develop",requestId:randomUUID()});
   for(const index of [0,1,2]){
-    const image=await call({...draw,index,requestId:randomUUID()});
+    const photo=await call({...draw,index,requestId:randomUUID()});
+    const next=await continueDrawing(photo,index);
+    assert.equal(await remainingLogoCents(),991-index*8-4);
+    if(index===0){
+      assert.equal((await call(next,"",other.token)).status,403);
+      assert.equal((await call({...next,confirmed:false})).status,403);
+      assert.equal((await call({...next,ticket:"x"+next.ticket})).status,403);
+      await rejectedStage({...next,index:1});
+      await rejectedStage({...next,action:"draw"});
+      await rejectedStage({...next,action:"refine",feedback:"Move the cut"});
+      assert.equal(await remainingLogoCents(),987);
+      assert.equal(finishes.length,0);
+      assert.equal(draws.length,1);
+    }
+    const image=await call(next);
     assert.equal(image.status,200,await image.clone().text());
-    assert.deepEqual(await image.json(),{image:"fixture",model:"fixture",costUSD:0.08});
+    assert.deepEqual(await image.json(),finalReceipt);
+    // A new request ID cannot purchase the same continuation a second time.
+    assert.equal((await call({...next,requestId:randomUUID()})).status,409);
+    assert.equal(await remainingLogoCents(),991-(index+1)*8);
   }
   assert.equal((await call(draw)).status,409);
   assert.deepEqual(draws,["Dawn","Steam","Shift"]);
+  assert.deepEqual(finishes,draws);
   assert.equal(await remainingLogoCents(),967);
   // Every companion permits a brand-led main logo. Even if a
   // research adapter includes old companion data, it cannot reach the ticket,
@@ -220,24 +284,32 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     const requested={...updated.brief,...selection,format};
     const drawingBrief={...primary,...selection,...(secondary==="surprise"?{initials:"D"}:{})};
     const legacy={kind:"symbol" as const,story:"Legacy story",construction:"Legacy gesture",art:{paths:["M1 1H60V60Z"]}};
-    const sent:string[]=[];
+    const sent:string[]=[],developed:string[]=[];
     const deferred={
       ...api,
-      research:async(brief:LogoBrief,topic:string,mode?:"wordmark"|"adaptive",context?:string[])=>{
+      research:async(brief:LogoBrief,topic:string,mode?:string,context?:string[])=>{
         assert.deepEqual(brief,drawingBrief);
         assert.equal(topic,body.publicTopic);
-        assert.equal(mode,"adaptive");
+        assert.equal(mode,"visual");
         assert.deepEqual(context,body.designEvidence);
-        return {costUSD:0.09,findings:["Roast"],sources:[{title:"Coffee",url:"https://example.org"}],explored:3,
+        return {references,costUSD:0.09,findings:["Roast"],sources:[{title:"Coffee",url:"https://example.org"}],explored:3,
           directions:["Dawn","Steam","Shift"].map(title=>({title,source:1,strategy:strategy(title+" silhouette"),idea:"Start with "+title,
             construction:"Cut the edge for "+title,rationale:"Shows "+title,mark:legacy}))};
       },
-      draw:async(brief:LogoBrief,direction:{title:string;mark?:unknown;strategy?:{form:string}},feedback="")=>{
+      rough:async(brief:LogoBrief,direction:{title:string;mark?:unknown;strategy?:{form:string}},feedback="")=>{
         assert.deepEqual(brief,drawingBrief);
         assert.ok(!("mark" in direction));
         assert.equal(direction.strategy?.form,"pictorial");
         sent.push(direction.title+feedback);
-        return {image:"fixture",model:"fixture",costUSD:0.08};
+        return {...roughReceipt,sample};
+      },
+      finish:async(brief:LogoBrief,direction:{title:string;mark?:unknown;strategy?:{presentation?:string}},next:Next)=>{
+        assert.deepEqual(brief,drawingBrief);
+        assert.ok(!("mark" in direction));
+        assert.equal(direction.strategy?.presentation,"symbol");
+        verifySample(next);
+        developed.push(direction.title+next.feedback);
+        return finalReceipt;
       },
     };
     const dispatch=(input:unknown):Promise<Response>=>handleClientLogo(request(session.token,input),env,deferred);
@@ -250,12 +322,15 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     assert.doesNotMatch(JSON.stringify(result.study),/"mark"|Legacy gesture|Legacy story|M1 1H60/);
     for(const index of [0,1,2]){
       const response=await dispatch({...draw,ticket:result.ticket,index,requestId:randomUUID(),mark:legacy});
-      assert.equal(response.status,200,await response.clone().text());
+      const ink=await dispatch(await continueDrawing(response,index));
+      assert.equal(ink.status,200,await ink.clone().text());
     }
     const changed=await dispatch({...draw,action:"refine",ticket:result.ticket,index:1,
       feedback:"Open the counter",requestId:randomUUID(),mark:legacy});
-    assert.equal(changed.status,200,await changed.clone().text());
+    const refined=await dispatch(await continueDrawing(changed,1));
+    assert.equal(refined.status,200,await refined.clone().text());
     assert.deepEqual(sent,["Dawn","Steam","Shift","SteamOpen the counter"]);
+    assert.deepEqual(developed,sent);
   }
   const beforeSymbols=967-3*(9+4*8);
   assert.equal(await remainingLogoCents(),beforeSymbols);
