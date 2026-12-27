@@ -458,7 +458,7 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string, mode?:
     const plan=planLogo(safeBrief(brief),context.map(x=>text(x,420,"logo_brief_not_shareable")));
     return runStudy(brief,publicTopic,(reply,sources,brand,refs)=>refs ? {directions:designFromObservations(reply,plan,refs),findings:[]} : parseDraft(reply,sources,brand,plan),mode,undefined,plan,collect);
   }
-  return runStudy(brief,publicTopic,parseDraft,mode);
+  return runStudy(brief,publicTopic,(reply,sources,brand)=>parseDraft(reply,sources,brand),mode);
 }
 type DesignData=ReturnType<typeof validateSymbolInput>;
 async function runStudy<T>(brief:LogoBrief,publicTopic:string,

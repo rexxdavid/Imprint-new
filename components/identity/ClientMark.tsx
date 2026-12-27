@@ -46,7 +46,7 @@ export default function ClientMark(props:Props & {project:Omit<LogoProject,"sess
         <span className={s.label}>Identity System / Monogram</span>
         <h1>This symbol stands on its own</h1>
         <p>There are no letters to trace in this direction. You can keep the symbol and continue, or choose a logo with lettering to trace a monogram.</p>
-        <button type="button" className={s.action} onClick={props.onContinue}>Continue to typography →</button>
+        <button type="button" className={s.cta} data-testid="mark-to-type" disabled={props.saving||!!props.failure} onClick={props.onContinue}>Continue to typography →</button>
       </section>;
     }
     return <Monogram {...props}/>;

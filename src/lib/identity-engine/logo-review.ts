@@ -91,7 +91,9 @@ export async function finishStudy(brief:LogoBrief,c:SketchConcept,next:Continuat
   let proof:string[];
   try{
     const source=decode(art.image);
-    proof=[jpeg(selected),jpeg(await raster(source).resize(768,768).jpeg({quality:89}).toBuffer()),
+    let ink=await raster(source).resize(768,768).jpeg({quality:89}).toBuffer();
+    if(ink.length>250_000)ink=await raster(source).resize(512,512).jpeg({quality:75}).toBuffer();
+    proof=[jpeg(selected),jpeg(ink),
       jpeg(await raster(source).resize(64,64).jpeg({quality:94}).toBuffer())];
   }catch{throw new ReviewError(art.costUSD);}
   const {value,costUSD}=await review(last,{...scope(brief,c),requestedChange:next.revision},proof,art.costUSD);
