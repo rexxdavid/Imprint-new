@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import {logoColourOptions} from "../src/lib/identity-engine/logo-colour";
 import { capture, casePackage, corePackage, initialCase, markVersions, sameChoice, tileSvg,
   type CaseRecord, type Link, type Study, type TypePreference, type PalettePreference, type ReviewPreference } from "../src/lib/identity-engine/logo-case";
 import { markSvg } from "../src/lib/identity-engine/mark-art";
@@ -118,16 +119,18 @@ const palette:PalettePreference={logo:choice,typeAt:at,at:"2026-12-25T12:02:00.0
   roles:[{role:"Ground",name:"Paper",hex:"#FFFFFF",proportion:70},
     {role:"Text",name:"Ink",hex:"#000000",proportion:25},
     {role:"Accent",name:"Thread",hex:"#aB2211",proportion:5}]};
-const review:ReviewPreference={logo:choice,typeAt:at,paletteAt:palette.at,at:"2026-12-25T12:03:00.000Z"};
+const logoColour={...logoColourOptions(palette)[1],at:"2026-12-25T12:02:30.000Z",logo:choice,paletteAt:palette.at};
+const review:ReviewPreference={logo:choice,typeAt:at,logoColourAt:logoColour.at,paletteAt:palette.at,at:"2026-12-25T12:03:00.000Z"};
 function studyReview(){
   const {selected}=fixture();
   const paired=capture({...selected,clientStudy:true},{typography:{...typePick,bodyWeight:500,
     optics:{sampled:true,aspect:2.3,ink:0.21,roundness:0.3}}},"Type");
-  const coloured=capture(paired,{palette},"Colour");
+  const swatches=capture(paired,{palette},"Colour");
+  const coloured=capture(swatches,{logoColour},"Logo colour");
   return {paired,coloured,reviewed:capture(coloured,{review},"Reviewed")};
 }
 
-test("a palette belongs to one pairing and the review pins all three selections",async()=>{
+test("a palette belongs to one pairing and the review pins the precise logo treatment",async()=>{
   const {paired,coloured,reviewed}=studyReview();
   assert.throws(()=>capture(fixture().selected,{palette},"Missing typography"),/type pairing/);
   for(const mismatch of [{logo:{...choice,version:0}},{typeAt:"older"}]){
@@ -156,10 +159,28 @@ test("a palette belongs to one pairing and the review pins all three selections"
   const archive=JSON.parse(files.get("process.json")!.toString());
   assert.deepEqual(archive.review,review);
   assert.deepEqual(archive.palette,palette);
+  assert.deepEqual(archive.logoColour,logoColour);
   assert.equal(archive.typography.optics.aspect,2.3);
   const text=files.get("case-study.txt")!.toString();
   for(const item of [palette.title,palette.rationale,"Thread #aB2211 · 5%","Instrument Sans (500)",
     review.paletteAt,review.at,"Study only. No production approval."])assert.ok(text.includes(item));
+});
+
+test("approval requires a current logo colour, and earlier work remains exportable",async()=>{
+  const {paired,reviewed}=studyReview();
+  const fresh=capture(paired,{palette},"Colour");
+  assert.throws(()=>capture(fresh,{review},"Skip"),/together/);
+  assert.throws(()=>capture(reviewed,{review:{...review,logoColourAt:"old"}},"Wrong"),/together/);
+  for(const patch of [{ink:"#555555"},{paper:"#eeeeee"},{paletteAt:"old"},{markAt:"old"},{logo:{...choice,version:0}}]){
+    assert.throws(()=>capture(fresh,{logoColour:{...logoColour,...patch}},"Bad"),/logo colour/);
+  }
+  const other=capture(reviewed,{logoColour:{...logoColour,...logoColourOptions(palette)[0]}},"Changed treatment");
+  assert.equal(other.review,undefined);
+  assert.deepEqual(other.events.at(-2)?.logoColour,logoColour);
+  assert.equal(capture(reviewed,{palette},"Replaced palette").logoColour,undefined);
+  const legacy={...fresh,review:{...review,logoColourAt:undefined}};
+  assert.ok((await unpack(legacy)).has("process.json"));
+  assert.equal(capture(legacy,{logoColour},"Apply").review,undefined);
 });
 
 test("style cues stay local to the archived project and protected preferences cannot be replaced",()=>{
@@ -325,10 +346,10 @@ test("a client trace is tied to its actual artwork version and changing a mark i
   assert.throws(()=>capture(changed,{core:{...link,version:0}},"Reattach old mark"),/another sketch version/);
   assert.equal(changed.marks[1][0].trace?.logo.version,1);
   const paired=capture(linked,{typography:typePick},"Choose type");
-  const palette:PalettePreference={id:"test",title:"Paper",roles:[],contrast:15,rationale:"Black ink",
-    logo:choice,typeAt:typePick.at,at};
-  const reviewed=capture(capture(paired,{palette},"Choose colours"),
-    {review:{logo:choice,typeAt:typePick.at,paletteAt:at,at}},"Review");
+  const treated=capture(capture(paired,{palette},"Choose colours"),
+    {logoColour:{...logoColour,markAt:link.at,mark:link.mark}},"Apply");
+  const reviewed=capture(treated,{review},"Review");
+  assert.equal(capture(reviewed,{core:undefined},"Release mark").logoColour,undefined);
   assert.equal(capture(reviewed,{core:undefined},"Release mark").review,undefined);
 });
 
@@ -351,6 +372,12 @@ test("both pencil studies can be rejected and survive a new attempt without beco
   const after=capture(two,{drafts:{},book:{...two.book,0:[...two.book[0],ink]}},"Ink needs rework");
   assert.equal(after.roughHistory?.length,1);
   assert.throws(()=>capture(after,{choice:{index:0,version:1}},"Select"),/Refine/);
+  const choose={index:0,version:1};
+  const withOpinion={...ink,development:{...ink.development,verdict:"rework" as const}};
+  const withIssue={...withOpinion,development:{...withOpinion.development,fidelity:"rework" as const}};
+  const recordFor=(row:typeof withOpinion|typeof withIssue)=>({...after,book:{...after.book,0:[after.book[0][0],row]}});
+  assert.deepEqual(capture(recordFor(withOpinion),{choice:choose},"Prefer it").choice,choose);
+  assert.throws(()=>capture(recordFor(withIssue),{choice:choose},"Damaged"),/Refine/);
   assert.ok(capture(after,{choice:{index:0,version:0}},"Select earlier drawing").choice);
 });
 

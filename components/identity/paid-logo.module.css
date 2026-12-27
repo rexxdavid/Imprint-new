@@ -222,7 +222,6 @@
 .client .comparison h1 {margin:0;font-size:clamp(38px,4.1vw,62px);font-weight:600;line-height:1;letter-spacing:-.055em}
 .comparison .availability {margin:14px 0 4px;max-width:62ch;font-size:15px;line-height:1.5}
 .comparison .preview .rework {font-size:13px;font-weight:600;color:#823a15}
-.verdicts {display:flex;flex-wrap:wrap;gap:4px 20px;margin-top:10px;font-size:14px;font-weight:600}
 .sketchDetails .pencilStudy {display:grid;gap:12px;padding:18px;background:#efeee5}
 .pencilStudy img {display:block;width:100%;max-height:50svh;object-fit:contain;background:#fff}
 .pencilStudy .link {justify-self:start}

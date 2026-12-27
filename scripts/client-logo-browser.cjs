@@ -341,7 +341,7 @@ async function exercise(browser,width){
       assert.equal(await page.getByTestId("use-wordmark").count(),0);
       await find("refine").first().waitFor();
       await find("choose").nth(1).click();
-      await page.getByTestId("critique-ready").waitFor();
+      await page.getByTestId("use-wordmark").waitFor();
       assert.equal(await page.getByTestId("use-wordmark").isEnabled(),true);
       assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
       console.log("Rejected pencil pair retained without authorising ink. Remaining two directions reviewed.");
@@ -383,10 +383,10 @@ async function exercise(browser,width){
     await evidence.waitFor();
     assert.ok((await page.locator("body").innerText()).includes(study.references[0].observation));
     if(collapsed)await researchPanel.click();
-    const rework=page.getByTestId("critique-rework");
+
     await find("choose").first().click();
-    await rework.first().waitFor();
-    assert.equal(await page.getByTestId("use-wordmark").isDisabled(),true);
+    assert.doesNotMatch(await page.locator("body").innerText(),/Needs refinement|This fold could identify any printer|Independent AI critique/i);
+    assert.equal(await page.getByTestId("use-wordmark").isEnabled(),true);
     await page.getByTestId("inspect-ink").click();
     await page.getByTestId("ink-master").waitFor();
     assert.equal(await page.getByTestId("ink-master").getAttribute("src"),images[0].master);
@@ -419,7 +419,7 @@ async function exercise(browser,width){
     assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
     assert.equal(await transition.count(),0);
     assert.equal(unlocks,beforePreview);
-    assert.equal(await rework.first().isVisible(),false);
+    assert.equal(await page.getByTestId("critique-rework").count(),0);
     await capture("wordmarks");
     const [sheetFile]=await Promise.all([
       page.waitForEvent("download"),find("download").nth(1).click(),
@@ -537,6 +537,10 @@ async function exercise(browser,width){
     const paletteSaved=palette.getByTestId("palette-selected");
     const review=page.getByTestId("identity-review");
     const confirmed=page.getByTestId("study-confirmed");
+    const treatment=page.getByTestId("client-logo-colour");
+    const proofColour=page.getByTestId("logo-colour-proof");
+    const colourSaved=page.getByTestId("logo-colour-selected");
+    const enterColour=(skip=false)=>advance(page.getByTestId("continue-logo-colour"),"transition-logo-colour",treatment,skip);
     await advance(page.getByTestId("continue-colour"),"transition-colour",palette);
     assert.equal(await swatches.count(),3);
     assert.equal(await paletteSaved.count(),0);
@@ -550,13 +554,34 @@ async function exercise(browser,width){
     assert.ok(colours.length>=2&&colours.every(c=>/^#[a-f0-9]{6}$/i.test(c)));
     await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
     await capture("palette");
+    await enterColour();
+    assert.equal(await colourSaved.count(),0);
+    await page.getByTestId("logo-colour-choice").nth(1).click();
+    const selectedInk=await proofColour.getAttribute("data-ink");
+    assert.equal(selectedInk,colours[0]);
+    assert.equal(await proofColour.getAttribute("data-paper"),colours[1]);
+    const [logoPng]=await Promise.all([page.waitForEvent("download"),page.getByTestId("download-logo-colour").click()]);
+    assert.ok(logoPng.suggestedFilename().endsWith(".png"));
+    assert.equal(await page.getByTestId("download-mark-colour").count(),Number(companion!=="none"));
+    const proofPixel=await proofColour.locator("canvas").first().evaluate(canvas=>{
+      const p=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
+      for(let i=0;i<p.length;i+=4)if(p[i+3]===255)return "#"+[...p.slice(i,i+3)].map(v=>v.toString(16).padStart(2,"0")).join("");
+    });
+    assert.equal(proofPixel,selectedInk.toLowerCase());
+    await page.getByTestId("apply-logo-colour").click();
+    await colourSaved.waitFor();
+    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    await capture("logo-colour");
     await advance(page.getByTestId("continue-review"),"transition-review",review);
     assert.equal(await confirmed.count(),0);
     await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    assert.equal(await page.getByTestId("review-logo-colour").getAttribute("data-ink"),selectedInk);
     await capture("identity");
     await page.getByTestId("confirm-study").click();
     await confirmed.waitFor();
     await page.getByTestId("review-back").click();
+    await colourSaved.waitFor();
+    await page.getByTestId("logo-colour-back").click();
     await paletteSaved.waitFor();
     assert.equal((await paletteSaved.innerText()).trim(),colourChoice);
     assert.deepEqual(await palette.locator("code").allTextContents(),colours);
@@ -638,6 +663,10 @@ async function exercise(browser,width){
     assert.equal(saved.palette.typeAt,saved.typography.at);
     assert.equal(saved.review.typeAt,saved.typography.at);
     assert.equal(saved.review.paletteAt,saved.palette.at);
+    assert.equal(saved.review.logoColourAt,saved.logoColour.at);
+    assert.equal(saved.logoColour.ink,selectedInk);
+    assert.ok(files.get("colour/logo.png").equals(readFileSync(await logoPng.path())));
+    assert.equal(files.has("colour/mark.png"),companion!=="none");
     assert.ok(colourChoice.includes(saved.palette.title));
     assert.deepEqual(saved.palette.roles.map(r=>r.hex),colours);
     assert.ok(!zip.includes("fixture-ticket")&&!zip.includes(key)&&!zip.includes(archiveScope));
@@ -672,12 +701,17 @@ async function exercise(browser,width){
     assert.equal(await swatches.nth(1).getAttribute("aria-pressed"),"true");
     assert.equal((await paletteSaved.innerText()).trim(),colourChoice);
     assert.deepEqual(await palette.locator("code").allTextContents(),colours);
+    await enterColour(true);
+    await colourSaved.waitFor();
+    assert.equal(await proofColour.getAttribute("data-ink"),selectedInk);
     await advance(page.getByTestId("continue-review"),"transition-review",review,true);
     await confirmed.waitFor();
     // Changing the colours and then choosing the original palette again
     // must not revive a review made against an earlier saved version.
     if(width===828){
       await page.getByTestId("review-back").click();
+    await colourSaved.waitFor();
+    await page.getByTestId("logo-colour-back").click();
       await paletteSaved.waitFor();
       for(const index of [0,1]){
         await swatches.nth(index).click();
@@ -690,6 +724,10 @@ async function exercise(browser,width){
         },index);
       }
       assert.deepEqual(await palette.locator("code").allTextContents(),colours);
+      await enterColour(true);
+      assert.equal(await colourSaved.count(),0);
+      await page.getByTestId("apply-logo-colour").click();
+      await colourSaved.waitFor();
       await advance(page.getByTestId("continue-review"),"transition-review",review);
       await page.getByTestId("confirm-study").waitFor();
       assert.equal(await confirmed.count(),0,"Stale review was restored");

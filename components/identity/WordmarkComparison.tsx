@@ -74,12 +74,14 @@ function Thumbnail({sketch,label,mode,blind,index,report}:{
   },[index,frame,report,failed,sketch.image]);
   if(failed)return <>Preview unavailable</>;
   const small=mode!=="original";
-  const hideSource=small || (blind&&!frame);
+  // A historical annotated sheet can include a review stamp outside
+  // the artwork. Show its cropped logo only, even during image load.
+  const hideSource=small || (!frame&&(blind||sketch.development?.verdict==="rework"));
   return <>
     {report&&<canvas className={v.proof} ref={canvas} width={proofSize} height={proofSize}
       hidden={!small||!ready} role="img" aria-label={label+" reduced to 64 pixels"}/>}
     {hideSource&&(!small||!ready)&&<span className={v.missing}>
-      {!size.width||crop===undefined?"Preparing preview…":small?"No small preview":"Show stories to see the full sheet"}
+      {!size.width||crop===undefined?"Preparing preview…":small?"No small preview":blind?"Show stories to see the full sheet":"See the sketch below"}
     </span>}
     <span className={s.imageFrame} aria-hidden={hideSource} data-cropped={!!frame} style={hideSource?{display:"none"}:frame?{
     width:"min(90%, "+82*frame.width/frame.height+"cqh)",aspectRatio:frame.width+" / "+frame.height,
@@ -138,7 +140,7 @@ export default function WordmarkComparison({name,study,book,record,choice,stageI
     <h1>Choose a {noun}</h1>
     {needsWork&&stageIndex===undefined&&ready<study.directions.length&&
       <p className={s.availability} role="status" data-testid="review-count">
-        {ready} of {study.directions.length} directions ready. You can inspect and download the other studies while they await refinement.
+        {ready} of {study.directions.length} directions available to choose. You can still view and download the other sketches.
       </p>}
     {adaptive&&<div className={v.controls}>
       <div className={v.modes} role="group" aria-label="Preview size and contrast">
@@ -152,19 +154,19 @@ export default function WordmarkComparison({name,study,book,record,choice,stageI
         const revision=versionOf(i),image=book[i]?.[revision];
         const current=sameChoice(choice,{index:i,version:revision});
         const pair=record?.drafts?.[i];
-        const rework=image?!selectableSketch(image):pair?.chosen==="neither";
+        const issue=image?(!selectableSketch(image)?"Drawing on hold":""):(pair?.chosen==="neither"?"Pencils only":"");
         return <div key={i} data-testid="paid-direction">
           <button type="button" className={s.preview} data-testid="paid-choose"
             aria-pressed={index===i} onClick={()=>preview(i)} disabled={saving}
-            aria-label={"Preview "+title(i)+(image?", version "+(revision+1):"")+(current?", saved":"")+(rework?", needs refinement":"")}>
+            aria-label={"Preview "+title(i)+(image?", version "+(revision+1):"")+(current?", saved":"")+(issue?", "+issue:"")}>
             <span className={s.surface} data-proof-mode={mode}>
               {image?<Thumbnail key={revision} sketch={image} label={name+" · "+title(i)}
                 mode={mode} blind={blind} index={i} report={adaptive?report:undefined}/>
-                :pair&&stageIndex!==i?<span>{rework?"Pencils only":"Ink pending"}</span>
+                :pair&&stageIndex!==i?<span>{issue||"Ink pending"}</span>
                 :<span>{stageIndex===i?"Drawing…":stageIndex!==undefined&&stageIndex<i?"Up next":"Concept only"}</span>}
             </span>
             <span>{title(i)}{!blind&&direction.strategy&&<small>{logoFormLabel(direction.strategy.form)}</small>}
-              {current&&<small>Saved</small>}{rework&&<small className={s.rework}>Needs refinement</small>}</span>
+              {current&&<small>Saved</small>}{image&&issue&&<small className={s.rework}>{issue}</small>}</span>
             <span className={s.pick} aria-hidden="true"/>
           </button>
         </div>;
@@ -189,19 +191,14 @@ export default function WordmarkComparison({name,study,book,record,choice,stageI
             {concept.strategy&&<div className={v.reason}>
               <p><strong>Why this form</strong> {concept.strategy.why}</p>
               <p><strong>{sketch?.development?"Visible detail":"Design intent"}</strong> {sketch?.development?.feature??concept.strategy.feature}</p>
-              {sketch?.development&&<div data-testid={blocked?"critique-rework":"critique-ready"}>
-                <p><strong>Independent AI critique</strong> {sketch.development.critique}</p>
-                {sketch.development.fidelity&&sketch.development.creative&&
-                  <div className={s.verdicts}>
-                    <span>Fidelity · {sketch.development.fidelity==="pass"?"Pass":"Rework"}</span>
-                    <span>Creative fit · {sketch.development.creative==="pass"?"Pass":"Rework"}</span>
-                  </div>}
-              </div>}
             </div>}
           </>}
         </div>
         {(blocked||rejectedOnly)&&<p className={s.warning} role="status">
-          {blind?"Show stories to read the review.":rejectedOnly?"Neither pencil sketch passed the review.":"This version needs refinement before selection."}
+          {rejectedOnly?"This direction has pencil sketches only. Choose a finished logo to continue.":
+            sketch?.development?.fidelity==="rework"?
+              "The drawing may differ from the sketch or be hard to read at a small size. Choose another version to continue.":
+              "This drawing’s artwork check is incomplete. Choose another version to continue."}
         </p>}
         {sketch&&!blocked&&!chosen&&choice&&affected&&<p className={s.warning} data-testid="wordmark-warning" role="status">
           Switching to this {noun} clears the current {affected}. Your previous choices stay in the history.
@@ -213,7 +210,7 @@ export default function WordmarkComparison({name,study,book,record,choice,stageI
           <button type="button" className={wantsMark&&!record?.core?s.link:s.action}
             disabled={locked} data-testid="continue-typography" onClick={showTypography}>Continue to typography <NextArrow/></button>
         </>:<button type="button" className={s.action} disabled={locked||blocked} data-testid="use-wordmark"
-          onClick={()=>select({index,version})}>{blocked?"Needs refinement":saving?"Saving…":choice?"Switch "+noun:"Use this "+noun} {!blocked&&<NextArrow/>}</button>)}
+          onClick={()=>select({index,version})}>{blocked?"Drawing on hold":saving?"Saving…":choice?"Switch "+noun:"Use this "+noun} {!blocked&&<NextArrow/>}</button>)}
         {sketch?.development&&<>
           <button type="button" className={s.link} data-testid="inspect-ink" onClick={()=>ink.current?.showModal()}>Enlarge logo ↗</button>
           <dialog className={s.dialog} ref={ink} aria-label={title(index)+" ink drawing"}>

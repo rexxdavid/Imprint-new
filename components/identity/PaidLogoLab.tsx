@@ -1,11 +1,12 @@
 "use client";
 
+import {logoColourPng} from "./LogoColourArt";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ImprintMark } from "../ImprintMark";
 import { ImprintResearchStage } from "../naming/ImprintResearchMotion";
 import type { LogoBrief, LogoProject, SketchConcept as Concept } from "../../src/lib/identity-engine/logo-contract";
 import { logoInitials } from "../../src/lib/identity-engine/logo-contract";
-import { composeDevelopmentSheet } from "../../src/lib/identity-engine/logo-development-sheet";
+import { clientSheetCopy, composeDevelopmentSheet } from "../../src/lib/identity-engine/logo-development-sheet";
 import type { Development, Draft } from "../../src/lib/identity-engine/logo-case";
 import { bytes, downloadFile, casePackage, filePart, markVersions, selectableSketch, type Study, type Choice, type CaseRecord, type Change, type SketchBook, type Sketch } from "../../src/lib/identity-engine/logo-case";
 import { useLogoCases } from "./useLogoCases";
@@ -153,6 +154,23 @@ const developmentPrompts=[
   ["Refine the lettering","Check the exact name and accents. Balance the spaces between letters and echo a distinctive feature of the drawing."],
 ] as const;
 
+// Never show a previous sheet's private review stamp, even briefly on a
+// version switch. The same clean copy serves both the preview and download.
+function useClientSheet(sketch?:Sketch,client=false){
+  const source=client && sketch?.development?.verdict==="rework"?sketch.image:undefined;
+  const [copy,setCopy]=useState<{source:string;image:string|null}>();
+  useEffect(()=>{
+    if(!source){setCopy(undefined);return;}
+    let live=true;
+    clientSheetCopy(source).then(
+      image=>{if(live)setCopy({source,image});},
+      ()=>{if(live)setCopy({source,image:null});},
+    );
+    return ()=>{live=false;};
+  },[source]);
+  return source ? (copy?.source===source?copy.image:undefined) : sketch?.image;
+}
+
 function Drawing({name,index,concept,versions,canPay,refinements,price,active,draw,choice,choose,canDraw,queued,record,change,locked,frame,review}:{
   review?:{version:number;latest:()=>void};
   frame:(index:number,version:number,crop:LogoCrop|null)=>void;
@@ -178,10 +196,11 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
   const history=record?.marks[index]??[];
   const revision=view??history.length-1;
   const proof=useSketchProof(sketch,record?.clientStudy?undefined:history[revision]);
-  const extension=sketch?.image.match(/^data:image\/(png|jpe?g|webp);base64,/i)?.[1]?.toLowerCase();
+  const sheet=useClientSheet(sketch,!!review);
+  const extension=sheet?.match(/^data:image\/(png|jpe?g|webp);base64,/i)?.[1]?.toLowerCase();
   const filename=name.replace(/[^\p{L}\p{M}0-9_-]+/gu,"-").slice(0,48)+"-sketch-"+serial(index+1)+"-v"+(version+1)+"."+extension;
   const detail=name+" · "+concept.title+" · Sketch "+(index+1)+", version "+(version+1);
-  const download=sketch && extension && <button type="button" onClick={()=>downloadFile(filename,bytes(sketch.image),"image/"+extension)}
+  const download=sheet && extension && <button type="button" onClick={()=>downloadFile(filename,bytes(sheet),"image/"+extension)}
     data-testid="paid-download" className={s.link}>Download full size <span aria-hidden="true">↓</span></button>;
   async function submit(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -197,25 +216,29 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
     </div>}
     <div>
       {(!review||sketch)&&<figure className={s.paper} data-proof={!!proof?.url}>
-        {sketch && extension ? <>
+        {sketch && !sheet ? <p className={s.waiting} role="status">{sheet===null
+          ?"The annotated preview couldn’t open. The pencils and ink are available below."
+          :"Preparing your sketch…"}</p> : sketch && extension ? <>
           <button className={s.art} type="button" onClick={()=>dialog.current?.showModal()} aria-label={"Enlarge "+detail}>
-            <img data-testid={review?"wordmark-sheet":"paid-sketch"} src={proof?.url??sketch.image} alt={detail} onError={()=>setFailed(true)} />
+            <img data-testid={review?"wordmark-sheet":"paid-sketch"} src={proof?.url??sheet??undefined} alt={detail} onError={()=>setFailed(true)} />
           </button>
           {failed && <p className={s.warn}>The preview couldn’t open. Download the original file to inspect it.</p>}
         </> : <p className={s.waiting}>{active ? "Drawing…" : queued ? "Up next" : "Undrawn"}</p>}
       </figure>}
-      {review&&sketch&&<div className={s.row}>
+      {review&&sketch&&sheet&&<div className={s.row}>
         <button type="button" className={s.link} onClick={()=>dialog.current?.showModal()}>Enlarge sketch</button>
         {download}
       </div>}
       {draft&&(!active||rejected)&&<div className={s.pencilStudy} data-testid={rejected?"rough-rework":"rough-pending"}>
-        <h3>{rejected?draft.feedback?"Refinement stopped at pencil review":"Both sketches need work":"Pencil studies saved"}</h3>
+        <h3>{rejected?"Pencil studies only":"Pencil studies saved"}</h3>
         <p>{rejected?"Neither sketch was sent for inking.":"No finished ink drawing was saved."}
           {sketch&&" Your previous version is unchanged."}</p>
         <img src={draft.rough} data-testid={rejected?"rough-rework-image":undefined}
           alt={"Pencil alternatives A and B for "+concept.title}/>
-        <p><strong>Rough review</strong> {draft.observation}</p>
-        <p><strong>What to change</strong> {draft.revision}</p>
+        {!rejected&&<>
+          <p><strong>Sketch notes</strong> {draft.observation}</p>
+          <p><strong>Proposed edit</strong> {draft.revision}</p>
+        </>}
         <button type="button" className={s.link} onClick={()=>downloadFile(
           filePart(name)+"-pencils-"+serial(index+1)+"-"+draft.at.replace(/[^0-9]/g,"")+".png",
           bytes(draft.rough),"image/png")}>Download these sketches ↓</button>
@@ -235,7 +258,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
           <span className={s.label}>{concept.title}</span>
           <button className={s.link} type="button" onClick={()=>dialog.current?.close()}>Close ×</button>
         </div>
-        {sketch && extension && <img src={proof?.url??sketch.image} alt={detail}/>}
+        {sketch && extension && <img src={proof?.url??sheet??undefined} alt={detail}/>}
       </dialog>
     </div>
     <div className={s.description}>
@@ -298,7 +321,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
         <form className={s.edit} onSubmit={submit}>
           <div className={s.issues} role="group" aria-label="Refinement suggestions">
             {rejected&&<button type="button" className={s.secondary} disabled={active||!!feedback}
-              onClick={()=>setFeedback(draft.revision)}>Use review feedback</button>}
+              onClick={()=>setFeedback(draft.revision)}>Suggest a new approach</button>}
             {prompts.map(([label,prompt])=><button key={label} type="button" className={s.secondary}
               disabled={active || feedback.length+prompt.length+1>300 || feedback.includes(prompt)}
               onClick={()=>setFeedback(old=>[old.trim(),prompt].filter(Boolean).join(" "))}>{label}</button>)}
@@ -465,7 +488,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       const draft:Draft={rough:drawing.rough,chosen:drawing.chosen,observation:drawing.observation,
         revision:drawing.revision,at:new Date().toISOString(),feedback,costUSD:drawing.costUSD};
       drafts={...drafts,[index]:draft};
-      if(!await archive.change({drafts},draft.chosen==="neither"?"Both pencil studies need rework":"Pencil studies reviewed",
+      if(!await archive.change({drafts},draft.chosen==="neither"?"Pencil studies saved without ink":"Pencil studies reviewed",
         "Logo "+(index+1)+" · "+draft.observation+" · "+draft.revision))
         throw Error("The pencil studies couldn’t be saved. No edit was requested.");
       // A negative creative verdict is a completed review, not a transport
@@ -499,7 +522,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     const previous=archive.current.current!.book;
     const next={...previous,[index]:[...(previous[index]??[]),saved]};
     setBook(next);
-    if(!await archive.change({book:next,...(drafts?{drafts}:{})},receipt.development?.verdict==="rework"?"Visual review requested rework":feedback?"Refinement received":"Original sketch received",
+    if(!await archive.change({book:next,...(drafts?{drafts}:{})},feedback?"Refinement received":"Original sketch received",
       "Logo "+(index+1)+" · v"+next[index].length))
       throw Error("The drawing is on this page. Download a ZIP before leaving. Further drawing has stopped.");
     return receipt;
@@ -576,7 +599,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   async function exportStudy(){
     if(!archive.record||packing)return;
     setPacking(true);
-    try{downloadFile(filePart(archive.record.brief.name)+"-case-study.zip",await casePackage(archive.record));}
+    try{downloadFile(filePart(archive.record.brief.name)+"-case-study.zip",await casePackage(archive.record,logoColourPng));}
     catch{setError("Couldn’t create the ZIP. Keep this page open and download the individual files.");focus(status);}
     finally{setPacking(false);}
   }
@@ -667,8 +690,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const stale=!!client&&!!archive.record&&archive.record.source?.sourceRevision!==client.project.sourceRevision;
   const pendingChange=busy||selecting||markBusy||archive.saving||packing;
   const locked=pendingChange||!!archive.failure||stale||!archive.record;
-  // Historical studies remain inspectable, including choices made before
-  // rework blocked advancement. A fresh save must pass the same gate.
+  // Share the same selection rule when resuming an earlier study.
   const eligible=!!choice&&selectableSketch(book[choice.index]?.[choice.version]);
   if(client && screen!=="logos" && choice && eligible && archive.record && study){
     return <div className={clientStyle.page} data-testid="client-logo">

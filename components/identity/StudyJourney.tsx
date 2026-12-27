@@ -1,11 +1,13 @@
 "use client";
 
 import {useEffect,useRef,useState} from "react";
-import {casePackage,downloadFile,filePart,sameChoice,type CaseRecord,type Choice,type Change} from "../../src/lib/identity-engine/logo-case";
+import {casePackage,currentLogoColour,downloadFile,filePart,sameChoice,type CaseRecord,type Choice,type Change} from "../../src/lib/identity-engine/logo-case";
 import type {LogoProject} from "../../src/lib/identity-engine/logo-contract";
 import {typeSampleText} from "../../src/lib/identity-engine/type-specimens";
 import {LogoHeader,NextArrow} from "./LogoIntroduction";
 import ClientTypography from "./ClientTypography";
+import ClientLogoColour from "./ClientLogoColour";
+import {logoColourPng} from "./LogoColourArt";
 import ClientPalette from "./ClientPalette";
 import {IdentitySpecimen,ColourKey} from "./IdentitySpecimen";
 import SectionTransition from "./SectionTransition";
@@ -16,7 +18,7 @@ type Props={
   record:CaseRecord;choice:Choice;change:Change;saving:boolean;failure:string;
   project:Omit<LogoProject,"sessionId">;back:()=>void;onMark?:()=>void;
 };
-type Step="type"|"to-colour"|"colour"|"to-review"|"review";
+type Step="type"|"to-colour"|"colour"|"to-logo-colour"|"logo-colour"|"to-review"|"review";
 
 export default function StudyJourney(props:Props){
   const {record,choice}=props;
@@ -49,16 +51,18 @@ function Journey(props:Props){
   const protectedColour=[rules?.colourLock,project.styleEvidence?.colourLock].some(lock=>lock&&lock!=="open");
   const review=step==="review"||step==="to-review";
   const onType=step==="type";
-  const transitioning=step==="to-colour"||step==="to-review";
+  const onLogoColour=step==="logo-colour"||step==="to-logo-colour";
+  const treatment=currentLogoColour(record);
+  const transitioning=step==="to-colour"||step==="to-review"||step==="to-logo-colour";
   const canNavigate=!transitioning&&!stale&&!saving&&!failure;
   const canAdvance=canNavigate&&ready&&!protectedType&&!protectedColour;
   const header=<LogoHeader disabled={saving} toLogos={onType} stage={onType?"type":review?"review":"colour"}
     onLogos={back} markLabel={record.brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={!!onMark} onMark={canNavigate?onMark:undefined}
     onType={!onType&&canNavigate?()=>go("type"):undefined}
     onColour={(canAdvance&&onType&&type)||(canNavigate&&step==="review"&&type)?()=>go(onType?"to-colour":"colour"):undefined}
-    onReview={canAdvance&&palette&&!review?()=>go("to-review"):undefined}
-    destination={onType?undefined:review?"palette":"type"}
-    back={onType?back:()=>go(review?"colour":"type")}/>;
+    onReview={canAdvance&&palette&&treatment&&!review?()=>go("to-review"):undefined}
+    destination={onType?undefined:review?"logo-colour":onLogoColour?"palette":"type"}
+    back={onType?back:()=>go(review?"logo-colour":onLogoColour?"colour":"type")}/>;
   if(stale||protectedType||(!onType&&protectedColour)){
     const asset=protectedType?"typography":"colour palette";
     return <>{header}<section className={ui.stage} role="status">
@@ -70,34 +74,42 @@ function Journey(props:Props){
   if(onType||!type)return <>{header}<ClientTypography {...props} line={line} setLine={setLine}
     protectedColour={protectedColour} onReady={setReady} onContinue={()=>go("to-colour")}/></>;
   if(transitioning)return <>{header}
-    <SectionTransition to={review?"review":"colour"} name={name} display={type.display} weight={type.weight}
-      colours={palette?.roles.map(r=>r.hex)} onComplete={()=>go(review?"review":"colour")}/>
+    <SectionTransition to={review?"review":onLogoColour?"logo-colour":"colour"} name={name} display={type.display} weight={type.weight}
+      colours={palette?.roles.map(r=>r.hex)} onComplete={()=>go(review?"review":onLogoColour?"logo-colour":"colour")}/>
   </>;
   if(step==="colour")return <>{header}<ClientPalette record={record} saving={saving} failure={failure}
     line={line} onReady={setReady} onSelect={palette=>{
       if(saving||failure)return;
       void change({palette:{...palette,logo:choice,typeAt:type.at,at:new Date().toISOString()}},
         "Colour palette selected",palette.title);
+    }} onContinue={()=>go("to-logo-colour")}/></>;
+  if(onLogoColour&&palette)return <>{header}<ClientLogoColour record={record} choice={choice}
+    saving={saving} failure={failure} onReady={setReady} onSelect={option=>{
+      if(saving||failure)return;
+      void change({logoColour:{...option,logo:choice,mark:record.core?.mark,markAt:record.core?.at,
+        paletteAt:palette.at,at:new Date().toISOString()}},"Logo colour selected",
+        option.title+" · "+option.ink+" on "+option.paper);
     }} onContinue={()=>go("to-review")}/></>;
-  return <>{header}<StudyReview {...props} line={line} toType={()=>go("type")} toColour={()=>go("colour")}/></>;
+  return <>{header}<StudyReview {...props} line={line} toType={()=>go("type")} toColour={()=>go("colour")} toLogoColour={()=>go("logo-colour")}/></>;
 }
 
-function StudyReview({record,choice,saving,failure,change,line,back,onMark,toType,toColour}:Props & {
-  line:string;toType:()=>void;toColour:()=>void;
+function StudyReview({record,choice,saving,failure,change,line,back,onMark,toType,toColour,toLogoColour}:Props & {
+  line:string;toType:()=>void;toColour:()=>void;toLogoColour:()=>void;
 }){
   const {brief,typography:type,palette,review,core}=record;
   const [exporting,setExporting]=useState(false);
   const [exportError,setExportError]=useState(false);
   const h=useRef<HTMLHeadingElement>(null);
   useEffect(()=>{h.current?.focus({preventScroll:true});},[]);
-  if(!type||!palette||!sameChoice(type.logo,choice)||!sameChoice(palette.logo,choice)||palette.typeAt!==type.at)
+  const treatment=currentLogoColour(record);
+  if(!type||!palette||!treatment||!sameChoice(type.logo,choice)||!sameChoice(palette.logo,choice)||palette.typeAt!==type.at)
     return <p className={ui.stage} role="alert">Return to colour and select a palette for this pairing.</p>;
-  const confirmed=review&&sameChoice(review.logo,choice)&&review.typeAt===type.at&&review.paletteAt===palette.at;
+  const confirmed=review&&review.logoColourAt===treatment.at&&sameChoice(review.logo,choice)&&review.typeAt===type.at&&review.paletteAt===palette.at;
   const mark=core&&sameChoice(core,choice)?record.marks[core.index]?.[core.mark]:undefined;
   const title=record.study!.directions[choice.index].title+" · v"+(choice.version+1);
   async function download(){
     setExportError(false);setExporting(true);
-    try{downloadFile(filePart(brief.name)+"-case-study.zip",await casePackage(record));}
+    try{downloadFile(filePart(brief.name)+"-case-study.zip",await casePackage(record,logoColourPng));}
     catch{setExportError(true);}
     finally{setExporting(false);}
   }
@@ -105,12 +117,13 @@ function StudyReview({record,choice,saving,failure,change,line,back,onMark,toTyp
     {name:"Logo",detail:title,action:back},
     ...(onMark||mark?[{name:mark?.kind==="monogram"?"Monogram":"Symbol",detail:mark?"Selected for Core elements":"Logo only",action:onMark}]:[]),
     {name:"Typography",detail:type.display+" and "+type.body,action:toType},
-    {name:"Colour",detail:palette.title,action:toColour},
+    {name:"Palette",detail:palette.title,action:toColour},
+    {name:"Logo colour",detail:treatment.title+" · "+treatment.ink+" on "+treatment.paper,action:toLogoColour},
   ];
   return <section className={ui.stage} data-testid="identity-review">
     <div className={ui.split}>
       <div className={ui.proof}>
-        <IdentitySpecimen record={record} choice={choice} pair={type} line={line} palette={palette}/>
+        <IdentitySpecimen record={record} choice={choice} pair={type} line={line} palette={palette} treatment={treatment}/>
         <ColourKey palette={palette}/>
       </div>
       <div className={ui.controls}>
@@ -125,13 +138,13 @@ function StudyReview({record,choice,saving,failure,change,line,back,onMark,toTyp
         </div>
         <div className={ui.status} role="status">
           {failure|| (saving?"Saving…":exportError?"Couldn’t prepare your study. Try downloading again.":
-            confirmed?<span data-testid="study-confirmed">Direction confirmed.</span>:null)}
+            confirmed?<span data-testid="study-confirmed">Direction confirmed. Core elements comes next after final identity approval.</span>:null)}
         </div>
         <p className={s.note}>Saved in this browser for design review. Final artwork and production approval come later.</p>
         <div className={s.actions}>
           {!confirmed&&<button type="button" className={ui.next} data-testid="confirm-study" disabled={saving||!!failure||exporting}
-            onClick={()=>void change({review:{logo:choice,typeAt:type.at,paletteAt:palette.at,at:new Date().toISOString()}},
-              "Identity direction confirmed",title+" · "+type.display+" + "+type.body+" · "+palette.title)}>
+            onClick={()=>void change({review:{logo:choice,typeAt:type.at,paletteAt:palette.at,logoColourAt:treatment.at,at:new Date().toISOString()}},
+              "Identity direction confirmed",title+" · "+type.display+" + "+type.body+" · "+palette.title+" · "+treatment.title)}>
             Confirm identity direction</button>}
           <button type="button" className={confirmed?ui.next:s.download} disabled={saving||exporting} onClick={download}>
             {exporting?"Preparing…":"Download study ZIP ↓"}</button>

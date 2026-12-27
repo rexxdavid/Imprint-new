@@ -1,5 +1,7 @@
 "use client";
 
+import {LogoColourArt} from "./LogoColourArt";
+import type {LogoColourOption} from "../../src/lib/identity-engine/logo-colour";
 import {useEffect,useState} from "react";
 import {sameChoice,type CaseRecord,type Choice,type Sketch,type TypePreference} from "../../src/lib/identity-engine/logo-case";
 import {detectCrop} from "../../src/lib/identity-engine/logo-proof";
@@ -34,14 +36,14 @@ export function SelectedSketch({sketch,label}:{sketch:Sketch;label:string}){
 }
 
 type SpecimenProps={
-  record:CaseRecord;choice:Choice;line:string;palette?:PaletteStudy;
+  record:CaseRecord;choice:Choice;line:string;palette?:PaletteStudy;treatment?:LogoColourOption;
   pair:Pick<TypePreference,"display"|"weight"|"body"|"bodyWeight">;
 };
 
 // One composition and one set of real project text across all comparisons.
 // A light mount keeps dark sketches legible on reverse colourways, without
 // tinting, inverting or substituting a font for the selected lettering.
-export function IdentitySpecimen({record,choice,pair,line,palette}:SpecimenProps){
+export function IdentitySpecimen({record,choice,pair,line,palette,treatment}:SpecimenProps){
   const {index,version}=choice;
   const {brief,core}=record;
   const sketch=record.book[index][version];
@@ -50,15 +52,21 @@ export function IdentitySpecimen({record,choice,pair,line,palette}:SpecimenProps
   const title=line.trim()||brief.name;
   const copy=typeSampleText(brief,direction);
   const [paper,ink,...accents]=palette?.roles??[];
-  const mount=paper&&exactContrast("#20241D",paper.hex)<4.5;
+  const mount=!treatment&&paper&&exactContrast("#20241D",paper.hex)<4.5;
   return <div className={s.paper} data-testid="identity-specimen"
     style={{backgroundColor:paper?.hex,color:ink?.hex}}>
     <div className={s.label} style={{fontFamily:'"'+pair.body+'"',fontWeight:pair.bodyWeight??400}}>
       <div className={s.lockup} data-mount={!!mount}>
+        {treatment?<div className={s.treated} style={{background:treatment.paper}} data-testid="review-logo-colour"
+          data-ink={treatment.ink} data-paper={treatment.paper}>
+          {mark&&!mark.component&&<LogoColourArt record={record} choice={choice} ink={treatment.ink} part="mark" className={s.mark}/>}
+          <LogoColourArt record={record} choice={choice} ink={treatment.ink} className={s.artwork}/>
+        </div>:<>
         {mark&&!mark.component&&<svg viewBox="0 0 100 100" className={s.mark} role="img" aria-label={"Selected "+mark.kind}>
           <image width="100" height="100" href={"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(markSvg(mark.art,mark.ink))}/>
         </svg>}
         <SelectedSketch sketch={sketch} label={brief.name+" · "+direction.title+" · v"+(version+1)}/>
+        </>}
       </div>
       <div>
         <div className={s.headline} style={{fontFamily:'"'+pair.display+'"',fontWeight:pair.weight,
