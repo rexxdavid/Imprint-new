@@ -11,9 +11,9 @@ import { identitySystemEnabled } from "./flag";
 import { ensure, LogoError, object, readDesignBrief } from "./logo-engine";
 import { checkLogoImageRoute, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch, validSketchBrief } from "./logo-image";
 import { haltLogoTest, remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "./logo-meter";
-import { isLogoTrio, LOGO_RESEARCH_CENTS, logoPublicTopic, researchLogo, secondaryBrief, StudyError, type LogoStudy } from "./logo-research";
+import { isLogoTrio, LOGO_RESEARCH_CENTS, logoPublicTopic, researchLogo, researchSymbols, validateSymbolInput, secondaryBrief, StudyError, type LogoStudy } from "./logo-research";
 import { loadClientLogoProject, loadLogoProject } from "./logo-project";
-import type { LogoBrief, LogoProjectRef } from "./logo-contract";
+import type { LogoBrief, LogoProjectRef, SymbolInput } from "./logo-contract";
 import { LIVE_SKETCH_FLAG } from "./sketchbook-adapter";
 
 const studyCents=LOGO_RESEARCH_CENTS, sketchCents=Math.ceil(LOGO_IMAGE_RESERVATION_USD*100);
@@ -88,7 +88,7 @@ function projectRef(raw:unknown):LogoProjectRef {
   return {sessionId:projectId(ref.sessionId),sourceRevision:ref.sourceRevision};
 }
 
-type Services={project?:typeof loadLogoProject;ready:typeof liveReady;imageCheck:typeof checkLogoImageRoute;meter:typeof clientBudget;research:typeof researchLogo;draw:typeof renderLogoSketch};
+type Services={symbols?:typeof researchSymbols;project?:typeof loadLogoProject;ready:typeof liveReady;imageCheck:typeof checkLogoImageRoute;meter:typeof clientBudget;research:typeof researchLogo;draw:typeof renderLogoSketch};
 const services:Services={ready:liveReady,imageCheck:checkLogoImageRoute,meter:clientBudget,research:researchLogo,draw:renderLogoSketch};
 
 function primaryOnly({mark: _mark,...primary}:LogoStudy["directions"][number]){
@@ -186,6 +186,39 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
   return handleLogoAction(request,env,api,session);
 }
 
+// Construct both preview and paid input on the server. The session owns the
+// project. Wordmark intent is owner-provided because saved drawings are
+// encrypted on the device. It grants no production approval or image ticket.
+async function symbolPreview(token:string,session:string,body:Record<string,unknown>){
+  const project=await loadClientLogoProject(token,true);
+  ensure(project.sourceRevision===body.sourceRevision,changed,"stale_project",409);
+  const brief=readDesignBrief(body.brief);
+  ensure(brief.name===project.brief.name,"Change your name in the original project first.","name_locked",409);
+  const w=object(body.wordmark);
+  const focus=body.focus??"";
+  ensure(typeof focus==="string" && focus.length<=300,"Give a short symbol direction.");
+  checkPublicText(focus);
+  let input:SymbolInput;
+  try{
+    const full={...brief,...secondaryBrief(body.brief,brief.name)};
+    const topic=logoPublicTopic(typeof body.publicTopic==="string"?body.publicTopic:"");
+    const facts=[...new Set([...(project.symbolEvidence??[]),...[
+      ["Business",brief.business],["Audience",brief.audience],["Character",brief.personality],
+      ["Positioning",brief.positioning],["Use",brief.use]
+    ].filter(([,detail])=>detail && !project.symbolEvidence?.some(line=>line.endsWith(" — "+detail)))
+      .map(([label,detail])=>label+" — "+detail)])];
+    const wordmark={index:w.index,version:w.version,title:w.title,idea:w.idea,
+      construction:w.construction,feedback:w.feedback} as SymbolInput["wordmark"];
+    input={brief:full,topic,wordmark,facts};
+    validateSymbolInput(input,focus);
+    checkPublicText(JSON.stringify(input));
+  }catch{
+    throw new LogoError("invalid_symbol_brief","Check the selected wordmark and symbol brief. Use public category and market keywords without your brand name or contact details.");
+  }
+  const preview=sign(JSON.stringify({scope:"symbol/v1",revision:project.sourceRevision,input}),session);
+  return {input,preview,focus};
+}
+
 // Both entry points share the same research, drawing, verification and meter.
 // No client can opt into the admin mode through request parameters.
 async function handleLogoAction(request:Request,env:Env,api:Services,session:string,token?:string) {
@@ -203,6 +236,11 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       ensure(body.project===undefined && body.sessionId===undefined && body.projectId===undefined &&
         body.enableForTest===undefined,"Use your current project.","invalid_project");
     }
+    if(client && action==="symbolBrief"){
+      const {input,preview}=await symbolPreview(token,session,body);
+      const ready=logoTrialEnabled(env) && api.ready() && await remainingLogoCents()>=studyCents;
+      return clientReply({input,preview,ready});
+    }
     if(!client && action==="projectBrief"){
       // No provider request, ticket, reservation or write for a project preview.
       ensure(env.IMPRINT_ENABLE_ADMIN_LOGO_TEST!=="0","Project briefs are disabled.","trial_disabled",403);
@@ -217,6 +255,11 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     let name:string;
     async function checkProject() {
       if(token!==undefined){
+        if(action==="symbol"){
+          const current=await symbolPreview(token,session,body);
+          ensure(current.preview===body.preview,changed,"stale_project",409);
+          return;
+        }
         const current=await loadClientLogoProject(token);
         ensure(current.sourceRevision===sourceRevision,changed,"stale_project",409);
         ensure(current.brief.name===name,"Change the name in your original project first.","name_locked",409);
@@ -231,9 +274,19 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     ensure(body.confirmed===true && (client || body.enableForTest===true),
       client?"Review and confirm your brief before starting.":"Enable and confirm this paid test before starting.","approval_required",403);
     ensure(typeof requestId==="string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(requestId),"Invalid action ID.");
-    ensure(action==="research" || action==="draw" || action==="refine","Choose a test action.");
+    ensure(action==="research" || action==="draw" || action==="refine" || (client && action==="symbol"),"Choose a test action.");
     let run:string, index:number|undefined, execute:()=>Promise<{costUSD:number;result:Record<string,unknown>}>;
-    if (action==="research") {
+    if(action==="symbol"){
+      ensure(token,"Open your saved interview.","sign_in_required",401);
+      const {input,preview,focus}=await symbolPreview(token,session,body);
+      ensure(body.preview===preview,changed,"stale_project",409);
+      name=input.brief.name;
+      run=sha256(session+"."+requestId);
+      execute=async()=>{
+        const study=await (api.symbols??researchSymbols)(input,focus);
+        return {costUSD:study.costUSD,result:{study}};
+      };
+    } else if (action==="research") {
       const brief=readDesignBrief(body.brief);
       name=brief.name;
       if(client) {
@@ -291,18 +344,19 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
         return {costUSD:sketch.costUSD,result:sketch};
       };
     }
-    await checkProject();
-    const cents=action==="research"?studyCents:sketchCents;
+    if(action!=="symbol")await checkProject();
+    const isStudy=action==="research" || action==="symbol";
+    const cents=isStudy?studyCents:sketchCents;
     const pending=await unsettledLogoCents();
     // The provider check is free and precedes the durable action lock. Check
     // enough headroom for a complete round before initiating research.
     const required=action==="research"?cents+3*sketchCents:cents;
     ensure(await remainingLogoCents()>=required,"The remaining test allowance is too small for this step.","budget_exhausted",402);
-    const problem=await api.imageCheck();
+    const problem=action==="symbol"?"":await api.imageCheck();
     ensure(!problem,problem,"image_access_unavailable",503);
     // The shared trial covers both providers. Only research uses the
     // OpenRouter balance. Images go directly to OpenAI with no fallback.
-    if (action==="research") ensure(await api.meter(pending+cents),"The research balance or key could not be verified. No generation was requested.","meter_unavailable",402);
+    if (isStudy) ensure(await api.meter(pending+cents),"The research balance or key could not be verified. No generation was requested.","meter_unavailable",402);
     ensure((client || await adminSessionValid(session)) && logoTrialEnabled(env) && api.ready(),blocked,"trial_disabled",403);
     // Keep the interview locked from the final consent/revision check until
     // funds are reserved. Never hold the transaction during provider work.
@@ -319,12 +373,13 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       return json({...result,remainingCents,heldCents:await unsettledLogoCents()});
     } catch (error) {
       const code=error instanceof Error ? error.message : "";
-      const studyError=action==="research" && error instanceof StudyError ? error : undefined;
+      const studyError=isStudy && error instanceof StudyError ? error : undefined;
       const verified=studyError?.verifiedCostUSD;
       if (studyError?.overrun || code==="sketch_spend_limit" || code==="invalid_sketch_usage") await haltLogoTest();
       else if (verified!==undefined) await settleLogoCall(reservation,verified);
       if(client){
-        const message=action==="research"?"The research couldn’t be completed. No sketches were requested.":
+        const message=action==="symbol"?"The symbol study couldn’t be completed. Your saved choices are unchanged. No automatic retry was made.":
+          action==="research"?"The research couldn’t be completed. No sketches were requested.":
           "This sketch couldn’t be completed. Your earlier work is saved.";
         return clientReply({error:"generation_failed",message},502);
       }

@@ -7,10 +7,10 @@ import {downloadFile,filePart,markFiles,sameChoice,type CaseRecord,type Change,t
 import type {LogoCrop} from "../../src/lib/identity-engine/logo-crop";
 import {detectCrop,readWordmark} from "../../src/lib/identity-engine/logo-proof";
 import {suggestMarkFocus,trimNeighbour} from "../../src/lib/identity-engine/mark-focus";
-import {isolateOpenings} from "../../src/lib/identity-engine/mark-openings";
+import SymbolWorkbench from "./SymbolWorkbench";
 import {traceParts} from "../../src/lib/identity-engine/mark-trace";
 import {markSvg,markPdf,markPng} from "../../src/lib/identity-engine/mark-art";
-import {logoInitials} from "../../src/lib/identity-engine/logo-contract";
+import {logoInitials,type LogoProject} from "../../src/lib/identity-engine/logo-contract";
 import {Frame} from "./SketchProof";
 import s from "./client-mark.module.css";
 
@@ -38,7 +38,12 @@ function Exports({mark,name,rules}:{mark:MarkVersion;name:string;rules?:string})
   </div>;
 }
 
-export default function ClientMark({record,choice,change,saving,failure,onContinue}:Props){
+export default function ClientMark(props:Props & {project:Omit<LogoProject,"sessionId">;token:string;onBusyChange:(busy:boolean)=>void}){
+  if(props.record.brief.secondary==="monogram")return <Monogram {...props}/>;
+  return <SymbolWorkbench {...props} Exports={Exports}/>;
+}
+
+function Monogram({record,choice,change,saving,failure,onContinue}:Props){
   const {index,version}=choice;
   const {brief,core}=record,concept=record.study!.directions[index],sketch=record.book[index][version];
   const versions=record.marks[index]??[];
@@ -48,13 +53,11 @@ export default function ClientMark({record,choice,change,saving,failure,onContin
   const [override,setOverride]=useState<LogoCrop>();
   const [edit,setEdit]=useState(!linked);
   const [custom,setCustom]=useState<LogoCrop[]>();
-  const [inside,setInside]=useState<boolean>();
   const [rules,setRules]=useState(core?.rules??"Use the mark on its own or beside the wordmark. Keep its proportions and clear space.");
   const [checked,setChecked]=useState(false);
   const [focus,setFocus]=useState(0);
-  const monogram=brief.secondary==="monogram";
-  const initials=monogram?brief.initials||logoInitials(brief.name):"";
-  const kind=monogram?"monogram":"symbol";
+  const initials=brief.initials||logoInitials(brief.name);
+  const kind="monogram";
   const title=concept.title+" · v"+(version+1);
   const prefix=filePart(brief.name)+"-logo-"+(index+1)+"-v"+(version+1)+"-mark";
   useEffect(()=>{
@@ -71,34 +74,28 @@ export default function ClientMark({record,choice,change,saving,failure,onContin
     return ()=>{live=false;};
   },[sketch,override,brief,concept]);
   const boxes=custom??source?.boxes;
-  const suggestedInside=!monogram&&/\b(openings?|counter[s]?|negative space)\b/i.test(concept.idea+" "+concept.construction);
   const draft=useMemo(()=>{
     if(!source||!boxes?.length)return;
-    if(monogram && (boxes.length!==(initials.match(/\p{L}/gu)??[]).length ||
+    if((boxes.length!==(initials.match(/\p{L}/gu)??[]).length ||
       !(initials.match(/\p{L}\p{M}*/gu)??[]).every(c=>brief.name.normalize("NFC").toUpperCase().includes(c.toUpperCase()))))return;
-    if(!monogram&&boxes.length===1&&boxes[0].width>source.crop.width*.91&&brief.name.length>2)return;
     const slices=boxes.map(b=>{
       const image=source.ctx.getImageData(b.x,b.y,b.width,b.height);
-      return !custom&&(monogram||boxes.length>1)?trimNeighbour(image):image;
+      return !custom?trimNeighbour(image):image;
     });
-    const counters=monogram?[]:slices.map(isolateOpenings);
-    const holes=counters.length&&counters.every(c=>c!==null)?traceParts(counters):null;
-    const useInner=!!holes&&(inside??suggestedInside);
-    const art=useInner?holes:traceParts(slices);
+    const art=traceParts(slices);
     if(!art)return;
-    const feature=useInner?"enclosed spaces":monogram?"initials":"outline";
-    const mark:MarkVersion={kind,art,ink:"#151612",at:"",...(monogram?{initials}:{}),
-      story:"For "+brief.name+", the "+feature+" come"+(feature==="outline"?"s":"")+" directly from the highlighted lettering in “"+concept.title+"”.",
-      construction:"Trace the selected "+feature+" from wordmark v"+(version+1)+
+    const mark:MarkVersion={kind,art,ink:"#151612",at:"",initials,
+      story:"The initials come directly from the highlighted lettering in “"+concept.title+"”.",
+      construction:"Trace the selected initials from wordmark v"+(version+1)+
         (boxes.length>1?". Align the shapes on a shared baseline.":". Preserve the original proportions."),
       reason:custom?"Adjusted the source detail.":"Derived from the chosen wordmark.",
-      trace:{logo:choice,crop:source.crop,boxes,mode:useInner?"openings":"outline",adjusted:!!custom||!!override}};
-    return {mark,useInner,canUseInner:!!holes};
-  },[source,boxes,inside,monogram,initials,kind,choice,brief.name,concept,suggestedInside,version,override,custom]);
+      trace:{logo:choice,crop:source.crop,boxes,mode:"outline",adjusted:!!custom||!!override}};
+    return {mark};
+  },[source,boxes,initials,kind,choice,brief.name,concept,version,override,custom]);
   const mark=edit?draft?.mark:linked;
   const box=boxes?.[focus];
   const changed=()=>setChecked(false);
-  function reset(){setCustom(undefined);setInside(undefined);setFocus(0);changed();}
+  function reset(){setCustom(undefined);setFocus(0);changed();}
   async function approve(){
     if(!draft||!checked||failure||saving||!rules.trim())return;
     const at=new Date().toISOString();
@@ -160,27 +157,23 @@ export default function ClientMark({record,choice,change,saving,failure,onContin
       <div>
         {mark?<>
           <div className={s.sample}>
-            <span className={s.label}>{edit?"Draft":"Selected"} / {monogram?initials:"Standalone mark"}</span>
+            <span className={s.label}>{edit?"Draft":"Selected"} / {initials}</span>
             <img className={s.icon} alt={"Separate "+kind+" for "+brief.name} src={graphic(markSvg(mark.art,mark.ink))}/>
             {source&&<div className={s.lockup}><img alt="" src={graphic(markSvg(mark.art,mark.ink))}/>
               <img alt={brief.name} src={source.url}/></div>}
           </div>
           <Exports name={prefix+(edit?"-draft":"-"+((core?.mark??0)+1))} mark={mark} rules={edit?undefined:core?.rules}/>
-          {edit&&draft?.canUseInner&&<div className={s.toggle}>
-            <button type="button" aria-pressed={!draft.useInner} onClick={()=>{setInside(false);changed();}}>Outline</button>
-            <button type="button" aria-pressed={draft.useInner} onClick={()=>{setInside(true);changed();}}>Inner spaces</button>
-          </div>}
           <p>{mark.story}</p>
           {edit?<><details><summary>Core elements usage</summary>
             <textarea aria-label="Mark usage rules" maxLength={500} value={rules} onChange={e=>setRules(e.target.value)}/>
           </details>
           <label className={s.check}><input type="checkbox" data-testid="mark-check" checked={checked} onChange={e=>setChecked(e.target.checked)}/>
-            {monogram?"I can read "+initials+" in this monogram.":"I recognise this detail from my logo."}</label>
+            {"I can read "+initials+" in this monogram."}</label>
           <button type="button" className={s.cta} data-testid="select-mark" disabled={!checked||saving||!!failure||!rules.trim()}
             onClick={()=>void approve()}>{saving?"Saving…":linked?"Replace selected mark":"Use this "+kind}</button></>:
           <><p data-testid="mark-saved" role="status">Saved for Core elements in this study.</p>
             <button type="button" className={s.link} onClick={()=>{reset();setEdit(true);}}>Refine from wordmark</button></>}
-        </>:<p role="status">We couldn’t isolate {monogram?initials:"a clear detail"} in this area. Adjust the frame or keep the wordmark on its own.</p>}
+        </>:<p role="status">We couldn’t isolate {initials} in this area. Adjust the frame or keep the wordmark on its own.</p>}
       </div>
     </div>}
     <div className={s.footer}>

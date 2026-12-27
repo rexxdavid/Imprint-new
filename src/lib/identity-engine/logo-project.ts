@@ -117,7 +117,7 @@ function styleEvidence(records:Records,resolved:ReturnType<typeof resolveLogoSou
       ...(influence?.art_direction??[])])};
 }
 
-export function projectLogoBrief(sessionId:string, records:Records, client=false):LogoProject {
+export function projectLogoBrief(sessionId:string, records:Records, client=false, forSymbol=false):LogoProject {
   const {owner,interview,naming,identity,logoApproved} = records;
   ensure(owner.id === sessionId && identity.schema === IDENTITY_SCHEMA_VERSION &&
     (!identity.context || identity.context.session_id === sessionId),unavailable,"project_unavailable",404);
@@ -183,7 +183,36 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   const sourceRevision = digestOf({version:"logo-project/v1",sessionId,source:source.fingerprint,
     consent:interview.consent_revision,interview:interview.revision,nameSource,
     approvedEvidence:round?.evidence,scope:round?.scope,brief,publicTopic,sources});
+  // Keep the normal project response and revision stable for existing archives.
+  // Only selected Ava evidence is eligible. Never forward raw turns, uploads or contact fields.
+  const symbolEvidence:string[]=[];
+  if(client && forSymbol){
+    const add=(label:string,...values:unknown[])=>{
+      const detail=excerpts(320,...values);
+      if(detail && !symbolEvidence.some(line=>line.endsWith(" — "+detail)))symbolEvidence.push(label+" — "+detail);
+    };
+    add("Founder story",ctx?.founder_story?.value);
+    add("Brand story",ctx?.narrative?.value);
+    add("Purpose",round?.scope.job,ctx?.positioning.value);
+    add("Values",...(ctx?.values.value??[]));
+    add("How people should feel",...(ctx?.emotional_objectives.value??[]));
+    add("Product and service",source.business);
+    add("Customer",source.audience,ctx?.audience.value);
+    add("Character",source.personality,...(ctx?.personality.value??[]));
+    add("Applications",...(ctx?.applications??[]));
+    add("Market",round?.scope.market,round?.scope.price);
+    add("Customer touchpoints",round?.scope.channels);
+    for(const line of round?.evidence??inputs.evidence){
+      const [label,kind,...parts]=line.split(" · ");
+      if(kind==="Direct" && safe(label))add(label,parts.join(" · "));
+    }
+    add("Positioning",source.positioning);
+    add("Creative opportunities",...(research?.whitespace_opportunities??[]),...(research?.differentiation_opportunities??[]));
+    add("Cross-industry principles",...(research?.cross_industry_references??[]).map(r=>r.principle_borrowed));
+    add("Creative boundaries",source.avoid);
+  }
   return {sessionId,sourceRevision,nameSource,brief,publicTopic,sources,
+    ...(client && forSymbol?{symbolEvidence}:{}),
     ...(client?{styleEvidence:styleEvidence(records,resolved)}:{})};
 }
 
@@ -195,14 +224,14 @@ export async function loadLogoProject(sessionId:string):Promise<LogoProject> {
 }
 
 const resume = "Open your saved interview to continue.";
-export async function loadClientLogoProject(token:string):Promise<LogoProject> {
+export async function loadClientLogoProject(token:string,forSymbol=false):Promise<LogoProject> {
   ensure(token,resume,"sign_in_required",401);
-  return readProject({tokenHash:sha256(token)});
+  return readProject({tokenHash:sha256(token)},forSymbol);
 }
 
 // The client path always resolves the credential in the locked owner query.
 // Neither a caller-supplied ID nor a second session cookie can select a project.
-async function readProject(access:{sessionId:string}|{tokenHash:string}):Promise<LogoProject> {
+async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbol=false):Promise<LogoProject> {
   const client="tokenHash" in access;
   try {
     return await transaction(async()=>{
@@ -230,7 +259,7 @@ async function readProject(access:{sessionId:string}|{tokenHash:string}):Promise
       if (!identity.research && identity.context?.research?.version) {
         identity.research = await store.getSnapshot<CreativeResearchDossier>("research",identity.context.research.version) ?? undefined;
       }
-      return projectLogoBrief(owner.id,{owner,interview,identity,...result},client);
+      return projectLogoBrief(owner.id,{owner,interview,identity,...result},client,forSymbol);
     });
   } catch (error) {
     if (error instanceof LogoError) throw error;

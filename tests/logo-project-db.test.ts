@@ -3,8 +3,8 @@ import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { handleIdentityApi } from "../src/lib/identity-engine/identity-api";
 import { handleClientLogo } from "../src/lib/identity-engine/logo-test-api";
-import { remainingLogoCents, unsettledLogoCents } from "../src/lib/identity-engine/logo-meter";
-import type { LogoBrief } from "../src/lib/identity-engine/logo-contract";
+import { remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "../src/lib/identity-engine/logo-meter";
+import type { LogoBrief, SymbolInput, SymbolStudy } from "../src/lib/identity-engine/logo-contract";
 import { ensureState, setGrant } from "../src/lib/ava-store";
 import { resetLocalDbForTests, sql, transaction } from "../src/lib/db";
 import { sha256 } from "../src/lib/http";
@@ -251,7 +251,88 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     assert.equal(changed.status,200,await changed.clone().text());
     assert.deepEqual(sent,["Dawn","Steam","Shift","SteamOpen the counter"]);
   }
-  const balance=967-3*(9+4*8);
+  const beforeSymbols=967-3*(9+4*8);
+  assert.equal(await remainingLogoCents(),beforeSymbols);
+
+  // A symbol gets its own review after wordmark selection. The owner sees the
+  // same Ava evidence and selected lettering that would go to the researcher.
+  const symbolBrief={
+    action:"symbolBrief",brief:{...updated.brief,secondary:"symbol"},
+    publicTopic:body.publicTopic,sourceRevision:updated.sourceRevision,
+    wordmark:{index:0,version:0,title:"Tapered cut",idea:"A narrow cut opens into a broad terminal.",
+      construction:"Taper the stroke at the end of each letter.",feedback:""},
+  };
+  const symbolStudy:SymbolStudy={
+    costUSD:0.067,explored:3,findings:["A shared kettle marks a break on the night shift."],
+    sources:[{title:"Shift breaks",url:"https://example.org/shifts"}],
+    directions:["Shift change","Shared kettle","Sachet tear"].map((title,i)=>({
+      title,source:1,anchors:["Night workers","Sachet seal"],story:"Explore "+title+" at the staff canteen.",
+      construction:"Turn the tapered terminal into an open counter.",distinction:"Use the rhythm of the break.",
+      art:{paths:["M10 10H90V90L"+(40+i*10)+" 74Z"]},
+    })),
+  };
+  const sentSymbols:{input:SymbolInput;focus:string}[]=[];
+  const meterChecks:number[]=[];
+  const symbolApi={...api,
+    meter:async(cents=0)=>{meterChecks.push(cents);return true;},
+    symbols:async(input:SymbolInput,focus:string)=>{
+      sentSymbols.push({input,focus});
+      return symbolStudy;
+    },
+  };
+  const symbolCall=(data:unknown,owner=session.token)=>handleClientLogo(request(owner,data),env,symbolApi);
+  const imageChecks=checks;
+  const previewReply=await symbolCall(symbolBrief);
+  assert.equal(previewReply.status,200,await previewReply.clone().text());
+  assert.match(previewReply.headers.get("cache-control")??"",/private, no-store/);
+  const preview=await previewReply.json();
+  assert.equal(preview.ready,true);
+  assert.ok(preview.preview);
+  assert.deepEqual(preview.input.wordmark,symbolBrief.wordmark);
+  assert.equal(preview.input.topic,body.publicTopic);
+  assert.match(preview.input.brief.meaning,/break between shifts/);
+  assert.match(JSON.stringify(preview.input),/Night workers/);
+  assert.match(JSON.stringify(preview.input),/Sachet seal/);
+  assert.ok(preview.input.facts.length>0);
+  assert.doesNotMatch(JSON.stringify(preview),/example\.invalid|sessionId|remainingCents|heldCents|Fictional Coffee/i);
+  assert.equal((await symbolCall({...symbolBrief,sessionId:otherId})).status,400);
+  assert.equal((await symbolCall({...symbolBrief,sourceRevision:initial.sourceRevision})).status,409);
+  assert.equal((await handleClientLogo(request(session.token,symbolBrief,"","cross-site"),env,symbolApi)).status,403);
+  const symbol={...symbolBrief,action:"symbol",preview:preview.preview,confirmed:true,requestId:randomUUID(),
+    focus:"Show the shared break between shifts."};
+  const paused={...env,IMPRINT_ENABLE_CLIENT_AI:"0"};
+  assert.equal((await (await handleClientLogo(request(session.token,symbolBrief),paused,symbolApi)).json()).ready,false);
+  assert.equal((await handleClientLogo(request(session.token,symbol),paused,symbolApi)).status,403);
+  assert.equal((await symbolCall({...symbol,confirmed:false})).status,403);
+  assert.equal((await symbolCall({...symbol,sourceRevision:initial.sourceRevision})).status,409);
+  assert.equal((await symbolCall({...symbol,wordmark:{...symbol.wordmark,version:1}})).status,409);
+  assert.equal((await symbolCall({...symbol,brief:{...symbol.brief,positioning:"A different story"}})).status,409);
+  assert.equal((await symbolCall(symbol,other.token)).status,409);
+  assert.deepEqual(sentSymbols,[]);
+  assert.deepEqual(meterChecks,[]);
+  assert.equal(await remainingLogoCents(),beforeSymbols);
+
+  const symbolReply=await symbolCall(symbol);
+  assert.equal(symbolReply.status,200,await symbolReply.clone().text());
+  assert.deepEqual(await symbolReply.json(),{study:symbolStudy});
+  assert.deepEqual(meterChecks,[16]);
+  assert.equal((await symbolCall(symbol)).status,409);
+  assert.deepEqual(sentSymbols,[{input:preview.input,focus:symbol.focus}]);
+  assert.equal(checks,imageChecks);
+  assert.equal(studies,1);
+  const balance=beforeSymbols-7;
+  assert.equal(await remainingLogoCents(),balance);
+  assert.equal(await unsettledLogoCents(),0);
+
+  // Leave 15 cents in the shared trial. A new symbol must reserve the full
+  // 16 cents even when the previous receipt was smaller.
+  const held=await reserveLogoCall({requestId:randomUUID(),run:randomUUID(),action:"research",cents:balance-15});
+  const another={...symbol,requestId:randomUUID()};
+  assert.equal((await (await symbolCall(symbolBrief)).json()).ready,false);
+  assert.equal((await symbolCall(another)).status,402);
+  assert.equal(sentSymbols.length,1);
+  assert.equal(await remainingLogoCents(),15);
+  await settleLogoCall(held,0);
   assert.equal(await remainingLogoCents(),balance);
   const refine={...draw,action:"refine",feedback:"Move the cut",requestId:randomUUID()};
   const revoked=await handleClientLogo(request(session.token,refine),env,{
@@ -261,6 +342,9 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   await assert.rejects(loadLogoProject(id),rejected("consent_required"));
   assert.equal((await call(undefined,unlock)).status,403);
   assert.equal((await call(refine)).status,403);
+  assert.equal((await symbolCall(symbolBrief)).status,403);
+  assert.equal((await symbolCall(another)).status,403);
+  assert.equal(sentSymbols.length,1);
   assert.equal(await remainingLogoCents(),balance);
   assert.equal(await unsettledLogoCents(),0);
   assert.equal(draws.length,3);

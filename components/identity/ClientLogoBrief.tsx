@@ -16,10 +16,10 @@ type Props={
   saved:{id:string;name:string;updated:string}[]; restore:(id:string)=>void; warning:string; reload?:()=>void;
 };
 const options=[
-  ["none","Logo only","Your brand name"],
+  ["none","Logo only","Just the name"],
   ["monogram","Monogram","Logo + initials"],
   ["symbol","Symbol","Logo + icon"],
-  ["surprise","Surprise me","Let the idea lead"],
+  ["surprise","Surprise me","Explore the story"],
 ] as const;
 
 export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,confirm,canStart,busy,start,progress,
@@ -37,11 +37,13 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
   };
   return <LogoIntro>
     <h1>A logo for <strong>{brief.name}</strong></h1>
-    <p>Three sketches, each with its own story. Choose the idea you want to take further.</p>
+    <p>Compare three designs and see the sketch and story behind each one.</p>
     {saved.length>0&&<details className={s.saved} open>
       <summary>Your saved sketches ({saved.length})</summary>
       {saved.map(item=><button key={item.id} type="button" data-testid="paid-open-case" disabled={busy} onClick={()=>restore(item.id)}>
-        {item.name} · {new Date(item.updated).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})} ↗
+        <span>{item.name}</span>
+        <time dateTime={item.updated}>{new Date(item.updated).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}</time>
+        <NextArrow/>
       </button>)}
     </details>}
 
@@ -80,7 +82,8 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
           <input required maxLength={24} data-testid="paid-initials" value={brief.initials??""}
             onChange={e=>update({initials:e.target.value.normalize("NFC")})}/>
         </label>}
-        {brief.secondary&&brief.secondary!=="none"&&<p className={s.hint}>Choose from three wordmarks first. We’ll develop a separate, downloadable {brief.secondary==="monogram"?"monogram":"icon"} from the lettering you choose.</p>}
+        {brief.secondary==="monogram"?<p className={s.hint}>Choose from three wordmarks first. We’ll build a downloadable monogram from your chosen initials.</p>
+          :brief.secondary&&brief.secondary!=="none"&&<p className={s.hint}>Choose from three wordmarks first. You can then start separate research for a downloadable icon based on your brand story, audience and customer experience.</p>}
         {ready?<><label className={s.consent}>
           <input data-testid="paid-consent" type="checkbox" required checked={consent} disabled={!canStart} onChange={e=>confirm(e.target.checked)}/>
           <span>I’ve reviewed the brief. I agree to share it with OpenAI via OpenRouter for research, public search terms with Exa and drawing instructions with OpenAI.</span>
