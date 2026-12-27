@@ -139,7 +139,7 @@ function FoldStudy() {
 }
 
 const reviewPrompts=[
-  ["Feels generic","Use a distinctive detail from this business or its customer experience. Make it visible in the chosen form at small sizes with the notes covered."],
+  ["Feels generic","Use a specific detail that sets this business or its customer experience apart. Make it visible in the chosen form at small sizes with the notes covered."],
   ["Missing process","Draw the source, trace the exact edge or movement, then show where it appears in the finished logo. Keep the direction and count consistent. Explain each change in ordinary words."],
   ["Unclear lettering or notes","Preserve the construction. Correct spelling and accents, enlarge the handwriting and point each note at the exact feature it explains."],
 ] as const;
