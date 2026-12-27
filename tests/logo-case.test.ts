@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import {logoColourOptions} from "../src/lib/identity-engine/logo-colour";
 import { capture, casePackage, corePackage, initialCase, markVersions, sameChoice, tileSvg,
-  type CaseRecord, type Link, type Study, type TypePreference, type PalettePreference, type ReviewPreference } from "../src/lib/identity-engine/logo-case";
+  currentProduction, type ProductionProof, type CaseRecord, type Link, type Study, type TypePreference, type PalettePreference, type ReviewPreference } from "../src/lib/identity-engine/logo-case";
 import { markSvg } from "../src/lib/identity-engine/mark-art";
 
 const at="2026-12-25T12:00:00.000Z";
@@ -120,18 +120,22 @@ const palette:PalettePreference={logo:choice,typeAt:at,at:"2026-12-25T12:02:00.0
     {role:"Text",name:"Ink",hex:"#000000",proportion:25},
     {role:"Accent",name:"Thread",hex:"#aB2211",proportion:5}]};
 const logoColour={...logoColourOptions(palette)[1],at:"2026-12-25T12:02:30.000Z",logo:choice,paletteAt:palette.at};
-const review:ReviewPreference={logo:choice,typeAt:at,logoColourAt:logoColour.at,paletteAt:palette.at,at:"2026-12-25T12:03:00.000Z"};
+const production:ProductionProof={engine:"logo-production/1",logo:choice,typeAt:at,paletteAt:palette.at,colourAt:logoColour.at,
+  digest:sha("selected"),checkedAt:logoColour.at,delivery:"locked",smallWarning:false,iconFrom:"logo",fileCount:44,
+  comparisons:[{id:"logo",score:.98}]};
+const review:ReviewPreference={productionDigest:production.digest,logo:choice,typeAt:at,logoColourAt:logoColour.at,paletteAt:palette.at,at:"2026-12-25T12:03:00.000Z"};
 function studyReview(){
   const {selected}=fixture();
   const paired=capture({...selected,clientStudy:true},{typography:{...typePick,bodyWeight:500,
     optics:{sampled:true,aspect:2.3,ink:0.21,roundness:0.3}}},"Type");
   const swatches=capture(paired,{palette},"Colour");
   const coloured=capture(swatches,{logoColour},"Logo colour");
-  return {paired,coloured,reviewed:capture(coloured,{review},"Reviewed")};
+  const checked=capture(coloured,{production},"Preview checked");
+  return {paired,coloured,checked,reviewed:capture(checked,{review},"Reviewed")};
 }
 
 test("a palette belongs to one pairing and the review pins the precise logo treatment",async()=>{
-  const {paired,coloured,reviewed}=studyReview();
+  const {paired,checked,reviewed}=studyReview();
   assert.throws(()=>capture(fixture().selected,{palette},"Missing typography"),/type pairing/);
   for(const mismatch of [{logo:{...choice,version:0}},{typeAt:"older"}]){
     assert.throws(()=>capture(paired,{palette:{...palette,...mismatch}},"Wrong pair"),/type pairing/);
@@ -139,7 +143,7 @@ test("a palette belongs to one pairing and the review pins the precise logo trea
   }
   assert.throws(()=>capture(paired,{review},"No palette"),/together/);
   for(const mismatch of [{logo:{...choice,version:0}},{typeAt:"older"},{paletteAt:"older"}]){
-    assert.throws(()=>capture(coloured,{review:{...review,...mismatch}},"Wrong review"),/together/);
+    assert.throws(()=>capture(checked,{review:{...review,...mismatch}},"Wrong review"),/together/);
     await assert.rejects(casePackage({...reviewed,review:{...review,...mismatch}}),/together/);
   }
   const next=capture(reviewed,{core:undefined},"Unrelated update");
@@ -149,6 +153,7 @@ test("a palette belongs to one pairing and the review pins the precise logo trea
   for(const patch of [{choice:{...choice,version:0}},{choice:null},{typography:undefined},
     {typography:{...typePick,display:"Fraunces"}},{palette:undefined},{palette:{...palette,id:"other"}}]){
     const changed=capture(reviewed,patch,"Changed selection");
+    assert.equal(changed.production,undefined);
     assert.equal(changed.review,undefined);
     if(!patch.palette)assert.equal(changed.palette,undefined);
     assert.deepEqual(changed.events.at(-2)?.review,review);
@@ -158,6 +163,8 @@ test("a palette belongs to one pairing and the review pins the precise logo trea
   const files=await unpack(reviewed);
   const archive=JSON.parse(files.get("process.json")!.toString());
   assert.deepEqual(archive.review,review);
+  assert.deepEqual(archive.production,production);
+  assert.ok(![...files.keys()].some(p=>/production\/|favicon|delivery\/|\.eps$/.test(p)));
   assert.deepEqual(archive.palette,palette);
   assert.deepEqual(archive.logoColour,logoColour);
   assert.equal(archive.typography.optics.aspect,2.3);
@@ -178,7 +185,7 @@ test("approval requires a current logo colour, and earlier work remains exportab
   assert.equal(other.review,undefined);
   assert.deepEqual(other.events.at(-2)?.logoColour,logoColour);
   assert.equal(capture(reviewed,{palette},"Replaced palette").logoColour,undefined);
-  const legacy={...fresh,review:{...review,logoColourAt:undefined}};
+  const legacy={...fresh,review:{...review,logoColourAt:undefined,productionDigest:undefined}};
   assert.ok((await unpack(legacy)).has("process.json"));
   assert.equal(capture(legacy,{logoColour},"Apply").review,undefined);
 });
@@ -348,7 +355,14 @@ test("a client trace is tied to its actual artwork version and changing a mark i
   const paired=capture(linked,{typography:typePick},"Choose type");
   const treated=capture(capture(paired,{palette},"Choose colours"),
     {logoColour:{...logoColour,markAt:link.at,mark:link.mark}},"Apply");
-  const reviewed=capture(treated,{review},"Review");
+  const linkedProof:ProductionProof={...production,markAt:link.at,mark:link.mark,iconFrom:"mark",
+    comparisons:[...production.comparisons,{id:"mark",score:.97}]};
+  assert.throws(()=>capture(treated,{production},"Unlinked"),/production preview/);
+  const checked=capture(treated,{production:linkedProof},"Check mark");
+  const reviewed=capture(checked,{review},"Review");
+  assert.equal(capture(reviewed,{core:undefined},"Release mark").production,undefined);
+  const marks={1:[{...original,trace,art:{paths:["M0 0H90V90H0Z"]}}]};
+  assert.equal(capture(reviewed,{marks},"Changed drawing").production,undefined);
   assert.equal(capture(reviewed,{core:undefined},"Release mark").logoColour,undefined);
   assert.equal(capture(reviewed,{core:undefined},"Release mark").review,undefined);
 });
@@ -399,4 +413,27 @@ test("icon exports retain the source pixels, version, separate reviewed trace an
   assert.ok(!files.get("process.json")!.includes("data:image/"));
   const damaged={...linked,marks:{1:[{...mark,component:{...component,png:image("changed")}}]}};
   await assert.rejects(corePackage(damaged),/saved crop/);
+});
+
+test("only a current checked production proof permits confirmation and history remains available",async()=>{
+  const {coloured,checked,reviewed}=studyReview();
+  assert.equal(currentProduction(checked),production);
+  assert.throws(()=>capture(coloured,{review},"Skipped"),/together/);
+  assert.throws(()=>capture(checked,{review:{...review,productionDigest:sha("wrong")}},"Changed"),/together/);
+  for(const patch of [{colourAt:"wrong"},{paletteAt:"old"},{typeAt:"stale"},{digest:""},{fileCount:0},
+    {comparisons:[]},{comparisons:[{id:"logo",score:.8}]},{comparisons:[{id:"mark",score:.99}]}]){
+    assert.throws(()=>capture(coloured,{production:{...production,...patch}},"Invalid proof"),/production preview/);
+  }
+  const book={...reviewed.book,1:[...reviewed.book[1]]};
+  book[1][1]=sketch("different ink");
+  const replacement=capture(reviewed,{book},"Replaced source");
+  assert.equal(replacement.production,undefined);
+  assert.equal(replacement.review,undefined);
+  assert.deepEqual(replacement.events.at(-2)?.production,production);
+  assert.equal(capture(reviewed,{logoColour},"Reapply").production,undefined);
+  assert.equal(capture(reviewed,{production},"Recheck").review,undefined);
+  await assert.rejects(casePackage({...reviewed,production:{...production,digest:"bad"}}),/production preview/);
+  const old={...coloured,review:{...review,productionDigest:undefined}};
+  await unpack(old);
+  assert.throws(()=>capture(old,{review:old.review},"Confirm again"),/together/);
 });

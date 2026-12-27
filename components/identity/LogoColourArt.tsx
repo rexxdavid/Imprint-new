@@ -43,7 +43,7 @@ async function prepare(sketch:Sketch):Promise<Mask>{
   return {canvas,box};
 }
 
-async function paint(record:CaseRecord,choice:Choice,ink:string,part:Part,maxSize=2048){
+export async function colourCanvas(record:CaseRecord,choice:Choice,ink:string,part:Part,maxSize=2048){
   if(!/^#[0-9a-f]{6}$/i.test(ink)||!Number.isInteger(maxSize)||maxSize<1||maxSize>2048||
     !sameChoice(record.choice,choice))throw Error("invalid_colour_selection");
   const sketch=record.book[choice.index]?.[choice.version];
@@ -78,7 +78,7 @@ async function paint(record:CaseRecord,choice:Choice,ink:string,part:Part,maxSiz
 }
 
 export async function logoColourPng(record:CaseRecord,choice:Choice,ink:string,part:Part="logo"):Promise<Blob>{
-  const image=await paint(record,choice,ink,part);
+  const image=await colourCanvas(record,choice,ink,part);
   return new Promise<Blob>((resolve,reject)=>image.toBlob(blob=>blob?resolve(blob):reject(Error("colour_export_failed")),"image/png"));
 }
 
@@ -98,7 +98,7 @@ export function LogoColourArt({record,choice,ink,part="logo",className,maxSize,o
     const target=ref.current!;
     target.width=0;
     setFailed(false);
-    void paint(record,choice,ink,part,maxSize).then(image=>{
+    void colourCanvas(record,choice,ink,part,maxSize).then(image=>{
       if(!active)return;
       target.width=image.width;target.height=image.height;
       const ctx=target.getContext("2d");

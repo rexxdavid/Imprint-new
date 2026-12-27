@@ -123,8 +123,8 @@ export default function ClientLogoColour({record,choice,saving,failure,onSelect,
         </div>
         {proof?<button type="button" className={ui.next} disabled={busy}
           onClick={()=>show(chosen.id)}>Back to palette colours</button>:
-          applied?<button type="button" className={ui.next} data-testid="continue-review" disabled={!canAdvance}
-            onClick={onContinue}>Review your identity <NextArrow/></button>:
+          applied?<button type="button" className={ui.next} data-testid="continue-production" disabled={!canAdvance}
+            onClick={onContinue}>Preview logo files <NextArrow/></button>:
             <button type="button" className={ui.next} data-testid="apply-logo-colour" disabled={busy||!rendered}
               onClick={()=>onSelect(chosen)}>Use these colours <NextArrow/></button>}
       </div>
