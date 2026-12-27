@@ -3,16 +3,38 @@
 import { useId, useState, type ReactNode } from "react";
 import { ImprintMark } from "../ImprintMark";
 import s from "./client-logo.module.css";
+import nav from "./logo-header.module.css";
 
-export function LogoHeader({back,disabled=false,toLogos=false,destination}:{
-  back?:()=>void;disabled?:boolean;toLogos?:boolean;destination?:"type"|"palette"
-}){
+type Step="logos"|"mark"|"type"|"colour"|"review";
+type HeaderProps={
+  back?:()=>void;disabled?:boolean;toLogos?:boolean;destination?:"type"|"palette";
+  stage?:Step;includeMark?:boolean;onLogos?:()=>void;onMark?:()=>void;
+  onType?:()=>void;onColour?:()=>void;onReview?:()=>void;
+};
+
+export function LogoHeader({back,disabled=false,toLogos=false,destination,stage,
+  onLogos,onMark,onType,onColour,onReview,includeMark=!!onMark}:HeaderProps){
   const testId=destination==="palette"?"review-back":destination==="type"?"palette-back":toLogos?"type-back":undefined;
   const label=destination==="palette"?"Back to colour":destination==="type"?"Back to typography":toLogos?"Back to logos":"Back";
-  return <div className={s.head}>
+  const steps:[Step,string,(()=>void)|undefined][]=[
+    ["logos","Wordmark",onLogos],["mark","Mark",onMark],["type","Typography",onType],
+    ["colour","Colour",onColour],["review","Review",onReview],
+  ];
+  return <div className={nav.head}>
     <div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>
-    {back?<button type="button" onClick={back} disabled={disabled} data-testid={testId}>{label} <span aria-hidden="true">↖</span></button>:
-      <a href="/" aria-disabled={disabled} onClick={e=>{if(disabled)e.preventDefault()}}>Brand discovery <span aria-hidden="true">↗</span></a>}
+    {stage&&<nav className={nav.steps} aria-label="Identity system">
+      {steps.map(([key,title,visit])=>{
+        if(key==="mark"&&!includeMark&&stage!=="mark")return null;
+        const current=key===stage;
+        return <button type="button" key={key} data-testid={"identity-nav-"+key}
+          aria-current={current?"step":undefined} disabled={disabled||!visit||current} onClick={visit}>{title}</button>;
+      })}
+    </nav>}
+    {back?<button className={nav.exit} type="button" onClick={back} disabled={disabled} data-testid={testId}>
+      <span aria-hidden="true">←</span> {label}
+    </button>:<a className={nav.exit} href="/" aria-disabled={disabled} onClick={e=>{if(disabled)e.preventDefault()}}>
+      Brand discovery <span aria-hidden="true">↗</span>
+    </a>}
   </div>;
 }
 

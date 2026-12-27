@@ -1,4 +1,4 @@
-import type { LogoBrief, LogoProject, SketchConcept, SecondaryMark } from "./logo-contract";
+import type { LogoBrief, LogoProject, SketchConcept, SecondaryMark, SymbolInput, SymbolStudy } from "./logo-contract";
 import type { PaletteStudy } from "./palette-study";
 import { markSvg, markPng, markPdf, parseMarkArt } from "./mark-art";
 import type {LogoCrop} from "./logo-crop";
@@ -27,7 +27,7 @@ export type SketchBook = Record<number,Sketch[]>;
 export type TraceSource = {
   logo:Choice; crop:LogoCrop; boxes:LogoCrop[]; mode:"outline"|"openings"; adjusted:boolean;
 };
-export type MarkVersion = SecondaryMark & {ink:string; reason:string; at:string; trace?:TraceSource};
+export type MarkVersion = SecondaryMark & {ink:string; reason:string; at:string; trace?:TraceSource; origin?:{logo:Choice;study:number;direction:number}};
 export type Link = Choice & {mark:number; at:string; rules:string; repeat?:boolean};
 export type Evidence = {
   kind:"artwork"|"application"; name:string; at:string; details:string;
@@ -39,10 +39,11 @@ export type CaseRecord = Preferences & {
   clientStudy?:true;
   brief:LogoBrief; publicTopic:string; study?:Study; message?:string;
   choice:Choice|null; book:SketchBook; marks:Record<number,MarkVersion[]>;
+  symbolStudies?:(SymbolStudy & {at:string;input:SymbolInput;focus:string;logo:Choice})[];
   core?:Link; evidence:Evidence[];
   events:(Preferences & {at:string;action:string;detail:string;choice:Choice|null;core?:Link})[];
 };
-export type Change = (patch:Partial<Pick<CaseRecord,"book"|"choice"|"marks"|"study"|"message"|"core"|"evidence">> & Preferences,
+export type Change = (patch:Partial<Pick<CaseRecord,"book"|"choice"|"marks"|"symbolStudies"|"study"|"message"|"core"|"evidence">> & Preferences,
   action:string, detail?:string)=>Promise<boolean>;
 
 export function initialCase(brief:LogoBrief,publicTopic:string,project?:Omit<LogoProject,"sessionId">):CaseRecord {
@@ -73,7 +74,14 @@ export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:st
   }
   if (next.core && !next.marks[next.core.index]?.[next.core.mark]) throw Error("Missing mark artwork.");
   if(next.core){
-    const parent=next.marks[next.core.index][next.core.mark].trace?.logo;
+    const selected=next.marks[next.core.index][next.core.mark];
+    const parent=selected.origin?.logo??selected.trace?.logo;
+    if(selected.origin){
+      const study=next.symbolStudies?.[selected.origin.study];
+      if(!study || !sameChoice(study.logo,next.core) ||
+        JSON.stringify(study.directions[selected.origin.direction]?.art.paths)!==JSON.stringify(selected.art.paths))
+        throw Error("Choose an original symbol for this wordmark.");
+    }
     if(parent&&!sameChoice(parent,next.core))throw Error("This mark belongs to another sketch version.");
   }
   const rules=current.source?.styleEvidence;
@@ -174,6 +182,14 @@ export async function casePackage(record:CaseRecord) {
       "Suggested public keywords — "+record.source.publicTopic]:[]),
     "Brief",...Object.entries(record.brief).filter(([,v])=>v).map(([k,v])=>k+" — "+v),
     "Public keywords — "+record.publicTopic,"Findings",...(record.study?.findings??[])];
+  for(const [n,study] of (record.symbolStudies??[]).entries()){
+    narrative.push("","Symbol research "+(n+1)+" · "+label(study.logo),study.focus,...study.input.facts,...study.findings,
+      ...study.sources.map((source,i)=>"["+(i+1)+"] "+source.title+" · "+source.url));
+    for(const [i,idea] of study.directions.entries()){
+      narrative.push(idea.title,...idea.anchors,idea.story,idea.construction,idea.distinction,"Source "+idea.source);
+      files.push({name:"symbols/study-"+(n+1)+"/direction-"+(i+1)+".svg",data:markSvg(idea.art,"#151612")});
+    }
+  }
   const book:Record<number,object[]>={};
   for(const [i,d] of (record.study?.directions??[]).entries()) {
     narrative.push("",(i+1)+" / "+d.title,d.idea,d.rationale,d.construction,
@@ -191,7 +207,8 @@ export async function casePackage(record:CaseRecord) {
         if(record.core?.index===i && record.core.version===v)versions.add(record.core.mark);
         for(const revision of versions){
           const trace=history[revision].trace;
-          if(trace&&!sameChoice(trace.logo,{index:i,version:v}))continue;
+          const parent=history[revision].origin?.logo??trace?.logo;
+          if(parent&&!sameChoice(parent,{index:i,version:v}))continue;
           const file="proofs/logo-"+(i+1)+"-v"+(v+1)+"-mark-"+(revision+1)+".png";
           try{
             const png=new Uint8Array(await (await renderProof(image,history[revision],trace?.crop??rest.crop??null)).arrayBuffer());

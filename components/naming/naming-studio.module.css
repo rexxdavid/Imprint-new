@@ -281,7 +281,6 @@
 }
 .brief :where(input,textarea,button,summary,select){scroll-margin-block-start:105px}
 .mast{padding-top:8px}
-.mast .over{font-weight:550;letter-spacing:.15em}
 .brief .mast h1{font-size:clamp(48px,4.6vw,68px);font-weight:580;line-height:1.04;letter-spacing:-.066em;margin:20px 0;max-width:13ch;text-wrap:balance}
 .mast h1 span{display:block}
 .brief .mast p{max-width:38ch;font-size:clamp(16px,1.24vw,18px);letter-spacing:-.014em;color:var(--muted)}
@@ -291,15 +290,16 @@
   .mast{position:sticky;top:calc(var(--nav-row) + var(--nav-top) + 30px)}
 }
 .sheet{min-width:0}
-.modes{display:inline-flex;gap:4px;max-width:100%;padding:4px;border-radius:100px;background:var(--wash)}
-.studio .modes button{border-radius:100px;font-weight:550;padding:10px 21px;min-height:41px;line-height:1.22;color:var(--muted)}
-.studio .modes button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.modes{display:flex;gap:20px;max-width:100%;border-bottom:1px solid var(--line)}
+.studio .modes button{border-radius:0;font-weight:550;padding:10px 0;min-height:46px;line-height:1.22;color:var(--muted);border-bottom:3px solid transparent;margin-bottom:-1px}
+.studio .modes button[aria-pressed=true]{border-color:var(--ink);color:var(--ink)}
 .brief .modeHint,.brief .fillNotice p{font-size:14px;line-height:1.5;letter-spacing:-.012em;margin-top:9px;color:var(--muted)}
 .briefHeading,.fillNotice,.evidenceHeading{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .briefHeading{margin-top:34px}
 .sheet>.briefHeading:first-child{margin-top:0}
 .sheet h2,.sheet .permission h2{font-size:clamp(25px,2.2vw,33px);letter-spacing:-.045em;line-height:1.1;font-weight:570}
-.studio .brief .lime,.studio .brief .primary{background:var(--lime);color:var(--ink);border:none;font-weight:620}
+.studio .brief .primary{background:var(--lime);color:var(--ink);border:none;font-weight:620}
+.studio .briefHeading .pill.lime{background:transparent;color:var(--ink);border:none;padding:8px 0;text-decoration:underline;text-underline-offset:4px;font-size:14px}
 .briefHeading button,.fillNotice button,.evidenceHeading button{flex:none}
 .brief .fillNotice{margin-top:12px;padding-inline:14px;border-radius:10px;background:#eff7d2}
 .brief .fillNotice p{color:var(--ink);margin-block:8px}
@@ -315,7 +315,7 @@
 .brief .field,.brief .direction legend{font-size:14px;letter-spacing:-.014em;font-weight:560;line-height:1.35;align-content:end}
 .brief .field .row{gap:5px 10px;flex-wrap:wrap;align-items:baseline}
 .brief .field input,.brief .field textarea,.brief .field select{
-  background:#fff;border-color:#d8d9d0;min-height:48px;padding:12px 14px;border-radius:12px;
+  background:#fff;border-color:#d8d9d0;min-height:48px;padding:12px 14px;border-radius:8px;
   font-weight:420;font-size:16px;letter-spacing:-.012em;line-height:1.4;max-width:100%;
 }
 .brief .field input::placeholder,.brief .field textarea::placeholder{color:#7a7d72}
@@ -337,7 +337,7 @@
 .studio .brief .permission .primary{padding:16px 25px;margin-top:21px;font-size:16px;gap:25px;min-height:56px}
 .studio .brief .primary:disabled{background:var(--wash);color:var(--muted);opacity:1}
 @media(hover:hover){
-  .studio .brief .lime:hover:enabled,.studio .brief .primary:hover:enabled{background:#cfea53}
+  .studio .brief .lime:hover:enabled{background:transparent;color:var(--muted)}
   .studio .brief .link:hover:enabled,.studio .modes button[aria-pressed=false]:hover:enabled{text-decoration:underline;text-underline-offset:4px;background:transparent;color:var(--ink)}
 }
 @media(max-width:1049px){
@@ -345,12 +345,11 @@
   .brief{display:block;padding-top:clamp(28px,5svh,54px)}
   .mast{display:grid;grid-template-columns:minmax(0,1fr) 30%;align-items:center;gap:0 5%;padding:0 0 32px}
   .brief .mast h1{font-size:clamp(41px,6.6vw,60px);line-height:1.025;letter-spacing:-.052em;margin:14px 0 17px;max-width:16ch}
-  .typeStudy{grid-column:2;grid-row:1/4;width:100%;margin:0}
+  .typeStudy{grid-column:2;grid-row:1/3;width:100%;margin:0}
   .brief .mast p{max-width:45ch;line-height:1.45}
   .sheet{border-top:1px solid var(--line);padding-top:25px}
   .briefHeading{margin-top:27px}
-  .modes{display:flex;width:100%}
-  .studio .modes button{flex:1;min-height:44px;padding:10px 8px}
+  .studio .modes button{flex:1;min-height:44px;padding:10px 0}
   .brief .modeHint{font-size:14px}
   .brief .evidence{margin-top:20px}
 }
@@ -359,24 +358,73 @@
   .studio[data-standalone] .briefWrap{width:min(89%,490px)}
   .brief{padding-top:27px}
   .mast{grid-template-columns:minmax(0,1fr) 32%;gap:0 3%;padding-bottom:23px}
-  .mast .over{grid-column:1/-1;font-size:10px;letter-spacing:.12em}
   .brief .mast h1{font-size:clamp(32px,9.4vw,48px);max-width:none;margin:13px 0 17px}
   .mast h1 span{display:inline}
   .brief .mast p{grid-column:1/-1;font-size:15px;line-height:1.47}
-  .typeStudy{grid-row:2;align-self:center}
+  .typeStudy{grid-row:1;align-self:center}
   .sheet{padding-top:19px}
   .brief .modeHint{font-size:13px;text-wrap:pretty}
   .studio .modes button{font-size:14px}
   .briefHeading{margin-top:24px;gap:8px}
-  .studio .briefHeading .pill{padding:10px 14px;font-size:13px}
   .brief .sheet .briefHeading h2{font-size:clamp(20px,5.4vw,25px);letter-spacing:-.037em}
   .brief .fields{grid-template-columns:minmax(0,1fr);gap:19px}
   .studio .brief .permission .primary{width:100%}
 }
 @media(max-width:370px){
-  .studio .briefHeading .pill{font-size:12px;padding:9px 10px;gap:5px}
-  .studio .briefHeading .pill svg{width:14px}
   .studio .evidenceHeading button{font-size:12px}
   .brief .evidenceHeading h3{font-size:15px;gap:3px 6px}
 }
 @media(prefers-reduced-motion:reduce){.brief .typeStudy{animation:none}}
+
+
+/* The consultant review shares this component. Keep its controls and palette intact. */
+.studio[data-client] {
+  --ink: var(--imprint-ink);
+  --paper: var(--imprint-paper);
+  --muted: var(--imprint-muted);
+  --line: var(--imprint-line);
+  --lime: var(--imprint-lime);
+  font-family: var(--imprint-ui);
+}
+.studio[data-client] .brief { --ink: var(--imprint-ink); --lime: var(--imprint-lime); }
+.studio[data-client] .nav { border-color: var(--line); }
+.studio[data-client] .primary:enabled { border: none; border-radius: 99px; background: var(--lime); color: var(--ink); }
+.studio[data-client] .primary:enabled:hover { background: #cfea60; }
+.studio[data-client] :is(.over, .context h2) { text-transform: none; letter-spacing: -.01em; font-weight: 580; font-size: 14px; }
+.studio[data-client] .toolrow { gap: 12px 24px; padding-block: 10px; }
+.studio[data-client] .tools:first-child { gap: 8px 22px; }
+.studio[data-client] .tools .pill, .studio[data-client] nav.cluster .pill {
+  min-height: 44px;
+  padding: 8px 0;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 550;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.studio[data-client] .tools .pill[aria-pressed=true],
+.studio[data-client] nav.cluster .pill[aria-pressed=true],
+.studio[data-client] .tools .pill:enabled:hover,
+.studio[data-client] nav.cluster .pill:enabled:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+.studio[data-client] .reveal { grid-template-columns: minmax(0, 1fr) auto; }
+.studio[data-client] .reveal:hover { background: #292b1906; }
+.studio[data-client] .reveal .title > span:empty { display: none; }
+.studio[data-client] .tag { background: transparent; padding: 0 8px 0 0; color: var(--muted); font-size: 14px; }
+.studio[data-client] :is(.word, .sentence blockquote, .context blockquote) { font-family: var(--imprint-display); }
+.studio[data-client] .inside { padding-inline: 0; }
+.studio[data-client] .sentence { padding: 22px 0 8px; background: transparent; border-top: 1px solid var(--line); border-radius: 0; }
+.studio[data-client] .foot { width: 100%; line-height: 1.8; }
+@media (max-width: 650px) {
+  .studio[data-client] .tools { width: 100%; }
+  .studio[data-client] .tools:first-child { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 2px 16px; }
+  .studio[data-client] .tools:first-child .pill { justify-content: start; text-align: left; }
+  .studio[data-client] .tools:last-child { justify-content: space-between; border-top: 1px solid var(--line); padding-top: 8px; }
+  .studio[data-client] .tools .pill { font-size: 14px; }
+}

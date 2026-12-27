@@ -40,7 +40,7 @@ export async function remainingLogoCents() {
   return Math.max(0,LOGO_TEST_CENTS-await spentCents());
 }
 
-export async function reserveLogoCall(input:{requestId:string; cents:number; run:string; action:"research"|"draw"|"refine"; index?:number}) {
+export async function reserveLogoCall(input:{requestId:string; cents:number; run:string; action:"research"|"symbol"|"draw"|"refine"; index?:number}) {
   const {requestId,cents,run,action,index} = input;
   ensure(Number.isSafeInteger(cents) && cents>0 && cents<=LOGO_TEST_CENTS,"Invalid cost.");
   const key = hold+sha256(requestId);

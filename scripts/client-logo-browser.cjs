@@ -86,7 +86,8 @@ async function exercise(browser,width){
     assert.equal(await page.getByTestId(id).count(),0);
   };
   const find=id=>page.getByTestId("paid-"+id);
-  const calls=[],unexpected=[],errors=[];
+  const calls=[],symbolCalls=[],unexpected=[],errors=[];
+  let unveilSymbols;const symbolPending=new Promise(resolve=>{unveilSymbols=resolve;});
   let finishResearch;
   const held=new Promise(resolve=>{finishResearch=resolve});
   const checkHeader=async (tab,header)=>{
@@ -120,6 +121,29 @@ async function exercise(browser,width){
       }
       if(signedIn&&req.url()===api&&req.method()==="POST"){
         const request=req.postDataJSON();
+        if(request.action==="symbolBrief"){
+          assert.equal(request.confirmed,undefined);
+          assert.equal(request.wordmark.title,"Drawn taut");
+          assert.equal(request.sourceRevision,project.sourceRevision);
+          const input={brief:request.brief,wordmark:request.wordmark,topic:request.publicTopic,
+            facts:[project.brief.positioning,project.brief.audience]};
+          return route.fulfill({json:{input,ready:true,preview:"mock-preview"}});
+        }
+        if(request.action==="symbol"){
+          symbolCalls.push(request);
+          assert.equal(request.confirmed,true);
+          assert.equal(request.preview,"mock-preview");
+          assert.equal(request.wordmark.index,1);
+          assert.equal(request.wordmark.version,0);
+          await symbolPending;
+          const directions=["Sewn together","Tension","The hinge"].map((title,i)=>({
+            title,source:1,anchors:[project.brief.positioning,project.brief.audience],
+            construction:"Tie both edges at the narrowest point.",distinction:"Check the gap at small sizes.",
+            story:"The stitch pulls two halves of the edition together.",
+            art:{paths:[["M12 12L88 45V55L12 88Z","M12 12L50 39L88 12V88L50 61L12 88Z","M12 12H88V45H12ZM20 55H80V88H20Z"][i]]}
+          }));
+          return route.fulfill({json:{study:{...study,directions}}});
+        }
         calls.push(request);
         if(request.action==="research"){
           await held;
@@ -236,7 +260,7 @@ async function exercise(browser,width){
     assert.equal(await page.getByText(/Choose from three wordmarks first\..*downloadable icon/).count(),1);
     await page.getByTestId("client-mark-monogram").click();
     assert.equal(await find("initials").inputValue(),"FP");
-    const companion=width===828?"monogram":width===1360?"symbol":"none";
+    const companion=width===828?"monogram":(width===1360||width===390)?"symbol":"none";
     await page.getByTestId("client-mark-"+companion).click();
     const placement="An imprint on the title page";
     await use.fill(placement);
@@ -287,12 +311,18 @@ async function exercise(browser,width){
     await setMotion();
     // Every encrypted save needs its own unlock before the IndexedDB write.
     // A click alone must not send the client to the next stage.
+    const beforePreview=unlocks;
+    await find("choose").nth(1).click();
+    assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
+    assert.equal(await transition.count(),0);
+    assert.equal(unlocks,beforePreview);
+    await capture("wordmarks");
     let releaseSave;
     holdSave=new Promise(resolve=>{releaseSave=resolve});
     try{
       await Promise.all([
         page.waitForRequest(r=>r.method()==="GET"&&r.url()===api+"?archive=unlock"),
-        find("choose").nth(1).click(),
+        page.getByTestId("use-wordmark").click(),
       ]);
       assert.equal(await transition.count(),0);
       assert.equal(await typography.count(),0);
@@ -304,6 +334,17 @@ async function exercise(browser,width){
       assert.equal(await typography.count(),0);
       assert.equal(await appearances("logo-to-type"),0);
       await capture("mark");
+      if(companion==="symbol"){
+        assert.equal(symbolCalls.length,0);
+        await page.getByTestId("research-symbol").click();
+        try{await page.getByTestId("mark-fingerprint").waitFor();}finally{unveilSymbols();}
+        const symbols=page.getByTestId("symbol-option");
+        await symbols.nth(2).waitFor();
+        assert.equal(symbolCalls.length,1);
+        await symbols.nth(1).click();
+        assert.equal(await symbols.nth(1).getAttribute("aria-pressed"),"true");
+        await capture("symbol");
+      }
       const accept=page.getByTestId("select-mark");
       await accept.waitFor();
       assert.equal(await accept.isEnabled(),false);
@@ -348,6 +389,8 @@ async function exercise(browser,width){
       assert.ok(loaded.includes(family),"Missing font "+family);
     assert.equal(await selected.isVisible(),false);
     await pairs.nth(1).click();
+    assert.equal(await selected.isVisible(),false);
+    await page.getByTestId("apply-type").click();
     await selected.waitFor();
     const confirmation=(await selected.innerText()).trim();
     assert.ok(confirmation.length>0);
@@ -372,6 +415,8 @@ async function exercise(browser,width){
     assert.equal(await swatches.count(),3);
     assert.equal(await paletteSaved.count(),0);
     await swatches.nth(1).click();
+    assert.equal(await paletteSaved.isVisible(),false);
+    await page.getByTestId("apply-palette").click();
     await paletteSaved.waitFor();
     assert.equal(await swatches.nth(1).getAttribute("aria-pressed"),"true");
     const colourChoice=(await paletteSaved.innerText()).trim();
@@ -411,9 +456,16 @@ async function exercise(browser,width){
       assert.equal(saved.core.index,1);
       const mark=saved.marks[1][saved.core.mark];
       assert.equal(mark.kind,companion);
-      assert.deepEqual(mark.trace.logo,saved.choice);
-      assert.equal(mark.trace.boxes.length,companion==="monogram"?2:1);
-      if(companion==="monogram"){
+      if(companion==="symbol"){
+        assert.equal(mark.trace,undefined);
+        assert.deepEqual(mark.origin,{logo:saved.choice,study:0,direction:1});
+        assert.equal(saved.symbolStudies[0].directions.length,3);
+        assert.equal(saved.symbolStudies[0].input.facts[0],project.brief.positioning);
+        assert.ok(zip.includes("symbols/study-1/direction-3.svg"));
+        assert.ok(!zip.includes("mock-preview"));
+      }else{
+        assert.deepEqual(mark.trace.logo,saved.choice);
+        assert.equal(mark.trace.boxes.length,2);
         assert.equal(mark.art.paths.length,2);
         assert.equal(mark.art.paths[1].match(/M/g)?.length,2,"P must retain its enclosed counter");
       }
@@ -456,6 +508,9 @@ async function exercise(browser,width){
       await paletteSaved.waitFor();
       for(const index of [0,1]){
         await swatches.nth(index).click();
+        await page.getByTestId("palette-impact").waitFor();
+        await page.getByTestId("apply-palette").click();
+        await paletteSaved.waitFor();
         await page.waitForFunction(i=>{
           const option=document.querySelectorAll('[data-testid="palette-choice"]')[i];
           return option?.getAttribute("aria-pressed")==="true"&&!option.disabled;
@@ -470,6 +525,7 @@ async function exercise(browser,width){
     assert.equal(calls.length,4);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
+    assert.equal(symbolCalls.length,companion==="symbol"?1:0);
     console.log("Client logo journey passed at",width,"px including signed-out entry, three sketches, typography, colour, identity review, export and recovery.");
   }finally{await page.close();}
 }

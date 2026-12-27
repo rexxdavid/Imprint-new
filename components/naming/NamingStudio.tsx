@@ -27,7 +27,7 @@ function Icon({d}:{d:string}) {
   return <svg aria-hidden="true" viewBox="0 0 24 24"><path d={d}/></svg>;
 }
 const right="M4 12h16m-7-7 7 7-7 7", left="M20 12H4m7 7-7-7 7-7", book="M6 3h12v18l-6-4-6 4z";
-const plus="M5 12h14M12 5v14", tick="M4 12l5 5L20 6", star="M10 3Q10 12 2 13Q10 13 10 22Q10 13 18 13Q10 12 10 3ZM19 2v6m-3-3h6";
+const plus="M5 12h14M12 5v14", tick="M4 12l5 5L20 6";
 
 function download(view:NamingView,readOnly:boolean) {
   const pick=view.finalist;
@@ -160,7 +160,7 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
             <div className={s.fold}>
               <button className={s.reveal} aria-expanded={open} aria-controls={"naming-detail-"+i}
                 onClick={()=>setExpanded(open?expanded.filter(n=>n!==i):[...expanded,i])}>
-                <span className={s.num}>{number(i)}</span>
+                {readOnly&&<span className={s.num}>{number(i)}</span>}
                 <span className={s.title}><span className={s.word}>{d.name}</span>
                   <span>{r.ratings[i]!==undefined&&<span className={s.tag}>{r.ratings[i]}/10</span>}
                     {locked&&saved&&<span className={s.tag}>Saved</span>}
@@ -392,7 +392,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
   };
   const fillButton=(field:FillField, empty:boolean)=>!more&&<span className={s.fieldAction}>
     <button type="button" className={s.link} data-testid={"naming-fill-"+field} disabled={busy||!empty||!suggestNamingField(field,fillSource())}
-      onClick={()=>applyFill([field])}><Icon d={star}/>Use Ava</button>
+      onClick={()=>applyFill([field])}>Use Ava</button>
     {filled.includes(field)&&undo&&<button type="button" className={s.link} data-testid={"naming-undo-"+field}
       onClick={()=>revertFill(field)}>Undo</button>}
   </span>;
@@ -405,7 +405,6 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
   const hasMoreEvidence=view.evidence.some(text=>!business(text));
   return <section className={s.brief} data-testid="naming-brief">
     <div className={s.mast}>
-      <div className={s.over}>Brand discovery · Naming</div>
       <h1 tabIndex={-1}>{more?"Explore more names.":intent?"Refine your direction.":<>Let’s name your <span>{direction.subject.toLowerCase()}.</span></>}</h1>
       <p>{more?"We’ll use the same brief to explore a fresh set of names.":intent?
         "Your ratings and feedback will guide this round. Tell us what you’d like to change.":
@@ -428,7 +427,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
       </div>}
       <div className={s.briefHeading}>
         <h2>{more?"Your approved brief":"Your naming brief"}</h2>
-        {!more&&<button type="button" className={s.pill+" "+s.lime} data-testid="naming-fill-all" disabled={busy} onClick={()=>applyFill(fillable)}><Icon d={star}/>Fill from Ava</button>}
+        {!more&&<button type="button" className={s.pill+" "+s.lime} data-testid="naming-fill-all" disabled={busy} onClick={()=>applyFill(fillable)}>Fill from Ava</button>}
       </div>
       {!more&&<p className={s.modeHint}>Use your interview to fill the gaps. You can edit any answer.</p>}
       {(fillNote||undo)&&<div className={s.fillNotice}>
@@ -562,7 +561,11 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
         top();
         return;
       }
-      if(action&&view) {setView(preview(view,action));if(action.action!=="review"){setBrowse(false);setIntent(undefined);setHistoryIndex(-1);setPending(null);top()}}
+      if(action&&view) {
+        setView(preview(view,action));
+        if(action.action==="review") say("Saved");
+        else {setBrowse(false);setIntent(undefined);setHistoryIndex(-1);setPending(null);top()}
+      }
       return;
     }
     if(action?.action==="start"&&view){
@@ -594,6 +597,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
       if(!action&&!poll&&!view?.progress)setMode(next.finalist?.mode??(readOnly?undefined:next.progress?.mode)??(next.rounds.open?"open":next.rounds.cultural?"cultural":next.language?"cultural":"open"));
       if(finished&&view?.progress)setMode(view.progress.mode);
       setView(next);
+      if(action?.action==="review") say("Saved");
       if((!poll&&action?.action!=="review")||finished) {
         setBrowse(false);setIntent(undefined);setHistoryIndex(-1);setPending(null);top();
       }
@@ -662,7 +666,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   const opening=useSectionOpening("naming",firstBrief&&!!onLogo&&!initial&&!previewResult&&!readOnly&&!view?.issue&&!error);
   const chosen=pending!==null&&active?active.ideas[pending]:null;
   return <section ref={studio} style={{"--art":art} as CSSProperties} aria-label="IMPRINT naming"
-    data-testid="naming-studio" data-standalone={ownHeader||undefined} className={s.studio}>
+    data-testid="naming-studio" data-client={!readOnly||undefined} data-standalone={ownHeader||undefined} className={s.studio}>
     <ResearchTransfer research={researching} run={transferRun} paused={paused} step={view?.progress?.step}/>
     <nav className={s.nav} data-testid="naming-nav" aria-label="Naming">
       {ownHeader&&<div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>}
@@ -748,11 +752,9 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
                 onClick={()=>{setMode(old.mode);void load({action:"restore",index:historyIndex})}}>Make this round current</button>}
             </div>}
             {active&&(!intent||!generation)?<>
-              {pick&&browse&&<div className={s.row}><button className={s.plain} onClick={()=>{setBrowse(false);top()}}>{winner?.ideas[pick.index].name} · View finalist</button></div>}
-              <Round key={active.mode+"-"+historyIndex+"-"+active.ideas[0].name} r={active} readOnly={readOnly} send={action=>{
-                if(action.action==="review") say("Saved");
-                void load(action);
-              }} busy={busy} locked={locked||!!old} onChoose={setPending}/>
+              {readOnly&&pick&&browse&&<div className={s.row}><button className={s.plain} onClick={()=>{setBrowse(false);top()}}>{winner?.ideas[pick.index].name} · View finalist</button></div>}
+              <Round key={active.mode+"-"+historyIndex+"-"+active.ideas[0].name} r={active} readOnly={readOnly} send={action=>void load(action)}
+                busy={busy} locked={locked||!!old} onChoose={setPending}/>
               {generation&&!old&&<section className={s.followup}>
                 <div className={s.over}>Still looking?</div>
                 <p>Explore fresh names with the same brief, or use your ratings to refine the direction.</p>

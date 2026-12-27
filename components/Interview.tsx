@@ -504,9 +504,8 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
       <header className={`client-header${focusInterview ? " focus-header" : ""}${!view ? " entry-header" : ""}`}>
         <div>
           <div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>
-          <div className="tag">Make your mark</div>
         </div>
-        <div className="client-header-right"><span className="tag">Private discovery</span><span className="client-stage">{!view?DISCOVERY_ENTRY_LABEL:view.phase==="status"?"02 / Brand assets":view.prompt?.phase==="review"?"04 / Review":"03 / Interview"}</span></div>
+        <div className="client-header-right"><span className="client-stage">{!view?DISCOVERY_ENTRY_LABEL:view.phase==="status"?"02 / Brand assets":view.prompt?.phase==="review"?"04 / Review":"03 / Interview"}</span></div>
       </header>
       <main className={`shell interview-shell${focusInterview ? " focus-interview" : ""}${!view ? " client-entry-shell" : ""}`}>
         <div ref={screenStart} tabIndex={-1} className="screen-start" aria-label="Start of current interview step" />
@@ -514,7 +513,7 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
           <section className="client-welcome client-entry-layout" aria-labelledby="brand-discovery-title">
             <div className="client-welcome-form">
               <button type="button" className="entry-back" onClick={backToWelcome}>← Back to welcome</button>
-              <div className="eyebrow">{DISCOVERY_ENTRY_LABEL}{linkCode ? " / Your personal invitation" : ""}</div>
+              {linkCode && <div className="eyebrow">Your personal invitation</div>}
               <h1 id="brand-discovery-title" ref={discoveryHeading} tabIndex={-1}>Brand discovery<span>.</span></h1>
               <p className="client-intro">Meet Ava, your discovery guide. We'll explore what you have, what you need and where you want to go.</p>
               <div className="client-facts"><span>About 15 minutes</span><span>20 question slots</span><span>Save as you go</span></div>
@@ -526,8 +525,8 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
               </div>
               <div className="client-mode-label">Choose how to begin</div>
               <div className="client-modes">
-                <button className="mode" disabled={busy} onClick={()=>void begin("write")}><span className="num">TYPE YOUR ANSWERS</span><strong>Write with Ava <span>↗</span></strong><span>Answer at your own pace.</span></button>
-                <button className="mode voice" disabled={busy} onClick={()=>void begin("voice")}><span className="num">USE YOUR VOICE</span><strong>Speak with Ava <span>↗</span></strong><span>Hear questions and speak or type.</span></button>
+                <button className="mode" disabled={busy} onClick={()=>void begin("write")}><strong>Write with Ava <span>↗</span></strong><span>Answer at your own pace.</span></button>
+                <button className="mode voice" disabled={busy} onClick={()=>void begin("voice")}><strong>Speak with Ava <span>↗</span></strong><span>Hear questions and speak or type.</span></button>
               </div>
               </>}
               {linkCode&&<p className="client-invite-note">One invitation, one interview. Return using this browser to resume; the link alone does not unlock saved answers.</p>}
@@ -539,7 +538,7 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
 
         {view?.phase === "status" && (
           <section className="panel client-assets interview-enter">
-            <div className="client-step-heading"><div><div className="eyebrow">02 / Before the questions</div><h2>{STATUS_HEADING}</h2><p>{STATUS_SUB}</p></div><div className="client-step-number" aria-hidden="true">02</div></div>
+            <div className="client-step-heading"><div><h2>{STATUS_HEADING}</h2><p>{STATUS_SUB}</p></div></div>
             {view.linkLabel && <p>This conversation is labelled {view.linkLabel}.</p>}
             <div className="asset-grid">
               {ASSET_DEFS.map((item) => {
