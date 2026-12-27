@@ -106,13 +106,15 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   };
   const draws:string[]=[];
   let checks=0,studies=0;
+  const strategy=(feature:string)=>({form:"pictorial" as const,technique:"direct" as const,
+    why:"A visible reference for night workers.",feature});
   const api={
     ready:()=>true,imageCheck:async()=>{checks++;return "";},meter:async()=>true,
     research:async(brief:LogoBrief)=>{
       studies++;
       assert.deepEqual(brief,updated.brief);
       return {sources:[{title:"Coffee",url:"https://example.org"}],findings:["Roast"],explored:3,costUSD:0.09,
-        directions:["Dawn","Steam","Shift"].map(title=>({title,source:1,idea:"Start with "+title,
+        directions:["Dawn","Steam","Shift"].map(title=>({title,source:1,strategy:strategy(title+" silhouette"),idea:"Start with "+title,
           construction:"Cut the edge for "+title,rationale:"Shows "+title}))};
     },
     draw:async(brief:LogoBrief,idea:{title:string})=>{
@@ -162,7 +164,9 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.notEqual(archive.key,otherArchive.key);
   assert.notEqual(archive.archiveScope,otherArchive.archiveScope);
   const body={action:"research",confirmed:true,requestId:randomUUID(),brief:updated.brief,
-    publicTopic:"coffee Ilorin",sourceRevision:updated.sourceRevision};
+    publicTopic:"coffee Ilorin",sourceRevision:updated.sourceRevision,designEvidence:view.project.designEvidence};
+  assert.ok(body.designEvidence.length);
+  assert.equal((await call({...body,designEvidence:["Invented story"]})).status,409);
   for(const key of ["IMPRINT_ENABLE_IDENTITY_LIVE_SKETCHES","IMPRINT_ENABLE_CLIENT_AI","IMPRINT_ENABLE_ADMIN_LOGO_TEST"]){
     const disabled={...env,[key]:"0"};
     assert.equal((await (await handleClientLogo(request(session.token),disabled,api)).json()).ready,false);
@@ -205,11 +209,11 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal((await call(draw)).status,409);
   assert.deepEqual(draws,["Dawn","Steam","Shift"]);
   assert.equal(await remainingLogoCents(),967);
-  // The same signed client path defers every companion choice. Even if a
+  // Every companion permits a brand-led main logo. Even if a
   // research adapter includes old companion data, it cannot reach the ticket,
-  // original drawings, or a later redraw of the primary wordmark.
+  // original drawings, or a later redraw of the main logo.
   for(const [secondary,format,expectedFormat] of [
-    ["monogram","symbol","horizontal"],["symbol","stacked","stacked"],["surprise","open","horizontal"]
+    ["monogram","symbol","open"],["symbol","stacked","open"],["surprise","open","open"]
   ] as const){
     const primary={...updated.brief,format:expectedFormat};
     const selection={secondary,...(secondary==="monogram"?{initials:"DB"}:{})};
@@ -219,17 +223,19 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     const sent:string[]=[];
     const deferred={
       ...api,
-      research:async(brief:LogoBrief,topic:string,mode?:"wordmark")=>{
-        assert.deepEqual(brief,primary);
+      research:async(brief:LogoBrief,topic:string,mode?:"wordmark"|"adaptive",context?:string[])=>{
+        assert.deepEqual(brief,drawingBrief);
         assert.equal(topic,body.publicTopic);
-        assert.equal(mode,"wordmark");
+        assert.equal(mode,"adaptive");
+        assert.deepEqual(context,body.designEvidence);
         return {costUSD:0.09,findings:["Roast"],sources:[{title:"Coffee",url:"https://example.org"}],explored:3,
-          directions:["Dawn","Steam","Shift"].map(title=>({title,source:1,idea:"Start with "+title,
+          directions:["Dawn","Steam","Shift"].map(title=>({title,source:1,strategy:strategy(title+" silhouette"),idea:"Start with "+title,
             construction:"Cut the edge for "+title,rationale:"Shows "+title,mark:legacy}))};
       },
-      draw:async(brief:LogoBrief,direction:{title:string;mark?:unknown},feedback="")=>{
+      draw:async(brief:LogoBrief,direction:{title:string;mark?:unknown;strategy?:{form:string}},feedback="")=>{
         assert.deepEqual(brief,drawingBrief);
         assert.ok(!("mark" in direction));
+        assert.equal(direction.strategy?.form,"pictorial");
         sent.push(direction.title+feedback);
         return {image:"fixture",model:"fixture",costUSD:0.08};
       },
@@ -260,7 +266,9 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     action:"symbolBrief",brief:{...updated.brief,secondary:"symbol"},
     publicTopic:body.publicTopic,sourceRevision:updated.sourceRevision,
     wordmark:{index:0,version:0,title:"Tapered cut",idea:"A narrow cut opens into a broad terminal.",
-      construction:"Taper the stroke at the end of each letter.",feedback:""},
+      construction:"Taper the stroke at the end of each letter.",feedback:"",
+      primary:{form:"pictorial",technique:"direct",feature:"Two arcs meet"},
+      optics:{ink:0.32,aspect:2.81,edgeVariation:0.7}},
   };
   const symbolStudy:SymbolStudy={
     costUSD:0.067,explored:3,findings:["A shared kettle marks a break on the night shift."],
@@ -306,6 +314,8 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal((await symbolCall({...symbol,confirmed:false})).status,403);
   assert.equal((await symbolCall({...symbol,sourceRevision:initial.sourceRevision})).status,409);
   assert.equal((await symbolCall({...symbol,wordmark:{...symbol.wordmark,version:1}})).status,409);
+  assert.equal((await symbolCall({...symbol,wordmark:{...symbol.wordmark,optics:{...symbol.wordmark.optics,ink:0.5}}})).status,409);
+  assert.equal((await symbolCall({...symbol,wordmark:{...symbol.wordmark,optics:{...symbol.wordmark.optics,ink:8}}})).status,400);
   assert.equal((await symbolCall({...symbol,brief:{...symbol.brief,positioning:"A different story"}})).status,409);
   assert.equal((await symbolCall(symbol,other.token)).status,409);
   assert.deepEqual(sentSymbols,[]);

@@ -9,7 +9,7 @@ const archiveScope="c1".repeat(32), key="a2".repeat(32);
 const project={
   sourceRevision:"bd".repeat(32),nameSource:"naming",
   sources:["Ava interview","Selected name","Name Intelligence"],
-  publicTopic:"London bookbinding",
+  publicTopic:"London bookbinding",designEvidence:["Product — Each edition is hand sewn."],
   styleEvidence:{typeLock:"open",colourLock:"open",typeSignals:["editorial"],colourSignals:["warm"],
     research:["An edition can be identified by its stitching."]},
   brief:{name:"Folio Press",meaning:"A folio starts with one folded sheet. · Each Folio Press edition starts at the bindery. · A clipped excer",
@@ -24,7 +24,10 @@ const study={sources:[{title:"Bookbinding",url:"https://example.org/binding"}],
     ["Turned corner","The first fold becomes the top of the F.","Lift the top corner of the F."],
     ["Drawn taut","A stitch pulls the two initials together.","Join the F and P with a single loop."],
     ["Between leaves","The space between pages opens up the type.","Give the letters a wider gap."],
-  ].map(([title,idea,construction])=>({title,idea,construction,source:1,
+  ].map(([title,idea,construction],index)=>({title,idea,construction,source:1,
+    strategy:{form:["typographic-symbol","monogram","wordmark"][index],
+      technique:index===2?"negative-space":"direct",basis:project.designEvidence[0],feature:construction,
+      why:"The signature stays legible along a narrow spine."},
     rationale:"The lettering echoes a hand-bound edition.",
     process:{source:"Sketch a folded sheet.",extraction:"Trace its edge.",application:construction}}))};
 
@@ -124,6 +127,8 @@ async function exercise(browser,width){
         if(request.action==="symbolBrief"){
           assert.equal(request.confirmed,undefined);
           assert.equal(request.wordmark.title,"Drawn taut");
+          assert.equal(request.wordmark.primary.form,"monogram");
+          assert.ok(!JSON.stringify(request).includes("data:image/"));
           assert.equal(request.sourceRevision,project.sourceRevision);
           const input={brief:request.brief,wordmark:request.wordmark,topic:request.publicTopic,
             facts:[project.brief.positioning,project.brief.audience]};
@@ -257,7 +262,7 @@ async function exercise(browser,width){
     await symbol.click();
     assert.equal(await symbol.getAttribute("aria-pressed"),"true");
     assert.equal(await find("initials").count(),0);
-    assert.equal(await page.getByText(/Choose from three wordmarks first\..*downloadable icon/).count(),1);
+    assert.equal(await page.getByText(/Choose a logo first\..*downloadable icon/).count(),1);
     await page.getByTestId("client-mark-monogram").click();
     assert.equal(await find("initials").inputValue(),"FP");
     const companion=width===828?"monogram":(width===1360||width===390)?"symbol":"none";
@@ -289,6 +294,7 @@ async function exercise(browser,width){
     assert.equal(calls[0].brief.name,project.brief.name);
     assert.equal(calls[0].brief.use,placement);
     assert.equal(calls[0].brief.secondary,companion);
+    assert.deepEqual(calls[0].designEvidence,project.designEvidence);
     assert.equal(calls[0].publicTopic,project.publicTopic);
     assert.deepEqual(calls.slice(1).map(c=>c.index),[0,1,2]);
     assert.ok(calls.slice(1).every(c=>c.ticket==="fixture-ticket"));
@@ -301,6 +307,12 @@ async function exercise(browser,width){
       assert.ok((await find("direction").nth(i).innerText()).includes(d.title));
       assert.equal(await find("sketch").nth(i).getAttribute("src"),images[i]);
     }
+    await page.getByRole("button",{name:"Hide stories",exact:true}).click();
+    assert.equal(await find("story").count(),0);
+    await page.getByRole("button",{name:"64 px reverse",exact:true}).click();
+    await page.getByRole("button",{name:"As drawn",exact:true}).click();
+    await page.getByRole("button",{name:"Show stories",exact:true}).click();
+    assert.ok((await find("direction").nth(1).innerText()).toLowerCase().includes("monogram"));
     assert.equal(await find("mark").count(),0);
     assert.equal(await page.getByTestId("client-mark").count(),0);
     const transition=page.getByTestId("logo-to-type");
@@ -453,6 +465,8 @@ async function exercise(browser,width){
     const zip=readFileSync(await file.path());
     assert.ok(zip.includes("process.json")&&zip.includes(placement));
     const saved=exportedStudy(zip);
+    assert.deepEqual(saved.study.directions.map(d=>d.strategy.form),["typographic-symbol","monogram","wordmark"]);
+    assert.ok(zip.includes("Why this form"));
     assert.deepEqual(saved.choice,{index:1,version:0});
     for(const preference of [saved.typography,saved.palette,saved.review])
       assert.deepEqual(preference.logo,saved.choice);

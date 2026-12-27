@@ -16,10 +16,10 @@ type Props={
   saved:{id:string;name:string;updated:string}[]; restore:(id:string)=>void; warning:string; reload?:()=>void;
 };
 const options=[
-  ["none","Logo only","Just the name"],
+  ["none","Logo only","No extra mark"],
   ["monogram","Monogram","Logo + initials"],
   ["symbol","Symbol","Logo + icon"],
-  ["surprise","Surprise me","Explore the story"],
+  ["surprise","Surprise me","Explore an icon"],
 ] as const;
 
 export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,confirm,canStart,busy,start,progress,
@@ -37,7 +37,7 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
   };
   return <LogoIntro>
     <h1>A logo for <strong>{brief.name}</strong></h1>
-    <p>Compare three designs and see the sketch and story behind each one.</p>
+    <p>Your brand story guides the choice of logo type. Compare three annotated sketches and see why each approach fits.</p>
     {saved.length>0&&<details className={s.saved} open>
       <summary>Your saved sketches ({saved.length})</summary>
       {saved.map(item=><button key={item.id} type="button" data-testid="paid-open-case" disabled={busy} onClick={()=>restore(item.id)}>
@@ -61,6 +61,10 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
             {field("personality","How it should feel","A few words about your brand",2)}
             {field("avoid","What to avoid","Any symbols or colours to leave out?",2,true)}
             {field("research","Reference notes","Materials, culture or observations",3,true)}
+            {!!project.designEvidence?.length&&<details className={s.saved} data-testid="logo-dna">
+              <summary>Brand DNA used for your designs</summary>
+              {project.designEvidence.map((line,i)=><p key={i}>{line}</p>)}
+            </details>}
           </div>
         </details>
         <div className={s.pair}>
@@ -82,14 +86,14 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
           <input required maxLength={24} data-testid="paid-initials" value={brief.initials??""}
             onChange={e=>update({initials:e.target.value.normalize("NFC")})}/>
         </label>}
-        {brief.secondary==="monogram"?<p className={s.hint}>Choose from three wordmarks first. We’ll build a downloadable monogram from your chosen initials.</p>
-          :brief.secondary&&brief.secondary!=="none"&&<p className={s.hint}>Choose from three wordmarks first. You can then start separate research for a downloadable icon based on your brand story, audience and customer experience.</p>}
+        {brief.secondary==="monogram"?<p className={s.hint}>Choose a logo first. Then use the lettering to build your separate monogram.</p>
+          :brief.secondary&&brief.secondary!=="none"&&<p className={s.hint}>Choose a logo first. Then you can research a separate downloadable icon for your brand. Any logo type is still possible.</p>}
         {ready?<><label className={s.consent}>
           <input data-testid="paid-consent" type="checkbox" required checked={consent} disabled={!canStart} onChange={e=>confirm(e.target.checked)}/>
-          <span>I’ve reviewed the brief. I agree to share it with OpenAI via OpenRouter for research, public search terms with Exa and drawing instructions with OpenAI.</span>
+          <span>I’ve reviewed the brief and Brand DNA. I agree to share them with OpenAI via OpenRouter for research, public search terms with Exa and drawing instructions with OpenAI.</span>
         </label>
         <button type="submit" data-testid="paid-start" className={s.primary} disabled={!canStart||!consent}>
-          {busy?"Creating your logos…":brief.secondary&&brief.secondary!=="none"?"Generate 3 wordmarks":"Generate 3 logos"} <NextArrow/>
+          {busy?"Creating your logos…":"Generate 3 logos"} <NextArrow/>
         </button></>:<p role="status">{client.message||"Generation is unavailable right now. You can still review this brief."}</p>}
         {(!ready||warning)&&<button type="button" className={s.minor} onClick={reload}>Reload brief</button>}
       </fieldset>

@@ -1,0 +1,98 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import type { LogoBrief, SketchConcept } from "../src/lib/identity-engine/logo-contract";
+import { renderLogoSketch, validSketchBrief } from "../src/lib/identity-engine/logo-image";
+
+const brief:LogoBrief={
+  name:"Àmì Press", meaning:"A mark left by hand.", business:"Hand-bound poetry books",
+  audience:"Readers of small editions", personality:"Quiet and deliberate", positioning:"Sewn by hand",
+  use:"On a linen spine",research:"Bibliographic marks and thread tension",avoid:"Open book clichés",
+  preference:"open",format:"horizontal",secondary:"symbol",
+};
+type Strategy = NonNullable<SketchConcept["strategy"]>;
+function concept(form:Strategy["form"],technique:Strategy["technique"]):SketchConcept {
+  return {
+    title:"Drawn taut",idea:"The thread pulls two folded sections together.",
+    rationale:"A narrow, bold joint fits the spine.",construction:"Two edges bow inward at the single stitch.",
+    process:{source:"Look at the binding.",extraction:"Isolate its pinch.",application:"Deepen the joint."},
+    notes:{origin:"Unverified caption",revision:"Not supplied",meaning:"Private claim",test:"Try on cloth"},
+    strategy:{form,technique,feature:"A pinched seam",why:"Keep the join distinct on a narrow spine."},
+  };
+}
+
+// Intercept the transport before inspecting the prompt. A simulated refusal
+// is enough to exercise the exact drawing request without generating artwork.
+function capture(t:TestContext) {
+  const env:Record<string,string|undefined>={
+    IMPRINT_AVA_QA:"1",IMPRINT_AVA_CLIENT:undefined,IMPRINT_AVA_CLIENT_KEY:undefined,
+    OPENAI_API_KEY:"sk-synthetic-credential-for-test",IMPRINT_ENABLE_IDENTITY_SYSTEM:"1",
+    IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention",
+  };
+  const undo=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
+  function apply(values:Record<string,string|undefined>){
+    for(const [key,value] of Object.entries(values)){
+      if(value===undefined)delete process.env[key];else process.env[key]=value;
+    }
+  }
+  t.after(()=>apply(undo));
+  const prompts:string[]=[];
+  t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
+    prompts.push(JSON.parse(String(init.body)).prompt);
+    return new Response(null,{status:403});
+  });
+  apply(env);
+  return prompts;
+}
+
+test("the selected form guides construction even with a separately requested companion",async t=>{
+  const prompts=capture(t);
+  const forms={
+    wordmark:"adjacent spaces",lettermark:"initials individually",monogram:"interlock",
+    abstract:"forms interact",pictorial:"distinguishing contour",emblem:"coherent badge",
+    mascot:"character",combination:"relative scale","typographic-symbol":"glyph",
+  } satisfies Record<Strategy["form"],string>;
+  for(const form of Object.keys(forms) as Strategy["form"][]){
+    const plan=concept(form,"direct");
+    assert.ok(validSketchBrief(brief,plan,""));
+    await assert.rejects(renderLogoSketch(brief,plan),/sketch_provider_403/);
+    const prompt=prompts.at(-1)!;
+    for(const expected of [forms[form],"Requested format: "+form,"A pinched seam","distinct on a narrow spine",
+      "Àmì Press","full brand name","INSIDE the image","exact feature it names","lower half for ONE complete primary logo",
+      ...Object.values(plan.process!)])assert.ok(prompt.includes(expected),expected);
+    assert.doesNotMatch(prompt,/primary wordmark only|Work backwards|omit brand lettering|only the chosen initials|Unverified caption/);
+    assert.ok(Buffer.byteLength(prompt)<=10_000);
+  }
+  assert.equal(prompts.length,Object.keys(forms).length);
+});
+
+test("execution, monogram tracing and refinement coexist with an adaptive primary",async t=>{
+  const prompts=capture(t);
+  const examples=[["negative-space","unfilled gap"],["illustrated","hand-drawn gesture"],["dynamic","static version"]] as const;
+  for(const [technique,cue] of examples){
+    const plan=concept("combination",technique);
+    const strategy={...plan.strategy!,basis:"protected reference",extra:"private field",why:"Tension in cloth https://example.invalid/foo"};
+    await assert.rejects(renderLogoSketch({...brief,secondary:"monogram",initials:"ÀP"},{...plan,strategy},"Widen the joint."),/sketch_provider_403/);
+    const prompt=prompts.at(-1)!;
+    assert.ok(prompt.includes(cue));
+    assert.match(prompt,/clear letter boundaries/);
+    assert.match(prompt,/Widen the joint/);
+    assert.match(prompt,/preserve all unmentioned/);
+    assert.doesNotMatch(prompt,/private field|protected reference|example\.invalid|wordmark only/);
+  }
+  assert.equal(prompts.length,examples.length);
+});
+
+test("unknown, malformed, oversized and credential-bearing directions fail before drawing",async t=>{
+  const prompts=capture(t);
+  const plan=concept("abstract","negative-space");
+  for(const patch of [{form:"constructor"},{technique:"invented"},{feature:""},{why:"sk-proj-key"}]){
+    const bad={...plan,strategy:{...plan.strategy,...patch} as Strategy};
+    assert.equal(validSketchBrief(brief,bad,""),false);
+    await assert.rejects(renderLogoSketch(brief,bad),/invalid_sketch_brief/);
+  }
+  const wide="編".repeat(320);
+  const verbose={...brief,positioning:wide,research:wide,meaning:wide,avoid:wide,business:wide,audience:wide,use:wide,personality:wide};
+  const longPlan={...plan,idea:wide,construction:wide,rationale:wide};
+  assert.equal(validSketchBrief(verbose,longPlan,wide),false);
+  assert.equal(prompts.length,0);
+});

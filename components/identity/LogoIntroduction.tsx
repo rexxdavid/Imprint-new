@@ -17,7 +17,7 @@ export function LogoHeader({back,disabled=false,toLogos=false,destination,stage,
   const testId=destination==="palette"?"review-back":destination==="type"?"palette-back":toLogos?"type-back":undefined;
   const label=destination==="palette"?"Back to colour":destination==="type"?"Back to typography":toLogos?"Back to logos":"Back";
   const steps:[Step,string,(()=>void)|undefined][]=[
-    ["logos","Wordmark",onLogos],["mark",markLabel,onMark],["type","Typography",onType],
+    ["logos","Logo",onLogos],["mark",markLabel,onMark],["type","Typography",onType],
     ["colour","Colour",onColour],["review","Review",onReview],
   ];
   return <div className={nav.head}>
