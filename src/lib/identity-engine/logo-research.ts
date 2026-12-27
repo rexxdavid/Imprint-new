@@ -370,7 +370,7 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
       return completedReply(await fetch(input,init),limit,init.signal??signal);
     };
     const budget = createBudget(onlyRouter);
-    const queries = symbol?[topic+" customer rituals and product experience",topic+" competing brand symbols and visual conventions"]:[topic+" competing brands",topic+" brand identity case study"];
+    const queries = symbol?[topic+" customer rituals and product experience competing brands",topic+" symbol and visual conventions brand identity case study"]:[topic+" competing brands",topic+" brand identity case study"];
     const rows = await Promise.all(queries.map(async query=>{
       check(await budget.reserve("search",1),cost);
       const search = routerSearch({key,approvedExa:true,reserve:budget.approveSearch,send:budget.searchSend});

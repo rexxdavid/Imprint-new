@@ -489,6 +489,14 @@ async function exercise(browser,width){
     assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
     assert.equal(await find("sketch").count(),3);
     assert.equal(await typography.isVisible(),false);
+    if(companion==="symbol"){
+      await page.getByTestId("open-mark").click();
+      await page.getByTestId("mark-saved").waitFor();
+      assert.equal(await page.getByTestId("research-symbol").count(),0);
+      assert.equal(symbolCalls.length,1);
+      await page.getByTestId("identity-nav-logos").click();
+      await find("sketch").nth(2).waitFor();
+    }
     await continueType.click();
     await typography.waitFor();
     await selected.waitFor();

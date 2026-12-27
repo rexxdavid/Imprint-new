@@ -130,7 +130,7 @@ function setup(t:TestContext,fault?:Fault) {
     const base={model,provider:"OpenAI"};
     const usage={prompt_tokens:500,completion_tokens:150,cost:0.009};
     if(wire.tools) {
-      const market=data.query.endsWith("competing brands")||data.query.endsWith("customer rituals and product experience");
+      const market=data.query.endsWith("competing brands");
       const citation=market
         ? {url:"https://roaster.example/menu",title:"Lagos roaster",content:"Our coffee roastery has a morning service."}
         : {url:"https://type.example/coffee",title:"Identity design",
@@ -370,8 +370,8 @@ test("symbol research searches public topics only and grounds editable direction
   const study=await researchSymbols(symbolInput,focus);
   assert.equal(calls.length,3);
   assert.deepEqual(calls.slice(0,2).map(c=>c.data),[
-    {query:topic+" customer rituals and product experience"},
-    {query:topic+" competing brand symbols and visual conventions"},
+    {query:topic+" customer rituals and product experience competing brands"},
+    {query:topic+" symbol and visual conventions brand identity case study"},
   ]);
   for(const c of calls){
     assert.equal(c.url,"https://openrouter.ai/api/v1/chat/completions");
