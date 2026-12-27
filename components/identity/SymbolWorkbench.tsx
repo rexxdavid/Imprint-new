@@ -46,7 +46,7 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
   const linked=core&&sameChoice(core,choice)?versions[core.mark]:undefined;
   const history=record.symbolStudies??[];
   const rounds=history.map((row,i)=>({row,i})).filter(({row})=>sameChoice(row.logo,choice));
-  const [view,setView]=useState<"saved"|"research"|"compare">(linked?"saved":rounds.length?"compare":"research");
+  const [view,setView]=useState<"saved"|"research"|"compare">(linked&&!linked.component?"saved":rounds.length?"compare":"research");
   const [round,setRound]=useState(rounds.at(-1)?.i??0);
   const [direction,setDirection]=useState(0);
   const [checked,setChecked]=useState(false);
@@ -196,7 +196,7 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
         <div className={s.actions}>
           <button type="button" className={saved?ui.next:s.text} data-testid="mark-to-type" disabled={disabled}
             onClick={onContinue}>{saved?"Continue to typography":linked?"Continue with saved mark":"Continue without a mark"} →</button>
-          {linked&&!saved&&<button type="button" className={s.text} disabled={saving} onClick={()=>show("saved")}>View saved mark</button>}
+          {linked&&!linked.component&&!saved&&<button type="button" className={s.text} disabled={saving} onClick={()=>show("saved")}>View saved mark</button>}
           {!!rounds.length&&view!=="compare"&&<button type="button" className={s.text} disabled={saving} onClick={()=>show("compare")}>Compare symbols</button>}
           {view!=="research"&&<button type="button" className={s.text} disabled={disabled} onClick={()=>show("research")}>Explore another idea</button>}
         </div>

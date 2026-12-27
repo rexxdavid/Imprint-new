@@ -42,3 +42,25 @@
  .stage p{font-size:15px;margin:10px 0}.stage .note{font-size:13px}
  .stage .cta{width:100%}.footer{justify-content:center}.exports{justify-content:space-between;gap:8px}
 }
+
+.modes{margin:clamp(18px,3vw,32px) auto 0;display:flex;max-width:92%;width:fit-content;gap:4px;background:#efefe7;padding:4px;border-radius:50px}
+.modes button{min-height:44px;padding:10px clamp(13px,2.3vw,26px);font:600 15px/1.25 var(--imprint-ui,system-ui,sans-serif);letter-spacing:-.018em;color:var(--imprint-ink,#20241d);background:none;border:none;border-radius:50px;cursor:pointer}
+.modes button[aria-pressed=true]{color:#fffef9;background:var(--imprint-ink,#20241d)}
+.modes button:disabled{opacity:.6;cursor:default}
+.stage h1.componentTitle{font-size:clamp(34px,4.7vw,64px);margin-bottom:clamp(20px,3vw,40px)}
+.componentSource{position:relative;margin:16px auto;user-select:none;overflow:hidden;border-radius:8px;background:white;outline:1px solid var(--line)}
+.componentSource[data-edit=true]{cursor:crosshair;touch-action:none}
+.componentSource img{display:block;width:100%;height:auto;pointer-events:none}
+.componentSource span{position:absolute;pointer-events:none;outline:2px solid #41521c;box-shadow:0 0 0 100vmax #1b220f26,inset 0 0 0 2px var(--accent,#def67e)}
+.componentBoard{display:flex;justify-content:center;gap:14px;padding:clamp(12px,2vw,24px);background:#f1f1ea;border-radius:16px}
+.componentBoard figure{display:grid;justify-items:center;flex:1;min-width:0;gap:12px;margin:0}
+.componentBoard img{display:block;object-fit:contain;width:100%;height:clamp(106px,14vw,170px);background:white;border-radius:8px}
+.componentBoard figcaption,.componentSizes{font-size:13px;line-height:1.35;color:var(--muted);text-align:center}
+.componentSizes{display:flex;justify-content:center;align-items:center;gap:26px;padding:12px;margin-top:6px;border-bottom:1px solid var(--line)}
+.componentSizes span{display:inline-flex;gap:8px;align-items:center}
+@media(max-width:720px){
+ .modes button{font-size:14px}
+ .modes+.stage{padding-top:18px}
+ .componentSource[data-edit=true]{max-width:min(100%,32svh)!important}
+ .componentBoard{gap:10px}.componentBoard figure{gap:8px}
+}

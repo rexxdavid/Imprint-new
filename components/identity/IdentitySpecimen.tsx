@@ -55,7 +55,7 @@ export function IdentitySpecimen({record,choice,pair,line,palette}:SpecimenProps
     style={{backgroundColor:paper?.hex,color:ink?.hex}}>
     <div className={s.label} style={{fontFamily:'"'+pair.body+'"',fontWeight:pair.bodyWeight??400}}>
       <div className={s.lockup} data-mount={!!mount}>
-        {mark&&<svg viewBox="0 0 100 100" className={s.mark} role="img" aria-label={"Selected "+mark.kind}>
+        {mark&&!mark.component&&<svg viewBox="0 0 100 100" className={s.mark} role="img" aria-label={"Selected "+mark.kind}>
           <image width="100" height="100" href={"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(markSvg(mark.art,mark.ink))}/>
         </svg>}
         <SelectedSketch sketch={sketch} label={brief.name+" · "+direction.title+" · v"+(version+1)}/>

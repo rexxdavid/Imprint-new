@@ -29,8 +29,27 @@ export function planLogo(brand:LogoBrief, context:string[]) {
     ...context.map(line=>["Brand DNA",line]),
   ].filter(([,v])=>!!v).map(([label,value],i)=>({id:i+1,label,value}));
   return {available,techniques:Object.keys(techniques),anchors,
-    possibleLetters:letters,firstEncounter:"Choose what must be recognised. The name may appear as a separate caption outside the mark.",
+    possibleLetters:letters,firstEncounter:"Design for someone meeting this brand for the first time. Show the name within the primary identity unless a specific use warrants a standalone sign.",
+    symbolOnly:brand.format==="symbol", initialsAreName:acronym && caps===brand.name,
     hardestUse:brand.use, companionRequested:brand.secondary??"none"};
 }
 
 export type LogoPlan=ReturnType<typeof planLogo>;
+
+// Form describes the idea. Presentation determines what the artist must
+// actually draw. A pictorial identity can introduce the name, and requesting
+// an optional icon is never evidence for omitting it. The reviewer still has
+// to judge whether the cited application really warrants a standalone mark.
+export function primaryPresentation(plan:LogoPlan,form:LogoStrategy["form"],requested:unknown,use:unknown):
+    Required<Pick<LogoStrategy,"presentation">> & Pick<LogoStrategy,"standaloneUse"> {
+  if(form==="wordmark")return {presentation:"name"};
+  if(form==="combination")return {presentation:"lockup"};
+  if(requested==="symbol"){
+    if(plan.initialsAreName && (form==="lettermark" || form==="monogram"))return {presentation:"symbol"};
+    if(plan.symbolOnly)return {presentation:"symbol"};
+    const quote=typeof use==="string" ? use.normalize("NFC").trim().replace(/\s+/gu," ") : "";
+    if(quote.length>=6 && quote.length<=120 && /\p{L}/u.test(quote) && plan.hardestUse.includes(quote))
+      return {presentation:"symbol",standaloneUse:quote};
+  }
+  return {presentation:"lockup"};
+}

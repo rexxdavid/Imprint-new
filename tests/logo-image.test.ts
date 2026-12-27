@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
-import { checkLogoImageRoute, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch } from "../src/lib/identity-engine/logo-image";
+import { drawRough, validDevelopmentBrief, checkLogoImageRoute, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch } from "../src/lib/identity-engine/logo-image";
 import type { LogoBrief } from "../src/lib/identity-engine/logo-contract";
 
 const key="sk-"+"synthetic-sketch-test-credential";
@@ -241,4 +241,52 @@ test("a missing optional vector permits a primary study without fabricating a co
     return Response.json(receipt);
   });
   await renderLogoSketch({...brief,secondary:"symbol"},concept);
+});
+
+test("the chosen drawing keeps its own identity and the illustration is separable without a second commission",async t=>{
+  cleared(t);
+  const prompts:string[]=[];
+  t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
+    prompts.push(JSON.parse(String(init.body)).prompt);
+    return Response.json(receipt);
+  });
+  const studies={left:"Turn the head to watch the page.",right:"Open one wing to follow the line."};
+  const input={...brief,secondary:"symbol" as const};
+  const strategy={form:"mascot" as const,presentation:"lockup" as const,technique:"direct" as const,studies,
+    basis:"Customer — Poets",feature:"A folded wing echoes a page",why:"Follow the line of the poem."};
+  await drawRough(input,{...concept,strategy},"");
+  const p=prompts[0];
+  assert.ok(p.includes(studies.left)&&p.includes(studies.right));
+  assert.match(p,/Customer — Poets/);
+  assert.match(p,/Include the exact name "Àmì"/);
+  assert.match(p,/uninterrupted white channel/);
+  assert.match(p,/Never draw a second copy/);
+  assert.doesNotMatch(p,/example\.invalid/);
+  await drawRough(input,{...concept,strategy:{...strategy,studies:undefined}},"");
+  assert.match(prompts[1],/two purposeful gestures or expressions/);
+  await drawRough(input,{...concept,strategy:{...strategy,form:"wordmark",presentation:"name",studies:undefined}},"");
+  assert.match(prompts[2],/No extra symbol or decoration/);
+  assert.doesNotMatch(prompts[2],/uninterrupted white channel/);
+  assert.equal(prompts.length,3);
+});
+
+test("multibyte brief and drawing studies respect the prompt limit without losing feedback or exclusions",async t=>{
+  cleared(t);
+  const input={...brief,positioning:"夜".repeat(280),research:"星".repeat(400),business:"店".repeat(200),
+    meaning:"名".repeat(260),audience:"人".repeat(150),personality:"家".repeat(160),avoid:"避".repeat(220)};
+  const plan={...concept,idea:"意".repeat(330),construction:"画".repeat(310),rationale:"風".repeat(290),
+    strategy:{form:"pictorial" as const,presentation:"lockup" as const,technique:"direct" as const,
+      why:"原".repeat(210),feature:"重".repeat(150),basis:"場".repeat(210),insight:"心".repeat(260),
+      studies:{left:"天".repeat(50),right:"山".repeat(50)}}};
+  const feedback="音".repeat(210);
+  assert.equal(validDevelopmentBrief(input,plan,feedback),true);
+  let prompt="";
+  t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
+    prompt=JSON.parse(String(init.body)).prompt;
+    return Response.json(receipt);
+  });
+  await drawRough(input,plan,feedback);
+  assert.ok(Buffer.byteLength(prompt)<=10_000);
+  for(const value of [input.name,input.avoid,plan.construction,feedback,plan.strategy.studies.left,plan.strategy.studies.right])
+    assert.ok(prompt.includes(value));
 });

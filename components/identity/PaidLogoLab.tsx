@@ -7,7 +7,7 @@ import type { LogoBrief, LogoProject, SketchConcept as Concept } from "../../src
 import { logoInitials } from "../../src/lib/identity-engine/logo-contract";
 import { composeDevelopmentSheet } from "../../src/lib/identity-engine/logo-development-sheet";
 import type { Development, Draft } from "../../src/lib/identity-engine/logo-case";
-import { bytes, downloadFile, casePackage, filePart, markVersions, type Study, type Choice, type CaseRecord, type Change, type SketchBook, type Sketch } from "../../src/lib/identity-engine/logo-case";
+import { bytes, downloadFile, casePackage, filePart, markVersions, selectableSketch, type Study, type Choice, type CaseRecord, type Change, type SketchBook, type Sketch } from "../../src/lib/identity-engine/logo-case";
 import { useLogoCases } from "./useLogoCases";
 import { LogoMark, CoreMark } from "./LogoMark";
 import { ProofControls, useSketchProof } from "./SketchProof";
@@ -100,6 +100,7 @@ function saveResearch(name:string,study:Study,choice:Choice|null) {
   study.directions.forEach((d,i)=>{
     lines.push("",serial(i+1)+" / "+d.title,d.idea,d.rationale,"How the mark is built",d.construction);
     if(d.strategy)lines.push(d.strategy.form,d.strategy.technique,d.strategy.why,d.strategy.feature,d.strategy.basis??"");
+    if(d.strategy?.studies)lines.push("Proposed pencil alternatives","A · "+d.strategy.studies.left,"B · "+d.strategy.studies.right);
     if(d.process)lines.push("Proposed working drawings",d.process.source,d.process.extraction,d.process.application);
     if(d.notes)lines.push("Starting point — "+d.notes.origin,"Change — "+d.notes.revision,
       "Meaning — "+d.notes.meaning,...(d.notes.test?["To test — "+d.notes.test]:[]));
@@ -146,6 +147,12 @@ const reviewPrompts=[
   ["Unclear lettering or notes","Preserve the construction. Correct spelling and accents, enlarge the handwriting and point each note at the exact feature it explains."],
 ] as const;
 
+const developmentPrompts=[
+  ["Feels generic","Use a visible detail of the customer experience that another brand could not claim. Keep the idea clear without captions."],
+  ["Stronger construction","Try two different structures for the same idea. Change the silhouette, spacing or gesture enough to test which one reads better."],
+  ["Refine the lettering","Check the exact name and accents. Balance the spaces between letters and echo a distinctive feature of the drawing."],
+] as const;
+
 function Drawing({name,index,concept,versions,canPay,refinements,price,active,draw,choice,choose,canDraw,queued,record,change,locked,frame,review}:{
   review?:{version:number;latest:()=>void};
   frame:(index:number,version:number,crop:LogoCrop|null)=>void;
@@ -162,6 +169,10 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
   const dialog=useRef<HTMLDialogElement>(null);
   const version=review?.version ?? chosen ?? versions.length-1;
   const sketch=versions[version];
+  const draft=review?record?.drafts?.[index]:undefined;
+  const rejected=draft?.chosen==="neither";
+  const visual=!!(sketch?.development||draft);
+  const prompts:readonly (readonly [string,string])[]=visual?developmentPrompts:reviewPrompts;
   const selected=choice?.index===index && choice.version===version;
   const [view,setView]=useState<number|null>(null);
   const history=record?.marks[index]??[];
@@ -197,6 +208,18 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
         <button type="button" className={s.link} onClick={()=>dialog.current?.showModal()}>Enlarge sketch</button>
         {download}
       </div>}
+      {draft&&(!active||rejected)&&<div className={s.pencilStudy} data-testid={rejected?"rough-rework":"rough-pending"}>
+        <h3>{rejected?draft.feedback?"Refinement stopped at pencil review":"Both sketches need work":"Pencil studies saved"}</h3>
+        <p>{rejected?"Neither sketch was sent for inking.":"No finished ink drawing was saved."}
+          {sketch&&" Your previous version is unchanged."}</p>
+        <img src={draft.rough} data-testid={rejected?"rough-rework-image":undefined}
+          alt={"Pencil alternatives A and B for "+concept.title}/>
+        <p><strong>Rough review</strong> {draft.observation}</p>
+        <p><strong>What to change</strong> {draft.revision}</p>
+        <button type="button" className={s.link} onClick={()=>downloadFile(
+          filePart(name)+"-pencils-"+serial(index+1)+"-"+draft.at.replace(/[^0-9]/g,"")+".png",
+          bytes(draft.rough),"image/png")}>Download these sketches ↓</button>
+      </div>}
       {proof && <ProofControls key={version+"-"+revision} result={proof} filename={filename} revision={revision}
         disabled={locked} apply={crop=>frame(index,version,crop)}/>}
       {!record?.clientStudy && sketch && sketch.crop===undefined && history.length>0 && <p className={s.note}>Earlier study. The hand-drawn symbol may differ from the editable mark below.</p>}
@@ -216,7 +239,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
       </dialog>
     </div>
     <div className={s.description}>
-      <h3>{review?"Behind the sketch":concept.title}</h3>
+      <h3>{review?sketch?"Behind the sketch":"The original idea":concept.title}</h3>
       <div className={s.story} data-testid={review?"wordmark-rationale":"paid-story"}>
         {!review&&<><span className={s.label}>The story</span>
         <p>{concept.idea}</p></>}
@@ -242,6 +265,11 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
       <details><summary>{sketch?.development?"Original design brief":record?.clientStudy?"How the logo is built":"How the mark is built"}</summary><p>{concept.construction}</p>
         {concept.strategy?.basis&&<p className={s.note}>{concept.strategy.basis}</p>}
         {concept.strategy?.insight&&<p>{concept.strategy.insight}</p>}
+        {concept.strategy?.studies&&<div className={s.story}>
+          <strong>Proposed pencil alternatives</strong>
+          <p>A · {concept.strategy.studies.left}</p>
+          <p>B · {concept.strategy.studies.right}</p>
+        </div>}
         {concept.source && <p className={s.note}>Research source {concept.source}</p>}
       </details>
       {(concept.notes || concept.process) && <details className={s.transcript} data-testid="paid-notes">
@@ -262,14 +290,16 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
       {price && sketch && <p className={s.note}>{sketch.model} · {cost(sketch.costUSD)} estimated from OpenAI usage</p>}
       {record && !record.clientStudy && record.brief.secondary && record.brief.secondary!=="none" && sketch &&
         <LogoMark view={view} setView={setView} record={record} change={change} index={index} version={version} disabled={locked}/>}
-      {!sketch ? (canDraw && !queued && !active && <button type="button" className={s.primary} data-testid="paid-draw"
+      {!sketch&&!draft ? (canDraw && !queued && !active && <button type="button" className={s.primary} data-testid="paid-draw"
         disabled={!canPay} onClick={()=>void draw(index)}>Draw this logo{price && " · up to "+price}</button>) :
         !canDraw ? null : !refinements ? <p className={s.note}>Both refinements have been used.</p> :
         !editing ? <button type="button" className={s.secondary} data-testid="paid-refine"
-          onClick={()=>setEditing(true)} disabled={!canPay}>Refine direction</button> :
+          onClick={()=>setEditing(true)} disabled={!canPay}>{rejected?"Request new sketches":"Refine direction"}</button> :
         <form className={s.edit} onSubmit={submit}>
           <div className={s.issues} role="group" aria-label="Refinement suggestions">
-            {reviewPrompts.map(([label,prompt])=><button key={label} type="button" className={s.secondary}
+            {rejected&&<button type="button" className={s.secondary} disabled={active||!!feedback}
+              onClick={()=>setFeedback(draft.revision)}>Use review feedback</button>}
+            {prompts.map(([label,prompt])=><button key={label} type="button" className={s.secondary}
               disabled={active || feedback.length+prompt.length+1>300 || feedback.includes(prompt)}
               onClick={()=>setFeedback(old=>[old.trim(),prompt].filter(Boolean).join(" "))}>{label}</button>)}
           </div>
@@ -277,7 +307,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
             <textarea rows={4} value={feedback} maxLength={300} minLength={4} required disabled={active}
               placeholder="Keep the angled join. Open up the space around it." onChange={e=>setFeedback(e.target.value)}/>
           </label>
-          <p className={s.note}>{sketch.development?"Your feedback starts two new pencil alternatives, a developed version and fresh AI reviews. Up to $0.90 from the test allowance. Your previous version stays here.":"This sends the original concept and your feedback to the image model for a fresh drawing. The previous image stays here."} {refinements} of 2 refinements left.</p>
+          <p className={s.note}>{visual?"Your feedback starts two new pencil sketches and an independent review. Only a successful sketch proceeds to ink. This uses up to $0.90 from the shared generation budget. The original work stays in your study.":"This sends the original concept and your feedback to the image model for a fresh drawing. The previous image stays here."} {refinements} of 2 refinements left.</p>
           <div className={s.inline}>
             <button type="submit" className={s.primary} data-testid="paid-submit-refine" disabled={!canPay||feedback.trim().length<4}>Redraw{price && " · up to "+price}</button>
             <button type="button" className={s.link} disabled={active} onClick={()=>setEditing(false)}>Cancel</button>
@@ -331,7 +361,13 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const versions=Object.values(book);
   const hasTrio=study?.directions.length===3 && (!!result?.ticket || !result?.message);
   const canDraw=!!result?.ticket && hasTrio;
-  const refinements=Math.max(0,2-versions.reduce((n,rows)=>n+Math.max(0,rows.length-1),0));
+  // A rejected pencil request still used a refinement. Conversely, an ink
+  // version following two rejected roughs can be the very first saved ink.
+  const visualAttempts=[...versions.flat(),...Object.values(archive.record?.drafts??{}),
+    ...(archive.record?.roughHistory??[])];
+  const refinements=Math.max(0,2-(client&&study?.references?.length
+    ? visualAttempts.filter(row=>!!row.feedback).length
+    : versions.reduce((n,rows)=>n+Math.max(0,rows.length-1),0)));
   const costs=study ? [study.costUSD,...versions.flat().map(v=>v.costUSD)] : [];
   const completedCost=costs.every(n=>Number.isFinite(n)&&n>=0) ? cost(costs.reduce((sum,n)=>sum+n,0)) : "unconfirmed";
   const enough=client?client.ready:!!access?.authorized && access.ready && !accessError;
@@ -422,21 +458,30 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     let receipt:Omit<Sketch,"at"> & Cost=drawing;
     let drafts=archive.current.current!.drafts;
     if(client && research.study.references?.length){
-      if(!drawing.continuation || !drawing.rough || !drawing.chosen || !drawing.observation || !drawing.revision)
+      if(!drawing.rough || !/^data:image\/png;base64,iVBORw0KGgo[a-z0-9+/]+=*$/i.test(drawing.rough) ||
+          !(drawing.chosen==="left"||drawing.chosen==="right"||drawing.chosen==="neither") ||
+          !drawing.observation || !drawing.revision || !Number.isFinite(drawing.costUSD) || drawing.costUSD<0)
         throw Error("The roughs couldn’t be verified. No ink drawing was requested.");
       const draft:Draft={rough:drawing.rough,chosen:drawing.chosen,observation:drawing.observation,
         revision:drawing.revision,at:new Date().toISOString(),feedback,costUSD:drawing.costUSD};
       drafts={...drafts,[index]:draft};
-      if(!await archive.change({drafts},"Pencil studies reviewed","Logo "+(index+1)+" · "+draft.observation+" · "+draft.revision))
+      if(!await archive.change({drafts},draft.chosen==="neither"?"Both pencil studies need rework":"Pencil studies reviewed",
+        "Logo "+(index+1)+" · "+draft.observation+" · "+draft.revision))
         throw Error("The pencil studies couldn’t be saved. No edit was requested.");
+      // A negative creative verdict is a completed review, not a transport
+      // failure. Never ink either rough, retry it, or stop the other directions.
+      if(draft.chosen==="neither")return {remainingCents:drawing.remainingCents};
+      if(!drawing.continuation)throw Error("The pencil studies are saved. Permission to make the ink drawing is missing.");
       if(stop.current)throw Error("Pencil studies saved. Stopped before the ink drawing.");
       setStage({index,message:"Developing the selected sketch and checking it against the original · "+(index+1)+" of 3…"});
       const art=await request<{image:string;model:string;costUSD:number}&Pick<Development,"fidelity"|"creative"|"critique"|"feature"|"verdict">>(
         {action:"develop",index,ticket:drawing.continuation},undefined,client);
-      if(!art.image || !art.critique || !art.feature || !["ready","rework"].includes(art.verdict))
+      if(!art.image || !art.critique || !art.feature || !["ready","rework"].includes(art.verdict) ||
+          (art.fidelity!=="pass"&&art.fidelity!=="rework") || (art.creative!=="pass"&&art.creative!=="rework"))
         throw Error("The final review is missing. Your pencil studies are saved.");
       const development:Development={rough:draft.rough,chosen:draft.chosen,observation:draft.observation,revision:draft.revision,
-        master:art.image,feature:art.feature,critique:art.critique,verdict:art.verdict,
+        master:art.image,feature:art.feature,critique:art.critique,
+        verdict:art.fidelity==="pass"&&art.creative==="pass"?art.verdict:"rework",
         fidelity:art.fidelity,creative:art.creative,reviewedAt:new Date().toISOString()};
       const sheet=await composeDevelopmentSheet(research.study.directions[index].title,development);
       receipt={...sheet,development,model:art.model,costUSD:Number((draft.costUSD+art.costUSD).toFixed(9))};
@@ -546,7 +591,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       "Logo "+(index+1)+" · v"+(version+1)+" · "+JSON.stringify({previous,crop}));
   }
   async function select(next:Choice|null){
-    if(client && (busy||selecting||archive.saving||archive.failure||!archive.record))return;
+    if(client && (locked||!next||!selectableSketch(book[next.index]?.[next.version])))return;
     const detail=next?study!.directions[next.index].title+" · v"+(next.version+1):"";
     if(!client){
       choose(next);
@@ -622,7 +667,10 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const stale=!!client&&!!archive.record&&archive.record.source?.sourceRevision!==client.project.sourceRevision;
   const pendingChange=busy||selecting||markBusy||archive.saving||packing;
   const locked=pendingChange||!!archive.failure||stale||!archive.record;
-  if(client && screen!=="logos" && choice && archive.record && study){
+  // Historical studies remain inspectable, including choices made before
+  // rework blocked advancement. A fresh save must pass the same gate.
+  const eligible=!!choice&&selectableSketch(book[choice.index]?.[choice.version]);
+  if(client && screen!=="logos" && choice && eligible && archive.record && study){
     return <div className={clientStyle.page} data-testid="client-logo">
       {screen==="mark"?<>
         <LogoHeader stage="mark" markLabel={brief.secondary==="monogram"?"Monogram":"Symbol"} back={returnToLogos} toLogos disabled={pendingChange}
@@ -632,7 +680,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       </>:screen==="transition"
         ?<><LogoHeader back={returnToLogos} toLogos disabled={archive.saving}/>
           <LogoTypeTransition name={brief.name} onComplete={()=>setScreen("type")}/></>
-        :<StudyJourney onMark={wantsMark?openMark:undefined} record={archive.record} choice={choice} change={archive.change}
+        :<StudyJourney onMark={openMark} record={archive.record} choice={choice} change={archive.change}
           project={client.project} back={returnToLogos} saving={archive.saving} failure={archive.failure} />}
     </div>;
   }
@@ -643,8 +691,8 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       busy={busy} start={start} progress={progress} saved={archive.list} restore={restore}
       warning={archive.listError||archive.failure||error} reload={reload}/>}
   </div>;
-  const clientHeader=client&&<LogoHeader stage={hasTrio?"logos":undefined} markLabel={brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={wantsMark} back={back} disabled={pendingChange}
-    onMark={choice&&wantsMark&&!locked?openMark:undefined} onType={choice&&!locked?showTypography:undefined}/>;
+  const clientHeader=client&&<LogoHeader stage={hasTrio?"logos":undefined} markLabel={brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={wantsMark||eligible} back={back} disabled={pendingChange}
+    onMark={eligible&&!locked?openMark:undefined} onType={eligible&&!locked?showTypography:undefined}/>;
   const lab=<div className={s.lab+(client?" "+s.client:"")} data-testid="paid-logo-lab">
     <div className={s.wrap} tabIndex={-1} ref={top}>
       {!client&&<div className={s.top}>
@@ -763,7 +811,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
           {hasTrio?<WordmarkComparison key={archive.record?.id} name={brief.name}
             study={study} book={book} record={archive.record} choice={choice}
             stageIndex={stage?.index} saving={selecting} locked={locked} select={select}
-            openMark={wantsMark?openMark:undefined} showTypography={showTypography}
+            openMark={openMark} showTypography={showTypography}
             details={(index,version,latest)=><Drawing index={index} name={brief.name} concept={study.directions[index]}
               versions={book[index]??[]} review={{version,latest}} record={archive.record} change={archive.change}
               locked={locked} active={stage?.index===index} queued={!!stage&&stage.index<index&&!book[stage.index]}
