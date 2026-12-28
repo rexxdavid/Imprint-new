@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { LogoBrief, SketchConcept } from "../src/lib/identity-engine/logo-contract";
-import { renderLogoSketch, validSketchBrief } from "../src/lib/identity-engine/logo-image";
+import { renderLogoSketch, validSketchBrief, checkLogoImageRoute, ADMIN_SUNBURST } from "../src/lib/identity-engine/logo-image";
 
 const brief:LogoBrief={
   name:"Àmì Press", meaning:"A mark left by hand.", business:"Hand-bound poetry books",
@@ -22,7 +22,7 @@ function concept(form:Strategy["form"],technique:Strategy["technique"]):SketchCo
 
 // Intercept the transport before inspecting the prompt. A simulated refusal
 // is enough to exercise the exact drawing request without generating artwork.
-function capture(t:TestContext) {
+function capture(t:TestContext,models:string[]=[]) {
   const env:Record<string,string|undefined>={
     IMPRINT_AVA_QA:"1",IMPRINT_AVA_CLIENT:undefined,IMPRINT_AVA_CLIENT_KEY:undefined,
     OPENAI_API_KEY:"sk-synthetic-credential-for-test",IMPRINT_ENABLE_IDENTITY_SYSTEM:"1",
@@ -37,7 +37,15 @@ function capture(t:TestContext) {
   t.after(()=>apply(undo));
   const prompts:string[]=[];
   t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
-    prompts.push(JSON.parse(String(init.body)).prompt);
+    if(init.method==="GET"){
+      const model=String(_url).split("/").pop();
+      models.push(String(model));
+      return Response.json({object:"model",id:model});
+    }
+    const request=JSON.parse(String(init.body));
+    models.push(request.model);
+    assert.equal(request.quality,"high");
+    prompts.push(request.prompt);
     return new Response(null,{status:403});
   });
   apply(env);
@@ -127,4 +135,18 @@ test("PD04 starts from a whole design and leaves earlier commissions intact",asy
   assert.match(prompts[1],/intertwined or separate/);
   assert.doesNotMatch(prompts[1],/intended detail bold enough|deliberate gap/);
   assert.ok(prompts[1].includes(plan.construction));
+});
+
+test("Sunburst checks and draws the same PD04 instructions with no Flare fallback",async t=>{
+  const models:string[]=[];
+  const prompts=capture(t,models);
+  const brand={...brief,format:"open" as const,secondary:"none" as const};
+  const plan=concept("emblem","direct");
+  assert.equal(await checkLogoImageRoute(ADMIN_SUNBURST),"");
+  await assert.rejects(renderLogoSketch(brand,plan,"","PD03",ADMIN_SUNBURST),/invalid_sketch_brief/);
+  await assert.rejects(renderLogoSketch(brand,plan,"","PD04",ADMIN_SUNBURST),/sketch_provider_403/);
+  await assert.rejects(renderLogoSketch(brand,plan,"","PD04"),/sketch_provider_403/);
+  assert.deepEqual(models,[ADMIN_SUNBURST,ADMIN_SUNBURST,"gpt-image-2.6-flare"]);
+  assert.equal(prompts.length,2);
+  assert.equal(prompts[0],prompts[1]);
 });

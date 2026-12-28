@@ -10,7 +10,7 @@ import { clientToken, json, readCookie, safeEqual, sha256 } from "../http";
 import { identitySystemEnabled } from "./flag";
 import { ensure, LogoError, object, readDesignBrief } from "./logo-engine";
 import { finishStudy,studyRoughs,PHASE_CENTS,ReviewError,type Continuation } from "./logo-review";
-import { checkLogoImageRoute, validDevelopmentBrief, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch, validSketchBrief } from "./logo-image";
+import { checkLogoImageRoute, ADMIN_SUNBURST, type DrawingModel, validDevelopmentBrief, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch, validSketchBrief } from "./logo-image";
 import { haltLogoTest, remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "./logo-meter";
 import { VISUAL_RESEARCH_CENTS, isLogoTrio, LOGO_RESEARCH_CENTS, logoPublicTopic, researchLogo, researchSymbols, validateSymbolInput, secondaryBrief, StudyError, type LogoStudy } from "./logo-research";
 import { loadClientLogoProject, loadLogoProject } from "./logo-project";
@@ -20,7 +20,7 @@ import { LIVE_SKETCH_FLAG } from "./sketchbook-adapter";
 const studyCents=LOGO_RESEARCH_CENTS, sketchCents=Math.ceil(LOGO_IMAGE_RESERVATION_USD*100);
 type Env=Record<string,string|undefined>;
 const fullStudy=VISUAL_RESEARCH_CENTS+6*PHASE_CENTS;
-type Ticket={planner?:"PD03"|"PD04";visual?:true;next?:(Continuation & {index:number;nonce:string});project?:LogoProjectRef;sourceRevision?:string;expires:number;run:string;brief:LogoBrief;directions:LogoStudy["directions"]};
+type Ticket={imageModel?:typeof ADMIN_SUNBURST;planner?:"PD03"|"PD04";visual?:true;next?:(Continuation & {index:number;nonce:string});project?:LogoProjectRef;sourceRevision?:string;expires:number;run:string;brief:LogoBrief;directions:LogoStudy["directions"]};
 const blocked="Paid logo tests are disabled on this server.";
 const invalidTicket="Reopen the current research result in the same session.";
 
@@ -198,8 +198,9 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
     const allowed=logoTrialEnabled(env) && api.ready();
     const remainingCents=await remainingLogoCents();
     const heldCents=await unsettledLogoCents();
-    const message=allowed?await api.imageCheck():blocked;
-    return json({authorized,heldCents,ready:allowed && !message,message,remainingCents,studyCents,sketchCents,model:"OpenAI direct · "+LOGO_IMAGE_MODEL});
+    const selected=new URL(request.url).searchParams.get("imageModel")===ADMIN_SUNBURST ? ADMIN_SUNBURST : LOGO_IMAGE_MODEL;
+    const message=allowed?await api.imageCheck(selected):blocked;
+    return json({authorized,heldCents,ready:allowed && !message,message,remainingCents,studyCents,sketchCents,model:"OpenAI direct · "+selected});
   }
 
   return handleLogoAction(request,env,api,session);
@@ -250,6 +251,11 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     try { body=object(JSON.parse(bytes.toString("utf8"))); }
     catch { throw new LogoError("invalid_request","Check your request."); }
     const {action,requestId}=body;
+    // Only an authorized admin may opt into this model, once, at research.
+    // Refuse a supplied model on subsequent steps. Older tickets use Flare.
+    ensure(body.imageModel===undefined || (!client && action==="research" && body.imageModel===ADMIN_SUNBURST),
+      "Choose a supported model at the beginning of an admin study.");
+    let imageModel:DrawingModel=LOGO_IMAGE_MODEL;
     const load=api.project??loadLogoProject;
     if(client){
       ensure(body.project===undefined && body.sessionId===undefined && body.projectId===undefined &&
@@ -332,6 +338,11 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       // Only a new open admin study can opt into PD04. Never read a planner
       // choice from the browser. Bind it to the existing signed study ticket.
       const planner=!client && adaptive ? "PD04" as const : undefined;
+      if(body.imageModel!==undefined){
+        ensure(planner==="PD04" && !project,"Sunburst requires a new standalone open admin test.");
+        imageModel=ADMIN_SUNBURST;
+      }
+      const variant=imageModel===ADMIN_SUNBURST ? {imageModel:ADMIN_SUNBURST} as const : {};
       const drawingBrief={...brief,...companion};
       checkPublicText(JSON.stringify(drawingBrief));
       let topic:string;
@@ -340,7 +351,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       run=sha256(client?session+"."+requestId:requestId);
       execute=async()=>{
         const result=adaptive ? await api.research(drawingBrief,topic,client?"visual":"adaptive",reviewed) : await api.research(drawingBrief,topic);
-        const study=client ? {...result,directions:result.directions.map(primaryOnly)} : planner ? {...result,planner} : result;
+        const study=client ? {...result,directions:result.directions.map(primaryOnly)} : planner ? {...result,planner,...variant} : result;
         // Check all three prompts before authorizing the first image. A
         // partial set still returns the research and settles its cost once.
         if (!isLogoTrio(study.directions) || (client && (!study.references?.length || study.directions.some(d=>!d.strategy?.presentation || !study.references?.some(r=>r.source===d.source))))) {
@@ -349,12 +360,17 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
         if (!study.directions.every(direction=>visual?validDevelopmentBrief(drawingBrief,direction,""):validSketchBrief(drawingBrief,direction,"",planner))) {
           return {costUSD:study.costUSD,result:{study,message:"One or more drawing instructions were too long or contained private text. No drawings were requested."}};
         }
-        const ticket=seal({run,planner,brief:drawingBrief,...(client?{sourceRevision,visual:true as const}:project?{project}:{}),
+        const ticket=seal({run,planner,...variant,brief:drawingBrief,...(client?{sourceRevision,visual:true as const}:project?{project}:{}),
           directions:study.directions,expires:Date.now()+7200000},session);
         return {costUSD:study.costUSD,result:{ticket,study}};
       };
     } else {
       const ticket=open(body.ticket,session);
+      if(ticket.imageModel!==undefined){
+        ensure(!client && !ticket.visual && !ticket.project && ticket.planner==="PD04" &&
+          ticket.imageModel===ADMIN_SUNBURST,invalidTicket,"invalid_ticket",403);
+        imageModel=ADMIN_SUNBURST;
+      }
       // Draw and refinement use the signed source, never a replacement in the request.
       visual=client && ticket.visual===true;
       ensure(!ticket.next? action!=="develop":visual && action==="develop" && body.index===ticket.next.index,
@@ -401,7 +417,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
           return {costUSD:result.costUSD,result:{...result,continuation}};
         };
       }else execute=async()=>{
-        const sketch=await api.draw(ticket.brief,direction,feedback,planner);
+        const sketch=await api.draw(ticket.brief,direction,feedback,planner,imageModel);
         return {costUSD:sketch.costUSD,result:sketch};
       };
     }
@@ -413,7 +429,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     // enough headroom for a complete round before initiating research.
     const required=visual?(action==="research"?fullStudy:action==="develop"?cents:2*cents):action==="research"?cents+3*sketchCents:cents;
     ensure(await remainingLogoCents()>=required,"The remaining test allowance is too small for this step.","budget_exhausted",402);
-    const problem=action==="symbol"?"":await api.imageCheck();
+    const problem=action==="symbol"?"":await api.imageCheck(imageModel);
     ensure(!problem,problem,"image_access_unavailable",503);
     // Reserve the maximum for both providers before dispatch. Visual
     // critique uses OpenRouter. Generation and edits go directly to OpenAI.
