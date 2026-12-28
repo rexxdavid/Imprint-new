@@ -12,7 +12,8 @@ import { bytes, downloadFile, casePackage, filePart, markVersions, selectableSke
 import { useLogoCases } from "./useLogoCases";
 import { LogoMark, CoreMark } from "./LogoMark";
 import { ProofControls, useSketchProof } from "./SketchProof";
-import { detectCrop } from "../../src/lib/identity-engine/logo-proof";
+import { reduceInk, sampleSize, similarWideTrio } from "../../src/lib/identity-engine/logo-visual-review";
+import { detectCrop, readWordmark } from "../../src/lib/identity-engine/logo-proof";
 import type {LogoCrop} from "../../src/lib/identity-engine/logo-crop";
 import { CaseJournal } from "./CaseJournal";
 import s from "./paid-logo.module.css";
@@ -169,6 +170,39 @@ function useClientSheet(sketch?:Sketch,client=false){
     return ()=>{live=false;};
   },[source]);
   return source ? (copy?.source===source?copy.image:undefined) : sketch?.image;
+}
+
+// Compare the three first drawings only. A private revision or selected
+// logo never changes the comparison, and missing crops suppress the note.
+function AdminTrioReview({book}:{book:SketchBook}){
+  const first=book[0]?.[0],second=book[1]?.[0],third=book[2]?.[0];
+  const [match,setMatch]=useState<Sketch[]>();
+  useEffect(()=>{
+    if(!first?.crop||!second?.crop||!third?.crop)return;
+    let live=true;
+    const originals=[first,second,third];
+    const samples=originals.map(async sketch=>{
+      const {canvas}=await readWordmark(sketch.image,sketch.crop!);
+      const proof=document.createElement("canvas");
+      proof.width=proof.height=sampleSize;
+      const ctx=proof.getContext("2d");
+      if(!ctx)return null;
+      const scale=sampleSize/Math.max(canvas.width,canvas.height);
+      const w=canvas.width*scale,h=canvas.height*scale;
+      ctx.imageSmoothingQuality="high";
+      ctx.drawImage(canvas,(sampleSize-w)/2,(sampleSize-h)/2,w,h);
+      return reduceInk(ctx.getImageData(0,0,sampleSize,sampleSize).data);
+    });
+    void Promise.all(samples).then(proofs=>{
+      if(live)setMatch(similarWideTrio(proofs)?originals:undefined);
+    }).catch(()=>{if(live)setMatch(undefined);});
+    return ()=>{live=false;};
+  },[first,second,third]);
+  if(!match||match[0]!==first||match[1]!==second||match[2]!==third)return null;
+  return <p className={s.note} role="status" data-testid="admin-trio-review">
+    At 64 px, all three original logos look wide and carry similar visual weight.
+    Check whether each idea reads differently without its story.
+  </p>;
 }
 
 function Drawing({name,index,concept,versions,canPay,refinements,price,active,draw,choice,choose,canDraw,queued,record,change,locked,frame,review}:{
@@ -863,6 +897,8 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
         </div>}
         {!client&&progress}
         {!hasTrio && <p role="alert" className={s.warn}>{result?.message || "A full set of three logos was unavailable. No image requests were sent."}</p>}
+        {!client && access?.authorized && hasTrio && archive.record && !archive.record.clientStudy &&
+          <AdminTrioReview key={archive.record.id} book={book}/>}
         {!client && hasTrio && <section className={s.gallery} aria-label="Compare three logos">
           {study.directions.map((concept,index)=><Drawing key={index} name={brief.name} index={index}
             concept={concept} versions={book[index]??[]} active={stage?.index===index} canPay={canStart&&canDraw}

@@ -42,3 +42,45 @@ export function similarProofs(proofs:readonly (Uint8ClampedArray|null)[]):[numbe
   }
   return pairs;
 }
+
+// A coarse, local description of the existing 64 px single-colour preview.
+// It deliberately ignores letter identity, category, and the chosen logo form.
+function wideInk(proof:Uint8ClampedArray|null){
+  if(!proof || proof.length!==4*proofSize*proofSize)return null;
+  const rows=new Float64Array(proofSize),columns=new Float64Array(proofSize);
+  for(let p=0;p<proofSize*proofSize;p++){
+    if(proof[4*p+3]!==255)return null;
+    const ink=1-proof[4*p]/255;
+    rows[Math.floor(p/proofSize)]+=ink;
+    columns[p%proofSize]+=ink;
+  }
+  // Trim gutters and subpixel specks without hard-thresholding the ink itself.
+  function bounds(a:Float64Array){
+    let left=0,right=a.length;
+    while(left<right&&a[left]<=.5)left++;
+    while(left<right&&a[right-1]<=.5)right--;
+    return {left,length:right-left};
+  }
+  const {left,length:w}=bounds(columns),{length:h}=bounds(rows);
+  if(w<proofSize/2 || h<6 || w/h<2.5)return null;
+  const quarters=[0,0,0,0];
+  for(let x=0;x<w;x++)quarters[Math.floor(4*x/w)]+=columns[left+x];
+  const sum=quarters.reduce((a,b)=>a+b,0),fill=sum/(w*h);
+  if(fill<.35||fill>.8)return null;
+  return {aspect:w/h,fill,weight:quarters.map(n=>n/sum)};
+}
+
+// An advisory about the whole set, independent of the pairwise overlap test.
+// Similar proportions and weight can be intentional. Never rank or block.
+export function similarWideTrio(proofs:readonly (Uint8ClampedArray|null)[]):boolean{
+  if(proofs.length!==3)return false;
+  const [a,b,c]=proofs.map(wideInk);
+  if(!a||!b||!c)return false;
+  for(const [x,y] of [[a,b],[a,c],[b,c]]){
+    if(Math.max(x.aspect,y.aspect)>1.4*Math.min(x.aspect,y.aspect))return false;
+    if(Math.abs(x.fill-y.fill)>.12)return false;
+    // Total variation distance across the four equal-width bands.
+    if(x.weight.reduce((d,n,i)=>d+Math.abs(n-y.weight[i]),0)/2>.15)return false;
+  }
+  return true;
+}

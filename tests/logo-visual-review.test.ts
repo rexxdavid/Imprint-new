@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {proofSize,sampleSize,reduceInk,similarProofs} from "../src/lib/identity-engine/logo-visual-review";
+import {proofSize,sampleSize,reduceInk,similarProofs,similarWideTrio} from "../src/lib/identity-engine/logo-visual-review";
 
 function panel(left:number,width=72,grey=32) {
   const data=new Uint8ClampedArray(sampleSize*sampleSize*4);
@@ -42,4 +42,19 @@ test("abstain for clipped data, paper, transparent ink, noise or uniform black",
   assert.equal(reduceInk(rgba),null);
   const blank=new Uint8ClampedArray(proofSize*proofSize*4).fill(255);
   assert.deepEqual(similarProofs([blank,blank,blank]),[]);
+});
+
+test("three wide heavy treatments deserve a look even without near identical contours",()=>{
+  function bands(h:number,width:number,offset:number){
+    const proof=new Uint8ClampedArray(4*proofSize*proofSize).fill(255);
+    for(let y=32-h/2;y<32+h/2;y++)for(let x=0;x<64;x++)
+      if((x+offset)%8<width)proof.set([0,0,0,255],4*(64*y+x));
+    return proof;
+  }
+  const a=bands(14,4,0),b=bands(16,4,2),c=bands(18,4,4);
+  assert.deepEqual(similarProofs([a,b,c]),[]);
+  assert.equal(similarWideTrio([a,b,c]),true);
+  for(const other of [null,bands(42,4,0),bands(16,1,0),new Uint8ClampedArray(0)])
+    assert.equal(similarWideTrio([a,b,other]),false);
+  assert.equal(similarWideTrio([a,b]),false);
 });
