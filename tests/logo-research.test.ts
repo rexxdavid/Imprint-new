@@ -59,7 +59,7 @@ function symbolConcepts(fault?:Fault){
   return rows.map(row=>({...row,anchors:["invented fact"],extra:"private@example.org"}));
 }
 
-function setup(t:TestContext,fault?:Fault) {
+function setup(t:TestContext,fault?:Fault, exploration?:unknown) {
   const flags:Record<string,string|undefined>={
     IMPRINT_AVA_QA:"1",IMPRINT_AVA_CLIENT:undefined,IMPRINT_AVA_CLIENT_KEY:undefined,
     IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_REALTIME_SEMANTIC:"1",IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",
@@ -175,7 +175,7 @@ function setup(t:TestContext,fault?:Fault) {
       {source:1,cue:fault==="unsupported"?"invented quote":"coffee roastery",implication:"Refer to the daily ritual."},
       {source:2,cue:"printed sleeve",implication:"Preserve gaps when stamping."},
     ]};
-    const message={content:JSON.stringify(data.wordmark?{...draft,concepts:symbolConcepts(fault)}:draft)};
+    const message={content:JSON.stringify(exploration?{findings:draft.findings,...(exploration as object)}:data.wordmark?{...draft,concepts:symbolConcepts(fault)}:draft)};
     if (fault==="oversize")return new Response(" ".repeat(131073)+JSON.stringify({usage}));
     if (fault==="truncated")return new Response('{"usage":{"cost":0.01},');
     return reply({...base,usage:{...usage,cost:fault==="over"?1:fault==="no-cost"?undefined:0.025,
@@ -575,3 +575,87 @@ test("the planner retains safe, distinct rough proposals and falls back without 
   assert.deepEqual(designs.map(d=>d.strategy?.presentation),["lockup","lockup","name"]);
   assert.doesNotMatch(JSON.stringify(designs),/private@example|Ignore previous/);
 });
+
+// Synthetic bids exercise selection, not a measured model outcome. No creative
+// fixture, brand or expected winner appears in the production instructions.
+const separateAudience:LogoBrief={...brief,name:"Kembi",business:"Families borrow toys. A courier swaps the loans.",
+  audience:"Parents and caregivers of children aged one to six",meaning:"",research:"",avoid:"",
+  positioning:"Keep a favourite for one extra fortnight.",personality:"Staff remember each child.",use:"Bags, membership cards and shelf labels"};
+function proposed(){
+  const people={buyer:"Parents and caregivers",user:"children",need:"Trust a reliable swap",
+    feeling:"Joy in keeping a favourite",moment:"A child holds a favourite close when the next loan arrives."};
+  const rows=[
+    ["One trip","choice","letters","wide","paired bars","efficient","Two black bars follow the courier across the name.","A quick exchange reassures parents that the courier only needs one visit.","Draw two horizontal blocks beside a heavy one-line name with the same height."],
+    ["More time","brand","letters","wide","long bowl","friendly","The bowl of one letter extends towards the end.","A longer letter indicates a longer borrowing window for a busy family.","Stretch the bowl of the b inside a broad black horizontal wordmark."],
+    ["Safe inside","choice","letters","wide","outline","warm","A thin outline cups the middle of the word.","The border reassures the buyer by keeping the name together.","Set the heavy horizontal name inside a low enclosure that dips along the base."],
+    ["Still mine","use","subject","compact","tight embrace","tender","Two small hands press a soft toy against a cheek.","The child can hold on to a favourite a little longer, eyes shut in contentment.","Nest closed eyes and hands around one toy, with the name fitted into its belly."],
+    ["Lift off","use","gesture","diagonal","tumbling alphabet","excited","Each letter tumbles upward from a different height.","The name leaps as a child might when a new toy arrives.","Tilt the letters in a rising arc, beginning with a crouching K."],
+    ["Quiet","use","space","round","circle","tranquil","A white crescent closes over a sleepy face.","A quiet bedtime with a trusted favourite makes this feel safe.","Leave a crescent gap around a resting face and bend the name along the outside."],
+    ["Parcel","choice","subject","tall","paper","orderly","A folded sheet stands on its narrow edge.","Parents can recognise the handover bag from the folds.","Stack a folded outline over a compressed signature with a crisp stem."],
+    ["Favourite","use","pattern","free","stars","light","Tiny stars appear in a constellation of toys.","A child discovers new treasures among things already familiar.","Carve four stars out of a free outline using oversized counters."],
+    ["Meeting","choice","space","diagonal","doorway","welcoming","A door swings open to greet the viewer.","An open door reminds a family that their delivery has arrived.","Cut an open door from an inclined slab above the name."],
+    ["Turn","brand","gesture","round","orbit","calm","Three bent blades share a single centre.","The orbit repeats just as toys circulate among families.","Rotate a repeating blade around a central opening to create a balanced circle."],
+    ["Loop","use","letters","compact","ribbon","bright","A ribbon loops through a tight cluster of stems.","Playful ribbon letters feel like opening an unexpected present.","Weave the entire name into a square bow leaving both ends visible."],
+    ["Count","brand","pattern","tall","tally","careful","Short marks pile up in a tower.","Careful stacks suggest that returns are always accounted for.","Stack dark rectangles above the name with gaps that grow towards the top."],
+  ];
+  return {people,routes:rows.map(([title,lens,lead,shape,focus,tone,hook,story,draw],i)=>({
+    title,lens,lead,shape,focus,tone,hook,story,draw,fit:i<5?5:2,source:i%2+1,basis:1+i%5,
+    form:i===3?"pictorial":"wordmark",technique:i===3?"illustrated":"direct"}))};
+}
+
+test("PD05 selects among twelve, keeps a user-led direction and rejects near-identical name layouts",async t=>{
+  const pool=proposed();
+  const calls=setup(t,undefined,pool);
+  const result=await researchLogo(separateAudience,"toy loan services","experience");
+  assert.equal(result.explored,12);
+  assert.equal(result.directions.length,3);
+  assert.ok(isLogoTrio(result.directions));
+  assert.equal(result.directions.filter(d=>d.strategy?.feature===pool.routes[3].hook).length,1);
+  assert.equal(result.directions.filter(d=>pool.routes.slice(0,3).some(r=>r.title===d.title)).length,1);
+  assert.equal(result.exploration?.candidates.filter(c=>c.decision.includes("Shares")).length,2);
+  assert.equal(result.exploration?.people.user,"children");
+  assert.equal(result.exploration?.selected.length,3);
+  assert.ok(result.directions.some(d=>d.strategy?.why.includes(pool.people.feeling)));
+  assert.equal(result.costUSD,0.043);
+  assert.equal(calls.length,3);
+  assert.ok(!calls.slice(0,2).some(c=>/Kembi|fortnight|caregivers/.test(c.body)));
+  const request=JSON.parse(calls[2].body);
+  assert.match(request.messages[0].content,/who actually experiences/);
+  assert.doesNotMatch(request.messages[0].content,/Kembi|favourite|tumbling|rocking horse|elephant/i);
+  assert.equal(request.max_tokens,4096);
+  assert.ok(!JSON.stringify(result.directions).includes("Quiet"));
+});
+
+for(const failure of ["uniform","ignored user","no strong use","same hook"]){
+  test("PD05 withholds all three requests and preserves the safe journal on "+failure,async t=>{
+    const pool=proposed();
+    for(const p of pool.routes){
+      if(failure==="uniform"){p.shape="wide";p.lead="letters";}
+      if(failure==="ignored user" && p.lens==="use")p.lens="brand";
+      if(failure==="no strong use" && p.lens==="use")p.fit=1;
+      if(failure==="same hook")p.hook=pool.routes[0].hook;
+    }
+    const calls=setup(t,undefined,pool);
+    const result=await researchLogo(separateAudience,"toy lending","experience");
+    assert.equal(result.explored,12);
+    assert.deepEqual(result.directions,[]);
+    assert.equal(result.findings.length,2);
+    assert.ok(result.exploration?.issue);
+    assert.equal(calls.length,3);
+  });
+}
+for(const failure of ["eleven","ungrounded user","private discarded pitch","missing source","unsupported form","bad anchor","old reply"]){
+  test("PD05 verifies the whole exploration and accounts for "+failure,async t=>{
+    const pool=proposed();
+    if(failure==="eleven")pool.routes.pop();
+    if(failure==="ungrounded user")pool.people.user="invented group";
+    if(failure==="private discarded pitch")pool.routes[11].hook="Contact private@example.org";
+    if(failure==="missing source")pool.routes[7].source=7;
+    if(failure==="bad anchor")pool.routes[7].basis=99;
+    if(failure==="unsupported form")pool.routes[2].form="unknown";
+    const calls=setup(t,undefined,failure==="old reply"?undefined:pool);
+    await assert.rejects(researchLogo(separateAudience,"toy library","experience"),(e:StudyError)=>
+      e instanceof StudyError && e.message==="logo_concepts_incomplete" && e.verifiedCostUSD===0.043);
+    assert.equal(calls.length,3);
+  });
+}

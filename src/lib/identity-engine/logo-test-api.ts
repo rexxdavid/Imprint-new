@@ -10,7 +10,7 @@ import { clientToken, json, readCookie, safeEqual, sha256 } from "../http";
 import { identitySystemEnabled } from "./flag";
 import { ensure, LogoError, object, readDesignBrief } from "./logo-engine";
 import { finishStudy,studyRoughs,PHASE_CENTS,ReviewError,type Continuation } from "./logo-review";
-import { checkLogoImageRoute, ADMIN_SUNBURST, type DrawingModel, validDevelopmentBrief, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch, validSketchBrief } from "./logo-image";
+import { checkLogoImageRoute, ADMIN_SUNBURST, type DrawingModel, type DrawingPlanner, validDevelopmentBrief, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch, validSketchBrief } from "./logo-image";
 import { haltLogoTest, remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "./logo-meter";
 import { VISUAL_RESEARCH_CENTS, isLogoTrio, LOGO_RESEARCH_CENTS, logoPublicTopic, researchLogo, researchSymbols, validateSymbolInput, secondaryBrief, StudyError, type LogoStudy } from "./logo-research";
 import { loadClientLogoProject, loadLogoProject } from "./logo-project";
@@ -20,7 +20,7 @@ import { LIVE_SKETCH_FLAG } from "./sketchbook-adapter";
 const studyCents=LOGO_RESEARCH_CENTS, sketchCents=Math.ceil(LOGO_IMAGE_RESERVATION_USD*100);
 type Env=Record<string,string|undefined>;
 const fullStudy=VISUAL_RESEARCH_CENTS+6*PHASE_CENTS;
-type Ticket={imageModel?:typeof ADMIN_SUNBURST;planner?:"PD03"|"PD04";visual?:true;next?:(Continuation & {index:number;nonce:string});project?:LogoProjectRef;sourceRevision?:string;expires:number;run:string;brief:LogoBrief;directions:LogoStudy["directions"]};
+type Ticket={imageModel?:typeof ADMIN_SUNBURST;planner?:DrawingPlanner;visual?:true;next?:(Continuation & {index:number;nonce:string});project?:LogoProjectRef;sourceRevision?:string;expires:number;run:string;brief:LogoBrief;directions:LogoStudy["directions"]};
 const blocked="Paid logo tests are disabled on this server.";
 const invalidTicket="Reopen the current research result in the same session.";
 
@@ -335,11 +335,11 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       }
       if(client)brief.format="open";
       const adaptive=client || (!companion.secondary && brief.format==="open");
-      // Only a new open admin study can opt into PD04. Never read a planner
+      // PD05 applies only to newly commissioned open admin work. Never read a planner
       // choice from the browser. Bind it to the existing signed study ticket.
-      const planner=!client && adaptive ? "PD04" as const : undefined;
+      const planner=!client && adaptive ? "PD05" as const : undefined;
       if(body.imageModel!==undefined){
-        ensure(planner==="PD04" && !project,"Sunburst requires a new standalone open admin test.");
+        ensure(planner==="PD05" && !project,"Sunburst requires a new standalone open admin test.");
         imageModel=ADMIN_SUNBURST;
       }
       const variant=imageModel===ADMIN_SUNBURST ? {imageModel:ADMIN_SUNBURST} as const : {};
@@ -350,15 +350,24 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       catch { throw new LogoError("invalid_topic","Use 2–85 characters and up to ten public category and market keywords."); }
       run=sha256(client?session+"."+requestId:requestId);
       execute=async()=>{
-        const result=adaptive ? await api.research(drawingBrief,topic,client?"visual":"adaptive",reviewed) : await api.research(drawingBrief,topic);
+        const result=adaptive ? await api.research(drawingBrief,topic,client?"visual":"experience",reviewed) : await api.research(drawingBrief,topic);
         const study=client ? {...result,directions:result.directions.map(primaryOnly)} : planner ? {...result,planner,...variant} : result;
         // Check all three prompts before authorizing the first image. A
         // partial set still returns the research and settles its cost once.
+        if(planner && result.exploration?.issue){
+          return {costUSD:study.costUSD,result:{study,message:result.exploration.issue+" No drawings were requested."}};
+        }
         if (!isLogoTrio(study.directions) || (client && (!study.references?.length || study.directions.some(d=>!d.strategy?.presentation || !study.references?.some(r=>r.source===d.source))))) {
           return {costUSD:study.costUSD,result:{study,message:errors.logo_concepts_incomplete}};
         }
         if (!study.directions.every(direction=>visual?validDevelopmentBrief(drawingBrief,direction,""):validSketchBrief(drawingBrief,direction,"",planner))) {
           return {costUSD:study.costUSD,result:{study,message:"One or more drawing instructions were too long or contained private text. No drawings were requested."}};
+        }
+        const exploration=result.exploration;
+        if(planner && (!exploration || result.explored!==12 || exploration.candidates.length!==12 ||
+          exploration.selected.length!==3 || !exploration.selected.every((id,i)=>
+            exploration.candidates[id-1]?.hook===study.directions[i].strategy?.feature))){
+          return {costUSD:study.costUSD,result:{study,message:errors.logo_concepts_incomplete}};
         }
         const ticket=seal({run,planner,...variant,brief:drawingBrief,...(client?{sourceRevision,visual:true as const}:project?{project}:{}),
           directions:study.directions,expires:Date.now()+7200000},session);
@@ -367,7 +376,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     } else {
       const ticket=open(body.ticket,session);
       if(ticket.imageModel!==undefined){
-        ensure(!client && !ticket.visual && !ticket.project && ticket.planner==="PD04" &&
+        ensure(!client && !ticket.visual && !ticket.project && (ticket.planner==="PD04" || ticket.planner==="PD05") &&
           ticket.imageModel===ADMIN_SUNBURST,invalidTicket,"invalid_ticket",403);
         imageModel=ADMIN_SUNBURST;
       }
