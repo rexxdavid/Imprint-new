@@ -1,5 +1,6 @@
 "use client";
 
+import {offerTopic,marketQueries} from "../../src/lib/identity-engine/logo-market";
 import {logoColourPng} from "./LogoColourArt";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ImprintMark } from "../ImprintMark";
@@ -419,6 +420,9 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const canCompareModel=!client && !linked && !project && !historical && brief.format==="open" &&
     (!brief.secondary || brief.secondary==="none");
   const useSunburst=canCompareModel && sunburst;
+  const [autoResearch,setAutoResearch]=useState(false);
+  const automatic=canCompareModel && autoResearch;
+  const previewTopic=automatic?offerTopic(brief.name,brief.business):"";
   const [result,setResult]=useState<Research|null>(null);
   const [choice,choose]=useState<Choice|null>(null);
   const [screen,setScreen]=useState<"logos"|"mark"|"transition"|"type">("logos");
@@ -461,7 +465,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const minimum=access ? access.sketchCents : 0;
   const funds=!!client || !!access && access.remainingCents>=(study ? minimum : maximum);
   const matchingModel=!!client || (!!access?.model?.includes(sunburstModel)===useSunburst);
-  const canStart=matchingModel && !needsProject && !historical && enough && funds && !checking && !busy && !archive.reading && (study?!archive.failure:!archive.saving);
+  const canStart=(!automatic || !!previewTopic) && matchingModel && !needsProject && !historical && enough && funds && !checking && !busy && !archive.reading && (study?!archive.failure:!archive.saving);
   const checkAccess=useCallback(async(useSun=false)=>{
     if (pending.current) return;
     check.current?.abort();
@@ -594,7 +598,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   async function start(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (pending.current || !consent || !canStart || study || archive.saving) return;
-    const topic=publicTopic.trim().replace(/\s+/g," ");
+    const topic=automatic?previewTopic:publicTopic.trim().replace(/\s+/g," ");
     if (topic.length<2 || topic.length>85 || topic.split(" ").length>10 ||
         /[@<>\r\n]|(?:https?:|www\.)|(?:\d[ ().+-]*){7}/i.test(topic)) {
       setError("Use 2–85 characters and up to 10 public keywords. Leave out names, contact details and URLs."); focus(status); return;
@@ -610,6 +614,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       if(stop.current){await archive.change({},"Stopped before research");return;}
       setStage({index:-1,phase:"research"});focus(status);
       const fresh=await request<Research>({action:"research",brief,publicTopic:topic,
+        ...(automatic?{researchMode:"auto"}:{}),
         ...(useSunburst?{imageModel:sunburstModel}:{}),
         ...(client?{visualConsent:true,sourceRevision:client.project.sourceRevision,designEvidence:client.project.designEvidence}:project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})},undefined,client);
       updateBudget(fresh);
@@ -655,6 +660,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       if(!saved)return;
       if(client&&!saved.study){archive.reset();setError("This study ended before any results were saved. Your current brief is ready to review.");return;}
       setSunburst((saved.study as (Study & {imageModel?:string})|undefined)?.imageModel===sunburstModel);
+      setAutoResearch(saved.study?.researchMode==="auto");
       setBrief(saved.brief);setTopic(saved.publicTopic);setBook(saved.book);choose(saved.choice);
       setResult(saved.study?{study:saved.study,message:saved.message,remainingCents:access?.remainingCents}:null);
       setConsent(false);setResetting(false);
@@ -814,7 +820,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
             title="Open the logo brief from a completed Ava report or naming review">Use an IMPRINT project ↗</a>}
           {access?.authorized && !busy && <FoldStudy/>}
           <button className={s.link} data-testid="paid-example" type="button" disabled={busy}
-            onClick={()=>{archive.reset();setBrief(example);setTopic("independent bookbinding London");setConsent(false);setError("");}}>
+            onClick={()=>{archive.reset();setAutoResearch(false);setBrief(example);setTopic("independent bookbinding London");setConsent(false);setError("");}}>
             Try Folio Press <span aria-hidden="true">↘</span>
           </button>
           </div>}
@@ -869,11 +875,24 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
             <div className={s.rule}/>
             <span className={s.label}>03 / Market research</span>
             <h2>What to look up</h2>
+            {access?.authorized && canCompareModel && <label className={s.check}>
+              <input type="checkbox" data-testid="paid-auto-research" checked={autoResearch}
+                onChange={e=>{setAutoResearch(e.target.checked);setConsent(false);setError("");}}/>
+              <span>Let IMPRINT choose the searches from my offer</span>
+            </label>}
+            {automatic ? <div className={s.note} data-testid="paid-query-preview" aria-live="polite">
+              {previewTopic ? <>
+                <strong>Public searches</strong>
+                <ul>{marketQueries(previewTopic).map(q=><li key={q}>{q}</li>)}</ul>
+                Check both searches for personal details or confidential terms before enabling paid AI.
+              </> : "Describe the product or service in your offer, or switch to manual keywords. No search has started."}
+            </div> : <>
             <label className={s.field}>Public search keywords
               <input name="publicTopic" type="text" value={publicTopic} minLength={2} maxLength={85} required
                 placeholder={linked?"Public category and market":"independent bookbinding London"} onChange={e=>{setTopic(e.target.value);setConsent(false);setError("");}}/>
             </label>
             <p className={s.note}>Use up to ten public keywords about the category and market. Keep contact details, URLs and confidential material out of all fields.</p>
+            </>}
             {access?.authorized && canCompareModel && <label className={s.field}>Drawing model · admin test
               <select data-testid="paid-model" value={sunburst?"sunburst":"flare"} disabled={busy||checking}
                 onChange={e=>{setSunburst(e.target.value==="sunburst");setConsent(false);setError("");}}>
@@ -969,6 +988,10 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
         {!hasTrio && study.directions.map((d,index)=><div className={s.draft} key={index}>
           <h3>{d.title}</h3><p>{d.idea}</p><p>{d.rationale}</p>
         </div>)}
+        {!client && access?.authorized && study.researchMode==="auto" && !archive.record?.clientStudy &&
+          <details className={s.note}><summary>Searches chosen from the offer</summary>
+            <ul>{study.queries?.map(q=><li key={q}>{q}</li>)}</ul>
+          </details>}
         {!client && access?.authorized && study.exploration && !archive.record?.clientStudy &&
           <AdminExploration plan={study.exploration}/>}
         <div className={s.research}>

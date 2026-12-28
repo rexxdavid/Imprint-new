@@ -1,5 +1,6 @@
 // Server-only Engine 21. The route admits a consented owner, checks identity
 // flags, and durably reserves $0.16 before calling. Never retry a failed stage.
+import { marketQueries } from "./logo-market";
 import { explorationInstructions, selectExploration, type Exploration } from "./logo-exploration";
 import { collectLogoReferences } from "./logo-references";
 import { inspectPixels } from "./logo-vision";
@@ -526,7 +527,7 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
     const budget = createBudget(onlyRouter);
     const queries = symbol?[topic+" customer rituals and product experience competing brands",topic+" symbol and visual conventions brand identity case study"]:visual?
       [topic+" logo applications and visual identities competing brands",topic+" logo design process lettering and brand identity case study"]:plan?
-      [topic+" customer experience and competing brands",topic+" logo applications and visual conventions brand identity case study"]:
+      marketQueries(topic):
       [topic+" competing brands",topic+" brand identity case study"];
     const rows = await Promise.all(queries.map(async query=>{
       check(await budget.reserve("search",1),cost);

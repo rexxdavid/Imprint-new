@@ -309,7 +309,16 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
       title:"Study "+i,draw:"A fold becomes a book spine",hook:finalists[i]?.construction??"Set aside "+i,decision:"Fixture"})),
     selected:[1,2,3],
   };
-  const noTranscript=await handlePaidLogo(req(cookie,{...next,imageModel,planner:"PD03"}),env,{...api,imageCheck:check,research:async(_b,_topic,mode)=>{
+  const auto={...next,researchMode:"auto",publicTopic:"books"};
+  for(const invalid of [{...auto,publicTopic:"different"}, {...auto,brief:{...auto.brief,business:""}},
+    {...auto,brief:{...auto.brief,secondary:"symbol"}}, {...auto,project},
+    {...auto,researchMode:"unsupported"}, {...auto,action:"draw"}]){
+    assert.equal((await call(invalid)).status,400);
+  }
+  assert.equal(researchCalls,1);
+  assert.equal(await remainingLogoCents(),121);
+  const noTranscript=await handlePaidLogo(req(cookie,{...auto,imageModel,planner:"PD03"}),env,{...api,imageCheck:check,research:async(_b,_topic,mode)=>{
+    assert.equal(_topic,"books");
     assert.equal(mode,"experience");
     researchCalls++;
     return {...study,directions:finalists,explored:12,exploration};
@@ -317,6 +326,9 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal(noTranscript.status,200);
   const approvedStudy=await noTranscript.json();
   assert.ok(approvedStudy.ticket);
+  assert.equal(approvedStudy.study.researchMode,"auto");
+  assert.equal(approvedStudy.study.queries.length,2);
+  assert.ok(approvedStudy.study.queries.every((q:string)=>q.startsWith("books ")));
   assert.equal(approvedStudy.study.planner,"PD05");
   assert.equal(approvedStudy.study.explored,12);
   assert.equal(approvedStudy.study.exploration.candidates.length,12);
