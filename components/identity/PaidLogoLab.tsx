@@ -25,6 +25,7 @@ import StudyJourney from "./StudyJourney";
 import ClientMark from "./ClientMark";
 import WordmarkComparison from "./WordmarkComparison";
 
+const sunburstModel="gpt-image-2.6-sunburst";
 type Access = {
   authorized:boolean; ready:boolean; message:string; model:string;
   heldCents?:number; remainingCents:number; studyCents:number; sketchCents:number;
@@ -67,11 +68,11 @@ class RequestError extends Error {
   constructor(message:string, readonly status:number, readonly remainingCents?:number, readonly heldCents?:number) { super(message); }
 }
 
-async function request<T>(payload?:Record<string,unknown>, signal?:AbortSignal, client?:ClientAccess):Promise<T> {
+async function request<T>(payload?:Record<string,unknown>, signal?:AbortSignal, client?:ClientAccess,checkSunburst=false):Promise<T> {
   const preview=payload?.action==="projectBrief";
   let response:Response;
   try {
-    response = await fetch(client?"/api/identity/logo/client":endpoint,{
+    response = await fetch(client?"/api/identity/logo/client":!payload&&checkSunburst?endpoint+"?imageModel="+sunburstModel:endpoint,{
       method:payload ? "POST" : "GET", credentials:"same-origin", cache:"no-store",
       redirect:"error", signal,
       headers:payload ? {"content-type":"application/json",...(client?.token?{authorization:"Bearer "+client.token}:{})} : undefined,
@@ -390,6 +391,10 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const needsProject=linked && (!project || project.sessionId!==projectId || !access?.authorized);
   const historical=!client && !!archive.record?.source && !project;
   const [consent,setConsent]=useState(false);
+  const [sunburst,setSunburst]=useState(false);
+  const canCompareModel=!client && !linked && !project && !historical && brief.format==="open" &&
+    (!brief.secondary || brief.secondary==="none");
+  const useSunburst=canCompareModel && sunburst;
   const [result,setResult]=useState<Research|null>(null);
   const [choice,choose]=useState<Choice|null>(null);
   const [screen,setScreen]=useState<"logos"|"mark"|"transition"|"type">("logos");
@@ -431,15 +436,16 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const maximum=access ? access.studyCents+3*access.sketchCents : 0;
   const minimum=access ? access.sketchCents : 0;
   const funds=!!client || !!access && access.remainingCents>=(study ? minimum : maximum);
-  const canStart=!needsProject && !historical && enough && funds && !checking && !busy && !archive.reading && (study?!archive.failure:!archive.saving);
-  const checkAccess=useCallback(async()=>{
+  const matchingModel=!!client || (!!access?.model?.includes(sunburstModel)===useSunburst);
+  const canStart=matchingModel && !needsProject && !historical && enough && funds && !checking && !busy && !archive.reading && (study?!archive.failure:!archive.saving);
+  const checkAccess=useCallback(async(useSun=false)=>{
     if (pending.current) return;
     check.current?.abort();
     const controller = new AbortController();
     check.current = controller;
     setChecking(true);setAccessError("");
     try {
-      const info=await request<Access>(undefined,controller.signal);
+      const info=await request<Access>(undefined,controller.signal,undefined,useSun);
       if (controller.signal.aborted) return;
       if (info.authorized && info.ready && (![info.remainingCents,info.sketchCents,info.studyCents].every(n=>Number.isSafeInteger(n)&&n>=0)
           || !info.sketchCents || !info.studyCents)) throw new Error("The cost estimate is unavailable. Check again before starting.");
@@ -456,9 +462,9 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     // Admin opens a fresh tab. Only the project ID travels in the fragment.
     const params=new URLSearchParams(window.location.hash.slice(1));
     setProjectId(params.get("project"));
-    void checkAccess();
+    void checkAccess(useSunburst);
     return ()=>{ check.current?.abort();stop.current=true; };
-  },[checkAccess,client]);
+  },[checkAccess,client,useSunburst]);
   useEffect(()=>{
     if(project && access && !access.authorized && !study) {
       setProject(undefined);setBrief(blank);setTopic("");setConsent(false);
@@ -580,6 +586,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       if(stop.current){await archive.change({},"Stopped before research");return;}
       setStage({index:-1,phase:"research"});focus(status);
       const fresh=await request<Research>({action:"research",brief,publicTopic:topic,
+        ...(useSunburst?{imageModel:sunburstModel}:{}),
         ...(client?{visualConsent:true,sourceRevision:client.project.sourceRevision,designEvidence:client.project.designEvidence}:project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})},undefined,client);
       updateBudget(fresh);
       if (!Array.isArray(fresh.study?.directions) || fresh.study.directions.length>3 ||
@@ -614,7 +621,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     choose(null);setBook({});setResult(null);setConsent(false);setResetting(false);setError("");
     if(client){reload?.();return;}
     if (historical) {setBrief(blank);setTopic("");}
-    archive.reset();void archive.reload();void checkAccess();focus(top);
+    archive.reset();void archive.reload();void checkAccess(useSunburst);focus(top);
   }
   async function restore(id:string) {
     if(linked||pending.current||archive.reading||(!client&&!access?.authorized))return;
@@ -623,6 +630,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       const saved=await archive.reopen(id,client?.project);
       if(!saved)return;
       if(client&&!saved.study){archive.reset();setError("This study ended before any results were saved. Your current brief is ready to review.");return;}
+      setSunburst((saved.study as (Study & {imageModel?:string})|undefined)?.imageModel===sunburstModel);
       setBrief(saved.brief);setTopic(saved.publicTopic);setBook(saved.book);choose(saved.choice);
       setResult(saved.study?{study:saved.study,message:saved.message,remainingCents:access?.remainingCents}:null);
       setConsent(false);setResetting(false);
@@ -698,7 +706,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     {enough && !funds && (!study || study.directions.length>0) && <p>There isn’t enough left for {study?"another sketch":"a complete test"}. No further requests will be sent.</p>}
     <div className={s.row}>
       {enough && <span className={s.note}>{access?.model}</span>}
-      <button className={s.link} data-testid="paid-check" type="button" onClick={()=>void checkAccess()} disabled={busy||checking}>Check access</button>
+      <button className={s.link} data-testid="paid-check" type="button" onClick={()=>void checkAccess(useSunburst)} disabled={busy||checking}>Check access</button>
     </div>
   </div>;
   const stopButton=<button type="button" className={s.link} disabled={stopping}
@@ -842,6 +850,14 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
                 placeholder={linked?"Public category and market":"independent bookbinding London"} onChange={e=>{setTopic(e.target.value);setConsent(false);setError("");}}/>
             </label>
             <p className={s.note}>Use up to ten public keywords about the category and market. Keep contact details, URLs and confidential material out of all fields.</p>
+            {access?.authorized && canCompareModel && <label className={s.field}>Drawing model · admin test
+              <select data-testid="paid-model" value={sunburst?"sunburst":"flare"} disabled={busy||checking}
+                onChange={e=>{setSunburst(e.target.value==="sunburst");setConsent(false);setError("");}}>
+                <option value="flare">Flare · High quality</option>
+                <option value="sunburst">Sunburst · High quality</option>
+              </select>
+              <span className={s.note}>The same model draws all three logos. Changing it requires a new study.</span>
+            </label>}
             <div className={s.confirm}>
               <div className={s.row}>
                 <strong>Paid test</strong>{enough && <strong>Up to {dollars(maximum)}</strong>}
