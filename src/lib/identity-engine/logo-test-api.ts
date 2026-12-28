@@ -20,7 +20,7 @@ import { LIVE_SKETCH_FLAG } from "./sketchbook-adapter";
 const studyCents=LOGO_RESEARCH_CENTS, sketchCents=Math.ceil(LOGO_IMAGE_RESERVATION_USD*100);
 type Env=Record<string,string|undefined>;
 const fullStudy=VISUAL_RESEARCH_CENTS+6*PHASE_CENTS;
-type Ticket={planner?:"PD03";visual?:true;next?:(Continuation & {index:number;nonce:string});project?:LogoProjectRef;sourceRevision?:string;expires:number;run:string;brief:LogoBrief;directions:LogoStudy["directions"]};
+type Ticket={planner?:"PD03"|"PD04";visual?:true;next?:(Continuation & {index:number;nonce:string});project?:LogoProjectRef;sourceRevision?:string;expires:number;run:string;brief:LogoBrief;directions:LogoStudy["directions"]};
 const blocked="Paid logo tests are disabled on this server.";
 const invalidTicket="Reopen the current research result in the same session.";
 
@@ -329,9 +329,9 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       }
       if(client)brief.format="open";
       const adaptive=client || (!companion.secondary && brief.format==="open");
-      // Only a new open admin study can opt into PD03. Never read a planner
+      // Only a new open admin study can opt into PD04. Never read a planner
       // choice from the browser. Bind it to the existing signed study ticket.
-      const planner=!client && adaptive ? "PD03" as const : undefined;
+      const planner=!client && adaptive ? "PD04" as const : undefined;
       const drawingBrief={...brief,...companion};
       checkPublicText(JSON.stringify(drawingBrief));
       let topic:string;

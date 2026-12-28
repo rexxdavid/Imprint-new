@@ -301,7 +301,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal(noTranscript.status,200);
   const approvedStudy=await noTranscript.json();
   assert.ok(approvedStudy.ticket);
-  assert.equal(approvedStudy.study.planner,"PD03");
+  assert.equal(approvedStudy.study.planner,"PD04");
   assert.equal(researchCalls,2);
   assert.equal(images,6);
   await logoutAdmin(token);

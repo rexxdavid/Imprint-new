@@ -483,6 +483,10 @@ test("adaptive directions use the whole reviewed context, independently of the o
   assert.ok(!plan.available.includes("monogram"));
   assert.ok(plan.available.includes("mascot"));
   assert.match(calls[2].body,/No style slots or repetition quotas/);
+  assert.match(calls[2].body,/human moment/);
+  assert.match(calls[2].body,/unlabelled silhouettes/);
+  assert.match(calls[2].body,/one intertwined design/);
+  assert.match(calls[2].body,/legibility check after inventing/);
   assert.match(calls[2].body,/Distinguish requirements from suggestions/);
   assert.equal(isLogoTrio(result.directions),true);
   assert.deepEqual(result.directions.map(d=>d.strategy?.form),["typographic-symbol","pictorial","wordmark"]);

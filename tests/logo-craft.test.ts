@@ -112,3 +112,19 @@ test("PD03 sends the chosen construction without unrelated motifs and preserves 
   assert.match(prompts[1],/reference vine/);
   assert.doesNotMatch(prompts[1],/Draw only the planned idea/);
 });
+
+test("PD04 starts from a whole design and leaves earlier commissions intact",async t=>{
+  const prompts=capture(t);
+  const brand={...brief,format:"open" as const,secondary:"none" as const};
+  const plan=concept("combination","direct");
+  for (const revision of ["PD03","PD04"] as const) {
+    await assert.rejects(renderLogoSketch(brand,plan,"",revision),/sketch_provider_403/);
+  }
+  assert.equal(prompts.length,2);
+  assert.match(prompts[0],/deliberate gap/);
+  assert.doesNotMatch(prompts[0],/whole planned composition/);
+  assert.match(prompts[1],/whole planned composition/);
+  assert.match(prompts[1],/intertwined or separate/);
+  assert.doesNotMatch(prompts[1],/intended detail bold enough|deliberate gap/);
+  assert.ok(prompts[1].includes(plan.construction));
+});
