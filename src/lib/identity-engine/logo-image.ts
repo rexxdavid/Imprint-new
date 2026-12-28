@@ -454,7 +454,7 @@ export async function renderLogoSketch(brief:LogoBrief, concept:Concept, feedbac
 // One image per separately authorised stage. Only the selected 512px crop
 // enters the edit. Never resolve an external URL or carry stored edit state.
 // https://developers.openai.com/api/reference/resources/images/methods/edit
-async function requestImage(key:string,prompt:string,crop?:string,selected:DrawingModel=LOGO_IMAGE_MODEL) {
+async function requestImage(key:string,prompt:string,crop?:string,selected:DrawingModel=LOGO_IMAGE_MODEL):Promise<{image:string;model:string;costUSD:number}> {
   const signal = AbortSignal.timeout(98_000);
   let reply: ImageReply;
   try {
