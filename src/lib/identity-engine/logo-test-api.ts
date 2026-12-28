@@ -20,7 +20,7 @@ import { LIVE_SKETCH_FLAG } from "./sketchbook-adapter";
 const studyCents=LOGO_RESEARCH_CENTS, sketchCents=Math.ceil(LOGO_IMAGE_RESERVATION_USD*100);
 type Env=Record<string,string|undefined>;
 const fullStudy=VISUAL_RESEARCH_CENTS+6*PHASE_CENTS;
-type Ticket={visual?:true;next?:(Continuation & {index:number;nonce:string});project?:LogoProjectRef;sourceRevision?:string;expires:number;run:string;brief:LogoBrief;directions:LogoStudy["directions"]};
+type Ticket={planner?:"PD03";visual?:true;next?:(Continuation & {index:number;nonce:string});project?:LogoProjectRef;sourceRevision?:string;expires:number;run:string;brief:LogoBrief;directions:LogoStudy["directions"]};
 const blocked="Paid logo tests are disabled on this server.";
 const invalidTicket="Reopen the current research result in the same session.";
 
@@ -329,6 +329,9 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       }
       if(client)brief.format="open";
       const adaptive=client || (!companion.secondary && brief.format==="open");
+      // Only a new open admin study can opt into PD03. Never read a planner
+      // choice from the browser. Bind it to the existing signed study ticket.
+      const planner=!client && adaptive ? "PD03" as const : undefined;
       const drawingBrief={...brief,...companion};
       checkPublicText(JSON.stringify(drawingBrief));
       let topic:string;
@@ -337,16 +340,16 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       run=sha256(client?session+"."+requestId:requestId);
       execute=async()=>{
         const result=adaptive ? await api.research(drawingBrief,topic,client?"visual":"adaptive",reviewed) : await api.research(drawingBrief,topic);
-        const study=client ? {...result,directions:result.directions.map(primaryOnly)} : result;
+        const study=client ? {...result,directions:result.directions.map(primaryOnly)} : planner ? {...result,planner} : result;
         // Check all three prompts before authorizing the first image. A
         // partial set still returns the research and settles its cost once.
         if (!isLogoTrio(study.directions) || (client && (!study.references?.length || study.directions.some(d=>!d.strategy?.presentation || !study.references?.some(r=>r.source===d.source))))) {
           return {costUSD:study.costUSD,result:{study,message:errors.logo_concepts_incomplete}};
         }
-        if (!study.directions.every(direction=>(visual?validDevelopmentBrief:validSketchBrief)(drawingBrief,direction,""))) {
+        if (!study.directions.every(direction=>visual?validDevelopmentBrief(drawingBrief,direction,""):validSketchBrief(drawingBrief,direction,"",planner))) {
           return {costUSD:study.costUSD,result:{study,message:"One or more drawing instructions were too long or contained private text. No drawings were requested."}};
         }
-        const ticket=seal({run,brief:drawingBrief,...(client?{sourceRevision,visual:true as const}:project?{project}:{}),
+        const ticket=seal({run,planner,brief:drawingBrief,...(client?{sourceRevision,visual:true as const}:project?{project}:{}),
           directions:study.directions,expires:Date.now()+7200000},session);
         return {costUSD:study.costUSD,result:{ticket,study}};
       };
@@ -374,7 +377,8 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       const original=ticket.directions[compact?0:id];
       const direction=client && ticket.brief.secondary && ticket.brief.secondary!=="none"
         ? primaryOnly(original) : original;
-      ensure((visual?validDevelopmentBrief:validSketchBrief)(ticket.brief,direction,feedback),
+      const planner=client?undefined:ticket.planner;
+      ensure(visual?validDevelopmentBrief(ticket.brief,direction,feedback):validSketchBrief(ticket.brief,direction,feedback,planner),
         "The drawing instructions are too long or contain private text. No drawing was requested or reserved.","invalid_sketch_brief");
       if(visual && ticket.next){
         const next=ticket.next;
@@ -397,7 +401,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
           return {costUSD:result.costUSD,result:{...result,continuation}};
         };
       }else execute=async()=>{
-        const sketch=await api.draw(ticket.brief,direction,feedback);
+        const sketch=await api.draw(ticket.brief,direction,feedback,planner);
         return {costUSD:sketch.costUSD,result:sketch};
       };
     }

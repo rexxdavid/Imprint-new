@@ -165,6 +165,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   const r=await call({...research,project,brief:{...research.brief,secondary:"monogram",initials:"E\u0323\u0300"}});
   assert.equal(r.status,200,await r.clone().text());
   const {ticket,remainingCents,study:resultStudy}=await r.json();
+  assert.equal(resultStudy.planner,undefined);
   assert.equal(seen[0]?.secondary,"monogram");
   assert.equal(seen[0]?.initials,"Ẹ̀");
   assert.deepEqual(resultStudy.directions,directions);
@@ -289,7 +290,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   // A full test requires enough room for one study and all three sketches.
   const extra=await reserveLogoCall({run:randomUUID(),requestId:randomUUID(),action:"research",cents:730});
   assert.equal(await remainingLogoCents(),120);
-  const next={...research,requestId:randomUUID()};
+  const next={...research,brief:{...research.brief,format:"open",secondary:"none"},requestId:randomUUID()};
   assert.equal((await call(next)).status,402);
   assert.equal(researchCalls,1);
   assert.equal(await settleLogoCall(extra,7.29),121);
@@ -298,7 +299,9 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
     return {...study,directions:[...directions.slice(1),{...concept,notes:undefined}]};
   }});
   assert.equal(noTranscript.status,200);
-  assert.ok((await noTranscript.json()).ticket);
+  const approvedStudy=await noTranscript.json();
+  assert.ok(approvedStudy.ticket);
+  assert.equal(approvedStudy.study.planner,"PD03");
   assert.equal(researchCalls,2);
   assert.equal(images,6);
   await logoutAdmin(token);

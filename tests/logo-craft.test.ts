@@ -96,3 +96,19 @@ test("unknown, malformed, oversized and credential-bearing directions fail befor
   assert.equal(validSketchBrief(verbose,longPlan,wide),false);
   assert.equal(prompts.length,0);
 });
+
+test("PD03 sends the chosen construction without unrelated motifs and preserves prior drawings",async t=>{
+  const prompts=capture(t);
+  const brand={...brief,name:"Rini",format:"open" as const,secondary:"none" as const,
+    meaning:"An optional decorative petal",research:"Consider a reference vine."};
+  const plan=concept("wordmark","direct");
+  await assert.rejects(renderLogoSketch(brand,plan,"","PD03"),/sketch_provider_403/);
+  await assert.rejects(renderLogoSketch(brand,plan),/sketch_provider_403/);
+  assert.equal(prompts.length,2);
+  assert.match(prompts[0],/Draw only the planned idea/);
+  assert.doesNotMatch(prompts[0],/decorative petal|reference vine|lowercase i dot/);
+  for(const text of [brand.name,brand.avoid,plan.construction,brand.personality])assert.ok(prompts[0].includes(text));
+  assert.match(prompts[1],/decorative petal/);
+  assert.match(prompts[1],/reference vine/);
+  assert.doesNotMatch(prompts[1],/Draw only the planned idea/);
+});
