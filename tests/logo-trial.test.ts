@@ -7,6 +7,7 @@ import { handleIdentityApi } from "../src/lib/identity-engine/identity-api";
 import { StudyError } from "../src/lib/identity-engine/logo-research";
 import { handlePaidLogo } from "../src/lib/identity-engine/logo-test-api";
 import { remainingLogoCents, unsettledLogoCents, reserveLogoCall, settleLogoCall, haltLogoTest } from "../src/lib/identity-engine/logo-meter";
+import type { Exploration } from "../src/lib/identity-engine/logo-exploration";
 import type { LogoBrief } from "../src/lib/identity-engine/logo-contract";
 import { initialBrief } from "../src/lib/identity-engine/logo-engine";
 
@@ -299,14 +300,30 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal(await remainingLogoCents(),121);
   const checked:string[]=[];
   const check=async(model?:string)=>{checked.push(String(model));return "";};
-  const noTranscript=await handlePaidLogo(req(cookie,{...next,imageModel}),env,{...api,imageCheck:check,research:async()=>{
+  const finalists=directions.map(d=>({...d,mark:undefined,notes:undefined,
+    strategy:{form:"wordmark" as const,technique:"direct" as const,feature:d.construction,why:d.rationale}}));
+  const exploration:Exploration={
+    people:{buyer:"readers",user:"readers",need:"A quiet space",feeling:"Deep focus",moment:"Opening the first page."},
+    candidates:Array.from({length:12},(_,i)=>({id:i+1,fit:4,source:1,basis:1,lens:"use",lead:"letters",
+      focus:"A crease",shape:"compact",tone:"quiet",form:"wordmark",technique:"direct",story:"Quietly opening a book",
+      title:"Study "+i,draw:"A fold becomes a book spine",hook:finalists[i]?.construction??"Set aside "+i,decision:"Fixture"})),
+    selected:[1,2,3],
+  };
+  const noTranscript=await handlePaidLogo(req(cookie,{...next,imageModel,planner:"PD03"}),env,{...api,imageCheck:check,research:async(_b,_topic,mode)=>{
+    assert.equal(mode,"experience");
     researchCalls++;
-    return {...study,directions:[...directions.slice(1),{...concept,notes:undefined}]};
+    return {...study,directions:finalists,explored:12,exploration};
   }});
   assert.equal(noTranscript.status,200);
   const approvedStudy=await noTranscript.json();
   assert.ok(approvedStudy.ticket);
-  assert.equal(approvedStudy.study.planner,"PD04");
+  assert.equal(approvedStudy.study.planner,"PD05");
+  assert.equal(approvedStudy.study.explored,12);
+  assert.equal(approvedStudy.study.exploration.candidates.length,12);
+  const payload=JSON.parse(Buffer.from(approvedStudy.ticket.split(".")[0],"base64url").toString());
+  assert.equal(payload.planner,"PD05");
+  assert.equal(payload.exploration,undefined);
+  assert.equal(payload.directions.length,3);
   assert.equal(approvedStudy.study.imageModel,imageModel);
   const first=action("draw",{ticket:approvedStudy.ticket,index:0});
   assert.equal((await call({...first,imageModel:"gpt-image-2.6-flare"})).status,400);
@@ -318,7 +335,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
     }});
   assert.equal(drawnOnce.status,200);
   assert.deepEqual(checked,[imageModel,imageModel]);
-  assert.deepEqual(seenModels,["PD04",imageModel]);
+  assert.deepEqual(seenModels,["PD05",imageModel]);
   assert.equal(researchCalls,2);
   assert.equal(images,6);
   await logoutAdmin(token);

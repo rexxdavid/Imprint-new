@@ -1,4 +1,5 @@
 import { logoFormLabel, techniques } from "./logo-strategy";
+import type { Exploration } from "./logo-exploration";
 import type { LogoBrief, LogoProject, SketchConcept, SecondaryMark, SymbolInput, SymbolStudy } from "./logo-contract";
 import {logoColourOptions,type LogoColourOption} from "./logo-colour";
 import type { PaletteStudy } from "./palette-study";
@@ -8,6 +9,7 @@ import {renderProof} from "./logo-proof";
 import { caseZip } from "./logo-case-store";
 
 export type Study = {
+  exploration?:Exploration;
   references?:{source:number;digest:string;observation:string;avoid:string}[];
   findings:string[]; sources:{title:string;url:string;description?:string}[]; explored:number;
   directions:SketchConcept[]; costUSD:number;
@@ -287,6 +289,18 @@ export async function casePackage(record:CaseRecord,renderColour?:ColourRenderer
       "Suggested public keywords — "+record.source.publicTopic]:[]),
     "Brief",...Object.entries(record.brief).filter(([,v])=>v).map(([k,v])=>k+" — "+v),
     "Public keywords — "+record.publicTopic,"Findings",...(record.study?.findings??[])];
+  // The private admin ZIP keeps the planning record separate from the owner's choice.
+  if(!record.clientStudy && record.study?.exploration){
+    const {people,candidates,selected,issue}=record.study.exploration;
+    narrative.push("","Creative exploration · proposed interpretation",
+      "Buyer — "+people.buyer,"User — "+people.user,"Need — "+people.need,
+      "Intended feeling — "+people.feeling,"Moment — "+people.moment);
+    if(issue)narrative.push("Planning stopped — "+issue);
+    for(const c of candidates){
+      const status=selected.includes(c.id)?"Shortlisted":issue?"Considered":"Set aside";
+      narrative.push("",c.title+" · "+status,c.story,"Visual idea — "+c.hook,c.decision);
+    }
+  }
   if(record.study?.references?.length) {
     narrative.push("","Visual references");
     for(const ref of record.study.references){
@@ -439,7 +453,9 @@ export async function casePackage(record:CaseRecord,renderColour?:ColourRenderer
       {name:"core/manifest.json",data:JSON.stringify(await corePackage(record),null,2)});
     if(record.core.repeat)files.push({name:"core/repeat.svg",data:tileSvg(m)});
   }
+  const study=record.clientStudy && record.study?.exploration
+    ? {...record.study,exploration:undefined} : record.study;
   files.push({name:"case-study.txt",data:narrative.join("\n")},
-    {name:"process.json",data:JSON.stringify({...record,book,evidence,marks:{...record.marks,...marks},roughHistory:record.roughHistory?roughHistory:undefined,drafts:record.drafts?drafts:undefined},null,2)});
+    {name:"process.json",data:JSON.stringify({...record,study,book,evidence,marks:{...record.marks,...marks},roughHistory:record.roughHistory?roughHistory:undefined,drafts:record.drafts?drafts:undefined},null,2)});
   return caseZip(files);
 }

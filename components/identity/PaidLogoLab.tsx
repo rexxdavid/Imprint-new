@@ -173,6 +173,30 @@ function useClientSheet(sketch?:Sketch,client=false){
   return source ? (copy?.source===source?copy.image:undefined) : sketch?.image;
 }
 
+function AdminExploration({plan}:{plan:NonNullable<Study["exploration"]>}){
+  const {people,candidates,selected,issue}=plan;
+  return <div className={s.description} data-testid="paid-exploration">
+    <details className={s.transcript} open={!!issue}>
+      <summary>Creative exploration{candidates.length>0 && " · "+candidates.length+" ideas"}</summary>
+      {issue && <p className={s.warn}>Planning stopped. {issue}</p>}
+      <p className={s.note}>IMPRINT’s proposed interpretation of the brief</p>
+      <dl>
+        <dt>Buyer</dt><dd>{people.buyer}</dd>
+        <dt>User</dt><dd>{people.user}</dd>
+        <dt>Need</dt><dd>{people.need}</dd>
+        <dt>Intended feeling</dt><dd>{people.feeling}</dd>
+        <dt>Moment</dt><dd>{people.moment}</dd>
+      </dl>
+      {candidates.map(c=><details key={c.id}>
+        <summary>{c.title} · {selected.includes(c.id)?"Shortlisted":issue?"Considered":"Set aside"}</summary>
+        <p>{c.story}</p>
+        <p><strong>Visual idea</strong> · {c.hook}</p>
+        <p className={s.note}>{c.decision}</p>
+      </details>)}
+    </details>
+  </div>;
+}
+
 // Compare the three first drawings only. A private revision or selected
 // logo never changes the comparison, and missing crops suppress the note.
 function AdminTrioReview({book}:{book:SketchBook}){
@@ -945,6 +969,8 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
         {!hasTrio && study.directions.map((d,index)=><div className={s.draft} key={index}>
           <h3>{d.title}</h3><p>{d.idea}</p><p>{d.rationale}</p>
         </div>)}
+        {!client && access?.authorized && study.exploration && !archive.record?.clientStudy &&
+          <AdminExploration plan={study.exploration}/>}
         <div className={s.research}>
           <details open={client?!hasTrio:!canDraw}>
             <summary>Research and sources</summary>
