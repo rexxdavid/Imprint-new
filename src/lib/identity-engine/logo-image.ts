@@ -108,6 +108,17 @@ function excerpt(value: string, limit: number) {
 
 type Strategy = NonNullable<Concept["strategy"]>;
 
+// Keep the planned subject in the finished drawing. Letter details belong to
+// the lettering itself, so a separable companion still has a clear channel.
+function preserveIdea(form:Strategy["form"], showName:boolean) {
+  return [
+    "Honour all exclusions. Draw only the planned idea. Follow the character and intended use of this brand. Keep the planned features and avoid adding motifs from incidental details.",
+    ["pictorial","mascot","combination","emblem"].includes(form)
+      ? "Keep any named subject recognisable in the final silhouette. Show its specific action through posture, gaze or contact where relevant. Preserve the defining gesture when simplifying." : "",
+    showName ? "Build any planned double reading into the actual stroke, counter or gap. Keep every letter readable." : "",
+  ].filter(Boolean).join(" ");
+}
+
 // Select the instructions for this direction only. A separately commissioned
 // companion does not determine the construction of the primary logo.
 const craft = {
@@ -128,12 +139,12 @@ const treatments = {
   dynamic:"Show the fixed structure and variable part in pencil. Resolve a single recognisable static version in ink.",
 } satisfies Record<Strategy["technique"],string>;
 
-function adaptiveStudy(s:Strategy, traceableName:boolean) {
+function adaptiveStudy(s:Strategy, traceableName:boolean, planner?:"PD03") {
   requireValid(Object.hasOwn(craft,s.form) && Object.hasOwn(treatments,s.technique) &&
     s.feature?.trim() && s.why?.trim(),"invalid_sketch_brief");
   return [
     "Make the identifying feature legible with the notes covered, including at small size.",
-    craft[s.form], treatments[s.technique],
+    planner==="PD03" && s.form==="pictorial" ? "Draw the specific subject from its most recognisable viewpoint. Preserve the distinguishing contour while reducing detail. Pair with the full name." : craft[s.form], treatments[s.technique],
     "Upper half, light pencil, left to right: sketch the relevant object, action, letter or visual relationship. Isolate its defining shape. Develop that shape into a detail of this logo. Show a physical change at each step. Keep the construction consistent with the inked result.",
     "Draw the full brand name once in the finished logo with exact spelling, case, spacing and accents. Keep all parts close as one unit, including any supporting name line.",
     traceableName ? "Keep the name on a straight, unobstructed line with clear letter boundaries so the chosen initials can be isolated later." : "",
@@ -141,30 +152,31 @@ function adaptiveStudy(s:Strategy, traceableName:boolean) {
   ].filter(Boolean).join("\n");
 }
 
-function visualInputs(b:LogoBrief,c:Concept,feedback:string){
+function visualInputs(b:LogoBrief,c:Concept,feedback:string,planner?:"PD03") {
   return {
     centralIdea: excerpt(c.idea,550),
     construction: excerpt(c.construction,950),
     reasonForTheForm: excerpt(c.rationale,450),
-    nameStory: excerpt(b.meaning,300),
+    // The admin planner already selected the relevant facts for this construction.
+    nameStory: planner==="PD03" && c.strategy ? undefined : excerpt(b.meaning,300),
     business: excerpt(b.business,200),
     audience: excerpt(b.audience,160),
     character: excerpt(b.personality,160),
     difference: excerpt(b.positioning,220),
     intendedUse: excerpt(b.use,180),
-    researchInsight: excerpt(b.research,340),
+    researchInsight: planner==="PD03" && c.strategy ? undefined : excerpt(b.research,340),
     avoid: excerpt(b.avoid,320),
     requestedAdjustment: excerpt(feedback,540),
   };
 }
 
-function artDirection(b: LogoBrief, c: Concept, feedback: string) {
+function artDirection(b: LogoBrief, c: Concept, feedback: string,planner?:"PD03") {
   requireValid(b?.name?.trim() && b.name.length <= 48 && c?.idea?.trim() && c.construction?.trim(),
     "invalid_sketch_brief");
   const name = b.name.normalize("NFC").trim();
   // Only these visual inputs cross the boundary. Never serialise a session,
   // raw research response, transcript, API request, or reviewer identity.
-  const direction = visualInputs(b,c,feedback);
+  const direction = visualInputs(b,c,feedback,planner);
   // The source and trace describe what to draw. Pre-written captions and
   // review questions cannot attest to anything actually visible on paper.
   const process=c.process && {
@@ -179,10 +191,11 @@ function artDirection(b: LogoBrief, c: Concept, feedback: string) {
   const prompt=[
     "Create ONE original annotated logo development sheet. A flat square scan of lightly textured warm ivory paper. Searching graphite, a few rust pencil leaders and confident black ink. "+
       (strategy?"A designer’s study":"A working study by a letterer")+", with generous space and no headings, numbering, borders or mockups.",
-    strategy ? adaptiveStudy(strategy,b.secondary==="monogram") : [
+    strategy ? adaptiveStudy(strategy,b.secondary==="monogram",planner) : [
       "Make the idea legible with the words covered. Pick ONE identifying feature. The largest logo must visibly contain it, even when reduced. Work backwards from that feature. Guard its position, count, angle, direction and spacing throughout.",
       "Upper half, in light pencil, left to right: draw the concrete source at the angle that reveals the important detail. Isolate only that edge, interval or movement as a second drawing. Then place that exact trace on the affected letter fragment or joint with a faint construction line. Leave enough of the letter for us to recognise it. Same scale for the last two drawings, so the difference is obvious.",
     ].join("\n"),
+    planner==="PD03" && strategy ? preserveIdea(strategy.form,true) : "",
     "Every study must establish something new. No X marks, crossed-out alternatives, fake mistakes, duplicate logos, decorative diagrams or arrows between unrelated pictures."+
       (strategy?"":" A letter-based idea can start from an ordinary letter or pair. Show a physical operation rather than a metaphor."),
     "Handwrite two or three short notes INSIDE the image beside the pencil details. Name the visible source, describe what was cut, moved, joined or opened, and say where that shape lands. Use plain, conversational words, 3 to 8 per note. Write only what this drawing shows. Each fine leader must touch the exact feature it names. If there is no visible target, omit that note. No abstract slogans, production checks, rejections or test results.",
@@ -206,8 +219,8 @@ function artDirection(b: LogoBrief, c: Concept, feedback: string) {
   return prompt;
 }
 
-function validatedPrompt(brief:LogoBrief,concept:Concept,feedback:string,key:string) {
-  const prompt = artDirection(brief,concept,feedback);
+function validatedPrompt(brief:LogoBrief,concept:Concept,feedback:string,key:string,planner?:"PD03") {
+  const prompt = artDirection(brief,concept,feedback,planner);
   requireValid(Buffer.byteLength(prompt)<=maxPromptBytes && (!key || !prompt.includes(key)) &&
     !/\bsk-(?:or-v1|proj)-[\w-]+/i.test(prompt),"invalid_sketch_brief");
   return prompt;
@@ -215,9 +228,9 @@ function validatedPrompt(brief:LogoBrief,concept:Concept,feedback:string,key:str
 
 // Validate the exact UTF-8 request before consuming the one-time draw slot.
 // The transport repeats this check with the current credential at dispatch.
-export function validSketchBrief(brief:LogoBrief,concept:Concept,feedback:string) {
+export function validSketchBrief(brief:LogoBrief,concept:Concept,feedback:string,planner?:"PD03") {
   try {
-    validatedPrompt(brief,concept,feedback,directImageKey());
+    validatedPrompt(brief,concept,feedback,directImageKey(),planner);
     return true;
   } catch { return false; }
 }
@@ -415,11 +428,11 @@ export async function developRough(b:LogoBrief,c:Concept,feedback:string,selecte
   return requestImage(key,developmentPrompt(b,c,feedback,key,revision),crop);
 }
 
-export async function renderLogoSketch(brief:LogoBrief, concept:Concept, feedback=""):
+export async function renderLogoSketch(brief:LogoBrief, concept:Concept, feedback="",planner?:"PD03"):
   Promise<{image:string;model:string;costUSD:number}> {
   const key=directImageKey();
   requireValid(key,"sketch_provider_disabled");
-  const prompt=validatedPrompt(brief,concept,feedback,key);
+  const prompt=validatedPrompt(brief,concept,feedback,key,planner);
   return requestImage(key,prompt);
 }
 
