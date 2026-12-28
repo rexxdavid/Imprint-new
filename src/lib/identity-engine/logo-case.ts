@@ -10,6 +10,7 @@ import { caseZip } from "./logo-case-store";
 
 export type Study = {
   exploration?:Exploration;
+  researchMode?:"auto"; queries?:string[];
   references?:{source:number;digest:string;observation:string;avoid:string}[];
   findings:string[]; sources:{title:string;url:string;description?:string}[]; explored:number;
   directions:SketchConcept[]; costUSD:number;
@@ -289,6 +290,9 @@ export async function casePackage(record:CaseRecord,renderColour?:ColourRenderer
       "Suggested public keywords — "+record.source.publicTopic]:[]),
     "Brief",...Object.entries(record.brief).filter(([,v])=>v).map(([k,v])=>k+" — "+v),
     "Public keywords — "+record.publicTopic,"Findings",...(record.study?.findings??[])];
+  if(!record.clientStudy && record.study?.researchMode==="auto"){
+    narrative.push("","Automatic research from the offer",...(record.study.queries??[]));
+  }
   // The private admin ZIP keeps the planning record separate from the owner's choice.
   if(!record.clientStudy && record.study?.exploration){
     const {people,candidates,selected,issue}=record.study.exploration;

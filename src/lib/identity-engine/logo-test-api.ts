@@ -1,3 +1,4 @@
+import { offerTopic, marketQueries } from "./logo-market";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHmac } from "node:crypto";
@@ -255,6 +256,8 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     // Refuse a supplied model on subsequent steps. Older tickets use Flare.
     ensure(body.imageModel===undefined || (!client && action==="research" && body.imageModel===ADMIN_SUNBURST),
       "Choose a supported model at the beginning of an admin study.");
+    ensure(body.researchMode===undefined || (body.researchMode==="auto" && !client &&
+      action==="research" && body.project===undefined),"Automatic topics require a new standalone admin study.");
     let imageModel:DrawingModel=LOGO_IMAGE_MODEL;
     const load=api.project??loadLogoProject;
     if(client){
@@ -345,13 +348,22 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       const variant=imageModel===ADMIN_SUNBURST ? {imageModel:ADMIN_SUNBURST} as const : {};
       const drawingBrief={...brief,...companion};
       checkPublicText(JSON.stringify(drawingBrief));
+      const automatic=body.researchMode==="auto";
+      if(automatic){
+        // publicTopic is the approved preview. Do not trust it as a search
+        // instruction or silently substitute new terms after a brief edit.
+        const derived=offerTopic(brief.name,brief.business);
+        ensure(planner==="PD05" && !!derived && body.publicTopic===derived,
+          "Review the public search terms for this offer before starting.","invalid_topic");
+      }
       let topic:string;
       try { topic=logoPublicTopic(typeof body.publicTopic==="string"?body.publicTopic:""); }
       catch { throw new LogoError("invalid_topic","Use 2–85 characters and up to ten public category and market keywords."); }
       run=sha256(client?session+"."+requestId:requestId);
       execute=async()=>{
         const result=adaptive ? await api.research(drawingBrief,topic,client?"visual":"experience",reviewed) : await api.research(drawingBrief,topic);
-        const study=client ? {...result,directions:result.directions.map(primaryOnly)} : planner ? {...result,planner,...variant} : result;
+        const study=client ? {...result,directions:result.directions.map(primaryOnly)} : planner ? {...result,planner,...variant,
+          ...(automatic?{researchMode:"auto",queries:marketQueries(topic)}:{})} : result;
         // Check all three prompts before authorizing the first image. A
         // partial set still returns the research and settles its cost once.
         if(planner && result.exploration?.issue){
