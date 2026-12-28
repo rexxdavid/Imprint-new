@@ -99,7 +99,7 @@ export function selectExploration(value:unknown,plan:LogoPlan,cited:Set<number>,
     return {id:i+1, title:phrase(v.title,100,2),lens:oneOf(v.lens,lenses),lead:oneOf(v.lead,leads),
       shape:oneOf(v.shape,shapes),focus:phrase(v.focus,72),tone:phrase(v.tone,60),
       fit:integer(v.fit,5),source,basis:integer(v.basis,plan.anchors.length),
-      form:oneOf(v.form,plan.available),technique:oneOf(v.technique,plan.techniques),
+      form:oneOf(v.form,plan.available),technique:oneOf(v.technique,plan.techniques) as LogoStrategy["technique"],
       hook:phrase(v.hook,200,10),story:phrase(v.story,300,15),draw:phrase(v.draw,500,24)};
   });
   const separate=normal(people.buyer)!==normal(people.user);
