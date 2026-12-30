@@ -59,7 +59,8 @@ export function approvedProject(state:IdentityState, sessionId:string) {
 export type Project=ReturnType<typeof approvedProject>;
 export type RunData={notes?:Record<string,string>;logo?:Asset;mark?:Asset;state?:StudioState;boardResearch?:Asset;edition?:CaseDirection;
   media?:Asset[];files?:{guide:Asset;kit:Asset;pages:Asset[];spreads?:MobileSpread[]}};
-export type Run={pendingReceipt?:boolean;revision:number; stopped:boolean; expired:boolean; worker_id:string|null;
+export type Run={remaining_calls?:number;repairOnly?:boolean;campaign_id?:string;
+  campaigns?:Screen["campaigns"];pendingReceipt?:boolean;revision:number; stopped:boolean; expired:boolean; worker_id:string|null;
   proof_digest:string|null;public_topic:string;payload:RunData};
 export function projectScreen(p:Project,r:Run):Screen {
   const {state,logo,files}=r.payload;
@@ -70,7 +71,18 @@ export function projectScreen(p:Project,r:Run):Screen {
     boards:state?.boards.map(b=>({id:b.id,title:b.title,copy:b.story,image:b.asset.digest}))??[],
     selected:state?.selectedBoardId,
     applications:state?.applications?.map(a=>({id:a.id,title:a.title,copy:a.purpose,image:a.asset.digest}))??[]};
-  if(screen.stage==="review"&&r.payload.notes)screen.notes=r.payload.notes;
+  if(r.campaign_id)screen.campaign=r.campaign_id;
+  if(r.campaigns?.length)screen.campaigns=r.campaigns;
+  if(r.repairOnly)screen.repairOnly=true;
+  if(!r.repairOnly&&r.remaining_calls===0&&!r.pendingReceipt)screen.exhausted=true;
+  if(screen.stage==="review"){
+    if(r.payload.notes)screen.notes=r.payload.notes;
+    const proofs=state?.applications??[];
+    const checks=proofs.flatMap(a=>a.reviewCheck?[a.reviewCheck]:[]);
+    const conflicts=proofs.flatMap(a=>a.reviewConflict?[a.reviewConflict]:[]);
+    if(checks.length)screen.reviewChecks=[...new Set(checks)];
+    if(conflicts.length)screen.reviewConflicts=conflicts;
+  }
   if(screen.stage==="paused"&&r.pendingReceipt)screen.pendingReceipt=true;
   if(screen.stage==="building")screen.buildPhase=r.payload.edition?"assembly":"research";
   if(screen.stage==="revealed" && state && files){

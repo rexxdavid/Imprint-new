@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { NamingAction, NamingMode, NamingPreferences, NamingRound, NamingScope, NamingView } from "../../src/lib/naming-types";
 import { fillMissingNamingFields, suggestNamingField, type FillField, type NamingFillSource } from "../../src/lib/naming-fill";
+import {privateNamingNote,withholdStrategy} from "../../src/lib/ava-publication";
 import { directArt } from "../../src/lib/naming-art-direction";
 import { accentFor, HeroArt } from "./NamingArt";
 import IllustrationCanvas from "./IllustrationCanvas";
@@ -448,7 +449,9 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
   const selected=(...keys:string[])=>include.some(i=>keys.includes(view.fields[i]));
   const details=extraFields.filter(([key])=>key==="businessModel" || (key==="character"?!selected("personality","feeling","values"):!selected(key)));
   const invalidTerm=terms.some(([k])=>!!clean(scope[k])&&!keyword(clean(scope[k])));
-  const safeNotes=safeText(clean(prefs.notes));
+  const privateNote=privateNamingNote(prefs.notes);
+  const withdrawOrigin=privateNote&&/\b(?:family|origin|story|background|history)\b/i.test(prefs.notes)&&selected("origin");
+  const safeNotes=safeText(clean(prefs.notes))&&!withdrawOrigin;
   const avoid=scope.avoid.split(",").map(clean).filter(Boolean);
   const validAvoid=safeText(scope.avoid)&&avoid.length<=20&&avoid.every(t=>t.length<=64)&&
     new Set(avoid.map(t=>t.toLowerCase())).size===avoid.length;
@@ -654,19 +657,21 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
       <textarea id="naming-notes" data-testid="naming-notes" value={prefs.notes} maxLength={220} rows={3} disabled={busy}
         placeholder={intent==="refine"?"I liked the short names. I’d love something warmer.":"I like short, warm names. Please avoid puns."}
         onChange={e=>updatePreferences({...prefs,notes:e.target.value.replace(/[\r\n\t]+/g," ")})}/>
+      {withdrawOrigin&&<p role="alert">Open What you told Ava and deselect your origin story to keep it private.</p>}
     </div>
       </>}
       {fillNote&&<p role="status">{fillNote}</p>}
       </>}
       {sheet==="review"&&<>
         <dl className={s.summary}>
-          {view.direction&&<div><dt>Your chosen direction</dt><dd>{view.direction}</dd></div>}
+          {view.direction&&<div><dt>Your chosen direction</dt><dd>{withholdStrategy(view.evidence.length,include.length,prefs.notes)?
+            "Left out of naming and logo design because it may use excluded answers.":view.direction}</dd></div>}
           <div><dt>Your brief</dt><dd>{[...terms,...details].map(([k])=>scope[k]).filter(Boolean).join(" · ")}</dd></div>
           <div><dt>What we’re naming</dt><dd>{targets.find(([id])=>id===prefs.target)?.[1]}</dd></div>
           <div><dt>Your preferences</dt><dd>{overview.preferences} · {freedomOptions.find(([id])=>id===prefs.freedom)?.[1]} · {scope.balance}{cultural&&scope.marksRequired?" · Tone marks required":""}</dd></div>
           {!!protectedSpellings.length&&<div><dt>Keep this spelling</dt><dd>{protectedSpellings.join(", ")}</dd></div>}
           {scope.avoid&&<div><dt>Words to avoid</dt><dd>{scope.avoid}</dd></div>}
-          {prefs.notes&&<div><dt>Your note</dt><dd>{prefs.notes}</dd></div>}
+          {prefs.notes&&<div><dt>{privateNote?"Private note · kept out of the request":"Your note"}</dt><dd>{prefs.notes}</dd></div>}
         </dl>
         <details className={s.included}><summary>Review the {include.length} selected Brand DNA answers</summary>
           {include.map(i=><p key={i}>{view.evidence[i]}</p>)}
@@ -679,7 +684,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
         <p className={s.little}>IMPRINT reserves up to $2.16 from its research budget for one run. Artwork shares the naming request. We won’t start a second run automatically.</p>
         {!complete&&<p className={s.little} role="status">{!hasBusiness?"Select a Business or Offer answer in Brand DNA.":
           !validLang?"Enter the language you want us to explore.":invalidTerm?"Use short public search terms without links, prices in symbols or private details.":
-          !validAvoid?"Separate up to 20 distinct words or phrases with commas.":!safeNotes?"Review your notes under Words to avoid or include.":"Complete the required fields in What you told Ava."}</p>}
+          !validAvoid?"Separate up to 20 distinct words or phrases with commas.":withdrawOrigin?"Deselect the origin story in What you told Ava before continuing.":!safeNotes?"Review your notes under Words to avoid or include.":"Complete the required fields in What you told Ava."}</p>}
         <button className={s.pill+" "+s.primary} data-testid="naming-start" disabled={busy||!complete||!consent||!approval}
           onClick={submit}>{busy?"Opening research…":<>Research my names <Icon d={right}/></>}</button>
       </div>

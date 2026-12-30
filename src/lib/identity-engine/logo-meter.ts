@@ -48,6 +48,8 @@ export async function reserveLogoCall(input:{requestId:string; cents:number; run
     // PostgreSQL serializes all competing spends on this single row. Keep
     // the debit if a process exits after dispatch or a receipt is missing.
     const spent=await spentCents(true);
+    const existing=await sql("select hits from request_limits where bucket=$1",[key]);
+    ensure(!existing.length,"This action was already requested. No new charge was made.","duplicate_request",409);
     ensure(spent+cents<=LOGO_TEST_CENTS,"The remaining test allowance is too small for this step.","budget_exhausted",402);
     await writeSpent(spent+cents);
     const once = async (bucket:string,amount:number) => {

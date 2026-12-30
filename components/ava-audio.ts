@@ -36,15 +36,49 @@ export function makeQuietCue(show:(value:boolean)=>void) {
 
 // The worklet emits 10 ms of PCM per frame. Track a local noise estimate and
 // a slowly falling speech level so ordinary room noise needn't be silence.
+// Analyse the 24 kHz worklet packets without changing the submitted PCM.
+// A second-order 80 Hz high-pass limits rumble. Follow peaks causally,
+// so the threshold tracks the speaker without amplifying a silent room.
+function speechLevels(){
+  const w=2*Math.PI*80/RATE, cos=Math.cos(w), alpha=Math.sin(w)/Math.SQRT2;
+  const b=(1+cos)/(2*(1+alpha)), a1=-2*cos/(1+alpha), a2=(1-alpha)/(1+alpha);
+  let x1=0,x2=0,y1=0,y2=0,reference=0;
+  let power=0,frames=0;
+  const bands:number[]=[];
+  return (pcm:Uint8Array,rms:number)=>{
+    const view=new DataView(pcm.buffer,pcm.byteOffset,pcm.byteLength);
+    let energy=0;
+    for(let i=0;i+1<view.byteLength;i+=2){
+      const x=view.getInt16(i,true)/32768;
+      const y=b*(x-2*x1+x2)-a1*y1-a2*y2;
+      x2=x1;x1=x;y2=y1;y1=y;energy+=y*y;
+    }
+    const raw=Math.sqrt(energy/Math.max(1,pcm.byteLength/2));
+    reference=Math.max(raw,reference*.998);
+    const level=raw*Math.min(4,Math.max(.25,.03/Math.max(.0001,reference)));
+    // Look for a changing envelope across active bands. Count neither
+    // silence nor the first partial band of a steady noise as modulation.
+    power+=raw*raw;
+    if(++frames===4){
+      bands.push(Math.sqrt(power/4));power=frames=0;
+      if(bands.length>14)bands.shift();
+    }
+    const active=bands.filter(v=>v>=Math.max(.001,reference*.1)).sort((a,b)=>a-b);
+    const varied=active.length>=4&&active.at(-2)!>active[1]*1.28;
+    return {level,varied:varied&&raw>=.52*rms};
+  };
+}
 export function makeVoiceGate() {
+  const measure=speechLevels();
   let floor = .002, peak = 0, onset = 0, quiet = 0, resumed = 0, speaking = false;
   let elapsed = 0, start = 0;
   return {
     get detected() { return speaking; },
     get startByte() { return start; },
-    frame(rms: number, bytes: number) {
+    frame(rms: number, bytes: number, pcm?:Uint8Array) {
       elapsed += bytes;
-      const level = Number.isFinite(rms) ? Math.max(0, rms) : 0;
+      const input=Number.isFinite(rms)?Math.max(0,rms):0;
+      const {level,varied}=pcm?.length?measure(pcm,input):{level:input,varied:true};
       const threshold = Math.max(.008, floor * 2.4);
       if (!speaking) {
         // A device opening, breath or brief room noise is not an answer.
@@ -58,7 +92,7 @@ export function makeVoiceGate() {
           onset = Math.max(0, onset - bytes * .5);
         }
         // A little more evidence is needed during the first half-second of mic startup.
-        if (onset < (elapsed <= .5 * BYTES_PER_SECOND ? .32 : .22) * BYTES_PER_SECOND) return false;
+        if (!varied || onset < (elapsed <= .5 * BYTES_PER_SECOND ? .32 : .22) * BYTES_PER_SECOND) return false;
         speaking = true;
       }
       peak = Math.max(peak * .997, level);
@@ -481,7 +515,7 @@ export class AvaAudio<State = unknown> {
         turn.input.set(data.bytes, turn.length);
         turn.length += data.bytes.length;
         this.hooks.onLevel(Math.min(1, data.rms * 6));
-        if (turn.gate.frame(data.rms, data.bytes.length)) {
+        if (turn.gate.frame(data.rms, data.bytes.length, data.bytes)) {
           // Keep a short tail for final consonants without uploading the full pause.
           turn.length -= QUIET_BYTES - .25 * BYTES_PER_SECOND;
           void this.finishAnswer();

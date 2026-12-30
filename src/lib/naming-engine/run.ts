@@ -44,9 +44,17 @@ export function screening(row:Screen) {
   // with their evidence. Domain checks stay independent and never reject a name.
   return "editor";
 }
+import {namingInputs} from "../naming-state";
+import {withholdStrategy} from "../ava-publication";
 export async function runNaming(ctx:RunContext) {
   const {run,ledger,signal}=ctx;
   const source=await ctx.read();
+  // Reject stale queued approvals created before the selection boundary.
+  if(source.choices.direction){
+    const inputs=namingInputs(source.report.memory);
+    requireValue(!withholdStrategy(inputs.refs.length,source.choices.include.length,source.choices.notes)&&
+      inputs.refs.every(r=>source.choices.include.some(c=>c.field===r.field&&c.turn===r.turn&&c.note===r.note)),"brief_changed");
+  }
   const brief=fromReport(source.report,source.choices,source.revision);
   approved(brief,source.receipt);
   const signed=source.receipt.digest;

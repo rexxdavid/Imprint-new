@@ -11,19 +11,20 @@ const num=(i:number)=>String(i+1).padStart(2,"0");
 function Arrow(){return <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17M13 5l7 7-7 7"/></svg>;}
 const endpoint="/api/studio";
 function headers(token?:string){return new Headers(token?{Authorization:"Bearer "+token}:{});}
-async function status(token?:string,signal?:AbortSignal,current?:Screen,event?:Choice){
+async function status(token?:string,signal?:AbortSignal,current?:Screen,event?:Choice,campaign=current?.campaign){
   const h=headers(token);
   if(event)h.set("Content-Type","application/json");
-  const response=await fetch(endpoint,{signal,method:event?"POST":"GET",headers:h,cache:"no-store",redirect:"error",
+  const response=await fetch(endpoint+(campaign?"?campaign="+encodeURIComponent(campaign):""),{signal,method:event?"POST":"GET",headers:h,cache:"no-store",redirect:"error",
     credentials:"same-origin",body:event?JSON.stringify({revision:current?.revision,version:current?.version,event}):undefined});
   if(!response.ok)throw Error("unavailable");
   const screen=await response.json() as ApprovedScreen;
+  if(screen.campaign!==campaign)throw Error("wrong_edition");
   if(screen.stage==="revealed"&&(!screen.delivery?.pages.length||!screen.selected||
       !screen.boards.some(board=>board.id===screen.selected)))throw Error("incomplete_delivery");
   return screen;
 }
-async function asset(key:string,token?:string,signal?:AbortSignal){
-  const response=await fetch(endpoint+"?asset="+encodeURIComponent(key),{signal,credentials:"same-origin",
+async function asset(key:string,token?:string,signal?:AbortSignal,campaign?:string){
+  const response=await fetch(endpoint+"?asset="+encodeURIComponent(key)+(campaign?"&campaign="+encodeURIComponent(campaign):""),{signal,credentials:"same-origin",
     headers:headers(token),cache:"no-store",redirect:"error"});
   if(!response.ok)throw Error("missing_asset");
   return URL.createObjectURL(await response.blob());
@@ -33,11 +34,12 @@ export function StudioEntry({token,name,proof,surface,identityRevision,className
   const [attempt,setAttempt]=useState(0),[loaded,setLoaded]=useState(false);
   const expected={name,proof,surface,identityRevision};
   const [available,setAvailable]=useState<ApprovedScreen>();
+  const [edition,setEdition]=useState("");
   const [open,setOpen]=useState(false),[checking,setChecking]=useState(false),[issue,setIssue]=useState(false);
   const request=useRef<AbortController|null>(null);
   useEffect(()=>{
     const ctl=new AbortController();
-    setAvailable(undefined);setLoaded(false);setOpen(false);setChecking(false);setIssue(false);
+    setEdition("");setAvailable(undefined);setLoaded(false);setOpen(false);setChecking(false);setIssue(false);
     void status(token,ctl.signal).then(s=>{
       if(!ctl.signal.aborted&&matchesEntry(s,expected))setAvailable(s);
     }).catch(()=>{/* Keep the review available. */}).finally(()=>{if(!ctl.signal.aborted)setLoaded(true);});
@@ -56,15 +58,20 @@ export function StudioEntry({token,name,proof,surface,identityRevision,className
     setChecking(true);setIssue(false);
     try{
       // The job can advance while the client reviews their identity in another tab.
-      const current=await status(token,ctl.signal);
+      const current=await status(token,ctl.signal,undefined,undefined,edition||undefined);
       if(ctl.signal.aborted)return;
-      if(current.version!==available.version||current.proof!==available.proof||!matchesEntry(current,expected))throw Error("changed");
+      if((edition===(available.campaign??"")&&current.version!==available.version)||current.proof!==available.proof||!matchesEntry(current,expected))throw Error("changed");
       setAvailable(current);setOpen(true);
     }catch{if(!ctl.signal.aborted)setIssue(true);}
     finally{if(!ctl.signal.aborted){request.current=null;setChecking(false);}}
   }
-  return <><button type="button" className={className} data-testid="open-studio" disabled={checking}
-    onClick={()=>void resume()}>{checking?"Checking your work…":available.stage==="ready"?"Continue to Core elements":"Open your brand"}</button>
+  return <>{!!available.campaigns?.length&&<label className="studioEdition">Edition
+    <select aria-label="Brand edition" value={edition} disabled={checking||open} onChange={e=>{setEdition(e.target.value);setIssue(false);}}>
+      <option value="">Original edition</option>
+      {available.campaigns.map(c=><option key={c.id} value={c.id}>{c.title}</option>)}
+    </select></label>}
+    <button type="button" className={className} data-testid="open-studio" disabled={checking}
+    onClick={()=>void resume()}>{checking?"Checking your work…":edition?"Open campaign":available.campaign?"Open original edition":available.stage==="ready"?"Continue to Core elements":"Open your brand"}</button>
     {issue&&<p role="alert">We couldn’t verify this identity. Refresh your saved work and try again.</p>}
     {open&&createPortal(<StudioJourney initial={available} token={token} close={s=>{setAvailable(s);setOpen(false);}}/>,document.body)}</>;
 }
@@ -135,8 +142,25 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const [tab,setTab]=useState(Math.max(0,s.boards.findIndex(b=>b.id===s.selected)));
   const [focus,setFocus]=useState(0),[slide,setSlide]=useState(0);
   const [layout,setLayout]=useState(false);
-  const [dialog,setDialog]=useState<"sketch"|"element"|"change"|"zoom"|"replace"|null>(null);
-  const [drafts,setDrafts]=useState<Record<string,string>>(()=>initial.notes??{});
+  const [dialog,setDialog]=useState<"sketch"|"element"|"change"|"zoom"|"replace"|"inspect"|"detached"|null>(null);
+  // Tab-scoped edits are independent of the server snapshot. Never attach
+  // a stale note to a replacement image or a different campaign.
+  const localKey="imprint:studio:drafts:"+initial.version+":"+(initial.proof??"")+":"+(initial.campaign??"");
+  const [local,setDrafts]=useState<Record<string,string>>(()=>{
+    try{
+      const saved=JSON.parse(sessionStorage.getItem(localKey)??"{}");
+      return Object.fromEntries(Object.entries(saved).filter(([id,value])=>
+        /^[a-f0-9]{64}$/.test(id)&&typeof value==="string"&&value.length<=2000&&value!==initial.notes?.[id])) as Record<string,string>;
+    }catch{return {};}
+  });
+  const drafts={...s.notes,...local};
+  const detached=Object.keys(local).filter(k=>local[k].trim()&&!s.applications.some(a=>a.image===k));
+  useEffect(()=>{
+    try{
+      if(Object.keys(local).length)sessionStorage.setItem(localKey,JSON.stringify(local));
+      else sessionStorage.removeItem(localKey);
+    }catch{/* The tab keeps its in-memory copy even when storage is off. */}
+  },[localKey,local]);
   const [zoom,setZoom]=useState(""),[error,setError]=useState("");
   const [sending,setSending]=useState<Choice["type"]|"reload"|null>(null);
   const [countdown,setCountdown]=useState(false);
@@ -151,7 +175,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const selected=s.boards.find(b=>b.id===s.selected);
   const files=s.stage==="revealed"?s.delivery:undefined,board=s.boards[tab],item=s.applications[focus];
   const note=drafts[item?.image]??"";
-  const pending=s.applications.filter(a=>drafts[a.image]?.trim());
+  const pending=s.applications.filter(a=>drafts[a.image]?.trim()||s.notes?.[a.image]);
   const [compact,setCompact]=useState(false);
   const [fallback,setFallback]=useState<string>();
   useEffect(()=>{
@@ -165,9 +189,11 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const readingImage=compact&&reading&&"image" in reading?reading.image:undefined;
   const spread=readingImage&&fallback===readingImage?undefined:reading;
   const accept=useCallback((next:Screen)=>{
-    if(next.version!==initial.version||next.proof!==initial.proof||next.revision<s.revision)throw Error("changed");
+    if(next.campaign!==initial.campaign||next.version!==initial.version||next.proof!==initial.proof||next.revision<s.revision)throw Error("changed");
     setScreen(next);
-    if(next.stage==="review")setDrafts(next.notes??{});
+    // A lost HTTP reply may have committed. Only retire acknowledged edits.
+    setDrafts(old=>Object.fromEntries(Object.entries(old).filter(([image,text])=>
+      (next.notes?.[image]??"")!==text.trim())));
     if(s.revision===next.revision&&s.stage===next.stage)return;
     if(next.stage==="revealed"&&s.stage!=="revealed"){
       setPage("case");setSlide(0);setCountdown(true);
@@ -186,10 +212,11 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       if(!ctl.signal.aborted){
         accept(next);
         if(event?.type==="request_change"){
-          setDrafts(prev=>({...prev,[item.image]:""}));
+          setDrafts(prev=>{const next={...prev};delete next[item.image];return next;});
           setLayout(false);
         }
-        if(event?.type==="select"){setDrafts({});setLayout(false);}
+        if(event?.type==="keep_note")setDrafts(prev=>{const next={...prev};delete next[event.image];return next;});
+        if(event?.type==="select")setLayout(false);
         // A status refresh never repeats a chargeable request.
         if(!event)setRefresh(n=>n+1);
       }
@@ -214,7 +241,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   // reduced-motion and React strict mode. An ambiguous failure needs a fresh check.
   const [start,setStart]=useState(false);
   useEffect(()=>{
-    if(!start||s.stage!=="ready")return;
+    if(!start||s.stage!=="ready"||s.exhausted)return;
     setStart(false);void act({type:"start"});
   },[start,s.stage,act]);
   useEffect(()=>{
@@ -224,7 +251,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     const ctl=new AbortController();let timer=0;
     async function check(){
       try{
-        const next=await status(token,ctl.signal);
+        const next=await status(token,ctl.signal,s);
         if(ctl.signal.aborted)return;
         if(next.revision!==s.revision||next.stage!==s.stage||next.buildPhase!==s.buildPhase){accept(next);return;}
         timer=window.setTimeout(check,2000);
@@ -239,7 +266,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     const ctl=new AbortController();
     for(const key of new Set(needed.split(",").filter(Boolean))){
       if(urls.current.has(key))continue;
-      void asset(key,token,ctl.signal).then(async url=>{
+      void asset(key,token,ctl.signal,s.campaign).then(async url=>{
         try{const img=new Image();img.src=url;await img.decode();}
         catch{URL.revokeObjectURL(url);throw Error("bad_image");}
         if(ctl.signal.aborted)return URL.revokeObjectURL(url);
@@ -258,10 +285,10 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     const ctl=fileRequest.current=new AbortController();
     setDownloadStatus("Preparing your download…");
     try{
-      const url=await asset(key,token,ctl.signal);
+      const url=await asset(key,token,ctl.signal,s.campaign);
       if(ctl.signal.aborted)return URL.revokeObjectURL(url);
       const a=document.createElement("a");
-      a.href=url;a.download=s.name.replace(/[^\p{L}\p{N} -]+/gu,"").trim()+" - "+name;
+      a.href=url;a.download=(s.name+(s.campaign?" - "+s.campaign:"")).replace(/[^\p{L}\p{N} -]+/gu,"").trim()+" - "+name;
       document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),45000);
       setDownloadStatus("Download prepared.");
     }catch{if(!ctl.signal.aborted)setDownloadStatus("We couldn’t open that file. Please try again.");}
@@ -284,14 +311,14 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const back=()=>{if(!controller.current)close(s);};
   const chooseItem=(i:number)=>{if(i===0)setPage("set");else{setFocus(i-1);setPage("item");}};
   function move(by:1|-1){
-    if(wait||error||dialog||motion||countdown)return;
+    if(wait||error||dialog||motion||countdown||files&&page==="case"&&!images[files.pages[slide]])return;
     if(page==="board"&&board)setTab((tab+by+s.boards.length)%s.boards.length);
     if(page==="case"&&files)setSlide(Math.max(0,Math.min(slide+by,files.pages.length-1)));
     if(page==="item"&&item)chooseItem(focus+1+by>s.applications.length?0:focus+1+by);
   }
   function clearNote(){
     if(s.notes?.[item.image])return void act({type:"keep_note",applicationId:item.id,image:item.image,note:""});
-    setDrafts(old=>({...old,[item.image]:""}));
+    setDrafts(old=>{const next={...old};delete next[item.image];return next;});
     setDialog(null);
   }
   const select=()=>void act({type:"select",boardId:board.id},"brand-applications");
@@ -303,16 +330,27 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     const needsLogo=s.logo&&(motion==="brand-reveal"||motion==="brand-applications");
     content=needsLogo&&!logo?<span role="status">Opening your artwork…</span>:
       <StudioOpening stage={motion} brandName={s.name} logoUrl={logo}
-        onComplete={()=>{setMotion(null);if(s.stage==="ready")setStart(true);}}/>;
-  }else if(!busy&&(s.stage==="paused"||s.stage==="failed")){
+        onComplete={()=>{setMotion(null);if(s.stage==="ready"&&!s.exhausted)setStart(true);}}/>;
+  }else if(!busy&&(s.stage==="paused"||s.stage==="failed"||s.stage==="ready"&&s.exhausted)){
     if(s.pendingReceipt){
       content=<section className="middle"><h1>We’re checking the last request.</h1><p>The receipt is still pending. Your work is saved and we won’t repeat the request. Please contact your reviewer if this continues.</p></section>;
+      foot=<>{prev("Identity",back)}{next("Check saved version",()=>void act())}</>;
+    }else if(s.repairOnly){
+      content=<section className="middle"><h1>Rebuild your files.</h1><p>We’ll use the approved artwork you already have. No new generation is needed.</p></section>;
+      foot=<>{prev("Identity",back)}{next("Rebuild approved files",()=>void act({type:"retry"}))}</>;
+    }else if(s.exhausted){
+      content=<section className="middle"><h1>Your work is saved.</h1><p>The generation allowance has been used. Contact your reviewer to continue.</p></section>;
       foot=<>{prev("Identity",back)}{next("Check saved version",()=>void act())}</>;
     }else{
     content=<section className="middle"><h1>We paused here.</h1><p>Your approved work is saved. Retrying can use more of the project’s generation allowance.</p></section>;
     foot=<>{prev("Identity",back)}{next("Retry this step",()=>void act({type:"retry"}))}</>;
     }
-  }else if(wait||countdown&&!images[files?.pages[0]??""]){
+  }else if(wait||files&&page==="case"&&(
+    !images[files.pages[slide]]||compact&&spread&&(
+      !!readingImage&&!images[readingImage]||
+      (spread.kind==="story"||spread.kind==="board"||spread.kind==="core"&&!spread.image)&&!images[selected!.image]||
+      (spread.kind==="cover"||spread.kind==="logo"||spread.kind==="type")&&!!s.logo&&!logo
+    ))){
     const studying=s.stage==="building"&&s.buildPhase==="research";
     const title=busy&&sending!=="start"?"Saving your choice.":studying?"Studying your moodboard.":
       s.stage==="building"?"Making your PDF.":s.stage==="verifying"?"Checking the PDF.":
@@ -334,10 +372,10 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   else if(page==="board"&&board){
     nav=<Tabs labels={s.boards.map((b,i)=>num(i)+"  "+b.title)} index={tab} choose={setTab}/>;
     content=<section className="choice" key={tab}>{art(board.image,board.title,"composition")}
-      <div className="explain"><h1>{board.title}</h1><p>{board.copy}</p></div></section>;
+      <div className="explain"><h1>{board.title}</h1><p>{board.copy}</p>{s.exhausted&&<p role="status">Your allowance is used up. Contact your reviewer before choosing another board.</p>}</div></section>;
     foot=<><button className="under" onClick={()=>setDialog("element")}>Core element</button>
       {next(board.id===s.selected?"Continue":"Use this moodboard",()=>board.id===s.selected?setPage("set"):
-        selected?setDialog("replace"):select(),!images[board.image]||!!(pending.length&&board.id!==s.selected))}</>;
+        selected?setDialog("replace"):select(),!images[board.image]||!!((pending.length||s.exhausted)&&board.id!==s.selected))}</>;
   }else if((page==="set"||page==="item")&&item){
     const all=page==="set";
     const modes=<div className="seg" role="group" aria-label="Application view">
@@ -346,6 +384,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     const noteBadge=(a:Picture)=>!files&&drafts[a.image]?.trim()&&<small className="pending">{s.notes?.[a.image]===drafts[a.image]?"Change noted":"Unsaved note"}</small>;
     nav=<Tabs labels={["All three",...s.applications.map(a=>a.title)]} index={all?0:focus+1} choose={chooseItem}/>;
     content=all?<section className="group"><div className="groupHead"><h1>Three designs for {s.name}.</h1>{modes}</div>
+      {s.exhausted&&!files&&<p role="status">You can save notes. Contact your reviewer for more generation allowance before continuing.</p>}
       <div className="cards">{s.applications.map((a,i)=><button className="card" key={a.id} onClick={()=>chooseItem(i+1)}>
         <div className="proof">{layout?sketch(a,i):pic(a.image,a.title)}</div><div className="cardtitle"><h2>{a.title}</h2><Arrow/></div>
         <p>{a.copy}</p>{noteBadge(a)}</button>)}</div></section>:
@@ -357,6 +396,11 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     foot=all?<>{files?prev("Identity",back):prev("Moodboards",()=>{setTab(s.boards.findIndex(b=>b.id===s.selected));setPage("board");})}
       {!files&&pending.length?next("Review changes ("+pending.length+")",reviewChanges):
         !files&&layout?next("Review in use",()=>setLayout(false)):
+        !files&&detached.length?next("Review unsaved notes",()=>setDialog("detached")):
+        !files&&s.exhausted?next("Check saved version",()=>void act()):
+        !files&&s.reviewConflicts?.length?next("Review conflicts",()=>setDialog("inspect")):
+        !files&&s.reviewChecks?.length?next("Review before approval",()=>setDialog("inspect"),
+          s.applications.length!==3||s.applications.some(a=>!images[a.image])):
         next(files?"Open Brand Reveal":"Confirm all three",()=>files?setPage("case"):void act({type:"approve"},"brand-reveal"),
         s.applications.length!==3||s.applications.some(a=>!images[a.image]))}</>:<>{prev("All three",()=>setPage("set"))}
       {next(focus===2?"Review set":"Next design",()=>chooseItem(focus===2?0:focus+2))}</>;
@@ -423,14 +467,30 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
        dialog==="replace"&&selected?<><h1>Switch to {board.title}?</h1>
          <p>This replaces the three designs for {selected.title}. Your logo, colours and core elements stay the same.</p>
          <div className="dual"><button onClick={()=>setDialog(null)}>Cancel</button>{next("Switch moodboard",select)}</div></>:
+       dialog==="inspect"?<><h1>{s.reviewConflicts?.length?"Changes needed":"Check your designs"}</h1>
+         {(s.reviewConflicts?.length?s.reviewConflicts:s.reviewChecks)?.map((message,i)=><p key={i}>{message}</p>)}
+         <div className="dual"><button onClick={()=>setDialog(null)}>Back to designs</button>
+         {!s.reviewConflicts?.length&&next("I checked all three",()=>void act({type:"approve",inspected:true},"brand-reveal"))}</div></>:
+       dialog==="detached"?<><h1>Notes for earlier designs</h1>
+         <p>These edits never reached the original design. Copy anything you still need before discarding them.</p>
+         {detached.map(k=><div key={k}><p>{local[k]}</p><button className="under" onClick={()=>{
+           setDrafts(prev=>{const next={...prev};delete next[k];return next;});
+           if(detached.length===1)setDialog(null);
+         }}>Discard this note</button></div>)}</>:
        dialog==="change"?<><small>{item.title}</small><h1>What should change?</h1>
          <p>Keep your note with this design for later, or apply it to request a revision.</p>
-         <textarea maxLength={2000} value={note} aria-label="Change note" placeholder="Describe one change" onChange={e=>setDrafts({...drafts,[item.image]:e.target.value})}/>
+         <textarea maxLength={2000} value={note} aria-label="Change note" placeholder="Describe one change" onChange={e=>{const text=e.target.value;setDrafts(prev=>{
+           const next={...prev};
+           if(text===(s.notes?.[item.image]??""))delete next[item.image];else next[item.image]=text;
+           return next;
+         });}}/>
+         {s.notes?.[item.image]&&local[item.image]!==undefined&&s.notes[item.image]!==note&&
+          <p role="status">Currently saved on this design — {s.notes[item.image]}</p>}
          <small>{note.length} / 2,000 characters</small>
         {note.length===2000&&<small role="status">You’ve reached the limit. Check that your full request is here before saving.</small>}
         <div className="dual"><button onClick={clearNote}>Clear note</button>
          <button className="under" onClick={()=>void act({type:"keep_note",applicationId:item.id,image:item.image,note})} disabled={!note.trim()||busy}>Keep note</button></div>
-         {next("Apply change",()=>void act({type:"request_change",applicationId:item.id,note}),!note.trim())}</>:null}
+         {next("Apply change",()=>void act({type:"request_change",applicationId:item.id,note}),!note.trim()||s.exhausted)}</>:null}
     </dialog>
   </dialog>;
 }

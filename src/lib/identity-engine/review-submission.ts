@@ -52,9 +52,12 @@ function colour(input:unknown,index:number){
     typeof proportion==="number"&&Number.isInteger(proportion)&&proportion>=0&&proportion<=100);
   return {role,name,hex:code,proportion};
 }
-type Project=Pick<LogoProject,"sourceRevision"|"sessionId"|"brief"|"styleEvidence">;
+type Project=Pick<LogoProject,"sourceRevision"|"sessionId"|"brief"|"styleEvidence"|"scope"|"keptMaster">;
 export function reviewSelection(project:Project,body:Record<string,unknown>){
   const {proof,sourceRevision,paper}=body;
+  if(project.scope?.keepMark&&!body.mark)throw new IdentityStoreError("original_mark_required");
+  if(project.keptMaster&&(body.logo!==project.keptMaster.svg||body.mark!==undefined))
+    throw new IdentityStoreError("original_master_changed");
   if(sourceRevision!==project.sourceRevision||
     !matchesType(project.styleEvidence,{display:body.display,body:body.body,weight:body.weight,bodyWeight:body.bodyWeight})||
     (project.styleEvidence?.colourLock&&project.styleEvidence.colourLock!=="open"&&!project.styleEvidence.preservedColours))
@@ -87,6 +90,10 @@ export async function writeReview(db:IdentityDb,project:Project,body:Record<stri
   const current=await summary(db,sessionId);
   if(current.revision!==body.revision)throw new IdentityStoreError("review_changed");
   const selection=reviewSelection(project,body);
+  if(project.scope?.keepMark&&current.revision){
+    const original=(await readReview(db,sessionId)).draft;
+    if(original?.mark&&original.mark!==selection.mark)throw new IdentityStoreError("original_mark_changed");
+  }
   const json=JSON.stringify(selection),bytes=Buffer.from(json);
   const parts=Math.ceil(bytes.length/block);
   if(parts>maxBlocks)throw new IdentityStoreError("submission_too_large",413);

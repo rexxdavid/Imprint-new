@@ -18,6 +18,9 @@ export type MediaPlan = Source & Readonly<{
 }>;
 export type Application = Source & Readonly<{
   id: string; title: string; purpose: string; asset: Asset;
+  // Computed by the worker for the exact image. A revision must replace these
+  // observations, never inherit a confirmation from an earlier proof.
+  reviewCheck?: string; reviewConflict?: string;
 }>;
 export type CasePdf = Source & Readonly<{
   asset: Asset; approvalRevision: number; pages: number; story: string;
@@ -25,7 +28,7 @@ export type CasePdf = Source & Readonly<{
 export type StudioClientEvent =
   | { type: "select"; boardId: string }
   | { type: "request_change"; applicationId: string; note: string }
-  | { type: "approve" };
+  | { type: "approve"; inspected?: true };
 export type StudioEvent = StudioClientEvent
   | { type: "plan"; plan: MediaPlan }
   | { type: "applications"; applications: readonly Application[] }
@@ -160,6 +163,8 @@ export function advanceStudio(
     }
     case "approve":
       check(stage === "review" && state.applications && !state.changes.length, "review_required");
+      check(!state.applications.some(a=>a.reviewConflict),"proof_conflict");
+      check(event.inspected===true || !state.applications.some(a=>a.reviewCheck),"proof_inspection_required");
       distinctUses(state.applications);
       return next({stage: "building", approvalRevision: state.revision});
     case "pdf_created":

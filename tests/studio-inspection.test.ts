@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import {existsSync} from "node:fs";
+import test from "node:test";
+import sharp from "sharp";
+import {inspectProof,revisedDescription,checkArtworkPalette} from "../src/lib/studio-live/proof-inspection";
+import {approvedStory} from "../src/lib/studio-live/studio-director";
+import {readChoice} from "../src/lib/studio-live/contract";
+import {advanceStudio,type StudioState} from "../src/lib/studio-live/studio-flow";
+
+const brand={name:"Tide Works",core:"Keep the wave",identity:"{}"};
+const library={...brand,name:"Little Loop",core:"Toy library"};
+const reminder={title:"Reminder",purpose:"Due 12 January"};
+const sign={title:"Shop sign",purpose:"Find the workshop"};
+const mini={title:"Mini bar",purpose:"20 g sea salt"};
+const bytes=Buffer.from("test");
+
+test("approved passages retain paragraphs, audience and provenance across both case passes",()=>{
+  const narrative="The morning begins.\n\nA customer arrives.";
+  const audience="Hospital staff working overnight.";
+  const brief=JSON.stringify({narrative,audience,positioning:"The best cup."});
+  const story=approvedStory(brief,narrative.replace("\n\n"," "));
+  assert.equal(story,narrative+"\n\n"+audience);
+  assert.equal(approvedStory(brief,story),story);
+  const chosen=approvedStory(brief,"The best cup.");
+  assert.equal(approvedStory(brief,chosen),"The best cup.\n\n"+audience);
+  assert.equal(approvedStory(JSON.stringify({narrative:story,audience}),"made up"),story);
+  assert.equal(approvedStory(JSON.stringify({narrative,audience:"private contact me@domain.test"}),"made up"),narrative);
+});
+
+test("quantity changes revise only matching values and never infer a weight from a layout dimension",()=>{
+  assert.deepEqual(revisedDescription(mini,"Replace 20 g with 25 g on this mini only."),{...mini,purpose:"25 g sea salt"});
+  assert.deepEqual(revisedDescription(mini,"Move flavour to 50 pixels below seal."),mini);
+  assert.deepEqual(revisedDescription(mini,"Do not change this to 25g."),mini);
+  const two={title:"120 g family",purpose:"Include a 20g mini and 120 g family pack"};
+  assert.deepEqual(revisedDescription(two,"20 g → 25 g"),{...two,purpose:"Include a 25 g mini and 120 g family pack"});
+  assert.deepEqual(revisedDescription(two,"Change to 25g."),two);
+});
+
+test("visible conflicts block mismatched signage, sale offers, due dates and weights",async()=>{
+  assert.match((await inspectProof(brand,sign,bytes,async()=>"Old Wave\nShop sign")).reviewConflict!,/sign/);
+  assert.match((await inspectProof(library,reminder,bytes,async()=>"Buy a train today")).reviewConflict!,/sales/);
+  assert.match((await inspectProof(library,reminder,bytes,async()=>"Due 13 January")).reviewConflict!,/date/);
+  assert.match((await inspectProof(brand,mini,bytes,async()=>"120g sea salt")).reviewConflict!,/amount/);
+  assert.ok(!(await inspectProof(brand,mini,bytes,async()=>"Mini 20g")).reviewConflict);
+  assert.ok(!(await inspectProof(brand,sign,bytes,async()=>"Tide Works\nShop sign")).reviewConflict);
+  assert.ok(!(await inspectProof(library,reminder,bytes,async()=>"Due 12 January")).reviewConflict);
+  assert.match((await inspectProof({...brand,core:"Keep product name below the seal"},{title:"Pouch",purpose:"Tea"},bytes,async()=>"")).reviewCheck!,/clearance/);
+});
+
+test("an unavailable image reader requires explicit inspection and cannot override a known mismatch",async()=>{
+  const lock={projectId:"p",sessionId:"s",identityDigest:"d".repeat(64),coreDigest:"c".repeat(64)};
+  const flags=await inspectProof(brand,sign,bytes,async()=>"");
+  assert.ok(flags.reviewCheck);
+  const applications=[1,2,3].map(id=>({...flags,lock,id:String(id),title:"View "+id,purpose:"Show "+id,
+    boardId:"B",boardDigest:"b".repeat(64),asset:{id:String(id),digest:String(id).repeat(64)}}));
+  const review:StudioState={lock,stage:"review",revision:5,boards:[],changes:[],applications};
+  const action=(inspected:unknown)=>readChoice({version:lock.identityDigest,revision:5,event:{type:"approve",inspected}})!.event;
+  assert.deepEqual(action("true"),{type:"approve"});
+  assert.deepEqual(action(true),{type:"approve",inspected:true});
+  assert.throws(()=>advanceStudio(review,lock,5,{type:"approve"}),/inspection_required/);
+  assert.equal(advanceStudio(review,lock,5,{type:"approve",inspected:true}).stage,"building");
+  const conflict={...review,applications:applications.map(a=>({...a,reviewConflict:"Incorrect sign."}))};
+  assert.throws(()=>advanceStudio(conflict,lock,5,{type:"approve",inspected:true}),/proof_conflict/);
+});
+
+test("a broad extra ink in a restricted two-colour direction cannot reach selection",async()=>{
+  const palette={...brand,identity:JSON.stringify({avoid:["third colour"],colours:[{hex:"#112e43"},{hex:"#fffaf0"}]})};
+  const image=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#fffaf0"/><circle cx="260" cy="160" r="88" fill="#ff2211"/></svg>')).removeAlpha().raw().toBuffer();
+  assert.throws(()=>checkArtworkPalette(image,palette),/unapproved_flat_ink/);
+  assert.doesNotThrow(()=>checkArtworkPalette(image,brand));
+});
+
+test("installed worker OCR reads a mismatched sign and sales text from real proof pixels",
+  {skip:!existsSync("/usr/bin/tesseract")},async()=>{
+    const picture=(text:string)=>sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1024"><rect width="100%" height="100%" fill="white"/><text x="100" y="350" font-family="sans-serif" font-size="105" fill="black">'+text+'</text></svg>')).png().toBuffer();
+    assert.ok((await inspectProof(brand,sign,await picture("Old Wave"))).reviewConflict);
+    assert.ok((await inspectProof(library,reminder,await picture("Buy a train today"))).reviewConflict);
+    assert.ok(!(await inspectProof(brand,sign,await picture("Tide Works"))).reviewConflict);
+  });
+

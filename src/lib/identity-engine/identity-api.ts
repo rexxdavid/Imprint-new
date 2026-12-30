@@ -8,7 +8,8 @@ import { bounded, Problem } from "../ava-api";
 import { LogoError, object } from "./logo-engine";
 import { registerSubmission } from "./register-submission";
 import { applyCustomerDecision } from "./customer-decision";
-import { loadClientLogoProject, loadReviewLogoProject } from "./logo-project";
+import {retainedChoices,retainedDraft} from "./retained-master";
+import { loadClientLogoProject, loadReviewLogoProject,loadKeptProject,originalFile } from "./logo-project";
 import { maxSubmissionBytes, readReview, reviewStatus, writeReview } from "./review-submission";
 import { adminSessionValid, openAdminSession } from "../auth";
 import { sql, transaction } from "../db";
@@ -167,13 +168,54 @@ export async function handleIdentityApi(
       }
     }
 
+    if (key==="kept"&&request.method==="POST"){
+      const token=clientToken(request);
+      if(!token)return json({error:"sign_in_required"},401);
+      const body=await readJson(request);
+      if(!body)return json({error:"invalid_choices"},400);
+      return await transaction(async()=>{
+        const project=await loadKeptProject(token);
+        const draft=retainedDraft(project,body);
+        if(!draft)throw new IdentityStoreError("choices_changed");
+        return json(await writeReview({sql,transaction},project,draft));
+      });
+    }
+    if(key==="kept/original"&&request.method==="GET"){
+      const token=clientToken(request);
+      if(!token)return json({error:"sign_in_required"},401);
+      return await transaction(async()=>{
+        const id=await sessionIdFromToken(token);
+        if(!id)return disabled();
+        const state=await readState(id);
+        if(!state.registration?.originalDigest||!buildCustomerWorkspaceView(state,live).approvals.identity_system)
+          return json({error:"approval_required"},409);
+        const bytes=await originalFile(id,state.registration.originalDigest);
+        return new Response(new Uint8Array(bytes),{headers:{"Content-Type":"application/pdf","Content-Disposition":'attachment; filename="Original-logo.pdf"',
+          "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"sandbox"}});
+      });
+    }
     if (key === "workspace" && request.method === "GET") {
       const token = clientToken(request);
       if (!token) return json({ error: "This interview link isn't open on this device yet." }, 401);
       const sessionId = await sessionIdFromToken(token);
       if (!sessionId) return json({ error: "Not found." }, 404);
       const state = await readState(sessionId);
-      return json(buildCustomerWorkspaceView(state, live));
+      const view=buildCustomerWorkspaceView(state,live);
+      if(!state.registration&&!state.typography&&!state.colour&&!state.approvals?.customer.length){
+        try{
+          const project=await loadKeptProject(token);
+          const choices=retainedChoices(project);
+          if(choices&&choices.types.length&&choices.colours.length&&project.keptMaster){
+            view.kept={...choices,revision:(await reviewStatus({sql,transaction},sessionId)).revision};
+            view.brand.approved_name=project.brief.name;
+            view.logo={...view.logo,present:true,svg:project.keptMaster.svg,svg_renderable:true,paper:choices.colours[0].paper};
+          }else view.originalReview=true;
+        }catch(error){
+          if(!(error instanceof LogoError))throw error;
+          if(error.code==="original_review_required")view.originalReview=true;
+        }
+      }
+      return json(view);
     }
 
     if (key === "approve" && request.method === "POST") {

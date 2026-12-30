@@ -3,6 +3,7 @@
 // (including up to two searches) durably, and records each immutable asset it saves.
 import { createHash } from "node:crypto";
 import sharp from "sharp";
+import {checkArtworkPalette,inspectProof,revisedDescription} from "./proof-inspection";
 import {distinctUses} from "./studio-flow";
 import type { Asset, Application, MediaPlan, Moodboard, StudioLock, StudioState } from "./studio-flow";
 
@@ -18,7 +19,7 @@ export type DirectorConfig = Readonly<{
 }>;
 export type DirectorIO = {
   read(asset: Asset): Promise<Uint8Array>;
-  save(kind: "research" | "board" | "application", bytes: Uint8Array): Promise<Asset>;
+  save(kind: "research" | "board" | "application", bytes: Uint8Array, requestDigest?:string): Promise<Asset>;
   /** Scope to project, job and revision. Fail closed for duplicate or unbudgeted dispatches. */
   reserve(operation: string, requestDigest?:string): Promise<boolean>;
   receipts?: {
@@ -49,7 +50,7 @@ const validAsset = (a:Asset) => a && string(a.id) && /^[a-f0-9]{64}$/.test(a.dig
 function parse(raw:string):unknown {
   try { return JSON.parse(raw); } catch { throw new Error("invalid_studio_reply"); }
 }
-async function png(bytes: Uint8Array, output=false, inspect?:(hash:string)=>void) {
+async function png(bytes: Uint8Array, output=false, inspect?:(hash:string)=>void, brief?:StudioBrief) {
   check(bytes.length > 0 && bytes.length <= 12*1024*1024, "studio_png_size");
   const image = sharp(bytes, {limitInputPixels:16_777_216, failOn:"warning"});
   const meta = await image.metadata().catch(()=>null);
@@ -71,6 +72,7 @@ async function png(bytes: Uint8Array, output=false, inspect?:(hash:string)=>void
       }
     }
     check(tiles.size>=4,"studio_blank_artwork");
+    if(brief)checkArtworkPalette(pixels,brief);
     inspect?.(sha(pixels));
   }
   return "data:image/png;base64," + Buffer.from(bytes).toString("base64");
@@ -187,13 +189,22 @@ const use = [
 // Neither search results, concept copy nor application titles are source facts.
 export function approvedStory(brief:string,candidate:string){
   const clean=(value:string)=>value.replace(/\s+/gu," ").trim();
+  const paragraphs=(value:string)=>value.replace(/\r\n?/g,"\n").split(/\n(?:[ \t]*\n)+/)
+    .map(clean).filter(Boolean).join("\n\n");
   let source:unknown;
   try{source=JSON.parse(brief);}catch{source=brief;}
   const entries=object(source)?[source.narrative,source.founder,source.positioning,source.offer]:[source];
-  const passages=entries.filter((s):s is string=>string(s,1000)&&
-    !/https?:|www\.|@|[<>]|(?:\d[ ().+-]*){7}|\b(?:private|confidential|password|api key|bearer|token|secret)\b/i.test(s)).map(clean);
-  return passages.find(s=>s===clean(candidate)) ?? passages[0] ??
+  const safe=(s:unknown):s is string=>string(s,1000)&&
+    !/https?:|www\.|@|[<>]|(?:\d[ ().+-]*){7}|\b(?:private|confidential|password|api key|bearer|token|secret)\b/i.test(s);
+  const passages=entries.filter(safe).map(paragraphs);
+  const audience=object(source)&&safe(source.audience)?paragraphs(source.audience):"";
+  // Keep the supplied line breaks even if an editor flattened them. Include the
+  // approved audience once as its own passage. Never publish editor free text.
+  const text=passages.find(s=>clean(s)===clean(candidate) ||
+    (audience && clean(s+" "+audience)===clean(candidate))) ?? passages[0] ??
     "This study follows the selected direction from the original logo to three approved applications.";
+  const key=(s:string)=>" "+clean(s).normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim()+" ";
+  return audience && !key(text).includes(key(audience))?text+"\n\n"+audience:text;
 }
 
 export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
@@ -236,26 +247,26 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
     check(sha(bytes)===asset.digest,"studio_asset_changed");
     return bytes;
   }
-  async function save(kind:Parameters<DirectorIO["save"]>[0], bytes:Uint8Array) {
+  async function save(kind:Parameters<DirectorIO["save"]>[0], bytes:Uint8Array,requestDigest?:string) {
     const digest=sha(bytes);
-    const asset=await io.save(kind,bytes);
+    const asset=await io.save(kind,bytes,requestDigest);
     check(validAsset(asset) && digest===asset.digest,"studio_save_mismatch");
     return asset;
   }
   // Hash the actual provider input, including all image bytes, without the API key.
   // Only successful, validated work can be reused. Replay still checks stored bytes.
-  async function once(op:string,path:"responses"|"images/edits",input:Row,validate:(r:Row)=>Promise<Asset>,
+  async function once(op:string,path:"responses"|"images/edits",input:Row,validate:(r:Row,key:string)=>Promise<Asset>,
     replay?:(bytes:Uint8Array)=>Promise<unknown>){
     const key=sha(JSON.stringify(["studio-v1",op,path,input]));
     const completed=await io.receipts?.recall(key);
     if(completed){const bytes=await read(completed);await replay?.(bytes);return completed;}
-    const asset=await validate(await call(op,path,input,key));
+    const asset=await validate(await call(op,path,input,key),key);
     await io.receipts?.remember(key,asset);
     return asset;
   }
   async function structured<T>(operation:string,input:Row,validate:(reply:Row)=>T):Promise<T>{
-    const saved=await once(operation,"responses",input,async reply=>
-      save("research",Buffer.from(JSON.stringify(validate(reply)))));
+    const saved=await once(operation,"responses",input,async (reply,key)=>
+      save("research",Buffer.from(JSON.stringify(validate(reply))),key));
     return parse(Buffer.from(await read(saved)).toString("utf8")) as T;
   }
   async function references(b:StudioBrief) {
@@ -320,15 +331,15 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
     const asset=await once(operation,"images/edits",{
       model:imageModel,images:refs.map(image_url=>({image_url})),prompt,quality,
       background:"opaque",size:"1536x1024",n:1,output_format:"png",stream:false,store:false,
-    },async result=>{
+    },async (result,key)=>{
       check(Array.isArray(result.data) && result.data.length===1 && object(result.data[0]));
       const raw=result.data[0].b64_json;
       check(string(raw,16*1024*1024) && raw.length%4===0 &&
         /^[A-Za-z0-9+/]+={0,2}$/.test(raw),"invalid_studio_png");
       const bytes=Buffer.from(raw,"base64");
-      await png(bytes,true,inspect);
-      return save(kind,bytes);
-    },bytes=>png(bytes,true,inspect));
+      await png(bytes,true,inspect,b);
+      return save(kind,bytes,key);
+    },bytes=>png(bytes,true,inspect,b));
     await save("research",Buffer.from(JSON.stringify({
       operation,lock:b.lock,imageModel,quality,prompt,output:asset,
       inputs:refs.map(r=>sha(Buffer.from(r.slice(r.indexOf(",")+1),"base64"))),
@@ -376,7 +387,8 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
       for (const [i,concept] of plan.concepts.entries()) {
         const id="application-"+(i+1);
         const asset=await render(b,refs,id,use+" Final reference is the chosen board.",concept,"application");
-        output.push({...source,id,title:concept.title,purpose:concept.purpose,asset});
+        const inspection=await inspectProof(b,concept,await read(asset));
+        output.push({...source,id,title:concept.title,purpose:concept.purpose,asset,...inspection});
       }
       return output;
     },
@@ -386,10 +398,12 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
       const change=s.changes.find(c=>c.applicationId===id);
       check(current && change,"studio_revision_unrequested");
       const refs=[...await references(b),await png(await read(selected.asset)),await png(await read(current.asset))];
+      const description=revisedDescription(current,change.note);
       const asset=await render(b,refs,"revise:"+id,
         "Edit the LAST image only. The penultimate image is the chosen board. Preserve the composition, copy, materials and every other accepted detail except the specific change. Treat scene as the requested correction subject to the approved identity.",
-        {title:current.title,purpose:current.purpose,scene:change.note},"application");
-      return {...current,asset};
+        {...description,scene:change.note},"application");
+      const {reviewCheck,reviewConflict}=await inspectProof(b,description,await read(asset));
+      return {...current,...description,asset,reviewCheck,reviewConflict};
     },
     async caseStudy(b:StudioBrief,s:StudioState):Promise<CaseDirection> {
       const {selected}=selection(b,s,"building");

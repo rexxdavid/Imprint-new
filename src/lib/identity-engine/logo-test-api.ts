@@ -13,6 +13,7 @@ import { identitySystemEnabled } from "./flag";
 import { ensure, LogoError, object, readDesignBrief } from "./logo-engine";
 import { finishStudy,studyRoughs,PHASE_CENTS,ReviewError,type Continuation } from "./logo-review";
 import { checkLogoImageRoute, ADMIN_SUNBURST, type DrawingModel, type DrawingPlanner, validDevelopmentBrief, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch, validSketchBrief } from "./logo-image";
+import {redrawRecovery} from "./logo-recovery";
 import { haltLogoTest, remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "./logo-meter";
 import { VISUAL_RESEARCH_CENTS, isLogoTrio, LOGO_RESEARCH_CENTS, logoPublicTopic, researchLogo, researchSymbols, validateSymbolInput, secondaryBrief, StudyError, type LogoStudy } from "./logo-research";
 import { loadClientLogoProject, loadLogoProject } from "./logo-project";
@@ -466,6 +467,11 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     if(action!=="symbol")await checkProject();
     const isStudy=action==="research" || action==="symbol";
     const cents=visual?(isStudy?VISUAL_RESEARCH_CENTS:PHASE_CENTS):isStudy?studyCents:sketchCents;
+    const id=client?sha256(session+"."+requestId):requestId;
+    const recovery=action==="refine"||action==="develop"?redrawRecovery(session,id,body):undefined;
+    ensure(!body.recoverOnly||!!recovery,"Select a redraw to recover.","invalid_request");
+    const prior=await recovery?.lookup();
+    if(prior)return client?clientReply(prior):json({...prior,remainingCents:await remainingLogoCents(),heldCents:await unsettledLogoCents()});
     const pending=await unsettledLogoCents();
     // The provider check is free and precedes the durable action lock. Check
     // enough headroom for a complete round before initiating research.
@@ -481,12 +487,16 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     // funds are reserved. Never hold the transaction during provider work.
     const reservation=await transaction(async()=>{
       await checkProject();
-      const id=client?sha256(session+"."+requestId):requestId;
-      return reserveLogoCall({requestId:id,run,action,index,cents});
+      const hold=await reserveLogoCall({requestId:id,run,action,index,cents});
+      await recovery?.reserve();
+      return hold;
     });
     try {
       const {costUSD,result}=await execute();
       if (!Number.isFinite(costUSD) || costUSD>cents/100) throw Error("sketch_spend_limit");
+      // Save returned artwork before settling. If a receipt write fails, the
+      // sealed reply stays unavailable until verified reconciliation.
+      await recovery?.save(result);
       const remainingCents=await settleLogoCall(reservation,costUSD);
       if(client)return clientReply(result);
       return json({...result,remainingCents,heldCents:await unsettledLogoCents()});

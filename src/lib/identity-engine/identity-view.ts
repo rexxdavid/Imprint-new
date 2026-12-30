@@ -38,6 +38,9 @@ export interface GateView {
 
 export interface CustomerWorkspaceView {
   schema: "identity-customer-workspace/v1";
+  originalDownload?:boolean;
+  originalReview?:boolean;
+  kept?:NonNullable<ReturnType<typeof import("./retained-master").retainedChoices>>&{revision:number};
   enabled: true;
   revision: number;
   progress: IdentityProgress;
@@ -287,6 +290,7 @@ export function buildCustomerWorkspaceView(
   const profile = state.name_profile;
   return {
     schema: "identity-customer-workspace/v1",
+    ...(state.registration?.originalDigest?{originalDownload:true}:{}),
     enabled: true,
     revision: state.revision,
     progress: identityCheckpointProgress(state),

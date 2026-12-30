@@ -33,11 +33,12 @@ async function readView(token:string,signal:AbortSignal,decision?:{kind:Decision
 export default function SavedIdentity({token,back,fromStudy}:{token:string;back?:()=>void;fromStudy?:boolean}){
   const [view,setView]=useState<View>(),[panel,setPanel]=useState<Panel>("review");
   const [busy,setBusy]=useState(false),[failure,setFailure]=useState(false),[attempt,setAttempt]=useState(0);
+  const [type,setType]=useState<number>(),[colour,setColour]=useState<number>(),[sent,setSent]=useState(false);
   const request=useRef<AbortController|null>(null);
   const heading=useRef<HTMLHeadingElement>(null);
   useEffect(()=>{
     const ctl=request.current=new AbortController();
-    setFailure(false);setView(undefined);
+    setFailure(false);setView(undefined);setSent(false);setType(undefined);setColour(undefined);setBusy(false);
     readView(token,ctl.signal).then(data=>{if(!ctl.signal.aborted)setView(data);})
       .catch(()=>{if(!ctl.signal.aborted)setFailure(true);})
       .finally(()=>{if(!ctl.signal.aborted)request.current=null;});
@@ -58,26 +59,54 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
     }catch{if(!ctl.signal.aborted)setFailure(true);}
     finally{if(!ctl.signal.aborted){request.current=null;setBusy(false);}}
   }
+  const kept=view?.kept;
+  async function keptRequest(download=false){
+    if(request.current||failure||(!download&&(!kept||type===undefined||colour===undefined)))return;
+    const ctl=request.current=new AbortController();
+    setBusy(true);
+    try{
+      const headers=new Headers();
+      if(token)headers.set("Authorization","Bearer "+token);
+      if(!download)headers.set("Content-Type","application/json");
+      const response=await fetch("/api/identity/kept"+(download?"/original":""),{
+        method:download?"GET":"POST",headers,signal:ctl.signal,redirect:"error",cache:"no-store",credentials:"same-origin",
+        body:download?undefined:JSON.stringify({type,colour,source:kept?.source,revision:kept?.revision})});
+      if(!response.ok)throw Error();
+      if(download){
+        const blob=await response.blob();
+        if(blob.type!=="application/pdf"||ctl.signal.aborted)throw Error();
+        const link=document.createElement("a");
+        link.href=URL.createObjectURL(blob);link.download="Original-logo.pdf";link.click();
+        setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+      }else{
+        if((await response.json()).revision!==kept!.revision+1)throw Error();
+        if(!ctl.signal.aborted)setSent(true);
+      }
+    }catch{if(!ctl.signal.aborted)setFailure(true);}
+    finally{if(!ctl.signal.aborted){setBusy(false);request.current=null;}}
+  }
+  const selected=type===undefined?undefined:kept?.types[type],palette=colour===undefined?undefined:kept?.colours[colour];
   const name=view?.brand.approved_name;
   const logo=view?.logo,approvals=view?.approvals;
   const image=logo?.svg&&logo.svg_renderable?"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(logo.svg):"";
   const icon=logo?.icon_svg?"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(logo.icon_svg):"";
-  const fonts=view?.typography.roles??[],colours=view?.colour.roles??[];
+  const fonts=selected?[{family:selected.display,role:"display",weight:selected.weight},{family:selected.body,role:"body",weight:selected.bodyWeight}]:view?.typography.roles??[];
+  const colours=palette?palette.colours.map(c=>({...c,usage_proportion_pct:c.proportion})):view?.colour.roles??[];
   const locked=!!(approvals?.identity_system&&approvals.logo_direction);
   const canReview=!!(view&&name&&image&&!logo?.needs_review&&!busy&&!failure);
   const open=(target:Panel)=>()=>setPanel(target);
   const again=<button type="button" className={s.minor} onClick={reload}>Check saved identity</button>;
   return <div className={s.page} data-testid={fromStudy?undefined:"client-logo"}>
     <LogoHeader back={back} disabled={busy} stage={panel} onLogos={image?open("logos"):undefined}
-      onType={fonts.length?open("type"):undefined} onColour={colours.length?open("colour"):undefined} onReview={open("review")}/>
+      onType={kept||fonts.length?open("type"):undefined} onColour={kept||colours.length?open("colour"):undefined} onReview={open("review")}/>
     {!view?<div className={s.loading} role="status">{failure?<div>We couldn’t load your identity. {again}</div>:"Opening your identity…"}</div>:
     <section className={ui.stage+" "+css.saved} data-testid="saved-identity">
       <div className={ui.split}>
         <div className={ui.proof}>
           <div key={panel} className={css.art} data-panel={panel}
-            style={image&&(panel==="review"||panel==="logos")?{backgroundColor:logo?.paper}:undefined}>
-            {panel==="colour"?colours.map(c=><div key={c.role} style={{backgroundColor:c.hex,flexGrow:c.usage_proportion_pct||1}}/>):
-              panel==="type"?<div className={css.type}>{fonts.filter(f=>["display","body"].includes(f.role)).map(f=>
+            style={image&&(panel==="review"||panel==="logos")?{backgroundColor:palette?.paper??logo?.paper}:undefined}>
+            {panel==="colour"&&colours.length?colours.map(c=><div key={c.role} style={{backgroundColor:c.hex,flexGrow:c.usage_proportion_pct||1}}/>):
+              panel==="type"&&fonts.length?<div className={css.type}>{fonts.filter(f=>["display","body"].includes(f.role)).map(f=>
                 <div key={f.role} style={{fontWeight:f.weight,fontFamily:'"'+f.family+'",sans-serif'}}>{f.role==="display"?name:view.brand.positioning||f.family}</div>)}</div>:
               image?<><img src={image} alt={(name||"Your brand")+" logo"} style={icon?{maxWidth:"65%",padding:"5%"}:undefined}/>
                 {icon&&<img src={icon} alt={(name||"Your brand")+" mark"} style={{maxWidth:"25%",padding:"2%"}}/>}</>:<span>{name||"Your original logo"}</span>}
@@ -93,13 +122,22 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
               "Your original artwork stays in place. Open each part to review what’s been saved."}</p>
             <div className={ui.choices}>
               {([["logos",icon?"Logo and mark":"Logo",image?(logo?.concept_name||name||"Saved logo"):"Awaiting artwork",!!image],
-                ["type","Typography",[...new Set(fonts.map(f=>f.family))].join(" and ")||"Awaiting type",!!fonts.length],
-                ["colour","Colour",colours.map(c=>c.name).join(", ")||"Awaiting colours",!!colours.length]] as const)
+                ["type","Typography",[...new Set(fonts.map(f=>f.family))].join(" and ")||(kept?"Choose your type":"Awaiting type"),!!kept||!!fonts.length],
+                ["colour","Colour",colours.map(c=>c.name).join(", ")||(kept?"Choose your colours":"Awaiting colours"),!!kept||!!colours.length]] as const)
                 .map(([target,label,detail,ready])=><button type="button" key={target} className={ui.choice} disabled={!ready||busy} onClick={open(target)}>
                   <span><small>{label}</small>{detail}</span>{ready&&<NextArrow/>}</button>)}
             </div>
             {fromStudy&&back&&<button className={s.minor} type="button" disabled={busy} onClick={back}>Back to my study</button>}
+            {locked&&view.originalDownload&&<button type="button" className={s.minor} disabled={busy} onClick={()=>void keptRequest(true)}>Download original logo PDF</button>}
             {failure?<div role="alert">We couldn’t verify that change. Check the saved version before trying again.{again}</div>:
+              view.originalReview?<div role="status">We need to verify your original vector or protected styles before continuing. Please contact the studio. Your artwork is unchanged.{again}</div>:
+              kept?sent?<div role="status">Your choices are in review. Check back to approve your identity.{again}</div>:
+              <>
+                <p className={ui.description}>{kept.revision?"A draft is already in review. You can replace its styles or check the saved identity.":"Your original logo stays unchanged. Choose type and colours, then send them for review at no charge."}</p>
+                <button type="button" data-testid="kept-submit" className={ui.next} disabled={busy||!selected||!palette} onClick={()=>void keptRequest()}>
+                  {busy?"Saving…":kept.revision?"Replace review draft":"Send styles for review"}<NextArrow/></button>
+                {kept.revision>0&&again}
+              </>:
               locked&&canReview&&name?<StudioEntry key={view.revision} token={token} identityRevision={view.revision} name={name} className={ui.next}
                 pending="Your identity is approved. Your moodboards aren’t available yet."/>:
               canReview&&!approvals?.logo_direction&&approvals?.can_approve_logo?
@@ -108,7 +146,12 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
                 <button className={ui.next} onClick={()=>void approve("identity_system")}>Approve identity<NextArrow/></button>:
               <div className={ui.status} role="status">{busy?"Saving your decision…":<>Core elements will open once your artwork, typography and colours are ready and approved.{again}</>}</div>}
           </>:<>
-            {panel==="logos"?<p className={ui.description}>{logo?.story||"This is the artwork saved with your identity."}</p>:
+            {kept&&panel!=="logos"&&!sent?<div className={ui.choices}>
+              {panel==="type"?kept.types.map((option,i)=><button className={ui.choice} key={i} type="button" aria-pressed={type===i} onClick={()=>setType(i)}>
+                <span style={{fontFamily:option.display}}>{option.display} <small>{option.body} for reading</small></span>{type===i&&"Selected"}</button>):
+                kept.colours.map((option,i)=><button className={ui.choice} key={i} type="button" aria-pressed={colour===i} onClick={()=>setColour(i)}>
+                  <span>{option.title}<small>{option.colours.map(c=>c.hex).join(" · ")}</small></span>{colour===i&&"Selected"}</button>)}
+            </div>:panel==="logos"?<p className={ui.description}>{logo?.story||"This is the artwork saved with your identity."}</p>:
               <dl className={css.list}>{panel==="type"?fonts.map(f=><div key={f.role}><dt>{f.role}</dt><dd>{f.family}</dd></div>):
                 colours.map(c=><div key={c.role}><dt>{c.name}</dt><dd>{c.hex}</dd></div>)}</dl>}
             <button type="button" className={ui.next} onClick={open("review")}>Back to review<NextArrow/></button>

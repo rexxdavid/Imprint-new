@@ -206,7 +206,16 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.deepEqual(drawn,directions.map(d=>d.title));
   assert.equal(researchCalls,1);
   const change=()=>action("refine",{ticket,index:0,feedback:"Close the gap"});
-  assert.equal((await call(change())).status,200);
+  const redraw=change();
+  assert.equal((await call(redraw)).status,200);
+  const afterRedraw=await remainingLogoCents();
+  const replay=await call({...redraw,recoverOnly:true});
+  assert.equal(replay.status,200);
+  assert.equal((await replay.json()).image,"fixture");
+  assert.equal((await call({...redraw,feedback:"Make it wider",recoverOnly:true})).status,409);
+  assert.equal((await call({...change(),recoverOnly:true})).status,409);
+  assert.equal(await remainingLogoCents(),afterRedraw);
+  assert.equal(images,4);
   assert.equal((await call(change())).status,200);
   assert.equal((await call(change())).status,409);
   assert.equal(await remainingLogoCents(),950);

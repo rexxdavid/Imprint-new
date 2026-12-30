@@ -199,7 +199,7 @@ function StudyReview({studioToken,project,openSaved,record,choice,saving,failure
           <StudioEntry key={proof.digest} proof={proof.digest} name={brief.name} token={studioToken} className={ui.next}
             surface={mark ? undefined : surfaceKey({master:proof.masterDigest,display:type.display,body:type.body,colours:palette.roles})}
             pending="Your selection is saved in this browser."
-            unavailable={refresh=><StudySubmission token={studioToken??""} sourceRevision={project.sourceRevision}
+            unavailable={refresh=><StudySubmission keepMark={project.scope?.keepMark} token={studioToken??""} sourceRevision={project.sourceRevision}
               record={record} choice={choice} proof={proof.digest} openSaved={openSaved} refresh={refresh}/>}/>}
         {!confirmed&&<button type="button" className={ui.next} data-testid="confirm-study" disabled={saving||!!failure}
           onClick={()=>void change({review:{productionDigest:proof.digest,logo:choice,typeAt:type.at,paletteAt:palette.at,logoColourAt:treatment.at,at:new Date().toISOString()}},

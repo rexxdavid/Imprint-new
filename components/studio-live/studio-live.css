@@ -271,3 +271,7 @@ dialog.imprintStudio[open]{position:fixed;inset:0;max-height:none;max-width:none
   .imprintStudio .pdfpage{display:flex;margin:9px auto 0;font-size:14px}
   .imprintStudio .pdfpage .zoom{position:static;box-shadow:none;width:20px;height:20px}
 }
+
+.imprintStudio .mobileView p,.imprintStudio .narrative p{white-space:pre-line}
+.studioEdition{display:flex;align-items:center;gap:.7em;flex-wrap:wrap;max-width:100%;font:inherit}
+.studioEdition select{max-width:100%;min-width:0;padding:.6em .8em;font:inherit;color:inherit;background:transparent;border:1px solid currentColor}

@@ -1,8 +1,9 @@
-import { restrictedUse } from "../ava-publication";
+import { restrictedUse, withholdStrategy, privateNamingNote } from "../ava-publication";
 import { dottedTradingName } from "../asset-intent";
 import {selectionFor} from "../strategy-store";
 import { closingMemory } from "../ava-closing-review";
-import { clientProjection, eligible, onlyMaterialFiles, type Identity } from "../ava-gate";
+import {retainedMaster} from "./retained-master";
+import { clientProjection, eligible, onlyMaterialFiles, storedMaterial, type Identity } from "../ava-gate";
 import { readState } from "../ava-store";
 import type { AvaMemory } from "../ava-supervisor";
 import { sql, transaction } from "../db";
@@ -132,7 +133,7 @@ function styleEvidence(records:Records,resolved:ReturnType<typeof resolveLogoSou
       ...(influence?.art_direction??[])])};
 }
 
-export function projectLogoBrief(sessionId:string, records:Records, client=false, forSymbol=false):LogoProject {
+export function projectLogoBrief(sessionId:string, records:Records, client=false, forSymbol=false, keptMaster?:LogoProject["keptMaster"]):LogoProject {
   const {owner,interview,naming,identity,logoApproved} = records;
   ensure(owner.id === sessionId && identity.schema === IDENTITY_SCHEMA_VERSION &&
     (!identity.context || identity.context.session_id === sessionId),unavailable,"project_unavailable",404);
@@ -147,8 +148,13 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   const protectedLogo = intake.some(a=>a.kind === "logo" && a.disposition === "keep") ||
     identity.context?.asset_locks.some(a=>a.asset === "logo" && a.disposition === "keep") ||
     identity.visual_discovery?.asset_decisions.some(a=>a.asset === "logo" && a.disposition === "keep");
-  ensure(!protectedLogo,"The existing logo is marked for retention.","logo_kept",409);
-  ensure(!logoApproved && !identity.context?.selected_logo && !identity.reconstruction &&
+  ensure(!keptMaster||protectedLogo,"The protected file was changed.","brief_changed",409);
+  ensure(!protectedLogo||!!keptMaster,"The existing logo is marked for retention.","logo_kept",409);
+  // A previously checked master may have no styles yet. It must match
+  // the upload exactly, without superseding an approved or registered identity.
+  const same=keptMaster&&identity.reconstruction?.svg===keptMaster.svg&&
+    identity.reconstruction.status==="production_ready"&&!identity.registration&&!identity.typography&&!identity.colour;
+  ensure(!logoApproved && (same||(!identity.context?.selected_logo && !identity.reconstruction)) &&
     !identity.approvals?.customer.length && !identity.production_handoff &&
     ![...identity.assets,...(identity.asset_registry?.assets ?? [])].some(a=>
       a.kind.includes("logo") && (a.status === "approved" || a.status === "production_ready")),
@@ -162,8 +168,14 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   ensure(chosen ? !kept : kept,needsName,"name_required",409);
   const inputs = namingInputs(closingMemory(memory));
   const evidence = chosen ? memory : confirmedMemory(memory,inputs);
+  const activeRound=chosen?naming?.rounds[chosen.mode]:undefined;
+  const narrowed=!!activeRound&&withholdStrategy(inputs.evidence.length,activeRound.evidence.length,activeRound.preferences?.notes);
+  const direction=narrowed?undefined:records.direction;
   const stale = [...identity.stale_decisions,...(identity.context?.stale_decisions ?? [])];
-  const current = stale.some(s=>/name|naming|dna|discovery|research|context/i.test(s.stage)) ? null :
+  // Separately approved style guidance stays usable unless a strategy or
+  // a private instruction may have contaminated the derived context.
+  const retiredContext=narrowed&&(!!records.direction||privateNamingNote(activeRound?.preferences?.notes??""));
+  const current = retiredContext||stale.some(s=>/name|naming|dna|discovery|research|context/i.test(s.stage)) ? null :
     identity.gate1 && (identity.gate1.technical.status !== "pass" || identity.gate1.supervisor.decision !== "pass")
     ? {...identity,research:undefined} : identity;
   const resolved=resolveLogoSource(sessionId,{memory:evidence,naming,identity:current},confirmed);
@@ -185,13 +197,13 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   brief.audience = excerpts(320,source.audience);
   brief.personality = excerpts(320,source.personality,...(ctx?.values.value ?? []),...(ctx?.emotional_objectives.value ?? []));
   brief.positioning = excerpts(320,source.positioning);
-  if(records.direction){
+  if(direction){
     sources.push("Selected discovery direction");
   }
   brief.meaning = excerpts(320,source.meaning,selected?.why);
   const say = safe(selected?.say);
   const language = safe(round?.language);
-  brief.research = excerpts(800,records.direction,language && "Naming language — "+language,
+  brief.research = excerpts(800,direction,language && "Naming language — "+language,
     say && "Pronunciation from Naming — "+say,
     ...(intelligence?.d06_visual_metaphors.value ?? []),source.research,
     ...(intelligence?.d07_narrative_opportunities.value ?? []),
@@ -207,7 +219,9 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   const instructions=[...new Set(refining.map(a=>restrictedUse(a.note)?"":safe(a.note)).filter(v=>v&&!/\b(?:never share|do not (?:share|publish)|personal|do not disclose)\b/i.test(v)))];
   const instruction=instructions.join(" · ");
   const missingDetail=!!refining.length&&(!instruction||instruction.length>600||refining.some(a=>!instructions.includes(safe(a.note))||restrictedUse(a.note)));
-  const scope:LogoProject["scope"]=logoRows.length||resolve.length?{decision,resolve,instruction:missingDetail?"":instruction,missingDetail}:undefined;
+  const keepMark=decision==="refine"&&instructions.some(line=>
+    /\b(?:keep|preserve|retain|reuse|maintain)\b[^.!?]{0,55}\b(?:icon|mark|symbol|monogram|emblem)\b|\b(?:icon|mark|symbol|monogram|emblem)\b[^.!?]{0,35}\b(?:unchanged|intact|as is)\b/i.test(line));
+  const scope:LogoProject["scope"]=logoRows.length||resolve.length?{decision,resolve,instruction:missingDetail?"":instruction,missingDetail,...(keepMark?{keepMark:true}:{})}:undefined;
   if(scope){
     const cue=decision==="refine"?"Refine the existing logo. Preserve its defining features. "+scope.instruction:
       decision==="undecided"?"Existing logo. Replacement needs explicit confirmation.":decision==="replace"?"Replace the existing logo.":"";
@@ -220,6 +234,7 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   const sourceRevision = digestOf({version:"logo-project/v1",sessionId,source:source.fingerprint,
     consent:interview.consent_revision,interview:interview.revision,nameSource,
     ...(scope?{scopeDecision:scope,originals:logoRows.map(a=>digestOf(a))}:{}),
+    ...(keptMaster?{original:keptMaster.digest}:{}),
     ...(locks?{protectedStyles:styles}:{}),
     approvedEvidence:round?.evidence,scope:round?.scope,brief,publicTopic,sources});
   // Keep the normal project response and revision stable for existing archives.
@@ -250,7 +265,7 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     add("Cross-industry principles",...(research?.cross_industry_references??[]).map(r=>r.principle_borrowed));
     add("Creative boundaries",source.avoid);
   }
-  return {sessionId,sourceRevision,nameSource,brief,publicTopic,sources,
+  return {sessionId,sourceRevision,nameSource,brief,publicTopic,sources,...(keptMaster?{keptMaster}:{}),
     ...(client && forSymbol?{symbolEvidence}:{}),
     ...(scope?{scope}:{}),...(client?{styleEvidence:styles}:{})};
 }
@@ -275,7 +290,28 @@ export async function loadReviewLogoProject(sessionId:string):Promise<LogoProjec
     unavailable,"project_unavailable",404);
   return readProject({sessionId},false,true);
 }
-async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbol=false,review=false):Promise<LogoProject> {
+export async function loadKeptProject(token:string){
+  ensure(token,resume,"sign_in_required",401);
+  return readProject({tokenHash:sha256(token)},false,true,true);
+}
+export async function originalFile(sessionId:string,expected:string){
+  const [row]=await sql<Interview>(readState+" for update",[sessionId]);
+  const [owner]=await sql<Owner>("select semantic_consent,semantic_consent_revision from sessions where id=$1",[sessionId]);
+  ensure(owner?.semantic_consent&&row?.consent_revision===owner.semantic_consent_revision,unavailable,"consent_required",403);
+  const {bytes,master}=await keptFile(sessionId,row);
+  ensure(master.digest===expected,unavailable,"brief_changed",409);
+  return bytes;
+}
+async function keptFile(sessionId:string,interview:Interview){
+  const m=interview.memory.materials;
+  const list=m?.uploads.filter(f=>f.kind==="logo"&&f.disposition==="keep");
+  const item=m&&list?.length===1?await storedMaterial(sessionId,m.uploads.indexOf(list[0]),m):null;
+  const bytes=Buffer.from(item?.data??"","base64");
+  const master=item?.mime==="application/pdf"?retainedMaster(bytes,item.id):undefined;
+  ensure(master,"The original artwork needs a vector review.","original_review_required",409);
+  return {bytes,master};
+}
+async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbol=false,review=false,required=false):Promise<LogoProject> {
   const client="tokenHash" in access;
   try {
     return await transaction(async()=>{
@@ -306,7 +342,10 @@ async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbo
       const selection=await selectionFor(owner.id,{interview:interview.revision,epoch:owner.semantic_consent_revision});
       ensure(!selection||selection.choice||selection.status==="skipped",
         "Choose or skip a direction with Ava before starting your logo.","brief_unavailable",409);
-      return projectLogoBrief(owner.id,{owner,interview,identity,...result,direction:selection?.choice},client||review,forSymbol);
+      const keep=review&&interview.memory.materials?.uploads.some(f=>f.kind==="logo"&&f.disposition==="keep");
+      ensure(!required||keep,unavailable,"no_kept_file",404);
+      const master=keep?(await keptFile(owner.id,interview)).master:undefined;
+      return projectLogoBrief(owner.id,{owner,interview,identity,...result,direction:selection?.choice},client||review,forSymbol,master);
     });
   } catch (error) {
     if (error instanceof LogoError) throw error;

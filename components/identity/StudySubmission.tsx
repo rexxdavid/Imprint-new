@@ -8,6 +8,7 @@ import s from "./study-journey.module.css";
 import ui from "./identity-specimen.module.css";
 
 type Props={
+  keepMark?:boolean;
   token:string;sourceRevision:string;record:CaseRecord;choice:Choice;proof:string;
   openSaved:()=>void;refresh:()=>void;
 };
@@ -31,7 +32,8 @@ async function request(token:string,signal:AbortSignal,body?:string):Promise<Rec
 
 // Reading submission status never renders or uploads the local artwork.
 // A review request is separate from identity approval and from Studio access.
-export default function StudySubmission({token,sourceRevision,record,choice,proof,openSaved,refresh}:Props){
+export default function StudySubmission({keepMark,token,sourceRevision,record,choice,proof,openSaved,refresh}:Props){
+  const [original,setOriginal]=useState("");
   const [status,setStatus]=useState<Status>("checking");
   const current=useRef<AbortController|null>(null);
   const revision=useRef(0);
@@ -63,7 +65,7 @@ export default function StudySubmission({token,sourceRevision,record,choice,proo
       if(ctl.signal.aborted)return;
       const logo=preview.designs[0],mark=preview.designs.find(d=>d.id==="mark");
       if(preview.proof.digest!==proof||logo?.id!=="logo"||!!record.core!==!!mark)throw Error("stale_artwork");
-      const body=JSON.stringify({revision:revision.current,sourceRevision,proof,logo:logo.svg,mark:mark?.svg,
+      const body=JSON.stringify({revision:revision.current,sourceRevision,proof,logo:logo.svg,mark:keepMark?original:mark?.svg,
         display:type.display,weight:type.weight,body:type.body,bodyWeight:type.bodyWeight,
         colours:palette.roles.map(({role,name,hex,proportion})=>({role,name,hex,proportion})),paper:treatment.paper});
       dispatched=true;
@@ -89,7 +91,14 @@ export default function StudySubmission({token,sourceRevision,record,choice,proo
       {status==="unknown"&&<p>We couldn’t confirm the review status. Check again before sending.</p>}
       {status==="changed"&&<p>We couldn’t match this artwork to your preview. Check your logo files again before sending.</p>}
     </div>
-    {canSend&&<button className={ui.next} type="button" data-testid="send-for-review" onClick={()=>void send()}>
+    {canSend&&keepMark&&<label>Supply the original icon as an outlined IMPRINT SVG. This file stays fixed through review and replaces any proposed icon.
+      <input type="file" accept=".svg" onChange={e=>{
+        setOriginal("");
+        const file=e.currentTarget.files?.[0];
+        if(file&&file.size<=1000000)void file.text().then(setOriginal).catch(()=>setOriginal(""));
+      }}/>
+    </label>}
+    {canSend&&<button disabled={!!keepMark&&!original} className={ui.next} type="button" data-testid="send-for-review" onClick={()=>void send()}>
       {status==="replace"?"Replace and send for review":"Send for review"}<NextArrow/></button>}
     {status==="previous"&&<button className={ui.next} type="button" onClick={()=>setStatus("replace")}>Replace review draft</button>}
     <div className={s.reviewLinks}>

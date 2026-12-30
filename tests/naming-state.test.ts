@@ -249,3 +249,20 @@ test("Refine uses private feedback. Explore more retains the exact approved dire
   assert.deepEqual(s.previous[0].saved,[0]);
   assert.deepEqual(s.costs,costs);
 });
+
+test("withdrawing interview evidence invalidates paraphrased directions and old feedback",()=>{
+  const m=discovery(),s=fresh(),d="The morning market in the west inspired the ferry bakery";
+  const all={...start,include:inputs.evidence.map((_,i)=>i)};
+  changeNaming(s,all,m,1,1,true,d);
+  assert.equal(s.pending?.choices.direction,d);
+  changeNaming(s,{action:"cancel"},m,1,1,true);
+  changeNaming(s,start,m,1,1,true,d);
+  assert.equal(s.pending?.choices.direction,undefined);
+  const signed=fromReport({memory:m},s.pending!.choices,1);
+  approved(signed,s.pending!.receipt);
+  assert.equal(signed.direction,undefined);
+  changeNaming(s,{action:"cancel"},m,1,1,true);
+  changeNaming(s,{...all,preferences:{...start.preferences!,notes:"Do not use my family history."}},m,1,1,true,d);
+  assert.equal(s.pending?.choices.direction,undefined);
+  assert.equal(s.pending?.choices.notes,undefined);
+});

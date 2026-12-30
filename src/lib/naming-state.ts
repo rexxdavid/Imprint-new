@@ -1,4 +1,4 @@
-import {restrictedUse} from "./ava-publication";
+import {restrictedUse,privateNamingNote,withholdStrategy} from "./ava-publication";
 import {randomUUID} from "node:crypto";
 import type {AvaMemory} from "./ava-supervisor";
 import {canConfirmExistingName} from "./naming-access";
@@ -142,6 +142,10 @@ function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemor
   const scope=a.scope;
   validateScope(scope);
   const evidence=input.evidence.filter((_,i)=>a.include.includes(i));
+  const restricted=privateNamingNote(p.notes);
+  requireNaming(!(restricted&&/\b(?:family|origin|story|background|history)\b/i.test(p.notes)&&
+    a.include.some(i=>input.fields[i]==="origin")),"brief_required");
+  if(withholdStrategy(input.evidence.length,evidence.length,p.notes))direction=undefined;
   const preferences={styles:p.styles,target:p.target,notes:p.notes,freedom:p.freedom};
   const options=(input.spellingOptions??[]).filter(row=>row.index===-1||a.include.includes(row.index));
   const defaults=options.filter(row=>row.index!==-1).map(row=>row.value);
@@ -155,8 +159,10 @@ function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemor
       p.target===r.preferences?.target&&p.freedom===r.preferences?.freedom&&p.notes===r.preferences?.notes&&
       JSON.stringify(p.styles)===JSON.stringify(r.preferences?.styles),"interview_changed");
   }
-  const prior=r?[r,...s.previous.filter(x=>x.mode===r.mode)].flatMap(x=>x.ideas.map(d=>d.name)):[];
-  const feedback=r&&a.intent==="refine"?r.ideas.flatMap((d,i)=>{
+  // Do not send text from older, wider approvals to a fresh generator.
+  const eligible=(old:NamingRound)=>!restricted&&old.evidence.every(line=>evidence.includes(line));
+  const prior=r?[r,...s.previous.filter(x=>x.mode===r.mode)].filter(eligible).flatMap(x=>x.ideas.map(d=>d.name)):[];
+  const feedback=r&&eligible(r)&&a.intent==="refine"?r.ideas.flatMap((d,i)=>{
     const messages=[r.ratings[i]?r.ratings[i]+"/10":"",r.rejected?.includes(i)?"passed over":"",r.reasons?.[i]].filter(Boolean);
     return messages.length?[d.name+" · "+messages.join(" · ")]:[];
   }):[];
@@ -165,7 +171,7 @@ function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemor
     avoid:scope.avoid.split(",").map(t=>t.trim()).filter(Boolean),include:input.refs.filter((_,i)=>a.include.includes(i)),
     supplement:{audience:scope.audience,channels:scope.channels,character:scope.character},
     ...(brief.language?{language:{value:brief.language,status:"owner_confirmed" as const,marksRequired:scope.marksRequired,spellings:protect}}:protect.length?{spellings:protect}:{}),
-    ...(p.notes.trim()?{notes:p.notes}:{}),...(feedback.length?{feedback}:{}),...(prior.length?{prior}:{})};
+    ...(!restricted&&p.notes.trim()?{notes:p.notes}:{}),...(feedback.length?{feedback}:{}),...(prior.length?{prior}:{})};
   const approved=fromReport({memory:m},choices,revision);
   const receipt:Approval={version,revision,digest:digest(approved),approved:true,model:true,publicSearch:true};
   const at=Date.now();

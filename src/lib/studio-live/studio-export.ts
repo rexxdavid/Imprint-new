@@ -29,7 +29,10 @@ export type StudioExportInput = {
 const W=1800,H=1200;
 const compact=(s:string)=>s.replace(/\s+/gu," ").trim();
 const number=(i:number)=>String(i).padStart(2,"0");
-const escape=(s:string)=>compact(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+// Preserve paragraphs in Pango as well as in the downloadable story and mobile view.
+const paragraphs=(s:string)=>s.replace(/\r\n?/g,"\n").split(/\n(?:[ \t]*\n)+/)
+  .map(compact).filter(Boolean).join("\n\n");
+const escape=(s:string)=>paragraphs(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
 const raster=(b:Bytes)=>sharp(b,{limitInputPixels:16_777_216,failOn:"warning"});
 const buffer=(b:Bytes)=>Buffer.from(b.buffer,b.byteOffset,b.byteLength);
 
@@ -253,15 +256,16 @@ async function sketch(item:StudioExportInput["applications"][number],index:numbe
 
 // Break long narratives at a sentence or word boundary instead of hiding copy.
 function passages(value:string){
-  let remaining=compact(value);
+  let remaining=paragraphs(value);
   const result:string[]=[];
   while(remaining.length>720){
     const end=remaining.slice(0,720);
-    const stop=Math.max(end.lastIndexOf(". "),end.lastIndexOf("? "),end.lastIndexOf("! "));
+    const paragraph=end.lastIndexOf("\n\n");
+    const stop=paragraph>340?paragraph:Math.max(end.lastIndexOf(". "),end.lastIndexOf("? "),end.lastIndexOf("! "));
     let cut=stop>340?stop+1:end.lastIndexOf(" ");
     if(cut<1)cut=720;
     if(/[\ud800-\udbff]/.test(remaining[cut-1]))cut--;
-    result.push(remaining.slice(0,cut));
+    result.push(remaining.slice(0,cut).trimEnd());
     remaining=remaining.slice(cut).trim();
   }
   if(remaining)result.push(remaining);

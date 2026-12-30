@@ -14,6 +14,9 @@ export type Screen = {
   colours:{name:string;role:string;hex:string}[]; fonts:{family:string;role:string}[];
   boards:Picture[]; selected?:string; applications:Picture[];
   notes?:Record<string,string>; pendingReceipt?:boolean;
+  reviewChecks?:string[]; reviewConflicts?:string[];
+  exhausted?:boolean; repairOnly?:boolean;
+  campaign?:string; campaigns?:{id:string;title:string}[];
   buildPhase?:"research"|"assembly";
   delivery?:{pages:string[]; spreads?:MobileSpread[]; guide:string; kit:string; pdf:string; story:string};
 };
@@ -30,6 +33,8 @@ export function readChoice(body:unknown): {revision:number;version:string;event:
     const image=(event as Record<string,unknown>).image;
     if(typeof image==="string"&&/^[a-f0-9]{64}$/.test(image))return {revision,version,event:{type,applicationId,image,note:note.trim()}};
   }
+  if(type==="approve"&&(event as Record<string,unknown>).inspected===true)
+    return {revision,version,event:{type,inspected:true}};
   if(type==="start"||type==="approve"||type==="retry")return {revision,version,event:{type}};
   if(type==="select"&&typeof boardId==="string"&&boardId.length<=128)return {revision,version,event:{type,boardId}};
   if(type==="request_change"&&typeof applicationId==="string"&&applicationId.length<=128&&

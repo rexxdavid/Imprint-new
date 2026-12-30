@@ -5,6 +5,7 @@ import {approvedClientRuntime,approvedQaRuntime} from "../ava-runtime";
 import {identitySystemEnabled} from "../identity-engine/flag";
 import {createIdentityStore} from "../identity-engine/store";
 import {approvedProject,projectScreen,visibleAsset,type Project,type Run,type RunData} from "./project";
+import {editionDigest,validCampaignId} from "./campaign";
 import {processing,readChoice,type Choice} from "./contract";
 import {advanceStudio,type Asset} from "./studio-flow";
 import {produce,type JobIO} from "./jobs";
@@ -36,16 +37,44 @@ function config():DirectorConfig|null {
     imageModel:env.IMPRINT_STUDIO_IMAGE_MODEL,quality:"high"};
 }
 class Denied extends Error{constructor(readonly status:number){super("unavailable");}}
-async function resolve(tokenHash:string,reading=false):Promise<Context>{
+// An approved edition can be assembled again solely from its recorded inputs.
+// A missing plan, unapproved revision, or missing media must never reopen generation.
+export function localAssembly(data:RunData){
+  const {state,edition,media}=data;
+  if(!state?.approvalRevision||!state.plan||state.applications?.length!==3||state.changes.length||
+     !data.logo||!edition||state.approvalRevision!==edition.approvalRevision||
+     state.boards.find(b=>b.id===state.selectedBoardId)?.asset.digest!==edition.boardDigest)return false;
+  const stage=state.stage==="failed"?state.failure?.resume:state.stage;
+  return (stage==="building"||stage==="verifying")&&
+    edition.mediaOrder.every((index,i)=>!!(media?.[i]??state.plan?.media[index]?.existing));
+}
+
+async function resolve(tokenHash:string,reading=false,campaign?:string):Promise<Context>{
   const [owner]=await sql<{id:string}>("select id from sessions where resume_token_hash=$1 and semantic_consent is true for update",[tokenHash]);
   if(!owner)throw new Denied(401);
   const state=await createIdentityStore(owner.id,{sql,transaction}).readState(true);
   let project:Project;
   try{project=approvedProject(state,owner.id);}catch{throw new Denied(409);}
-  const [run]=await sql<Run&{active:boolean}>("select payload,revision,proof_digest,worker_id,stopped,public_topic,expires_at>now() as active,"+
-    " (worker_id is not null and lease_until<now()) as expired from imprint_studio_runs where "+where+
-    " for update",pair(project));
-  if(!run||(!run.active&&!(reading&&deliveryReadable(run))))throw new Denied(404);
+  const parent=project.lock.identityDigest;
+  const edition=editionDigest(parent,campaign);
+  const [run]=await sql<Run&{active:boolean;parent_digest:string|null;campaign_title:string;campaign_brief:string}>(
+    "select payload,revision,proof_digest,worker_id,stopped,public_topic,remaining_calls,expires_at>now() as active,"+
+    " parent_digest,campaign_id,campaign_title,campaign_brief,"+
+    " (select jsonb_agg(jsonb_build_object('id',c.campaign_id,'title',c.campaign_title) order by c.campaign_id)"+
+    " from imprint_studio_runs c where c.session_id=u.session_id and c.parent_digest=coalesce(u.parent_digest,u.identity_digest)"+
+    " and (c.expires_at>now() or c.payload#>>'{state,stage}' in ('revealed','failed','building','verifying'))) as campaigns,"+
+    " (worker_id is not null and lease_until<now()) as expired from imprint_studio_runs u where "+where+
+    " for update of u",[owner.id,edition]);
+  if(!run||(run.campaign_id??undefined)!==campaign||(campaign&&run.parent_digest!==parent))throw new Denied(404);
+  if(campaign){
+    // Scope every blob, receipt, reservation and revision to this edition.
+    // The approved SVG stays unchanged. Campaign copy never reaches public search.
+    project={...project,lock:{...project.lock,identityDigest:edition},identity:JSON.stringify({
+      ...JSON.parse(project.identity),campaign:{title:run.campaign_title,brief:run.campaign_brief}
+    })};
+  }
+  if(localAssembly(run.payload))run.repairOnly=true;
+  if(!run.active&&!run.repairOnly&&!(reading&&deliveryReadable(run)))throw new Denied(404);
   if(run.expired||run.stopped){
     // A lost response is never an instruction to spend again. Keep the
     // reservation pending until the corresponding receipt is reconciled.
@@ -62,7 +91,7 @@ async function readBytes(p:Project,digest:string){
   return row.body;
 }
 function assertJob(old:Context,current:Context){
-  if(!config()||old.project.lock.identityDigest!==current.project.lock.identityDigest||
+  if((old.run.repairOnly?!current.run.repairOnly:!config())||old.project.lock.identityDigest!==current.project.lock.identityDigest||
      old.project.lock.sessionId!==current.project.lock.sessionId||
      old.run.public_topic!==current.run.public_topic||current.run.expired||!old.run.worker_id||
      old.run.worker_id!==current.run.worker_id||old.run.revision!==current.run.revision)
@@ -75,7 +104,7 @@ function jobStore(ctx:Context,tokenHash:string):JobIO{
     receipts:{
       async recall(requestDigest){
         return transaction(async()=>{
-          assertJob(ctx,await resolve(tokenHash));
+          assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
           const [row]=await sql<{digest:string}>("select digest from imprint_studio_receipts where "+where+
             " and request_digest=$3",[...pair(p),requestDigest]);
           return row?{id:row.digest,digest:row.digest}:undefined;
@@ -83,24 +112,33 @@ function jobStore(ctx:Context,tokenHash:string):JobIO{
       },
       async remember(requestDigest,asset){
         await transaction(async()=>{
-          assertJob(ctx,await resolve(tokenHash));
+          assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
           await sql("insert into imprint_studio_receipts(session_id,identity_digest,request_digest,digest) values($1,$2,$3,$4)",
             [...pair(p),requestDigest,asset.digest]);
         });
       }
     },
-    async save(kind,bytes){
+    async save(kind,bytes,requestDigest){
       const digest=hash(bytes);
       await transaction(async()=>{
-        assertJob(ctx,await resolve(tokenHash));
+        assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
         await sql("insert into imprint_studio_blobs(session_id,identity_digest,digest,kind,body) values($1,$2,$3,$4,$5) on conflict do nothing",
           [...pair(p),digest,kind,Buffer.from(bytes)]);
+        if(requestDigest){
+          // The director supplies this only for validated provider responses.
+          // Attach the result before the separate receipt write can be interrupted.
+          const bound=await sql("update imprint_studio_dispatch set output_digest=$5 where "+where+
+            " and revision=$3 and operation like 'pending:%' and split_part(operation,':',2)=$4 "+
+            "and output_digest is null returning revision",[...pair(p),r.revision,requestDigest,digest]);
+          if(bound.length!==1)throw new Denied(409);
+        }
       });
       return {id:digest,digest};
     },
     async reserve(operation,requestDigest?:string){
+      if(r.repairOnly)return false;
       return transaction(async()=>{
-        assertJob(ctx,await resolve(tokenHash));
+        assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
         const rows=await sql("update imprint_studio_runs set remaining_calls=remaining_calls-1,lease_until="+lease+
           " where "+where+" and remaining_calls>0 and not stopped returning revision",pair(p));
         if(!rows.length)return false;
@@ -126,7 +164,7 @@ async function perform(initial:Context,tokenHash:string,cfg:DirectorConfig){
     while(ctx.run.worker_id){
       const result=await produce(ctx.project,ctx.run.payload,ctx.run.public_topic,cfg,jobStore(ctx,tokenHash));
       ctx=await transaction(async()=>{
-        assertJob(ctx,await resolve(tokenHash));
+        assertJob(ctx,await resolve(tokenHash,false,ctx.run.campaign_id??undefined));
         return persist(ctx,result,result.state&&processing(result.state.stage)?ctx.run.worker_id:null);
       });
     }
@@ -137,8 +175,9 @@ async function perform(initial:Context,tokenHash:string,cfg:DirectorConfig){
 }
 export function apply(ctx:Context,event:Choice):RunData{
   const {run,project}=ctx,data=run.payload;
-  if(run.pendingReceipt)throw new Denied(409);
-  if(event.type==="retry"&&(run.expired||run.stopped))return data;
+  if(run.pendingReceipt||run.repairOnly&&event.type!=="retry")throw new Denied(409);
+  if(!run.repairOnly&&run.remaining_calls===0&&event.type!=="keep_note")throw new Denied(409);
+  if(event.type==="retry"&&(run.expired||run.stopped)&&data.state?.stage!=="failed")return data;
   if(run.worker_id||run.stopped)throw new Denied(409);
   if(!data.state && event.type==="start")return data;
   if(!data.state||event.type==="start")throw new Denied(409);
@@ -160,14 +199,17 @@ export function apply(ctx:Context,event:Choice):RunData{
 }
 export async function handleStudio(request:Request,schedule:Schedule){
   const cfg=config();
-  if(!studioReadsEnabled()||(!cfg&&request.method!=="GET"))return json({error:"not_available"},404);
+  if(!studioReadsEnabled())return json({error:"not_available"},404);
   try{
     const token=clientToken(request);
     if(!token)return json({error:"sign_in_required"},401);
     const owner=sha256(token);
+    const ids=new URL(request.url).searchParams.getAll("campaign");
+    if(ids.length>1||ids.length===1&&!validCampaignId(ids[0]))throw new Denied(400);
+    const campaign=ids[0];
     if(request.method==="GET"){
       return await transaction(async()=>{
-        const ctx=await resolve(owner,true);
+        const ctx=await resolve(owner,true,campaign);
         const {project}=ctx;
         const view=clientScreen(ctx);
         const id=new URL(request.url).searchParams.get("asset");
@@ -180,7 +222,7 @@ export async function handleStudio(request:Request,schedule:Schedule){
           "content-disposition":(info.mime.startsWith("image/")?"inline":"attachment")+'; filename="'+info.name+'"'}});
       });
     }
-    if(!cfg)return json({error:"not_available"},404);
+
     const error=assertSameOrigin(request);
     if(error)return error;
     if(request.method!=="POST"||!request.headers.get("content-type")?.startsWith("application/json")||
@@ -189,7 +231,8 @@ export async function handleStudio(request:Request,schedule:Schedule){
     const input=readChoice(await request.json().catch(()=>null));
     if(!input)throw new Denied(400);
     const ctx=await transaction(async()=>{
-      const current=await resolve(owner);
+      const current=await resolve(owner,false,campaign);
+      if(!cfg&&!current.run.repairOnly)throw new Denied(404);
       if(current.run.revision!==input.revision||current.project.lock.identityDigest!==input.version)
         throw new Denied(409);
       const next=apply(current,input.event);
@@ -200,7 +243,10 @@ export async function handleStudio(request:Request,schedule:Schedule){
       }
       return persist(current,next,input.event.type==="keep_note"?null:randomUUID());
     });
-    if(ctx.run.worker_id)schedule(()=>perform(ctx,owner,cfg));
+    if(ctx.run.worker_id){
+      const offline:DirectorConfig={enabled:false,apiKey:"",textModel:"",imageModel:"",quality:"high"};
+      schedule(()=>perform(ctx,owner,ctx.run.repairOnly?offline:cfg!));
+    }
     return json(clientScreen(ctx),202);
   }catch(error){
     return json({error:"studio_unavailable"},error instanceof Denied?error.status:503);

@@ -35,6 +35,8 @@ type Research = { ticket?:string; message?:string; study:Study; remainingCents?:
 type Stage = { index:number; message:string } | { index:-1; phase:"research" };
 type Field = Exclude<keyof LogoBrief,"preference"|"format"|"secondary"|"initials">;
 type Cost = {remainingCents?:number; heldCents?:number};
+type SketchReply=Omit<Sketch,"at"> & Cost & Partial<Draft> & {continuation?:string};
+type Recovery={research:Research;index:number;feedback:string;id:string;rough?:SketchReply};
 const endpoint = "/api/identity/logo/test";
 const blank:LogoBrief = {name:"",meaning:"",business:"",audience:"",personality:"",
   positioning:"",use:"",research:"",avoid:"",format:"open",preference:"open"};
@@ -77,7 +79,7 @@ async function request<T>(payload?:Record<string,unknown>, signal?:AbortSignal, 
       method:payload ? "POST" : "GET", credentials:"same-origin", cache:"no-store",
       redirect:"error", signal,
       headers:payload ? {"content-type":"application/json",...(client?.token?{authorization:"Bearer "+client.token}:{})} : undefined,
-      body:payload ? JSON.stringify(preview ? payload : {...payload,confirmed:true,...(client?{}:{enableForTest:true}),requestId:crypto.randomUUID()}) : undefined,
+      body:payload ? JSON.stringify(preview ? payload : {...payload,confirmed:true,...(client?{}:{enableForTest:true}),requestId:payload.requestId??crypto.randomUUID()}) : undefined,
     });
   } catch {
     if(client)throw new RequestError("The connection dropped. Check the saved sketches before starting again.",0);
@@ -424,6 +426,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const automatic=canCompareModel && autoResearch;
   const previewTopic=automatic?offerTopic(brief.name,brief.business):"";
   const [result,setResult]=useState<Research|null>(null);
+  const [recovery,setRecovery]=useState<Recovery>();
   const [choice,choose]=useState<Choice|null>(null);
   const [screen,setScreen]=useState<"logos"|"mark"|"transition"|"type">("logos");
   const [selecting,setSelecting]=useState(false);
@@ -465,7 +468,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const minimum=access ? access.sketchCents : 0;
   const funds=!!client || !!access && access.remainingCents>=(study ? minimum : maximum);
   const matchingModel=!!client || (!!access?.model?.includes(sunburstModel)===useSunburst);
-  const canStart=(!automatic || !!previewTopic) && matchingModel && !needsProject && !historical && enough && funds && !checking && !busy && !archive.reading && (study?!archive.failure:!archive.saving);
+  const canStart=(!recovery||recovery.research.ticket!==result?.ticket)&&(!automatic || !!previewTopic) && matchingModel && !needsProject && !historical && enough && funds && !checking && !busy && !archive.reading && (study?!archive.failure:!archive.saving);
   const checkAccess=useCallback(async(useSun=false)=>{
     if (pending.current) return;
     check.current?.abort();
@@ -539,13 +542,20 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     }
     setError(messageFor(e));focus(status);
   }
-  async function sketch(research:Research,index:number,feedback?:string) {
+  async function sketch(research:Research,index:number,feedback?:string,resume?:Recovery) {
     if(!research.ticket || !research.study.directions[index])throw new Error("Choose a logo from this set.");
     setStage(client && research.study.references?.length ? {index,message:"Sketching two alternatives and comparing them · "+(index+1)+" of 3…"} : feedback ? {index,message:"Redrawing direction "+serial(index+1)+"…"} : stageFor(index,research.study.directions.length));
-    if(!await archive.change({},feedback?"Refinement requested":"Drawing requested","Logo "+(index+1)+(feedback?" · "+feedback:"")))
+    if(resume)setStage({index,message:"Checking the original redraw…"});
+    if(!resume&&!await archive.change({},feedback?"Refinement requested":"Drawing requested","Logo "+(index+1)+(feedback?" · "+feedback:"")))
       throw Error("The study couldn’t be saved. No drawing was requested.");
     if(stop.current)throw Error("Drawing stopped before the next request.");
-    const drawing=await request<Omit<Sketch,"at"> & Cost & Partial<Draft> & {continuation?:string}>({action:feedback?"refine":"draw",ticket:research.ticket,index,...(feedback?{feedback}:{})},undefined,client);
+    const id=resume?.id??crypto.randomUUID();
+    const drawing=resume?.rough??await request<SketchReply>({action:feedback?"refine":"draw",ticket:research.ticket,index,
+      requestId:id,recoverOnly:resume?true:undefined,...(feedback?{feedback}:{})},undefined,client).catch(e=>{
+        if(feedback)setRecovery({research,index,feedback,id});
+        throw e;
+      });
+    setRecovery(undefined);
     let receipt:Omit<Sketch,"at"> & Cost=drawing;
     let drafts=archive.current.current!.drafts;
     if(client && research.study.references?.length){
@@ -556,17 +566,25 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       const draft:Draft={rough:drawing.rough,chosen:drawing.chosen,observation:drawing.observation,
         revision:drawing.revision,at:new Date().toISOString(),feedback,costUSD:drawing.costUSD};
       drafts={...drafts,[index]:draft};
-      if(!await archive.change({drafts},draft.chosen==="neither"?"Pencil studies saved without ink":"Pencil studies reviewed",
+      if(!resume?.rough&&!await archive.change({drafts},draft.chosen==="neither"?"Pencil studies saved without ink":"Pencil studies reviewed",
         "Logo "+(index+1)+" · "+draft.observation+" · "+draft.revision))
         throw Error("The pencil studies couldn’t be saved. No edit was requested.");
       // A negative creative verdict is a completed review, not a transport
       // failure. Never ink either rough, retry it, or stop the other directions.
+      if(resume&&!resume.rough){
+        setError("Your original pencil studies are saved. No new ink drawing was requested.");
+        return {remainingCents:drawing.remainingCents};
+      }
       if(draft.chosen==="neither")return {remainingCents:drawing.remainingCents};
       if(!drawing.continuation)throw Error("The pencil studies are saved. Permission to make the ink drawing is missing.");
       if(stop.current)throw Error("Pencil studies saved. Stopped before the ink drawing.");
       setStage({index,message:"Developing the selected sketch and checking it against the original · "+(index+1)+" of 3…"});
+      const inkId=resume?.id??crypto.randomUUID();
       const art=await request<{image:string;model:string;costUSD:number}&Pick<Development,"fidelity"|"creative"|"critique"|"feature"|"verdict">>(
-        {action:"develop",index,ticket:drawing.continuation},undefined,client);
+        {action:"develop",index,ticket:drawing.continuation,requestId:inkId,recoverOnly:resume?true:undefined},undefined,client).catch(e=>{
+          if(feedback)setRecovery({research,index,feedback,id:inkId,rough:drawing});
+          throw e;
+        });
       if(!art.image || !art.critique || !art.feature || !["ready","rework"].includes(art.verdict) ||
           (art.fidelity!=="pass"&&art.fidelity!=="rework") || (art.creative!=="pass"&&art.creative!=="rework"))
         throw Error("The final review is missing. Your pencil studies are saved.");
@@ -647,8 +665,16 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     catch(e) { report(e);void archive.change({},"Drawing interrupted","Logo "+(index+1));return false; }
     finally { pending.current=false;setStage(null); }
   }
+  async function checkRedraw(){
+    if(!recovery||pending.current||recovery.research.ticket!==result?.ticket||archive.saving||archive.failure)return;
+    pending.current=true;stop.current=false;setError("");
+    try{await sketch(recovery.research,recovery.index,recovery.feedback,recovery);}
+    catch(e){report(e);}
+    finally{pending.current=false;setStage(null);}
+  }
   function reset() {
     if (pending.current) return;
+    setRecovery(undefined);
     choose(null);setBook({});setResult(null);setConsent(false);setResetting(false);setError("");
     if(client){reload?.();return;}
     if (historical) {setBrief(blank);setTopic("");}
@@ -758,6 +784,10 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     </div>}
     {client&&archive.listError&&<p role="alert" className={s.warn}>{archive.listError}</p>}
     {archive.failure && <p role="alert" className={s.warn}>Changes aren’t saved. {archive.failure} {study?"Download the ZIP before leaving.":""}</p>}
+    {recovery&&recovery.research.ticket===result?.ticket&&!busy&&<div className={s.row}>
+      <button className={s.secondary} type="button" disabled={archive.saving||!!archive.failure} onClick={()=>void checkRedraw()}>Check original redraw · no charge</button>
+      <button className={s.link} type="button" onClick={()=>setRecovery(undefined)}>Dismiss recovery</button>
+    </div>}
     {error && <p className={s.warn} role="alert">{error} No automatic retry was made.</p>}
   </div>;
 

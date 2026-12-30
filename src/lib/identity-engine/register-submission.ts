@@ -42,9 +42,12 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   decision:Decision,env:Env,at=new Date().toISOString()){
   const {brief,sessionId}=project;
   requireReview(state.revision===decision.revision,"stale_revision");
-  requireReview(!state.reconstruction&&!state.approved_icon&&!state.context?.selected_logo&&!state.production_handoff&&
+  const original=project.keptMaster;
+  const same=original&&state.reconstruction?.svg===original.svg&&state.reconstruction.status==="production_ready"&&
+    !state.registration&&!state.typography&&!state.colour;
+  requireReview((same||(!state.reconstruction&&!state.context?.selected_logo))&&!state.approved_icon&&!state.production_handoff&&
     !state.approvals?.customer.length&&!state.stale_decisions.length&&!state.context?.stale_decisions.length&&
-    !state.context?.asset_locks.some(lock=>lock.asset==="logo"&&lock.disposition==="keep")&&
+    (!state.context?.asset_locks.some(lock=>lock.asset==="logo"&&lock.disposition==="keep")||!!original)&&
     (!state.gate1||state.gate1.supervisor.decision==="pass"),"existing_identity_or_review_needed");
   requireReview(selection.draft&&selection.revision===decision.reviewRevision&&selection.draft.proof===decision.proof,"review_changed");
   const {name,...input}=selection.draft;
@@ -83,10 +86,12 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   const base=state.context??initial.context,profile=state.name_profile??initial.name_profile;
   requireReview(base.session_id===sessionId&&base.approved_name.value===name&&profile.name.value===name&&
     base.name_profile.digest===profile.profile.digest,"brief_changed");
-  const receipt={at,by,notes,research,proof:draft.proof,paper,sourceRevision:draft.sourceRevision,
+  const receipt={at,by,notes,research,...(original?{originalDigest:original.digest}:{}),proof:draft.proof,paper,sourceRevision:draft.sourceRevision,
     reviewRevision:selection.revision,selectionDigest:digestOf(draft),lettering:ocr.detected_text,
     fontsChecked:true,inspected:true};
-  const context={...base,selected_logo,
+  const context={...base,selected_logo,...(original?{asset_locks:[...base.asset_locks.filter(a=>a.asset!=="logo"),
+    {asset:"logo" as const,disposition:"keep" as const,original_ref:{file_id:original.fileId,source_format:"pdf_vector" as const,integrity:"vector_source" as const},
+      keep_invariants:["exact geometry","no redraw"]}]}:{}),
     context:versionRef(base.context.id,base.context.version+1,{base:base.context,selected_logo,selection:receipt.selectionDigest})};
   function trace(engine:"logo"|"research",decision:string):NameInfluenceTrace{
     return {...emptyInfluenceTrace(engine,profile),used:[

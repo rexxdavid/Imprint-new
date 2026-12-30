@@ -3,6 +3,11 @@
 //   node scripts/studio-provision.cjs inspect   {sessionId}
 //   node scripts/studio-provision.cjs grant     {sessionId, identityDigest,
 //       masterDigest, publicTopic, calls, expiresAt}
+//   campaign uses grant fields plus campaignId (lowercase slug), title and
+//   reviewed brief. Requires an existing delivered edition. Never grants itself.
+//   reconcile uses pending fields plus revision and requestDigest. The output
+//   must already be linked and hash-verified. No credit is added.
+//   For campaign pending, close-unfulfilled and reconcile include campaignId.
 // Review the two inspected hashes against approved artwork before granting.
 // pending takes the session and both reviewed digests. close-unfulfilled
 // additionally requires the dispatch revision, requestDigest, and
@@ -14,7 +19,7 @@ import {provisionStudio} from "../src/lib/studio-live/provision";
 
 async function main() {
   const [mode,...extra]=process.argv.slice(2);
-  if ((mode!=="inspect" && mode!=="grant" && mode!=="pending" && mode!=="close-unfulfilled") || extra.length || process.stdin.isTTY) {
+  if ((mode!=="inspect" && mode!=="grant" && mode!=="campaign" && mode!=="reconcile" && mode!=="pending" && mode!=="close-unfulfilled") || extra.length || process.stdin.isTTY) {
     throw Error("studio_provision_pass_inspect_or_grant_and_json_on_stdin");
   }
   if (!resolveDatabaseConfig().runtimeUrl) throw Error("studio_provision_no_database");
@@ -22,7 +27,7 @@ async function main() {
   let length=0;
   for await (const chunk of process.stdin) {
     length+=chunk.length;
-    if (length>2048) throw Error("studio_provision_invalid_request");
+    if (length>4096) throw Error("studio_provision_invalid_request");
     chunks.push(chunk);
   }
   const request:unknown=JSON.parse(Buffer.concat(chunks).toString("utf8"));

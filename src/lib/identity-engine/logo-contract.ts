@@ -43,7 +43,9 @@ export type LogoProject = {
   styleEvidence?:LogoStyleEvidence;
   symbolEvidence?:string[];
   designEvidence?:string[];
-  scope?:{decision:"refine"|"replace"|"undecided"|"new";resolve:string[];instruction:string;missingDetail:boolean};
+  // Kept masters are only attached by the private, non-generating review route.
+  keptMaster?:{fileId:string;ink:string;svg:string;digest:string};
+  scope?:{keepMark?:boolean;decision:"refine"|"replace"|"undecided"|"new";resolve:string[];instruction:string;missingDetail:boolean};
 };
 export type LogoProjectRef = Pick<LogoProject,"sessionId"|"sourceRevision">;
 

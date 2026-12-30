@@ -6,7 +6,7 @@ import {buildStudioExport, checkStudioExport,checkStudioKit} from "./studio-expo
 import type {Project, RunData} from "./project";
 
 export type JobIO=Omit<DirectorIO,"save">&{
-  save(kind:"logo"|"research"|"board"|"application"|"pdf"|"page"|"guide"|"kit",bytes:Uint8Array):Promise<Asset>;
+  save(kind:"logo"|"research"|"board"|"application"|"pdf"|"page"|"guide"|"kit",bytes:Uint8Array,requestDigest?:string):Promise<Asset>;
 };
 // A job only computes one transition. Its output is installed with a compare-and-swap.
 // Validate against the same master again at reservation, commit and download.
