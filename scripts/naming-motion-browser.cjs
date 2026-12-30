@@ -44,6 +44,23 @@ async function check(browser,width,height,reducedMotion){
     assert.ok(first.length>100);
     assert.equal(await page.locator('[data-testid="naming-review"] [data-print-target]').count(),1);
     const names=page.getByTestId("naming-complete");
+    // A visible result can still be covered or inherit pointer-events:none.
+    // Use real clicks to go from the list to a different name and approve it.
+    async function choose(index){
+      const review=page.getByTestId("naming-review");
+      const name=result.rounds.open.ideas[index].name;
+      await review.getByTestId("naming-idea-"+index).click();
+      if(width>760)await review.getByRole("button",{name:/Read the full story/}).click();
+      assert.equal(await review.locator("h1 bdi").textContent(),name);
+      await review.getByRole("button",{name:/^Choose /}).click();
+      assert.equal(await page.locator("#naming-confirm-title bdi").textContent(),name);
+      await page.getByTestId("naming-confirm").click();
+      await names.waitFor();
+      assert.equal(await names.locator("h1 bdi").textContent(),name);
+      assert.equal(await names.locator('span[dir="auto"]').textContent(),name);
+    }
+    await choose(1);
+    assert.equal(await signature(),first);
     async function finalist(project,index,key,missing=false){
       const view=previewView(project,"finalist");
       view.finalist.index=index;
@@ -64,7 +81,9 @@ async function check(browser,width,height,reducedMotion){
     fallback.rounds.open.plan.illustration=null;
     await show({key:"no-scene",initial:fallback});
     await page.locator('[data-testid="naming-review"] mark[data-print-target]').waitFor({state:"attached"});
+    await choose(3);
     assert.equal(await scene.count(),0);
+    console.log("Post-reveal name selection and confirmation passed",width,reducedMotion);
     assert.deepEqual(errors,[]);
     console.log("Naming illustration, changed finalist, ticket and words-only fallback verified",width,reducedMotion);
   }finally{await page.close();}

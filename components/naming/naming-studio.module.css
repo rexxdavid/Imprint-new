@@ -572,15 +572,16 @@
 .collectionBar h2{font-size:16px}
 .playLine small{max-width:52%}
 }
-.studio[data-motion] .storyHead>:not(.subjectArt){animation:readIn .45s .63s var(--ease) both}
-.studio[data-motion] .storyHead p{animation-delay:.79s}
-.studio[data-motion] .storyHead mark{animation:stripe .48s .88s both}
-.studio[data-motion] .nameShelf,.studio[data-motion] .playLine{animation:readIn .43s .88s var(--ease) both;pointer-events:none}
-.studio[data-motion] .quick{animation:readIn .34s .99s var(--ease) both}
-.studio[data-motion] .quick:nth-child(2){animation-delay:1.06s}
-.studio[data-motion] .quick:nth-child(3){animation-delay:1.13s}
-.studio[data-motion] .quick:nth-child(4){animation-delay:1.2s}
-.studio[data-motion] .quick:nth-child(5){animation-delay:1.27s}
+/* Idle and reduced motion must leave every name clickable. */
+.studio[data-motion="revealing"] .storyHead>:not(.subjectArt){animation:readIn .45s .63s var(--ease) both}
+.studio[data-motion="revealing"] .storyHead p{animation-delay:.79s}
+.studio[data-motion="revealing"] .storyHead mark{animation:stripe .48s .88s both}
+.studio[data-motion="revealing"] .nameShelf,.studio[data-motion="revealing"] .playLine{animation:readIn .43s .88s var(--ease) both;pointer-events:none}
+.studio[data-motion="revealing"] .quick{animation:readIn .34s .99s var(--ease) both}
+.studio[data-motion="revealing"] .quick:nth-child(2){animation-delay:1.06s}
+.studio[data-motion="revealing"] .quick:nth-child(3){animation-delay:1.13s}
+.studio[data-motion="revealing"] .quick:nth-child(4){animation-delay:1.2s}
+.studio[data-motion="revealing"] .quick:nth-child(5){animation-delay:1.27s}
 @media(min-width:761px){
  .storyHead>.storyEyebrow,.storyHead>h1,.storyHead>p{grid-column:1}
  .storyHead .subjectArt{align-self:center}
@@ -675,7 +676,7 @@
 .finish .nextLogo{grid-area:2/2}
 .finish .follow{grid-area:3/2}
 .studio .status{z-index:21;bottom:max(90px,10svh)}
-@keyframes readIn {from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes readIn {from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
 
 @media(max-width:960px){.trail{display:none}}
 @media(max-width:760px){
