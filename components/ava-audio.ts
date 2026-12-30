@@ -446,7 +446,10 @@ function makeRecorder(context:AudioContext,samples=INPUT_BYTES/2):CaptureNode {
           node.port.onmessage=({data})=>receive(data);
         },
         close(){
-          node.port.onmessage=node.onprocessorerror=null;
+          // An already queued packet can arrive during the last playback.
+          // Wipe it without retaining a reference to the finished turn.
+          node.port.onmessage=({data})=>data.bytes.fill(0);
+          node.onprocessorerror=null;
           node.port.close();
           node.disconnect();
         },
