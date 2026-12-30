@@ -15,6 +15,7 @@ async function traceGeorgia(browser){
   try {
     await page.route("**/*",route=>route.abort());
     let checked=0;
+    const failures=[];
     for(const {id,name,ink} of profiles){
       const crops=await page.evaluate(({name,ink})=>{
         const canvas=document.createElement("canvas");
@@ -62,24 +63,44 @@ async function traceGeorgia(browser){
           }
           const a=await pixels(logo),b=await pixels(registered);
           if(a.width!==width||a.height!==height||b.width!==width+2*x||b.height!==height+2*y)throw Error("Unexpected proof size");
-          let changed=0,opaqueBorder=0;
+          let changed=0,opaqueBorder=0,maxChannelDelta=0;
+          let firstDifference;
           for(let j=0;j<b.height;j++)for(let i=0;i<b.width;i++){
             const dst=4*(j*b.width+i);
             if(i<x||i>=width+x||j<y||j>=height+y){if(b.data[dst+3])opaqueBorder++;continue}
             const src=4*((j-y)*width+i-x);
-            for(let k=0;k<4;k++)if(a.data[src+k]!==b.data[dst+k]){changed++;break}
+            const delta=Math.max(...[0,1,2,3].map(k=>Math.abs(a.data[src+k]-b.data[dst+k])));
+            if(delta){
+              changed++;maxChannelDelta=Math.max(maxChannelDelta,delta);
+              firstDifference??={i:i-x,j:j-y,original:Array.from(a.data.slice(src,src+4)),adjusted:Array.from(b.data.slice(dst,dst+4))};
+            }
           }
-          return {changed,opaqueBorder};
+          // A separate rendering at the original native bounds distinguishes
+          // changed paths from a different sample on a translated canvas.
+          const unframed=registered.replace(/^<svg [^>]+>/,logo.match(/^<svg [^>]+>/)[0]);
+          const native=await pixels(unframed);
+          const nativeEqual=a.data.every((value,i)=>value===native.data[i]);
+          return {changed,opaqueBorder,maxChannelDelta,firstDifference,nativeEqual};
         },{logo,registered,width,height,x,y});
         const edge=before.proofs[0].metrics.edge_clipping;
         console.log("GEORGIA_QA "+JSON.stringify({id,cutoff,width,height,sha,edge,before:before.status,action:r.status,x,y,after:proofs.status,warnings:proofs.defects.map(d=>d.id),...delta}));
         if(r.status!=="blocked")assert.ok(renderProofsPass(proofs));
-        assert.deepEqual(delta,{changed:0,opaqueBorder:0});
+        // All 16 original ink bounds must pass exact RGBA comparisons. The
+        // additional alpha-threshold crops deliberately cut off edge pixels.
+        // Keep them separate from the cohort and flag *any* sample drift.
+        assert.equal(delta.opaqueBorder,0);
+        assert.equal(delta.nativeEqual,true);
+        if(cutoff===0){
+          if(delta.changed || r.status==="blocked")failures.push({id,sha,delta,status:r.status});
+        }else if(delta.changed){
+          console.log("Extra crop needs visual review",id,cutoff,delta);
+        }
         if(id==="C08" && sha.startsWith("eb8b3c7f"))assert.notEqual(r.status,"blocked");
       }
       checked++;
     }
     assert.equal(checked,16);
+    assert.deepEqual(failures,[]);
   }finally{await page.close();}
 }
 
