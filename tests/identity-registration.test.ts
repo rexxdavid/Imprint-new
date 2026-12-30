@@ -263,3 +263,52 @@ test("Kept masters, original marks and unresolved checks remain locked and canno
     assert.equal(p.status,"blocked");
   }
 });
+
+test("A wide proof that clips after all five uniform margins can be reviewed with independent clear space",()=>{
+  // Synthetic 278 × 61 letterforms. 17 of the 29 ink pixels touch the
+  // edge of the original 16px content box, including the entire lower row.
+  const paths=[
+    "M18 0L69 0L69 14L35 14L35 47L69 47L69 61L18 61Z",
+    "M87 0L104 0L104 61L87 61Z",
+    "M122 0L153 0L166 21L166 0L174 0L174 61L157 61L157 27L139 12L139 61L122 61Z",
+    "M191 0L208 0L208 47L226 47L226 0L244 0L244 61L191 61Z",
+  ];
+  const logo=proofSvg({width:278,height:61,paths},"#001122");
+  const proof=evaluateRenderProofs(logo);
+  assert.equal(proof.proofs[0].metrics.edge_clipping,0.5862);
+  assert.equal(proof.status,"fail");
+  for(const margin of [3,5,9,12,18]){
+    const w=278+2*margin,h=61+2*margin;
+    const uniform=logo.replace('width="278" height="61" viewBox="0 0 278 61"',
+      'width="'+w+'" height="'+h+'" viewBox="-'+margin+' -'+margin+' '+w+' '+h+'"');
+    assert.equal(evaluateRenderProofs(uniform).status,"fail");
+  }
+  const source={revision:1,draft:reviewSelection(project,{...body,logo})};
+  const proposal=previewRegistration(project,source);
+  assert.equal(proposal.status,"adjusted");
+  const change=proposal.receipt.changes[0],adjusted=proposal.artwork.logo!;
+  assert.equal(change.addedMargin,5);
+  assert.equal(change.addedVerticalMargin,15);
+  assert.ok(change.checks>6&&change.checks<=10);
+  assert.equal(change.before,sha256Hex(logo));
+  assert.equal(change.after,sha256Hex(adjusted));
+  assert.match(adjusted,/viewBox="-5 -15 288 91"/);
+  assert.equal(adjusted.slice(adjusted.indexOf("<path")),logo.slice(logo.indexOf("<path")));
+  const repaired=evaluateRenderProofs(adjusted);
+  assert.equal(repaired.status,"pass");
+  assert.ok(repaired.proofs.every(p=>p.metrics.edge_clipping===0));
+  assert.throws(()=>prepareRegistration(project,freshIdentityState(),source,decision,env),/repair_review_required/);
+  const action={...decision,repairInspected:true,repairDigest:proposal.receipt.digest};
+  const next=prepareRegistration(project,freshIdentityState(),source,action,env).next;
+  assert.equal(next.reconstruction?.svg,adjusted);
+  assert.equal(next.registration?.proof,body.proof);
+  assert.equal(next.approvals?.customer.length??0,0);
+  assert.equal(source.draft.logo,logo);
+  // Never pad an empty-looking proof into acceptance or override a protected master.
+  const tooFaint=proofSvg({width:278,height:61,paths},"#EEEEEE");
+  const faded={revision:1,draft:reviewSelection(project,{...body,logo:tooFaint})};
+  assert.equal(previewRegistration(project,faded).status,"blocked");
+  assert.throws(()=>prepareRegistration(project,freshIdentityState(),faded,action,env),/render_proofs_failed/);
+  const kept={...project,keptMaster:{fileId:"kept",svg:logo,ink:"#001122",digest:"0".repeat(64)}};
+  assert.equal(previewRegistration(kept,source).status,"blocked");
+});

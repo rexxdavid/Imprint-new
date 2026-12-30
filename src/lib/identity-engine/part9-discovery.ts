@@ -4,7 +4,7 @@
 // default-off Identity System flag.
 
 import type { AvaMemory } from "../ava-supervisor";
-import { resolveApprovedName, dnaFromMemory, intakeFromMemory } from "./context";
+import { coverageQuote, resolveApprovedName, dnaFromMemory, intakeFromMemory } from "./context";
 import { versionRef } from "./digest";
 import { requireIdentitySystem } from "./flag";
 import { normalizeIntakeLocks } from "./assets";
@@ -74,11 +74,6 @@ export interface Part9Plan {
   inferred_applications: string[];
   asset_decisions: AssetDecisionRecord[];
   record: VisualDiscoveryRecord;
-}
-
-function coverageQuote(memory: AvaMemory | undefined, field: string): string {
-  const row = memory?.coverage.find((item) => item.field === field);
-  return row?.evidence.map((item) => item.quote).filter(Boolean).join(" ").trim() ?? "";
 }
 
 function coverageKnown(memory: AvaMemory | undefined, field: string): boolean {

@@ -1,3 +1,5 @@
+import {privateAvaText} from "../ava-privacy";
+import {restrictedUse} from "../ava-publication";
 import {digestOf,sha256Hex} from "../identity-engine/digest";
 import {buildStudioHandoffV1, validateStudioHandoffV1} from "../identity-engine/studio-handoff";
 import type {IdentityState} from "../identity-engine/types";
@@ -39,7 +41,7 @@ export function approvedProject(state:IdentityState, sessionId:string) {
   // Keep interpreted positioning distinct from a founder's own words. No transcript
   // or personal contact fields are used as search terms or as narrative material.
   const fromFounder=(v:typeof context.founder_story)=>{
-    if(!v || v.provenance==="interpreted" || /@|https?:|www\.|(?:\d[ ().+-]*){7}|\b(?:private|confidential|api key|password|secret|token)\b/i.test(v.value))return;
+    if(!v || v.provenance==="interpreted" || restrictedUse(v.value) || privateAvaText(v.value) || /@|https?:|www\.|(?:\d[ ().+-]*){7}|\b(?:private|confidential|api key|password|secret|token)\b/i.test(v.value))return;
     return v.value.trim().slice(0,1000);
   };
   // Use stable, independently selected fields instead of a joined positioning
@@ -49,6 +51,10 @@ export function approvedProject(state:IdentityState, sessionId:string) {
     JSON.stringify({positioning:dna.positioning,audience:dna.audience,character:dna.personality,
     offer:fromFounder(context.business_model),founder:fromFounder(context.founder_story),
     narrative:fromFounder(context.narrative)});
+  // Legacy approved records may predate the interview privacy filter.
+  // Do not silently rewrite a signed-off story or pass it to a provider.
+  if([approval.brand_dna.approved_name,...Object.values(JSON.parse(story)).flat()].some(
+    text=>typeof text==="string"&&(privateAvaText(text)||restrictedUse(text))))throw Error("approval_changed");
   const lock:StudioLock={sessionId,projectId:approval.identity_system.id,
     identityDigest:digestOf({approval,story}),coreDigest:digestOf(language)};
   const {devices,rationale}=language.supporting_graphic_devices;

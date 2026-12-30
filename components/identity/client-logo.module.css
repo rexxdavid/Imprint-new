@@ -31,7 +31,7 @@
 .finished {animation:ink .4s both}
 @keyframes ink { from {opacity:.28} to {opacity:1} }
 .tabs {display:flex;align-items:center;gap:22px;justify-content:center;margin-top:8px}
-.tabs button {min-height:44px;display:flex;align-items:center;color:var(--muted);border:0;font-size:15px;font-weight:550;letter-spacing:-.01em;background:transparent;border-radius:0;padding:0}
+.tabs button {min-width:44px;min-height:44px;display:flex;justify-content:center;align-items:center;color:var(--muted);border:0;font-size:15px;font-weight:550;letter-spacing:-.01em;background:transparent;border-radius:0;padding:0}
 .tabs button[aria-pressed=true],.tabs button:hover {color:var(--ink);text-decoration:underline;text-decoration-thickness:1.6px;text-underline-offset:6px}
 .type {color:var(--ink);font:italic 480 clamp(130px,19vw,320px)/1 Georgia,serif;letter-spacing:-.13em;text-align:center;background:radial-gradient(closest-side,#e1f790,transparent);padding:14% 7% 14% 0}
 .type span {color:#90a737}

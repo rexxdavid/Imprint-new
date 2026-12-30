@@ -474,10 +474,12 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     const first=action==="draw"&&(client||!!project);
     const recovery=first||action==="refine"||action==="develop"?redrawRecovery(session,id,body):undefined;
     ensure(!body.recoverOnly||body.recoverOnly===true&&!!recovery,"Select a saved drawing to recover.","invalid_request");
-    const prior=first&&body.recoverOnly?await transaction(async()=>{
+    // Draw, development and refinement replies all carry project data.
+    // Re-read the grant and signed revision while the saved reply is read.
+    const prior=recovery?await transaction(async()=>{
       await checkProject();
-      return recovery!.lookup();
-    }):await recovery?.lookup();
+      return recovery.lookup();
+    }):undefined;
     if(first&&prior)ensure(body.recoverOnly===true,"This drawing was already requested.","duplicate_request",409);
     // A lookup must never fall through to availability checks or dispatch.
     ensure(!body.recoverOnly||prior,"No matching drawing was found.","redraw_not_found",409);
@@ -504,12 +506,23 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     try {
       const {costUSD,result}=await execute();
       if (!Number.isFinite(costUSD) || costUSD>cents/100) throw Error("sketch_spend_limit");
-      // Save returned artwork before settling. If a receipt write fails, the
-      // sealed reply stays unavailable until verified reconciliation.
-      await recovery?.save(result);
-      const remainingCents=await settleLogoCall(reservation,costUSD);
-      if(client)return clientReply(result);
-      return json({...result,remainingCents,heldCents:await unsettledLogoCents()});
+      // Approval can change during a provider call. Recheck under the owner
+      // lock and retain only the financial receipt if access has changed.
+      // No artwork, ticket or reusable reply leaves a withdrawn project.
+      return await transaction(async()=>{
+        try {
+          await checkProject();
+          if(!client&&project)ensure(await adminSessionValid(session),"Please sign in to IMPRINT admin.","admin_required",401);
+        }catch(error){
+          if(!(error instanceof LogoError))throw error;
+          await settleLogoCall(reservation,costUSD);
+          return client?clientError(error):json({error:error.code,message:error.message},error.status);
+        }
+        await recovery?.save(result);
+        const remainingCents=await settleLogoCall(reservation,costUSD);
+        if(client)return clientReply(result);
+        return json({...result,remainingCents,heldCents:await unsettledLogoCents()});
+      });
     } catch (error) {
       const code=error instanceof Error ? error.message : "";
       const studyError=isStudy && error instanceof StudyError ? error : undefined;

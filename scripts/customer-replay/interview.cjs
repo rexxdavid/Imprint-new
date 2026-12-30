@@ -120,6 +120,16 @@ async function run(c){
  if(c.id==="C13"){a.match(published,/₦6,500 per box/);a.doesNotMatch(published,/5,000/)}
  if(c.id==="C08")a.ok(!inputs.fields.includes('price'));
  if(c.id==="C11")a.doesNotMatch(published,/family story/i);
+ // Check publication separately from the saved interview. A private answer
+ // remains in the source transcript, never in the public-facing brief.
+ if (c.consent) {
+   const {context}=lib('identity-engine/context').buildSharedIdentityContext({session_id:c.id,memory:m});
+   if(c.id==="C11")a.doesNotMatch(JSON.stringify(context),/family story/i);
+   if(c.id==="C20"){
+     a.match(context.audience.value,/part-time bakers and market vendors/i);
+     a.doesNotMatch(JSON.stringify(context),/restaurant chains/i);
+   }
+ }
  const result={id:c.id,profile:c,revision,memory:m,history,events,entry,refined,readiness,reach:{...reach,invited:[...reach.invited],conditional:[...reach.conditional]},strategy:study.study,study,topup,namingInputs:inputs,semanticResponses:calls-c0,providerSpend:0}
  const metrics={id:c.id,seconds:Math.round(elapsed/100)/10,turns:m.turns.length,words:history.reduce((sum,t)=>sum+t.words,0),voice:history.filter(t=>t.mode==='voice').length,ready:readiness.score,refined:refined?.score,explored:reach.explored,total:reach.total,entry,meaningful:av.hasMeaningfulAnswer(m),strategy:study.status,missing:readiness.gaps,conflicts:inputs.conflicts,closure:m.pacing?"timed review":/^(end|stop|finish)/i.test(m.turns.at(-1)?.answer)?'customer':m.turns.length===18?'turn cap':'engine'}
  fs.writeFileSync(p+'/ava/'+c.id+'.json',JSON.stringify({...result,metrics},null,2));console.log(Object.values(metrics).map(x=>typeof x==='object'?JSON.stringify(x):x).join(' '));return metrics

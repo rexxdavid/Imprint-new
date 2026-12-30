@@ -50,6 +50,7 @@ jobs:
           node scripts/discovery-browser.cjs &
           qa=$!
           result=0
+          node --import tsx scripts/customer-replay/geometry.cjs || result=1
           node scripts/studio-browser.cjs || result=1
           wait "$qa" || result=1
           exit "$result"

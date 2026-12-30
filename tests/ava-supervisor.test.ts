@@ -1809,3 +1809,16 @@ test("R29: a plain spoken question replaces jargon and long provider wording on 
     }
   }
 });
+
+test("legacy private turns and their citations stay out of subsequent provider context",async t=>{
+  const {reply,request}=gateway(t);
+  const memory=initialMemory();
+  const answer="My company is at sales@example.invalid.";
+  memory.turns=[{id:1,mode:"write",question:memory.question,focus:memory.focus,answer,assessment:[]}];
+  memory.coverage[0]={...memory.coverage[0],status:"confirmed",evidence:[{turn:1,quote:answer}]};
+  reply({});
+  await supervise(memory,"We sell hand woven fabrics.","write",true,undefined,false,false,false,true);
+  const context=request(0).messages[1].content;
+  assert.doesNotMatch(context,/sales@example\.invalid/);
+  assert.match(context,/We sell hand woven fabrics/);
+});

@@ -1049,3 +1049,18 @@ test("four seconds of uninterrupted local silence give one cue, reset by speech 
   sample(0);
   assert.deepEqual(updates,[true,false]);
 });
+
+test("private speech stops after transcription with metering only and no transcript callback",async t=>{
+  const f=fixture(t),readings:unknown[]=[];
+  const samples=["Use first@example.invalid","Call +1 202 555 0123","API key is simulated"];
+  for(const text of samples){
+    const pending=f.start({onInterrupted:item=>readings.push(item)});
+    await f.commit({text,usage:{seconds:2,cost:.000055555}});
+    await assert.rejects(pending,{message:"realtime_private_answer"});
+    assert.ok(!JSON.stringify(readings).includes(text));
+  }
+  assert.equal(readings.length,samples.length);
+  assert.equal(f.reviews.length,0);
+  assert.equal(f.sent().filter(x=>x.type==="response.create").length,0);
+  assert.match(transcriptionNotice("realtime_private_answer"),/wasn’t saved/);
+});

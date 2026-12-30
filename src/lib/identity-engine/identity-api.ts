@@ -5,6 +5,7 @@
 import { saveExistingName } from "../naming-api";
 import { NamingProblem } from "../naming-state";
 import { bounded, Problem } from "../ava-api";
+import { stateKey } from "../ava-store";
 import { LogoError, object } from "./logo-engine";
 import { previewRegistration, registerSubmission } from "./register-submission";
 import { applyCustomerDecision } from "./customer-decision";
@@ -20,10 +21,7 @@ import { handleClientLogo, handlePaidLogo } from "./logo-test-api";
 import { handleLogoRequest } from "./logo-api";
 import { liveSketchGenerationAuthorised } from "./sketchbook-adapter";
 import { persistPhase6Records } from "./phase6-persist";
-import { persistPhase7Records } from "./phase7-persist";
 import { buildStudioHandoffV1, evaluateStudioHandoffReadiness, handoffBlockedError } from "./studio-handoff";
-import { validateProductionSvg } from "./production-validator";
-import { evaluateRenderProofs } from "./render-proofs";
 import { inspectTrackC } from "./reconstruction";
 import { applyTargetedRefinement, emptyRefinementLedger, RefinementError } from "./refinement";
 import { createIdentityStore, IdentityStoreError } from "./store";
@@ -40,14 +38,28 @@ function envOf(env?: Record<string, string | undefined>) {
   return env ?? process.env;
 }
 
-async function sessionIdFromToken(token: string): Promise<string | null> {
-  const [row] = await sql<{ id: string }>("select id from sessions where resume_token_hash=$1", [sha256(token)]);
-  return row?.id ?? null;
-}
-
-async function sessionExists(id: string): Promise<boolean> {
-  const [row] = await sql<{ id: string }>("select id from sessions where id=$1", [id]);
-  return !!row;
+// The session credential establishes ownership only. Read the current grant,
+// not a cached identity flag, and hold the same session → Ava lock order used
+// for withdrawal through the last state read or write. No provider calls here.
+async function withIdentityConsent(
+  access: {token:string}|{id:string},
+  work: (sessionId:string)=>Promise<Response>,
+):Promise<Response>{
+  return transaction(async()=>{
+    const client="token" in access;
+    const [owner]=await sql<{id:string;semantic_consent:boolean;semantic_consent_revision:number}>(
+      "select id,semantic_consent,semantic_consent_revision from sessions where "+
+        (client?"resume_token_hash=$1":"id=$1")+" for update",
+      [client?sha256(access.token):access.id]);
+    if(!owner)return disabled();
+    if(owner.semantic_consent!==true||!Number.isSafeInteger(owner.semantic_consent_revision))
+      return json({error:"consent_required"},403);
+    const [grant]=await sql<{revision:unknown}>(
+      "select payload->'consent_revision' as revision from discovery_assessment_groups where session_id=$1 and "+
+      stateKey+" for update",[owner.id]);
+    if(grant?.revision!==owner.semantic_consent_revision)return json({error:"consent_required"},403);
+    return work(owner.id);
+  });
 }
 
 function storeFor(sessionId: string) {
@@ -56,6 +68,15 @@ function storeFor(sessionId: string) {
 
 async function readState(sessionId: string): Promise<IdentityState> {
   return storeFor(sessionId).readState();
+}
+
+// A link preview or a second tab must not create snapshots or change the
+// identity revision bound to Studio. Rebuild from current approvals on every
+// read. Reuse the recorded issue date or the final customer approval date.
+function currentHandoff(state: IdentityState) {
+  const issued = state.production_handoff?.generated_at ??
+    state.approvals?.customer.find(item => item.kind === "identity_system")?.at;
+  return buildStudioHandoffV1(state, issued);
 }
 
 function requireRevision(body: Record<string, unknown> | null, state: IdentityState): void {
@@ -117,7 +138,7 @@ export async function handleIdentityApi(
         try {body = object(JSON.parse(bytes.toString("utf8")));}
         catch {return json({error:"invalid_submission"},400);}
       }
-      return await transaction(async()=>{
+      return await withIdentityConsent({token},async()=>{
         // Same owner, consent, name and artwork protection checks as the study.
         if(confirming&&body){
           const name=await saveExistingName(token,body);
@@ -147,28 +168,19 @@ export async function handleIdentityApi(
     if (key === "handoff" && request.method === "GET") {
       const token = clientToken(request);
       if (!token) return json({ error: "This interview link isn't open on this device yet." }, 401);
-      const sessionId = await sessionIdFromToken(token);
-      if (!sessionId) return json({ error: "Not found." }, 404);
-      const store = storeFor(sessionId);
-      const state = await store.readState();
-      const readiness = evaluateStudioHandoffReadiness(state);
-      if (!readiness.ok) return json({ error: "studio_handoff_blocked", blockers: readiness.blockers }, 409);
-      try {
-        const handoff = buildStudioHandoffV1(state);
-        const stored = await persistPhase7Records({
-          store,
-          expectedRevision: state.revision,
-          state,
-          handoff,
-          validation: state.reconstruction?.svg ? validateProductionSvg(state.reconstruction.svg) : undefined,
-          proofs: state.reconstruction?.svg ? evaluateRenderProofs(state.reconstruction.svg,state.registration?.paper) : undefined,
-        });
-        return json({ ...handoff, revision: stored.revision });
-      } catch (error) {
-        const blockers = handoffBlockedError(error);
-        if (blockers) return json({ error: "studio_handoff_blocked", blockers }, 409);
-        throw error;
-      }
+      return await withIdentityConsent({token},async sessionId=>{
+        const store = storeFor(sessionId);
+        const state = await store.readState();
+        const readiness = evaluateStudioHandoffReadiness(state);
+        if (!readiness.ok) return json({ error: "studio_handoff_blocked", blockers: readiness.blockers }, 409);
+        try {
+          return json({ ...currentHandoff(state), revision: state.revision });
+        } catch (error) {
+          const blockers = handoffBlockedError(error);
+          if (blockers) return json({ error: "studio_handoff_blocked", blockers }, 409);
+          throw error;
+        }
+      });
     }
 
     if (key==="kept"&&request.method==="POST"){
@@ -176,7 +188,7 @@ export async function handleIdentityApi(
       if(!token)return json({error:"sign_in_required"},401);
       const body=await readJson(request);
       if(!body)return json({error:"invalid_choices"},400);
-      return await transaction(async()=>{
+      return await withIdentityConsent({token},async()=>{
         const project=await loadKeptProject(token);
         const draft=retainedDraft(project,body);
         if(!draft)throw new IdentityStoreError("choices_changed");
@@ -186,9 +198,7 @@ export async function handleIdentityApi(
     if(key==="kept/original"&&request.method==="GET"){
       const token=clientToken(request);
       if(!token)return json({error:"sign_in_required"},401);
-      return await transaction(async()=>{
-        const id=await sessionIdFromToken(token);
-        if(!id)return disabled();
+      return await withIdentityConsent({token},async id=>{
         const state=await readState(id);
         if(!state.registration?.originalDigest||!buildCustomerWorkspaceView(state,live).approvals.identity_system)
           return json({error:"approval_required"},409);
@@ -200,193 +210,193 @@ export async function handleIdentityApi(
     if (key === "workspace" && request.method === "GET") {
       const token = clientToken(request);
       if (!token) return json({ error: "This interview link isn't open on this device yet." }, 401);
-      const sessionId = await sessionIdFromToken(token);
-      if (!sessionId) return json({ error: "Not found." }, 404);
-      const state = await readState(sessionId);
-      const view=buildCustomerWorkspaceView(state,live);
-      if(!state.registration&&!state.typography&&!state.colour&&!state.approvals?.customer.length){
-        try{
-          const project=await loadKeptProject(token);
-          const choices=retainedChoices(project);
-          if(choices&&choices.types.length&&choices.colours.length&&project.keptMaster){
-            view.kept={...choices,revision:(await reviewStatus({sql,transaction},sessionId)).revision};
-            view.brand.approved_name=project.brief.name;
-            view.logo={...view.logo,present:true,svg:project.keptMaster.svg,svg_renderable:true,paper:choices.colours[0].paper};
-          }else view.originalReview=true;
-        }catch(error){
-          if(!(error instanceof LogoError))throw error;
-          if(error.code==="original_review_required")view.originalReview=true;
-          if(error.code==="name_required")view.confirmName=true;
+      return await withIdentityConsent({token},async sessionId=>{
+        const state = await readState(sessionId);
+        const view=buildCustomerWorkspaceView(state,live);
+        if(!state.registration&&!state.typography&&!state.colour&&!state.approvals?.customer.length){
+          try{
+            const project=await loadKeptProject(token);
+            const choices=retainedChoices(project);
+            if(choices&&choices.types.length&&choices.colours.length&&project.keptMaster){
+              view.kept={...choices,revision:(await reviewStatus({sql,transaction},sessionId)).revision};
+              view.brand.approved_name=project.brief.name;
+              view.logo={...view.logo,present:true,svg:project.keptMaster.svg,svg_renderable:true,paper:choices.colours[0].paper};
+            }else view.originalReview=true;
+          }catch(error){
+            if(!(error instanceof LogoError))throw error;
+            if(error.code==="original_review_required")view.originalReview=true;
+            if(error.code==="name_required")view.confirmName=true;
+          }
         }
-      }
-      return json(view);
+        return json(view);
+      });
     }
 
     if (key === "approve" && request.method === "POST") {
       const token = clientToken(request);
       if (!token) return json({ error: "This interview link isn't open on this device yet." }, 401);
-      const sessionId = await sessionIdFromToken(token);
-      if (!sessionId) return json({ error: "Not found." }, 404);
       const body = await readJson(request);
-      const kind = asKind(body?.kind);
-      if (!kind) return json({ error: "invalid_approval_kind" }, 400);
-      const store = storeFor(sessionId);
-      const state = await store.readState();
-      requireRevision(body, state);
-      const next=applyCustomerDecision(state,kind,env);
-      const stored = await persistPhase6Records({
-        store,
-        expectedRevision: state.revision,
-        state: next,
-        approvals: next.approvals,
-        registry: next.asset_registry,
+      return await withIdentityConsent({token},async sessionId=>{
+        const kind = asKind(body?.kind);
+        if (!kind) return json({ error: "invalid_approval_kind" }, 400);
+        const store = storeFor(sessionId);
+        const state = await store.readState();
+        requireRevision(body, state);
+        const next=applyCustomerDecision(state,kind,env);
+        const stored = await persistPhase6Records({
+          store,
+          expectedRevision: state.revision,
+          state: next,
+          approvals: next.approvals,
+          registry: next.asset_registry,
+        });
+        return json(buildCustomerWorkspaceView(stored, live));
       });
-      return json(buildCustomerWorkspaceView(stored, live));
     }
 
     if (key === "refine" && request.method === "POST") {
       const token = clientToken(request);
       if (!token) return json({ error: "This interview link isn't open on this device yet." }, 401);
-      const sessionId = await sessionIdFromToken(token);
-      if (!sessionId) return json({ error: "Not found." }, 404);
       const body = await readJson(request);
-      if (!body) return json({ error: "invalid_refinement_scope" }, 400);
-      const store = storeFor(sessionId);
-      const state = await store.readState();
-      requireRevision(body, state);
-      const registry = state.asset_registry ?? { schema: "asset-registry/v1" as const, session_id: sessionId, assets: [] };
-      const target = typeof body.target_asset_id === "string" && body.target_asset_id.trim()
-        ? [body.target_asset_id.trim()]
-        : registry.assets.filter((asset) => asset.kind === "logo_variant").map((asset) => asset.asset_id);
-      const result = applyTargetedRefinement({
-        ledger: state.refinement_ledger ?? emptyRefinementLedger(),
-        cost_ledger: state.cost_ledger,
-        request: refinementScope(body),
-        registry,
-        target_asset_ids: target.length ? target : ["logo-primary"],
-        customer_refinement_requested: true,
-        env,
+      return await withIdentityConsent({token},async sessionId=>{
+        if (!body) return json({ error: "invalid_refinement_scope" }, 400);
+        const store = storeFor(sessionId);
+        const state = await store.readState();
+        requireRevision(body, state);
+        const registry = state.asset_registry ?? { schema: "asset-registry/v1" as const, session_id: sessionId, assets: [] };
+        const target = typeof body.target_asset_id === "string" && body.target_asset_id.trim()
+          ? [body.target_asset_id.trim()]
+          : registry.assets.filter((asset) => asset.kind === "logo_variant").map((asset) => asset.asset_id);
+        const result = applyTargetedRefinement({
+          ledger: state.refinement_ledger ?? emptyRefinementLedger(),
+          cost_ledger: state.cost_ledger,
+          request: refinementScope(body),
+          registry,
+          target_asset_ids: target.length ? target : ["logo-primary"],
+          customer_refinement_requested: true,
+          env,
+        });
+        if (result.status !== "applied") return json({ error: result.status, refinement: result.ledger }, 409);
+        const stored = await persistPhase6Records({
+          store,
+          expectedRevision: state.revision,
+          state: { ...state, cost_ledger: result.cost_ledger, refinement_ledger: result.ledger, asset_registry: result.registry },
+          refinement: result.ledger,
+          registry: result.registry,
+        });
+        return json(buildCustomerWorkspaceView({ ...stored, cost_ledger: result.cost_ledger }, live));
       });
-      if (result.status !== "applied") return json({ error: result.status, refinement: result.ledger }, 409);
-      const stored = await persistPhase6Records({
-        store,
-        expectedRevision: state.revision,
-        state: { ...state, cost_ledger: result.cost_ledger, refinement_ledger: result.ledger, asset_registry: result.registry },
-        refinement: result.ledger,
-        registry: result.registry,
-      });
-      return json(buildCustomerWorkspaceView({ ...stored, cost_ledger: result.cost_ledger }, live));
     }
 
     const adminMatch = key.match(/^admin\/([^/]+)(?:\/(exception|track-c|handoff|submission))?$/);
     if (adminMatch) {
       const denied = await requireAdmin(request);
       if (denied) return denied;
-      const sessionId = decodeURIComponent(adminMatch[1]);
-      if (!(await sessionExists(sessionId))) return json({ error: "Not found." }, 404);
+      const id = decodeURIComponent(adminMatch[1]);
       const action = adminMatch[2];
-      if (action === "submission" && request.method === "POST") {
-        const body=await readJson(request);
-        if(!body)return json({error:"invalid_decision"},400);
-        return await transaction(async()=>{
-          const project=await loadReviewLogoProject(sessionId);
-          const stored=await registerSubmission({sql,transaction},project,body,env);
-          return json(buildAdminInspectionView(sessionId,stored,live));
-        });
-      }
-      if (action === "submission" && request.method === "GET") {
-        return await transaction(async()=>{
-          const state=await readState(sessionId);
-          if(state.registration)return json({registered:true,revision:state.registration.reviewRevision});
-          const data=await readReview({sql,transaction},sessionId);
-          if(data.draft){
-            // Hide a superseded brief and respect any consent withdrawal.
-            const current=await loadReviewLogoProject(sessionId);
-            if(current.sourceRevision!==data.draft.sourceRevision)return json({error:"brief_changed"},409);
-            const recovery=previewRegistration(current,data);
-            if(recovery.status!=="unchanged")return json({...data,recovery});
+      const body = request.method==="POST"?await readJson(request):null;
+      return await withIdentityConsent({id},async sessionId=>{
+        if (action === "submission" && request.method === "POST") {
+          if(!body)return json({error:"invalid_decision"},400);
+          return await transaction(async()=>{
+            const project=await loadReviewLogoProject(sessionId);
+            const stored=await registerSubmission({sql,transaction},project,body,env);
+            return json(buildAdminInspectionView(sessionId,stored,live));
+          });
+        }
+        if (action === "submission" && request.method === "GET") {
+          return await transaction(async()=>{
+            const state=await readState(sessionId);
+            if(state.registration)return json({registered:true,revision:state.registration.reviewRevision});
+            const data=await readReview({sql,transaction},sessionId);
+            if(data.draft){
+              // Hide a superseded brief and respect any consent withdrawal.
+              const current=await loadReviewLogoProject(sessionId);
+              if(current.sourceRevision!==data.draft.sourceRevision)return json({error:"brief_changed"},409);
+              const recovery=previewRegistration(current,data);
+              if(recovery.status!=="unchanged")return json({...data,recovery});
+            }
+            return json(data);
+          });
+        }
+        const store = storeFor(sessionId);
+        const state = await store.readState();
+
+        if (!action && request.method === "GET") {
+          return json(buildAdminInspectionView(sessionId, state, live));
+        }
+
+        if (action === "handoff" && request.method === "GET") {
+          const readiness = evaluateStudioHandoffReadiness(state);
+          if (!readiness.ok) return json({ error: "studio_handoff_blocked", blockers: readiness.blockers, inspection: buildAdminInspectionView(sessionId, state, live) }, 409);
+          try {
+            const handoff = currentHandoff(state);
+            return json({ handoff, inspection: buildAdminInspectionView(sessionId, state, live) });
+          } catch (error) {
+            const blockers = handoffBlockedError(error);
+            if (blockers) return json({ error: "studio_handoff_blocked", blockers }, 409);
+            throw error;
           }
-          return json(data);
-        });
-      }
-      const store = storeFor(sessionId);
-      const state = await store.readState();
-
-      if (!action && request.method === "GET") {
-        return json(buildAdminInspectionView(sessionId, state, live));
-      }
-
-      if (action === "handoff" && request.method === "GET") {
-        const readiness = evaluateStudioHandoffReadiness(state);
-        if (!readiness.ok) return json({ error: "studio_handoff_blocked", blockers: readiness.blockers, inspection: buildAdminInspectionView(sessionId, state, live) }, 409);
-        try {
-          const handoff = buildStudioHandoffV1(state);
-          return json({ handoff, inspection: buildAdminInspectionView(sessionId, state, live) });
-        } catch (error) {
-          const blockers = handoffBlockedError(error);
-          if (blockers) return json({ error: "studio_handoff_blocked", blockers }, 409);
-          throw error;
         }
-      }
 
-      if (action === "exception" && request.method === "POST") {
-        const body = await readJson(request);
-        requireRevision(body, state);
-        const kind = asExceptionKind(body?.kind);
-        const actor = typeof body?.actor === "string" ? body.actor : "";
-        const reason = typeof body?.reason === "string" ? body.reason : "";
-        if (!kind) return json({ error: "invalid_exception_kind" }, 400);
-        const approvals = recordAdminException(state.approvals ?? emptyApprovalLedger(), {
-          kind,
-          actor,
-          reason,
-          asset_id: typeof body?.asset_id === "string" ? body.asset_id : undefined,
-          family: typeof body?.family === "string" ? body.family : undefined,
-          approved: body?.approved !== false,
-          env,
-        });
-        const stored = await persistPhase6Records({
-          store,
-          expectedRevision: state.revision,
-          state: { ...state, approvals, production_handoff: undefined },
-          approvals,
-        });
-        return json(buildAdminInspectionView(sessionId, stored, live));
-      }
-
-      if (action === "track-c" && request.method === "POST") {
-        const body = await readJson(request);
-        requireRevision(body, state);
-        if (!state.reconstruction || state.reconstruction.track !== "C") {
-          return json({ error: "track_c_inspection_not_required" }, 409);
+        if (action === "exception" && request.method === "POST") {
+          requireRevision(body, state);
+          const kind = asExceptionKind(body?.kind);
+          const actor = typeof body?.actor === "string" ? body.actor : "";
+          const reason = typeof body?.reason === "string" ? body.reason : "";
+          if (!kind) return json({ error: "invalid_exception_kind" }, 400);
+          const approvals = recordAdminException(state.approvals ?? emptyApprovalLedger(), {
+            kind,
+            actor,
+            reason,
+            asset_id: typeof body?.asset_id === "string" ? body.asset_id : undefined,
+            family: typeof body?.family === "string" ? body.family : undefined,
+            approved: body?.approved !== false,
+            env,
+          });
+          const stored = await persistPhase6Records({
+            store,
+            expectedRevision: state.revision,
+            state: { ...state, approvals, production_handoff: undefined },
+            approvals,
+          });
+          return json(buildAdminInspectionView(sessionId, stored, live));
         }
-        const actor = typeof body?.actor === "string" ? body.actor.trim() : "";
-        const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
-        const notes = typeof body?.notes === "string" ? body.notes.trim() : reason;
-        if (!actor || !reason) return json({ error: "approval_actor_required" }, 400);
-        const reconstruction = inspectTrackC(state.reconstruction, {
-          by: actor,
-          at: new Date().toISOString(),
-          approved: body?.approved !== false,
-          notes,
-        });
-        const approvals = recordAdminException(state.approvals ?? emptyApprovalLedger(), {
-          kind: "track_c_human_inspection",
-          actor,
-          reason,
-          asset_id: typeof body?.asset_id === "string" ? body.asset_id : "logo-primary",
-          approved: body?.approved !== false,
-          env,
-        });
-        const stored = await persistPhase6Records({
-          store,
-          expectedRevision: state.revision,
-          state: { ...state, reconstruction, approvals },
-          approvals,
-          reconstruction,
-        });
-        return json(buildAdminInspectionView(sessionId, stored, live));
-      }
+
+        if (action === "track-c" && request.method === "POST") {
+          requireRevision(body, state);
+          if (!state.reconstruction || state.reconstruction.track !== "C") {
+            return json({ error: "track_c_inspection_not_required" }, 409);
+          }
+          const actor = typeof body?.actor === "string" ? body.actor.trim() : "";
+          const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+          const notes = typeof body?.notes === "string" ? body.notes.trim() : reason;
+          if (!actor || !reason) return json({ error: "approval_actor_required" }, 400);
+          const reconstruction = inspectTrackC(state.reconstruction, {
+            by: actor,
+            at: new Date().toISOString(),
+            approved: body?.approved !== false,
+            notes,
+          });
+          const approvals = recordAdminException(state.approvals ?? emptyApprovalLedger(), {
+            kind: "track_c_human_inspection",
+            actor,
+            reason,
+            asset_id: typeof body?.asset_id === "string" ? body.asset_id : "logo-primary",
+            approved: body?.approved !== false,
+            env,
+          });
+          const stored = await persistPhase6Records({
+            store,
+            expectedRevision: state.revision,
+            state: { ...state, reconstruction, approvals },
+            approvals,
+            reconstruction,
+          });
+          return json(buildAdminInspectionView(sessionId, stored, live));
+        }
+        return disabled();
+      });
     }
 
     return disabled();

@@ -1,5 +1,7 @@
 "use client";
 
+import { privateAvaText } from "../src/lib/ava-privacy";
+
 import {Strategy} from "./Strategy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AvaMemory, AvaMode } from "../src/lib/ava-supervisor";
@@ -128,6 +130,7 @@ type Intent =
 type Panel = "privacy" | "voice" | "review" | "materials" | null;
 const phaseLabels = { idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking" };
 const limit = 1200;
+const privateNotice = "Remove contact details, passwords or keys before sending. This answer hasn’t been saved.";
 const answerAttempts = (s: Session) => s.receipts.filter(r => ["opening", "voice", "write"].includes(r.mode)).length;
 const checkOver = (s: Session) => !!s.voiceCheck && (s.receipts.length >= (s.checkSlots || (s.followUpCheck ? 2 : 3))
   || s.receipts.some(r => r.outcome !== "complete" && !(s.streamExercise && r.outcome==="listening_cancelled")));
@@ -258,6 +261,7 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
       onSubmit={event=>{
         event.preventDefault();
         if (waiting || !answers.length) return;
+        if (answers.some(row=>privateAvaText(row.answer))) return change({...draft,status:"invalid"});
         change({...draft,status:"submitted"});
         save(answers);
       }}>
@@ -283,9 +287,9 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
           </div>;
         })}
       </div>
-      <small>Up to 480 characters each. Leave out links, contact details and private information.</small>
+      <small>Up to 480 characters each. Leave out links, contact details, passwords and keys.</small>
       {draft.status==="invalid" && !waiting && <p role="alert" className={styles.notice}>
-        Check for links, filenames or personal details and try again. Your answers are still here.
+        Check for links, filenames, contact details, passwords or keys and try again. Your answers are still here.
       </p>}
       {draft.status==="submitted" && !waiting && <p role="alert" className={styles.notice}>
         We couldn’t confirm the save. Your answers are still here. Check your connection and try again.
@@ -493,9 +497,9 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
           <LogoAccess token={token} disabled={waiting||savingExtra} open={onOpenLogo}
             missingName={canConfirmExistingName(session.memory)?<ConfirmExistingName token={token} session={session} open={onOpenLogo}/>:undefined}
             fallback={<>
-          <span className={styles.overline}>Coming soon</span>
+          <span className={styles.overline}>Visual identity</span>
           <h2 id="ava-next-title">Logo, typography and colour</h2>
-          <p>Your brand direction is saved. You can revisit your answers in the transcript above.</p>
+          <p>Your interview is saved. Review your answers above before you start any design work.</p>
           </>}/>
         </>}
         {entry==="requested"&&<LogoAccess token={token} disabled={waiting||savingExtra} open={onOpenLogo}/>}
@@ -766,6 +770,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
           setNotice("Your file is saved. I couldn’t confirm the visual review. We can continue with your notes alone.");
         } else if (intent?.action === "materials") {
           const guidance: Record<string, string> = {
+            private_answer: privateNotice,
             invalid_material: "Check the file format and description. PDFs must be simple and unencrypted.",
             invalid_materials: "Use plain descriptions without links or filenames. Add public HTTPS links only in reference fields.",
             too_large: "Choose a smaller file, up to 1 MB.",
@@ -777,7 +782,8 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
           // an uncertain upload. Let the founder inspect the canonical version.
           if (failure === "stale_revision" || !Object.hasOwn(guidance, failure)) setPanel(null);
           setNotice(Object.hasOwn(guidance, failure) ? guidance[failure] : "Check which materials were saved before trying again.");
-        } else setNotice("That change wasn’t confirmed. Check your saved conversation before trying again.");
+        } else if (failure==="private_answer") setNotice(privateNotice);
+        else setNotice("That change wasn’t confirmed. Check your saved conversation before trying again.");
       } else if (intent || next.memory.done) setPanel(null);
       if (failure && intent?.action === "consent") setPanel(null);
     } catch (error) {
@@ -1024,6 +1030,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   function submit() {
     const answer = text.trim();
     if (!session || checkOver(session) || !canStart || !answer || !session.semantic || session.mode !== "write") return;
+    if (privateAvaText(answer)) {setNotice(privateNotice);return;}
     if (pending.current?.text !== answer || pending.current.revision !== session.revision) {
       pending.current = { text: answer, count: turns, revision: session.revision, id: crypto.randomUUID() };
     }
@@ -1245,7 +1252,10 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                     <>
                       <div className={styles.composer}>
                         <textarea autoFocus aria-label="Your answer" data-testid="ava-answer" rows={3} maxLength={limit}
-                          disabled={!canStart} value={text} onChange={event => setText(event.target.value)}
+                          disabled={!canStart} value={text} onChange={event => {
+                            setText(event.target.value);
+                            if (notice===privateNotice && !privateAvaText(event.target.value)) setNotice("");
+                          }}
                           placeholder={atCutoff?"Type your full answer here…":"Tell me in your own words…"}
                           onKeyDown={event => {
                             if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {

@@ -321,12 +321,15 @@ export async function loadKeptProject(token:string){
   return readProject({tokenHash:sha256(token)},false,true,true);
 }
 export async function originalFile(sessionId:string,expected:string){
-  const [row]=await sql<Interview>(readState+" for update",[sessionId]);
-  const [owner]=await sql<Owner>("select semantic_consent,semantic_consent_revision from sessions where id=$1",[sessionId]);
-  ensure(owner?.semantic_consent&&row?.consent_revision===owner.semantic_consent_revision,unavailable,"consent_required",403);
-  const {bytes,master}=await keptFile(sessionId,row);
-  ensure(master.digest===expected,unavailable,"brief_changed",409);
-  return bytes;
+  return transaction(async()=>{
+    const [owner]=await sql<Owner>("select semantic_consent,semantic_consent_revision from sessions where id=$1 for update",[sessionId]);
+    ensure(owner?.semantic_consent===true,unavailable,"consent_required",403);
+    const [row]=await sql<Interview>(readState+" for update",[sessionId]);
+    ensure(Number.isSafeInteger(row?.consent_revision)&&row?.consent_revision===owner.semantic_consent_revision,unavailable,"consent_required",403);
+    const {bytes,master}=await keptFile(sessionId,row);
+    ensure(master.digest===expected,unavailable,"brief_changed",409);
+    return bytes;
+  });
 }
 async function keptFile(sessionId:string,interview:Interview){
   const m=interview.memory.materials;
@@ -349,9 +352,13 @@ async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbo
         "and not exists(select 1 from answers where session_id=s.id) for update of s",
         [client ? access.tokenHash : access.sessionId]);
       if(client)ensure(owner,resume,"sign_in_required",401);
-      ensure(owner && eligible(owner) && await onlyMaterialFiles(owner.id),unavailable,"project_unavailable",404);
+      ensure(owner && eligible(owner),unavailable,"project_unavailable",404);
+      // Check consent before opening retained resources, prior naming or identity.
+      ensure(owner.semantic_consent===true,unavailable,"consent_required",403);
       const [interview] = await sql<Interview>(readState+" for update",[owner.id]);
-      ensure(interview,"Finish the interview before loading this brief.","brief_unavailable",409);
+      ensure(Number.isSafeInteger(interview?.consent_revision)&&interview?.consent_revision===owner.semantic_consent_revision,
+        "Renew consent in the interview before loading this brief.","consent_required",403);
+      ensure(await onlyMaterialFiles(owner.id),unavailable,"project_unavailable",404);
       const [result] = await sql<Pick<Records,"naming"|"logoApproved">>(
         "select (select payload - 'previous' - 'costs' from discovery_assessment_groups " +
         "where session_id=$1 and evidence_key='naming:v1:studio' and group_no=3) as naming, " +

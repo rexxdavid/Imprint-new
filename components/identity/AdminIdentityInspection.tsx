@@ -112,7 +112,9 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
         const svg=recovery.artwork[change.asset]!;
         const src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);
         return <div key={change.asset}>
-          <p>{change.asset==="logo"?"Logo":"Mark"} · {change.addedMargin>0&&<>Added {change.addedMargin} units of clear space on each side. </>}
+          <p>{change.asset==="logo"?"Logo":"Mark"} · {change.addedVerticalMargin!==undefined?
+            <>Added {change.addedMargin} units of clear space on the left and right and {change.addedVerticalMargin} above and below. </>:
+            change.addedMargin>0&&<>Added {change.addedMargin} units of clear space on each side. </>}
             {change.removedClosures>0&&<>Removed {change.removedClosures} empty closing segments. </>}The artwork passed the required size and outline checks.</p>
           <div style={{display:"flex",gap:12,alignItems:"center",flexWrap:"wrap",padding:16,backgroundColor:draft.paper}}>
             <img src={src} alt={"Adjusted "+change.asset} style={{maxWidth:"100%",height:130,objectFit:"contain"}}/>

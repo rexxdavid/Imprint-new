@@ -961,7 +961,10 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
             </div>
             <IdentityComingSoonGate token={token} readOnly={readOnly} actionClass={s.nextLogo}
               onLogo={initial||previewResult?undefined:onLogo} fallback={<div className={s.row+" "+s.coming}>
-                {["Logo","Typography","Colour"].map(label=><div key={label}><h2>{label}</h2><p>Coming soon</p></div>)}
+                <div data-testid="naming-identity-context">
+                  <h2>Logo, typography and colour</h2>
+                  <p>{initial||previewResult?"This preview covers naming only.":readOnly?"This naming review is read-only.":"Identity details aren’t shown in this view."}</p>
+                </div>
               </div>} />
             <div className={s.follow}>
               <button type="button" onClick={()=>{setMode(pick.mode);setBrowse(true);top()}}>Review names</button>
@@ -1024,7 +1027,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
             </>:
                 <p className={s.blank}>{readOnly?"Names will appear here when the client completes a naming round.":"Naming is unavailable right now. Your interview is saved."}</p>}
           </>}
-      {!complete&&(readOnly||initial)&&<div data-testid="naming-journey" className={s.foot+" "+s.little}>{initial?"Preview · Export your review before leaving.":readOnly?"Studio review · Read only":onLogo?"Discovery · Refined Brand DNA · Naming · Finalist · Logo · Typography · Colour · Identity review":"Discovery · Refined Brand DNA · Naming · Finalist · Logo, typography and colour · Coming soon"}</div>}
+      {!complete&&(readOnly||initial)&&<div data-testid="naming-journey" className={s.foot+" "+s.little}>{initial?"Preview · Export your review before leaving.":"Studio review · Read only"}</div>}
     </div>}
     <dialog ref={dialog} className={s.dialog} aria-labelledby="naming-confirm-title" onClose={()=>setPending(null)}>
       {chosen&&<>

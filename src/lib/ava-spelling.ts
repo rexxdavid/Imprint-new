@@ -1,3 +1,4 @@
+import { privateAvaText } from "./ava-privacy";
 // One voice request, one explicit grant. Nothing is inferred from a transcript,
 // an invitation, files or URLs. A spelling hint is never a discovery answer.
 const scope = "openrouter-mai-names-v1";
@@ -8,7 +9,7 @@ const disallowed = /\b(?:ignore|disregard|override|instructions?|prompt|password
 function validNames(value: unknown): value is string[] {
   return Array.isArray(value) && value.length > 0 && value.length <= 20 &&
     value.every(name => typeof name === "string" && name.length <= 48 && name === name.normalize("NFC") &&
-      spelling.test(name) && !disallowed.test(name)) &&
+      spelling.test(name) && !disallowed.test(name) && !privateAvaText(name)) &&
     new Set(value.map(name => name.toLowerCase())).size === value.length;
 }
 

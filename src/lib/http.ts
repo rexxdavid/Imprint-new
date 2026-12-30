@@ -1,3 +1,4 @@
+import { PUBLIC_CLIENT_ORIGIN } from "./public-client-links";
 import { createHash, timingSafeEqual } from "node:crypto";
 
 export function sha256(value: string): string {
@@ -17,14 +18,37 @@ export function json(data: unknown, status = 200, headers?: Headers): Response {
   return new Response(JSON.stringify(data), { status, headers: out });
 }
 
+function forwardedHttps(request:Request):boolean {
+  return request.headers.get("x-forwarded-proto")?.split(",")[0].trim().toLowerCase()==="https";
+}
+
+function sameOriginFallback(request:Request):boolean {
+  const origin=request.headers.get("origin");
+  // A supplied invalid or opaque Origin must not be replaced with a Referer.
+  const source=origin??request.headers.get("referer");
+  if(!source)return false;
+  try {
+    const from=new URL(source);
+    if(!["http:","https:"].includes(from.protocol)||from.username||from.password)return false;
+    if(origin!==null && source!==from.origin)return false;
+    const target=new URL(request.url);
+    if(forwardedHttps(request))target.protocol="https:";
+    if(from.origin===target.origin)return true;
+    // Only the configured public client origin can stand in for an
+    // internal proxy URL. Arbitrary forwarded hosts are never trusted.
+    const external=(request.headers.get("x-forwarded-host")??request.headers.get("host"))?.toLowerCase();
+    return forwardedHttps(request) && from.origin===PUBLIC_CLIENT_ORIGIN && external===from.host;
+  } catch {return false;}
+}
+
 export function assertSameOrigin(request: Request): Response | null {
   const site = request.headers.get("sec-fetch-site");
-  if (site === "same-origin" || site === "none") return null;
+  if (site === "same-origin" || site === "none" || (site===null && sameOriginFallback(request))) return null;
   return json({ error: "Forbidden" }, 403);
 }
 
 export function cookie(name: string, value: string, request: Request, maxAge: number): string {
-  const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+  const secure = new URL(request.url).protocol === "https:" || forwardedHttps(request) ? "; Secure" : "";
   return `${name}=${encodeURIComponent(value)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
 
@@ -40,7 +64,10 @@ export function readCookie(request: Request, name: string): string {
   const header = request.headers.get("cookie") ?? "";
   for (const part of header.split(";")) {
     const [key, ...rest] = part.trim().split("=");
-    if (key === name) return decodeURIComponent(rest.join("="));
+    if (key === name) {
+      try { return decodeURIComponent(rest.join("=")); }
+      catch { return ""; } // Treat malformed credentials as absent.
+    }
   }
   return "";
 }

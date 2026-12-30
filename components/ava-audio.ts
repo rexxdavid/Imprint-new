@@ -281,6 +281,7 @@ class Interruption {
 
 // Never display upstream strings or imply a transcript exists when recognition failed.
 export function transcriptionNotice(code: unknown) {
+  if (code === "realtime_private_answer") return "This answer wasn’t saved. Try again without contact details, passwords or keys.";
   if (code === "realtime_no_speech") return "I couldn’t hear any words. This answer wasn’t saved.";
   if (code === "realtime_transcription_timeout") return "Transcription took too long. This answer wasn’t saved.";
   if (code === "realtime_transcription" || code === "realtime_transcription_metadata" ||

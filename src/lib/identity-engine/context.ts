@@ -1,3 +1,6 @@
+import {currentExcerpt} from "../ava-current";
+import {restrictedUse} from "../ava-publication";
+import {privateAvaText} from "../ava-privacy";
 import type { AvaMemory } from "../ava-supervisor";
 import type { NamingState } from "../naming-state";
 import { namingEntry } from "../naming-access";
@@ -20,17 +23,44 @@ function tagged<T>(value: T, provenance: Tagged<T>["provenance"] = "supplied"): 
   return { value, provenance };
 }
 
-function coverageQuote(memory: AvaMemory | undefined, field: string): string {
-  const row = memory?.coverage.find((item) => item.field === field);
-  return row?.evidence.map((item) => item.quote).filter(Boolean).join(" ").trim() ?? "";
+function publishable(value?:string) {
+  return value && !restrictedUse(value) && !privateAvaText(value) ? value : "";
+}
+
+// A historical answer can be private even when a short extracted quote looks
+// innocent. Recheck the source turn and never fall back to a superseded claim.
+export function coverageQuote(memory: AvaMemory | undefined, field: string): string {
+  const row = memory?.coverage.find(item=>item.field===field);
+  if (!row || !["confirmed","corrected","planned","founder_note"].includes(row.status)) return "";
+  const corrected=row.status==="corrected";
+  const evidence=corrected?row.evidence.reduce<typeof row.evidence>((latest,item)=>
+    !latest.length || item.turn>=latest[0].turn ? [item] : latest,[]):row.evidence;
+  const quotes=evidence.flatMap(item=>{
+    const source=memory?.turns?.find(t=>t.id===item.turn);
+    if(source && (source.reviewRequired || !publishable(source.answer)))return [];
+    if(!source && memory?.turns?.length && row.status!=="founder_note")return [];
+    const excerpt=currentExcerpt(field,publishable(item.quote),corrected);
+    if(!excerpt || !publishable(excerpt))return [];
+    return [excerpt];
+  });
+  return publishable(quotes.join(" ").trim());
+}
+
+function safeSnapshot(dna:DnaSnapshot):DnaSnapshot {
+  const fields=Object.entries(dna).flatMap(([field,value])=>{
+    if(typeof value==="string" && value && !publishable(value))return [];
+    if(Array.isArray(value))return [[field,value.filter(item=>typeof item==="string" && publishable(item))]];
+    return [[field,value]];
+  });
+  return Object.fromEntries(fields);
 }
 
 export function dnaFromMemory(memory?: AvaMemory, supplied?: DnaSnapshot): DnaSnapshot {
-  if (supplied) return supplied;
+  if (supplied) return safeSnapshot(supplied);
   if (!memory) return {};
   const personality = [coverageQuote(memory, "personality"), coverageQuote(memory, "feeling")].filter(Boolean);
   return {
-    brand: coverageQuote(memory, "brand") || memory.materials?.business,
+    brand: coverageQuote(memory, "brand") || publishable(memory.materials?.business) || undefined,
     audience: coverageQuote(memory, "audience"),
     positioning: coverageQuote(memory, "difference") || coverageQuote(memory, "offer"),
     personality,
@@ -53,9 +83,9 @@ export function resolveApprovedName(input: {
   if (naming?.finalist) {
     const round = naming.rounds[naming.finalist.mode];
     const idea = round?.ideas[naming.finalist.index];
-    if (idea?.name?.trim()) return { name: idea.name.normalize("NFC").trim(), source: "naming_finalist" };
+    if (idea?.name?.trim() && publishable(idea.name)) return { name: idea.name.normalize("NFC").trim(), source: "naming_finalist" };
   }
-  if (input.admin_entered && input.supplied_name?.trim()) {
+  if (input.admin_entered && input.supplied_name?.trim() && publishable(input.supplied_name)) {
     return { name: input.supplied_name.normalize("NFC").trim(), source: "admin_entered" };
   }
   const materials = input.memory?.materials;
@@ -66,12 +96,12 @@ export function resolveApprovedName(input: {
     || (nameAsset?.note && nameAsset.note.trim().split(/\s+/).length <= 6 ? nameAsset.note.trim() : "")
     || materials?.business?.trim()
     || "";
-  if (keptName && keptValue) return { name: keptValue.normalize("NFC").trim(), source: "kept_existing_name" };
+  if (keptName && publishable(keptValue)) return { name: keptValue.normalize("NFC").trim(), source: "kept_existing_name" };
   const brand = input.supplied_name?.trim() || materials?.business?.trim() || coverageQuote(input.memory, "brand") || "";
-  if (input.memory && namingEntry(input.memory) === "closed" && brand && !naming?.finalist) {
+  if (input.memory && namingEntry(input.memory) === "closed" && publishable(brand) && !naming?.finalist) {
     return { name: brand.normalize("NFC").trim(), source: "kept_existing_name" };
   }
-  if (input.supplied_name?.trim() && !naming?.finalist) {
+  if (input.supplied_name?.trim() && publishable(input.supplied_name) && !naming?.finalist) {
     return { name: input.supplied_name.normalize("NFC").trim(), source: "kept_existing_name" };
   }
   return null;
@@ -80,9 +110,9 @@ export function resolveApprovedName(input: {
 export function intakeFromMemory(memory?: AvaMemory, extra: IntakeAssetInput[] = []): IntakeAssetInput[] {
   const materials = memory?.materials;
   const fromMaterials: IntakeAssetInput[] = [
-    ...(materials?.assets ?? []).map((asset) => ({ kind: asset.kind, note: asset.note, disposition: asset.disposition })),
+    ...(materials?.assets ?? []).map((asset) => ({ kind: asset.kind, note: publishable(asset.note) || undefined, disposition: asset.disposition })),
     ...(materials?.uploads ?? []).map((asset) => ({
-      kind: asset.kind, note: asset.note, disposition: asset.disposition, mime: asset.type,
+      kind: asset.kind, note: publishable(asset.note) || undefined, disposition: asset.disposition, mime: asset.type,
     })),
   ];
   return [...fromMaterials, ...extra];

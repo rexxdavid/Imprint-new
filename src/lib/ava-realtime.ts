@@ -1,3 +1,4 @@
+import { privateAvaText } from "./ava-privacy";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 // Server only. The route grants consent, session access and a spend reservation before calling.
 const MODEL = "openai/gpt-realtime-2.1";
@@ -261,7 +262,7 @@ function spellingTerms(key: string, terms: readonly string[] = []): string[] {
   const spelling = /^\p{L}[\p{L}\p{M}]*(?:[ '’-]\p{L}[\p{L}\p{M}]*){0,4}$/u;
   const disallowed = /\b(?:ignore|disregard|override|instructions?|prompt|password|credential|token|secret|bearer|api[ -]key|system[ -]message)\b|^sk-/i;
   check(names.every(t => typeof t === "string" && t.length <= 48 && spelling.test(t) &&
-    !disallowed.test(t) && !t.includes(key)));
+    !disallowed.test(t) && !privateAvaText(t) && !t.includes(key)));
   return names;
 }
 
@@ -338,7 +339,6 @@ async function transcribe(wav: Buffer, size: number, key: string, signal: AbortS
   };
   if (typeof recognized === "string" && !recognized.trim()) return { transcript: "", usage: charges };
   const transcript = content(recognized, 1200);
-  check(!transcript.includes(key) && !/sk-(?:or-v1|proj)-[\w-]+/i.test(transcript));
   return { transcript, usage: charges };
 }
 
@@ -621,6 +621,9 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
         transcript = result.transcript;
         asr = result.usage;
         transcriptMs = Math.max(sessionReadyMs, Date.now() - start);
+        // Audio has already reached the consented transcriber. Retain its
+        // metering only, never emit the private transcript or start assessment.
+        if (transcript.includes(key) || privateAvaText(transcript)) return finish("realtime_private_answer");
         // Never release speculative audio or score a transcript of our own question.
         if (!transcript || (turn.previousQuestion &&
             (normalize(transcript)===normalize(turn.previousQuestion) || /^(?:m{1,3}h+m+|uhhuh|h+m{2,})$/.test(normalize(transcript)))))
@@ -865,6 +868,7 @@ async function runRealtime(turn: RealtimeInput, opening?: string): Promise<Resul
             await review;
             if (finished || turn.signal.aborted) return;
           }
+          if (privateAvaText(reply)) return finish("realtime_unapproved_line");
           check(firstAudioMs !== undefined);
           return finish({ transcript, reply, usage: {
             provider: "openrouter", model: MODEL, voice: VOICE, responseId,

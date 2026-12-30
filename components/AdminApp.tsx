@@ -106,8 +106,8 @@ function Metric({label, value, icon, selected, onClick}:{
 }
 function Empty({title,body,icon="file"}:{title:string;body:string;icon?:IconName}){return <div className="studio-empty"><div className="studio-empty-icon"><Icon name={icon}/></div><h3>{title}</h3><p>{body}</p></div>}
 
-export function AdminApp({logoBriefEnabled=false}:{logoBriefEnabled?:boolean}){
-  const [authed,setAuthed]=useState(false),[checking,setChecking]=useState(true),[busy,setBusy]=useState(false);
+export function AdminApp({logoBriefEnabled=false,sessionVerified=false}:{logoBriefEnabled?:boolean;sessionVerified?:boolean}){
+  const [authed,setAuthed]=useState(false),[checking,setChecking]=useState(sessionVerified),[busy,setBusy]=useState(false);
   const [key,setKey]=useState(""),[error,setError]=useState(""),[notice,setNotice]=useState("");
   const [sessions,setSessions]=useState<SessionRow[]>([]),[links,setLinks]=useState<ClientLink[]>([]);
   const [diagnostic,setDiagnostic]=useState<Diagnostic|null>(null),[config,setConfig]=useState<{llm:boolean;adminConfigured:boolean;clientAva?:boolean}|null>(null);
@@ -133,10 +133,11 @@ export function AdminApp({logoBriefEnabled=false}:{logoBriefEnabled?:boolean}){
   }
   function applyData(data:Awaited<ReturnType<typeof loadData>>){setSessions(data.sessions);setLinks(data.links);setDiagnostic(data.diagnostic);setConfig(data.config)}
   useEffect(()=>{
+    if(!sessionVerified)return;
     let active=true;
     loadData().then(data=>{if(active){applyData(data);setAuthed(true)}}).catch(err=>{if(active&&!(err instanceof AdminError&&err.status===401))setError("Unable to open the studio. "+(err instanceof Error?err.message:"Try again."))}).finally(()=>{if(active)setChecking(false)});
     return()=>{active=false};
-  },[]);
+  },[sessionVerified]);
   async function run(action:()=>Promise<void>){if(busy)return;const ticket=++operation.current;setBusy(true);setError("");setNotice("");try{await action()}catch(err){if(operation.current===ticket)handleError(err)}finally{setBusy(false)}}
   async function login(event:FormEvent){event.preventDefault();if(busy||!key.trim())return;setBusy(true);setError("");try{await adminFetch("/api/admin/login","POST",{key});setKey("");const data=await loadData();applyData(data);setAuthed(true)}catch(err){handleError(err,false)}finally{setBusy(false)}}
   function navigate(next:Page){if(busy)return;operation.current++;setPage(next);setAnswerId(null);setDetail(null);setTab("overview");setError("");setNotice("")}

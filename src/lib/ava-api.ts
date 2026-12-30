@@ -1,3 +1,4 @@
+import { privateAvaText } from "./ava-privacy";
 import {strategyEnabled} from "./strategy-store";
 import * as store from "./ava-store";
 import { randomUUID } from "node:crypto";
@@ -474,6 +475,8 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
         if (body.text && body.text!=="") return bad("finish_separately",400);
       } else if (body.action!=="answer" || typeof body.text!=="string" || !body.text.trim() ||
           body.text.length>MAX_AVA_ANSWER) return bad("invalid_answer",400);
+      // No attempt, lease, user content or provider transfer for a rejected draft.
+      else if (privateAvaText(body.text)) return bad("private_answer",400);
     }
 
     const {attempt:a,memory,finish,checkOnly,softEnd,hardEnd,lastCheck,lastVoiceSlot,streaming} = await reserve(token,body,voice,visitor,submittedAt);
@@ -550,6 +553,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
             },
             onInterrupted: receipt => { usage.push(receipt); },
             supervise: async (transcript,direct) => {
+              if (privateAvaText(transcript)) return bad("realtime_private_answer",400);
               send({type:"heard",transcript});
               assessment=evaluate(transcript,direct);
               return assessment;
@@ -557,6 +561,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
             onAudio: data => send({type:"audio",data}),
             onText: delta => send({type:"text",delta}),
           });
+          if (privateAvaText(result.reply)) return bad("realtime_unapproved_line",502);
           reply = result.reply;
           usage.push(result.usage);
           if (!result.usage.matchedScript) outcome = "speech_drift";

@@ -207,6 +207,14 @@ async function exercise(browser,width){
     assert.equal(await find("start").count(),0);
     assert.equal(await appearances("transition-logo"),0);
     await capture("intro");
+    const tabs=page.getByRole("group",{name:"How the IMPRINT example takes shape"});
+    for(const name of ["Sketch","Construction","Mark"]){
+      const button=tabs.getByRole("button",{name,exact:true});
+      const box=await button.boundingBox();
+      assert.ok(box&&box.width>=44&&box.height>=44,name+" target smaller than 44px at "+width+"px");
+    }
+    await tabs.getByRole("button",{name:"Mark",exact:true}).click();
+    assert.equal(await tabs.getByRole("button",{name:"Mark",exact:true}).getAttribute("aria-pressed"),"true");
     const naming=await browser.newPage({viewport:{width,height:width===828?737:width===320?640:width===390?844:900},serviceWorkers:"block"});
     try{
       await naming.route("**/*",route=>{
@@ -855,9 +863,33 @@ async function exercise(browser,width){
   }finally{await page.close();}
 }
 
+async function signedOutAdmin(browser){
+  const page=await browser.newPage({serviceWorkers:"block"});
+  const requests=[];
+  try{
+    await page.route("**/*",route=>{
+      const url=new URL(route.request().url());
+      if(url.origin!==origin)return route.abort();
+      if(url.pathname.startsWith("/api/admin/")){
+        requests.push(url.pathname);
+        return route.fulfill({status:401,json:{error:"Sign in required."}});
+      }
+      return route.request().method()==="GET"?route.continue():route.abort();
+    });
+    await page.goto(origin+"/admin");
+    // Exercise the hydrated form without submitting any credentials.
+    await page.getByLabel("Studio key").fill("synthetic");
+    await page.locator("form button:enabled").waitFor();
+    assert.deepEqual(requests,[],"Signed-out visitors should not request private workspace data");
+  }finally{await page.close();}
+}
+
 async function run(){
   const browser=await chromium.launch({headless:true});
-  try{for(const width of [390,828,1360,320,375])await exercise(browser,width);}
+  try{
+    await signedOutAdmin(browser);
+    for(const width of [390,828,1360,320,375])await exercise(browser,width);
+  }
   finally{await browser.close();}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

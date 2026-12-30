@@ -99,8 +99,44 @@ async function exercise(browser,width,height,reducedMotion){
   }catch(error){console.error({width,height,errors,posts});throw error;}
   finally{await page.close();}
 }
+// The CI server supplies the compiled pages. Only local shell and asset
+// reads reach it. A fresh context has no interview or admin credentials.
+async function signedOutEntry(browser){
+  const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:"block"});
+  const api=[];
+  page.setDefaultTimeout(12000);
+  try{
+    await page.route("**/*",route=>{
+      const request=route.request(),url=new URL(request.url());
+      if(url.origin!==origin)return route.abort();
+      if(url.pathname.startsWith("/api/")){
+        api.push(request.method()+" "+url.pathname);
+        return route.fulfill({status:401,json:{error:"sign_in_required"}});
+      }
+      return request.method()==="GET"?route.continue():route.abort();
+    });
+    assert.equal((await page.goto(origin+"/admin")).status(),200);
+    await page.getByLabel("Studio key").fill("synthetic");
+    await page.locator("form button:enabled").waitFor();
+    assert.deepEqual(api,[],"Signed-out admin requested private data");
+    assert.equal((await page.goto(origin+"/logo")).status(),200);
+    const mark=page.getByRole("group",{name:"How the IMPRINT example takes shape"})
+      .getByRole("button",{name:"Mark",exact:true});
+    await mark.waitFor();
+    assert.deepEqual(api,["GET /api/identity/logo/client"]);
+    await page.evaluate(()=>document.fonts.ready.then(()=>true));
+    for(const width of [390,320]){
+      await page.setViewportSize({width,height:844});
+      const box=await mark.boundingBox();
+      assert.ok(box&&box.width>=44&&box.height>=44,"Mark target smaller than 44px at "+width+"px");
+      console.log("Signed-out admin quiet, Mark target",width,box.width,box.height);
+    }
+    await mark.click();
+    assert.equal(await mark.getAttribute("aria-pressed"),"true");
+  }finally{await page.close();}
+}
 (async()=>{
   const browser=await chromium.launch({channel:"chrome",headless:true});
-  try{await Promise.all([exercise(browser,1366,768,"no-preference"),exercise(browser,390,844,"no-preference"),exercise(browser,320,640,"reduce")]);}
+  try{await signedOutEntry(browser);await Promise.all([exercise(browser,1366,768,"no-preference"),exercise(browser,390,844,"no-preference"),exercise(browser,320,640,"reduce")]);}
   finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

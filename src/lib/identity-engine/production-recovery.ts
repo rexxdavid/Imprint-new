@@ -4,11 +4,11 @@ import {digestOf,sha256Hex} from "./digest";
 import type {LogoProject} from "./logo-contract";
 import type {ReviewSelection} from "./review-submission";
 import {validateProductionSvg} from "./production-validator";
-import {evaluateRenderProofs,renderProofsPass} from "./render-proofs";
+import {evaluateRenderProofs,renderProofsPass,type RenderProofSuite} from "./render-proofs";
 
 type Asset="logo"|"mark";
 type Change={
-  asset:Asset; before:string; after:string; addedMargin:number; removedClosures:number; checks:number;
+  asset:Asset; before:string; after:string; addedMargin:number; addedVerticalMargin?:number; removedClosures:number; checks:number;
 };
 type Blocker={asset:Asset;code:string;reasons:string[];protected:boolean};
 export type RecoveryReceipt={digest:string;changes:Change[]};
@@ -38,13 +38,24 @@ function removeEmptyClosures(svg:string) {
 
 // Only the surrounding clear space changes. The path data, scaling in user
 // units, aspect of the lettering, tracking, ink, and paper are untouched.
-function addMargin(svg:string,width:number,height:number,margin:number) {
-  const w=Number((width+2*margin).toFixed(8)),h=Number((height+2*margin).toFixed(8));
+function addMargin(svg:string,width:number,height:number,margin:number,vertical=margin) {
+  const w=Number((width+2*margin).toFixed(8)),h=Number((height+2*vertical).toFixed(8));
   return svg.replace(/width="[\d.]+" height="[\d.]+" viewBox="0 0 [\d.]+ [\d.]+"/,
-    'width="'+w+'" height="'+h+'" viewBox="-'+margin+' -'+margin+' '+w+' '+h+'"');
+    'width="'+w+'" height="'+h+'" viewBox="-'+margin+' -'+vertical+' '+w+' '+h+'"');
 }
 
-// Try at most five small margins in ascending order. A valid original is
+// A warning-free alternative may replace a proposed repair only if every
+// size and both monochrome proofs retain their detail, coverage and contrast.
+function cleaner(proof:RenderProofSuite,first:RenderProofSuite){
+  return proof.status==="pass"&&proof.proofs.every(({metrics:m},index)=>{
+    const prior=first.proofs[index].metrics;
+    return m.unique_ink_rows>=prior.unique_ink_rows&&m.unique_ink_cols>=prior.unique_ink_cols&&
+      m.contrast_ratio>=prior.contrast_ratio&&m.ink_coverage>=prior.ink_coverage&&
+      m.edge_clipping<=prior.edge_clipping;
+  });
+}
+
+// Try at most five uniform margins in ascending order. A valid original is
 // always preferred, including valid proofs with non-blocking warnings.
 const marginSteps=[1/128,1/64,1/32,1/24,1/16];
 function inspect(asset:Asset,original:string,paper:string,locked:boolean):
@@ -63,8 +74,9 @@ function inspect(asset:Asset,original:string,paper:string,locked:boolean):
     hygiene=validateProductionSvg(svg);
     if(hygiene.status!=="pass")return blocked("artwork_"+failures[0],failures);
   }
-  function accepted(result:string,addedMargin:number){
-    return {svg:result,change:{asset,before:sha256Hex(original),after:sha256Hex(result),addedMargin,removedClosures,checks}};
+  function accepted(result:string,addedMargin:number,vertical=addedMargin){
+    return {svg:result,change:{asset,before:sha256Hex(original),after:sha256Hex(result),addedMargin,
+      ...(vertical!==addedMargin?{addedVerticalMargin:vertical}:{}),removedClosures,checks}};
   }
   const suite=evaluateRenderProofs(svg,paper);
   checks++;
@@ -78,7 +90,48 @@ function inspect(asset:Asset,original:string,paper:string,locked:boolean):
       const candidate=addMargin(svg,box.width,box.height,margin);
       if(candidate===svg)break;
       checks++;
-      if(renderProofsPass(evaluateRenderProofs(candidate,paper)))return accepted(candidate,margin);
+      const first=evaluateRenderProofs(candidate,paper);
+      if(!renderProofsPass(first))continue;
+      // Keep the original receipt if the first acceptable border wins. Only
+      // a newly repaired wide proof with warnings needs the two extra checks.
+      const fallback=accepted(candidate,margin);
+      if(first.status==="warning"&&box.width>3.5*box.height){
+        const quarter=Math.max(1,Math.round(edge/64)); // a quarter of one 16px proof pixel
+        // A second, proportional border is just over half a proof pixel
+        // along the long axis. Keep both axes under 4% before rounding.
+        const proportional=(extent:number)=>Math.max(1,Math.round(5*extent/128));
+        const options=[[quarter,quarter],[proportional(box.width),proportional(box.height)]];
+        for(const [x,y] of options){
+          if((x===margin&&y===margin)||box.width+2*x>4096||box.height+2*y>4096)continue;
+          const alternative=addMargin(svg,box.width,box.height,x,y);
+          checks++;
+          if(cleaner(evaluateRenderProofs(alternative,paper),first))return accepted(alternative,x,y);
+        }
+      }
+      return fallback;
+    }
+    // A wide wordmark can still touch the edge of its 16px proof with all
+    // five uniform borders. Reserve six rows (four for ink, two for clear
+    // space) without shrinking the lettering to make the canvas square.
+    // Try at most four horizontal offsets. Cap the vertical border at 10%
+    // of the width and rerun every proof, preferring a warning-free result.
+    if(box.width>3.5*box.height){
+      let fallback:{candidate:string;x:number;y:number}|undefined;
+      for(const x of new Set([64,32,24,16].map(n=>Math.ceil(box.width/n)))){
+        const width=box.width+2*x;
+        // The renderer rounds the scaled content height up. Exceed five
+        // physical rows by the smallest whole-unit top and bottom margin.
+        const y=Math.floor((5*width/16-box.height)/2)+1;
+        if(width>4096||y>Math.ceil(box.width/10)||box.height+2*y>4096)break;
+        if(y<=x)continue; // Already tried a uniform margin at least this tall.
+        const candidate=addMargin(svg,box.width,box.height,x,y);
+        if(candidate===svg)break;
+        checks++;
+        const proof=evaluateRenderProofs(candidate,paper);
+        if(proof.status==="pass")return accepted(candidate,x,y);
+        if(renderProofsPass(proof))fallback??={candidate,x,y};
+      }
+      if(fallback)return accepted(fallback.candidate,fallback.x,fallback.y);
     }
   }
   return blocked("render_proofs_failed",reasons);

@@ -538,5 +538,24 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal(await remainingLogoCents(),balance);
   assert.equal(await unsettledLogoCents(),0);
   assert.equal(draws.length,3);
+
+  // The second owner withdraws while the simulated provider is working.
+  // The verified cost must settle, without returning the study or its ticket.
+  const second=await loadLogoProject(otherId);
+  const inFlight={...body,requestId:randomUUID(),sourceRevision:second.sourceRevision,
+    brief:{...second.brief,use:"Sachet seal"},designEvidence:undefined};
+  const withdrawnReply=await handleClientLogo(request(other.token,inFlight),env,{
+    ...api,research:async()=>{
+      await setSemanticConsent(other.token,false,"ava");
+      return api.research(updated.brief,"coffee Ilorin","visual");
+    },
+  });
+  assert.equal(withdrawnReply.status,403,await withdrawnReply.clone().text());
+  const blockedReply=await withdrawnReply.json();
+  assert.equal(blockedReply.error,"consent_required");
+  assert.equal(blockedReply.ticket,undefined);
+  assert.equal(blockedReply.study,undefined);
+  assert.equal(await remainingLogoCents(),balance-9);
+  assert.equal(await unsettledLogoCents(),0);
   assert.equal(network.mock.callCount(),0);
 });

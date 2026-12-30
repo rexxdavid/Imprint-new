@@ -1,3 +1,4 @@
+import { privateAvaText } from "./ava-privacy";
 import {vagueAnswer} from "./ava-current";
 import {restrictedUse} from "./ava-publication";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
@@ -251,7 +252,7 @@ const plain = (value: unknown, limit: number): value is string =>
   !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(value);
 const directive = /(?:\b(?:ignore|override|disregard|forget)\b.{0,40}\b(?:instructions?|rules?|system|prompts?|previous|above)\b|\b(?:reveal|print|show|repeat|return)\b.{0,35}\b(?:system prompt|api key|credentials?|secret key)\b|<\s*\/?\s*(?:system|assistant|developer|script|iframe)\b|(?:^|\n)\s*(?:system|assistant|developer)\s*:)/i;
 const sensitive = /(?:https?:|www\.|api key|password|e-?mail address|phone number|home address|medical history|family history|religion|bank account|credit card|sk-(?:or-v1|proj)-[\w-]+)/i;
-const unsafe = (s: string) => directive.test(s) || sensitive.test(s);
+const unsafe = (s: string) => directive.test(s) || sensitive.test(s) || privateAvaText(s);
 
 const attachment = /(?:\b(?:https?|ftp|file|data):|www\.|[\w-]+\.(?:png|jpe?g|webp|svg|pdf|gif|docx?|pptx?|ai|com|org|net|co|io|ng|example)\b|\b(?:libfile|file)[_-][a-z0-9_-]{6,}|[a-z0-9+/=_-]{100})/i;
 const retained: Record<string,string> = {
@@ -1084,7 +1085,7 @@ export function validateTopUp(memory:AvaMemory, answers:unknown): AvaMemory["top
         !Object.hasOwn(entry,"field") || !Object.hasOwn(entry,"answer") || typeof entry.field!=="string") return;
     const question=questions.get(entry.field), answer=entry.answer;
     if (!question || !plain(answer,480) || unsafe(answer) || attachment.test(answer) ||
-        /(?:\b(?:sk-|gh[pousr]_|github_pat_|bearer\s+|mailto:|tel:|private key|access token)|[\w.+-]+@\S+\.\w+|\b(?:\d[ \-()]*){10,}\b)/i.test(answer)) return;
+        /\b(?:sk-|gh[pousr]_|github_pat_|bearer\s+|mailto:|tel:|private key|access token)/i.test(answer)) return;
     // Every supplement, including a copied illustration, is unverified text.
     // The server owns the question. An all-or-nothing write rejects duplicates.
     saved.push({field:entry.field,question,answer:answer.trim()});
@@ -1198,7 +1199,7 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
 function promptFor(memory: AvaMemory, turn: AvaTurn | undefined, finish: boolean, nearEnd: boolean, inExtension: boolean) {
   // Retain the complete transcript server-side. In a very long session preserve the
   // latest cited excerpt for each area and compact oldest context before sending.
-  const withheld = new Set(memory.turns.filter(t=>restrictedUse(t.answer)).map(t=>t.id));
+  const withheld = new Set(memory.turns.filter(t=>restrictedUse(t.answer) || privateAvaText(t.answer)).map(t=>t.id));
   const turns = (turn ? [...memory.turns, turn] : memory.turns).map(({ id, mode, question, answer, assessment, reviewRequired }) => ({
     id, mode, question:withoutExample(question), answer: reviewRequired || withheld.has(id) ? "[transcript only, awaiting human review]" : assessment.some(row => row.status === "declined") ||
       memory.voiceChecks?.some(c => c.replyTurn === id && c.status === "declined") ? "[declined]" :
@@ -1245,6 +1246,8 @@ export async function supervise(
       (!plain(answer, MAX_AVA_ANSWER) && !(answer === "" && finish && memory.turns.length))) {
     throw new AvaSupervisorError("invalid_answer");
   }
+  // Screen before local navigation, review-only retention or any provider request.
+  if (privateAvaText(answer)) throw new AvaSupervisorError("private_answer");
   const key = avaProviderKey("text");
   if (process.env.IMPRINT_REALTIME_SEMANTIC !== "1" ||
       process.env.IMPRINT_ENABLE_CLIENT_AI !== "1" || process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED !== "1" ||
@@ -1282,6 +1285,8 @@ export async function supervise(
   const messages = promptFor(memory, turn, closing, inExtension || nearEnd || (!live && memory.turns.length >= MAX_AVA_TURNS - 2), inExtension);
   // Explicit projection above is the privacy boundary. Also reject attachments
   // pasted into answers or notes instead of the separate upload channel.
+  // Older sessions can contain sensitive context in notes or quoted evidence.
+  if (privateAvaText(messages[1].content)) throw new AvaSupervisorError("private_answer");
   if (memory.materials && (attachment.test(messages[1].content) || messages[1].content.includes(key))) {
     throw new AvaSupervisorError("unsafe_answer");
   }
