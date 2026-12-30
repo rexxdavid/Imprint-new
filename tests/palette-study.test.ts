@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {paletteStudies} from "../src/lib/identity-engine/palette-study";
+import {logoColourOptions} from "../src/lib/identity-engine/logo-colour";
+import {customPalette,paletteStudies} from "../src/lib/identity-engine/palette-study";
 import {exactContrast} from "../src/lib/identity-engine/colour-math";
-import {initialCase,type CaseRecord} from "../src/lib/identity-engine/logo-case";
+import {capture,initialCase,type CaseRecord} from "../src/lib/identity-engine/logo-case";
 
 function fixture(...colourSignals:string[]):CaseRecord{
   const brief={name:"River Press",business:"Small press",audience:"Collectors",personality:"Editorial",
@@ -93,4 +94,51 @@ test("never suggest replacements for protected colours, missing artwork or a sta
     record.source!.styleEvidence!.colourLock=lock;
     assert.deepEqual(paletteStudies(record),[]);
   }
+});
+
+test("primary alone makes a readable logo proof and optional colours remain exact",()=>{
+  const record=fixture(),base=paletteStudies(record)[0].id;
+  for(const primary of ["#fff","#F00","#777777","#767676","#000000","a40E11"]){
+    const {palette}=customPalette(record,{base,primary,secondary:"",accent:""});
+    assert.ok(palette);
+    assert.ok(palette.contrast>=4.5);
+    assert.equal(palette.roles.reduce((acc,r)=>acc+r.proportion,0),100);
+    assert.equal(logoColourOptions(palette)[0].ink,palette.custom!.primary);
+    assert.ok(palette.roles.every(c=>palette.roles.slice(0,2).some(bg=>exactContrast(c.hex,bg.hex)>=4.5)));
+  }
+  const {palette}=customPalette(record,{base,primary:"#a40E11",secondary:"fff",accent:"#1C334E"});
+  assert.ok(palette);
+  assert.deepEqual(palette.roles.map(c=>c.hex),["#ffffff","#a40E11","#1C334E"]);
+  assert.deepEqual(customPalette(record,palette.custom!).palette,palette);
+  assert.ok(customPalette(record,{base,primary:"#001",secondary:"",accent:"#b02"}).palette);
+});
+
+test("custom colours cannot bypass protected choices, stale artwork or contrast",()=>{
+  const record=fixture(),base=paletteStudies(record)[0].id;
+  const values={base,primary:"#123",secondary:"",accent:""};
+  for(const patch of [{primary:""},{primary:"#FFZZFF"},{secondary:"#122232"},{accent:"12345"},
+    {accent:"#112233"},{secondary:"#fff",primary:"#777777"},{base:"missing"}]){
+    assert.ok(customPalette(record,{...values,...patch}).error);
+  }
+  assert.ok(customPalette({...record,book:{}},values).error);
+  for(const lock of ["keep","refine"] as const){
+    record.source!.styleEvidence!.colourLock=lock;
+    assert.ok(customPalette(record,values).error);
+  }
+});
+
+test("saving a custom palette archives the selected values and clears downstream approvals",()=>{
+  const record=fixture(),base=paletteStudies(record)[0];
+  const link={logo:record.choice!,typeAt:record.typography!.at,at:"now"};
+  const prior=capture(record,{palette:{...base,...link}},"Selected");
+  const old={...prior,logoColour:{...logoColourOptions(base)[0],logo:link.logo,paletteAt:link.at,at:"now"},
+    review:{...link,paletteAt:link.at},production:{} as NonNullable<CaseRecord["production"]>};
+  const next=customPalette(old,{base:base.id,primary:"#123",secondary:"",accent:""});
+  assert.ok(next.palette);
+  const saved=capture(old,{palette:{...next.palette,...link}},"Changed");
+  assert.equal(saved.events.at(-2)?.palette?.id,base.id);
+  assert.equal(saved.events.at(-1)?.palette?.custom?.primary,"#112233");
+  assert.equal(saved.logoColour,undefined);
+  assert.equal(saved.production,undefined);
+  assert.equal(saved.review,undefined);
 });

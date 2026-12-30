@@ -4,7 +4,10 @@ import {useEffect,useRef,useState} from "react";
 import {currentLogoColour,currentProduction,sameChoice,type CaseRecord,type Choice,type Change} from "../../src/lib/identity-engine/logo-case";
 import type {LogoProject} from "../../src/lib/identity-engine/logo-contract";
 import {typeSampleText} from "../../src/lib/identity-engine/type-specimens";
-import {LogoHeader,NextArrow} from "./LogoIntroduction";
+import {StudioEntry} from "../studio-live/StudioJourney";
+import {StudioOpening} from "../motion/StudioMotion";
+import {StudioIdentityHeader as LogoHeader, StudioInkOpening, useApprovedLogoMotion} from "../motion/StudioInk";
+import {NextArrow} from "./LogoIntroduction";
 import ClientTypography from "./ClientTypography";
 import ClientLogoColour from "./ClientLogoColour";
 import ClientProduction from "./ClientProduction";
@@ -15,6 +18,7 @@ import s from "./study-journey.module.css";
 import ui from "./identity-specimen.module.css";
 
 type Props={
+  studioToken?:string;
   record:CaseRecord;choice:Choice;change:Change;saving:boolean;failure:string;
   project:Omit<LogoProject,"sessionId">;back:()=>void;onMark?:()=>void;
 };
@@ -49,6 +53,7 @@ function Journey(props:Props){
   const stale=record.source?.sourceRevision!==project.sourceRevision;
   const protectedType=[rules?.typeLock,project.styleEvidence?.typeLock].some(lock=>lock&&lock!=="open");
   const protectedColour=[rules?.colourLock,project.styleEvidence?.colourLock].some(lock=>lock&&lock!=="open");
+  const approved=useApprovedLogoMotion(record,choice,!stale&&!protectedType&&!protectedColour);
   const review=step==="review"||step==="to-review";
   const onType=step==="type";
   const onLogoColour=step==="logo-colour"||step==="to-logo-colour";
@@ -75,6 +80,11 @@ function Journey(props:Props){
   }
   if(onType||!type)return <>{header}<ClientTypography {...props} line={line} setLine={setLine}
     protectedColour={protectedColour} onReady={setReady} onContinue={()=>go("to-colour")}/></>;
+  if(transitioning&&(onLogoColour||onProduction))return <>{header}
+    <StudioInkOpening stage={onProduction?"production":"logo-colour"} brandName={name} approved={approved}
+      onComplete={()=>go(onProduction?"production":"logo-colour")}/></>;
+  if(step==="to-review")return <>{header}<div className={s.motionFrame}>
+    <StudioOpening stage="review" brandName={name} onComplete={()=>go("review")}/></div></>;
   if(transitioning)return <>{header}
     <SectionTransition to={review?"review":onProduction?"production":onLogoColour?"logo-colour":"colour"} name={name} display={type.display} weight={type.weight}
       colours={palette?.roles.map(r=>r.hex)} onComplete={()=>go(review?"review":onProduction?"production":onLogoColour?"logo-colour":"colour")}/>
@@ -101,7 +111,7 @@ function Journey(props:Props){
   return <>{header}<StudyReview {...props} line={line} toType={()=>go("type")} toColour={()=>go("colour")} toLogoColour={()=>go("logo-colour")} toProduction={()=>go("production")}/></>;
 }
 
-function StudyReview({record,choice,saving,failure,change,line,back,onMark,toType,toColour,toLogoColour,toProduction}:Props & {
+function StudyReview({studioToken,record,choice,saving,failure,change,line,back,onMark,toType,toColour,toLogoColour,toProduction}:Props & {
   line:string;toType:()=>void;toColour:()=>void;toLogoColour:()=>void;toProduction:()=>void;
 }){
   const {brief,typography:type,palette,review,core}=record;
@@ -149,6 +159,8 @@ function StudyReview({record,choice,saving,failure,change,line,back,onMark,toTyp
           </div>:null)}
         </div>
         <p className={s.note}>{!failure&&!saving&&"Your study stays in this browser. "}Final files unlock after your case study and brand guidelines.</p>
+        {confirmed&&!saving&&!failure&&record.clientStudy&&
+          <StudioEntry key={proof.digest} proof={proof.digest} name={brief.name} token={studioToken} className={ui.next}/>}
         {!confirmed&&<button type="button" className={ui.next} data-testid="confirm-study" disabled={saving||!!failure}
           onClick={()=>void change({review:{productionDigest:proof.digest,logo:choice,typeAt:type.at,paletteAt:palette.at,logoColourAt:treatment.at,at:new Date().toISOString()}},
             "Identity direction confirmed",title+" · "+type.display+" + "+type.body+" · "+palette.title+" · "+treatment.title)}>

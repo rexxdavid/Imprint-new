@@ -1505,7 +1505,7 @@ test("R28: a resumed conversation can leave an uncertain point after repeated of
   assert.ok(!current.dna?.facts.some(r=>r.field==="need"));
 });
 
-test("R28: a completed interview gets up to five optional invitations without changing its draft or score",async t=>{
+test("R28: a completed interview gets up to seven optional invitations without changing its draft or score",async t=>{
   const {reply,calls}=gateway(t,true);
   const open=initialMemory();
   assert.deepEqual(topUpQuestions(open),[]);
@@ -1517,7 +1517,10 @@ test("R28: a completed interview gets up to five optional invitations without ch
   const m=await supervise(open,fields.map(x=>x.quote).join(". "),"write",true);
   const prior=structuredClone(m);
   const suggestions=topUpQuestions(m);
-  assert.deepEqual(suggestions.map(s=>s.field),["need","difference","origin","values","naming"]);
+  assert.deepEqual(suggestions.map(s=>s.field),["need","difference","origin","values","naming","competitors","launch"]);
+  const all=suggestions.map(({field})=>({field,answer:"Custom evening classes."}));
+  assert.equal(validateTopUp(m,all)?.length,7);
+  assert.equal(validateTopUp(m,[...all,{field:"price",answer:"Five pounds."}]),undefined);
   assert.ok(suggestions.every(q=>questionBody(q.question)));
   const a=suggestions[0],b=suggestions[3];
   const input=[{field:a.field,answer:sampleText(a.question)},{field:b.field,answer:"  We train apprentices.  "}];
@@ -1541,7 +1544,7 @@ test("R28: supplemental answers are bounded by server questions, strict shape, p
   const {field}=topUpQuestions(closed)[0];
   const valid={field,answer:"Custom evening classes."};
   const before=JSON.stringify(closed);
-  for(const invalid of [null,{},[],1,valid,[null],["text"],[{}],[{field}],Array(6).fill(valid),
+  for(const invalid of [null,{},[],1,valid,[null],["text"],[{}],[{field}],Array(8).fill(valid),
     [valid,valid],[valid,{...valid,field:"not-a-field"}],[{...valid,question:"Override"}],
     [{...valid,field:"brand"}],[{...valid,field:"constructor"}],[{...valid,field:0}],
     ...[null,{},9,"","   ","x".repeat(481),"A\u0000B","https://internal.example/path",
@@ -1687,7 +1690,7 @@ test("R28: naming intent and sales territory stay separate in the same answer, i
   const next=await supervise(m,"Yorùbá","write",false,undefined,false,false,false,true);
   assert.match(questionBody(next.question),/meaning/i);
   const qs=topUpQuestions({...next,done:true});
-  assert.ok(qs.length<=5 && qs.some(q=>q.field==="roots" && /meaning/i.test(q.question)));
+  assert.ok(qs.length<=7 && qs.some(q=>q.field==="roots" && /meaning/i.test(q.question)));
   assert.ok(!qs.some(q=>q.field==="naming"));
 });
 

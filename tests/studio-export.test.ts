@@ -1,0 +1,61 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import sharp from "sharp";
+import {buildStudioExport,checkStudioExport,type StudioExportInput} from "../src/lib/studio-live/studio-export";
+
+async function fixture():Promise<StudioExportInput>{
+  const swatch=(color:string)=>sharp({create:{width:288,height:192,channels:3,background:color}}).png().toBuffer();
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#201009" d="M0 0 H24 V24 H0Z"/></svg>';
+  return {name:"Test & Co",story:"A < B & B > C.",core:"Two words.",svg,
+    logo:await sharp(Buffer.from(svg)).png().toBuffer(),
+    colours:[{name:"Dark",hex:"#201009",role:"Ink"},{name:"Pale",hex:"#FFF0DD",role:"Paper"}],
+    fonts:[{family:"Instrument Sans",role:"Headline"},{family:"Newsreader",role:"Body"}],
+    board:{title:"A selected board",story:"The idea.",image:await swatch("#A02030")},
+    applications:await Promise.all(["#A35C20","#C07010","#F2D11D"].map(async(color,i)=>({
+      title:"Idea "+i,purpose:"This design is for "+i+".",image:await swatch(color)
+    }))),
+    media:[]};
+}
+
+test("Studio verifies the actual pages, preserves approved files, and rejects tampered exports",async()=>{
+  const f=await fixture();
+  const {guide,pdf,pages,kit}=await buildStudioExport(f);
+  assert.ok(await checkStudioExport(pdf,pages));
+  const saved=Buffer.from(kit);
+  for(const asset of [guide,pdf,...pages,Buffer.from(f.svg),f.logo,f.board.image,...f.applications.map(a=>a.image)]){
+    assert.ok(saved.includes(Buffer.from(asset)));
+  }
+  assert.ok(saved.includes("Identity/Logo.svg"));
+  assert.ok(saved.includes("Pages/01.jpg"));
+  assert.ok(!saved.includes(".woff")&&!saved.includes(".ttf"));
+  assert.equal(await checkStudioExport(guide,pages),false);
+  assert.equal(await checkStudioExport(pdf,pages.slice().reverse()),false);
+  assert.equal(await checkStudioExport(pdf.slice(0,-6),pages),false);
+  const bad=Buffer.from(pdf);
+  bad[bad.indexOf("/Width 1800")+7]=50;
+  assert.equal(await checkStudioExport(bad,pages),false);
+  assert.equal(await checkStudioExport(Buffer.concat([pdf,Buffer.from("extra")]),pages),false);
+  const wrong=Buffer.from(pdf),broken=Buffer.from(pages[0]);
+  broken.fill(0,2,48);
+  broken.copy(wrong,wrong.indexOf(Buffer.from(pages[0])));
+  assert.equal(await checkStudioExport(wrong,[broken,...pages.slice(1)]),false);
+});
+
+test("Additional commissioned visuals and long stories are retained in the delivered files",async()=>{
+  const f=await fixture();
+  const image=await sharp({create:{width:70,height:191,channels:3,background:"#CADA21"}}).png().toBuffer();
+  const result=await buildStudioExport({...f,story:"A new chapter. ".repeat(68),
+    media:[{image,purpose:"The moment"},{image:f.board.image,purpose:"The detail"}]});
+  assert.ok(await checkStudioExport(result.pdf,result.pages));
+  assert.ok(Buffer.from(result.kit).includes("Visuals/02.png"));
+  assert.ok(Buffer.from(result.kit).includes(image));
+  assert.ok(result.pages.length>f.applications.length);
+});
+
+test("Missing approvals, unsafe masters, malformed colours and damaged assets fail before export",async()=>{
+  const f=await fixture();
+  for(const p of [{applications:f.applications.slice(1)},{fonts:[]},{colours:[{name:"A",role:"B",hex:"bad"}]},
+    {svg:'<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>'},{logo:new Uint8Array([0,1,2])}]){
+    await assert.rejects(()=>buildStudioExport({...f,...p}));
+  }
+});

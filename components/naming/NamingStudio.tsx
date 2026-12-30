@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { NamingAction, NamingMode, NamingPreferences, NamingRound, NamingScope, NamingView } from "../../src/lib/naming-types";
 import { fillMissingNamingFields, suggestNamingField, type FillField, type NamingFillSource } from "../../src/lib/naming-fill";
 import { directArt } from "../../src/lib/naming-art-direction";
-import { accentFor, HeroArt, CelebrationScene } from "./NamingArt";
+import { accentFor, HeroArt } from "./NamingArt";
+import IllustrationCanvas from "./IllustrationCanvas";
+import artStyles from "./naming-art.module.css";
 import { ImprintResearchStage, ResearchTransfer } from "./ImprintResearchMotion";
 import { ImprintMark } from "../ImprintMark";
 import IdentityComingSoonGate from "../identity/IdentityComingSoonGate";
@@ -122,7 +124,95 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
     if(score) ratings[i]=score; else delete ratings[i];
     send({action:"review",mode:r.mode,ratings,saved:r.saved,rejected:r.rejected??[],reasons:r.reasons??{}});
   };
+  const [selection,setSelection]=useState<number|null>(null);
+  const [detail,setDetail]=useState<number|null>(null);
+  const focus=selection!==null&&indices.includes(selection)?selection:indices[0];
+  const idea=r.ideas[focus];
+  const viewing=detail!==null&&indices.includes(detail)?detail:null;
+  const art=hasIllustration(r);
+  const top=()=>requestAnimationFrame(()=>{heading.current?.focus({preventScroll:true});window.scrollTo(0,0)});
+  const open=(i:number)=>{setSelection(i);setDetail(i);top()};
+  const returnToList=()=>{setDetail(null);requestAnimationFrame(()=>document.getElementById("naming-idea-"+focus)?.focus())};
+  const inspect=(i:number)=>{
+    setSelection(i);
+    if(window.matchMedia?.("(max-width:760px)").matches)open(i);
+  };
+  const notes=<details className={s.notes}><summary>Behind the names · Research and inspiration</summary>
+    <p>{r.plan.insight}</p><p>{r.plan.crossover}</p>
+    {r.sources.map((source,i)=><p key={i}>
+      {/^https:\/\//i.test(source.url)?<a href={source.url} target="_blank" rel="noopener noreferrer">{source.brand}</a>:source.brand}
+      {" · "}{source.sector} — {source.principle}
+    </p>)}
+  </details>;
+  if(!readOnly&&viewing===null)return <div className={s.reading} data-testid="naming-review">
+    {onlySaved?<header className={s.storyHead+" "+s.shortlistHead}>
+      <div className={s.storyEyebrow}>{words(r.mode,r.language)}</div>
+      <h1 ref={heading} tabIndex={-1}>Your shortlist</h1>
+      <p>Which name sounds right when you tell a friend?</p>
+    </header>:<header className={s.storyHead+(!art?" "+s.wordsOnly:"")}>
+      <div className={s.storyEyebrow}>{words(r.mode,r.language)} · {total} {hero.subject} names</div>
+      <h1 tabIndex={-1}>{hero.title}<br/><mark data-print-target={!art?"":undefined}>{hero.emphasis}</mark></h1>
+      <p>{hero.scenario}</p>
+      {art&&<RoundArt round={r} className={s.subjectArt}/>}
+    </header>}
+    <div className={s.nameShelf}>
+      <div className={s.listSide}>
+        {!onlySaved&&<div className={s.collectionBar}>
+          <div><small>Collection {number(group)} / {number(groups.length-1)}</small>
+            <h2 ref={heading} tabIndex={-1}>{groups[group]}</h2></div>
+          {groups.length>1&&<div className={s.browseKeys}>
+            <button type="button" className={s.round} aria-label="Previous collection" onClick={()=>go(group?group-1:groups.length-1)}><Icon d={left}/></button>
+            <button type="button" className={s.round} aria-label="Next collection" onClick={()=>go(end?0:group+1)}><Icon d={right}/></button>
+          </div>}
+        </div>}
+        <div className={s.quicklist}>
+          {!indices.length&&<p className={s.blank}>{onlySaved?"Use the bookmark beside a name to save it here.":"You’ve passed on all the names in this collection."}</p>}
+          {indices.map(i=>{
+            const d=r.ideas[i],saved=r.saved.includes(i);
+            return <div key={i} className={s.quick+(i===focus?" "+s.focused:"")}>
+              <button type="button" className={s.inspect} id={"naming-idea-"+i} data-testid={"naming-idea-"+i}
+                aria-pressed={i===focus} onClick={()=>inspect(i)}>
+                <span className={s.number}>{number(i)}</span>
+                <span><bdi>{d.name}</bdi>{r.ratings[i]!==undefined&&<small> {r.ratings[i]}/10</small>}</span><Icon d={right}/>
+              </button>
+              {!locked&&<button type="button" className={s.bookmark+" "+s.book} data-testid={"naming-save-"+i} disabled={busy}
+                aria-pressed={saved} aria-label={(saved?"Unsave ":"Save ")+d.name} onClick={()=>save(i)}><Icon d={book}/></button>}
+            </div>;
+          })}
+        </div>
+      </div>
+      {idea&&<div className={s.sampleSide} aria-live="polite">
+        <div className={s.under}><strong>{idea.name}</strong><span>{idea.say}</span></div>
+        <h2>{idea.idea||idea.meaning}</h2>
+        <p>{idea.story}</p>
+        <button type="button" onClick={()=>open(focus)}>Read the full story <Icon d={right}/></button>
+      </div>}
+    </div>
+    <div className={s.playLine}><small>Check spelling, trademarks and availability before launch.</small></div>
+    {notes}
+    <div className={s.nbar}>
+      <button type="button" className={s.pill} onClick={()=>go(group,!onlySaved)}>
+        <Icon d={onlySaved?left:book}/>{onlySaved?"All names":"Saved ("+r.saved.length+")"}
+      </button>
+      {idea&&<button type="button" className={s.primary+" "+s.pill+" "+s.desktopChoose} disabled={!locked&&busy}
+        onClick={()=>locked?open(focus):onChoose(focus)}>{locked?"Read story":"Choose "+idea.name} <Icon d={right}/></button>}
+    </div>
+  </div>;
   return <div data-testid="naming-review">
+    {!readOnly&&viewing!==null&&<div className={s.selectedName}>
+      <div><NamePlate round={r} index={viewing}/></div>
+      <div>
+        <button type="button" onClick={returnToList}><Icon d={left}/> {onlySaved?"Back to shortlist":"All names"}</button>
+        <div className={s.eyekey}>{r.ideas[viewing].say}</div>
+        <h1 ref={heading} tabIndex={-1}>{r.ideas[viewing].name}</h1>
+        <h2>{r.ideas[viewing].idea||r.ideas[viewing].meaning}</h2>
+        <p>{r.ideas[viewing].story}</p>
+        {!locked&&<button type="button" className={s.pill+" "+s.primary} disabled={busy} onClick={()=>onChoose(viewing)}>
+          Choose {r.ideas[viewing].name}<Icon d={right}/>
+        </button>}
+      </div>
+    </div>}
+    {readOnly&&<>
     <section className={s.hero}>
       <div className={s.over}>{words(r.mode,r.language)} · {total} {hero.subject} names</div>
       <h1 tabIndex={-1}>{hero.title}<br/><mark>{hero.emphasis}</mark></h1>
@@ -142,22 +232,23 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
         </button>
       </div>
     </div>
+    </>}
     <section>
-      <div className={s.row+" "+s.group}>
+      {readOnly&&<div className={s.row+" "+s.group}>
         <div><div className={s.over}>{onlySaved?"Saved names":"Collection "+number(group)+" / "+number(groups.length-1)}</div>
           <h2 ref={heading} tabIndex={-1}>{onlySaved?"Your shortlist":groups[group]}</h2></div>
         {!onlySaved&&groups.length>1&&<div className={s.cluster}>
           <button className={s.round} disabled={!group} aria-label="Previous collection" onClick={()=>go(group-1)}><Icon d={left}/></button>
           <button className={s.round} disabled={end} aria-label="Next collection" onClick={()=>go(group+1)}><Icon d={right}/></button>
         </div>}
-      </div>
+      </div>}
       <div className={s.list}>
         {!indices.length&&<div className={s.blank}><p>{onlySaved?"Tap the bookmark beside a name to save it here.":"You’ve passed on all the names in this collection."}</p>
           {onlySaved&&<button className={s.pill} onClick={()=>go(group)}>Browse names</button>}</div>}
-        {indices.map(i=>{
-          const d=r.ideas[i],open=expanded.includes(i),saved=r.saved.includes(i);
+        {(readOnly?indices:viewing===null?[]:[viewing]).map(i=>{
+          const d=r.ideas[i],open=!readOnly||expanded.includes(i),saved=r.saved.includes(i);
           return <article key={i} className={s.card} data-testid={"naming-idea-"+i} id={"naming-idea-"+i}>
-            <div className={s.fold}>
+            {readOnly&&<div className={s.fold}>
               <button className={s.reveal} aria-expanded={open} aria-controls={"naming-detail-"+i}
                 onClick={()=>setExpanded(open?expanded.filter(n=>n!==i):[...expanded,i])}>
                 {readOnly&&<span className={s.num}>{number(i)}</span>}
@@ -169,14 +260,14 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
               </button>
               {!locked&&<button className={s.round+" "+s.book} data-testid={"naming-save-"+i} disabled={busy} aria-pressed={saved}
                 aria-label={(saved?"Unsave ":"Save ")+d.name} onClick={()=>save(i)}><Icon d={book}/></button>}
-            </div>
+            </div>}
             <div id={"naming-detail-"+i} className={s.inside} hidden={!open}>
               <div className={s.read}>
                 <section><h3>Say it aloud</h3><p className={s.lead}>{d.say}</p>{d.tone&&<span className={s.little}>Tones · {d.tone}</span>}</section>
-                <section><h3>What it means</h3><p className={s.lead}>{d.meaning}</p></section>
+                {(readOnly||d.idea)&&<section><h3>What it means</h3><p className={s.lead}>{d.meaning}</p></section>}
                 {d.origin&&<section><h3>Creative origin</h3><p>{d.origin}</p></section>}
-                {d.idea&&<section><h3>Central idea</h3><p>{d.idea}</p></section>}
-                <section><h3>The story</h3><p>{d.story}</p></section>
+                {readOnly&&d.idea&&<section><h3>Central idea</h3><p>{d.idea}</p></section>}
+                {readOnly&&<section><h3>The story</h3><p>{d.story}</p></section>}
                 <section><h3>Why it fits</h3><p>{d.why}</p></section>
               </div>
               <div className={s.sentence}><div className={s.over}>In conversation</div><blockquote>{quote(d.quote)}</blockquote></div>
@@ -215,18 +306,12 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
       </div>
       <div className={s.row+" "+s.pad}>
         <span className={s.little}>{Object.keys(r.ratings).length} rated · {r.saved.length} saved</span>
-        <button className={s.pill+" "+s.primary} onClick={()=>onlySaved?go(group):end?go(group,true):go(group+1)}>
-          {onlySaved?"Back to names":end?"View saved":"Next collection"} <Icon d={right}/>
+        <button className={s.pill+" "+s.primary} onClick={()=>!readOnly?returnToList():onlySaved?go(group):end?go(group,true):go(group+1)}>
+          {!readOnly||onlySaved?"Back to names":end?"View saved":"Next collection"} <Icon d={right}/>
         </button>
       </div>
     </section>
-    <details className={s.notes}><summary>Behind the names · Research and inspiration</summary>
-      <p>{r.plan.insight}</p><p>{r.plan.crossover}</p>
-      {r.sources.map((source,i)=><p key={i}>
-        {/^https:\/\//i.test(source.url)?<a href={source.url} target="_blank" rel="noopener noreferrer">{source.brand}</a>:source.brand}
-        {" · "}{source.sector} — {source.principle}
-      </p>)}
-    </details>
+    {notes}
   </div>;
 }
 
@@ -238,10 +323,9 @@ const freedomOptions=[
 ] as const;
 const targets=[["business","Whole business"],["product","Product"],["service","Service"],["collection","Collection"]] as const;
 
-function Direction({value,change,cultural,busy,refining,fill}:{fill:ReactNode;refining:boolean;value:NamingPreferences;change:(v:NamingPreferences)=>void;cultural:boolean;busy:boolean}) {
-  const {styles,freedom,target,notes}=value;
-  return <details open={refining||undefined} data-testid="naming-direction" className={s.direction}>
-    <summary>Shape the direction</summary>
+function Direction({value,change,cultural,busy}:{value:NamingPreferences;change:(v:NamingPreferences)=>void;cultural:boolean;busy:boolean}) {
+  const {styles,freedom,target}=value;
+  return <div data-testid="naming-direction" className={s.direction}>
     <fieldset disabled={busy} style={{border:0,padding:0}}>
       <legend>What are we naming?</legend>
       <div className={s.chips}>
@@ -271,13 +355,7 @@ function Direction({value,change,cultural,busy,refining,fill}:{fill:ReactNode;re
         })}
       </div>
     </fieldset>
-    <div className={s.field} style={{marginTop:16}}>
-      <div className={s.row}><label htmlFor="naming-notes">{refining?"What worked and what should we change?":"Anything to include or avoid?"}</label>{fill}</div>
-      <textarea id="naming-notes" data-testid="naming-notes" value={notes} maxLength={220} rows={3} disabled={busy}
-        placeholder={refining?"I liked the short names. I’d love something warmer.":"I like short, warm names. Please avoid puns."}
-        onChange={e=>change({...value,notes:e.target.value.replace(/[\r\n\t]+/g," ")})}/>
-    </div>
-  </details>;
+  </div>;
 }
 
 type Intent="more"|"refine";
@@ -298,21 +376,50 @@ const keyword=(s:string)=>safeText(s)&&/^[\p{L}\p{M}\p{N} &’',-]+$/u.test(s)&&
   !/^(?:unknown|tbd|not sure|any|not applicable|unsure|none|any language|no preference)$/i.test(s)&&
   !/\b(?:sk-or|email|phone|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/i.test(s);
 
-// The leading sheet and the ink contours share the same letterform.
-function TypeStudy(){
-  const letter="M61 72C68 34 100 17 149 17C208 17 232 41 232 88V173Q232 192 240 206H193Q189 198 188 184C173 203 149 211 121 211C81 211 54 191 54 154C54 111 94 99 139 94L167 91Q187 88 187 75C187 58 174 51 149 51Q112 51 106 79ZM187 116Q177 122 154 125C119 129 101 133 101 152Q101 177 133 177C165 177 187 162 187 136Z";
-  return <svg viewBox="0 0 320 272" className={s.typeStudy} aria-hidden="true" focusable="false">
-    <g transform="rotate(-10 160 136)" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" fillRule="evenodd">
-      {Array.from({length:14},(_,index)=>{
-        const n=13-index;
-        return <g key={index} transform={`translate(${-2.4*n} ${2.8*n})`} fill={n?"var(--paper)":"var(--lime)"}>
-          <path d={letter}/>
-          <circle cx="274" cy="183" r="24" fill={n?"var(--paper)":"currentColor"}/>
-        </g>;
-      })}
-    </g>
-  </svg>;
+const loop="M4 11a8 8 0 1 1 2 7M4 4v7h7";
+const check="M9 5H5v16h14V5h-4M9 3h6v4H9zM8 14l3 3 5-6";
+const tune="M4 7h9m4 0h3M4 17h3m4 0h9M13 4v6h4V4zM7 14v6h4v-6z";
+const pen="M14 5l5 5m-15 10l5-1L21 7l-5-5L5 14z";
+const twine="M109 130C74 106 17 71 54 46C85 25 125 58 107 80C75 120 -5 29 -14 77C-26 125 48 103 22 51";
+
+function NamePlate({round,index}:{round?:NamingRound; index?:number}) {
+  const name=round&&index!==undefined?round.ideas[index]?.name:undefined;
+  return <div className={s.plate+(name?" "+s.named:"")} aria-hidden="true">
+    <div className={s.papers}>
+      <div className={s.sheetBack}/><div className={s.middleCard}/>
+      <div className={s.ticket}>
+        <div className={s.hole}/>
+        <span className={s.ticketNo}>{round?words(round.mode,round.language):"Naming"}</span>
+        <span className={s.bigType} dir="auto" style={{"--len":Math.max(5,Array.from(name??"").length)} as CSSProperties}>{name??"Aa"}</span>
+        <div className={s.tagfoot}><span>imprint.</span><span>{number(index??0)}</span></div>
+      </div>
+      <div className={s.piccard}>{round&&hasIllustration(round)?<RoundArt round={round} className={s.miniArt}/>:<ImprintMark decorative/>}</div>
+      <svg className={s.twine} viewBox="0 0 500 420" fill="none" strokeLinecap="round">
+        <path d={twine} stroke="#302b21" strokeWidth="4.5"/><path d={twine} strokeDasharray="1 3" stroke="#8c8873" strokeWidth="3"/>
+      </svg>
+    </div>
+  </div>;
 }
+
+function hasIllustration(round:NamingRound) {
+  const art=round.plan.illustration;
+  return !!round.evidence.length && !!art?.plan && !art.fallback;
+}
+
+// Use the saved research illustration for this round, even if the category
+// happens to match an older pre-drawn scene. A missing plan uses text alone.
+function RoundArt({round,className}:{round:NamingRound;className:string}){
+  const plan=round.plan.illustration?.plan;
+  if(!plan||!hasIllustration(round))return null;
+  return <div className={className} data-print-target="">
+    <IllustrationCanvas className={artStyles.heroArt+" "+artStyles.art} plan={plan}/>
+  </div>;
+}
+
+type Sheet = "facts"|"preferences"|"words"|"review";
+const sheetTitle:Record<Sheet,string> = {
+  facts:"What you told Ava", preferences:"Naming preferences", words:"Words to avoid or include", review:"Review your brief",
+};
 
 function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:NamingView;send:Send;busy:boolean;intent?:Intent;switchMode?:(m:NamingMode)=>void}) {
   const prior=intent?view.rounds[mode]:undefined;
@@ -392,7 +499,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
   };
   const fillButton=(field:FillField, empty:boolean)=>!more&&<span className={s.fieldAction}>
     <button type="button" className={s.link} data-testid={"naming-fill-"+field} disabled={busy||!empty||!suggestNamingField(field,fillSource())}
-      onClick={()=>applyFill([field])}>Use Ava</button>
+      onClick={()=>applyFill([field])}>Fill with Ava</button>
     {filled.includes(field)&&undo&&<button type="button" className={s.link} data-testid={"naming-undo-"+field}
       onClick={()=>revertFill(field)}>Undo</button>}
   </span>;
@@ -403,28 +510,63 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
   };
   const direction=directArt(brief);
   const hasMoreEvidence=view.evidence.some(text=>!business(text));
-  return <section className={s.brief} data-testid="naming-brief">
-    <div className={s.mast}>
-      <h1 tabIndex={-1}>{more?"Explore more names.":intent?"Refine your direction.":<>Let’s name your <span>{direction.subject.toLowerCase()}.</span></>}</h1>
+  const [sheet,setSheet]=useState<Sheet|null>(null);
+  const [replay,setReplay]=useState(false);
+  const panel=useRef<HTMLDialogElement>(null);
+  const title=useId();
+  useEffect(()=>{
+    const element=panel.current;
+    if(!element)return;
+    if(!sheet){element.close();return}
+    if(!element.open)element.showModal();
+    element.scrollTop=0;
+    element.querySelector("h2")?.focus({preventScroll:true});
+  },[sheet]);
+  const updatePreferences=(next:NamingPreferences)=>{
+    setPrefs(next);clear();setUndo(null);setFilled([]);setFillNote("");
+  };
+  const issue:Sheet|null=!hasBusiness||invalidTerm||[...terms,...details].some(([key])=>!clean(scope[key])||!safeText(scope[key]))
+    ?"facts":!validLang?"preferences":!validAvoid||!safeNotes?"words":null;
+  const overview:Record<Sheet,string>={
+    facts:[scope.subcategory,scope.market].filter(Boolean).join(" · ")||"Review your answers",
+    preferences:[cultural?lang||"Choose a language":"Open to ideas", ...prefs.styles].join(" · "),
+    words:scope.avoid||prefs.notes||"Optional",
+    review:"",
+  };
+  const rows:[Sheet,string][]=[["facts",check],["preferences",tune],["words",pen]];
+  if(replay)return <SectionTransition to="naming" onComplete={()=>setReplay(false)}/>;
+  return <section className={s.brief+" "+s.namestart} data-testid="naming-brief">
+    <div className={s.leftArt}>
+      <NamePlate/>
+      <div className={s.cap}>
+        <button type="button" onClick={()=>setSheet("facts")}><Icon d={tick}/>Your Brand DNA <Icon d={right}/></button>
+        <button type="button" className={s.mobileReplay} onClick={()=>setReplay(true)}><Icon d={loop}/>Replay</button>
+      </div>
+    </div>
+    <div className={s.briefcopy}>
+      <div className={s.eyekey}>Naming your {prefs.target==="unsure"?"brand":prefs.target}</div>
+      <h1 tabIndex={-1}>{more?"Explore more names.":intent?"Refine your direction.":<>Let’s name your {direction.subject.toLowerCase()}.</>}</h1>
       <p>{more?"We’ll use the same brief to explore a fresh set of names.":intent?
         "Your ratings and feedback will guide this round. Tell us what you’d like to change.":
-        "Explore up to 20 names. Each comes with a story, a pronunciation guide and an example in conversation."}</p>
-      <TypeStudy/>
+        "We’ll start with what you told Ava. Each name comes with its story, how to say it and how it sounds in conversation."}</p>
+      <div className={s.prefrows}>
+        {rows.map(([kind,icon])=><button type="button" key={kind} data-testid={"naming-edit-"+kind} disabled={busy}
+          className={s.prefrow} onClick={()=>setSheet(kind)} aria-haspopup="dialog">
+          <Icon d={icon}/><span><strong>{sheetTitle[kind]}</strong><small>{issue===kind?"Check details · ":""}{overview[kind]}</small></span><Icon d={right}/>
+        </button>)}
+      </div>
     </div>
-    <div className={s.sheet}>
-      {switchMode&&<nav aria-label="Naming briefs" className={s.modes}>
-        {modes.map(m=><button type="button" key={m} data-testid={"naming-mode-"+m} disabled={busy}
-          aria-pressed={mode===m} onClick={()=>switchMode(m)}>{words(m,"")}</button>)}
-      </nav>}
-      {switchMode&&<p className={s.modeHint}>{cultural?"Start with a language or cultural tradition that matters to you.":"Explore original names across different styles and influences."}</p>}
-      {cultural&&<div className={s.language}>
-        <label className={s.field}>Naming language
-          <input type="text" required maxLength={48} data-testid="naming-language" value={language} placeholder="e.g. Yorùbá"
-            disabled={busy} readOnly={more} onChange={e=>{setLanguage(e.target.value);clear()}}/>
-        </label>
-        <label className={s.tick}><input type="checkbox" data-testid="naming-marks" disabled={busy||more} checked={scope.marksRequired}
-          onChange={e=>edit({marksRequired:e.target.checked})}/>Only suggest names that include accent or tone marks.</label>
-      </div>}
+    <div className={s.nbar}>
+      <button type="button" className={s.replay} onClick={()=>setReplay(true)}><Icon d={loop}/>Replay opening</button>
+      <button type="button" className={s.primary+" "+s.pill} disabled={busy} onClick={()=>setSheet(issue??"review")}
+        data-testid="naming-review-brief">{issue?"Complete brief":"Review naming brief"} <Icon d={right}/></button>
+    </div>
+    <dialog ref={panel} className={s.dialog+" "+s.editSheet} aria-labelledby={title} onClose={()=>setSheet(null)}>
+      <div className={s.row}>
+        <h2 tabIndex={-1} id={title}>{sheet&&sheetTitle[sheet]}</h2>
+        <button type="button" className={s.round} onClick={()=>setSheet(null)} aria-label="Close"><Icon d="M5 5l14 14M19 5 5 19"/></button>
+      </div>
+      {sheet==="facts"&&<>
       <div className={s.briefHeading}>
         <h2>{more?"Your approved brief":"Your naming brief"}</h2>
         {!more&&<button type="button" className={s.pill+" "+s.lime} data-testid="naming-fill-all" disabled={busy} onClick={()=>applyFill(fillable)}>Fill from Ava</button>}
@@ -463,6 +605,22 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
           <input id={"naming-"+key} type="text" required readOnly={more} disabled={busy} autoComplete="off" maxLength={max} value={scope[key]}
             placeholder={"e.g. "+example} data-testid={"naming-"+key} onChange={e=>edit({[key]:e.target.value})} aria-invalid={!safeText(scope[key])}/>
         </div>)}
+      </div>
+      </>}
+      {sheet==="preferences"&&<>
+      {switchMode&&<nav aria-label="Naming briefs" className={s.modes}>
+        {modes.map(m=><button type="button" key={m} data-testid={"naming-mode-"+m} disabled={busy}
+          aria-pressed={mode===m} onClick={()=>{if(m!==mode){clear();if(m==="open")setPrefs({...prefs,styles:prefs.styles.filter(style=>style!=="Cultural")});switchMode(m)}}}>{words(m,"")}</button>)}
+      </nav>}
+      {switchMode&&<p className={s.modeHint}>{cultural?"Start with a language or cultural tradition that matters to you.":"Explore original names across different styles and influences."}</p>}
+      {cultural&&<div className={s.language}>
+        <label className={s.field}>Naming language
+          <input type="text" required maxLength={48} data-testid="naming-language" value={language} placeholder="e.g. Yorùbá"
+            disabled={busy} readOnly={more} onChange={e=>{setLanguage(e.target.value);clear()}}/>
+        </label>
+        <label className={s.tick}><input type="checkbox" data-testid="naming-marks" disabled={busy||more} checked={scope.marksRequired}
+          onChange={e=>edit({marksRequired:e.target.checked})}/>Only suggest names that include accent or tone marks.</label>
+      </div>}
         <label className={s.field}>Where should the name feel at home?
           <select data-testid="naming-balance" value={scope.balance} disabled={busy||more}
             onChange={e=>edit({balance:e.target.value as NamingScope["balance"]})}>
@@ -471,16 +629,38 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
             <option value="global">International markets first</option>
           </select>
         </label>
+
+        {!more&&<Direction value={prefs} change={updatePreferences} busy={busy} cultural={cultural}/>}
+      </>}
+      {sheet==="words"&&<>
         <div className={s.field}>
           <div className={s.row}><label htmlFor="naming-avoid">Words to avoid (optional)</label>{fillButton("avoid",!clean(scope.avoid))}</div>
           <input type="text" autoComplete="off" readOnly={more} disabled={busy} maxLength={200} id="naming-avoid" data-testid="naming-avoid"
             value={scope.avoid} onChange={e=>edit({avoid:e.target.value})} placeholder="Separate words with commas"/>
         </div>
-      </div>
-      {!more&&<Direction refining={intent==="refine"} value={prefs} change={v=>{setPrefs(v);clear();setUndo(null);setFilled([]);setFillNote("")}}
-        busy={busy} cultural={cultural} fill={fillButton("notes",!clean(prefs.notes))}/>}
+
+      {!more&&<>
+    <div className={s.field} style={{marginTop:16}}>
+      <div className={s.row}><label htmlFor="naming-notes">{intent==="refine"?"What worked and what should we change?":"Anything to include or avoid?"}</label>{fillButton("notes",!clean(prefs.notes))}</div>
+      <textarea id="naming-notes" data-testid="naming-notes" value={prefs.notes} maxLength={220} rows={3} disabled={busy}
+        placeholder={intent==="refine"?"I liked the short names. I’d love something warmer.":"I like short, warm names. Please avoid puns."}
+        onChange={e=>updatePreferences({...prefs,notes:e.target.value.replace(/[\r\n\t]+/g," ")})}/>
+    </div>
+      </>}
+      {fillNote&&<p role="status">{fillNote}</p>}
+      </>}
+      {sheet==="review"&&<>
+        <dl className={s.summary}>
+          <div><dt>Your brief</dt><dd>{[...terms,...details].map(([k])=>scope[k]).filter(Boolean).join(" · ")}</dd></div>
+          <div><dt>What we’re naming</dt><dd>{targets.find(([id])=>id===prefs.target)?.[1]}</dd></div>
+          <div><dt>Your preferences</dt><dd>{overview.preferences} · {freedomOptions.find(([id])=>id===prefs.freedom)?.[1]} · {scope.balance}{cultural&&scope.marksRequired?" · Tone marks required":""}</dd></div>
+          {scope.avoid&&<div><dt>Words to avoid</dt><dd>{scope.avoid}</dd></div>}
+          {prefs.notes&&<div><dt>Your note</dt><dd>{prefs.notes}</dd></div>}
+        </dl>
+        <details className={s.included}><summary>Review the {include.length} selected Brand DNA answers</summary>
+          {include.map(i=><p key={i}>{view.evidence[i]}</p>)}
+        </details>
       <div className={s.permission}>
-        <h2>Ready to research?</h2>
         <label className={s.tick}><input type="checkbox" data-testid="naming-approval" checked={approval} disabled={busy}
           onChange={e=>setApproval(e.target.checked)}/><span>I approve the selected Brand DNA, search terms and naming preferences for this round.{cultural&&" I confirm the language and spelling."}</span></label>
         <label className={s.tick}><input type="checkbox" data-testid="naming-consent" checked={consent} disabled={busy||!safeNotes}
@@ -488,11 +668,20 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
         <p className={s.little}>IMPRINT reserves up to $2.16 from its research budget for one run. Artwork shares the naming request. We won’t start a second run automatically.</p>
         {!complete&&<p className={s.little} role="status">{!hasBusiness?"Select a Business or Offer answer in Brand DNA.":
           !validLang?"Enter the language you want us to explore.":invalidTerm?"Use short public search terms without links, prices in symbols or private details.":
-          !validAvoid?"Separate up to 20 distinct words or phrases with commas.":!safeNotes?"Review your notes under Shape the direction.":"Complete the required fields above."}</p>}
+          !validAvoid?"Separate up to 20 distinct words or phrases with commas.":!safeNotes?"Review your notes under Words to avoid or include.":"Complete the required fields in What you told Ava."}</p>}
         <button className={s.pill+" "+s.primary} data-testid="naming-start" disabled={busy||!complete||!consent||!approval}
           onClick={submit}>{busy?"Opening research…":<>Research my names <Icon d={right}/></>}</button>
       </div>
-    </div>
+      </>}
+      {sheet&&sheet!=="review"&&<>
+        {sheet==="preferences"&&!validLang&&<p role="status">Enter the language you want to explore.</p>}
+        {sheet==="words"&&(!validAvoid||!safeNotes)&&<p role="status">Use up to 20 distinct phrases, separated by commas. Leave out links and private details.</p>}
+        {sheet==="facts"&&issue==="facts"&&<p role="status">Check all required fields. Use short public search terms without links or private details.</p>}
+        <div className={s.sheetDone}>
+          <button type="button" className={s.primary+" "+s.pill} onClick={()=>setSheet(null)}>Done <Icon d={tick}/></button>
+        </div>
+      </>}
+    </dialog>
   </section>;
 }
 
@@ -670,9 +859,12 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
     <ResearchTransfer research={researching} run={transferRun} paused={paused} step={view?.progress?.step}/>
     <nav className={s.nav} data-testid="naming-nav" aria-label="Naming">
       {ownHeader&&<div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>}
+      {ownHeader&&!readOnly&&<div className={s.trail}>
+        <span><Icon d={tick}/>Directions</span><i/><strong aria-current="step">Naming</strong><i/><span>Logo</span>
+      </div>}
       <button type="button" className={s.back} data-testid="naming-close" onClick={close}
         aria-label={readOnly?"Close review":"Back to Brand DNA"}>
-        <Icon d={left}/>{readOnly?"Close review":<span><span className={s.wideText}>Back to </span>Brand DNA</span>}
+        <Icon d={left}/>{readOnly?"Close review":"Back"}
       </button>
       {view&&Object.keys(view.rounds).length>0&&<button type="button" data-testid="naming-export"
         className={s.export} aria-label="Export review" onClick={()=>download(view,readOnly)}>
@@ -692,15 +884,16 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
       {!view?busy&&<p role="status" className={s.blank}>Opening your naming studio…</p>:
         complete?<section className={s.finished} data-testid="naming-complete">
           <div className={s.finish}>
-            <div className={s.seal}><CelebrationScene name={finalist.name}/></div>
+            <div className={s.seal}><NamePlate round={winner} index={pick.index}/></div>
             <div className={s.verdict}>
               <div className={s.success}><span><Icon d={tick}/></span> Congratulations!</div>
               <h1 tabIndex={-1} lang={winner.mode==="cultural"?"yo":undefined} dir="auto"
-                style={{"--name-scale":Math.min(19,155/Math.min(14,Math.max(1,nameLength)))+"cqi"} as CSSProperties}>{finalist.name}</h1>
+                style={{"--name-scale":Math.min(19,155/Math.min(14,Math.max(1,nameLength)))+"cqi"} as CSSProperties}>{finalist.name} it is.</h1>
               {finalist.say&&finalist.say.trim()!==finalist.name.trim()&&<div className={s.pronunciation}>
                 <span>Pronounced</span> <bdi>{finalist.say}</bdi>
               </div>}
               {summary&&<p>{summary}</p>}
+              {onLogo&&!readOnly&&<><h2>Up next, your logo</h2><p>Your chosen spelling and the story behind your name go with you.</p></>}
               {readOnly && adminLogoBriefHref && !token && !initial && !previewResult && !view.progress &&
                 winner.mode===pick.mode && winner.saved.includes(pick.index) && !winner.rejected?.includes(pick.index) &&
                 <p><a className={s.link} data-testid="naming-admin-logo-brief" href={adminLogoBriefHref} target="_blank" rel="noreferrer">Open logo brief <span aria-hidden="true">↗</span></a></p>}
@@ -765,17 +958,20 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
               </section>}
             </>:generation?<>
               {intent&&<button className={s.link} disabled={busy} onClick={()=>select(mode)}>← Back to names</button>}
-              <Start key={mode+"-"+view.revision+"-"+intent} mode={mode} intent={intent} view={view} send={load} busy={busy}
-                switchMode={firstBrief?select:undefined}/>
+              <Start key={(firstBrief?"first":mode)+"-"+view.revision+"-"+intent} mode={mode} intent={intent} view={view} send={load} busy={busy}
+                switchMode={firstBrief?setMode:undefined}/>
             </>:
                 <p className={s.blank}>{readOnly?"Names will appear here when the client completes a naming round.":"Naming is unavailable right now. Your interview is saved."}</p>}
           </>}
-      {!complete&&<div data-testid="naming-journey" className={s.foot+" "+s.little}>{initial?"Preview · Export your review before leaving.":readOnly?"Studio review · Read only":onLogo?"Discovery · Refined Brand DNA · Naming · Finalist · Logo · Typography · Colour · Identity review":"Discovery · Refined Brand DNA · Naming · Finalist · Logo, typography and colour · Coming soon"}</div>}
+      {!complete&&(readOnly||initial)&&<div data-testid="naming-journey" className={s.foot+" "+s.little}>{initial?"Preview · Export your review before leaving.":readOnly?"Studio review · Read only":onLogo?"Discovery · Refined Brand DNA · Naming · Finalist · Logo · Typography · Colour · Identity review":"Discovery · Refined Brand DNA · Naming · Finalist · Logo, typography and colour · Coming soon"}</div>}
     </div>}
     <dialog ref={dialog} className={s.dialog} aria-labelledby="naming-confirm-title" onClose={()=>setPending(null)}>
       {chosen&&<>
         <h2 id="naming-confirm-title">Choose {chosen.name}?</h2>
         <p>{quote(chosen.quote)}</p>
+        <dl className={s.summary}><div><dt>How to say it</dt><dd>{chosen.say}</dd></div>
+          <div><dt>The idea</dt><dd>{chosen.idea||chosen.meaning}</dd></div>
+        </dl>
         <div className={s.cluster}>
           <button className={s.pill+" "+s.primary} data-testid="naming-confirm" disabled={busy}
             onClick={()=>{if(active&&pending!==null) void load({action:"confirm",mode:active.mode,index:pending})}}>Confirm name <Icon d={right}/></button>

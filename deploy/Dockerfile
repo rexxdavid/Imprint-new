@@ -17,6 +17,7 @@ COPY --from=build --chown=node:node /app/deploy/next-runtime.config.mjs ./next.c
 COPY --from=build --chown=node:node /app/scripts ./scripts
 COPY --from=build --chown=node:node /app/migrations ./migrations
 COPY --from=build --chown=node:node /app/src/lib/database-config.mjs ./src/lib/database-config.mjs
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
 USER node
 EXPOSE 3000
 CMD ["npm","run","start","--","--hostname","0.0.0.0"]

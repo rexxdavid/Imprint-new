@@ -43,12 +43,20 @@ export function AvaWelcome({ resume, busy, notice, onStart, sample, contact, res
     </div>
     <div className={styles.layout}>
       <div className={styles.presence} data-state="idle">
-        <div className={styles.orbit}><AvaSphere phase="idle" level={level} /></div>
+        <div className={styles.arrival+" "+styles.arriving} aria-hidden="true">
+          <div className={styles.deskshadow}/>
+          <div className={styles.folio}><div className={styles.lip}/><div className={styles.cover}><strong>i.</strong><i/></div></div>
+          <div className={styles.voiceObject}><div className={styles.orbit}><AvaSphere phase="idle" level={level} /></div></div>
+          <div className={styles.ticket}><div className={styles.clipper}/><strong>imprint.</strong></div>
+          <div className={styles.record}>{[8,13,34,15,23,40,65,47,22,32,57,30,18,28,12,8].map((height,i)=>
+            <span key={i} style={{height:height+"%",animationDelay:(i*.08)+"s"}}/>)}</div>
+        </div>
       </div>
       <section className={styles.welcome} aria-labelledby="ava-title">
-        <h1 id="ava-title">{resume ? "Welcome back." : "Tell me about your brand."}</h1>
+        <h1 id="ava-title">{resume ? "Welcome back." : "Hi, I’m Ava."}</h1>
+        {!resume && <p className={styles.avaRole}>Your AI brand strategist</p>}
         <p>{resume ? "Pick up where you left off with Ava. If you’ve finished, you can review your transcript and fill in any remaining details." :
-          "I’m Ava, your AI brand strategist. We’ll talk through your idea and shape a first draft of your Brand DNA."}</p>
+          "One sentence is enough to start. You can bring a name, a logo or just an idea. I’ll help you tell its story."}</p>
         <form className={styles.contactForm} method="post" onSubmit={event => { event.preventDefault(); if (!busy) onStart(); }}>
           {!resume && <>
             <div className={styles.contactFields}>
@@ -232,7 +240,7 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
       </div>}
     </section>
   );
-  const questions=session.topUp?.slice(0,5);
+  const questions=session.topUp?.slice(0,7);
   if (!questions?.length) return null;
   if (draft.status==="skipped") return (
     <section className={styles.nameCheck}>
@@ -550,7 +558,7 @@ function Consent({ session, voice, disabled, save, close }: {
       {initial && !session.voiceCheck && (
         <button className={styles.prepareLink} data-testid="ava-prepare"
           disabled={disabled || !semantic} onClick={() => submit(false, true)}>
-          Add brand materials first <span aria-hidden="true">↗</span>
+          Add a name, logo or files first <span aria-hidden="true">↗</span>
         </button>
       )}
     </section>
@@ -1010,7 +1018,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
         saveExtra={answers=>void sync({action:"topup",answers},session.revision)}
         waiting={waiting} save={values => void sync({action:"spellings", values},session.revision)}
         onOpenLogo={()=>setLogo(true)} onOpenNaming={()=>setNaming(true)} /> :
-      <div className={styles.layout}>
+      <div className={styles.layout} data-files={editing||preparing?"yes":"no"}>
         <div className={styles.presence} data-state={phase}>
           <div className={styles.orbit}><AvaSphere phase={phase} level={level} /></div>
           <div className={styles.identity}>

@@ -5,6 +5,7 @@ import type {CaseRecord} from "./logo-case";
 // A local comparison for the sketchbook. The original drawing, protected
 // colours and production approvals are deliberately outside this model.
 export type PaletteStudy={
+  custom?:CustomColours;
   id:string; title:string; rationale:string; contrast:number;
   roles:{role:string;name:string;hex:string;proportion:number}[];
 };
@@ -214,4 +215,59 @@ export function paletteStudies(record:CaseRecord):PaletteStudy[]{
     return {id:mode+"-"+swatches.join("").replace(/#/g,""),title,
       rationale,roles,contrast:exactContrast(canvas,letter)};
   }).filter(p=>p.contrast>=4.501&&(!exact||p.roles.some(r=>r.hex===exact)));
+}
+
+// A customer can set just the logo colour. Automatic partners may change, but
+// no chosen pigment is silently lightened, darkened or replaced to reach AA.
+export type CustomColours={base:string; primary:string; secondary:string; accent:string};
+type CustomResult={palette:PaletteStudy;error?:never;field?:never}|
+  {palette?:never;error:string;field:"primary"|"secondary"|"accent"};
+
+export function customPalette(record:CaseRecord, input:CustomColours):CustomResult {
+  // Use a current suggestion, never a client-supplied/stale set of roles.
+  const suggested=paletteStudies(record).find(p=>p.id===input.base);
+  if(!suggested)return {field:"primary",error:"Return to your current colour suggestions first."};
+  function hex(v:string) {
+    const digits=v.trim().replace(/^#/,"");
+    if(!/^(?:[a-f0-9]{3}|[a-f0-9]{6})$/i.test(digits))return "";
+    return "#"+(digits.length===3?digits.split("").map(c=>c+c).join(""):digits);
+  }
+  const ink=hex(input.primary),paper=hex(input.secondary),detail=hex(input.accent);
+  const error="Enter a three or six digit hex code, like #2E1F14.";
+  if(!ink)return {field:"primary",error};
+  if(input.secondary.trim()&&!paper)return {field:"secondary",error};
+  if(input.accent.trim()&&!detail)return {field:"accent",error};
+  const distinct=(a:string,b:string)=>a.toUpperCase()!==b.toUpperCase();
+  if(detail&&(!distinct(ink,detail)||!distinct(paper,detail)))
+    return {field:"accent",error:"Choose a different accent or leave it blank."};
+  const readable=(a:string,b:string)=>exactContrast(a,b)>=4.501;
+  if(paper&&!readable(ink,paper))
+    return {field:"secondary",error:"Try a lighter or darker secondary colour, or leave it blank for a readable pairing."};
+
+  const {brief,choice}=record;
+  const {forbidden}=preferences([...(record.source?.styleEvidence?.colourSignals??[]),
+    choice&&record.book[choice.index]?.[choice.version]?.feedback||"",brief.personality,brief.research],brief.avoid);
+  const suggestedHex=suggested.roles.map(r=>r.hex);
+  // Try the suggested paper first. Scan neutrals for difficult midtones.
+  const dark=exactContrast(ink,"#000000")>=exactContrast(ink,"#FFFFFF");
+  const neutrals=Array.from({length:256},(_,i)=>"#"+(dark?i:255-i).toString(16).padStart(2,"0").repeat(3).toUpperCase());
+  const canvas=(paper?[paper]:[...suggestedHex,...neutrals]).find(c=>
+    (paper||!forbidden.has(c.toLowerCase())) && readable(c,ink) &&
+    (!detail||distinct(c,detail)&&(readable(detail,c)||readable(detail,ink))));
+  if(!canvas)return detail?{field:"accent",error:"Try an accent with more contrast or leave it blank."}:
+    {field:"secondary",error:"Enter a contrasting secondary colour to match your brief."};
+  const accent=detail||[...suggestedHex.slice(2),...suggestedHex.slice(0,2),...neutrals.slice().reverse()].find(c=>
+    !forbidden.has(c.toLowerCase())&&distinct(c,canvas)&&distinct(c,ink)&&(readable(c,canvas)||readable(c,ink)));
+  const roles=[
+    {role:"canvas",name:"Secondary",hex:canvas,proportion:accent?65:75},
+    {role:"ink",name:"Primary",hex:ink,proportion:25},
+    ...(accent?[{role:"accent",name:"Accent",hex:accent,proportion:10}]:[]),
+  ];
+  return {palette:{
+    id:"custom-"+[input.base,ink,paper||"auto",detail||"auto",canvas,accent].join("-").toLowerCase(),
+    custom:{base:input.base,primary:ink,secondary:paper,accent:detail},
+    title:"Your colours",roles,contrast:exactContrast(canvas,ink),
+    rationale:"Your primary colour leads on the logo. The secondary colour is the background."+
+      (accent?" Use the accent for small details.":""),
+  }};
 }

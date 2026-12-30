@@ -1017,13 +1017,13 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
     const question=options.find(q=>!prior.some(t=>exampleClaim(t.question,q))) ?? options[0];
     selected.push({field,question});
     areas.add(area);
-    if (selected.length===5) break;
+    if (selected.length===7) break;
   }
   return selected;
 }
 
 export function validateTopUp(memory:AvaMemory, answers:unknown): AvaMemory["topUp"] | undefined {
-  if (!Array.isArray(answers) || !answers.length || answers.length>5) return;
+  if (!Array.isArray(answers) || !answers.length || answers.length>7) return;
   const questions=new Map(topUpQuestions(memory).map(q=>[q.field,q.question]));
   const saved:NonNullable<AvaMemory["topUp"]>=[];
   for (const entry of answers) {

@@ -649,14 +649,17 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     const openingVeil = page.locator('.imprint-intro-veil');
     await openingVeil.waitFor({ state: 'visible' });
-    check('The first visit shows the original 48 bubbles while Start stays inert',
-      await openingVeil.locator('.intro-bubbles i').count() === 48 &&
-      await ui('start').evaluate(el => !!el.closest('[inert]')) && await noCapture());
+    const enter = page.getByTestId('intro-start');
+    check('The first visit shows Ava and the fingerprint while Start stays inert',
+      await openingVeil.locator('.imOrbit canvas').isVisible() &&
+      await openingVeil.locator('.finger .trace').count() === 9 &&
+      await enter.evaluate(el => !!el.closest('[inert]')) && !await ui('start').count() && await noCapture());
     await page.locator('[data-intro-phase="dissolving"]').waitFor();
     await page.locator('[data-intro-phase="ready"]').waitFor();
-    check('The original intro dissolves without starting an interview or using audio',
+    check('The wordmark docks without starting an interview or using audio',
       !await openingVeil.count() && !await ui('consultation').count() && await noCapture() &&
-      !await ui('start').evaluate(el => !!el.closest('[inert]')) && !report.apiStatuses.length);
+      !await enter.evaluate(el => !!el.closest('[inert]')) && !report.apiStatuses.length);
+    await enter.click();
     await ui('start').waitFor();
     check('Welcome sets a five-minute target',
       /About 5 minutes/i.test(await ui('time-hint').innerText()));
@@ -1072,6 +1075,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       'microphone ' + randomUUID(), 'microphone resume once ' + randomUUID(), 'microphone stream ' + randomUUID(), 'Ferry Corner');
     await page.goto(handsURL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: /Skip introduction/ }).click();
+    await page.getByTestId('intro-start').click();
     check('Skipping the opening leaves one visible Start action and no microphone request',
       await ui('start').isVisible() && !await page.locator('.imprint-intro-veil').count() && await noCapture());
     await click('start');
@@ -1717,8 +1721,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       field:el.dataset.field, limit:el.maxLength, required:el.required, value:el.value,
       question:el.labels[0].querySelector('span').textContent, example:el.labels[0].querySelector('small')?.textContent,
     })));
-    check('An early finish offers at most five distinct, unanswered topics with examples and no required fields',
-      final.memory.done && gaps.length>0 && gaps.length<=5 && gaps.length===inputs.length &&
+    check('An early finish offers at most seven distinct, unanswered topics with examples and no required fields',
+      final.memory.done && gaps.length>0 && gaps.length<=7 && gaps.length===inputs.length &&
       new Set(gaps.map(g=>g.field)).size===gaps.length && await ui('save-topup').isDisabled() &&
       gaps.every(({field,question},i)=>{
         const control=inputs[i];

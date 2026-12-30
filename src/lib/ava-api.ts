@@ -430,7 +430,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       if (body.action === "materials") {
         return json({ state: await saveMaterials(token, visitor, body.revision, body.context) });
       }
-      if (bytes.length > 8192) return bad("too_large",413);
+      if (bytes.length > 8192 && body.action!=="topup") return bad("too_large",413);
       if (body.action==="topup" || body.action==="spellings" || body.action==="mode" || body.action==="consent" || body.action==="begin") {
         return json({state:await preferences(token,body)});
       }

@@ -3,3 +3,5 @@
 .nextStage p:first-child{color:var(--muted)}
 .nextStage h2{margin:4px 0 8px;font-size:clamp(24px,2.2vw,32px)}
 .nextStage p:last-child{font-size:16px}
+
+.motionFrame{height:calc(100dvh - var(--imprint-nav-height,68px));container-type:size;overflow:auto}

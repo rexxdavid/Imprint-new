@@ -1,0 +1,150 @@
+import {createHash,randomUUID} from "node:crypto";
+import {sql, transaction} from "../db";
+import {assertSameOrigin,clientToken,json,sha256} from "../http";
+import {approvedClientRuntime,approvedQaRuntime} from "../ava-runtime";
+import {identitySystemEnabled} from "../identity-engine/flag";
+import {createIdentityStore} from "../identity-engine/store";
+import {approvedProject,projectScreen,visibleAsset,type Project,type Run,type RunData} from "./project";
+import {processing,readChoice,type Choice} from "./contract";
+import {advanceStudio,type Asset} from "./studio-flow";
+import {produce,type JobIO} from "./jobs";
+import type {DirectorConfig} from "./studio-director";
+
+type Schedule=(work:()=>Promise<void>)=>void;
+type Context={project:Project;run:Run};
+const hash=(b:Uint8Array)=>createHash("sha256").update(b).digest("hex");
+const pair=(p:Project)=>[p.lock.sessionId,p.lock.identityDigest];
+const where="session_id=$1 and identity_digest=$2";
+const lease="now()+interval '8 minutes'";
+function config():DirectorConfig|null {
+  const env=process.env;
+  if(!identitySystemEnabled()||env.IMPRINT_STUDIO_ENABLED!=="1"||
+     !(approvedClientRuntime()||approvedQaRuntime())||!env.IMPRINT_STUDIO_OPENAI_KEY||
+     !env.IMPRINT_STUDIO_TEXT_MODEL||!env.IMPRINT_STUDIO_IMAGE_MODEL)return null;
+  return {enabled:true,apiKey:env.IMPRINT_STUDIO_OPENAI_KEY,textModel:env.IMPRINT_STUDIO_TEXT_MODEL,
+    imageModel:env.IMPRINT_STUDIO_IMAGE_MODEL,quality:"high"};
+}
+class Denied extends Error{constructor(readonly status:number){super("unavailable");}}
+async function resolve(tokenHash:string):Promise<Context>{
+  const [owner]=await sql<{id:string}>("select id from sessions where resume_token_hash=$1 and semantic_consent is true for update",[tokenHash]);
+  if(!owner)throw new Denied(401);
+  const state=await createIdentityStore(owner.id,{sql,transaction}).readState(true);
+  let project:Project;
+  try{project=approvedProject(state,owner.id);}catch{throw new Denied(409);}
+  const [run]=await sql<Run>("select payload,revision,proof_digest,worker_id,stopped,public_topic,"+
+    " (worker_id is not null and lease_until<now()) as expired from imprint_studio_runs where "+where+
+    " and expires_at>now() for update",pair(project));
+  if(!run)throw new Denied(404);
+  return {project,run};
+}
+async function readBytes(p:Project,digest:string){
+  const [row]=await sql<{body:Uint8Array}>("select body from imprint_studio_blobs where "+where+" and digest=$3",[...pair(p),digest]);
+  if(!row||hash(row.body)!==digest)throw new Denied(409);
+  return row.body;
+}
+function assertJob(old:Context,current:Context){
+  if(!config()||old.project.lock.identityDigest!==current.project.lock.identityDigest||
+     old.project.lock.sessionId!==current.project.lock.sessionId||
+     old.run.public_topic!==current.run.public_topic||current.run.expired||!old.run.worker_id||
+     old.run.worker_id!==current.run.worker_id||old.run.revision!==current.run.revision)
+    throw new Denied(409);
+}
+function jobStore(ctx:Context,tokenHash:string):JobIO{
+  const {project:p,run:r}=ctx;
+  return {
+    read:(asset:Asset)=>readBytes(p,asset.digest),
+    async save(kind,bytes){
+      const digest=hash(bytes);
+      await transaction(async()=>{
+        assertJob(ctx,await resolve(tokenHash));
+        await sql("insert into imprint_studio_blobs(session_id,identity_digest,digest,kind,body) values($1,$2,$3,$4,$5) on conflict do nothing",
+          [...pair(p),digest,kind,Buffer.from(bytes)]);
+      });
+      return {id:digest,digest};
+    },
+    async reserve(operation){
+      return transaction(async()=>{
+        assertJob(ctx,await resolve(tokenHash));
+        const rows=await sql("update imprint_studio_runs set remaining_calls=remaining_calls-1,lease_until="+lease+
+          " where "+where+" and remaining_calls>0 and not stopped returning revision",pair(p));
+        if(!rows.length)return false;
+        // Unique per attempt. A failed or ambiguous provider call still consumes its grant.
+        await sql("insert into imprint_studio_dispatch(session_id,identity_digest,revision,operation) values($1,$2,$3,$4)",
+          [...pair(p),r.revision,operation]);
+        return true;
+      });
+    }
+  };
+}
+async function persist(ctx:Context,data:RunData,worker:string|null):Promise<Context>{
+  const {project,run}=ctx;
+  const result=await sql("update imprint_studio_runs set payload=$3::jsonb,worker_id=$4,revision=revision+1,stopped=false,"+
+    "lease_until=case when $4::text is null then null else "+lease+" end where "+where+" and revision=$5 returning revision",
+    [...pair(project),JSON.stringify(data),worker,run.revision]);
+  if(!result.length)throw new Denied(409);
+  return {project,run:{...run,payload:data,worker_id:worker,revision:run.revision+1,expired:false,stopped:false}};
+}
+async function perform(initial:Context,tokenHash:string,cfg:DirectorConfig){
+  let ctx=initial;
+  try{
+    while(ctx.run.worker_id){
+      const result=await produce(ctx.project,ctx.run.payload,ctx.run.public_topic,cfg,jobStore(ctx,tokenHash));
+      ctx=await transaction(async()=>{
+        assertJob(ctx,await resolve(tokenHash));
+        return persist(ctx,result,result.state&&processing(result.state.stage)?ctx.run.worker_id:null);
+      });
+    }
+  }catch{
+    await sql("update imprint_studio_runs set stopped=true,worker_id=null,lease_until=null,revision=revision+1 "+
+      "where "+where+" and worker_id=$3 and revision=$4",[...pair(ctx.project),ctx.run.worker_id,ctx.run.revision]);
+  }
+}
+function apply(ctx:Context,event:Choice):RunData{
+  const {run,project}=ctx,data=run.payload;
+  if(event.type==="retry"&&(run.expired||run.stopped))return data;
+  if(run.worker_id||run.stopped)throw new Denied(409);
+  if(!data.state && event.type==="start")return data;
+  if(!data.state||event.type==="start")throw new Denied(409);
+  try{return {...data,state:advanceStudio(data.state,project.lock,data.state.revision,event)};}
+  catch{throw new Denied(409);}
+}
+export async function handleStudio(request:Request,schedule:Schedule){
+  const cfg=config();
+  if(!cfg)return json({error:"not_available"},404);
+  try{
+    const token=clientToken(request);
+    if(!token)return json({error:"sign_in_required"},401);
+    const owner=sha256(token);
+    if(request.method==="GET"){
+      return await transaction(async()=>{
+        const {project,run}=await resolve(owner);
+        const view=projectScreen(project,run);
+        const id=new URL(request.url).searchParams.get("asset");
+        if(id===null)return json(view);
+        const info=visibleAsset(view,id);
+        if(!info)throw new Denied(404);
+        const bytes=await readBytes(project,id);
+        return new Response(new Uint8Array(bytes),{headers:{"content-type":info.mime,
+          "cache-control":"private, no-store","x-content-type-options":"nosniff",
+          "content-disposition":(info.mime.startsWith("image/")?"inline":"attachment")+'; filename="'+info.name+'"'}});
+      });
+    }
+    const error=assertSameOrigin(request);
+    if(error)return error;
+    if(request.method!=="POST"||!request.headers.get("content-type")?.startsWith("application/json")||
+       !(Number(request.headers.get("content-length"))>0&&Number(request.headers.get("content-length"))<=16384))
+      throw new Denied(400);
+    const input=readChoice(await request.json().catch(()=>null));
+    if(!input)throw new Denied(400);
+    const ctx=await transaction(async()=>{
+      const current=await resolve(owner);
+      if(current.run.revision!==input.revision||current.project.lock.identityDigest!==input.version)
+        throw new Denied(409);
+      return persist(current,apply(current,input.event),randomUUID());
+    });
+    schedule(()=>perform(ctx,owner,cfg));
+    return json(projectScreen(ctx.project,ctx.run),202);
+  }catch(error){
+    return json({error:"studio_unavailable"},error instanceof Denied?error.status:503);
+  }
+}

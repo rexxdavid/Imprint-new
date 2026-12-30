@@ -3,7 +3,8 @@
 import {useEffect,useRef,useState} from "react";
 import {ImprintResearchStage} from "../naming/ImprintResearchMotion";
 import {sameChoice,type CaseRecord} from "../../src/lib/identity-engine/logo-case";
-import {paletteStudies,type PaletteStudy} from "../../src/lib/identity-engine/palette-study";
+import {LogoColourArt} from "./LogoColourArt";
+import {customPalette,paletteStudies,type PaletteStudy,type CustomColours} from "../../src/lib/identity-engine/palette-study";
 import {wcagForPair} from "../../src/lib/identity-engine/colour-math";
 import {ColourKey,IdentitySpecimen} from "./IdentitySpecimen";
 import {NextArrow} from "./LogoIntroduction";
@@ -21,12 +22,69 @@ function Strip({palette}:{palette:PaletteStudy}){
   </span>;
 }
 
+function ColourEditor({record,base,value,busy,apply,close}:{
+  record:CaseRecord; base:PaletteStudy; value?:CustomColours; busy:boolean;
+  apply:(palette:PaletteStudy)=>void; close:()=>void;
+}){
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [draft,setDraft]=useState<CustomColours>(()=>value??{
+    base:base.id, primary:base.roles[1].hex, secondary:"", accent:""
+  });
+  const [expanded,setExpanded]=useState(!!draft.secondary||!!draft.accent);
+  const result=customPalette(record,draft);
+  const [paper,ink,accent]=(result.palette??base).roles;
+  useEffect(()=>{
+    const sheet=dialog.current!;
+    sheet.showModal();
+    return ()=>sheet.close();
+  },[]);
+  function row(key:"primary"|"secondary"|"accent",label:string,colour:string){
+    const change=(v:string)=>setDraft(d=>({...d,[key]:v}));
+    return <div className={s.row}>
+      <label htmlFor={"custom-"+key}>{label}</label>
+      <input type="color" aria-label={"Pick "+key+" colour"} value={colour}
+        onChange={e=>change(e.currentTarget.value)}/>
+      <input type="text" id={"custom-"+key} aria-label={label+" hex code"}
+        autoComplete="off" autoCapitalize="characters" spellCheck={false}
+        value={draft[key]} placeholder={key==="primary"?colour:"Auto"} maxLength={7}
+        onChange={e=>change(e.currentTarget.value)} onFocus={e=>e.currentTarget.select()}
+        aria-invalid={result.field===key} aria-describedby="custom-error"/>
+    </div>;
+  }
+  return <dialog ref={dialog} className={s.sheet} aria-labelledby="custom-title"
+    onCancel={e=>{e.preventDefault();close();}}>
+    <form onSubmit={e=>{e.preventDefault();if(result.palette&&!busy)apply(result.palette);}}>
+      <h2 id="custom-title">Your colours</h2>
+      <p>Pick a primary colour or enter its hex code. IMPRINT can choose the rest.</p>
+      <div className={s.logo} style={{background:paper.hex,color:ink.hex,borderBottomColor:accent?.hex??ink.hex}}>
+        <LogoColourArt record={record} choice={record.choice!} ink={ink.hex}/>
+      </div>
+      {row("primary","Primary",ink.hex)}
+      <button type="button" className={s.more} aria-controls="custom-support" aria-expanded={expanded}
+        onClick={()=>setExpanded(v=>!v)}>Secondary &amp; accent <small>Optional</small>
+        <span aria-hidden="true">{expanded?"−":"+"}</span></button>
+      <div id="custom-support" hidden={!expanded}>
+        {row("secondary","Secondary",paper.hex)}
+        {row("accent","Accent",accent?.hex??ink.hex)}
+        <p>Leave either code blank for IMPRINT to choose it.</p>
+      </div>
+      <p role="status" id="custom-error">{result.error??
+        "Primary on secondary "+result.palette.contrast.toFixed(1)+":1 contrast"}</p>
+      <div className={s.actions}>
+        <button type="button" onClick={close} className={s.cancel}>Cancel</button>
+        <button type="submit" disabled={busy||!result.palette} className={ui.next}>Apply colours</button>
+      </div>
+    </form>
+  </dialog>;
+}
+
 export default function ClientPalette({record,onSelect,saving,failure,onContinue,onReady,line}:Props){
   const {brief,choice,typography:type,palette}=record;
   const saved=palette&&sameChoice(choice,palette.logo)&&palette.typeAt===type?.at?palette:undefined;
   const [options,setOptions]=useState<PaletteStudy[]|null>(()=>saved?paletteStudies(record):null);
   const [ready,setReady]=useState(false);
   const [fontError,setFontError]=useState(false);
+  const [editing,setEditing]=useState(false);
   const [preview,setPreview]=useState<string>();
   const heading=useRef<HTMLHeadingElement>(null);
   const proof=useRef<HTMLDivElement>(null);
@@ -55,7 +113,7 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
   },[record.id,choice?.index,choice?.version,type?.at]);
   useEffect(()=>{if(options)heading.current?.focus({preventScroll:true});},[options]);
 
-  const canAdvance=!!saved&&!!options&&(!preview||preview===saved.id);
+  const canAdvance=!editing&&!saving&&!failure&&!!saved&&!!options&&(!preview||preview===saved.id);
   useEffect(()=>{onReady(canAdvance);},[canAdvance,onReady]);
   if(!type||!choice||!sameChoice(type.logo,choice)||!record.book[choice.index]?.[choice.version]||(!saved&&options?.length===0))
     return <p className={ui.stage} role="status">Return to your logo and type pairing to review colours.</p>;
@@ -65,10 +123,12 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
       "Comparing your design references, selected sketch and type pairing with your colour preferences."}/>;
 
   // Keep archived swatches and their original explanations even if suggestions evolve.
-  const choices=saved&&!options.some(p=>p.id===saved.id)?[saved,...options.slice(0,2)]:
+  const choices=saved&&!saved.custom&&!options.some(p=>p.id===saved.id)?[saved,...options.slice(0,2)]:
     options.map(p=>saved&&p.id===saved.id?saved:p);
   const sample=choices.find(p=>p.id===preview)??saved??choices[0];
   const applied=sample.id===saved?.id;
+  const custom=saved?.custom&&options.some(p=>p.id===saved.custom?.base)?saved.custom:undefined;
+  const base=options.find(p=>p.id===(sample.custom?.base??sample.id))??options[0];
   return <section data-testid="client-palette" className={ui.stage}>
     <div className={ui.split}>
       <div className={ui.proof} ref={proof} tabIndex={-1}>
@@ -91,6 +151,16 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
             </button>;
           })}
         </div>
+        {base&&<button type="button" className={s.more} data-testid="custom-colours" aria-haspopup="dialog"
+          onClick={()=>setEditing(true)} disabled={saving||!!failure}>
+          {custom?"Edit my colours":"Use my own colours"} <NextArrow/>
+        </button>}
+        {editing&&base&&<ColourEditor record={record} base={base} value={custom} busy={saving||!!failure}
+          close={()=>setEditing(false)} apply={p=>{
+            setEditing(false);
+            setPreview(undefined);
+            if(p.id!==saved?.id)onSelect(p);
+          }}/>}
         <div role="status" className={ui.status}>
           {failure?<p role="alert">Couldn’t save this palette. {failure}</p>:saving?"Saving your palette…":
             applied?<span data-testid="palette-selected">{sample.title} saved in this browser.</span>:

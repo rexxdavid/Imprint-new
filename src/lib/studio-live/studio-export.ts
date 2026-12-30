@@ -1,0 +1,325 @@
+// Server-only. The worker supplies the approved revision and reads its immutable
+// assets. This module never fetches, redraws or composites a logo onto a scene.
+import sharp, { type OverlayOptions } from "sharp";
+import { caseZip } from "../identity-engine/logo-case-zip";
+
+type Bytes = Uint8Array;
+type Image = { image: Bytes };
+export type StudioExportInput = {
+  name: string;
+  story: string;
+  core: string;
+  logo: Bytes;
+  svg: string;
+  colours: readonly {name:string; hex:string; role:string}[];
+  fonts: readonly {family:string; role:string}[];
+  board: Image & {title:string; story:string};
+  applications: readonly (Image & {title:string; purpose:string})[];
+  media: readonly (Image & {purpose:string})[];
+};
+
+const W=1800,H=1200;
+const compact=(s:string)=>s.replace(/\s+/gu," ").trim();
+const number=(i:number)=>String(i).padStart(2,"0");
+const escape=(s:string)=>compact(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+const raster=(b:Bytes)=>sharp(b,{limitInputPixels:16_777_216,failOn:"warning"});
+const buffer=(b:Bytes)=>Buffer.from(b.buffer,b.byteOffset,b.byteLength);
+
+function check(ok:unknown,code="invalid_studio_export"):asserts ok {
+  if(!ok)throw new Error(code);
+}
+
+// One canonical, binary-safe PDF representation. Each page embeds its actual
+// downloadable JPEG as the sole XObject. Content and xref lengths are bytes.
+function documentParts(pages:readonly Bytes[]):Buffer[] {
+  const chunks:Buffer[]=[],refs:number[]=[];
+  let offset=0;
+  const add=(data:string|Bytes)=>{
+    const bytes=typeof data==="string"?Buffer.from(data,"latin1"):buffer(data);
+    chunks.push(bytes);
+    offset+=bytes.length;
+  };
+  const object=(body:string,data?:Bytes)=>{
+    refs.push(offset);
+    add(refs.length+" 0 obj\n"+body);
+    if(data){add("\nstream\n");add(data);add("\nendstream");}
+    add("\nendobj\n");
+  };
+  add("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n");
+  object("<< /Type /Catalog /Pages 2 0 R >>");
+  const kids=pages.map((_,i)=>(3+i*3)+" 0 R").join(" ");
+  object("<< /Type /Pages /Count "+pages.length+" /Kids ["+kids+"] >>");
+  const paint=Buffer.from("q\n864 0 0 576 0 0 cm\n/PageImage Do\nQ\n");
+  for(const jpg of pages){
+    const id=refs.length+1;
+    object("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 864 576] /Resources << /XObject << /PageImage "+
+      (id+1)+" 0 R >> >> /Contents "+(id+2)+" 0 R >>");
+    object("<< /Type /XObject /Subtype /Image /Width "+W+" /Height "+H+
+      " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length "+jpg.byteLength+" >>",jpg);
+    object("<< /Length "+paint.byteLength+" >>",paint);
+  }
+  const start=offset;
+  add("xref\n0 "+(refs.length+1)+"\n0000000000 65535 f \n");
+  for(const pos of refs)add(String(pos).padStart(10,"0")+" 00000 n \n");
+  add("trailer\n<< /Size "+(refs.length+1)+" /Root 1 0 R >>\nstartxref\n"+start+"\n%%EOF\n");
+  return chunks;
+}
+
+/** Structural verification for our own export format, not human visual approval. */
+export async function checkStudioExport(bytes:Bytes,pages:readonly Bytes[]):Promise<boolean>{
+  try{
+    if(!pages.length||!bytes.length)return false;
+    const pdf=buffer(bytes);
+    let offset=0;
+    // Compare the entire saved document, including page order, image lengths,
+    // paint commands, xref offsets, trailer and EOF. A truncated save fails.
+    for(const part of documentParts(pages)){
+      if(!pdf.subarray(offset,offset+part.length).equals(part))return false;
+      offset+=part.length;
+    }
+    if(offset!==pdf.length)return false;
+    for(const jpeg of pages){
+      if(jpeg[0]!==255||jpeg[1]!==216||jpeg.at(-2)!==255||jpeg.at(-1)!==217)return false;
+      const img=raster(jpeg);
+      const meta=await img.metadata();
+      if(meta.format!=="jpeg"||meta.width!==W||meta.height!==H||meta.channels!==3||meta.space!=="srgb")return false;
+      if((await img.raw().toBuffer()).length!==W*H*3)return false;
+    }
+    return true;
+  }catch{return false;}
+}
+
+function light(hex:string){
+  const v=[1,3,5].map(i=>{
+    const x=parseInt(hex.slice(i,i+2),16)/255;
+    return x<.04045?x/12.92:((x+.055)/1.055)**2.4;
+  });
+  return v[0]*.2126+v[1]*.7152+v[2]*.0722;
+}
+const on=(c:string)=>light(c)>.179?"#000000":"#ffffff";
+
+// The original mark may be a light-on-dark variant. Pick a readable ground
+// from the existing palette without altering a single pixel of the artwork.
+async function logoGround(logo:Bytes,ink:string,paper:string) {
+  const data=await raster(logo).resize(100,100,{fit:"inside"}).toColourspace("srgb").ensureAlpha().raw().toBuffer();
+  let weight=0,total=0;
+  for(let i=0;i<data.length;i+=4){
+    const opacity=data[i+3]/255;
+    weight+=opacity;
+    total+=opacity*light("#"+data.subarray(i,i+3).toString("hex"));
+  }
+  check(weight>0,"studio_invisible_master");
+  const mean=total/weight;
+  const contrast=(x:number)=>(Math.max(x,mean)+.05)/(Math.min(x,mean)+.05);
+  return contrast(light(paper))>=contrast(light(ink))?paper:ink;
+}
+
+class Spread {
+  layers:OverlayOptions[]=[];
+  constructor(readonly background:string){}
+  block(colour:string,left:number,top:number,width:number,height:number){
+    this.layers.push({input:{create:{width,height,channels:3,background:colour}},left,top});
+  }
+  async image(bytes:Bytes,left:number,top:number,width:number,height:number){
+    // Preserve the entire approved image, including signage close to an edge.
+    const {data,info}=await raster(bytes).rotate().resize({width,height,fit:"inside"}).png().toBuffer({resolveWithObject:true});
+    this.layers.push({input:data,left:left+Math.floor((width-info.width)/2),top:top+Math.floor((height-info.height)/2)});
+  }
+  async text(s:string,left:number,top:number,width:number,height:number,size:number,colour=on(this.background),bold=false){
+    const label=escape(s);
+    check(label && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(label),"studio_export_copy");
+    // Only the editorial captions are typeset here. The approved artwork and
+    // specimens supply the identity. Never label a fallback font as a specimen.
+    const markup='<span foreground="'+colour+'">'+label+'</span>';
+    for(let pixels=size;pixels>=19;pixels-=Math.max(1,Math.floor(pixels/12))){
+      const {data,info}=await sharp({text:{text:markup,font:(bold?"Sans Bold ":"Sans ")+pixels,
+        width,wrap:"word-char",spacing:Math.floor(pixels*.12),rgba:true}})
+        .png().toBuffer({resolveWithObject:true});
+      if(info.width<=width&&info.height<=height){
+        this.layers.push({input:data,left,top});
+        return;
+      }
+    }
+    throw new Error("studio_export_copy_does_not_fit");
+  }
+  async jpeg(){
+    return sharp({create:{width:W,height:H,channels:3,background:this.background}})
+      .composite(this.layers).removeAlpha().toColourspace("srgb")
+      .jpeg({quality:94,chromaSubsampling:"4:4:4"}).toBuffer();
+  }
+}
+
+// Break long narratives at a sentence or word boundary instead of hiding copy.
+function passages(value:string){
+  let remaining=compact(value);
+  const result:string[]=[];
+  while(remaining.length>720){
+    const end=remaining.slice(0,720);
+    const stop=Math.max(end.lastIndexOf(". "),end.lastIndexOf("? "),end.lastIndexOf("! "));
+    let cut=stop>340?stop+1:end.lastIndexOf(" ");
+    if(cut<1)cut=720;
+    if(/[\ud800-\udbff]/.test(remaining[cut-1]))cut--;
+    result.push(remaining.slice(0,cut));
+    remaining=remaining.slice(cut).trim();
+  }
+  if(remaining)result.push(remaining);
+  return result;
+}
+
+async function checked(pages:Bytes[]){
+  const pdf=Buffer.concat(documentParts(pages));
+  check(await checkStudioExport(pdf,pages),"studio_pdf_failed_verification");
+  return pdf;
+}
+
+export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:Bytes;guide:Bytes;kit:Bytes;pages:Bytes[]}> {
+  const {name,story,core,logo,svg,colours,fonts,board,applications,media}=input;
+  const valid=(v:string,n:number)=>typeof v==="string"&&!!compact(v)&&v.length<=n;
+  check(valid(name,150)&&valid(story,5000)&&valid(core,1400)&&valid(board.title,100)&&valid(board.story,500));
+  check(applications.length===3&&applications.every(a=>valid(a.title,100)&&valid(a.purpose,500)));
+  check(media.every(a=>valid(a.purpose,500))&&colours.length&&fonts.length);
+  check(colours.every(c=>/^#[\da-f]{6}$/i.test(c.hex)&&valid(c.name,150)&&valid(c.role,150)));
+  check(fonts.every(f=>valid(f.family,150)&&valid(f.role,150)));
+  // Only archive the worker's static vector proof. Do not parse it as a scene
+  // or embed it in the markup passed to the text renderer.
+  check(/^<svg\s/i.test(svg.trim())&&/<\/svg>$/i.test(svg.trim())&&
+    !/<(?!\/?(?:svg|path|g|rect|circle|ellipse|polygon|polyline|line|title|desc)\b)|\bon\w+\s*=|href\s*=|url\s*\(|\bstyle\s*=/i.test(svg),
+    "studio_invalid_master");
+  const files:{name:string;data:string|Bytes}[]=[{name:"Identity/Logo.svg",data:svg}];
+  async function include(path:string,data:Bytes){
+    check(data.length<=16*1024*1024&&data.length>0,"studio_asset_size");
+    const meta=await raster(data).metadata();
+    check((meta.format==="png"||meta.format==="jpeg")&&(!meta.pages||meta.pages===1),"studio_image_type");
+    files.push({name:path+(meta.format==="jpeg"?".jpg":".png"),data});
+  }
+  await include("Identity/Logo",logo);
+  await include("Direction/Moodboard",board.image);
+  for(const [i,a] of applications.entries())await include("Applications/"+number(i+1),a.image);
+  for(const [i,m] of media.entries())await include("Visuals/"+number(i+1),m.image);
+  const order=colours.map(c=>c.hex).sort((a,b)=>light(a)-light(b));
+  const paper=light(order.at(-1)!)>.7?order.at(-1)!:"#ffffff";
+  const ink=light(order[0])<.13?order[0]:"#161715";
+  const ground=await logoGround(logo,ink,paper);
+  const strip=ground===paper?ink:paper;
+  const accent=order[Math.floor(order.length/2)];
+  const pages:Bytes[]=[],guidePages:Bytes[]=[];
+  async function heading(section:string,guide=false,bg=paper){
+    const p=new Spread(bg);
+    const fg=on(bg);
+    await p.text(name,74,57,760,52,32,fg,true);
+    await p.text(section,890,61,730,45,26,fg);
+    await p.text(number((guide?guidePages:pages).length+1),1660,61,83,45,26,fg,true);
+    p.block(fg,74,127,W-148,2);
+    return p;
+  }
+
+  // The opening image is the selected direction's first commissioned visual.
+  // If the direction needs no additional media, its first application leads.
+  const lead=media[0]??applications[0];
+  const cover=new Spread(ground);
+  await cover.image(lead.image,0,0,1350,900);
+  cover.block(strip,1350,0,450,900);
+  await cover.text("Brand case study",1404,69,346,103,30,on(strip));
+  await cover.text(board.title,1404,337,345,436,57,on(strip),true);
+  await cover.image(logo,65,940,455,220);
+  await cover.text(lead.purpose,598,958,1110,211,40,on(ground));
+  pages.push(await cover.jpeg());
+
+  for(const [index,paragraph] of passages(story).entries()){
+    const p=await heading("The story");
+    if(index===0)await p.text(board.story,76,244,620,757,75,on(paper),true);
+    await p.text(paragraph,index===0?770:76,246,index===0?930:1620,814,49,on(paper));
+    p.block(accent,74,1084,518,28);
+    pages.push(await p.jpeg());
+  }
+  // The board is already a single composition. It gets a full page.
+  const overview=new Spread(paper);
+  await overview.image(board.image,0,0,W,H);
+  pages.push(await overview.jpeg());
+
+  async function identity(guide:boolean){
+    const dest=guide?guidePages:pages;
+    const mark=await heading(guide?"Brand guide   /   Logo":"The logo",guide,ground);
+    await mark.image(logo,227,205,1346,guide?623:845);
+    if(guide)await mark.text("Use the original artwork. Keep the proportions and spacing intact. Give the logo a clear background and check it at the size people will see.",78,906,1490,220,39);
+    dest.push(await mark.jpeg());
+    for(let start=0;start<colours.length;start+=6){
+      const group=colours.slice(start,start+6);
+      const p=await heading("Colour",guide);
+      const step=Math.floor((guide?809:981)/group.length);
+      for(const [i,c] of group.entries()){
+        const y=178+step*i;
+        if(guide){
+          p.block(on(paper),75,y,650,step-7);
+          p.block(c.hex,76,y+1,648,step-9);
+          await p.text(c.name,772,y+22,363,step-33,40,on(paper),true);
+          await p.text(c.hex.toUpperCase(),1168,y+22,206,step-33,31);
+          await p.text(c.role,1398,y+22,321,step-33,31);
+        }else{
+          p.block(c.hex,74,y,W-148,step);
+          await p.text(c.name,125,y+Math.floor(step*.28),1086,Math.floor(step*.61),69,on(c.hex),true);
+          await p.text(c.hex.toUpperCase(),1422,y+Math.floor(step*.32),264,Math.floor(step*.5),41,on(c.hex));
+        }
+      }
+      if(guide)await p.text("Use these HEX values on screen. Check a printed sample on the intended material before a full run.",78,1050,1582,110,31);
+      dest.push(await p.jpeg());
+    }
+    for(let start=0;start<fonts.length;start+=4){
+      const group=fonts.slice(start,start+4);
+      const p=await heading("Typography",guide,ink);
+      const step=Math.floor((guide?789:941)/group.length);
+      for(const [i,f] of group.entries()){
+        const top=196+step*i;
+        await p.text(f.role,76,top+22,435,step-56,36,on(ink));
+        await p.text(f.family,548,top+15,1154,step-45,107,on(ink),true);
+        p.block(on(ink),74,top+step-12,W-148,1);
+      }
+      if(guide)await p.text("Use the named families for the roles shown. Check your licence before installing or sharing font files. Fonts are not included.",77,1040,1555,117,32);
+      dest.push(await p.jpeg());
+    }
+    for(const [index,paragraph] of passages(core).entries()){
+      const p=await heading("Core elements",guide);
+      const detail=guide?applications[0]:index===0?media[1]:undefined;
+      await p.text(paragraph,80,223,detail?770:1530,855,detail?40:73);
+      if(detail){
+        await p.image(detail.image,917,205,805,608);
+        await p.text(detail.purpose,917,862,805,256,30);
+      }
+      dest.push(await p.jpeg());
+    }
+  }
+  await identity(false);
+  for(const [i,a] of applications.entries()){
+    const p=await heading("Application   /   "+number(i+1),false,i%2?ink:paper);
+    const x=i%2?76:1244;
+    await p.image(a.image,i%2?591:74,180,1135,895);
+    await p.text(a.title,x,235,478,289,76,on(p.background),true);
+    await p.text(a.purpose,x,575,470,506,34);
+    pages.push(await p.jpeg());
+  }
+  for(const a of media.slice(2)){
+    const p=new Spread(ink);
+    await p.image(a.image,0,0,W,990);
+    await p.text(a.purpose,75,1015,1644,158,34);
+    pages.push(await p.jpeg());
+  }
+  await identity(true);
+  const usage=await heading("Applications",true);
+  for(const [i,a] of applications.entries()){
+    const x=74+i*561;
+    await usage.image(a.image,x,211,530,369);
+    await usage.text(a.title,x,655,516,162,48,on(paper),true);
+    await usage.text(a.purpose,x,846,512,290,29);
+  }
+  guidePages.push(await usage.jpeg());
+  const pdf=await checked(pages);
+  const guide=await checked(guidePages);
+  files.push({name:"Case study.pdf",data:pdf},{name:"Brand guide.pdf",data:guide},
+    {name:"Identity/Identity.json",data:JSON.stringify({name,story,core,colours,fonts,
+      direction:{title:board.title,story:board.story},
+      applications:applications.map(({title,purpose})=>({title,purpose})),
+      visuals:media.map(({purpose})=>({purpose}))},null,2)});
+  for(const [i,data] of pages.entries())files.push({name:"Pages/"+number(i+1)+".jpg",data});
+  const kit=new Uint8Array(await caseZip(files).arrayBuffer());
+  return {pdf,guide,kit,pages};
+}
