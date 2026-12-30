@@ -130,7 +130,9 @@ export function makeSpeechOnset() {
   const measure=speechLevels();
   const levels:number[]=[];
   let power=0, frames=0;
-  return (rms:number,pcm?:Uint8Array)=>{
+  function detect(rms:number):boolean;
+  function detect(rms:number,pcm:Uint8Array):boolean;
+  function detect(rms:number,pcm?:Uint8Array){
     const frame=pcm?.length?measure(pcm,rms):null;
     if(frame)rms=frame.level;
     power+=Number.isFinite(rms) ? rms*rms : 0;
@@ -144,7 +146,8 @@ export function makeSpeechOnset() {
     // Require two speech bands and some change in energy across the window.
     const threshold=Math.max(.008,floor*1.55);
     return (!frame||frame.varied)&&levels[levels.length-1]>=threshold && levels[levels.length-2]>=threshold;
-  };
+  }
+  return detect;
 }
 
 // Continuous voice only. Compare 40 ms of microphone input with the PCM we

@@ -25,7 +25,7 @@ export function studioReadsEnabled(env=process.env){
 }
 // A generation grant expires independently of ownership of a delivered edition.
 // Retain the existing session, consent, master, runtime and file visibility checks.
-export function deliveryReadable(run:Run){
+export function deliveryReadable(run:Pick<Run,"payload"|"stopped"|"worker_id">){
   return run.payload.state?.stage==="revealed"&&!!run.payload.files&&!run.stopped&&!run.worker_id;
 }
 function config():DirectorConfig|null {
@@ -57,15 +57,25 @@ async function resolve(tokenHash:string,reading=false,campaign?:string):Promise<
   try{project=approvedProject(state,owner.id);}catch{throw new Denied(409);}
   const parent=project.lock.identityDigest;
   const edition=editionDigest(parent,campaign);
-  const [run]=await sql<Run&{active:boolean;parent_digest:string|null;campaign_title:string;campaign_brief:string}>(
+  type Listed={id:string;title:string;expiredRun?:Pick<Run,"payload"|"stopped"|"worker_id">};
+  const [run]=await sql<Run&{active:boolean;parent_digest:string|null;campaign_title:string;campaign_brief:string;editions?:Listed[]}>(
     "select payload,revision,proof_digest,worker_id,stopped,public_topic,remaining_calls,expires_at>now() as active,"+
     " parent_digest,campaign_id,campaign_title,campaign_brief,"+
-    " (select jsonb_agg(jsonb_build_object('id',c.campaign_id,'title',c.campaign_title) order by c.campaign_id)"+
+    " (select jsonb_agg(jsonb_build_object('id',c.campaign_id,'title',c.campaign_title,"+
+    " 'expiredRun',case when c.expires_at<=now() then jsonb_build_object('payload',c.payload,"+
+    " 'stopped',c.stopped,'worker_id',c.worker_id) end) order by c.campaign_id)"+
     " from imprint_studio_runs c where c.session_id=u.session_id and c.parent_digest=coalesce(u.parent_digest,u.identity_digest)"+
-    " and (c.expires_at>now() or c.payload#>>'{state,stage}' in ('revealed','failed','building','verifying'))) as campaigns,"+
+    " and (c.expires_at>now() or c.payload#>>'{state,stage}' in ('revealed','failed','building','verifying'))) as editions,"+
     " (worker_id is not null and lease_until<now()) as expired from imprint_studio_runs u where "+where+
     " for update of u",[owner.id,edition]);
   if(!run||(run.campaign_id??undefined)!==campaign||(campaign&&run.parent_digest!==parent))throw new Denied(404);
+  // Apply the same read and recovery conditions as opening the edition.
+  // Never include stored payloads or worker details in the client response.
+  if(run.editions){
+    run.campaigns=run.editions.filter(({expiredRun:r})=>!r||deliveryReadable(r)||localAssembly(r.payload))
+      .map(({id,title})=>({id,title}));
+    delete run.editions;
+  }
   if(campaign){
     // Scope every blob, receipt, reservation and revision to this edition.
     // The approved SVG stays unchanged. Campaign copy never reaches public search.

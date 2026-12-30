@@ -40,6 +40,7 @@ export interface CustomerWorkspaceView {
   schema: "identity-customer-workspace/v1";
   originalDownload?:boolean;
   originalReview?:boolean;
+  confirmName?:boolean;
   kept?:NonNullable<ReturnType<typeof import("./retained-master").retainedChoices>>&{revision:number};
   enabled: true;
   revision: number;

@@ -122,7 +122,10 @@ export async function handleIdentityApi(
         if(confirming&&body){
           const name=await saveExistingName(token,body);
           // Rejecting the resolved brief must also roll back the name.
-          const project=await loadClientLogoProject(token);
+          const project=await loadClientLogoProject(token).catch(error=>{
+            if(error instanceof LogoError&&error.code==="logo_kept")return loadKeptProject(token);
+            throw error;
+          });
           if(project.nameSource!=="kept"||project.brief.name!==name)throw new IdentityStoreError("name_unavailable");
           return json({confirmed:true});
         }
@@ -213,6 +216,7 @@ export async function handleIdentityApi(
         }catch(error){
           if(!(error instanceof LogoError))throw error;
           if(error.code==="original_review_required")view.originalReview=true;
+          if(error.code==="name_required")view.confirmName=true;
         }
       }
       return json(view);

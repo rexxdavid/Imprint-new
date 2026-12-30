@@ -130,6 +130,8 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
             {fromStudy&&back&&<button className={s.minor} type="button" disabled={busy} onClick={back}>Back to my study</button>}
             {locked&&view.originalDownload&&<button type="button" className={s.minor} disabled={busy} onClick={()=>void keptRequest(true)}>Download original logo PDF</button>}
             {failure?<div role="alert">We couldn’t verify that change. Check the saved version before trying again.{again}</div>:
+              view.confirmName?<div role="status">Confirm your existing name with Ava or choose a finalist in Naming to continue with this logo.
+                {back&&<button type="button" className={s.minor} onClick={back}>Go back to confirm the name</button>}{again}</div>:
               view.originalReview?<div role="status">We need to verify your original vector or protected styles before continuing. Please contact the studio. Your artwork is unchanged.{again}</div>:
               kept?sent?<div role="status">Your choices are in review. Check back to approve your identity.{again}</div>:
               <>

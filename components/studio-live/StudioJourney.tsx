@@ -176,7 +176,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const files=s.stage==="revealed"?s.delivery:undefined,board=s.boards[tab],item=s.applications[focus];
   const note=drafts[item?.image]??"";
   const pending=s.applications.filter(a=>drafts[a.image]?.trim()||s.notes?.[a.image]);
-  const [compact,setCompact]=useState(false);
+  const [compact,setCompact]=useState(()=>typeof window!=="undefined"&&!!window.matchMedia?.("(max-width:760px)").matches);
   const [fallback,setFallback]=useState<string>();
   useEffect(()=>{
     const viewport=window.matchMedia?.("(max-width:760px)");
