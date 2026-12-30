@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {checkOcrSpelling} from "../src/lib/identity-engine/ocr-check";
+import {emptyApprovalLedger,recordCustomerApproval,recordAdminException} from "../src/lib/identity-engine/approvals";
+import {buildCustomerWorkspaceView} from "../src/lib/identity-engine/identity-view";
+import {applyCustomerDecision} from "../src/lib/identity-engine/customer-decision";
+import {prepareRegistration,registerSubmission} from "../src/lib/identity-engine/register-submission";
+import {buildStudioHandoffV1,evaluateStudioHandoffReadiness,validateStudioHandoffV1} from "../src/lib/identity-engine/studio-handoff";
+import {proofSvg} from "../src/lib/identity-engine/production-formats";
+import {readReview,reviewSelection,writeReview} from "../src/lib/identity-engine/review-submission";
+import {freshIdentityState,createIdentityStore,type IdentityDb} from "../src/lib/identity-engine/store";
+import {gate4TechnicalWithoutApprovals} from "../src/lib/identity-engine/supervisor-gate4";
+import type {LogoProject} from "../src/lib/identity-engine/logo-contract";
+
+const env={IMPRINT_ENABLE_IDENTITY_SYSTEM:"1"};
+const project:LogoProject={sessionId:"test-session",sourceRevision:"c".repeat(64),nameSource:"kept",sources:[],
+  publicTopic:"sewing",brief:{name:"iVe",business:"Repair",positioning:"Heirlooms",audience:"Tailors",personality:"quiet",
+    meaning:"Sewing",research:"",avoid:"",use:"Labels",format:"open",preference:"open"},
+  styleEvidence:{typeSignals:[],colourSignals:[],typeLock:"open",colourLock:"open",research:[]}};
+const shape=(path:string,ink="#001122")=>proofSvg({width:14,height:14,paths:[path]},ink);
+const triangle="M2 2L12 2L7 12Z";
+const body={revision:0,proof:"b".repeat(64),sourceRevision:project.sourceRevision,
+  logo:shape(triangle),display:"Lora",body:"Figtree",weight:700,bodyWeight:400,paper:"#FFFFFF",
+  colours:[{role:"canvas",name:"White",hex:"#FFFFFF",proportion:65},{role:"ink",name:"Navy",hex:"#001122",proportion:35}]};
+const decision={action:"register",revision:0,reviewRevision:1,proof:body.proof,actor:"Reviewer",lettering:"iVe",
+  inspected:true,fontsChecked:true,research:"A seam bends around the V",notes:"Stitch width follows the V in the lettering"};
+const selection={revision:1,draft:reviewSelection(project,body)};
+const prepare=()=>prepareRegistration(project,freshIdentityState(),selection,decision,env).next;
+
+// Only the identity row and snapshot operations used by the production store.
+function memoryStore():IdentityDb{
+  const rows=new Map<string,unknown>();
+  return {
+    async transaction(work){return work();},
+    async sql<T>(query:string,args:unknown[]=[]):Promise<T[]>{
+      const key=String(args[1]);
+      if(query.includes("jsonb_to_recordset")){
+        for(const {k,v} of JSON.parse(String(args[2])))rows.set(k,v);
+        return [];
+      }
+      if(query.startsWith("delete"))return [];
+      if(query.includes("evidence_key like"))return [...rows].filter(([k])=>k.startsWith(key.slice(0,-1)))
+        .map(([evidence_key,payload])=>({evidence_key,payload})) as T[];
+      if(query.startsWith("select"))return rows.has(key)?[{payload:structuredClone(rows.get(key))}] as T[]:[];
+      assert.match(query,/insert into discovery_assessment_groups/);
+      const data=String(args[3]);
+      assert.ok(Buffer.byteLength(data)<=50_000);
+      if(query.includes("do nothing")&&rows.has(key))return [];
+      rows.set(key,JSON.parse(data));
+      return [{evidence_key:key}] as T[];
+    }
+  };
+}
+
+test("LG06 exact case keeps internal capitals and canonically equivalent accents",()=>{
+  assert.ok(checkOcrSpelling({approved_name:"iVe",detected_text:"IVE"}).blocked);
+  assert.ok(checkOcrSpelling({approved_name:"ABC",detected_text:"abc",exactCase:true}).blocked);
+  assert.ok(!checkOcrSpelling({approved_name:"iVe",detected_text:"iVe",exactCase:true}).blocked);
+  assert.ok(!checkOcrSpelling({approved_name:"Òwú",detected_text:"Òwú".normalize("NFD"),exactCase:true}).blocked);
+  assert.ok(!checkOcrSpelling({approved_name:"ABC",detected_text:"abc"}).blocked);
+});
+
+test("AP09 both changed logo references and changed asset membership invalidate the system",()=>{
+  const vote={actor:"Customer",asset_ids:["logo-primary"],technical_status:"pass" as const,env};
+  const first=recordCustomerApproval(emptyApprovalLedger(),{...vote,kind:"logo_direction",ref:"v1"});
+  const complete=recordCustomerApproval(first,{...vote,kind:"identity_system",ref:"full"});
+  for(const patch of [{ref:"v2"},{ref:"v1",asset_ids:["logo-primary","logo-icon"]}]){
+    const updated=recordCustomerApproval(complete,{...vote,kind:"logo_direction",...patch});
+    assert.deepEqual(updated.customer.map(a=>a.kind),["logo_direction"]);
+  }
+  assert.equal(recordCustomerApproval(complete,{...vote,kind:"logo_direction",ref:"v1"}).customer.length,2);
+});
+
+test("AP10 fresh submission persists exact masters, opens customer review and requires two separate votes",async()=>{
+  const db=memoryStore(),store=createIdentityStore(project.sessionId,db);
+  const mark=shape("M2 2L12 2L12 12L2 12Z");
+  await writeReview(db,project,{...body,mark});
+  assert.equal((await readReview(db,project.sessionId)).draft?.mark,mark);
+  await assert.rejects(registerSubmission(db,project,{...decision,reviewRevision:2},env),/review_changed/);
+  assert.equal((await store.readState()).revision,0);
+  await registerSubmission(db,project,decision,env);
+  const registered=await store.readState();
+  assert.equal(registered.registration?.reviewRevision,1);
+  assert.equal(registered.registration?.by,decision.actor);
+  assert.equal(registered.revision,1);
+  assert.equal(registered.approvals?.customer.length??0,0);
+  assert.equal(registered.asset_registry?.assets.length,4);
+  const view=buildCustomerWorkspaceView(registered,false);
+  assert.equal(view.logo.svg,body.logo);
+  assert.equal(view.logo.icon_svg,mark);
+  assert.equal(view.typography.roles[0].family,body.display);
+  assert.equal(view.colour.roles[1].hex,body.colours[1].hex);
+  assert.ok(view.approvals.can_approve_logo&&!view.approvals.can_approve_system);
+  assert.throws(()=>applyCustomerDecision(registered,"identity_system",env),/logo_direction_approval_required/);
+  const logo=applyCustomerDecision(registered,"logo_direction",env);
+  assert.ok(buildCustomerWorkspaceView(logo,false).approvals.can_approve_system);
+  assert.ok(!evaluateStudioHandoffReadiness(logo).ok);
+  const approved=applyCustomerDecision(logo,"identity_system",env);
+  const handoff=buildStudioHandoffV1(approved);
+  assert.ok(validateStudioHandoffV1(handoff).ok);
+  assert.ok(handoff.logo_variants.some(v=>v.kind==="icon_mark"));
+  assert.ok(handoff.audit.customer_approvals.every(v=>v.asset_ids.includes("logo-icon")));
+  assert.ok(approved.asset_registry?.assets.every(a=>a.status==="approved"));
+  const changed={...approved,reconstruction:{...approved.reconstruction!,svg:mark}};
+  assert.ok(!buildCustomerWorkspaceView(changed,false).approvals.logo_direction);
+  assert.ok(!evaluateStudioHandoffReadiness(changed).ok);
+  await assert.rejects(registerSubmission(db,project,{...decision,revision:1},env),/existing_identity/);
+});
+
+test("AP10 inspection, source, selected proof, paired colours and font weights are mandatory",()=>{
+  for(const patch of [{actor:" "},{fontsChecked:false},{inspected:false},{lettering:"IVE"},{proof:"0".repeat(64)},
+    {reviewRevision:2},{revision:2},{action:"approve"},{research:""}])
+    assert.throws(()=>prepareRegistration(project,freshIdentityState(),selection,{...decision,...patch},env));
+  for(const patch of [{paper:"#444444"},{weight:111},{mark:body.logo},{sourceRevision:"e".repeat(64)},
+    {logo:body.logo.replace("<path","<image")}])
+    assert.throws(()=>prepareRegistration(project,freshIdentityState(),{...selection,draft:{...selection.draft,...patch}},decision,env));
+});
+
+test("AP10 a reverse logo is checked against the selected dark paper through handoff",()=>{
+  const draft=reviewSelection(project,{...body,paper:"#001122",logo:shape(triangle,"#FFFFFF")});
+  const state=prepareRegistration(project,freshIdentityState(),{revision:1,draft},decision,env).next;
+  const complete=applyCustomerDecision(applyCustomerDecision(state,"logo_direction",env),"identity_system",env);
+  assert.ok(evaluateStudioHandoffReadiness(complete).ok);
+  assert.ok(!complete.approved_icon);
+});
+
+test("AP11 each commercial family requires its own current clearance at both checkpoints",()=>{
+  const state=prepare();
+  const typography=structuredClone(state.typography!);
+  const exception={kind:"commercial_font_licence" as const,actor:"Reviewer",reason:"Licence verified",env};
+  for(const [i,family] of ["Trial A","Trial B"].entries())
+    Object.assign(typography.roles[i].face,{family,commercial_clearance_required:true});
+  assert.throws(()=>recordAdminException(emptyApprovalLedger(),exception),/family_required/);
+  const one=recordAdminException(emptyApprovalLedger(),{...exception,family:"trial a"});
+  const both=recordAdminException(one,{...exception,family:"Trial B"});
+  const revoked=recordAdminException(both,{...exception,family:"Trial B",approved:false});
+  for(const approvals of [one,both,revoked]){
+    const blockers=evaluateStudioHandoffReadiness({...state,typography,approvals}).blockers;
+    assert.equal(blockers.includes("commercial_font_uncleared:Trial B"),approvals!==both);
+    assert.ok(!blockers.includes("commercial_font_uncleared:Trial A"));
+    const gate=gate4TechnicalWithoutApprovals({...state,context:state.context!,profile:state.name_profile!,typography,approvals});
+    assert.equal(gate.checks.find(c=>c.id==="font_licence_recorded")?.passed,approvals===both);
+  }
+});

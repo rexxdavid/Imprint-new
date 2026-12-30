@@ -1,3 +1,4 @@
+import { dottedTradingName } from "../asset-intent";
 import {selectionFor} from "../strategy-store";
 import { closingMemory } from "../ava-closing-review";
 import { clientProjection, eligible, onlyMaterialFiles, type Identity } from "../ava-gate";
@@ -112,7 +113,18 @@ function styleEvidence(records:Records,resolved:ReturnType<typeof resolveLogoSou
   const influence=intelligence?.d11_influence?.value;
   const notes=(kind:string)=>intake.filter(a=>a.kind===kind && a.disposition!=="replace").map(a=>a.note);
   const avoid=discovery?.customer_nos??[];
+  // Preserve only complete, explicitly supplied values. Guesses and free-text
+  // impressions are never authority to change a protected family or ink.
+  const exact=(kind:string)=>intake.filter(a=>a.kind===kind&&["keep","refine"].includes(a.disposition??""))
+    .map(a=>a.note.split(" Keep ")[0].trim());
+  const rawType=exact("typography").flatMap(t=>t.split(/[,;+&/]/).map(x=>x.trim()));
+  const preservedType=rawType.map(t=>families.find(f=>f.family.toLowerCase()===t.toLowerCase()&&f.licence.verified&&!f.commercial&&
+    f.weights.includes(400)&&f.weights.includes(700))?.family);
+  const rawColours=exact("colours").flatMap(t=>t.split(/[ ,;]+/));
+  const preservedColours=[...new Set(rawColours.map(t=>t.toUpperCase()))];
   return {typeLock:lock("typography"),colourLock:lock("colours"),
+    ...(preservedType.length>0&&preservedType.length<=2&&preservedType.every(Boolean)?{preservedType:preservedType as string[]}:{}),
+    ...(preservedColours.length>0&&preservedColours.length<=4&&preservedColours.every(c=>/^#[A-F0-9]{6}$/.test(c))?{preservedColours}:{}),
     typeSignals:signals(typeCues,[...type.preferred,...notes("typography"),...(influence?.typography??[])],[...type.avoid,...avoid]),
     colourSignals:signals(colourCues,[...colour.preferred,...notes("colours"),...(influence?.colour??[])],[...colour.avoid,...avoid]),
     research:signals(researchCues,[...source.research.split(" · "),...(research?.whitespace_opportunities??[]),
@@ -155,7 +167,8 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     ? {...identity,research:undefined} : identity;
   const resolved=resolveLogoSource(sessionId,{memory:evidence,naming,identity:current},confirmed);
   const {source,selected,brief:round,ctx,intelligence,discovery,research}=resolved;
-  ensure(source.lockedName && (!confirmed || source.name===confirmed) && source.name === safe(source.name) && source.name.length <= 48 &&
+  ensure(source.lockedName && (!confirmed || source.name===confirmed) && (source.name.replace(/ +/g," ")===safe(source.name)||
+      (kept&&dottedTradingName(source.name))) && source.name.length <= 48 &&
     (!chosen || (selected && round?.run && round.evidence?.length)),needsName,"name_required",409);
   ensure(!round || round.evidence.every(line=>inputs.evidence.includes(line)),
     "The interview changed. Review the selected brief in Naming first.","stale_naming",409);
@@ -186,8 +199,27 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   // A sales channel does not establish where the logo will be applied.
   brief.use = excerpts(320,...(ctx?.applications ?? []));
   const publicTopic = publicSearch(round?.scope.subcategory,round?.scope.market,brief.name);
+  const logoRows=intake.filter(a=>a.kind==="logo");
+  const resolve=[...new Set(intake.filter(a=>["logo","typography","colours"].includes(a.kind)&&(!a.disposition||a.disposition==="undecided")).map(a=>a.kind))];
+  const refining=logoRows.filter(a=>a.disposition==="refine");
+  const decision=refining.length?"refine":resolve.includes("logo")?"undecided":logoRows.length?"replace":"new";
+  const instructions=[...new Set(refining.map(a=>safe(a.note)).filter(v=>v&&!/\b(?:never share|do not (?:share|publish)|personal|do not disclose)\b/i.test(v)))];
+  const instruction=instructions.join(" · ");
+  const missingDetail=!!refining.length&&(!instruction||instruction.length>600||refining.some(a=>!instructions.includes(safe(a.note))));
+  const scope:LogoProject["scope"]=logoRows.length||resolve.length?{decision,resolve,instruction:missingDetail?"":instruction,missingDetail}:undefined;
+  if(scope){
+    const cue=decision==="refine"?"Refine the existing logo. Preserve its defining features. "+scope.instruction:
+      decision==="undecided"?"Existing logo. Replacement needs explicit confirmation.":decision==="replace"?"Replace the existing logo.":"";
+    if(cue)brief.research=excerpts(800,cue,brief.research);
+    if(decision==="refine")sources.push("Existing logo and preservation notes");
+    if(resolve.length)sources.push("Decision needed for "+resolve.join(", "));
+  }
+  const styles=styleEvidence(records,resolved);
+  const locks=styles.typeLock!=="open"||styles.colourLock!=="open";
   const sourceRevision = digestOf({version:"logo-project/v1",sessionId,source:source.fingerprint,
     consent:interview.consent_revision,interview:interview.revision,nameSource,
+    ...(scope?{scopeDecision:scope,originals:logoRows.map(a=>digestOf(a))}:{}),
+    ...(locks?{protectedStyles:styles}:{}),
     approvedEvidence:round?.evidence,scope:round?.scope,brief,publicTopic,sources});
   // Keep the normal project response and revision stable for existing archives.
   // Only selected Ava evidence is eligible. Never forward raw turns, uploads or contact fields.
@@ -219,7 +251,7 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   }
   return {sessionId,sourceRevision,nameSource,brief,publicTopic,sources,
     ...(client && forSymbol?{symbolEvidence}:{}),
-    ...(client?{styleEvidence:styleEvidence(records,resolved)}:{})};
+    ...(scope?{scope}:{}),...(client?{styleEvidence:styles}:{})};
 }
 
 // Admin lookup accepts an interview ID only after admin authentication.
@@ -237,7 +269,12 @@ export async function loadClientLogoProject(token:string,forSymbol=false):Promis
 
 // The client path always resolves the credential in the locked owner query.
 // Neither a caller-supplied ID nor a second session cookie can select a project.
-async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbol=false):Promise<LogoProject> {
+export async function loadReviewLogoProject(sessionId:string):Promise<LogoProject> {
+  ensure(typeof sessionId==="string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId),
+    unavailable,"project_unavailable",404);
+  return readProject({sessionId},false,true);
+}
+async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbol=false,review=false):Promise<LogoProject> {
   const client="tokenHash" in access;
   try {
     return await transaction(async()=>{
@@ -268,7 +305,7 @@ async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbo
       const selection=await selectionFor(owner.id,{interview:interview.revision,epoch:owner.semantic_consent_revision});
       ensure(!selection||selection.choice||selection.status==="skipped",
         "Choose or skip a direction with Ava before starting your logo.","brief_unavailable",409);
-      return projectLogoBrief(owner.id,{owner,interview,identity,...result,direction:selection?.choice},client,forSymbol);
+      return projectLogoBrief(owner.id,{owner,interview,identity,...result,direction:selection?.choice},client||review,forSymbol);
     });
   } catch (error) {
     if (error instanceof LogoError) throw error;

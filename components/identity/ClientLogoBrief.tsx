@@ -130,6 +130,7 @@ function DesignChoices({brief,update}:{brief:ClientBrief;update:(patch:Partial<C
 export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,confirm,canStart,busy,start,progress,
   saved,restore,warning,reload}:Props){
   const {project,ready}=client;
+  const scope=project.scope;
   const [review,setReview]=useState(!brief.business||!brief.personality||!brief.audience);
   const update=(patch:Partial<ClientBrief>)=>{
     const next={...brief,...patch};
@@ -138,7 +139,7 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
   };
   const incompatible=brief.logoIntent?.kinds.some(k=>!selectableKinds(brief).includes(k));
   const field=(key:Fields,label:string,hint:string,rows=1,optional=false)=>{
-    const props={name:key,required:!optional,readOnly:key==="name",value:brief[key],placeholder:hint,
+    const props={name:key,required:!optional,readOnly:key==="name"||(key==="research"&&scope?.decision==="refine"),value:brief[key],placeholder:hint,
       onChange:(e:{currentTarget:{value:string}})=>update({[key]:e.currentTarget.value}),
       maxLength:key==="name"?48:key==="research"?800:320};
     return <label className={s.field}>{label}{optional&&<span> · optional</span>}
@@ -159,6 +160,15 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
 
     <form onSubmit={start} data-testid="client-logo-brief">
       <fieldset disabled={busy}>
+        {scope?.decision==="refine"&&<div className={s.hint}>
+          <strong>Refine your existing logo</strong>
+          <p>{scope.missingDetail?"We need a clear description of the original before starting. Review the material with Ava.":scope.instruction}</p>
+          <p>We’ll use these notes as constraints. Compare the result against the original before approving it.</p>
+        </div>}
+        {!!scope?.resolve.length&&<label className={s.consent}>
+          <input name="scopeChoice" type="checkbox" required onChange={()=>confirm(false)}/>
+          <span>I’ve decided to explore new options for {scope.resolve.join(", ")}. My original files will stay unchanged.</span>
+        </label>}
         <details className={s.details} open={review} onToggle={e=>setReview(e.currentTarget.open)} onInvalid={()=>setReview(true)}>
           <summary>Review your brief <span>From Ava{project.nameSource==="naming"?" & Naming":""}</span></summary>
           <div className={s.edit}>
@@ -205,7 +215,7 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
           <input data-testid="paid-consent" type="checkbox" required checked={consent} disabled={!canStart||incompatible} onChange={e=>confirm(e.target.checked)}/>
           <span>I agree to share the reviewed brief, Brand DNA, visual references and drawings with OpenAI via OpenRouter for research and critique. IMPRINT will search Exa using public keywords, visit public image sources anonymously and send drawing instructions and sketches directly to OpenAI for drawing and editing.</span>
         </label>
-        <button type="submit" data-testid="paid-start" className={s.primary} disabled={!canStart||!consent||incompatible}>
+        <button type="submit" data-testid="paid-start" className={s.primary} disabled={!canStart||!consent||incompatible||!!scope?.missingDetail}>
           {busy?"Creating your logos…":"Generate 3 logos"} <NextArrow/>
         </button></>:<p role="status">{client.message||"Generation is unavailable right now. You can still review this brief."}</p>}
         {(!ready||warning)&&<button type="button" className={s.minor} onClick={reload}>Reload brief</button>}

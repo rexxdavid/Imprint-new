@@ -1,10 +1,14 @@
 // Server-only. The worker supplies the approved revision and reads its immutable
 // assets. This module never fetches, redraws or composites a logo onto a scene.
 import {createHash} from "node:crypto";
+import {access} from "node:fs/promises";
+import {join} from "node:path";
+import {lookupCatalogueFont} from "../identity-engine/font-catalogue";
 import type {MobileSpread} from "./contract";
 import sharp, { type OverlayOptions } from "sharp";
 import { caseZip } from "../identity-engine/logo-case-zip";
 import { assertStudioMaster } from "./master";
+import specimens from "./type-specimens.json";
 
 type Bytes = Uint8Array;
 type Image = { image: Bytes };
@@ -14,10 +18,11 @@ export type StudioExportInput = {
   core: string;
   logo: Bytes;
   svg: string;
+  mark?:string;
   colours: readonly {name:string; hex:string; role:string}[];
   fonts: readonly {family:string; role:string}[];
   board: Image & {title:string; story:string};
-  applications: readonly (Image & {title:string; purpose:string})[];
+  applications: readonly (Image & {title:string; purpose:string;layout?:number})[];
   media: readonly (Image & {purpose:string})[];
 };
 
@@ -99,6 +104,41 @@ function light(hex:string){
   });
   return v[0]*.2126+v[1]*.7152+v[2]*.0722;
 }
+
+// Only accept the stored-entry ZIP32 format emitted by caseZip. Cross-check
+// entry names and offsets against the central directory and the approved files.
+// The worker also checks the complete archive digest before entering this parser.
+export function checkStudioKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark?:string):boolean{
+  try{
+    const zip=buffer(kit),tail=zip.length-22;
+    if(tail<0||zip.readUInt32LE(tail)!==0x06054b50)return false;
+    const count=zip.readUInt16LE(tail+10),start=zip.readUInt32LE(tail+16);
+    if(start+zip.readUInt32LE(tail+12)!==tail)return false;
+    const files=new Map<string,Buffer>();
+    let pos=0,central=start;
+    for(let n=0;n<count;n++){
+      if(zip.readUInt32LE(pos)!==0x04034b50||zip.readUInt16LE(pos+8)!==0||
+        zip.readUInt32LE(central)!==0x02014b50||zip.readUInt32LE(central+42)!==pos||
+        !zip.subarray(pos+4,pos+28).equals(zip.subarray(central+6,central+30)))return false;
+      const length=zip.readUInt16LE(pos+26),offset=pos+30+length,end=offset+zip.readUInt32LE(pos+18);
+      const name=zip.toString("utf8",pos+30,offset);
+      if(!name||files.has(name)||end<=offset||end>start||
+        zip.toString("utf8",central+46,central+46+length)!==name)return false;
+      files.set(name,zip.subarray(offset,end));
+      pos=end;central+=46+length;
+    }
+    if(pos!==start||central!==tail||!files.get("Case study.pdf")?.equals(buffer(pdf))||
+      !files.get("Brand guide.pdf")?.equals(buffer(guide))||files.get("Identity/Logo.svg")?.toString()!==svg||
+      files.get("Identity/Mark.svg")?.toString()!==mark)return false;
+    const manifest=JSON.parse(files.get("Identity/Identity.json")!.toString());
+    return Array.isArray(manifest.applications)&&manifest.applications.length===3&&
+      manifest.applications.every((a:{inUse:string;layoutSketch:string},i:number)=>{
+        const path="Applications/"+number(i+1);
+        return [path+".png",path+".jpg"].includes(a.inUse)&&files.has(a.inUse)&&
+          a.layoutSketch===path+" Layout sketch.jpg"&&files.has(a.layoutSketch);
+      });
+  }catch{return false;}
+}
 const on=(c:string)=>light(c)>.179?"#000000":"#ffffff";
 
 // The original mark may be a light-on-dark variant. Pick a readable ground
@@ -128,7 +168,7 @@ class Spread {
     const {data,info}=await raster(bytes).rotate().resize({width,height,fit:"inside"}).png().toBuffer({resolveWithObject:true});
     this.layers.push({input:data,left:left+Math.floor((width-info.width)/2),top:top+Math.floor((height-info.height)/2)});
   }
-  async text(s:string,left:number,top:number,width:number,height:number,size:number,colour=on(this.background),bold=false){
+  async text(s:string,left:number,top:number,width:number,height:number,size:number,colour=on(this.background),bold=false,center=false){
     const label=escape(s);
     check(label && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(label),"studio_export_copy");
     // Only the editorial captions are typeset here. The approved artwork and
@@ -136,10 +176,11 @@ class Spread {
     const markup='<span foreground="'+colour+'">'+label+'</span>';
     for(let pixels=size;pixels>=19;pixels-=Math.max(1,Math.floor(pixels/12))){
       const {data,info}=await sharp({text:{text:markup,font:(bold?"Sans Bold ":"Sans ")+pixels,
-        width,wrap:"word-char",spacing:Math.floor(pixels*.12),rgba:true}})
+        width,wrap:"word-char",align:center?"centre":"left",spacing:Math.floor(pixels*.12),rgba:true}})
         .png().toBuffer({resolveWithObject:true});
       if(info.width<=width&&info.height<=height){
-        this.layers.push({input:data,left,top});
+        this.layers.push({input:data,left:center?left+Math.floor((width-info.width)/2):left,
+          top:center?top+Math.floor((height-info.height)/2):top});
         return;
       }
     }
@@ -150,6 +191,63 @@ class Spread {
       .composite(this.layers).removeAlpha().toColourspace("srgb")
       .jpeg({quality:94,chromaSubsampling:"4:4:4"}).toBuffer();
   }
+}
+
+// Fixed alpha masks of "Aa Bb Qq Rr 0123" from the demo's OFL families.
+// Other catalogue faces must render from an available licensed local package.
+export async function typeSpecimen(family:string,ink:string){
+  const requested=family.trim().toLowerCase().replace("extra bold","extrabold");
+  const match=Object.keys(specimens).find(name=>name.toLowerCase()===requested);
+  if(!match){
+    const face=lookupCatalogueFont(family);
+    if(!face||face.commercial||!face.licence.verified||!face.licence.redistribution_allowed||
+      !face.weights.includes(400)||face.family.toLowerCase()!==requested)return;
+    // Only the catalogue supplies the package name, never customer text.
+    const slug=face.family.toLowerCase().replaceAll(" ","-");
+    const render=(name:string,fontfile?:string)=>sharp({text:{fontfile,font:name+" 96",rgba:true,
+      text:'<span foreground="'+ink+'">Aa Bb Qq Rr 0123</span>'}}).png().toBuffer();
+    for(const format of ["woff2","woff"]){
+      const path=join(process.cwd(),"node_modules","@fontsource",slug,"files",slug+"-latin-400-normal."+format);
+      try{
+        await access(path);
+        const sample=await render(face.family,path);
+        // Some libvips builds cannot load webfonts and silently render their
+        // default face. Compare actual glyph output before offering a sample.
+        if(!sample.equals(await render("Unavailable Studio Face")))return sample;
+      }catch{ /* Continue to the next permitted package format. */ }
+    }
+    return;
+  }
+  const mask=Buffer.from(specimens[match as keyof typeof specimens],"base64");
+  const {data,info}=await raster(mask).greyscale().raw().toBuffer({resolveWithObject:true});
+  const {width,height}=info;
+  return sharp({create:{width,height,channels:3,background:ink}})
+    .joinChannel(data,{raw:{width,height,channels:1}}).png().toBuffer();
+}
+
+// Mirror the three LayoutSketch grid arrangements. Use the original review
+// position even when the case editor chooses a different editorial sequence.
+async function sketch(item:StudioExportInput["applications"][number],index:number,
+  logo:Bytes,colours:StudioExportInput["colours"],ground:string){
+  const layout=item.layout??index;
+  check(Number.isInteger(layout)&&layout>=0&&layout<=2,"invalid_layout");
+  const brightness=(hex:string)=>[1,3,5].reduce((n,i,k)=>n+parseInt(hex.slice(i,i+2),16)*[.299,.587,.114][k],0);
+  const palette=colours.map(c=>c.hex).sort((a,b)=>brightness(a)-brightness(b));
+  const sheet=layout===1?palette[0]:palette.at(-1)!;
+  const page=new Spread("#ebe9e1");
+  type Box=[number,number,number,number];
+  const grid:{paper:Box;logo:Box;photo:Box;title:Box}[]=[
+    {paper:[432,78,936,1044],logo:[495,141,810,174],photo:[495,351,810,422],title:[495,809,810,250]},
+    {paper:[216,114,1368,972],logo:[279,177,497,296],photo:[812,177,709,846],title:[279,509,497,514]},
+    {paper:[90,258,1620,684],logo:[682,321,965,162],photo:[153,321,493,558],title:[682,519,965,360]},
+  ];
+  const boxes=grid[layout];
+  page.block(sheet,...boxes.paper);
+  page.block(ground,...boxes.logo);
+  await page.image(logo,...boxes.logo);
+  await page.image(item.image,...boxes.photo);
+  await page.text(item.title,...boxes.title,81,on(sheet),true,true);
+  return page.jpeg();
 }
 
 // Break long narratives at a sentence or word boundary instead of hiding copy.
@@ -187,20 +285,31 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
   // or embed it in the markup passed to the text renderer.
   assertStudioMaster(svg);
   const files:{name:string;data:string|Bytes}[]=[{name:"Identity/Logo.svg",data:svg}];
+  if(input.mark){
+    assertStudioMaster(input.mark);
+    files.push({name:"Identity/Mark.svg",data:input.mark});
+  }
   async function include(path:string,data:Bytes){
     check(data.length<=16*1024*1024&&data.length>0,"studio_asset_size");
     const meta=await raster(data).metadata();
     check((meta.format==="png"||meta.format==="jpeg")&&(!meta.pages||meta.pages===1),"studio_image_type");
     files.push({name:path+(meta.format==="jpeg"?".jpg":".png"),data});
+    return files.at(-1)!.name;
   }
   await include("Identity/Logo",logo);
   await include("Direction/Moodboard",board.image);
-  for(const [i,a] of applications.entries())await include("Applications/"+number(i+1),a.image);
   for(const [i,m] of media.entries())await include("Visuals/"+number(i+1),m.image);
   const order=colours.map(c=>c.hex).sort((a,b)=>light(a)-light(b));
   const paper=light(order.at(-1)!)>.7?order.at(-1)!:"#ffffff";
   const ink=light(order[0])<.13?order[0]:"#161715";
   const ground=await logoGround(logo,ink,paper);
+  const views=[];
+  for(const [i,a] of applications.entries()){
+    const path="Applications/"+number(i+1);
+    const inUse=await include(path,a.image);
+    const layoutSketch=await include(path+" Layout sketch",await sketch(a,i,logo,colours,ground));
+    views.push({title:a.title,purpose:a.purpose,inUse,layoutSketch});
+  }
   const strip=ground===paper?ink:paper;
   const accent=order[Math.floor(order.length/2)];
   const pages:Bytes[]=[],guidePages:Bytes[]=[],spreads:MobileSpread[]=[];
@@ -282,7 +391,11 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
       for(const [i,f] of group.entries()){
         const top=196+step*i;
         await p.text(f.role,76,top+22,435,step-56,36,on(ink));
-        await p.text(f.family,548,top+15,1154,step-45,107,on(ink),true);
+        await p.text(f.family,548,top+10,1154,Math.floor(step*.43),85,on(ink),true);
+        const example=await typeSpecimen(f.family,on(ink));
+        const baseline=top+Math.floor(step*.53);
+        if(example)await p.image(example,548,baseline,820,Math.floor(step*.34));
+        else await p.text("Specimen unavailable",548,baseline,1154,Math.floor(step*.34),31,on(ink));
         p.block(on(ink),74,top+step-12,W-148,1);
       }
       if(guide)await p.text("Use the named families for the roles shown. Check your licence before installing or sharing font files. Fonts are not included.",77,1040,1555,117,32);
@@ -328,7 +441,8 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
   files.push({name:"Case study.pdf",data:pdf},{name:"Brand guide.pdf",data:guide},
     {name:"Identity/Identity.json",data:JSON.stringify({name,story,core,colours,fonts,
       direction:{title:board.title,story:board.story},
-      applications:applications.map(({title,purpose})=>({title,purpose})),
+      applications:views,
+      layoutNote:"Each layout sketch is a concept preview for reference. Confirm dimensions with your supplier before printing.",
       visuals:media.map(({purpose})=>({purpose}))},null,2)});
   for(const [i,data] of pages.entries())files.push({name:"Pages/"+number(i+1)+".jpg",data});
   const kit=new Uint8Array(await caseZip(files).arrayBuffer());

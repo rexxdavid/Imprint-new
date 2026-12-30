@@ -1,3 +1,4 @@
+import {restrictedUse} from "./ava-publication";
 import type { AvaMemory, AvaTurn } from "./ava-supervisor";
 import { exampleClaim, exampleEcho, namingDetailsOpen } from "./ava-examples";
 import { FIELD_LABELS } from "./questions";
@@ -39,7 +40,7 @@ const relevantNote=(field:string,s:string)=>{
 
 export function refinedBrief(m:AvaMemory) {
   if (!m.done || !m.turns.length) return null;
-  const hidden=new Set<number>();
+  const hidden=new Set(m.turns.filter(t=>restrictedUse(t.answer)).map(t=>t.id));
   for(const check of m.voiceChecks??[]) {
     hidden.add(check.turn);
     if(check.replyTurn && check.status!=="clarified") hidden.add(check.replyTurn);
@@ -76,7 +77,7 @@ export function refinedBrief(m:AvaMemory) {
   for(const [i,item] of (m.topUp??[]).entries()) {
     const {field,answer}=item;
     if(!m.coverage.some(r=>r.field===field) || held.has(field) || !Object.hasOwn(FIELD_LABELS,field) ||
-       avoid(item,answer) || repeats(answer)) continue;
+       restrictedUse(answer) || avoid(item,answer) || repeats(answer)) continue;
     if(correction.test(normal(answer))) {conflicts.add(field);held.add(field);continue;}
     if(!relevantNote(field,answer) && !(["offer","brand"].includes(field) && sharesTopic(answer) &&
        !answer.includes("?") && !/^(?:no|not|maybe|unsure|nothing)\b/.test(normal(answer)))) continue;

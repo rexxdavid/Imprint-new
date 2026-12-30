@@ -136,7 +136,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const [focus,setFocus]=useState(0),[slide,setSlide]=useState(0);
   const [layout,setLayout]=useState(false);
   const [dialog,setDialog]=useState<"sketch"|"element"|"change"|"zoom"|"replace"|null>(null);
-  const [drafts,setDrafts]=useState<Record<string,string>>({});
+  const [drafts,setDrafts]=useState<Record<string,string>>(()=>initial.notes??{});
   const [zoom,setZoom]=useState(""),[error,setError]=useState("");
   const [sending,setSending]=useState<Choice["type"]|"reload"|null>(null);
   const [countdown,setCountdown]=useState(false);
@@ -167,10 +167,11 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const accept=useCallback((next:Screen)=>{
     if(next.version!==initial.version||next.proof!==initial.proof||next.revision<s.revision)throw Error("changed");
     setScreen(next);
+    if(next.stage==="review")setDrafts(next.notes??{});
     if(s.revision===next.revision&&s.stage===next.stage)return;
     if(next.stage==="revealed"&&s.stage!=="revealed"){
       setPage("case");setSlide(0);setCountdown(true);
-    }else if(next.stage==="review"){setPage("set");}
+    }else if(next.stage==="review"&&s.stage!=="review"){setPage("set");}
     else if(next.stage==="boards"){setPage("board");}
     else if(next.stage==="ready")setMotion("core-elements");
     if(next.selected)setTab(Math.max(0,next.boards.findIndex(b=>b.id===next.selected)));
@@ -299,8 +300,13 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       <StudioOpening stage={motion} brandName={s.name} logoUrl={logo}
         onComplete={()=>{setMotion(null);if(s.stage==="ready")setStart(true);}}/>;
   }else if(!busy&&(s.stage==="paused"||s.stage==="failed")){
+    if(s.pendingReceipt){
+      content=<section className="middle"><h1>We’re checking the last request.</h1><p>The receipt is still pending. Your work is saved and we won’t repeat the request. Please contact your reviewer if this continues.</p></section>;
+      foot=<>{prev("Identity",back)}{next("Check saved version",()=>void act())}</>;
+    }else{
     content=<section className="middle"><h1>We paused here.</h1><p>Your approved work is saved. Retrying can use more of the project’s generation allowance.</p></section>;
     foot=<>{prev("Identity",back)}{next("Retry this step",()=>void act({type:"retry"}))}</>;
+    }
   }else if(wait||countdown&&!images[files?.pages[0]??""]){
     const studying=s.stage==="building"&&s.buildPhase==="research";
     const title=busy&&sending!=="start"?"Saving your choice.":studying?"Studying your moodboard.":
@@ -326,7 +332,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       <div className="explain"><h1>{board.title}</h1><p>{board.copy}</p></div></section>;
     foot=<><button className="under" onClick={()=>setDialog("element")}>Core element</button>
       {next(board.id===s.selected?"Continue":"Use this moodboard",()=>board.id===s.selected?setPage("set"):
-        selected?setDialog("replace"):select(),!images[board.image])}</>;
+        selected?setDialog("replace"):select(),!images[board.image]||!!(pending.length&&board.id!==s.selected))}</>;
   }else if((page==="set"||page==="item")&&item){
     const all=page==="set";
     const modes=<div className="seg" role="group" aria-label="Application view">
@@ -413,10 +419,11 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
          <p>This replaces the three designs for {selected.title}. Your logo, colours and core elements stay the same.</p>
          <div className="dual"><button onClick={()=>setDialog(null)}>Cancel</button>{next("Switch moodboard",select)}</div></>:
        dialog==="change"?<><small>{item.title}</small><h1>What should change?</h1>
-         <p>Keep your note here while you review the set, or apply it to revise this design.</p>
+         <p>Keep your note with this design for later, or apply it to request a revision.</p>
          <textarea maxLength={2000} value={note} aria-label="Change note" placeholder="Describe one change" onChange={e=>setDrafts({...drafts,[item.image]:e.target.value})}/>
-         <div className="dual"><button onClick={()=>{setDrafts({...drafts,[item.image]:""});setDialog(null);}}>Clear note</button>
-         <button className="under" onClick={()=>setDialog(null)} disabled={!note.trim()}>Keep note</button></div>
+         <small>{note.length} / 2,000 characters</small>
+        <div className="dual"><button onClick={()=>s.notes?.[item.image]?void act({type:"keep_note",applicationId:item.id,image:item.image,note:""}):void (setDrafts({...drafts,[item.image]:""}),setDialog(null))}>Clear note</button>
+         <button className="under" onClick={()=>void act({type:"keep_note",applicationId:item.id,image:item.image,note})} disabled={!note.trim()||busy}>Keep note</button></div>
          {next("Apply change",()=>void act({type:"request_change",applicationId:item.id,note}),!note.trim())}</>:null}
     </dialog>
   </dialog>;

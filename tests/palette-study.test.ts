@@ -142,3 +142,39 @@ test("saving a custom palette archives the selected values and clears downstream
   assert.equal(saved.production,undefined);
   assert.equal(saved.review,undefined);
 });
+
+test("TC04 keep both requested pigments or ask for a decision when no readable assignment fits",()=>{
+  const set=paletteStudies(fixture("#853244","#33865A"));
+  assert.equal(set.length,3);
+  for(const option of set){
+    assert.ok(["#853244","#33865A"].every(c=>option.roles.some(r=>r.hex===c)));
+    assert.equal(option.roles.reduce((sum,r)=>sum+r.proportion,0),100);
+    assert.ok(option.contrast>=4.5&&option.roles.length<=4);
+    assert.ok(!option.conflict);
+  }
+  assert.ok(paletteStudies(fixture("#223344","#192839","#234567","#101215")).every(p=>p.conflict));
+});
+
+test("TC08 the owner must confirm the exact excluded pigment and that decision survives saving",()=>{
+  const record=fixture("avoid #AA4400","avoid green");
+  const input={base:paletteStudies(record)[0].id,primary:"#aa4400",secondary:"#FFFFFF",accent:""};
+  const blocked=customPalette(record,input);
+  assert.equal(blocked.palette,undefined);
+  assert.equal(blocked.field,"primary");
+  const confirmed=customPalette(record,{...input,confirmedColours:["#AA4400"]});
+  assert.equal(confirmed.palette?.roles[1].hex,"#aa4400");
+  assert.deepEqual(customPalette(record,confirmed.palette!.custom!),confirmed);
+  assert.equal(customPalette(record,{...confirmed.palette!.custom!,primary:"#008800"}).field,"primary");
+});
+
+test("TC09 two inks and automatic accent are independent choices",()=>{
+  for(const brief of ["restrained","bold"]){
+    const record=fixture(brief);
+    const input={base:paletteStudies(record)[0].id,primary:"#221144",secondary:"#FFFFFF",accent:""};
+    const two=customPalette(record,{...input,accentMode:"none"}).palette!;
+    assert.deepEqual(two.roles.map(r=>r.role),["canvas","ink"]);
+    assert.equal(two.roles.reduce((sum,r)=>sum+r.proportion,0),100);
+    assert.equal(customPalette(record,{...input,accentMode:"auto"}).palette?.roles.length,3);
+    assert.equal(customPalette(record,input).palette?.roles.length,brief==="restrained"?2:3);
+  }
+});

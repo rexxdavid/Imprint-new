@@ -56,6 +56,10 @@
 .frame dt {font-size:16px;font-weight:620;letter-spacing:-.022em}
 .frame dd {font-size:16px;color:var(--sub);line-height:1.4}
 .notes h2 {margin-bottom:10px}
+.notes h3 {margin-top:22px}
+.notes a {display:block;color:var(--ink);font-size:15px;overflow-wrap:anywhere;margin-top:8px}
+.result button {margin-top:12px;text-decoration:underline;text-underline-offset:4px}
+.recap [role="alert"] {font-size:15px;color:#9c381f}
 .notes dl>div,.sheet dl>div {padding:16px 0;border-bottom:1px solid var(--line)}
 .notes dl>div:last-child {border:0}
 .notes dd,.sheet dd {margin-top:5px}

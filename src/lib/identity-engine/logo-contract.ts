@@ -25,6 +25,8 @@ export interface LogoBrief {
 export type LogoStyleEvidence = {
   typeLock:"open"|"keep"|"refine";
   colourLock:"open"|"keep"|"refine";
+  preservedType?:string[];
+  preservedColours?:string[];
   typeSignals:string[];
   colourSignals:string[];
   research:string[];
@@ -41,6 +43,7 @@ export type LogoProject = {
   styleEvidence?:LogoStyleEvidence;
   symbolEvidence?:string[];
   designEvidence?:string[];
+  scope?:{decision:"refine"|"replace"|"undecided"|"new";resolve:string[];instruction:string;missingDetail:boolean};
 };
 export type LogoProjectRef = Pick<LogoProject,"sessionId"|"sourceRevision">;
 

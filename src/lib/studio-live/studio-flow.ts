@@ -7,6 +7,8 @@ export type StudioLock = Readonly<{
 }>;
 export type Moodboard = Readonly<{
   id: string; title: string; story: string; asset: Asset; lock: StudioLock;
+  /** Fingerprint of the decoded RGB proof, independent of PNG encoding. */
+  pixelDigest: string;
 }>;
 type Source = Readonly<{ lock: StudioLock; boardId: string; boardDigest: string }>;
 export type MediaPlan = Source & Readonly<{
@@ -75,6 +77,14 @@ function trio(items: readonly {id: string; asset: Asset}[]) {
   check(ids.size === 3 && digests.size === 3, "duplicate_proof");
 }
 
+// Catch repeated uses at planning and on the final review boundary. Do not
+// assume a different title, file or scene represents a different customer need.
+export function distinctUses(items:readonly {purpose:string}[]) {
+  const uses=items.map(({purpose})=>purpose.normalize("NFKC").toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu," ").trim());
+  check(uses.every(Boolean)&&new Set(uses).size===items.length,"duplicate_application_purpose");
+}
+
 export function openStudio(lock: StudioLock, boards: readonly Moodboard[]): StudioState {
   check(text(lock.projectId) && text(lock.sessionId) &&
     digest(lock.identityDigest) && digest(lock.coreDigest), "invalid_lock");
@@ -83,6 +93,8 @@ export function openStudio(lock: StudioLock, boards: readonly Moodboard[]): Stud
     check(matches(lock, board.lock), "different_identity_or_core");
     check(text(board.title) && text(board.story), "incomplete_board");
   }
+  check(boards.every(b=>digest(b.pixelDigest)),"missing_board_pixels");
+  check(new Set(boards.map(b=>b.pixelDigest)).size===3,"duplicate_board_pixels");
   return freeze({lock: structuredClone(lock), boards: structuredClone(boards),
     revision: 1, stage: "boards", changes: []});
 }
@@ -123,6 +135,7 @@ export function advanceStudio(
       check(stage === "applications" && state.plan, "plan_required");
       trio(event.applications);
       event.applications.forEach(application);
+      distinctUses(event.applications);
       return next({stage: "review", applications: event.applications});
     case "request_change": {
       const id = event.applicationId;
@@ -141,11 +154,13 @@ export function advanceStudio(
       check(before && before.asset.digest !== revised.asset.digest, "unchanged_proof");
       const applications = state.applications.map(a => a.id === revised.id ? revised : a);
       trio(applications);
+      distinctUses(applications);
       const changes = state.changes.filter(c => c.applicationId !== revised.id);
       return next({stage: changes.length ? "changes" : "review", changes, applications});
     }
     case "approve":
       check(stage === "review" && state.applications && !state.changes.length, "review_required");
+      distinctUses(state.applications);
       return next({stage: "building", approvalRevision: state.revision});
     case "pdf_created":
       check(stage === "building" && state.approvalRevision &&

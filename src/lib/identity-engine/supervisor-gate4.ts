@@ -9,12 +9,12 @@ import { colourSchemaComplete } from "./colour-engine";
 import { requireIdentitySystem } from "./flag";
 import { lookupCatalogueFont } from "./font-catalogue";
 import { auditNameInfluence, emptyInfluenceTrace } from "./influence";
-import { commercialFontsNeedClearance, typographySchemaComplete } from "./typography-engine";
+import { typographySchemaComplete } from "./typography-engine";
 import { recordFontLicence, validateSvg } from "./validators";
 import { validateProductionSvg, verifyMonochromeVariants } from "./production-validator";
 import { evaluateRenderProofs } from "./render-proofs";
 import { validateVisualLanguageProfile } from "./visual-language";
-import { hasAdminException, hasCustomerApproval } from "./approvals";
+import { hasAdminException, hasCustomerApproval, unclearedFamilies } from "./approvals";
 import {
   GATE4_VERSION,
   type ApprovalLedger,
@@ -49,6 +49,7 @@ export interface Gate4Input {
   profile: NameIntelligenceProfile;
   reconstruction?: ReconstructionResult;
   production_logos?: ProductionLogoAsset[];
+  paper?: string;
   typography?: TypographyEngineContract;
   colour?: ColourArchitectureContract;
   visual_language?: IdentityVisualLanguageProfile;
@@ -154,14 +155,13 @@ export function gate4TechnicalWithoutApprovals(input: Gate4Input): SupervisorGat
 
   const licenceOk = !!input.typography && input.typography.roles.every((role) => {
     const listed = lookupCatalogueFont(role.face.family);
-    if (listed?.commercial || role.face.availability === "commercial_licence_required") {
-      return hasAdminException(input.approvals, "commercial_font_licence", { family: role.face.family })
-        || hasAdminException(input.approvals, "commercial_font_licence");
+    if (listed?.commercial || role.face.availability === "commercial_licence_required" ||
+        role.face.commercial_clearance_required || role.face.licence.type === "commercial") {
+      return hasAdminException(input.approvals, "commercial_font_licence", { family: role.face.family });
     }
     return recordFontLicence(role.face.licence).passed;
   });
-  const commercialHandled = !input.typography || !commercialFontsNeedClearance(input.typography)
-    || hasAdminException(input.approvals, "commercial_font_licence");
+  const commercialHandled = !input.typography || !unclearedFamilies(input.typography, input.approvals).length;
   const silent = input.typography?.rendered_verification.filter((row) => row.silent_substitution || !row.rendered_matches) ?? [{ role: "missing" }];
   const antiHabitOk = !!input.typography && !input.typography.anti_habit.flagged && !!input.colour && !input.colour.anti_habit.flagged;
 
@@ -185,7 +185,7 @@ export function gate4TechnicalWithoutApprovals(input: Gate4Input): SupervisorGat
 
   const proofSuites = logos.map((logo) => {
     try {
-      return evaluateRenderProofs(logo.svg);
+      return evaluateRenderProofs(logo.svg, input.paper);
     } catch {
       return null;
     }

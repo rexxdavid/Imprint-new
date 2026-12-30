@@ -66,7 +66,7 @@ async function open(token:string) {
   const inputs=namingInputs(closingMemory(m));
   const view=()=>{const base=project(state,inputs,canGenerate,s.row.revision);
     // A stale naming form cannot silently accept a direction picked in another tab.
-    return direction?{...base,direction,revision:1_000_000_000_000+base.revision}:base;};
+    return direction?{...base,direction,revision:1_000_000_000_000+(preference?.revision??0)*10_000_000_000+base.revision}:base;};
   return {s,state,view,canGenerate,direction};
 }
 

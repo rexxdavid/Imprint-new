@@ -1,3 +1,4 @@
+import { dottedTradingName } from "./asset-intent";
 import type { AvaUsage } from "./ava-supervisor";
 
 // E445. URLs are stored as inert text. Uploads alone never request a review.
@@ -53,7 +54,8 @@ function asset(value: unknown): Asset {
   const item = fields(value, ["kind", "note", "disposition"]);
   const disposition = item.disposition === undefined ? "undecided" : item.disposition;
   if (typeof item.kind !== "string" || !kinds.has(item.kind) || !dispositions.some(d => d === disposition)) throw new MaterialError();
-  return { kind: item.kind, note: note(item.note, 300, true), disposition: disposition as AvaDisposition };
+  const literal=item.kind==="name"&&disposition==="keep"&&dottedTradingName(item.note)&&item.note.length<=48;
+  return { kind: item.kind, note: literal ? (item.note as string).trim() : note(item.note, 300, true), disposition: disposition as AvaDisposition };
 }
 
 // Explicit allowlist. Never spread an upload or a reference into a model prompt.

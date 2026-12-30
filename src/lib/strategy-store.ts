@@ -29,5 +29,5 @@ export async function saveStrategy(id:string,study:Study){
 export async function selectionFor(id:string,source:StrategySource) {
   if(!strategyEnabled())return;
   const s=await readStrategy(id);
-  return s&&strategyReady(s,source)?{choice:chosen(s),status:s.status}:undefined;
+  return s&&strategyReady(s,source)?{choice:chosen(s),status:s.status,revision:s.revision}:undefined;
 }

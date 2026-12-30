@@ -11,7 +11,7 @@ async function adminGet(sessionId: string): Promise<AdminInspectionView | null> 
   return await response.json() as AdminInspectionView;
 }
 
-async function adminPost(sessionId: string, action: "exception" | "track-c", body: unknown): Promise<AdminInspectionView> {
+async function adminPost(sessionId: string, action: "exception" | "track-c" | "submission", body: unknown): Promise<AdminInspectionView> {
   const response = await fetch("/api/identity/admin/" + encodeURIComponent(sessionId) + "/" + action, {
     method: "POST",
     credentials: "include",
@@ -24,25 +24,58 @@ async function adminPost(sessionId: string, action: "exception" | "track-c", bod
   return data as AdminInspectionView;
 }
 
-function SubmittedIdentity({sessionId}:{sessionId:string}){
+function SubmittedIdentity({sessionId,revision,onRegistered}:{
+  sessionId:string;revision:number;onRegistered:(next:AdminInspectionView)=>void
+}){
+  const [reviewRevision,setReviewRevision]=useState(0);
+  const [registered,setRegistered]=useState(false);
+  const [pending,setPending]=useState(false);
+  const [problem,setProblem]=useState("");
+  async function register(form:HTMLFormElement){
+    if(!draft||pending)return;
+    const fields=new FormData(form);
+    setPending(true);setProblem("");
+    try{
+      const next=await adminPost(sessionId,"submission",{action:"register",revision,reviewRevision,proof:draft.proof,
+        actor:fields.get("actor"),lettering:fields.get("lettering"),notes:fields.get("notes"),research:fields.get("research"),
+        inspected:fields.has("inspected"),fontsChecked:fields.has("fontsChecked")});
+      setRegistered(true);
+      onRegistered(next);
+    }catch(error){
+      const cause=error instanceof Error?error.message:"";
+      setProblem(({
+        review_changed:"The selection changed. Check for changes and inspect the new version.",
+        stale_revision:"The identity changed. Reload this page before reviewing again.",
+        brief_changed:"The project brief changed. Ask for a fresh submission.",
+        check_logo_spelling:"Check every letter, including capitals and accents, against the approved name.",
+        artwork_path_node_hygiene:"This artwork needs simpler paths before production. The limit is 400 path commands per master.",
+        logo_palette_mismatch:"The logo and paper must be a readable pair from the submitted palette.",
+        unsupported_font_weight:"Check the requested weights against the font catalogue.",
+        gate_4_font_licence_recorded:"Record a licence for each commercial family before registering this identity."
+      } as Record<string,string>)[cause]??"Registration paused. Check "+cause.replace(/_/g," ")+".");
+    }finally{setPending(false);}
+  }
   const [draft,setDraft]=useState<ReviewSelection>();
   const [issue,setIssue]=useState("");
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     const ctl=new AbortController();
-    setDraft(undefined);setIssue("");
+    setDraft(undefined);setIssue("");setProblem("");
     void fetch("/api/identity/admin/"+encodeURIComponent(sessionId)+"/submission",{
       credentials:"same-origin",cache:"no-store",redirect:"error",signal:ctl.signal
     }).then(async response=>{
       if(!response.ok)throw Error(String(response.status));
       const result=await response.json();
-      if(!ctl.signal.aborted)setDraft(result.draft);
+      if(!ctl.signal.aborted){
+        setDraft(result.draft);setRegistered(!!result.registered);setReviewRevision(result.revision);
+      }
     }).catch(error=>{
       if(!ctl.signal.aborted)setIssue(error.message==="409"?"The brief has changed since submission.":"Couldn’t open the client’s submission.");
     });
     return ()=>ctl.abort();
   },[sessionId,attempt]);
   if(issue)return <p role="status">{issue} <button onClick={()=>setAttempt(a=>a+1)}>Check again</button></p>;
+  if(registered)return <p role="status">Study {reviewRevision} registered. Customer approvals are recorded separately.</p>;
   if(!draft)return null;
   return <div className={s.section} data-testid="admin-client-study">
     <h3>{draft.name} · Client selection for review</h3>
@@ -54,7 +87,19 @@ function SubmittedIdentity({sessionId}:{sessionId:string}){
     <p>Display · {draft.display} {draft.weight}　 Body · {draft.body} {draft.bodyWeight}</p>
     <div style={{display:"flex",height:32}}>{draft.colours.map(c=><div key={c.role} style={{flex:c.proportion,backgroundColor:c.hex}}/>)}</div>
     <p>{draft.colours.map(c=>c.name+" "+c.hex+" ("+c.proportion+"%)").join(" · ")}</p>
-    <button type="button" onClick={()=>setAttempt(a=>a+1)}>Check for changes</button>
+    <button type="button" disabled={pending} onClick={()=>setAttempt(a=>a+1)}>Check for changes</button>
+    <form key={reviewRevision} className={s.form} onSubmit={event=>{event.preventDefault();void register(event.currentTarget);}}>
+      <h4>Production review · Submission {reviewRevision}</h4>
+      <label>Reviewer name<input name="actor" maxLength={100} required/></label>
+      <label>Transcribe the logo exactly, including capitals and accents<input name="lettering" autoCapitalize="off" spellCheck={false} maxLength={200} required/></label>
+      <label>How did the research into this name inform the direction?<textarea name="research" maxLength={400} required/></label>
+      <label>How does the artwork reflect the name and fit the brief?<textarea name="notes" maxLength={500} required/></label>
+      <label><input type="checkbox" name="fontsChecked" required/> I verified both rendered typefaces and their weights against the selected proof.</label>
+      <label><input type="checkbox" name="inspected" required/> I inspected the logo{draft.mark?" and standalone mark":""}, spelling, small sizes and colours. The design is ready for customer review.</label>
+      <p className={s.note}>Registration fixes this study as the production master. The customer must still approve the logo and then the identity.</p>
+      <button type="submit" data-testid="admin-register-study" disabled={pending}>{pending?"Checking production files…":"Register for customer review"}</button>
+      {problem&&<p role="alert" className={s.error}>{problem}</p>}
+    </form>
   </div>;
 }
 
@@ -114,7 +159,7 @@ export default function AdminIdentityInspection({ sessionId }: { sessionId: stri
       {open ? "Hide identity inspection" : "View identity inspection →"}
     </button>
     {open && <>
-      <SubmittedIdentity key={sessionId} sessionId={sessionId}/>
+      <SubmittedIdentity key={sessionId} sessionId={sessionId} revision={view.revision} onRegistered={setView}/>
       <div className={s.section} data-testid="admin-identity-gates">
         <h3>Supervisor Gates 1–4</h3>
         {view.gates.map((gate) => (

@@ -79,9 +79,20 @@ export async function unsettledLogoCents() {
 
 // Use only a validated provider receipt. A failure before dispatch costs zero.
 // A missing/uncertain receipt is never passed to this function.
+// Converting decimal digits first avoids debiting 8 cents for a 0.07 receipt.
+export function receiptCents(usd:number) {
+  ensure(Number.isFinite(usd)&&usd>=0&&usd<=LOGO_TEST_CENTS/100,"Missing provider receipt.","cost_unverified",502);
+  const [coefficient,exp="0"]=String(usd).split("e");
+  const [whole,fraction=""]=coefficient.split(".");
+  const digits=BigInt(whole+fraction);
+  const shift=Number(exp)+2-fraction.length;
+  if(shift>=0)return Number(digits*10n**BigInt(shift));
+  const divisor=10n**BigInt(-shift);
+  return Number((digits+divisor-1n)/divisor);
+}
 export async function settleLogoCall(reservation:Hold, usd:number) {
   ensure(Number.isFinite(usd) && usd>=0 && usd<=reservation.cents/100,"Missing provider receipt.","cost_unverified",502);
-  const charged = Math.min(reservation.cents,Math.ceil(usd*100));
+  const charged = Math.min(reservation.cents,receiptCents(usd));
   return transaction(async()=>{
     const spent=await spentCents(true);
     const updated = await sql("update request_limits set hits=$3 where bucket=$1 and hits=$2 returning hits",

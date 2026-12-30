@@ -4,13 +4,13 @@ import { openStudio, advanceStudio, revealedPdf, type StudioState, type StudioEv
 
 const asset = (id: string) => ({id, digest: id.repeat(64)});
 const lock = {projectId:"p", sessionId:"s", identityDigest:asset("a").digest, coreDigest:asset("b").digest};
-const boards = ["1","2","3"].map(id => ({id, title:"Look "+id, story:"A story.", lock, asset:asset(id)}));
+const boards = ["1","2","3"].map(id => ({id, title:"Look "+id, story:"A story.", lock, asset:asset(id),pixelDigest:asset(id).digest}));
 const source = {lock, boardId:"2", boardDigest:asset("2").digest};
 const plan = {...source, research:asset("c"), media:[
   {medium:"illustration", purpose:"Show use"},
   {medium:"3D", purpose:"Show construction"},
 ]};
-const applications = ["4","5","6"].map(id => ({...source, id, title:id, purpose:"Show use", asset:asset(id)}));
+const applications = ["4","5","6"].map(id => ({...source, id, title:id, purpose:"Show use "+id, asset:asset(id)}));
 const step = (state:StudioState,event:StudioEvent) => advanceStudio(state, lock, state.revision, event);
 function initial() { return openStudio(lock,boards); }
 function selected() { return step(initial(),{type:"select", boardId:"2"}); }
@@ -27,6 +27,8 @@ function verifying() {
 const verified = {type:"pdf_checked",digest:asset("d").digest,pages:8,verified:true} as const;
 
 test("three distinct boards carry one pinned identity and one core",()=>{
+  assert.throws(()=>openStudio(lock,boards.map(b=>({...b,pixelDigest:asset("a").digest}))),/duplicate_board_pixels/);
+  assert.throws(()=>openStudio(lock,boards.map(b=>({...b,pixelDigest:""}))),/missing_board_pixels/);
   assert.throws(()=>openStudio(lock,boards.slice(1)),/three_required/);
   assert.throws(()=>openStudio(lock,[boards[0],boards[0],boards[1]]), /duplicate_proof/);
   for (const field of ["projectId","sessionId","identityDigest","coreDigest"]) {
@@ -61,6 +63,9 @@ test("changing moodboards invalidates earlier results and stale writes",()=>{
 
 test("application review requires the right three proofs and targeted corrections",()=>{
   const planned=step(selected(),{type:"plan",plan});
+  const bags=applications.map((a,i)=>({...a,title:["Bag","Carry bag","Shopping bag"][i],
+    purpose:i===0?"Carry the purchase home.":"CARRY  the purchase home"}));
+  assert.throws(()=>step(planned,{type:"applications",applications:bags}),/duplicate_application_purpose/);
   assert.throws(()=>step(planned,{type:"applications",applications:applications.slice(1)}),/three_required/);
   assert.throws(()=>step(planned,{type:"applications",applications:applications.map(a=>({...a,boardId:"1"}))}),/stale_board/);
   const first=step(reviewed(),{type:"request_change",applicationId:"4",note:"Adjust copy"});

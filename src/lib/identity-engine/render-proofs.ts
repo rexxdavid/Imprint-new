@@ -481,7 +481,7 @@ function evaluateRaster(kind: RenderProofResult["kind"], svg: string, size: numb
   };
 }
 
-export function evaluateRenderProofs(svg: string): RenderProofSuite {
+export function evaluateRenderProofs(svg: string, paper = "#FFFFFF"): RenderProofSuite {
   const hygiene = validateProductionSvg(svg);
   const defects: RenderProofDefect[] = [];
   if (hygiene.status !== "pass") {
@@ -490,8 +490,8 @@ export function evaluateRenderProofs(svg: string): RenderProofSuite {
   const black = deriveMonochromeVariant(svg, "black_on_white");
   const white = deriveMonochromeVariant(svg, "white_on_black");
   const proofs = [
-    evaluateRaster("px16", svg, 16, "#FFFFFF"),
-    evaluateRaster("px32", svg, 32, "#FFFFFF"),
+    evaluateRaster("px16", svg, 16, paper),
+    evaluateRaster("px32", svg, 32, paper),
     evaluateRaster("mono_black_on_white", black.svg, 32, "#FFFFFF"),
     evaluateRaster("mono_white_on_black", white.svg, 32, "#000000"),
   ];

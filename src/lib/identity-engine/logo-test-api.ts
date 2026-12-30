@@ -16,7 +16,7 @@ import { checkLogoImageRoute, ADMIN_SUNBURST, type DrawingModel, type DrawingPla
 import { haltLogoTest, remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "./logo-meter";
 import { VISUAL_RESEARCH_CENTS, isLogoTrio, LOGO_RESEARCH_CENTS, logoPublicTopic, researchLogo, researchSymbols, validateSymbolInput, secondaryBrief, StudyError, type LogoStudy } from "./logo-research";
 import { loadClientLogoProject, loadLogoProject } from "./logo-project";
-import type { LogoBrief, LogoProjectRef, SymbolInput } from "./logo-contract";
+import type { LogoBrief, LogoProject, LogoProjectRef, SymbolInput } from "./logo-contract";
 import { LIVE_SKETCH_FLAG } from "./sketchbook-adapter";
 
 const studyCents=LOGO_RESEARCH_CENTS, sketchCents=Math.ceil(LOGO_IMAGE_RESERVATION_USD*100);
@@ -283,6 +283,15 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     let sourceRevision:string|undefined;
     let name:string;
     let reviewed:string[]=[];
+    function verifyScope(current:LogoProject){
+      const scope=current.scope;
+      if(!scope||action!=="research")return;
+      ensure(!scope.missingDetail,"Review the original logo description before starting.","logo_detail_required",409);
+      if(scope.resolve.length)ensure(client&&body.scopeConfirmed===current.sourceRevision,
+        "The founder needs to decide which materials may change.","scope_required",409);
+      if(scope.decision==="refine")ensure(readDesignBrief(body.brief).research===current.brief.research,
+        "Keep the original logo instructions in this brief.","scope_changed",409);
+    }
     async function checkProject() {
       if(token!==undefined){
         if(action==="symbol"){
@@ -291,6 +300,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
           return;
         }
         const current=await loadClientLogoProject(token,reviewed.length>0);
+        verifyScope(current);
         if(reviewed.length)ensure(JSON.stringify(designEvidence(current.symbolEvidence))===JSON.stringify(reviewed),changed,"stale_project",409);
         ensure(current.sourceRevision===sourceRevision,changed,"stale_project",409);
         ensure(current.brief.name===name,"Change the name in your original project first.","name_locked",409);
@@ -298,6 +308,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       }
       if(!project)return;
       const current=await load(project.sessionId);
+      verifyScope(current);
       ensure(current.sessionId===project.sessionId && current.sourceRevision===project.sourceRevision,
         "The project changed. Open the latest brief from Admin before continuing.","stale_project",409);
       ensure(current.brief.name===name,"Keep the approved spelling. Change the name in the original project.","name_locked",409);

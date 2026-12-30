@@ -55,7 +55,7 @@ export function editorDraft(input:IntakeDraft) {
     if(reference)references.push({url:reference,admire:note,avoid:""});
     if(uploads.length){
       for(const file of uploads)rows.push({kind,disposition,note,file});
-    } else if(!reference)rows.push({kind,disposition,note});
+    } else if(!reference||!inspiration)rows.push({kind,disposition,note});
   }
   return {rows,references};
 }

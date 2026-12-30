@@ -1,3 +1,4 @@
+import {restrictedUse} from "./ava-publication";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { materialEvidence, type AvaDisposition, type AvaMaterials } from "./ava-materials";
 import { openRouterProviderPolicy } from "./llm";
@@ -321,6 +322,7 @@ const tentativeness = /\b(?:might|maybe|perhaps|possibly|speculat\w*|guess(?:ing
 const plan = /\b(?:we['’]ll|i['’]ll|will|plan(?:ning)? to|want to|hop(?:e|ing) to|aim(?:ing)? (?:to|for)|intend to|would like to|goal is|in five years|(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)[ -]years? (?:goal|ambition|plan)|long[ -]term (?:goal|ambition|plan))\b/i;
 const stop = /^(?:please )?(?:(?:let['’]s |i want to |i['’]d like to )?(?:finish|end|stop|wrap up)(?: (?:this|the) (?:consultation|interview|session))?(?: (?:here|now|please))?|that['’]s (?:all|enough)(?: for (?:now|today))?)[.! ]*$/i;
 const unknownAnswer = /^(?:i(?:['’]m| am)? )?(?:not sure|unsure|don['’]?t know|do not know|no idea|i?dk|undecided)(?: (?:yet|right now|for now))?[.! ]*$/i;
+const greeting = /^(?:hi|hello|hey|greetings|good (?:morning|afternoon|evening))(?:,? +(?:ava|there|everyone))?[.!? ,]*$/i;
 const acknowledgement = /^(?:yes|yeah|no|ok(?:ay)?|thanks?|thank you|sure|right|correct|hi|hello|hmm+|go on|continue|fine)[.! ]*$/i;
 
 type Cue = "simplify" | "confused" | "repeat" | "move" | "skip";
@@ -373,7 +375,7 @@ export function spellingReview(m:AvaMemory) {
     ...(m.materials?.assets??[]).filter(a=>a.kind==="name").map(a=>a.note),
     ...m.turns.filter(t=>t.mode==="write").map(t=>t.answer)].join("\n").normalize("NFC").toLowerCase();
   for (const t of m.turns) {
-    if (t.mode!=="voice" || t.reviewRequired || refusal.test(t.answer) || unsafe(t.answer) || attachment.test(t.answer) ||
+    if (t.mode!=="voice" || t.reviewRequired || restrictedUse(t.answer) || refusal.test(t.answer) || unsafe(t.answer) || attachment.test(t.answer) ||
         /\b(?:skip|private|confidential|rather not|not sharing|don[’']t share|don[’']t save)\b/i.test(t.answer)) continue;
     const language=namingLanguage(m,t);
     if (language && !picks.some(p=>p.kind==="language"))
@@ -721,7 +723,7 @@ export function spokenChoices(memory: AvaMemory): Candidate[] {
 
 // A stop, disclosure or unclear correction must not be talked over.
 export function ordinarySpeech(memory:AvaMemory, answer:string) {
-  return plain(answer,MAX_AVA_ANSWER) && !exampleEcho(memory.question,answer) && !unsafe(answer) && !attachment.test(answer) && !navigation(answer) &&
+  return plain(answer,MAX_AVA_ANSWER) && !greeting.test(answer.trim()) && !restrictedUse(answer) && !exampleEcho(memory.question,answer) && !unsafe(answer) && !attachment.test(answer) && !navigation(answer) &&
     !stop.test(answer.trim()) && !refusal.test(answer) && !unknownAnswer.test(answer.trim()) &&
     !/\b(?:stop|finish|skip|actually|correction|misheard|misspoke|wrong|mistake|meant|forget|ignore|rather not|private|confidential)\b/i.test(answer) &&
     !possibleMishearing({id:memory.turns.length+1,mode:"voice",focus:memory.focus,question:memory.question,
@@ -1141,14 +1143,15 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
 function promptFor(memory: AvaMemory, turn: AvaTurn | undefined, finish: boolean, nearEnd: boolean, inExtension: boolean) {
   // Retain the complete transcript server-side. In a very long session preserve the
   // latest cited excerpt for each area and compact oldest context before sending.
+  const withheld = new Set(memory.turns.filter(t=>restrictedUse(t.answer)).map(t=>t.id));
   const turns = (turn ? [...memory.turns, turn] : memory.turns).map(({ id, mode, question, answer, assessment, reviewRequired }) => ({
-    id, mode, question:withoutExample(question), answer: reviewRequired ? "[transcript only, awaiting human review]" : assessment.some(row => row.status === "declined") ||
+    id, mode, question:withoutExample(question), answer: reviewRequired || withheld.has(id) ? "[transcript only, awaiting human review]" : assessment.some(row => row.status === "declined") ||
       memory.voiceChecks?.some(c => c.replyTurn === id && c.status === "declined") ? "[declined]" :
       memory.voiceChecks?.some(c => c.turn === id || (c.replyTurn === id && c.status !== "clarified")) ?
         "[unclear speech, rely on independently cited fields only]" : answer,
   }));
   const coverage = memory.coverage.map(({ field, status, evidence }) => ({
-    field, status, evidence: status === "declined" ? [] : evidence.slice(status === "contradiction" ? -2 : -1),
+    field, status, evidence: status === "declined" ? [] : evidence.filter(e=>!withheld.has(e.turn)).slice(status === "contradiction" ? -2 : -1),
   }));
   const materials = materialEvidence(memory.materials);
   const assetQuestions = memory.materials ? [...new Set(decisions(memory.materials, turn ? [...memory.turns, turn] : memory.turns, memory.voiceChecks)
@@ -1203,6 +1206,16 @@ export async function supervise(
   const closing = finish || (!live && turn?.id === MAX_AVA_TURNS) || stop.test(answer.trim());
   const request = turn && navigation(answer);
   if (signal?.aborted) throw new AvaSupervisorError("cancelled");
+  // Neither a greeting nor a privacy boundary authorises extracting facts.
+  // Keep the active prompt for greetings and avoid the speculative voice path.
+  if (turn && greeting.test(answer.trim()) && !closing) {
+    return {...memory,turns:[...memory.turns,turn]};
+  }
+  if (turn && restrictedUse(answer)) {
+    return applyAssessment(memory,{...turn,reviewRequired:true},closing,{
+      updates:[{field:turn.focus,status:"declined",quote:""}],questions:[],strategy:[]
+    },null,inExtension,true);
+  }
   // Save a verbatim copy for review, without asking the model to treat
   // Ava's own example as a statement of the client's business.
   if (turn && exampleEcho(memory.question,answer)) {

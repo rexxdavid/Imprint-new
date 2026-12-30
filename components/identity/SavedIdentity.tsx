@@ -60,6 +60,7 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
   const name=view?.brand.approved_name;
   const logo=view?.logo,approvals=view?.approvals;
   const image=logo?.svg&&logo.svg_renderable?"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(logo.svg):"";
+  const icon=logo?.icon_svg?"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(logo.icon_svg):"";
   const fonts=view?.typography.roles??[],colours=view?.colour.roles??[];
   const locked=!!(approvals?.identity_system&&approvals.logo_direction);
   const canReview=!!(view&&name&&image&&!logo?.needs_review&&!busy&&!failure);
@@ -72,11 +73,13 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
     <section className={ui.stage+" "+css.saved} data-testid="saved-identity">
       <div className={ui.split}>
         <div className={ui.proof}>
-          <div key={panel} className={css.art} data-panel={panel}>
+          <div key={panel} className={css.art} data-panel={panel}
+            style={image&&(panel==="review"||panel==="logos")?{backgroundColor:logo?.paper}:undefined}>
             {panel==="colour"?colours.map(c=><div key={c.role} style={{backgroundColor:c.hex,flexGrow:c.usage_proportion_pct||1}}/>):
               panel==="type"?<div className={css.type}>{fonts.filter(f=>["display","body"].includes(f.role)).map(f=>
-                <div key={f.role} style={{fontFamily:'"'+f.family+'",sans-serif'}}>{f.role==="display"?name:view.brand.positioning||f.family}</div>)}</div>:
-              image?<img src={image} alt={(name||"Your brand")+" logo"}/>:<span>{name||"Your original logo"}</span>}
+                <div key={f.role} style={{fontWeight:f.weight,fontFamily:'"'+f.family+'",sans-serif'}}>{f.role==="display"?name:view.brand.positioning||f.family}</div>)}</div>:
+              image?<><img src={image} alt={(name||"Your brand")+" logo"} style={icon?{maxWidth:"65%",padding:"5%"}:undefined}/>
+                {icon&&<img src={icon} alt={(name||"Your brand")+" mark"} style={{maxWidth:"25%",padding:"2%"}}/>}</>:<span>{name||"Your original logo"}</span>}
           </div>
           {panel==="review"&&colours.length>0&&<div className={css.strip}>{colours.map(c=>
             <i key={c.role} title={c.name+" · "+c.hex} style={{backgroundColor:c.hex,flexGrow:c.usage_proportion_pct||1}}/>)}</div>}
@@ -88,7 +91,7 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
               fromStudy?"This is the version saved to your project. Check it against the study you chose on this device.":locked?"Your approved logo, type and colours stay together as you move into Core elements.":
               "Your original artwork stays in place. Open each part to review what’s been saved."}</p>
             <div className={ui.choices}>
-              {([["logos","Logo",image?(logo?.concept_name||name||"Saved logo"):"Awaiting artwork",!!image],
+              {([["logos",icon?"Logo and mark":"Logo",image?(logo?.concept_name||name||"Saved logo"):"Awaiting artwork",!!image],
                 ["type","Typography",[...new Set(fonts.map(f=>f.family))].join(" and ")||"Awaiting type",!!fonts.length],
                 ["colour","Colour",colours.map(c=>c.name).join(", ")||"Awaiting colours",!!colours.length]] as const)
                 .map(([target,label,detail,ready])=><button type="button" key={target} className={ui.choice} disabled={!ready||busy} onClick={open(target)}>

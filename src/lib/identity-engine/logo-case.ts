@@ -1,3 +1,4 @@
+import {matchesType,matchesColours} from "./protected-style";
 import { logoFormLabel, techniques } from "./logo-strategy";
 import type { Exploration } from "./logo-exploration";
 import type { LogoBrief, LogoProject, SketchConcept, SecondaryMark, SymbolInput, SymbolStudy } from "./logo-contract";
@@ -163,8 +164,8 @@ export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:st
     if(parent&&!sameChoice(parent,next.core))throw Error("This mark belongs to another sketch version.");
   }
   const rules=current.source?.styleEvidence;
-  if((patch.typography||patch.production) && rules && rules.typeLock!=="open")throw Error("The existing typography is protected.");
-  if((patch.palette || patch.logoColour || patch.production) && rules && rules.colourLock!=="open")throw Error("The existing colours are protected.");
+  if((patch.typography||patch.production||patch.review) && !matchesType(rules,next.typography))throw Error("The existing typography is protected.");
+  if((patch.palette||patch.logoColour||patch.production||patch.review) && !matchesColours(rules,next.palette?.roles))throw Error("The existing colours are protected.");
   if(next.typography && !sameChoice(next.choice,next.typography.logo)){
     if(patch.typography)throw Error("Choose typography for the selected sketch.");
     delete next.typography;

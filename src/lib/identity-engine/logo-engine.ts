@@ -66,7 +66,7 @@ export function readDesignBrief(raw: unknown): LogoBrief {
     const value = input[key] ?? "";
     ensure(typeof value === "string" && value.length <= (key === "name" ? 48 : key === "research" ? 800 : 320)
       && !/[\p{Cf}\p{Cs}\u0000-\u0008\u000B\u000C\u000E-\u001F]/u.test(value), "Check the " + key + " field.");
-    brief[key] = value.normalize("NFC").trim().replace(/\s+/gu," ");
+    brief[key] = key==="name" ? value.normalize("NFC").trim().replace(/[\t\r\n]+/g," ") : value.normalize("NFC").trim().replace(/\s+/gu," ");
     ensure(!mandatory.includes(key) || brief[key], "Please complete the " + key + " field.");
   }
   brief.preference = input.preference === "open" ? "open" : choice(input.preference, styles);

@@ -19,6 +19,15 @@ export function approvedProject(state:IdentityState, sessionId:string) {
      primary.asset_id!=="logo-primary" || !["approved","production_ready"].includes(primary.status))
     throw Error("approved_master_required");
   assertStudioMaster(svg);
+  const icon=approval.logo_variants.find(v=>v.kind==="icon_mark");
+  const recordedIcon=state.production_handoff?.logo_variants?.find(v=>v.kind==="icon_mark");
+  if(state.production_handoff && (recordedIcon?.sha256!==icon?.sha256 ||
+      recordedIcon?.asset_id!==icon?.asset_id || recordedIcon?.version!==icon?.version))throw Error("approval_changed");
+  const mark=state.approved_icon?.svg;
+  if(mark){
+    if(!icon || icon.sha256!==sha256Hex(mark))throw Error("approval_changed");
+    assertStudioMaster(mark);
+  }
   const recorded=state.production_handoff?.logo_variants?.find(v=>v.kind==="full_colour");
   if (state.production_handoff && (!recorded || recorded.sha256!==primary.sha256 ||
       recorded.asset_id!==primary.asset_id || recorded.version!==primary.version ||
@@ -42,15 +51,15 @@ export function approvedProject(state:IdentityState, sessionId:string) {
     .filter(Boolean).join(" · ") || language.treatment;
   const colours=colour.roles.map(({role,name,hex})=>({role,name,hex}));
   const fonts=typography.roles.map(({role,family})=>({role,family}));
-  return {lock,name:dna.approved_name,svg,core,colours,fonts,story,identity:JSON.stringify({
+  return {lock,name:dna.approved_name,svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({
     colours,fonts,composition:language.composition_layout_principles,avoid:language.prohibited_decorative_elements,
     treatment:language.treatment,patterns:language.shapes_patterns_textures
   })};
 }
 export type Project=ReturnType<typeof approvedProject>;
-export type RunData={logo?:Asset;state?:StudioState;boardResearch?:Asset;edition?:CaseDirection;
+export type RunData={notes?:Record<string,string>;logo?:Asset;mark?:Asset;state?:StudioState;boardResearch?:Asset;edition?:CaseDirection;
   media?:Asset[];files?:{guide:Asset;kit:Asset;pages:Asset[];spreads?:MobileSpread[]}};
-export type Run={revision:number; stopped:boolean; expired:boolean; worker_id:string|null;
+export type Run={pendingReceipt?:boolean;revision:number; stopped:boolean; expired:boolean; worker_id:string|null;
   proof_digest:string|null;public_topic:string;payload:RunData};
 export function projectScreen(p:Project,r:Run):Screen {
   const {state,logo,files}=r.payload;
@@ -61,6 +70,8 @@ export function projectScreen(p:Project,r:Run):Screen {
     boards:state?.boards.map(b=>({id:b.id,title:b.title,copy:b.story,image:b.asset.digest}))??[],
     selected:state?.selectedBoardId,
     applications:state?.applications?.map(a=>({id:a.id,title:a.title,copy:a.purpose,image:a.asset.digest}))??[]};
+  if(screen.stage==="review"&&r.payload.notes)screen.notes=r.payload.notes;
+  if(screen.stage==="paused"&&r.pendingReceipt)screen.pendingReceipt=true;
   if(screen.stage==="building")screen.buildPhase=r.payload.edition?"assembly":"research";
   if(screen.stage==="revealed" && state && files){
     const pdf=revealedPdf(state,lock);

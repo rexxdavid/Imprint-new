@@ -27,6 +27,7 @@ const story = "One family packs the train away. Another opens the box for the fi
 const note = "Make the return instructions larger.";
 const expected = [
   {type:"start"},{type:"select",boardId:boards[1].id},
+  {type:"keep_note",applicationId:applications[1].id,image:applications[1].image,note},
   {type:"request_change",applicationId:applications[1].id,note},{type:"approve"}
 ];
 
@@ -87,12 +88,13 @@ async function exercise(browser,width,height,reducedMotion){
         assert.equal(version,screen.version);
         assert.equal(revision,screen.revision);
         assert.deepEqual(event,expected[posts.length],"Unexpected or duplicate action");
-        assert.equal(screen.stage,["ready","boards","review","review"][posts.length]);
+        assert.equal(screen.stage,["ready","boards","review","review","review"][posts.length]);
         posts.push(event);
         switch(event.type){
           case "start":advance("research");break;
           case "select":advance("planning",{selected:event.boardId});break;
-          case "request_change":advance("changes");break;
+          case "keep_note":advance("review",{notes:{[event.image]:event.note}});break;
+          case "request_change":advance("changes",{notes:{}});break;
           case "approve":advance("building",{buildPhase:"research"});break;
         }
       }

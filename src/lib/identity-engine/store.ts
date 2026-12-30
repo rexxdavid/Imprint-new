@@ -57,7 +57,7 @@ function assertIdentityKey(key: string): void {
 // Keep long vector paths byte-for-byte without increasing the size of any
 // identity row. This reference exists in storage only, never in the client API.
 type MasterRef = {hash:string; parts:number};
-type StoredIdentity = IdentityState & {artworkRef?:MasterRef};
+type StoredIdentity = IdentityState & {artworkRef?:MasterRef;iconRef?:MasterRef};
 const partSize=36_000;
 const maxParts=40;
 const partName=(hash:string)=>"svg-"+hash.slice(0,36);
@@ -66,7 +66,9 @@ const partName=(hash:string)=>"svg-"+hash.slice(0,36);
 // stored separately. A larger drawing must not change the approved palette.
 export function needsMetadataCompaction(state:IdentityState):boolean {
   if(payloadBytes(state)<=IDENTITY_ROW_BUDGET)return false;
-  if(!state.reconstruction?.svg)return true;
+  if(state.approved_icon?.svg)state={...state,approved_icon:{...state.approved_icon,svg:""},
+    iconRef:{hash:"0".repeat(64),parts:maxParts}} as StoredIdentity;
+  if(!state.reconstruction?.svg)return payloadBytes(state)>IDENTITY_ROW_BUDGET;
   return payloadBytes({...state,reconstruction:{...state.reconstruction,svg:""},
     artworkRef:{hash:"0".repeat(64),parts:maxParts}})>IDENTITY_ROW_BUDGET;
 }
@@ -106,7 +108,11 @@ export function createIdentityStore(sessionId: string, db: IdentityDb) {
       [sessionId, IDENTITY_STATE_KEY, IDENTITY_STATE_GROUP],
     );
     if(!row?.payload)return freshIdentityState();
-    const {artworkRef,...state}=row.payload;
+    const {artworkRef,iconRef,...state}=row.payload;
+    if(iconRef){
+      if(!state.approved_icon||state.approved_icon.svg!=="")throw new IdentityStoreError("conflicting_master");
+      state.approved_icon={...state.approved_icon,svg:await loadArtwork(iconRef)};
+    }
     if(artworkRef){
       if(!state.reconstruction||state.reconstruction.svg!=="")throw new IdentityStoreError("conflicting_master");
       state.reconstruction={...state.reconstruction,svg:await loadArtwork(artworkRef)};
@@ -123,6 +129,10 @@ export function createIdentityStore(sessionId: string, db: IdentityDb) {
       if(stored.reconstruction?.svg&&payloadBytes(stored)>IDENTITY_ROW_BUDGET){
         const artworkRef=await saveArtwork(stored.reconstruction.svg);
         row={...stored,reconstruction:{...stored.reconstruction,svg:""},artworkRef};
+      }
+      if(stored.approved_icon?.svg&&payloadBytes(row)>IDENTITY_ROW_BUDGET){
+        const iconRef=await saveArtwork(stored.approved_icon.svg);
+        row={...row,approved_icon:{...stored.approved_icon,svg:""},iconRef};
       }
       assertBudget(row);
       await db.sql(

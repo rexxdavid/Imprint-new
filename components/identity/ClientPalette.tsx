@@ -30,9 +30,10 @@ function ColourEditor({record,base,value,busy,apply,close}:{
   const [draft,setDraft]=useState<CustomColours>(()=>value??{
     base:base.id, primary:base.roles[1].hex, secondary:"", accent:""
   });
-  const [expanded,setExpanded]=useState(!!draft.secondary||!!draft.accent);
+  const [expanded,setExpanded]=useState(!!draft.secondary||!!draft.accent||draft.accentMode==="none");
   const result=customPalette(record,draft);
   const [paper,ink,accent]=(result.palette??base).roles;
+  const noAccent=(draft.accentMode??result.palette?.custom?.accentMode)==="none";
   useEffect(()=>{
     const sheet=dialog.current!;
     sheet.showModal();
@@ -65,11 +66,18 @@ function ColourEditor({record,base,value,busy,apply,close}:{
         <span aria-hidden="true">{expanded?"−":"+"}</span></button>
       <div id="custom-support" hidden={!expanded}>
         {row("secondary","Secondary",paper.hex)}
-        {row("accent","Accent",accent?.hex??ink.hex)}
-        <p>Leave either code blank for IMPRINT to choose it.</p>
+        <label><input type="checkbox" checked={noAccent} onChange={e=>{
+          const checked=e.currentTarget.checked;
+          setDraft(d=>({...d,accentMode:checked?"none":"auto",accent:checked?"":d.accent}));
+        }}/> Two colours only, no accent</label>
+        {!noAccent&&row("accent","Accent",accent?.hex??ink.hex)}
+        <p>Leave a code blank for IMPRINT to choose it.</p>
       </div>
       <p role="status" id="custom-error">{result.error??
         "Primary on secondary "+result.palette.contrast.toFixed(1)+":1 contrast"}</p>
+      {result.error&&result.conflict&&<button type="button" className={s.more}
+        onClick={()=>setDraft(d=>({...d,confirmedColours:[...(d.confirmedColours??[]),result.conflict!]}))}>
+        Use {result.conflict} for this palette</button>}
       <div className={s.actions}>
         <button type="button" onClick={close} className={s.cancel}>Cancel</button>
         <button type="submit" disabled={busy||!result.palette} className={ui.next}>Apply colours</button>
@@ -138,7 +146,7 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
       </div>
       <div className={ui.controls}>
         <h1 ref={heading} tabIndex={-1}>Choose a palette</h1>
-        <p className={ui.description}>{sample.rationale}</p>
+        <p className={ui.description}>{sample.conflict??sample.rationale}</p>
         <div className={ui.choices} role="group" aria-label="Preview a palette">
           {choices.map(p=>{
             const [canvas,ink]=p.roles;
@@ -170,7 +178,7 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
         <div className={s.actions}>
           {applied?<button type="button" data-testid="continue-logo-colour" disabled={saving||!!failure}
             className={ui.next} onClick={onContinue}>Apply colours to your logo <NextArrow/></button>:
-            <button type="button" data-testid="apply-palette" disabled={saving||!!failure}
+            <button type="button" data-testid="apply-palette" disabled={saving||!!failure||!!sample.conflict}
               className={ui.next} onClick={()=>onSelect(sample)}>Use this palette</button>}
           <button type="button" className={s.jump} onClick={()=>{
             proof.current?.focus({preventScroll:true});proof.current?.scrollIntoView({block:"start"});

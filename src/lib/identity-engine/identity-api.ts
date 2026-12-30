@@ -6,13 +6,14 @@ import { saveExistingName } from "../naming-api";
 import { NamingProblem } from "../naming-state";
 import { bounded, Problem } from "../ava-api";
 import { LogoError, object } from "./logo-engine";
-import { loadClientLogoProject, loadLogoProject } from "./logo-project";
+import { registerSubmission } from "./register-submission";
+import { applyCustomerDecision } from "./customer-decision";
+import { loadClientLogoProject, loadReviewLogoProject } from "./logo-project";
 import { maxSubmissionBytes, readReview, reviewStatus, writeReview } from "./review-submission";
 import { adminSessionValid, openAdminSession } from "../auth";
 import { sql, transaction } from "../db";
 import { assertSameOrigin, clientToken, json, readCookie, readJson, sha256 } from "../http";
-import { emptyApprovalLedger, recordAdminException, recordCustomerApproval } from "./approvals";
-import { approveRegisteredAsset } from "./asset-registry";
+import { emptyApprovalLedger, recordAdminException } from "./approvals";
 import { IdentityDisabledError, identitySystemEnabled, requireIdentitySystem } from "./flag";
 import { handleClientLogo, handlePaidLogo } from "./logo-test-api";
 import { handleLogoRequest } from "./logo-api";
@@ -25,7 +26,7 @@ import { evaluateRenderProofs } from "./render-proofs";
 import { inspectTrackC } from "./reconstruction";
 import { applyTargetedRefinement, emptyRefinementLedger, RefinementError } from "./refinement";
 import { createIdentityStore, IdentityStoreError } from "./store";
-import { buildAdminInspectionView, buildCustomerWorkspaceView, customerApprovalGuards } from "./identity-view";
+import { buildAdminInspectionView, buildCustomerWorkspaceView } from "./identity-view";
 import type { AdminExceptionKind, CustomerApprovalKind, IdentityState, TargetedRefinementScope } from "./types";
 
 export const IDENTITY_API_PREFIX = "identity";
@@ -156,7 +157,7 @@ export async function handleIdentityApi(
           state,
           handoff,
           validation: state.reconstruction?.svg ? validateProductionSvg(state.reconstruction.svg) : undefined,
-          proofs: state.reconstruction?.svg ? evaluateRenderProofs(state.reconstruction.svg) : undefined,
+          proofs: state.reconstruction?.svg ? evaluateRenderProofs(state.reconstruction.svg,state.registration?.paper) : undefined,
         });
         return json({ ...handoff, revision: stored.revision });
       } catch (error) {
@@ -186,37 +187,13 @@ export async function handleIdentityApi(
       const store = storeFor(sessionId);
       const state = await store.readState();
       requireRevision(body, state);
-      const guards = customerApprovalGuards(state);
-      if (kind === "logo_direction" && !guards.can_approve_logo) {
-        return json({ error: guards.logo_block_reason ?? "cannot_approve_logo" }, 409);
-      }
-      if (kind === "identity_system" && !guards.can_approve_system) {
-        return json({ error: guards.system_block_reason ?? "cannot_approve_system" }, 409);
-      }
-      const technical_status = kind === "logo_direction"
-        ? (state.gate2?.technical.status ?? "fail")
-        : (state.gate4?.technical.status ?? "fail");
-      let approvals = recordCustomerApproval(state.approvals ?? emptyApprovalLedger(), {
-        kind,
-        actor: "customer",
-        ref: kind + ":" + sessionId,
-        asset_ids: kind === "logo_direction" ? ["logo-primary"] : ["logo-primary", "typography", "colour"],
-        technical_status,
-        env,
-      });
-      let registry = state.asset_registry;
-      if (registry && kind === "identity_system") {
-        const logo = registry.assets.find((asset) => asset.asset_id === "logo-primary");
-        if (logo && (logo.status === "production_ready" || logo.status === "approved")) {
-          registry = approveRegisteredAsset(registry, { asset_id: "logo-primary", env });
-        }
-      }
+      const next=applyCustomerDecision(state,kind,env);
       const stored = await persistPhase6Records({
         store,
         expectedRevision: state.revision,
-        state: { ...state, approvals },
-        approvals,
-        registry,
+        state: next,
+        approvals: next.approvals,
+        registry: next.asset_registry,
       });
       return json(buildCustomerWorkspaceView(stored, live));
     }
@@ -262,12 +239,23 @@ export async function handleIdentityApi(
       const sessionId = decodeURIComponent(adminMatch[1]);
       if (!(await sessionExists(sessionId))) return json({ error: "Not found." }, 404);
       const action = adminMatch[2];
+      if (action === "submission" && request.method === "POST") {
+        const body=await readJson(request);
+        if(!body)return json({error:"invalid_decision"},400);
+        return await transaction(async()=>{
+          const project=await loadReviewLogoProject(sessionId);
+          const stored=await registerSubmission({sql,transaction},project,body,env);
+          return json(buildAdminInspectionView(sessionId,stored,live));
+        });
+      }
       if (action === "submission" && request.method === "GET") {
         return await transaction(async()=>{
+          const state=await readState(sessionId);
+          if(state.registration)return json({registered:true,revision:state.registration.reviewRevision});
           const data=await readReview({sql,transaction},sessionId);
           if(data.draft){
             // Hide a superseded brief and respect any consent withdrawal.
-            const current=await loadLogoProject(sessionId);
+            const current=await loadReviewLogoProject(sessionId);
             if(current.sourceRevision!==data.draft.sourceRevision)return json({error:"brief_changed"},409);
           }
           return json(data);
@@ -312,7 +300,7 @@ export async function handleIdentityApi(
         const stored = await persistPhase6Records({
           store,
           expectedRevision: state.revision,
-          state: { ...state, approvals },
+          state: { ...state, approvals, production_handoff: undefined },
           approvals,
         });
         return json(buildAdminInspectionView(sessionId, stored, live));

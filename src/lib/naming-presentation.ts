@@ -85,6 +85,7 @@ export function present(run:string,brief:NamingBrief,result:Ready,market:MarketS
     hero.scenario=illustration.plan.customerMoment;
   }
   return {
+    ...(brief.protectedSpellings?.length?{protectedSpellings:brief.protectedSpellings}:{}),
     run,mode:brief.mode,scope:brief.scope,preferences:brief.preferences,language:brief.language,evidence:brief.evidence,
     sources:sources(market,pool),ideas:result.collections.flat().map(idea),
     plan:{hero,groups:groups.slice(0,result.collections.length),insight:pool.opening,

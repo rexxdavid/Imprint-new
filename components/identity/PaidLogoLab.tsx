@@ -606,6 +606,8 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     if(brief.secondary==="monogram" && !/^(?:\p{L}\p{M}{0,5}){1,3}$/u.test(brief.initials??"")){
       setError("Use one to three letters for your monogram.");focus(status);return;
     }
+    const scopeConfirmed=!!client?.project.scope?.resolve.length&&new FormData(e.currentTarget).get("scopeChoice")==="on";
+    if(client?.project.scope?.resolve.length&&!scopeConfirmed){setError("Confirm which materials can change before starting.");return;}
     pending.current=true;stop.current=false;
     setError("");setStopping(false);
     setStage({index:-1,message:"Saving the logo brief…"});
@@ -616,7 +618,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       const fresh=await request<Research>({action:"research",brief,publicTopic:topic,
         ...(automatic?{researchMode:"auto"}:{}),
         ...(useSunburst?{imageModel:sunburstModel}:{}),
-        ...(client?{visualConsent:true,sourceRevision:client.project.sourceRevision,designEvidence:client.project.designEvidence}:project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})},undefined,client);
+        ...(client?{visualConsent:true,...(scopeConfirmed?{scopeConfirmed:client.project.sourceRevision}:{}),sourceRevision:client.project.sourceRevision,designEvidence:client.project.designEvidence}:project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})},undefined,client);
       updateBudget(fresh);
       if (!Array.isArray(fresh.study?.directions) || fresh.study.directions.length>3 ||
           !Array.isArray(fresh.study.findings) || !fresh.study.sources?.length) {

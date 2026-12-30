@@ -31,6 +31,7 @@ export interface ReconstructInput {
   source: { kind: "preview_thumbnail" | "original_full_resolution" | "vector_blueprint" };
   detected_text?: string;
   ocr_required?: boolean;
+  exactCase?: boolean;
   style?: "rounded" | "kinetic" | "neutral";
   stacked?: boolean;
   fill?: string;
@@ -55,6 +56,7 @@ export function reconstructLogo(input: ReconstructInput): ReconstructionResult {
   assertReconstructionSource(input.source);
   const ocr = checkOcrSpelling({
     approved_name: input.approved_name,
+    exactCase: input.exactCase,
     detected_text: input.detected_text ?? input.approved_name,
     required: input.ocr_required !== false && input.track !== "B" && input.track !== "C",
   });

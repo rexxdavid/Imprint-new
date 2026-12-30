@@ -47,6 +47,24 @@ function approved():IdentityState {
       technical_overrides_creative:true}};
 }
 
+test("Studio passes only separately approved, registered icon artwork to the director",()=>{
+  const state=approved();
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M10 10 H90 L50 90Z" fill="#101010"/></svg>';
+  const original=approvedProject(state,sessionId);
+  assert.equal(original.mark,undefined);
+  state.approved_icon={svg,asset_id:"logo-icon",version:1};
+  assert.throws(()=>approvedProject(state,sessionId),/handoff_blocked/);
+  state.asset_registry=registerVersionedAsset(state.asset_registry!,{
+    asset_id:"logo-icon",kind:"logo_variant",payload:{svg},status:"approved",env});
+  assert.throws(()=>approvedProject(state,sessionId),/handoff_blocked/);
+  for(const vote of state.approvals!.customer)vote.asset_ids.push("logo-icon");
+  const project=approvedProject(state,sessionId);
+  assert.equal(project.mark,svg);
+  assert.notEqual(project.lock.identityDigest,original.lock.identityDigest);
+  state.approved_icon.svg=svg.replace("H90","H88");
+  assert.throws(()=>approvedProject(state,sessionId),/handoff_blocked/);
+});
+
 function fixture() {
   const row={consent:true,state:approved()};
   const writes:unknown[][]=[];

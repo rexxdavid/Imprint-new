@@ -162,6 +162,8 @@ function Sheet({kind,items,close,save,skip}:{
     if(value===undefined)return;
     const reference=draft.reference.trim();
     if(reference&&!referenceLink(reference))return setError("Use a public HTTPS link without credentials, tracking or fragments.");
+    if(draft.uploads.length&&!value)return setError("Describe the file so Ava knows what matters. Your file is still here.");
+    if(reference&&!value)return setError("Add a note about the reference. Ava can read your notes but cannot visit the link.");
     if(!value&&!draft.uploads.length&&!reference)return setError(kind==="colours"?"Choose a colour and tap Add colour.":"Add something first, or choose Cancel.");
     save({...draft,value,reference});
     close();
@@ -179,6 +181,7 @@ function Sheet({kind,items,close,save,skip}:{
           placeholder={kind==="name"?"Your brand name":"e.g. Instrument Sans"}
           onChange={e=>patch({value:e.target.value})}/>
       </label>}
+      {kind==="name"&&draft.value.trim()&&<p className="sub">Display name <strong style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{draft.value.trim()}</strong></p>}
       {kind==="name"&&<p className="sub">Ava will give you a chance to share the story behind it.</p>}
       {kind==="colours"&&<>
         <div className="field">Pick a colour or type its code</div>

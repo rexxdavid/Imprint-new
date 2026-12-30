@@ -10,13 +10,14 @@ import {projectScreen,visibleAsset,type RunData} from "../src/lib/studio-live/pr
 const config: DirectorConfig={enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test-model",
   imageModel:"gpt-image-2.6-flare",quality:"high"};
 const digest=(b:Uint8Array)=>createHash("sha256").update(b).digest("hex");
-const image=(n:number)=>sharp({create:{width:1536,height:1024,channels:3,
-  background:{r:n,g:20,b:30}}}).png().toBuffer();
+const image=(n:number,level=6)=>sharp({create:{width:1536,height:1024,channels:3,
+  background:{r:n,g:20,b:30}}}).composite([{input:{create:{width:700,height:320,channels:3,
+    background:"#f6e5ca"}},left:120+n,top:180}]).png({compressionLevel:level}).toBuffer();
 const research=(cited=true)=>({status:"completed",output:[
   {type:"web_search_call",status:"completed"},
-  {type:"message",role:"assistant",content:[{type:"output_text",text:"Material study",
+  {type:"message",role:"assistant",content:[{type:"output_text",text:"Retail signage in West Africa",
     annotations:(cited?["one","two"]:["one","www.one"]).map(site=>
-      ({type:"url_citation",title:site,url:"https://"+site+".example/art"}))}]}]});
+      ({type:"url_citation",title:"Retail "+site,url:"https://"+site+".example/art"}))}]}]});
 const plan={concepts:[1,2,3].map(n=>({title:"Study "+n,purpose:"Purpose "+n,scene:"Moment "+n})),
   media:[{medium:"3D illustration",purpose:"Explain how parts fit"}]};
 const narrative="On the way home, a visitor spots a familiar face at the counter. That small welcome makes the trip worth taking.";
@@ -43,10 +44,33 @@ async function fixture() {
   };
   const logo:Asset=await io.save("board",await image(0));
   const b:StudioBrief={logo,lock:{projectId:"p",sessionId:"s",identityDigest:"a".repeat(64),
-    coreDigest:"b".repeat(64)},name:"Private Brand",story:"Private brief",identity:"Approved identity",
+    coreDigest:"b".repeat(64)},name:"Private Brand",story:JSON.stringify({narrative}),identity:"Approved identity",
     core:"Approved core",publicTopic:"Retail identity in West Africa"};
   return {b,io,calls,reserved,files,edit,d:createStudioDirector(config,io)};
 }
+
+test("only relevant cited research can reach a private design plan",async()=>{
+  const {b,io,reserved,d}=await fixture();
+  io.fetch=async()=>Response.json(JSON.parse(JSON.stringify(research()).replaceAll("Retail","Trucks")));
+  await assert.rejects(d.boards({...b,publicTopic:"Lagos tailoring"}),/search_irrelevant/);
+  await assert.rejects(d.boards({...b,publicTopic:"Trucks in Lagos"}),/search_irrelevant/);
+  assert.deepEqual(reserved,["boards:search","boards:search"]);
+});
+
+test("flat proofs and re-encoded duplicate boards fail before publication",async()=>{
+  const {b,io,reserved,d}=await fixture();
+  const original=io.fetch!;
+  let current=await sharp({create:{width:1536,height:1024,channels:3,background:"#345678"}}).png().toBuffer();
+  io.fetch=async(url,init)=>JSON.parse(String(init?.body)).images?
+    Response.json({data:[{b64_json:current.toString("base64")}]}) : original(url,init);
+  await assert.rejects(d.boards(b),/blank_artwork/);
+  const first=await image(7,1),second=await image(7,9);
+  assert.notEqual(digest(first),digest(second));
+  io.fetch=async(url,init)=>JSON.parse(String(init?.body)).images?
+    Response.json({data:[{b64_json:(reserved.at(-1)==="board-1"?first:second).toString("base64")}]}) : original(url,init);
+  await assert.rejects(d.boards(b),/duplicate_board_pixels/);
+  assert.equal(reserved.at(-1),"board-2");
+});
 
 test("an interrupted run reuses validated outputs only, including the first completed board",async()=>{
   const {b,io,d,reserved,files}=await fixture();
@@ -65,8 +89,9 @@ test("an interrupted run reuses validated outputs only, including the first comp
 });
 
 test("selected board and approved set drive research, story and checked delivery",async()=>{
-  const {b,io,calls,reserved,edit,d}=await fixture();
+  const {b,io,calls,reserved,edit,d,files}=await fixture();
   const p={...b,svg:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0 H24 V24 H0Z"/></svg>',
+    mark:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0 H24 L12 24Z"/></svg>',
     colours:[{name:"Ink",hex:"#331100",role:"Text"},{name:"Sand",hex:"#FFF1DD",role:"Paper"}],
     fonts:[{family:"Instrument Sans",role:"Headline"}]};
   let data:RunData={};
@@ -75,6 +100,13 @@ test("selected board and approved set drive research, story and checked delivery
     proof_digest:null,public_topic:b.publicTopic,payload:data});
   await step();
   const board=data.state!.boards[2];
+  const wing=Buffer.from(await io.read(data.mark!));
+  assert.notEqual(digest(wing),data.logo!.digest);
+  for(const call of calls.filter(c=>c.body.images)){
+    const refs=call.body.images as {image_url:string}[];
+    assert.equal(refs.length,2);
+    assert.ok(refs[1].image_url.endsWith(wing.toString("base64")));
+  }
   data.state=advanceStudio(data.state!,p.lock,1,{type:"select",boardId:board.id});
   await step();
   await step();
@@ -84,7 +116,9 @@ test("selected board and approved set drive research, story and checked delivery
   edit.applicationOrder=[1,1,2];
   await assert.rejects(step(),/invalid_case_sequence/);
   edit.applicationOrder=[2,0,1];
+  edit.story="An unverified national award in 2018 made this the first shop on the moon.";
   await step();
+  assert.equal(data.edition?.story,narrative);
   assert.equal(screen().buildPhase,"assembly");
   assert.deepEqual(reserved.slice(-2),["case:search","case:edit"]);
   assert.doesNotMatch(JSON.stringify(calls.at(-2)!.body),/Private|base64/);
@@ -98,6 +132,15 @@ test("selected board and approved set drive research, story and checked delivery
   assert.equal(screen().delivery,undefined);
   const pdf=data.state!.pdf!.asset.digest;
   assert.equal(visibleAsset(screen(),pdf),undefined);
+  for(const file of [data.files!.guide,data.files!.kit]){
+    const original=files.get(file.id)!;
+    files.delete(file.id);
+    assert.equal((await produce(p,data,b.publicTopic,config,io)).state?.stage,"failed");
+    files.set(file.id,original.slice(0,-8));
+    assert.equal((await produce(p,data,b.publicTopic,config,io)).state?.stage,"failed");
+    files.set(file.id,original);
+  }
+  assert.ok(Buffer.from(await io.read(data.files!.kit)).includes(p.mark));
   await step();
   assert.equal(screen().stage,"revealed");
   assert.equal(screen().delivery?.story,narrative);

@@ -1,7 +1,8 @@
 import sharp from "sharp";
 import {advanceStudio, openStudio, type Asset} from "./studio-flow";
-import {createStudioDirector, type DirectorIO, type DirectorConfig} from "./studio-director";
-import {buildStudioExport, checkStudioExport} from "./studio-export";
+import {createHash} from "node:crypto";
+import {approvedStory, createStudioDirector, type DirectorIO, type DirectorConfig} from "./studio-director";
+import {buildStudioExport, checkStudioExport,checkStudioKit} from "./studio-export";
 import type {Project, RunData} from "./project";
 
 export type JobIO=Omit<DirectorIO,"save">&{
@@ -12,13 +13,17 @@ export type JobIO=Omit<DirectorIO,"save">&{
 export async function produce(project:Project,data:RunData,publicTopic:string,config:DirectorConfig,io:JobIO):Promise<RunData>{
   const {lock,name,identity,core,story,svg,fonts,colours}=project;
   const {state}=data;
-  const logo=data.logo??await io.save("logo",await sharp(Buffer.from(svg),{limitInputPixels:16777216})
+  const artwork=async(source:string)=>io.save("logo",await sharp(Buffer.from(source),{limitInputPixels:16777216})
     .resize(1400,900,{fit:"contain",background:"#ffffff00"}).png().toBuffer());
+  const logo=data.logo??await artwork(svg);
+  // Production marks come exclusively from the gate-checked project. Reuse the
+  // persisted bytes on retries, never an image from an unselected draft.
+  const mark=project.mark?(data.mark??await artwork(project.mark)):undefined;
   const director=createStudioDirector(config,io);
-  const brief={lock,logo,name,story,core,identity,publicTopic};
+  const brief={lock,logo,name,story,core,identity,publicTopic,references:mark?[mark]:[]};
   if(!state){
     const {boards,research}=await director.boards(brief);
-    return {logo,boardResearch:research,state:openStudio(lock,boards)};
+    return {logo,mark,boardResearch:research,state:openStudio(lock,boards)};
   }
   const step=(event:Parameters<typeof advanceStudio>[3])=>advanceStudio(state,lock,state.revision,event);
   switch(state.stage){
@@ -41,26 +46,48 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
         refs.push(ref);
         media.push({image:await io.read(ref),purpose:entry.purpose});
       }
-      const storyText=edition.story;
+      const storyText=approvedStory(story,edition.story);
       const applications=[];
       for(const index of edition.applicationOrder){
         const a=state.applications[index];
-        applications.push({title:a.title,purpose:a.purpose,image:await io.read(a.asset)});
+        applications.push({title:a.title,purpose:a.purpose,layout:index,image:await io.read(a.asset)});
       }
-      const out=await buildStudioExport({name,story:storyText,core,logo:await io.read(logo),svg,colours,fonts,
+      const out=await buildStudioExport({name,story:storyText,core,logo:await io.read(logo),svg,mark:project.mark,colours,fonts,
         board:{title:board.title,story:board.story,image:await io.read(board.asset)},applications,media});
       const pages:Asset[]=[];
-      for(const image of out.pages)pages.push(await io.save("page",image));
-      const files={pages,spreads:out.spreads,guide:await io.save("guide",out.guide),kit:await io.save("kit",out.kit)};
+      const save=async(kind:"guide"|"kit"|"pdf"|"page",bytes:Uint8Array)=>{
+        const digest=createHash("sha256").update(bytes).digest("hex");
+        const ref=await io.save(kind,bytes);
+        if(ref.digest!==digest)throw Error("studio_save_mismatch");
+        return ref;
+      };
+      for(const image of out.pages)pages.push(await save("page",image));
+      const files={pages,spreads:out.spreads,guide:await save("guide",out.guide),kit:await save("kit",out.kit)};
       return {...data,media:refs,files,state:step({type:"pdf_created",pdf:{
         lock,boardId:board.id,boardDigest:board.asset.digest,approvalRevision:state.approvalRevision,
-        asset:await io.save("pdf",out.pdf),pages:pages.length,story:storyText}})};
+        asset:await save("pdf",out.pdf),pages:pages.length,story:storyText}})};
     }
     case "verifying":{
       if(!data.files||!state.pdf)throw Error("missing_export");
-      const pages=[];
-      for(const ref of data.files.pages)pages.push(await io.read(ref));
-      const verified=await checkStudioExport(await io.read(state.pdf.asset),pages);
+      const pages:Uint8Array[]=[];
+      const read=async(ref:Asset)=>{
+        const bytes=await io.read(ref);
+        if(!bytes?.length||createHash("sha256").update(bytes).digest("hex")!==ref.digest)
+          throw Error("studio_delivery_mismatch");
+        return bytes;
+      };
+      let verified=false;
+      try{
+        for(const ref of data.files.pages)pages.push(await read(ref));
+        const pdf=await read(state.pdf.asset);
+        if(await checkStudioExport(pdf,pages)){
+          const guide=await read(data.files.guide);
+          const kit=await read(data.files.kit);
+          verified=checkStudioKit(kit,pdf,guide,svg,project.mark);
+        }
+      }catch{
+        // A lost or damaged handoff must be rebuilt before announcing completion.
+      }
       return {...data,state:step({type:"pdf_checked",pages:pages.length,digest:state.pdf.asset.digest,verified})};
     }
     default:throw Error("stage_has_no_job");

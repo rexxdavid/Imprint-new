@@ -1,5 +1,6 @@
 // A client's selected proof is a request for human review. It is never read as
 // an approved identity, a production handoff or an authorisation to spend.
+import {matchesType,matchesColours} from "./protected-style";
 import type {LogoProject} from "./logo-contract";
 import {proofSvg} from "./production-formats";
 import {lookupCatalogueFont} from "./font-catalogue";
@@ -55,12 +56,14 @@ type Project=Pick<LogoProject,"sourceRevision"|"sessionId"|"brief"|"styleEvidenc
 export function reviewSelection(project:Project,body:Record<string,unknown>){
   const {proof,sourceRevision,paper}=body;
   if(sourceRevision!==project.sourceRevision||
-    (project.styleEvidence&&[project.styleEvidence.typeLock,project.styleEvidence.colourLock].some(s=>s!=="open")))
+    !matchesType(project.styleEvidence,{display:body.display,body:body.body,weight:body.weight,bodyWeight:body.bodyWeight})||
+    (project.styleEvidence?.colourLock&&project.styleEvidence.colourLock!=="open"&&!project.styleEvidence.preservedColours))
     throw new IdentityStoreError("brief_changed");
   requireInput(Object.keys(body).every(k=>["revision","sourceRevision","proof","logo","mark","display","body","weight","bodyWeight","paper","colours"].includes(k)));
   requireInput(typeof proof==="string"&&digest.test(proof)&&typeof paper==="string"&&hex.test(paper));
   requireInput(Array.isArray(body.colours)&&body.colours.length>=2&&body.colours.length<=4);
   const colours=body.colours.map(colour);
+  if(!matchesColours(project.styleEvidence,colours))throw new IdentityStoreError("brief_changed");
   requireInput(colours.reduce((sum,c)=>sum+c.proportion,0)===100);
   return {name:project.brief.name,sourceRevision:project.sourceRevision,proof,paper,colours,
     display:font(body.display),weight:weight(body.weight),body:font(body.body),bodyWeight:weight(body.bodyWeight??400),

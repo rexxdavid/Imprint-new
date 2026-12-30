@@ -430,6 +430,10 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
   const business=(line:string)=>/^(?:Business|Offer) · /.test(line);
   const hasBusiness=include.some(i=>business(view.evidence[i]));
   const [language,setLanguage]=useState(prior?.language??view.language);
+  const [protectedTerms,setProtectedTerms]=useState(()=>prior?.protectedSpellings??(more?[]:
+    (view.spellingOptions??[]).filter(row=>row.index!==-1).map(row=>row.value)));
+  const options=(view.spellingOptions??[]).filter(row=>row.index===-1||include.includes(row.index));
+  const protectedSpellings=protectedTerms.filter(term=>options.some(row=>row.value===term));
   const [prefs,setPrefs]=useState<NamingPreferences>(prior?.preferences??{styles:[],freedom:"inspired",target:"business",notes:""});
   const [scope,setScope]=useState<NamingScope>(prior?.scope??view.suggested);
   const [consent,setConsent]=useState(false);
@@ -494,7 +498,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
     const reviewed={...scope,avoid:avoid.join(","),marksRequired:cultural&&scope.marksRequired};
     for(const [k] of [...terms,...extraFields])reviewed[k]=clean(scope[k]);
     for(const [key] of extraFields)if(!details.some(([k])=>k===key))reviewed[key]="";
-    send({action:"start",...(intent?{intent}:{}),mode,include,language:lang,scope:more&&prior?prior.scope:reviewed,
+    send({action:"start",protectedSpellings,...(intent?{intent}:{}),mode,include,language:lang,scope:more&&prior?prior.scope:reviewed,
       approval:true,consent:true,preferences:{...prefs,notes:clean(prefs.notes)}});
   };
   const fillButton=(field:FillField, empty:boolean)=>!more&&<span className={s.fieldAction}>
@@ -633,6 +637,11 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
         {!more&&<Direction value={prefs} change={updatePreferences} busy={busy} cultural={cultural}/>}
       </>}
       {sheet==="words"&&<>
+        {options.map(({value})=><label key={value} className={s.tick}>
+          <input type="checkbox" disabled={busy||more} checked={protectedSpellings.includes(value)}
+            onChange={event=>{clear();setProtectedTerms(event.target.checked?[...protectedTerms,value]:protectedTerms.filter(x=>x!==value))}}/>
+          Keep the spelling of “{value}” if you use it in a name.
+        </label>)}
         <div className={s.field}>
           <div className={s.row}><label htmlFor="naming-avoid">Words to avoid (optional)</label>{fillButton("avoid",!clean(scope.avoid))}</div>
           <input type="text" autoComplete="off" readOnly={more} disabled={busy} maxLength={200} id="naming-avoid" data-testid="naming-avoid"
@@ -655,6 +664,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
           <div><dt>Your brief</dt><dd>{[...terms,...details].map(([k])=>scope[k]).filter(Boolean).join(" · ")}</dd></div>
           <div><dt>What we’re naming</dt><dd>{targets.find(([id])=>id===prefs.target)?.[1]}</dd></div>
           <div><dt>Your preferences</dt><dd>{overview.preferences} · {freedomOptions.find(([id])=>id===prefs.freedom)?.[1]} · {scope.balance}{cultural&&scope.marksRequired?" · Tone marks required":""}</dd></div>
+          {!!protectedSpellings.length&&<div><dt>Keep this spelling</dt><dd>{protectedSpellings.join(", ")}</dd></div>}
           {scope.avoid&&<div><dt>Words to avoid</dt><dd>{scope.avoid}</dd></div>}
           {prefs.notes&&<div><dt>Your note</dt><dd>{prefs.notes}</dd></div>}
         </dl>

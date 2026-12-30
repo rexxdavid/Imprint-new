@@ -3,11 +3,11 @@
 // Calibration provenance stays unverified or unspecified; original artwork
 // is never fabricated.
 
-import { hasAdminException, hasCustomerApproval } from "./approvals";
+import { hasAdminException, approvalCurrent, unclearedFamilies } from "./approvals";
 import { sha256Svg, validateProductionSvg, deriveMonochromeVariant, canPromoteToProductionReady } from "./production-validator";
 import { compactProofSummary, evaluateRenderProofs, renderProofsPass } from "./render-proofs";
-import { commercialFontsNeedClearance } from "./typography-engine";
 import { contrastMatrix } from "./validators";
+import {digestOf} from "./digest";
 import {
   type ApprovalLedger,
   type AssetRegistry,
@@ -107,7 +107,6 @@ export function evaluateStudioHandoffReadiness(state: IdentityState): HandoffRea
   const rasterKeep = state.context?.asset_locks.some((lock) => lock.asset === "logo" && lock.disposition === "keep" && lock.original_ref?.integrity === "raster_only");
   const rasterException = hasAdminException(approvals, "raster_only_keep_logo");
   const trackCException = hasAdminException(approvals, "track_c_human_inspection");
-  const fontException = hasAdminException(approvals, "commercial_font_licence");
 
   if (!state.context) blockers.push("missing_identity_context");
   if (!state.name_profile) blockers.push("missing_name_intelligence");
@@ -116,10 +115,22 @@ export function evaluateStudioHandoffReadiness(state: IdentityState): HandoffRea
   if (!state.gate4 || state.gate4.technical.status !== "pass" || state.gate4.supervisor.decision !== "pass") {
     blockers.push("gate4_not_passed");
   }
-  if (!hasCustomerApproval(approvals, "identity_system")) blockers.push("customer_final_approval_missing");
-  if (!hasCustomerApproval(approvals, "logo_direction")) blockers.push("customer_logo_approval_missing");
+  if (!approvalCurrent(state, "identity_system")) blockers.push("customer_final_approval_missing");
+  if (!approvalCurrent(state, "logo_direction")) blockers.push("customer_logo_approval_missing");
 
   const registry = state.asset_registry;
+  const icon=state.approved_icon;
+  if(icon){
+    const record=registry?.assets.find(v=>v.asset_id===icon.asset_id);
+    if(!state.reconstruction || icon.asset_id!=="logo-icon" || !record ||
+      record.kind!=="logo_variant" || record.status!=="approved" || record.version!==icon.version ||
+      record.digest!==digestOf({svg:icon.svg}) || icon.svg===state.reconstruction.svg ||
+      !["logo_direction","identity_system"].every(kind=>approvals?.customer.some(v=>
+        v.kind===kind && v.technical_gate_passed && v.asset_ids.includes(icon.asset_id))) ||
+      validateProductionSvg(icon.svg).status!=="pass" || !renderProofsPass(evaluateRenderProofs(icon.svg,state.registration?.paper))){
+      blockers.push("independent_icon_required");
+    }
+  }
   const required = (registry?.assets ?? []).filter((asset) => asset.kind === "logo_variant" || asset.asset_id === "logo-primary");
   if (!required.length && !state.reconstruction) blockers.push("missing_logo_asset");
   for (const asset of required) {
@@ -135,7 +146,8 @@ export function evaluateStudioHandoffReadiness(state: IdentityState): HandoffRea
   if (state.typography) {
     const silent = state.typography.rendered_verification.some((row) => row.silent_substitution || !row.rendered_matches);
     if (silent) blockers.push("silent_font_swap");
-    if (commercialFontsNeedClearance(state.typography) && !fontException) blockers.push("commercial_font_uncleared");
+    const missing = unclearedFamilies(state.typography, approvals);
+    if (missing.length) blockers.push("commercial_font_uncleared", ...missing.map(family => "commercial_font_uncleared:" + family));
   }
 
   if (state.reconstruction?.svg && !(rasterKeep && rasterException)) {
@@ -149,7 +161,7 @@ export function evaluateStudioHandoffReadiness(state: IdentityState): HandoffRea
       admin_exceptions: exceptions,
     });
     if (!promotion.ok) blockers.push(...promotion.reasons);
-    const proofs = evaluateRenderProofs(state.reconstruction.svg);
+    const proofs = evaluateRenderProofs(state.reconstruction.svg,state.registration?.paper);
     if (!renderProofsPass(proofs)) blockers.push("render_proofs_failed");
   } else if (rasterKeep && !rasterException) {
     blockers.push("raster_only_keep_requires_admin_exception");
@@ -163,6 +175,7 @@ export function evaluateStudioHandoffReadiness(state: IdentityState): HandoffRea
 }
 
 function variant(input: {
+  paper?: string;
   kind: StudioHandoffLogoVariant["kind"];
   asset_id: string;
   version: number;
@@ -176,7 +189,7 @@ function variant(input: {
     sha256: sha256Svg(input.svg),
     status: input.status,
     svg_validation: validateProductionSvg(input.svg),
-    render_proofs: compactProofSummary(evaluateRenderProofs(input.svg)),
+    render_proofs: compactProofSummary(evaluateRenderProofs(input.svg,input.paper)),
   };
 }
 
@@ -200,11 +213,11 @@ export function buildStudioHandoffV1(state: IdentityState, at = new Date().toISO
   if (svg) {
     const black = deriveMonochromeVariant(svg, "black_on_white");
     const white = deriveMonochromeVariant(svg, "white_on_black");
-    variants.push(variant({ kind: "full_colour", asset_id: "logo-primary", version, status, svg }));
+    variants.push(variant({ paper:state.registration?.paper, kind: "full_colour", asset_id: "logo-primary", version, status, svg }));
     variants.push(variant({ kind: "mono_black", asset_id: "logo-mono-black", version, status, svg: black.svg }));
     variants.push(variant({ kind: "mono_white", asset_id: "logo-mono-white", version, status, svg: white.svg }));
-    // There is no authorised standalone master in a primary reconstruction.
-    // Never turn a full logo or a local admin study into a production icon.
+    // A primary reconstruction or a local study can never supply a standalone master.
+    if(state.approved_icon)variants.push(variant({...state.approved_icon,paper:state.registration?.paper,kind:"icon_mark",status:"approved"}));
   } else if (rasterKeep) {
     variants.push({
       kind: "full_colour",
@@ -263,7 +276,7 @@ export function buildStudioHandoffV1(state: IdentityState, at = new Date().toISO
         commercial_clearance_required: role.face.commercial_clearance_required,
       })),
       licences: [...new Set(typography.roles.map((role) => role.face.licence.type + ":" + role.face.family))],
-      commercial_licence_clearance: !commercialFontsNeedClearance(typography) || hasAdminException(state.approvals, "commercial_font_licence"),
+      commercial_licence_clearance: unclearedFamilies(typography,state.approvals).length === 0,
       silent_font_swaps: false,
       calibration_verification: typography.calibration_typography_verification,
     },

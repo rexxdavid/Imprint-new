@@ -1,6 +1,7 @@
 "use client";
 
 import {useEffect,useRef,useState} from "react";
+import {originalType,originalPalette,matchesType,matchesColours} from "../../src/lib/identity-engine/protected-style";
 import {currentLogoColour,currentProduction,sameChoice,type CaseRecord,type Choice,type Change} from "../../src/lib/identity-engine/logo-case";
 import type {LogoProject} from "../../src/lib/identity-engine/logo-contract";
 import {typeSampleText} from "../../src/lib/identity-engine/type-specimens";
@@ -57,7 +58,11 @@ function Journey(props:Props){
   const stale=record.source?.sourceRevision!==project.sourceRevision;
   const protectedType=[rules?.typeLock,project.styleEvidence?.typeLock].some(lock=>lock&&lock!=="open");
   const protectedColour=[rules?.colourLock,project.styleEvidence?.colourLock].some(lock=>lock&&lock!=="open");
-  const approved=useApprovedLogoMotion(record,choice,!stale&&!protectedType&&!protectedColour);
+  const keptType=originalType(rules);
+  const keptPalette=originalPalette(rules);
+  const typeOK=!protectedType||!!(keptType&&type&&matchesType(rules,type)&&matchesType(project.styleEvidence,type));
+  const paletteOK=!protectedColour||!!(keptPalette&&palette&&matchesColours(rules,palette.roles)&&matchesColours(project.styleEvidence,palette.roles));
+  const approved=useApprovedLogoMotion(record,choice,!stale&&typeOK&&paletteOK);
   const review=step==="review"||step==="to-review";
   const onType=step==="type";
   const onLogoColour=step==="logo-colour"||step==="to-logo-colour";
@@ -66,7 +71,7 @@ function Journey(props:Props){
   const proof=currentProduction(record);
   const transitioning=step==="to-production"||step==="to-colour"||step==="to-review"||step==="to-logo-colour";
   const canNavigate=!transitioning&&!stale&&!saving&&!failure;
-  const canAdvance=canNavigate&&ready&&!protectedType&&!protectedColour;
+  const canAdvance=canNavigate&&ready&&typeOK&&(onType||paletteOK);
   const header=<LogoHeader disabled={saving} toLogos={onType} stage={onType?"type":review?"review":"colour"}
     onLogos={back} markLabel={record.brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={!!onMark} onMark={canNavigate?onMark:undefined}
     onType={!onType&&canNavigate?()=>go("type"):undefined}
@@ -74,12 +79,38 @@ function Journey(props:Props){
     onReview={canAdvance&&palette&&treatment&&proof&&step==="production"?()=>go("to-review"):undefined}
     destination={onType?undefined:review?"production":onProduction?"logo-colour":onLogoColour?"palette":"type"}
     back={onType?back:()=>go(review?"production":onProduction?"logo-colour":onLogoColour?"colour":"type")}/>;
-  if(stale||protectedType||(!onType&&protectedColour)){
-    const asset=protectedType?"typography":"colour palette";
+  if(!stale&&protectedType&&onType&&keptType&&matchesType(project.styleEvidence,keptType)){
+    const {display,body}=keptType;
+    return <>{header}<section className={s.retain} aria-label="Confirm typography">
+      <small>Typography · {rules?.typeLock==="refine"?"Keep the families and review the hierarchy":"Keep existing"}</small>
+      <h1 style={{fontFamily:display}}>{name}</h1>
+      <p style={{fontFamily:body}}>{line}</p><p>{display} for headings · {body} for text</p>
+      <p>Confirm the original typefaces before continuing. We won’t substitute a different family.</p>
+      {failure&&<p role="alert">{failure}</p>}
+      <button disabled={saving||!!failure} onClick={async()=>{
+        if(typeOK||await props.change({typography:{...keptType,logo:choice,at:new Date().toISOString(),rationale:"Owner confirmed the supplied typefaces."}},"Original typography confirmed"))go("to-colour");
+      }}>Keep these fonts and continue <NextArrow/></button>
+    </section></>;
+  }
+  if(!stale&&typeOK&&type&&protectedColour&&step==="colour"&&keptPalette&&matchesColours(project.styleEvidence,keptPalette.roles)){
+    return <>{header}<section className={s.retain} aria-label="Confirm colours">
+      <small>Colour · {rules?.colourLock==="refine"?"Review the balance":"Keep existing"}</small>
+      <h1>Your original colours</h1>
+      <div className={s.swatches}>{keptPalette.roles.map(c=><div key={c.role}><i style={{background:c.hex}}/>{c.name} · {c.hex}</div>)}</div>
+      <p>{keptPalette.rationale}</p>
+      {failure&&<p role="alert">{failure}</p>}
+      <button disabled={saving||!!failure} onClick={async()=>{
+        if(paletteOK||await props.change({palette:{...keptPalette,logo:choice,typeAt:type.at,at:new Date().toISOString()}},"Original colours confirmed"))go("to-logo-colour");
+      }}>Confirm colours and continue <NextArrow/></button>
+    </section></>;
+  }
+  if(stale||!typeOK||(!onType&&step!=="to-colour"&&!paletteOK)){
+    const asset=!typeOK?"typography":"colour palette";
     return <>{header}<section className={ui.stage} role="status">
       <h1>{stale?"This brief has changed.":"Your "+asset+" is protected."}</h1>
       <p>{stale?"This sketch belongs to an earlier brief. Return to your logos to review the saved study.":
-        "Your brief asks us to keep or carefully refine the existing "+asset+". We’ve paused here to preserve that choice."}</p>
+        "We need a reviewer to verify the original "+asset+" before continuing. Please share the exact font family or original swatches with your reviewer."}</p>
+      <button onClick={back}>Return to your saved logos</button>
     </section></>;
   }
   if(onType||!type)return <>{header}<ClientTypography {...props} line={line} setLine={setLine}

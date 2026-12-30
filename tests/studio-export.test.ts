@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import {buildStudioExport,checkStudioExport,type StudioExportInput} from "../src/lib/studio-live/studio-export";
+import {buildStudioExport,checkStudioExport,checkStudioKit,typeSpecimen,type StudioExportInput} from "../src/lib/studio-live/studio-export";
 
 async function fixture():Promise<StudioExportInput>{
   const swatch=(color:string)=>sharp({create:{width:288,height:192,channels:3,background:color}}).png().toBuffer();
@@ -22,6 +22,26 @@ test("Studio verifies the actual pages, preserves approved files, and rejects ta
   const {guide,pdf,pages,kit}=await buildStudioExport(f);
   assert.ok(await checkStudioExport(pdf,pages));
   const saved=Buffer.from(kit);
+  assert.equal(checkStudioKit(kit,pdf,guide,f.svg),true);
+  assert.equal(checkStudioKit(kit,pdf,pdf,f.svg),false);
+  assert.equal(checkStudioKit(kit.slice(0,-1),pdf,guide,f.svg),false);
+  assert.equal(checkStudioKit(kit,pdf,guide,f.svg+" "),false);
+  assert.equal(checkStudioKit(kit,pdf,guide,f.svg,f.svg),false);
+  const damaged=Buffer.from(kit);
+  damaged[damaged.indexOf("Applications/01 Layout sketch.jpg")]=90;
+  assert.equal(checkStudioKit(damaged,pdf,guide,f.svg),false);
+  const files=new Map<string,Buffer>();
+  for(let offset=0;saved.readUInt32LE(offset)===0x04034b50;){
+    const begin=offset+30+saved.readUInt16LE(offset+26),end=begin+saved.readUInt32LE(offset+18);
+    files.set(saved.toString("utf8",offset+30,begin),saved.subarray(begin,end));offset=end;
+  }
+  const manifest=JSON.parse(files.get("Identity/Identity.json")!.toString());
+  for(const [i,item] of f.applications.entries()){
+    const view=manifest.applications[i];
+    assert.ok(files.get(view.inUse)?.equals(item.image));
+    const sketch=await sharp(files.get(view.layoutSketch)).metadata();
+    assert.deepEqual([sketch.format,sketch.width,sketch.height],["jpeg",1800,1200]);
+  }
   for(const asset of [guide,pdf,...pages,Buffer.from(f.svg),f.logo,f.board.image,...f.applications.map(a=>a.image)]){
     assert.ok(saved.includes(Buffer.from(asset)));
   }
@@ -39,6 +59,18 @@ test("Studio verifies the actual pages, preserves approved files, and rejects ta
   broken.fill(0,2,48);
   broken.copy(wrong,wrong.indexOf(Buffer.from(pages[0])));
   assert.equal(await checkStudioExport(wrong,[broken,...pages.slice(1)]),false);
+});
+
+test("typography uses actual distinct demo specimens and no substitute for missing faces",async()=>{
+  const newsreader=await typeSpecimen("Newsreader","#ffffff");
+  const sans=await typeSpecimen("Instrument Sans","#ffffff");
+  assert.ok(newsreader&&sans&&!newsreader.equals(sans));
+  const glyphs=await sharp(newsreader).extractChannel("alpha").raw().toBuffer();
+  assert.ok(glyphs.includes(0)&&glyphs.includes(255));
+  assert.equal(await typeSpecimen("Unlicensed custom face","#ffffff"),undefined);
+  const f=await fixture();
+  const unknown=await buildStudioExport({...f,fonts:[{family:"Custom face",role:"Headline"}]});
+  assert.ok(await checkStudioExport(unknown.pdf,unknown.pages));
 });
 
 test("Additional commissioned visuals and long stories are retained in the delivered files",async()=>{

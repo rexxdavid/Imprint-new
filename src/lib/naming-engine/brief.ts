@@ -26,6 +26,7 @@ export type Choices=Guidance & {
   subcategory:string;businessModel:string;market:string;job:string;price:string;
   target:"business"|"product"|"service"|"collection"; balance:"regional"|"balanced"|"global";
   aesthetics:string[]; freedom:"close"|"inspired"|"surprise";
+  spellings?:string[];
   language?:{status:"owner_confirmed";value:string;marksRequired:boolean;spellings:string[]};
   avoid:string[]; include:SourcePointer[];
 };
@@ -148,7 +149,7 @@ export function fromRefinement(d:AvaRefinement,c:Choices,revision:number,spellin
   const publicScope:ResearchScope={subcategory:keyword(c.subcategory),market:keyword(c.market),job:keyword(c.job),price:keyword(c.price,60)};
   if(lang)publicScope.language=keyword(lang.value,48);
   const brief:NamingBrief={version,revision,publicScope,businessModel:field(c.businessModel,120),target:c.target,balance:c.balance,
-    freedom:c.freedom,aesthetics:styles,hard,soft,avoid:shortList(c.avoid,20),lockedSpellings:lang?shortList(lang.spellings,10):[],
+    freedom:c.freedom,aesthetics:styles,hard,soft,avoid:shortList(c.avoid,20),lockedSpellings:shortList(lang?.spellings??c.spellings??[],10),
     marksRequired:lang?.marksRequired??false,...extra};
   return brief;
 }

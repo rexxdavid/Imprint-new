@@ -6,6 +6,8 @@ import {namingInputs} from "./naming-state";
 import {refinedBrief} from "./ava-refinement";
 import {readStrategy,saveStrategy,strategyConfig,strategyEnabled} from "./strategy-store";
 import {answerDirections,ensure,expired,createDirections,researchMarket,strategyReady,submitted,topic,viewStudy,type Study} from "./strategy";
+import {collectNotes,compareFromNotes,interviewQuestions,marketQuestions} from "./strategy-questions";
+import {hasProtectedTerm,publicQuery} from "./strategy-topic";
 
 // Caller holds one transaction. No network request runs inside it.
 async function read(token:string) {
@@ -18,36 +20,47 @@ async function read(token:string) {
   const saved=await readStrategy(id);
   if(saved&&!strategyReady(saved,source))return;
   const memory=closingMemory(s.row.memory);
-  const {evidence:facts,suggested,conflicts,refs}=namingInputs(memory);
+  const {evidence,suggested,conflicts,refs}=namingInputs(memory);
+  if(!evidence.length||conflicts.length)return;
   const answers=!saved?answerDirections(refinedBrief(memory)?.directions??[],refs):undefined;
-  if(!saved&&!answers&&!cfg)return;
-  if(!facts.length||conflicts.length)return;
+  const questions=!saved&&!answers?interviewQuestions(memory,evidence):undefined;
   const study:Study=saved??{...source,status:"ready",scope:suggested.subcategory?
     topic([suggested.subcategory,suggested.market].filter(Boolean).join(" ")):"",revision:0};
-  // Never introduce an extra step to an existing naming or identity project.
-  if(!["selected","skipped"].includes(study.status)){
-    const prior=await sql("select 1 from discovery_assessment_groups where session_id=$1 and group_no=3 and evidence_key in ('naming:v1:studio','identity:v1:state','identity:v1:logo-review') limit 1",[id]);
-    if(prior.length)return;
-  }
-  return {cfg,study,facts,id,answers};
+  // Never introduce an extra step to existing work or reopen its inputs.
+  // This check and all naming/identity writes share the session row lock.
+  const prior=await sql("select 1 from discovery_assessment_groups where session_id=$1 and group_no=3 and evidence_key in ('naming:v1:studio','identity:v1:state','identity:v1:logo-review') limit 1",[id]);
+  if(prior.length&&!["selected","skipped"].includes(study.status))return;
+  const canReopen=study.status==="selected"&&!prior.length;
+  return {cfg,study,evidence,id,answers,memory,questions,suggested,canReopen,
+    facts:[...evidence,...(study.notes??[])]};
 }
-async function perform(token:string,run:string) {
+
+async function perform(token:string,run:string,phase:"research"|"creating") {
   const active=async()=>{
     const ctx=await read(token);
     ensure(ctx?.cfg&&ctx.study.run===run&&!expired(ctx.study)&&ctx.cfg.model===ctx.study.model);
     return {...ctx,cfg:ctx.cfg};
   };
   try{
-    const first=await transaction(active);
-    ensure(first.study.status==="research");
-    const findings=await researchMarket(first.cfg,first.study.scope);
-    const second=await transaction(async()=>{
-      const ctx=await active();
-      ensure(ctx.study.status==="research");
-      const study:Study={...ctx.study,status:"creating",revision:ctx.study.revision+1,findings};
-      await saveStrategy(ctx.id,study);
-      return {...ctx,study};
-    });
+    if(phase==="research"){
+      const first=await transaction(active);
+      ensure(first.study.status==="research"&&!hasProtectedTerm(first.study.scope,first.memory));
+      const findings=await researchMarket(first.cfg,first.study.scope);
+      const pause=await transaction(async()=>{
+        const ctx=await active();
+        ensure(ctx.study.status==="research");
+        const questions=marketQuestions(findings.summary,ctx.memory,ctx.facts);
+        const study:Study={...ctx.study,status:questions.length?"clarify":"creating",revision:ctx.study.revision+1,
+          findings,...(questions.length?{questions,expires:undefined}:{})};
+        await saveStrategy(ctx.id,study);
+        return !!questions.length;
+      });
+      if(pause)return;
+    }
+    // Resuming after clarification uses the original findings and grant.
+    // No second web search or follow-up round is authorised.
+    const second=await transaction(active);
+    ensure(second.study.status==="creating");
     const directions=await createDirections(second.cfg,second.study,second.facts);
     await transaction(async()=>{
       const {id,study}=await active();
@@ -71,38 +84,68 @@ export async function handleStrategy(req:Request,schedule:(work:()=>Promise<void
     if(req.headers.get("sec-fetch-site")!=="same-origin")return json({error:"forbidden"},403);
     const token=clientToken(req);
     if(!token)return json({error:"sign_in_required"},401);
-    let input:unknown;
+    let input:Record<string,unknown>={};
     if(!get){
       const denied=assertSameOrigin(req);
       if(denied)return denied;
       if(req.method!=="POST"||req.headers.get("content-type")?.split(";")[0]!=="application/json")
         return json({error:"bad_request"},400);
-      input=JSON.parse((await bounded(req,1536)).toString("utf8"));
+      input=JSON.parse((await bounded(req,8192)).toString("utf8"));
+      ensure(input&&typeof input==="object"&&!Array.isArray(input));
     }
     const result=await transaction(async()=>{
       const ctx=await read(token);
       if(!ctx)return;
-      const {study,facts,id,cfg,answers}=ctx;
-      if(get){
-        const view=viewStudy(study,facts);
-        // On resume, supply the current approved notes from Ava, never a stale
-        // copy in the saved study or the provider’s internal market summary.
-        return {view:{...view,canUseAnswers:!!answers,canResearch:!!cfg,
-          ...(study.status==="review"||study.status==="selected"?{facts}:{})}};
-      }
-      const next=submitted(input,study,answers);
-      if(next.status==="research"){
-        ensure(cfg);
-        next.model=cfg.model;
+      const {study,evidence,id,cfg,answers,questions,suggested,memory}=ctx;
+      const present=(state:Study)=>{
+        const facts=[...evidence,...(state.notes??[])];
+        return {...viewStudy(state,facts),canResearch:!!cfg,
+          canReopen:state.status==="selected"&&(study.status==="review"||ctx.canReopen),
+          ...(state.status==="ready"?{questions,category:suggested.subcategory,market:suggested.market,
+            canUseAnswers:!!answers||!!questions?.length||!!compareFromNotes(evidence)}:{}),
+          // Supply the current interview notes, never the private market summary.
+          ...(state.status==="review"||state.status==="selected"?{facts}:{})};
+      };
+      if(get)return {view:present(study)};
+      ensure(input.interview===study.interview&&input.revision===study.revision);
+      if(input.action==="reopen")ensure(ctx.canReopen);
+      let next:Study;
+      if(input.action==="clarify"){
+        ensure(study.status==="clarify"&&study.run&&study.findings&&study.questions?.length&&
+          cfg&&cfg.model===study.model&&input.confirm===true);
+        const notes=collectNotes(study.questions,input.answers,false);
+        next={...study,status:"creating",revision:study.revision+1,questions:undefined,notes,expires:Date.now()+120_000};
+      }else if(input.action==="answers"&&!answers){
+        ensure(study.status==="ready"&&questions);
+        const notes=collectNotes(questions,input.answers,true);
+        const options=compareFromNotes([...evidence,...notes]);
+        if(!options)throw Error("invalid_notes");
+        next={...submitted(input,study,options),notes};
+      }else{
+        if(input.action==="research"){
+          ensure(cfg&&typeof input.category==="string"&&typeof input.market==="string");
+          const query=publicQuery(input.category,input.market);
+          if(!query||query!==input.scope||hasProtectedTerm(query,memory))throw Error("private_topic");
+        }
+        next=submitted(input,study,answers);
+        if(next.status==="research"){
+          ensure(cfg);
+          next.model=cfg.model;
+        }
       }
       await saveStrategy(id,next);
-      return {view:viewStudy(next,facts),run:next.status==="research"?next.run:undefined};
+      const work=next.run&&(next.status==="research"||next.status==="creating")?
+        {run:next.run,phase:next.status}:undefined;
+      return {view:present(next),work};
     });
     if(!result)return off();
-    const run=result.run;
-    if(run)schedule(()=>perform(token,run));
-    return json(result.view,run?202:200);
+    const task=result.work;
+    if(task)schedule(()=>perform(token,task.run,task.phase));
+    return json(result.view,task?202:200);
   } catch(error) {
+    if(error instanceof Error&&["private_topic","invalid_notes"].includes(error.message))
+      return json({error:error.message},400);
     return json({error:"unavailable"},error instanceof Problem?error.status:409);
   }
 }
+

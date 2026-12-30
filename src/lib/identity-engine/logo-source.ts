@@ -35,13 +35,13 @@ function keptName(memory: Inputs["memory"],confirmed?:string): string {
   const assets = [...(m?.assets ?? []), ...(m?.uploads ?? [])].filter(a => a.kind === "name");
   if (confirmed && !assets.length) assets.push({kind:"name",note:confirmed,disposition:"keep"});
   if (!assets.length || assets.some(a => a.disposition !== "keep")) return "";
-  const names = new Set(assets.map(a => clean(a.note)));
+  const names = new Set(assets.map(a => clean(a.note) ? a.note.trim().normalize("NFC") : ""));
   const [name] = names;
   // Neither a business description nor a generic keep instruction is a name.
-  if (names.size !== 1 || !name || name.split(" ").length > 6 ||
-    /\b(?:keep|unchanged|retain|existing name|same name|as is|our name|my name|preserve|pending name)\b/i.test(name)) return "";
+  if (names.size !== 1 || !name || name.split(/ +/).length > 6 ||
+    /^(?:(?:keep|retain|preserve)(?: (?:the |my |our )?(?:existing |current |same )?(?:brand )?name)?|unchanged|existing name|same name|as is|our name|my name|pending name)[.!]?$/i.test(clean(name))) return "";
   const spelling = memory.spellings?.find(s => s.kind === "brand");
-  return spelling && (!confirmed || spelling.value) && clean(spelling.value) !== name ? "" : name;
+  return spelling && (!confirmed || spelling.value) && clean(spelling.value) !== clean(name) ? "" : name;
 }
 
 // One session snapshot. A reopened naming decision supersedes its identity cache.

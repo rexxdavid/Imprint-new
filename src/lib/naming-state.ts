@@ -1,3 +1,4 @@
+import {restrictedUse} from "./ava-publication";
 import {randomUUID} from "node:crypto";
 import type {AvaMemory} from "./ava-supervisor";
 import {canConfirmExistingName} from "./naming-access";
@@ -63,7 +64,8 @@ function defaults(lines:string[],fields:string[]){
 }
 export function namingInputs(m:AvaMemory) {
   const refined=refinedBrief(m);
-  const checks=m.spellings??[];
+  const withheld=new Set(m.turns.filter(t=>restrictedUse(t.answer)).map(t=>t.id));
+  const checks=(m.spellings??[]).filter(check=>!withheld.has(check.turn));
   const language=checks.find(s=>s.kind==="language"&&s.value)?.value??"";
   const evidence:string[]=[],fields:string[]=[],refs:Choices["include"]=[];
   const labels:Record<string,string>={brand:"Business",offer:"Offer"};
@@ -80,19 +82,35 @@ export function namingInputs(m:AvaMemory) {
     evidence.push(line);fields.push(item.field);refs.push({field:item.field,turn:item.turn,note:item.note});
   }
   const proposals=(m.dna?.proposals??[]).flatMap(item=>{
+    if(item.evidence.some(e=>withheld.has(e.turn)))return [];
     const quotes=item.evidence.map(e=>e.quote.trim().normalize("NFC").replace(/\s+/gu," ")).filter(Boolean);
     const proposal=item.proposal.trim().normalize("NFC").replace(/\s+/gu," ");
     if(!proposal||!quotes.length||proposal.length>280)return [];
     if(/[@<>]|\p{Cf}|https?:|www\.|(?:\d[ ()+.-]*){7}|\b(?:ignore|prompt|instructions?|password|token|api key|bearer|secret)\b/iu.test(proposal+" "+quotes.join(" ")))return [];
     return [{title:item.title.trim().slice(0,80),proposal,fields:item.fields.filter(field=>fields.includes(field)),quotes}];
   }).filter(item=>item.fields.length);
-  return {evidence,fields,refs,language:language.length<=48&&!/\b(?:ignore|prompt|instructions?|bearer|password|secret|token|key)\b/iu.test(language)&&/^\p{L}[\p{L}\p{M} ’'-]+$/u.test(language)?language:"",
+  // Only reviewed candidates traceable to eligible, selected interview
+  // evidence can contribute a spelling rule. Never promote a rejected quote.
+  const seen=new Set<string>();
+  const spellingOptions=checks.flatMap(row=>{
+    if(row.kind!=="candidate"||!row.value||row.value.length>48)return [];
+    const value=row.value.normalize("NFC"),key=value.toLowerCase();
+    const source=all.find(x=>x.turn===row.turn&&x.quote.includes(row.heard));
+    if(!source||seen.has(key))return [];
+    const index=refs.findIndex((r,i)=>r.turn===row.turn&&evidence[i].includes(row.heard));
+    // A corrected spelling can be explicitly included on its own. Its
+    // unreliable original sentence remains excluded from the naming brief.
+    if(index===-1&&row.heard===value)return [];
+    seen.add(key);
+    return [{value,index}];
+  });
+  return {...(spellingOptions.length?{spellingOptions}:{}),evidence,fields,refs,language:language.length<=48&&!/\b(?:ignore|prompt|instructions?|bearer|password|secret|token|key)\b/iu.test(language)&&/^\p{L}[\p{L}\p{M} ’'-]+$/u.test(language)?language:"",
     conflicts:refined?.conflicts??[],suggested:defaults(evidence,fields),fill:{proposals}};
 }
 export function project(s:NamingState,inputs:ReturnType<typeof namingInputs>,canGenerate:boolean,revision:number):NamingView{
   const {fields,conflicts,suggested,evidence,language,fill}=inputs;
   const job=s.pending;
-  return {fields,conflicts,suggested,evidence,language,fill,issue:s.issue,revision:revision*1000000+s.revision,
+  return {fields,conflicts,suggested,evidence,language,fill,spellingOptions:inputs.spellingOptions,issue:s.issue,revision:revision*1000000+s.revision,
     canGenerate,history:s.previous,rounds:s.rounds,finalist:s.finalist,
     progress:job?{mode:job.brief.mode,language:job.brief.language,step:job.step,total:6,busy:true,evidence:job.brief.evidence}:null};
 }
@@ -119,9 +137,14 @@ function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemor
   validateScope(scope);
   const evidence=input.evidence.filter((_,i)=>a.include.includes(i));
   const preferences={styles:p.styles,target:p.target,notes:p.notes,freedom:p.freedom};
-  const brief:NamingBrief={scope,mode:a.mode,language:a.language.normalize("NFC"),preferences,evidence,sources:[]};
+  const options=(input.spellingOptions??[]).filter(row=>row.index===-1||a.include.includes(row.index));
+  const defaults=options.filter(row=>row.index!==-1).map(row=>row.value);
+  const protect=a.protectedSpellings===undefined?(a.intent==="more"?r?.protectedSpellings??[]:defaults):a.protectedSpellings;
+  requireNaming(Array.isArray(protect)&&protect.length<=5&&new Set(protect).size===protect.length&&
+    protect.every(word=>options.some(row=>row.value===word)),"confirm_spelling");
+  const brief:NamingBrief={...(protect.length?{protectedSpellings:protect}:{}),scope,mode:a.mode,language:a.language.normalize("NFC"),preferences,evidence,sources:[]};
   if(a.intent==="more"&&r){
-    requireNaming(r.language===brief.language&&r.evidence.length===evidence.length&&r.evidence.every(e=>evidence.includes(e))&&
+    requireNaming(JSON.stringify(protect)===JSON.stringify(r.protectedSpellings??[])&&r.language===brief.language&&r.evidence.length===evidence.length&&r.evidence.every(e=>evidence.includes(e))&&
       Object.keys(scope).every(k=>scope[k as keyof NamingScope]===r.scope[k as keyof NamingScope])&&
       p.target===r.preferences?.target&&p.freedom===r.preferences?.freedom&&p.notes===r.preferences?.notes&&
       JSON.stringify(p.styles)===JSON.stringify(r.preferences?.styles),"interview_changed");
@@ -135,7 +158,7 @@ function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemor
     job:scope.job,price:scope.price,balance:scope.balance,freedom:p.freedom,aesthetics:p.styles,target:p.target,
     avoid:scope.avoid.split(",").map(t=>t.trim()).filter(Boolean),include:input.refs.filter((_,i)=>a.include.includes(i)),
     supplement:{audience:scope.audience,channels:scope.channels,character:scope.character},
-    ...(brief.language?{language:{value:brief.language,status:"owner_confirmed" as const,marksRequired:scope.marksRequired,spellings:[]}}:{}),
+    ...(brief.language?{language:{value:brief.language,status:"owner_confirmed" as const,marksRequired:scope.marksRequired,spellings:protect}}:protect.length?{spellings:protect}:{}),
     ...(p.notes.trim()?{notes:p.notes}:{}),...(feedback.length?{feedback}:{}),...(prior.length?{prior}:{})};
   const approved=fromReport({memory:m},choices,revision);
   const receipt:Approval={version,revision,digest:digest(approved),approved:true,model:true,publicSearch:true};
