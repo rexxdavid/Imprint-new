@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { NamingAction, NamingMode, NamingPreferences, NamingRound, NamingScope, NamingView } from "../../src/lib/naming-types";
 import { fillMissingNamingFields, suggestNamingField, type FillField, type NamingFillSource } from "../../src/lib/naming-fill";
-import {privateNamingNote,withholdStrategy} from "../../src/lib/ava-publication";
+import {privateNamingNote,namingPrivacyConflicts,withholdStrategy} from "../../src/lib/ava-publication";
 import { directArt } from "../../src/lib/naming-art-direction";
 import { accentFor, HeroArt } from "./NamingArt";
 import IllustrationCanvas from "./IllustrationCanvas";
@@ -450,9 +450,18 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
   const details=extraFields.filter(([key])=>key==="businessModel" || (key==="character"?!selected("personality","feeling","values"):!selected(key)));
   const invalidTerm=terms.some(([k])=>!!clean(scope[k])&&!keyword(clean(scope[k])));
   const privateNote=privateNamingNote(prefs.notes);
-  const withdrawOrigin=privateNote&&/\b(?:family|origin|story|background|history)\b/i.test(prefs.notes)&&selected("origin");
-  const safeNotes=safeText(clean(prefs.notes))&&!withdrawOrigin;
   const avoid=scope.avoid.split(",").map(clean).filter(Boolean);
+  const reviewed={...scope,avoid:avoid.join(","),marksRequired:cultural&&scope.marksRequired};
+  for(const [k] of [...terms,...extraFields])reviewed[k]=clean(scope[k]);
+  for(const [key] of extraFields)if(!details.some(([k])=>k===key))reviewed[key]="";
+  const submitted=more&&prior?prior.scope:reviewed;
+  const privacy=namingPrivacyConflicts(prefs.notes,view,include,submitted,lang,protectedSpellings);
+  const privacyLabels=[
+    ...privacy.answers.map(i=>view.evidence[i].split(" · ")[0]),
+    ...privacy.fields.map(k=>[...terms,...extraFields].find(([key])=>key===k)?.[1]??
+      (k==="language"?"Naming language":k==="spelling"?"Protected spellings":"Words to avoid"))
+  ];
+  const safeNotes=safeText(clean(prefs.notes))&&!privacy.blocked;
   const validAvoid=safeText(scope.avoid)&&avoid.length<=20&&avoid.every(t=>t.length<=64)&&
     new Set(avoid.map(t=>t.toLowerCase())).size===avoid.length;
   const validLang=!cultural||(lang.length>=2&&lang.length<=48&&/^\p{L}[\p{L}\p{M} ’'-]+$/u.test(lang)&&keyword(lang));
@@ -498,10 +507,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
   };
   const submit=()=>{
     if(!consent||!approval||!complete||busy)return;
-    const reviewed={...scope,avoid:avoid.join(","),marksRequired:cultural&&scope.marksRequired};
-    for(const [k] of [...terms,...extraFields])reviewed[k]=clean(scope[k]);
-    for(const [key] of extraFields)if(!details.some(([k])=>k===key))reviewed[key]="";
-    send({action:"start",protectedSpellings,...(intent?{intent}:{}),mode,include,language:lang,scope:more&&prior?prior.scope:reviewed,
+    send({action:"start",protectedSpellings,...(intent?{intent}:{}),mode,include,language:lang,scope:submitted,
       approval:true,consent:true,preferences:{...prefs,notes:clean(prefs.notes)}});
   };
   const fillButton=(field:FillField, empty:boolean)=>!more&&<span className={s.fieldAction}>
@@ -532,12 +538,14 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
   const updatePreferences=(next:NamingPreferences)=>{
     setPrefs(next);clear();setUndo(null);setFilled([]);setFillNote("");
   };
-  const issue:Sheet|null=!hasBusiness||invalidTerm||[...terms,...details].some(([key])=>!clean(scope[key])||!safeText(scope[key]))
+  const privacySheet:Sheet=privacy.answers.length||privacy.fields.some(k=>!["language","spelling","avoid"].includes(k))
+    ?"facts":privacy.fields.includes("language")?"preferences":"words";
+  const issue:Sheet|null=privacy.blocked?privacySheet:!hasBusiness||invalidTerm||[...terms,...details].some(([key])=>!clean(scope[key])||!safeText(scope[key]))
     ?"facts":!validLang?"preferences":!validAvoid||!safeNotes?"words":null;
   const overview:Record<Sheet,string>={
     facts:[scope.subcategory,scope.market].filter(Boolean).join(" · ")||"Review your answers",
     preferences:[cultural?lang||"Choose a language":"Open to ideas", ...prefs.styles].join(" · "),
-    words:scope.avoid||prefs.notes||"Optional",
+    words:privateNote?"Private note":scope.avoid||prefs.notes||"Optional",
     review:"",
   };
   const rows:[Sheet,string][]=[["facts",check],["preferences",tune],["words",pen]];
@@ -591,11 +599,11 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
         </div>
         {more&&prior?prior.evidence.map((text,i)=><p key={i}>{text}</p>):view.evidence.map((text,i)=>{
           const [label,kind,...answer]=text.split(" · ");
-          return <label key={i} hidden={!fullEvidence&&!business(text)}>
-            <input type="checkbox" disabled={busy} checked={include.includes(i)} onChange={e=>{
+          return <label key={i} hidden={!fullEvidence&&!business(text)&&!privacy.answers.includes(i)}>
+            <input type="checkbox" disabled={busy} checked={include.includes(i)} aria-invalid={privacy.answers.includes(i)} onChange={e=>{
               changeInclude(e.target.checked?[...include,i].sort((a,b)=>a-b):include.filter(n=>i!==n));
             }}/>
-            <span><strong>{label}{kind&&kind!=="Direct"?" · "+kind:""}</strong>{answer.join(" · ")}</span>
+            <span><strong>{label}{kind&&kind!=="Direct"?" · "+kind:""}</strong>{answer.join(" · ")}{privacy.answers.includes(i)&&<strong> · Deselect to keep private</strong>}</span>
           </label>;
         })}
         {!hasBusiness&&<p role="status">{view.evidence.some(business)?"Choose a Business or Offer detail to start.":"Add what your business offers to the closing form before starting naming."}</p>}
@@ -605,12 +613,12 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
           <div className={s.row}><label htmlFor={"naming-"+key}>{label}</label>{fillButton(key,!clean(scope[key]))}</div>
           <input id={"naming-"+key} type="text" required autoComplete="off" readOnly={more} disabled={busy} maxLength={max} value={scope[key]}
             onChange={e=>edit({[key]:e.target.value})} placeholder={"e.g. "+example} data-testid={"naming-"+key}
-            aria-invalid={!!clean(scope[key])&&!keyword(clean(scope[key]))}/>
+            aria-invalid={privacy.fields.includes(key)||!!clean(scope[key])&&!keyword(clean(scope[key]))}/>
         </div>)}
         {details.map(([key,label,example,max])=><div key={key} className={s.field+" "+s.fullField}>
           <div className={s.row}><label htmlFor={"naming-"+key}>{label}</label>{fillButton(key,!clean(scope[key]))}</div>
           <input id={"naming-"+key} type="text" required readOnly={more} disabled={busy} autoComplete="off" maxLength={max} value={scope[key]}
-            placeholder={"e.g. "+example} data-testid={"naming-"+key} onChange={e=>edit({[key]:e.target.value})} aria-invalid={!safeText(scope[key])}/>
+            placeholder={"e.g. "+example} data-testid={"naming-"+key} onChange={e=>edit({[key]:e.target.value})} aria-invalid={privacy.fields.includes(key)||!safeText(scope[key])}/>
         </div>)}
       </div>
       </>}
@@ -657,7 +665,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
       <textarea id="naming-notes" data-testid="naming-notes" value={prefs.notes} maxLength={220} rows={3} disabled={busy}
         placeholder={intent==="refine"?"I liked the short names. I’d love something warmer.":"I like short, warm names. Please avoid puns."}
         onChange={e=>updatePreferences({...prefs,notes:e.target.value.replace(/[\r\n\t]+/g," ")})}/>
-      {withdrawOrigin&&<p role="alert">Open What you told Ava and deselect your origin story to keep it private.</p>}
+      {privateNote&&<p role="status">Your note stays in your brief. We’ll leave it and the earlier direction out of generation and search. Check for the same details in other answers.</p>}
     </div>
       </>}
       {fillNote&&<p role="status">{fillNote}</p>}
@@ -671,7 +679,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
           <div><dt>Your preferences</dt><dd>{overview.preferences} · {freedomOptions.find(([id])=>id===prefs.freedom)?.[1]} · {scope.balance}{cultural&&scope.marksRequired?" · Tone marks required":""}</dd></div>
           {!!protectedSpellings.length&&<div><dt>Keep this spelling</dt><dd>{protectedSpellings.join(", ")}</dd></div>}
           {scope.avoid&&<div><dt>Words to avoid</dt><dd>{scope.avoid}</dd></div>}
-          {prefs.notes&&<div><dt>{privateNote?"Private note · kept out of the request":"Your note"}</dt><dd>{prefs.notes}</dd></div>}
+          {prefs.notes&&<div><dt>{privateNote?"Private note":"Your note"}</dt><dd>{privateNote?"Excluded from generation and search.":prefs.notes}</dd></div>}
         </dl>
         <details className={s.included}><summary>Review the {include.length} selected Brand DNA answers</summary>
           {include.map(i=><p key={i}>{view.evidence[i]}</p>)}
@@ -680,19 +688,25 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
         <label className={s.tick}><input type="checkbox" data-testid="naming-approval" checked={approval} disabled={busy}
           onChange={e=>setApproval(e.target.checked)}/><span>I approve the selected Brand DNA, search terms and naming preferences for this round.{cultural&&" I confirm the language and spelling."}</span></label>
         <label className={s.tick}><input type="checkbox" data-testid="naming-consent" checked={consent} disabled={busy||!safeNotes}
-          onChange={e=>setConsent(e.target.checked)}/><span>I agree to send this brief to GPT through OpenRouter{intent==="refine"?" with my ratings, notes and names I passed on":""}. IMPRINT can search the public terms{cultural?", language":""} and candidate names through OpenRouter and Exa, and check domains with registries using RDAP.</span></label>
+          onChange={e=>setConsent(e.target.checked)}/><span>I agree to send this brief to GPT through OpenRouter{intent==="refine"&&!privateNote&&prior?.evidence.every(text=>include.some(i=>view.evidence[i]===text))?" with my ratings, notes and names I passed on":""}. IMPRINT can search the public terms{cultural?", language":""} and candidate names through OpenRouter and Exa, and check domains with registries using RDAP.</span></label>
         <p className={s.little}>IMPRINT reserves up to $2.16 from its research budget for one run. Artwork shares the naming request. We won’t start a second run automatically.</p>
         {!complete&&<p className={s.little} role="status">{!hasBusiness?"Select a Business or Offer answer in Brand DNA.":
           !validLang?"Enter the language you want us to explore.":invalidTerm?"Use short public search terms without links, prices in symbols or private details.":
-          !validAvoid?"Separate up to 20 distinct words or phrases with commas.":withdrawOrigin?"Deselect the origin story in What you told Ava before continuing.":!safeNotes?"Review your notes under Words to avoid or include.":"Complete the required fields in What you told Ava."}</p>}
+          !validAvoid?"Separate up to 20 distinct words or phrases with commas.":privacy.blocked?"Check the selections that conflict with your private note.":!safeNotes?"Review your notes under Words to avoid or include.":"Complete the required fields in What you told Ava."}</p>}
         <button className={s.pill+" "+s.primary} data-testid="naming-start" disabled={busy||!complete||!consent||!approval}
           onClick={submit}>{busy?"Opening research…":<>Research my names <Icon d={right}/></>}</button>
       </div>
       </>}
       {sheet&&sheet!=="review"&&<>
         {sheet==="preferences"&&!validLang&&<p role="status">Enter the language you want to explore.</p>}
-        {sheet==="words"&&(!validAvoid||!safeNotes)&&<p role="status">Use up to 20 distinct phrases, separated by commas. Leave out links and private details.</p>}
-        {sheet==="facts"&&issue==="facts"&&<p role="status">Check all required fields. Use short public search terms without links or private details.</p>}
+        {privacy.blocked&&<div role="alert" data-testid="naming-privacy-conflict">
+          <p>Your private note conflicts with the following selections. Deselect the answers or edit the matching fields before you continue.</p>
+          <ul>{privacyLabels.map((label,i)=><li key={i}>{label}</li>)}</ul>
+          {more?<p>Use Refine to change this saved brief.</p>:sheet!==privacySheet&&
+            <button type="button" className={s.link} onClick={()=>{setFullEvidence(true);setSheet(privacySheet)}}>Review {sheetTitle[privacySheet]}</button>}
+        </div>}
+        {sheet==="words"&&(!validAvoid||!safeText(clean(prefs.notes)))&&<p role="status">Use up to 20 distinct phrases, separated by commas. Leave out links and private details.</p>}
+        {sheet==="facts"&&issue==="facts"&&!privacy.blocked&&<p role="status">Check all required fields. Use short public search terms without links or private details.</p>}
         <div className={s.sheetDone}>
           <button type="button" className={s.primary+" "+s.pill} onClick={()=>setSheet(null)}>Done <Icon d={tick}/></button>
         </div>
@@ -715,6 +729,7 @@ const messages:Record<string,string>={
   invalid_choices:"Review the naming direction and search terms.",
   unverified_detail:"One of the selected details has changed. Review your Brand DNA before continuing.",
   consent_required:"Please check your interview permissions and confirm the details you want to share.",
+  privacy_conflict:"A private detail is still selected. Review your answers, terms and spellings before starting.",
   brief_required:"Select a detail about your business or what you sell before starting.",
   already_generated:"This brief already has a round. Use Explore more or Refine direction instead.",
   selection_locked:"You have already chosen a finalist. Reopen the selection to make changes.",

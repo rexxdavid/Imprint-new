@@ -45,6 +45,7 @@ function speechLevels(){
   let x1=0,x2=0,y1=0,y2=0,reference=0;
   let power=0,frames=0;
   const bands:number[]=[];
+  let baseline=0,burst=0;
   return (pcm:Uint8Array,rms:number)=>{
     const view=new DataView(pcm.buffer,pcm.byteOffset,pcm.byteLength);
     let energy=0;
@@ -54,8 +55,11 @@ function speechLevels(){
       x2=x1;x1=x;y2=y1;y1=y;energy+=y*y;
     }
     const raw=Math.sqrt(energy/Math.max(1,pcm.byteLength/2));
-    reference=Math.max(raw,reference*.998);
-    const level=raw*Math.min(4,Math.max(.25,.03/Math.max(.0001,reference)));
+    // A single loud tap must not lower sensitivity for the next syllable.
+    if(raw>Math.max(.04,reference*3))burst++;else burst=0;
+    reference=Math.max(burst>0&&burst<7?reference:raw,reference*.998);
+    const scale=Math.min(4,Math.max(.25,.03/Math.max(.0001,reference)));
+    const level=raw*scale;
     // Look for a changing envelope across active bands. Count neither
     // silence nor the first partial band of a steady noise as modulation.
     power+=raw*raw;
@@ -64,8 +68,14 @@ function speechLevels(){
       if(bands.length>14)bands.shift();
     }
     const active=bands.filter(v=>v>=Math.max(.001,reference*.1)).sort((a,b)=>a-b);
+    // Learn sustained background independently of speech, including a fan
+    // above the ordinary speech threshold. Never learn a single loud block.
+    if(bands.length>=8){
+      const room=bands.slice(-8).sort((a,b)=>a-b);
+      if(room[6]<room[1]*1.18+.0001)baseline=room[3];
+    }
     const varied=active.length>=4&&active.at(-2)!>active[1]*1.28;
-    return {level,varied:varied&&raw>=.52*rms};
+    return {level:raw<baseline*1.32?0:level,varied:varied&&raw>=.52*rms&&raw>baseline*1.4};
   };
 }
 export function makeVoiceGate() {
@@ -92,7 +102,9 @@ export function makeVoiceGate() {
           onset = Math.max(0, onset - bytes * .5);
         }
         // A little more evidence is needed during the first half-second of mic startup.
-        if (!varied || onset < (elapsed <= .5 * BYTES_PER_SECOND ? .32 : .22) * BYTES_PER_SECOND) return false;
+        const startup=Math.max(0, Math.min(1,(.65-elapsed/BYTES_PER_SECOND)/.15));
+        const minimum=pcm?.length ? .20+.12*startup : elapsed<=.5*BYTES_PER_SECOND ? .32 : .22;
+        if (!varied || onset < minimum*BYTES_PER_SECOND) return false;
         speaking = true;
       }
       peak = Math.max(peak * .997, level);
@@ -115,9 +127,12 @@ export function makeVoiceGate() {
 // Gate only the start of a stream. The server owns end-of-speech. Compare
 // successive 40 ms bands so a steady fan or a single click cannot buy a turn.
 export function makeSpeechOnset() {
+  const measure=speechLevels();
   const levels:number[]=[];
   let power=0, frames=0;
-  return (rms:number)=>{
+  return (rms:number,pcm?:Uint8Array)=>{
+    const frame=pcm?.length?measure(pcm,rms):null;
+    if(frame)rms=frame.level;
     power+=Number.isFinite(rms) ? rms*rms : 0;
     if (++frames<4) return false;
     levels.push(Math.sqrt(power/frames));
@@ -128,7 +143,7 @@ export function makeSpeechOnset() {
     const floor=ordered[Math.floor((ordered.length-1)*.2)];
     // Require two speech bands and some change in energy across the window.
     const threshold=Math.max(.008,floor*1.55);
-    return levels[levels.length-1]>=threshold && levels[levels.length-2]>=threshold;
+    return (!frame||frame.varied)&&levels[levels.length-1]>=threshold && levels[levels.length-2]>=threshold;
   };
 }
 
@@ -629,12 +644,13 @@ export class AvaAudio<State = unknown> {
       turn.input.set(bytes,turn.length);
       turn.length+=bytes.length;
       if (heardVoice) captured+=bytes.length;
+      const started=!heardVoice&&onset(data.rms,bytes);
       bytes.fill(0);
       if (!heardVoice && Number.isFinite(data.rms)) {
         // A loud first syllable must not set the floor for a softer correction.
         noise+=(Math.min(data.rms,noise*2+.002)-noise)*(data.rms<noise ? .18 : .015);
       }
-      if (!heardVoice && onset(data.rms)) {
+      if (started) {
         heardVoice=true;
         captured=turn.length;
         this.hooks.onWindow?.((INPUT_BYTES-turn.length)/48);

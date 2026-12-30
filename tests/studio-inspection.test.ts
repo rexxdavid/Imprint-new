@@ -36,6 +36,34 @@ test("quantity changes revise only matching values and never infer a weight from
   assert.deepEqual(revisedDescription(two,"Change to 25g."),two);
 });
 
+test("corrections require a matching source, compatible units and an explicit direction",()=>{
+  for(const note of ["Add a comparison with the 80 g bar","Move the mini next to the 80 g pack",
+    "Use 20 g instead of 25 g","Change to 25 ml","Replace 20 g with 25 ml","Replace 10 g with 25 g",
+    "Do not replace 20 g with 25 g","Add 25 g of protein","Change to 25 g or 30 g"]){
+    assert.deepEqual(revisedDescription(mini,note),mini,note);
+  }
+  for(const note of ["Use 25 g instead of 20 g","Change from 20 g to 25 g","Set the net weight to 25 g",
+    "Please replace 20.00 g with 25 g.", "Change to 25 g"]){
+    assert.deepEqual(revisedDescription(mini,note),{...mini,purpose:"25 g sea salt"},note);
+  }
+  const juice={title:"Bottle 200ml",purpose:"200 mL berry juice"};
+  assert.deepEqual(revisedDescription(juice,"200 ml -> 25 cl"),{title:"Bottle 25 cl",purpose:"25 cl berry juice"});
+});
+
+test("equivalent decimals and nutrition rows still need visual inspection without blocking valid net weights",async()=>{
+  for(const text of ["20 g · 2 g protein","20.0 g","20,00 g","Net wt 20 g\nProtein 2 g",
+    "20 g net. Sugars 2 g","Net weight 20g\nNutrition per 100 g\nFat: 3.5 g"]){
+    const flags=await inspectProof(brand,mini,bytes,async()=>text);
+    assert.ok(!flags.reviewConflict,text);
+    assert.match(flags.reviewCheck!,/printed amount/,text);
+  }
+  for(const text of ["Sea salt 80 g","20 g · 80 g","Net wt. 25 g · 20 g protein",
+    "Net: 25 g protein · 20 g","20 g\nNet weight 20.5 g","20 g protein · 80 g net","20 ml"]){
+    const flags=await inspectProof(brand,mini,bytes,async()=>text);
+    assert.match(flags.reviewConflict!,/amount/,text);
+  }
+});
+
 test("visible conflicts block mismatched signage, sale offers, due dates and weights",async()=>{
   assert.match((await inspectProof(brand,sign,bytes,async()=>"Old Wave\nShop sign")).reviewConflict!,/sign/);
   assert.match((await inspectProof(library,reminder,bytes,async()=>"Buy a train today")).reviewConflict!,/sales/);

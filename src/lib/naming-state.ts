@@ -1,4 +1,4 @@
-import {restrictedUse,privateNamingNote,withholdStrategy} from "./ava-publication";
+import {restrictedUse,privateNamingNote,namingPrivacyConflicts,withholdStrategy} from "./ava-publication";
 import {randomUUID} from "node:crypto";
 import type {AvaMemory} from "./ava-supervisor";
 import {canConfirmExistingName} from "./naming-access";
@@ -143,8 +143,6 @@ function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemor
   validateScope(scope);
   const evidence=input.evidence.filter((_,i)=>a.include.includes(i));
   const restricted=privateNamingNote(p.notes);
-  requireNaming(!(restricted&&/\b(?:family|origin|story|background|history)\b/i.test(p.notes)&&
-    a.include.some(i=>input.fields[i]==="origin")),"brief_required");
   if(withholdStrategy(input.evidence.length,evidence.length,p.notes))direction=undefined;
   const preferences={styles:p.styles,target:p.target,notes:p.notes,freedom:p.freedom};
   const options=(input.spellingOptions??[]).filter(row=>row.index===-1||a.include.includes(row.index));
@@ -152,6 +150,7 @@ function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemor
   const protect=a.protectedSpellings===undefined?(a.intent==="more"?r?.protectedSpellings??[]:defaults):a.protectedSpellings;
   requireNaming(Array.isArray(protect)&&protect.length<=5&&new Set(protect).size===protect.length&&
     protect.every(word=>options.some(row=>row.value===word)),"confirm_spelling");
+  requireNaming(!namingPrivacyConflicts(p.notes,input,a.include,scope,a.language,protect).blocked,"privacy_conflict");
   const brief:NamingBrief={...(protect.length?{protectedSpellings:protect}:{}),scope,mode:a.mode,language:a.language.normalize("NFC"),preferences,evidence,sources:[]};
   if(a.intent==="more"&&r){
     requireNaming(JSON.stringify(protect)===JSON.stringify(r.protectedSpellings??[])&&r.language===brief.language&&r.evidence.length===evidence.length&&r.evidence.every(e=>evidence.includes(e))&&

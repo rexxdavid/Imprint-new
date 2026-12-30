@@ -7,23 +7,52 @@ type Identity={name:string;core:string;identity:string};
 const normalize=(s:string)=>s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
 const measure=/(?<![\p{L}\p{N}.,])(\d+(?:[.,]\d+)?)\s*(kg|mg|g|ml|cl|l|oz|lb)\b/giu;
 const facts=(s:string)=>Array.from(s.matchAll(measure),m=>({
-  label:m[0], key:m[1].replace(",",".")+m[2].toLowerCase(),
+  label:m[0], index:m.index,
+  key:m[1].replace(",",".").replace(/^0+(?=\d)/,"").replace(/(\.\d*?)0+$/,"$1").replace(/\.$/,"")+m[2].toLowerCase(),
+  family:/^(?:ml|cl|l)$/i.test(m[2])?"volume":"mass",
 }));
 const sizes=(s:string)=>[...new Set(facts(s).map(m=>m.key))];
 
-// Apply only an explicit, unambiguous correction to the named proof. A
-// dimension in an instruction about layout must never replace the net weight.
+// Match whole instructions, with each amount represented by @. A mere
+// reference to a different pack size must never change the selected proof.
 export function revisedDescription(current:Description,note:string):Description {
   const {title,purpose}=current;
-  const original=sizes(title+" "+purpose), entries=facts(note);
-  if(!original.length||!entries.length)return {title,purpose};
-  const before=original.filter(k=>entries.some(x=>x.key===k));
-  const after=entries.filter(x=>!original.includes(x.key));
-  const replace=before.length===1?before[0]:original.length===1?original[0]:undefined;
-  if(!replace || after.length!==1 || !/\b(?:replace|change|update|correct|make|set|should be|instead of|to|with)\b|→|->/i.test(note) ||
-     /\b(?:do not|don't|don’t|never|keep unchanged)\b/i.test(note))return {title,purpose};
-  const revised=(s:string)=>s.replace(measure,(value:string)=>facts(value)[0]?.key===replace?after[0].label:value);
+  const original=facts(title+" "+purpose), entries=facts(note);
+  const unchanged={title,purpose};
+  if(!original.length||!entries.length||entries.length>2||note.includes("@"))return unchanged;
+  const command=note.replace(measure,"@").toLowerCase().trim().replace(/\s+/g," ")
+    .replace(/^please /,"").replace(/[.!]+$/,"")
+    .replace(/ (?:on|for) (?:this|the) (?:mini|bar|pack|proof|label)(?: only)?$/,"");
+  let [old,next]=entries;
+  if(entries.length===1){
+    if(new Set(original.map(m=>m.key)).size!==1||
+      !/^(?:(?:change|update|correct|set)(?: (?:it|this|(?:the )?(?:net )?(?:weight|volume|amount|size)))? to|make (?:it|this)) @$/.test(command))return unchanged;
+    old=original[0];
+    next=entries[0];
+  }else if(/^(?:use )?@ instead of @$/.test(command)){
+    [next,old]=entries;
+  }else if(!/^(?:replace (?:the )?@ with @|(?:change|update|correct|set)(?: (?:the )?(?:net )?(?:weight|volume|amount|size))? (?:from )?@ to @|@ *(?:→|->) *@)$/.test(command)){
+    return unchanged;
+  }
+  if(old.family!==next.family||!original.some(m=>m.key===old.key)||original.some(m=>m.key===next.key))return unchanged;
+  const revised=(s:string)=>s.replace(measure,(value:string)=>facts(value)[0]?.key===old.key?next.label:value);
   return {title:revised(title),purpose:revised(purpose)};
+}
+
+// Keep a clear net contradiction blocking, even if another printed amount
+// matches. Nutrition rows still require the customer's visual inspection.
+const nutrient=String.raw`(?:protein|sugars?|fat|saturates|sodium|carbs?|carbohydrates?|fib(?:er|re))`;
+const nutritionPrefix=new RegExp(String.raw`\b(?:${nutrient}[ \t]*:?|salt[ \t]*:)[ \t]*$`,"i");
+const nutritionSuffix=new RegExp(String.raw`^[ \t]+(?:${nutrient}|salt)\b`,"i");
+function contradictsAmount(visible:string,weights:string[]){
+  return facts(visible).some(({key,index,label})=>{
+    if(weights.includes(key))return false;
+    const before=visible.slice(Math.max(0,index-40),index);
+    const after=visible.slice(index+label.length,index+label.length+40);
+    if(/\bnet(?:\s*(?:wt\.?|weight|contents?|volume))?\s*[:.-]?\s*$/i.test(before)||/^[ \t]+net\b/i.test(after))return true;
+    return !((/^(?:100g|100ml)$/.test(key)&&/\bper[ \t]*$/i.test(before))||
+      nutritionPrefix.test(before)||nutritionSuffix.test(after));
+  });
 }
 
 function limits(b:Identity){
@@ -60,7 +89,7 @@ export function checkArtworkPalette(pixels:Uint8Array,b:Identity){
 export function readProofText(bytes:Uint8Array):Promise<string>{
   return new Promise(resolve=>{
     const child=execFile("/usr/bin/tesseract",["stdin","stdout","-l","eng","--psm","11"],
-      {timeout:8000,maxBuffer:32768,env:{OMP_THREAD_LIMIT:"1",LC_ALL:"C"}},
+      {timeout:8000,maxBuffer:32768,env:{NODE_ENV:"production",OMP_THREAD_LIMIT:"1",LC_ALL:"C"}},
       (error,stdout)=>resolve(error?"":stdout.trim()));
     child.stdin?.on("error",()=>resolve(""));
     child.stdin?.end(bytes);
@@ -87,7 +116,7 @@ export async function inspectProof(b:Identity,item:Description,bytes:Uint8Array,
   }
   const visible=await recognize(bytes);
   const fail=(reason:string):Inspection=>({reviewConflict:title+" — "+reason+" Request a corrected proof."});
-  if(weights.length&&sizes(visible).some(k=>!weights.includes(k)))
+  if(weights.length&&contradictsAmount(visible,weights))
     return fail("The printed amount disagrees with the caption.");
   if(loan&&!/\b(?:buy|purchase|sale|order now)\b/i.test(label)&&
     /\b(?:buy|purchase|on sale|order now|add to cart|shop now)\b/i.test(visible))

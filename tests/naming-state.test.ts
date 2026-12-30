@@ -266,3 +266,41 @@ test("withdrawing interview evidence invalidates paraphrased directions and old 
   assert.equal(s.pending?.choices.direction,undefined);
   assert.equal(s.pending?.choices.notes,undefined);
 });
+
+test("named withdrawals never rely on a family keyword, and still-selected facts stop before reservation",()=>{
+  const m=discovery();
+  add(m,"origin","confirmed","My aunt opened the workshop at Copper Pier.");
+  const input=namingInputs(m),all=input.fields.map((_,i)=>i);
+  assert.ok(input.fields.includes("origin"));
+  const include=all.filter(i=>input.fields[i]!=="origin");
+  for(const notes of ["Do not use Copper Pier.","Do not mention Copper Pier.","Don't mention my aunt.",
+    "Drop the name Copper Pier.","Forget the workshop at Copper Pier.","Keep Copper Pier private.",
+    "Keep it short and do not use Copper Pier.","Exclude CÓPPER PIER."]){
+    const state=fresh();
+    const request={...start,include,preferences:{...start.preferences!,notes}};
+    assert.throws(()=>apply(state,{...request,include:all},m),/privacy_conflict/);
+    assert.deepEqual(state,fresh());
+    changeNaming(state,request,m,3,12,true,"A relative started this near the wharf");
+    const body=fromReport({memory:m},state.pending!.choices,12);
+    approved(body,state.pending!.receipt);
+    assert.equal(body.direction,undefined);
+    assert.equal(body.notes,undefined);
+    assert.doesNotMatch(JSON.stringify(body),/Copper Pier|aunt|wharf/iu);
+  }
+});
+
+test("privacy checks include public terms, supplemental copy and the avoid box, while ordinary style instructions remain usable",()=>{
+  const note="Do not use Copper Pier.";
+  for(const key of ["market","job","businessModel","avoid","channels"] as const){
+    const s=fresh();
+    assert.throws(()=>apply(s,{...start,scope:{...start.scope,[key]:"CÓPPER Pier"},
+      preferences:{...start.preferences!,notes:note}}),/privacy_conflict/);
+    assert.deepEqual(s,fresh());
+  }
+  for(const notes of ["Please avoid puns.","Do not use puns.","Drop the hyphens.","Keep it short and warm.","Don't use long names or acronyms."]){
+    const s=fresh();
+    apply(s,{...start,preferences:{...start.preferences!,notes}});
+    assert.equal(s.pending?.choices.notes,notes);
+  }
+});
+

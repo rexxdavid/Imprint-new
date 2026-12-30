@@ -36,7 +36,55 @@ type Stage = { index:number; message:string } | { index:-1; phase:"research" };
 type Field = Exclude<keyof LogoBrief,"preference"|"format"|"secondary"|"initials">;
 type Cost = {remainingCents?:number; heldCents?:number};
 type SketchReply=Omit<Sketch,"at"> & Cost & Partial<Draft> & {continuation?:string};
-type Recovery={research:Research;index:number;feedback:string;id:string;rough?:SketchReply};
+type Recovery={research:Research;index:number;feedback?:string;id:string;rough?:SketchReply;ready?:boolean;caseId:string};
+
+// Tab-only checkpoint for an interrupted redraw. Keep it outside the study,
+// exported files and persistent storage. Never retain the archive key. A
+// fresh archive unlock and an unchanged project are required on each read.
+const slot=(id:string)=>"imprint:pending-redraw:v1:"+id;
+function forgetRedraw(id:string){
+  try{sessionStorage.removeItem(slot(id));}catch{/* Tab storage disabled. */}
+}
+async function recoveryKey(client?:ClientAccess){
+  const reply=await fetch((client?"/api/identity/logo/client":endpoint)+"?archive=unlock",{
+    cache:"no-store",credentials:"same-origin",mode:"same-origin",redirect:"error",signal:AbortSignal.timeout(10000),
+    headers:client?.token?{Authorization:"Bearer "+client.token}:undefined
+  });
+  if(!reply.ok||reply.redirected)throw Error("Couldn’t unlock your study.");
+  const {key,archiveScope}=await reply.json();
+  if(typeof key!=="string"||!/^[a-f0-9]{64}$/.test(key)||archiveScope!==client?.archiveScope||
+      key===archiveScope||key===client?.token)throw Error("This study has changed.");
+  const raw=Uint8Array.from(key.match(/../g)!,s=>parseInt(s,16));
+  try{return await crypto.subtle.importKey("raw",raw,"AES-GCM",false,["encrypt","decrypt"]);}
+  finally{raw.fill(0);}
+}
+function contextFor(record:CaseRecord){
+  return new TextEncoder().encode(JSON.stringify([slot(record.id),record.source?.sourceRevision,record.created]));
+}
+async function saveRedraw(record:CaseRecord,pending:Recovery,client?:ClientAccess){
+  const {id,index,feedback,rough,ready}=pending;
+  const signed=rough?.continuation??pending.research.ticket;
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const data=new TextEncoder().encode(JSON.stringify({id,index,feedback,signed,ready,
+    draftAt:rough?record.drafts?.[index]?.at:undefined,versions:record.book[index]?.length??0}));
+  const sealed=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:contextFor(record)},await recoveryKey(client),data);
+  sessionStorage.setItem(slot(record.id),JSON.stringify({iv:[...iv],bytes:[...new Uint8Array(sealed)],until:Date.now()+7200000}));
+}
+async function readRedraw(record:CaseRecord,client?:ClientAccess):Promise<Recovery|undefined>{
+  if(!record.study||client&&client.project.sourceRevision!==record.source?.sourceRevision)return;
+  const raw=sessionStorage.getItem(slot(record.id));
+  if(!raw)return;
+  const {iv,bytes,until}=JSON.parse(raw);
+  if(!Number.isFinite(until)||until<=Date.now()){forgetRedraw(record.id);return;}
+  const data=await crypto.subtle.decrypt({name:"AES-GCM",iv:new Uint8Array(iv),additionalData:contextFor(record)},
+    await recoveryKey(client),new Uint8Array(bytes));
+  const {id,index,feedback,signed,ready,draftAt,versions}=JSON.parse(new TextDecoder().decode(data));
+  if(!signed||!record.study.directions[index]||(record.book[index]?.length??0)!==versions)return;
+  const draft=record.drafts?.[index];
+  if(draftAt&&(!draft||draft.at!==draftAt||draft.chosen==="neither"))return;
+  return {caseId:record.id,research:{study:record.study,ticket:signed},id,index,feedback,ready,
+    rough:draftAt&&draft?{...draft,image:"",model:"",continuation:signed}:undefined};
+}
 const endpoint = "/api/identity/logo/test";
 const blank:LogoBrief = {name:"",meaning:"",business:"",audience:"",personality:"",
   positioning:"",use:"",research:"",avoid:"",format:"open",preference:"open"};
@@ -427,6 +475,19 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const previewTopic=automatic?offerTopic(brief.name,brief.business):"";
   const [result,setResult]=useState<Research|null>(null);
   const [recovery,setRecovery]=useState<Recovery>();
+  const [recoveryWarning,setRecoveryWarning]=useState("");
+  async function checkpoint(next:Recovery){
+    setRecovery(next);
+    const record=archive.current.current;
+    if(!record||record.id!==next.caseId)throw Error("Reopen your original study.");
+    try{await saveRedraw(record,next,client);setRecoveryWarning("");}
+    catch{forgetRedraw(record.id);setRecoveryWarning("Keep this tab open. Recovery after refresh is unavailable.");}
+  }
+  function dismissRecovery(){
+    const id=archive.current.current?.id;
+    if(id)forgetRedraw(id);
+    setRecovery(undefined);setRecoveryWarning("");
+  }
   const [choice,choose]=useState<Choice|null>(null);
   const [screen,setScreen]=useState<"logos"|"mark"|"transition"|"type">("logos");
   const [selecting,setSelecting]=useState(false);
@@ -468,7 +529,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const minimum=access ? access.sketchCents : 0;
   const funds=!!client || !!access && access.remainingCents>=(study ? minimum : maximum);
   const matchingModel=!!client || (!!access?.model?.includes(sunburstModel)===useSunburst);
-  const canStart=(!recovery||recovery.research.ticket!==result?.ticket)&&(!automatic || !!previewTopic) && matchingModel && !needsProject && !historical && enough && funds && !checking && !busy && !archive.reading && (study?!archive.failure:!archive.saving);
+  const canStart=(!recovery||recovery.caseId!==archive.record?.id)&&(!automatic || !!previewTopic) && matchingModel && !needsProject && !historical && enough && funds && !checking && !busy && !archive.reading && (study?!archive.failure:!archive.saving);
   const checkAccess=useCallback(async(useSun=false)=>{
     if (pending.current) return;
     check.current?.abort();
@@ -549,13 +610,12 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     if(!resume&&!await archive.change({},feedback?"Refinement requested":"Drawing requested","Logo "+(index+1)+(feedback?" · "+feedback:"")))
       throw Error("The study couldn’t be saved. No drawing was requested.");
     if(stop.current)throw Error("Drawing stopped before the next request.");
+    const caseId=archive.current.current!.id;
     const id=resume?.id??crypto.randomUUID();
+    if(!resume&&feedback)await checkpoint({caseId,research,index,feedback,id});
+    if(stop.current)throw Error("Drawing stopped before the next request.");
     const drawing=resume?.rough??await request<SketchReply>({action:feedback?"refine":"draw",ticket:research.ticket,index,
-      requestId:id,recoverOnly:resume?true:undefined,...(feedback?{feedback}:{})},undefined,client).catch(e=>{
-        if(feedback)setRecovery({research,index,feedback,id});
-        throw e;
-      });
-    setRecovery(undefined);
+      requestId:id,recoverOnly:resume?true:undefined,...(feedback?{feedback}:{})},undefined,client);
     let receipt:Omit<Sketch,"at"> & Cost=drawing;
     let drafts=archive.current.current!.drafts;
     if(client && research.study.references?.length){
@@ -571,20 +631,21 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
         throw Error("The pencil studies couldn’t be saved. No edit was requested.");
       // A negative creative verdict is a completed review, not a transport
       // failure. Never ink either rough, retry it, or stop the other directions.
+      if(draft.chosen==="neither"){dismissRecovery();return {remainingCents:drawing.remainingCents};}
+      if(!drawing.continuation)throw Error("The pencil studies are saved. Permission to make the ink drawing is missing.");
+      const inkId=resume?.rough?resume.id:crypto.randomUUID();
+      const ink={caseId,research,index,feedback,id:inkId,rough:drawing};
+      // Looking up the rough must never start the separately metered ink phase.
       if(resume&&!resume.rough){
-        setError("Your original pencil studies are saved. No new ink drawing was requested.");
+        await checkpoint({...ink,ready:true});
         return {remainingCents:drawing.remainingCents};
       }
-      if(draft.chosen==="neither")return {remainingCents:drawing.remainingCents};
-      if(!drawing.continuation)throw Error("The pencil studies are saved. Permission to make the ink drawing is missing.");
       if(stop.current)throw Error("Pencil studies saved. Stopped before the ink drawing.");
       setStage({index,message:"Developing the selected sketch and checking it against the original · "+(index+1)+" of 3…"});
-      const inkId=resume?.id??crypto.randomUUID();
+      if(!resume||resume.ready)await checkpoint(ink);
+      if(stop.current)throw Error("Pencil studies saved. Stopped before the ink drawing.");
       const art=await request<{image:string;model:string;costUSD:number}&Pick<Development,"fidelity"|"creative"|"critique"|"feature"|"verdict">>(
-        {action:"develop",index,ticket:drawing.continuation,requestId:inkId,recoverOnly:resume?true:undefined},undefined,client).catch(e=>{
-          if(feedback)setRecovery({research,index,feedback,id:inkId,rough:drawing});
-          throw e;
-        });
+        {action:"develop",index,ticket:drawing.continuation,requestId:inkId,recoverOnly:resume&&!resume.ready?true:undefined},undefined,client);
       if(!art.image || !art.critique || !art.feature || !["ready","rework"].includes(art.verdict) ||
           (art.fidelity!=="pass"&&art.fidelity!=="rework") || (art.creative!=="pass"&&art.creative!=="rework"))
         throw Error("The final review is missing. Your pencil studies are saved.");
@@ -611,6 +672,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     if(!await archive.change({book:next,...(drafts?{drafts}:{})},feedback?"Refinement received":"Original sketch received",
       "Logo "+(index+1)+" · v"+next[index].length))
       throw Error("The drawing is on this page. Download a ZIP before leaving. Further drawing has stopped.");
+    dismissRecovery();
     return receipt;
   }
   async function start(e:FormEvent<HTMLFormElement>) {
@@ -666,7 +728,8 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     finally { pending.current=false;setStage(null); }
   }
   async function checkRedraw(){
-    if(!recovery||pending.current||recovery.research.ticket!==result?.ticket||archive.saving||archive.failure)return;
+    if(!recovery||pending.current||recovery.caseId!==archive.current.current?.id||archive.saving||archive.failure||
+       client&&client.project.sourceRevision!==archive.current.current?.source?.sourceRevision)return;
     pending.current=true;stop.current=false;setError("");
     try{await sketch(recovery.research,recovery.index,recovery.feedback,recovery);}
     catch(e){report(e);}
@@ -674,7 +737,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   }
   function reset() {
     if (pending.current) return;
-    setRecovery(undefined);
+    setRecovery(undefined);setRecoveryWarning("");
     choose(null);setBook({});setResult(null);setConsent(false);setResetting(false);setError("");
     if(client){reload?.();return;}
     if (historical) {setBrief(blank);setTopic("");}
@@ -686,6 +749,9 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     try{
       const saved=await archive.reopen(id,client?.project);
       if(!saved)return;
+      setRecoveryWarning("");
+      try{setRecovery(await readRedraw(saved,client));}
+      catch{setRecovery(undefined);setRecoveryWarning("We couldn’t unlock redraw recovery. Reopen this study before ordering another drawing.");}
       if(client&&!saved.study){archive.reset();setError("This study ended before any results were saved. Your current brief is ready to review.");return;}
       setSunburst((saved.study as (Study & {imageModel?:string})|undefined)?.imageModel===sunburstModel);
       setAutoResearch(saved.study?.researchMode==="auto");
@@ -771,6 +837,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     data-testid={researching?"logo-stop-research":undefined} onClick={()=>{stop.current=true;setStopping(true);}}>
     {stopping?"Stopping after this request…":"Stop after this request"}
   </button>;
+  const stale=!!client&&!!archive.record&&archive.record.source?.sourceRevision!==client.project.sourceRevision;
   const progress=<div className={s.status} tabIndex={-1} ref={status}>
     {researching?<ImprintResearchStage context="logo" caption="Logo research"
       title={"Exploring ideas for "+brief.name}
@@ -784,14 +851,17 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     </div>}
     {client&&archive.listError&&<p role="alert" className={s.warn}>{archive.listError}</p>}
     {archive.failure && <p role="alert" className={s.warn}>Changes aren’t saved. {archive.failure} {study?"Download the ZIP before leaving.":""}</p>}
-    {recovery&&recovery.research.ticket===result?.ticket&&!busy&&<div className={s.row}>
-      <button className={s.secondary} type="button" disabled={archive.saving||!!archive.failure} onClick={()=>void checkRedraw()}>Check original redraw · no charge</button>
-      <button className={s.link} type="button" onClick={()=>setRecovery(undefined)}>Dismiss recovery</button>
+    {recoveryWarning&&<p className={s.warn} role="status">{recoveryWarning}</p>}
+    {recovery&&recovery.caseId===archive.record?.id&&!busy&&!stale&&<div className={s.row}>
+      {recovery.ready&&<p className={s.note}>Logo {serial(recovery.index+1)} · Your original pencil studies are saved. Developing the selected rough starts one paid ink request and review.</p>}
+      <button className={s.secondary} type="button" data-testid="recover-redraw" disabled={archive.saving||!!archive.failure}
+        onClick={()=>void checkRedraw()}>{recovery.ready?"Develop saved rough · up to $0.45":"Check original redraw · no charge"}</button>
+      <button className={s.link} type="button" onClick={dismissRecovery}>Dismiss recovery</button>
     </div>}
     {error && <p className={s.warn} role="alert">{error} No automatic retry was made.</p>}
   </div>;
 
-  const stale=!!client&&!!archive.record&&archive.record.source?.sourceRevision!==client.project.sourceRevision;
+
   const pendingChange=busy||selecting||markBusy||archive.saving||packing;
   const locked=pendingChange||!!archive.failure||stale||!archive.record;
   // Share the same selection rule when resuming an earlier study.
