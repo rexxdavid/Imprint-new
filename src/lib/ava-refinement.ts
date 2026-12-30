@@ -1,5 +1,5 @@
 import {privateAvaText} from "./ava-privacy";
-import {currentExcerpt,launchExcerpt,standalonePlace,uncertainValue,unresolvedLaunch,vagueAnswer} from "./ava-current";
+import {currentExcerpt,launchExcerpt,uncertainValue,vagueAnswer} from "./ava-current";
 import {restrictedUse} from "./ava-publication";
 import type { AvaMemory, AvaTurn } from "./ava-supervisor";
 import { exampleClaim, exampleEcho, namingDetailsOpen } from "./ava-examples";
@@ -60,18 +60,12 @@ export function usableBuyingDetail(field:string,value:string,m:AvaMemory,turn?:n
 
 const relevantNote=(field:string,s:string)=>{
   const words=normal(s);
-  if (field==="price" && (priceChoice.test(words) || /^(?:[₦£€$]|NGN|GBP|USD|EUR)\s*\d[\d,.]*$/i.test(s)))return true;
+  if (field==="launch")return !!launchExcerpt(s);
+  if (field==="price" && (priceChoice.test(words) || /^(?:[₦£€$₹¥₩₺₱₫฿]|(?:NZ|US|CA|AU|HK|MX|R|C|A|S)\$|[A-Z]{3})\s*\d[\d,.]*$/i.test(s)))return true;
   if (field==="channels" && channelChoice.test(words))return true;
   if (!specific(field,s) || correction.test(words) || /[?]/.test(s) ||
       /^(?:not |i (?:think|want) (?:it|that)$|we will see|up to you|you decide|i need help|no plans?|i have no|test |something (?:good|nice|great)|anything (?:good|nice|great))/.test(words)) return false;
   // Short answers belong to the question they were supplied for.
-  if (field==="launch") {
-    if (unresolvedLaunch(s))return false;
-    if (standalonePlace(s))return true;
-    // Keep both places as supplied. A slash cannot choose a public market.
-    const places=s.split("/");
-    if(places.length===2 && places.every(standalonePlace))return true;
-  }
   if (character(field) && /^\p{L}[\p{L}\p{M}’'-]*[.!]?$/u.test(s) &&
       !/^(?:i|we|the|it|something|whatever|anything|not|random|stuff|things|help|nah|yep|hmm|dunno)$/.test(words)) return true;
   if (words.split(" ").length<2) return false;
@@ -82,7 +76,6 @@ const relevantNote=(field:string,s:string)=>{
   if (field==="audience") return /\b(?:people|buyers|customers|teams|workers|who|women|men|parents|families|students|owners|businesses|adults|children|professionals|\w+ers|companies)\b/i.test(words);
   if (field==="offer" || field==="brand") return /\b(?:make|sell|run|book|offer|service|product|provide|build|teach|brand|deliver|design|create|repair|supply|produce|workshop|course|shop|business|company|studio|bakery|class)\w*\b/i.test(words);
   if (field==="difference") return /\b(?:better|only|easier|faster|cheaper|different|unique|because|unlike|without|every|always|within|handmade|personal|fresh|local|custom|quality)\b/i.test(words);
-  if (field==="launch") return /\b(?:in|start|first|from|city|area|country|local|launch|online|region|town|state)\b/i.test(words);
   if (["personality","feeling","values"].includes(field)) return /\b(?:feel|sound|voice|kind|honest\w*|happ\w*|relax\w*|excite\w*|calm\w*|friend\w*|warm\w*|quality|respect\w*|welcome\w*|cares?|cared|trust\w*|safe|love\w*|proud|smile\w*|understood|heard|value\w*|fun\w*|playful|satisf\w*|confiden\w*|happy|think|want|never|always|promise)\b/i.test(words);
   return true;
 };
@@ -105,6 +98,10 @@ export function refinedBrief(m:AvaMemory) {
   for(const row of m.coverage) {
     const {field,status}=row;
     if(!Object.hasOwn(FIELD_LABELS,field)) continue;
+    // A clear replacement for an optional launch question supersedes
+    // earlier tentative evidence, without reviving declined information.
+    if(field==="launch" && ["contradiction","partial","assumption"].includes(status) &&
+      m.topUp?.some(note=>note.field===field && !!launchExcerpt(note.answer) && !avoid(field,note,note.answer)))continue;
     if(status==="contradiction") conflicts.add(field);
     if(["declined","not_applicable","contradiction","research"].includes(status) || (row.area>15&&!names)) {
       held.add(field);continue;
@@ -116,11 +113,10 @@ export function refinedBrief(m:AvaMemory) {
       const t=turns.get(e.turn);
       if(!t || t.reviewRequired || hidden.has(e.turn) || !t.answer.includes(e.quote) ||
         avoid(field,t,e.quote) || (status==="corrected" && e.turn!==Math.max(...row.evidence.map(x=>x.turn)))) continue;
-      const current=currentExcerpt(field,e.quote,status==="corrected");
-      const value=field==="launch"?launchExcerpt(t.answer,current):current;
+      const value=field==="launch"?launchExcerpt(t.answer,e.quote):currentExcerpt(field,e.quote,status==="corrected");
       if (!value || !e.quote.includes(value) || !specific(field,value)) continue;
       if ((field==="launch" || character(field)) && (privateAvaText(t.answer)||/\b(?:private|confidential)\b/i.test(t.answer)))continue;
-      if (field==="launch" && unresolvedLaunch(value))continue;
+
       if ((field==="price"||field==="channels") && (privateAvaText(t.answer) || !usableBuyingDetail(field,value,m,e.turn)))continue;
       const weak=vagueAnswer(field,value);
       // Unconfirmed buyers, prices and channels stay private until supplied
@@ -136,7 +132,7 @@ export function refinedBrief(m:AvaMemory) {
   // Keep rejecting duplicate notes and copied open-ended responses.
   const repeats=(field:string,s:string)=>{
     const words=normal(s);
-    const short=field==="launch" && standalonePlace(s) ||
+    const short=field==="launch" && !!launchExcerpt(s) ||
       field==="price" && priceChoice.test(words) ||
       field==="channels" && (channelChoice.test(words)||words==="online only") ||
       character(field) && !words.includes(" ");
@@ -147,7 +143,7 @@ export function refinedBrief(m:AvaMemory) {
     const {field,answer}=item;
     if(!m.coverage.some(r=>r.field===field) || held.has(field) || !Object.hasOwn(FIELD_LABELS,field) ||
        restrictedUse(answer) || avoid(field,item,answer) || repeats(field,answer)) continue;
-    if(correction.test(normal(answer))) {conflicts.add(field);held.add(field);continue;}
+    if(field!=="launch" && correction.test(normal(answer))) {conflicts.add(field);held.add(field);continue;}
     const excerpt=field==="launch"?launchExcerpt(answer):answer;
     if(!excerpt)continue;
     if(!relevantNote(field,excerpt) && !(["offer","brand"].includes(field) && sharesTopic(answer) &&

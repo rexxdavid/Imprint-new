@@ -1,5 +1,6 @@
 // Convert a single, explicitly inspected submission into a server-side master.
 // The client supplies neither approval records nor the technical gate results.
+import {reviewedBriefDigest} from "./reviewed-brief";
 import type {LogoProject} from "./logo-contract";
 import {readReview,reviewSelection} from "./review-submission";
 import {reviewProduction} from "./production-recovery";
@@ -10,7 +11,7 @@ import {logoColourOptions} from "./logo-colour";
 import {lookupCatalogueFont} from "./font-catalogue";
 import {validateSvg} from "./validators";
 import {validateProductionSvg} from "./production-validator";
-import {evaluateRenderProofs,renderProofsPass} from "./render-proofs";
+import {compactProofSummary,evaluateRenderProofs,renderProofsPass,smallSizeGuidance} from "./render-proofs";
 import {checkOcrSpelling} from "./ocr-check";
 import {inspectTrackC} from "./reconstruction";
 import {emptyExperimentationLog,recordExploration} from "./experimentation-log";
@@ -81,18 +82,22 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   const options=logoColourOptions({roles:colours,title:"",id:"",rationale:"",contrast:0});
   requireReview(!mark||mark!==logo,"separate_mark_required");
   const masters=mark?[logo,mark]:[logo];
-  for(const svg of masters){
+  const proofSuites=masters.map(svg=>{
     const ink=svg.match(/<path fill="(#[\da-f]{6})"/i)?.[1];
     requireReview(options.some(o=>o.ink===ink&&o.paper===paper),"logo_palette_mismatch");
-    const failed=validateProductionSvg(svg).checks.find(check=>!check.passed);
+    const approvedName=svg===logo?name:undefined;
+    const failed=validateProductionSvg(svg,approvedName).checks.find(check=>!check.passed);
     if(failed)throw new IdentityStoreError("artwork_"+failed.id);
-    requireReview(renderProofsPass(evaluateRenderProofs(svg,paper)),"render_proofs_failed");
-  }
+    const suite=evaluateRenderProofs(svg,paper,"strict",approvedName);
+    requireReview(renderProofsPass(suite),"render_proofs_failed");
+    return suite;
+  });
+  const smallSizeProofs=smallSizeGuidance(compactProofSummary(proofSuites[0]),proofSuites[1]?.status);
   const inspection={by,at,approved:true,notes};
   const reconstruction=inspectTrackC({
     schema:RECONSTRUCTION_VERSION,track:"C",blueprint:{track:"C",risks:[]},
     svg:logo,status:"reconstructed_draft",spelling:name,live_text:false,
-    hygiene:validateSvg(logo,"production"),fidelity_notes:repair?.artwork.logo?"Reviewer compared the submitted vector with its production adjustment.":"Client vector checked against the submitted proof."
+    hygiene:validateSvg(logo,"production",name),fidelity_notes:repair?.artwork.logo?"Reviewer compared the submitted vector with its production adjustment.":"Client vector checked against the submitted proof."
   },inspection);
   const selected_logo=versionRef("logo-primary",1,{svg:logo});
   const initial=buildSharedIdentityContext({session_id:sessionId,supplied_name:name,buying:project.buying,
@@ -104,9 +109,12 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   const base=state.context??initial.context,profile=state.name_profile??initial.name_profile;
   requireReview(base.session_id===sessionId&&base.approved_name.value===name&&profile.name.value===name&&
     base.name_profile.digest===profile.profile.digest,"brief_changed");
-  const receipt={at,by,notes,research,...(repair?{repair:repair.receipt}:{}),...(project.storyFacts?{storyFacts:project.storyFacts}:{}),...(original?{originalDigest:original.digest}:{}),proof:draft.proof,paper,sourceRevision:draft.sourceRevision,
+  const culture=project.namingCulture?{namingCulture:project.namingCulture}:{};
+  const privateFields=project.buying?project:base;
+  const briefLock=reviewedBriefDigest({...privateFields,namingCulture:project.namingCulture},draft.sourceRevision);
+  const receipt={at,by,notes,research,reviewedBriefDigest:briefLock,...culture,...(repair?{repair:repair.receipt}:{}),...(project.storyFacts?{storyFacts:project.storyFacts}:{}),...(original?{originalDigest:original.digest}:{}),proof:draft.proof,paper,sourceRevision:draft.sourceRevision,
     reviewRevision:selection.revision,selectionDigest:digestOf(draft),lettering:ocr.detected_text,
-    fontsChecked:true,inspected:true};
+    fontsChecked:true,inspected:true,smallSizeProofs};
   // A previously prepared context may predate the latest closing review.
   // Replace its private snapshot as a unit, including fields since deselected.
   const refreshed=state.context&&project.buying?{
@@ -114,10 +122,10 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
     missing_information:[...base.missing_information.filter(x=>x.reason!=="not_answered"||!["price","channels","launch"].includes(x.field)),
       ...initial.context.missing_information.filter(x=>x.reason==="not_answered")],
   }:undefined;
-  const context={...base,...refreshed,selected_logo,...(original?{asset_locks:[...base.asset_locks.filter(a=>a.asset!=="logo"),
+  const context={...base,...refreshed,namingCulture:project.namingCulture,selected_logo,...(original?{asset_locks:[...base.asset_locks.filter(a=>a.asset!=="logo"),
     {asset:"logo" as const,disposition:"keep" as const,original_ref:{file_id:original.fileId,source_format:"pdf_vector" as const,integrity:"vector_source" as const},
       keep_invariants:["exact geometry","no redraw"]}]}:{}),
-    context:versionRef(base.context.id,base.context.version+1,{base:base.context,selected_logo,selection:receipt.selectionDigest,...(refreshed?{refreshed}:{})})};
+    context:versionRef(base.context.id,base.context.version+1,{base:base.context,briefLock,...culture,selected_logo,selection:receipt.selectionDigest,...(refreshed?{refreshed}:{})})};
   function trace(engine:"logo"|"research",decision:string):NameInfluenceTrace{
     return {...emptyInfluenceTrace(engine,profile),used:[
       {dimension:"d01_literal_and_implied_meaning",insight:brief.meaning||name,decision},

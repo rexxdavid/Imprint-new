@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import {unsafeStudioEdition} from "./publication";
 import {storyIssue} from "./story";
 import {advanceStudio, openStudio, type Asset} from "./studio-flow";
 import {createHash} from "node:crypto";
@@ -12,6 +13,7 @@ export type JobIO=Omit<DirectorIO,"save">&{
 // A job only computes one transition. Its output is installed with a compare-and-swap.
 // Validate against the same master again at reservation, commit and download.
 export async function produce(project:Project,data:RunData,publicTopic:string,config:DirectorConfig,io:JobIO):Promise<RunData>{
+  if(unsafeStudioEdition(project,data))throw Error("unsafe_studio_copy");
   const {lock,name,identity,core,story,svg,fonts,colours}=project;
   const {state}=data;
   const artwork=async(source:string)=>io.save("logo",await sharp(Buffer.from(source),{limitInputPixels:16777216})
@@ -56,7 +58,7 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
         const a=state.applications[index];
         applications.push({title:a.title,purpose:a.purpose,layout:index,image:await io.read(a.asset)});
       }
-      const out=await buildStudioExport({name,story:storyText,core,logo:await io.read(logo),svg,mark:project.mark,colours,fonts,
+      const out=await buildStudioExport({name,story:storyText,core,namingCulture:project.namingCulture,logo:await io.read(logo),svg,mark:project.mark,colours,fonts,
         board:{title:board.title,story:board.story,image:await io.read(board.asset)},applications,media});
       const pages:Asset[]=[];
       const save=async(kind:"guide"|"kit"|"pdf"|"page",bytes:Uint8Array)=>{

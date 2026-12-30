@@ -13,6 +13,7 @@ import { confirmedExistingName, namingInputs, type NamingState } from "../naming
 import { digestOf } from "./digest";
 import { privateReviewEvidence } from "./context";
 import { FONT_CATALOGUE } from "./font-catalogue";
+import {validCulture} from "../naming-culture";
 import type { LogoProject, LogoStyleEvidence } from "./logo-contract";
 import { ensure, initialBrief, LogoError } from "./logo-engine";
 import { logoPublicTopic } from "./logo-research";
@@ -219,6 +220,8 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   brief.meaning = excerpts(320,source.meaning,selected?.why);
   const say = safe(selected?.say);
   const language = safe(round?.language);
+  if(round?.mode==="cultural")ensure(validCulture(language),"Confirm your naming direction again.","stale_naming",409);
+  const culture=round?.mode==="cultural"?{namingCulture:language}:{};
   brief.research = excerpts(800,direction,language && "Naming language — "+language,
     say && "Pronunciation from Naming — "+say,
     ...(intelligence?.d06_visual_metaphors.value ?? []),source.research,
@@ -260,7 +263,7 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   const storyFacts=checkedFacts({business:fact("brand"),offer:fact("offer"),
     audience:round?.scope.audience||fact("audience"),difference:fact("difference")});
   const sourceRevision = digestOf({version:"logo-project/v1",sessionId,source:source.fingerprint,storyFacts,
-    consent:interview.consent_revision,interview:interview.revision,nameSource,
+    consent:interview.consent_revision,interview:interview.revision,nameSource,...culture,
     ...(scope?{scopeDecision:scope,originals:logoRows.map(a=>digestOf(a))}:{}),
     ...(keptMaster?{original:keptMaster.digest}:{}),
     ...(locks?{protectedStyles:styles}:{}),
@@ -293,7 +296,7 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     add("Cross-industry principles",...(research?.cross_industry_references??[]).map(r=>r.principle_borrowed));
     add("Creative boundaries",source.avoid);
   }
-  return {sessionId,sourceRevision,nameSource,brief,publicTopic,sources,storyFacts,...(keptMaster?{keptMaster}:{}),
+  return {sessionId,sourceRevision,nameSource,...culture,brief,publicTopic,sources,storyFacts,...(keptMaster?{keptMaster}:{}),
     ...(records.review?privateReviewEvidence(inputs,round?.evidence):{}),
     ...(client && forSymbol?{symbolEvidence}:{}),
     ...(scope?{scope}:{}),...(client?{styleEvidence:styles}:{})};

@@ -1,6 +1,8 @@
+import {unsafePublicContact} from "../ava-privacy";
 // Server-only Engine 21. The route admits a consented owner, checks identity
 // flags, and durably reserves $0.16 before calling. Never retry a failed stage.
 import { readLogoIntent, requestedSlots, logoFeeling, type ClientBrief } from "./logo-intent";
+import {validCulture} from "../naming-culture";
 import { marketQueries } from "./logo-market";
 import { explorationInstructions, selectExploration, type Exploration } from "./logo-exploration";
 import { collectLogoReferences } from "./logo-references";
@@ -122,7 +124,7 @@ export function logoPublicTopic(raw: string) {
   const error = "logo_public_topic_invalid";
   const topic = text(raw,85,error,2);
   check(/^[\p{L}\p{M}\p{N} &,()'’\-]+$/u.test(topic) && /\p{L}/u.test(topic) && topic.split(" ").length <= 10 &&
-    !/\b(?:email|phone|token|ignore|instruction[s]?|override|prompt|secret|private|confidential|my name)\b|(?:\d[ ()-]*){7}/i.test(topic),error);
+    !unsafePublicContact(topic) && !/\b(?:email|token|ignore|instruction[s]?|override|prompt|secret|private|confidential|my name)\b|(?:\d[ ()-]*){7}/i.test(topic),error);
   return topic;
 }
 
@@ -521,6 +523,12 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
   const key = avaProviderKey("text");
   const topic = logoPublicTopic(publicTopic);
   const brand = safeBrief(brief);
+  const culture=(brief as ClientBrief).namingCulture;
+  if(culture!==undefined){
+    check(validCulture(culture),"logo_brief_not_shareable");
+    if(plan)plan.anchors.push({id:plan.anchors.length+1,label:"Approved cultural direction",value:culture});
+    (brand as ClientBrief).namingCulture=culture;
+  }
   check(typeof window==="undefined" && key && !/[^!-~]/.test(key),disabled);
   check(!JSON.stringify([symbol??brand,plan]).includes(key) && !topic.includes(key),"logo_brief_not_shareable");
   const visual=mode==="visual" && !!plan && !symbol;
@@ -542,7 +550,10 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
     };
     const budget = createBudget(onlyRouter);
     const queries = symbol?[topic+" customer rituals and product experience competing brands",topic+" symbol and visual conventions brand identity case study"]:visual?
-      [topic+" logo applications and visual identities competing brands",topic+" logo design process lettering and brand identity case study"]:plan?
+      [topic+" logo applications and visual identities competing brands",culture?
+        topic+" "+culture+" cultural visual traditions typography and contemporary brand identity case study":
+        topic+" logo design process lettering and brand identity case study"]:culture?
+      [topic+" competing brands",topic+" "+culture+" cultural visual traditions typography and contemporary brand identity case study"]:plan?
       marketQueries(topic):
       [topic+" competing brands",topic+" brand identity case study"];
     const rows = await Promise.all(queries.map(async query=>{
@@ -587,7 +598,8 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
       check(await budget.reserve("model",10),cost);
       const limit=AbortSignal.timeout(43_000);
       try {
-        const reply=await model({role:"generator",system:symbol?symbolInstructions:designInstructions(brand,mode),data},AbortSignal.any([signal,limit]));
+        const reply=await model({role:"generator",system:symbol?symbolInstructions:designInstructions(brand,mode)+(culture?
+          " The approved cultural direction is a customer preference. Use only supported visual references. Do not infer ethnicity, translate a name, assert origins or copy sacred symbols. Where evidence is thin, flag a need for fluent review and avoid speculative motifs.":""),data},AbortSignal.any([signal,limit]));
         check(usage.unverified===0 && usage.models===posts-2 && posts===verified+1,cost);
         verified=posts;
         verifiedUSD=usage.modelUSD+usage.searchUSD;

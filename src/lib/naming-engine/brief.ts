@@ -1,3 +1,4 @@
+import {unsafePublicContact} from "../ava-privacy";
 import {publicTerm, validBuyer, validPublicTerm} from "../naming-terms";
 import {createHash} from "node:crypto";
 import {refinedBrief} from "../ava-refinement";
@@ -47,7 +48,7 @@ export function field(v:unknown,n=140):string{
 function keyword(v:unknown,n=90) {
   const s=field(v,n);
   requireValue(/^[\p{L}\p{M}\p{N} &’',-]+$/u.test(s)&&/\p{L}/u.test(s)&&
-    !/(?:\d[ ,-]*){7}|\b(?:sk-or|email|phone|password|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/iu.test(s)&&
+    !unsafePublicContact(s) && !/(?:\d[ ,-]*){7}|\b(?:sk-or|email|password|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/iu.test(s)&&
     !/^(?:unknown|tbd|not sure|any|not applicable|unsure|none|any language|no preference)$/i.test(s),"public_keywords_required");
   return s;
 }
@@ -153,7 +154,7 @@ export function fromRefinement(d:AvaRefinement,c:Choices,revision:number,spellin
   const term=(key:"subcategory"|"market"|"job"|"price")=>{
     const raw=field(c[key],key==="price"?60:90);
     requireValue(validPublicTerm(key,raw),"public_keywords_required");
-    return keyword(publicTerm(key,raw),key==="price"?60:90);
+    return key==="price" ? publicTerm(key,raw) : keyword(publicTerm(key,raw));
   };
   const omitPrice=c.priceUnset===true;
   requireValue(!omitPrice || (c.price==="" && !selected.some(s=>s.field==="price")),"invalid_price");

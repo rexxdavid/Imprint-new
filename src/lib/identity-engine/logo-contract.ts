@@ -38,6 +38,7 @@ export type LogoProject = import("./types").PrivateReviewEvidence & {
   sessionId:string;
   sourceRevision:string;
   nameSource:"naming"|"kept";
+  namingCulture?:string;
   brief:LogoBrief;
   publicTopic:string;
   sources:string[];

@@ -8,7 +8,10 @@ import {prepareRegistration,previewRegistration,registerSubmission} from "../src
 import {buildStudioHandoffV1,evaluateStudioHandoffReadiness,validateStudioHandoffV1} from "../src/lib/identity-engine/studio-handoff";
 import {proofSvg} from "../src/lib/identity-engine/production-formats";
 import {deriveMonochromeVariant,validateProductionSvg} from "../src/lib/identity-engine/production-validator";
-import {evaluateRenderProofs,renderProofsPass} from "../src/lib/identity-engine/render-proofs";
+import {outlineNodeLimit} from "../src/lib/identity-engine/validators";
+import {approvedProject} from "../src/lib/studio-live/project";
+import {assertStudioMaster} from "../src/lib/studio-live/master";
+import {compactProofSummary,evaluateRenderProofs,renderProofsPass} from "../src/lib/identity-engine/render-proofs";
 import {sha256Hex} from "../src/lib/identity-engine/digest";
 import {readReview,reviewSelection,reviewStatus,writeReview} from "../src/lib/identity-engine/review-submission";
 import {freshIdentityState,createIdentityStore,type IdentityDb} from "../src/lib/identity-engine/store";
@@ -181,6 +184,11 @@ test("A 16px wordmark preview stays informational and cannot become a favicon wi
   const withIcon=handoffFor(body.logo,logo);
   assert.deepEqual(withIcon.small_icon_16px,{status:"warning",asset_id:"logo-icon",version:1,
     sha256:sha256Hex(logo),raster_sha256:raw.proofs[0].raster_sha256});
+  assert.deepEqual(withIcon.small_icon_32px,{status:"pass",asset_id:"logo-icon",version:1,
+    sha256:sha256Hex(logo),raster_sha256:raw.proofs[1].raster_sha256});
+  assert.equal(withIcon.small_size_use,"review_icon");
+  const forged32={...withIcon,small_icon_32px:{...withIcon.small_icon_32px!,raster_sha256:"0".repeat(64)}};
+  assert.ok(validateStudioHandoffV1(forged32).errors.includes("small_icon_proof_mismatch"));
   const mark=withIcon.logo_variants.find(v=>v.kind==="icon_mark")!;
   assert.equal(mark.render_proofs.status,"warning");
   assert.equal(mark.render_proofs.proofs[0].verdict,"warning");
@@ -340,7 +348,7 @@ function denseProof(count:number,closeExactly=true){
   });
   return proofSvg({width:100,height:80,paths},"#001122");
 }
-test("Only zero-length closes are removed. The unchanged 400-command limit and filled pixels both still apply",()=>{
+test("Only zero-length closes are removed. The Latin 400-command limit and filled pixels both still apply",()=>{
   const logo=denseProof(15);
   const inspect=(svg:string)=>previewRegistration(project,{revision:1,draft:reviewSelection(project,{...body,logo:svg})});
   const proposal=inspect(logo);
@@ -426,4 +434,95 @@ test("A wide proof that clips after all five uniform margins can be reviewed wit
   assert.throws(()=>prepareRegistration(project,freshIdentityState(),faded,action,env),/render_proofs_failed/);
   const kept={...project,keptMaster:{fileId:"kept",svg:logo,ink:"#001122",digest:"0".repeat(64)}};
   assert.equal(previewRegistration(kept,source).status,"blocked");
+});
+
+test("Only approved lettering can qualify for a bounded, script-aware outline allowance", () => {
+  const logo = denseProof(15, false);
+  assert.equal(outlineNodeLimit("ABCDEFGHIJKLMN"), 400);
+  assert.equal(outlineNodeLimit("漢".repeat(80)), 1024);
+  assert.equal(validateProductionSvg(logo).status, "fail");
+  for (const name of ["東京珈琲", "دار النور", "उजाला कला"]) {
+    const typed = {...project, brief:{...project.brief, name}};
+    const draft = reviewSelection(typed, {...body, logo});
+    const submission = {revision: 1, draft};
+    assert.equal(previewRegistration(typed, submission).status, "unchanged");
+    assert.throws(() => previewRegistration(project, submission), /brief_changed/);
+    const state = prepareRegistration(typed, freshIdentityState(), submission, {...decision, lettering:name}, env).next;
+    const approved = applyCustomerDecision(applyCustomerDecision(state, "logo_direction", env), "identity_system", env);
+    const handoff = buildStudioHandoffV1(approved);
+    assert.ok(validateStudioHandoffV1(handoff).ok);
+    assert.equal(handoff.logo_variants[0].sha256, sha256Hex(logo));
+    const withMark = reviewSelection(typed, {...body, mark:logo});
+    assert.equal(previewRegistration(typed, {revision:1, draft:withMark}).status, "blocked");
+  }
+});
+
+test("Proofs never replace translucent or gradient artwork with a fabricated solid silhouette", () => {
+  const source = proofSvg({width:200,height:100,paths:["M20 20L180 20L180 80L20 80Z"]},"#001122");
+  const invisible = source.replace('fill="#001122"', '').replace('<svg ', '<svg fill="none" ');
+  assert.equal(evaluateRenderProofs(invisible).status, "fail");
+  for (const svg of [
+    source.replace("<svg ", '<svg opacity=".15" '),
+    source.replace("<path ", '<path fill-opacity=".1" '),
+    source.replace("#001122", "#00112200"),
+    source.replace("#001122", "url(#g)").replace("<path", '<defs><linearGradient id="g"><stop stop-color="#000"/></linearGradient></defs><path'),
+    source.replace("<path ", '<path style="opacity:0.1" '),
+  ]) {
+    const suite = evaluateRenderProofs(svg, "#FFFFFF");
+    assert.equal(suite.status, "fail");
+    assert.equal(suite.proofs.length, 0);
+    assert.equal(validateProductionSvg(svg).status, "fail");
+    assert.throws(() => assertStudioMaster(svg));
+  }
+});
+
+test("A low-coverage 16px wordmark needs a separate icon, and a failed proof cannot be downgraded", () => {
+  const logo = proofSvg({width:100,height:100,paths:["M35 12L65 12L65 30L35 30Z","M35 66L65 66L65 84L35 84Z"]},"#001122");
+  const handoff = handoffFor(logo);
+  assert.equal(handoff.small_size_use, "icon_required");
+  assert.equal(handoff.small_icon_32px?.status, "unavailable");
+  assert.equal(handoffFor(logo,body.logo).small_size_use, "use_icon");
+  assert.ok(!validateStudioHandoffV1({...handoff,small_size_use:"use_icon"}).ok);
+  const draft = reviewSelection(project, {...body, logo});
+  const state = prepareRegistration(project, freshIdentityState(), {revision:1,draft}, decision, env).next;
+  assert.equal(buildCustomerWorkspaceView(state,false).logo?.small_size_use, "icon_required");
+
+  const approved = applyCustomerDecision(applyCustomerDecision(state, "logo_direction", env), "identity_system", env);
+  const stored = buildStudioHandoffV1(approved);
+  const imported = {...approved, production_handoff:stored};
+  assert.equal(approvedProject(imported,project.sessionId).name, project.brief.name);
+  stored.logo_variants[0].render_proofs.wordmark_16px!.raster_sha256 = "f".repeat(64);
+  assert.throws(() => approvedProject(imported,project.sessionId), /approval_changed/);
+
+  const cropped = proofSvg({width:200,height:100,paths:["M5 5L120 5L120 80L5 80Z"]},"#001122");
+  const suite = evaluateRenderProofs(cropped, body.paper, "wordmark");
+  assert.equal(suite.proofs[0].verdict, "fail");
+  const report = handoff.logo_variants[0].render_proofs = compactProofSummary(suite);
+  assert.ok(validateStudioHandoffV1(handoff).errors.includes("invalid_logo_proofs"));
+  report.status = "pass";
+  assert.ok(validateStudioHandoffV1(handoff).errors.includes("invalid_logo_proofs"));
+  report.proofs[0].verdict = "pass";
+  assert.ok(validateStudioHandoffV1(handoff).errors.includes("invalid_logo_proofs"));
+});
+
+test("Studio rejects drift in the reviewed location, buying evidence, consent-bound source or cultural choice",()=>{
+  const fact=(value:string)=>({value,provenance:"supplied" as const,evidence:["Direct · Answer 3"]});
+  const source={...project,namingCulture:"Wolof",launch:fact("We’re launching in Dakar."),
+    buying:{price:fact("XOF 8500"),channels:fact("Local shops")}};
+  const draft=reviewSelection(source,body);
+  const state=prepareRegistration(source,freshIdentityState(),{revision:1,draft},decision,env).next;
+  const approved=applyCustomerDecision(applyCustomerDecision(state,"logo_direction",env),"identity_system",env);
+  const handoff=buildStudioHandoffV1(approved);
+  assert.equal(handoff.namingCulture,"Wolof");
+  assert.equal(approvedProject(approved,source.sessionId).namingCulture,"Wolof");
+  assert.doesNotMatch(JSON.stringify(handoff),/XOF 8500|We’re launching in Dakar/);
+  for(const field of ["launch","price","channels","culture","source"]){
+    const copy=structuredClone(approved);
+    if(field==="source")copy.registration!.sourceRevision="a".repeat(64);
+    if(field==="launch")delete copy.context!.launch;
+    if(field==="price")delete copy.context!.buying!.price;
+    if(field==="channels")delete copy.context!.buying!.channels;
+    if(field==="culture")copy.context!.namingCulture="Arabic";
+    assert.throws(()=>approvedProject(copy,source.sessionId),/approval_changed/);
+  }
 });

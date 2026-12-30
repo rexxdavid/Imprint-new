@@ -1,4 +1,4 @@
-import {restrictedUse} from "../ava-publication";
+import {privateStudioText} from "./publication";
 
 // Only these business facts can seed a draft. Personal history, research,
 // prices, positioning metadata and the rest of the interview stay out.
@@ -11,6 +11,7 @@ const key=(s:string)=>s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/g
 // reference or any trailing value still fails the ordinary privacy checks.
 const itemAtEnd=/\ba (?:meal|return) token[.!]?$/i;
 function privateDetail(value:string,offer:boolean){
+  if(privateStudioText(value))return true;
   const text=value.trim();
   if(!offer||!itemAtEnd.test(text))return privateText.test(value);
   return /\b(?:access|refresh|session|auth|authentication|login|security|credential|api|otp|pin)\b/i.test(text)
@@ -18,7 +19,7 @@ function privateDetail(value:string,offer:boolean){
 }
 export function publicFact(value:unknown,offer=false){
   if(typeof value!=="string"||value.length>320||privateDetail(value,offer)||provisional.test(value)||
-    restrictedUse(value)||/[·₦$€£]|\b(?:naira|ngn|price tbd|do not include|ignore|prompt|instructions?|not disclosed)\b/i.test(value))return "";
+    /[·₦$€£]|\b(?:naira|ngn|price tbd|do not include|ignore|prompt|instructions?|not disclosed)\b/i.test(value))return "";
   return value.normalize("NFC").trim().replace(/\s+/gu," ");
 }
 export function checkedFacts(input:StoryFacts):StoryFacts {
@@ -33,9 +34,9 @@ export const storyLimit=1100;
 export function storyIssue(value:unknown):string{
   if(typeof value!=="string"||!value.trim()||!/[\p{L}]/u.test(value))return "Add a line about what you offer before approving.";
   if(value.length>storyLimit)return "Shorten your story to 1,100 characters.";
-  if(privateDetail(value,true)||restrictedUse(value))return "Remove private details, contact information and links.";
+  if(privateDetail(value,true))return "Remove private details, contact information and links.";
   if(provisional.test(value)||value.includes(" · "))return "Use the final wording and leave out interview notes or undecided details.";
-  if(/\S{85}/u.test(value))return "Break up long words so the story fits the page.";
+  if(/[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{85}/u.test(value))return "Break up long words so the story fits the page.";
   return "";
 }
 export const storyText=(s:string)=>s.normalize("NFC").replace(/\r\n?/g,"\n")

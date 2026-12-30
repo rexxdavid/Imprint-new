@@ -13,6 +13,15 @@ import {assertStudioMaster} from "./master";
 export function approvedProject(state:IdentityState, sessionId:string) {
   if (state.stale_decisions.length||state.context?.stale_decisions.length) throw Error("approval_changed");
   const approval=buildStudioHandoffV1(state,"");
+  const namingCulture=approval.namingCulture;
+  if(namingCulture!==state.registration?.namingCulture ||
+      (state.production_handoff && namingCulture!==state.production_handoff.namingCulture))throw Error("approval_changed");
+  // Persisted references are compact. A full imported handoff must also
+  // pass its own proof checks, independently of the freshly built one.
+  if(state.production_handoff && "brand_dna" in state.production_handoff &&
+      (!validateStudioHandoffV1(state.production_handoff as typeof approval).ok ||
+       digestOf(state.production_handoff.logo_variants)!==digestOf(approval.logo_variants)))throw Error("approval_changed");
+  const culture=namingCulture?{namingCulture}:{};
   const primary=approval.logo_variants.find(v=>v.kind==="full_colour");
   const svg=state.reconstruction?.svg;
   const registered=state.asset_registry?.assets.find(a=>a.asset_id==="logo-primary");
@@ -63,8 +72,8 @@ export function approvedProject(state:IdentityState, sessionId:string) {
   const colours=colour.roles.map(({role,name,hex})=>({role,name,hex}));
   const fonts=typography.roles.map(({role,family})=>({role,family}));
   const review=state.registration?{storyDraft:draftStory(facts??{audience:dna.audience})}:{};
-  return {lock,name:dna.approved_name,...review,svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({
-    colours,fonts,composition:language.composition_layout_principles,avoid:language.prohibited_decorative_elements,
+  return {lock,name:dna.approved_name,...culture,...review,svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({
+    ...culture,colours,fonts,composition:language.composition_layout_principles,avoid:language.prohibited_decorative_elements,
     treatment:language.treatment,patterns:language.shapes_patterns_textures
   })};
 }
@@ -79,7 +88,7 @@ export function projectScreen(p:Project,r:Run):Screen {
   const {name,core,colours,fonts,lock}=p;
   const screen:Screen={version:lock.identityDigest,revision:r.revision,
     stage:r.stopped||r.expired?"paused":state?.stage??(r.worker_id?"research":"ready"),
-    name,core,colours,fonts,proof:r.proof_digest??undefined,logo:logo?.digest,
+    name,core,colours,fonts,...(p.namingCulture?{namingCulture:p.namingCulture}:{}),proof:r.proof_digest??undefined,logo:logo?.digest,
     boards:state?.boards.map(b=>({id:b.id,title:b.title,copy:b.story,image:b.asset.digest}))??[],
     selected:state?.selectedBoardId,
     applications:state?.applications?.map(a=>({id:a.id,title:a.title,copy:a.purpose,image:a.asset.digest}))??[]};

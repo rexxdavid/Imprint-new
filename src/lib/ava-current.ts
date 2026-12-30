@@ -1,3 +1,5 @@
+import {privateAvaText} from "./ava-privacy";
+import {restrictedUse} from "./ava-publication";
 import type {AvaCoverage,AvaMemory,AvaTurn} from "./ava-supervisor";
 
 // Keep transcripts verbatim. Only a positive, contiguous excerpt can replace
@@ -15,38 +17,80 @@ export function currentExcerpt(field:string,quote:string,corrected=false) {
   return value;
 }
 
-// A person's history isn't evidence of where the business will launch.
-// Inspect the parent answer even when the assessor quoted just a city.
-const personalPlace=/\b(?:grew up|grow(?:ing)? up|brought up|born|raised|childhood|home ?town|birthplace|native city|used to live|went to school|studied in|lived in|moved from|(?:my|our) (?:family|parents|grandparents|home|roots)\b|(?:i|we)(?:['’](?:m|re)| (?:am|are|come)) (?:originally )?from\b|i(?:['’]m| am) (?:based|living) in\b|i live in\b)/i;
-const launchAction=/^(?:(?:we|i)(?:['’](?:re|m|ll)| (?:intend to|plan to|will|are|am))? )?(?:be )?(?:launch|start|sell|open|begin|operate|operating|launching|starting|selling|opening|beginning)(?: first)? (?:in|from) /i;
-const firstMarket=/^(?:our|the) (?:first |launch )?(?:market|location|city|launch) is (?:in )?/i;
-const firstLocal=/^(?:the|our) first [^.,!?;]+ in /i;
-const statedOnline=/^(?:(?:we|i)(?:['’](?:re|m|ll)| (?:are|am|will))? )?(?:be )?(?:(?:launching|starting|launch|start) )?(online only)[.!]?$/i;
+// One projection for the timed interview, optional review and public market.
+// An excerpt is always a contiguous part of the customer's own answer. Keep
+// that evidence separate from the shorter, independently approved search term.
+const background=/\b(?:grew up|grow(?:ing)? up|brought up|born|raised|childhood|home ?town|birthplace|native city|used to (?:live|sell|work)|went to school|studied in|lived in|moved from|(?:my|our) (?:family|parents|grandparents|home|roots|school|suppliers?|factories|factory|manufacturer|warehouse|university|college)\b|(?:i|we)(?:['’](?:m|re)| (?:am|are|come)) (?:not )?(?:originally )?from\b|i(?:['’]m| am) (?:just )?(?:based|living|visiting|working)\b|i (?:live|work) in\b)/i;
+const launchAction=/^(?:(?:we|i)(?:['’](?:re|m|ll)| (?:intend to|plan to|will|are|am))? )?(?:be |planning to )?(?:launch|start|sell|open|begin|operate|operating|launching|starting|selling|opening|beginning|work)(?: first)? (?:out of|out in|in|from) /i;
+const businessBase=/^(?:(?:we(?:['’]re| are) )?based in |(?:the |our )?(?:business|shop|company|store|pre-?orders?) (?:is(?: based)?|opens?|starts?|launch(?:es)?) (?:in|from) )/i;
+const firstMarket=/^(?:(?:our|the) (?:first |launch )?(?:market|location|city|launch) is (?:in )?|first stop is )/i;
+const firstLocal=/^(?:the|our) first (?:shop|store|stall|office|branch|pop[- ]?up|outlet|restaurant|location|orders?|customers?) (?:is|are|will be|opens?|starts?) in /i;
+const statedOnline=/^(?:(?:we|i)(?:['’](?:re|m|ll)| (?:are|am|will))? )?(?:be )?(?:(?:launching|starting|opening|launch|start|open) )?(online[ -]only|only online)[.!]?$/i;
+const stated=(s:string)=>launchAction.test(s)||businessBase.test(s)||firstMarket.test(s)||firstLocal.test(s)||statedOnline.test(s);
+const correctionCue=/^(?:(?:actually|sorry|correction)[,:]?\s+)?(?:i |we )(?:meant|mean)\s+|^(?:actually|correction)[,:]?\s+|^sorry,? it(?: is|['’]s) /i;
+const endPunctuation=/[.!。！]+$/u;
+const unrelated=/^(?:bold|warm|honest|honesty|calm|playful|premium|budget|mid[- ]range|instagram|whatsapp|website|the website only|mainly online|mostly online|thanks|hello|good|unknown|skip|online|offline|retail|not answered|dunno|n a|idk|nothing|same|no idea|no comment|none|yes|okay|maybe|whatever|anywhere|somewhere|not yet|pass|any|good quality)$/i;
 
-// Retain an exact substring for source tracing. A clipped quote must
-// actually belong to the launch statement. Never substitute another city.
-export function launchExcerpt(answer:string,quote=answer):string {
-  if(!personalPlace.test(answer))return quote;
-  // Split between clauses, not at the dots and commas inside a place
-  // such as St. John's or Washington, D.C.
-  const clauses=answer.split(/(?:[.!?;,]\s*|\s*[—–]\s*|\s+(?:but|and|while|although|however|whereas|yet|so)\s+)(?=(?:we|i|my|our|the|now|but|and|while|although|however|so|launch(?:ing)?|start(?:ing)?|online only)\b)/i);
-  const matches=clauses.map(part=>part.trim().replace(/^(?:but|and|now|however|so)\s+/i,""))
-    .filter(part=>!personalPlace.test(part) && !unresolvedLaunch(part) &&
-      (launchAction.test(part)||firstMarket.test(part)||firstLocal.test(part)||statedOnline.test(part)));
-  if(matches.length!==1)return "";
-  const launch=matches[0];
-  if(quote.includes(launch))return launch;
-  // The assessment may omit the final punctuation. A clipped hometown
-  // cannot stand in for a longer name such as York versus New York.
-  const clause=launch.replace(/[.!?]+$/u,"");
-  if(quote.includes(clause))return clause;
-  if(!launch.includes(quote))return "";
-  const place=launchPlace(clause);
-  return place && quote.includes(place) ? quote : "";
+export function launchCorrection(answer:string) {
+  return correctionCue.test(answer.trim()) || /(?:,\s*|\s+)(?:instead of |rather than )/i.test(answer) ||
+    (/,\s*not /i.test(answer) && !/\b(?:first|now),\s*not /i.test(answer));
 }
 
-export function launchBackgroundOnly(answer:string):boolean {
-  return personalPlace.test(answer) && !launchExcerpt(answer);
+// In mixed replies, a clipped quote must actually belong to the launch.
+// An assessor selecting "York" from "grew up in York ... New York" cannot
+// silently change the market. Do not split St. John's or Washington, D.C.
+function locationClause(answer:string,quote:string) {
+  const mixed=background.test(answer);
+  if (!mixed && !/\bbased in\b/i.test(answer))return quote;
+  const clauses=answer.split(/(?:[.!?;,]\s*|\s*[—–]\s*|\s+(?:but|and|while|although|however|whereas|yet|so|(?:even )?though)\s+)(?=(?:we|i|my|our|the|now|nearby|but|and|while|although|however|so|(?:even )?though|pre-?orders?|launch(?:ing)?|start(?:ing)?|online only)\b)/i);
+  const matches=clauses.map(part=>part.trim().replace(/^(?:but|and|now|however|so|(?:even )?though)\s+/i,""))
+    .filter(part=>!background.test(part) && stated(part));
+  // An explicit launch outranks an office address. Two competing
+  // launches still need clarification; never concatenate their names.
+  const launches=matches.filter(part=>!/\bbased in\b/i.test(part));
+  if(!mixed && !launches.length && matches.length<2)return quote;
+  const options=launches.length?launches:matches;
+  if(options.length!==1)return "";
+  const launch=options[0];
+  if(quote.includes(launch))return launch;
+  const clause=launch.replace(endPunctuation,"");
+  if(quote.includes(clause))return clause;
+  const place=launchPlace(clause);
+  return place && launch.includes(quote) && quote.includes(place) ? quote : "";
+}
+
+export function resolveLaunch(answer:string,quote=answer) {
+  const text=answer.trim();
+  if (!quote.trim() || !text.includes(quote.trim()) || privateAvaText(text) ||
+      restrictedUse(text) || /\b(?:private|confidential)\b/i.test(text))return;
+  let excerpt=locationClause(text,quote.trim());
+  if(!excerpt || /[?？]/u.test(excerpt))return;
+  // Look at the full correction even if the assessor only returned one
+  // word. The excluded place is never an acceptable replacement.
+  const parent=text.split(/[.!?;]\s+(?=[\p{L}])/u).find(s=>s.includes(excerpt.replace(endPunctuation,"")));
+  const source=parent && launchCorrection(parent) ? parent : excerpt;
+  if (launchCorrection(source)) {
+    if (uncertainValue(source) || /\bnot (?:anymore|now|yet|really|actually|first|correct|there|true|confirmed)\b/i.test(source))return;
+    const current=currentExcerpt("launch",source.replace(/^actually\s+/i,""),true);
+    if(!current || !excerpt.includes(current) && !current.includes(excerpt))return;
+    if(!excerpt.includes(current) && launchPlace(current.replace(endPunctuation,""))!==excerpt.replace(endPunctuation,""))return;
+    excerpt=current.length<excerpt.length ? current : excerpt;
+  } else if (parent && !background.test(parent) && parent!==excerpt &&
+      (unresolvedLaunch(parent) || /\b(?:instead of|rather than)\b/i.test(parent))) return;
+  if (unresolvedLaunch(excerpt))return;
+  const value=excerpt.replace(endPunctuation,"").trim();
+  const place=launchPlace(value);
+  if (!place || unrelated.test(place) || /(?:\b(?:later|next|eventually|then|instead|except|maybe|rather than)\b|[,;]$)/i.test(place))return;
+  if (!standalonePlace(place)) {
+    // Two supplied places can be retained privately without choosing one.
+    const places=value.split("/");
+    if(places.length===2 && places.every(p=>standalonePlace(p)&&!unrelated.test(p.trim())))return {excerpt,place:""};
+    return;
+  }
+  return {excerpt,place};
+}
+export function launchExcerpt(answer:string,quote=answer) {
+  return resolveLaunch(answer,quote)?.excerpt ?? "";
 }
 
 // Recheck saved assessments at read time, including interviews completed
@@ -83,11 +127,15 @@ export function reviewedDna(memory:AvaMemory):AvaMemory["dna"] {
 // Public suggestions use the place alone. The evidence keeps the
 // customer's own wording, including apostrophes and diacritics.
 export function launchPlace(value:string) {
-  const phrase=launchFocus(value);
+  const phrase=launchFocus(value).replace(/^(?:yes,? |definitely )/i,"");
   const online=phrase.match(statedOnline);
   if(online)return online[1];
-  return phrase.replace(firstMarket,"").replace(launchAction,"").replace(firstLocal,"")
-    .replace(/^(?:first )?in /i,"").replace(/ (?:first|now)$/i,"");
+  return phrase.replace(firstMarket,"").replace(businessBase,"").replace(launchAction,"").replace(firstLocal,"")
+    .replace(/^(?:first )?in /i,"")
+    .replace(/ is (?:our|the) (?:first|launch) (?:market|location|city)$/i,"")
+    .replace(/,?\s+online[ -]only(?: for now)?$/i,"")
+    .replace(/ (?:for now|first|now|next (?:month|week|year)|in (?:january|february|march|april|may|june|july|august|september|october|november|december))$/i,"")
+    .replace(/\s+\p{Regional_Indicator}{2}$/u,"");
 }
 
 // Preserve the full answer as evidence. Only isolate an explicitly
@@ -97,6 +145,8 @@ export function launchFocus(value:string) {
   if (online)return online[1];
   const sequence=value.match(/^([^,;!?]+?)(?: (?:first|now))?(?:,\s*|\s+)(?:then |and then |followed by |and expand )[^!?]+$/i);
   if(sequence)return sequence[1];
+  const first=value.match(/^([^,;!?]+?) first and .+ later[.!]?$/i);
+  if(first)return first[1];
   const exclusive=value.match(/^([^,;!?]+?)(?:,\s*no other (?:cities|locations|markets)| (?:first|now),\s*not [\p{L}\p{M} ’'.-]+)[.!]?$/iu);
   if(exclusive && !uncertainValue(value) && !/\bnot (?:anymore|now|yet|really|actually|first|correct|there|true|confirmed)\b/i.test(value))return exclusive[1];
   return value;
@@ -115,7 +165,9 @@ export function unresolvedLaunch(answer:string) {
 // place names. This checks the shape of a short input, never its geography.
 export function standalonePlace(value:string) {
   const s=value.trim().normalize("NFC");
-  return s.length<=90 && !/^(?:i|we|you|they|it|he|she)['’](?:m|re|ll|ve|d|s)\b/i.test(s) && /^[’']?\p{L}[\p{L}\p{M} ’',.-]*$/u.test(s) &&
+  return s.length<=90 && !/^(?:my|he|she|i|we|they|the website|this|your|our)\b/i.test(s) &&
+    !/\b(?:instead|rather|anymore|previously|used to|no longer|for now|retracted|changed|meant|correction|scratch|launching|starting|based in|will be|we|we['’]re|our|but|though)\b/i.test(s) &&
+    !/^(?:i|we|you|they|it|he|she)['’](?:m|re|ll|ve|d|s)\b/i.test(s) && /^[’']?\p{L}[\p{L}\p{M} ’',.-]*$/u.test(s) &&
     !unresolvedLaunch(s) && !/\b(?:private|confidential|(?:my|our) (?:home|house|address|apartment|flat))\b/i.test(s) &&
     !/^(?:place|location|town|city|tba|later|pending|pass|none|n a|any|whatever|something|test|idk|yes|ok|okay|first|here|there|i|we|our|from|in|at|you|just|still|rather|prefer|it|they|what|where|who|how|when|this|that|let)(?:\s|$)/i.test(s);
 }
@@ -124,7 +176,7 @@ export function vagueAnswer(field:string,text:string) {
   const s=text.trim().replace(/[.!?]+$/,"").toLowerCase();
   if(!s) return true;
   if (field==="audience") return uncertainValue(s) ||
-      /^(?:any(?:one|body)|everyone|everybody|people|all|all ages|general public|the public|any customer|any customers|all people|some people|customers|everyone else)(?: really| out there| in general)?$/.test(s);
+      /^(?:any(?:one|body)|everyone|everybody|people|all|all ages|(?:the )?general public|the public|any customer|any customers|all people|some people|customers|everyone else)(?: really| out there| in general)?$/.test(s);
   if (field==="price") return uncertainValue(s);
   return ["need","brand","offer","difference"].includes(field) &&
     /^(?:nice|good|better|the best|quality|great|high quality|premium|unique|different|everything|anything|something|stuff|services?|products?|it helps|it works|good quality|great service|good service|something nice|nothing special)$/.test(s);

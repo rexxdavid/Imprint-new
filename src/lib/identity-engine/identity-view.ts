@@ -69,6 +69,7 @@ export interface CustomerWorkspaceView {
     svg: string | null;
     svg_renderable: boolean;
     icon_svg?: string;
+    small_size_use?: import("./render-proofs").SmallSizeUse;
     paper?: string;
     reconstruction_track: string | null;
     needs_review: boolean;
@@ -287,7 +288,7 @@ export function buildCustomerWorkspaceView(
   const concept = selectedConcept(state);
   const status = logoStatus(state);
   const svg = state.reconstruction?.svg?.trim() ? state.reconstruction.svg : null;
-  const hygiene = svg ? validateSvg(svg, productionReadyClaimed(status) ? "production" : "draft") : null;
+  const hygiene = svg ? validateSvg(svg, productionReadyClaimed(status) ? "production" : "draft", state.context?.approved_name.value) : null;
   const profile = state.name_profile;
   return {
     schema: "identity-customer-workspace/v1",
@@ -315,6 +316,7 @@ export function buildCustomerWorkspaceView(
       concept_name: concept?.name ?? null,
       story: state.registration ? null : concept?.story ?? null,
       paper: state.registration?.paper,
+      small_size_use: state.registration?.smallSizeProofs,
       icon_svg: state.approved_icon?.svg && validateSvg(state.approved_icon.svg,"production").status==="pass"
         ? state.approved_icon.svg : undefined,
       status,
@@ -385,7 +387,7 @@ export function buildAdminInspectionView(
   })));
   const registry: AssetRegistry | undefined = state.asset_registry;
   const svg = state.reconstruction?.svg ?? "";
-  const hygiene = svg ? validateSvg(svg, "draft") : null;
+  const hygiene = svg ? validateSvg(svg, "draft", state.context?.approved_name.value) : null;
   const keep = state.context?.asset_locks.find((lock) => lock.asset === "logo");
   const commercial = state.typography ? unclearedFamilies(state.typography) : [];
   return {

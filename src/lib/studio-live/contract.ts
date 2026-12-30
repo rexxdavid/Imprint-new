@@ -10,6 +10,7 @@ export type MobileSpread =
   | {kind:"colour"|"type"; start:number}
   | {kind:"board"|"logo"};
 export type Screen = {
+  namingCulture?:string;
   version:string; revision:number; stage:Stage; name:string; core:string; logo?:string; proof?:string;
   colours:{name:string;role:string;hex:string}[]; fonts:{family:string;role:string}[];
   boards:Picture[]; selected?:string; applications:Picture[];

@@ -60,6 +60,7 @@ export async function persistPhase7Records(input: {
       ? {
         contract_version: input.handoff.contract_version,
         session_id: input.handoff.session_id,
+        ...(input.handoff.namingCulture?{namingCulture:input.handoff.namingCulture}:{}),
         generated_at: input.handoff.generated_at,
         identity_system: input.handoff.identity_system,
         approvals: input.handoff.approvals,

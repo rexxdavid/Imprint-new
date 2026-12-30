@@ -1,8 +1,11 @@
+import {unsafePublicContact} from "../ava-privacy";
 // Server-side port of palette-and-persona 8ad1fae0, naming-research.ts and
 // ai.server.ts. Only explicitly approved public keywords and candidate names
 // belong here. Never turn the interview, founder story or a supplied URL into
 // a search. Snippets are untrusted observations, never evidence of word origin.
+import {allowedRegistryInput, encodedDomain, marketDomains} from "./domain-market";
 import { AsyncLocalStorage } from "node:async_hooks";
+import {priceCharacters} from "../naming-terms";
 import { createHash } from "node:crypto";
 
 export type ResearchScope = {
@@ -50,9 +53,9 @@ const object = (v:unknown):v is Record<string,unknown> => !!v && typeof v==="obj
 const compact = (s:unknown,n:number) => typeof s==="string" ? s.replace(/[\p{Cc}\p{Cf}<>]/gu," ").replace(/\s+/gu," ").trim().slice(0,n) : "";
 const normal = (s:string) => s.normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
 const phrase = (text:string, term:string) => !!normal(term) && (" "+normal(text)+" ").includes(" "+normal(term)+" ");
-function keyword(s:string,max=90) {
+function keyword(s:string,max=90,amount=false) {
   if (typeof s!=="string" || !s.trim() || s.length>max || !/\p{L}/u.test(s) ||
-      !/^[\p{L}\p{M}\p{N} &,\u2019'\-\/()+]+$/u.test(s) || /(?:\d[ ()-]*){7}|\/\/|\b(?:sk-or|email|phone|password|apikey|token)\b/i.test(s))
+      !/^[\p{L}\p{M}\p{N} &,\u2019'\-\/()+]+$/u.test(amount?priceCharacters(s):s) || unsafePublicContact(s) || /(?:\d[ ()-]*){7}|\/\/|\b(?:sk-or|email|password|apikey|token)\b/i.test(s))
     throw Error("invalid_public_keyword");
   return s.trim().normalize("NFC").replace(/ +/g," ");
 }
@@ -72,7 +75,7 @@ export function publicLanguage(language?:string){
 }
 function scopeFor(s:ResearchScope):ResearchScope {
   const language=publicLanguage(s.language);
-  return {subcategory:keyword(s.subcategory),market:keyword(s.market),job:keyword(s.job),price:s.price==="" ? "" : keyword(s.price,60),
+  return {subcategory:keyword(s.subcategory),market:keyword(s.market),job:keyword(s.job),price:s.price==="" ? "" : keyword(s.price,60,true),
     ...(s.industry?{industry:keyword(s.industry)}:{}),...(language?{language:keyword(language,48)}:{})};
 }
 // Accept public HTTPS result links for human review only. Never fetch them.
@@ -294,14 +297,34 @@ const registry="https://data.iana.org/rdap/dns.json";
 // IANA must advertise this exact HTTPS endpoint. No user-selected hosts or
 // redirects. Missing ccTLD records remain unknown until verified and pinned.
 const pins:Record<string,string[]> = {
-  com:["https://rdap.verisign.com/com/v1/"], ng:["https://rdap.nic.net.ng/"], co:["https://rdap.nic.co/"],
+  com:["https://rdap.verisign.com/com/v1/"],
+  net:["https://rdap.verisign.com/net/v1/"],
+  org:["https://rdap.publicinterestregistry.org/rdap/"],
+  ng:["https://rdap.nic.net.ng/"],
+  ca:["https://rdap.ca.fury.ca/rdap/"],
+  uk:["https://rdap.nominet.uk/uk/"],
+  in:["https://rdap.nixiregistry.in/rdap/"],
+  ke:["https://rdap.kenic.or.ke/"],
+  id:["https://rdap.pandi.id/rdap/"],
+  br:["https://rdap.registro.br/"],
+  sn:["https://rdap.nic.sn/whois43/"],
+  fr:["https://rdap.nic.fr/"],
+  au:["https://rdap.cctld.au/rdap/"],
+  nl:["https://rdap.sidn.nl/"],
+  pl:["https://rdap.dns.pl/"],
+  fi:["https://rdap.fi/rdap/rdap/"],
+  no:["https://rdap.norid.no/"],
+  ar:["https://rdap.nic.ar/"],
+  sg:["https://rdap.sgnic.sg/rdap/"],
+  co:["https://rdap.nic.co/"],
 };
 const unknown=():Registration=>({status:"unknown",url:null});
 export function registryRdap(send:typeof fetch=fetch):Rdap {
   let services:Promise<unknown[]>|undefined,expires=0;
   return async(domain,signal)=>{
-    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:com|ng|com\.ng|co)$/.test(domain))return unknown();
+    if (!allowedRegistryInput(domain))return unknown();
     const tld=domain.split(".").at(-1)!;
+    if(!Object.hasOwn(pins,tld))return unknown();
     try {
       signal.throwIfAborted();
       if(!services || Date.now()>=expires) {
@@ -650,13 +673,14 @@ export function createResearch(options:Options={}) {
     }
     return study;
   }
-  async function domainCheck(domain:string):Promise<DomainCheck>{
+  async function domainCheck(domain:string,failed:boolean):Promise<DomainCheck>{
     signal.throwIfAborted();
     const fallback=()=>({domain,checkedAt:stamp(),...unknown()});
-    if(!options.rdap||usage.domains>=maxDomains||!/^[a-z0-9]{1,63}\./.test(domain))return fallback();
+    const ascii=encodedDomain(domain);
+    if(failed||!options.rdap||usage.domains>=maxDomains||!ascii)return fallback();
     usage.domains++;
     try {
-      const row=await options.rdap(domain,signal);
+      const row=await options.rdap(ascii,signal);
       signal.throwIfAborted();
       return {...row,domain,checkedAt:stamp()};
     }catch{signal.throwIfAborted();return fallback();}
@@ -680,11 +704,10 @@ export function createResearch(options:Options={}) {
       ],2,lookup);
       const conflict=checkConflict(scope,name,queries);
       const meaning=checkMeaning(scope,name,queries[3]);
-      // Only the explicit ASCII-friendly label is checked. Display the actual
-      // queried domain separately so spelling variants are never implied.
-      const key=normal(name).replace(/ /g,"");
-      const domains=await limited(["com","ng","com.ng","co"],2,suffix=>
-        domainCheck(key+"."+suffix));
+      // Never imply that an accent-stripped spelling is the same registration.
+      const key=name.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}-]/gu,"");
+      const domains=await limited(marketDomains(scope.market),2,suffix=>
+        domainCheck(key+"."+suffix,combined(queries)==="failed"));
       signal.throwIfAborted();
       return {name,status:combined(queries),conflict,domains,meaning,queries,preliminary:true};
     });

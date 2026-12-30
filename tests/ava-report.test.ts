@@ -85,7 +85,13 @@ test("Readiness uses verified essentials, one identity slot, current status and 
 
 test("Only grounded answers across all nine essentials yield 100",()=>{
   const m=structuredClone(report.memory);
-  m.coverage=["brand","offer","audience","need","difference","launch","price","channels","values"].map(field=>({...m.coverage[0],field}));
+  const grounded=Object.entries({
+    brand:"We roast coffee.",offer:"Fresh beans.",audience:"Independent cafés.",need:"Fresh supplies.",
+    difference:"Delivered on roasting day.",launch:"We’re launching in Accra.",price:"Mid-range.",
+    channels:"Local shops.",values:"We pay growers fairly.",
+  });
+  m.turns=grounded.map(([focus,answer],i)=>({...m.turns[0],id:i+1,focus,answer}));
+  m.coverage=grounded.map(([field,quote],i)=>({...m.coverage[0],field,evidence:[{turn:i+1,quote}]}));
   assert.equal(briefReadiness(m).score,100);
   for(const status of ["partial","assumption","declined","unknown","research","contradiction","missing","founder_note"] as const) {
     m.coverage[1].status=status;

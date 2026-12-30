@@ -280,10 +280,10 @@ function parseShapes(svg: string): Shape[] {
       continue;
     }
     const parent = stack[stack.length - 1];
-    const fill = (attr(raw, "fill") ?? parent.fill).trim();
+    const fill = (attr(raw, "fill") ?? parent.fill).trim().toLowerCase();
     const matrix = multiply(parent.matrix, parseTransform(attr(raw, "transform")));
     if (name === "g" || name === "svg") {
-      if (!selfClosing) stack.push({ fill: fill === "none" ? parent.fill : fill, matrix });
+      if (!selfClosing) stack.push({ fill, matrix });
       continue;
     }
     if (fill === "none") continue;
@@ -330,7 +330,8 @@ function pointInEvenOdd(x: number, y: number, subpaths: Point[][]): boolean {
 }
 
 function hexOf(fill: string): string {
-  const value = fill.trim();
+  const value = fill.trim().toLowerCase();
+  if (/^#[0-9a-f]{3}$/.test(value)) return "#" + value.slice(1).replace(/./g, "$&$&").toUpperCase();
   if (/^#?[0-9a-fA-F]{6}$/.test(value)) return value.startsWith("#") ? value.toUpperCase() : "#" + value.toUpperCase();
   if (value === "black") return "#000000";
   if (value === "white") return "#FFFFFF";
@@ -487,12 +488,15 @@ function evaluateRaster(kind: RenderProofResult["kind"], svg: string, size: numb
 // Registration, recovery and all standalone marks use strict proofs. A final
 // primary wordmark can be previewed at favicon size, but only an independent
 // icon can qualify for that use. Never waive a blocking artwork defect.
-export function evaluateRenderProofs(svg: string, paper = "#FFFFFF", usage: "strict" | "wordmark" = "strict"): RenderProofSuite {
-  const hygiene = validateProductionSvg(svg);
+export function evaluateRenderProofs(svg: string, paper = "#FFFFFF", usage: "strict" | "wordmark" = "strict", approvedName?: string): RenderProofSuite {
+  const hygiene = validateProductionSvg(svg, approvedName);
   const defects: RenderProofDefect[] = [];
   if (hygiene.status !== "pass") {
     defects.push({ id: "production_svg_invalid", severity: "blocking", detail: hygiene.checks.filter((item) => !item.passed).map((item) => item.id).join(",") });
   }
+  // Do not invent contrast values for unsupported paint. Retain diagnostic
+  // raster hashes for over-budget paths so a simpler outline can be compared.
+  if (hygiene.checks.some(c => c.id === "flat_opaque_paint" && !c.passed)) return {schema: RENDER_PROOF_VERSION, status:"fail", proofs:[], defects};
   const black = deriveMonochromeVariant(svg, "black_on_white");
   const white = deriveMonochromeVariant(svg, "white_on_black");
   // Edge proximity alone can be a sampling effect on a wide preview.
@@ -527,7 +531,19 @@ export function renderProofsPass(suite: RenderProofSuite): boolean {
   return suite.status !== "fail";
 }
 
-export function compactProofSummary(suite: RenderProofSuite) {
+export type SmallSizeUse = "icon_required" | "unavailable" | "review_icon" | "use_icon";
+
+// Compact primary summaries may contain a preview instead of a strict
+// 16 px proof. Either form can require a separate icon. Neither can act as one.
+export function smallSizeGuidance(primary?: ReturnType<typeof compactProofSummary>, icon?: ProofVerdict): SmallSizeUse {
+  if (icon) return icon === "pass" ? "use_icon" : "review_icon";
+  const unclear = (id:string) => /(?:^|:)(?:small_size_illegible|low_coverage)$/.test(id);
+  return primary?.wordmark_16px?.information.some(d => unclear(d.id)) ||
+    primary?.proofs.some(p => (p.kind === "px16" || p.kind === "px32") && p.defects.some(d => unclear(d.id)))
+    ? "icon_required" : "unavailable";
+}
+
+export function compactProofSummary(suite: RenderProofSuite, include32 = false) {
   const preview = suite.proofs.find(proof => proof.verdict === "info");
   const information = suite.information ?? [];
   const at32 = information.filter(item => !item.id.startsWith("px16:"));
@@ -540,7 +556,7 @@ export function compactProofSummary(suite: RenderProofSuite) {
     }} : {}),
     ...(at32.length ? {wordmark_32px: {information: at32}} : {}),
     proofs: suite.proofs.filter(proof => proof.verdict !== "info").map((proof) => ({
-      ...(proof.kind === "px16" ? {raster_sha256: proof.raster_sha256} : {}),
+      ...(proof.kind === "px16" || (include32 && proof.kind === "px32") ? {raster_sha256: proof.raster_sha256} : {}),
       kind: proof.kind,
       verdict: proof.verdict,
       ink_coverage: proof.metrics.ink_coverage,

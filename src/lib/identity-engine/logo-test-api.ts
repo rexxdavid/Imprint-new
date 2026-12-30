@@ -284,7 +284,11 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     let sourceRevision:string|undefined;
     let name:string;
     let reviewed:string[]=[];
+    let namingCulture:string|undefined;
     function verifyScope(current:LogoProject){
+      // Pull the direction from the same revision as the approved name.
+      // Discard any free-form override from the browser.
+      namingCulture=current.namingCulture;
       const scope=current.scope;
       if(!scope||action!=="research")return;
       ensure(!scope.missingDetail,"Review the original logo description before starting.","logo_detail_required",409);
@@ -380,6 +384,8 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       catch { throw new LogoError("invalid_topic","Use 2–85 characters and up to ten public category and market keywords."); }
       run=sha256(client?session+"."+requestId:requestId);
       execute=async()=>{
+        if(namingCulture)drawingBrief.namingCulture=namingCulture;
+        else delete drawingBrief.namingCulture;
         const result=adaptive ? await api.research(drawingBrief,topic,client?"visual":"experience",reviewed) : await api.research(drawingBrief,topic);
         const study=client ? {...result,directions:result.directions.map(primaryOnly)} : planner ? {...result,planner,...variant,
           ...(automatic?{researchMode:"auto",queries:marketQueries(topic)}:{})} : result;

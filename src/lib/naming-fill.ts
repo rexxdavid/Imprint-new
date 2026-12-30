@@ -1,3 +1,4 @@
+import {unsafePublicContact} from "./ava-privacy";
 import {cleanTerm, launchMarket, validPublicTerm, unfinished} from "./naming-terms";
 import type { NamingScope } from "./naming-types";
 
@@ -42,7 +43,7 @@ const safePrivate = (text:string) =>
 const safePublic = (text:string) =>
   safePrivate(text) && /^[\p{L}\p{M}\p{N} &’',-]+$/u.test(text) && /\p{L}/u.test(text) &&
   !blankPref.test(text) &&
-  !/\b(?:sk-or|email|phone|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/i.test(text);
+  !unsafePublicContact(text) && !/\b(?:sk-or|email|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/i.test(text);
 const publicPhrase = (text:string, max:number) => {
   if (!safePrivate(text)) return "";
   const cleaned = clip(text.normalize("NFC").replace(/[^\p{L}\p{M}\p{N} &’',-]+/gu, " ").replace(/\s+/gu, " "), max);
@@ -123,7 +124,10 @@ export function suggestNamingField(field:FillField, source:NamingFillSource): st
   }
   if (field === "price") {
     const value=cleanTerm(price[0]??"").replace(/^we charge\s+/i,"");
-    return safePrivate(value)&&value.length<=max&&validPublicTerm("price",value) ? value : take(firstMatch(price,prices));
+    // Preserve an ambiguous price in the owner's private form. Public
+    // validation still requires them to specify the currency before search.
+    const check=value.replace(/^[$¥](?=\s*\d)/u,"currency ");
+    return safePrivate(value)&&value.length<=max&&validPublicTerm("price",check) ? value : take(firstMatch(price,prices));
   }
   if (field === "audience") {
     return take(audience[0] || fromProposal(proposals, ["audience"], max, false));

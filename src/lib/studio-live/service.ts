@@ -8,7 +8,9 @@ import {approvedProject,projectScreen,visibleAsset,type Project,type Run,type Ru
 import {editionDigest,validCampaignId} from "./campaign";
 import {processing,readChoice,type Choice} from "./contract";
 import {advanceStudio,type Asset} from "./studio-flow";
+import {privateStudioText,unsafeStudioEdition} from "./publication";
 import {storyIssue,storyText} from "./story";
+import {safeStudioKit} from "./studio-export";
 import {produce,type JobIO} from "./jobs";
 import type {DirectorConfig} from "./studio-director";
 
@@ -73,7 +75,7 @@ async function resolve(tokenHash:string,reading=false,campaign?:string):Promise<
   // Apply the same read and recovery conditions as opening the edition.
   // Never include stored payloads or worker details in the client response.
   if(run.editions){
-    run.campaigns=run.editions.filter(({expiredRun:r})=>!r||deliveryReadable(r)||localAssembly(r.payload))
+    run.campaigns=run.editions.filter(({title,expiredRun:r})=>!privateStudioText(title)&&(!r||deliveryReadable(r)||localAssembly(r.payload)))
       .map(({id,title})=>({id,title}));
     delete run.editions;
   }
@@ -84,6 +86,8 @@ async function resolve(tokenHash:string,reading=false,campaign?:string):Promise<
       ...JSON.parse(project.identity),campaign:{title:run.campaign_title,brief:run.campaign_brief}
     })};
   }
+  // Screen JSON and every asset route resolve the same stored edition first.
+  if(unsafeStudioEdition(project,run.payload))throw new Denied(409);
   if(localAssembly(run.payload))run.repairOnly=true;
   if(!run.active&&!run.repairOnly&&!(reading&&deliveryReadable(run)))throw new Denied(404);
   if(run.expired||run.stopped){
@@ -192,6 +196,7 @@ export function apply(ctx:Context,event:Choice):RunData{
   if(run.worker_id||run.stopped)throw new Denied(409);
   if(!data.state && event.type==="start")return data;
   if(!data.state||event.type==="start")throw new Denied(409);
+  if((event.type==="keep_note"||event.type==="request_change")&&privateStudioText(event.note))throw new Denied(409);
   const notes={...data.notes};
   if(event.type==="keep_note"){
     if(data.state.stage!=="review"||!data.state.applications?.some(a=>a.id===event.applicationId&&a.asset.digest===event.image))
@@ -236,6 +241,7 @@ export async function handleStudio(request:Request,schedule:Schedule){
         const info=visibleAsset(view,id);
         if(!info)throw new Denied(404);
         const bytes=await readBytes(project,id);
+        if(info.mime==="application/zip"&&!safeStudioKit(bytes,project.svg,project.mark))throw new Denied(409);
         return new Response(new Uint8Array(bytes),{headers:{"content-type":info.mime,
           "cache-control":"private, no-store","x-content-type-options":"nosniff",
           "content-disposition":(info.mime.startsWith("image/")?"inline":"attachment")+'; filename="'+info.name+'"'}});

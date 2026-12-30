@@ -1,3 +1,5 @@
+import {privateStudioText} from "./publication";
+import {unsafePublicContact} from "../ava-privacy";
 // Operations only. Do not import this module in any client or HTTP handler.
 // A grant permits a later customer action. It does not enqueue or call a provider.
 import {approvedClientRuntime, approvedQaRuntime} from "../ava-runtime";
@@ -26,7 +28,7 @@ function category(value:unknown, name:string):string {
   requireGrant(typeof value==="string" && value.length>=2 && value.length<=85 &&
     /^[\p{L}\p{N}][\p{L}\p{M}\p{N} &’'-]*$/u.test(value) && value===value.trim() &&
     /\p{L}/u.test(value) && value.split(" ").length<=10 &&
-    !/(?:\d[ -]*){5}|\bsk-|\b(?:password|email|phone|token|bearer|ignore|instructions?|override|prompt|secret|private|confidential|key|my name|www)\b/i.test(value),
+    !unsafePublicContact(value) && !/(?:\d[ -]*){5}|\bsk-|\b(?:password|email|token|bearer|ignore|instructions?|override|prompt|secret|private|confidential|key|my name|www)\b/i.test(value),
     "unsafe_topic");
   const brand=normal(name), topic=normal(value);
   requireGrant(brand && !(" "+topic+" ").includes(" "+brand+" ") &&
@@ -123,7 +125,7 @@ export async function provisionStudio(db:IdentityDb, mode:string, raw:unknown, e
     if(campaign){
       const {title,brief}=raw as Record<string,unknown>;
       // These are reviewed project inputs. Do not include either in public searches.
-      const safe=(v:unknown,n:number)=>typeof v==="string"&&v.trim()===v&&v.length>0&&v.length<=n&&
+      const safe=(v:unknown,n:number)=>typeof v==="string"&&v.trim()===v&&v.length>0&&v.length<=n&&!privateStudioText(v)&&
         !/[<>@\p{Cc}]|https?:|www\.|(?:\d[ ().+-]*){7}|\b(?:private|secret|password|bearer|api key|token)\b/iu.test(v);
       requireGrant(safe(title,80)&&safe(brief,400),"invalid_campaign");
       const inserted=await db.sql(

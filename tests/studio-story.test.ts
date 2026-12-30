@@ -5,6 +5,7 @@ import {freshIdentityState} from "../src/lib/identity-engine/store";
 import {blank,changeNaming,fresh,namingInputs} from "../src/lib/naming-state";
 import {readChoice} from "../src/lib/studio-live/contract";
 import {projectScreen} from "../src/lib/studio-live/project";
+import {unsafeStudioEdition} from "../src/lib/studio-live/publication";
 import {apply} from "../src/lib/studio-live/service";
 import {checkedFacts,draftStory,storyIssue,storyLimit,storyText} from "../src/lib/studio-live/story";
 import {fixture} from "./naming-fixtures";
@@ -104,4 +105,34 @@ test("a physical meal or return token is allowed only as an offer ending without
     assert.deepEqual(checkedFacts({offer}),{},offer);
     assert.ok(storyIssue(offer),offer);
   }
+});
+
+test("the Studio editor, approval and note paths apply the same contact policy",()=>{
+  const ctx=review();
+  const app=ctx.run.payload.state!.applications![0];
+  for(const text of ["We repair shoes. Book with us via kip at demo dot invalid.",
+    "We repair shoes. Call +٢٠ ٠٠٠٠٠٠٠٠٠٠.","Contact priya(at)example(dot)co.uk",
+    "Call us on ९८७६५ ४३२१०","Our API key is sk-proj-1234567890123."]){
+    assert.ok(storyIssue(text),text);
+    assert.deepEqual(checkedFacts({offer:text}),{});
+    assert.throws(()=>apply(ctx,{type:"approve",inspected:true,story:text}));
+    assert.throws(()=>apply(ctx,{type:"keep_note",applicationId:app.id,image:app.asset.digest,note:text}));
+    assert.throws(()=>apply(ctx,{type:"request_change",applicationId:app.id,note:text}));
+  }
+  assert.equal(storyIssue("Phone repairs in Cape Town."),"");
+  assert.equal(storyIssue("丁寧に直します。".repeat(15)),"");
+});
+
+test("legacy deliveries recheck the actual PDF story, old spreads and generated copy independently",()=>{
+  const {project,run:{payload}}=review();
+  const state=payload.state!;
+  const app=state.applications![0],asset=app.asset;
+  const text="We repair shoes. Book with us via kip at demo dot invalid.";
+  const pdf={asset,approvalRevision:1,pages:1,story:text,lock:project.lock,boardId:"B",boardDigest:app.boardDigest};
+  assert.equal(unsafeStudioEdition(project,payload),false);
+  assert.ok(unsafeStudioEdition(project,{state:{...state,stage:"revealed",pdf}}));
+  assert.ok(unsafeStudioEdition(project,{...payload,reviewedStory:text}));
+  assert.ok(unsafeStudioEdition(project,{...payload,files:{guide:asset,kit:asset,pages:[asset],spreads:[{kind:"story",copy:text}]}}));
+  assert.ok(unsafeStudioEdition(project,{state:{...state,applications:[{...app,purpose:text}]}}));
+  assert.ok(unsafeStudioEdition({...project,identity:JSON.stringify({title:text})},payload));
 });

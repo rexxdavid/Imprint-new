@@ -70,7 +70,8 @@ test("short direct launch answers work independently of closing review, even out
 });
 
 test("no location comes from the origin story, expansion market, vague answers or a private or declined note",()=>{
-  for(const answer of ["","Not answered","Not sure","Skip","I don't know","Maybe Accra","Not Lagos","I meant Lagos instead of Ilorin",
+  for(const answer of ["","Not answered","Not sure","Skip","I don't know","Maybe Accra","Not Lagos","I meant Lagos or Ilorin",
+    "Bold","Premium","Instagram","The first day will be busy in June.","Mainly online.","Our suppliers are in Palermo.","My school is in Osaka.","I’m just visiting Cairo.","Accra, not anymore.",
     "Confidential, Lagos","Confidential","No city yet","No launch location yet","We do not operate in Lagos","Lagos later","Lagos or Abuja","Go to London",
     "Prefer not to say","Lagos, keep this private","ada at lagosbrand dot studio","testing@example.org","An email?","n/a"]){
     const m=closed();
@@ -258,4 +259,67 @@ test("a partial match inside a longer launch name is not evidence for the hometo
   m.coverage.find(r=>r.field==="launch")!.evidence[0].quote="New York";
   assert.equal(context(m).launch?.value,"New York");
   assert.equal(fill(m),"New York");
+});
+
+test("a closing correction supersedes tentative evidence without rewriting it or blocking Naming",()=>{
+  for(const prior of ["missing","partial","contradiction"] as const) for(const [answer,market] of [
+    ["Actually, I meant Accra, not Ibadan.","Accra"],["I meant Lagos instead of Ilorin","Lagos"],
+    ["Actually, I meant Ciudad de México, not Puebla.","Ciudad de México"],
+  ]){
+    const m=closed();
+    add(m,"values","confirmed","We treat workers fairly.");
+    if(prior!=="missing")add(m,"launch",prior,"Ibadan");
+    const before=structuredClone(m);
+    m.topUp=validateTopUp(m,[{field:"launch",answer}]);
+    assert.equal(m.topUp?.[0].answer,answer);
+    const n=namingInputs(m);
+    assert.deepEqual(n.conflicts,[]);
+    assert.equal(fill(m,false),"");
+    assert.equal(fill(m),market);
+    assert.deepEqual(context(m).launch,{value:market,provenance:"supplied",evidence:["Founder note 1"]});
+    const brief=fromReport({memory:m},{...fixture().choices,include:n.refs,market:fill(m),
+      supplement:{audience:"",channels:"Local cafés",character:""}},1);
+    assert.deepEqual(brief.soft.filter(x=>x.field==="launch").map(x=>x.quote),[market]);
+    assert.equal(brief.publicScope.market,market);
+    assert.match(report(m),/Where it starts  ·  Founder note for review/);
+    assert.deepEqual(m.turns,before.turns);
+    assert.deepEqual(m.coverage,before.coverage);
+  }
+});
+
+test("spoken launches and closing notes use the same positive clause and concise public market",()=>{
+  for(const [answer,market] of [
+    ["We’re launching in Dakar, and we’re based in Saint-Louis.","Dakar"],
+    ["Based in Lagos.","Lagos"],["We're planning to launch in London.","London"],
+    ["We’re based in New York but launching in Paris.","Paris"],
+    ["Starting out of Nairobi.","Nairobi"],["We're starting out of Lagos.","Lagos"],
+    ["We’re based in Accra.","Accra"],["Lagos!","Lagos"],["東京。","東京"],
+    ["Bandung, online only for now.","Bandung"],["Cebu City for now.","Cebu City"],
+    ["İzmir is our first market.","İzmir"],["I live in Bristol but the shop opens in Cardiff.","Cardiff"],
+    ["We're launching in Accra, though I grew up in Ibadan.","Accra"],
+    ["We’re launching in Dakar, even though I grew up in Saint-Louis.","Dakar"],
+    ["My family lives in Gqeberha but we are opening in Cape Town. Nearby communities later","Cape Town"],
+  ])for(const direct of [true,false]){
+    const m=closed();
+    if(direct)add(m,"launch","confirmed",answer);
+    else m.topUp=validateTopUp(m,[{field:"launch",answer}]);
+    const evidence=context(m).launch?.value;
+    assert.ok(evidence && evidence.includes(market) && answer.includes(evidence),answer);
+    assert.doesNotMatch(evidence,/Ibadan|Gqeberha|Bristol|Saint-Louis|Nearby/);
+    assert.equal(namingInputs(m).suggested.market,direct?market:"",answer);
+    assert.equal(fill(m),market,answer);
+    assert.equal(fill(m,false),"");
+  }
+});
+
+test("a clipped quote cannot revive the rejected half of a correction",()=>{
+  const m=closed();
+  add(m,"launch","corrected","Ibadan");
+  m.turns.at(-1)!.answer="Actually, I meant Accra, not Ibadan.";
+  assert.equal(fill(m),"");
+  assert.equal(context(m).launch,undefined);
+  assert.ok(topUpQuestions(m).some(q=>q.field==="launch"));
+  m.coverage.find(r=>r.field==="launch")!.evidence[0].quote="Accra";
+  assert.equal(fill(m),"Accra");
+  assert.equal(context(m).launch?.value,"Accra");
 });

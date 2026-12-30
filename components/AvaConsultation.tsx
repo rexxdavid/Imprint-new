@@ -1,7 +1,7 @@
 "use client";
 
 import { privateAvaText } from "../src/lib/ava-privacy";
-import { launchBackgroundOnly, reviewedDna, reviewLaunch } from "../src/lib/ava-current";
+import { resolveLaunch, reviewedDna, reviewLaunch } from "../src/lib/ava-current";
 
 import {Strategy} from "./Strategy";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -269,10 +269,12 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
     if (saved && draft.status==="submitted") heading.current?.focus();
   },[saved,draft.status]);
   if (!session.memory.done) return null;
+  const launchNote=session.memory.topUp?.find(item=>item.field==="launch");
+  const savedPlace=launchNote && resolveLaunch(launchNote.answer)?.place;
   const unanswered=session.memory.coverage.filter(row=>{
     if (!["price","channels","launch"].includes(row.field)) return false;
     const note=session.memory.topUp?.find(item=>item.field===row.field);
-    if (row.field==="launch" && note && launchBackgroundOnly(note.answer)) return true;
+    if (row.field==="launch" && note && !resolveLaunch(note.answer)) return true;
     return !note && reviewLaunch(row,session.memory.turns).status==="missing";
   });
   const omitted=unanswered.length>0 && <small>Not answered · {unanswered.map(row=>FIELD_LABELS[row.field]).join(" · ")}</small>;
@@ -284,6 +286,7 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
     <section className={styles.nameCheck} data-testid="ava-topup-saved" role="status">
       <h2 tabIndex={-1} ref={heading}>{unsent.length ? "Other answers were already saved" : "Additional answers saved"}</h2>
       <p>Your strategist can review these notes alongside the original interview. They’re included in your transcript.</p>
+      {savedPlace && <p>Launch location · <bdi>{savedPlace}</bdi>. Select the note in Naming to suggest this market.</p>}
       {omitted}
       {unsent.length>0 && <div>
         <h3>Unsaved edits</h3>
@@ -326,7 +329,9 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
           const value=draft.values[field] ?? "";
           const update=(text:string)=>change({values:{...draft.values,[field]:text},status:"editing"});
           const quick=field==="price" || field==="channels" || field==="launch";
-          const background=field==="launch" && launchBackgroundOnly(value.trim());
+          const launch=field==="launch" && value.trim()?resolveLaunch(value):undefined;
+          const background=field==="launch" && !!value.trim() && !launch;
+          const launchHint=background?id+"-background":launch?id+"-preview":"";
           return <div className={styles.extraField} key={field}>
             <label htmlFor={id}>
               <span id={id+"-question"}>{i+1}. {withoutExample(question)}</span>
@@ -335,12 +340,16 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
             {quick && <QuickChoices field={field} id={id} value={value} change={update} waiting={waiting}/>}
             {field==="launch"
               ? <input id={id} data-testid="ava-topup-answer" data-field={field} type="text" maxLength={480}
-                  aria-describedby={background?id+"-hint "+id+"-background":id+"-hint"} autoComplete="off" disabled={waiting} value={value} placeholder="City or place"
+                  aria-describedby={[id+"-hint",launchHint].filter(Boolean).join(" ")} autoComplete="off" disabled={waiting} value={value} placeholder="City or place"
                   onKeyDown={event=>{if(event.key==="Enter" && !event.nativeEvent.isComposing)event.preventDefault();}}
                   onChange={event=>update(event.target.value)} />
               : <textarea id={id} data-testid="ava-topup-answer" data-field={field} rows={quick?1:2} maxLength={480}
                   autoComplete="off" disabled={waiting} value={value} placeholder="Your answer"
                   onChange={event=>update(event.target.value)} />}
+            {launch && <small id={id+"-preview"} role="status" data-testid="ava-launch-preview">
+              {launch.place ? <>Launch location · <bdi>{launch.place}</bdi>. Edit the field if this is wrong.</>
+                : "You’ve listed two places. Enter one if you want it suggested in Naming."}
+            </small>}
             {background && <small id={id+"-background"} role="status" data-testid="ava-launch-background">
               Your launch location is still missing. Enter a city, clear the field to choose Online only, or save this as a note.
             </small>}

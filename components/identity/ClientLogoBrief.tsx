@@ -149,6 +149,7 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
   return <LogoIntro>
     <h1>A logo for <strong>{brief.name}</strong></h1>
     <p>Explore three directions shaped by your story. Compare the logos, then open their annotated sketches to see how each idea developed.</p>
+    {project.namingCulture&&<p className={s.hint} data-testid="logo-culture">Cultural direction · <bdi>{project.namingCulture}</bdi>. We’ll include this in visual research. To change it, return to Naming.</p>}
     {saved.length>0&&<details className={s.saved} open>
       <summary>Your saved sketches ({saved.length})</summary>
       {saved.map(item=><button key={item.id} type="button" data-testid="paid-open-case" disabled={busy} onClick={()=>restore(item.id)}>

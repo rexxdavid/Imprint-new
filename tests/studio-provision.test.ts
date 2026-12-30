@@ -230,3 +230,14 @@ test("a stopped Studio dispatch can only be closed once after explicit operator 
   assert.deepEqual(await close(payload),{...pins,closed:requestDigest});
   await assert.rejects(close(payload),/unverified_dispatch/);
 });
+
+test("public topics can describe phone repairs without allowing contact details",async()=>{
+  const {grant,inspect,writes}=fixture();
+  const request={sessionId,...await inspect(),publicTopic:"Phone repairs Cape Town",calls:10,expiresAt};
+  for(const publicTopic of ["Phone repairs +٢٠ ٠٠٠٠٠٠٠٠٠٠","Phone repairs kip at demo dot invalid","Phone repairs ९८७६५४३२१०"]){
+    await assert.rejects(grant({...request,publicTopic}),/unsafe_topic/);
+  }
+  await grant(request);
+  assert.equal(writes.length,1);
+  assert.equal(writes[0][2],request.publicTopic);
+});

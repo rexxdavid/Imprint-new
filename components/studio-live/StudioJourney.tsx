@@ -5,6 +5,7 @@ import {createPortal} from "react-dom";
 import {StudioCountdown,StudioOpening,StudioResearch,StudioUnveil,type StudioStage} from "../motion/StudioMotion";
 import {processing,type Screen,type Choice,type MobileSpread,type Picture} from "../../src/lib/studio-live/contract";
 import {matchesEntry,type Entry,type ApprovedScreen} from "../../src/lib/studio-live/entry";
+import {privateStudioText} from "../../src/lib/studio-live/publication";
 import {storyIssue,storyLimit,storyText} from "../../src/lib/studio-live/story";
 import "./studio-live.css";
 
@@ -154,14 +155,15 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     try{
       const saved=JSON.parse(sessionStorage.getItem(localKey)??"{}");
       return Object.fromEntries(Object.entries(saved).filter(([id,value])=>
-        /^[a-f0-9]{64}$/.test(id)&&typeof value==="string"&&value.length<=2000&&value!==initial.notes?.[id])) as Record<string,string>;
+        /^[a-f0-9]{64}$/.test(id)&&typeof value==="string"&&value.length<=2000&&!privateStudioText(value)&&value!==initial.notes?.[id])) as Record<string,string>;
     }catch{return {};}
   });
   const drafts={...s.notes,...local};
   const detached=Object.keys(local).filter(k=>local[k].trim()&&!s.applications.some(a=>a.image===k));
   useEffect(()=>{
     try{
-      if(Object.keys(local).length)sessionStorage.setItem(localKey,JSON.stringify(local));
+      const safe=Object.entries(local).filter(([,text])=>!privateStudioText(text));
+      if(safe.length)sessionStorage.setItem(localKey,JSON.stringify(Object.fromEntries(safe)));
       else sessionStorage.removeItem(localKey);
     }catch{/* The tab keeps its in-memory copy even when storage is off. */}
   },[localKey,local]);
@@ -179,6 +181,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const selected=s.boards.find(b=>b.id===s.selected);
   const files=s.stage==="revealed"?s.delivery:undefined,board=s.boards[tab],item=s.applications[focus];
   const note=drafts[item?.image]??"";
+  const privateNote=privateStudioText(note);
   const pending=s.applications.filter(a=>drafts[a.image]?.trim()||s.notes?.[a.image]);
   const [compact,setCompact]=useState(()=>typeof window!=="undefined"&&!!window.matchMedia?.("(max-width:760px)").matches);
   const [fallback,setFallback]=useState<string>();
@@ -435,7 +438,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         <div className="rule"><small>02 / Colour</small><div className="palette">{s.colours.map((c,i)=>
           <div key={i}><i style={{background:c.hex}}/><span>{c.name}</span><small>{c.hex}</small></div>)}</div></div>
         <div className="rule"><small>03 / Type</small>{s.fonts.map((f,i)=><p key={i} style={{fontFamily:family(f.family)}}>{f.family} · {f.role}</p>)}</div>
-        <div className="rule"><small>04 / Core elements</small><p>{s.core}</p></div></div></section>;
+        <div className="rule"><small>04 / Core elements</small><p>{s.core}</p>{s.namingCulture&&<p>Cultural direction · <bdi>{s.namingCulture}</bdi></p>}</div></div></section>;
       foot=<>{prev("Your story",()=>setPage("story"))}{next("Get the files",()=>setPage("files"))}</>;
     }else{
       content=<section className="pair"><div className="media">{art(selected.image,selected.title)}</div>
@@ -466,7 +469,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     <dialog className={dialog==="zoom"||dialog==="sketch"?"big":""} ref={ref} onCancel={()=>setDialog(null)} aria-label="Details">
       <div className="xrow"><button onClick={()=>setDialog(null)}>Close ×</button></div>
       {dialog==="element"?<div className="element">
-        {pic(board.image,board.title+" moodboard")}<h1>Core elements</h1><p>{s.core}</p>
+        {pic(board.image,board.title+" moodboard")}<h1>Core elements</h1>{s.namingCulture&&<p data-testid="studio-culture">Cultural direction · <bdi>{s.namingCulture}</bdi></p>}<p>{s.core}</p>
         <p>All three moodboards share this identity. Your pick sets the look of your applications and case study.</p>
         <button className="under" onClick={back}>Review identity</button></div>:
        dialog==="sketch"?<div className="zoomScroll" tabIndex={0}>{sketch(item,focus)}</div>:
@@ -497,18 +500,18 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
          }}>Discard this note</button></div>)}</>:
        dialog==="change"?<><small>{item.title}</small><h1>What should change?</h1>
          <p>Keep your note with this design for later, or apply it to request a revision.</p>
-         <textarea maxLength={2000} value={note} aria-label="Change note" placeholder="Describe one change" onChange={e=>{const text=e.target.value;setDrafts(prev=>{
+         <textarea maxLength={2000} aria-invalid={privateNote} aria-describedby="noteHelp" value={note} aria-label="Change note" placeholder="Describe one change" onChange={e=>{const text=e.target.value;setDrafts(prev=>{
            const next={...prev};
            if(text===(s.notes?.[item.image]??""))delete next[item.image];else next[item.image]=text;
            return next;
          });}}/>
          {s.notes?.[item.image]&&local[item.image]!==undefined&&s.notes[item.image]!==note&&
           <p role="status">Currently saved on this design — {s.notes[item.image]}</p>}
-         <small>{note.length} / 2,000 characters</small>
+         <small id="noteHelp" role="status">{privateNote?"Remove private details, contact information and links before saving.":note.length+" / 2,000 characters"}</small>
         {note.length===2000&&<small role="status">You’ve reached the limit. Check that your full request is here before saving.</small>}
         <div className="dual"><button onClick={clearNote}>Clear note</button>
-         <button className="under" onClick={()=>void act({type:"keep_note",applicationId:item.id,image:item.image,note})} disabled={!note.trim()||busy}>Keep note</button></div>
-         {next("Apply change",()=>void act({type:"request_change",applicationId:item.id,note}),!note.trim()||s.exhausted)}</>:null}
+         <button className="under" onClick={()=>void act({type:"keep_note",applicationId:item.id,image:item.image,note})} disabled={!note.trim()||privateNote||busy}>Keep note</button></div>
+         {next("Apply change",()=>void act({type:"request_change",applicationId:item.id,note}),!note.trim()||privateNote||s.exhausted)}</>:null}
     </dialog>
   </dialog>;
 }

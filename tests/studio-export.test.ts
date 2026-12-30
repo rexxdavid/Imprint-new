@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import {buildStudioExport,checkStudioExport,checkStudioKit,typeSpecimen,type StudioExportInput} from "../src/lib/studio-live/studio-export";
+import {buildStudioExport,checkStudioExport,checkStudioKit,safeStudioKit,typeSpecimen,type StudioExportInput} from "../src/lib/studio-live/studio-export";
 
 async function fixture():Promise<StudioExportInput>{
   const swatch=(color:string)=>sharp({create:{width:288,height:192,channels:3,background:color}}).png().toBuffer();
@@ -27,6 +27,13 @@ test("Studio verifies the actual pages, preserves approved files, and rejects ta
   assert.equal(checkStudioKit(kit.slice(0,-1),pdf,guide,f.svg),false);
   assert.equal(checkStudioKit(kit,pdf,guide,f.svg+" "),false);
   assert.equal(checkStudioKit(kit,pdf,guide,f.svg,f.svg),false);
+  const leaked=Buffer.from(kit);
+  const offset=leaked.indexOf("A selected board");
+  assert.ok(offset>0);
+  leaked.write("u at x dot tests",offset);
+  assert.equal(checkStudioKit(leaked,pdf,guide,f.svg),false);
+  assert.equal(safeStudioKit(leaked,f.svg),false);
+  assert.equal(safeStudioKit(kit,f.svg),true);
   const damaged=Buffer.from(kit);
   damaged[damaged.indexOf("Applications/01 Layout sketch.jpg")]=90;
   assert.equal(checkStudioKit(damaged,pdf,guide,f.svg),false);
@@ -97,5 +104,21 @@ test("Missing approvals, unsafe masters, malformed colours and damaged assets fa
   for(const p of [{applications:f.applications.slice(1)},{fonts:[]},{colours:[{name:"A",role:"B",hex:"bad"}]},
     {svg:'<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>'},{logo:new Uint8Array([0,1,2])}]){
     await assert.rejects(()=>buildStudioExport({...f,...p}));
+  }
+});
+
+test("Studio rejects contacts in any source before rendering the PDF or writing the kit",async()=>{
+  const f=await fixture();
+  for(const svg of [f.svg.replace("<path","<title>kip&#64;demo.invalid</title><path"),
+      f.svg.replace("<path",'<path aria-label="Call +٢٠ ٠٠٠٠٠٠٠٠٠٠"')]){
+    await assert.rejects(()=>buildStudioExport({...f,svg}),/studio_invalid_master/);
+  }
+  for(const text of ["Book with us via kip at demo dot invalid.","Call +٢٠ ٠٠٠٠٠٠٠٠٠٠."]){
+    for(const fields of [{name:text},{story:text},{core:text},{board:{...f.board,title:text}},
+      {applications:f.applications.map((a,i)=>i===2?{...a,purpose:text}:a)},
+      {fonts:[{family:"Newsreader",role:text}]},{colours:[{name:text,role:"Ink",hex:"#123456"}]},
+      {media:[{image:f.board.image,purpose:text}]}]){
+      await assert.rejects(()=>buildStudioExport({...f,...fields}),/unsafe_studio_copy/);
+    }
   }
 });

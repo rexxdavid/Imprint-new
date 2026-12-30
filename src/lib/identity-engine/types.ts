@@ -422,6 +422,7 @@ export interface PrivateReviewEvidence {
 }
 
 export interface SharedIdentityContext extends PrivateReviewEvidence {
+  namingCulture?:string;
   schema: typeof CONTEXT_VERSION;
   context: VersionRef;
   session_id: string;
@@ -585,14 +586,14 @@ export interface IdentityState {
   reconstruction?: ReconstructionResult;
   /** Separate master. May be used only with matching registry and customer approvals. */
   approved_icon?: {svg:string;asset_id:string;version:number};
-  registration?: {repair?:import("./production-recovery").RecoveryReceipt;storyFacts?:import("../studio-live/story").StoryFacts;originalDigest?:string;at:string;by:string;notes:string;research:string;proof:string;paper:string;sourceRevision:string;
-    reviewRevision:number;selectionDigest:string;lettering:string;fontsChecked:boolean;inspected:boolean};
+  registration?: {reviewedBriefDigest?:string;namingCulture?:string;repair?:import("./production-recovery").RecoveryReceipt;storyFacts?:import("../studio-live/story").StoryFacts;originalDigest?:string;at:string;by:string;notes:string;research:string;proof:string;paper:string;sourceRevision:string;
+    reviewRevision:number;selectionDigest:string;lettering:string;fontsChecked:boolean;inspected:boolean;smallSizeProofs?:import("./render-proofs").SmallSizeUse};
   typography?: TypographyEngineContract;
   colour?: ColourArchitectureContract;
   calibration_refs?: VersionRef[];
   handoff?: StudioHandoffContract;
   production_handoff?: Pick<import("./studio-handoff").StudioHandoffV1,
-    "contract_version"|"session_id"|"generated_at"|"identity_system"|"approvals"> & {
+    "contract_version"|"session_id"|"generated_at"|"identity_system"|"approvals"|"namingCulture"> & {
       logo_variants?: Pick<import("./studio-handoff").StudioHandoffLogoVariant,"kind"|"asset_id"|"version"|"sha256">[];
     };
   assets: IdentityAssetRecord[];

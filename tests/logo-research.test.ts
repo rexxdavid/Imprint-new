@@ -2,7 +2,10 @@ import sharp from "sharp";
 import test, {type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import { planLogo, primaryPresentation } from "../src/lib/identity-engine/logo-strategy";
-import { designFromObservations, isLogoTrio, LOGO_RESEARCH_CENTS, researchLogo, researchSymbols, secondaryBrief, StudyError } from "../src/lib/identity-engine/logo-research";
+import { validPublicTerm } from "../src/lib/naming-terms";
+import { suggestNamingField } from "../src/lib/naming-fill";
+import { offerTopic } from "../src/lib/identity-engine/logo-market";
+import { logoPublicTopic, designFromObservations, isLogoTrio, LOGO_RESEARCH_CENTS, researchLogo, researchSymbols, secondaryBrief, StudyError } from "../src/lib/identity-engine/logo-research";
 import type { LogoBrief, SymbolInput } from "../src/lib/identity-engine/logo-contract";
 
 const brief:LogoBrief={name:"Àmì",business:"Specialty coffee",audience:"Local commuters",
@@ -673,4 +676,18 @@ test("requested constructions and feelings reach the visual planner only after p
   assert.deepEqual(data.plan.requestedSlots.map((s:{form:string})=>s.form),["emblem","pictorial"]);
   assert.match(data.plan.feeling,/Required.*Playful, Curious/);
   assert.match(planned.messages[0].content,/Choose the remaining concepts/);
+});
+
+test("the phone-repair category survives naming, search and logo research while actual contacts stay private",()=>{
+  const category="Phone repairs",topic=category+" Cape Town";
+  const source={fields:["offer"],include:[0],evidence:[category]};
+  assert.equal(suggestNamingField("subcategory",source),category);
+  assert.equal(validPublicTerm("subcategory",category),true);
+  assert.equal(logoPublicTopic(topic),topic);
+  assert.equal(offerTopic("Fixrelay","Phone repairs at commuter stations."),"phone repairs");
+  for(const term of ["Phone repairs kip at demo dot invalid","Phone repairs ٠١٢٣٤٥٦٧٨٩","Phone repairs ९८७६५४३२१०","Phone repairs phone 555 1234"]){
+    assert.equal(validPublicTerm("subcategory",term),false);
+    assert.equal(offerTopic("Fixrelay",term),"");
+    assert.throws(()=>logoPublicTopic(term),/logo_public_topic_invalid/);
+  }
 });

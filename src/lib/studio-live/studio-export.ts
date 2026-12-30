@@ -3,10 +3,12 @@
 import {createHash} from "node:crypto";
 import {access} from "node:fs/promises";
 import {join} from "node:path";
+import {validCulture} from "../naming-culture";
 import {lookupCatalogueFont} from "../identity-engine/font-catalogue";
 import type {MobileSpread} from "./contract";
 import sharp, { type OverlayOptions } from "sharp";
 import { caseZip } from "../identity-engine/logo-case-zip";
+import { privateStudioCopy } from "./publication";
 import { assertStudioMaster } from "./master";
 import specimens from "./type-specimens.json";
 
@@ -16,6 +18,7 @@ export type StudioExportInput = {
   name: string;
   story: string;
   core: string;
+  namingCulture?:string;
   logo: Bytes;
   svg: string;
   mark?:string;
@@ -111,7 +114,9 @@ function light(hex:string){
 // Only accept the stored-entry ZIP32 format emitted by caseZip. Cross-check
 // entry names and offsets against the central directory and the approved files.
 // The worker also checks the complete archive digest before entering this parser.
-export function checkStudioKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark?:string):boolean{
+// Read zero-copy slices from the stored, uncompressed export. Both initial
+// verification and downloads of old kits check the actual JSON and SVGs.
+function readStudioKit(kit:Bytes,svg:string,mark?:string){
   try{
     const zip=buffer(kit),tail=zip.length-22;
     if(tail<0||zip.readUInt32LE(tail)!==0x06054b50)return false;
@@ -130,17 +135,25 @@ export function checkStudioKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark?:
       files.set(name,zip.subarray(offset,end));
       pos=end;central+=46+length;
     }
-    if(pos!==start||central!==tail||!files.get("Case study.pdf")?.equals(buffer(pdf))||
-      !files.get("Brand guide.pdf")?.equals(buffer(guide))||files.get("Identity/Logo.svg")?.toString()!==svg||
+    if(pos!==start||central!==tail||files.get("Identity/Logo.svg")?.toString()!==svg||
       files.get("Identity/Mark.svg")?.toString()!==mark)return false;
     const manifest=JSON.parse(files.get("Identity/Identity.json")!.toString());
-    return Array.isArray(manifest.applications)&&manifest.applications.length===3&&
+    const valid=!privateStudioCopy(manifest)&&Array.isArray(manifest.applications)&&manifest.applications.length===3&&
       manifest.applications.every((a:{inUse:string;layoutSketch:string},i:number)=>{
         const path="Applications/"+number(i+1);
         return [path+".png",path+".jpg"].includes(a.inUse)&&files.has(a.inUse)&&
           a.layoutSketch===path+" Layout sketch.jpg"&&files.has(a.layoutSketch);
       });
+    return valid?files:false;
   }catch{return false;}
+}
+export function safeStudioKit(kit:Bytes,svg:string,mark?:string):boolean{
+  return !!readStudioKit(kit,svg,mark);
+}
+export function checkStudioKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark?:string):boolean{
+  const files=readStudioKit(kit,svg,mark);
+  return !!files&&!!files.get("Case study.pdf")?.equals(buffer(pdf))&&
+    !!files.get("Brand guide.pdf")?.equals(buffer(guide));
 }
 const on=(c:string)=>light(c)>.179?"#000000":"#ffffff";
 
@@ -279,6 +292,7 @@ async function checked(pages:Bytes[]){
 }
 
 export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:Bytes;guide:Bytes;kit:Bytes;pages:Bytes[];spreads:MobileSpread[]}> {
+  if(input.namingCulture!==undefined&&!validCulture(input.namingCulture))throw Error("unsafe_studio_request");
   const {name,story,core,logo,svg,colours,fonts,board,applications,media}=input;
   const valid=(v:string,n:number)=>typeof v==="string"&&!!compact(v)&&v.length<=n;
   check(valid(name,150)&&valid(story,5000)&&valid(core,1400)&&valid(board.title,100)&&valid(board.story,500));
@@ -286,6 +300,9 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
   check(media.every(a=>valid(a.purpose,500))&&colours.length&&fonts.length);
   check(colours.every(c=>/^#[\da-f]{6}$/i.test(c.hex)&&valid(c.name,150)&&valid(c.role,150)));
   check(fonts.every(f=>valid(f.family,150)&&valid(f.role,150)));
+  // Recheck the complete input, including generated captions and optional
+  // visuals, before rendering or packaging any part of a delivery.
+  check(!privateStudioCopy([name,story,core,input.namingCulture,colours,fonts,board,applications,media]),"unsafe_studio_copy");
   // Only archive the worker's static vector proof. Do not parse it as a scene
   // or embed it in the markup passed to the text renderer.
   assertStudioMaster(svg);
@@ -444,7 +461,7 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
   const pdf=await checked(pages);
   const guide=await checked(guidePages);
   files.push({name:"Case study.pdf",data:pdf},{name:"Brand guide.pdf",data:guide},
-    {name:"Identity/Identity.json",data:JSON.stringify({name,story,core,colours,fonts,
+    {name:"Identity/Identity.json",data:JSON.stringify({name,story,core,colours,fonts,...(input.namingCulture?{namingCulture:input.namingCulture}:{}),
       direction:{title:board.title,story:board.story},
       applications:views,
       layoutNote:"Each layout sketch is a concept preview for reference. Confirm dimensions with your supplier before printing.",

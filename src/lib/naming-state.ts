@@ -1,4 +1,6 @@
 import {restrictedUse,privateNamingNote,namingPrivacyConflicts,withholdStrategy} from "./ava-publication";
+import {languageSpan} from "./ava-examples";
+import {validCulture} from "./naming-culture";
 import {randomUUID} from "node:crypto";
 import type {AvaMemory} from "./ava-supervisor";
 import {canConfirmExistingName} from "./naming-access";
@@ -71,7 +73,23 @@ export function namingInputs(m:AvaMemory) {
   const refined=refinedBrief(m);
   const withheld=new Set(m.turns.filter(t=>restrictedUse(t.answer)).map(t=>t.id));
   const checks=(m.spellings??[]).filter(check=>!withheld.has(check.turn));
-  const language=checks.find(s=>s.kind==="language"&&s.value)?.value??"";
+  const languageReview=checks.find(s=>s.kind==="language");
+  // Propose an explicit written naming request for the owner to review. A
+  // later skip, ambiguous change or privacy request cancels the suggestion.
+  const topics=m.turns.filter(t=>["roots","style","ideas","naming"].includes(t.focus));
+  const written=topics.flatMap(t=>t.mode!=="write"||t.reviewRequired||withheld.has(t.id)?[]:
+    t.answer.split(/[.!?;。！？]/u).flatMap(part=>{
+      if(!/\b(?:name|word|language)\b/i.test(part))return [];
+      const value=languageSpan(part);
+      return validCulture(value)?[{value,turn:t.id}]:[];
+    }));
+  const last=written.at(-1);
+  const candidate=last && new Set(written.map(v=>v.value)).size===1 &&
+    !topics.some(t=>t.id>=last.turn&&(t.reviewRequired||withheld.has(t.id)||
+      /\b(?:skip|no|not|avoid|instead|rather|without|decline|prefer not|any language|changed my mind|no preference)\b/i.test(t.answer))) &&
+    !m.coverage.some(x=>["roots","style","naming"].includes(x.field)&&["contradiction","declined","not_applicable"].includes(x.status)) ?
+    last.value:"";
+  const language=languageReview ? languageReview.value??"" : candidate;
   const evidence:string[]=[],fields:string[]=[],refs:Choices["include"]=[];
   const labels:Record<string,string>={brand:"Business",offer:"Offer"};
   const all=refined?.sections.flatMap(s=>s.sources)??[];
@@ -153,7 +171,7 @@ function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemor
   requireNaming(list(a.include,input.evidence.length)&&a.include.length,"brief_required");
   requireNaming(p&&typeof p==="object"&&p.target!=="unsure"&&typeof p.notes==="string"&&p.notes.length<=220);
   requireNaming(Object.keys(p).every(k=>["target","freedom","styles","notes"].includes(k)));
-  requireNaming(a.mode==="open"?a.language==="":typeof a.language==="string"&&/^\p{L}[\p{L}\p{M} ’'-]{1,47}$/u.test(a.language),"invalid_language");
+  requireNaming(a.mode==="open"?a.language==="":validCulture(a.language),"invalid_language");
   const scope=a.scope;
   validateScope(scope);
   const evidence=input.evidence.filter((_,i)=>a.include.includes(i));

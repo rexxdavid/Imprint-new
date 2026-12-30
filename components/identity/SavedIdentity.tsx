@@ -116,6 +116,10 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
         </div>
         <div className={ui.controls}>
           <h1 tabIndex={-1} ref={heading}>{panel==="review"&&name?"Review "+name:labels[panel]}</h1>
+          {image&&(panel==="logos"||panel==="review")&&logo?.small_size_use==="icon_required"&&
+            <p className={ui.description} data-testid="icon-needed">The full logo loses detail at small sizes. Use a separate approved icon at 16 and 32 px.</p>}
+          {image&&panel==="logos"&&logo?.small_size_use==="review_icon"&&
+            <p className={ui.description} data-testid="icon-review">Check the separate mark at 16 and 32 px before using it as a site icon.</p>}
           {panel==="review"?<>
             <p className={ui.description}>{fromStudy&&!image?"There’s no registered artwork to review yet. Your study is still saved in this browser.":
               fromStudy?"This is the version saved to your project. Check it against the study you chose on this device.":locked?"Your approved logo, type and colours stay together as you move into Core elements.":

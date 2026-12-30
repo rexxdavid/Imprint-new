@@ -1,5 +1,5 @@
 import { privateAvaText } from "./ava-privacy";
-import {launchExcerpt,reviewLaunch,vagueAnswer} from "./ava-current";
+import {launchCorrection,launchExcerpt,reviewLaunch,vagueAnswer} from "./ava-current";
 import {restrictedUse} from "./ava-publication";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { materialEvidence, type AvaDisposition, type AvaMaterials } from "./ava-materials";
@@ -224,7 +224,7 @@ const instructions = (compact: boolean) => [
   "Ask one simple question inspired by what the founder shared. Use words a first-time business owner would use with a friend. Ask directly about a real choice. For competition ask what the customer would buy if this were unavailable. For customer needs ask what they find difficult. For prices ask whether it feels like an everyday purchase or a treat. Avoid idioms and abstract comparisons. Explore the business and its origins, customers, alternatives, what makes it different, buying experience, markets and growth, values, personality, desired feelings and naming needs. Never press for private history. Only explore naming preferences when a new name is in scope. The app adds a short conversational example after the question. Supply only the question itself. Never absorb a question or illustrative example into the client’s facts or proposals.",
   "Keep vague evidence partial. Resolve a real contradiction with one neutral question. After an explicit retraction mark that SAME field corrected. Never carry retracted evidence into strategy. Absence of a sales outlet does not identify the buying route. Mark channels partial if only an exclusion is known. Accept a rough price tier without pressing for a number. For a combined buying question, quote the price and buying channel separately. If just one is given, update only that field.",
   "clarification: leave empty while new areas remain. When only an essential gap remains, offer a single concrete question about an earlier unclear offer, buyer, need or reason to choose. An imperfect answer is fine. Never rephrase in a loop or press after a refusal.",
-  "Use launch for the starting or current market and reach for later expansion. Quote only the relevant place and its context. A future destination excluded from current service does not establish the starting market. Correct the withdrawn location, keep the future goal in reach and ask where the business operates now if that remains unclear. When an answer gives the current base and a later goal, cite each separately.",
+  "Use launch for the starting or current market and reach for later expansion. Quote the latest positive place or online-only clause exactly, including accents. On correction mark launch corrected and quote the replacement alone. A hometown, supplier or childhood story is not evidence of launch. Never infer culture from geography. A future destination excluded from current service does not establish the starting market. Correct the withdrawn location, keep the future goal in reach and ask where the business operates now if that remains unclear. When an answer gives the current base and a later goal, cite each separately.",
   "questions: while discovery is still needed, " + (compact ? "supply just ONE short natural question, with at most one backup. Never list all open topics" : "supply THREE different independently usable alternatives") + " or as many open topics as remain. Only one will be spoken. First target the most urgent gap. Choose from still-missing importantBeforeAnswer fields, especially after corrections. A field you just marked confirmed, corrected, planned, unknown or declined cannot be asked again. Use each alternative's actual topic for its field key. Ask ONE short question, usually 6–12 words, at most 16 words, ending in ?. Connect it to a detail they shared. An occasional warm acknowledgment is fine when earned. Avoid repeated praise or filler. Sound interested, never formal. For example: What made you start with a serum? Who would you love to see using it? What would make them come back for more? Use the person’s own details, never import these examples. Avoid marketing terms and phrases like target market, differentiator, proposition, brand identity, product range or compromise on. A specific customer moment can reveal the buyer, need and difference together. Do not stack questions. Show you listened through the question itself. Leave unverified spellings of spoken brand and place names out of questions and proposals. Quote a shorter, exact description when the name is uncertain. Never silently repair a name. Clarify a real contradiction first. Otherwise put the most natural next question first, mixing new discovery with earlier gaps. One gentle follow-up at most per detail. Never introduce unsupported names, places or figures. Never pursue answered, declined or unknown areas. Avoid contact details, medical history, religion, finances and family history.",
   "If nearEnd is true, prioritise the most valuable remaining gap. inExtension means at most two extra minutes, only for important actionable gaps. Ask just one productive question or close. If finish is true, close with no further question. Never imply approval.",
   "strategy: " + (compact ? "When a first pass is complete or nearly complete, include a grounded closing direction if possible. Otherwise while important gaps remain and you have a useful question, return the literal array \"strategy\":[] and no proposals." :
@@ -560,8 +560,15 @@ function mergeEvidence(memory: AvaMemory, turn: AvaTurn, updates: Update[], revi
   const location=incoming.get("launch");
   if (location && ["confirmed","planned","corrected","partial","founder_note"].includes(location.status)) {
     const quote=launchExcerpt(turn.answer,location.quote);
-    if (!quote)incoming.delete("launch");
-    else if (quote!==location.quote)incoming.set("launch",{...location,quote});
+    const correction=launchCorrection(location.quote) || (turn.focus==="launch" && launchCorrection(turn.answer));
+    if (quote) {
+      incoming.set("launch",{...location,quote,status:correction?"corrected":location.status});
+    } else if(!excludesLaunch(location,turn.answer)) {
+      // A retraction without a safe replacement must not leave the old
+      // city in force. The transcript remains available for clarification.
+      if (location.status==="corrected" || correction)incoming.set("launch",{...location,status:"unknown"});
+      else incoming.delete("launch");
+    }
   }
   // A duplicated excerpt cannot independently establish both buying facts.
   const price=incoming.get("price"), channels=incoming.get("channels");
@@ -603,6 +610,8 @@ function mergeEvidence(memory: AvaMemory, turn: AvaTurn, updates: Update[], revi
       // from this turn is eligible as a citation.
       return item.status === "declined" || item.status === "unknown" ? {...old,status:item.status,evidence:[]} : old;
     }
+    if (item.field==="launch" && item.status==="unknown" && location?.status!=="unknown")
+      return {...old,status:"missing",evidence:[]};
     const excluded = excludesLaunch(item, turn.answer);
     let status: Claim = excluded ? "partial" : conservativeStatus(item, turn.answer);
     // Correction provenance and the replacement's certainty are different.

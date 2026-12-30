@@ -18,7 +18,7 @@ export const logoFeelings=["Playful","Friendly","Bold","Calm","Elegant","Warm","
 type Kind=typeof logoKinds[number][0];
 type Feeling=typeof logoFeelings[number];
 export type LogoIntent={kinds:Kind[];feelings:Feeling[];essential:boolean};
-export type ClientBrief=LogoBrief & {logoIntent?:LogoIntent};
+export type ClientBrief=LogoBrief & {logoIntent?:LogoIntent;namingCulture?:string};
 
 export function selectableKinds(b:LogoBrief){
   const {available}=planLogo(b,[]);

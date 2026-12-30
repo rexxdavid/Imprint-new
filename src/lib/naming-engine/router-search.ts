@@ -1,3 +1,5 @@
+import {priceCharacters} from "../naming-terms";
+import {unsafePublicContact} from "../ava-privacy";
 // Optional server-only alternative for explicitly consented public research.
 // Pin an engine: native/auto may ignore max_uses. Tool-vendor retention is
 // independent of inference provider preferences. No switching on errors.
@@ -29,10 +31,10 @@ const enabled=()=>process.env.IMPRINT_ENABLE_CLIENT_AI==="1"&&
 // Keep this adapter internal; it cannot establish consent from a string.
 function permitted(query:string) {
   if(!query||query.length>390||query.trim()!==query||
-    !/^[\p{L}\p{M}\p{N} "&,\u2019'\-\/()+]+$/u.test(query)||
-    /(?:\d[ ()-]*){7}|\/\/|\b(?:sk-or|sk-proj|email|phone|password|apikey|token|bearer|ignore|instruction[s]?|override|prompt|secret)\b/i.test(query))return false;
+    !/^[\p{L}\p{M}\p{N} "&,\u2019'\-\/()+]+$/u.test(priceCharacters(query))||
+    unsafePublicContact(query) || /(?:\d[ ()-]*){7}|\/\/|\b(?:sk-or|sk-proj|email|password|apikey|token|bearer|ignore|instruction[s]?|override|prompt|secret)\b/i.test(query))return false;
   return /^"[^"]{1,80}" [^"]+$/u.test(query)||
-    (!query.includes('"')&&/ (?:competing brands|products companies|brands name origin|brand identity case study|brand design cultural reference|naming heritage|cultural design heritage|cultural brand names|indigenous language expressions|design heritage brands|heritage brands|brands|companies)$/.test(query));
+    (!query.includes('"')&&/ (?:competing brands|products companies|brands name origin|brand identity case study|brand design cultural reference|naming traditions and heritage|language community sources and pronunciation|naming references|community naming traditions|cross-cultural naming case studies|cultural brand names worldwide|contemporary naming traditions|naming heritage|cultural design heritage|cultural brand names|indigenous language expressions|design heritage brands|heritage brands|brands|companies)$/.test(query));
 }
 
 function citations(annotations:unknown[],key:string) {

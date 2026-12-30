@@ -44,3 +44,11 @@ export function privateAvaText(value:string):boolean {
   const spoken=contact.replace(/\bat\s+(?:(?:the|a|this|that)\s+dot\s+(?:on|above|below|where|next|beside)|polka\s+dot\s+(?:patterns?|prints?|dresses))\b/gi," ");
   return spokenAddress.test(spoken) || token.test(text) || configuredSecret.test(text) || credential.test(text) || phone(text);
 }
+
+// A category can legitimately describe phone repairs. Keep blocking stray
+// contact cues and check the entire term, including digits after a safe noun.
+export function unsafePublicContact(value:string):boolean {
+  return privateAvaText(value) ||
+    /\bphone\b(?![ -]+(?:(?:screen|battery)[ -]+)?(?:repairs?|replacement[s]?|accessories|cases?|chargers?|recycling|refurbishment)\b)/i.test(value) ||
+    /(?:\p{Nd}[\s().+-]*){7}/u.test(value);
+}

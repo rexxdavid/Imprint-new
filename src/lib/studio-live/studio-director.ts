@@ -1,6 +1,8 @@
 // Server worker only. No defaults, environment reads, hidden retries or client-supplied references.
 // The caller authorizes the current project revision, reserves the full operation
 // (including up to two searches) durably, and records each immutable asset it saves.
+import {privateStudioText,privateStudioCopy,privateStudioBrief} from "./publication";
+import {unsafePublicContact} from "../ava-privacy";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import {checkArtworkPalette,inspectProof,revisedDescription} from "./proof-inspection";
@@ -164,6 +166,7 @@ function treatment(v: unknown, applications=false):Treatment {
     check(object(m) && string(m.medium,80) && string(m.purpose,500), "invalid_media");
     return {medium:m.medium,purpose:m.purpose};
   });
+  check(!privateStudioCopy([concepts,media]),"unsafe_studio_request");
   return {concepts,media};
 }
 
@@ -194,7 +197,7 @@ export function approvedStory(brief:string,candidate:string){
   let source:unknown;
   try{source=JSON.parse(brief);}catch{source=brief;}
   const entries=object(source)?[source.narrative,source.founder,source.positioning,source.offer]:[source];
-  const safe=(s:unknown):s is string=>string(s,1000)&&
+  const safe=(s:unknown):s is string=>string(s,1000)&&!privateStudioText(s)&&
     !/https?:|www\.|@|[<>]|(?:\d[ ().+-]*){7}|\b(?:private|confidential|password|api key|bearer|token|secret)\b/i.test(s);
   const passages=entries.filter(safe).map(paragraphs);
   const audience=object(source)&&safe(source.audience)?paragraphs(source.audience):"";
@@ -221,6 +224,8 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
       [b.lock.identityDigest,b.lock.coreDigest].every(d=>/^[a-f0-9]{64}$/.test(d)) &&
       validAsset(b.logo) && (b.references?.length??0)<=3 &&
       (b.references??[]).every(validAsset), "invalid_studio_brief");
+    check(!unsafePublicContact(b.publicTopic)&&!privateStudioCopy([b.name,b.core,b.publicTopic])&&
+      !privateStudioBrief(b.story)&&!privateStudioBrief(b.identity),"unsafe_studio_request");
     return {name:b.name,story:b.story,identity:b.identity,core:b.core};
   }
 
@@ -325,6 +330,7 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
     const {name,identity,core}=guard(b);
     const prompt=[experience,
       "The first image is the approved master logo. Preserve exact spelling, shape, colour, spacing and proportions. Respect supporting references.",
+      "Respect the owner’s chosen namingCulture when present in identity. It indicates a preference only. Preserve the approved spelling and artwork. Avoid clichés and unverified symbols.",
       "Generate all typography and identity elements within the finished image. Match perspective, print texture, shadows, lighting, folds and occlusion. No pasted overlays or blank spaces for later branding.",
       instructions,JSON.stringify({name,identity,core,decision})].join("\n");
     check(prompt.length<16000, "studio_prompt_length");
@@ -397,6 +403,7 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
       const current=s.applications?.find(a=>a.id===id);
       const change=s.changes.find(c=>c.applicationId===id);
       check(current && change,"studio_revision_unrequested");
+      check(!privateStudioText(change.note),"unsafe_studio_request");
       const refs=[...await references(b),await png(await read(selected.asset)),await png(await read(current.asset))];
       const description=revisedDescription(current,change.note);
       const asset=await render(b,refs,"revise:"+id,

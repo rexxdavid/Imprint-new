@@ -1,7 +1,9 @@
 "use client";
+import {unsafePublicContact} from "../../src/lib/ava-privacy";
 
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { NamingAction, NamingMode, NamingPreferences, NamingRound, NamingScope, NamingView } from "../../src/lib/naming-types";
+import {culturalLang} from "../../src/lib/naming-culture";
 import {publicTerm, validBuyer, validPublicTerm} from "../../src/lib/naming-terms";
 import { fillMissingNamingFields, suggestNamingField, type FillField, type NamingFillSource } from "../../src/lib/naming-fill";
 import {privateNamingNote,namingPrivacyConflicts,withholdStrategy} from "../../src/lib/ava-publication";
@@ -175,7 +177,7 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
               <button type="button" className={s.inspect} id={"naming-idea-"+i} data-testid={"naming-idea-"+i}
                 aria-pressed={i===focus} onClick={()=>inspect(i)}>
                 <span className={s.number}>{number(i)}</span>
-                <span><bdi>{d.name}</bdi>{r.ratings[i]!==undefined&&<small> {r.ratings[i]}/10</small>}</span><Icon d={right}/>
+                <span><bdi lang={r.mode==="cultural"?culturalLang(r.language):undefined}>{d.name}</bdi>{r.ratings[i]!==undefined&&<small> {r.ratings[i]}/10</small>}</span><Icon d={right}/>
               </button>
               {!locked&&<button type="button" className={s.bookmark+" "+s.book} data-testid={"naming-save-"+i} disabled={busy}
                 aria-pressed={saved} aria-label={(saved?"Unsave ":"Save ")+d.name} onClick={()=>save(i)}><Icon d={book}/></button>}
@@ -184,7 +186,7 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
         </div>
       </div>
       {idea&&<div className={s.sampleSide} aria-live="polite">
-        <div className={s.under}><strong>{idea.name}</strong><span>{idea.say}</span></div>
+        <div className={s.under}><strong><bdi lang={r.mode==="cultural"?culturalLang(r.language):undefined}>{idea.name}</bdi></strong><span>{idea.say}</span></div>
         <h2>{idea.idea||idea.meaning}</h2>
         <p>{idea.story}</p>
         <button type="button" onClick={()=>open(focus)}>Read the full story <Icon d={right}/></button>
@@ -197,7 +199,7 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
         <Icon d={onlySaved?left:book}/>{onlySaved?"All names":"Saved ("+r.saved.length+")"}
       </button>
       {idea&&<button type="button" className={s.primary+" "+s.pill+" "+s.desktopChoose} disabled={!locked&&busy}
-        onClick={()=>locked?open(focus):onChoose(focus)}>{locked?"Read story":"Choose "+idea.name} <Icon d={right}/></button>}
+        onClick={()=>locked?open(focus):onChoose(focus)}>{locked?"Read story":<>Choose <bdi lang={r.mode==="cultural"?culturalLang(r.language):undefined}>{idea.name}</bdi></>} <Icon d={right}/></button>}
     </div>
   </div>;
   return <div data-testid="naming-review">
@@ -206,11 +208,11 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
       <div>
         <button type="button" onClick={returnToList}><Icon d={left}/> {onlySaved?"Back to shortlist":"All names"}</button>
         <div className={s.eyekey}>{r.ideas[viewing].say}</div>
-        <h1 ref={heading} tabIndex={-1}>{r.ideas[viewing].name}</h1>
+        <h1 ref={heading} tabIndex={-1}><bdi lang={r.mode==="cultural"?culturalLang(r.language):undefined}>{r.ideas[viewing].name}</bdi></h1>
         <h2>{r.ideas[viewing].idea||r.ideas[viewing].meaning}</h2>
         <p>{r.ideas[viewing].story}</p>
         {!locked&&<button type="button" className={s.pill+" "+s.primary} disabled={busy} onClick={()=>onChoose(viewing)}>
-          Choose {r.ideas[viewing].name}<Icon d={right}/>
+          Choose <bdi lang={r.mode==="cultural"?culturalLang(r.language):undefined}>{r.ideas[viewing].name}</bdi><Icon d={right}/>
         </button>}
       </div>
     </div>}
@@ -254,7 +256,7 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
               <button className={s.reveal} aria-expanded={open} aria-controls={"naming-detail-"+i}
                 onClick={()=>setExpanded(open?expanded.filter(n=>n!==i):[...expanded,i])}>
                 {readOnly&&<span className={s.num}>{number(i)}</span>}
-                <span className={s.title}><span className={s.word}>{d.name}</span>
+                <span className={s.title}><span className={s.word}><bdi lang={r.mode==="cultural"?culturalLang(r.language):undefined}>{d.name}</bdi></span>
                   <span>{r.ratings[i]!==undefined&&<span className={s.tag}>{r.ratings[i]}/10</span>}
                     {locked&&saved&&<span className={s.tag}>Saved</span>}
                     {readOnly&&r.rejected?.includes(i)&&<span className={s.tag}>Passed on</span>}</span></span>
@@ -376,7 +378,7 @@ const extraFields=[
 const clean=(value:string)=>value.trim().normalize("NFC");
 const keyword=(s:string)=>safeText(s)&&/^[\p{L}\p{M}\p{N} &’',-]+$/u.test(s)&&/\p{L}/u.test(s)&&
   !/^(?:unknown|tbd|not sure|any|not applicable|unsure|none|any language|no preference)$/i.test(s)&&
-  !/\b(?:sk-or|email|phone|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/i.test(s);
+  !unsafePublicContact(s) && !/\b(?:sk-or|email|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/i.test(s);
 
 const loop="M4 11a8 8 0 1 1 2 7M4 4v7h7";
 const check="M9 5H5v16h14V5h-4M9 3h6v4H9zM8 14l3 3 5-6";
@@ -478,6 +480,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
   const complete=hasBusiness&&!view.conflicts.length&&linked&&safeNotes&&validAvoid&&validLang&&!invalidTerm&&
     !missing;
   const fillSource=(next=include):NamingFillSource=>({evidence:view.evidence,fields:view.fields,include:next,proposals:view.fill?.proposals});
+  const savedLaunch=suggestNamingField("market",fillSource());
   const fillable:FillField[]=[...terms.map(([key])=>key),...details.map(([key])=>key),"avoid","notes"];
   const applyFill=(fields:FillField[])=>{
     if(more||busy)return;
@@ -644,9 +647,13 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
           {key==="price"&&<label className={s.tick}><input type="checkbox" data-testid="naming-price-unset"
             checked={unset} disabled={busy||more} onChange={e=>toggleUnset(e.target.checked)}/>
             Price not set. Leave pricing out of research and design.</label>}
-          {key==="price"&&!unset&&<small>Enter a price and unit, such as ₦3,000 per box, or a price range.</small>}
+          {key==="market"&&!!clean(scope.market)&&savedLaunch&&clean(scope.market).toLowerCase()!==savedLaunch.toLowerCase()&&
+            <small role="status">Your search market differs from your launch location, <bdi>{savedLaunch}</bdi>. Editing this search leaves your launch answer unchanged.</small>}
+          {key==="price"&&!unset&&<small>Include a currency or price range. You can use ₹350, €12,50 or AED 45.5.</small>}
+          {key==="price"&&!unset&&validPublicTerm("price",scope.price)&&publicTerm("price",scope.price)!==scope.price&&
+            <small role="status">Search price · <bdi>{publicTerm("price",scope.price)}</bdi></small>}
           {!!clean(scope[key])&&!validPublicTerm(key,scope[key])&&<small role="alert">{key==="price"?
-            "Use a price or range, or select Price not set. Leave private notes out.":
+            "Use a price with a currency code such as USD or JPY, a range, or select Price not set. Leave private notes out.":
             "Use a complete phrase of up to "+max+" characters without links or private details."}</small>}
           {key==="job"&&!clean(scope.job)&&!!fillNote&&<small role="status">Summarise the customer’s problem in up to 90 characters. Ava keeps your full answer in the interview.</small>}
         </div>)}
@@ -960,8 +967,8 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
             <div className={s.seal}><NamePlate round={winner} index={pick.index}/></div>
             <div className={s.verdict}>
               <div className={s.success}><span><Icon d={tick}/></span> Congratulations!</div>
-              <h1 tabIndex={-1} lang={winner.mode==="cultural"?"yo":undefined} dir="auto"
-                style={{"--name-scale":Math.min(19,155/Math.min(14,Math.max(1,nameLength)))+"cqi"} as CSSProperties}>{finalist.name} it is.</h1>
+              <h1 tabIndex={-1} dir="auto"
+                style={{"--name-scale":Math.min(19,155/Math.min(14,Math.max(1,nameLength)))+"cqi"} as CSSProperties}><bdi lang={winner.mode==="cultural"?culturalLang(winner.language):undefined}>{finalist.name}</bdi> it is.</h1>
               {finalist.say&&finalist.say.trim()!==finalist.name.trim()&&<div className={s.pronunciation}>
                 <span>Pronounced</span> <bdi>{finalist.say}</bdi>
               </div>}
@@ -1043,7 +1050,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
     </div>}
     <dialog ref={dialog} className={s.dialog} aria-labelledby="naming-confirm-title" onClose={()=>setPending(null)}>
       {chosen&&<>
-        <h2 id="naming-confirm-title">Choose {chosen.name}?</h2>
+        <h2 id="naming-confirm-title">Choose <bdi lang={active?.mode==="cultural"?culturalLang(active.language):undefined}>{chosen.name}</bdi>?</h2>
         <p>{quote(chosen.quote)}</p>
         <dl className={s.summary}><div><dt>How to say it</dt><dd>{chosen.say}</dd></div>
           <div><dt>The idea</dt><dd>{chosen.idea||chosen.meaning}</dd></div>

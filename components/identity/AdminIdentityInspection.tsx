@@ -55,7 +55,7 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
         stale_revision:"The identity changed. Reload this page before reviewing again.",
         brief_changed:"The project brief changed. Ask for a fresh submission.",
         check_logo_spelling:"Check every letter, including capitals and accents, against the approved name.",
-        artwork_path_node_hygiene:"This artwork needs simpler paths before production. The limit is 400 path commands per master.",
+        artwork_path_node_hygiene:"This artwork needs simpler paths before production. The limit depends on the approved lettering. Standalone marks allow 400 path commands.",
         logo_palette_mismatch:"The logo and paper must be a readable pair from the submitted palette.",
         unsupported_font_weight:"Check the requested weights against the font catalogue.",
         gate_4_font_licence_recorded:"Record a licence for each commercial family before registering this identity."

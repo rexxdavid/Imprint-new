@@ -58,11 +58,11 @@ function cleaner(proof:RenderProofSuite,first:RenderProofSuite){
 // Try at most five uniform margins in ascending order. A valid original is
 // always preferred, including valid proofs with non-blocking warnings.
 const marginSteps=[1/128,1/64,1/32,1/24,1/16];
-function inspect(asset:Asset,original:string,paper:string,locked:boolean):
+function inspect(asset:Asset,original:string,paper:string,locked:boolean,approvedName?:string):
   {svg:string;change?:Change}|{blocker:Blocker} {
   const blocked=(code:string,reasons:string[])=>({blocker:{asset,code,reasons,protected:locked}});
   let svg=original,removedClosures=0,checks=0;
-  let hygiene=validateProductionSvg(svg);
+  let hygiene=validateProductionSvg(svg,approvedName);
   if(hygiene.status==="fail"){
     const failures=hygiene.checks.filter(c=>!c.passed).map(c=>c.id);
     if(locked||!failures.includes("path_node_hygiene")||
@@ -71,14 +71,14 @@ function inspect(asset:Asset,original:string,paper:string,locked:boolean):
     const compact=removeEmptyClosures(svg);
     if(!compact.removed)return blocked("artwork_"+failures[0],failures);
     svg=compact.svg;removedClosures=compact.removed;
-    hygiene=validateProductionSvg(svg);
+    hygiene=validateProductionSvg(svg,approvedName);
     if(hygiene.status!=="pass")return blocked("artwork_"+failures[0],failures);
   }
   function accepted(result:string,addedMargin:number,vertical=addedMargin){
     return {svg:result,change:{asset,before:sha256Hex(original),after:sha256Hex(result),addedMargin,
       ...(vertical!==addedMargin?{addedVerticalMargin:vertical}:{}),removedClosures,checks}};
   }
-  const suite=evaluateRenderProofs(svg,paper);
+  const suite=evaluateRenderProofs(svg,paper,"strict",approvedName);
   checks++;
   if(renderProofsPass(suite))return svg===original?{svg}:accepted(svg,0);
   const reasons=suite.defects.filter(d=>d.severity==="blocking").map(d=>d.id);
@@ -90,7 +90,7 @@ function inspect(asset:Asset,original:string,paper:string,locked:boolean):
       const candidate=addMargin(svg,box.width,box.height,margin);
       if(candidate===svg)break;
       checks++;
-      const first=evaluateRenderProofs(candidate,paper);
+      const first=evaluateRenderProofs(candidate,paper,"strict",approvedName);
       if(!renderProofsPass(first))continue;
       // Keep the original receipt if the first acceptable border wins. Only
       // a newly repaired wide proof with warnings needs the two extra checks.
@@ -105,7 +105,7 @@ function inspect(asset:Asset,original:string,paper:string,locked:boolean):
           if((x===margin&&y===margin)||box.width+2*x>4096||box.height+2*y>4096)continue;
           const alternative=addMargin(svg,box.width,box.height,x,y);
           checks++;
-          if(cleaner(evaluateRenderProofs(alternative,paper),first))return accepted(alternative,x,y);
+          if(cleaner(evaluateRenderProofs(alternative,paper,"strict",approvedName),first))return accepted(alternative,x,y);
         }
       }
       return fallback;
@@ -127,7 +127,7 @@ function inspect(asset:Asset,original:string,paper:string,locked:boolean):
         const candidate=addMargin(svg,box.width,box.height,x,y);
         if(candidate===svg)break;
         checks++;
-        const proof=evaluateRenderProofs(candidate,paper);
+        const proof=evaluateRenderProofs(candidate,paper,"strict",approvedName);
         if(proof.status==="pass")return accepted(candidate,x,y);
         if(renderProofsPass(proof))fallback??={candidate,x,y};
       }
@@ -145,7 +145,8 @@ export function reviewProduction(project:Project,draft:ReviewSelection,revision:
     const input=draft[asset];
     if(!input)continue;
     const locked=asset==="logo"?!!project.keptMaster:!!project.scope?.keepMark;
-    const result=inspect(asset,input,draft.paper,locked);
+    // reviewSelection derives this name from the locked server-side project.
+    const result=inspect(asset,input,draft.paper,locked,asset==="logo"?draft.name:undefined);
     if("blocker" in result)blockers.push(result.blocker);
     else if(result.change){changes.push(result.change);artwork[asset]=result.svg;}
   }

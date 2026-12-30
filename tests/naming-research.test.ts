@@ -125,7 +125,7 @@ test("Screen complete words with diacritics, category fit and explicit language.
     assert.equal(screen.meaning,name==="Ami"?"no_obvious_match":"needs_review");
     assert.ok(screen.queries[3].query.includes("Yorùbá Lagos, Nigeria"));
     assert.ok(screen.domains.every(d=>d.status==="unknown"));
-    if(name==="Ṣíbí") assert.deepEqual(screen.domains.map(d=>d.domain),["sibi.com","sibi.ng","sibi.com.ng","sibi.co"]);
+    if(name==="Ṣíbí") assert.deepEqual(screen.domains.map(d=>d.domain),["ṣíbí.com","ṣíbí.ng","ṣíbí.com.ng","ṣíbí.co"]);
   }
   for(const status of ["failed","unavailable"] as const){
     const [x]=await createResearch({search:async()=>({status,results:[]})}).screen(publicScope,["Mist"]);
