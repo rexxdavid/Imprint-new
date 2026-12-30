@@ -133,7 +133,7 @@ function ReadingView({spread,s,selected,art,logo}:{spread:MobileSpread;s:Screen;
   }
 }
 
-export function StudioJourney({initial,token,close}:{initial:Screen;token?:string;close:(s:Screen)=>void}){
+export function StudioJourney({initial,token,close}:{initial:Screen;token?:string;close:(s:Screen,completed?:boolean)=>void}){
   const [s,setScreen]=useState(initial),[page,setPage]=useState<Panel>(resting(initial));
   const [motion,setMotion]=useState<Motion>(projectOpening(initial));
   const [tab,setTab]=useState(Math.max(0,s.boards.findIndex(b=>b.id===s.selected)));
@@ -144,7 +144,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const [preview,setPreview]=useState(false);
   const [beat,setBeat]=useState(0);
   const [replaying,setReplaying]=useState(false);
-  const research=(s.stage==="research"||s.stage==="boards"&&preview&&replaying)&&!motion;
+  const research=(s.stage==="research"||s.stage==="boards"&&preview&&replaying&&beat<3)&&!motion;
   const advanceBeat=useCallback(()=>{
     if(beat<2)setBeat(beat+1);
     else if(replaying)setReplaying(false);
@@ -219,7 +219,11 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     else if(next.stage==="boards"){
       setPage("board");
       if(s.stage==="ready"||s.stage==="research"){
-        setPreview(next.boards.length===3&&!next.selected);setReplaying(false);
+        const opening=next.boards.length===3&&!next.selected;
+        setPreview(opening);
+        // A quick response should not cut the three research beats short.
+        // The user can skip to the opening as soon as it is ready.
+        setReplaying(opening&&s.stage==="research"&&!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
       }
     }else if(next.stage==="research")setBeat(0);
     else if(next.stage==="ready")setMotion("core-elements");
@@ -285,7 +289,9 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   },[s.stage,s.revision,s.buildPhase,token,accept,busy,error,refresh,motion]);
   const cover=files?.spreads?.find(spread=>spread.kind==="cover");
   const storyImage=page==="story"&&cover?.kind==="cover"?cover.image:undefined;
-  const needed=[s.logo,storyImage,...(preview&&board?.openingImage?[board.openingImage]:[]),...s.boards.map(b=>b.image),...s.applications.map(a=>a.image),
+  const coreImage=page==="board"?s.boards[0]?.openingImage:undefined;
+  const detailImage=coreImage&&coreImage!==fallback?coreImage:board?.image;
+  const needed=[s.logo,storyImage,coreImage,...s.boards.map(b=>b.image),...s.applications.map(a=>a.image),
     files?.pages[slide],files?.pages[slide+1],spread&&readingImage].filter((x):x is string=>!!x).join(",");
   useEffect(()=>{
     const ctl=new AbortController();
@@ -299,14 +305,17 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       }).catch(()=>{
         if(ctl.signal.aborted)return;
         // An optional mobile illustration must never hide a verified PDF.
-        if(key===storyImage&&!s.applications.some(a=>a.image===key)&&!s.boards.some(b=>b.image===key)&&key!==s.logo)return;
+        if((key===storyImage||key===coreImage)&&!s.applications.some(a=>a.image===key)&&!s.boards.some(b=>b.image===key)&&key!==s.logo){
+          if(key===coreImage)setFallback(key);
+          return;
+        }
         if(key===readingImage&&!s.applications.some(a=>a.image===key)){setFallback(key);return;}
         if(key===s.logo)setMotion(null);
         setDialog(null);setError("A saved image couldn’t be opened.");
       });
     }
     return ()=>ctl.abort();
-  },[token,needed,refresh,readingImage,storyImage,s.applications,s.boards,s.logo]);
+  },[token,needed,refresh,readingImage,storyImage,coreImage,s.applications,s.boards,s.logo]);
   async function download(key:string,name:string){
     if(fileRequest.current)return;
     const ctl=fileRequest.current=new AbortController();
@@ -431,12 +440,12 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   }
   else if(page==="board"&&board&&preview){
     content=<section className="pair coreIntro">
-      <div className="coreDetail">{pic(board.openingImage??board.image,"A detail from the "+s.name+" story")}</div>
+      <div className="coreDetail">{pic(detailImage,"A detail from the "+s.name+" story")}</div>
       <div className="words"><small><bdi>{s.name}</bdi> · Three moodboards</small>
         <h1>{board.opening||board.copy.split(/(?<=[.!?])\s/)[0]||board.title}</h1></div>
     </section>;
     foot=<><button className="under" onClick={()=>{setBeat(0);setReplaying(true);}}>Replay</button>
-      {next("See three moodboards",()=>setPreview(false),!images[board.openingImage??board.image])}</>;
+      {next("See three moodboards",()=>setPreview(false),!images[detailImage])}</>;
   }
   else if(page==="board"&&board){
     nav=<Tabs labels={s.boards.map((b,i)=>num(i)+"  "+b.title)} index={tab} choose={setTab}/>;
@@ -492,7 +501,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         <span className="pageNum" aria-live="polite">{num(slide)} / {num(files.pages.length-1)}</span>{next(last?"Your story":"Next",()=>last?setPage("story"):setSlide(slide+1))}</>;
     }else if(page==="story"){
       content=<section className="narrative">{art(storyImage&&images[storyImage]?storyImage:selected.image,selected.title)}<article><small>The story of {s.name}</small>
-        <h1>{selected.title}</h1>{files.story.split("\n\n").map((line,i)=><p key={i}>{line}</p>)}</article></section>;
+        <h1>{selected.opening||selected.title}</h1>{files.story.split("\n\n").map((line,i)=><p key={i}>{line}</p>)}</article></section>;
       foot=<>{prev("Case study",()=>setPage("case"))}{next("Brand guide",()=>setPage("guide"))}</>;
     }else if(page==="guide"){
       content=<section className="guide"><div className="guidePic" style={{backgroundColor:canvasColour}}>{s.logo&&pic(s.logo,s.name)}</div><div>
@@ -511,7 +520,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         {([["Case study",files.pdf,"pdf"],["Brand guide",files.guide,"pdf"],["Brand kit",files.kit,"zip"]] as const).map(([title,key,ext])=>
           <button key={key} disabled={downloadStatus==="Preparing your download…"} onClick={()=>void download(key,title+"."+ext)}>{ext==="zip"?"Complete brand kit":title}<small>{ext.toUpperCase()} ↓</small></button>)}
         </div><small role="status">{downloadStatus}</small></div></section>;
-      foot=<>{prev("Guide",()=>setPage("guide"))}{next("Done",back)}</>;
+      foot=<>{prev("Guide",()=>setPage("guide"))}{next("Done",()=>{if(!controller.current)close(s,true);})}</>;
     }
   }
   return <dialog ref={shell} className="imprintStudio" data-step={motion?"signature":countdown?"countdown":page}
@@ -535,7 +544,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     <dialog className={dialog==="zoom"||dialog==="sketch"?"big":""} ref={ref} onCancel={()=>setDialog(null)} aria-label="Details">
       <div className="xrow"><button onClick={()=>setDialog(null)}>Close ×</button></div>
       {dialog==="element"?<div className="element">
-        {pic(board.image,board.title+" moodboard")}<h1>Core elements</h1>{s.namingCulture&&<p data-testid="studio-culture">Cultural direction · <bdi>{s.namingCulture}</bdi></p>}<p>{s.core}</p>
+        {pic(detailImage,coreImage&&detailImage===coreImage?s.name+" core element":board.title+" moodboard")}<h1>Core elements</h1>{s.namingCulture&&<p data-testid="studio-culture">Cultural direction · <bdi>{s.namingCulture}</bdi></p>}<p>{s.core}</p>
         <p>One idea runs through all three moodboards. Your choice sets the mood for the designs and the case study.</p>
         <button className="under" onClick={back}>Review identity</button></div>:
        dialog==="sketch"?<div className="zoomScroll" tabIndex={0}>{sketch(item,focus)}</div>:

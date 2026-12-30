@@ -65,7 +65,19 @@ test("legacy strategy reads and submissions still require a signed-in, consented
   const skip = {action:"skip",interview:view.interview,revision:view.revision};
   const headers = {origin,authorization,"content-type":"application/json"};
   assert.equal((await call(req({...headers,"sec-fetch-site":"same-site"},skip))).status,403);
-  const skipped = await call(req(headers,skip));
-  assert.equal(skipped.status,200);
-  assert.equal((await skipped.json()).status,"skipped");
+  // Old clients cannot skip the direction step, even with valid origin and consent.
+  assert.equal((await call(req(headers,skip))).status,409);
+  const answers = {action:"answers",interview:view.interview,revision:view.revision,
+    answers:Object.fromEntries((view.questions??[]).map(({field}:{field:string})=>[field,"Fresh coffee for the morning commute"]))};
+  assert.equal((await call(req({...headers,"sec-fetch-site":"same-site"},answers))).status,403);
+  const options = await call(req(headers,answers));
+  assert.equal(options.status,200);
+  const choices = await options.json();
+  assert.equal(choices.status,"review");
+  assert.equal(choices.directions.length,3);
+  const chosen = await call(req(headers,{action:"choose",index:1,interview:view.interview,revision:choices.revision}));
+  assert.equal(chosen.status,200);
+  const decision = await chosen.json();
+  assert.equal(decision.status,"selected");
+  assert.equal(decision.index,1);
 });

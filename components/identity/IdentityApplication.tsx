@@ -87,7 +87,7 @@ export function ApplicationPreview({record,choice,pair,line,palette,treatment,co
   record:CaseRecord;choice:Choice;pair:Pair;line:string;palette?:PaletteStudy;treatment?:LogoColourOption;confirmed?:boolean;
 }){
   const {brief}=record;
-  const [view,setView]=useState<"poster"|"use"|"logo">(treatment||confirmed?"use":"poster");
+  const [view,setView]=useState<"poster"|"use"|"logo">(treatment?(confirmed?"use":"logo"):"poster");
   const [canvas,letter,accent]=palette?.roles??[];
   const ink=treatment?.ink??letter?.hex,paper=treatment?.paper??canvas?.hex;
   const use=["use",application(brief)] as const;

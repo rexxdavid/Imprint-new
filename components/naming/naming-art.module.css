@@ -23,7 +23,8 @@
 .neutral{width:76%;margin:auto}
 .neutral .trace,.neutral .stamp{animation:none;stroke-dashoffset:0}
 .stamp::before{content:"";position:absolute;inset:1px;border-radius:50%;box-shadow:0 0 18px #bcdb4560;z-index:-1}
-[data-motion="revealing"] .flight .trace{animation-play-state:paused}
+/* A variable-length request can finish at the blank end of the ink loop. */
+[data-motion="revealing"] .flight .trace{animation:none;stroke-dashoffset:0}
 [data-motion="revealing"] .flight .stamp{animation:impress .52s .36s both}
 [data-motion="revealing"] .heroArt{animation-delay:.52s}
 .heroArt[data-illustration="cup"]{transform:rotate(-10deg)}

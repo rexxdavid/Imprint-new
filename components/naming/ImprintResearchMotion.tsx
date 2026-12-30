@@ -76,24 +76,37 @@ export function ResearchTransfer({research,run,paused,step}:{
     }
     root.dataset.motion="revealing";
     const words=target.matches("mark");
-    const destination=position(target,-10,words ? .62 : 1.03);
-    const inside=position(target,8,words ? .16 : .53);
-    const flight=print.animate([
-      {transform:from.pose,opacity:1,offset:0,easing:"cubic-bezier(.5,0,.18,1)"},
-      {transform:destination,opacity:1,offset:.43,easing:"cubic-bezier(.4,0,.15,1)"},
-      {transform:inside,opacity:0,offset:.73},
-      {transform:inside,opacity:0,offset:1}
-    ],{duration:1680,fill:"forwards"});
-    const settle=()=>{idle();flight.cancel()};
-    flight.onfinish=settle;
-    window.addEventListener("resize",settle,{once:true});
-    reduce.addEventListener("change",settle,{once:true});
-    return ()=>{
-      window.removeEventListener("resize",settle);
+    // Mobile toolbars and late font loads can resize the result between the
+    // last checkpoint and the landing. Keep the current animation time.
+    const frames=()=>{
+      const destination=position(target,-10,words ? .62 : 1.03);
+      const inside=position(target,8,words ? .16 : .53);
+      return [
+        {transform:from.pose,opacity:1,offset:0,easing:"cubic-bezier(.5,0,.18,1)"},
+        {transform:destination,opacity:1,offset:.43,easing:"cubic-bezier(.4,0,.15,1)"},
+        {transform:inside,opacity:0,offset:.73},
+        {transform:inside,opacity:0,offset:1}
+      ];
+    };
+    const flight=print.animate(frames(),{duration:1680,fill:"forwards"});
+    const retarget=()=>{
+      const effect=flight.effect as KeyframeEffect|null;
+      effect?.setKeyframes?.(frames());
+    };
+    const resize=new ResizeObserver(retarget);
+    resize.observe(target);
+    resize.observe(root);
+    const settle=()=>{
+      resize.disconnect();
+      window.removeEventListener("resize",retarget);
       reduce.removeEventListener("change",settle);
       flight.onfinish=null;
-      settle();
+      idle();flight.cancel();
     };
+    flight.onfinish=settle;
+    window.addEventListener("resize",retarget);
+    reduce.addEventListener("change",settle,{once:true});
+    return settle;
   },[research,run,paused,step]);
   return <div hidden ref={node} aria-hidden="true" data-testid="naming-fingerprint" className={styles.flight}>
     <ImprintFingerprint paused={paused}/>

@@ -3,7 +3,9 @@
 import {useEffect,useRef,useState} from "react";
 import {currentLogoColour,sameChoice,type CaseRecord,type Choice} from "../../src/lib/identity-engine/logo-case";
 import {logoColourOptions,type LogoColourOption} from "../../src/lib/identity-engine/logo-colour";
-import {LogoColourArt,downloadLogoColour} from "./LogoColourArt";
+import {ColourEditor} from "./ClientPalette";
+import type {PaletteStudy} from "../../src/lib/identity-engine/palette-study";
+import {LogoColourArt,downloadLogoColour,separatePart} from "./LogoColourArt";
 import {NextArrow} from "./LogoIntroduction";
 import ui from "./identity-specimen.module.css";
 import s from "./client-logo-colour.module.css";
@@ -12,14 +14,14 @@ import spread from "./identity-spread.module.css";
 
 type Props={
   record:CaseRecord;choice:Choice;saving:boolean;failure:string;
-  replay?:()=>void;onSelect:(value:LogoColourOption)=>void;onContinue:()=>void;onReady:(ready:boolean)=>void;
+  replay?:()=>void;onCustom?:(palette:PaletteStudy)=>void;onSelect:(value:LogoColourOption)=>void;onContinue:()=>void;onReady:(ready:boolean)=>void;
 };
 const proofs=[
   {id:"black",title:"Black",ink:"#000000",paper:"#FFFFFF"},
   {id:"white",title:"White",ink:"#FFFFFF",paper:"#000000"},
 ];
 
-export default function ClientLogoColour({record,choice,saving,failure,onSelect,onContinue,onReady,replay}:Props){
+export default function ClientLogoColour({record,choice,saving,failure,onSelect,onContinue,onReady,replay,onCustom}:Props){
   const {palette,typography,core}=record;
   const linked=core&&sameChoice(core,choice)?core:undefined;
   const mark=linked&&record.marks[linked.index]?.[linked.mark];
@@ -29,7 +31,9 @@ export default function ClientLogoColour({record,choice,saving,failure,onSelect,
   const saved=valid?currentLogoColour(record):undefined;
   const [preview,setPreview]=useState<string>();
   const [proof,setProof]=useState<string>();
-  const [part,setPart]=useState<"logo"|"mark">("logo");
+  type Part="logo"|"mark"|"icon"|"lettering";
+  const [part,setPart]=useState<Part>("logo");
+  const [editing,setEditing]=useState(false);
   const [logoReady,setLogoReady]=useState<boolean>();
   const [markReady,setMarkReady]=useState<boolean>();
   const [downloading,setDownloading]=useState(false);
@@ -41,7 +45,7 @@ export default function ClientLogoColour({record,choice,saving,failure,onSelect,
   const rendered=logoReady===true&&(!linked||!!mark&&markReady===true);
   const unavailable=logoReady===false||!!linked&&(!mark||markReady===false);
   const busy=saving||downloading||!!failure;
-  const canAdvance=!busy&&applied&&rendered&&!proof;
+  const canAdvance=!busy&&!editing&&applied&&rendered&&!proof;
   useEffect(()=>{onReady(canAdvance);},[canAdvance,onReady]);
   useEffect(()=>{heading.current?.focus({preventScroll:true});},[]);
   if(!palette||!sample||!record.book[choice.index]?.[choice.version])
@@ -66,9 +70,17 @@ export default function ClientLogoColour({record,choice,saving,failure,onSelect,
   }
   const name=(hex:string)=>palette.roles.find(r=>r.hex===hex)?.name??hex;
   const markName=mark?.kind==="monogram"?"Monogram":"Icon";
+  const art=record.book[choice.index][choice.version].development;
+  const icon=mark?undefined:separatePart(art,"icon"),lettering=separatePart(art,"lettering");
+  const previews:[Part,string][]=[["logo","Logo"]];
+  if(mark)previews.push(["mark",markName]);
+  else if(icon)previews.push(["icon","Icon"]);
+  if(lettering)previews.push(["lettering","Lettering"]);
+  const selected=previews.some(([id])=>id===part)?part:"logo";
+  const piece=selected==="icon"?icon:selected==="lettering"?lettering:undefined;
   const optionIndex=options.findIndex(o=>o.id===chosen.id);
   const label=(title:string)=>title==="Primary"?"Main colours":title==="Reverse"?"Reversed":title;
-  const pick=(id:string)=>{show(id);setPart("logo")};
+  const pick=(id:string)=>show(id);
   return <IdentitySpread testId="client-logo-colour" actions={<>
     {!proof&&replay&&<button type="button" disabled={busy} onClick={replay}>Replay colour drops</button>}
         {proof?<button type="button"  disabled={busy}
@@ -81,23 +93,25 @@ export default function ClientLogoColour({record,choice,saving,failure,onSelect,
     <div className={spread.left} id="ink-preview" role="tabpanel" aria-labelledby={"ink-option-"+optionIndex}>
       <div className={spread.face} style={{backgroundColor:sample.paper,color:sample.ink}}
         data-testid="logo-colour-proof" data-ink={sample.ink} data-paper={sample.paper} data-linked={!!mark}>
-        <div hidden={!!mark&&part==="mark"} className={s.inkFace}>
+        <div hidden={selected!=="logo"} className={s.inkFace}>
           <LogoColourArt key={sample.id} record={record} choice={choice} ink={sample.ink}
             className={s.logo} onReady={setLogoReady}/>
         </div>
-        {mark&&<div hidden={part!=="mark"} className={s.inkFace} aria-label={markName}>
+        {mark&&<div hidden={selected!=="mark"} className={s.inkFace} aria-label={markName}>
           <LogoColourArt key={sample.id} record={record} choice={choice} ink={sample.ink}
             part="mark" className={s.icon} onReady={setMarkReady}/>
         </div>}
+        {piece&&<div role="img" aria-label={record.brief.name+" "+selected+" in "+sample.ink}
+          className={s.inkFace} style={{backgroundColor:sample.ink,mask:'url("'+piece+'") center / contain no-repeat',WebkitMask:'url("'+piece+'") center / contain no-repeat'}}/>}
       </div>
-      {mark&&<PreviewPicks options={[["logo","Logo"],["mark",markName]]} active={part} set={setPart} disabled={busy}/>}
+      {previews.length>1&&<PreviewPicks options={previews} active={selected} set={setPart} disabled={busy}/>}
       {proof&&<PreviewPicks options={[["black","Black"],["white","White"]]} active={proof}
         set={value=>show(chosen.id,value)} disabled={busy}/>}
     </div>
     <div className={spread.right}>
       <div className={spread.kicker}>Colour · {palette.title}</div>
       <h1 ref={heading} tabIndex={-1}>Which finish?</h1>
-      <p>Pick the version people should see most often.{mark?" The logo and "+markName.toLowerCase()+" use the same colours.":""}</p>
+      <p>Pick the version people should see most often.{icon&&lettering?" The icon and lettering use the same colours.":mark?" The logo and "+markName.toLowerCase()+" use the same colours.":""}</p>
       <div className={spread.list} role="tablist" aria-orientation="vertical" aria-label="Choose logo colours">
         {options.map((o,i)=><button key={o.id} type="button" data-testid="logo-colour-choice"
           id={"ink-option-"+i} role="tab" aria-selected={chosen.id===o.id} aria-controls="ink-preview"
@@ -115,6 +129,10 @@ export default function ClientLogoColour({record,choice,saving,failure,onSelect,
           {chosen.id===o.id&&<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" strokeWidth="2" fill="none"><path d="m4 13 5 5L20 6"/></svg>}
         </button>)}
       </div>
+      {onCustom&&!proof&&<button type="button" data-testid="finish-custom-colours" aria-haspopup="dialog"
+        disabled={busy} onClick={()=>setEditing(true)}>{palette.custom?"Edit my colours":"Use my own colours"} <NextArrow/></button>}
+      {editing&&onCustom&&<ColourEditor record={record} base={palette} value={palette.custom} busy={busy}
+        close={()=>setEditing(false)} apply={p=>{setEditing(false);if(p.id!==palette.id)onCustom(p)}}/>}
       <details className={spread.detail}><summary>Colour details and downloads</summary>
         {!proof&&<button type="button" disabled={busy} onClick={()=>show(chosen.id,"black")}>Check in black and white</button>}
         <div className={s.key} aria-live="polite">

@@ -190,7 +190,7 @@ function Round({r,direction,busy,send,locked,readOnly=false,onChoose,onReplay,re
               <button type="button" className={s.inspect} id={"naming-idea-"+i} data-testid={"naming-idea-"+i}
                 aria-pressed={i===focus} onClick={()=>inspect(i)}>
                 <span className={s.number}>{number(i)}</span>
-                <span><bdi lang={r.mode==="cultural"?culturalLang(r.language):undefined}>{d.name}</bdi>{r.ratings[i]!==undefined&&<small> {r.ratings[i]}/10</small>}</span><Icon d={right}/>
+                <span><bdi lang={r.mode==="cultural"?culturalLang(r.language):undefined}>{d.name}</bdi>{r.ratings[i]!==undefined&&<small> {r.ratings[i]}/10</small>}</span><Icon d="M9 5l7 7-7 7"/>
               </button>
               {!locked&&<button type="button" className={s.bookmark+" "+s.book} data-testid={"naming-save-"+i} disabled={busy}
                 aria-pressed={saved} aria-label={(saved?"Unsave ":"Save ")+d.name} onClick={()=>save(i)}><Icon d={book}/></button>}
@@ -581,6 +581,8 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
     setProposal(suggestions[suggestionIndex%suggestions.length]);
     setSuggestionIndex(suggestionIndex+1);
   };
+  const selectedAudience=include.filter(i=>view.fields[i]==="audience")
+    .map(i=>view.evidence[i].split(" · ").slice(2).join(" · ")).join(" · ");
   const hasMoreEvidence=view.evidence.some(text=>!business(text));
   const [sheet,setSheet]=useState<Sheet|null>(null);
   const [replay,setReplay]=useState(false);
@@ -795,20 +797,26 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
       {sheet==="review"&&<>
         <p>We’re naming {prefs.target==="business"?"the whole business":"your "+prefs.target}.</p>
         <dl className={s.summary}>
-          {view.direction&&<div><dt>Your chosen direction</dt><dd>{withholdStrategy(view.evidence.length,include.length,prefs.notes)?
-            "Left out of naming and logo design because it may use excluded answers.":view.direction}</dd></div>}
-          <div><dt>Your brief</dt><dd>{[...terms,...details].map(([k])=>scope[k]).filter(Boolean).join(" · ")}</dd></div>
-          <div data-testid="naming-search-preview"><dt>Public search terms</dt><dd>{terms.map(([k])=>publicTerm(k,scope[k])).concat(lang).filter(Boolean).join(" · ")}</dd></div>
-          {unset&&<div><dt>Price</dt><dd>Not set · Excluded from search and design</dd></div>}
-          <div><dt>Confirmed customers</dt><dd>{scope.audience || include.filter(i=>view.fields[i]==="audience").map(i=>view.evidence[i].split(" · ").slice(2).join(" · ")).join(" · ")}</dd></div>
-          <div><dt>Your preferences</dt><dd>{overview.preferences} · {freedomOptions.find(([id])=>id===prefs.freedom)?.[1]} · {scope.balance}{cultural&&scope.marksRequired?" · Tone marks required":""}</dd></div>
+          {view.direction&&<div><dt>Your direction</dt><dd>{directionTitle||
+            "Left out of naming and logo design because it may use excluded answers."}</dd></div>}
+          <div><dt>Your business</dt><dd>{[scope.subcategory,scope.market,unset?"Price not set":scope.price].filter(Boolean).join(" · ")}</dd></div>
+          <div><dt>Who it’s for</dt><dd>{selectedAudience||scope.audience}</dd></div>
+          <div><dt>Your preferences</dt><dd>{overview.preferences} · {scope.balance[0].toUpperCase()+scope.balance.slice(1)} · {freedomOptions.find(([id])=>id===prefs.freedom)?.[1]}{cultural&&scope.marksRequired?" · Tone marks required":""}</dd></div>
           {!!protectedSpellings.length&&<div><dt>Keep this spelling</dt><dd>{protectedSpellings.join(", ")}</dd></div>}
-          {scope.avoid&&<div><dt>Words to avoid</dt><dd>{scope.avoid}</dd></div>}
+          <div><dt>Words to avoid</dt><dd>{scope.avoid||"None"}</dd></div>
           {prefs.notes&&<div><dt>{privateNote?"Private note":"Your note"}</dt><dd>{privateNote?"Excluded from generation and search.":prefs.notes}</dd></div>}
         </dl>
-        <details className={s.included}><summary>Review the {include.length} selected Brand DNA answers</summary>
+        <details className={s.included}><summary>Review your details and {include.length} answers</summary>
+          {selectedDirection&&<p>{selectedDirection}</p>}
+          {details.filter(([key])=>key!=="audience").map(([key,label])=>
+            <p key={key}><strong>{label}</strong> {scope[key]}</p>)}
           {include.map(i=><p key={i}>{view.evidence[i]}</p>)}
         </details>
+        <div data-testid="naming-search-preview" className={s.searchPreview}>
+          <strong>Public search terms</strong>
+          <p>{terms.map(([k])=>publicTerm(k,scope[k])).concat(lang).filter(Boolean).join(" · ")}</p>
+          {unset&&<p>Price not set. We’ll leave it out of search and design.</p>}
+        </div>
       <div className={s.permission}>
         <label className={s.tick}><input type="checkbox" data-testid="naming-approval" checked={approval} disabled={busy}
           onChange={e=>setApproval(e.target.checked)}/><span>I approve this naming brief and the search words above.{cultural&&" I confirm the language and spelling."}</span></label>
@@ -1047,7 +1055,13 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   useEffect(()=>{
     const el=dialog.current;
     if(!el)return;
-    if(chosen||showRecords){if(!el.open)el.showModal()}
+    if(chosen||showRecords){
+      if(!el.open){
+        el.showModal();
+        el.querySelector<HTMLElement>("#naming-confirm-title")?.focus({preventScroll:true});
+        el.querySelector("."+s.sheetBody)?.scrollTo?.(0,0);
+      }
+    }
     else if(el.open)el.close();
   },[chosen,showRecords]);
   return <section ref={studio} style={{"--art":art} as CSSProperties} aria-label="IMPRINT naming"
@@ -1160,7 +1174,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
     <dialog ref={dialog} className={s.dialog+" "+s.editSheet} aria-labelledby="naming-confirm-title" onClose={()=>{setPending(null);setRecords(false)}}>
       {chosen&&<>
         <div className={s.row}>
-          <h2 id="naming-confirm-title">Choose <bdi lang={active?.mode==="cultural"?culturalLang(active.language):undefined}>{chosen.name}</bdi>?</h2>
+          <h2 tabIndex={-1} id="naming-confirm-title">Choose <bdi lang={active?.mode==="cultural"?culturalLang(active.language):undefined}>{chosen.name}</bdi>?</h2>
           <button type="button" className={s.round} onClick={()=>setPending(null)} aria-label="Close"><Icon d="M5 5l14 14M19 5 5 19"/></button>
         </div>
         <div className={s.sheetBody}>
@@ -1181,7 +1195,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
       </>}
       {showRecords&&finalist&&winner&&<>
         <div className={s.row}>
-          <h2 id="naming-confirm-title">Ready for Logo</h2>
+          <h2 tabIndex={-1} id="naming-confirm-title">Ready for Logo</h2>
           <button type="button" className={s.round} onClick={()=>setRecords(false)} aria-label="Close"><Icon d="M5 5l14 14M19 5 5 19"/></button>
         </div>
         <div className={s.sheetBody}>

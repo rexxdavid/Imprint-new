@@ -7,6 +7,14 @@ import {logoInkMask} from "../../src/lib/identity-engine/logo-ink-mask";
 import {detectCrop,readWordmark} from "../../src/lib/identity-engine/logo-proof";
 import {parseMarkArt} from "../../src/lib/identity-engine/mark-art";
 
+// Separate parts are optional, local assets of this exact drawing. A fused
+// mark stays intact. Never substitute a typed version or another study's icon.
+export function separatePart(art:Sketch["development"],key:"icon"|"lettering"){
+  if(!art||!(key in art))return;
+  const source=(art as Record<string,unknown>)[key];
+  return typeof source==="string"&&source.length<=12*1024*1024&&/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(source)?source:undefined;
+}
+
 type Part="logo"|"mark";
 type Props={record:CaseRecord;choice:Choice;ink:string;part?:Part;className?:string;
   maxSize?:number;onReady?:(ready:boolean)=>void};

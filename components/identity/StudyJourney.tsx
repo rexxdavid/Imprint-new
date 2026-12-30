@@ -3,6 +3,7 @@
 import {useEffect,useRef,useState} from "react";
 import {originalType,originalPalette,matchesType,matchesColours} from "../../src/lib/identity-engine/protected-style";
 import {currentLogoColour,currentProduction,sameChoice,type CaseRecord,type Choice,type Change} from "../../src/lib/identity-engine/logo-case";
+import type {PaletteStudy} from "../../src/lib/identity-engine/palette-study";
 import type {LogoProject} from "../../src/lib/identity-engine/logo-contract";
 import {typeSampleText} from "../../src/lib/identity-engine/type-specimens";
 import {surfaceKey} from "../../src/lib/studio-live/entry";
@@ -126,13 +127,14 @@ function Journey(props:Props){
     <SectionTransition to={review?"review":onProduction?"production":onLogoColour?"logo-colour":"colour"} name={name} display={type.display} weight={type.weight}
       colours={palette?.roles.map(r=>r.hex)} onComplete={()=>go(review?"review":onProduction?"production":onLogoColour?"logo-colour":"colour")}/>
   </>;
+  const choosePalette=(value:PaletteStudy)=>{
+    if(saving||failure||protectedColour)return;
+    void change({palette:{...value,logo:choice,typeAt:type.at,at:new Date().toISOString()}},
+      "Colour palette selected",value.title);
+  };
   if(step==="colour")return <>{header}<ClientPalette record={record} saving={saving} failure={failure}
-    line={line} onReady={setReady} onSelect={palette=>{
-      if(saving||failure)return;
-      void change({palette:{...palette,logo:choice,typeAt:type.at,at:new Date().toISOString()}},
-        "Colour palette selected",palette.title);
-    }} onContinue={()=>go("to-logo-colour")}/></>;
-  if(onLogoColour&&palette)return <>{header}<ClientLogoColour replay={()=>go("to-logo-colour")} record={record} choice={choice}
+    line={line} onReady={setReady} onSelect={choosePalette} onContinue={()=>go("to-logo-colour")}/></>;
+  if(onLogoColour&&palette)return <>{header}<ClientLogoColour key={palette.at} onCustom={protectedColour?undefined:choosePalette} replay={()=>go("to-logo-colour")} record={record} choice={choice}
     saving={saving} failure={failure} onReady={setReady} onSelect={option=>{
       if(saving||failure)return;
       void change({logoColour:{...option,logo:choice,mark:record.core?.mark,markAt:record.core?.at,
@@ -154,56 +156,61 @@ function StudyReview({studioToken,project,openSaved,record,choice,saving,failure
 }){
   const {brief,typography:type,palette,review,core}=record;
   const h=useRef<HTMLHeadingElement>(null);
-  useEffect(()=>{h.current?.focus({preventScroll:true});},[]);
+  const [inspecting,setInspecting]=useState(false);
   const treatment=currentLogoColour(record);
   const proof=currentProduction(record);
+  useEffect(()=>{h.current?.focus({preventScroll:true});},[inspecting,review?.at]);
   if(!proof||!type||!palette||!treatment||!sameChoice(type.logo,choice)||!sameChoice(palette.logo,choice)||palette.typeAt!==type.at)
     return <p className={ui.stage} role="alert">Return to colour and select a palette for this pairing.</p>;
   const confirmed=review&&review.productionDigest===proof.digest&&review.logoColourAt===treatment.at&&sameChoice(review.logo,choice)&&review.typeAt===type.at&&review.paletteAt===palette.at;
   const mark=core&&sameChoice(core,choice)?record.marks[core.index]?.[core.mark]:undefined;
   const title=record.study!.directions[choice.index].title+" · v"+(choice.version+1);
   const approved=!!confirmed&&!saving&&!failure;
-  return <IdentitySpread testId="identity-review" actions={!confirmed?<><button type="button" disabled={saving||!!failure} onClick={toProduction}>Check small sizes</button>
-        {!confirmed&&<button type="button" data-testid="confirm-study" disabled={saving||!!failure}
-          onClick={()=>void change({review:{productionDigest:proof.digest,logo:choice,typeAt:type.at,paletteAt:palette.at,logoColourAt:treatment.at,at:new Date().toISOString()}},
-            "Identity direction confirmed",title+" · "+type.display+" + "+type.body+" · "+palette.title+" · "+treatment.title)}>
-          Approve identity <NextArrow/></button>}
-  </>:null}>
+  const receipt=approved&&!inspecting;
+  const advance=receipt&&record.clientStudy&&(
+    <StudioEntry key={proof.digest} proof={proof.digest} name={brief.name} token={studioToken} className={ui.next}
+            surface={mark ? undefined : surfaceKey({master:proof.masterDigest,display:type.display,body:type.body,colours:palette.roles})}
+            pending="Your selection is saved in this browser."
+            unavailable={refresh=><StudySubmission keepMark={project.scope?.keepMark} token={studioToken??""} sourceRevision={project.sourceRevision}
+              record={record} choice={choice} proof={proof.digest} openSaved={openSaved} refresh={refresh}/>}/>
+  );
+  return <IdentitySpread testId="identity-review" actions={receipt?advance:<>
+    <button type="button" disabled={saving||!!failure} onClick={toProduction}>Check small sizes</button>
+    {confirmed?<button type="button" disabled={saving||!!failure} onClick={()=>setInspecting(false)}>Back to approval <NextArrow/></button>:
+      <button type="button" data-testid="confirm-study" disabled={saving||!!failure}
+        onClick={()=>void change({review:{productionDigest:proof.digest,logo:choice,typeAt:type.at,paletteAt:palette.at,logoColourAt:treatment.at,at:new Date().toISOString()}},
+          "Identity direction confirmed",title+" · "+type.display+" + "+type.body+" · "+palette.title+" · "+treatment.title)}>
+        Approve identity <NextArrow/></button>}
+  </>}>
     <div className={spread.left}>
-      <ApplicationPreview key={approved?"approved":"preview"} record={record} choice={choice} pair={type} line={line} palette={palette} treatment={treatment} confirmed={approved}/>
+      <ApplicationPreview key={receipt?"approved":"preview"} record={record} choice={choice} pair={type} line={line} palette={palette} treatment={treatment} confirmed={receipt}/>
     </div>
     <div className={spread.right}>
-      <div className={spread.kicker}>Review your identity</div>
-      <h1 ref={h} tabIndex={-1}>{approved?"Your direction is set.":<><bdi>{brief.name}</bdi>, together.</>}</h1>
-      {!approved&&<>
+      <div className={spread.kicker}>{receipt?<><bdi>{brief.name}</bdi> · Identity approved</>:"Review your identity"}</div>
+      <h1 ref={h} tabIndex={-1}>{receipt?"Your identity is set.":<><bdi>{brief.name}</bdi>, together.</>}</h1>
+      {receipt?<>
+        <p>Next, we’ll look for what makes someone recognise <bdi>{brief.name}</bdi> before they even read its name.</p>
+        <button type="button" onClick={()=>setInspecting(true)}>Review identity <NextArrow/></button>
+        <div className={spread.note} role="status" data-testid="study-confirmed">
+          <div className={s.nextStage} data-testid="next-stage">
+            <span>Next stage after full identity approval</span>
+            <h2>Core elements</h2>
+          </div>
+        </div>
+      </>:<>
         <p>Check the three choices together. You can go back and change any of them.</p>
         <div className={spread.rows}>
-          <Preference kind="logo" title="Logo" detail={title} open={back} disabled={saving||!!failure}/>
+          <Preference kind="logo" title="Logo" detail={record.study!.directions[choice.index].title+(choice.version?" · v"+(choice.version+1):"")} open={back} disabled={saving||!!failure}/>
           {onMark&&<Preference kind="logo" title={mark?.kind==="monogram"?"Monogram":"Symbol"}
             detail={mark?"Selected":"Logo only"} open={onMark} disabled={saving||!!failure}/>}
           <Preference kind="type" title="Typography" detail={type.display+" + "+type.body} open={toType} disabled={saving||!!failure}/>
           <Preference kind="colour" title="Colour" detail={palette.title+" · "+treatment.title} open={toColour} disabled={saving||!!failure}/>
         </div>
-        <button type="button" onClick={toLogoColour} disabled={saving||!!failure}>Change finish · {treatment.ink} on {treatment.paper}</button>
-      </>}
-      {approved&&<div className={spread.links}><button type="button" onClick={back}>Review logo</button><button type="button" onClick={toType}>Review type</button><button type="button" onClick={toLogoColour}>Review finish</button></div>}
+        <button type="button" onClick={toLogoColour} disabled={saving||!!failure}>Change finish <NextArrow/></button>
         <div className={spread.note} role="status" aria-atomic="true">
-          {failure||(saving?"Saving…":confirmed?<div data-testid="study-confirmed">
-            Identity direction confirmed.
-            <div className={s.nextStage} data-testid="next-stage">
-              <p>Next stage after full identity approval</p>
-              <h2>Core elements</h2>
-              <p>See how different layouts, imagery and graphic details could work for {brief.name}.</p>
-            </div>
-          </div>:null)}
+          {failure||(saving?"Saving…":approved?"Your identity choices are saved.":"Approval saves your choices in this browser. You can then send them for review.")}
         </div>
-        {!confirmed&&<p className={s.note}>Approval saves your choices in this browser. You can then send them for review.</p>}
-        {confirmed&&!saving&&!failure&&record.clientStudy&&
-          <StudioEntry key={proof.digest} proof={proof.digest} name={brief.name} token={studioToken} className={ui.next}
-            surface={mark ? undefined : surfaceKey({master:proof.masterDigest,display:type.display,body:type.body,colours:palette.roles})}
-            pending="Your selection is saved in this browser."
-            unavailable={refresh=><StudySubmission keepMark={project.scope?.keepMark} token={studioToken??""} sourceRevision={project.sourceRevision}
-              record={record} choice={choice} proof={proof.digest} openSaved={openSaved} refresh={refresh}/>}/>}
+      </>}
     </div>
   </IdentitySpread>;
 }

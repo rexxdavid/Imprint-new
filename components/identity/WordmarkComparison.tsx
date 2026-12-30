@@ -9,7 +9,7 @@ import {proofSize,sampleSize,reduceInk,similarProofs} from "../../src/lib/identi
 import v from "./logo-visual-review.module.css";
 import {NextArrow} from "./LogoIntroduction";
 import s from "./paid-logo.module.css";
-import {LogoColourArt} from "./LogoColourArt";
+import {LogoColourArt,separatePart} from "./LogoColourArt";
 import {LogoInUse,applicationLabel} from "./IdentityApplication";
 import {IdentitySpread,PreviewPicks,numberLabel,tabLabel} from "./IdentitySpread";
 import spread from "./identity-spread.module.css";
@@ -25,13 +25,6 @@ type Props = {
 
 type Mode="original"|"small"|"reverse";
 type Extra="use"|"icon"|"lettering";
-// Separate parts are optional, local assets of this exact drawing. A fused
-// mark stays intact. Never substitute a typed version or another study's icon.
-function separatePart(art:Sketch["development"],key:"icon"|"lettering"){
-  if(!art||!(key in art))return;
-  const source=(art as Record<string,unknown>)[key];
-  return typeof source==="string"&&source.startsWith("data:image/png;base64,")?source:undefined;
-}
 type Report=(index:number,proof:HTMLCanvasElement|null)=>void;
 
 function drawProof(image:HTMLImageElement,crop:LogoCrop,target:HTMLCanvasElement){

@@ -19,7 +19,7 @@ type Props={
   record:CaseRecord;onSelect:(palette:PaletteStudy)=>void;line:string;
   saving:boolean;failure:string;onContinue:()=>void;
 };
-function ColourEditor({record,base,value,busy,apply,close}:{
+export function ColourEditor({record,base,value,busy,apply,close}:{
   record:CaseRecord; base:PaletteStudy; value?:CustomColours; busy:boolean;
   apply:(palette:PaletteStudy)=>void; close:()=>void;
 }){

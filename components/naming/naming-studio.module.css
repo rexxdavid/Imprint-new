@@ -851,3 +851,9 @@
  .studio[data-client] .quick .inspect>svg{visibility:visible}
  .studio[data-client] .quick .inspect:focus-visible{outline:2px solid #5b6435;outline-offset:-2px}
 }
+
+.studio .editSheet>.row>h2[tabindex="-1"]:focus {outline:none}
+.studio .editSheet .searchPreview{padding:14px 0 8px;border-top:1px solid var(--line);font-size:15px}
+.studio .editSheet .searchPreview p{font-size:15px;color:var(--sub);margin:2px 0 8px}
+.studio .editSheet .searchPreview strong{font-weight:595}
+.studio[data-client] .reading[hidden]{display:none}
