@@ -167,3 +167,95 @@ test("clear first locations stay separate from expansion plans and storefront st
     assert.equal(context(m).launch?.value,answer);
   }
 });
+
+test("public markets isolate the city without rewriting contractions or selecting notes by default",()=>{
+  for(const [answer,expected] of [
+    ["We're launching in Accra","Accra"],["We’re launching in Accra.","Accra"],["We are launching in Accra","Accra"],
+    ["I’m opening in São Paulo","São Paulo"],["I'm starting in 東京","東京"],["We’ll launch in N’Djamena","N’Djamena"],
+    ["We'll be launching in Québec City","Québec City"],["We're launching online only","online only"],
+  ])for(const direct of [false,true]){
+    const m=closed();
+    if(direct)add(m,"launch","confirmed",answer);
+    else m.topUp=validateTopUp(m,[{field:"launch",answer}]);
+    const n=namingInputs(m);
+    assert.equal(n.suggested.market,direct?expected:"",answer);
+    assert.equal(fill(m),expected,answer);
+    assert.equal(fill(m,false),"");
+    assert.equal(context(m).launch?.value,answer);
+    assert.equal(n.language,"");
+  }
+});
+
+test("a background-only note survives as a note without supplying a location",()=>{
+  for(const answer of ["I grew up in Ibadan","I’m from Kumasi","My family comes from Lima",
+    "I used to live in London","I was born in Tokyo","Accra is where I grew up","I’m based in Nairobi"]){
+    const m=closed();
+    m.topUp=validateTopUp(m,[{field:"launch",answer}]);
+    assert.equal(m.topUp?.[0].answer,answer);
+    assert.ok(report(m).includes(answer));
+    assert.match(report(m),/Where it starts  ·  Not answered/);
+    assert.equal(fill(m),"");
+    assert.ok(namingInputs(m).unanswered?.includes("launch"));
+    assert.equal(context(m).launch,undefined);
+    assert.ok(context(m).missing_information.some(x=>x.field==="launch"&&x.reason==="not_answered"));
+  }
+});
+
+test("only the launch clause in a mixed response reaches the selected brief and private Identity",()=>{
+  for(const [answer,market] of [
+    ["I grew up in Ibadan but we’re launching in Accra","Accra"],
+    ["We're launching in Accra, but I grew up in Ibadan.","Accra"],
+    ["My family is from Ibadan. We plan to open in St. John's, Canada.","St John's, Canada"],
+    ["I grew up in Ibadan and we’re launching in Washington, D.C.","Washington, DC"],
+    ["I grew up in Ibadan but we're launching online only","online only"],
+  ])for(const direct of [false,true]){
+    const m=closed();
+    add(m,"values","confirmed","We treat workers fairly.");
+    if(direct)add(m,"launch","confirmed",answer);
+    else m.topUp=validateTopUp(m,[{field:"launch",answer}]);
+    const n=namingInputs(m),source=context(m).launch;
+    assert.ok(source && answer.includes(source.value));
+    assert.doesNotMatch(source.value,/Ibadan/);
+    assert.equal(fill(m),market);
+    assert.equal(fill(m,false),"");
+    const brief=fromReport({memory:m},{...fixture().choices,include:n.refs,market:fill(m),
+      supplement:{audience:"",channels:"Local cafés",character:""}},1);
+    assert.equal(brief.publicScope.market,market);
+    assert.equal([...brief.hard,...brief.soft].find(x=>x.field==="launch")?.quote,source.value);
+    assert.equal(direct?m.turns.at(-1)?.answer:m.topUp?.[0].answer,answer);
+  }
+});
+
+test("a legacy clipped hometown leaves a recovery slot and cannot revive a stale proposal",()=>{
+  for(const answer of ["I grew up in Ibadan","I grew up in Ibadan but we’re launching in Accra"]){
+    const m=closed();
+    add(m,"launch","confirmed","Ibadan");
+    m.turns.at(-1)!.answer=answer;
+    const row=m.coverage.find(r=>r.field==="launch")!;
+    m.dna={approved:false,facts:[row],plans:[],assumptions:[],unresolved:[],research:[],
+      proposals:[{title:"Unsupported place",proposal:"Launch in Ibadan",fields:["launch"],evidence:row.evidence}]};
+    const prior=structuredClone(m);
+    assert.ok(briefReadiness(m).gaps.includes("Where it starts"));
+    assert.doesNotMatch(report(m),/Unsupported place|Launch in Ibadan/);
+    assert.match(report(m),/Where it starts  ·  Not answered/);
+    assert.equal(fill(m),"");
+    assert.equal(context(m).launch,undefined);
+    assert.ok(topUpQuestions(m).some(q=>q.field==="launch"));
+    assert.deepEqual(m,prior);
+    m.topUp=validateTopUp(m,[{field:"launch",answer:"Accra"}]);
+    assert.equal(context(m).launch?.value,"Accra");
+    assert.equal(fill(m),"Accra");
+    assert.deepEqual(m.turns,prior.turns);
+  }
+});
+
+test("a partial match inside a longer launch name is not evidence for the hometown",()=>{
+  const m=closed();
+  add(m,"launch","confirmed","York");
+  m.turns.at(-1)!.answer="I grew up in York but we’re launching in New York.";
+  assert.equal(context(m).launch,undefined);
+  assert.equal(fill(m),"");
+  m.coverage.find(r=>r.field==="launch")!.evidence[0].quote="New York";
+  assert.equal(context(m).launch?.value,"New York");
+  assert.equal(fill(m),"New York");
+});

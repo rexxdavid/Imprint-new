@@ -1,3 +1,4 @@
+import { launchExcerpt, reviewLaunch, reviewedDna } from "./ava-current";
 import { briefGroups, refinedBrief } from "./ava-refinement";
 import { invitedFields, namingDetailsOpen } from "./ava-examples";
 import type { AvaCoverage, AvaMemory, AvaTurn } from "./ava-supervisor";
@@ -70,7 +71,8 @@ type ScoreInput = {
 export function briefReadiness(memory: ScoreInput) {
   const groups = briefGroups;
   const backed = (row: ScoreRow) => row.verified ?? !!row.evidence?.some(e=>
-    typeof e.quote === "string" && e.quote.trim() && memory.turns.some(t=>t.id===e.turn && t.answer?.includes(e.quote)));
+    typeof e.quote === "string" && e.quote.trim() && memory.turns.some(t=>t.id===e.turn && t.answer?.includes(e.quote) &&
+      (row.field!=="launch" || !!launchExcerpt(t.answer,e.quote))));
   const conflict = memory.coverage.some(row=>row.status==="contradiction");
   const gaps: string[] = [], plans: string[] = [];
   let confirmed=0;
@@ -131,7 +133,9 @@ export function activity(receipts: AvaReceipt[]) {
 // The TXT export uses the same evidence as the screen. Keep machine receipts
 // in the separate JSON export. No raw audio is stored or offered as playback.
 export function reportText(report: AvaReport) {
-  const { memory:m }=report, summary=avaSummary(m), dna=m.dna;
+  const { memory:m }=report, dna=reviewedDna(m);
+  const coverage=m.coverage.map(row=>reviewLaunch(row,m.turns));
+  const summary=avaSummary({...m,coverage});
   const lines = ["IMPRINT  /  AVA","Brand DNA  ·  "+(m.done?"Draft for consultant review":"Interview in progress"),
     summary.channel+"  ·  "+summary.turns+" answers  ·  "+summary.supported+" of "+summary.applicable+" relevant areas with evidence"];
   const reach=discoveryReach(m);
@@ -172,7 +176,7 @@ export function reportText(report: AvaReport) {
     lines.push("Suggestions for strategist review. The original draft and transcript remain unchanged.");
   }
   lines.push("", "DISCOVERY EVIDENCE");
-  for (const row of m.coverage) {
+  for (const row of coverage) {
     const quick=m.done && ["price","channels","launch"].includes(row.field) && row.status==="missing";
     const reviewed=quick && refined?.sections.some(s=>s.sources.some(x=>x.field===row.field && x.kind==="Note"));
     const status=quick?(reviewed?"Founder note for review":"Not answered"):

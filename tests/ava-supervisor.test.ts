@@ -1851,3 +1851,27 @@ test("a chosen naming tradition can be anywhere and independent of the sales mar
     assert.notEqual(next.focus,"roots",text);
   }
 });
+
+for(const mode of ["write","voice"] as const){
+  test("a hometown cannot count as a launch even when the assessor clips it · "+mode,async t=>{
+    const {reply}=gateway(t);
+    const m={...initialMemory(),focus:"launch",question:"Where will you start?"};
+    reply({updates:[update("brand",brand),update("launch","Ibadan")],strategy});
+    const answer=brand+" I grew up in Ibadan.";
+    const saved=await supervise(m,answer,mode,true);
+    assert.equal(saved.turns.at(-1)?.answer,answer);
+    assert.equal(saved.coverage.find(r=>r.field==="launch")?.status,"missing");
+    assert.ok(topUpQuestions(saved).some(q=>q.field==="launch"));
+    assert.ok(!saved.dna?.facts.some(r=>r.field==="launch"));
+  });
+  test("only the stated launch is credited in a mixed answer · "+mode,async t=>{
+    const {reply}=gateway(t);
+    const m={...initialMemory(),focus:"launch",question:"Where will you start?"};
+    const location="I grew up in Ibadan but we’re launching in Accra";
+    reply({updates:[update("brand",brand),update("launch",location)],strategy});
+    const answer=brand+" "+location;
+    const saved=await supervise(m,answer,mode,true);
+    assert.equal(saved.turns.at(-1)?.answer,answer);
+    assert.deepEqual(saved.coverage.find(r=>r.field==="launch")?.evidence,[{turn:1,quote:"we’re launching in Accra"}]);
+  });
+}

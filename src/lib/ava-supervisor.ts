@@ -1,5 +1,5 @@
 import { privateAvaText } from "./ava-privacy";
-import {vagueAnswer} from "./ava-current";
+import {launchExcerpt,reviewLaunch,vagueAnswer} from "./ava-current";
 import {restrictedUse} from "./ava-publication";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { materialEvidence, type AvaDisposition, type AvaMaterials } from "./ava-materials";
@@ -557,6 +557,12 @@ function excludesLaunch(item: Update, answer: string) {
 
 function mergeEvidence(memory: AvaMemory, turn: AvaTurn, updates: Update[], review: ReturnType<typeof voiceReview>): AvaCoverage[] {
   const incoming = new Map(updates.map(item => [item.field, item]));
+  const location=incoming.get("launch");
+  if (location && ["confirmed","planned","corrected","partial","founder_note"].includes(location.status)) {
+    const quote=launchExcerpt(turn.answer,location.quote);
+    if (!quote)incoming.delete("launch");
+    else if (quote!==location.quote)incoming.set("launch",{...location,quote});
+  }
   // A duplicated excerpt cannot independently establish both buying facts.
   const price=incoming.get("price"), channels=incoming.get("channels");
   if (price && channels && price.quote.trim()===channels.quote.trim()) {
@@ -989,7 +995,8 @@ const extraPrompts:Record<string,string> = {
 
 export function topUpQuestions(memory:AvaMemory): Candidate[] {
   if (!memory.done || !memory.turns.length || memory.topUp!==undefined) return [];
-  const {turns,coverage}=memory;
+  const {turns}=memory;
+  const coverage=memory.coverage.map(row=>reviewLaunch(row,turns));
   const notes=materialEvidence(memory.materials);
   const invited=invitedFields(turns,memory.voiceChecks);
   const naming=coverage.find(r=>r.field==="naming");

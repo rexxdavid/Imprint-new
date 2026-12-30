@@ -81,6 +81,25 @@ async function checkReview(page,review,fit,width){
   else assert.match(await page.getByTestId("ava-topup-saved").textContent(),/Not answered · Where it starts/);
   await page.getByTestId("ava-name-check").waitFor();
   console.log("Ava optional buying details and launch location passed",width,location||"skipped");
+
+  // A separate customer may save a background note without choosing a market.
+  Object.assign(review,reviewFixture());
+  await page.reload();await form.waitFor();
+  const hometown="I grew up in Ibadan.";
+  const hint=form.getByTestId("ava-launch-background");
+  await launch.fill(hometown);await hint.waitFor();await fit("launch clarification");
+  assert.ok((await launch.getAttribute("aria-describedby")).split(" ").includes(await hint.getAttribute("id")));
+  assert.equal(await save.isDisabled(),false);
+  await launch.fill("I grew up in Ibadan but we’re launching in Accra.");await hint.waitFor({state:"detached"});
+  await launch.fill("");await online.click();assert.equal(await launch.inputValue(),"Online only");
+  await online.click();await launch.fill(hometown);await hint.waitFor();
+  assert.deepEqual(review.writes,[]);
+  await save.click();await page.getByTestId("ava-topup-saved").waitFor();
+  await page.reload();await page.getByTestId("ava-topup-saved").waitFor();
+  assert.deepEqual(review.writes,[[{field:"launch",answer:hometown}]]);
+  assert.ok((await page.getByTestId("ava-topup-notes").textContent()).includes(hometown));
+  assert.match(await page.getByTestId("ava-topup-saved").textContent(),/Not answered · .*Where it starts/);
+  console.log("Launch background note and clarification passed",width);
 }
 async function exercise(browser,width,height,reducedMotion){
   const page=await browser.newPage({viewport:{width,height},reducedMotion,serviceWorkers:"block"});

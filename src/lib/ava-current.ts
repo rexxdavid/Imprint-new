@@ -1,3 +1,5 @@
+import type {AvaCoverage,AvaMemory,AvaTurn} from "./ava-supervisor";
+
 // Keep transcripts verbatim. Only a positive, contiguous excerpt can replace
 // a corrected claim. Ambiguous reversals go back to the owner for review.
 export const uncertainValue = (s:string) =>
@@ -11,6 +13,81 @@ export function currentExcerpt(field:string,quote:string,corrected=false) {
     .split(/(?:,\s*|\s+)(?:not |instead of |rather than |no longer )/i)[0].trim();
   if (!value || /^(?:not |no longer |forget |ignore |wrong |scratch |remove |cancel )|\b(?:i meant|we meant|scratch that|instead of|not anymore|no longer|used to|changed (?:it |my mind )?from)\b/i.test(value)) return "";
   return value;
+}
+
+// A person's history isn't evidence of where the business will launch.
+// Inspect the parent answer even when the assessor quoted just a city.
+const personalPlace=/\b(?:grew up|grow(?:ing)? up|brought up|born|raised|childhood|home ?town|birthplace|native city|used to live|went to school|studied in|lived in|moved from|(?:my|our) (?:family|parents|grandparents|home|roots)\b|(?:i|we)(?:['’](?:m|re)| (?:am|are|come)) (?:originally )?from\b|i(?:['’]m| am) (?:based|living) in\b|i live in\b)/i;
+const launchAction=/^(?:(?:we|i)(?:['’](?:re|m|ll)| (?:intend to|plan to|will|are|am))? )?(?:be )?(?:launch|start|sell|open|begin|operate|operating|launching|starting|selling|opening|beginning)(?: first)? (?:in|from) /i;
+const firstMarket=/^(?:our|the) (?:first |launch )?(?:market|location|city|launch) is (?:in )?/i;
+const firstLocal=/^(?:the|our) first [^.,!?;]+ in /i;
+const statedOnline=/^(?:(?:we|i)(?:['’](?:re|m|ll)| (?:are|am|will))? )?(?:be )?(?:(?:launching|starting|launch|start) )?(online only)[.!]?$/i;
+
+// Retain an exact substring for source tracing. A clipped quote must
+// actually belong to the launch statement. Never substitute another city.
+export function launchExcerpt(answer:string,quote=answer):string {
+  if(!personalPlace.test(answer))return quote;
+  // Split between clauses, not at the dots and commas inside a place
+  // such as St. John's or Washington, D.C.
+  const clauses=answer.split(/(?:[.!?;,]\s*|\s*[—–]\s*|\s+(?:but|and|while|although|however|whereas|yet|so)\s+)(?=(?:we|i|my|our|the|now|but|and|while|although|however|so|launch(?:ing)?|start(?:ing)?|online only)\b)/i);
+  const matches=clauses.map(part=>part.trim().replace(/^(?:but|and|now|however|so)\s+/i,""))
+    .filter(part=>!personalPlace.test(part) && !unresolvedLaunch(part) &&
+      (launchAction.test(part)||firstMarket.test(part)||firstLocal.test(part)||statedOnline.test(part)));
+  if(matches.length!==1)return "";
+  const launch=matches[0];
+  if(quote.includes(launch))return launch;
+  // The assessment may omit the final punctuation. A clipped hometown
+  // cannot stand in for a longer name such as York versus New York.
+  const clause=launch.replace(/[.!?]+$/u,"");
+  if(quote.includes(clause))return clause;
+  if(!launch.includes(quote))return "";
+  const place=launchPlace(clause);
+  return place && quote.includes(place) ? quote : "";
+}
+
+export function launchBackgroundOnly(answer:string):boolean {
+  return personalPlace.test(answer) && !launchExcerpt(answer);
+}
+
+// Recheck saved assessments at read time, including interviews completed
+// before this rule existed. Never mutate the transcript or reopen a refusal.
+export function reviewLaunch(row:AvaCoverage,turns:AvaTurn[]):AvaCoverage {
+  if(row.field!=="launch" || !["confirmed","planned","corrected","partial","assumption","founder_note"].includes(row.status) || !row.evidence.length)return row;
+  const last=Math.max(...row.evidence.map(e=>e.turn));
+  const evidence=row.evidence.flatMap(e=>{
+    if(row.status==="corrected" && e.turn!==last)return [];
+    const turn=turns.find(t=>t.id===e.turn);
+    const quote=turn?launchExcerpt(turn.answer,e.quote):e.quote;
+    return quote ? [{...e,quote}] : [];
+  });
+  if(evidence.length===row.evidence.length && evidence.every((e,i)=>e.quote===row.evidence[i].quote))return row;
+  return evidence.length ? {...row,evidence} : {...row,status:"missing",evidence:[]};
+}
+
+// Historical drafts can also contain a proposal based on the old city.
+// Hide that proposal until reviewed instead of editing the customer's words.
+export function reviewedDna(memory:AvaMemory):AvaMemory["dna"] {
+  const {dna,turns}=memory;
+  if(!dna)return null;
+  const original=[...dna.facts,...dna.plans,...dna.assumptions].find(row=>row.field==="launch");
+  if(!original)return dna;
+  const location=reviewLaunch(original,turns);
+  if(location===original)return dna;
+  const replace=(rows:AvaCoverage[])=>rows.flatMap(row=>row!==original?[row]:location.status==="missing"?[]:[location]);
+  return {...dna, facts:replace(dna.facts),plans:replace(dna.plans),assumptions:replace(dna.assumptions),
+    unresolved:location.status==="missing" && !dna.unresolved.some(r=>r.field==="launch")?
+      [...dna.unresolved,location]:dna.unresolved,
+    proposals:dna.proposals.filter(p=>!p.fields.includes("launch"))};
+}
+
+// Public suggestions use the place alone. The evidence keeps the
+// customer's own wording, including apostrophes and diacritics.
+export function launchPlace(value:string) {
+  const phrase=launchFocus(value);
+  const online=phrase.match(statedOnline);
+  if(online)return online[1];
+  return phrase.replace(firstMarket,"").replace(launchAction,"").replace(firstLocal,"")
+    .replace(/^(?:first )?in /i,"").replace(/ (?:first|now)$/i,"");
 }
 
 // Preserve the full answer as evidence. Only isolate an explicitly
@@ -38,7 +115,7 @@ export function unresolvedLaunch(answer:string) {
 // place names. This checks the shape of a short input, never its geography.
 export function standalonePlace(value:string) {
   const s=value.trim().normalize("NFC");
-  return s.length<=90 && /^[’']?\p{L}[\p{L}\p{M} ’',.-]*$/u.test(s) &&
+  return s.length<=90 && !/^(?:i|we|you|they|it|he|she)['’](?:m|re|ll|ve|d|s)\b/i.test(s) && /^[’']?\p{L}[\p{L}\p{M} ’',.-]*$/u.test(s) &&
     !unresolvedLaunch(s) && !/\b(?:private|confidential|(?:my|our) (?:home|house|address|apartment|flat))\b/i.test(s) &&
     !/^(?:place|location|town|city|tba|later|pending|pass|none|n a|any|whatever|something|test|idk|yes|ok|okay|first|here|there|i|we|our|from|in|at|you|just|still|rather|prefer|it|they|what|where|who|how|when|this|that|let)(?:\s|$)/i.test(s);
 }

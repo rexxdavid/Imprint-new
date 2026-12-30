@@ -1,5 +1,5 @@
 import {privateAvaText} from "./ava-privacy";
-import {currentExcerpt,standalonePlace,uncertainValue,unresolvedLaunch,vagueAnswer} from "./ava-current";
+import {currentExcerpt,launchExcerpt,standalonePlace,uncertainValue,unresolvedLaunch,vagueAnswer} from "./ava-current";
 import {restrictedUse} from "./ava-publication";
 import type { AvaMemory, AvaTurn } from "./ava-supervisor";
 import { exampleClaim, exampleEcho, namingDetailsOpen } from "./ava-examples";
@@ -116,7 +116,8 @@ export function refinedBrief(m:AvaMemory) {
       const t=turns.get(e.turn);
       if(!t || t.reviewRequired || hidden.has(e.turn) || !t.answer.includes(e.quote) ||
         avoid(field,t,e.quote) || (status==="corrected" && e.turn!==Math.max(...row.evidence.map(x=>x.turn)))) continue;
-      const value=currentExcerpt(field,e.quote,status==="corrected");
+      const current=currentExcerpt(field,e.quote,status==="corrected");
+      const value=field==="launch"?launchExcerpt(t.answer,current):current;
       if (!value || !e.quote.includes(value) || !specific(field,value)) continue;
       if ((field==="launch" || character(field)) && (privateAvaText(t.answer)||/\b(?:private|confidential)\b/i.test(t.answer)))continue;
       if (field==="launch" && unresolvedLaunch(value))continue;
@@ -147,10 +148,12 @@ export function refinedBrief(m:AvaMemory) {
     if(!m.coverage.some(r=>r.field===field) || held.has(field) || !Object.hasOwn(FIELD_LABELS,field) ||
        restrictedUse(answer) || avoid(field,item,answer) || repeats(field,answer)) continue;
     if(correction.test(normal(answer))) {conflicts.add(field);held.add(field);continue;}
-    if(!relevantNote(field,answer) && !(["offer","brand"].includes(field) && sharesTopic(answer) &&
+    const excerpt=field==="launch"?launchExcerpt(answer):answer;
+    if(!excerpt)continue;
+    if(!relevantNote(field,excerpt) && !(["offer","brand"].includes(field) && sharesTopic(answer) &&
        !answer.includes("?") && !/^(?:no|not|maybe|unsure|nothing)\b/.test(normal(answer)))) continue;
     if (vagueAnswer(field,answer) || !usableBuyingDetail(field,answer,m)) continue;
-    inputs.push({field,kind:"Note",quote:answer,note:i+1});
+    inputs.push({field,kind:"Note",quote:excerpt,note:i+1});
   }
   const usable=inputs.filter(x=>!held.has(x.field));
   const sources=(...keys:string[])=>usable.filter(x=>keys.includes(x.field)).sort((a,b)=>units[b.kind]-units[a.kind]);

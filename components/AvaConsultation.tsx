@@ -1,6 +1,7 @@
 "use client";
 
 import { privateAvaText } from "../src/lib/ava-privacy";
+import { launchBackgroundOnly, reviewedDna, reviewLaunch } from "../src/lib/ava-current";
 
 import {Strategy} from "./Strategy";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -268,9 +269,12 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
     if (saved && draft.status==="submitted") heading.current?.focus();
   },[saved,draft.status]);
   if (!session.memory.done) return null;
-  const unanswered=session.memory.coverage.filter(row=>
-    (row.field==="price" || row.field==="channels" || row.field==="launch") && row.status==="missing" &&
-    !session.memory.topUp?.some(note=>note.field===row.field));
+  const unanswered=session.memory.coverage.filter(row=>{
+    if (!["price","channels","launch"].includes(row.field)) return false;
+    const note=session.memory.topUp?.find(item=>item.field===row.field);
+    if (row.field==="launch" && note && launchBackgroundOnly(note.answer)) return true;
+    return !note && reviewLaunch(row,session.memory.turns).status==="missing";
+  });
   const omitted=unanswered.length>0 && <small>Not answered · {unanswered.map(row=>FIELD_LABELS[row.field]).join(" · ")}</small>;
   // A different tab may have saved first. Keep unsent differences available
   // to copy, outside the canonical transcript, even after a failed restore.
@@ -322,6 +326,7 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
           const value=draft.values[field] ?? "";
           const update=(text:string)=>change({values:{...draft.values,[field]:text},status:"editing"});
           const quick=field==="price" || field==="channels" || field==="launch";
+          const background=field==="launch" && launchBackgroundOnly(value.trim());
           return <div className={styles.extraField} key={field}>
             <label htmlFor={id}>
               <span id={id+"-question"}>{i+1}. {withoutExample(question)}</span>
@@ -330,12 +335,15 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
             {quick && <QuickChoices field={field} id={id} value={value} change={update} waiting={waiting}/>}
             {field==="launch"
               ? <input id={id} data-testid="ava-topup-answer" data-field={field} type="text" maxLength={480}
-                  aria-describedby={id+"-hint"} autoComplete="off" disabled={waiting} value={value} placeholder="City or place"
+                  aria-describedby={background?id+"-hint "+id+"-background":id+"-hint"} autoComplete="off" disabled={waiting} value={value} placeholder="City or place"
                   onKeyDown={event=>{if(event.key==="Enter" && !event.nativeEvent.isComposing)event.preventDefault();}}
                   onChange={event=>update(event.target.value)} />
               : <textarea id={id} data-testid="ava-topup-answer" data-field={field} rows={quick?1:2} maxLength={480}
                   autoComplete="off" disabled={waiting} value={value} placeholder="Your answer"
                   onChange={event=>update(event.target.value)} />}
+            {background && <small id={id+"-background"} role="status" data-testid="ava-launch-background">
+              Your launch location is still missing. Enter a city, clear the field to choose Online only, or save this as a note.
+            </small>}
           </div>;
         })}
       </div>
@@ -561,7 +569,7 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
 }
 
 function BrandDNA({ memory }: { memory: AvaMemory }) {
-  const { dna } = memory;
+  const dna=reviewedDna(memory);
   if (!dna) return <p>Strategic analysis is unavailable. The interview transcript is below.</p>;
   const { explored, total, conditional } = discoveryReach(memory);
   const sections = [

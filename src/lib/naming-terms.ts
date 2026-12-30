@@ -1,4 +1,4 @@
-import {launchFocus, standalonePlace, uncertainValue, vagueAnswer} from "./ava-current";
+import {launchExcerpt, launchPlace, standalonePlace, uncertainValue, vagueAnswer} from "./ava-current";
 import {restrictedUse} from "./ava-publication";
 
 export function cleanTerm(value:string) {
@@ -37,12 +37,7 @@ export function validPublicTerm(key:string,raw:string) {
 // Derive only from the selected launch answer. Expansion plans, founder
 // addresses and other mentions of cities are not launch locations.
 export function launchMarket(raw:string) {
-  const answer=launchFocus(cleanTerm(raw));
-  const place=answer
-    .replace(/^(?:our|the) (?:first |launch )?(?:market|location|city|launch) is (?:in )?/i,"")
-    .replace(/^(?:(?:we|i) (?:intend to |plan to |will |are |am )?)?(?:launch|start|sell|open)(?:ing)? (?:first )?(?:in|from) /i,"")
-    .replace(/^(?:(?:the|our) first [^.,!?;]+ |first )?in /i,"")
-    .replace(/ (?:first|now)$/i,"");
+  const place=launchPlace(cleanTerm(launchExcerpt(raw)));
   if (!standalonePlace(place) || /(?:\b(?:later|next|eventually|then|instead|except|maybe)\b|[,;]$)/i.test(place)) return "";
   // Internal dots in e.g. St. John's are permitted in the source, but
   // punctuation is limited in the separately reviewed public keyword.
