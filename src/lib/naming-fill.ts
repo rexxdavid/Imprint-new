@@ -1,3 +1,4 @@
+import {cleanTerm, validPublicTerm, unfinished} from "./naming-terms";
 import type { NamingScope } from "./naming-types";
 
 // Fill the naming brief from saved interview analysis only. Never call a
@@ -32,9 +33,10 @@ const excerpt = (line:string) => {
 const clip = (text:string, max:number) => {
   const value = text.replace(/\s+/gu, " ").trim();
   if (value.length <= max) return value;
-  const cut = value.slice(0, max);
-  const at = Math.max(cut.lastIndexOf(" "), cut.lastIndexOf(","), cut.lastIndexOf("·"));
-  return (at >= Math.floor(max * 0.55) ? cut.slice(0, at) : cut).replace(/[ ,;:.-]+$/u, "").trim();
+  // Offer a complete sentence or an independent clause only. Never cut
+  // at a character boundary, even when the last token looks complete.
+  const first=value.split(/[.!?;·]\s+|\s+(?:and|but)\s+(?=(?:the|they|it|we|our|a|an|customers?)\b)/i)[0].trim();
+  return first.length<=max && !unfinished(first) ? first : "";
 };
 const safePrivate = (text:string) =>
   !!text && !/[<>@]|https?:|www\.|[\p{Cc}\p{Cf}]|(?:\d[ ()+.-]*){7}|\b(?:password|api key|system prompt|bearer|ignore instructions|secret)\b/iu.test(text);
@@ -110,16 +112,20 @@ export function suggestNamingField(field:FillField, source:NamingFillSource): st
   const take = (value:string) => PUBLIC.has(field) ? publicPhrase(value, max) : privatePhrase(value, max);
 
   if (field === "subcategory") {
-    return take(firstMatch(offer, categories) || offer[0] || fromProposal(proposals, ["offer","brand"], max, true));
+    const subject=offer.map(line=>line.split(/\s+(?:where|that|which|who)\s+/i)[0])
+      .find(line=>line.length<=max && !unfinished(line));
+    return take(firstMatch(offer,categories) || subject || fromProposal(proposals,["offer","brand"],max,true));
   }
   if (field === "market") {
     return take(firstMatch(launch, places) || firstMatch(all, places) || launch[0] || "");
   }
   if (field === "job") {
-    return take(need[0] || fromProposal(proposals, ["need"], max, true));
+    const phrase=take(need[0] || fromProposal(proposals, ["need"], max, true));
+    return unfinished(phrase) ? "" : phrase;
   }
   if (field === "price") {
-    return take(firstMatch(price, prices) || price[0] || "");
+    const value=cleanTerm(price[0]??"").replace(/^we charge\s+/i,"");
+    return safePrivate(value)&&value.length<=max&&validPublicTerm("price",value) ? value : take(firstMatch(price,prices));
   }
   if (field === "audience") {
     return take(audience[0] || fromProposal(proposals, ["audience"], max, false));
@@ -131,11 +137,13 @@ export function suggestNamingField(field:FillField, source:NamingFillSource): st
     return take(character[0] || fromProposal(proposals, ["personality","feeling","values"], max, false));
   }
   if (field === "businessModel") {
-    if (offer[0] && channels[0]) return take(offer[0] + " · " + channels[0]);
+    if (offer[0] && channels[0]) return take(offer[0] + " · " + channels[0]) || take(offer[0]) || take(offer[1]||"");
     return take(offer[0] || difference[0] || fromProposal(proposals, ["offer","channels","brand"], max, false));
   }
   if (field === "avoid") {
-    return take(limits[0] || "");
+    const line=take(limits[0] || "");
+    return line.split(/,\s*/).map(item=>item.length>64 ?
+      item.replace(/^avoid\s+/i,"").split(/\s+(?:and|or)\s+/i).join(", ") : item).join(", ");
   }
   if (field === "notes") {
     return take(naming[0] || "");
@@ -154,7 +162,7 @@ export function fillMissingNamingFields(
   const filled:FillField[] = [];
   for (const field of fields) {
     const current = field === "notes" ? nextNotes : String(next[field] ?? "");
-    if (current.trim()) continue;
+    if (current.trim() || (field==="price"&&scope.priceUnset)) continue;
     const suggestion = suggestNamingField(field, source);
     if (!suggestion) continue;
     if (field === "notes") nextNotes = suggestion;

@@ -1,3 +1,4 @@
+import {currentExcerpt,vagueAnswer} from "./ava-current";
 import {restrictedUse} from "./ava-publication";
 import type { AvaMemory, AvaTurn } from "./ava-supervisor";
 import { exampleClaim, exampleEcho, namingDetailsOpen } from "./ava-examples";
@@ -67,8 +68,14 @@ export function refinedBrief(m:AvaMemory) {
       const t=turns.get(e.turn);
       if(!t || t.reviewRequired || hidden.has(e.turn) || !t.answer.includes(e.quote) ||
         avoid(t,e.quote) || (status==="corrected" && e.turn!==Math.max(...row.evidence.map(x=>x.turn)))) continue;
-      if(!inputs.some(x=>x.field===field&&x.turn===e.turn&&x.quote===e.quote))
-        inputs.push({field,kind,turn:e.turn,quote:e.quote});
+      const value=currentExcerpt(field,e.quote,status==="corrected");
+      if (!value || !e.quote.includes(value) || !specific(value)) continue;
+      const weak=vagueAnswer(field,value);
+      // An unconfirmed audience or price is private until supplied again
+      // in the owner-approved naming form. Never turn it into a direction.
+      if ((field==="audience"||field==="price") && (weak || kind==="Clue")) continue;
+      if(!inputs.some(x=>x.field===field&&x.turn===e.turn&&x.quote===value))
+        inputs.push({field,kind:weak?"Clue":kind,turn:e.turn,quote:value});
     }
   }
   const words=(s:string)=>normal(s).split(" ").filter(w=>w.length>=4 && !/^(?:this|that|from|have|want|their|also|they|with|what|like|will|your|people|customer|customers|brand|business|good|best|would|make|great|better|product|products|something)$/.test(w));
@@ -81,6 +88,7 @@ export function refinedBrief(m:AvaMemory) {
     if(correction.test(normal(answer))) {conflicts.add(field);held.add(field);continue;}
     if(!relevantNote(field,answer) && !(["offer","brand"].includes(field) && sharesTopic(answer) &&
        !answer.includes("?") && !/^(?:no|not|maybe|unsure|nothing)\b/.test(normal(answer)))) continue;
+    if (vagueAnswer(field,answer)) continue;
     inputs.push({field,kind:"Note",quote:answer,note:i+1});
   }
   const usable=inputs.filter(x=>!held.has(x.field));
@@ -153,7 +161,13 @@ export function refinedBrief(m:AvaMemory) {
   ].map(([title,...fields])=>({title,sources:sources(...fields)})).filter(x=>x.sources.length);
   const recommendation=directions.find(d=>d.sources.some(s=>s.field==="audience") &&
     d.sources.some(s=>["difference","need"].includes(s.field))) ?? directions[0];
-  return {score,rows,directions,sections,unresolved,recommendation,conflicts:[...conflicts].map(label),
+  const supported=rows.filter(row=>row.value===1);
+  // Concise wording can be precise. Invite a check on terse descriptions
+  // without discounting a clear amount, place, channel or customer group.
+  const check=rows.filter(row=>row.value<1 || row.sources.some(x=>
+    ["need","difference","offer"].includes(x.field)&&normal(x.quote).split(" ").length<=3));
+  const confidence={direct:supported.length,total:rows.length,review:check.map(row=>row.title)};
+  return {score,confidence,rows,directions,sections,unresolved,recommendation,conflicts:[...conflicts].map(label),
     notesUsed:usable.filter(x=>x.note).length,notesTotal:m.topUp?.length??0,
     needsName:!!m.startingFromScratch&&names};
 }

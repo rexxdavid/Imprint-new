@@ -86,7 +86,7 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   const base=state.context??initial.context,profile=state.name_profile??initial.name_profile;
   requireReview(base.session_id===sessionId&&base.approved_name.value===name&&profile.name.value===name&&
     base.name_profile.digest===profile.profile.digest,"brief_changed");
-  const receipt={at,by,notes,research,...(original?{originalDigest:original.digest}:{}),proof:draft.proof,paper,sourceRevision:draft.sourceRevision,
+  const receipt={at,by,notes,research,...(project.storyFacts?{storyFacts:project.storyFacts}:{}),...(original?{originalDigest:original.digest}:{}),proof:draft.proof,paper,sourceRevision:draft.sourceRevision,
     reviewRevision:selection.revision,selectionDigest:digestOf(draft),lettering:ocr.detected_text,
     fontsChecked:true,inspected:true};
   const context={...base,selected_logo,...(original?{asset_locks:[...base.asset_locks.filter(a=>a.asset!=="logo"),

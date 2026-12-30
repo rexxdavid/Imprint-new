@@ -1,4 +1,5 @@
 import { restrictedUse, withholdStrategy, privateNamingNote } from "../ava-publication";
+import { checkedFacts } from "../studio-live/story";
 import { dottedTradingName } from "../asset-intent";
 import {selectionFor} from "../strategy-store";
 import { closingMemory } from "../ava-closing-review";
@@ -38,7 +39,20 @@ function safe(value:unknown) {
 }
 function excerpts(limit:number,...values:unknown[]) {
   const parts = values.flatMap(v => typeof v === "string" ? v.split(" · ") : []).map(safe).filter(Boolean);
-  return [...new Set(parts)].join(" · ").slice(0,limit).replace(/[\uD800-\uDBFF]$/,"").trim();
+  const lines:string[]=[];
+  const key=(s:string)=>s.toLowerCase().replace(/[.!?]+$/,"").trim();
+  // Keep the complete version of a short form already present in a longer
+  // answer. Never leak a trailing word fragment into an identity brief.
+  const unique=[...new Set(parts)].filter((part,i,list)=>!list.some((other,j)=>
+    (i>j && key(other)===key(part)) || (key(part).length>=24 && key(other).startsWith(key(part)+" "))));
+  for(const part of unique) {
+    if([...lines,part].join(" · ").length<=limit) {lines.push(part);continue}
+    if(!lines.length){
+      const first=part.match(/^.+?[.!?](?:\s|$)/u)?.[0]?.trim();
+      if(first && first.length<=limit)lines.push(first);
+    }
+  }
+  return lines.join(" · ");
 }
 function publicSearch(category:string|undefined,market:string|undefined,name:string) {
   // Never search for a name, an interview quote or a free-form business description.
@@ -231,7 +245,19 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   }
   const styles=styleEvidence(records,resolved);
   const locks=styles.typeLock!=="open"||styles.colourLock!=="open";
-  const sourceRevision = digestOf({version:"logo-project/v1",sessionId,source:source.fingerprint,
+  // Stage only the selected, direct business facts. Never substitute a raw
+  // turn or an earlier context when a customer removed an answer in Naming.
+  const fact=(field:string)=>{
+    const i=inputs.fields.indexOf(field);
+    if(i<0||round&&!round.evidence.includes(inputs.evidence[i]))return;
+    const row=memory.coverage.find(r=>r.field===field);
+    if(!row||!(row.status==="confirmed"||row.status==="corrected"))return;
+    const [,kind,...parts]=inputs.evidence[i].split(" · ");
+    return kind==="Direct"?parts.join(" · "):undefined;
+  };
+  const storyFacts=checkedFacts({business:fact("brand"),offer:fact("offer"),
+    audience:round?.scope.audience||fact("audience"),difference:fact("difference")});
+  const sourceRevision = digestOf({version:"logo-project/v1",sessionId,source:source.fingerprint,storyFacts,
     consent:interview.consent_revision,interview:interview.revision,nameSource,
     ...(scope?{scopeDecision:scope,originals:logoRows.map(a=>digestOf(a))}:{}),
     ...(keptMaster?{original:keptMaster.digest}:{}),
@@ -265,7 +291,7 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     add("Cross-industry principles",...(research?.cross_industry_references??[]).map(r=>r.principle_borrowed));
     add("Creative boundaries",source.avoid);
   }
-  return {sessionId,sourceRevision,nameSource,brief,publicTopic,sources,...(keptMaster?{keptMaster}:{}),
+  return {sessionId,sourceRevision,nameSource,brief,publicTopic,sources,storyFacts,...(keptMaster?{keptMaster}:{}),
     ...(client && forSymbol?{symbolEvidence}:{}),
     ...(scope?{scope}:{}),...(client?{styleEvidence:styles}:{})};
 }

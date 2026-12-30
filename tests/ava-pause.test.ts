@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {bufferedMic,makeSpeechOnset,makeVoiceGate} from "../components/ava-audio";
+import {bufferedMic,makeRecordedGate,makeSpeechOnset,makeVoiceGate} from "../components/ava-audio";
 
 function replay(seconds:number,sample:(t:number)=>number) {
   let gate=makeVoiceGate(),stream=false;
@@ -79,5 +79,31 @@ test("buffer fallback preserves timing, silences playback and stops at the sampl
     mic.close();
     assert.ok(stopped);
     assert.equal(node.onaudioprocess,null);
+  }
+});
+
+test("recorded speech waits through short hesitations, including quiet speech above room hum",()=>{
+  for(const gain of [.125,1])for(const length of [.7,2,7]){
+    const gate=makeRecordedGate(),end=length+.5;
+    const pause=length===2 ? .8 : 1.5;
+    let stop=0;
+    for(let i=0;i<(end+pause+3)*100;i++){
+      const pcm=new Uint8Array(480),view=new DataView(pcm.buffer);
+      let power=0;
+      for(let j=0;j<240;j++){
+        const t=i/100+j/24000;
+        const voice=(t>=.5&&t<end)||(t>=end+pause&&t<end+pause+.7);
+        const sample=.001*Math.sin(2*Math.PI*60*t)+(voice?gain*3*tone(t):0);
+        power+=sample*sample;
+        view.setInt16(j*2,Math.round(sample*32767),true);
+      }
+      if(gate.frame(Math.sqrt(power/240),480,pcm)){
+        stop=(i+1)/100;
+        break;
+      }
+    }
+    assert.ok(stop>=end+pause+.7+.95,JSON.stringify({gain,length,stop}));
+    assert.ok(stop<=end+pause+.7+1.8);
+    assert.ok(stop-gate.trimBytes/48000>=end+pause+.7);
   }
 });

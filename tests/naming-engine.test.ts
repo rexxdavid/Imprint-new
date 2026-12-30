@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {add,approval,fixture,founders,generatorBuckets,namingSamples} from "./naming-fixtures";
+import {add,approval,fixture,founders,generatorBuckets,namingSamples,refillSamples} from "./naming-fixtures";
 import {digest,fromReport} from "../src/lib/naming-engine/brief";
 import {createBudget} from "../src/lib/naming-engine/budget";
 import {runNaming,type RunContext} from "../src/lib/naming-engine/run";
@@ -25,6 +25,7 @@ function replay(i=0) {
     cache:{get:async()=>null,set:async()=>{}}
   };
   const ctx:RunContext={
+    refill:true,
     run:"isolated",ledger,signal:new AbortController().signal,
     read:async()=>({report,choices,receipt,revision:1}),reserve:async()=>true,
     search:async q=>{
@@ -41,7 +42,7 @@ function replay(i=0) {
       jobs.push(job);
       if(job.role==="generator")return {costUSD:.02,value:{
         opening:"Look for a buying ritual.",analogues:[{source:2,interpretation:"A moment of relief."},{source:3,interpretation:"A practical gesture."}],
-        buckets:generatorBuckets(samples)}};
+        buckets:generatorBuckets(jobs.filter(j=>j.role==="generator").length===1?samples:refillSamples)}};
       const rows=(job.data as {names:{name:string}[]}).names;
       if(job.role==="director"){
         assert.doesNotMatch(JSON.stringify(job),/GENERATOR_PRIVATE_HOOK|interpretation|t27/);
@@ -61,15 +62,17 @@ for(const [i,f] of founders.slice(0,4).entries())test("Zero follow-up control re
   const out=await runNaming(ctx);
   assert.equal(out.status,"ready");
   const shown=out.collections.flat();
-  assert.equal(out.collections.length,2);
+  assert.equal(out.collections.length,4);
   assert.ok(out.collections.every(group=>group.length===5));
-  assert.equal(shown.length,10);
+  assert.equal(shown.length,20);
   assert.equal(jobs[0].role,"generator");
   assert.equal(jobs[1].role,"director");
-  assert.ok(jobs.slice(2).every(j=>j.role==="writer"));
-  assert.ok(jobs.length>=4);
+  assert.deepEqual(jobs.map(j=>j.role),["generator","director","generator","director","writer","writer","writer","writer"]);
+  assert.equal(new Set(shown.map(c=>c.name)).size,20);
+  const exclusions=(jobs[2].data as {exclude:string[]}).exclude;
+  assert.ok(samples.every(name=>exclusions.includes(name)));
   assert.deepEqual((jobs[0].data as {traps:{id:string}[]}).traps.map(t=>t.id),[f.lab]);
-  assert.ok(out.stats.screened>8&&out.stats.screened<=20);
+  assert.ok(out.stats.screened>=20&&out.stats.screened<=40);
   assert.equal(out.stats.searches,4+out.stats.screened*4);
   assert.equal(out.stats.domains,out.stats.screened*4);
   assert.equal(queries.filter(q=>q.includes("brand identity case study")).length,2);
@@ -87,7 +90,7 @@ for(const [i,f] of founders.slice(0,4).entries())test("Zero follow-up control re
     assert.equal(card.critic.sentence,"I asked for "+card.name+" today.");
     assert.equal(card.rating,null);
   }
-  assert.equal(events.filter(e=>e.stage==="pool").length,1);
+  assert.equal(events.filter(e=>e.stage==="pool").length,2);
 });
 test("Approval is tied to content, independent of object key order. Withdrawal ends the run before further calls",async()=>{
   const {ctx,receipt,queries,brief,jobs}=replay();
@@ -171,7 +174,7 @@ test("Only final names acquire claims, and a concurrent winner prevents any part
   let attempts=0;
   ctx.ledger.publish=async(_,names)=>{
     attempts++;
-    assert.equal(names.length,10);
+    assert.equal(names.length,20);
     assert.ok(!names.some(n=>["Basket","Ticket","Undated"].includes(n)));
     return false;
   };
@@ -219,7 +222,7 @@ function quotedName(query:string){
   const match=query.match(/^"([^"]+)"/);
   return match?.[1]??"";
 }
-test("Batch screening continues through the same generated pool only when the first 12 yield fewer than five survivors",async()=>{
+test("Batch screening refills after rejections and publishes only after twenty reviews",async()=>{
   const screened:string[]=[];
   const short=replay();
   short.ctx.search=async q=>{
@@ -248,12 +251,12 @@ test("Batch screening continues through the same generated pool only when the fi
   const enough=replay();
   const enoughOut=await runNaming(enough.ctx);
   assert.equal(enoughOut.status,"ready");
-  assert.ok(enoughOut.stats.screened>8&&enoughOut.stats.screened<=20);
+  assert.ok(enoughOut.stats.screened>=20&&enoughOut.stats.screened<=40);
   assert.equal(enoughOut.stats.searches,4+enoughOut.stats.screened*4);
   assert.equal(enoughOut.stats.domains,enoughOut.stats.screened*4);
 });
 
-test("A naming run screens every eligible generated name and records reservation totals without a $2.16 ceiling",async()=>{
+test("A run that cannot verify costs stops before exceeding its $2.16 allowance",async()=>{
   const budget=createBudget(async()=>{throw Error("unexpected transport")});
   const live=replay();
   live.ctx.reserve=budget.reserve;
@@ -268,11 +271,10 @@ test("A naming run screens every eligible generated name and records reservation
     }
     return {status:"completed",results:[{title:"Amber Field",url:"https://example.com/evidence-"+live.queries.length,description:"A sourcing example."}]};
   };
-  const result=await runNaming(live.ctx);
-  assert.ok(result.stats.screened>8&&result.stats.screened<=20);
-  assert.equal(screened.length,result.stats.screened);
-  assert.equal(budget.usage.reservedCents,result.stats.calls*10+result.stats.searches*3);
-  assert.ok(["ready","held"].includes(result.status));
+  await assert.rejects(runNaming(live.ctx),/spend_limit/);
+  assert.ok(screened.length>0);
+  assert.ok(budget.usage.reservedCents<=216);
+  assert.ok(!live.events.some(e=>e.stage==="published"));
 
   const lumel=replay();
   const lumelNames=["Lumel","Porcelain Fold","Satin Current","Quiet Margin","Ease Note",
@@ -313,16 +315,17 @@ test("A confirmed language travels with the read-only history check and with pub
   const seen:(string|undefined)[]=[];
   const original=ctx.ledger.available;
   ctx.ledger.available=async(names,language)=>{seen.push(language);return original(names,language)};
-  ctx.ledger.publish=async(_,names,language)=>{seen.push(language);return names.length===10};
+  ctx.ledger.publish=async(_,names,language)=>{seen.push(language);return names.length===20};
   assert.equal((await runNaming(ctx)).status,"ready");
-  assert.deepEqual(seen,["Yorùbá","Yorùbá"]);
+  assert.deepEqual(seen,["Yorùbá","Yorùbá","Yorùbá"]);
 });
 
-test("A naming run asks for a 16–20 name pool and publishes at most two collections of five",async()=>{
+test("Each pool is capped at twenty proposals and publication requires four reviewed collections",async()=>{
   const oversized=replay();
   const model=oversized.ctx.model;
   oversized.ctx.model=async(job,signal)=>{
-    if(job.role!=="generator")return model(job,signal);
+    if(job.role!=="generator"||oversized.events.some(e=>e.stage==="pool"))return model(job,signal);
+    oversized.jobs.push(job);
     const names=[...namingSamples,"Sailboat","Flock","Roundhouse","Bonsai","Tinsel"];
     return {costUSD:.02,value:{
       opening:"Look for a buying ritual.",analogues:[{source:2,interpretation:"A moment of relief."},{source:3,interpretation:"A practical gesture."}],
@@ -331,7 +334,7 @@ test("A naming run asks for a 16–20 name pool and publishes at most two collec
   };
   const oversizedOut=await runNaming(oversized.ctx);
   assert.equal(oversizedOut.status,"ready");
-  assert.ok(oversizedOut.stats.screened>8&&oversizedOut.stats.screened<=20);
+  assert.ok(oversizedOut.stats.screened>=20&&oversizedOut.stats.screened<=40);
   const oversizedPool=oversized.events.find(e=>e.stage==="pool")?.payload as {candidates:{name:string}[]};
   assert.equal(oversizedPool.candidates.length,20);
 
@@ -347,8 +350,8 @@ test("A naming run asks for a 16–20 name pool and publishes at most two collec
   };
   const out=await runNaming(capped.ctx);
   assert.equal(out.status,"ready");
-  assert.equal(out.collections.length,2);
-  assert.equal(out.collections.flat().length,10);
+  assert.equal(out.collections.length,4);
+  assert.equal(out.collections.flat().length,20);
   assert.match(String(capped.jobs[0].system),/16–20 total/);
   assert.doesNotMatch(String(capped.jobs[0].system),/25–30 total/);
   assert.match(String(capped.jobs[0].system),/syllable-salad/);
@@ -376,7 +379,7 @@ test("Passing names with mean 5 and above fill collections from the highest crit
   };
   const out=await runNaming(ranked.ctx);
   assert.equal(out.status,"ready");
-  const critic=(ranked.events.find(e=>e.stage==="critic")!.payload as {scored:{name:string;mean:number;pass:boolean;scores:number[]}[]}).scored;
+  const critic=ranked.events.filter(e=>e.stage==="critic").flatMap(e=>(e.payload as {scored:{name:string;mean:number;pass:boolean;scores:number[]}[]}).scored);
   const failed=critic.filter(row=>!row.pass);
   assert.ok(failed.length>=1);
   assert.ok(failed.every(row=>row.mean<5));
@@ -384,9 +387,9 @@ test("Passing names with mean 5 and above fill collections from the highest crit
   assert.ok(passing.some(row=>row.mean===5&&row.scores.includes(5)));
   assert.ok(passing.some(row=>row.mean===6.6&&row.scores[0]===5&&row.scores.includes(7)));
   assert.ok(passing.every(row=>row.mean>=5));
-  const expected=passing.slice(0,10).map(row=>row.name);
+  const expected=passing.slice(0,20).map(row=>row.name);
   const shown=out.collections.flat();
-  assert.equal(out.collections.length,2);
+  assert.equal(out.collections.length,4);
   assert.deepEqual(shown.map(card=>card.name),expected);
   assert.deepEqual(out.collections[0].map(card=>card.name),expected.slice(0,5));
   assert.ok(shown.every(card=>card.critic.pass&&card.critic.mean>=5));
@@ -396,4 +399,32 @@ test("Passing names with mean 5 and above fill collections from the highest crit
   const strongFit=passing.find(row=>row.scores[0]>=6);
   if(weakFit&&strongFit)assert.ok(shown.findIndex(card=>card.name===strongFit.name)<shown.findIndex(card=>card.name===weakFit.name)||
     !shown.some(card=>card.name===weakFit.name));
+});
+
+test("Nineteen passing names cannot trigger writing or publication and a full first pool needs no refill",async()=>{
+  for(const rejectOne of [true,false]){
+    const {ctx,events,jobs}=replay();
+    const model=ctx.model;
+    ctx.model=async(job,signal)=>{
+      const answer=await model(job,signal);
+      if(job.role==="generator")return {...answer,value:{...answer.value as object,buckets:generatorBuckets(refillSamples)}};
+      if(job.role==="director"&&!rejectOne){
+        const rows=(answer.value as {reviews:{scores:number[]}[]}).reviews;
+        rows[0].scores=[8,8,8,8,8];
+      }
+      return answer;
+    };
+    const out=await runNaming(ctx);
+    if(rejectOne){
+      assert.equal(out.status,"held");
+      assert.equal(out.reason,"insufficient_survivors");
+      assert.equal(jobs.filter(j=>j.role==="generator").length,2);
+      assert.ok(!jobs.some(j=>j.role==="writer"));
+      assert.ok(!events.some(e=>e.stage==="published"));
+    }else{
+      assert.equal(out.status,"ready");
+      assert.equal(out.collections.flat().length,20);
+      assert.equal(jobs.filter(j=>j.role==="generator").length,1);
+    }
+  }
 });

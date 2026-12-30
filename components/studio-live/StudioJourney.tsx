@@ -5,6 +5,7 @@ import {createPortal} from "react-dom";
 import {StudioCountdown,StudioOpening,StudioResearch,StudioUnveil,type StudioStage} from "../motion/StudioMotion";
 import {processing,type Screen,type Choice,type MobileSpread,type Picture} from "../../src/lib/studio-live/contract";
 import {matchesEntry,type Entry,type ApprovedScreen} from "../../src/lib/studio-live/entry";
+import {storyIssue,storyLimit,storyText} from "../../src/lib/studio-live/story";
 import "./studio-live.css";
 
 const num=(i:number)=>String(i+1).padStart(2,"0");
@@ -142,7 +143,10 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const [tab,setTab]=useState(Math.max(0,s.boards.findIndex(b=>b.id===s.selected)));
   const [focus,setFocus]=useState(0),[slide,setSlide]=useState(0);
   const [layout,setLayout]=useState(false);
-  const [dialog,setDialog]=useState<"sketch"|"element"|"change"|"zoom"|"replace"|"inspect"|"detached"|null>(null);
+  const [dialog,setDialog]=useState<"sketch"|"element"|"change"|"zoom"|"replace"|"inspect"|"storyReview"|"detached"|null>(null);
+  const [storyEdit,setStoryEdit]=useState<string>();
+  const storyValue=storyEdit??s.storyDraft??"";
+  const storyProblem=storyIssue(storyValue)||storyIssue(storyText(storyValue));
   // Tab-scoped edits are independent of the server snapshot. Never attach
   // a stale note to a replacement image or a different campaign.
   const localKey="imprint:studio:drafts:"+initial.version+":"+(initial.proof??"")+":"+(initial.campaign??"");
@@ -217,6 +221,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         }
         if(event?.type==="keep_note")setDrafts(prev=>{const next={...prev};delete next[event.image];return next;});
         if(event?.type==="select")setLayout(false);
+        if(event?.type==="approve")setStoryEdit(undefined);
         // A status refresh never repeats a chargeable request.
         if(!event)setRefresh(n=>n+1);
       }
@@ -401,6 +406,8 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         !files&&s.reviewConflicts?.length?next("Review conflicts",()=>setDialog("inspect")):
         !files&&s.reviewChecks?.length?next("Review before approval",()=>setDialog("inspect"),
           s.applications.length!==3||s.applications.some(a=>!images[a.image])):
+        !files&&s.storyDraft!==undefined?next("Review your story",()=>setDialog("storyReview"),
+          s.applications.length!==3||s.applications.some(a=>!images[a.image])):
         next(files?"Open Brand Reveal":"Confirm all three",()=>files?setPage("case"):void act({type:"approve"},"brand-reveal"),
         s.applications.length!==3||s.applications.some(a=>!images[a.image]))}</>:<>{prev("All three",()=>setPage("set"))}
       {next(focus===2?"Review set":"Next design",()=>chooseItem(focus===2?0:focus+2))}</>;
@@ -470,7 +477,18 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
        dialog==="inspect"?<><h1>{s.reviewConflicts?.length?"Changes needed":"Check your designs"}</h1>
          {(s.reviewConflicts?.length?s.reviewConflicts:s.reviewChecks)?.map((message,i)=><p key={i}>{message}</p>)}
          <div className="dual"><button onClick={()=>setDialog(null)}>Back to designs</button>
-         {!s.reviewConflicts?.length&&next("I checked all three",()=>void act({type:"approve",inspected:true},"brand-reveal"))}</div></>:
+         {!s.reviewConflicts?.length&&next("I checked all three",()=>s.storyDraft!==undefined?setDialog("storyReview"):void act({type:"approve",inspected:true},"brand-reveal"))}</div></>:
+       dialog==="storyReview"?<div className="storyReview">
+         <small>{s.name}</small><h1>Review your story</h1>
+         <p>These words will appear in your case study and brand kit. Edit the draft or write your own. Include only details you want to publish.</p>
+         <textarea aria-label="Case study story" aria-describedby="storyHelp" aria-invalid={!!storyProblem} maxLength={storyLimit}
+           value={storyValue} placeholder="What do you offer, who is it for and what makes it yours?"
+           onChange={e=>setStoryEdit(e.target.value)}/>
+         <small id="storyHelp" role="status">{storyProblem||storyValue.length+" / 1,100 characters"}</small>
+         <div className="dual"><button onClick={()=>setDialog(null)}>Back to designs</button>
+           {s.storyDraft&&storyValue!==s.storyDraft&&<button className="under" onClick={()=>setStoryEdit(undefined)}>Restore draft</button>}</div>
+         {next("Approve and reveal",()=>void act({type:"approve",inspected:true,story:storyText(storyValue)},"brand-reveal"),!!storyProblem)}
+       </div>:
        dialog==="detached"?<><h1>Notes for earlier designs</h1>
          <p>These edits never reached the original design. Copy anything you still need before discarding them.</p>
          {detached.map(k=><div key={k}><p>{local[k]}</p><button className="under" onClick={()=>{

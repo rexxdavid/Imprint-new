@@ -5,6 +5,7 @@ import type {Asset, StudioLock, StudioState} from "./studio-flow";
 import {revealedPdf} from "./studio-flow";
 import type {Screen,MobileSpread} from "./contract";
 import type {CaseDirection} from "./studio-director";
+import {checkedFacts,draftStory} from "./story";
 import {assertStudioMaster} from "./master";
 
 export function approvedProject(state:IdentityState, sessionId:string) {
@@ -41,7 +42,11 @@ export function approvedProject(state:IdentityState, sessionId:string) {
     if(!v || v.provenance==="interpreted" || /@|https?:|www\.|(?:\d[ ().+-]*){7}|\b(?:private|confidential|api key|password|secret|token)\b/i.test(v.value))return;
     return v.value.trim().slice(0,1000);
   };
-  const story=JSON.stringify({positioning:dna.positioning,audience:dna.audience,character:dna.personality,
+  // Use stable, independently selected fields instead of a joined positioning
+  // string. Retain the original lock input for already delivered legacy grants.
+  const facts=state.registration?.storyFacts;
+  const story=facts?JSON.stringify({...checkedFacts(facts),character:dna.personality}):
+    JSON.stringify({positioning:dna.positioning,audience:dna.audience,character:dna.personality,
     offer:fromFounder(context.business_model),founder:fromFounder(context.founder_story),
     narrative:fromFounder(context.narrative)});
   const lock:StudioLock={sessionId,projectId:approval.identity_system.id,
@@ -51,13 +56,14 @@ export function approvedProject(state:IdentityState, sessionId:string) {
     .filter(Boolean).join(" · ") || language.treatment;
   const colours=colour.roles.map(({role,name,hex})=>({role,name,hex}));
   const fonts=typography.roles.map(({role,family})=>({role,family}));
-  return {lock,name:dna.approved_name,svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({
+  const review=state.registration?{storyDraft:draftStory(facts??{audience:dna.audience})}:{};
+  return {lock,name:dna.approved_name,...review,svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({
     colours,fonts,composition:language.composition_layout_principles,avoid:language.prohibited_decorative_elements,
     treatment:language.treatment,patterns:language.shapes_patterns_textures
   })};
 }
 export type Project=ReturnType<typeof approvedProject>;
-export type RunData={notes?:Record<string,string>;logo?:Asset;mark?:Asset;state?:StudioState;boardResearch?:Asset;edition?:CaseDirection;
+export type RunData={reviewedStory?:string;notes?:Record<string,string>;logo?:Asset;mark?:Asset;state?:StudioState;boardResearch?:Asset;edition?:CaseDirection;
   media?:Asset[];files?:{guide:Asset;kit:Asset;pages:Asset[];spreads?:MobileSpread[]}};
 export type Run={remaining_calls?:number;repairOnly?:boolean;campaign_id?:string;
   campaigns?:Screen["campaigns"];pendingReceipt?:boolean;revision:number; stopped:boolean; expired:boolean; worker_id:string|null;
@@ -76,6 +82,7 @@ export function projectScreen(p:Project,r:Run):Screen {
   if(r.repairOnly)screen.repairOnly=true;
   if(!r.repairOnly&&r.remaining_calls===0&&!r.pendingReceipt)screen.exhausted=true;
   if(screen.stage==="review"){
+    if(p.storyDraft!==undefined)screen.storyDraft=p.storyDraft;
     if(r.payload.notes)screen.notes=r.payload.notes;
     const proofs=state?.applications??[];
     const checks=proofs.flatMap(a=>a.reviewCheck?[a.reviewCheck]:[]);

@@ -20,29 +20,34 @@ test("Simultaneous debits share one run maximum across jobs, search and free dom
   const count=async(f:()=>Promise<boolean>)=>(await Promise.all(Array.from({length:120},f))).filter(Boolean).length;
   const [models,searches,domains]=await Promise.all([count(()=>reserve("model",10)),count(()=>reserve("search",1)),
     count(()=>reserve("domain",1))]);
-  assert.equal(models,120);
-  assert.equal(searches,120);
+  assert.equal(models,21);
+  assert.equal(searches,2);
   assert.equal(domains,120);
   assert.equal(usage.reservedCents,models*10+searches*3);
   const funded=createBudget(async()=>{throw Error("unexpected transport")});
   for(let i=0;i<8;i++)assert.equal(await funded.reserve("model",10),true);
-  for(let i=0;i<120;i++)assert.equal(await funded.reserve("search",1),true);
-  assert.equal(funded.usage.reservedCents,8*10+120*3);
+  for(let i=0;i<45;i++)assert.equal(await funded.reserve("search",1),true);
+  assert.equal(await funded.reserve("search",1),false);
+  assert.equal(funded.usage.reservedCents,8*10+45*3);
   for(let i=0;i<120;i++)assert.equal(await funded.reserve("domain",1),true);
-  for(let i=0;i<120;i++)assert.equal(await funded.approveSearch(.03),true);
+  for(let i=0;i<45;i++)assert.equal(await funded.approveSearch(.03),true);
   assert.equal(await funded.approveSearch(.03),false);
 });
 
-test("Search and model reservations continue past the former $2.16 lease while receipts still record exact provider cost",async()=>{
+test("Only verified receipt savings release room under $2.16 and the actual charge stays committed",async()=>{
   const b=createBudget(async()=>Response.json({usage:{cost:.0118}}));
   assert.equal(await b.reserve("model",10),true);
-  for(let i=0;i<80;i++)assert.equal(await b.reserve("search",1),true);
-  assert.equal(b.usage.reservedCents,250);
-  assert.equal(await b.reserve("search",1),true);
-  assert.equal(await b.reserve("model",10),true);
+  for(let i=0;i<68;i++)assert.equal(await b.reserve("search",1),true);
+  assert.equal(b.usage.reservedCents,214);
+  assert.equal(await b.reserve("search",1),false);
+  assert.equal(await b.reserve("model",10),false);
   assert.ok(await b.approveSearch(.03));
   await b.searchSend(url,post);
   assert.equal(b.usage.searchUSD,.0118);
+  assert.equal(b.usage.reservedCents,213);
+  assert.equal(await b.reserve("search",1),true);
+  assert.equal(b.usage.reservedCents,216);
+  assert.equal(await b.reserve("search",1),false);
   assert.equal(b.usage.queries,1);
 });
 
@@ -64,7 +69,7 @@ test("Each paid POST needs a single-use reservation of its own kind, including u
   const attempts=await Promise.allSettled([b.searchSend(url,post),b.searchSend(url,post)]);
   assert.equal(attempts.filter(a=>a.status==="fulfilled").length,1);
   assert.equal(sent,1);
-  assert.deepEqual({...b.usage},{reservedCents:3,modelUSD:0,searchUSD:.01,models:0,queries:1,unverified:0});
+  assert.deepEqual({...b.usage},{reservedCents:1,modelUSD:0,searchUSD:.01,models:0,queries:1,unverified:0});
 });
 
 test("Real model and Exa adapters read original bodies, bill the search total once and verify zero hits for free",async t=>{
@@ -96,7 +101,7 @@ test("Real model and Exa adapters read original bodies, bill the search total on
   await assert.rejects(b.searchSend(meta,get),/spend_limit/);
   await assert.rejects(b.searchSend(meta.replace("gen-test","gen-model"),get),/spend_limit/);
   assert.deepEqual(calls,[url,url,meta]);
-  assert.deepEqual({...b.usage},{reservedCents:13,modelUSD:.0049,searchUSD:.008,models:1,queries:1,unverified:0});
+  assert.deepEqual({...b.usage},{reservedCents:2,modelUSD:.0049,searchUSD:.008,models:1,queries:1,unverified:0});
   assert.ok(!JSON.stringify(b.usage).includes(key));
 });
 
@@ -154,7 +159,7 @@ test("Firecrawl searchSend accepts the Firecrawl URL after a search reservation 
   await assert.rejects(b.searchSend(url,post),/spend_limit/);
 });
 
-test("OpenAI model fallback stays on the reserved slot and estimates cost from token usage",async t=>{
+test("OpenAI fallback gets a separate hold and token estimates do not release funds",async t=>{
   const flags={IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_REALTIME_SEMANTIC:"1",IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",
     IMPRINT_OPENROUTER_MODELS:"openai/gpt-6.2-sol",IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention",
     OPENAI_API_KEY:"openai-fixture-key"};
@@ -176,5 +181,20 @@ test("OpenAI model fallback stays on the reserved slot and estimates cost from t
   assert.equal(result.costUSD,(2*100+10*50)/1_000_000);
   assert.equal(b.usage.models,1);
   assert.equal(b.usage.modelUSD,(2*100+10*50)/1_000_000);
+  assert.equal(b.usage.reservedCents,20);
   assert.equal(b.usage.unverified,1);
+});
+
+test("Unpriced and missing receipts cannot release the allowance for another dispatch",async()=>{
+  const b=createBudget(async()=>Response.json({usage:{}}));
+  for(let i=0;i<72;i++){
+    assert.ok(await b.reserve("search",1));
+    assert.ok(await b.approveSearch(.03));
+    await b.searchSend(url,post);
+  }
+  assert.equal(b.usage.reservedCents,216);
+  assert.equal(b.usage.unverified,72);
+  assert.equal(await b.reserve("search",1),false);
+  assert.equal(await b.reserve("model",10),false);
+  await assert.rejects(b.searchSend(url,post),/spend_limit/);
 });

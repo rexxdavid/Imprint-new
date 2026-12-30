@@ -1,4 +1,5 @@
 import type { NamingBrief, NamingHero, NamingIdea, NamingRound, NamingSource } from "./naming-types";
+import { collectionSize, runNameTarget } from "./naming-engine/editor";
 import type { runNaming } from "./naming-engine/run";
 import { cleanHit, type MarketStudy, type Source } from "./naming-engine/research";
 import { directArt, localIllustration } from "./naming-art-direction";
@@ -77,8 +78,8 @@ function idea(card:Card):NamingIdea {
 // Present only the work that passed the critic mean threshold and was published
 // by the engine. Neither provider receipts nor rejected candidates enter this view.
 export function present(run:string,brief:NamingBrief,result:Ready,market:MarketStudy,pool:Pool,illustration?:ApprovedIllustration):NamingRound {
-  if(result.status!=="ready"||market.status!=="completed"||![1,2].includes(result.collections.length)||
-    result.collections.some(group=>group.length!==5))throw new Error("incomplete_collection");
+  if(result.status!=="ready"||market.status!=="completed"||result.collections.length!==runNameTarget/collectionSize||
+    result.collections.some(group=>group.length!==collectionSize))throw new Error("incomplete_collection");
   const {hero,groups,illustration:local}=setting(brief, result.collections.length);
   if(illustration?.source==="directed"&&illustration.plan&&illustration.titleLines){
     [hero.title,hero.emphasis]=illustration.titleLines;

@@ -1,5 +1,5 @@
 export type NamingMode = "open" | "cultural";
-export type NamingScope={subcategory:string;businessModel:string;market:string;job:string;price:string;balance:"regional"|"balanced"|"global";audience:string;channels:string;character:string;avoid:string;marksRequired:boolean};
+export type NamingScope={subcategory:string;businessModel:string;market:string;job:string;price:string;priceUnset?:boolean;balance:"regional"|"balanced"|"global";audience:string;channels:string;character:string;avoid:string;marksRequired:boolean};
 export type NamingIdea = {
   name:string; say:string; meaning:string; story:string; why:string; line:string; quote:string; risk:string;
   origin?:string; idea?:string; tone?:string; screening?:string[]; links?:{title:string;url:string}[]; domains?:string[];

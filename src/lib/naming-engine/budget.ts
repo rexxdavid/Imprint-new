@@ -1,6 +1,7 @@
 import { estimateOpenAICost, namingModelAttempt, openaiEndpoint } from "./model";
 import { firecrawlAttempt, firecrawlEndpoint, readJson } from "./research";
 import { type RunContext } from "./run";
+import { runNameTarget } from "./editor";
 
 type Charge="model"|"search";
 export type BudgetUsage=Readonly<{
@@ -10,26 +11,31 @@ const endpoint="https://openrouter.ai/api/v1/chat/completions";
 const metadata="https://openrouter.ai/api/v1/generation?id=";
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
 
-// One instance per run, shared by every worker and any refill. All checks and
-// debits finish before yielding. Receipts cannot replenish the allowance.
+// Hold the quoted maximum until an actual USD receipt settles a request.
+// Fixed-point units round charges upward. A missing or estimated receipt keeps
+// its entire hold, including any attempt that needed a model fallback.
+export const namingBudgetCents=216;
+const searchCents=3,modelCents=10,microsPerCent=10_000;
+export function canFundUnpricedSearches() {
+  // Four uncached checks are required per displayed name, even with no rejects.
+  return runNameTarget*4*searchCents<=namingBudgetCents;
+}
 export function createBudget(send:typeof fetch=fetch){
   const available={model:0,search:0};
-  const counts={model:0,search:0,domain:0};
-  const totals={reservedCents:0,models:0,queries:0,modelUSD:0,searchUSD:0,unverified:0};
+  const totals={models:0,queries:0,modelUSD:0,searchUSD:0,unverified:0};
   const metadataReads=new Set<string>();
-  let pending=0,overrun=false;
+  let pending=0,overrun=false,committed=0;
+  function hold(cents:number) {
+    const next=committed+cents*microsPerCent;
+    if(next>namingBudgetCents*microsPerCent)return false;
+    committed=next;
+    return true;
+  }
   const reserve:RunContext["reserve"]=async(kind,units)=>{
     if(overrun||typeof window!=="undefined")return false;
-    // Run-level screening, search and reservation ceilings are lifted so a
-    // consented run can finish full research. Per-call reservation tokens and
-    // provider receipts still record exact modelUSD and searchUSD.
-    if(kind==="model"&&units===10){
-      counts.model++;available.model++;totals.reservedCents+=10;
-    }else if(kind==="search"&&units===1){
-      counts.search++;pending++;totals.reservedCents+=3;
-    }else if(kind==="domain"&&units===1){
-      counts.domain++;
-    }else return false;
+    if(kind==="model"&&units===modelCents&&hold(modelCents))available.model++;
+    else if(kind==="search"&&units===1&&hold(searchCents))pending++;
+    else return kind==="domain"&&units===1;
     return true;
   };
   const approveSearch=async(maximumUSD:number)=>{
@@ -47,7 +53,8 @@ export function createBudget(send:typeof fetch=fetch){
         new Promise<undefined>(resolve=>{timer=setTimeout(()=>resolve(undefined),3000)})]);
       if(!payload||!record(payload.usage))return;
       let amount=typeof payload.usage.cost==="number"?payload.usage.cost:NaN;
-      if(!Number.isFinite(amount)||amount<0){
+      const reported=Number.isFinite(amount)&&amount>=0;
+      if(!reported){
         const prompt=payload.usage.prompt_tokens,completion=payload.usage.completion_tokens;
         if(kind!=="model"||url!==openaiEndpoint||typeof prompt!=="number"||typeof completion!=="number"||
           !Number.isSafeInteger(prompt)||!Number.isSafeInteger(completion)||prompt<=0||completion<=0)return;
@@ -59,7 +66,9 @@ export function createBudget(send:typeof fetch=fetch){
       const key=kind==="model"?"modelUSD":"searchUSD";
       totals[key]+=amount;
       totals.unverified--;
-      if(amount>(kind==="model" ? .10 : .03)){overrun=true;return}
+      const slot=kind==="model"?modelCents:searchCents;
+      if(amount>slot/100){overrun=true;return}
+      if(reported)committed-=slot*microsPerCent-Math.ceil(amount*1_000_000);
       if(kind==="search"&&typeof payload.id==="string"&&payload.id.length<=128&&/^gen-[a-zA-Z0-9-]+$/.test(payload.id))
         metadataReads.add(metadata+payload.id);
     }catch{/* Keep an unverified attempt. Never retain the provider body or exception. */}
@@ -87,8 +96,8 @@ export function createBudget(send:typeof fetch=fetch){
           if(scope)scope.started=true;
         }
       }else if(modelRetry){
-        // OpenRouter already consumed this model reservation. The OpenAI
-        // backup stays on the same slot and records its own receipt.
+        // The original provider may still bill a failed or timed-out call.
+        if(!hold(modelCents))throw Error("spend_limit");
         totals.unverified++;
       }else{
         if(method!=="POST"||(url!==endpoint&&!openai)||!available[kind])throw Error("spend_limit");
@@ -118,7 +127,7 @@ export function createBudget(send:typeof fetch=fetch){
     return res;
   };
   const usage:BudgetUsage=Object.freeze({
-    get reservedCents(){return totals.reservedCents},
+    get reservedCents(){return Math.ceil(committed/microsPerCent)},
     get models(){return totals.models},
     get queries(){return totals.queries},
     get modelUSD(){return totals.modelUSD},

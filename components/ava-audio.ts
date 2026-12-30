@@ -11,6 +11,8 @@ type Hooks<State> = {
   onWindow?: (remaining:number)=>void;
   onPlaybackBlocked?: (blocked:boolean)=>void;
   onQuiet?: (quiet:boolean)=>void;
+  onHesitation?: (waiting:boolean)=>void;
+  onCutoff?: (streamed:boolean)=>void;
   onLevel: (level: number) => void;
   onEvent: (event: AudioEvent<State>) => void;
   onError: (message: string) => void;
@@ -85,6 +87,7 @@ export function makeVoiceGate() {
   return {
     get detected() { return speaking; },
     get startByte() { return start; },
+    get quietBytes() { return quiet; },
     frame(rms: number, bytes: number, pcm?:Uint8Array) {
       elapsed += bytes;
       const input=Number.isFinite(rms)?Math.max(0,rms):0;
@@ -120,6 +123,33 @@ export function makeVoiceGate() {
       // Leave room for a breath during a longer answer.
       const pause = elapsed - start > 6 * BYTES_PER_SECOND ? .95 * BYTES_PER_SECOND : QUIET_BYTES;
       return quiet >= pause && resumed === 0;
+    },
+  };
+}
+
+// A short fragment may just be the start of an answer. Longer explanations
+// also need room to think. Keep a one-second gap between distinct phrases
+// of ordinary length. Decide from speech time before the pause, so waiting
+// itself never turns a short utterance into a longer one.
+// The streaming path has its own server-side end-of-speech detector.
+export function makeRecordedGate() {
+  const gate=makeVoiceGate();
+  let waiting=false, elapsed=0, confirmed=0;
+  return {
+    get detected(){return gate.detected;},
+    get startByte(){return gate.startByte;},
+    get waiting(){return waiting;},
+    get trimBytes(){return Math.max(0,gate.quietBytes-.35*BYTES_PER_SECOND);},
+    frame(rms:number,bytes:number,pcm:Uint8Array){
+      elapsed+=bytes;
+      waiting=gate.frame(rms,bytes,pcm);
+      if(!confirmed && gate.detected)confirmed=elapsed;
+      if(!waiting)return false;
+      const spoken=(elapsed-gate.quietBytes-confirmed)/BYTES_PER_SECOND;
+      // Extend the hold by up to 700 ms. Taper it between one and 1.3 s
+      // of confirmed speech, then restore it gradually from three to five.
+      const grace=Math.min(1,Math.max(0,(1.3-spoken)/.3,(spoken-3)/2));
+      return gate.quietBytes>=Math.round((1+.7*grace)*BYTES_PER_SECOND);
     },
   };
 }
@@ -468,7 +498,7 @@ function createTurn(options: Options, context: AudioContext) {
     mic: undefined as MediaStream | undefined,
     recorder: undefined as CaptureNode | undefined,
     source: undefined as MediaStreamAudioSourceNode | undefined,
-    input: new Uint8Array(INPUT_BYTES), length: 0, gate: makeVoiceGate(),
+    input: new Uint8Array(INPUT_BYTES), length: 0, gate: makeRecordedGate(),
     output: context.createAnalyser(), samples: 0, next: 0, lastSpeech:0,
     scheduled: new Set<AudioBufferSourceNode>(), delivered:false, complete:false,
     drained: undefined as (() => void) | undefined,
@@ -544,6 +574,16 @@ export class AvaAudio<State = unknown> {
     if (turn !== this.turn) return;
     this.cancel();
     this.hooks.onError(message);
+  }
+
+  private cutoff(turn: Turn) {
+    if(this.turn!==turn)return;
+    const streamed=!!turn.options.stream;
+    this.cancel();
+    if(this.hooks.onCutoff)this.hooks.onCutoff(streamed);
+    else this.hooks.onError(streamed
+      ? "Voice paused at the limit. Check the saved conversation before continuing."
+      : "I stopped at the voice limit. This answer wasn’t sent. Try a shorter answer or type it.");
   }
 
   async start(options: Options): Promise<void> {
@@ -623,21 +663,28 @@ export class AvaAudio<State = unknown> {
       turn.source ??= context.createMediaStreamSource(mic);
       const recorder = turn.recorder ??= makeRecorder(context);
       const capture = (data:{bytes:Uint8Array;rms:number}) => {
-        if (this.turn !== turn || turn.phase !== "listening") return;
+        if (this.turn !== turn || turn.phase !== "listening") {data.bytes.fill(0);return;}
+        if(turn.length+data.bytes.length>INPUT_BYTES){data.bytes.fill(0);return this.cutoff(turn);}
         turn.input.set(data.bytes, turn.length);
         turn.length += data.bytes.length;
         this.hooks.onLevel(Math.min(1, data.rms * 6));
-        if (turn.gate.frame(data.rms, data.bytes.length, data.bytes)) {
-          // Keep a short tail for final consonants without uploading the full pause.
-          turn.length -= QUIET_BYTES - .25 * BYTES_PER_SECOND;
-          void this.finishAnswer();
-        } else if (turn.length === INPUT_BYTES) void this.finishAnswer();
+        const waiting=turn.gate.waiting;
+        const complete=turn.gate.frame(data.rms,data.bytes.length,data.bytes);
+        data.bytes.fill(0);
+        if(waiting!==turn.gate.waiting)this.hooks.onHesitation?.(turn.gate.waiting);
+        if(complete){
+          // Trim only measured quiet, preserving the final consonants.
+          turn.length-=turn.gate.trimBytes;
+          void this.finishAnswer(turn);
+        }else if(turn.length===INPUT_BYTES)this.atRecordedLimit(turn);
       };
       recorder.listen(capture,unavailable);
       if (!lead) connectMic(turn.source,recorder.node,context);
       window.clearTimeout(turn.timeout);
-      turn.timeout = window.setTimeout(() => { if (this.turn === turn) void this.finishAnswer(); }, AUDIO_LIMIT_SECONDS * 1000 - (lead ? performance.now()-lead.began : 0));
+      const remaining=Math.max(0,AUDIO_LIMIT_SECONDS * 1000 - (lead ? performance.now()-lead.began : 0));
+      turn.timeout = window.setTimeout(() => this.atRecordedLimit(turn),remaining);
       this.phase(turn, "listening");
+      this.hooks.onWindow?.(remaining);
       for (const frame of lead?.frames ?? []) { capture(frame); frame.bytes.fill(0); }
     } catch(error) {
       if (signal.aborted) return;
@@ -661,6 +708,7 @@ export class AvaAudio<State = unknown> {
     const auth:Record<string,string>=options.token ? {Authorization:"Bearer "+options.token} : {};
     let revision:number|null=options.revision;
     let accepting=false, lastVoice=0, heardVoice=false, after=0, captured=0;
+    let trailingSilence=0, savingPrevious=false, cutoffPending=false;
     let onset=makeSpeechOnset(), noise=.002, wake:(()=>void)|undefined;
     const mic=turn.mic!;
     mic.getAudioTracks().forEach(track=>track.addEventListener("ended",unavailable,{signal}));
@@ -695,6 +743,7 @@ export class AvaAudio<State = unknown> {
       accepting=true;
       heardVoice=false;
       captured=0;
+      trailingSilence=0;
       lastVoice=0;
       onset=makeSpeechOnset();
       this.hooks.onWindow?.(Infinity);
@@ -703,7 +752,7 @@ export class AvaAudio<State = unknown> {
       const bytes:Uint8Array=data.bytes;
       // Use capture time, not delivery time. Queued playback frames can be
       // delivered to the page long after the output graph has drained.
-      if (!valid() || context.state!=="running") {
+      if (!valid() || cutoffPending || context.state!=="running") {
         bytes.fill(0);
         return;
       }
@@ -717,6 +766,7 @@ export class AvaAudio<State = unknown> {
           lastVoice=performance.now();
           turn.input.set(lead);
           captured=turn.length=lead.length;
+          trailingSilence=0;
           lead.fill(0);
           quiet(0);
           this.phase(turn,"listening");
@@ -760,7 +810,21 @@ export class AvaAudio<State = unknown> {
       }
       quiet(heardVoice ? 0 : bytes.length);
       if (!heardVoice) return;
-      if (data.rms>Math.max(.004,noise*1.7)) lastVoice=performance.now();
+      if (data.rms>Math.max(.004,noise*1.7)) {
+        lastVoice=performance.now();
+        trailingSilence=0;
+      } else trailingSilence+=bytes.length;
+      if(captured===INPUT_BYTES && trailingSilence<2*BYTES_PER_SECOND){
+        // Never replay a partial stream or start another one. A long
+        // interruption may still be waiting for the previous receipt.
+        if(!savingPrevious)return this.cutoff(turn);
+        cutoffPending=true;
+        this.phase(turn,"thinking");
+        releaseMic(turn);
+        turn.input.fill(0);
+        turn.length=0;
+        return;
+      }
       flush();
     },unavailable);
     connectMic(turn.source,recorder.node,context);
@@ -858,6 +922,7 @@ export class AvaAudio<State = unknown> {
               this.phase(turn,"listening");
             } else if (event.type==="stopped" && started && !stopped) {
               stopped=true;
+              savingPrevious=true;
               stopPacing();
               quiet(0);
               accepting=false;
@@ -884,6 +949,8 @@ export class AvaAudio<State = unknown> {
             } else if (event.type==="done" && received) {
               complete=true;
               saved(event.state);
+              savingPrevious=false;
+              if(cutoffPending)return this.cutoff(turn);
             } else throw new Error();
           }
           if (done) break;
@@ -898,9 +965,15 @@ export class AvaAudio<State = unknown> {
     } catch { if (valid()) fail(); }
   }
 
-  private async finishAnswer(): Promise<void> {
-    const turn = this.turn;
-    if (!turn || turn.phase !== "listening") return;
+  private atRecordedLimit(turn:Turn) {
+    if(this.turn!==turn || turn.phase!=="listening")return;
+    if(!turn.gate.detected)return this.fail(turn,"I couldn't hear enough audio. Please try again or continue in text.");
+    // A timeout cannot commit a partial thought as an answer.
+    this.cutoff(turn);
+  }
+
+  private async finishAnswer(turn:Turn): Promise<void> {
+    if (this.turn!==turn || turn.phase !== "listening") return;
     window.clearTimeout(turn.timeout);
     releaseMic(turn);
     if (turn.length < RATE / 2 || !turn.gate.detected) {

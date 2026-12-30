@@ -8,6 +8,7 @@ import {approvedProject,projectScreen,visibleAsset,type Project,type Run,type Ru
 import {editionDigest,validCampaignId} from "./campaign";
 import {processing,readChoice,type Choice} from "./contract";
 import {advanceStudio,type Asset} from "./studio-flow";
+import {storyIssue,storyText} from "./story";
 import {produce,type JobIO} from "./jobs";
 import type {DirectorConfig} from "./studio-director";
 
@@ -203,6 +204,14 @@ export function apply(ctx:Context,event:Choice):RunData{
   if(event.type==="request_change"){
     const item=data.state.applications?.find(a=>a.id===event.applicationId);
     if(item)delete notes[item.asset.digest];
+  }
+  if(event.type==="approve"&&project.storyDraft!==undefined){
+    if(typeof event.story!=="string"||storyIssue(event.story)||storyIssue(storyText(event.story)))throw new Denied(409);
+    try{
+      const state=advanceStudio(data.state,project.lock,data.state.revision,event);
+      // The same revision check commits this text and the three approved images.
+      return {...data,notes,state,reviewedStory:storyText(event.story)};
+    }catch{throw new Denied(409);}
   }
   try{return {...data,notes,state:advanceStudio(data.state,project.lock,data.state.revision,event)};}
   catch{throw new Denied(409);}

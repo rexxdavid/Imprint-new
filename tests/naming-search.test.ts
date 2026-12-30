@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {namingSearch} from "../src/lib/naming-api";
+import {checkNamingResearchBudget,namingSearch} from "../src/lib/naming-api";
 import {createBudget} from "../src/lib/naming-engine/budget";
 import {runNaming,type RunContext} from "../src/lib/naming-engine/run";
 import {firecrawlSearch} from "../src/lib/naming-engine/research";
-import {approval,fixture,founders,generatorBuckets,namingSamples} from "./naming-fixtures";
+import {approval,fixture,founders,generatorBuckets,namingSamples,refillSamples} from "./naming-fixtures";
 import {fromReport} from "../src/lib/naming-engine/brief";
 import {failureLessons} from "../src/lib/naming-engine/techniques";
 import type {Ledger} from "../src/lib/naming-engine/ledger";
@@ -141,7 +141,17 @@ test("A Firecrawl network failure stays failed and does not fall back to routerS
   assert.equal(budget.usage.searchUSD,0);
 });
 
-test("firecrawlSearch works through runNaming and createBudget without the OpenRouter endpoint check",async()=>{
+test("An unpriced Firecrawl round is held before any call, with no automatic provider change",t=>{
+  const previous=process.env.FIRECRAWL_API_KEY;
+  t.after(()=>{if(previous===undefined)delete process.env.FIRECRAWL_API_KEY;else process.env.FIRECRAWL_API_KEY=previous});
+  process.env.FIRECRAWL_API_KEY="fixture-only";
+  assert.throws(checkNamingResearchBudget,/research_budget_unverified/);
+  assert.equal(process.env.FIRECRAWL_API_KEY,"fixture-only");
+  delete process.env.FIRECRAWL_API_KEY;
+  assert.doesNotThrow(checkNamingResearchBudget);
+});
+
+test("An unpriced search cannot exhaust the limit unnoticed even if API preflight is bypassed",async()=>{
   const {report,choices}=fixture(founders[0]);
   const brief=fromReport(report,choices,1);
   const receipt=approval(brief);
@@ -166,6 +176,7 @@ test("firecrawlSearch works through runNaming and createBudget without the OpenR
   };
   const samples=namingSamples;
   const ctx:RunContext={
+    refill:true,
     run:"firecrawl-budget",ledger,signal:new AbortController().signal,
     read:async()=>({report,choices,receipt,revision:1}),
     reserve:budget.reserve,
@@ -175,7 +186,7 @@ test("firecrawlSearch works through runNaming and createBudget without the OpenR
       jobs.push(job);
       if(job.role==="generator")return {costUSD:.02,value:{
         opening:"Look for a buying ritual.",analogues:[{source:2,interpretation:"A moment of relief."},{source:3,interpretation:"A practical gesture."}],
-        buckets:generatorBuckets(samples)}};
+        buckets:generatorBuckets(jobs.filter(j=>j.role==="generator").length===1?samples:refillSamples)}};
       const rows=(job.data as {names:{name:string}[]}).names;
       if(job.role==="director")return {costUSD:.01,value:{reviews:rows.map(({name})=>({name,
         scores:[9,8,9,8,8],read:"A light sound",sentence:"I asked for "+name+" today.",
@@ -185,10 +196,9 @@ test("firecrawlSearch works through runNaming and createBudget without the OpenR
         tagline:"Begin here",sentence:"Please bring "+name+".",risk:"Check local meanings."}))}};
     },
   };
-  const out=await runNaming(ctx);
-  assert.equal(out.status,"ready");
+  await assert.rejects(runNaming(ctx),/spend_limit/);
   assert.ok(budget.usage.queries>=4);
-  assert.equal(budget.usage.queries,out.stats.searches);
-  assert.equal(budget.usage.unverified,0);
-  assert.ok(jobs.some(j=>j.role==="director"));
+  assert.equal(budget.usage.queries,n);
+  assert.ok(budget.usage.reservedCents<=216);
+  assert.ok(!jobs.some(j=>j.role==="writer"));
 });

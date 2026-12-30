@@ -78,8 +78,15 @@ function tagsOf(svg: string): string[] {
 
 function numericTokens(svg: string): number[] {
   const values: number[] = [];
-  for (const match of svg.matchAll(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g)) {
-    values.push(Number(match[0]));
+  // A paint such as #1E3962 is a valid colour, not a floating-point
+  // coordinate. Read geometric attributes, excluding titles, IDs and paint.
+  const geometry = /\s(viewBox|d|points|x[12]?|y[12]?|c[xy]|r[xy]?|f[xyr]|width|height|pathLength|transform|gradientTransform|stroke-(?:width|dasharray|dashoffset|miterlimit)|style)\s*=\s*(["'])(.*?)\2/gis;
+  for (const [, attribute, , raw] of svg.matchAll(geometry)) {
+    const value = attribute.toLowerCase() === "style" ? raw.replace(/#[a-f\d]{3,8}\b/gi, "") : raw;
+    if (/NaN|Infinity/i.test(value)) return [NaN];
+    for (const match of value.matchAll(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g)) {
+      values.push(Number(match[0]));
+    }
   }
   return values;
 }

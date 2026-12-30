@@ -8,7 +8,7 @@ import { avaProviderKey } from "./ava-runtime";
 import { AVA_MODEL } from "./ava-supervisor";
 import { namingEntry } from "./naming-access";
 import {closingMemory} from "./ava-closing-review";
-import {createBudget} from "./naming-engine/budget";
+import {canFundUnpricedSearches,createBudget} from "./naming-engine/budget";
 import {createLedger} from "./naming-engine/ledger";
 import {namingModel} from "./naming-engine/model";
 import {routerSearch} from "./naming-engine/router-search";
@@ -29,6 +29,11 @@ function namingFlags(){
 }
 function namingReady(){
   return namingFlags()&&(cleared()||Boolean(process.env.OPENAI_API_KEY?.trim()));
+}
+// Firecrawl has no per-query USD receipt. Never start a round whose
+// mandatory name checks alone cannot fit the approved allowance.
+export function checkNamingResearchBudget(){
+  requireNaming(!process.env.FIRECRAWL_API_KEY?.trim()||canFundUnpricedSearches(),"research_budget_unverified",409);
 }
 export function namingSearch(budget:ReturnType<typeof createBudget>,key:string|undefined):Search{
   const firecrawlKey=process.env.FIRECRAWL_API_KEY?.trim();
@@ -139,6 +144,7 @@ async function startStep(token:string,body:Body|null,visitor:Visitor){
       if(body.action==="cancel")avaJobs.get(id)?.abort();
       return {response:json(view())};
     }
+    checkNamingResearchBudget();
     requireNaming(s.owner.live_ava||(await allow("naming:qa:"+visitor.id,6,perDay)&&await allow("naming:qa",12,perDay)),"spend_limit",429);
     await persist(id,state);
     return {response:json(view()),job:{id,work:state.pending!}};
@@ -198,6 +204,7 @@ async function perform(token:string,id:string,job:Work) {
   try {
     pulse=setInterval(()=>{void beat().catch(()=>{})},NAMING_HEARTBEAT_MS);
     void beat().catch(()=>{});
+    checkNamingResearchBudget();
     if(!(await clientBudget()))throw new NamingProblem("spend_limit",429);
     const saved=await transaction(async()=>{
       const {s,work}=await active();
@@ -274,7 +281,7 @@ async function perform(token:string,id:string,job:Work) {
     else issue=result.reason==="history_changed"?"insufficient_survivors":result.reason;
   }catch(error){
     if(signal.aborted)issue="interrupted";
-    else if(error instanceof Error&&["spend_limit","interview_changed","unavailable"].includes(error.message))issue=error.message;
+    else if(error instanceof Error&&["spend_limit","research_budget_unverified","interview_changed","unavailable"].includes(error.message))issue=error.message;
   }finally{
     if(pulse)clearInterval(pulse);
     if(avaJobs.get(id)===controller)avaJobs.delete(id);

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { NamingAction, NamingMode, NamingPreferences, NamingRound, NamingScope, NamingView } from "../../src/lib/naming-types";
+import {publicTerm, validBuyer, validPublicTerm} from "../../src/lib/naming-terms";
 import { fillMissingNamingFields, suggestNamingField, type FillField, type NamingFillSource } from "../../src/lib/naming-fill";
 import {privateNamingNote,namingPrivacyConflicts,withholdStrategy} from "../../src/lib/ava-publication";
 import { directArt } from "../../src/lib/naming-art-direction";
@@ -448,7 +449,15 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
   const lang=cultural?clean(language):"";
   const selected=(...keys:string[])=>include.some(i=>keys.includes(view.fields[i]));
   const details=extraFields.filter(([key])=>key==="businessModel" || (key==="character"?!selected("personality","feeling","values"):!selected(key)));
-  const invalidTerm=terms.some(([k])=>!!clean(scope[k])&&!keyword(clean(scope[k])));
+  const unset=scope.priceUnset===true;
+  const needsBuyer=details.some(([k])=>k==="audience");
+  const invalidTerm=terms.some(([k])=>!!clean(scope[k])&&!validPublicTerm(k,scope[k])) ||
+    (needsBuyer && !!scope.audience && !validBuyer(scope.audience));
+  const missing=[...terms,...details].some(([k])=>!(k==="price"&&unset)&&(!clean(scope[k])||!safeText(scope[k])));
+  const toggleUnset=(checked:boolean)=>{
+    if(checked) setInclude(include.filter(i=>view.fields[i]!=="price"));
+    edit({price:"",priceUnset:checked});
+  };
   const privateNote=privateNamingNote(prefs.notes);
   const avoid=scope.avoid.split(",").map(clean).filter(Boolean);
   const reviewed={...scope,avoid:avoid.join(","),marksRequired:cultural&&scope.marksRequired};
@@ -467,7 +476,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
   const validLang=!cultural||(lang.length>=2&&lang.length<=48&&/^\p{L}[\p{L}\p{M} ’'-]+$/u.test(lang)&&keyword(lang));
   const linked=!more||prior?.evidence.length===include.length;
   const complete=hasBusiness&&!view.conflicts.length&&linked&&safeNotes&&validAvoid&&validLang&&!invalidTerm&&
-    [...terms,...details].every(([k])=>!!clean(scope[k])&&safeText(scope[k]));
+    !missing;
   const fillSource=(next=include):NamingFillSource=>({evidence:view.evidence,fields:view.fields,include:next,proposals:view.fill?.proposals});
   const fillable:FillField[]=[...terms.map(([key])=>key),...details.map(([key])=>key),"avoid","notes"];
   const applyFill=(fields:FillField[])=>{
@@ -494,10 +503,16 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
     clear();
     const source=fillSource(next);
     const nextScope={...scope};
+    if(next.some(i=>view.fields[i]==="price")) nextScope.priceUnset=false;
+    // A deselected source cannot leave its suggested search term behind.
+    for(const [key] of terms) {
+      if(nextScope[key]===view.suggested[key] && nextScope[key] &&
+        next.length<include.length && suggestNamingField(key,source)!==nextScope[key])nextScope[key]="";
+    }
     let nextNotes=prefs.notes;
     const kept:FillField[]=[];
     for(const field of filled){
-      if(suggestNamingField(field,source)){kept.push(field);continue}
+      if(suggestNamingField(field,source)===(field==="notes"?prefs.notes:scope[field])){kept.push(field);continue}
       if(field==="notes") nextNotes=undo?.notes??"";
       else nextScope[field]=undo?.scope[field]??"";
     }
@@ -540,7 +555,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
   };
   const privacySheet:Sheet=privacy.answers.length||privacy.fields.some(k=>!["language","spelling","avoid"].includes(k))
     ?"facts":privacy.fields.includes("language")?"preferences":"words";
-  const issue:Sheet|null=privacy.blocked?privacySheet:!hasBusiness||invalidTerm||[...terms,...details].some(([key])=>!clean(scope[key])||!safeText(scope[key]))
+  const issue:Sheet|null=privacy.blocked?privacySheet:!hasBusiness||invalidTerm||missing
     ?"facts":!validLang?"preferences":!validAvoid||!safeNotes?"words":null;
   const overview:Record<Sheet,string>={
     facts:[scope.subcategory,scope.market].filter(Boolean).join(" · ")||"Review your answers",
@@ -561,9 +576,9 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
     <div className={s.briefcopy}>
       <div className={s.eyekey}>Naming your {prefs.target==="unsure"?"brand":prefs.target}</div>
       <h1 tabIndex={-1}>{more?"Explore more names.":intent?"Refine your direction.":<>Let’s name your {direction.subject.toLowerCase()}.</>}</h1>
-      <p>{more?"We’ll use the same brief to explore a fresh set of names.":intent?
-        "Your ratings and feedback will guide this round. Tell us what you’d like to change.":
-        "We’ll start with what you told Ava. Each name comes with its story, how to say it and how it sounds in conversation."}</p>
+      <p>{more?"We’ll use the same brief to look for 20 new names.":intent?
+        "Your ratings and feedback will guide our search for 20 new names. Tell us what you’d like to change.":
+        "We’ll use what you told Ava to look for 20 names in four groups of five. Each name comes with a story, pronunciation and a sample conversation."}</p>
       <div className={s.prefrows}>
         {rows.map(([kind,icon])=><button type="button" key={kind} data-testid={"naming-edit-"+kind} disabled={busy}
           className={s.prefrow} onClick={()=>setSheet(kind)} aria-haspopup="dialog">
@@ -610,15 +625,24 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
       </section>
       <div className={s.fields}>
         {terms.map(([key,label,example,max])=><div key={key} className={s.field}>
-          <div className={s.row}><label htmlFor={"naming-"+key}>{label}</label>{fillButton(key,!clean(scope[key]))}</div>
-          <input id={"naming-"+key} type="text" required autoComplete="off" readOnly={more} disabled={busy} maxLength={max} value={scope[key]}
+          <div className={s.row}><label htmlFor={"naming-"+key}>{label}</label>{!(key==="price"&&unset)&&fillButton(key,!clean(scope[key]))}</div>
+          <input id={"naming-"+key} type="text" required={!(key==="price"&&unset)} autoComplete="off" readOnly={more} disabled={busy||(key==="price"&&unset)} maxLength={max} value={scope[key]}
             onChange={e=>edit({[key]:e.target.value})} placeholder={"e.g. "+example} data-testid={"naming-"+key}
-            aria-invalid={privacy.fields.includes(key)||!!clean(scope[key])&&!keyword(clean(scope[key]))}/>
+            aria-invalid={privacy.fields.includes(key)||!!clean(scope[key])&&!validPublicTerm(key,scope[key])}/>
+          {key==="price"&&<label className={s.tick}><input type="checkbox" data-testid="naming-price-unset"
+            checked={unset} disabled={busy||more} onChange={e=>toggleUnset(e.target.checked)}/>
+            Price not set. Leave pricing out of research and design.</label>}
+          {key==="price"&&!unset&&<small>Enter a price and unit, such as ₦3,000 per box, or a price range.</small>}
+          {!!clean(scope[key])&&!validPublicTerm(key,scope[key])&&<small role="alert">{key==="price"?
+            "Use a price or range, or select Price not set. Leave private notes out.":
+            "Use a complete phrase of up to "+max+" characters without links or private details."}</small>}
+          {key==="job"&&!clean(scope.job)&&!!fillNote&&<small role="status">Summarise the customer’s problem in up to 90 characters. Ava keeps your full answer in the interview.</small>}
         </div>)}
         {details.map(([key,label,example,max])=><div key={key} className={s.field+" "+s.fullField}>
           <div className={s.row}><label htmlFor={"naming-"+key}>{label}</label>{fillButton(key,!clean(scope[key]))}</div>
           <input id={"naming-"+key} type="text" required readOnly={more} disabled={busy} autoComplete="off" maxLength={max} value={scope[key]}
-            placeholder={"e.g. "+example} data-testid={"naming-"+key} onChange={e=>edit({[key]:e.target.value})} aria-invalid={privacy.fields.includes(key)||!safeText(scope[key])}/>
+            placeholder={"e.g. "+example} data-testid={"naming-"+key} onChange={e=>edit({[key]:e.target.value})} aria-invalid={privacy.fields.includes(key)||!safeText(scope[key])||(key==="audience"&&!!scope.audience&&!validBuyer(scope.audience))}/>
+          {key==="audience"&&<small role="status">Confirm the people you intend to serve. A guess stays in the interview.</small>}
         </div>)}
       </div>
       </>}
@@ -656,7 +680,9 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
         <div className={s.field}>
           <div className={s.row}><label htmlFor="naming-avoid">Words to avoid (optional)</label>{fillButton("avoid",!clean(scope.avoid))}</div>
           <input type="text" autoComplete="off" readOnly={more} disabled={busy} maxLength={200} id="naming-avoid" data-testid="naming-avoid"
-            value={scope.avoid} onChange={e=>edit({avoid:e.target.value})} placeholder="Separate words with commas"/>
+            value={scope.avoid} onChange={e=>edit({avoid:e.target.value})} placeholder="Separate words with commas" aria-invalid={!validAvoid}/>
+          <small>Separate up to 20 items with commas. Each can contain up to 64 characters.</small>
+          {avoid.map((item,i)=>item.length>64?<p role="alert" key={i}>Item {i+1} has {item.length} characters. Split it with a comma or shorten it by {item.length-64}.</p>:null)}
         </div>
 
       {!more&&<>
@@ -675,6 +701,9 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
           {view.direction&&<div><dt>Your chosen direction</dt><dd>{withholdStrategy(view.evidence.length,include.length,prefs.notes)?
             "Left out of naming and logo design because it may use excluded answers.":view.direction}</dd></div>}
           <div><dt>Your brief</dt><dd>{[...terms,...details].map(([k])=>scope[k]).filter(Boolean).join(" · ")}</dd></div>
+          <div data-testid="naming-search-preview"><dt>Public search terms</dt><dd>{terms.map(([k])=>publicTerm(k,scope[k])).concat(lang).filter(Boolean).join(" · ")}</dd></div>
+          {unset&&<div><dt>Price</dt><dd>Not set · Excluded from search and design</dd></div>}
+          <div><dt>Confirmed customers</dt><dd>{scope.audience || include.filter(i=>view.fields[i]==="audience").map(i=>view.evidence[i].split(" · ").slice(2).join(" · ")).join(" · ")}</dd></div>
           <div><dt>What we’re naming</dt><dd>{targets.find(([id])=>id===prefs.target)?.[1]}</dd></div>
           <div><dt>Your preferences</dt><dd>{overview.preferences} · {freedomOptions.find(([id])=>id===prefs.freedom)?.[1]} · {scope.balance}{cultural&&scope.marksRequired?" · Tone marks required":""}</dd></div>
           {!!protectedSpellings.length&&<div><dt>Keep this spelling</dt><dd>{protectedSpellings.join(", ")}</dd></div>}
@@ -691,7 +720,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
           onChange={e=>setConsent(e.target.checked)}/><span>I agree to send this brief to GPT through OpenRouter{intent==="refine"&&!privateNote&&prior?.evidence.every(text=>include.some(i=>view.evidence[i]===text))?" with my ratings, notes and names I passed on":""}. IMPRINT can search the public terms{cultural?", language":""} and candidate names through OpenRouter and Exa, and check domains with registries using RDAP.</span></label>
         <p className={s.little}>IMPRINT reserves up to $2.16 from its research budget for one run. Artwork shares the naming request. We won’t start a second run automatically.</p>
         {!complete&&<p className={s.little} role="status">{!hasBusiness?"Select a Business or Offer answer in Brand DNA.":
-          !validLang?"Enter the language you want us to explore.":invalidTerm?"Use short public search terms without links, prices in symbols or private details.":
+          !validLang?"Enter the language you want us to explore.":invalidTerm?"Use a complete public phrase. Leave private details out.":
           !validAvoid?"Separate up to 20 distinct words or phrases with commas.":privacy.blocked?"Check the selections that conflict with your private note.":!safeNotes?"Review your notes under Words to avoid or include.":"Complete the required fields in What you told Ava."}</p>}
         <button className={s.pill+" "+s.primary} data-testid="naming-start" disabled={busy||!complete||!consent||!approval}
           onClick={submit}>{busy?"Opening research…":<>Research my names <Icon d={right}/></>}</button>
@@ -717,7 +746,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
 
 const messages:Record<string,string>={
   research_incomplete:"We couldn’t verify enough sources to finish this round. Your interview and earlier names are saved.",
-  insufficient_survivors:"Fewer than five names passed our checks. We’ve kept your earlier work. You can review the brief before trying a new round.",
+  insufficient_survivors:"Fewer than 20 names passed our checks. We’ve kept your earlier work. You can review the brief before trying a new round.",
   interrupted:"Research stopped before the round was complete. Your interview is saved.",
   resolve_conflicts:"Some interview details contradict each other. Resolve them before starting a naming round.",
   confirm_language:"Confirm the exact language for this name before starting.",
@@ -739,6 +768,7 @@ const messages:Record<string,string>={
   busy:"A naming step is still running. Check progress shortly.",
   unavailable:"Naming is currently unavailable for this interview.",
   generation_failed:"We couldn’t complete this research step. Check your progress before trying again.",
+  research_budget_unverified:"We couldn’t verify that Firecrawl can check all 20 names within the $2.16 allowance. Research hasn’t started. Your earlier work is saved.",
   spend_limit:"The naming allowance has been reached. You can still review completed collections.",
   invalid_review:"Check your selection and try again.",
   interview_changed:"The interview changed. Close the studio and reopen it to see the current details."

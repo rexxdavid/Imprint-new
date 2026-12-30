@@ -1,3 +1,4 @@
+import {vagueAnswer} from "./ava-current";
 import {restrictedUse} from "./ava-publication";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { materialEvidence, type AvaDisposition, type AvaMaterials } from "./ava-materials";
@@ -318,7 +319,7 @@ function validate(parsed: unknown, latest?: AvaTurn, direct=false): Assessment {
 }
 
 const refusal = /(?:\bi(?:['’]d| would)? (?:rather not|prefer not to|don['’]t want to)(?:[.! ]*$| (?:answer|share|say|discuss|talk|disclose|go into|tell)\b)|^(?:please |let['’]s )?(?:pass|skip)(?: (?:this|that|it|please))?[.! ]*$|\b(?:that['’]s|it['’]s|keep (?:it|that)) private\b|\bno comment\b)/i;
-const tentativeness = /\b(?:might|maybe|perhaps|possibly|speculat\w*|guess(?:ing)?|assum\w+|hypothes\w+|not (?:yet )?sure|only an idea)\b/i;
+const tentativeness = /\b(?:might|maybe|perhaps|possibly|i suppose|could be (?:our|my)|speculat\w*|guess(?:ing)?|assum\w+|hypothes\w+|not (?:yet )?sure|only an idea)\b/i;
 const plan = /\b(?:we['’]ll|i['’]ll|will|plan(?:ning)? to|want to|hop(?:e|ing) to|aim(?:ing)? (?:to|for)|intend to|would like to|goal is|in five years|(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)[ -]years? (?:goal|ambition|plan)|long[ -]term (?:goal|ambition|plan))\b/i;
 const stop = /^(?:please )?(?:(?:let['’]s |i want to |i['’]d like to )?(?:finish|end|stop|wrap up)(?: (?:this|the) (?:consultation|interview|session))?(?: (?:here|now|please))?|that['’]s (?:all|enough)(?: for (?:now|today))?)[.! ]*$/i;
 const unknownAnswer = /^(?:i(?:['’]m| am)? )?(?:not sure|unsure|don['’]?t know|do not know|no idea|i?dk|undecided)(?: (?:yet|right now|for now))?[.! ]*$/i;
@@ -518,6 +519,7 @@ export function hasImportantGap(memory: AvaMemory): boolean {
 function conservativeStatus(update: Update, answer: string): Claim {
   const { quote, status } = update;
   if (refusal.test(quote)) return "declined";
+  if (["confirmed","corrected","planned"].includes(status) && vagueAnswer(update.field,quote)) return "partial";
   if (!["confirmed", "corrected", "planned"].includes(status)) return status;
   // A retraction can remove a false channel without establishing an actual
   // route to purchase. Keep its verbatim evidence out of approved sources.
@@ -918,6 +920,9 @@ function discoveryPlan(coverage:AvaCoverage[], turns:AvaTurn[], checks:AvaVoiceC
     (identity.includes(row.field) && coverage.some(other=>identity.includes(other.field) && other.status==="declined")) ||
     (row.field==="founder" && coverage.some(other=>other.field==="origin" && other.status==="declined"));
   const open = coverage.filter(row=>!excluded(row) && actionable(row,turns));
+  // A volunteered guess needs one actual question before preferences.
+  const pending = open.filter(r=>core.includes(r.field) && ["partial","assumption"].includes(r.status) &&
+    !turns.some(t=>t.focus===r.field && t.id >= (r.evidence.at(-1)?.turn??0)));
   const conflicts = open.filter(row=>row.status==="contradiction");
   const fresh = open.filter(row=>row.status==="missing" && !invited.has(row.field))
     .sort((a,b)=>order.indexOf(a.field)-order.indexOf(b.field));
@@ -931,13 +936,17 @@ function discoveryPlan(coverage:AvaCoverage[], turns:AvaTurn[], checks:AvaVoiceC
     if (asked.length>1 || asked.some(t=>navigation(t.answer) || t.reviewRequired ||
         refusal.test(t.answer) || unknownAnswer.test(t.answer.trim()) ||
         t.assessment.some(r=>r.field===t.focus && ["unknown","declined"].includes(r.status)))) return false;
+    // The origin and ideas prompts explicitly accept either part. Do not
+    // solicit the same anecdote or list again or invent a second answer.
+    if (status==="missing" && asked.some(t=>(field==="founder" && t.focus==="origin") ||
+        (field==="admired" && t.focus==="ideas"))) return false;
     if (status==="missing") return asked.length===1 &&
       (core.includes(field) || field==="naming" || row.area>15 || Object.hasOwn(paired,asked[0].focus)) &&
       asked[0].assessment.some(r=>r.field!==field && ["confirmed","corrected","planned","partial","assumption"].includes(r.status));
     return core.includes(field) && !row.evidence.some(e=>asked.some(t=>e.turn<t.id));
   });
   if (inExtension) revisit.sort((a,b)=>order.indexOf(a.field)-order.indexOf(b.field));
-  return {fresh, revisit, available:[...conflicts,...fresh,...revisit]};
+  return {fresh, revisit, available:[...new Set([...conflicts,...pending,...fresh,...revisit])]};
 }
 
 // A completed interview is immutable. These are optional invitations for a
@@ -993,7 +1002,7 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
   const areas=new Set<number>();
   // If the clock or an explicit finish interrupted a requested naming
   // discussion, keep one relevant, optional prompt in the written follow-up.
-  const continuation=active && !declined("naming") ? namingContext(coverage,turns,memory.startingFromScratch) : undefined;
+  const continuation=active && !declined("naming") && !coverage.some(r=>core.includes(r.field)&&["partial","assumption","contradiction"].includes(r.status)) ? namingContext(coverage,turns,memory.startingFromScratch) : undefined;
   if (continuation && !declined(continuation.field)) {
     const area=coverage.find(c=>c.field===continuation.field)?.area;
     if (area && !turns.some(t=>withoutExample(t.question)===withoutExample(continuation.question))) {
@@ -1010,6 +1019,7 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
         (identity.includes(field) && (identity.some(declined) || selected.some(s=>identity.includes(s.field)))) ||
         (field==="founder" && (declined("origin") || selected.some(s=>s.field==="origin"))) ||
         (field==="vision" && memory.voiceChecks?.some(c=>c.kinds.includes("vision") && c.status!=="clarified"))) continue;
+    if ((field==="founder" || field==="admired") && invited.has(field)) continue;
     const prior=turns.filter(t=>t.focus===field);
     const body=[extraPrompts[field],simpler[field],...(conversation[field] ?? [])].find(q=>
       q && !turns.some(t=>withoutExample(t.question).endsWith(q)) && (!notes || (!materialConflict(q,notes) && !repeatsContext(q,notes))));
@@ -1055,7 +1065,7 @@ function breadthQuestion(plan: ReturnType<typeof discoveryPlan>, options:Candida
   });
   // Do not let a secondary preference displace an unanswered customer need.
   const essential=(q:{field:string})=>core.includes(q?.field);
-  const primary=plan.revisit.some(essential) && !available.some(r=>r.status==="contradiction") ?
+  const primary=(plan.revisit.some(essential) || available.some(essential)) && !available.some(r=>r.status==="contradiction") ?
     candidates(options.filter(essential)) ?? candidates(fallback.filter(essential)) : null;
   const pick = primary ?? candidates(options) ?? candidates(fallback);
   if (!pick || !fresh.some(row=>row.field===pick.field)) return pick;
@@ -1103,7 +1113,11 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
     .filter(q=>!detour || q?.field!==turn?.focus);
   const avoid = request ? turn?.focus : undefined;
   const repeatOpen = again && coverage.some(r=>r.field===again.field && actionable(r,turns)) ? again : null;
-  const namingNext=plan && !request && !review.replying ? namingContext(coverage,turns,memory.startingFromScratch) : undefined;
+  // Finish an explicit cultural clarification in context. Unprompted
+  // preference questions can wait until the business essentials are covered.
+  const namingCandidate=plan && !request && !review.replying ? namingContext(coverage,turns,memory.startingFromScratch) : undefined;
+  const namingNext=namingCandidate && (namingCandidate.field==="roots" ||
+    !plan?.available.some(r=>core.includes(r.field))) ? namingCandidate : undefined;
   const choice = finish ? null : review.prompt ? {
     field: review.prompt.kinds.includes("vision") ? "vision" : "difference", question: review.prompt.question,
   } : repeatOpen ?? namingNext ?? (ready ? null : plan ?

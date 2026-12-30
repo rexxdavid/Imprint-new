@@ -4,10 +4,10 @@ import {isPreferenceLanguage,publicLanguage,type Screen,type MarketStudy} from "
 import {validTerritories,techniques,selectTechniques} from "./techniques";
 
 export const editorialVersion="IMPRINT N05.2";
-// One naming run publishes at most two collections of five. The generator
-// pool is sized for that target so screening does not pay for unused names.
+// These are publication counts. A proposal pool can shrink during checks,
+// so an approved run may need its existing single refill to finish the set.
 export const collectionSize=5;
-export const runNameTarget=10;
+export const runNameTarget=20;
 export const poolMin=16;
 export const poolMax=20;
 export const bucketMin=4;

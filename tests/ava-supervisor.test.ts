@@ -1331,7 +1331,9 @@ for (const mode of ["voice","write"] as const) {
       supervise(m,answer,mode,false,undefined,true,extension,false,true);
     const updates=richEvidence.map(r=>r.field==="audience" ? update("audience","Everyone","partial") : r);
     reply({updates,strategy,questions:[audience]});
-    const first=await run(initialMemory(),updates.map(r=>r.quote).join(" "),false);
+    // The audience question has already been asked once. A volunteered
+    // guess on another topic instead gets an immediate clarification.
+    const first=await run({...initialMemory(),focus:"audience",question:audience.question},updates.map(r=>r.quote).join(" "),false);
     assert.ok(hasImportantGap(first));
     assert.equal(first.focus,"naming");
     const name="We’re keeping the name Morrow Skin.";
@@ -1605,7 +1607,12 @@ for (const mode of ["write","voice"] as const) {
       return questionBody(m.question);
     };
     const business="We sell roasted coffee.";
-    const ideas=await advance(business,[update("brand",business)]);
+    await advance(business,[update("brand",business)]);
+    assert.equal(m.focus,"offer");
+    const details=[update("offer","Roasted beans"),update("audience","Home brewers"),
+      update("need","A fresher roast"),update("difference","Dated batches"),update("launch","Jos"),
+      update("price","Mid-range"),update("channels","Our own shop")];
+    const ideas=await advance(details.map(d=>d.quote).join(". "),details);
     assert.equal(m.focus,"ideas");
     assert.match(ideas,/ideas?|names?/i);
     const empty="I have no ideas yet.";
@@ -1628,7 +1635,7 @@ for (const mode of ["write","voice"] as const) {
     await advance(reason,[update("roots",reason)]);
     assert.ok(!["naming","ideas","style","roots"].includes(m.focus));
     assert.equal(new Set([ideas,style,place,community,meaning]).size,5);
-    assert.equal(calls.length,6);
+    assert.equal(calls.length,7);
   });
 }
 
@@ -1641,7 +1648,13 @@ test("R28: a country of sale is not a request for a cultural name and an idea is
   assert.ok(!ordinary.startingFromScratch && ordinary.focus!=="roots" && ordinary.focus!=="ideas");
   assert.equal(discoveryReach(ordinary).conditional.size,5);
   reply({updates:[update("brand",trading),update("launch","Nigeria")]});
-  const fresh=await run(initialMemory(undefined,undefined,true),trading);
+  const started=await run(initialMemory(undefined,undefined,true),trading);
+  assert.equal(started.focus,"offer");
+  const details=[update("offer","Loose tea"),update("audience","City workers"),
+    update("need","A quick brew"),update("difference","Single portions"),
+    update("price","Everyday"),update("channels","Our shop")];
+  reply({updates:details});
+  const fresh=await run(started,details.map(d=>d.quote).join(". "));
   assert.equal(fresh.focus,"ideas");
   const idea="We might call it Silver Leaf.";
   reply({updates:[update("ideas",idea)]});
@@ -1649,7 +1662,7 @@ test("R28: a country of sale is not a request for a cultural name and an idea is
   assert.equal(state.focus,"style");
   const saved=state.coverage.find(r=>r.field==="ideas")!;
   assert.ok(["partial","assumption","planned"].includes(saved.status));
-  assert.deepEqual(saved.evidence,[{turn:2,quote:idea}]);
+  assert.deepEqual(saved.evidence,[{turn:3,quote:idea}]);
   assert.ok(state.coverage.filter(r=>r.area>15).every(r=>r.status!=="not_applicable"));
   const no="Nothing cultural. I want an invented word.";
   reply({updates:[update("style",no)]});

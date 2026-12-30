@@ -72,7 +72,7 @@ export function publicLanguage(language?:string){
 }
 function scopeFor(s:ResearchScope):ResearchScope {
   const language=publicLanguage(s.language);
-  return {subcategory:keyword(s.subcategory),market:keyword(s.market),job:keyword(s.job),price:keyword(s.price,60),
+  return {subcategory:keyword(s.subcategory),market:keyword(s.market),job:keyword(s.job),price:s.price==="" ? "" : keyword(s.price,60),
     ...(s.industry?{industry:keyword(s.industry)}:{}),...(language?{language:keyword(language,48)}:{})};
 }
 // Accept public HTTPS result links for human review only. Never fetch them.
@@ -622,7 +622,11 @@ export function createResearch(options:Options={}) {
       const completed=answer("completed",results,checkedAt);
       if(!reusable&&!results.length&&raw.zeroResults==="exa_receipt")completed.zeroResults="exa_receipt";
       return completed;
-    }catch{signal.throwIfAborted();return answer("failed",[],stamp(),"search_failed");}
+    }catch(error){
+      signal.throwIfAborted();
+      if(error instanceof Error&&error.message==="spend_limit")throw error;
+      return answer("failed",[],stamp(),"search_failed");
+    }
   }
   async function market(input:ResearchScope){
     const rawLanguage=typeof input.language==="string"?input.language.trim().normalize("NFC"):undefined;

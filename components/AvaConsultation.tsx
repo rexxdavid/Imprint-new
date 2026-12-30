@@ -11,6 +11,7 @@ import {LogoAccess} from "./identity/LogoAccess";
 import NamingStudio from "./naming/NamingStudio";
 import { sampleText, withoutExample } from "../src/lib/ava-examples";
 import { canConfirmExistingName, namingEntry } from "../src/lib/naming-access";
+import { refinedBrief } from "../src/lib/ava-refinement";
 import { discoveryReach } from "../src/lib/ava-report";
 import { spellingHeader } from "../src/lib/ava-spelling";
 import { ImprintMark } from "./ImprintMark";
@@ -356,6 +357,7 @@ function ClosingPage({ token, session, interrupted, unheard, save, waiting, extr
 }) {
   const { spellings = [] } = session.memory;
   const entry=namingEntry(session.memory);
+  const review=refinedBrief(session.memory);
   const [draft, setDraft] = useState<string[]>([]);
   const [attempted, setAttempted] = useState(false);
   const pending = spellings.filter(row => row.value === undefined);
@@ -405,6 +407,13 @@ function ClosingPage({ token, session, interrupted, unheard, save, waiting, extr
         <p>{done && session.topUp?.length && !session.topUpSaved && !session.memory.topUp?.length && extra.status!=="skipped"
           ? "Your conversation is saved. A few optional questions below can help your strategist fill in missing details."
           : "You’ve put the idea behind your brand into words. Keep a copy of the conversation and come back to it as your brand takes shape."}</p>
+        {review&&<div className={styles.notice} data-testid="ava-evidence-review">
+          <strong>Brief coverage · {review.score}%</strong>
+          <p>{review.confidence.direct} of {review.confidence.total} decisions have direct answers. Coverage alone cannot confirm accuracy.</p>
+          {!!review.confidence.review.length&&<p>Check these details before you approve your brief · {review.confidence.review.join(" · ")}</p>}
+          {review.unresolved.includes(FIELD_LABELS.audience)&&<p>Your customers are unconfirmed. You can enter them when you review the naming brief.</p>}
+          {session.topUp?.length&&!session.topUpSaved?<p>Return to this saved conversation to add written details below.</p>:null}
+        </div>}
         {unheard && <p role="alert" className={styles.notice}>I couldn’t transcribe your last answer. Only earlier answers are in this transcript.</p>}
         {interrupted && <div role="alert" className={styles.notice} data-testid="ava-voice-problem">
           {session.receipts.at(-1)?.outcome === "speech_drift"
@@ -565,7 +574,7 @@ function Consent({ session, voice, disabled, save, close }: {
     <section className={styles.permission} aria-labelledby="voice-title">
       <h1 id="voice-title">Speak with Ava</h1>
       <p id="voice-terms">{session.streamExercise && <>Your microphone stays on while Ava speaks. You can interrupt her. Your device listens for speech and briefly holds the start of your answer. When it detects speech, it streams your answer, including interruptions, pauses and possible background voices or speaker audio. Use headphones and a quiet room. </>}Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
-      <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} {session.streamExercise ? (session.voiceCheck ? "Start once for a greeting and two listening windows. Pause or type to stop the microphone." : "Take your time before answering. Speak in short turns and pause for two seconds when you’re done. Pause, type or leave to stop your microphone.") : "Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers."} {!session.streamExercise && <>Each spoken answer is limited to {AUDIO_LIMIT_SECONDS} seconds. You can pause or switch to text anytime.</>}</p>
+      <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} {session.streamExercise ? (session.voiceCheck ? "Start once for a greeting and two listening windows. Pause or type to stop the microphone." : "Take your time before answering. Speak in short turns and pause for two seconds when you’re done. Pause, type or leave to stop your microphone.") : "Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers."} Each spoken answer has a {AUDIO_LIMIT_SECONDS}-second limit. For a longer answer, switch to text.</p>
       <small>Turn voice off anytime in Privacy. You can always use text.</small>
       <div className={styles.choices}>
         <button className={styles.primary} data-testid="ava-audio-consent" aria-describedby="voice-terms"
@@ -641,6 +650,8 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const [now, setNow] = useState(Date.now());
   const [recordUntil, setRecordUntil] = useState(0);
   const [quiet, setQuiet] = useState(false);
+  const [hesitating,setHesitating]=useState(false);
+  const [voiceCutoff,setVoiceCutoff]=useState<{count:number;question:string;streamed:boolean}|null>(null);
   const [playbackBlocked,setPlaybackBlocked]=useState(false);
   const [handsFree, setHandsFree] = useState(false);
   // A spelling grant applies only to this exact list during the current voice
@@ -794,6 +805,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
 
   useEffect(() => {
     forgetSpellings();
+    setVoiceCutoff(null);
     void sync();
     function suspend() {
       pauseAuto();
@@ -932,15 +944,29 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     setOpening(true);
     setNotice("");
     setQuiet(false);
+    setHesitating(false);
+    setVoiceCutoff(null);
     const audio: AvaAudio<Session> = new AvaAudio<Session>({
       onPlaybackBlocked: value => { if (recorder.current===audio) setPlaybackBlocked(value); },
       onQuiet: value => { if (recorder.current === audio) setQuiet(value); },
+      onHesitation: value => { if (recorder.current === audio) setHesitating(value); },
+      onCutoff: streamed => {
+        if(recorder.current!==audio)return;
+        const saved=(completedTurn??current).memory;
+        pauseAuto();
+        setOpening(false);
+        setVoiceCutoff({count:saved.turns.length,question:saved.question,streamed});
+        // A streaming receipt can race a local timeout. Resolve the original
+        // request before offering another answer. Never replay the audio.
+        if(streamed)void sync();
+      },
       onLevel: value => { if (recorder.current === audio) level.current = value; },
       onWindow: remaining => { if (recorder.current === audio) setRecordUntil(Date.now()+remaining); },
       onPhase: next => {
         if (recorder.current !== audio) return;
         setOpening(false);
         audioInFlight.current = next === "thinking" || next === "speaking";
+        if (next !== "listening")setHesitating(false);
         if (next !== "idle") setLocalCapture(!current.streamExercise && next==="listening" && played);
         setAudioPhase(next);
         if (next === "listening") {
@@ -1032,6 +1058,9 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const closing = !!session?.semantic && !privacy && !offline && !session.busy && !activeAudio && !continuing &&
     turns > 0 && (completed || (session.voiceCheck && (qaEnded || capped)));
   const secondsLeft = Math.max(0, Math.ceil((recordUntil - now) / 1000));
+  const atCutoff=voiceCutoff && !waiting && !activeAudio && !privacy && !completed && !reviewing &&
+    session?.semantic && turns===voiceCutoff.count && session.memory.question===voiceCutoff.question;
+  const showCountdown=recording && !localCapture && secondsLeft<=5;
   const label = reconnecting ? "Reconnecting…" : offline === "access" ? "Unavailable" : offline ? "Offline"
     : voiceProblem || recognitionFailed ? "Voice paused" : qaEnded ? "Session ended" : localCapture ? phaseLabels.listening : continuing ? "Getting ready" : opening ? "Waiting for microphone" : phase === "idle" && !session ? "Connecting"
     : phase === "idle" && completed ? "Complete" : phaseLabels[phase];
@@ -1042,7 +1071,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
           <VoiceMark pause />Pause conversation
         </button>
         {session?.streamExercise && handsFree && !opening && <small>Continuous microphone on</small>}
-        {recording && secondsLeft <= 5 && <small>{secondsLeft}s left</small>}
+        {showCountdown && <small data-testid="ava-voice-seconds">{secondsLeft}s left</small>}
       </div>
   );
   if(logo&&closing&&session)return <main><ClientLogo token={token} back={()=>setLogo(false)}/></main>;
@@ -1093,10 +1122,16 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
             </button>
           </div>}
           {notice && !offline && !voiceProblem && <div role="alert" className={styles.notice}>{notice}</div>}
-          {recognitionFailed && !notice && !privacy && !offline && (
+          {atCutoff && <div role="alert" className={styles.notice} data-testid="ava-voice-cutoff">
+            {voiceCutoff.streamed ? "I reached the voice limit. This question still needs an answer."
+              : "I stopped at the voice limit. The unfinished recording wasn’t sent."}
+            {!expired && !attemptsUsed && !checkOver(session) && (writing
+              ? " Type the full answer below." : " Try a shorter answer or type the full answer.")}
+          </div>}
+          {recognitionFailed && !atCutoff && !notice && !privacy && !offline && (
             <div role="alert" className={styles.notice}>I couldn’t transcribe that answer. It wasn’t saved.</div>
           )}
-          {voiceProblem && session?.semantic && !privacy && (
+          {voiceProblem && !atCutoff && session?.semantic && !privacy && (
             <div role="alert" className={styles.notice} data-testid="ava-voice-problem">
               {lastAudio?.outcome === "audio_interrupted"
                 ? "Your answer is saved. Ava’s spoken reply was interrupted."
@@ -1167,6 +1202,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                     : activeAudio || operation === "answer" ? "I’ll let this answer finish before I wrap up."
                     : turns ? "We’ve reached the end. You can still review and finish with your saved answers."
                     : "Our time is up. There are no saved answers to summarise."
+                    : left<=30000 ? "Less than 30 seconds left. Check who you serve and what you offer. You can add details in writing after the interview."
                     : extraTime ? "A few details are still open. We can take up to two extra minutes, or finish now."
                     : "We’re approaching five minutes. We can keep going a little longer if there’s more to cover."}
                 </p>
@@ -1200,7 +1236,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                       <div className={styles.composer}>
                         <textarea autoFocus aria-label="Your answer" data-testid="ava-answer" rows={3} maxLength={limit}
                           disabled={!canStart} value={text} onChange={event => setText(event.target.value)}
-                          placeholder="Tell me in your own words…"
+                          placeholder={atCutoff?"Type your full answer here…":"Tell me in your own words…"}
                           onKeyDown={event => {
                             if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
                               event.preventDefault();
@@ -1236,24 +1272,26 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                         <div className={styles.actions}>
                           <button data-testid="ava-mic" className={styles.primary} disabled={!canStart}
                             aria-describedby="ava-conversation" onClick={() => startConversation(session)}>
-                            <VoiceMark />{needsGreeting(session) ? "Start conversation" : session.followUpCheck && !turns ? "Start listening" : "Resume conversation"}
+                            <VoiceMark />{atCutoff ? "Try a shorter answer" : needsGreeting(session) ? "Start conversation" : session.followUpCheck && !turns ? "Start listening" : "Resume conversation"}
                           </button>
                         </div>
                       ))}
                       {!expired && !attemptsUsed && !checkOver(session) && (
                         <button className={styles.inlineChoice} data-testid="ava-mode-write"
-                          disabled={waiting} onClick={() => mode("write")}>Type instead</button>
+                          disabled={waiting} onClick={() => mode("write")}>{atCutoff?"Type full answer":"Type instead"}</button>
                       )}
                       {!capped && !attemptsUsed && !expired && (
-                        <p id="ava-conversation">{opening ? "Waiting for microphone permission…"
+                        <p id="ava-conversation" aria-live="polite">{opening ? "Waiting for microphone permission…"
+                          : showCountdown ? "Please finish this thought now. You can switch to text for a longer answer."
+                          : hesitating && recording ? "Still listening. Keep going if there’s more."
                           : session.streamExercise ? handsFree ? quiet && recording
                             ? "Take your time. A quick example is enough. Pause turns off the microphone."
                             : audioPhase === "speaking" ? "You can interrupt me or ask me to rephrase."
                             : recording ? "I’m listening. Pause for two seconds when you’re done." : "I’m thinking…" : "Your microphone stays on while Ava speaks. You can interrupt her. Your spoken interruptions are sent with your answers."
-                          : recording ? "Take your time. I’ll respond when you pause."
+                          : recording ? "I’m listening. Pause briefly when you’re finished."
                           : continuing ? "I’ll listen again in a moment."
                           : audioPhase === "thinking" ? "I’m thinking…" : activeAudio ? "Your microphone is off while I speak."
-                          : needsGreeting(session) ? "Ava will introduce herself, then listen after each reply. Pause anytime."
+                          : atCutoff ? "Your microphone is off." : needsGreeting(session) ? "Ava will introduce herself, then listen after each reply. Pause anytime."
                           : "I’ll listen after each reply. You can pause anytime."}</p>
                       )}
                       {!capped && !attemptsUsed && !expired && (

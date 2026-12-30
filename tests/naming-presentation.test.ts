@@ -25,7 +25,7 @@ function brief(subcategory="Bakery",cultural=false):NamingBrief {
     scope:{subcategory,market:"Bristol",businessModel:"Walk-up sales",price:"Everyday",job:"Quick breakfast",
       balance:"regional",audience:"",channels:"",character:"",avoid:"",marksRequired:false}};
 }
-function ready(count=1):Ready {
+function ready(count=4):Ready {
   const group=(index:number):Ready["collections"][number]=>Array.from({length:5},(_,i)=>{
     const name="Ọ̀nà "+(index*5+i);
     return {name,pronunciation:"Guide",origin:"A creative route",idea:"A central idea",meaning:"A possibility",
@@ -43,19 +43,19 @@ function ready(count=1):Ready {
     };
   });
   return {status:"ready",collections:Array.from({length:count},(_,i)=>group(i)),
-    stats:{calls:4,paid:.10,screened:12,domains:48,searches:52,cached:0}};
+    stats:{calls:6,paid:.10,screened:20,domains:80,searches:84,cached:0}};
 }
 
 test("Presentation retains the approved brief, collection order, written story and independent rubric",()=>{
-  const b=brief(),r=present("run",b,ready(2),market,pool);
+  const b=brief(),r=present("run",b,ready(),market,pool);
   assert.equal(r.run,"run");
   assert.deepEqual(r.scope,b.scope);
   assert.deepEqual(r.evidence,b.evidence);
   assert.equal(r.plan.hero.title,"What’s in");
   assert.equal(r.plan.hero.emphasis,"the bag?");
   assert.equal(r.plan.hero.art,"loaf");
-  assert.equal(r.plan.groups.length,2);
-  assert.equal(r.ideas.length,10);
+  assert.equal(r.plan.groups.length,4);
+  assert.equal(r.ideas.length,20);
   assert.equal(r.ideas[5].name,"Ọ̀nà 5");
   const d=r.ideas[0];
   assert.equal(d.origin,"A creative route");
@@ -77,7 +77,7 @@ test("Presentation retains the approved brief, collection order, written story a
 
 test("Link interpretations to their precise sources while keeping domain uncertainty, local checks and private data separate",()=>{
   const r=present("run",brief(),ready(),market,pool),card=r.ideas[0];
-  assert.equal(r.plan.groups.length,1);
+  assert.equal(r.plan.groups.length,4);
   assert.equal(r.plan.insight,pool.opening);
   assert.equal(r.sources[0].url,references[3].url);
   assert.match(r.sources[0].principle,/interpretation.*rhythmic/);
@@ -111,7 +111,7 @@ test("Decline incomplete collections, mismatched critics, unresolved screens and
   const part=ready();
   part.collections[0].pop();
   assert.throws(()=>render(part),/incomplete_collection/);
-  assert.throws(()=>render(ready(3)),/incomplete_collection/);
+  for(const n of [0,1,2,3,5])assert.throws(()=>render(ready(n)),/incomplete_collection/);
   const mixed=ready();
   mixed.collections[0][0].critic.name="A different name";
   assert.throws(()=>render(mixed),/incomplete_review/);

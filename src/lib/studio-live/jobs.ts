@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import {storyIssue} from "./story";
 import {advanceStudio, openStudio, type Asset} from "./studio-flow";
 import {createHash} from "node:crypto";
 import {approvedStory, createStudioDirector, type DirectorIO, type DirectorConfig} from "./studio-director";
@@ -46,7 +47,10 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
         refs.push(ref);
         media.push({image:await io.read(ref),purpose:entry.purpose});
       }
-      const storyText=approvedStory(story,edition.story);
+      // Customer wording is local export material. Never include it in a model
+      // prompt or let an editor replace it during assembly, retries or repairs.
+      if(data.reviewedStory!==undefined&&storyIssue(data.reviewedStory))throw Error("invalid_reviewed_story");
+      const storyText=data.reviewedStory??approvedStory(story,edition.story);
       const applications=[];
       for(const index of edition.applicationOrder){
         const a=state.applications[index];

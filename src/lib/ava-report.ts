@@ -161,6 +161,8 @@ export function reportText(report: AvaReport) {
   const refined=refinedBrief(m);
   if(refined) {
     lines.push("", "REFINED BRAND DNA · WORKING DRAFT", "Original "+readiness.score+"/100 · Refined "+refined.score+"/100",
+      "Direct answers · "+refined.confidence.direct+" of "+refined.confidence.total,
+      ...(refined.confidence.review.length?["Check missing or brief answers · "+refined.confidence.review.join(" · ")]:[]),
       "Different measures. For drafting, each direct answer counts 1, each plan 0.75 and a useful clue or follow-up 0.5. One source per decision. Suggestions add nothing.",
       ...refined.rows.map(r=>r.title+" · "+r.value+"/1 · "+r.reason));
     for(const d of refined.directions) lines.push("",d.title,d.idea,"Try it · "+d.test,

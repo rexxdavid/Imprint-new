@@ -41,6 +41,7 @@ export type LogoProject = {
   publicTopic:string;
   sources:string[];
   styleEvidence?:LogoStyleEvidence;
+  storyFacts?:import("../studio-live/story").StoryFacts;
   symbolEvidence?:string[];
   designEvidence?:string[];
   // Kept masters are only attached by the private, non-generating review route.

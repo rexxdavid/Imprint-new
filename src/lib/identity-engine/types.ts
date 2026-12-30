@@ -575,7 +575,7 @@ export interface IdentityState {
   reconstruction?: ReconstructionResult;
   /** Separate master. May be used only with matching registry and customer approvals. */
   approved_icon?: {svg:string;asset_id:string;version:number};
-  registration?: {originalDigest?:string;at:string;by:string;notes:string;research:string;proof:string;paper:string;sourceRevision:string;
+  registration?: {storyFacts?:import("../studio-live/story").StoryFacts;originalDigest?:string;at:string;by:string;notes:string;research:string;proof:string;paper:string;sourceRevision:string;
     reviewRevision:number;selectionDigest:string;lettering:string;fontsChecked:boolean;inspected:boolean};
   typography?: TypographyEngineContract;
   colour?: ColourArchitectureContract;

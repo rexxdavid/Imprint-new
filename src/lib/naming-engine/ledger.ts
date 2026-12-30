@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { runNameTarget } from "./editor";
 import { failureLessons } from "./techniques";
 import { identity, sound } from "./gates";
 import { publicStudy, type Cache } from "./research";
@@ -169,7 +170,7 @@ export function createLedger(sessionId:string, db:LedgerDb):Ledger {
       return free(aliases(names,language));
     },
     async publish(run,names,language) {
-      check(Array.isArray(names)&&names.length>0&&names.length<=10&&names.length%5===0);
+      check(Array.isArray(names)&&names.length===runNameTarget);
       const keys=aliases(names,language);
       return transaction(async()=>{
         // A competing publication may have won during screening or writing.

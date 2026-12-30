@@ -423,6 +423,8 @@ function RefinedPanel({memory:m,go}:{memory:AvaReport["memory"];go:(turn?:number
       <div><small>REFINED SCORE</small><strong data-testid="ava-refined-score">{result.score}/100</strong>
         <p>Original {original}/100 · {delta>0?"+":""}{delta} points</p></div>
       <div><h2>Refined Brand DNA</h2>
+        <p data-testid="ava-evidence-confidence">Direct answers cover {result.confidence.direct} of {result.confidence.total} decisions.
+          {result.confidence.review.length>0 && " Review missing or brief details · "+result.confidence.review.join(" · ")}</p>
         <p>This measures how much we can use to develop a draft. Plans are still plans. Your original interview and its score stay unchanged.</p>
         {!!result.notesTotal&&<p>{result.notesUsed} of {result.notesTotal} follow-up answers helped shape this draft. All are available in the transcript.</p>}
         <details><summary>How the refined score works</summary>

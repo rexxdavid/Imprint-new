@@ -25,17 +25,19 @@ const pictures = (prefix,titles) => titles.map((title,i)=>({
 const boards = pictures("board",["Play at home","One small journey","All aboard"]);
 const applications = pictures("design",["Delivery box","Return label","Play card"]);
 const story = "One family packs the train away. Another opens the box for the first time. Each child has a turn to play, then the train goes home in the same little pouch.\n\nAfter a week, the borrowing card is ready for the next family. The return label tells them where to leave the box and when the train is due back.";
+const storyDraft = "Families borrow the wooden train for a week.";
 const note = "Make the return instructions larger.";
 const expected = [
   {type:"start"},{type:"select",boardId:boards[1].id},
   {type:"keep_note",applicationId:applications[1].id,image:applications[1].image,note},
-  {type:"request_change",applicationId:applications[1].id,note},{type:"approve"}
+  {type:"request_change",applicationId:applications[1].id,note},{type:"approve",inspected:true,story}
 ];
 
 async function exercise(browser,width,height,reducedMotion){
   const name=width===1366?"Àgbáyé Àwọn Ọmọdé àti Ìdílé · Roomlet":"Roomlet";
   const boardsHere=boards.map((b,i)=>width===1366&&i===2?{...b,title:"Àwọn ìtàn ìrìnàjò kékeré láti ilé kan sí òmíràn"}:b);
   const mobile=width<=760;
+  const reviewChecks=width===390?["Check the new return date on the label."]:undefined;
   const context=await browser.newContext({viewport:{width,height},hasTouch:mobile,isMobile:mobile,
     reducedMotion,serviceWorkers:"block"});
   const page=await context.newPage();
@@ -54,7 +56,7 @@ async function exercise(browser,width,height,reducedMotion){
     switch(screen.stage){
       case "research":return advance("boards",{boards:boardsHere,logo:"logo"});
       case "planning":return advance("applications");
-      case "applications":return advance("review",{applications});
+      case "applications":return advance("review",{applications,storyDraft,reviewChecks});
       case "changes":return advance("review",{applications:applications.map((a,i)=>
         i===1?{...a,image:"revision",copy:"The return instructions are now larger."}:a)});
       case "building":
@@ -99,7 +101,7 @@ async function exercise(browser,width,height,reducedMotion){
           case "select":advance("planning",{selected:event.boardId});break;
           case "keep_note":advance("review",{notes:{[event.image]:event.note}});break;
           case "request_change":advance("changes",{notes:{}});break;
-          case "approve":advance("building",{buildPhase:"research"});break;
+          case "approve":advance("building",{buildPhase:"research",storyDraft:undefined,reviewChecks:undefined});break;
         }
       }
       return route.fulfill({status:get?200:202,json:screen});
@@ -175,14 +177,42 @@ async function exercise(browser,width,height,reducedMotion){
     await studio.getByLabel("Change note").fill(note);
     await click("Keep note");
     await click("All three",studio.locator("footer"));
-    assert.equal(await studio.getByRole("button",{name:"Confirm all three"}).count(),0);
+    for(const name of ["Confirm all three","Review your story","Review before approval"])
+      assert.equal(await studio.getByRole("button",{name,exact:true}).count(),0);
     await click("Back",studio.locator("header"));
     await entry.click();
     await click("Review changes (1)");
     assert.equal(await studio.getByLabel("Change note").inputValue(),note);
     await click("Apply change");
     await studio.getByText("The return instructions are now larger.",{exact:true}).waitFor();
-    await click("Confirm all three");
+    const openReview=async()=>{
+      if(reviewChecks){
+        await click("Review before approval");
+        await studio.getByText(reviewChecks[0],{exact:true}).waitFor();
+        await click("I checked all three");
+      }else await click("Review your story");
+    };
+    await openReview();
+    const editor=studio.locator("dialog[open] .storyReview");
+    const field=editor.getByLabel("Case study story");
+    const approve=editor.getByRole("button",{name:"Approve and reveal",exact:true});
+    assert.equal(await field.inputValue(),storyDraft);
+    assert.ok(await field.evaluate(el=>document.activeElement===el));
+    assert.ok(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth+2),"Story review overflow");
+    await field.fill("");
+    await editor.getByText("Add a line about what you offer before approving.",{exact:true}).waitFor();
+    assert.ok(await approve.isDisabled());
+    await field.fill("Email owner@example.invalid for a return label.");
+    await editor.getByText("Remove private details, contact information and links.",{exact:true}).waitFor();
+    assert.ok(await approve.isDisabled());
+    await click("Restore draft",editor);
+    assert.equal(await field.inputValue(),storyDraft);
+    await field.fill(story);
+    await click("Back to designs",editor);
+    await openReview();
+    assert.equal(await field.inputValue(),story);
+    assert.deepEqual(posts,expected.slice(0,-1),"Draft edits must stay local until approval");
+    await approve.click();
     if(reducedMotion==="no-preference")await page.getByTestId("transition-brand-reveal").waitFor();
     for(const text of ["Studying your moodboard.","Making your PDF.","Checking the PDF."]){
       await studio.getByRole("heading",{name:text,exact:true}).waitFor();
@@ -207,6 +237,7 @@ async function exercise(browser,width,height,reducedMotion){
     await click("Your story",studio.locator("footer"));
     await wait(".narrative p");
     assert.equal(await studio.locator(".narrative h1").innerText(),boards[1].title);
+    assert.deepEqual(await studio.locator(".narrative article p").allTextContents(),story.split("\n\n"));
     await click("Guide");
     await wait(".guidePic");
     await fit("Guide");

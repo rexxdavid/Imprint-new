@@ -275,3 +275,7 @@ dialog.imprintStudio[open]{position:fixed;inset:0;max-height:none;max-width:none
 .imprintStudio .mobileView p,.imprintStudio .narrative p{white-space:pre-line}
 .studioEdition{display:flex;align-items:center;gap:.7em;flex-wrap:wrap;max-width:100%;font:inherit}
 .studioEdition select{max-width:100%;min-width:0;padding:.6em .8em;font:inherit;color:inherit;background:transparent;border:1px solid currentColor}
+
+.imprintStudio dialog .storyReview textarea{font-size:16px;line-height:1.5;height:clamp(140px,27dvh,300px);margin:12px auto}
+.imprintStudio .storyReview .dual{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:16px}
+.imprintStudio .storyReview [role=status]{display:block;line-height:1.4;letter-spacing:normal;text-transform:none}

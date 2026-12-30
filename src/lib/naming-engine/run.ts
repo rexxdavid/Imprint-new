@@ -140,11 +140,11 @@ export async function runNaming(ctx:RunContext) {
       }
       if(finished.length>=caps.shown||incomplete)break;
     }
-    if(finished.length<caps.collection)return stop("insufficient_survivors");
+    if(finished.length<caps.shown)return stop("insufficient_survivors");
     // Brand-fit ranking so Collection 1 holds names that already belong to
     // this offer. Mean remains the overall pass floor, with a category-fit floor.
     finished.sort((a,b)=>compareScores(a.score,b.score));
-    const selected=finished.slice(0,Math.min(caps.shown,Math.floor(finished.length/caps.collection)*caps.collection));
+    const selected=finished.slice(0,caps.shown);
     const collections:(ReturnType<typeof cards>[number]&{critic:Score})[][]=[];
     for(let i=0;i<selected.length;i+=caps.collection){
       const picks=selected.slice(i,i+caps.collection);
@@ -157,6 +157,7 @@ export async function runNaming(ctx:RunContext) {
       }));
     }
     const shown=collections.flat();
+    requireValue(new Set(shown.map(x=>identity(x.name))).size===caps.shown,"incomplete_collection");
     requireValue(new Set(shown.map(x=>identity(x.story))).size===shown.length,"repeated_story");
     await current();
     await event("stories",{collections,stats:stats()});

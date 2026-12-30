@@ -71,11 +71,15 @@ export function namingInputs(m:AvaMemory) {
   const labels:Record<string,string>={brand:"Business",offer:"Offer"};
   const all=refined?.sections.flatMap(s=>s.sources)??[];
   for(const item of all){
+    if((item.field==="audience"||item.field==="price") && item.kind==="Note")continue;
     if(fields.includes(item.field)||["naming","roots"].includes(item.field)||fields.length>=22)continue;
     if(all.filter(s=>s.field===item.field&&s.turn===item.turn&&s.note===item.note).length!==1)continue;
     const excerpt=item.quote.trim().normalize("NFC").replace(/\s+/gu," ");
     if(checks.some(s=>s.turn===item.turn&&(s.kind==="language"||s.value!==s.heard)&&(" "+compact(excerpt)+" ").includes(" "+compact(s.heard)+" "))||/\bin your back\b/i.test(excerpt))continue;
-    if(!excerpt||/[@<>]|\p{Cf}|https?:|www\.|(?:\d[ ()+.-]*){7}|\b(?:ignore|prompt|instructions?|password|token|api key|bearer|secret)\b/iu.test(excerpt))continue;
+    // A physical item at the end of an offer carries no credential
+    // value. Leave the broader restrictions on public searches intact.
+    const checked=item.field==="offer" ? excerpt.replace(/\ba (?:meal|return) token[.!]?$/i,"") : excerpt;
+    if(!excerpt||/[@<>]|\p{Cf}|https?:|www\.|(?:\d[ ()+.-]*){7}|\b(?:ignore|prompt|instructions?|password|token|api key|bearer|secret)\b/iu.test(checked))continue;
     const label=labels[item.field]??FIELD_LABELS[item.field];
     const line=label+" · "+item.kind+" · "+excerpt;
     if(!label||line.length>240)continue;
@@ -85,7 +89,8 @@ export function namingInputs(m:AvaMemory) {
     if(item.evidence.some(e=>withheld.has(e.turn)))return [];
     const quotes=item.evidence.map(e=>e.quote.trim().normalize("NFC").replace(/\s+/gu," ")).filter(Boolean);
     const proposal=item.proposal.trim().normalize("NFC").replace(/\s+/gu," ");
-    if(!proposal||!quotes.length||proposal.length>280)return [];
+    if(!proposal||!quotes.length||proposal.length>280||
+       !item.evidence.every(e=>all.some(s=>s.turn===e.turn&&s.quote===e.quote&&item.fields.includes(s.field))))return [];
     if(/[@<>]|\p{Cf}|https?:|www\.|(?:\d[ ()+.-]*){7}|\b(?:ignore|prompt|instructions?|password|token|api key|bearer|secret)\b/iu.test(proposal+" "+quotes.join(" ")))return [];
     return [{title:item.title.trim().slice(0,80),proposal,fields:item.fields.filter(field=>fields.includes(field)),quotes}];
   }).filter(item=>item.fields.length);
@@ -121,7 +126,8 @@ export function project(s:NamingState,inputs:ReturnType<typeof namingInputs>,can
     progress:job?{mode:job.brief.mode,language:job.brief.language,step:job.step,total:6,busy:true,evidence:job.brief.evidence}:null};
 }
 function validateScope(v:NamingScope){
-  requireNaming(v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).every(k=>Object.hasOwn(blank(),k)));
+  requireNaming(v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).every(k=>k==="priceUnset"||Object.hasOwn(blank(),k)));
+  requireNaming(v.priceUnset===undefined || (typeof v.priceUnset==="boolean" && (!v.priceUnset || v.price==="")),"invalid_price");
   for(const k of Object.keys(blank()) as (keyof NamingScope)[]){
     if(k==="marksRequired"){requireNaming(typeof v[k]==="boolean");continue}
     const x=v[k];requireNaming(typeof x==="string"&&x.length<=(k==="avoid"?200:140));
@@ -166,7 +172,7 @@ function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemor
     return messages.length?[d.name+" · "+messages.join(" · ")]:[];
   }):[];
   const choices:Choices={...(direction?{direction}:{}),subcategory:scope.subcategory,businessModel:scope.businessModel,market:scope.market,
-    job:scope.job,price:scope.price,balance:scope.balance,freedom:p.freedom,aesthetics:p.styles,target:p.target,
+    job:scope.job,price:scope.price,...(scope.priceUnset?{priceUnset:true}:{}),balance:scope.balance,freedom:p.freedom,aesthetics:p.styles,target:p.target,
     avoid:scope.avoid.split(",").map(t=>t.trim()).filter(Boolean),include:input.refs.filter((_,i)=>a.include.includes(i)),
     supplement:{audience:scope.audience,channels:scope.channels,character:scope.character},
     ...(brief.language?{language:{value:brief.language,status:"owner_confirmed" as const,marksRequired:scope.marksRequired,spellings:protect}}:protect.length?{spellings:protect}:{}),

@@ -1,3 +1,4 @@
+import {publicTerm, validBuyer, validPublicTerm} from "../naming-terms";
 import {createHash} from "node:crypto";
 import {refinedBrief} from "../ava-refinement";
 import type {AvaReport} from "../ava-report";
@@ -23,7 +24,7 @@ type Guidance={
 export type Choices=Guidance & {
   // Compact public keywords are reviewed separately. They are routing
   // instructions, never upgrades to the underlying evidence.
-  subcategory:string;businessModel:string;market:string;job:string;price:string;
+  subcategory:string;businessModel:string;market:string;job:string;price:string;priceUnset?:boolean;
   target:"business"|"product"|"service"|"collection"; balance:"regional"|"balanced"|"global";
   aesthetics:string[]; freedom:"close"|"inspired"|"surprise";
   spellings?:string[];
@@ -133,6 +134,9 @@ export function fromRefinement(d:AvaRefinement,c:Choices,revision:number,spellin
     return evidence;
   });
   requireValue(new Set(selected.map(s=>JSON.stringify(s))).size===selected.length,"duplicate_detail");
+  requireValue(!selected.some(s=>s.field==="audience" &&
+    (s.kind==="Clue" || s.kind==="Note" || !validBuyer(s.quote))),"incomplete_dna");
+  if(c.supplement?.audience)requireValue(validBuyer(c.supplement.audience),"incomplete_dna");
   const hard=selected.filter(s=>s.kind==="Direct");
   const soft=selected.filter(s=>s.kind!=="Direct");
   // A plan can provide direction even for a prelaunch brand. Approval never
@@ -146,7 +150,14 @@ export function fromRefinement(d:AvaRefinement,c:Choices,revision:number,spellin
   const lang=c.language;
   requireValue(!lang||lang.status==="owner_confirmed"&&typeof lang.marksRequired==="boolean","confirm_language");
   requireValue(lang||!styles.includes("Cultural")&&!selected.some(s=>s.field==="roots"),"confirm_language");
-  const publicScope:ResearchScope={subcategory:keyword(c.subcategory),market:keyword(c.market),job:keyword(c.job),price:keyword(c.price,60)};
+  const term=(key:"subcategory"|"market"|"job"|"price")=>{
+    const raw=field(c[key],key==="price"?60:90);
+    requireValue(validPublicTerm(key,raw),"public_keywords_required");
+    return keyword(publicTerm(key,raw),key==="price"?60:90);
+  };
+  const omitPrice=c.priceUnset===true;
+  requireValue(!omitPrice || (c.price==="" && !selected.some(s=>s.field==="price")),"invalid_price");
+  const publicScope:ResearchScope={subcategory:term("subcategory"),market:term("market"),job:term("job"),price:omitPrice?"":term("price")};
   if(lang)publicScope.language=keyword(lang.value,48);
   const brief:NamingBrief={version,revision,publicScope,businessModel:field(c.businessModel,120),target:c.target,balance:c.balance,
     freedom:c.freedom,aesthetics:styles,hard,soft,avoid:shortList(c.avoid,20),lockedSpellings:lang?shortList(lang.spellings,10):shortList(c.spellings??[],10),
