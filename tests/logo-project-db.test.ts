@@ -318,7 +318,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal((await call(recoverFirst)).status,409);
   assert.equal(draws.length,0);
   for(const index of [0,1,2]){
-    const photo=index===0?await handleClientLogo(request(session.token,first),env,{...api,
+    const photo:Response=index===0?await handleClientLogo(request(session.token,first),env,{...api,
       rough:async(brief,idea)=>{
         const pending=await call(recoverFirst);
         assert.equal(pending.status,409);
@@ -327,7 +327,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
       }}):await call({...draw,index,requestId:randomUUID()});
     // Losing the HTTP response cannot authorize a second charge or commission
     // an ink drawing. A separate confirmed continuation is still required.
-    const recovered=index===0?await call(recoverFirst):photo;
+    const recovered:Response=index===0?await call(recoverFirst):photo;
     if(index===0){
       assert.equal(recovered.status,200);
       assert.deepEqual(await recovered.clone().json(),await photo.json());
