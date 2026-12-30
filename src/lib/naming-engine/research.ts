@@ -1,3 +1,4 @@
+import {namingPlan} from "./plan";
 import {unsafePublicContact} from "../ava-privacy";
 // Server-side port of palette-and-persona 8ad1fae0, naming-research.ts and
 // ai.server.ts. Only explicitly approved public keywords and candidate names
@@ -698,12 +699,14 @@ export function createResearch(options:Options={}) {
     });
     return limited(names,2,async(name):Promise<Screen>=>{
       const quoted='"'+name+'" ';
-      const queries=await limited<[Purpose,string],Query>([
-        ["name-category",quoted+scope.subcategory],["name-market",quoted+scope.market],["name-brand",quoted+"brand company"],
-        ["meaning",quoted+[publicLanguage(scope.language),scope.market,"meaning slang dictionary"].filter(Boolean).join(" ")],
-      ],2,lookup);
+      const terms={
+        "name-category":scope.subcategory,"name-market":scope.market,"name-brand":"brand company",
+        meaning:[publicLanguage(scope.language),scope.market,"meaning slang dictionary"].filter(Boolean).join(" "),
+      };
+      const checks=namingPlan.checks.map((purpose):[Purpose,string]=>[purpose,quoted+terms[purpose]]);
+      const queries=await limited(checks,2,lookup);
       const conflict=checkConflict(scope,name,queries);
-      const meaning=checkMeaning(scope,name,queries[3]);
+      const meaning=checkMeaning(scope,name,queries.find(q=>q.purpose==="meaning")!);
       // Never imply that an accent-stripped spelling is the same registration.
       const key=name.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}-]/gu,"");
       const domains=await limited(marketDomains(scope.market),2,suffix=>

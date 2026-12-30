@@ -2,6 +2,9 @@
 // Ava and Naming routes stay unchanged. Client and admin logo requests have
 // separate authentication and explicit grants, with a single spend ledger.
 
+import { studioAllowance } from "../studio-live/allowance";
+import { approvedProject } from "../studio-live/project";
+import { approvedClientRuntime, approvedQaRuntime } from "../ava-runtime";
 import { saveExistingName } from "../naming-api";
 import { NamingProblem } from "../naming-state";
 import { bounded, Problem } from "../ava-api";
@@ -12,7 +15,7 @@ import { previewRegistration, registerSubmission } from "./register-submission";
 import { applyCustomerDecision } from "./customer-decision";
 import {retainedChoices,retainedDraft} from "./retained-master";
 import { loadClientLogoProject, loadReviewLogoProject,loadKeptProject,originalFile } from "./logo-project";
-import { maxSubmissionBytes, readReview, reviewStatus, writeReview } from "./review-submission";
+import { maxSubmissionBytes, readReview, reviewStatus, writeReview, reviewDecision, followUpReview } from "./review-submission";
 import { adminSessionValid, openAdminSession } from "../auth";
 import { sql, transaction } from "../db";
 import { assertSameOrigin, isSameOriginRequest, clientToken, json, readCookie, readJson, sha256 } from "../http";
@@ -145,7 +148,7 @@ export async function handleIdentityApi(
         try {body = object(JSON.parse(bytes.toString("utf8")));}
         catch {return json({error:"invalid_submission"},400);}
       }
-      return await withIdentityConsent({token},async()=>{
+      return await withIdentityConsent({token},async sessionId=>{
         // Same owner, consent, name and artwork protection checks as the study.
         if(confirming&&body){
           const name=await saveExistingName(token,body);
@@ -157,10 +160,23 @@ export async function handleIdentityApi(
           if(project.nameSource!=="kept"||project.brief.name!==name)throw new IdentityStoreError("name_unavailable");
           return json({confirmed:true});
         }
-        const project=await loadClientLogoProject(token);
         const db={sql,transaction};
-        const result=body?await writeReview(db,project,body):await reviewStatus(db,project.sessionId);
-        return json(result);
+        if(!body){
+          const registered=(await readState(sessionId)).registration;
+          if(registered){
+            const current=await reviewStatus(db,sessionId,registered.sourceRevision);
+            if(current.revision!==registered.reviewRevision || current.proof!==registered.proof)
+              throw new IdentityStoreError("review_changed");
+            return json({...current,status:"approved"});
+          }
+        }
+        const project=await loadClientLogoProject(token).catch(error=>{
+          if(error instanceof LogoError && error.code==="logo_kept" && (!body || body.action==="follow_up"))
+            return loadKeptProject(token);
+          throw error;
+        });
+        if(body?.action==="follow_up")return json(await followUpReview(db,project,body));
+        return json(body?await writeReview(db,project,body):await reviewStatus(db,sessionId,project.sourceRevision));
       });
     }
     if (key === "logo/client") return await handleClientLogo(request,env);
@@ -295,7 +311,7 @@ export async function handleIdentityApi(
       });
     }
 
-    const adminMatch = key.match(/^admin\/([^/]+)(?:\/(exception|track-c|handoff|submission))?$/);
+    const adminMatch = key.match(/^admin\/([^/]+)(?:\/(exception|track-c|handoff|submission|allowance|delivery))?$/);
     if (adminMatch) {
       const denied = await requireAdmin(request);
       if (denied) return denied;
@@ -303,10 +319,42 @@ export async function handleIdentityApi(
       const action = adminMatch[2];
       const body = request.method==="POST"?await readJson(request):null;
       return await withIdentityConsent({id},async sessionId=>{
+        if(action==="delivery"&&(request.method==="GET"||request.method==="POST")){
+          const runtime=env as NodeJS.ProcessEnv;
+          if(env.IMPRINT_STUDIO_ENABLED!=="1"||env.IMPRINT_REQUIRE_DATABASE!=="1"||
+             !(approvedQaRuntime(runtime)||approvedClientRuntime(runtime)))return disabled();
+          if(request.method==="POST"&&(!isSameOriginRequest(request)||request.headers.get("content-type")?.split(";")[0]!=="application/json"))
+            return json({error:"same_origin_required"},403);
+          const {reviewDelivery}=await import("../studio-live/delivery-review");
+          return reviewDelivery(sessionId,request,body,sha256("studio-admin:"+openAdminSession(readCookie(request,"imprint_admin"))));
+        }
+        if (action === "allowance" && (request.method==="GET"||request.method==="POST")) {
+          const runtime=env as NodeJS.ProcessEnv;
+          if(env.IMPRINT_STUDIO_ENABLED!=="1"||env.IMPRINT_REQUIRE_DATABASE!=="1"||
+            !(approvedQaRuntime(runtime)||approvedClientRuntime(runtime)))return disabled();
+          const posting=request.method==="POST";
+          if(posting&&(!isSameOriginRequest(request)||request.headers.get("content-type")?.split(";")[0]!=="application/json"))
+            return json({error:"same_origin_required"},403);
+          const state=await createIdentityStore(sessionId,{sql,transaction}).readState(true);
+          const brief=await checkIdentityBrief(sql,sessionId,state);
+          let version:string;
+          try{version=approvedProject(state,sessionId,brief).lock.identityDigest;}
+          catch{return json({error:"approved_identity_required"},409);}
+          const actor=sha256("studio-admin:"+openAdminSession(readCookie(request,"imprint_admin")));
+          return json(await studioAllowance(sql,sessionId,version,posting?{actor,body}:undefined));
+        }
         if (action === "submission" && request.method === "POST") {
           if(!body)return json({error:"invalid_decision"},400);
           return await transaction(async()=>{
+            const state=await readState(sessionId);
+            if(state.registration && body.action==="register" && body.reviewRevision===state.registration.reviewRevision &&
+               body.proof===state.registration.proof)return json(buildAdminInspectionView(sessionId,state,live));
             const project=await loadReviewLogoProject(sessionId);
+            if(body.action==="changes"){
+              requireRevision(body,state);
+              await reviewDecision({sql,transaction},project,body,false);
+              return json(buildAdminInspectionView(sessionId,state,live));
+            }
             const stored=await registerSubmission({sql,transaction},project,body,env);
             return json(buildAdminInspectionView(sessionId,stored,live));
           });
@@ -321,7 +369,8 @@ export async function handleIdentityApi(
               const current=await loadReviewLogoProject(sessionId);
               if(current.sourceRevision!==data.draft.sourceRevision)return json({error:"brief_changed"},409);
               const recovery=previewRegistration(current,data);
-              if(recovery.status!=="unchanged")return json({...data,recovery});
+              const receipt=await reviewStatus({sql,transaction},sessionId,current.sourceRevision);
+              return json({...data,receipt,...(recovery.status!=="unchanged"?{recovery}:{})});
             }
             return json(data);
           });

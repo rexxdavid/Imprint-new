@@ -6,8 +6,9 @@ import {validTerritories,techniques,selectTechniques} from "./techniques";
 export const editorialVersion="IMPRINT N05.2";
 // These are publication counts. A proposal pool can shrink during checks,
 // so an approved run may need its existing single refill to finish the set.
-export const collectionSize=5;
-export const runNameTarget=20;
+import {namingPlan} from "./plan";
+export const collectionSize=namingPlan.collectionSize;
+export const runNameTarget=namingPlan.target;
 export const poolMin=16;
 export const poolMax=20;
 export const bucketMin=4;

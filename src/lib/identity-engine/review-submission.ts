@@ -1,3 +1,5 @@
+import {privateAvaText} from "../ava-privacy";
+import {restrictedUse} from "../ava-publication";
 // A client's selected proof is a request for human review. It is never read as
 // an approved identity, a production handoff or an authorisation to spend.
 import {matchesType,matchesColours} from "./protected-style";
@@ -74,51 +76,111 @@ export function reviewSelection(project:Project,body:Record<string,unknown>){
     logo:vector(body.logo),...(body.mark!==undefined?{mark:vector(body.mark)}:{})};
 }
 export type ReviewSelection=ReturnType<typeof reviewSelection>;
-type Summary={revision:number;proof?:string;hash?:string;parts?:number;proofCheck?:ProofCheck};
+export type ReviewReceipt={
+  revision:number;proof?:string;proofCheck?:ProofCheck;
+  status?:"queued"|"changes_requested"|"approved";
+  submittedAt?:string;nextUpdateAt?:string;feedback?:string;followUpAt?:string;superseded?:boolean;
+};
+type Summary=ReviewReceipt & {hash?:string;parts?:number;sourceRevision?:string;versioned?:boolean};
+function receipt({revision,proof,proofCheck,status,submittedAt,nextUpdateAt,feedback,followUpAt}:Summary):ReviewReceipt{
+  return {revision,proof,...(proofCheck?{proofCheck}:{}),...(status?{status}:{}),...(submittedAt?{submittedAt}:{}),
+    ...(nextUpdateAt?{nextUpdateAt}:{}),...(feedback?{feedback}:{}),...(followUpAt?{followUpAt}:{})};
+}
+const versionKey=(revision:number)=>key+":registered:"+revision;
+async function record(db:IdentityDb,sessionId:string,next:Summary,entries:{k:string;v:unknown}[]){
+  // All routes already hold the matching session and Ava locks. Persist
+  // versioned payload and status in one statement, including on a retry.
+  await db.sql(`insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload)
+    select $1,k,$2,v from jsonb_to_recordset($3::jsonb) as input(k text,v jsonb)
+    on conflict(session_id,evidence_key,group_no) do update set payload=excluded.payload`,
+    [sessionId,IDENTITY_LEDGER_GROUP,JSON.stringify([...entries,{k:key,v:next}])]);
+  return receipt(next);
+}
 async function summary(db:IdentityDb,sessionId:string):Promise<Summary>{
   const [row]=await db.sql<{payload:Summary}>("select payload from discovery_assessment_groups where session_id=$1 and evidence_key=$2 and group_no=$3",
     [sessionId,key,IDENTITY_LEDGER_GROUP]);
   return row?.payload??{revision:0};
 }
-export async function reviewStatus(db:IdentityDb,sessionId:string){
-  const {revision,proof,proofCheck}=await summary(db,sessionId);
-  return {revision,proof,...(proofCheck?{proofCheck}:{})};
+export async function reviewStatus(db:IdentityDb,sessionId:string,sourceRevision?:string):Promise<ReviewReceipt>{
+  const current=await summary(db,sessionId);
+  if(sourceRevision&&current.sourceRevision&&sourceRevision!==current.sourceRevision)return {revision:current.revision,superseded:true};
+  return receipt(current);
 }
-// Caller holds the session row lock throughout the transaction, including the
-// source revision lookup. Only one draft exists, and replacing it is explicit.
+
+// The session is locked before resolving the source. Identical retries
+// return the original receipt and never allocate a new registration.
 export async function writeReview(db:IdentityDb,project:Project,body:Record<string,unknown>){
   const {sessionId}=project;
   const current=await summary(db,sessionId);
-  if(current.revision!==body.revision)throw new IdentityStoreError("review_changed");
   const selection=reviewSelection(project,body);
+  const json=JSON.stringify(selection),hash=sha256Hex(json);
+  if(current.hash===hash && (current.revision===body.revision || current.revision-1===body.revision)){
+    if(current.status==="changes_requested" && current.revision===body.revision)
+      throw new IdentityStoreError("new_proof_required");
+    return receipt(current);
+  }
+  if(current.revision!==body.revision || current.status==="approved")throw new IdentityStoreError("review_changed");
+  // A caller cannot clear requested changes by relabelling identical artwork
+  // with a different client-supplied digest.
+  if(current.status==="changes_requested"&&current.hash===sha256Hex(JSON.stringify({...selection,proof:current.proof})))
+    throw new IdentityStoreError("new_proof_required");
   if(project.scope?.keepMark&&current.revision){
     const original=(await readReview(db,sessionId)).draft;
     if(original?.mark&&original.mark!==selection.mark)throw new IdentityStoreError("original_mark_changed");
   }
-  const json=JSON.stringify(selection),bytes=Buffer.from(json);
+  const bytes=Buffer.from(json);
   const parts=Math.ceil(bytes.length/block);
   if(parts>maxBlocks)throw new IdentityStoreError("submission_too_large",413);
   const proofCheck=customerProofCheck(reviewProduction(project,selection,current.revision+1));
-  const next={revision:current.revision+1,proof:selection.proof,hash:sha256Hex(json),parts,...(proofCheck?{proofCheck}:{})};
-  await db.sql("delete from discovery_assessment_groups where session_id=$1 and evidence_key like $2 and group_no=$3",
-    [sessionId,key+":part:%",IDENTITY_LEDGER_GROUP]);
-  const rows=Array.from({length:parts},(_,i)=>({k:key+":part:"+i,
+  const now=Date.now(),revision=current.revision+1;
+  // This schedules a real automatic status check in the open customer
+  // view. It is not a prediction of how long a human inspection takes.
+  const next:Summary={revision,proof:selection.proof,sourceRevision:selection.sourceRevision,hash,parts,versioned:true,
+    status:"queued",submittedAt:new Date(now).toISOString(),nextUpdateAt:new Date(now+60_000).toISOString(),
+    ...(proofCheck?{proofCheck}:{})};
+  const rows=Array.from({length:parts},(_,i)=>({k:key+":part:"+revision+":"+i,
     v:{data:bytes.subarray(i*block,(i+1)*block).toString("base64")}}));
-  await db.sql(`insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload)
-    select $1,k,$2,v from jsonb_to_recordset($3::jsonb) as input(k text,v jsonb)
-    on conflict(session_id,evidence_key,group_no) do update set payload=excluded.payload`,
-    [sessionId,IDENTITY_LEDGER_GROUP,JSON.stringify([...rows,{k:key,v:next}])]);
-  return {revision:next.revision,proof:next.proof,...(proofCheck?{proofCheck}:{})};
+  return record(db,sessionId,next,[...rows,{k:versionKey(revision),v:next}]);
+}
+
+// Track C is a human decision on the exact selection. The public receipt
+// excludes private review notes, reviewer identity, hashes and artwork.
+export async function reviewDecision(db:IdentityDb,project:Project,body:Record<string,unknown>,approved:boolean){
+  const current=await summary(db,project.sessionId);
+  if(!current.revision || current.revision!==body.reviewRevision || current.proof!==body.proof ||
+     current.status && current.status!=="queued" || current.sourceRevision && current.sourceRevision!==project.sourceRevision)
+    throw new IdentityStoreError("review_changed");
+  if(!current.sourceRevision && (await readReview(db,project.sessionId)).draft?.sourceRevision!==project.sourceRevision)
+    throw new IdentityStoreError("brief_changed");
+  const feedback=typeof body.feedback==="string"?body.feedback.trim():"";
+  if(!approved && (body.action!=="changes" || !feedback || feedback.length>400 || privateAvaText(feedback) ||
+      restrictedUse(feedback) || /[<>@]|https?:|www\.|[\p{Cc}\p{Cf}]/iu.test(feedback) ||
+      typeof body.actor!=="string" || !body.actor.trim() || body.actor.length>100))
+    throw new IdentityStoreError("invalid_feedback",400);
+  const next:Summary={...current,status:approved?"approved":"changes_requested",nextUpdateAt:undefined,
+    feedback:approved?undefined:feedback};
+  return record(db,project.sessionId,next,[{k:key+":decision:"+current.revision,
+    v:{...next,actor:body.actor,decidedAt:new Date().toISOString()}}]);
+}
+
+export async function followUpReview(db:IdentityDb,project:Project,body:Record<string,unknown>){
+  const current=await summary(db,project.sessionId);
+  if(current.status!=="queued" || current.revision!==body.revision || current.proof!==body.proof ||
+     current.sourceRevision!==project.sourceRevision || !current.nextUpdateAt || Date.parse(current.nextUpdateAt)>Date.now())
+    throw new IdentityStoreError("review_changed");
+  if(current.followUpAt)return receipt(current);
+  return record(db,project.sessionId,{...current,followUpAt:new Date().toISOString()},[]);
 }
 export async function readReview(db:IdentityDb,sessionId:string){
-  const {revision,hash,proof,parts}=await summary(db,sessionId);
+  const {revision,hash,proof,parts,versioned}=await summary(db,sessionId);
+  const prefix=key+":part:"+(versioned?revision+":":"");
   if(!revision)return {revision};
   if(!parts||!Number.isInteger(parts)||parts<1||parts>maxBlocks)throw new IdentityStoreError("review_incomplete");
   const rows=await db.sql<{evidence_key:string;payload:{data:string}}>(
     "select evidence_key,payload from discovery_assessment_groups where session_id=$1 and evidence_key like $2 and group_no=$3 limit 33",
-    [sessionId,key+":part:%",IDENTITY_LEDGER_GROUP]);
+    [sessionId,prefix+"%",IDENTITY_LEDGER_GROUP]);
   const data=new Map(rows.map(r=>[r.evidence_key,r.payload.data]));
-  const json=Buffer.concat(Array.from({length:parts},(_,i)=>Buffer.from(data.get(key+":part:"+i)??"","base64"))).toString("utf8");
+  const json=Buffer.concat(Array.from({length:parts},(_,i)=>Buffer.from(data.get(prefix+i)??"","base64"))).toString("utf8");
   if(hash!==sha256Hex(json))throw new IdentityStoreError("review_changed");
   const draft:ReviewSelection=JSON.parse(json);
   if(draft.proof!==proof)throw new IdentityStoreError("review_changed");

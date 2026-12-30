@@ -3,7 +3,7 @@ import {restrictedUse} from "../ava-publication";
 import {privateAvaText} from "../ava-privacy";
 import type { AvaMemory } from "../ava-supervisor";
 import { namingInputs, type NamingState } from "../naming-state";
-import { usableBuyingDetail } from "../ava-refinement";
+import { refinedBrief, usableBuyingDetail } from "../ava-refinement";
 import { namingEntry } from "../naming-access";
 import { digestOf, versionRef } from "./digest";
 import { normalizeIntakeLocks } from "./assets";
@@ -33,6 +33,11 @@ function publishable(value?:string) {
 // A historical answer can be private even when a short extracted quote looks
 // innocent. Recheck the source turn and never fall back to a superseded claim.
 export function coverageQuote(memory: AvaMemory | undefined, field: string): string {
+  if(memory?.topUp?.some(note=>note.field===field && note.reviewed)){
+    const current=refinedBrief(memory)?.sections.flatMap(section=>section.sources)
+      .find(item=>item.field===field && item.note!==undefined);
+    return publishable(current?.quote);
+  }
   const row = memory?.coverage.find(item=>item.field===field);
   if (!memory || !row || !["confirmed","corrected","planned","founder_note"].includes(row.status)) return "";
   const corrected=row.status==="corrected";

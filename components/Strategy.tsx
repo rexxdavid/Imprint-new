@@ -115,6 +115,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
       if(r.status===400){
         const {error:reason}=await r.json();
         if(c.signal.aborted)return;
+        if(reason==="launch_market_changed"){setNotice("Use the launch market you confirmed, or correct it in Closing Review before searching.");return;}
         if(reason==="private_topic"){setNotice("This search may contain a name or private detail. Use only a general service and location.");return;}
         if(reason==="invalid_notes"){setNotice("Check that each answer adds a different detail. Leave out names, links and private information.");return;}
       }

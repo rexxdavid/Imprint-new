@@ -1,5 +1,6 @@
 "use client";
 
+import {namingPlan} from "../../src/lib/naming-engine/plan";
 import {useEffect,useState} from "react";
 import type {NamingView} from "../../src/lib/naming-types";
 import ClientLogo,{publicInterview} from "../identity/ClientLogo";
@@ -39,7 +40,7 @@ export default function ClientNaming(){
         <h1>{stage==="held"?"Your name, your choice.":stage==="retry"?"Let’s reconnect.":"Let’s name your brand."}</h1>
         <p>{stage==="held"?"No naming round is available for this project. If you’re keeping your name, you can continue to your logo.":
           stage==="retry"?"We couldn’t open your naming brief. No research has been requested.":
-          "Tell Ava what you do and who it’s for. We’ll use your answers to explore up to 20 names, each with its story and pronunciation."}</p>
+          "Tell Ava what you do and who it’s for. We’ll use your answers to explore "+namingPlan.target+" names, each with its story and pronunciation."}</p>
         {stage==="retry"?<button type="button" className={s.primary} onClick={()=>setRefresh(n=>n+1)}>Try again</button>:
           <a className={s.primary} href={stage==="held"?"/logo":"/"}>{stage==="held"?"Continue to your logo":token?"Resume with Ava":"Start with Ava"}<NextArrow/></a>}
       </div>

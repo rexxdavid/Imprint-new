@@ -1,3 +1,4 @@
+import {namingPlan} from "./naming-engine/plan";
 import * as store from "./ava-store";
 import { reportText, type AvaReport } from "./ava-report";
 import { approvedQaRuntime, approvedClientRuntime, avaProviderKey } from "./ava-runtime";
@@ -167,7 +168,7 @@ export async function clientBudget(extra = 0) {
     if (!response.ok) return false;
     const { data } = await response.json();
     const [row] = await sql<{ cents: number }>(`select coalesce(sum(case
-      when evidence_key='naming:v1:studio' then 216
+      when evidence_key='naming:v1:studio' then ${namingPlan.budgetCents}
       when payload->>'mode'='opening' then 6 when payload->>'mode'='voice' then 16 else 10 end),0)::int as cents
       from discovery_assessment_groups where
       (evidence_key like 'ava:v1:receipt:%' and group_no=2 and payload->>'outcome'='reserved') or

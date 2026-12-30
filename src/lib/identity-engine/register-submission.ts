@@ -2,7 +2,7 @@
 // The client supplies neither approval records nor the technical gate results.
 import {reviewedBriefDigest} from "./reviewed-brief";
 import type {LogoProject} from "./logo-contract";
-import {readReview,reviewSelection} from "./review-submission";
+import {readReview,reviewSelection,reviewDecision,reviewStatus} from "./review-submission";
 import {reviewProduction} from "./production-recovery";
 import {createIdentityStore,IdentityStoreError,type IdentityDb} from "./store";
 import {digestOf,versionRef} from "./digest";
@@ -185,7 +185,11 @@ export async function registerSubmission(db:IdentityDb,project:LogoProject,decis
   const store=createIdentityStore(project.sessionId,db);
   const state=await store.readState(true);
   const selection=await readReview(db,project.sessionId);
+  if((await reviewStatus(db,project.sessionId)).status==="changes_requested")
+    throw new IdentityStoreError("new_proof_required");
   const {next,receipt}=prepareRegistration(project,state,selection,decision,env);
   requireReview((await store.putSnapshot("registration",selection.revision,receipt)).inserted,"already_registered");
-  return store.writeState(state.revision,next);
+  const stored=await store.writeState(state.revision,next);
+  await reviewDecision(db,project,decision,true);
+  return stored;
 }

@@ -177,7 +177,7 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
           }}/>}
         <div role="status" className={spread.note}>
           {failure?<p role="alert">Couldn’t save this palette. {failure}</p>:saving?"Saving your palette…":
-            applied?<span data-testid="palette-selected">{sample.title} saved in this browser.</span>:
+            applied?<span data-testid="palette-selected">{sample.title} saved to your project.</span>:
             saved?<span data-testid="palette-impact">Using this palette replaces {saved.title}.{record.review?" You’ll need to confirm the direction again.":""} Earlier choices stay in your history.</span>:
             null}
         </div>

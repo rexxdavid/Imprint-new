@@ -22,24 +22,20 @@ function database(){
   const db={rows,writes:0,grant:epoch as number|undefined};
   const sql:BriefSql=async<T>(q:string,args:unknown[]=[]):Promise<T[]>=>{
     const session=String(args[0]);
-    if(q.includes("from sessions")){
+    if(q.startsWith("select semantic_consent_revision")){
       assert.match(q,/semantic_consent is true/);
       return db.grant===undefined?[]:[{epoch:db.grant}] as T[];
     }
     assert.equal(args[1],briefKey);
     const row=rows.get(session);
     if(q.startsWith("select payload")){
-      assert.match(q,/group_no=3/);
+      assert.match(q,/imprint_brief_versions.*order by revision desc/);
       return row?[{payload:structuredClone(row)}] as T[]:[];
     }
     db.writes++;
-    if(q.startsWith("insert")){
-      assert.match(q,/on conflict.*do nothing returning 1/);
-      if(row)return [];
-    }else{
-      assert.match(q,/^update .*group_no=3.*'revision'.*\$4 returning 1/);
-      if(!row||row.revision!==args[3])return [];
-    }
+    assert.match(q,/^insert into imprint_brief_versions/);
+    assert.match(q,/on conflict.*do nothing returning 1/);
+    if((row?.revision??0)!==args[3]||db.grant!==args[4])return [];
     rows.set(session,JSON.parse(String(args[2])));
     return [{}] as T[];
   };
@@ -174,6 +170,8 @@ test("Identity and Studio pin the same source, check consent on each read and in
   await advanceIdentity(sql,id,next,state);
   assert.equal((await studioBrief(sql,id,next))?.studio,undefined);
   await assert.rejects(advanceIdentity(sql,id,next,state),BriefChanged);
+  await assert.rejects(saveFoundation(sql,id,memory,epoch+1,interview+1),BriefChanged);
+  db.grant=epoch+1;
   const reset=await saveFoundation(sql,id,memory,epoch+1,interview+1);
   assert.equal(reset.identity,undefined);
   assert.equal(reset.naming,undefined);

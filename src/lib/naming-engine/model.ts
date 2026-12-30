@@ -2,6 +2,7 @@
 // and reserves the full ceiling before each independent job. No automatic retry
 // of the same provider. OpenAI is a backup only after OpenRouter fails closed.
 import { AsyncLocalStorage } from "node:async_hooks";
+import {namingPlan} from "./plan";
 import type { Model } from "./editor";
 import { AVA_MODEL, MAX_AVA_COST_USD } from "../ava-supervisor";
 import { openRouterProviderPolicy } from "../llm";
@@ -9,8 +10,8 @@ import { openRouterProviderPolicy } from "../llm";
 const endpoint="https://openrouter.ai/api/v1/chat/completions";
 export const openaiEndpoint="https://api.openai.com/v1/chat/completions";
 const maxBytes=28_000, maxTokens=4096, maxReplyBytes=131_072;
-const maxPrice={prompt:2,completion:10,request:0};
-const maxCost=Math.min(0.10,MAX_AVA_COST_USD);
+const maxPrice=namingPlan.modelRates;
+const maxCost=Math.min(namingPlan.modelCents/100,MAX_AVA_COST_USD);
 // Even at one token per input byte, ($2 × 28,000 + $10 × 4,096) / 1M
 // leaves $0.00304 for the provider's framing within one $0.10 reservation.
 const ceiling=(maxPrice.prompt*maxBytes+maxPrice.completion*maxTokens)/1_000_000;
@@ -47,7 +48,11 @@ function openaiKey(){
 }
 export function openaiNamingModel(){
   const override=process.env.IMPRINT_OPENAI_NAMING_MODEL?.trim();
-  if(override&&/^[A-Za-z0-9._:-]{1,80}$/.test(override)&&!override.includes("/"))return override;
+  // This exact model is disclosed on the permission screen. Ignore a
+  // credential accidentally copied into the model setting.
+  if(override&&/^[A-Za-z0-9._:-]{1,80}$/.test(override)&&!/^sk-/i.test(override)&&
+    ![process.env.OPENAI_API_KEY,process.env.IMPRINT_OPENROUTER_API_KEY,process.env.FIRECRAWL_API_KEY]
+      .some(key=>key?.trim()===override))return override;
   return AVA_MODEL.replace(/^openai\//,"");
 }
 export function estimateOpenAICost(promptTokens:number,completionTokens:number){

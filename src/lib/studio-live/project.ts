@@ -1,3 +1,7 @@
+import {planningContext} from "./planning-context";
+import {selectedRange} from "../product-range";
+import type {SharedBrief} from "../shared-brief-store";
+import {researchContext} from "../brief-research";
 import {privateAvaText} from "../ava-privacy";
 import {restrictedUse} from "../ava-publication";
 import {digestOf,sha256Hex} from "../identity-engine/digest";
@@ -10,7 +14,7 @@ import type {CaseDirection} from "./studio-director";
 import {checkedFacts,draftStory} from "./story";
 import {assertStudioMaster} from "./master";
 
-export function approvedProject(state:IdentityState, sessionId:string) {
+export function approvedProject(state:IdentityState, sessionId:string, shared?:SharedBrief) {
   if (state.stale_decisions.length||state.context?.stale_decisions.length) throw Error("approval_changed");
   const approval=buildStudioHandoffV1(state,"");
   const namingCulture=approval.namingCulture;
@@ -78,8 +82,20 @@ export function approvedProject(state:IdentityState, sessionId:string) {
   if(devices.length)coreOptions.push({id:"graphics",title:devices.length>1?"The graphic set":"The graphic detail",detail:devices.join(" · ")});
   if(fonts.length)coreOptions.push({id:"type",title:"Type",detail:"Let the shapes and rhythm of "+fonts[0].family+" carry the idea."});
   const review=state.registration?{storyDraft:draftStory(facts??{audience:dna.audience})}:{};
-  return {lock,name:dna.approved_name,...culture,...review,...(coreOptions.length?{coreOptions}:{}),svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({
-    ...culture,colours,fonts,composition:language.composition_layout_principles,avoid:language.prohibited_decorative_elements,
+  // Keep raw research and source URLs on the server. The scene engine
+  // gets only the current, selected facts and public findings.
+  const selected=shared?.naming?.selection??[];
+  const factsForScenes=shared?.provenance?.flatMap((entry,i)=>
+    selected.includes(i) && ["offer","launch","reach","audience","difference","price","channels"].includes(entry.field)
+    && (entry.field!=="price"||shared.naming?.search?.price!==null) ?
+      [{field:entry.field==="reach"?"futureReach":entry.field,value:entry.value,status:entry.status}]:[]);
+  const range=selectedRange(shared);
+  const decision=shared?{facts:factsForScenes,heroes:range?.heroes,
+    conceptsOnly:range?.proposals,
+    unverifiedResearch:researchContext(shared.research),
+    nameDirection:state.name_profile?.d06_visual_metaphors.value.slice(0,3)}:undefined;
+  return {lock,name:dna.approved_name,...(shared?{shared,planning:planningContext(state,shared)}:{}),...culture,...review,...(coreOptions.length?{coreOptions}:{}),svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({
+    ...culture,decision,colours,fonts,composition:language.composition_layout_principles,avoid:language.prohibited_decorative_elements,
     treatment:language.treatment,patterns:language.shapes_patterns_textures
   })};
 }
@@ -97,9 +113,11 @@ export function coreForRun(p:Project,lead?:CoreLead,design?:CoreDesign){
   if(!selected)throw Error("unknown_core_lead");
   return selected.title+" · "+selected.detail;
 }
-export type RunData={developedCore?:CoreDesign;coreLead?:CoreLead;reviewedStory?:string;notes?:Record<string,string>;logo?:Asset;mark?:Asset;state?:StudioState;openingArt?:Asset;boardResearch?:Asset;edition?:CaseDirection;
+export type RunData={
+  deliveryApproval?:{version:string;[key:string]:unknown};deliveryIssues?:string[];
+  developedCore?:CoreDesign;coreLead?:CoreLead;reviewedStory?:string;notes?:Record<string,string>;logo?:Asset;mark?:Asset;state?:StudioState;openingArt?:Asset;boardResearch?:Asset;edition?:CaseDirection;
   media?:Asset[];files?:{guide:Asset;kit:Asset;pages:Asset[];spreads?:MobileSpread[]}};
-export type Run={remaining_calls?:number;repairOnly?:boolean;campaign_id?:string;
+export type Run={adjustment?:import("./allowance").Adjustment;remaining_calls?:number;repairOnly?:boolean;campaign_id?:string;
   campaigns?:Screen["campaigns"];pendingReceipt?:boolean;revision:number; stopped:boolean; expired:boolean; worker_id:string|null;
   proof_digest:string|null;public_topic:string;payload:RunData};
 export function projectScreen(p:Project,r:Run):Screen {
@@ -112,9 +130,16 @@ export function projectScreen(p:Project,r:Run):Screen {
     boards:state?.boards.map(b=>({id:b.id,title:b.title,copy:b.story,image:b.asset.digest,...(b.opening?{opening:b.opening}:{}),...(b===state.boards[0]&&r.payload.openingArt?{openingImage:r.payload.openingArt.digest}:{}),...(b.feeling?{feeling:b.feeling}:{})}))??[],
     selected:state?.selectedBoardId,
     applications:state?.applications?.map(a=>({id:a.id,title:a.title,copy:a.purpose,image:a.asset.digest}))??[]};
+  if(state?.stage==="failed"&&state.failure?.resume==="verifying"&&state.pdf)
+    screen.deliveryReview=state.failure.reason==="delivery_hold"?"blocked":"pending";
   if(r.campaign_id)screen.campaign=r.campaign_id;
   if(r.campaigns?.length)screen.campaigns=r.campaigns;
   if(r.repairOnly)screen.repairOnly=true;
+  if(r.remaining_calls!==undefined)screen.remainingCalls=r.remaining_calls;
+  const adjustment=r.adjustment;
+  if(adjustment?.kind==="topup"&&adjustment.revision===r.revision)screen.topUp=adjustment.amount;
+  if(adjustment&&adjustment.kind!=="topup"&&screen.stage==="paused"&&!r.pendingReceipt&&
+    adjustment.revision===(r.expired?r.revision:r.revision-1))screen.restored=true;
   if(!r.repairOnly&&r.remaining_calls===0&&!r.pendingReceipt)screen.exhausted=true;
   if(screen.stage==="review"){
     if(p.storyDraft!==undefined)screen.storyDraft=p.storyDraft;

@@ -4,6 +4,8 @@ import {AvaAnswerReview, QuickChoices} from "./AvaAnswerReview";
 import { privateAvaText } from "../src/lib/ava-privacy";
 import { resolveLaunch, reviewedDna, reviewLaunch } from "../src/lib/ava-current";
 
+import {ClosingRange} from "./ClosingRange";
+import {currentOffers,rangeMatchesOffers,type ProductRange} from "../src/lib/product-range";
 import {Strategy} from "./Strategy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AvaMemory, AvaMode } from "../src/lib/ava-supervisor";
@@ -140,16 +142,19 @@ type Session = {
   memory: AvaMemory;
   topUp?: {field:string; question:string}[];
   topUpSaved?: boolean;
+  closing?: {missing:string[];before:{count:number;total:number;percent:number};after:{count:number;total:number;percent:number}};
+  corrections?: {field:string;question:string;missing:boolean;label:string}[];
   spoken: Record<string, string>;
   receipts: { mode: string; outcome: string }[];
 };
 type ExtraAnswer = {field:string; answer:string};
-type ExtraDraft = { values:Record<string,string>; status:"editing"|"skipped"|"submitted"|"invalid" };
+type ExtraDraft = { values:Record<string,string>; status:"editing"|"skipped"|"submitted"|"invalid"|"saved"; edit?:string };
 type Intent =
   | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-azure-mai-v2" | "openrouter-azure-mai-continuous-client-v2" | "openrouter-azure-mai-continuous-qa-v2"; prepare?: true; startingFromScratch?: true }
   | { action: "begin" }
   | { action: "spellings"; values: string[] }
-  | { action: "topup"; answers: ExtraAnswer[] }
+  | { action: "range"; range: ProductRange|null; confirm:true }
+  | { action: "topup"; answers: ExtraAnswer[]; confirm:true }
   | { action: "mode"; mode: AvaMode }
   | { action: "materials"; context: AvaMaterialContext; uploads: Upload[] }
   | { action: "review"; index: number; reviewConsent: "openrouter-file-v1" }
@@ -255,7 +260,7 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
   const heading=useRef<HTMLHeadingElement>(null);
   const saved=session.topUpSaved || !!session.memory.topUp?.length;
   useEffect(()=>{
-    if (saved && draft.status==="submitted") heading.current?.focus();
+    if (saved && draft.status==="saved") heading.current?.focus();
   },[saved,draft.status]);
   if (!session.memory.done) return null;
   const launchNote=session.memory.topUp?.find(item=>item.field==="launch");
@@ -263,60 +268,67 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
   const unanswered=session.memory.coverage.filter(row=>{
     if (!["price","channels","launch"].includes(row.field)) return false;
     const note=session.memory.topUp?.find(item=>item.field===row.field);
-    if (row.field==="launch" && note && !resolveLaunch(note.answer)) return true;
+    if(session.topUp?.some(q=>q.field===row.field))return true;
+    if (row.field==="launch" && note && !resolveLaunch(note.answer)?.place) return true;
     return !note && reviewLaunch(row,session.memory.turns).status==="missing";
   });
   const omitted=unanswered.length>0 && <small>Not answered · {unanswered.map(row=>FIELD_LABELS[row.field]).join(" · ")}</small>;
-  // A different tab may have saved first. Keep unsent differences available
-  // to copy, outside the canonical transcript, even after a failed restore.
-  const unsent=Object.entries(draft.values).filter(([field,value])=>value.trim() &&
-    !session.memory.topUp?.some(row=>row.field===field && row.answer===value.trim().normalize("NFC")));
-  if (saved) return (
+  const corrections=session.corrections??[];
+  const previous=session.memory.topUp??[];
+  const edit=corrections.find(q=>q.field===draft.edit);
+  const questions=edit?[edit]:[...corrections.filter(q=>q.missing),...(session.topUp??[])].slice(0,7);
+  const savedSummary=saved && (
     <section className={styles.nameCheck} data-testid="ava-topup-saved" role="status">
-      <h2 tabIndex={-1} ref={heading}>{unsent.length ? "Other answers were already saved" : "Additional answers saved"}</h2>
-      <p>Your strategist can review these notes alongside the original interview. They’re included in your transcript.</p>
-      {savedPlace && <p>Launch location · <bdi>{savedPlace}</bdi>. Select the note in Naming to suggest this market.</p>}
+      <h2 tabIndex={-1} ref={heading}>Additional answers saved</h2>
+      <p>Your latest notes are in your transcript. You can add details or correct an answer below.</p>
+      {savedPlace && <p>Launch location · <bdi>{savedPlace}</bdi></p>}
       {omitted}
-      {unsent.length>0 && <div>
-        <h3>Unsaved edits</h3>
-        <p>Copy these before leaving. They aren’t in your transcript.</p>
-        {unsent.map(([field,value])=><p key={field}><b>{FIELD_LABELS[field]}</b> · {value}</p>)}
-      </div>}
     </section>
   );
-  const questions=session.topUp?.slice(0,7);
-  if (!questions?.length) return null;
+  const editable=corrections.filter(q=>!q.missing);
+  const controls=editable.length>0 && !edit && (
+    <details className={styles.savedDraft}>
+      <summary>Correct a saved answer</summary>
+      <div className={styles.tools}>
+        {editable.map(q=><button type="button" key={q.field} disabled={waiting} onClick={()=>
+          change({...draft,status:"editing",edit:q.field})}>{q.label}</button>)}
+      </div>
+    </details>
+  );
+  if (!questions.length) return <>{savedSummary}{controls}</>;
   if (draft.status==="skipped") return (
-    <section className={styles.nameCheck}>
+    <>{savedSummary}{controls}<section className={styles.nameCheck}>
       <p>Your interview is saved as it is.</p>
       {omitted}
       <button type="button" data-testid="ava-reopen-topup" onClick={()=>change({...draft,status:"editing"})}>Add details</button>
-    </section>
+    </section></>
   );
   const answers=questions.map(({field})=>({field,answer:(draft.values[field] ?? "").trim().normalize("NFC")}))
     .filter(row=>row.answer.length>0);
   return (
-    <form className={styles.nameCheck} data-testid="ava-topup" aria-labelledby="ava-topup-title" aria-busy={saving}
+    <>{savedSummary}{controls}<form className={styles.nameCheck} data-testid="ava-topup" aria-labelledby="ava-topup-title" aria-busy={saving}
       onSubmit={event=>{
         event.preventDefault();
         if (waiting || !answers.length) return;
-        if (answers.some(row=>privateAvaText(row.answer))) return change({...draft,status:"invalid"});
+        const safe=answers.filter(row=>!privateAvaText(row.answer));
+        if (!safe.length) return change({...draft,status:"invalid"});
         change({...draft,status:"submitted"});
-        save(answers);
+        save(safe);
       }}>
       <div className={styles.tools}>
-        <span className={styles.overline}>{questions.length} optional {questions.length===1?"question":"questions"}</span>
+        <span className={styles.overline}>{edit?"Written correction":questions.length+(questions.length===1?" question":" questions")}</span>
         <button type="button" data-testid="ava-skip-topup" disabled={waiting}
-          onClick={()=>change({...draft,status:"skipped"})}>Leave as is</button>
+          onClick={()=>change({...draft,edit:undefined,status:edit?"editing":"skipped"})}>{edit?"Back to questions":"Leave as is"}</button>
       </div>
-      <h2 id="ava-topup-title">Fill in the gaps</h2>
-      <p>Answer any that feel useful. You can save these notes once for your strategist to review. Your original interview stays as it is.</p>
+      <h2 id="ava-topup-title">{edit?"Correct your answer":"Fill in the gaps"}</h2>
+      <p>Confirm the details you want in your brief. You can return to change them. Your original interview stays as it is.</p>
       <div className={styles.materials}>
         {questions.map(({field,question},i)=>{
           const example=sampleText(question);
           const id="ava-topup-"+i;
+          const prior=previous.find(note=>note.field===field)?.answer;
           const value=draft.values[field] ?? "";
-          const update=(text:string)=>change({values:{...draft.values,[field]:text},status:"editing"});
+          const update=(text:string)=>change({...draft,values:{...draft.values,[field]:text},status:"editing"});
           const quick=field==="price" || field==="channels" || field==="launch";
           const launch=field==="launch" && value.trim()?resolveLaunch(value):undefined;
           const background=field==="launch" && !!value.trim() && !launch;
@@ -326,6 +338,7 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
               <span id={id+"-question"}>{i+1}. {withoutExample(question)}</span>
               {field!=="launch" && example && <small>For example, “{example}”</small>}
             </label>
+            {prior && <small>Last saved · {prior}</small>}
             {quick && <QuickChoices field={field} id={id} value={value} change={update} waiting={waiting}/>}
             {field==="launch"
               ? <input id={id} data-testid="ava-topup-answer" data-field={field} type="text" maxLength={480}
@@ -354,9 +367,9 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
         We couldn’t confirm the save. Your answers are still here. Check your connection and try again.
       </p>}
       <button type="submit" className={styles.primary} data-testid="ava-save-topup" disabled={waiting || !answers.length}>
-        {saving ? "Saving…" : "Save additional answers"}
+        {saving ? "Saving…" : "Confirm and save answers"}
       </button>
-    </form>
+    </form></>
   );
 }
 
@@ -413,10 +426,10 @@ function ConfirmExistingName({token,session,open}:{token:string;session:Session;
   </>;
 }
 
-function ClosingPage({ token, session, unsentText, interrupted, unheard, save, waiting, extra, changeExtra, saveExtra, savingExtra, onOpenNaming, onOpenLogo }: {
+function ClosingPage({ token, session, unsentText, interrupted, unheard, save, waiting, extra, changeExtra, saveExtra, savingExtra, saveRange, onOpenNaming, onOpenLogo }: {
   token: string; session: Session; unsentText: string; interrupted: boolean; unheard: boolean; save: (values: string[]) => void; waiting: boolean;
   extra: ExtraDraft; changeExtra: (value:ExtraDraft)=>void; saveExtra:(answers:ExtraAnswer[])=>void; savingExtra:boolean;
-  onOpenNaming:()=>void; onOpenLogo:()=>void;
+  saveRange:(range:ProductRange|null)=>void; onOpenNaming:()=>void; onOpenLogo:()=>void;
 }) {
   const { spellings = [] } = session.memory;
   const entry=namingEntry(session.memory);
@@ -427,7 +440,21 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
   const values = pending.map((_,i) => (draft[i] ?? "").trim().normalize("NFC"));
   const heading = useRef<HTMLHeadingElement>(null);
   const [failed, setFailed] = useState(false);
-  const { turns, done, dna, question } = session.memory;
+  const { turns, done, dna, question, range } = session.memory;
+  const offers=done?currentOffers(session.memory):[];
+  const rangeReady=rangeMatchesOffers(range,offers);
+  const editOffer=session.corrections?.some(q=>q.field==="offer");
+  const canConfirm=offers.length>0||editOffer||session.topUp?.some(q=>q.field==="offer");
+  function reviewLeadOffers(){
+    if(!offers.length)changeExtra({...extra,status:"editing",edit:editOffer?"offer":undefined});
+    requestAnimationFrame(()=>{
+      const editor=document.getElementById("ava-lead-offers");
+      if(offers.length&&editor instanceof HTMLDetailsElement)editor.open=true;
+      const input=offers.length?editor?.querySelector("input"):document.querySelector<HTMLElement>('[data-field="offer"]');
+      input?.focus();
+      input?.scrollIntoView({block:"center"});
+    });
+  }
   const last = session.spoken[String(turns.length)];
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -477,14 +504,26 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
           <div className={styles.composer}><textarea aria-label="Unsent draft" readOnly rows={3} value={unsentText}/></div>
         </div>}
         <p>{done && session.topUp?.length && !session.topUpSaved && !session.memory.topUp?.length && extra.status!=="skipped"
-          ? session.memory.pacing ? "You can add optional details in writing below, at your own pace."
-            : "Your conversation is saved. A few optional questions below can help your strategist fill in missing details."
+          ? session.memory.pacing ? "You can add details in writing below, at your own pace."
+            : "Your conversation is saved. Fill in any missing details below at your own pace."
           : "You’ve put the idea behind your brand into words. Keep a copy of the conversation and come back to it as your brand takes shape."}</p>
         {review&&<div className={styles.notice} data-testid="ava-evidence-review">
+          {session.closing && <>
+            <strong>Interview coverage · {session.closing.before.count}/{session.closing.before.total} ({session.closing.before.percent}%)</strong>
+            <p>After Closing Review · {session.closing.after.count}/{session.closing.after.total} ({session.closing.after.percent}%)</p>
+            {!!session.closing.missing.length && <p data-testid="ava-required-details">Still needed before generation · {session.closing.missing.map(f=>FIELD_LABELS[f]).join(" · ")}</p>}
+          </>}
+          {!rangeReady&&done&&<div data-testid="ava-required-offers">
+            <p>{offers.length?"Confirm which products or services should lead before starting new naming or design work.":
+              "A confirmed offer is needed before starting new naming or design work. You can still review saved work."}</p>
+            {canConfirm&&<button type="button" disabled={waiting||savingExtra} onClick={reviewLeadOffers}>
+              {offers.length?"Choose lead offers":"Review my offer"}
+            </button>}
+          </div>}
           <strong>Brief coverage · {review.score}%</strong>
           <p>{review.confidence.direct} of {review.confidence.total} decisions have direct answers. Coverage alone cannot confirm accuracy.</p>
           {!!review.confidence.review.length&&<p>Check these details before you approve your brief · {review.confidence.review.join(" · ")}</p>}
-          {review.unresolved.includes(FIELD_LABELS.audience)&&<p>Your customers are unconfirmed. You can enter them when you review the naming brief.</p>}
+          {review.unresolved.includes(FIELD_LABELS.audience)&&<p>Your intended customers still need confirmation in Closing Review.</p>}
           {session.topUp?.length&&!session.topUpSaved?<p>Return to this saved conversation to add written details below.</p>:null}
         </div>}
         {unheard && <p role="alert" className={styles.notice}>I couldn’t transcribe your last answer. Only earlier answers are in this transcript.</p>}
@@ -501,6 +540,7 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
       </div>
       <AdditionalAnswers session={session} draft={extra} change={changeExtra} save={saveExtra}
         waiting={waiting} saving={savingExtra} />
+      {done && <ClosingRange offers={offers} saved={range} ready={rangeReady} waiting={waiting} save={saveRange}/>}
       {pending.length > 0 ? (
         <form className={styles.nameCheck} data-testid="ava-name-check" aria-labelledby="ava-name-title"
           onSubmit={event => { event.preventDefault(); if (!waiting) { setAttempted(true); save(values); } }}>
@@ -541,6 +581,7 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
       {done && <Strategy next={entry} key={session.revision} enabled={session.strategyAvailable} token={token} interview={session.revision}
         waiting={waiting||savingExtra} unfinished={pending.length>0||!!(session.topUp?.length&&!session.topUpSaved&&!session.memory.topUp?.length&&extra.status!=="skipped")}>
       <section className={styles.nextPhase} aria-labelledby="ava-next-title">
+        {!rangeReady&&<p>For new work, return to Closing Review to confirm {offers.length?"your lead offers":"what you offer and which products or services should lead"}. You can still open a saved brief or identity.</p>}
         {entry==="requested" ? <>
           <h2 id="ava-next-title">Find a name that feels like you.</h2>
           <p>Choose a language or cultural tradition, or leave it open. You’ll check your Brand DNA and approve the search before IMPRINT explores names in groups of five.</p>
@@ -824,7 +865,16 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       }
       if (!next.semantic || next.mode === "voice") setTyping(false);
       if (!next.semantic || !next.memory.done) setExtra({values:{},status:"editing"});
-      else if (failure==="invalid_topup") setExtra(prev=>({...prev,status:"invalid"}));
+      else if (intent?.action==="topup" || !intent) setExtra(prev=>{
+        if(prev.status!=="submitted")return prev;
+        // A restore is read-only. Discard a draft only after its exact value
+        // appears in the saved revision, including after a lost acknowledgement.
+        const values=Object.fromEntries(Object.entries(prev.values).filter(([field,value])=>value.trim() &&
+          !next.memory.topUp?.some(n=>n.field===field && n.answer===value.trim().normalize("NFC"))));
+        if(!Object.keys(values).length)return {values,status:"saved"};
+        const edit=prev.edit && values[prev.edit]?prev.edit:undefined;
+        return {values,edit,status:failure==="invalid_topup"||!failure?"invalid":"submitted"};
+      });
       setNow(Date.now());
       setSession(next);
       retryIndex.current = 0;
@@ -1210,7 +1260,8 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
         <NamingStudio endpoint="/api/sessions/current/ava/naming" token={token} onLogo={()=>setLogo(true)} onClose={()=>setNaming(false)} /> :
       closing && session ? <ClosingPage token={token} session={session} unsentText={text} interrupted={!!voiceProblem} unheard={!!recognitionFailed}
         extra={extra} changeExtra={setExtra} savingExtra={operation==="topup"}
-        saveExtra={answers=>void sync({action:"topup",answers},session.revision)}
+        saveExtra={answers=>void sync({action:"topup",answers,confirm:true},session.revision)}
+        saveRange={range=>void sync({action:"range",range,confirm:true},session.revision)}
         waiting={waiting} save={values => void sync({action:"spellings", values},session.revision)}
         onOpenLogo={()=>setLogo(true)} onOpenNaming={()=>setNaming(true)} /> :
       <div className={styles.layout} data-files={editing||preparing?"yes":"no"}>

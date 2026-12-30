@@ -3,6 +3,7 @@
 import {useEffect,useRef,useState} from "react";
 import "./specimen-fonts";
 import type {CustomerWorkspaceView as View} from "../../src/lib/identity-engine/identity-view";
+import {TrackCStatus} from "./TrackCStatus";
 import {StudioEntry} from "../studio-live/StudioJourney";
 import {LogoHeader,NextArrow} from "./LogoIntroduction";
 import s from "./client-logo.module.css";
@@ -121,9 +122,10 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
           {image&&panel==="logos"&&logo?.small_size_use==="review_icon"&&
             <p className={ui.description} data-testid="icon-review">Check the separate mark at 16 and 32 px before using it as a site icon.</p>}
           {panel==="review"?<>
-            <p className={ui.description}>{fromStudy&&!image?"There’s no registered artwork to review yet. Your study is still saved in this browser.":
+            <p className={ui.description}>{fromStudy&&!image?"There’s no signed artwork to approve yet. You can return to your study to check your selection.":
               fromStudy?"This is the version saved to your project. Check it against the study you chose on this device.":locked?"Your approved logo, type and colours stay together as you move into Core elements.":
               "Your original artwork stays in place. Open each part to review what’s been saved."}</p>
+            {!locked&&(fromStudy||kept)&&<TrackCStatus key={String(sent)} token={token}/>}
             <div className={ui.choices}>
               {([["logos",icon?"Logo and mark":"Logo",image?(logo?.concept_name||name||"Saved logo"):"Awaiting artwork",!!image],
                 ["type","Typography",[...new Set(fonts.map(f=>f.family))].join(" and ")||(kept?"Choose your type":"Awaiting type"),!!kept||!!fonts.length],
@@ -137,7 +139,7 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
               view.confirmName?<div role="status">Confirm your existing name with Ava or choose a finalist in Naming to continue with this logo.
                 {back&&<button type="button" className={s.minor} onClick={back}>Go back to confirm the name</button>}{again}</div>:
               view.originalReview?<div role="status">We need to verify your original vector or protected styles before continuing. Please contact the studio. Your artwork is unchanged.{again}</div>:
-              kept?sent?<div role="status">Your choices are in review. Check back to approve your identity.{again}</div>:
+              kept?sent?<div role="status">Your choices are saved.{again}</div>:
               <>
                 <p className={ui.description}>{kept.revision?"A draft is already in review. You can replace its styles or check the saved identity.":"Your original logo stays unchanged. Choose type and colours, then send them for review at no charge."}</p>
                 <button type="button" data-testid="kept-submit" className={ui.next} disabled={busy||!selected||!palette} onClick={()=>void keptRequest()}>
@@ -145,7 +147,7 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
                 {kept.revision>0&&again}
               </>:
               locked&&canReview&&name?<StudioEntry key={view.revision} token={token} identityRevision={view.revision} name={name} className={ui.next}
-                pending="Your identity is approved. Your moodboards aren’t available yet."/>:
+                autoOpen pending="Your identity is approved. Studio setup is still pending. Check again or contact your reviewer through your project invitation."/>:
               canReview&&!approvals?.logo_direction&&approvals?.can_approve_logo?
                 <button className={ui.next} onClick={()=>void approve("logo_direction")}>Approve logo direction<NextArrow/></button>:
               canReview&&approvals?.logo_direction&&approvals.can_approve_system&&fonts.length&&colours.length?

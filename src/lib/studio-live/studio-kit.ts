@@ -1,0 +1,113 @@
+import {crc32} from "../identity-engine/logo-case-zip";
+import {validCulture} from "../naming-culture";
+import {assertStudioMaster} from "./master";
+import {privateStudioCopy} from "./publication";
+import type {StudioExportInput} from "./studio-export";
+
+const number=(n:number)=>String(n).padStart(2,"0");
+const decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
+function check(test:unknown):asserts test{
+  if(!test)throw Error("invalid_studio_kit");
+}
+
+// This is deliberately limited to the exact, uncompressed ZIP32 format
+// produced by caseZip. Never extract a client-supplied path to disk.
+function storedFiles(kit:Uint8Array){
+  const zip=Buffer.from(kit.buffer,kit.byteOffset,kit.byteLength),tail=zip.length-22;
+  check(tail>0&&zip.readUInt32LE(tail)===0x06054b50&&zip.readUInt32LE(tail+4)===0&&zip.readUInt16LE(tail+20)===0);
+  const count=zip.readUInt16LE(tail+10),start=zip.readUInt32LE(tail+16);
+  check(count>0&&count<65535&&zip.readUInt16LE(tail+8)===count&&start+zip.readUInt32LE(tail+12)===tail);
+  const files=new Map<string,Buffer>();
+  let pos=0,central=start;
+  for(let n=0;n<count;n++){
+    check(pos+30<=start&&central+46<=tail&&zip.readUInt32LE(pos)===0x04034b50&&
+      zip.readUInt16LE(pos+4)===20&&zip.readUInt16LE(pos+6)===0x0800&&zip.readUInt16LE(pos+8)===0&&
+      zip.readUInt32LE(pos+10)===0x00210000&&zip.readUInt16LE(pos+28)===0&&
+      zip.readUInt32LE(central)===0x02014b50&&zip.readUInt16LE(central+4)===20&&
+      zip.readUInt32LE(central+42)===pos&&zip.subarray(central+30,central+42).every(x=>x===0)&&
+      zip.subarray(pos+4,pos+28).equals(zip.subarray(central+6,central+30)));
+    const size=zip.readUInt32LE(pos+18),length=zip.readUInt16LE(pos+26),offset=pos+30+length,end=offset+size;
+    check(size>0&&size===zip.readUInt32LE(pos+22)&&end<=start&&length>0&&central+46+length<=tail);
+    const path=zip.subarray(pos+30,offset),name=decoder.decode(path);
+    check(!files.has(name)&&zip.subarray(central+46,central+46+length).equals(path));
+    const data=zip.subarray(offset,end);
+    check(crc32(data)===zip.readUInt32LE(pos+14));
+    files.set(name,data);
+    pos=end;central+=46+length;
+  }
+  check(pos===start&&central===tail);
+  return files;
+}
+
+type Manifest=Pick<StudioExportInput,"name"|"story"|"core"|"fonts"|"colours"|"namingCulture">&{
+  direction:{title:string;story:string};
+  applications:{title:string;purpose:string;inUse:string;layoutSketch:string}[];
+  visuals:{purpose:string}[];
+  layoutNote:string;
+};
+export const layoutNote="Each layout sketch is a concept preview for reference. Confirm dimensions with your supplier before printing.";
+const keys=(value:object,expected:string[])=>Object.keys(value).length===expected.length&&expected.every(k=>Object.hasOwn(value,k));
+const text=(value:string,max:number)=>typeof value==="string"&&!!value.trim()&&value.length<=max;
+function parseManifest(bytes:Buffer){
+  const source=decoder.decode(bytes);
+  const m=JSON.parse(source) as Manifest;
+  // The writer always emits pretty-printed UTF-8. Reject duplicate JSON keys,
+  // extra fields and malformed values before deriving the expected inventory.
+  check(JSON.stringify(m,null,2)===source&&!privateStudioCopy(m)&&
+    keys(m,["name","story","core","fonts","colours","direction","applications","layoutNote","visuals",
+      ...(m.namingCulture===undefined?[]:["namingCulture"])])&&
+    (m.namingCulture===undefined||validCulture(m.namingCulture))&&
+    text(m.name,150)&&text(m.story,5000)&&text(m.core,1400)&&m.layoutNote===layoutNote&&
+    keys(m.direction,["title","story"])&&text(m.direction.title,100)&&text(m.direction.story,500)&&
+    Array.isArray(m.fonts)&&m.fonts.length>0&&m.fonts.every(f=>keys(f,["family","role"])&&text(f.family,150)&&text(f.role,150))&&
+    Array.isArray(m.colours)&&m.colours.length>0&&m.colours.every(c=>keys(c,["name","role","hex"])&&
+      text(c.name,150)&&text(c.role,150)&&/^#[\da-f]{6}$/i.test(c.hex))&&
+    Array.isArray(m.applications)&&m.applications.length===3&&m.applications.every(a=>
+      keys(a,["title","purpose","inUse","layoutSketch"])&&text(a.title,100)&&text(a.purpose,500))&&
+    Array.isArray(m.visuals)&&m.visuals.every(v=>keys(v,["purpose"])&&text(v.purpose,500)));
+  return m;
+}
+
+const png=Buffer.from("89504e470d0a1a0a","hex"),endPng=Buffer.from("0000000049454e44ae426082","hex");
+function signature(name:string,bytes:Buffer){
+  if(name.endsWith(".png"))check(bytes.subarray(0,8).equals(png)&&bytes.subarray(-12).equals(endPng));
+  if(name.endsWith(".jpg"))check(bytes.readUInt16BE(0)===0xffd8&&bytes.readUInt16BE(bytes.length-2)===0xffd9);
+}
+
+export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,passages:(value:string)=>string[]){
+  const files=storedFiles(kit);
+  const expected=new Set<string>();
+  function file(name:string){
+    const bytes=files.get(name);
+    check(bytes&&!expected.has(name));
+    expected.add(name);
+    signature(name,bytes);
+    return bytes;
+  }
+  const image=(stem:string)=>file(stem+(files.has(stem+".png")?".png":".jpg"));
+  function vector(name:string,approved:string){
+    assertStudioMaster(approved);
+    check(file(name).equals(Buffer.from(approved)));
+  }
+  vector("Identity/Logo.svg",svg);
+  if(mark!==undefined)vector("Identity/Mark.svg",mark);
+  const m=parseManifest(file("Identity/Identity.json"));
+  const logo=image("Identity/Logo");
+  const board={...m.direction,image:image("Direction/Moodboard")};
+  const media=m.visuals.map((v,i)=>({...v,image:image("Visuals/"+number(i+1))}));
+  const applications=m.applications.map((a,i)=>{
+    const stem="Applications/"+number(i+1);
+    check([stem+".jpg",stem+".png"].includes(a.inUse)&&a.layoutSketch===stem+" Layout sketch.jpg");
+    file(a.layoutSketch);
+    return {title:a.title,purpose:a.purpose,image:file(a.inUse)};
+  });
+  const identityPages=1+Math.ceil(m.colours.length/6)+Math.ceil(m.fonts.length/4)+passages(m.core).length;
+  const count=2+passages(m.story).length+identityPages+applications.length+Math.max(media.length-2,0);
+  check(count<files.size);
+  const pages=Array.from({length:count},(_,i)=>file("Pages/"+number(i+1)+".jpg"));
+  const pdf=file("Case study.pdf"),guide=file("Brand guide.pdf");
+  check(expected.size===files.size);
+  const input:StudioExportInput={name:m.name,story:m.story,core:m.core,namingCulture:m.namingCulture,
+    colours:m.colours,fonts:m.fonts,svg,mark,logo,board,applications,media};
+  return {files,input,pages,pdf,guide,guideCount:identityPages+1};
+}

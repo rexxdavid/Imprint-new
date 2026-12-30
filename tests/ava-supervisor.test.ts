@@ -1140,7 +1140,7 @@ for (const mode of ["write","voice"] as const) {
     const {reply,calls,request}=gateway(t);
     const start=initialMemory();
     const answer="My customers mostly work nights.";
-    reply({updates:[update("audience",answer),update("price","MADE_UP_VALUE")]});
+    reply({updates:[update("audience","INVENTED_AUDIENCE"),update("price","MADE_UP_VALUE")]});
     const failure=await supervise(start,answer,mode).then(()=>assert.fail("invalid evidence accepted"),e=>e);
     assert.ok(failure instanceof AvaSupervisorError && failure.code==="unsupported_evidence");
     const saved=retainUnverifiedAnswer(start,answer,mode,failure);
@@ -1530,7 +1530,8 @@ test("R28: a completed interview gets up to seven optional invitations without c
   assert.deepEqual(saved,[{...a,answer:input[0].answer},{...b,answer:"We train apprentices."}]);
   assert.deepEqual(m,prior);
   const after={...m,topUp:saved};
-  assert.deepEqual(topUpQuestions(after),[]);
+  assert.ok(topUpQuestions(after).some(q=>q.field==="need"));
+  assert.ok(topUpQuestions(after).length<=7);
   assert.equal(validateTopUp(after,input),undefined);
   assert.deepEqual(briefReadiness(m),briefReadiness(after));
   assert.deepEqual(after.dna,prior.dna);

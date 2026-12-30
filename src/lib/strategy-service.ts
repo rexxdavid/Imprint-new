@@ -8,6 +8,7 @@ import {refinedBrief} from "./ava-refinement";
 import {readStrategy,saveStrategy,strategyConfig,strategyEnabled} from "./strategy-store";
 import {canBuildFromAnswers,answerDirections,ensure,expired,createDirections,researchMarket,strategyReady,submitted,topic,viewStudy,type Study} from "./strategy";
 import {collectNotes,compareFromNotes,interviewQuestions,marketQuestions} from "./strategy-questions";
+import {matchesLaunchMarket} from "./naming-terms";
 import {hasProtectedTerm,publicQuery} from "./strategy-topic";
 
 // Caller holds one transaction. No network request runs inside it.
@@ -54,7 +55,7 @@ async function perform(token:string,run:string,phase:"research"|"creating") {
         ensure(ctx.study.status==="research");
         const questions=marketQuestions(findings.summary,ctx.memory,ctx.facts);
         const study:Study={...ctx.study,status:questions.length?"clarify":"creating",revision:ctx.study.revision+1,
-          findings,...(questions.length?{questions,expires:undefined}:{})};
+          findings,checkedAt:new Date().toISOString(),...(questions.length?{questions,expires:undefined}:{})};
         await saveStrategy(ctx.id,study);
         return !!questions.length;
       });
@@ -126,6 +127,7 @@ export async function handleStrategy(req:Request,schedule:(work:()=>Promise<void
       }else{
         if(input.action==="research"){
           ensure(cfg&&typeof input.category==="string"&&typeof input.market==="string");
+          if(!matchesLaunchMarket(input.market,suggested.market,memory.topUp))throw Error("launch_market_changed");
           const query=publicQuery(input.category,input.market);
           if(!query||query!==input.scope||hasProtectedTerm(query,memory))throw Error("private_topic");
         }
@@ -145,7 +147,7 @@ export async function handleStrategy(req:Request,schedule:(work:()=>Promise<void
     if(task)schedule(()=>perform(token,task.run,task.phase));
     return json(result.view,task?202:200);
   } catch(error) {
-    if(error instanceof Error&&["private_topic","invalid_notes"].includes(error.message))
+    if(error instanceof Error&&["private_topic","invalid_notes","launch_market_changed"].includes(error.message))
       return json({error:error.message},400);
     return json({error:"unavailable"},error instanceof Problem?error.status:409);
   }

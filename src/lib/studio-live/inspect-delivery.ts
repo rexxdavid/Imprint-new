@@ -1,0 +1,141 @@
+import {createHash} from "node:crypto";
+import {digestOf} from "../identity-engine/digest";
+import type {RunData,Project} from "./project";
+import type {Asset} from "./studio-flow";
+import {coreForRun} from "./project";
+import {readStudioKit,inspectKit,checkStudioExport} from "./studio-export";
+import {deliveryCopyIssue,unsafeStudioEdition} from "./publication";
+import {readProofText} from "./proof-inspection";
+import {copyConflicts,deliveryVersion,type Inspection,type InspectionAsset} from "./delivery-policy";
+import {rangeMatchesOffers} from "../product-range";
+
+type Read=(ref:Asset)=>Promise<Uint8Array>;
+const hash=(bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex");
+const n=(i:number)=>String(i+1).padStart(2,"0");
+export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize=readProofText){
+  const {files,edition,state:s}=data;
+  if(!files||!s?.pdf||!s.plan||!s.applications||!edition||!data.logo||
+     s.pdf.pages!==files.pages.length||!files.spreads||files.pages.length!==files.spreads.length||
+     s.pdf.approvalRevision!==s.approvalRevision||edition.approvalRevision!==s.approvalRevision||
+     unsafeStudioEdition(p,data))throw Error("invalid_edition");
+  const board=s.boards.find(b=>b.id===s.selectedBoardId);
+  if(!board||board.asset.digest!==s.pdf.boardDigest||edition.boardDigest!==board.asset.digest)
+    throw Error("stale_edition");
+  const verified=async(ref:Asset)=>{
+    const b=await read(ref);
+    if(!b?.length||hash(b)!==ref.digest)throw Error("changed_asset");
+    return b;
+  };
+  const pages=await Promise.all(files.pages.map(verified));
+  const pdf=await verified(s.pdf.asset),guide=await verified(files.guide),kit=await verified(files.kit);
+  if(!await checkStudioExport(pdf,pages))throw Error("invalid_pdf");
+  const {files:archive,guidePages,fontProof}=await inspectKit(kit,pdf,guide,p.svg,p.mark,pages,p.fonts,p.name);
+  const manifest=JSON.parse(archive.get("Identity/Identity.json")!.toString());
+  // A later worker without OCR cannot clear a previously recorded conflict.
+  // A newly assembled file set starts with a fresh issue list.
+  const issues=new Set<string>(data.deliveryIssues??[]);
+  const selection=p.shared?.naming?.selection??[];
+  const selected=p.shared?.provenance?.filter((f,i)=>selection.includes(i)&&
+    (f.field!=="price"||p.shared?.naming?.search?.price!==null))??[];
+  const facts=selected.map(f=>(f.field==="reach"?"Future reach":f.field)+" · "+f.value);
+  const range=p.shared?.range??{heroes:[],proposals:[]};
+  if(!rangeMatchesOffers(range,selected.filter(f=>f.field==="offer").map(f=>f.value)))
+    issues.add("Confirm the current lead offers and proposal reasons in the brief.");
+  if(fontProof.some(f=>f.specimen!=="available"))issues.add("An approved font specimen is missing.");
+  const assets:InspectionAsset[]=[];
+  const inventory=new Map<string,Uint8Array>();
+  const add=(path:string,bytes:Uint8Array,kind:InspectionAsset["kind"],role:InspectionAsset["role"])=>{
+    const id=digestOf({path,hash:hash(bytes)});
+    inventory.set(id,bytes);
+    assets.push({id,path,role,kind});
+  };
+  const exact=(a:unknown,b:unknown)=>digestOf(a)===digestOf(b);
+  const sameBytes=(path:string,digest:string)=>archive.has(path)&&hash(archive.get(path)!)===digest;
+  const imageHash=(stem:string,digest:string)=>[".jpg",".png"].some(ext=>sameBytes(stem+ext,digest));
+  if(manifest.story!==s.pdf.story||manifest.core!==coreForRun(p,data.coreLead,data.developedCore)||
+     manifest.namingCulture!==p.namingCulture||!exact(manifest.colours,p.colours)||
+     !exact(manifest.direction,{title:board.title,story:board.story})||
+     !imageHash("Direction/Moodboard",board.asset.digest)||!imageHash("Identity/Logo",data.logo.digest)||
+     !exact(manifest.fonts,p.fonts)||manifest.name!==p.name||
+     edition.applicationOrder.length!==s.applications.length||new Set(edition.applicationOrder).size!==s.applications.length||
+     edition.mediaOrder.length!==(data.media??[]).length||manifest.visuals.length!==edition.mediaOrder.length)
+    issues.add("The kit is inconsistent with the approved direction, story or artwork.");
+  for(const [i,index] of edition.applicationOrder.entries()){
+    const app=s.applications[index],entry=manifest.applications[i];
+    if(!app||!entry||entry.title!==app.title||entry.purpose!==app.purpose||!sameBytes(entry.inUse,app.asset.digest))
+      issues.add("Application "+n(i)+" differs from its approval.");
+  }
+  for(const [i,index] of edition.mediaOrder.entries()){
+    if(manifest.visuals[i]?.purpose!==s.plan.media[index]?.purpose||
+       !imageHash("Visuals/"+n(i),data.media![i].digest))issues.add("A visual or caption differs from its approval.");
+  }
+  const check=(path:string,text:string)=>{
+    const issue=copyConflicts(text,{range,facts});
+    if(issue)issues.add(path+" · "+issue);
+  };
+  for(const concept of range.proposals){
+    for(const field of ["category","reason","priceLevel","materials","story"] as const){
+      const issue=copyConflicts(concept[field],{range:{heroes:range.heroes,proposals:[]},facts});
+      if(issue)issues.add(concept.name+" · "+issue);
+    }
+  }
+  const examine=(path:string,value:unknown)=>{
+    if(typeof value==="string")check(path,value);
+    else if(value&&typeof value==="object")for(const v of Object.values(value))examine(path,v);
+  };
+  examine("Customer copy",manifest);
+  examine("Reading view",files.spreads.map(s=>Object.fromEntries(Object.entries(s).filter(([key])=>key!=="image"))));
+  for(const [path,bytes] of archive){
+    if(deliveryCopyIssue(path))issues.add("Unsafe archive filename.");
+    if(!/\.(png|jpg)$/i.test(path))continue;
+    const role=path==="Pages/01.jpg"?"cover":path.startsWith("Direction/Moodboard.")?"reveal":
+      /^(Pages|Visuals|Applications)\//.test(path)&&!path.includes(" Layout sketch")?"scene":"reference";
+    add(path,bytes,"image",role);
+  }
+  for(const [i,bytes] of guidePages.entries())add("Brand guide / "+n(i),bytes,"image","reference");
+  for(const [i,other] of s.boards.entries()){
+    if(other.id!==board.id)add("Moodboard / "+n(i),await verified(other.asset),"image","reference");
+  }
+  if(data.openingArt)add("Opening artwork",await verified(data.openingArt),"image","reference");
+  // A blank OCR response never stands in for a positive visual decision.
+  // The authenticated reviewer must inspect each distinct surface below.
+  const readings=new Map<string,string>();
+  for(const a of assets){
+    const bytes=inventory.get(a.id)!,key=hash(bytes);
+    if(!readings.has(key))readings.set(key,await recognize(bytes));
+    check(a.path,readings.get(key)!);
+  }
+  add("Case study.pdf",pdf,"pdf","reference");
+  add("Brand guide.pdf",guide,"pdf","reference");
+  add("Brand kit.zip",kit,"kit","reference");
+  const proof:Inspection={assets,version:deliveryVersion(p,data),paths:[...archive.keys()],issues:[...issues],
+    facts,range,fonts:p.fonts.map(f=>f.role+" · "+f.family)};
+  return {proof};
+}
+
+// A thumbnail request must never run the renderer for the whole kit. Look up
+// the exact preview ID within this locked edition. The initial inspection and
+// approval still re-render every page, independently of preview requests.
+export async function deliveryPreview(p:Project,data:RunData,read:Read,id:string){
+  const {state,files}=data;
+  if(!files||!state?.pdf||!/^[0-9a-f]{64}$/.test(id))return;
+  const raw=async(ref:Asset)=>{
+    const bytes=await read(ref);
+    if(hash(bytes)!==ref.digest)throw Error("changed_asset");
+    return bytes;
+  };
+  const source=[["Case study.pdf",state.pdf.asset,"application/pdf"],
+    ["Brand guide.pdf",files.guide,"application/pdf"],["Brand kit.zip",files.kit,"application/zip"]] as const;
+  for(const [path,ref,mime] of source){
+    if(digestOf({path,hash:ref.digest})===id)return {bytes:await raw(ref),mime};
+  }
+  const images=state.boards.flatMap((b,i)=>b.id===state.selectedBoardId?[]:[{path:"Moodboard / "+n(i),ref:b.asset}]);
+  if(data.openingArt)images.push({path:"Opening artwork",ref:data.openingArt});
+  const picture=(bytes:Uint8Array)=>({bytes,mime:bytes[0]===255?"image/jpeg":"image/png"});
+  for(const {path,ref} of images)if(digestOf({path,hash:ref.digest})===id)return picture(await raw(ref));
+  const kit=readStudioKit(await raw(files.kit),p.svg,p.mark);
+  for(const [path,bytes] of kit.files)if(/\.(png|jpg)$/i.test(path)&&digestOf({path,hash:hash(bytes)})===id)
+    return picture(bytes);
+  for(const [i,bytes] of kit.guidePages.entries())if(digestOf({path:"Brand guide / "+n(i),hash:hash(bytes)})===id)
+    return picture(bytes);
+}

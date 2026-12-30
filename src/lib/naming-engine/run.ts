@@ -1,3 +1,4 @@
+import {namingPlan} from "./plan";
 import {approved,fromReport,requireValue,type Approval,type Choices} from "./brief";
 import type {AvaReport} from "../ava-report";
 import {editorialVersion,generator,director,writer,grade,pool,cards,collectionSize,runNameTarget,compareScores,allowsEmptyCoinage,namingLanguage,type Model,type Job,type Score} from "./editor";
@@ -30,11 +31,11 @@ export type RunContext={
   // The caller reserves before each provider operation. A separate adapter
   // may also check funding for its billed search requests.
   reserve:(kind:"model"|"search"|"domain",units:number)=>Promise<boolean>;
+  screenCapacity?:(extraModels?:number)=>number;
   refill?:boolean;
 };
-// Run-level screening, search and reservation ceilings are lifted for now so a
-// round can screen every generated candidate and finish director scoring and
-// writing. Actual modelUSD and searchUSD receipts are still recorded.
+// A pool can contain more candidates than the approved run can pay to check.
+// Never claim a name, or publish a collection, without all required checks.
 export const caps={refills:1,screenBatch:32,shown:runNameTarget,collection:collectionSize};
 export function screening(row:Screen) {
   if(row.conflict==="same_category"||row.meaning==="harmful")return "reject";
@@ -75,10 +76,10 @@ export async function runNaming(ctx:RunContext) {
     signal.throwIfAborted();
   };
   const ask=async(job:Job)=>{
-    await permit("model",10);
-    await event("reserved",{role:job.role,call:++calls,maximumCents:10});
+    await permit("model",namingPlan.modelCents);
+    await event("reserved",{role:job.role,call:++calls,maximumCents:namingPlan.modelCents});
     const result=await ctx.model(job,signal);
-    requireValue(Number.isFinite(result.costUSD)&&result.costUSD>=0&&result.costUSD<=.10,"invalid_cost");
+    requireValue(Number.isFinite(result.costUSD)&&result.costUSD>=0&&result.costUSD<=namingPlan.modelCents/100,"invalid_cost");
     paid+=result.costUSD;
     await event("receipt",{role:job.role,call:calls,costUSD:result.costUSD});
     await current();
@@ -103,6 +104,7 @@ export async function runNaming(ctx:RunContext) {
     const seen:string[]=[...(brief.prior??[])],finished:{screen:Screen;score:Score}[]=[];
     const named=ownerRivals(brief.hard.filter(s=>s.field==="competitors").map(s=>s.quote));
     for(let round=0;round<=(ctx.refill?caps.refills:0);round++){
+      if(ctx.screenCapacity&&ctx.screenCapacity(1)<caps.shown-finished.length)return stop("spend_limit");
       const batch=pool(await ask(generator(brief,market,lessons,seen)),brief,market);
       await event("pool",{round,...batch});
       const names=batch.candidates.map(c=>c.name);
@@ -122,7 +124,8 @@ export async function runNaming(ctx:RunContext) {
       const survivors:Screen[]=[];
       let offset=0,incomplete=false;
       while(offset<queue.length){
-        const take=Math.min(caps.screenBatch,queue.length-offset);
+        const take=Math.min(caps.screenBatch,queue.length-offset,ctx.screenCapacity?.()??caps.screenBatch);
+        if(!take)break;
         const shortlist=queue.slice(offset,offset+take);
         const checks=await research.screen(scope,shortlist);
         offset+=shortlist.length;

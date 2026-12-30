@@ -1,0 +1,109 @@
+import {advanceStudio} from "./studio-flow";
+import {validProductRange,type ProductRange} from "../product-range";
+import {deliveryCopyIssue} from "./publication";
+import {digestOf} from "../identity-engine/digest";
+import type {RunData,Project} from "./project";
+import {briefPointer} from "../shared-brief-store";
+
+export type InspectionAsset={id:string;path:string;kind:"image"|"pdf"|"kit";role:"cover"|"reveal"|"scene"|"reference"};
+export type Scene={id:string;shown:string[];lead:string|null};
+export type DeliveryReview={
+  version:string;reviewer:string;promised:string[];scenes:Scene[];
+  facts:true;clean:true;master:true;typography:true;concepts:true;
+};
+export type Inspection={assets:InspectionAsset[];issues:string[];version:string;paths:string[];
+  fonts:string[];facts:string[];range:ProductRange};
+
+// Exclude lifecycle fields. Releasing a verified edition changes its stage,
+// but never its approved source, artwork, ordering, captions or byte digests.
+export function deliveryVersion(p:Project,d:RunData){
+  const s=d.state;
+  return digestOf({policy:1,planning:p.planning,lock:p.lock,source:p.shared&&briefPointer(p.shared),name:p.name,
+    svg:p.svg,mark:p.mark,fonts:p.fonts,colours:p.colours,core:p.core,story:d.reviewedStory,
+    developedCore:d.developedCore,coreLead:d.coreLead,boards:s?.boards,chosen:s?.selectedBoardId,plan:s?.plan,applications:s?.applications,
+    approval:s?.approvalRevision,pdf:s?.pdf,files:d.files,media:d.media,edition:d.edition,logo:d.logo,opening:d.openingArt});
+}
+
+export function reviewIssues(proof:Inspection,raw:unknown):string[]{
+  const errors=new Set(proof.issues);
+  const decision=raw as DeliveryReview;
+  if(!decision||decision.version!==proof.version)return ["The files have changed. Open the current version."];
+  if(![decision.facts,decision.clean,decision.master,decision.typography,decision.concepts].every(x=>x===true)||
+     typeof decision.reviewer!=="string"||!decision.reviewer.trim()||decision.reviewer.length>100||
+     deliveryCopyIssue(decision.reviewer))errors.add("Complete the reviewer and visual checks.");
+  const {promised,scenes}=decision;
+  if(!Array.isArray(promised)||!promised.length||promised.length!==proof.paths.length||
+     new Set(promised).size!==promised.length||!proof.paths.every(name=>promised.includes(name)))
+    errors.add("The archive differs from the promised file list.");
+  if(!validProductRange(proof.range))errors.add("Confirm the lead offers and explain how each proposed extension fits.");
+  if(!Array.isArray(scenes))return [...errors,"Review all artwork and rendered pages."];
+  const images=proof.assets.filter(a=>a.kind==="image");
+  const leads=new Set<string>(),extensions=new Set<string>();
+  const heroes=proof.range.heroes,proposals=proof.range.proposals.map(p=>p.name);
+  if(images.length!==scenes.length||!images.some(a=>a.role==="cover")||!images.some(a=>a.role==="reveal"))
+    errors.add("Check the cover, first reveal and every other image.");
+  for(const image of images){
+    const scene=scenes.find(s=>s?.id===image.id);
+    if(!scene||!Array.isArray(scene.shown)||scene.shown.some(name=>!heroes.includes(name)&&!proposals.includes(name))||
+       new Set(scene.shown).size!==scene.shown.length){
+      errors.add("An image is unchecked or contains an unrecorded offer.");
+      continue;
+    }
+    for(const name of scene.shown)if(proposals.includes(name))extensions.add(name);
+    if(scene.lead!==null && (!scene.shown.includes(scene.lead)||!heroes.includes(scene.lead)))
+      errors.add("A proposed extension cannot lead.");
+    if(!scene.lead && (image.role==="cover"||image.role==="reveal"||scene.shown.some(n=>proposals.includes(n))))
+      errors.add("Keep a confirmed offer in the lead on the cover, first reveal and every extension scene.");
+    if(scene.lead&&image.role!=="reference")leads.add(scene.lead);
+  }
+  if(extensions.size>heroes.length)errors.add("Too many distinct proposals across this delivery.");
+  if(heroes.some(h=>!leads.has(h)))errors.add("Every confirmed offer must appear and lead in the final work.");
+  return [...errors];
+}
+
+const normal=(s:string)=>s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu," ").trim();
+const amounts=(s:string)=>s.match(/\p{Sc}\s*[\d.,]*\d/gu)?.map(v=>v.replace(/\s+/g,""))??[];
+export function copyConflicts(text:string,proof:Pick<Inspection,"range"|"facts">){
+  const issue=deliveryCopyIssue(text);
+  if(issue)return issue;
+  const source=proof.facts.join(" ");
+  if(/\bamber\b.{0,32}\bglass\b/i.test(source) && /\bfrosted white\b|\b(?:clear|white|frosted) (?:glass|bottles?|jars?)\b/i.test(text))
+    return "packaging contradicts the approved amber glass";
+  for(const fact of proof.facts.filter(line=>line.startsWith("Future reach · "))){
+    const future=" "+normal(fact)+" ";
+    const launch=" "+normal(proof.facts.filter(line=>line.startsWith("launch · ")).join(" "))+" ";
+    const claims=text.matchAll(/\b(?:available (?:now )?in|(?:launch|opening|open|launching|on sale|now selling) in|stockists? in|now in)\s+([\p{L}\p{M}’-]+)/giu);
+    for(const match of claims){
+      const word=" "+normal(match[1])+" ";
+      if(future.includes(word)&&!launch.includes(word)&&![" the "," our "," a "].includes(word))
+        return "a planned location is presented as a current market";
+    }
+  }
+  if(amounts(text).some(a=>!amounts(source).includes(a)))return "unsupported price";
+  for(const {name} of proof.range.proposals){
+    const singular=(s:string)=>normal(s).replace(/([a-z]{3,})s\b/g,"$1");
+    if(!(" "+singular(text)+" ").includes(" "+singular(name)+" "))continue;
+    if(!/\b(?:proposal|proposed|concept|exploration)\b/i.test(text)||
+       /\b(?:now in stores|currently available|now available|available (?:now|in|from)|shop now|buy now|on sale|contains|clinically proven|in stock)\b/i.test(text)||amounts(text).length)
+      return "an extension must be labelled as a proposal without unsupported claims";
+  }
+}
+
+// Only the authenticated reviewer endpoint calls this transition, after rereading
+// the current edition and its assets under the session lock.
+export function finalizeDelivery(project:Project,data:RunData,proof:Inspection,body:unknown,actor:string){
+  const s=data.state;
+  const problems=reviewIssues(proof,body);
+  if(!s?.pdf||!data.files||proof.version!==deliveryVersion(project,data)||!actor||
+    !(s.stage==="revealed"||s.stage==="failed"&&s.failure?.resume==="verifying"))
+    return {problems:["Open the current delivery before signing."]};
+  if(problems.length)return {problems};
+  const {reviewer,scenes,promised}=body as DeliveryReview;
+  const receipt={version:proof.version,actor,reviewer,scenes:scenes.map(({id,shown,lead})=>({id,shown,lead})),promised,
+    facts:true,clean:true,master:true,typography:true,concepts:true,
+    checkedAt:new Date().toISOString(),manifestDigest:digestOf(proof.paths)};
+  const verifying=s.stage==="revealed"?s:advanceStudio(s,project.lock,s.revision,{type:"retry"});
+  const released=s.stage==="revealed"?s:advanceStudio(verifying,project.lock,verifying.revision,
+    {type:"pdf_checked",digest:s.pdf.asset.digest,pages:data.files.pages.length,verified:true});
+  return {data:{...data,state:released,deliveryIssues:[],deliveryApproval:receipt}};
+}

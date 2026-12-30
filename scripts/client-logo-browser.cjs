@@ -131,7 +131,8 @@ async function exercise(browser,width){
     await last.press("Home");
     assert.equal(await first.getAttribute("aria-selected"),"true");
   }
-  let signedIn=false,images=[],unlocks=0,holdSave;
+  let signedIn=false,images=[],saves=0,loads=0,holdSave;
+  const studies=new Map(),studyApi=origin+"/api/identity/logo/studies";
   page.on("pageerror",e=>errors.push(e.message));
   const capture=async stage=>{
     await page.evaluate(()=>document.fonts.ready.then(()=>true));
@@ -154,9 +155,26 @@ async function exercise(browser,width){
         return route.fulfill({json:{project,ready:true,message:"",archiveScope}});
       }
       if(signedIn&&req.url()===api+"?archive=unlock"&&req.method()==="GET"){
-        unlocks++;
-        if(holdSave)await holdSave;
         return route.fulfill({json:{archiveScope,key}});
+      }
+      if(signedIn&&url.origin+url.pathname===studyApi){
+        assert.equal(req.headers()["x-imprint-archive"],archiveScope);
+        if(req.method()==="POST"){
+          saves++;
+          if(holdSave)await holdSave;
+          const {record,expected}=req.postDataJSON();
+          const {id,revision,brief:{name}}=record;
+          assert.equal(expected,studies.get(id)?.record.revision??0);
+          const saved={id,revision,name,updated:new Date().toISOString()};
+          studies.set(id,{record,saved});
+          return route.fulfill({json:{archiveScope,saved}});
+        }
+        const id=url.searchParams.get("id");
+        if(id){
+          loads++;
+          return route.fulfill({json:{archiveScope,...studies.get(id)}});
+        }
+        return route.fulfill({json:{archiveScope,list:[...studies.values()].reverse().map(s=>s.saved)}});
       }
       if(signedIn&&req.url()===api&&req.method()==="POST"){
         const request=req.postDataJSON();
@@ -456,13 +474,13 @@ async function exercise(browser,width){
     const selected=page.getByTestId("type-selected");
     const continueType=page.getByTestId("continue-typography");
     await setMotion();
-    // Every encrypted save needs its own unlock before the IndexedDB write.
+    // Each save must receive its server receipt before advancing.
     // A click alone must not send the client to the next stage.
-    const beforePreview=unlocks;
+    const beforePreview=saves;
     await find("choose").nth(1).click();
     assert.equal(await find("choose").nth(1).getAttribute("aria-selected"),"true");
     assert.equal(await transition.count(),0);
-    assert.equal(unlocks,beforePreview);
+    assert.equal(saves,beforePreview);
     assert.equal(await page.getByTestId("critique-rework").count(),0);
     await capture("wordmarks");
     const [sheetFile]=await Promise.all([
@@ -474,7 +492,7 @@ async function exercise(browser,width){
     holdSave=new Promise(resolve=>{releaseSave=resolve});
     try{
       await Promise.all([
-        page.waitForRequest(r=>r.method()==="GET"&&r.url()===api+"?archive=unlock"),
+        page.waitForRequest(r=>r.method()==="POST"&&r.url()===studyApi),
         page.getByTestId("use-wordmark").click(),
       ]);
       assert.equal(await transition.count(),0);
@@ -835,13 +853,13 @@ async function exercise(browser,width){
     assert.deepEqual(saved.palette.roles.map(r=>r.hex),colours);
     assert.ok(!zip.includes("fixture-ticket")&&!zip.includes(key)&&!zip.includes(archiveScope));
     assert.doesNotMatch(zip.toString("latin1"),/imprint_admin|requestId|sessionId/);
-    const before=unlocks;
-    assert.ok(before>0);
+    const before=loads;
+    assert.ok(saves>0);
     await page.goto(origin+"/logo");
     await find("open-case").first().click();
     assert.equal(await appearances("transition-logo"),0);
     await find("sketch").nth(2).waitFor({state:"attached"});
-    assert.ok(unlocks>before);
+    assert.ok(loads>before);
     for(let i=0;i<3;i++)assert.ok(await find("sketch").nth(i).getAttribute("src")===sheets[i],"Recovered a different sheet.");
     assert.equal(await find("choose").nth(1).getAttribute("aria-selected"),"true");
     assert.equal(await find("sketch").count(),3);

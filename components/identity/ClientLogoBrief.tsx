@@ -321,7 +321,7 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
         {(!ready||warning)&&<button type="button" className={s.minor} onClick={reload}>Reload brief</button>}
       </fieldset>
       {progress}
-      <p className={s.hint}>Sketches are saved privately in this browser. Download your study to keep it on another device.</p>
+      <p className={s.hint}>Your sketches are saved privately to this project. Reopen your interview to continue on another device.</p>
     </form>
   </dialog>}</>;
 }

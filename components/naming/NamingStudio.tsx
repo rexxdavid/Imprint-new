@@ -1,4 +1,6 @@
 "use client";
+import {keepDraft,readDraft} from "./draft";
+import {namingEstimate,namingPlan} from "../../src/lib/naming-engine/plan";
 import {pricePositions,pricePositionHint} from "../../src/lib/price-position";
 import {unsafePublicContact} from "../../src/lib/ava-privacy";
 
@@ -443,20 +445,29 @@ const sheetTitle:Record<Sheet,string> = {
 };
 
 function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:NamingMode;view:NamingView;send:Send;busy:boolean;intent?:Intent;switchMode?:(m:NamingMode)=>void}) {
+  const estimate=namingEstimate();
+  const [draft]=useState(()=>{
+    const saved=readDraft(view);
+    return saved?.mode===mode&&saved.intent===intent?saved:undefined;
+  });
+  const [storageFailed,setStorageFailed]=useState(false);
   const prior=intent?view.rounds[mode]:undefined;
   const more=intent==="more";
   const cultural=mode==="cultural";
-  const [include,setInclude]=useState(()=>view.evidence.flatMap((text,i)=>
+  const [include,setInclude]=useState(()=>draft?.include??view.evidence.flatMap((text,i)=>
     (prior?prior.evidence.includes(text):!text.includes(" · Note · "))?[i]:[]));
   const business=(line:string)=>/^(?:Business|Offer) · /.test(line);
   const hasBusiness=include.some(i=>business(view.evidence[i]));
-  const [language,setLanguage]=useState(prior?.language??view.language);
-  const [protectedTerms,setProtectedTerms]=useState(()=>prior?.protectedSpellings??(more?[]:
+  const [language,setLanguage]=useState(draft?.language??prior?.language??view.language);
+  const [protectedTerms,setProtectedTerms]=useState(()=>draft?.protectedTerms??prior?.protectedSpellings??(more?[]:
     (view.spellingOptions??[]).filter(row=>row.index!==-1).map(row=>row.value)));
   const options=(view.spellingOptions??[]).filter(row=>row.index===-1||include.includes(row.index));
   const protectedSpellings=protectedTerms.filter(term=>options.some(row=>row.value===term));
-  const [prefs,setPrefs]=useState<NamingPreferences>(prior?.preferences??{styles:[],freedom:"inspired",target:"business",notes:""});
-  const [scope,setScope]=useState<NamingScope>(prior?.scope??view.suggested);
+  const [prefs,setPrefs]=useState<NamingPreferences>(draft?.prefs??prior?.preferences??{styles:[],freedom:"inspired",target:"business",notes:""});
+  const [scope,setScope]=useState<NamingScope>(draft?.scope??prior?.scope??view.suggested);
+  useEffect(()=>{
+    setStorageFailed(!keepDraft(view,{mode,intent,include,protectedTerms,language,scope,prefs}));
+  },[view,mode,intent,include,protectedTerms,language,scope,prefs]);
   const [consent,setConsent]=useState(false);
   const [approval,setApproval]=useState(false);
   const [undo,setUndo]=useState<{scope:NamingScope;notes:string}|null>(null);
@@ -551,8 +562,8 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
     setFillNote("");
   };
   const submit=()=>{
-    if(!consent||!approval||!complete||busy)return;
-    send({action:"start",protectedSpellings,...(intent?{intent}:{}),mode,include,language:lang,scope:submitted,
+    if(!consent||!approval||!complete||busy||!estimate.fits)return;
+    send({action:"start",grant:view.providers?.grant,protectedSpellings,...(intent?{intent}:{}),mode,include,language:lang,scope:submitted,
       approval:true,consent:true,preferences:{...prefs,notes:clean(prefs.notes)}});
   };
   const fillButton=(field:FillField, empty:boolean)=>!more&&<span className={s.fieldAction}>
@@ -642,6 +653,7 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
       <p>{more?"We’ll use the same brief to look for fresh names.":intent?
         "Your ratings and feedback will guide the next round. What would you like to change?":
         selectedDirection?.split(" · ")[1]||"We’ll use what you told Ava to find names that feel right for your business. See what each one means and how it sounds out loud."}</p>
+      {storageFailed&&<p role="alert">This tab couldn’t keep a copy of your draft. Keep the page open while you retry.</p>}
       <div className={s.prefrows}>
         {rows.map(([kind,icon])=><button type="button" key={kind} data-testid={"naming-edit-"+kind} disabled={busy}
           className={s.prefrow} onClick={()=>openSheet(kind)} aria-haspopup="dialog">
@@ -821,9 +833,9 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
         <label className={s.tick}><input type="checkbox" data-testid="naming-approval" checked={approval} disabled={busy}
           onChange={e=>setApproval(e.target.checked)}/><span>I approve this naming brief and the search words above.{cultural&&" I confirm the language and spelling."}</span></label>
         <label className={s.tick}><input type="checkbox" data-testid="naming-consent" checked={consent} disabled={busy||!safeNotes}
-          onChange={e=>setConsent(e.target.checked)}/><span>I agree to send this brief to GPT through OpenRouter{intent==="refine"&&!privateNote&&prior?.evidence.every(text=>include.some(i=>view.evidence[i]===text))?" with my ratings, notes and names I passed on":""}. IMPRINT can search the public terms{cultural?", language":""} and candidate names through {view.searchProvider||"Firecrawl or OpenRouter and Exa, depending on your project"}, and check website names with domain registries.</span></label>
+          onChange={e=>setConsent(e.target.checked)}/><span>I agree to send this brief to {view.providers?.model??"the simulated model in this preview"}{intent==="refine"&&!privateNote&&prior?.evidence.every(text=>include.some(i=>view.evidence[i]===text))?" with my ratings, notes and names I passed on":""}. IMPRINT may use the public terms above{cultural?", my chosen language":""} and candidate names for Foundation and Naming research through {view.providers?.search??view.searchProvider??"simulated search"}{view.providers?.domains?" and check domains with "+view.providers.domains:""}.</span></label>
         {error&&<p role="alert" className={s.error}>{error}</p>}
-        <p className={s.little}>IMPRINT reserves up to $2.16 from its research budget for one run. Artwork shares the naming request. We won’t start a second run automatically.</p>
+        <p className={s.little}>{estimate.names} names × {estimate.checks} preliminary checks × {namingPlan.searchCents}¢ = {estimate.requiredCents}¢. The {estimate.cap}¢ run limit also covers market research and writing. This estimate doesn’t confirm a balance or legal clearance.</p>
         {!complete&&<p className={s.little} role="status">{!hasBusiness?"Select a Business or Offer answer in Brand DNA.":
           !validLang?"Enter the language you want us to explore.":invalidTerm?"Use a complete public phrase. Leave private details out.":
           !validAvoid?"Separate up to 20 distinct words or phrases with commas.":privacy.blocked?"Check the selections that conflict with your private note.":!safeNotes?"Review your notes under Words to avoid or include.":"Complete the required fields in What you told Ava."}</p>}
@@ -843,7 +855,7 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
       </div>
       <div className={s.sheetDone}>
         {sheet!=="direction"&&<button type="button" className={s.text} onClick={dismiss}>{sheet==="review"?"Edit brief":sheet==="words"?"Cancel":"Back"}</button>}
-        {sheet==="review"?<button className={s.pill+" "+s.primary} data-testid="naming-start" disabled={busy||!complete||!consent||!approval}
+        {sheet==="review"?<button className={s.pill+" "+s.primary} data-testid="naming-start" disabled={busy||!complete||!consent||!approval||!estimate.fits}
           onClick={submit}>{busy?"Opening research…":<>Explore names <Icon d={right}/></>}</button>:
           <button type="button" className={s.primary+" "+s.pill}
             disabled={busy||(sheet==="words"&&(!validAvoid||!safeText(clean(prefs.notes))))||(sheet==="preferences"&&!validLang)}
@@ -857,8 +869,10 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
 
 const messages:Record<string,string>={
   research_incomplete:"We couldn’t verify enough sources to finish this round. Your interview and earlier names are saved.",
-  insufficient_survivors:"Fewer than 20 names passed our checks. We’ve kept your earlier work. You can review the brief before trying a new round.",
+  providers_changed:"The research or model provider changed. Review the updated providers and give permission again before retrying.",
+  insufficient_survivors:"Fewer than "+namingPlan.target+" names passed our checks. We’ve kept your earlier work. You can review the brief before trying a new round.",
   interrupted:"Research stopped before the round was complete. Your interview is saved.",
+  launch_market_changed:"Use the launch market you confirmed, or correct it in Closing Review before searching.",
   resolve_conflicts:"Some interview details contradict each other. Resolve them before starting a naming round.",
   confirm_language:"Confirm the exact language for this name before starting.",
   confirm_spelling:"Return to your interview and check how the language was spelled.",
@@ -870,7 +884,8 @@ const messages:Record<string,string>={
   unverified_detail:"One of the selected details has changed. Review your Brand DNA before continuing.",
   consent_required:"Please check your interview permissions and confirm the details you want to share.",
   privacy_conflict:"A private detail is still selected. Review your answers, terms and spellings before starting.",
-  brief_required:"Select a detail about your business or what you sell before starting.",
+  brief_required:"Confirm your offer, customers and difference in Closing Review. Include each of them here.",
+  lead_offers_required:"Choose your lead products or services in Closing Review and include those answers here.",
   already_generated:"This brief already has a round. Use Explore more or Refine direction instead.",
   selection_locked:"You have already chosen a finalist. Reopen the selection to make changes.",
   invalid_preferences:"Open Shape the direction and check your choices and notes. Leave out links and private information.",
@@ -889,7 +904,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   const studio=useRef<HTMLElement>(null);
   const dialog=useRef<HTMLDialogElement>(null);
   const [view,setView]=useState<NamingView|undefined>(initial??startingView);
-  const [mode,setMode]=useState<NamingMode>(()=>view?.finalist?.mode??view?.progress?.mode??
+  const [mode,setMode]=useState<NamingMode>(()=>view?.finalist?.mode??view?.progress?.mode??readDraft(view)?.mode??
     (!view?.rounds.open&&(view?.rounds.cultural||startingView?.language)?"cultural":"open"));
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -897,7 +912,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   const current=useRef<AbortController|null>(null);
   const reading=useRef(false);
   const [browse,setBrowse]=useState(false);
-  const [intent,setIntent]=useState<Intent|undefined>(undefined);
+  const [intent,setIntent]=useState<Intent|undefined>(()=>readDraft(view)?.intent);
   const [historyIndex,setHistoryIndex]=useState(-1);
   const [records,setRecords]=useState(false);
   const [pending,setPending]=useState<{run:string;index:number;name:string}|null>(null);
@@ -926,7 +941,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
       }
       if(action&&view) {
         setView(preview(view,action));
-        if(action.action==="review") say("Saved");
+        if(action.action==="review") say("Preview updated");
         else {setBrowse(false);setIntent(undefined);setHistoryIndex(-1);setPending(null);top()}
       }
       return;
@@ -954,12 +969,14 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
       const next=await run(view?.revision,action);
       if(signal.aborted)return;
       const finished=!!view?.progress&&!next.progress;
-      if(!action&&!poll&&!view?.progress)setMode(next.finalist?.mode??(readOnly?undefined:next.progress?.mode)??(next.rounds.open?"open":next.rounds.cultural?"cultural":next.language?"cultural":"open"));
+      if(view?.draftScope&&next.draftScope!==view.draftScope&&!next.issue)keepDraft(view,undefined);
+      const draft=readOnly?undefined:readDraft(next);
+      if(!action&&!poll&&!view?.progress)setMode(next.finalist?.mode??(readOnly?undefined:next.progress?.mode)??draft?.mode??(next.rounds.open?"open":next.rounds.cultural?"cultural":next.language?"cultural":"open"));
       if(finished&&view?.progress)setMode(view.progress.mode);
       setView(next);
-      if(action?.action==="review") say("Saved");
+      if(action?.action==="review"&&view&&next.revision>view.revision)say("Saved");
       if((!poll&&action?.action!=="review")||finished) {
-        setBrowse(false);setIntent(undefined);setHistoryIndex(-1);setPending(null);top();
+        setBrowse(false);setIntent(!action&&!next.progress?draft?.intent:undefined);setHistoryIndex(-1);setPending(null);top();
       }
     } catch(e) {
       if(signal.aborted)return;
@@ -1164,7 +1181,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
               </section>}
             </>:generation?<>
               {intent&&<button className={s.link} disabled={busy} onClick={()=>select(mode)}>← Back to names</button>}
-              <Start key={(firstBrief?"first":mode)+"-"+view.revision+"-"+intent} mode={mode} intent={intent} view={view} send={load} busy={busy}
+              <Start key={(firstBrief?"first":mode)+"-"+view.revision+"-"+intent+"-"+view.providers?.grant} mode={mode} intent={intent} view={view} send={load} busy={busy}
                 error={error} switchMode={firstBrief?setMode:undefined}/>
             </>:
                 <p className={s.blank}>{readOnly?"Names will appear here when the client completes a naming round.":"Naming is unavailable right now. Your interview is saved."}</p>}

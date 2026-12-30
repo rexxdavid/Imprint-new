@@ -4,6 +4,9 @@ import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { openStudio, advanceStudio, type Asset } from "../src/lib/studio-live/studio-flow";
 import { createStudioDirector, type StudioBrief, type DirectorConfig } from "../src/lib/studio-live/studio-director";
+import {inspectDelivery} from "../src/lib/studio-live/inspect-delivery";
+import {deliveryVersion,finalizeDelivery} from "../src/lib/studio-live/delivery-policy";
+import type {SharedBrief} from "../src/lib/shared-brief-store";
 import {produce,type JobIO} from "../src/lib/studio-live/jobs";
 import {projectScreen,visibleAsset,type RunData} from "../src/lib/studio-live/project";
 
@@ -105,7 +108,12 @@ test("an interrupted run reuses validated outputs only, including the first comp
 
 test("selected board and approved set drive research, story and checked delivery",async()=>{
   const {b,io,calls,reserved,edit,d,files}=await fixture();
-  const p={...b,svg:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0 H24 V24 H0Z"/></svg>',
+  const shared:SharedBrief={version:1,sessionId:b.lock.sessionId,epoch:1,interview:1,revision:1,
+    naming:{name:b.name,selection:[0],culture:null,route:"kept",review:{}},
+    foundation:{evidence:["Coffee"],fields:[],refs:[],language:"",unanswered:[]},
+    provenance:[{field:"offer",turn:1,value:"Coffee",original:"Coffee",status:"confirmed"}],
+    range:{heroes:["Coffee"],proposals:[]}};
+  const p={...b,shared,svg:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0 H24 V24 H0Z"/></svg>',
     mark:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0 H24 L12 24Z"/></svg>',
     colours:[{name:"Ink",hex:"#331100",role:"Text"},{name:"Sand",hex:"#FFF1DD",role:"Paper"}],
     fonts:[{family:"Instrument Sans",role:"Headline"}]};
@@ -157,6 +165,25 @@ test("selected board and approved set drive research, story and checked delivery
   }
   assert.ok(Buffer.from(await io.read(data.files!.kit)).includes(p.mark));
   await step();
+  assert.equal(screen().delivery,undefined);
+  assert.equal(screen().deliveryReview,"pending",JSON.stringify(data.deliveryIssues));
+  const {proof}=await inspectDelivery(p,data,io.read,async()=>"");
+  assert.deepEqual(proof.issues,[]);
+  assert.equal(proof.version,deliveryVersion(p,JSON.parse(JSON.stringify(data))));
+  const decision={...{facts:true,clean:true,master:true,typography:true,concepts:true},version:proof.version,reviewer:"Test reviewer",
+    scenes:proof.assets.filter(a=>a.kind==="image").map(a=>({id:a.id,shown:["Coffee"],lead:"Coffee"})),promised:proof.paths};
+  const release=(body:unknown)=>finalizeDelivery(p,data,proof,body,"local-reviewer");
+  assert.ok(release({...decision,promised:decision.promised.slice(1)}).problems?.length);
+  assert.ok(release({...decision,scenes:decision.scenes.slice(1)}).problems?.length);
+  const leak=await inspectDelivery(p,data,io.read,async()=>"Use the attached reference image");
+  assert.ok(leak.proof.issues.some(i=>i.includes("production instructions")));
+  assert.ok(finalizeDelivery(p,data,leak.proof,decision,"local-reviewer").problems?.length);
+  const reread=await inspectDelivery(p,{...data,deliveryIssues:leak.proof.issues},io.read,async()=>"");
+  assert.deepEqual(reread.proof.issues,leak.proof.issues);
+  const approved=release(decision);
+  assert.ok(approved.data,JSON.stringify(approved.problems));
+  data=approved.data;
+  assert.equal(data.deliveryApproval?.version,deliveryVersion(p,data));
   assert.equal(screen().stage,"revealed");
   assert.equal(screen().delivery?.story,narrative);
   const delivery=screen().delivery!;
@@ -167,6 +194,7 @@ test("selected board and approved set drive research, story and checked delivery
   // Neither private research nor an unrecognised image can become visible via page metadata.
   const privateImage=data.edition!.research.digest;
   data.files!.spreads![0]={kind:"cover",image:privateImage,title:"Cover",copy:"Test"};
+  assert.notEqual(data.deliveryApproval?.version,deliveryVersion(p,data));
   assert.equal(screen().delivery?.spreads,undefined);
   assert.equal(visibleAsset(screen(),privateImage),undefined);
   assert.equal(visibleAsset(screen(),pdf)?.mime,"application/pdf");
@@ -272,4 +300,45 @@ test("The research call develops one shared idea and carries it into every board
   }
   const unsafe=await fixture({...design,idea:"Email name@example.org."});
   await assert.rejects(unsafe.d.boards({...unsafe.b,availableElements}),/unsafe_studio_request/);
+});
+
+test("only a complete, unusable reply restores credit; an uncertain transport or storage failure does not",async()=>{
+  const {b,io,d}=await fixture();
+  const outcomes:string[]=[];
+  const send=io.fetch!;
+  io.received=async(_key,result)=>{outcomes.push(result);};
+  for(const response of [new Response("{"),new Response(null),Response.json({status:"completed",output:[]})]){
+    io.fetch=async()=>response;
+    await assert.rejects(d.boards(b),/invalid_studio_reply|studio_search_missing/);
+  }
+  assert.deepEqual(outcomes,["invalid","invalid","invalid"]);
+  outcomes.length=0;
+  io.fetch=async()=>new Response("{}",{headers:{"content-length":"1234"}});
+  await assert.rejects(d.boards(b),/studio_provider_error/);
+  io.fetch=async()=>new Response(new ReadableStream({start(controller){controller.error(Error("disconnected"));}}));
+  await assert.rejects(d.boards(b),/studio_provider_error/);
+  io.fetch=async()=>Response.json({status:"queued"});
+  await assert.rejects(d.boards(b),/studio_pending/);
+  assert.deepEqual(outcomes,["pending"]);
+  io.fetch=send;
+  io.save=async()=>{throw Error("storage failure");};
+  await assert.rejects(d.boards(b),/storage failure/);
+  assert.deepEqual(outcomes,["pending","validated"]);
+});
+
+test("manual retry after a rejected direction reuses the good search and completes all three boards",async()=>{
+  const {b,io,d,reserved}=await fixture();
+  const receipts=new Map<string,Asset>();
+  io.receipts={async recall(key){return receipts.get(key);},async remember(key,a){receipts.set(key,a);}};
+  const send=io.fetch!;
+  const results:string[]=[];
+  io.received=async(_key,result)=>{results.push(result);};
+  io.fetch=async(url,init)=>reserved.length===2?Response.json({status:"completed",output:[]}):send(url,init);
+  await assert.rejects(d.boards(b),/invalid_studio_reply/);
+  assert.deepEqual(results,["validated","invalid"]);
+  const {boards}=await d.boards(b);
+  assert.equal(boards.length,3);
+  assert.deepEqual(reserved,["boards:search","boards:direction","boards:direction","board-1","board-2","board-3"]);
+  assert.equal(receipts.size,5);
+  assert.equal(results.filter(r=>r==="invalid").length,1);
 });

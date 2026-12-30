@@ -141,17 +141,17 @@ test("A Firecrawl network failure stays failed and does not fall back to routerS
   assert.equal(budget.usage.searchUSD,0);
 });
 
-test("An unpriced Firecrawl round is held before any call, with no automatic provider change",t=>{
+test("Ten-name preflight can start with either approved search route",t=>{
   const previous=process.env.FIRECRAWL_API_KEY;
   t.after(()=>{if(previous===undefined)delete process.env.FIRECRAWL_API_KEY;else process.env.FIRECRAWL_API_KEY=previous});
   process.env.FIRECRAWL_API_KEY="fixture-only";
-  assert.throws(checkNamingResearchBudget,/research_budget_unverified/);
+  assert.doesNotThrow(checkNamingResearchBudget);
   assert.equal(process.env.FIRECRAWL_API_KEY,"fixture-only");
   delete process.env.FIRECRAWL_API_KEY;
   assert.doesNotThrow(checkNamingResearchBudget);
 });
 
-test("An unpriced search cannot exhaust the limit unnoticed even if API preflight is bypassed",async()=>{
+test("The metered Firecrawl path reserves writing room and delivers ten names within the cap",async()=>{
   const {report,choices}=fixture(founders[0]);
   const brief=fromReport(report,choices,1);
   const receipt=approval(brief);
@@ -179,7 +179,7 @@ test("An unpriced search cannot exhaust the limit unnoticed even if API prefligh
     refill:true,
     run:"firecrawl-budget",ledger,signal:new AbortController().signal,
     read:async()=>({report,choices,receipt,revision:1}),
-    reserve:budget.reserve,
+    reserve:budget.reserve,screenCapacity:budget.screenCapacity,
     search:firecrawlSearch("fixture-only",budget.searchSend),
     rdap:async()=>({status:"unknown",url:null}),
     model:async job=>{
@@ -196,9 +196,13 @@ test("An unpriced search cannot exhaust the limit unnoticed even if API prefligh
         tagline:"Begin here",sentence:"Please bring "+name+".",risk:"Check local meanings."}))}};
     },
   };
-  await assert.rejects(runNaming(ctx),/spend_limit/);
+  const result=await runNaming(ctx);
+  assert.equal(result.status,"ready");
+  assert.equal(result.collections.flat().length,10);
+  assert.equal(result.stats.screened,13);
+  assert.equal(budget.usage.reservedCents,208);
   assert.ok(budget.usage.queries>=4);
   assert.equal(budget.usage.queries,n);
   assert.ok(budget.usage.reservedCents<=216);
-  assert.ok(!jobs.some(j=>j.role==="writer"));
+  assert.equal(jobs.filter(j=>j.role==="writer").length,2);
 });

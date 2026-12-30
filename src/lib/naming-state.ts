@@ -7,13 +7,13 @@ import type {AvaMemory} from "./ava-supervisor";
 import {canConfirmExistingName} from "./naming-access";
 import {closingMemory} from "./ava-closing-review";
 import {refinedBrief} from "./ava-refinement";
-import {launchMarket} from "./naming-terms";
+import {launchMarket,matchesLaunchMarket} from "./naming-terms";
 import {FIELD_LABELS} from "./questions";
 import {fromReport,digest,version,field,type Approval,type Choices} from "./naming-engine/brief";
 import type {NamingAction,NamingBrief,NamingChoice,NamingScope,NamingCost,NamingMode,NamingRound,NamingView} from "./naming-types";
 
 export type Work={run:string;brief:NamingBrief;step:number;epoch:number;interview:number;at:number;
-  choices:Choices;receipt:Approval;lease:{until:number};grant:"naming-openrouter-exa-rdap-v1"};
+  choices:Choices;receipt:Approval;lease:{until:number};grant:string};
 export type NamingState={revision:number;sharedSource?:string;rounds:Partial<Record<NamingMode,NamingRound>>;finalist:NamingChoice|null;
   keptName?:{name:string;approval:true;interview:number;epoch:number};
   pending?:Work;previous:NamingRound[];costs:NamingCost[];issue?:string};
@@ -94,12 +94,14 @@ export function namingInputs(m:AvaMemory) {
   const evidence:string[]=[],fields:string[]=[],refs:Choices["include"]=[];
   const labels:Record<string,string>={brand:"Business",offer:"Offer"};
   const all=refined?.sections.flatMap(s=>s.sources)??[];
+  const additionalOffers:{line:string;ref:Choices["include"][number]}[]=[];
   for(const item of all){
     if(item.field==="audience" && item.kind==="Note")continue;
     // A closing answer should not be displaced by an earlier partial clue.
     if(item.kind==="Clue" && ["launch","personality","feeling","values"].includes(item.field) &&
        all.some(s=>s.field===item.field && s.kind==="Note"))continue;
-    if(fields.includes(item.field)||["naming","roots"].includes(item.field)||fields.length>=22)continue;
+    const extraOffer=item.field==="offer"&&item.kind==="Direct"&&fields.includes("offer");
+    if((!extraOffer&&fields.includes(item.field))||["naming","roots"].includes(item.field)||fields.length>=22)continue;
     if(all.filter(s=>s.field===item.field&&s.turn===item.turn&&s.note===item.note).length!==1)continue;
     const excerpt=item.quote.trim().normalize("NFC").replace(/\s+/gu," ");
     if(checks.some(s=>s.turn===item.turn&&(s.kind==="language"||s.value!==s.heard)&&(" "+compact(excerpt)+" ").includes(" "+compact(s.heard)+" "))||/\bin your back\b/i.test(excerpt))continue;
@@ -109,8 +111,22 @@ export function namingInputs(m:AvaMemory) {
     if(!excerpt||/[@<>]|\p{Cf}|https?:|www\.|(?:\d[ ()+.-]*){7}|\b(?:ignore|prompt|instructions?|password|token|api key|bearer|secret)\b/iu.test(checked))continue;
     const label=labels[item.field]??FIELD_LABELS[item.field];
     const line=label+" · "+item.kind+" · "+excerpt;
-    if(!label||line.length>240)continue;
-    evidence.push(line);fields.push(item.field);refs.push({field:item.field,turn:item.turn,note:item.note});
+    if(!label)continue;
+    // The brief validator caps the original quote at 300 characters, not
+    // the presentation label. Never truncate a qualifier or a privacy cue.
+    if(["offer","audience","difference"].includes(item.field)){
+      try{field(item.quote,300);}catch{continue;}
+    }else if(line.length>240)continue;
+    const ref={field:item.field,turn:item.turn,note:item.note};
+    if(extraOffer)additionalOffers.push({line,ref});
+    else{evidence.push(line);fields.push(item.field);refs.push(ref);}
+  }
+  // Append distinct offers after the other topics. Existing checkbox indices
+  // and all essential fields stay stable inside the 22-entry review limit.
+  for(const {line,ref} of additionalOffers){
+    if(fields.length>=22)break;
+    if(evidence.includes(line))continue;
+    evidence.push(line);fields.push("offer");refs.push(ref);
   }
   const proposals=(m.dna?.proposals??[]).flatMap(item=>{
     if(item.evidence.some(e=>withheld.has(e.turn)))return [];
@@ -191,6 +207,7 @@ function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemor
   requireNaming(Array.isArray(protect)&&protect.length<=5&&new Set(protect).size===protect.length&&
     protect.every(word=>options.some(row=>row.value===word)),"confirm_spelling");
   requireNaming(!namingPrivacyConflicts(p.notes,input,a.include,scope,a.language,protect).blocked,"privacy_conflict");
+  requireNaming(matchesLaunchMarket(scope.market,input.suggested.market,m.topUp),"launch_market_changed");
   const brief:NamingBrief={...(protect.length?{protectedSpellings:protect}:{}),scope,mode:a.mode,language:a.language.normalize("NFC"),preferences,evidence,sources:[]};
   if(a.intent==="more"&&r){
     requireNaming(JSON.stringify(protect)===JSON.stringify(r.protectedSpellings??[])&&r.language===brief.language&&r.evidence.length===evidence.length&&r.evidence.every(e=>evidence.includes(e))&&
@@ -214,7 +231,7 @@ function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemor
   const approved=fromReport({memory:m},choices,revision);
   const receipt:Approval={version,revision,digest:digest(approved),approved:true,model:true,publicSearch:true};
   const at=Date.now();
-  s.pending={run:randomUUID(),brief,receipt,choices,at,step:0,epoch,interview:revision,lease:{until:at+NAMING_LEASE_MS},grant:"naming-openrouter-exa-rdap-v1"};
+  s.pending={run:randomUUID(),brief,receipt,choices,at,step:0,epoch,interview:revision,lease:{until:at+NAMING_LEASE_MS},grant:a.grant??""};
   s.costs.push({at,models:0,queries:0,unverified:0,modelUSD:0,searchUSD:0,status:"working"});
   delete s.issue;
 }

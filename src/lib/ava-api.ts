@@ -1,3 +1,4 @@
+import {currentOffers, rangeMatchesOffers} from "./product-range";
 import { privateAvaText } from "./ava-privacy";
 import {strategyEnabled} from "./strategy-store";
 import * as store from "./ava-store";
@@ -11,9 +12,9 @@ import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { clientBudget, clientProjection, clientStream, AVA_CLIENT_STREAM_SCOPE, AVA_AUDIO_SCOPE, AVA_STREAM_SCOPE, streamExercise, audioGranted, avaJobs as jobs, eligible, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
-import { paceInterview, topUpQuestions, validateTopUp, spellingReview, initialMemory, supervise, retainUnverifiedAnswer, spokenChoices, ordinarySpeech, acceptSpoken, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
+import { paceInterview, topUpQuestions, spellingReview, initialMemory, supervise, retainUnverifiedAnswer, spokenChoices, ordinarySpeech, acceptSpoken, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeOpening, realtimeTurn, closeConversation } from "./ava-realtime";
-import { closingMemory, savePendingSpellings } from "./ava-closing-review";
+import { closingMemory, closingReadiness, closingCorrections, saveClosingAnswers, savePendingSpellings } from "./ava-closing-review";
 import { readSpellingHeader } from "./ava-spelling";
 
 // Locks are only held for local checks and receipts. Never hold a connection across inference.
@@ -93,6 +94,8 @@ export async function state(s: Snapshot) {
     semantic, audio:voiceConsented(s), voiceAvailable:voiceAvailable(), busy:row.busy,
     memory:semantic && !row.busy && !row.lease ? closingMemory(row.memory) : row.memory,
     topUp:semantic && !row.busy && !row.lease ? topUpQuestions(row.memory) : [],
+    ...(semantic && row.memory.done && !row.busy && !row.lease
+      ? {closing:closingReadiness(row.memory),corrections:closingCorrections(row.memory)} : {}),
     topUpSaved:!!row.memory.topUp?.length,
     spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
 }
@@ -101,20 +104,34 @@ const reviewClosed=(s:Snapshot)=>s.row.memory.done || (micCheck(s) && s.row.atte
 
 async function preferences(token: string, body: Body) {
   return transaction(async () => {
-    const s = await snapshot(token,true,body.action!=="spellings" && body.action!=="topup");
+    const s = await snapshot(token,true,body.action!=="spellings" && body.action!=="topup" && body.action!=="range");
     const {owner,row} = s;
     if (body.revision !== row.revision) return bad("stale_revision");
     if (body.action === "topup") {
-      // A closed, consented interview can receive one optional supplement.
-      // Derive its prompts from the locked revision. Never re-open the voice
-      // lease, call a model, replace the original answers or grant evidence.
+      // A written correction uses the same lease and consent checks on every
+      // revision, without reopening the voice clock or making a provider call.
       if (!consented(s)) return bad("consent_required",403);
-      if (row.busy || row.lease || !row.memory.done || row.memory.topUp?.length)
-        return bad("review_unavailable");
-      const topUp = validateTopUp(row.memory,body.answers);
-      if (!topUp?.length || Object.keys(body).some(k=>!["action","revision","answers"].includes(k)))
-        return bad("invalid_topup",400);
-      await store.replaceIntake(owner.id,{...row.memory,topUp});
+      if (row.busy || row.lease || !row.memory.done) return bad("review_unavailable");
+      if (Object.keys(body).some(k=>!["action","revision","answers","confirm"].includes(k)) ||
+          body.confirm!==undefined && body.confirm!==true) return bad("invalid_topup",400);
+      const topUp = saveClosingAnswers(row.memory,body.answers,body.confirm===true);
+      if (!topUp?.length) return bad("invalid_topup",400);
+      const next={...row.memory,topUp};
+      // An offer correction always requires a fresh explicit selection.
+      if(next.range && topUp.find(n=>n.field==="offer")?.answer!==row.memory.topUp?.find(n=>n.field==="offer")?.answer)
+        delete next.range;
+      await store.replaceIntake(owner.id,next);
+      await sql("update sessions set updated_at=now() where id=$1",[owner.id]);
+    } else if (body.action==="range") {
+      if (!consented(s)) return bad("consent_required",403);
+      if (row.busy || row.lease || !row.memory.done || !row.memory.turns.length) return bad("review_unavailable");
+      if (body.confirm!==true || Object.keys(body).some(k=>!["action","revision","confirm","range"].includes(k)))
+        return bad("invalid_range",400);
+      const next={...row.memory};
+      if (body.range===null && next.range) delete next.range;
+      else if (rangeMatchesOffers(body.range,currentOffers(row.memory))) next.range=body.range;
+      else return bad("invalid_range",400);
+      await store.replaceIntake(owner.id,next);
       await sql("update sessions set updated_at=now() where id=$1",[owner.id]);
     } else if (body.action === "spellings") {
       if (!consented(s)) return bad("consent_required",403);
@@ -443,8 +460,8 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       if (body.action === "materials") {
         return json({ state: await saveMaterials(token, visitor, body.revision, body.context) });
       }
-      if (bytes.length > 8192 && body.action!=="topup") return bad("too_large",413);
-      if (body.action==="topup" || body.action==="spellings" || body.action==="mode" || body.action==="consent" || body.action==="begin") {
+      if (bytes.length > 8192 && body.action!=="topup" && body.action!=="range") return bad("too_large",413);
+      if (body.action==="topup" || body.action==="range" || body.action==="spellings" || body.action==="mode" || body.action==="consent" || body.action==="begin") {
         return json({state:await preferences(token,body)});
       }
       if (body.action === "opening") {

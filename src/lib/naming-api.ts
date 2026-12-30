@@ -1,4 +1,7 @@
-import {saveName,sharedInputs,saveFoundation} from "./shared-brief";
+import {rangeMatchesOffers} from "./product-range";
+import {generationReady} from "./generation-readiness";
+import {namingDossier,researchContext} from "./brief-research";
+import {saveName,sharedInputs,saveFoundation,saveNamingResearch} from "./shared-brief";
 import {readSharedBrief,briefPointer,BriefChanged} from "./shared-brief-store";
 import {selectionFor} from "./strategy-store";
 import { sql, transaction } from "./db";
@@ -10,6 +13,7 @@ import { avaProviderKey } from "./ava-runtime";
 import { AVA_MODEL } from "./ava-supervisor";
 import { namingEntry } from "./naming-access";
 import {closingMemory} from "./ava-closing-review";
+import {namingProviders} from "./naming-engine/providers";
 import {canFundUnpricedSearches,createBudget} from "./naming-engine/budget";
 import {createLedger} from "./naming-engine/ledger";
 import {namingModel} from "./naming-engine/model";
@@ -30,12 +34,15 @@ function namingFlags(){
     process.env.IMPRINT_OPENROUTER_RETENTION==="approved_safety_retention";
 }
 function namingReady(){
-  return namingFlags()&&(cleared()||Boolean(process.env.OPENAI_API_KEY?.trim()));
+  return namingFlags()&&(cleared()||Boolean(process.env.OPENAI_API_KEY?.trim()&&process.env.FIRECRAWL_API_KEY?.trim()));
 }
 // Firecrawl has no per-query USD receipt. Never start a round whose
 // mandatory name checks alone cannot fit the approved allowance.
 export function checkNamingResearchBudget(){
-  requireNaming(!process.env.FIRECRAWL_API_KEY?.trim()||canFundUnpricedSearches(),"research_budget_unverified",409);
+  requireNaming(canFundUnpricedSearches(),"research_budget_unverified",409);
+}
+export function checkNamingProviders(grant:unknown){
+  requireNaming(grant===namingProviders().grant,"providers_changed",409);
 }
 export function namingSearch(budget:ReturnType<typeof createBudget>,key:string|undefined):Search{
   const firecrawlKey=process.env.FIRECRAWL_API_KEY?.trim();
@@ -76,8 +83,11 @@ async function open(token:string) {
   try{inputs=sharedInputs(shared,m,s.owner.semantic_consent_revision,s.row.revision);}
   catch(error){if(error instanceof BriefChanged)throw new NamingProblem("stale_revision");throw error;}
   const view=()=>{
-    const searchProvider=process.env.FIRECRAWL_API_KEY?.trim()?"Firecrawl" as const:"OpenRouter and Exa" as const;
-    const base={...project(state,inputs,canGenerate,s.row.revision),searchProvider};
+    const providers=namingProviders();
+    // Opaque, scoped to this version of the founder's answers and permission.
+    const draftScope=sha256(JSON.stringify(["naming-draft-v1",s.owner.id,s.owner.semantic_consent_revision,
+      s.row.revision,direction,state.rounds.open?.run,state.rounds.cultural?.run]));
+    const base={...project(state,inputs,canGenerate,s.row.revision),providers,searchProvider:providers.search,draftScope};
     // A stale naming form cannot silently accept a direction picked in another tab.
     return direction?{...base,direction,revision:1_000_000_000_000+(preference?.revision??0)*10_000_000_000+base.revision}:base;};
   return {s,state,view,canGenerate,direction};
@@ -146,6 +156,18 @@ async function startStep(token:string,body:Body|null,visitor:Visitor){
     if(!body)return {response:json(view())};
     requireNaming(body.revision===view().revision,"stale_revision",409);
     const prior=body.action==="review"&&["open","cultural"].includes(body.mode)?structuredClone(state.rounds[body.mode]):undefined;
+    if(body.action==="start"){
+      checkNamingResearchBudget();
+      checkNamingProviders(body.grant);
+      requireNaming(generationReady(s.row.memory,consented(s),{route:"new",preferences:body.preferences}),
+        "brief_required",409);
+      const {fields,evidence}=view();
+      requireNaming(Array.isArray(body.include)&&["offer","audience","difference"].every(
+        key=>fields.some((f,i)=>f===key&&body.include.includes(i))),"brief_required",409);
+      const selection=body.include;
+      const offers=evidence.flatMap((text,i)=>fields[i]==="offer"&&selection.includes(i)?[text.split(" · ").slice(2).join(" · ")]:[]);
+      requireNaming(rangeMatchesOffers(s.row.memory.range,offers),"lead_offers_required",409);
+    }
     changeNaming(state,body,s.row.memory,s.owner.semantic_consent_revision,s.row.revision,canGenerate,direction);
     if(body.action!=="start"){
       requireNaming(await allow("naming:changes:"+id,640,perDay),"spend_limit",429);
@@ -160,7 +182,6 @@ async function startStep(token:string,body:Body|null,visitor:Visitor){
       return {response:json(view())};
     }
     await saveFoundation(sql,id,s.row.memory,s.owner.semantic_consent_revision,s.row.revision);
-    checkNamingResearchBudget();
     requireNaming(s.owner.live_ava||(await allow("naming:qa:"+visitor.id,6,perDay)&&await allow("naming:qa",12,perDay)),"spend_limit",429);
     await persist(id,state);
     return {response:json(view()),job:{id,work:state.pending!}};
@@ -188,6 +209,23 @@ async function perform(token:string,id:string,job:Work) {
     });
   };
   let pulse:ReturnType<typeof setInterval>|undefined;
+  // Repeat immediately before transport, including retries and domain queries.
+  const check=async()=>{
+    signal.throwIfAborted();
+    requireNaming(namingReady(),"unavailable",503);
+    const [valid]=await sql(`select 1 from sessions s join links l on l.id=s.link_id
+      join discovery_assessment_groups a on a.session_id=s.id and a.group_no=1 and a.evidence_key='ava:v1:state'
+      join discovery_assessment_groups n on n.session_id=s.id and n.group_no=3 and n.evidence_key=$2
+      where s.id=$1 and s.phase='status' and l.repeat_of_session_id is null and s.semantic_consent
+      and s.semantic_consent_revision=$3 and (a.payload->>'consent_revision')::int=$3
+      and (a.payload->>'revision')::int=$4 and s.resume_token_hash=$5
+      and n.payload #>> '{pending,run}'=$6 and n.payload #>> '{pending,receipt,digest}'=$7
+      and n.payload #>> '{pending,grant}'=$8
+      and (n.payload #>> '{pending,lease,until}')::bigint>extract(epoch from now())*1000`,
+      [id,key,job.epoch,job.interview,sha256(token),run,job.receipt.digest,job.grant]);
+    requireNaming(valid,"interview_changed",409);
+    checkNamingProviders(job.grant);
+  };
   // Commit each in-flight billable attempt before sending it. A restart
   // between a dispatch and its receipt must leave a visible unknown charge.
   const dispatch:typeof fetch=async(input,init)=>{
@@ -201,6 +239,7 @@ async function perform(token:string,id:string,job:Work) {
           [id,key,JSON.stringify(state)]);
       });
     }
+    await check();
     signal.throwIfAborted();
     return fetch(input,init);
   };
@@ -209,7 +248,8 @@ async function perform(token:string,id:string,job:Work) {
     signal.throwIfAborted();
     const a=await open(token);
     const w=a.state.pending;
-    requireNaming(a.s.owner.id===id&&a.canGenerate&&w?.run===run&&w.grant==="naming-openrouter-exa-rdap-v1"&&
+    checkNamingProviders(job.grant);
+    requireNaming(a.s.owner.id===id&&a.canGenerate&&w?.run===run&&w.grant===job.grant&&
       w.lease.until>Date.now()&&a.s.row.revision===w.interview&&a.s.owner.semantic_consent_revision===w.epoch,
       "interview_changed",409);
     return {...a,work:w};
@@ -225,36 +265,29 @@ async function perform(token:string,id:string,job:Work) {
     const saved=await transaction(async()=>{
       const {s,work}=await active();
       avaJobs.set(id,controller);
-      return {report:{memory:closingMemory(s.row.memory)},choices:work.choices,receipt:work.receipt,revision:s.row.revision};
+      const source=await readSharedBrief(sql,id);
+      const research=researchContext(source?.research?.filter(d=>d.stage==="foundation"));
+      return {research,report:{memory:closingMemory(s.row.memory)},choices:work.choices,receipt:work.receipt,revision:s.row.revision};
     });
     // Only concurrent preflights share the same in-flight DB read. Nothing
     // stays cached across calls. Recheck membership, grant and revision
     // without pulling the entire transcript and story archive per lookup.
     let checking:Promise<typeof saved>|undefined;
-    const check=async()=>{
-      signal.throwIfAborted();
-      requireNaming(namingReady(),"unavailable",503);
-      const [valid]=await sql(`select 1 from sessions s join links l on l.id=s.link_id
-        join discovery_assessment_groups a on a.session_id=s.id and a.group_no=1 and a.evidence_key='ava:v1:state'
-        join discovery_assessment_groups n on n.session_id=s.id and n.group_no=3 and n.evidence_key=$2
-        where s.id=$1 and s.phase='status' and l.repeat_of_session_id is null and s.semantic_consent
-        and s.semantic_consent_revision=$3 and (a.payload->>'consent_revision')::int=$3
-        and (a.payload->>'revision')::int=$4 and s.resume_token_hash=$5
-        and n.payload #>> '{pending,run}'=$6 and n.payload #>> '{pending,receipt,digest}'=$7
-        and n.payload #>> '{pending,grant}'='naming-openrouter-exa-rdap-v1'
-        and (n.payload #>> '{pending,lease,until}')::bigint>extract(epoch from now())*1000`,
-        [id,key,job.epoch,job.interview,sha256(token),run,saved.receipt.digest]);
-      requireNaming(valid,"interview_changed",409);
-      return saved;
-    };
     const provider=avaProviderKey("text");
     let illustration:ApprovedIllustration|undefined;
     const result=await runNaming({run,signal,refill:true,
-      read:()=>checking??=check().finally(()=>{checking=undefined}),
-      reserve:budget.reserve,
-      model:withScene(job.brief,namingModel({key:provider,send:budget.modelSend}),art=>{illustration=art}),
+      read:()=>checking??=check().then(()=>saved).finally(()=>{checking=undefined}),
+      reserve:budget.reserve,screenCapacity:budget.screenCapacity,
+      model:withScene(job.brief,async(task,signal)=>{
+        const model=namingModel({key:provider,send:budget.modelSend});
+        // Only public findings reach the generator. Never make them part
+        // of a search, a founder quote or the independent scoring prompt.
+        return task.role==="generator"&&saved.research&&task.data&&typeof task.data==="object"
+          ? model({...task,data:{...task.data,untrustedFoundationResearch:saved.research}},signal)
+          : model(task,signal);
+      },art=>{illustration=art}),
       search:namingSearch(budget,provider),
-      rdap:process.env.IMPRINT_ACCEPTANCE_SYNTHETIC==="1"?async()=>({status:"unknown" as const,url:null}):registryRdap(),
+      rdap:process.env.IMPRINT_ACCEPTANCE_SYNTHETIC==="1"?async()=>({status:"unknown" as const,url:null}):registryRdap(dispatch),
       ledger:{...ledger,
         async event(r,stage,payload){
           await ledger.event(r,stage,payload);
@@ -264,6 +297,8 @@ async function perform(token:string,id:string,job:Work) {
           if(steps[stage]===undefined)return;
           await transaction(async()=>{
             const {state,work}=await active();
+            if(stage==="research"&&market)await saveNamingResearch(sql,id,work.epoch,work.interview,
+              namingDossier(market,work.brief.scope.market,namingProviders().search));
             work.step=Math.max(work.step,steps[stage]);
             Object.assign(state.costs[state.costs.length-1],budget.usage);
             // Progress updates do not make a pending Stop button stale.
@@ -297,7 +332,8 @@ async function perform(token:string,id:string,job:Work) {
     else issue=result.reason==="history_changed"?"insufficient_survivors":result.reason;
   }catch(error){
     if(signal.aborted)issue="interrupted";
-    else if(error instanceof Error&&["spend_limit","research_budget_unverified","interview_changed","unavailable"].includes(error.message))issue=error.message;
+    else if(namingProviders().grant!==job.grant)issue="providers_changed";
+    else if(error instanceof Error&&["spend_limit","providers_changed","research_budget_unverified","interview_changed","unavailable"].includes(error.message))issue=error.message;
   }finally{
     if(pulse)clearInterval(pulse);
     if(avaJobs.get(id)===controller)avaJobs.delete(id);

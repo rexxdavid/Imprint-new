@@ -1,3 +1,6 @@
+import {selectedRange} from "../product-range";
+import {restoreDispatch} from "./allowance";
+import {ensureStudioAccess} from "./access";
 import {createHash,randomUUID} from "node:crypto";
 import {sql, transaction} from "../db";
 import {assertSameOrigin,clientToken,json,sha256} from "../http";
@@ -9,6 +12,7 @@ import {approvedProject,projectScreen,visibleAsset,type Project,type Run,type Ru
 import {editionDigest,validCampaignId} from "./campaign";
 import {processing,readChoice,type Choice} from "./contract";
 import {advanceStudio,type Asset} from "./studio-flow";
+import {deliveryVersion} from "./delivery-policy";
 import {privateStudioText,unsafeStudioEdition} from "./publication";
 import {storyIssue,storyText} from "./story";
 import {safeStudioKit} from "./studio-export";
@@ -53,18 +57,28 @@ export function localAssembly(data:RunData){
     edition.mediaOrder.every((index,i)=>!!(media?.[i]??state.plan?.media[index]?.existing));
 }
 
-async function resolve(tokenHash:string,reading=false,campaign?:string):Promise<Context>{
+async function resolve(tokenHash:string,reading=false,campaign?:string,setupRevision?:number):Promise<Context>{
   const [owner]=await sql<{id:string}>("select id from sessions where resume_token_hash=$1 and semantic_consent is true for update",[tokenHash]);
   if(!owner)throw new Denied(401);
-  const state=await createIdentityStore(owner.id,{sql,transaction}).readState(true);
+  const store=createIdentityStore(owner.id,{sql,transaction});
+  const state=await store.readState(true);
+  if(state.registration?.brief&&!state.research&&state.context?.research?.version)
+    state.research=await store.getSnapshot<import("../identity-engine/types").CreativeResearchDossier>("research",state.context.research.version)??undefined;
   let project:Project;
-  try{await studioBrief(sql,owner.id,state);project=approvedProject(state,owner.id);}catch{throw new Denied(409);}
+  try{const shared=await studioBrief(sql,owner.id,state);project=approvedProject(state,owner.id,shared);}catch{throw new Denied(409);}
+  if(setupRevision!==undefined){
+    if(campaign || state.revision!==setupRevision)throw new Denied(409);
+    if(config())await ensureStudioAccess(sql,project,state);
+  }
   const parent=project.lock.identityDigest;
   const edition=editionDigest(parent,campaign);
   type Listed={id:string;title:string;expiredRun?:Pick<Run,"payload"|"stopped"|"worker_id">};
   const [run]=await sql<Run&{active:boolean;parent_digest:string|null;campaign_title:string;campaign_brief:string;editions?:Listed[]}>(
     "select payload,revision,proof_digest,worker_id,stopped,public_topic,remaining_calls,expires_at>now() as active,"+
     " parent_digest,campaign_id,campaign_title,campaign_brief,"+
+    " (select jsonb_build_object('kind',kind,'amount',amount,'balance',balance,'revision',a.revision)"+
+    " from imprint_studio_adjustments a where a.session_id=u.session_id and a.identity_digest=u.identity_digest"+
+    " order by a.created_at desc limit 1) as adjustment,"+
     " (select jsonb_agg(jsonb_build_object('id',c.campaign_id,'title',c.campaign_title,"+
     " 'expiredRun',case when c.expires_at<=now() then jsonb_build_object('payload',c.payload,"+
     " 'stopped',c.stopped,'worker_id',c.worker_id) end) order by c.campaign_id)"+
@@ -72,6 +86,7 @@ async function resolve(tokenHash:string,reading=false,campaign?:string):Promise<
     " and (c.expires_at>now() or c.payload#>>'{state,stage}' in ('revealed','failed','building','verifying'))) as editions,"+
     " (worker_id is not null and lease_until<now()) as expired from imprint_studio_runs u where "+where+
     " for update of u",[owner.id,edition]);
+  if(!run&&!campaign&&reading)throw new Denied(425);
   if(!run||(run.campaign_id??undefined)!==campaign||(campaign&&run.parent_digest!==parent))throw new Denied(404);
   // Apply the same read and recovery conditions as opening the edition.
   // Never include stored payloads or worker details in the client response.
@@ -89,6 +104,8 @@ async function resolve(tokenHash:string,reading=false,campaign?:string):Promise<
   }
   // Screen JSON and every asset route resolve the same stored edition first.
   if(unsafeStudioEdition(project,run.payload))throw new Denied(409);
+  if(run.payload.state?.stage==="revealed"&&run.payload.deliveryApproval?.version!==deliveryVersion(project,run.payload))
+    throw new Denied(409);
   if(localAssembly(run.payload))run.repairOnly=true;
   if(!run.active&&!run.repairOnly&&!(reading&&deliveryReadable(run)))throw new Denied(404);
   if(run.expired||run.stopped){
@@ -151,14 +168,29 @@ function jobStore(ctx:Context,tokenHash:string):JobIO{
       });
       return {id:digest,digest};
     },
+    async received(requestDigest,outcome,usage,costUsd){
+      await transaction(async()=>{
+        assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
+        const result=await sql("update imprint_studio_dispatch set received_at=clock_timestamp(),"+
+          "provider_usage=$5::jsonb,provider_cost_usd=$6 where "+where+
+          " and revision=$3 and operation like 'pending:%' and split_part(operation,':',2)=$4 "+
+          "and received_at is null and output_digest is null returning revision",
+          [...pair(p),r.revision,requestDigest,JSON.stringify(usage),costUsd??null]);
+        if(result.length!==1)throw new Denied(409);
+        // Metering, invalid closure and credit commit or roll back together.
+        if(outcome==="invalid"&&!await restoreDispatch(sql,pair(p),r.revision,requestDigest,"invalid"))
+          throw new Denied(409);
+      });
+    },
     async reserve(operation,requestDigest?:string){
-      if(r.repairOnly)return false;
+      if(r.repairOnly||p.shared&&!selectedRange(p.shared))return false;
       return transaction(async()=>{
         assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
         const rows=await sql("update imprint_studio_runs set remaining_calls=remaining_calls-1,lease_until="+lease+
           " where "+where+" and remaining_calls>0 and not stopped returning revision",pair(p));
         if(!rows.length)return false;
-        // Unique per attempt. A failed or ambiguous provider call still consumes its grant.
+        // Unknown outcomes remain reserved. Only an invalid reply or an
+        // operator-confirmed absence of output can restore this call.
         await sql("insert into imprint_studio_dispatch(session_id,identity_digest,revision,operation) values($1,$2,$3,$4)",
           [...pair(p),r.revision,requestDigest?"pending:"+requestDigest+":"+operation:operation]);
         return true;
@@ -193,6 +225,8 @@ async function perform(initial:Context,tokenHash:string,cfg:DirectorConfig){
 }
 export function apply(ctx:Context,event:Choice):RunData{
   const {run,project}=ctx,data=run.payload;
+  if(data.state?.stage==="failed"&&data.state.failure?.resume==="verifying"&&data.state.pdf)throw new Denied(409);
+  if(!run.repairOnly&&project.shared&&!selectedRange(project.shared))throw new Denied(409);
   if(run.pendingReceipt||run.repairOnly&&event.type!=="retry")throw new Denied(409);
   if(!run.repairOnly&&run.remaining_calls===0&&event.type!=="keep_note")throw new Denied(409);
   if(event.type==="retry"&&(run.expired||run.stopped)&&data.state?.stage!=="failed")return data;
@@ -259,7 +293,11 @@ export async function handleStudio(request:Request,schedule:Schedule){
     if(request.method!=="POST"||!request.headers.get("content-type")?.startsWith("application/json")||
        !(Number(request.headers.get("content-length"))>0&&Number(request.headers.get("content-length"))<=16384))
       throw new Denied(400);
-    const input=readChoice(await request.json().catch(()=>null));
+    const body=await request.json().catch(()=>null);
+    if(body?.action==="setup"&&Number.isSafeInteger(body.identityRevision)&&Object.keys(body).length===2&&!campaign){
+      return await transaction(async()=>json(clientScreen(await resolve(owner,true,undefined,body.identityRevision))));
+    }
+    const input=readChoice(body);
     if(!input)throw new Denied(400);
     const ctx=await transaction(async()=>{
       const current=await resolve(owner,false,campaign);
@@ -280,6 +318,7 @@ export async function handleStudio(request:Request,schedule:Schedule){
     }
     return json(clientScreen(ctx),202);
   }catch(error){
+    if(error instanceof Denied&&error.status===425)return json({error:"studio_setup_pending"},409);
     return json({error:"studio_unavailable"},error instanceof Denied?error.status:503);
   }
 }

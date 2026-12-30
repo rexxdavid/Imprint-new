@@ -8,6 +8,7 @@ import {lookupCatalogueFont} from "../identity-engine/font-catalogue";
 import type {MobileSpread} from "./contract";
 import sharp, { type OverlayOptions } from "sharp";
 import { caseZip } from "../identity-engine/logo-case-zip";
+import {readKitArchive,layoutNote} from "./studio-kit";
 import { privateStudioCopy } from "./publication";
 import { assertStudioMaster } from "./master";
 import specimens from "./type-specimens.json";
@@ -79,25 +80,56 @@ function documentParts(pages:readonly Bytes[]):Buffer[] {
   return chunks;
 }
 
+// Canonical page order, stream lengths, paint commands, xref offsets and
+// trailer are checked synchronously, including on subsequent downloads.
+function samePdf(pdf:Buffer,pages:readonly Bytes[]){
+  if(!pages.length)return false;
+  let offset=0;
+  for(const part of documentParts(pages)){
+    if(!pdf.subarray(offset,offset+part.length).equals(part))return false;
+    offset+=part.length;
+  }
+  return offset===pdf.length;
+}
+
+function readGuide(pdf:Buffer,count:number){
+  const pages:Buffer[]=[];
+  let offset=0;
+  const marker="/Filter /DCTDecode /Length ";
+  for(let i=0;i<count;i++){
+    // Follow declared lengths, never look for PDF delimiters in JPEG data.
+    const pos=pdf.indexOf(marker,offset);
+    check(pos>=0);
+    const start=pos+marker.length;
+    const match=/^(\d{1,10}) >>\nstream\n/.exec(pdf.toString("latin1",start,start+24));
+    check(match);
+    const begin=start+match[0].length;
+    offset=begin+Number(match[1]);
+    check(offset<=pdf.length&&offset>begin&&pdf.readUInt16BE(begin)===0xffd8&&pdf.readUInt16BE(offset-2)===0xffd9);
+    pages.push(pdf.subarray(begin,offset));
+  }
+  check(samePdf(pdf,pages));
+  return pages;
+}
+
+async function decodeImage(bytes:Bytes,format:"png"|"jpeg",spread=false){
+  const img=raster(bytes);
+  const meta=await img.metadata();
+  check(meta.format===format&&(!meta.pages||meta.pages===1)&&meta.width&&meta.height);
+  if(spread)check(format==="jpeg"&&meta.width===W&&meta.height===H&&meta.channels===3&&meta.space==="srgb");
+  // Reading the header alone cannot detect truncated or corrupt pixel data.
+  const decoded=await img.raw().toBuffer({resolveWithObject:true});
+  check(decoded.info.width===meta.width&&decoded.info.height===meta.height&&
+    decoded.data.length===meta.width*meta.height*(spread?3:decoded.info.channels));
+}
+
 /** Structural verification for our own export format, not human visual approval. */
 export async function checkStudioExport(bytes:Bytes,pages:readonly Bytes[]):Promise<boolean>{
   try{
-    if(!pages.length||!bytes.length)return false;
-    const pdf=buffer(bytes);
-    let offset=0;
-    // Compare the entire saved document, including page order, image lengths,
-    // paint commands, xref offsets, trailer and EOF. A truncated save fails.
-    for(const part of documentParts(pages)){
-      if(!pdf.subarray(offset,offset+part.length).equals(part))return false;
-      offset+=part.length;
-    }
-    if(offset!==pdf.length)return false;
+    if(!samePdf(buffer(bytes),pages))return false;
     for(const jpeg of pages){
       if(jpeg[0]!==255||jpeg[1]!==216||jpeg.at(-2)!==255||jpeg.at(-1)!==217)return false;
-      const img=raster(jpeg);
-      const meta=await img.metadata();
-      if(meta.format!=="jpeg"||meta.width!==W||meta.height!==H||meta.channels!==3||meta.space!=="srgb")return false;
-      if((await img.raw().toBuffer()).length!==W*H*3)return false;
+      await decodeImage(jpeg,"jpeg",true);
     }
     return true;
   }catch{return false;}
@@ -111,50 +143,22 @@ function light(hex:string){
   return v[0]*.2126+v[1]*.7152+v[2]*.0722;
 }
 
-// Only accept the stored-entry ZIP32 format emitted by caseZip. Cross-check
-// entry names and offsets against the central directory and the approved files.
-// The worker also checks the complete archive digest before entering this parser.
-// Read zero-copy slices from the stored, uncompressed export. Both initial
-// verification and downloads of old kits check the actual JSON and SVGs.
-function readStudioKit(kit:Bytes,svg:string,mark?:string){
-  try{
-    const zip=buffer(kit),tail=zip.length-22;
-    if(tail<0||zip.readUInt32LE(tail)!==0x06054b50)return false;
-    const count=zip.readUInt16LE(tail+10),start=zip.readUInt32LE(tail+16);
-    if(start+zip.readUInt32LE(tail+12)!==tail)return false;
-    const files=new Map<string,Buffer>();
-    let pos=0,central=start;
-    for(let n=0;n<count;n++){
-      if(zip.readUInt32LE(pos)!==0x04034b50||zip.readUInt16LE(pos+8)!==0||
-        zip.readUInt32LE(central)!==0x02014b50||zip.readUInt32LE(central+42)!==pos||
-        !zip.subarray(pos+4,pos+28).equals(zip.subarray(central+6,central+30)))return false;
-      const length=zip.readUInt16LE(pos+26),offset=pos+30+length,end=offset+zip.readUInt32LE(pos+18);
-      const name=zip.toString("utf8",pos+30,offset);
-      if(!name||files.has(name)||end<=offset||end>start||
-        zip.toString("utf8",central+46,central+46+length)!==name)return false;
-      files.set(name,zip.subarray(offset,end));
-      pos=end;central+=46+length;
-    }
-    if(pos!==start||central!==tail||files.get("Identity/Logo.svg")?.toString()!==svg||
-      files.get("Identity/Mark.svg")?.toString()!==mark)return false;
-    const manifest=JSON.parse(files.get("Identity/Identity.json")!.toString());
-    const valid=!privateStudioCopy(manifest)&&Array.isArray(manifest.applications)&&manifest.applications.length===3&&
-      manifest.applications.every((a:{inUse:string;layoutSketch:string},i:number)=>{
-        const path="Applications/"+number(i+1);
-        return [path+".png",path+".jpg"].includes(a.inUse)&&files.has(a.inUse)&&
-          a.layoutSketch===path+" Layout sketch.jpg"&&files.has(a.layoutSketch);
-      });
-    return valid?files:false;
-  }catch{return false;}
+export function readStudioKit(kit:Bytes,svg:string,mark?:string){
+  const archive=readKitArchive(kit,svg,mark,passages);
+  check(samePdf(archive.pdf,archive.pages));
+  return {...archive,guidePages:readGuide(archive.guide,archive.guideCount)};
 }
+
 export function safeStudioKit(kit:Bytes,svg:string,mark?:string):boolean{
-  return !!readStudioKit(kit,svg,mark);
+  try{return !!readStudioKit(kit,svg,mark);}catch{return false;}
 }
 export function checkStudioKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark?:string):boolean{
-  const files=readStudioKit(kit,svg,mark);
-  return !!files&&!!files.get("Case study.pdf")?.equals(buffer(pdf))&&
-    !!files.get("Brand guide.pdf")?.equals(buffer(guide));
+  try{
+    const archive=readStudioKit(kit,svg,mark);
+    return archive.pdf.equals(buffer(pdf))&&archive.guide.equals(buffer(guide));
+  }catch{return false;}
 }
+
 const on=(c:string)=>light(c)>.179?"#000000":"#ffffff";
 
 // The original mark may be a light-on-dark variant. Pick a readable ground
@@ -321,20 +325,42 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
   await include("Identity/Logo",logo);
   await include("Direction/Moodboard",board.image);
   for(const [i,m] of media.entries())await include("Visuals/"+number(i+1),m.image);
-  const order=colours.map(c=>c.hex).sort((a,b)=>light(a)-light(b));
-  const paper=light(order.at(-1)!)>.7?order.at(-1)!:"#ffffff";
-  const ink=light(order[0])<.13?order[0]:"#161715";
-  const ground=await logoGround(logo,ink,paper);
+  const palette=await studioPalette(logo,colours);
   const views=[];
   for(const [i,a] of applications.entries()){
     const path="Applications/"+number(i+1);
     const inUse=await include(path,a.image);
-    const layoutSketch=await include(path+" Layout sketch",await sketch(a,i,logo,colours,ground));
+    const layoutSketch=await include(path+" Layout sketch",await sketch(a,i,logo,colours,palette.ground));
     views.push({title:a.title,purpose:a.purpose,inUse,layoutSketch});
   }
+  const {pages,guidePages,spreads}=await renderPages(input,palette);
+  const pdf=await checked(pages);
+  const guide=await checked(guidePages);
+  files.push({name:"Case study.pdf",data:pdf},{name:"Brand guide.pdf",data:guide},
+    {name:"Identity/Identity.json",data:JSON.stringify({name,story,core,colours,fonts,...(input.namingCulture?{namingCulture:input.namingCulture}:{}),
+      direction:{title:board.title,story:board.story},
+      applications:views,
+      layoutNote,
+      visuals:media.map(({purpose})=>({purpose}))},null,2)});
+  for(const [i,data] of pages.entries())files.push({name:"Pages/"+number(i+1)+".jpg",data});
+  const kit=new Uint8Array(await caseZip(files).arrayBuffer());
+  return {pdf,guide,kit,pages,spreads};
+}
+
+async function studioPalette(logo:Bytes,colours:StudioExportInput["colours"]){
+  const order=colours.map(c=>c.hex).sort((a,b)=>light(a)-light(b));
+  const paper=light(order.at(-1)!)>.7?order.at(-1)!:"#ffffff";
+  const ink=light(order[0])<.13?order[0]:"#161715";
+  const ground=await logoGround(logo,ink,paper);
+  return {order,paper,ink,ground};
+}
+
+async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awaited<ReturnType<typeof studioPalette>>){
+  const {name,story,core,logo,colours,fonts,board,applications,media}=input;
   const strip=ground===paper?ink:paper;
   const accent=order[Math.floor(order.length/2)];
   const pages:Bytes[]=[],guidePages:Bytes[]=[],spreads:MobileSpread[]=[];
+  const fontProof:{family:string;role:string;embedded:false;specimen:"available"|"unavailable"}[]=[];
   // Record the actual editorial order alongside its rendered pages. Reflow must
   // preserve story breaks, optional artwork and the selected application order.
   const imageKey=(a:Image)=>createHash("sha256").update(a.image).digest("hex");
@@ -415,6 +441,7 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
         await p.text(f.role,76,top+22,435,step-56,36,on(ink));
         await p.text(f.family,548,top+10,1154,Math.floor(step*.43),85,on(ink),true);
         const example=await typeSpecimen(f.family,on(ink));
+        if(guide)fontProof.push({family:f.family,role:f.role,embedded:false,specimen:example?"available":"unavailable"});
         const baseline=top+Math.floor(step*.53);
         if(example)await p.image(example,548,baseline,820,Math.floor(step*.34));
         else await p.text("Specimen unavailable",548,baseline,1154,Math.floor(step*.34),31,on(ink));
@@ -458,15 +485,53 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
     await usage.text(a.purpose,x,846,512,290,29);
   }
   guidePages.push(await usage.jpeg());
-  const pdf=await checked(pages);
-  const guide=await checked(guidePages);
-  files.push({name:"Case study.pdf",data:pdf},{name:"Brand guide.pdf",data:guide},
-    {name:"Identity/Identity.json",data:JSON.stringify({name,story,core,colours,fonts,...(input.namingCulture?{namingCulture:input.namingCulture}:{}),
-      direction:{title:board.title,story:board.story},
-      applications:views,
-      layoutNote:"Each layout sketch is a concept preview for reference. Confirm dimensions with your supplier before printing.",
-      visuals:media.map(({purpose})=>({purpose}))},null,2)});
-  for(const [i,data] of pages.entries())files.push({name:"Pages/"+number(i+1)+".jpg",data});
-  const kit=new Uint8Array(await caseZip(files).arrayBuffer());
-  return {pdf,guide,kit,pages,spreads};
+  return {pages,guidePages,spreads,fontProof};
+}
+
+async function compareLogo(logo:Bytes,svg:string){
+  const {data,info}=await raster(logo).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  const master=raster(Buffer.from(svg));
+  // The job uses a transparent 1400 × 900 canvas. A source-size export is
+  // accepted only if the unscaled approved vector produces those exact pixels.
+  if(info.width===1400&&info.height===900)master.resize(1400,900,{fit:"contain",background:"#ffffff00"});
+  const expected=await master.ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  check(expected.info.width===info.width&&expected.info.height===info.height&&expected.data.equals(data),"studio_logo_mismatch");
+}
+
+/** Verify persisted files locally. No model requests, OCR or provider calls. */
+export async function inspectKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark:string|undefined,
+  pages:readonly Bytes[],fonts:StudioExportInput["fonts"],name:string){
+  const archive=readStudioKit(kit,svg,mark);
+  const {input,guidePages,files}=archive;
+  check(archive.pdf.equals(buffer(pdf))&&archive.guide.equals(buffer(guide))&&archive.pages.length===pages.length&&
+    archive.pages.every((p,i)=>p.equals(buffer(pages[i]))),"studio_pdf_mismatch");
+  check(name===input.name&&fonts.length===input.fonts.length&&fonts.every((f,i)=>
+    f.family===input.fonts[i].family&&f.role===input.fonts[i].role),"studio_identity_mismatch");
+  for(const [path,bytes] of files){
+    if(path.endsWith(".png"))await decodeImage(bytes,"png");
+    if(path.endsWith(".jpg"))await decodeImage(bytes,"jpeg",path.startsWith("Pages/")||path.endsWith(" Layout sketch.jpg"));
+  }
+  for(const page of guidePages)await decodeImage(page,"jpeg",true);
+  await compareLogo(input.logo,svg);
+  if(mark)await raster(Buffer.from(mark)).raw().toBuffer();
+
+  // The PDF order may differ from the three original layout positions.
+  // Match each sketch once against its own application, approved logo and palette.
+  const palette=await studioPalette(input.logo,input.colours);
+  const remaining=new Set([0,1,2]);
+  for(const [i,item] of input.applications.entries()){
+    const stored=files.get("Applications/"+number(i+1)+" Layout sketch.jpg")!;
+    const count=remaining.size;
+    for(const layout of remaining){
+      const sample=await sketch(item,layout,input.logo,input.colours,palette.ground);
+      if(stored.equals(sample)){remaining.delete(layout);break;}
+    }
+    check(remaining.size<count,"studio_layout_mismatch");
+  }
+  // Independently render from the archived inputs. This catches stale artwork,
+  // relabelled specimens and substituted guide pages even with recomputed CRCs.
+  const rendered=await renderPages(input,palette);
+  check(archive.pages.every((page,i)=>page.equals(rendered.pages[i]))&&
+    guidePages.every((page,i)=>page.equals(rendered.guidePages[i])),"studio_render_mismatch");
+  return {files,guidePages,fontProof:rendered.fontProof};
 }

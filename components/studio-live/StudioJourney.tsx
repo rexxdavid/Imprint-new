@@ -19,7 +19,11 @@ async function status(token?:string,signal?:AbortSignal,current?:Screen,event?:C
   if(event)h.set("Content-Type","application/json");
   const response=await fetch(endpoint+(campaign?"?campaign="+encodeURIComponent(campaign):""),{signal,method:event?"POST":"GET",headers:h,cache:"no-store",redirect:"error",
     credentials:"same-origin",body:event?JSON.stringify({revision:current?.revision,version:current?.version,event}):undefined});
-  if(!response.ok)throw Error("unavailable");
+  if(!response.ok){
+    if(response.status===409&&!event&& !campaign&&(await response.json().catch(()=>null))?.error==="studio_setup_pending")
+      throw Error("setup_pending");
+    throw Error("unavailable");
+  }
   const screen=await response.json() as ApprovedScreen;
   if(screen.campaign!==campaign)throw Error("wrong_edition");
   if(screen.stage==="revealed"&&(!screen.delivery?.pages.length||!screen.selected||
@@ -32,8 +36,8 @@ async function asset(key:string,token?:string,signal?:AbortSignal,campaign?:stri
   if(!response.ok)throw Error("missing_asset");
   return URL.createObjectURL(await response.blob());
 }
-type LinkProps=Entry & {token?:string;className?:string;pending?:string;unavailable?:(refresh:()=>void)=>ReactNode};
-export function StudioEntry({token,name,proof,surface,identityRevision,className,pending,unavailable}:LinkProps){
+type LinkProps=Entry & {autoOpen?:boolean;token?:string;className?:string;pending?:string;unavailable?:(refresh:()=>void)=>ReactNode};
+export function StudioEntry({token,name,proof,surface,identityRevision,className,pending,unavailable,autoOpen}:LinkProps){
   const [attempt,setAttempt]=useState(0),[loaded,setLoaded]=useState(false);
   const expected={name,proof,surface,identityRevision};
   const [available,setAvailable]=useState<ApprovedScreen>();
@@ -43,11 +47,22 @@ export function StudioEntry({token,name,proof,surface,identityRevision,className
   useEffect(()=>{
     const ctl=new AbortController();
     setEdition("");setAvailable(undefined);setLoaded(false);setOpen(false);setChecking(false);setIssue(false);
-    void status(token,ctl.signal).then(s=>{
-      if(!ctl.signal.aborted&&matchesEntry(s,expected))setAvailable(s);
+    void status(token,ctl.signal).catch(async error=>{
+      if(ctl.signal.aborted||error.message!=="setup_pending"||identityRevision===undefined)throw error;
+      const h=headers(token);
+      h.set("Content-Type","application/json");
+      const result=await fetch(endpoint,{method:"POST",headers:h,signal:ctl.signal,cache:"no-store",
+        credentials:"same-origin",redirect:"error",body:JSON.stringify({action:"setup",identityRevision})});
+      if(!result.ok)throw Error("setup_pending");
+      return await result.json() as ApprovedScreen;
+    }).then(s=>{
+      if(!ctl.signal.aborted&&matchesEntry(s,expected)){
+        setAvailable(s);
+        if(autoOpen&&s.stage==="ready")setOpen(true);
+      }
     }).catch(()=>{/* Keep the review available. */}).finally(()=>{if(!ctl.signal.aborted)setLoaded(true);});
     return ()=>{ctl.abort();request.current?.abort();request.current=null;};
-  },[token,name,proof,surface,identityRevision,attempt]);
+  },[token,name,proof,surface,identityRevision,attempt,autoOpen]);
   if(!available||!matchesEntry(available,expected)){
     const refresh=()=>setAttempt(a=>a+1);
     if(loaded&&unavailable)return <>{unavailable(refresh)}</>;
@@ -366,6 +381,9 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     setDialog(null);
   }
   const select=()=>void act({type:"select",boardId:board.id},"brand-applications");
+  const balance=s.remainingCalls===undefined?null:
+    <p role="status">{s.topUp?`Your reviewer added ${s.topUp}. `:null}{s.remainingCalls} generation {s.remainingCalls===1?"call":"calls"} remaining.</p>;
+  const topUp=s.topUp?balance:null;
   let content:ReactNode,nav:ReactNode,foot:ReactNode;
   if(error){
     content=<section className="middle"><h1>Let’s pick this back up.</h1><p role="alert">{error}</p></section>;
@@ -375,17 +393,23 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       <StudioOpening stage={motion} brandName={s.name} colours={s.colours} logoUrl={logo}
         onComplete={()=>setMotion(null)}/>;
   }else if(!busy&&(s.stage==="paused"||s.stage==="failed"||s.stage==="ready"&&s.exhausted)){
-    if(s.pendingReceipt){
+    if(s.deliveryReview){
+      content=<section className="middle"><h1>{s.deliveryReview==="blocked"?"Your files need a correction.":"Your files are ready for review."}</h1>
+        <p>Your approved work is saved. Your reviewer will check the complete kit before you can download it.</p></section>;
+      foot=<>{prev("Identity",back)}{next("Check review status",()=>void act())}</>;
+    }else if(s.pendingReceipt){
       content=<section className="middle"><h1>We’re checking the last request.</h1><p>The receipt is still pending. Your work is saved and we won’t repeat the request. Please contact your reviewer if this continues.</p></section>;
       foot=<>{prev("Identity",back)}{next("Check saved version",()=>void act())}</>;
     }else if(s.repairOnly){
       content=<section className="middle"><h1>Rebuild your files.</h1><p>We’ll use the approved artwork you already have. No new generation is needed.</p></section>;
       foot=<>{prev("Identity",back)}{next("Rebuild approved files",()=>void act({type:"retry"}))}</>;
     }else if(s.exhausted){
-      content=<section className="middle"><h1>Your work is saved.</h1><p>The generation allowance has been used. Contact your reviewer to continue.</p></section>;
+      content=<section className="middle"><h1>Your work is saved.</h1><p>Ask your reviewer for a top-up on this project, then check the saved version.</p>{balance}</section>;
       foot=<>{prev("Identity",back)}{next("Check saved version",()=>void act())}</>;
     }else{
-    content=<section className="middle"><h1>We paused here.</h1><p>Your approved work is saved. Retrying can use more of the project’s generation allowance.</p></section>;
+    content=<section className="middle"><h1>We paused here.</h1>
+      <p>{s.restored?"The last request produced no usable result. We restored one call and kept your approved work.":"Your approved work is saved."} Retrying can use more of the project’s generation allowance.</p>
+      {balance}</section>;
     foot=<>{prev("Identity",back)}{next("Retry this step",()=>void act({type:"retry"}))}</>;
     }
   }else if(research&&beat<3&&!busy){
@@ -425,7 +449,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       </div>
       <div className="words"><small><bdi>{s.name}</bdi> · Core elements</small>
         <h1>What makes it yours?</h1>
-        <p>We’ll look at your story and your identity, then show you what will make <bdi>{s.name}</bdi> recognisable, even without the logo.</p>
+        <p>We’ll look at your story and your identity, then show you what will make <bdi>{s.name}</bdi> recognisable, even without the logo.</p>{topUp}
       </div>
     </section>;
     foot=<>{prev("Identity",back)}{next("Develop core elements",()=>void act({type:"start"}),!!s.exhausted)}</>;
@@ -443,7 +467,8 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   else if(page==="board"&&board){
     nav=<Tabs labels={s.boards.map((b,i)=>num(i)+"  "+b.title)} index={tab} choose={setTab}/>;
     content=<section className="choice" key={tab}>{art(board.image,board.title,"composition")}
-      <div className="explain"><h1>{board.title}</h1><p>{board.copy}{board.feeling&&<> {board.feeling}</>}</p>{s.exhausted&&<p role="status">Your allowance is used up. Contact your reviewer before choosing another board.</p>}</div></section>;
+      <div className="explain"><h1>{board.title}</h1><p>{board.copy}{board.feeling&&<> {board.feeling}</>}</p>{topUp}{s.exhausted&&<p role="status">0 calls left. Ask your reviewer for a top-up before choosing another board.
+        {" "}<button className="under" onClick={()=>void act()}>Check balance</button></p>}</div></section>;
     foot=<><button className="under" onClick={()=>setDialog("element")}>Core element</button>
       {next(board.id===s.selected?"Continue":"Use this moodboard",()=>board.id===s.selected?setPage("set"):
         selected?setDialog("replace"):select(),!images[board.image]||!!((pending.length||s.exhausted)&&board.id!==s.selected))}</>;
@@ -455,7 +480,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     const noteBadge=(a:Picture)=>!files&&drafts[a.image]?.trim()&&<small className="pending">{s.notes?.[a.image]===drafts[a.image]?"Change noted":"Unsaved note"}</small>;
     nav=<Tabs labels={["All three",...s.applications.map(a=>a.title)]} index={all?0:focus+1} choose={chooseItem}/>;
     content=all?<section className="group"><div className="groupHead"><h1>Three designs for {s.name}.</h1>{modes}</div>
-      {s.exhausted&&!files&&<p role="status">You can save notes. Contact your reviewer for more generation allowance before continuing.</p>}
+      {topUp}{s.exhausted&&!files&&<p role="status">0 calls left. You can save notes. Ask your reviewer for a top-up to continue.</p>}
       <div className="cards">{s.applications.map((a,i)=><button className="card" key={a.id} onClick={()=>chooseItem(i+1)}>
         <div className="proof">{layout?sketch(a,i):pic(a.image,a.title)}</div><div className="cardtitle"><h2>{a.title}</h2><Arrow/></div>
         <p>{a.copy}</p>{noteBadge(a)}</button>)}</div></section>:

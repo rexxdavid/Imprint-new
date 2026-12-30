@@ -1,3 +1,4 @@
+import {namingPlan} from "./plan";
 import {priceCharacters} from "../naming-terms";
 import {unsafePublicContact} from "../ava-privacy";
 // Optional server-only alternative for explicitly consented public research.
@@ -18,7 +19,7 @@ export type RouterSearchOptions = {
   send?:typeof fetch;
 };
 
-const allowanceUSD=0.03, tokenCap=420, maxHits=4;
+const allowanceUSD=namingPlan.searchCents/100, tokenCap=420, maxHits=4;
 const endpoint="https://openrouter.ai/api/v1/chat/completions";
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
 const none=(status:"failed"|"unavailable")=>({status,results:[]});
@@ -99,7 +100,7 @@ export function routerSearch(options:RouterSearchOptions):Search {
         body:JSON.stringify({
           model:AVA_MODEL,max_tokens:tokenCap,max_tool_calls:1,
           provider:{...openRouterProviderPolicy(),data_collection:"deny",only:["OpenAI"],allow_fallbacks:false,
-            max_price:{prompt:2,completion:10,request:0}},
+            max_price:namingPlan.modelRates},
           tools:[{type:"openrouter:web_search",parameters:{engine:"exa",mode:"fast",max_uses:1,
             max_results:maxHits,max_total_results:maxHits,max_characters:400}}],
           messages:[

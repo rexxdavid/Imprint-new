@@ -17,6 +17,8 @@ export type NamingFillProposal = { title:string; proposal:string; fields:string[
 export type NamingView = {
   unanswered?:("price"|"channels"|"launch")[];
   direction?:string;
+  draftScope?:string;
+  providers?:ReturnType<typeof import("./naming-engine/providers").namingProviders>;
   searchProvider?:"Firecrawl"|"OpenRouter and Exa";
   spellingOptions?:{value:string;index:number}[];
   costs?:NamingCost[];
@@ -27,7 +29,7 @@ export type NamingView = {
 };
 export type NamingAction =
   | {action:"restore";index:number}
-  | {action:"start";protectedSpellings?:string[];approval:true;scope:NamingScope;intent?:"more"|"refine";preferences?:NamingPreferences;mode:NamingMode; language:string; include:number[]; consent:true}
+  | {action:"start";grant?:string;protectedSpellings?:string[];approval:true;scope:NamingScope;intent?:"more"|"refine";preferences?:NamingPreferences;mode:NamingMode; language:string; include:number[]; consent:true}
   | {action:"cancel"}
   | {action:"review";reasons?:Record<string,string>;rejected?:number[];mode:NamingMode;saved:number[];ratings:Record<string,number>}
   | {action:"confirm";mode:NamingMode;index:number}

@@ -1,3 +1,4 @@
+import {foundationDossier,type Dossier} from "./brief-research";
 // Only server-side, reviewed projections cross the session boundary.
 // The complete Ava transcript stays in its own record.
 import type {AvaMemory} from "./ava-supervisor";
@@ -55,10 +56,21 @@ export async function saveFoundation(sql:BriefSql,id:string,m:AvaMemory,epoch:nu
       return prior;
     }
   }
+  // Only retain the original supporting excerpt for approved facts.
+  // Private, withheld, superseded and rejected values stay out of the handover.
+  const provenance=facts.refs.map((ref,i)=>{
+    const current=m.coverage.find(row=>row.field===ref.field);
+    const note=ref.note!==undefined?m.topUp?.[ref.note-1]:undefined;
+    const turn=m.turns.find(row=>row.id===ref.turn);
+    const value=facts.evidence[i].split(" · ").slice(2).join(" · ");
+    const original=note?.answer??turn?.extractions?.find(x=>x.field===ref.field)?.quote??
+      current?.evidence.find(x=>x.turn===ref.turn)?.quote??value;
+    return {...ref,original,value,status:note?(note.reviewed?"reviewed":"note"):current?.status??"unknown"};
+  });
   // Updating a foundation invalidates downstream references. Never mutate
   // the corresponding approved files or reuse an old consent decision.
   return commitBrief(sql,{version:1,sessionId:id,epoch,interview,revision:prior?.revision??0,
-    foundation:facts,naming:decision(m,null,inputs,epoch,interview)});
+    foundation:facts,provenance,...(m.range?{range:m.range}:{}),naming:decision(m,null,inputs,epoch,interview)});
 }
 export async function saveDirection(sql:BriefSql,id:string,study:Study){
   const b=await readSharedBrief(sql,id,true);
@@ -70,7 +82,8 @@ export async function saveDirection(sql:BriefSql,id:string,study:Study){
     sameBrief(digestOf(b.direction)===digestOf(direction));
     return b;
   }
-  return commitBrief(sql,{...b,direction});
+  const dossier=foundationDossier(study);
+  return commitBrief(sql,{...b,direction,...(dossier?{research:[dossier]}:{})});
 }
 export async function saveName(sql:BriefSql,id:string,m:AvaMemory,epoch:number,interview:number,s:Names|null){
   const b=await readSharedBrief(sql,id,true)??await saveFoundation(sql,id,m,epoch,interview);
@@ -85,4 +98,11 @@ export function selectedBrief(b:SharedBrief,id:string,m:AvaMemory,epoch:number,i
   const inputs=sharedInputs(b,m,epoch,interview);
   sameBrief(b.sessionId===id&&b.naming&&digestOf(b.naming)===digestOf(decision(m,s,inputs,epoch,interview)));
   return b.naming;
+}
+
+export async function saveNamingResearch(sql:BriefSql,id:string,epoch:number,interview:number,dossier:Dossier){
+  const b=await readSharedBrief(sql,id,true);
+  sameBrief(b && b.epoch===epoch && b.interview===interview && !b.identity && dossier.stage==="naming");
+  const research=[...(b.research??[]).filter(d=>d.stage!=="naming"),dossier];
+  return commitBrief(sql,{...b,research});
 }

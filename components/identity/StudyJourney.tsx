@@ -171,7 +171,7 @@ function StudyReview({studioToken,project,openSaved,record,choice,saving,failure
   const advance=receipt&&record.clientStudy&&(
     <StudioEntry key={proof.digest} proof={proof.digest} name={brief.name} token={studioToken} className={ui.next}
             surface={mark ? undefined : surfaceKey({master:proof.masterDigest,display:type.display,body:type.body,colours:palette.roles})}
-            pending="Your selection is saved in this browser."
+            pending="Your selection is saved to your project."
             unavailable={refresh=><StudySubmission keepMark={project.scope?.keepMark} token={studioToken??""} sourceRevision={project.sourceRevision}
               record={record} choice={choice} proof={proof.digest} openSaved={openSaved} refresh={refresh}/>}/>
   );
@@ -209,7 +209,7 @@ function StudyReview({studioToken,project,openSaved,record,choice,saving,failure
         </div>
         <button type="button" onClick={toLogoColour} disabled={saving||!!failure}>Change finish <NextArrow/></button>
         <div className={spread.note} role="status" aria-atomic="true">
-          {failure||(saving?"Saving…":approved?"Your identity choices are saved.":"Approval saves your choices in this browser. You can then send them for review.")}
+          {failure||(saving?"Saving…":approved?"Your identity choices are saved.":"Approval saves your choices to your project. You can then send them for review.")}
         </div>
       </>}
     </div>

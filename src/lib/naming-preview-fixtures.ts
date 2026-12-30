@@ -49,8 +49,8 @@ function ready(industry:Industry) {
         domains:[{domain:industry+".com",status:"unknown" as const,checkedAt,url:null}],
         queries:[query("name-brand",[source("Mention",4)])]}};
   });
-  return {status:"ready" as const,collections:[group(0),group(1),group(2),group(3)],
-    stats:{calls:6,paid:0,screened:20,domains:80,searches:84,cached:0}};
+  return {status:"ready" as const,collections:[group(0),group(1)],
+    stats:{calls:4,paid:0,screened:10,domains:40,searches:44,cached:0}};
 }
 
 export function previewRound(industry:Industry):NamingRound {

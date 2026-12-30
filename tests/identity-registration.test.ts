@@ -13,7 +13,7 @@ import {approvedProject} from "../src/lib/studio-live/project";
 import {assertStudioMaster} from "../src/lib/studio-live/master";
 import {compactProofSummary,evaluateRenderProofs,renderProofsPass} from "../src/lib/identity-engine/render-proofs";
 import {sha256Hex} from "../src/lib/identity-engine/digest";
-import {readReview,reviewSelection,reviewStatus,writeReview} from "../src/lib/identity-engine/review-submission";
+import {readReview,reviewDecision,reviewSelection,reviewStatus,writeReview} from "../src/lib/identity-engine/review-submission";
 import {freshIdentityState,createIdentityStore,type IdentityDb} from "../src/lib/identity-engine/store";
 import {gate4TechnicalWithoutApprovals} from "../src/lib/identity-engine/supervisor-gate4";
 import type {LogoProject} from "../src/lib/identity-engine/logo-contract";
@@ -77,6 +77,23 @@ test("AP09 both changed logo references and changed asset membership invalidate 
   assert.equal(recordCustomerApproval(complete,{...vote,kind:"logo_direction",ref:"v1"}).customer.length,2);
 });
 
+test("Track C binds human sign-off to a revised proof and preserves founder approval",async()=>{
+  const db=memoryStore();
+  await writeReview(db,project,body);
+  await reviewDecision(db,project,{...decision,action:"changes",feedback:"Please simplify this shape."},false);
+  await assert.rejects(registerSubmission(db,project,decision,env),/new_proof_required/);
+  const revised={...body,revision:1,proof:"d".repeat(64),logo:shape("M2 2L12 2L12 12L2 12Z")};
+  await writeReview(db,project,revised);
+  assert.equal((await reviewStatus(db,project.sessionId)).status,"queued");
+  await assert.rejects(registerSubmission(db,project,decision,env),/review_changed/);
+  const approved=await registerSubmission(db,project,{...decision,proof:revised.proof,reviewRevision:2},env);
+  assert.equal(approved.registration?.reviewRevision,2);
+  assert.equal(approved.reconstruction?.human_inspection?.approved,true);
+  assert.equal((await reviewStatus(db,project.sessionId)).status,"approved");
+  assert.equal(approved.approvals?.customer.length??0,0);
+  assert.equal(evaluateStudioHandoffReadiness(approved).ok,false);
+});
+
 test("AP10 fresh submission persists exact masters, opens customer review and requires two separate votes",async()=>{
   const db=memoryStore(),store=createIdentityStore(project.sessionId,db);
   const mark=shape("M2 2L12 2L12 12L2 12Z");
@@ -85,6 +102,7 @@ test("AP10 fresh submission persists exact masters, opens customer review and re
   await assert.rejects(registerSubmission(db,project,{...decision,reviewRevision:2},env),/review_changed/);
   assert.equal((await store.readState()).revision,0);
   await registerSubmission(db,project,decision,env);
+  assert.equal((await reviewStatus(db,project.sessionId)).status,"approved");
   const registered=await store.readState();
   assert.equal(registered.registration?.reviewRevision,1);
   assert.equal(registered.registration?.by,decision.actor);

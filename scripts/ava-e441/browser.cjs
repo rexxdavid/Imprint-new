@@ -1807,17 +1807,17 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await page.reload({waitUntil:'domcontentloaded'});
     await ui('topup-saved').waitFor();
     const annotated=await snapshot();
-    check('One typed answer survives refresh without reopening the interview or repeating the form',
-      annotated.topUpSaved && !annotated.topUp.length && !await ui('topup').count() &&
+    check('One typed answer survives refresh and missing fields stay editable without reopening the interview',
+      annotated.topUpSaved && annotated.topUp.length>0 && await ui('topup').count()===1 &&
       annotated.memory.done && !await ui('question').count() && !await ui('mic').count() &&
       (await ui('topup-notes').textContent()).includes(additional) &&
       (await ui('transcript').textContent()).includes(established.answer));
-    assert.deepEqual(annotated.memory.topUp,[{field:'need',question:established.extraQuestion,answer:additional}]);
+    assert.deepEqual(annotated.memory.topUp,[{field:'need',question:established.extraQuestion,answer:additional,reviewed:true}]);
     for (const key of ['turns','dna','coverage','usage']) assert.deepEqual(annotated.memory[key],final.memory[key]);
     assert.deepEqual(annotated.receipts,final.receipts);
     const repeat=await page.request.post(api,{headers,data:{...submittedNote,revision:annotated.revision},maxRedirects:0});
     check('A saved note cannot be submitted twice or cause a new inference',
-      repeat.status()===409 && (await repeat.json()).error==='review_unavailable' &&
+      repeat.status()===400 && (await repeat.json()).error==='invalid_topup' &&
       (await snapshot()).revision===annotated.revision && markers()===beforeNotes);
     const [annotatedFile]=await Promise.all([page.waitForEvent('download'),click('download-transcript')]);
     const annotatedText=readFileSync(await annotatedFile.path(),'utf8');

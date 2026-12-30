@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import "./specimen-fonts";
-import type { ReviewSelection } from "../../src/lib/identity-engine/review-submission";
+import AdminDeliveryReview from "./AdminDeliveryReview";
+import AdminStudioAllowance from "./AdminStudioAllowance";
+import type { ReviewSelection, ReviewReceipt } from "../../src/lib/identity-engine/review-submission";
 import type { ProductionReview } from "../../src/lib/identity-engine/production-recovery";
 import type { AdminInspectionView } from "../../src/lib/identity-engine/identity-view";
 import s from "./admin-identity.module.css";
@@ -30,11 +32,25 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
   sessionId:string;revision:number;onRegistered:(next:AdminInspectionView)=>void
 }){
   const [reviewRevision,setReviewRevision]=useState(0);
+  const [receipt,setReceipt]=useState<ReviewReceipt>();
   const [registered,setRegistered]=useState(false);
   const [recovery,setRecovery]=useState<ProductionReview>();
   const [repairAccepted,setRepairAccepted]=useState(false);
   const [pending,setPending]=useState(false);
   const [problem,setProblem]=useState("");
+  async function requestChanges(form:HTMLFormElement){
+    if(!draft||pending)return;
+    const fields=new FormData(form);
+    setPending(true);setProblem("");
+    try{
+      await adminPost(sessionId,"submission",{action:"changes",revision,reviewRevision,proof:draft.proof,
+        actor:fields.get("actor"),feedback:fields.get("feedback")});
+      setAttempt(a=>a+1);
+    }catch(error){
+      setProblem(error instanceof Error&&error.message==="invalid_feedback"?
+        "Use a short instruction without private details or links.":"Check for a newer version before requesting changes again.");
+    }finally{setPending(false);}
+  }
   async function register(form:HTMLFormElement){
     if(!draft||pending||fonts!=="ready"||recovery?.status==="blocked"||
       (recovery?.status==="adjusted"&&!repairAccepted))return;
@@ -88,7 +104,7 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
       if(!response.ok)throw Error(String(response.status));
       const result=await response.json();
       if(!ctl.signal.aborted){
-        setDraft(result.draft);setRecovery(result.recovery);setRegistered(!!result.registered);setReviewRevision(result.revision);
+        setDraft(result.draft);setReceipt(result.receipt);setRecovery(result.recovery);setRegistered(!!result.registered);setReviewRevision(result.revision);
       }
     }).catch(error=>{
       if(!ctl.signal.aborted)setIssue(error.message==="409"?"The brief has changed since submission.":"Couldn’t open the client’s submission.");
@@ -100,7 +116,9 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
   if(!draft)return null;
   return <div className={s.section} data-testid="admin-client-study">
     <h3>{draft.name} · Client selection for review</h3>
-    <p className={s.note}>This draft is awaiting production review. The approved identity is unchanged.</p>
+    <p className={s.note}>Track C · Version {reviewRevision}{receipt?.submittedAt&&" · Submitted "+new Date(receipt.submittedAt).toLocaleString()}</p>
+    {receipt?.followUpAt&&<p>Update requested {new Date(receipt.followUpAt).toLocaleString()}</p>}
+    {receipt?.status==="changes_requested"&&<p role="status">Waiting for a revised proof. Feedback sent to the founder · {receipt.feedback}</p>}
     <div style={{display:"flex",gap:20,padding:24,justifyContent:"center",backgroundColor:draft.paper}}>
       {[draft.logo,draft.mark].map((svg,i)=>svg&&<img key={i} alt={i?"Selected mark":"Selected logo"}
         style={{height:145,maxWidth:i?"24%":"68%",objectFit:"contain"}} src={"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg)}/>)}
@@ -140,7 +158,13 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
     <div style={{display:"flex",height:32}}>{draft.colours.map(c=><div key={c.role} style={{flex:c.proportion,backgroundColor:c.hex}}/>)}</div>
     <p>{draft.colours.map(c=>c.name+" "+c.hex+" ("+c.proportion+"%)").join(" · ")}</p>
     <button type="button" disabled={pending} onClick={()=>setAttempt(a=>a+1)}>Check for changes</button>
-    {recovery?.status!=="blocked"&&<form key={reviewRevision} className={s.form} onSubmit={event=>{event.preventDefault();void register(event.currentTarget);}}>
+    {receipt?.status!=="changes_requested"&&<form className={s.form} onSubmit={event=>{event.preventDefault();void requestChanges(event.currentTarget);}}>
+      <h4>Request changes to version {reviewRevision}</h4>
+      <label>Reviewer name<input name="actor" maxLength={100} required/></label>
+      <label>What should the founder change?<input name="feedback" maxLength={400} required/></label>
+      <button type="submit" disabled={pending}>Send feedback and require a new proof</button>
+    </form>}
+    {receipt?.status!=="changes_requested"&&recovery?.status!=="blocked"&&<form key={reviewRevision} className={s.form} onSubmit={event=>{event.preventDefault();void register(event.currentTarget);}}>
       <h4>Production review · Submission {reviewRevision}</h4>
       <label>Reviewer name<input name="actor" maxLength={100} required/></label>
       <label>Transcribe the logo exactly, including capitals and accents<input name="lettering" autoCapitalize="off" spellCheck={false} maxLength={200} required/></label>
@@ -151,9 +175,9 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
         onChange={e=>setRepairAccepted(e.currentTarget.checked)}/> I compared both proofs and accept this exact adjustment for customer review.</label>}
       <label><input type="checkbox" name="inspected" required/> I inspected the logo{draft.mark?" and standalone mark":""}, spelling, small sizes and colours. The design is ready for customer review.</label>
       <p className={s.note}>Registration fixes this study as the production master. The customer must still approve the logo and then the identity.</p>
-      <button type="submit" data-testid="admin-register-study" disabled={pending||fonts!=="ready"||(recovery?.status==="adjusted"&&!repairAccepted)}>{pending?"Checking production files…":"Register for customer review"}</button>
-      {problem&&<p role="alert" className={s.error}>{problem}</p>}
+      <button type="submit" data-testid="admin-register-study" disabled={pending||fonts!=="ready"||(recovery?.status==="adjusted"&&!repairAccepted)}>{pending?"Checking production files…":"Sign off Track C for this version"}</button>
     </form>}
+    {problem&&<p role="alert" className={s.error}>{problem}</p>}
   </div>;
 }
 
@@ -213,7 +237,9 @@ export default function AdminIdentityInspection({ sessionId }: { sessionId: stri
       {open ? "Hide identity inspection" : "View identity inspection →"}
     </button>
     {open && <>
+      <AdminStudioAllowance key={sessionId+":"+view.revision} sessionId={sessionId}/>
       <SubmittedIdentity key={sessionId} sessionId={sessionId} revision={view.revision} onRegistered={setView}/>
+      <AdminDeliveryReview key={"delivery-"+sessionId} sessionId={sessionId}/>
       <div className={s.section} data-testid="admin-identity-gates">
         <h3>Supervisor Gates 1–4</h3>
         {view.gates.map((gate) => (

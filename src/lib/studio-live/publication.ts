@@ -24,11 +24,29 @@ export function privateStudioBrief(value:string) {
   return privateStudioCopy(fields);
 }
 
+// Generated captions and OCR results are customer copy. Never run this
+// classifier on creative instructions, internal notes or research queries.
+export function deliveryCopyIssue(value:unknown):string|undefined {
+  if(typeof value==="string"){
+    if(privateStudioText(value))return "private copy";
+    const text=value.normalize("NFKC").replace(/[\p{Cf}\p{Cc}]/gu," ").replace(/\s+/gu," ");
+    if(/\b(?:system prompt|negative prompt|prompt instructions?|api[_ -]?key|bearer\s+[\w.-]+|sk-(?:or|proj)-|(?:generate|render|create) (?:a |an |the )?(?:photorealistic |realistic )?(?:image|mockup|scene|illustration) of|(?:use|edit|match) (?:the |this )?(?:attached|provided|reference|supplied|last) (?:reference )?(?:image|logo|artwork)|no (?:other|additional|extra) text|leave (?:the )?.{0,25}blank for (?:the )?logo)\b/i.test(text))return "production instructions";
+    if(/\b(?:(?:phone|smartphone|mobile|device|screen|tablet|laptop|iphone) (?:screen|frame|bezel|prop|mock[ -]?up)|(?:inside|on) (?:an? |the )?(?:smartphone|iphone|mobile device)|mock[ -]?up of (?:an? )?(?:phone|device))\b/i.test(text))return "device frame";
+    if(/\b(?:specimen unavailable|font (?:missing|unavailable))\b/i.test(text))return "missing type specimen";
+  }
+  if(value&&typeof value==="object"&&!ArrayBuffer.isView(value)){
+    for(const child of Object.values(value)){
+      const issue=deliveryCopyIssue(child);
+      if(issue)return issue;
+    }
+  }
+}
+
 // Legacy runs can have no reviewedStory and no mobile spreads. Inspect every
 // retained source independently, including the final PDF's own story.
 export function unsafeStudioEdition(p:Project,data:RunData) {
   const {state,edition,files}=data;
-  return privateStudioBrief(p.story)||privateStudioBrief(p.identity)||privateStudioCopy([
+  return privateStudioBrief(p.story)||privateStudioBrief(p.identity)||!!deliveryCopyIssue([
     p.name,p.core,p.coreOptions,data.developedCore,p.namingCulture,p.fonts,p.colours,p.storyDraft,data.reviewedStory,edition?.story,state?.pdf?.story,
     state?.boards.map(b=>[b.title,b.story,b.opening,b.feeling]),
     state?.applications?.map(a=>[a.title,a.purpose]),

@@ -4,7 +4,8 @@ import {storyIssue} from "./story";
 import {advanceStudio, openStudio, type Asset} from "./studio-flow";
 import {createHash} from "node:crypto";
 import {approvedStory, createStudioDirector, type DirectorIO, type DirectorConfig} from "./studio-director";
-import {buildStudioExport, checkStudioExport,checkStudioKit} from "./studio-export";
+import {inspectDelivery} from "./inspect-delivery";
+import {buildStudioExport} from "./studio-export";
 import {coreForRun} from "./project";
 import type {Project, RunData} from "./project";
 
@@ -26,7 +27,7 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
   // persisted bytes on retries, never an image from an unselected draft.
   const mark=project.mark?(data.mark??await artwork(project.mark)):undefined;
   const director=createStudioDirector(config,io);
-  const brief={lock,logo,name,story,core,identity,...(data.coreLead||data.developedCore?{approvedContext:project.core}:{}),
+  const brief={lock,logo,name,story,core,identity,planning:project.planning,...(data.coreLead||data.developedCore?{approvedContext:project.core}:{}),
     ...(!state&&!data.coreLead&&project.coreOptions?.length?{availableElements:project.coreOptions}:{}),
     ...(data.developedCore?{developedCore:data.developedCore}:{}),publicTopic,references:mark?[mark]:[]};
   if(!state){
@@ -85,32 +86,22 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
       };
       for(const image of out.pages)pages.push(await save("page",image));
       const files={pages,spreads:out.spreads,guide:await save("guide",out.guide),kit:await save("kit",out.kit)};
-      return {...data,media:refs,files,state:step({type:"pdf_created",pdf:{
+      return {...data,deliveryApproval:undefined,deliveryIssues:undefined,media:refs,files,state:step({type:"pdf_created",pdf:{
         lock,boardId:board.id,boardDigest:board.asset.digest,approvalRevision:state.approvalRevision,
         asset:await save("pdf",out.pdf),pages:pages.length,story:storyText}})};
     }
     case "verifying":{
       if(!data.files||!state.pdf)throw Error("missing_export");
-      const pages:Uint8Array[]=[];
-      const read=async(ref:Asset)=>{
-        const bytes=await io.read(ref);
-        if(!bytes?.length||createHash("sha256").update(bytes).digest("hex")!==ref.digest)
-          throw Error("studio_delivery_mismatch");
-        return bytes;
-      };
-      let verified=false;
       try{
-        for(const ref of data.files.pages)pages.push(await read(ref));
-        const pdf=await read(state.pdf.asset);
-        if(await checkStudioExport(pdf,pages)){
-          const guide=await read(data.files.guide);
-          const kit=await read(data.files.kit);
-          verified=checkStudioKit(kit,pdf,guide,svg,project.mark);
-        }
+        const {proof}=await inspectDelivery(project,data,ref=>io.read(ref));
+        // A machine pass alone cannot verify marks, typography, packaging or hero prominence.
+        return {...data,deliveryIssues:proof.issues,state:step({type:"fail",
+          reason:proof.issues.length?"delivery_hold":"delivery_review"})};
       }catch{
-        // A lost or damaged handoff must be rebuilt before announcing completion.
+        // A damaged export can be assembled again from the approved inputs.
+        return {...data,deliveryIssues:["Rebuild the damaged files."],state:step({type:"pdf_checked",
+          pages:0,digest:state.pdf.asset.digest,verified:false})};
       }
-      return {...data,state:step({type:"pdf_checked",pages:pages.length,digest:state.pdf.asset.digest,verified})};
     }
     default:throw Error("stage_has_no_job");
   }

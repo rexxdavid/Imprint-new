@@ -40,7 +40,9 @@ test("a launch note stays optional until selected, retains its source and never 
     assert.deepEqual(saved.turns,before.turns);
     assert.deepEqual(saved.coverage,before.coverage);
     assert.deepEqual(briefReadiness(saved),briefReadiness(before));
-    assert.deepEqual(topUpQuestions(saved),[]);
+    const remaining=topUpQuestions(saved).map(q=>q.field);
+    assert.ok(remaining.includes("offer"));
+    assert.ok(!remaining.some(field=>["launch","price","channels"].includes(field)));
     assert.match(report(saved),/Where it starts  ·  Founder note for review/);
     const n=namingInputs(saved);
     assert.equal(n.suggested.market,"");

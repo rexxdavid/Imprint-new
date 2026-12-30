@@ -1,7 +1,8 @@
-import {assessmentFormat, cultureSource, extractionInstructions, supportedValue, validExtractionShape, type AvaExtraction, type ExtractionIntent} from "./ava-extraction";
+import {refinedBrief} from "./ava-refinement";
+import {originalSpan, assessmentFormat, cultureSource, extractionInstructions, supportedValue, validExtractionShape, type AvaExtraction, type ExtractionIntent} from "./ava-extraction";
 import { privateAvaText } from "./ava-privacy";
-import {launchCorrection,launchExcerpt,reviewLaunch,vagueAnswer} from "./ava-current";
-import {restrictedUse} from "./ava-publication";
+import {reconcileLaunch,launchCorrection,launchExcerpt,reviewLaunch,vagueAnswer} from "./ava-current";
+import {restrictedFields,restrictedUse} from "./ava-publication";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { materialEvidence, type AvaDisposition, type AvaMaterials } from "./ava-materials";
 import { openRouterProviderPolicy } from "./llm";
@@ -47,6 +48,7 @@ export type AvaValidationDiagnostic = {
 // Controlled metadata only. Never retain rejected quotes or raw provider output.
 export type AvaUsage = {
   validation?: AvaValidationDiagnostic;
+  rejectedFields?: AvaValidationDiagnostic[];
   formatIssue?: "invalid_json" | "updates" | "questions" | "strategy" | "array_limit";
   provider: "openrouter"; model: string; latencyMs: number;
   inputTokens: number | null; outputTokens: number | null; costUSD: number | null;
@@ -73,11 +75,12 @@ export type AvaDNA = {
 };
 type AvaSpelling = {turn:number; kind:"brand"|"candidate"|"place"|"language"; heard:string; value?:string};
 export type AvaMemory = {
+  range?:import("./product-range").ProductRange;
   // Saved only on automatic wrap. No elapsed clock or forecast comes
   // from the browser, and this decision never marks a field confirmed.
   pacing?: {reason:"review"|"deadline"; remainingSeconds:number; nextSeconds:number; deferredField:string};
   startingFromScratch?:boolean;
-  topUp?: {field:string;question:string;answer:string}[];
+  topUp?: {field:string;question:string;answer:string;reviewed?:true}[];
   spellings?: AvaSpelling[];
   materials?: AvaMaterials;
   voiceChecks?: AvaVoiceCheck[];
@@ -247,7 +250,7 @@ const materialInstructions = [
 type Update = { field: string; status: Claim; quote: string; intent?:ExtractionIntent; value?:string };
 type Candidate = { field: string; question: string };
 type Direction = { title: string; proposal: string; fields: string[] };
-type Assessment = { updates: Update[]; questions: Candidate[]; strategy: Direction[]; clarification?: string };
+type Assessment = { rejectedFields?: AvaValidationDiagnostic[]; updates: Update[]; questions: Candidate[]; strategy: Direction[]; clarification?: string };
 
 const isField = (value: unknown): value is string => typeof value === "string" && Object.hasOwn(FIELD_LABELS, value);
 const plain = (value: unknown, limit: number): value is string =>
@@ -305,25 +308,43 @@ function validate(parsed: unknown, latest?: AvaTurn, direct=false): Assessment {
     throw new FormatError(!Array.isArray(data?.updates)?"updates":!Array.isArray(data.questions)?"questions":
       !Array.isArray(data.strategy)?"strategy":"array_limit");
   }
-  const seen = new Set<string>();
+  const accepted = new Map<string,Update>();
+  const repeated = new Set<string>();
+  const rejectedFields:AvaValidationDiagnostic[]=[];
   for (const [updateIndex, item] of data.updates.entries()) {
-    const reject = (reason: AvaValidationDiagnostic["reason"]): never => {
-      throw new AvaSupervisorError("unsupported_evidence", null, {
-        reason, updateIndex, field: isField(item?.field) ? item.field : null,
-        turn: latest?.id ?? null,
-      });
+    const reject = (reason:AvaValidationDiagnostic["reason"]) => {
+      rejectedFields.push({reason,updateIndex,field:isField(item?.field)?item.field:null,turn:latest?.id??null});
     };
-    if (!isField(item?.field)) reject("invalid_field");
-    if (seen.has(item.field)) reject("duplicate_field");
-    if (!statuses.includes(item.status)) reject("invalid_status");
-    if (!plain(item.quote, 180)) reject("invalid_quote");
-    if (directive.test(item.quote)) reject("directive_quote");
-    if (!latest) reject("no_latest_answer");
-    if (!latest!.answer.includes(item.quote)) reject("quote_not_in_latest_answer");
-    if (!validExtractionShape(item,latest!.answer)) reject("invalid_quote");
-    seen.add(item.field);
+    if (!isField(item?.field)) { reject("invalid_field"); continue; }
+    if (!statuses.includes(item.status)) { reject("invalid_status"); continue; }
+    if (!plain(item.quote,180)) { reject("invalid_quote"); continue; }
+    if (directive.test(item.quote)) { reject("directive_quote"); continue; }
+    if (!latest) { reject("no_latest_answer"); continue; }
+    const quote=originalSpan(latest.answer,item.quote);
+    if (!quote) { reject("quote_not_in_latest_answer"); continue; }
+    // A clipped positive excerpt must never erase a preceding negation.
+    const prefix=latest.answer.slice(0,latest.answer.indexOf(quote));
+    if (["offer","audience","difference","brand"].includes(item.field) &&
+        ["confirmed","planned","corrected"].includes(item.status) &&
+        /\b(?:not|never|no longer|rather than|instead of|don['’]t|do not)\s+(?:(?:for|our|the|sell|serve|make|target|include|aimed at)\s+)*$/i.test(prefix)) {
+      reject("invalid_quote"); continue;
+    }
+    const value=typeof item.value==="string"&&item.value ? originalSpan(quote,item.value) : item.value;
+    const update={field:item.field,status:item.status,quote,intent:item.intent,value};
+    if (!validExtractionShape(update,latest.answer)) { reject("invalid_quote"); continue; }
+    if (accepted.has(item.field)||repeated.has(item.field)) {
+      // Two competing updates cannot establish precedence for this field.
+      accepted.delete(item.field);
+      repeated.add(item.field);
+      reject("duplicate_field"); continue;
+    }
+    accepted.set(item.field,update);
   }
-  return data;
+  if (!accepted.size && rejectedFields.length)
+    throw new AvaSupervisorError("unsupported_evidence",null,rejectedFields[0]);
+  // Never persist arbitrary extra provider properties as diagnostics.
+  return {updates:[...accepted.values()],questions:data.questions,strategy:data.strategy,
+    clarification:data.clarification,rejectedFields};
 }
 
 const refusal = /(?:\bi(?:['’]d| would)? (?:rather not|prefer not to|don['’]t want to)(?:[.! ]*$| (?:answer|share|say|discuss|talk|disclose|go into|tell)\b)|^(?:please |let['’]s )?(?:pass|skip)(?: (?:this|that|it|please))?[.! ]*$|\b(?:that['’]s|it['’]s|keep (?:it|that)) private\b|\bno comment\b)/i;
@@ -990,9 +1011,8 @@ function discoveryPlan(coverage:AvaCoverage[], turns:AvaTurn[], checks:AvaVoiceC
   return {fresh, revisit, available:[...new Set([...conflicts,...pending,...fresh,...revisit])]};
 }
 
-// A completed interview is immutable. These are optional invitations for a
-// separate, one-time written note. They cannot reopen a model session, add a
-// citation, alter the score or change the consultant's approval decision.
+// Closing Review is written and separate from the time-limited transcript.
+// A saved answer only resolves its own question when it contains usable evidence.
 const extraPrompts:Record<string,string> = {
   brand:"What would you tell a friend about your business?",
   offer:"What would a customer come to you for?",
@@ -1010,8 +1030,18 @@ const extraPrompts:Record<string,string> = {
   naming:"What, if anything, needs a new name?",
 };
 
+export function declinedClosingAnswer(answer:string) {
+  return refusal.test(answer)||restrictedUse(answer)||navigation(answer)?.cue==="skip";
+}
+
 export function topUpQuestions(memory:AvaMemory): Candidate[] {
-  if (!memory.done || !memory.turns.length || memory.topUp!==undefined) return [];
+  if (!memory.done || !memory.turns.length) return [];
+  const answered=new Set(refinedBrief(memory)?.sections.flatMap(s=>s.sources)
+    .filter(x=>x.note!==undefined).map(x=>x.field));
+  for(const note of memory.topUp??[]){
+    if(declinedClosingAnswer(note.answer))
+      answered.add(note.field);
+  }
   const {turns}=memory;
   const coverage=memory.coverage.map(row=>reviewLaunch(row,turns));
   const notes=materialEvidence(memory.materials);
@@ -1050,7 +1080,7 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
   // If the clock or an explicit finish interrupted a requested naming
   // discussion, keep one relevant, optional prompt in the written follow-up.
   const continuation=active && !declined("naming") && !coverage.some(r=>core.includes(r.field)&&["partial","assumption","contradiction"].includes(r.status)) ? namingContext(coverage,turns,memory.startingFromScratch) : undefined;
-  if (continuation && !declined(continuation.field)) {
+  if (continuation && !declined(continuation.field) && !answered.has(continuation.field)) {
     const area=coverage.find(c=>c.field===continuation.field)?.area;
     if (area && !turns.some(t=>withoutExample(t.question)===withoutExample(continuation.question))) {
       selected.push({field:continuation.field,question:withExample(continuation.field,continuation.question)});
@@ -1061,7 +1091,7 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
     const {field,area,status}=row;
     const buyingPair=(field==="price"||field==="channels") &&
       selected.some(s=>s.field===(field==="price"?"channels":"price"));
-    if ((areas.has(area) && !buyingPair) || !topics.includes(field) || declined(field) || (field==="naming" && memory.startingFromScratch)) continue;
+    if (answered.has(field) || (areas.has(area) && !buyingPair) || !topics.includes(field) || declined(field) || (field==="naming" && memory.startingFromScratch)) continue;
     if (!["missing","partial","assumption","contradiction"].includes(status) &&
         !(status==="unknown" && last.focus===field && confused)) continue;
     if ((area>=15 && fixed) || (area>15 && (!active || declined("naming"))) ||
@@ -1151,22 +1181,26 @@ export function paceInterview(next:AvaMemory,remainingMs:number):AvaMemory {
     dna:draft(next.coverage,[],next.materials,next.turns,review,true)};
 }
 
-export function validateTopUp(memory:AvaMemory, answers:unknown): AvaMemory["topUp"] | undefined {
+export function validateTopUp(memory:AvaMemory, answers:unknown, corrections:Candidate[]=[]): AvaMemory["topUp"] | undefined {
   if (!Array.isArray(answers) || !answers.length || answers.length>7) return;
-  const questions=new Map(topUpQuestions(memory).map(q=>[q.field,q.question]));
-  const saved:NonNullable<AvaMemory["topUp"]>=[];
+  if (!memory.done || !memory.turns.length) return;
+  const questions=new Map([...topUpQuestions(memory),...corrections].map(q=>[q.field,q.question]));
+  // Preserve note positions, as downstream evidence references them by index.
+  const saved=new Map((memory.topUp??[]).map(note=>[note.field,note]));
+  let changed=false;
   for (const entry of answers) {
     if (!entry || typeof entry!=="object" || Array.isArray(entry) || Object.keys(entry).length!==2 ||
         !Object.hasOwn(entry,"field") || !Object.hasOwn(entry,"answer") || typeof entry.field!=="string") return;
     const question=questions.get(entry.field), answer=entry.answer;
     if (!question || !plain(answer,480) || unsafe(answer) || attachment.test(answer) ||
         /\b(?:sk-|gh[pousr]_|github_pat_|bearer\s+|mailto:|tel:|private key|access token)/i.test(answer)) return;
-    // Every supplement, including a copied illustration, is unverified text.
-    // The server owns the question. An all-or-nothing write rejects duplicates.
-    saved.push({field:entry.field,question,answer:answer.trim()});
+    if(saved.get(entry.field)?.answer!==answer.trim()){
+      saved.set(entry.field,{field:entry.field,question,answer:answer.trim()});
+      changed=true;
+    }
     questions.delete(entry.field);
   }
-  return saved;
+  return changed ? [...saved.values()] : undefined;
 }
 
 function breadthQuestion(plan: ReturnType<typeof discoveryPlan>, options:Candidate[],
@@ -1204,7 +1238,9 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
   const review = voiceReview(memory, turn, finish);
   // A decline or retraction never contributes a positive fact. It must
   // survive even if its supporting quote also includes a navigation cue.
-  const eligible = data.updates.filter(u=>u.intent && (u.status==="declined" ||
+  const candidates = turn && !turn.reviewRequired && !onlyCommand && !review.replying
+    ? reconcileLaunch(turn.answer,data.updates,turn.focus) : data.updates;
+  const eligible = candidates.filter(u=>u.intent && (u.status==="declined" ||
     u.intent==="uncertain" && ["unknown","corrected"].includes(u.status)) || review.allow(u) &&
     (!turn || (!exampleEcho(turn.question,u.quote,turn.answer) && !exampleClaim(turn.question,u.quote))) &&
     (!request || request.facts.some(part=>part.includes(u.quote))));
@@ -1302,8 +1338,12 @@ function promptFor(memory: AvaMemory, turn: AvaTurn | undefined, finish: boolean
   // Retain the complete transcript server-side. In a very long session preserve the
   // latest cited excerpt for each area and compact oldest context before sending.
   const withheld = new Set(memory.turns.filter(t=>restrictedUse(t.answer) || privateAvaText(t.answer)).map(t=>t.id));
+  // A new refusal also retires earlier answers about that field. Keep
+  // other cited spans from mixed turns available through coverage.
+  const declined=new Set(memory.coverage.filter(r=>r.status==="declined").map(r=>r.field));
+  const withdrawn=new Set(memory.turns.filter(t=>t.assessment.some(r=>declined.has(r.field))).map(t=>t.id));
   const turns = (turn ? [...memory.turns, turn] : memory.turns).map(({ id, mode, question, answer, assessment, reviewRequired }) => ({
-    id, mode, question:withoutExample(question), answer: reviewRequired || withheld.has(id) ? "[transcript only, awaiting human review]" : assessment.some(row => row.status === "declined") ||
+    id, mode, question:withoutExample(question), answer: reviewRequired || withheld.has(id) ? "[transcript only, awaiting human review]" : withdrawn.has(id) || assessment.some(row => row.status === "declined") ||
       memory.voiceChecks?.some(c => c.replyTurn === id && c.status === "declined") ? "[declined]" :
       memory.voiceChecks?.some(c => c.turn === id || (c.replyTurn === id && c.status !== "clarified")) ?
         "[unclear speech, rely on independently cited fields only]" : answer,
@@ -1373,7 +1413,7 @@ export async function supervise(
   }
   if (turn && restrictedUse(answer)) {
     return applyAssessment(memory,{...turn,reviewRequired:true},closing,{
-      updates:[{field:turn.focus,status:"declined",quote:""}],questions:[],strategy:[]
+      updates:restrictedFields(answer,turn.focus).map(field=>({field,status:"declined",quote:"",intent:"uncertain",value:""})),questions:[],strategy:[]
     },null,inExtension,true);
   }
   // Save a verbatim copy for review, without asking the model to treat
@@ -1427,7 +1467,11 @@ export async function supervise(
     let parsed:unknown;
     try { parsed=JSON.parse(content); } catch { throw new FormatError("invalid_json"); }
     const data=validate(parsed,turn,direct && mode==="voice" && !closing && !nearEnd && !inExtension);
-    return applyAssessment(memory, turn, closing, data, usage, inExtension, live || keepAnswers);
+    if(data.rejectedFields?.length) {
+      usage.validation=data.rejectedFields[0];
+      usage.rejectedFields=data.rejectedFields;
+    }
+    return applyAssessment(memory, turn, closing, data, usage, inExtension, live || keepAnswers || !!data.rejectedFields?.length);
   } catch (error) {
     if (error instanceof FormatError && usage)
       throw new AvaSupervisorError("invalid_assessment",{...usage,formatIssue:error.reason});
@@ -1435,7 +1479,7 @@ export async function supervise(
       signal?.aborted ? "cancelled" : timeout.aborted ? "provider_timeout" : usage ? "assessment_processing" : "provider_unavailable";
     const validation = error instanceof AvaSupervisorError ? error.validation : null;
     // The existing failed-attempt receipt keeps billing and diagnostic together.
-    // No retry, quote repair, raw-output logging, or budget reset.
+    // No retry, raw-output logging, or budget reset.
     throw new AvaSupervisorError(code, usage && validation ? { ...usage, validation } : usage, validation);
   }
 }

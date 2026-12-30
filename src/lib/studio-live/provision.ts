@@ -10,6 +10,7 @@ import {IDENTITY_SCHEMA_VERSION} from "../identity-engine/types";
 import {createHash} from "node:crypto";
 import {editionDigest,validCampaignId} from "./campaign";
 import {studioBrief} from "../shared-brief-store";
+import {restoreDispatch} from "./allowance";
 import {approvedProject} from "./project";
 
 // Limit a pilot to one day and at most twenty individual provider dispatches.
@@ -107,13 +108,10 @@ export async function provisionStudio(db:IdentityDb, mode:string, raw:unknown, e
         return {...pins,reconciled:requestDigest,digest:entry.output_digest};
       }
       requireGrant(!entry.output_digest&&confirmedNoOutput===true,"unverified_dispatch");
-      // Keep the original debit and trace. A subsequent retry still needs
-      // an explicit client action, a live grant and a positive balance.
-      const closed=await db.sql(
-        "update imprint_studio_dispatch set operation='closed-unfulfilled:'||operation "+
-        "where session_id=$1 and identity_digest=$2 and revision=$3 and operation like 'pending:%' "+
-        "and split_part(operation,':',2)=$4 returning revision",[...pair,revision,requestDigest]);
-      requireGrant(closed.length===1,"unverified_dispatch");
+      // Operator has confirmed the unresolved attempt produced no output.
+      // Restore once under the same locks and retain the provider trace.
+      requireGrant(await restoreDispatch(db.sql,pair,entry.revision,entry.request_digest,"unfulfilled"),
+        "unverified_dispatch");
       return {...pins,closed:requestDigest};
     }
     const topic=category(publicTopic,project.name);

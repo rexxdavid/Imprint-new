@@ -46,7 +46,7 @@ export function usableBuyingDetail(field:string,value:string,m:AvaMemory,turn?:n
   const words=normal(value);
   if(uncertainValue(value)||privateAvaText(value)||restrictedUse(value)||
      /\b(?:no|not|never|dont|doesnt|cannot|wont|unanswered|unspecified)\b/.test(words)||
-     /^(?:none|n a|skip|still deciding|tba)$/.test(words))return false;
+     /^(?:none(?: yet| so far)?|nothing yet|not yet|n a|skip|still deciding|tba)$/.test(words))return false;
   if(turn===undefined)return true;
   const other=m.coverage.find(r=>r.field===(field==="price"?"channels":"price"));
   return !other?.evidence.some(e=>{
@@ -98,6 +98,10 @@ export function refinedBrief(m:AvaMemory) {
   for(const row of m.coverage) {
     const {field,status}=row;
     if(!Object.hasOwn(FIELD_LABELS,field)) continue;
+    // A new, explicitly reviewed answer supersedes the old field, including
+    // when the replacement withdraws a fact or still needs clarification.
+    if(status!=="declined" && status!=="not_applicable" &&
+       m.topUp?.some(note=>note.field===field && note.reviewed))continue;
     // A clear replacement for an optional launch question supersedes
     // earlier tentative evidence, without reviving declined information.
     if(field==="launch" && ["contradiction","partial","assumption"].includes(status) &&
@@ -143,13 +147,17 @@ export function refinedBrief(m:AvaMemory) {
     const {field,answer}=item;
     if(!m.coverage.some(r=>r.field===field) || held.has(field) || !Object.hasOwn(FIELD_LABELS,field) ||
        restrictedUse(answer) || avoid(field,item,answer) || repeats(field,answer)) continue;
-    if(field!=="launch" && correction.test(normal(answer))) {conflicts.add(field);held.add(field);continue;}
-    const excerpt=field==="launch"?launchExcerpt(answer):answer;
-    if(!excerpt)continue;
-    if(!relevantNote(field,excerpt) && !(["offer","brand"].includes(field) && sharesTopic(answer) &&
+    if(!item.reviewed && field!=="launch" && correction.test(normal(answer))) {conflicts.add(field);held.add(field);continue;}
+    const excerpt=field==="launch"?launchExcerpt(answer):item.reviewed?currentExcerpt(field,answer,true):answer;
+    if(!excerpt || vagueAnswer(field,excerpt) || !specific(field,excerpt) || uncertainValue(excerpt))continue;
+    const detailed=item.reviewed && ["offer","difference"].includes(field) &&
+      normal(excerpt).split(" ").length>=2 && !/[?]/.test(excerpt) &&
+      !/^(?:not |none|no |anything|nothing|something|whatever|i have no |no idea|i need help|no plans?)/i.test(excerpt);
+    if(!detailed && !relevantNote(field,excerpt) && !(["offer","brand"].includes(field) && sharesTopic(answer) &&
        !answer.includes("?") && !/^(?:no|not|maybe|unsure|nothing)\b/.test(normal(answer)))) continue;
     if (vagueAnswer(field,answer) || !usableBuyingDetail(field,answer,m)) continue;
-    inputs.push({field,kind:"Note",quote:excerpt,note:i+1});
+    const confirmed=item.reviewed && ["offer","difference","audience"].includes(field);
+    inputs.push({field,kind:confirmed?"Direct":"Note",quote:excerpt,note:i+1});
   }
   const usable=inputs.filter(x=>!held.has(x.field));
   const sources=(...keys:string[])=>usable.filter(x=>keys.includes(x.field)).sort((a,b)=>units[b.kind]-units[a.kind]);

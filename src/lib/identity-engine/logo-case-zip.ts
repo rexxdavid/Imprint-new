@@ -5,7 +5,7 @@ const crcTable=Uint32Array.from({length:256},(_,index)=>{
   for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);
   return crc>>>0;
 });
-function checksum(data:Uint8Array) {
+export function crc32(data:Uint8Array) {
   let crc=0xffffffff;
   for(let i=0;i<data.length;i++)crc=(crc>>>8)^crcTable[(crc^data[i])&255];
   return (crc^0xffffffff)>>>0;
@@ -48,7 +48,7 @@ export function caseZip(files:{name:string;data:string|Uint8Array}[]):Blob {
     header.setUint16(4,20,true); // ZIP 2.0
     header.setUint16(6,0x0800,true); // UTF-8
     header.setUint16(12,0x21,true); // 1980-01-01, event timestamps live in the record
-    header.setUint32(14,checksum(bytes),true);
+    header.setUint32(14,crc32(bytes),true);
     header.setUint32(18,size,true);
     header.setUint32(22,size,true);
     header.setUint16(26,name.length,true);

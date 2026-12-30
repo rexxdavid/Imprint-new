@@ -843,6 +843,10 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     {stopping?"Stopping after this request…":"Stop after this request"}
   </button>;
   const stale=!!client&&!!archive.record&&archive.record.source?.sourceRevision!==client.project.sourceRevision;
+  const saveTime=archive.savedAt&&<time dateTime={archive.savedAt} data-testid="paid-saved">
+    Last saved {new Date(archive.savedAt).toLocaleString()}</time>;
+  const retrySave=client&&archive.failure&&<button className={s.link} type="button"
+    disabled={archive.saving||busy||stale} onClick={()=>void archive.retry()}>Retry save</button>;
   const progress=<div className={s.status} tabIndex={-1} ref={status}>
     {researching?<ImprintResearchStage context="logo" caption="Logo research"
       title={"Exploring ideas for "+brief.name}
@@ -855,7 +859,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       </div>}
     </div>}
     {client&&archive.listError&&<p role="alert" className={s.warn}>{archive.listError}</p>}
-    {archive.failure && <p role="alert" className={s.warn}>Changes aren’t saved. {archive.failure} {study?"Download the ZIP before leaving.":""}</p>}
+    {archive.failure && <p role="alert" className={s.warn}>Changes aren’t saved. {archive.failure} {study?"Download the ZIP before leaving.":""} {retrySave}</p>}
     {recoveryWarning&&<p className={s.warn} role="status">{recoveryWarning}</p>}
     {recovery&&recovery.caseId===archive.record?.id&&!busy&&!stale&&<div className={s.row}>
       {recovery.ready&&<p className={s.note}>Logo {serial(recovery.index+1)} · Your original pencil studies are saved. Developing the selected rough starts one paid ink request and review.</p>}
@@ -887,6 +891,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
           <LogoTypeTransition name={archive.record.brief.name} onComplete={()=>setScreen("type")}/></>
         :<StudyJourney studioToken={client.token} onMark={openMark} record={archive.record} choice={choice} change={archive.change}
           project={client.project} back={returnToLogos} saving={archive.saving} failure={archive.failure} />}
+      <div role="status" className={s.note}>{saveTime} {retrySave}</div>
     </div>;
   }
   if(client&&!study)return <div className={clientStyle.page} ref={top} tabIndex={-1} data-testid="client-logo">
@@ -1079,8 +1084,8 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
         {client&&<div className={s.files}>
           {archive.record&&<div>
             <div role="status">{archive.failure?"Save interrupted":archive.saving?"Saving…":
-              <strong data-testid="paid-saved">Saved in this browser</strong>}</div>
-            <p className={s.note}>The private ZIP includes the brief, original artwork and decisions. Download it before clearing your browser.</p>
+              saveTime}</div>
+            <p className={s.note}>The private ZIP includes the brief, original artwork and decisions.</p>
             {!result?.ticket&&hasTrio&&<p className={s.note}>Only the original session can request new logo drawings.</p>}
           </div>}
           <div className={s.inline}>
@@ -1134,7 +1139,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
         </div>
         <div className={s.reset}>
           {resetting ? <>
-            <p>{archive.failure?"Some changes haven’t saved. Download your ZIP first.":"This closes the view. The saved study stays on this browser."} {historical?"Reopen the brief from Admin.":client?"You’ll return to your current project.":"The brief stays."} {!client&&"The budget won’t reset."}</p>
+            <p>{archive.failure?"Some changes haven’t saved. Download your ZIP first.":client?"This study stays in your project.":"This closes the view. The saved study stays on this browser."} {historical?"Reopen the brief from Admin.":client?"You’ll return to your current project.":"The brief stays."} {!client&&"The budget won’t reset."}</p>
             <div className={s.inline}>
               <button type="button" className={s.secondary} onClick={reset} disabled={busy||archive.saving||packing}>{client?"Close study":"Clear results"}</button>
               <button type="button" className={s.link} onClick={()=>setResetting(false)}>Cancel</button>

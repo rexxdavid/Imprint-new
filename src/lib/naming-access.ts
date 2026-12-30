@@ -1,5 +1,5 @@
 import type { AvaMemory } from "./ava-supervisor";
-import { fixedName, namingDetailsOpen } from "./ava-examples";
+import { fixedName, namingDetailsOpen, namingInScope } from "./ava-examples";
 
 // An explicit existing-name confirmation is separate from permission to
 // research alternatives. Neither a transcript nor a spelling check is approval.
@@ -27,5 +27,8 @@ export function namingEntry(memory:AvaMemory):NamingEntry {
     /^(?:no|none|nothing|no thanks|nothing at all|skip|pass|not interested|not applicable|no change|n\/a)[.!\s]*$/i.test(answer.trim());
   if(naming.evidence.some(e=>withheld(e.quote))||
      memory.topUp?.some(item=>item.field==="naming"&&withheld(item.answer)))return "closed";
+  const request=memory.topUp?.find(item=>item.field==="naming" && item.reviewed);
+  if(request && namingInScope({...naming,status:"confirmed",evidence:[{turn:0,quote:request.answer}]}))
+    return "requested";
   return namingDetailsOpen(coverage,memory.startingFromScratch)?"requested":"optional";
 }
