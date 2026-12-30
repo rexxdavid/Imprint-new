@@ -52,7 +52,9 @@ async function check(browser,width,height,reducedMotion){
       await review.getByTestId("naming-idea-"+index).click();
       if(width>760)await review.getByRole("button",{name:/Read the full story/}).click();
       assert.equal(await review.locator("h1 bdi").textContent(),name);
-      await review.getByRole("button",{name:/^Choose /}).click();
+      // Both the headline and the detailed review offer confirmation.
+      // Select the unique action belonging to the opened idea.
+      await review.getByTestId("naming-choose-"+index).click();
       assert.equal(await page.locator("#naming-confirm-title bdi").textContent(),name);
       await page.getByTestId("naming-confirm").click();
       await names.waitFor();
