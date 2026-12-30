@@ -21,7 +21,9 @@ createRoot(document.getElementById("app")).render(location.pathname==="/directio
   define:{"process.env.NODE_ENV":'"production"'},external:["@huggingface/transformers","kokoro-js"],
   loader:{".woff2":"dataurl",".woff":"dataurl"}});
 const get=ext=>output.outputFiles.find(f=>f.path.endsWith(ext)).text;
-const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"><div id="app"></div><script src="/app.js"></script>';
+// Match the real document encoding. The bundled regex literals include
+// curly apostrophes and must survive the HTTP response byte for byte.
+const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"><div id="app"></div><script src="/app.js"></script>';
 // A completed interview with the language check still open. Only a
 // user-initiated save can turn a draft into an additional transcript note.
 function reviewFixture(){
@@ -42,6 +44,7 @@ function reviewFixture(){
 }
 async function checkReview(page,review,fit,width){
   await page.goto(origin+"/review");
+  assert.equal(await page.evaluate(()=>document.characterSet),"UTF-8");
   const form=page.getByTestId("ava-topup"),save=page.getByTestId("ava-save-topup");
   const price=form.locator('textarea[data-field="price"]'),channels=form.locator('textarea[data-field="channels"]');
   const launch=form.locator('input[data-field="launch"]');
@@ -90,7 +93,11 @@ async function checkReview(page,review,fit,width){
   await launch.fill(hometown);await hint.waitFor();await fit("launch clarification");
   assert.ok((await launch.getAttribute("aria-describedby")).split(" ").includes(await hint.getAttribute("id")));
   assert.equal(await save.isDisabled(),false);
-  await launch.fill("I grew up in Ibadan but we’re launching in Accra.");await hint.waitFor({state:"detached"});
+  for(const mixed of ["I grew up in Ibadan but we're launching in Accra.","I grew up in Ibadan but we’re launching in Accra."]){
+    await launch.fill(hometown);await hint.waitFor();
+    await launch.fill(mixed);await hint.waitFor({state:"detached"});
+    assert.equal(await launch.inputValue(),mixed);
+  }
   await launch.fill("");await online.click();assert.equal(await launch.inputValue(),"Online only");
   await online.click();await launch.fill(hometown);await hint.waitFor();
   assert.deepEqual(review.writes,[]);
@@ -113,9 +120,9 @@ async function exercise(browser,width,height,reducedMotion){
     try{
       assert.equal(url.origin,origin);
       const path=url.pathname;
-      if(path==="/app.js")return route.fulfill({contentType:"text/javascript",body:get(".js")});
-      if(path==="/app.css")return route.fulfill({contentType:"text/css",body:get(".css")});
-      if(path==="/intake"||path==="/directions"||path==="/review")return route.fulfill({contentType:"text/html",body:html});
+      if(path==="/app.js")return route.fulfill({contentType:"text/javascript; charset=utf-8",body:get(".js")});
+      if(path==="/app.css")return route.fulfill({contentType:"text/css; charset=utf-8",body:get(".css")});
+      if(path==="/intake"||path==="/directions"||path==="/review")return route.fulfill({contentType:"text/html; charset=utf-8",body:html});
       if(path==="/favicon.ico")return route.fulfill({status:204});
       const inReview=page.url()===origin+"/review";
       if(inReview&&path==="/api/identity/logo/client"&&request.method()==="GET")return route.fulfill({status:404,json:{}});
