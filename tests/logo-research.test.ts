@@ -659,3 +659,18 @@ for(const failure of ["eleven","ungrounded user","private discarded pitch","miss
     assert.equal(calls.length,3);
   });
 }
+
+test("requested constructions and feelings reach the visual planner only after public research",async t=>{
+  const calls=setup(t);
+  const images=await Promise.all([1,2].map(async source=>({source,digest:String(source).repeat(64),
+    image:"data:image/jpeg;base64,"+(await sharp({create:{width:240,height:140,channels:3,background:source===1?"#444":"#ddd"}}).jpeg().toBuffer()).toString("base64")})));
+  const request={...brief,logoIntent:{kinds:["badge","picture"],feelings:["Playful","Curious"],essential:true}};
+  await researchLogo(request,topic,"visual",[],async()=>images);
+  assert.equal(calls.length,4);
+  for(const c of calls.slice(0,3))assert.doesNotMatch(c.body,/requestedSlots|Playful, Curious/);
+  const planned=JSON.parse(calls[3].body);
+  const data=JSON.parse(planned.messages[1].content);
+  assert.deepEqual(data.plan.requestedSlots.map((s:{form:string})=>s.form),["emblem","pictorial"]);
+  assert.match(data.plan.feeling,/Required.*Playful, Curious/);
+  assert.match(planned.messages[0].content,/Choose the remaining concepts/);
+});

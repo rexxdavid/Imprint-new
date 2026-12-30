@@ -1,5 +1,6 @@
 // Server-only Engine 21. The route admits a consented owner, checks identity
 // flags, and durably reserves $0.16 before calling. Never retry a failed stage.
+import { readLogoIntent, requestedSlots, logoFeeling, type ClientBrief } from "./logo-intent";
 import { marketQueries } from "./logo-market";
 import { explorationInstructions, selectExploration, type Exploration } from "./logo-exploration";
 import { collectLogoReferences } from "./logo-references";
@@ -203,7 +204,15 @@ function parseStrategy(value:unknown,plan:LogoPlan):LogoStrategy {
 }
 
 function designInstructions(brand:LogoBrief,mode?:Mode) {
-  if(mode==="visual")return artDirector;
+  if(mode==="visual"){
+    const i=(brand as ClientBrief).logoIntent;
+    if(!i)return artDirector;
+    const custom=i.kinds.length?
+      "Client choices in plan.requestedSlots take priority over the general free-form guidance. In that exact order, match strategy.form and any specified technique for each requested slot. Choose the remaining concepts from the business and audience. Treat a Single letter as one distinctive glyph from the name.": "";
+    const mood=i.feelings.length?
+      "Apply plan.feeling to every construction through visible features. Honour required feelings throughout and weigh preferred feelings against the brief.":"";
+    return [artDirector,custom,mood].filter(Boolean).join(" ");
+  }
   if(mode==="experience")return base+" "+explorationInstructions;
   if(mode==="adaptive")return adaptive+" "+briefLedDirection;
   if(mode==="wordmark")return designer+" "+
@@ -487,6 +496,10 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string, mode?:
   if(mode==="adaptive" || mode==="visual" || mode==="experience"){
     check(Array.isArray(context) && context.length<=12,"logo_brief_not_shareable");
     const plan=planLogo(safeBrief(brief),context.map(x=>text(x,420,"logo_brief_not_shareable")));
+    if(mode==="visual"){
+      const intent=readLogoIntent((brief as ClientBrief).logoIntent,brief);
+      if(intent)Object.assign(plan,{requestedSlots:requestedSlots(intent),feeling:logoFeeling({ ...brief,logoIntent:intent })});
+    }
     if(mode==="experience"){
       check(brief.format==="open" && (!brief.secondary || brief.secondary==="none"),creative);
       return runStudy(brief,publicTopic,(reply,sources)=>{
@@ -511,6 +524,9 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
   check(typeof window==="undefined" && key && !/[^!-~]/.test(key),disabled);
   check(!JSON.stringify([symbol??brand,plan]).includes(key) && !topic.includes(key),"logo_brief_not_shareable");
   const visual=mode==="visual" && !!plan && !symbol;
+  if(visual && (brief as ClientBrief).logoIntent){
+    (brand as ClientBrief).logoIntent=readLogoIntent((brief as ClientBrief).logoIntent,brief);
+  }
   const signal = AbortSignal.timeout(105_000);
   let phase = unavailable;
   let posts=0, verified=0, verifiedUSD=0, overrun=false;

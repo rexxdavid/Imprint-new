@@ -1,3 +1,4 @@
+import { logoFeeling } from "./logo-intent";
 import sharp from "sharp";
 import { NamingModelError } from "../naming-engine/model";
 import type {LogoBrief, SketchConcept} from "./logo-contract";
@@ -33,6 +34,7 @@ function note(raw:unknown,max:number){
 function scope(b:LogoBrief,c:SketchConcept){
   return {brand:b.name,offer:b.business,customer:b.audience,positioning:b.positioning,
     use:b.use,character:b.personality,exclusions:b.avoid,form:c.strategy?.form,
+    ...(logoFeeling(b)?{requestedFeeling:logoFeeling(b)}:{}),
     presentation:c.strategy?.presentation,format:b.format,letters:b.initials,basis:c.strategy?.basis};
 }
 function decode(image:string){

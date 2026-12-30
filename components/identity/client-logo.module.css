@@ -145,3 +145,31 @@
   .options small {font-size:12px}
 }
 @media (prefers-reduced-motion:reduce){.finished{animation:none}.primary{transition:none}}
+
+.intent {margin:24px 0 28px}
+.intent h2,.feelings h2 {font:600 26px/1.12 var(--imprint-ui,system-ui,sans-serif);letter-spacing:-.05em;margin:0 0 8px}
+.intent .auto,.feelings .auto,.moods button,.feel,.kinds button {
+  font:inherit;color:inherit;background:transparent;cursor:pointer;
+  min-height:44px;border:1px solid var(--line);padding:8px 14px;
+}
+.intent .auto,.feelings .auto,.moods button {font-size:14px;border-radius:32px}
+.intent .auto,.feelings .auto {margin:14px 0 6px}
+.intent button[aria-pressed=true] {border-color:var(--ink);background:var(--accent)}
+.intent button:disabled {opacity:.53;cursor:default}
+.feel {display:flex;align-items:center;gap:12px;width:100%;text-align:left;border-inline:0;padding:14px 0;margin:12px 0}
+.feel span {margin-left:auto;color:var(--muted);font-size:14px}
+.feel svg {flex:none;width:18px}
+.kinds {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.kinds button {position:relative;display:grid;grid-template-rows:auto auto 1fr;text-align:left;gap:4px;padding:10px;border-radius:12px}
+.example {width:100%;height:54px;margin:7px 0 4px}
+.kinds button span {position:absolute;right:6px;top:6px;display:grid;place-items:center;width:21px;height:21px;border-radius:50%;border:1px solid var(--line);font-size:12px}
+.kinds button[aria-pressed=false] span {display:none}
+.kinds button[aria-pressed=true] span {background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.kinds strong {font-size:clamp(13px,1.1vw,16px);letter-spacing:-.018em;line-height:1.2}
+.kinds small {font-size:12px;color:var(--muted);line-height:1.26}
+.feelings {color:var(--ink);background:var(--paper);width:min(440px,94vw);padding:24px;max-height:90dvh;
+  overscroll-behavior:contain;border:0;margin:auto}
+.feelings::backdrop {background:#171c1666}
+.moods,.sheetActions {display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.sheetActions {justify-content:space-between;align-items:baseline}
+@media(max-width:380px){.kinds {grid-template-columns:repeat(2,minmax(0,1fr))}}

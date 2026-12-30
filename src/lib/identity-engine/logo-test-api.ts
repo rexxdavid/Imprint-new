@@ -1,3 +1,4 @@
+import { readLogoIntent, matchesRequestedSlots, type ClientBrief } from "./logo-intent";
 import { offerTopic, marketQueries } from "./logo-market";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -346,7 +347,13 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
         imageModel=ADMIN_SUNBURST;
       }
       const variant=imageModel===ADMIN_SUNBURST ? {imageModel:ADMIN_SUNBURST} as const : {};
-      const drawingBrief={...brief,...companion};
+      const drawingBrief:ClientBrief={...brief,...companion};
+      if(client){
+        try{
+          const intent=readLogoIntent(object(body.brief).logoIntent,drawingBrief);
+          if(intent)drawingBrief.logoIntent=intent;
+        }catch{throw new LogoError("invalid_logo_intent","Choose up to three available logo types and feelings.");}
+      }
       checkPublicText(JSON.stringify(drawingBrief));
       const automatic=body.researchMode==="auto";
       if(automatic){
@@ -371,6 +378,9 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
         }
         if (!isLogoTrio(study.directions) || (client && (!study.references?.length || study.directions.some(d=>!d.strategy?.presentation || !study.references?.some(r=>r.source===d.source))))) {
           return {costUSD:study.costUSD,result:{study,message:errors.logo_concepts_incomplete}};
+        }
+        if(client && drawingBrief.logoIntent && !matchesRequestedSlots(drawingBrief.logoIntent,study.directions)){
+          return {costUSD:study.costUSD,result:{study,message:"These proposals missed a requested logo type. No drawings were requested."}};
         }
         if (!study.directions.every(direction=>visual?validDevelopmentBrief(drawingBrief,direction,""):validSketchBrief(drawingBrief,direction,"",planner))) {
           return {costUSD:study.costUSD,result:{study,message:"One or more drawing instructions were too long or contained private text. No drawings were requested."}};

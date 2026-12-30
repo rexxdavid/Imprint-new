@@ -1,6 +1,7 @@
 // Server-only transport for one commissioned, original sketch. The caller
 // authorises the owner, checks the live-sketch gate and reserves the complete
 // amount durably before entering here. Never issue a retry from this adapter.
+import { logoFeeling } from "./logo-intent";
 import { crc32, inflateSync } from "node:zlib";
 import { approvedClientRuntime, approvedQaRuntime } from "../ava-runtime";
 import type { LogoBrief, SketchConcept as Concept } from "./logo-contract";
@@ -408,6 +409,7 @@ function developmentPrompt(b:LogoBrief,c:Concept,feedback:string,key:string,revi
     "No headings, labels, numbering, notes, arrows, scenery, decoration, mockups, watermarks or frames. No borrowed logos, generic category icons or imitation of a named designer.",
     "Form: "+s.form+". "+construction[s.form],
     letteringDirection(b,presentation,s.form),
+    logoFeeling(b),
     edit ? "Resolve the selected design only. Retain the distinctive gesture. Refine line endings, even out accidental tangencies and keep important openings legible at small size."
       : approach+" Both must be complete primary logos. Keep the idea recognisable without its story. Reject interchangeable clip art and literal instruction icons.",
     s.technique==="dynamic"?"Resolve one memorable static master per design with a stable identifying part.":treatments[s.technique],
