@@ -99,6 +99,20 @@ async function exercise(browser,width,height,reducedMotion){
   }catch(error){console.error({width,height,errors,posts});throw error;}
   finally{await page.close();}
 }
+async function mobileReturnTarget(page,target,label){
+  await target.waitFor();
+  await page.evaluate(()=>document.fonts.ready.then(()=>true));
+  for(const [width,height] of [[390,844],[320,640]]){
+    await page.setViewportSize({width,height});
+    await target.scrollIntoViewIfNeeded();
+    const box=await target.boundingBox();
+    assert.ok(box&&box.width>=44&&box.height>=44,label+" tap target under 44px at "+width+"px");
+    assert.ok(box.x>=0&&box.x+box.width<=width,label+" clipped at "+width+"px");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),label+" page overflows at "+width+"px");
+    console.log("Mobile return target",label,width,box.width,box.height);
+  }
+  await target.click();
+}
 // The CI server supplies the compiled pages. Only local shell and asset
 // reads reach it. A fresh context has no interview or admin credentials.
 async function signedOutEntry(browser){
@@ -119,6 +133,13 @@ async function signedOutEntry(browser){
     await page.getByLabel("Studio key").fill("synthetic");
     await page.locator("form button:enabled").waitFor();
     assert.deepEqual(api,[],"Signed-out admin requested private data");
+    await mobileReturnTarget(page,page.getByRole("link",{name:"Return to client discovery",exact:true}),"Admin");
+    await page.waitForURL(origin+"/");
+    const start=page.getByRole("button",{name:"Start using IMPRINT",exact:true});
+    await start.click();
+    await mobileReturnTarget(page,page.getByRole("button",{name:/Back to welcome/}),"Discovery");
+    await start.waitFor();
+    assert.deepEqual(api,[],"Returning to welcome should not create an interview");
     assert.equal((await page.goto(origin+"/logo")).status(),200);
     const mark=page.getByRole("group",{name:"How the IMPRINT example takes shape"})
       .getByRole("button",{name:"Mark",exact:true});

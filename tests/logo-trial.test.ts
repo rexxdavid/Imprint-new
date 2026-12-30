@@ -97,7 +97,10 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal((await handlePaidLogo(req(cookie,preview,"cross-site"),env,api)).status,403);
   assert.equal((await handlePaidLogo(req(cookie,preview),{...env,IMPRINT_ENABLE_ADMIN_LOGO_TEST:"0"},api)).status,403);
   assert.equal(loads,0);
-  const imported=await call(preview);
+  const oldPreview=req(cookie,preview);
+  oldPreview.headers.delete("sec-fetch-site");
+  oldPreview.headers.set("origin",new URL(oldPreview.url).origin);
+  const imported=await handlePaidLogo(oldPreview,env,api);
   assert.equal(imported.status,200);
   assert.match(imported.headers.get("cache-control")??"",/private, no-store/);
   assert.equal((await imported.json()).project.brief.name,"Ẹ̀ko");
@@ -131,6 +134,10 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   const disabled=await handlePaidLogo(new Request(archiveURL,{headers:req(cookie).headers}),
     {...env,IMPRINT_ENABLE_ADMIN_LOGO_TEST:"0"},api);
   assert.equal((await disabled.json()).key,keyData.key);
+  const oldUnlock=new Request(archiveURL,{headers:{cookie,referer:"https://example.invalid/admin"}});
+  assert.equal((await (await handlePaidLogo(oldUnlock,env,api)).json()).key,keyData.key);
+  oldUnlock.headers.set("origin","null");
+  assert.equal((await handlePaidLogo(oldUnlock,env,api)).status,403);
   assert.notEqual(keyData.key,token);
   assert.notEqual(keyData.key,process.env.IMPRINT_ADMIN_KEY);
   assert.equal((await (await unlock((await admin()).cookie)).json()).key,keyData.key);

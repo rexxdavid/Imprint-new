@@ -41,9 +41,15 @@ function sameOriginFallback(request:Request):boolean {
   } catch {return false;}
 }
 
-export function assertSameOrigin(request: Request): Response | null {
+// Strict routes require positive evidence. Only fall back for older
+// browsers that omitted Fetch Metadata, never for a conflicting value.
+export function isSameOriginRequest(request: Request): boolean {
   const site = request.headers.get("sec-fetch-site");
-  if (site === "same-origin" || site === "none" || (site===null && sameOriginFallback(request))) return null;
+  return site === "same-origin" || (site === null && sameOriginFallback(request));
+}
+
+export function assertSameOrigin(request: Request): Response | null {
+  if (request.headers.get("sec-fetch-site") === "none" || isSameOriginRequest(request)) return null;
   return json({ error: "Forbidden" }, 403);
 }
 

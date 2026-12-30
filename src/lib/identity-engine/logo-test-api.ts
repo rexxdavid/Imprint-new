@@ -8,7 +8,7 @@ import { bounded, Problem } from "../ava-api";
 import { clientBudget } from "../ava-gate";
 import { approvedClientRuntime, avaProviderKey } from "../ava-runtime";
 import { transaction } from "../db";
-import { clientToken, json, readCookie, safeEqual, sha256 } from "../http";
+import { isSameOriginRequest, clientToken, json, readCookie, safeEqual, sha256 } from "../http";
 import { identitySystemEnabled } from "./flag";
 import { ensure, LogoError, object, readDesignBrief } from "./logo-engine";
 import { finishStudy,studyRoughs,PHASE_CENTS,ReviewError,type Continuation } from "./logo-review";
@@ -122,7 +122,7 @@ const resume="Open your saved interview to continue.";
 function clientReply(data:unknown,status=200) {
   return Response.json(data,{status,headers:{"cache-control":"private, no-store",
     "cross-origin-resource-policy":"same-origin","x-content-type-options":"nosniff",
-    "vary":"Cookie, Authorization, Sec-Fetch-Site"}});
+    "vary":"Cookie, Authorization, Sec-Fetch-Site, Origin, Referer"}});
 }
 function clientError(error:unknown) {
   if(error instanceof LogoError) {
@@ -138,7 +138,7 @@ function clientError(error:unknown) {
 export async function handleClientLogo(request:Request,env:Env,api:Services=services):Promise<Response> {
   if(!identitySystemEnabled(env))return json({error:"Not found."},404);
   try {
-    ensure(request.headers.get("sec-fetch-site")==="same-origin","Open IMPRINT on this site.","same_origin_required",403);
+    ensure(isSameOriginRequest(request),"Open IMPRINT on this site.","same_origin_required",403);
     const query=new URL(request.url).searchParams;
     const unlock=request.method==="GET" && query.toString()==="archive=unlock";
     ensure(unlock || !query.toString(),"Use your current project.","invalid_project");
@@ -176,13 +176,13 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
   if (request.method==="GET" && new URL(request.url).searchParams.get("archive")==="unlock") {
     const secret=configuredAdminKey();
     if (!authorized || !secret) return json({error:"admin_required"},401);
-    if (request.headers.get("sec-fetch-site")!=="same-origin")return json({error:"same_origin_required"},403);
+    if (!isSameOriginRequest(request))return json({error:"same_origin_required"},403);
     // This key is specific to this installation's admin secret and purpose.
     // Rotating that secret also retires access to prior local ciphertext.
     const key=createHmac("sha256",secret).update("imprint/logo-case/archive/aes-gcm/v1\0").digest("hex");
     return Response.json({key},{headers:{
       "cache-control":"private, no-store","cross-origin-resource-policy":"same-origin",
-      "x-content-type-options":"nosniff","vary":"Cookie, Sec-Fetch-Site",
+      "x-content-type-options":"nosniff","vary":"Cookie, Sec-Fetch-Site, Origin, Referer",
     }});
   }
   if (!authorized) return request.method==="GET" ? json({authorized:false,ready:false,
@@ -247,7 +247,7 @@ async function symbolPreview(token:string,session:string,body:Record<string,unkn
 async function handleLogoAction(request:Request,env:Env,api:Services,session:string,token?:string) {
   const client=token!==undefined;
   try {
-    ensure(request.method==="POST" && request.headers.get("sec-fetch-site")==="same-origin" &&
+    ensure(request.method==="POST" && isSameOriginRequest(request) &&
       request.headers.get("content-type")?.split(";")[0].trim()==="application/json","Use the IMPRINT test page.","same_origin_required",403);
     const bytes=await bounded(request,64000);
     let body:Record<string,unknown>;
@@ -276,7 +276,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       ensure(env.IMPRINT_ENABLE_ADMIN_LOGO_TEST!=="0","Project briefs are disabled.","trial_disabled",403);
       const project=await load(projectId(body.sessionId));
       ensure(await adminSessionValid(session),"Please sign in to IMPRINT admin.","admin_required",401);
-      return Response.json({project},{headers:{"cache-control":"private, no-store","vary":"Cookie, Sec-Fetch-Site",
+      return Response.json({project},{headers:{"cache-control":"private, no-store","vary":"Cookie, Sec-Fetch-Site, Origin, Referer",
         "cross-origin-resource-policy":"same-origin","x-content-type-options":"nosniff"}});
     }
     ensure(logoTrialEnabled(env) && api.ready(),blocked,"trial_disabled",403);

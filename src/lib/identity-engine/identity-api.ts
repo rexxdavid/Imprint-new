@@ -14,7 +14,7 @@ import { loadClientLogoProject, loadReviewLogoProject,loadKeptProject,originalFi
 import { maxSubmissionBytes, readReview, reviewStatus, writeReview } from "./review-submission";
 import { adminSessionValid, openAdminSession } from "../auth";
 import { sql, transaction } from "../db";
-import { assertSameOrigin, clientToken, json, readCookie, readJson, sha256 } from "../http";
+import { assertSameOrigin, isSameOriginRequest, clientToken, json, readCookie, readJson, sha256 } from "../http";
 import { emptyApprovalLedger, recordAdminException } from "./approvals";
 import { IdentityDisabledError, identitySystemEnabled, requireIdentitySystem } from "./flag";
 import { handleClientLogo, handlePaidLogo } from "./logo-test-api";
@@ -131,7 +131,7 @@ export async function handleIdentityApi(
       if (!token) return json({error:"sign_in_required"},401);
       let body: Record<string,unknown> | undefined;
       if(request.method === "POST"){
-        if(request.headers.get("sec-fetch-site") !== "same-origin" ||
+        if(!isSameOriginRequest(request) ||
           request.headers.get("content-type")?.split(";")[0].trim() !== "application/json")
           return json({error:"same_origin_required"},403);
         const bytes = await bounded(request,confirming?8192:maxSubmissionBytes);

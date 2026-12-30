@@ -5,8 +5,16 @@ import { parseMaterials, safeMaterialText } from "../src/lib/ava-materials";
 import { AVA_MODEL, AvaSupervisorError, initialMemory, ordinarySpeech, retainUnverifiedAnswer, supervise, topUpQuestions, validateTopUp } from "../src/lib/ava-supervisor";
 import { spellingHeader } from "../src/lib/ava-spelling";
 
-// Reserved example domains, fictional numbers and deliberately synthetic tokens only.
+// Offline examples only, including the two reported address spellings.
+const writtenAddresses = [
+  "hello at example. com", "ada at x.example.studio", "hello@example.3d.invalid",
+  "priya(at)example(dot)co.uk", "ada at lagosbrand dot studio", "ada[at]example[dot]design",
+  "My address is ada ( AT ) example [ DOT ] museum", "Contact ada at design-house.photography",
+  "Use team+qa{at}mail-2.example(dot)org", "hello＠example（dot）studio",
+  "Sales at example . studio", "ada at example dot co dot uk", "ada (at) example(dot) studio",
+];
 const blocked = [
+  ...writtenAddresses,
   "We make bags. Reply to first.last+design@example.invalid.",
   "Use hello @ example . invalid", "Contact hello at example dot com",
   "Sales＠example.invalid", "a\u200b@exam\u200bple.invalid",
@@ -20,6 +28,10 @@ const blocked = [
 const acceptable = [
   "I sell one 25 g bar and a pack of 12 for ₦6,500.", "Plan for $1,000,000.00 next year.",
   "The budget is ₦1200000000.", "One item @ 3 per pack.", "The return token is free.", "2026-12-31 10:30", "We produced 1000000000 units.", "Delivery starts 2026-12-31.",
+  "We sell at fairs. In the evening we pack orders.", "Meet us at Dot Studio in Lagos.",
+  "Look at the dot on the i.", "We looked at polka dot patterns.",
+  "Put the dot at the end of our name.", "We start at 9.30 am on 2026-12-31.",
+  "We charge ₦6,500.50 on 31/12/2026.", "Two packs @ 3.50 each.", "Delivery at 12.30.",
   "Studio 54", "O’Neill & Sons", "Ékó Drum", "Lagos 2025", "B2B", "The password manager is for teams.",
   "We charge customers a return token for bottles.", "Sales by phone or email only.", "A call on Friday at 5 pm.",
 ];
@@ -28,6 +40,14 @@ test("Ava recognizes common contacts and credentials while preserving prices, qu
   for(const s of acceptable)assert.equal(privateAvaText(s),false,s);
   assert.equal(spellingHeader("Hello at Example dot com",true),undefined);
   assert.ok(spellingHeader("Ékó Drum",true));
+});
+test("written-out email addresses stay out of speech hints and optional notes",()=>{
+  for(const text of writtenAddresses){
+    assert.equal(privateAvaText(text),true);
+    assert.equal(spellingHeader(text,true),undefined);
+    assert.equal(safeMaterialText(text),false);
+  }
+  assert.ok(spellingHeader("Dot Studio",true));
 });
 test("a private reply cannot reach an assessment, bypass screening in local navigation or be retained on failure",async t=>{
   const original=globalThis.fetch, prior=process.env;

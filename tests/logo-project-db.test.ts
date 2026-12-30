@@ -106,6 +106,11 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     if(token)headers.set("authorization","Bearer "+token);
     return new Request(endpoint+query,{headers,...(body?{method:"POST",body:JSON.stringify(body)}:{})});
   };
+  const oldBrowser=(req:Request,source:"origin"|"referer"="origin")=>{
+    req.headers.delete("sec-fetch-site");
+    req.headers.set(source,source==="origin"?new URL(req.url).origin:new URL("/logo",req.url).href);
+    return req;
+  };
   const draws:string[]=[],finishes:string[]=[];
   const references=[{source:1,digest:"a".repeat(64),observation:"Three dark arcs repeat along the pack.",
     avoid:"Avoid a row of identical arcs on the seal."}];
@@ -157,6 +162,8 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     assert.equal((await handleClientLogo(request(session.token,undefined,"",site),env,api)).status,403);
     assert.equal((await handleClientLogo(request(session.token,undefined,unlock,site),env,api)).status,403);
   }
+  const oldRead=await handleClientLogo(oldBrowser(request(session.token),"referer"),env,api);
+  assert.equal(oldRead.status,200);
   const imported=await call();
   assert.equal(imported.status,200);
   assert.match(imported.headers.get("cache-control")??"",/private, no-store/);
@@ -168,6 +175,10 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.doesNotMatch(JSON.stringify(view),/sessionId|remainingCents|heldCents|admin|example\.invalid|"key"/i);
   const archive=await (await call(undefined,unlock)).json();
   assert.equal(archive.archiveScope,view.archiveScope);
+  const oldUnlock=oldBrowser(request(session.token,undefined,unlock),"referer");
+  assert.deepEqual(await (await handleClientLogo(oldUnlock,env,api)).json(),archive);
+  oldUnlock.headers.set("origin","https://elsewhere.invalid");
+  assert.equal((await handleClientLogo(oldUnlock,env,api)).status,403);
   assert.match(archive.key,/^[a-f0-9]{64}$/);
   const fromCookie=await handleIdentityApi(request("",undefined,unlock,"same-origin","imprint_resume="+session.token),
     ["logo","client"],env);
@@ -189,7 +200,13 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal((await confirmName("https://example.invalid")).status,400);
   assert.equal((await confirmName("secret")).status,409);
   await assert.rejects(loadLogoProject(keptId),rejected("name_required"));
-  assert.deepEqual(await (await confirmName("Harbour Oats")).json(),{confirmed:true});
+  const confirmRequest=()=>oldBrowser(request(kept.token,{action:"keep",name:"Harbour Oats",approval:true,revision}));
+  for(const [header,value] of [["origin","null"],["sec-fetch-site","cross-site"],["sec-fetch-site","none"],["content-type","text/plain"]]){
+    const denied=confirmRequest();
+    denied.headers.set(header,value);
+    assert.equal((await handleIdentityApi(denied,["confirm-name"],env)).status,403);
+  }
+  assert.deepEqual(await (await handleIdentityApi(confirmRequest(),["confirm-name"],env)).json(),{confirmed:true});
   assert.equal((await loadLogoProject(keptId)).brief.name,"Harbour Oats");
   assert.equal((await confirmName("Other name")).status,409);
   const otherLink=await createLink("E441 fictional coffee two");
@@ -233,7 +250,13 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal((await viewSubmitted()).status,401);
   // A receipt confirms the upload, even when the unusually dense logo needs review.
   const blocked={revision:1,proof:draft.proof,proofCheck:{status:"blocked",assets:["logo"],protected:false}};
-  assert.deepEqual(await (await submit(draft)).json(),blocked);
+  const legacySubmit=()=>oldBrowser(request(session.token,draft),"referer");
+  const wrongSource=legacySubmit();
+  wrongSource.headers.set("origin","https://elsewhere.invalid");
+  assert.equal((await handleIdentityApi(wrongSource,["submission"],env)).status,403);
+  const accepted=await handleIdentityApi(legacySubmit(),["submission"],env);
+  assert.equal(accepted.status,200);
+  assert.deepEqual(await accepted.json(),blocked);
   assert.deepEqual(await (await submit()).json(),blocked);
   assert.deepEqual(await (await submit(undefined,other.token)).json(),{revision:0});
   assert.equal((await submit(draft)).status,409);
@@ -282,7 +305,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.doesNotMatch(await fail.text(),/sensitive detail|remainingCents|heldCents/);
   assert.equal(studies,0);
   assert.equal(await remainingLogoCents(),1000);
-  const result=await call(body);
+  const result=await handleClientLogo(oldBrowser(request(session.token,body)),env,api);
   assert.equal(result.status,200,await result.clone().text());
   const reply=await result.json();
   assert.ok(reply.ticket);

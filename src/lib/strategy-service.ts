@@ -1,7 +1,7 @@
 import {bounded,consented,snapshot,Problem} from "./ava-api";
 import {closingMemory} from "./ava-closing-review";
 import {transaction,sql} from "./db";
-import {assertSameOrigin,clientToken,json} from "./http";
+import {isSameOriginRequest,clientToken,json} from "./http";
 import {namingInputs} from "./naming-state";
 import {refinedBrief} from "./ava-refinement";
 import {readStrategy,saveStrategy,strategyConfig,strategyEnabled} from "./strategy-store";
@@ -81,13 +81,11 @@ export async function handleStrategy(req:Request,schedule:(work:()=>Promise<void
   const off=()=>get?json({status:"off"}):json({error:"unavailable"},404);
   if(!strategyEnabled())return off();
   try{
-    if(req.headers.get("sec-fetch-site")!=="same-origin")return json({error:"forbidden"},403);
+    if(!isSameOriginRequest(req))return json({error:"forbidden"},403);
     const token=clientToken(req);
     if(!token)return json({error:"sign_in_required"},401);
     let input:Record<string,unknown>={};
     if(!get){
-      const denied=assertSameOrigin(req);
-      if(denied)return denied;
       if(req.method!=="POST"||req.headers.get("content-type")?.split(";")[0]!=="application/json")
         return json({error:"bad_request"},400);
       input=JSON.parse((await bounded(req,8192)).toString("utf8"));
