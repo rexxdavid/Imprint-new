@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { openStudio, advanceStudio, type Asset } from "../src/lib/studio-live/studio-flow";
-import { createStudioDirector, type DirectorIO, type StudioBrief, type DirectorConfig } from "../src/lib/studio-live/studio-director";
+import { createStudioDirector, type StudioBrief, type DirectorConfig } from "../src/lib/studio-live/studio-director";
+import {produce,type JobIO} from "../src/lib/studio-live/jobs";
+import {projectScreen,visibleAsset,type RunData} from "../src/lib/studio-live/project";
 
 const config: DirectorConfig={enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test-model",
   imageModel:"gpt-image-2.6-flare",quality:"high"};
@@ -17,11 +19,13 @@ const research=(cited=true)=>({status:"completed",output:[
       ({type:"url_citation",title:site,url:"https://"+site+".example/art"}))}]}]});
 const plan={concepts:[1,2,3].map(n=>({title:"Study "+n,purpose:"Purpose "+n,scene:"Moment "+n})),
   media:[{medium:"3D illustration",purpose:"Explain how parts fit"}]};
+const narrative="On the way home, a visitor spots a familiar face at the counter. That small welcome makes the trip worth taking.";
 async function fixture() {
   const files=new Map<string,Uint8Array>();
   const calls:{url:string;body:Record<string,unknown>}[]=[];
   const reserved:string[]=[];
-  const io:DirectorIO={
+  const edit={story:narrative,applicationOrder:[2,0,1],mediaOrder:[] as number[]};
+  const io:JobIO={
     async read(a){return files.get(a.id)!;},
     async save(kind,bytes){const id=kind+"-"+files.size;files.set(id,bytes);return {id,digest:digest(bytes)};},
     async reserve(op){reserved.push(op);return true;},
@@ -32,7 +36,8 @@ async function fixture() {
       assert.equal(body.store,false);
       if (body.tools) return Response.json(research());
       if (body.input) return Response.json({status:"completed",output:[
-        {type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify(plan)}]}]});
+        {type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify(
+          body.text?.format?.name==="studio_case_story"?edit:plan)}]}]});
       return Response.json({data:[{b64_json:(await image(calls.length)).toString("base64")}]});
     }
   };
@@ -40,8 +45,66 @@ async function fixture() {
   const b:StudioBrief={logo,lock:{projectId:"p",sessionId:"s",identityDigest:"a".repeat(64),
     coreDigest:"b".repeat(64)},name:"Private Brand",story:"Private brief",identity:"Approved identity",
     core:"Approved core",publicTopic:"Retail identity in West Africa"};
-  return {b,io,calls,reserved,files,d:createStudioDirector(config,io)};
+  return {b,io,calls,reserved,files,edit,d:createStudioDirector(config,io)};
 }
+
+test("an interrupted run reuses validated outputs only, including the first completed board",async()=>{
+  const {b,io,d,reserved,files}=await fixture();
+  const receipts=new Map<string,Asset>();
+  io.receipts={async recall(key){return receipts.get(key);},async remember(key,a){receipts.set(key,a);}};
+  const send=io.fetch!;
+  io.fetch=async(url,init)=>reserved.length===4?new Response(null,{status:503}):send(url,init);
+  await assert.rejects(d.boards(b),/studio_http_503/);
+  assert.equal(receipts.size,3);
+  const result=await d.boards(b);
+  assert.deepEqual(reserved,["boards:search","boards:direction","board-1","board-2","board-2","board-3"]);
+  assert.deepEqual((await d.boards(b)).boards,result.boards);
+  files.set(result.boards[0].asset.id,Buffer.from("damaged"));
+  await assert.rejects(d.boards(b),/asset_changed/);
+  assert.equal(reserved.length,6);
+});
+
+test("selected board and approved set drive research, story and checked delivery",async()=>{
+  const {b,io,calls,reserved,edit,d}=await fixture();
+  const p={...b,svg:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0 H24 V24 H0Z"/></svg>',
+    colours:[{name:"Ink",hex:"#331100",role:"Text"},{name:"Sand",hex:"#FFF1DD",role:"Paper"}],
+    fonts:[{family:"Instrument Sans",role:"Headline"}]};
+  let data:RunData={};
+  const step=async()=>{data=await produce(p,data,b.publicTopic,config,io);};
+  const screen=()=>projectScreen(p,{revision:1,stopped:false,expired:false,worker_id:null,
+    proof_digest:null,public_topic:b.publicTopic,payload:data});
+  await step();
+  const board=data.state!.boards[2];
+  data.state=advanceStudio(data.state!,p.lock,1,{type:"select",boardId:board.id});
+  await step();
+  await step();
+  await assert.rejects(d.caseStudy(b,data.state!),/stale_studio_job/);
+  data.state=advanceStudio(data.state!,p.lock,4,{type:"approve"});
+  assert.equal(screen().buildPhase,"research");
+  edit.applicationOrder=[1,1,2];
+  await assert.rejects(step(),/invalid_case_sequence/);
+  edit.applicationOrder=[2,0,1];
+  await step();
+  assert.equal(screen().buildPhase,"assembly");
+  assert.deepEqual(reserved.slice(-2),["case:search","case:edit"]);
+  assert.doesNotMatch(JSON.stringify(calls.at(-2)!.body),/Private|base64/);
+  const input=JSON.stringify(calls.at(-1)!.body.input);
+  for(const ref of [data.logo!,board.asset,...data.state!.applications!.map(a=>a.asset)])
+    assert.ok(input.includes(Buffer.from(await io.read(ref)).toString("base64")));
+  assert.equal(visibleAsset(screen(),data.edition!.research.digest),undefined);
+  const before=calls.length;
+  await step();
+  assert.equal(screen().stage,"verifying");
+  assert.equal(screen().delivery,undefined);
+  const pdf=data.state!.pdf!.asset.digest;
+  assert.equal(visibleAsset(screen(),pdf),undefined);
+  await step();
+  assert.equal(screen().stage,"revealed");
+  assert.equal(screen().delivery?.story,narrative);
+  assert.equal(visibleAsset(screen(),pdf)?.mime,"application/pdf");
+  assert.equal(calls.length,before);
+  assert.deepEqual(data.media,[]);
+});
 
 test("explicit activation, approved logo bytes and budget are required before sending",async()=>{
   const {b,io,calls,reserved,d}=await fixture();

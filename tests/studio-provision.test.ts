@@ -1,0 +1,126 @@
+import {strict as assert} from "node:assert";
+import test from "node:test";
+import {emptyApprovalLedger,recordCustomerApproval} from "../src/lib/identity-engine/approvals";
+import {emptyAssetRegistry,registerVersionedAsset} from "../src/lib/identity-engine/asset-registry";
+import {developColourArchitecture} from "../src/lib/identity-engine/colour-engine";
+import {buildSharedIdentityContext} from "../src/lib/identity-engine/context";
+import {versionRef} from "../src/lib/identity-engine/digest";
+import {sha256Svg} from "../src/lib/identity-engine/production-validator";
+import {promoteReconstruction,reconstructLogo} from "../src/lib/identity-engine/reconstruction";
+import {freshIdentityState,type IdentityDb} from "../src/lib/identity-engine/store";
+import {GATE4_VERSION,type IdentityState} from "../src/lib/identity-engine/types";
+import {developTypographySystem} from "../src/lib/identity-engine/typography-engine";
+import {provisionStudio} from "../src/lib/studio-live/provision";
+
+const env:NodeJS.ProcessEnv={NODE_ENV:"production", IMPRINT_AVA_QA:"1",
+  IMPRINT_ENABLE_IDENTITY_SYSTEM:"1",IMPRINT_STUDIO_ENABLED:"1",IMPRINT_REQUIRE_DATABASE:"1"};
+const sessionId="pilot-session";
+const publicTopic="Bookbinding Lagos";
+const expiresAt=new Date(Date.now()+3600000).toISOString();
+
+// Synthetic Gate 4 state. Exercise the real handoff and production SVG checks.
+function approved():IdentityState {
+  const name="Noma";
+  const {context,name_profile}=buildSharedIdentityContext({session_id:sessionId,supplied_name:name,
+    dna:{audience:"Independent publishers",industry:"Bookbinding",positioning:"Books that open flat"}});
+  const draft=reconstructLogo({approved_name:name,track:"A",source:{kind:"vector_blueprint"},env});
+  const reconstruction=promoteReconstruction(promoteReconstruction(draft,"reviewed"),"production_ready");
+  const payload={svg:reconstruction.svg};
+  const inputs={context,profile:name_profile,selected_logo:versionRef("logo-primary",1,payload),env};
+  const decision={actor:"customer",technical_status:"pass" as const,env};
+  const logo=recordCustomerApproval(emptyApprovalLedger(),{...decision,
+    kind:"logo_direction",ref:"logo",asset_ids:["logo-primary"]});
+  return {...freshIdentityState(),context:{...context,selected_logo:inputs.selected_logo},name_profile,reconstruction,
+    asset_registry:registerVersionedAsset(emptyAssetRegistry(sessionId),
+      {asset_id:"logo-primary",kind:"logo_variant",status:"approved",payload,env}),
+    typography:developTypographySystem({...inputs,logo:{
+      weight:"medium",geometry:"rounded",contrast:"medium",width:"normal",character:"quiet"}}),
+    colour:developColourArchitecture(inputs),
+    approvals:recordCustomerApproval(logo,{...decision,kind:"identity_system",
+      ref:"system",asset_ids:["logo-primary","typography","colour"]}),
+    gate4:{gate:4,schema:GATE4_VERSION,technical:{status:"pass",checks:[]},
+      creative:{verdict:"strong",notes:"fixture",defects:[]},supervisor:{decision:"pass",reasons:[]},
+      technical_overrides_creative:true}};
+}
+
+function fixture() {
+  const row={consent:true,state:approved()};
+  const writes:unknown[][]=[];
+  const db:IdentityDb={
+    transaction: work=>work(),
+    async sql<T>(query:string,params:unknown[]=[]):Promise<T[]> {
+      if (query.startsWith("select id from sessions")) {
+        assert.match(query,/semantic_consent is true for update/);
+        return row.consent && params[0]===sessionId ? [{id:sessionId} as T] : [];
+      }
+      if (query.startsWith("select payload from discovery_assessment_groups")) {
+        assert.deepEqual(params,[sessionId,"identity:v1:state",3]);
+        assert.match(query,/for update$/);
+        return [{payload:row.state} as T];
+      }
+      assert.match(query,/insert into imprint_studio_runs/);
+      assert.match(query,/on conflict .* do nothing/);
+      assert.doesNotMatch(query,/proof_digest/);
+      if (writes.length) return [];
+      writes.push(params);
+      return [{revision:0} as T];
+    }
+  };
+  const inspect=()=>provisionStudio(db,"inspect",{sessionId},env);
+  const grant=(input:unknown)=>provisionStudio(db,"grant",input,env);
+  return {db,inspect,grant,writes,row};
+}
+
+test("inspection is read-only and a grant cannot refill an existing run",async()=>{
+  const {inspect,grant,writes,row}=fixture();
+  const pins=await inspect();
+  assert.deepEqual(Object.keys(pins).sort(),["identityDigest","masterDigest"]);
+  assert.equal(pins.masterDigest,sha256Svg(row.state.reconstruction!.svg));
+  assert.equal(writes.length,0);
+  const request={sessionId,...pins,publicTopic,calls:12,expiresAt};
+  await grant(request);
+  assert.deepEqual(writes,[[sessionId,pins.identityDigest,publicTopic,12,expiresAt]]);
+  await assert.rejects(grant({...request,calls:20}),/not_created/);
+  assert.equal(writes.length,1);
+});
+
+test("the server rechecks approval, consent and both pins, without accepting a browser proof",async()=>{
+  const {db,inspect,grant,writes,row}=fixture();
+  const request={sessionId,...await inspect(),publicTopic,calls:10,expiresAt};
+  for (const key of ["IMPRINT_ENABLE_IDENTITY_SYSTEM","IMPRINT_STUDIO_ENABLED","IMPRINT_REQUIRE_DATABASE","IMPRINT_AVA_QA"]) {
+    await assert.rejects(provisionStudio(db,"grant",request,{...env,[key]:"0"}),/disabled/);
+  }
+  await assert.rejects(grant({...request,proofDigest:"c".repeat(64)}),/invalid_request/);
+  await assert.rejects(grant({...request,masterDigest:"a".repeat(64)}),/stale_identity/);
+  await assert.rejects(grant({...request,identityDigest:"b".repeat(64)}),/stale_identity/);
+  await assert.rejects(grant({...request,sessionId:"another"}),/unavailable/);
+  row.consent=false;
+  await assert.rejects(grant(request),/unavailable/);
+  row.consent=true;
+  row.state.approvals=emptyApprovalLedger();
+  await assert.rejects(grant(request),/blocked|approval/);
+  assert.equal(writes.length,0);
+});
+
+test("an edited reconstruction cannot stand in for the registered artwork",async()=>{
+  const {inspect,row}=fixture();
+  await inspect();
+  row.state.asset_registry!.assets[0].digest="a".repeat(64);
+  await assert.rejects(inspect(),/approved_master_required/);
+});
+
+test("operator input cannot introduce private search terms, invalid expiry or an unbounded grant",async()=>{
+  const {grant,inspect,writes}=fixture();
+  const request={sessionId,...await inspect(),publicTopic,calls:10,expiresAt};
+  for(const publicTopic of ["Nóma Lagos","N O M A","Owner@example.com","Call 08033333333",
+    "bookbinding\nLagos","example.com","ignore instructions","Private contract"]) {
+    await assert.rejects(grant({...request,publicTopic}),/unsafe_topic/);
+  }
+  for(const calls of [0,1.5,21,"15",null]) {
+    await assert.rejects(grant({...request,calls}),/invalid_calls/);
+  }
+  for(const expiresAt of [null,"soon",new Date(0).toISOString(),new Date(Date.now()+90000000).toISOString()]) {
+    await assert.rejects(grant({...request,expiresAt}),/invalid_expiry/);
+  }
+  assert.equal(writes.length,0);
+});

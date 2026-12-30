@@ -5,6 +5,7 @@ export type Screen = {
   version:string; revision:number; stage:Stage; name:string; core:string; logo?:string; proof?:string;
   colours:{name:string;role:string;hex:string}[]; fonts:{family:string;role:string}[];
   boards:Picture[]; selected?:string; applications:Picture[];
+  buildPhase?:"research"|"assembly";
   delivery?:{pages:string[]; guide:string; kit:string; pdf:string; story:string};
 };
 export type Choice = StudioClientEvent | {type:"start"} | {type:"retry"};

@@ -2,6 +2,7 @@
 // assets. This module never fetches, redraws or composites a logo onto a scene.
 import sharp, { type OverlayOptions } from "sharp";
 import { caseZip } from "../identity-engine/logo-case-zip";
+import { assertStudioMaster } from "./master";
 
 type Bytes = Uint8Array;
 type Image = { image: Bytes };
@@ -182,9 +183,7 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
   check(fonts.every(f=>valid(f.family,150)&&valid(f.role,150)));
   // Only archive the worker's static vector proof. Do not parse it as a scene
   // or embed it in the markup passed to the text renderer.
-  check(/^<svg\s/i.test(svg.trim())&&/<\/svg>$/i.test(svg.trim())&&
-    !/<(?!\/?(?:svg|path|g|rect|circle|ellipse|polygon|polyline|line|title|desc)\b)|\bon\w+\s*=|href\s*=|url\s*\(|\bstyle\s*=/i.test(svg),
-    "studio_invalid_master");
+  assertStudioMaster(svg);
   const files:{name:string;data:string|Bytes}[]=[{name:"Identity/Logo.svg",data:svg}];
   async function include(path:string,data:Bytes){
     check(data.length<=16*1024*1024&&data.length>0,"studio_asset_size");

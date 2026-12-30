@@ -31,3 +31,12 @@ alter table imprint_studio_dispatch
   add column reserved_at timestamptz not null default now(),
   add primary key(session_id,identity_digest,revision,operation),
   add foreign key(session_id,identity_digest) references imprint_studio_runs on delete cascade;
+
+-- Reuse only completed and validated work for an identical request within this grant.
+-- Private research, prompts and receipts never become public asset references.
+create table imprint_studio_receipts as select session_id,identity_digest from imprint_studio_runs with no data;
+alter table imprint_studio_receipts
+  add column request_digest text not null check(request_digest ~ '^[0-9a-f]{64}$'),
+  add column digest text not null,
+  add primary key(session_id,identity_digest,request_digest),
+  add foreign key(session_id,identity_digest,digest) references imprint_studio_blobs on delete cascade;

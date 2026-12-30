@@ -22,22 +22,32 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
   }
   const step=(event:Parameters<typeof advanceStudio>[3])=>advanceStudio(state,lock,state.revision,event);
   switch(state.stage){
-    case "planning":return {...data,media:[],files:undefined,state:step({type:"plan",plan:await director.plan(brief,state)})};
+    case "planning":return {...data,edition:undefined,media:[],files:undefined,state:step({type:"plan",plan:await director.plan(brief,state)})};
     case "applications":return {...data,state:step({type:"applications",applications:await director.applications(brief,state)})};
     case "changes":return {...data,state:step({type:"revise",application:await director.revise(brief,state,state.changes[0].applicationId)})};
     case "building":{
       const board=state.boards.find(b=>b.id===state.selectedBoardId);
       if(!state.plan||!state.approvalRevision||!state.applications||!board)throw Error("missing_approval");
+      // Persist the case-study decision before rendering. This lets the customer
+      // see progress and avoids repeating private editing after a failed export.
+      if(!data.edition)return {...data,edition:await director.caseStudy(brief,state)};
+      const edition=data.edition;
+      if(edition.boardDigest!==board.asset.digest || edition.approvalRevision!==state.approvalRevision)
+        throw Error("stale_case_direction");
       const refs:Asset[]=[],media:{image:Uint8Array;purpose:string}[]=[];
-      for(const [i,entry] of state.plan.media.entries()){
-        const ref=data.media?.[i]??entry.existing??await director.media(brief,state,i);
+      for(const [position,i] of edition.mediaOrder.entries()){
+        const entry=state.plan.media[i];
+        const ref=data.media?.[position]??entry.existing??await director.media(brief,state,i);
         refs.push(ref);
         media.push({image:await io.read(ref),purpose:entry.purpose});
       }
-      const storyText=[story,board.story].filter(Boolean).join("\n\n");
+      const storyText=edition.story;
       const applications=[];
-      for(const a of state.applications)applications.push({title:a.title,purpose:a.purpose,image:await io.read(a.asset)});
-      const out=await buildStudioExport({name,story,core,logo:await io.read(logo),svg,colours,fonts,
+      for(const index of edition.applicationOrder){
+        const a=state.applications[index];
+        applications.push({title:a.title,purpose:a.purpose,image:await io.read(a.asset)});
+      }
+      const out=await buildStudioExport({name,story:storyText,core,logo:await io.read(logo),svg,colours,fonts,
         board:{title:board.title,story:board.story,image:await io.read(board.asset)},applications,media});
       const pages:Asset[]=[];
       for(const image of out.pages)pages.push(await io.save("page",image));

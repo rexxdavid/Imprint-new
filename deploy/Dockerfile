@@ -4,6 +4,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json package-lock.json ./
 RUN npm ci --onnxruntime-node-install-cuda=skip
 COPY . .
+RUN ./node_modules/.bin/esbuild scripts/studio-provision.ts --platform=node --target=node22 --bundle --packages=external --format=cjs --outfile=scripts/studio-provision.cjs
 RUN node scripts/check-runtime-config.mjs && npm run build && npm prune --omit=dev --onnxruntime-node-install-cuda=skip
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app

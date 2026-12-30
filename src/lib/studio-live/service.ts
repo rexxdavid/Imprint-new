@@ -53,6 +53,23 @@ function jobStore(ctx:Context,tokenHash:string):JobIO{
   const {project:p,run:r}=ctx;
   return {
     read:(asset:Asset)=>readBytes(p,asset.digest),
+    receipts:{
+      async recall(requestDigest){
+        return transaction(async()=>{
+          assertJob(ctx,await resolve(tokenHash));
+          const [row]=await sql<{digest:string}>("select digest from imprint_studio_receipts where "+where+
+            " and request_digest=$3",[...pair(p),requestDigest]);
+          return row?{id:row.digest,digest:row.digest}:undefined;
+        });
+      },
+      async remember(requestDigest,asset){
+        await transaction(async()=>{
+          assertJob(ctx,await resolve(tokenHash));
+          await sql("insert into imprint_studio_receipts(session_id,identity_digest,request_digest,digest) values($1,$2,$3,$4)",
+            [...pair(p),requestDigest,asset.digest]);
+        });
+      }
+    },
     async save(kind,bytes){
       const digest=hash(bytes);
       await transaction(async()=>{
@@ -140,7 +157,13 @@ export async function handleStudio(request:Request,schedule:Schedule){
       const current=await resolve(owner);
       if(current.run.revision!==input.revision||current.project.lock.identityDigest!==input.version)
         throw new Denied(409);
-      return persist(current,apply(current,input.event),randomUUID());
+      const next=apply(current,input.event);
+      if(input.event.type==="select"){
+        next.edition=undefined;
+        next.media=undefined;
+        next.files=undefined;
+      }
+      return persist(current,next,randomUUID());
     });
     schedule(()=>perform(ctx,owner,cfg));
     return json(projectScreen(ctx.project,ctx.run),202);

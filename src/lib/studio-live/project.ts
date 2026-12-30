@@ -1,34 +1,53 @@
-import {digestOf} from "../identity-engine/digest";
+import {digestOf,sha256Hex} from "../identity-engine/digest";
 import {buildStudioHandoffV1, validateStudioHandoffV1} from "../identity-engine/studio-handoff";
 import type {IdentityState} from "../identity-engine/types";
 import type {Asset, StudioLock, StudioState} from "./studio-flow";
 import {revealedPdf} from "./studio-flow";
 import type {Screen} from "./contract";
+import type {CaseDirection} from "./studio-director";
+import {assertStudioMaster} from "./master";
 
 export function approvedProject(state:IdentityState, sessionId:string) {
-  if (state.stale_decisions.length) throw Error("approval_changed");
+  if (state.stale_decisions.length||state.context?.stale_decisions.length) throw Error("approval_changed");
   const approval=buildStudioHandoffV1(state,"");
   const primary=approval.logo_variants.find(v=>v.kind==="full_colour");
   const svg=state.reconstruction?.svg;
+  const registered=state.asset_registry?.assets.find(a=>a.asset_id==="logo-primary");
   if(!validateStudioHandoffV1(approval).ok || !primary || !svg || approval.session_id!==sessionId ||
-     primary.svg_validation.status!=="pass" || /<!|<\s*(?:image|foreignObject|script)\b|\bhref\s*=|@import|url\s*\(\s*[^#]/i.test(svg))
+     registered?.digest!==digestOf({svg}) || registered.version!==primary.version ||
+     primary.svg_validation.status!=="pass" || primary.sha256!==sha256Hex(svg) ||
+     primary.asset_id!=="logo-primary" || !["approved","production_ready"].includes(primary.status))
     throw Error("approved_master_required");
+  assertStudioMaster(svg);
+  const recorded=state.production_handoff?.logo_variants.find(v=>v.kind==="full_colour");
+  if (state.production_handoff && (!recorded || recorded.sha256!==primary.sha256 ||
+      state.production_handoff.identity_system.digest!==approval.identity_system.digest ||
+      state.production_handoff.session_id!==sessionId)) throw Error("approval_changed");
   const {brand_dna:dna,typography,colour,visual_language:language}=approval;
+  const context=state.context!;
+  // Keep interpreted positioning distinct from a founder's own words. No transcript
+  // or personal contact fields are used as search terms or as narrative material.
+  const fromFounder=(v:typeof context.founder_story)=>{
+    if(!v || v.provenance==="interpreted" || /@|https?:|www\.|(?:\d[ ().+-]*){7}|\b(?:private|confidential|api key|password|secret|token)\b/i.test(v.value))return;
+    return v.value.trim().slice(0,1000);
+  };
+  const story=JSON.stringify({positioning:dna.positioning,audience:dna.audience,character:dna.personality,
+    offer:fromFounder(context.business_model),founder:fromFounder(context.founder_story),
+    narrative:fromFounder(context.narrative)});
   const lock:StudioLock={sessionId,projectId:approval.identity_system.id,
-    identityDigest:digestOf(approval),coreDigest:digestOf(language)};
+    identityDigest:digestOf({approval,story}),coreDigest:digestOf(language)};
   const {devices,rationale}=language.supporting_graphic_devices;
   const core=[...devices,rationale,language.photography_imagery_direction,...language.brand_specific_visual_rules]
     .filter(Boolean).join(" · ") || language.treatment;
   const colours=colour.roles.map(({role,name,hex})=>({role,name,hex}));
   const fonts=typography.roles.map(({role,family})=>({role,family}));
-  const story=[dna.positioning,dna.audience,...dna.personality].filter(Boolean).join(" · ");
   return {lock,name:dna.approved_name,svg,core,colours,fonts,story,identity:JSON.stringify({
     colours,fonts,composition:language.composition_layout_principles,avoid:language.prohibited_decorative_elements,
     treatment:language.treatment,patterns:language.shapes_patterns_textures
   })};
 }
 export type Project=ReturnType<typeof approvedProject>;
-export type RunData={logo?:Asset;state?:StudioState;boardResearch?:Asset;
+export type RunData={logo?:Asset;state?:StudioState;boardResearch?:Asset;edition?:CaseDirection;
   media?:Asset[];files?:{guide:Asset;kit:Asset;pages:Asset[]}};
 export type Run={revision:number; stopped:boolean; expired:boolean; worker_id:string|null;
   proof_digest:string|null;public_topic:string;payload:RunData};
@@ -41,7 +60,8 @@ export function projectScreen(p:Project,r:Run):Screen {
     boards:state?.boards.map(b=>({id:b.id,title:b.title,copy:b.story,image:b.asset.digest}))??[],
     selected:state?.selectedBoardId,
     applications:state?.applications?.map(a=>({id:a.id,title:a.title,copy:a.purpose,image:a.asset.digest}))??[]};
-  if(state?.stage==="revealed" && files){
+  if(screen.stage==="building")screen.buildPhase=r.payload.edition?"assembly":"research";
+  if(screen.stage==="revealed" && state && files){
     const pdf=revealedPdf(state,lock);
     screen.delivery={pages:files.pages.map(x=>x.digest),guide:files.guide.digest,kit:files.kit.digest,
       pdf:pdf.asset.digest,story:pdf.story};
