@@ -4,6 +4,7 @@ import {assertSameOrigin,clientToken,json,sha256} from "../http";
 import {approvedClientRuntime,approvedQaRuntime} from "../ava-runtime";
 import {identitySystemEnabled} from "../identity-engine/flag";
 import {createIdentityStore} from "../identity-engine/store";
+import {advanceStudio as recordStudioStep,studioBrief,type BriefPointer} from "../shared-brief-store";
 import {approvedProject,projectScreen,visibleAsset,type Project,type Run,type RunData} from "./project";
 import {editionDigest,validCampaignId} from "./campaign";
 import {processing,readChoice,type Choice} from "./contract";
@@ -15,7 +16,7 @@ import {produce,type JobIO} from "./jobs";
 import type {DirectorConfig} from "./studio-director";
 
 type Schedule=(work:()=>Promise<void>)=>void;
-type Context={project:Project;run:Run;identityRevision:number};
+type Context={project:Project;run:Run;identityRevision:number;brief?:BriefPointer};
 function clientScreen({project,run,identityRevision}:Context){
   return {...projectScreen(project,run),identityRevision,masterDigest:sha256(project.svg)};
 }
@@ -57,7 +58,7 @@ async function resolve(tokenHash:string,reading=false,campaign?:string):Promise<
   if(!owner)throw new Denied(401);
   const state=await createIdentityStore(owner.id,{sql,transaction}).readState(true);
   let project:Project;
-  try{project=approvedProject(state,owner.id);}catch{throw new Denied(409);}
+  try{await studioBrief(sql,owner.id,state);project=approvedProject(state,owner.id);}catch{throw new Denied(409);}
   const parent=project.lock.identityDigest;
   const edition=editionDigest(parent,campaign);
   type Listed={id:string;title:string;expiredRun?:Pick<Run,"payload"|"stopped"|"worker_id">};
@@ -98,7 +99,7 @@ async function resolve(tokenHash:string,reading=false,campaign?:string):Promise<
       "where r.session_id=d.session_id and r.identity_digest=d.identity_digest and r.request_digest=split_part(d.operation,':',2)) limit 1",pair(project));
     run.pendingReceipt=!!entries.length;
   }
-  return {project,run,identityRevision:state.revision};
+  return {project,run,identityRevision:state.revision,brief:state.registration?.brief};
 }
 async function readBytes(p:Project,digest:string){
   const [row]=await sql<{body:Uint8Array}>("select body from imprint_studio_blobs where "+where+" and digest=$3",[...pair(p),digest]);
@@ -171,6 +172,8 @@ async function persist(ctx:Context,data:RunData,worker:string|null):Promise<Cont
     "lease_until=case when $4::text is null then null else "+lease+" end where "+where+" and revision=$5 returning revision",
     [...pair(project),JSON.stringify(data),worker,run.revision]);
   if(!result.length)throw new Denied(409);
+  if(ctx.brief)await recordStudioStep(sql,project.lock.sessionId,ctx.brief,ctx.identityRevision,{
+    edition:project.lock.identityDigest,stage:data.state?.stage??"ready",revision:run.revision+1});
   return {...ctx,run:{...run,payload:data,worker_id:worker,revision:run.revision+1,expired:false,stopped:false}};
 }
 async function perform(initial:Context,tokenHash:string,cfg:DirectorConfig){

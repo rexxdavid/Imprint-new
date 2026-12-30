@@ -29,7 +29,7 @@ function combine(...parts: unknown[]): string {
 
 export { clean as cleanLogoText };
 
-function keptName(memory: Inputs["memory"],confirmed?:string): string {
+export function keptName(memory: Inputs["memory"],confirmed?:string): string {
   if (!memory?.done) return "";
   const m = memory.materials;
   const assets = [...(m?.assets ?? []), ...(m?.uploads ?? [])].filter(a => a.kind === "name");

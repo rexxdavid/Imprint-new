@@ -53,7 +53,15 @@ async function checkReview(page,review,fit,width){
   assert.equal(await form.getByText("Not answered",{exact:true}).count(),3);
   assert.equal(await save.isDisabled(),true);
   const boxes=await form.locator("button[aria-pressed]").evaluateAll(buttons=>buttons.map(b=>b.getBoundingClientRect().height));
-  assert.equal(boxes.length,9);assert.ok(boxes.every(h=>h>=44));
+  assert.equal(boxes.length,11);assert.ok(boxes.every(h=>h>=44));
+  for(const tier of ["Budget","Affordable","Mid-range","Premium","Luxury"]){
+    await pick(tier).click();
+    assert.equal(await price.inputValue(),tier);
+    assert.equal(await pick(tier).getAttribute("aria-pressed"),"true");
+    await pick(tier).click();
+    assert.equal(await price.inputValue(),"");
+  }
+  assert.deepEqual(review.writes,[]);
   assert.ok((await launch.boundingBox()).height>=44);
   const online=pick("Online only");
   assert.equal(await launch.inputValue(),"");
@@ -254,6 +262,10 @@ async function signedOutEntry(browser){
 }
 (async()=>{
   const browser=await chromium.launch({channel:"chrome",headless:true});
-  try{await signedOutEntry(browser);await Promise.all([exercise(browser,1366,768,"no-preference"),exercise(browser,390,844,"no-preference"),exercise(browser,320,640,"reduce")]);}
+  try{
+    await signedOutEntry(browser);
+    await require("./naming-motion-browser.cjs")(browser);
+    await require("./approved-motion-browser.cjs")(browser);
+    await Promise.all([exercise(browser,1366,768,"no-preference"),exercise(browser,390,844,"no-preference"),exercise(browser,320,640,"reduce")]);}
   finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

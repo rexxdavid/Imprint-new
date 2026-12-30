@@ -3,13 +3,14 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { TransitionFrame } from "../identity/SectionTransition";
 import s from "./studio-ink.module.css";
-import {currentLogoColour,selectableSketch,sameChoice,type CaseRecord,type Choice,type Sketch} from "../../src/lib/identity-engine/logo-case";
+import {currentLogoColour,selectableSketch,sameChoice,type CaseRecord,type Choice} from "../../src/lib/identity-engine/logo-case";
 import {logoColourOptions} from "../../src/lib/identity-engine/logo-colour";
 import {exactContrast} from "../../src/lib/identity-engine/colour-math";
 import {colourCanvas} from "../identity/LogoColourArt";
 
-type Source = {
-  sketch:Sketch; caseId:string; index:number; version:number;
+import {currentMotionSource, type MotionSource} from "./motion-source";
+
+type Source = MotionSource & {
   image:string; width:number; height:number; density:Uint32Array; top:Uint16Array;
 };
 type Drop = {fill:string; from:number; to:number; x:number; y:number; edge:boolean};
@@ -72,10 +73,9 @@ function impacts(source:Source,inks:string[],paper:string):Drop[]{
 }
 
 export function selectedMotion(source:Source|undefined,record:CaseRecord,choice:Choice):ApprovedMotion|undefined{
-  const {palette,typography,book}=record;
-  if(!source||record.id!==source.caseId||!sameChoice(choice,record.choice)||!sameChoice(choice,source)||
-     !sameChoice(typography?.logo,choice)||!palette||!sameChoice(palette.logo,choice)||!typography||palette.typeAt!==typography.at||
-     book[choice.index]?.[choice.version]!==source.sketch||!selectableSketch(source.sketch))return;
+  const {palette,typography}=record;
+  if(!source||!currentMotionSource(source,record,choice)||
+     !sameChoice(typography?.logo,choice)||!palette||!sameChoice(palette.logo,choice)||!typography||palette.typeAt!==typography.at)return;
   if(!logoColourOptions(palette).length)return;
   const [canvas,letter,...extra]=palette.roles;
   const paper=canvas.hex,ink=letter.hex;
@@ -91,18 +91,21 @@ export function selectedMotion(source:Source|undefined,record:CaseRecord,choice:
 // Warm the mask during typography/palette review. Ignore a late decode after a
 // revision, selection or project change. Nothing is saved or sent to a provider.
 export function useApprovedLogoMotion(record:CaseRecord,choice:Choice,enabled:boolean){
-  const [source,setSource]=useState<Source>();
+  const [decoded,setDecoded]=useState<MotionSource & {source?:Source}>();
   const selected=enabled&&sameChoice(record.choice,choice)?record.book[choice.index]?.[choice.version]:undefined;
   useEffect(()=>{
     if(!selected||!selectableSketch(selected)||window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)return;
     let cancelled=false;
-    void prepareMotion(record,choice).then(next=>{if(!cancelled)setSource(next);},
-      ()=>{if(!cancelled)setSource(undefined);});
+    const identity={caseId:record.id,index:choice.index,version:choice.version,sketch:selected};
+    void prepareMotion(record,choice).then(source=>{if(!cancelled)setDecoded({...identity,source});},
+      ()=>{if(!cancelled)setDecoded(identity);});
     return ()=>{cancelled=true;};
     // Immutable sketch versions are shared across preference-only changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[selected,record.id,choice.index,choice.version]);
-  return useMemo(()=>selected?selectedMotion(source,record,choice):undefined,[source,record,choice,selected]);
+  const current=selected&&currentMotionSource(decoded,record,choice);
+  const approved=useMemo(()=>current?selectedMotion(decoded?.source,record,choice):undefined,[current,decoded,record,choice]);
+  return {approved,pending:!!selected&&selectableSketch(selected)&&!current};
 }
 
 type Preview = { approved?: ApprovedMotion };
@@ -184,22 +187,33 @@ function Production({approved}:Preview){
 type InkProps = Preview & {
   stage: "logo-colour" | "production";
   brandName: string;
+  pending?: boolean;
   onComplete: () => void;
 };
 
 // No text imitation when the real master cannot be decoded. A skipped opening
 // simply visits the next review screen and never approves its content.
-export function StudioInkOpening({stage,brandName,approved,onComplete}: InkProps) {
+export function StudioInkOpening({stage,brandName,approved,pending,onComplete}: InkProps) {
   const proof = stage === "production";
   const available = Boolean(proof ? approved?.treatment : approved);
   const skipped = useRef<string | undefined>(undefined);
+  const latest = useRef(onComplete);
+  useLayoutEffect(() => { latest.current=onComplete; }, [onComplete]);
   useLayoutEffect(() => {
-    if (!available && skipped.current !== stage) {
+    if (available || skipped.current === stage) return;
+    const skip = () => {
       skipped.current = stage;
-      onComplete();
+      latest.current();
+    };
+    // An approved mask can still be decoding after a quick selection. Give it
+    // one opening interval. Never hang on, or substitute for, a broken image.
+    if (pending && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      const timer=window.setTimeout(skip,1650);
+      return ()=>window.clearTimeout(timer);
     }
-  }, [available,stage,onComplete]);
-  if (!available || !approved) return null;
+    skip();
+  }, [available,stage,pending]);
+  if (!available || !approved) return pending ? <span role="status">Opening your artwork…</span> : null;
   const tones = proof ? undefined : {
     "--ink": approved.ink, "--muted": approved.ink, "--paper": approved.paper,
   } as CSSProperties;

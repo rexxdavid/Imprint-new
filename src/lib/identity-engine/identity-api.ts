@@ -7,6 +7,7 @@ import { NamingProblem } from "../naming-state";
 import { bounded, Problem } from "../ava-api";
 import { stateKey } from "../ava-store";
 import { LogoError, object } from "./logo-engine";
+import { BriefChanged, studioBrief as checkIdentityBrief } from "../shared-brief-store";
 import { previewRegistration, registerSubmission } from "./register-submission";
 import { applyCustomerDecision } from "./customer-decision";
 import {retainedChoices,retainedDraft} from "./retained-master";
@@ -63,7 +64,13 @@ async function withIdentityConsent(
 }
 
 function storeFor(sessionId: string) {
-  return createIdentityStore(sessionId, { sql, transaction });
+  const store=createIdentityStore(sessionId, { sql, transaction });
+  // A read-only preview or handoff must never surface a superseded approval.
+  return {...store,async readState(lock=false){
+    const state=await store.readState(lock);
+    await checkIdentityBrief(sql,sessionId,state);
+    return state;
+  }};
 }
 
 async function readState(sessionId: string): Promise<IdentityState> {
@@ -401,6 +408,7 @@ export async function handleIdentityApi(
 
     return disabled();
   } catch (error) {
+    if (error instanceof BriefChanged)return json({error:"brief_changed"},409);
     if (error instanceof LogoError || error instanceof Problem || error instanceof NamingProblem) return json({error:error.code},error.status);
     if (error instanceof IdentityDisabledError) return disabled();
     if (error instanceof IdentityStoreError) return json({ error: error.code }, error.status);

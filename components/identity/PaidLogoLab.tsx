@@ -878,7 +878,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
           failure={archive.failure} saving={archive.saving} onContinue={showTypography}/>
       </>:screen==="transition"
         ?<><LogoHeader back={returnToLogos} toLogos disabled={archive.saving}/>
-          <LogoTypeTransition name={brief.name} onComplete={()=>setScreen("type")}/></>
+          <LogoTypeTransition name={archive.record.brief.name} onComplete={()=>setScreen("type")}/></>
         :<StudyJourney studioToken={client.token} onMark={openMark} record={archive.record} choice={choice} change={archive.change}
           project={client.project} back={returnToLogos} saving={archive.saving} failure={archive.failure} />}
     </div>;

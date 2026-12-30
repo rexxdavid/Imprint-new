@@ -45,7 +45,7 @@ test("missing buying decisions remain explicit metadata and never become evidenc
 });
 
 test("quick picks survive a reload as selectable founder notes without changing original readiness",()=>{
-  for (const price of ["Budget","Mid-range","Premium"]) {
+  for (const price of ["Budget","Affordable","Mid-range","Premium","Luxury"]) {
     for(const channels of ["Instagram","WhatsApp","Website","Market stall","Retail","WhatsApp, Instagram, Retail"]) {
       const {memory,choices}=openBuying();
       const before=briefReadiness(memory);
@@ -61,6 +61,7 @@ test("quick picks survive a reload as selectable founder notes without changing 
       assert.equal(suggestNamingField("channels",src),channels);
       assert.equal(suggestNamingField("price",{...src,include:src.include.filter(i=>inputs.fields[i]!=="price")}),"");
       const brief=fromReport({memory:saved},{...choices,price,include:inputs.refs,supplement:{audience:"",channels:"",character:""}},2);
+      assert.equal(brief.publicScope.price,price);
       assert.equal(brief.hard.some(s=>fields.includes(s.field)),false);
       assert.deepEqual(brief.soft.filter(s=>fields.includes(s.field)).map(s=>[s.field,s.kind,s.quote]),[
         ["price","Note",price],["channels","Note",channels]]);

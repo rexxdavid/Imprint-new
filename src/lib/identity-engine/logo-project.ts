@@ -1,3 +1,5 @@
+import {sharedInputs,selectedBrief} from "../shared-brief";
+import {readSharedBrief,briefPointer,BriefChanged,type SharedBrief} from "../shared-brief-store";
 import { restrictedUse, withholdStrategy, privateNamingNote } from "../ava-publication";
 import { checkedFacts } from "../studio-live/story";
 import { dottedTradingName } from "../asset-intent";
@@ -26,9 +28,10 @@ type Interview = {
 };
 type Owner = Identity & {semantic_consent:boolean;semantic_consent_revision:number};
 type Records = {
+  sharedBrief?:SharedBrief;
   owner:Owner;
   interview:Interview;
-  naming:Pick<NamingState,"rounds"|"finalist"|"pending"|"keptName">|null;
+  naming:Pick<NamingState,"rounds"|"finalist"|"pending"|"keptName"|"sharedSource">|null;
   identity:IdentityState;
   logoApproved:boolean;
   review?:boolean;
@@ -183,11 +186,16 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   // Do not infer a name from a prior admin entry or an interview sentence.
   const needsName = "Choose a finalist in Naming or confirm an existing name in the interview.";
   ensure(chosen ? !kept : kept,needsName,"name_required",409);
-  const inputs = namingInputs(closingMemory(memory));
+  const shared=records.sharedBrief;
+  const inputs=sharedInputs(shared,memory,owner.semantic_consent_revision,interview.revision);
+  const approved=shared?selectedBrief(shared,sessionId,memory,owner.semantic_consent_revision,interview.revision,naming):undefined;
+  const pointer=shared?briefPointer(shared):undefined;
+  ensure(!naming?.sharedSource||naming.sharedSource===pointer?.source,
+    "Review the updated answers in Naming.","stale_naming",409);
   const evidence = chosen ? memory : confirmedMemory(memory,inputs);
   const activeRound=chosen?naming?.rounds[chosen.mode]:undefined;
   const narrowed=!!activeRound&&withholdStrategy(inputs.evidence.length,activeRound.evidence.length,activeRound.preferences?.notes);
-  const direction=narrowed?undefined:records.direction;
+  const direction=narrowed?undefined:shared?.direction?shared.direction.choice:records.direction;
   const stale = [...identity.stale_decisions,...(identity.context?.stale_decisions ?? [])];
   // Separately approved style guidance stays usable unless a strategy or
   // a private instruction may have contaminated the derived context.
@@ -219,7 +227,8 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   }
   brief.meaning = excerpts(320,source.meaning,selected?.why);
   const say = safe(selected?.say);
-  const language = safe(round?.language);
+  ensure(!approved||approved.name===brief.name,"Review your approved name again.","stale_naming",409);
+  const language = safe(approved?.culture??round?.language);
   if(round?.mode==="cultural")ensure(validCulture(language),"Confirm your naming direction again.","stale_naming",409);
   const culture=round?.mode==="cultural"?{namingCulture:language}:{};
   brief.research = excerpts(800,direction,language && "Naming language — "+language,
@@ -262,7 +271,7 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   };
   const storyFacts=checkedFacts({business:fact("brand"),offer:fact("offer"),
     audience:round?.scope.audience||fact("audience"),difference:fact("difference")});
-  const sourceRevision = digestOf({version:"logo-project/v1",sessionId,source:source.fingerprint,storyFacts,
+  const sourceRevision = digestOf({version:"logo-project/v1",sessionId,source:source.fingerprint,storyFacts,...(pointer?{pointer}:{}),
     consent:interview.consent_revision,interview:interview.revision,nameSource,...culture,
     ...(scope?{scopeDecision:scope,originals:logoRows.map(a=>digestOf(a))}:{}),
     ...(keptMaster?{original:keptMaster.digest}:{}),
@@ -297,7 +306,8 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     add("Creative boundaries",source.avoid);
   }
   return {sessionId,sourceRevision,nameSource,...culture,brief,publicTopic,sources,storyFacts,...(keptMaster?{keptMaster}:{}),
-    ...(records.review?privateReviewEvidence(inputs,round?.evidence):{}),
+    ...(records.review?(approved?.review??privateReviewEvidence(inputs,round?.evidence)):{}),
+    ...(records.review&&pointer?{sharedSource:pointer}:{}),
     ...(client && forSymbol?{symbolEvidence}:{}),
     ...(scope?{scope}:{}),...(client?{styleEvidence:styles}:{})};
 }
@@ -384,9 +394,11 @@ async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbo
       const keep=review&&interview.memory.materials?.uploads.some(f=>f.kind==="logo"&&f.disposition==="keep");
       ensure(!required||keep,unavailable,"no_kept_file",404);
       const master=keep?(await keptFile(owner.id,interview)).master:undefined;
-      return projectLogoBrief(owner.id,{owner,interview,identity,...result,review:review&&!client,direction:selection?.choice},client||review,forSymbol,master);
+      const sharedBrief=await readSharedBrief(sql,owner.id);
+      return projectLogoBrief(owner.id,{owner,interview,identity,...result,sharedBrief,review:review&&!client,direction:selection?.choice},client||review,forSymbol,master);
     });
   } catch (error) {
+    if(error instanceof BriefChanged)throw new LogoError("stale_naming","Review the updated answers and confirm your name again.",409);
     if (error instanceof LogoError) throw error;
     throw new LogoError("project_unavailable","Could not read this project. Check the interview and try again.",503);
   }

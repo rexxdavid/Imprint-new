@@ -1,3 +1,4 @@
+import {advanceIdentity} from "../shared-brief-store";
 import {sha256Hex} from "./digest";
 import { IDENTITY_SCHEMA_VERSION, type IdentityState } from "./types";
 
@@ -135,6 +136,7 @@ export function createIdentityStore(sessionId: string, db: IdentityDb) {
         row={...row,approved_icon:{...stored.approved_icon,svg:""},iconRef};
       }
       assertBudget(row);
+      await advanceIdentity(db.sql,sessionId,stored,current);
       await db.sql(
         `insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload)
          values($1,$2,$3,$4::jsonb) on conflict(session_id,evidence_key,group_no)

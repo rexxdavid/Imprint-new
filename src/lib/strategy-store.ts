@@ -1,3 +1,4 @@
+import {saveDirection} from "./shared-brief";
 import {sql} from "./db";
 import {approvedClientRuntime,approvedQaRuntime} from "./ava-runtime";
 import {chosen,ensure,strategyReady,type StrategySource,type Study} from "./strategy";
@@ -23,6 +24,7 @@ export async function readStrategy(id:string){
 }
 export async function saveStrategy(id:string,study:Study){
   const payload=JSON.stringify(study);
+  await saveDirection(sql,id,study);
   ensure(Buffer.byteLength(payload)<48_000);
   await sql("insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload) values($1,$2,3,$3::jsonb) on conflict(session_id,evidence_key,group_no) do update set payload=excluded.payload",[id,key,payload]);
 }

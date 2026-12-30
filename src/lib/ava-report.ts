@@ -62,7 +62,7 @@ export function discoveryReach(m: Pick<AvaMemory,"coverage"|"turns"|"voiceChecks
 
 type ScoreRow = Pick<AvaCoverage,"field"|"status"> & { verified?: boolean; evidence?: AvaCoverage["evidence"] };
 type ScoreInput = {
-  turns: (Pick<AvaTurn,"mode"> & Partial<Pick<AvaTurn,"id"|"answer">>)[];
+  turns: (Pick<AvaTurn,"mode"> & Partial<Pick<AvaTurn,"id"|"answer"|"extractions">>)[];
   coverage: ScoreRow[];
 };
 
@@ -72,7 +72,7 @@ export function briefReadiness(memory: ScoreInput) {
   const groups = briefGroups;
   const backed = (row: ScoreRow) => row.verified ?? !!row.evidence?.some(e=>
     typeof e.quote === "string" && e.quote.trim() && memory.turns.some(t=>t.id===e.turn && t.answer?.includes(e.quote) &&
-      (row.field!=="launch" || !!launchExcerpt(t.answer,e.quote))));
+      (row.field!=="launch" || !!launchExcerpt(t.answer,e.quote,t))));
   const conflict = memory.coverage.some(row=>row.status==="contradiction");
   const gaps: string[] = [], plans: string[] = [];
   let confirmed=0;

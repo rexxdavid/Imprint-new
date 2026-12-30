@@ -112,7 +112,7 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   const culture=project.namingCulture?{namingCulture:project.namingCulture}:{};
   const privateFields=project.buying?project:base;
   const briefLock=reviewedBriefDigest({...privateFields,namingCulture:project.namingCulture},draft.sourceRevision);
-  const receipt={at,by,notes,research,reviewedBriefDigest:briefLock,...culture,...(repair?{repair:repair.receipt}:{}),...(project.storyFacts?{storyFacts:project.storyFacts}:{}),...(original?{originalDigest:original.digest}:{}),proof:draft.proof,paper,sourceRevision:draft.sourceRevision,
+  const receipt={at,by,notes,research,...(project.sharedSource?{brief:project.sharedSource}:{}),reviewedBriefDigest:briefLock,...culture,...(repair?{repair:repair.receipt}:{}),...(project.storyFacts?{storyFacts:project.storyFacts}:{}),...(original?{originalDigest:original.digest}:{}),proof:draft.proof,paper,sourceRevision:draft.sourceRevision,
     reviewRevision:selection.revision,selectionDigest:digestOf(draft),lettering:ocr.detected_text,
     fontsChecked:true,inspected:true,smallSizeProofs};
   // A previously prepared context may predate the latest closing review.

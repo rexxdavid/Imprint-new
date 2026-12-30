@@ -1,3 +1,4 @@
+import {assessmentFormat, cultureSource, extractionInstructions, supportedValue, validExtractionShape, type AvaExtraction, type ExtractionIntent} from "./ava-extraction";
 import { privateAvaText } from "./ava-privacy";
 import {launchCorrection,launchExcerpt,reviewLaunch,vagueAnswer} from "./ava-current";
 import {restrictedUse} from "./ava-publication";
@@ -32,6 +33,7 @@ export type AvaCoverage = {
   evidence: AvaEvidence[];
 };
 export type AvaTurn = {
+  extractions?:AvaExtraction[];
   id: number; mode: AvaMode; question: string; answer: string;
   focus: string; assessment: AvaCoverage[]; timestamp?: string; reviewRequired?: true;
 };
@@ -215,7 +217,8 @@ const instructions = (compact: boolean) => [
   "Identify who chooses, who pays and who uses the offer. Distinguish pre-launch intentions from actual sales, later ambitions from current geography, guesses from evidence, and brand promises from proof. Adapt to their industry. Explore choices, constraints and a concrete customer moment. Ask what 'better' means in practice. Let them decline or say they do not know. Never push for a number. Save external validation for research. If a name is settled, avoid all naming probes.",
   "When startingFromScratch is true the client requested naming help. That preference supplies no quote. Explore provisional ideas, admired names, preferred style and exclusions. A possible name remains tentative. Respect later decisions to keep a name. Only when the client wants a cultural name, follow their lead from a place to their chosen community, language or tradition and intended meaning. Accept broad inspiration. Never infer identity, cultural preferences or verified translations from a market, accent, name or example.",
   "Return ONLY a single JSON object. Always include updates, questions and strategy as arrays, plus clarification as a string. Use [] for any empty array, never null or omitted keys. Return at most two questions for a short voice turn. Schema follows.",
-  '{"clarification":"","updates":[{"field":"field key","status":"one allowed status","quote":"verbatim, contiguous substring of latest answer, 1-180 characters"}],"questions":[{"field":"field key","question":"a short contextual question ending in ?"}],"strategy":[{"title":"strategic dimension","proposal":"one proposed direction, clearly tentative","fields":["source field key"]}]}',
+  '{"clarification":"","updates":[{"field":"field key","status":"one allowed status","quote":"verbatim, contiguous substring of latest answer, 1-180 characters","intent":"allowed intent","value":"exact span or empty"}],"questions":[{"field":"field key","question":"a short contextual question ending in ?"}],"strategy":[{"title":"strategic dimension","proposal":"one proposed direction, clearly tentative","fields":["source field key"]}]}',
+  extractionInstructions,
   "updates: cover ALL fields volunteered in the latest answer, one update per field. Do not extract from Ava's words. Include negation and uncertainty in quotes. If hasNewAnswer is false, updates must be empty.",
   "Accept a reply in any order. The question is context, never a requirement. A founder asked about buyers may describe a product, a price, both, or neither. Save only what their words actually support, regardless of focus. Leave an unanswered field open. For a tangent use updates:[] and move on naturally. Never demand a matching answer. A request to repeat, simplify or change the question is not evidence. If a reply also contains useful facts, quote only those facts.",
   "latestAnswer is the ONLY source for update quotes. Copy an exact contiguous substring of latestAnswer.answer, at most 180 characters. Do not quote earlier turns, coverage, or Ava's question, combine separate sentences, paraphrase, or change punctuation. Before returning, check each quote against that exact source. A correction replaces earlier evidence; it does not need to repeat it. Update every affected field, retaining negation. Keep current facts and future ambitions in separate field updates with separate quotes. Mark a corrected field corrected even when its replacement establishes only an exclusion or a future plan; the server will classify the evidence conservatively.",
@@ -224,7 +227,7 @@ const instructions = (compact: boolean) => [
   "Ask one simple question inspired by what the founder shared. Use words a first-time business owner would use with a friend. Ask directly about a real choice. For competition ask what the customer would buy if this were unavailable. For customer needs ask what they find difficult. For prices ask whether it feels like an everyday purchase or a treat. Avoid idioms and abstract comparisons. Explore the business and its origins, customers, alternatives, what makes it different, buying experience, markets and growth, values, personality, desired feelings and naming needs. Never press for private history. Only explore naming preferences when a new name is in scope. The app adds a short conversational example after the question. Supply only the question itself. Never absorb a question or illustrative example into the client’s facts or proposals.",
   "Keep vague evidence partial. Resolve a real contradiction with one neutral question. After an explicit retraction mark that SAME field corrected. Never carry retracted evidence into strategy. Absence of a sales outlet does not identify the buying route. Mark channels partial if only an exclusion is known. Accept a rough price tier without pressing for a number. For a combined buying question, quote the price and buying channel separately. If just one is given, update only that field.",
   "clarification: leave empty while new areas remain. When only an essential gap remains, offer a single concrete question about an earlier unclear offer, buyer, need or reason to choose. An imperfect answer is fine. Never rephrase in a loop or press after a refusal.",
-  "Use launch for the starting or current market and reach for later expansion. Quote the latest positive place or online-only clause exactly, including accents. On correction mark launch corrected and quote the replacement alone. A hometown, supplier or childhood story is not evidence of launch. Never infer culture from geography. A future destination excluded from current service does not establish the starting market. Correct the withdrawn location, keep the future goal in reach and ask where the business operates now if that remains unclear. When an answer gives the current base and a later goal, cite each separately.",
+  "Use launch for the starting or current market and reach for later expansion. Quote the latest positive place or online-only clause exactly, including accents. On correction mark launch corrected, quote the relevant clause and set value to the replacement alone. A hometown, supplier or childhood story is not evidence of launch. Never infer culture from geography. A future destination excluded from current service does not establish the starting market. Correct the withdrawn location, keep the future goal in reach and ask where the business operates now if that remains unclear. When an answer gives the current base and a later goal, cite each separately.",
   "questions: while discovery is still needed, " + (compact ? "supply just ONE short natural question, with at most one backup. Never list all open topics" : "supply THREE different independently usable alternatives") + " or as many open topics as remain. Only one will be spoken. First target the most urgent gap. Choose from still-missing importantBeforeAnswer fields, especially after corrections. A field you just marked confirmed, corrected, planned, unknown or declined cannot be asked again. Use each alternative's actual topic for its field key. Ask ONE short question, usually 6–12 words, at most 16 words, ending in ?. Connect it to a detail they shared. An occasional warm acknowledgment is fine when earned. Avoid repeated praise or filler. Sound interested, never formal. For example: What made you start with a serum? Who would you love to see using it? What would make them come back for more? Use the person’s own details, never import these examples. Avoid marketing terms and phrases like target market, differentiator, proposition, brand identity, product range or compromise on. A specific customer moment can reveal the buyer, need and difference together. Do not stack questions. Show you listened through the question itself. Leave unverified spellings of spoken brand and place names out of questions and proposals. Quote a shorter, exact description when the name is uncertain. Never silently repair a name. Clarify a real contradiction first. Otherwise put the most natural next question first, mixing new discovery with earlier gaps. One gentle follow-up at most per detail. Never introduce unsupported names, places or figures. Never pursue answered, declined or unknown areas. Avoid contact details, medical history, religion, finances and family history.",
   "If nearEnd is true, prioritise the most valuable remaining gap. inExtension means at most two extra minutes, only for important actionable gaps. Ask just one productive question or close. If finish is true, close with no further question. Never imply approval.",
   "strategy: " + (compact ? "When a first pass is complete or nearly complete, include a grounded closing direction if possible. Otherwise while important gaps remain and you have a useful question, return the literal array \"strategy\":[] and no proposals." :
@@ -241,7 +244,7 @@ const materialInstructions = [
   "founder_note is read-only context. Do not convert materials into turn quotes, facts or strategic evidence. Cite the founder's actual interview answers. Proposals must respect retained assets and address the stated change without importing reference claims.",
 ].join("\n");
 
-type Update = { field: string; status: Claim; quote: string };
+type Update = { field: string; status: Claim; quote: string; intent?:ExtractionIntent; value?:string };
 type Candidate = { field: string; question: string };
 type Direction = { title: string; proposal: string; fields: string[] };
 type Assessment = { updates: Update[]; questions: Candidate[]; strategy: Direction[]; clarification?: string };
@@ -317,6 +320,7 @@ function validate(parsed: unknown, latest?: AvaTurn, direct=false): Assessment {
     if (directive.test(item.quote)) reject("directive_quote");
     if (!latest) reject("no_latest_answer");
     if (!latest!.answer.includes(item.quote)) reject("quote_not_in_latest_answer");
+    if (!validExtractionShape(item,latest!.answer)) reject("invalid_quote");
     seen.add(item.field);
   }
   return data;
@@ -376,13 +380,15 @@ function navigation(answer: string) {
 // Never write on read or send these to a provider.
 export function spellingReview(m:AvaMemory) {
   const picks:AvaSpelling[] = [];
+  const requested=cultureSource(m);
   const typed = [m.materials?.business,m.materials?.keep,m.materials?.change,
     ...(m.materials?.assets??[]).filter(a=>a.kind==="name").map(a=>a.note),
     ...m.turns.filter(t=>t.mode==="write").map(t=>t.answer)].join("\n").normalize("NFC").toLowerCase();
   for (const t of m.turns) {
     if (t.mode!=="voice" || t.reviewRequired || restrictedUse(t.answer) || refusal.test(t.answer) || unsafe(t.answer) || attachment.test(t.answer) ||
         /\b(?:skip|private|confidential|rather not|not sharing|don[’']t share|don[’']t save)\b/i.test(t.answer)) continue;
-    const language=namingLanguage(m,t);
+    const language=requested===undefined?namingLanguage(m,t):
+      requested && requested.turn===t.id ? requested.value : undefined;
     if (language && !picks.some(p=>p.kind==="language"))
       picks.push({turn:t.id,kind:"language",heard:language});
     for (const match of t.answer.matchAll(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}\p{N}'’-]*(?: (?:& )?\p{Lu}[\p{L}\p{M}\p{N}'’-]*){0,4}/gu)) {
@@ -558,7 +564,7 @@ function excludesLaunch(item: Update, answer: string) {
 function mergeEvidence(memory: AvaMemory, turn: AvaTurn, updates: Update[], review: ReturnType<typeof voiceReview>): AvaCoverage[] {
   const incoming = new Map(updates.map(item => [item.field, item]));
   const location=incoming.get("launch");
-  if (location && ["confirmed","planned","corrected","partial","founder_note"].includes(location.status)) {
+  if (location && !location.intent && ["confirmed","planned","corrected","partial","founder_note"].includes(location.status)) {
     const quote=launchExcerpt(turn.answer,location.quote);
     const correction=launchCorrection(location.quote) || (turn.focus==="launch" && launchCorrection(turn.answer));
     if (quote) {
@@ -612,6 +618,8 @@ function mergeEvidence(memory: AvaMemory, turn: AvaTurn, updates: Update[], revi
     }
     if (item.field==="launch" && item.status==="unknown" && location?.status!=="unknown")
       return {...old,status:"missing",evidence:[]};
+    if(item.intent && (["unknown","declined"].includes(item.status) || item.intent==="uncertain" && item.status!=="contradiction"))
+      return {...old,status:item.status,evidence:[]};
     const excluded = excludesLaunch(item, turn.answer);
     let status: Claim = excluded ? "partial" : conservativeStatus(item, turn.answer);
     // Correction provenance and the replacement's certainty are different.
@@ -1194,12 +1202,39 @@ function applyAssessment(memory: AvaMemory, turn: AvaTurn | undefined, finish: b
     return {...memory, turns:[...memory.turns,turn], question:again.question, usage};
   }
   const review = voiceReview(memory, turn, finish);
-  const updates = data.updates.filter(u=>review.allow(u) &&
+  // A decline or retraction never contributes a positive fact. It must
+  // survive even if its supporting quote also includes a navigation cue.
+  const eligible = data.updates.filter(u=>u.intent && (u.status==="declined" ||
+    u.intent==="uncertain" && ["unknown","corrected"].includes(u.status)) || review.allow(u) &&
     (!turn || (!exampleEcho(turn.question,u.quote,turn.answer) && !exampleClaim(turn.question,u.quote))) &&
     (!request || request.facts.some(part=>part.includes(u.quote))));
+  // A v2 update keeps its supporting clause on this turn. Only a verified
+  // value is eligible as evidence in the existing downstream assessments.
+  const updates=turn?eligible.flatMap((u):Update[]=>{
+    if(!u.intent)return [u];
+    const target=["launch","price","channels","roots"].includes(u.field);
+    if(!target || (u.intent==="other" && u.field==="roots"))return [u];
+    if(u.intent==="unrelated" && !["corrected","declined"].includes(u.status))return [];
+    if(u.status==="declined" || u.status==="contradiction")return [u];
+    const held:Update={...u,status:["partial","assumption","research"].includes(u.status)?u.status:"unknown",intent:"uncertain",value:""};
+    if(!["confirmed","planned","corrected"].includes(u.status)||!u.value||!supportedValue(u,turn.answer))return [held];
+    const selected={...u,quote:u.value};
+    return review.allow(selected) && !exampleEcho(turn.question,u.value,turn.answer) &&
+      !exampleClaim(turn.question,u.value) ? [selected] : [held];
+  }):[];
   const coverage = turn ? mergeEvidence(memory, turn, updates, review) : memory.coverage;
+  const extractions=turn && !turn.reviewRequired && !onlyCommand ? eligible.flatMap((u):AvaExtraction[]=>{
+    if(!u.intent || u.intent==="other" || !["launch","price","channels","roots"].includes(u.field))return [];
+    const row=coverage.find(r=>r.field===u.field);
+    const cited=row?.evidence.some(e=>e.turn===turn.id && e.quote===u.value);
+    const approved=cited && row && ["confirmed","corrected","planned"].includes(row.status);
+    const status=row && row!==memory.coverage.find(r=>r.field===u.field) ? row.status : "unknown";
+    return [{field:u.field,turn:turn.id,status,
+      intent:approved?u.intent:u.intent==="unrelated"?"unrelated":"uncertain",
+      value:approved?u.value!:"",quote:u.quote}];
+  }):[];
   const turns = turn ? [...memory.turns, {
-    ...turn, assessment: turn.reviewRequired || onlyCommand ? [] : coverage.filter((row, i) => row !== memory.coverage[i]),
+    ...turn, ...(extractions.length?{extractions}:{}), assessment: turn.reviewRequired || onlyCommand ? [] : coverage.filter((row, i) => row !== memory.coverage[i]),
   }] : memory.turns;
   const plan = keepAnswer ? discoveryPlan(coverage,turns,review.checks,inExtension,memory.startingFromScratch) : null;
   const remaining = plan?.available ?? importantGaps(coverage, turns);
@@ -1358,7 +1393,7 @@ export async function supervise(
     throw new AvaSupervisorError("unsafe_answer");
   }
   const body = JSON.stringify({
-    model: AVA_MODEL, messages, max_tokens: MAX_COMPLETION, response_format: { type: "json_object" },
+    model: AVA_MODEL, messages, max_tokens: MAX_COMPLETION, response_format: assessmentFormat(Object.keys(FIELD_LABELS),statuses),
     provider: { ...openRouterProviderPolicy(), only: ["OpenAI"], allow_fallbacks: false,
       max_price: { prompt: 2, completion: 10, request: 0 } },
     prompt_cache_options: { mode: "explicit" }, usage: { include: true },

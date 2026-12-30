@@ -24,6 +24,12 @@ const pictures = (prefix,titles) => titles.map((title,i)=>({
 }));
 const boards = pictures("board",["Play at home","One small journey","All aboard"]);
 const applications = pictures("design",["Delivery box","Return label","Play card"]);
+// Distinct artwork makes a swapped moodboard, application or page detectable.
+const assets=new Map([["logo",svg]]);
+[...boards.map(b=>b.image),...applications.map(a=>a.image),"revision","page1","page2","page3"].forEach((key,i)=>{
+  assets.set(key,svg.replace(/<path[^>]*\/>/,'<rect x="'+(45+i*16)+'" y="70" width="295" height="240" fill="#EE6746"/>'));
+});
+assert.equal(new Set(assets.values()).size,assets.size);
 const story = "One family packs the train away. Another opens the box for the first time. Each child has a turn to play, then the train goes home in the same little pouch.\n\nAfter a week, the borrowing card is ready for the next family. The return label tells them where to leave the box and when the train is due back.";
 const storyDraft = "Families borrow the wooden train for a week.";
 const note = "Make the return instructions larger.";
@@ -44,6 +50,17 @@ async function exercise(browser,width,height,reducedMotion){
   page.setDefaultTimeout(15000);
   const errors=[],posts=[];
   await trials.record(page);
+  // Inspect the bytes behind each opaque blob URL without issuing another request.
+  await page.addInitScript(approved=>{
+    const create=URL.createObjectURL.bind(URL),matches=new Map();
+    URL.createObjectURL=blob=>{
+      const url=create(blob);
+      if(blob instanceof Blob&&blob.type.startsWith("image/svg+xml"))
+        matches.set(url,blob.text().then(text=>text===approved));
+      return url;
+    };
+    window.__approvedLogo=url=>matches.get(url)??false;
+  },identity.logo.svg);
   page.on("pageerror",e=>errors.push(e.message));
   const screen={name,identityRevision:1,version:"f".repeat(64),revision:1,
     stage:"ready",boards:[],applications:[],colours,fonts,core:"The train connects the three homes."};
@@ -84,7 +101,8 @@ async function exercise(browser,width,height,reducedMotion){
         const permitted=[screen.logo,...screen.boards.map(b=>b.image),...screen.applications.map(a=>a.image),
           ...(screen.delivery?.pages??[])];
         assert.ok(permitted.includes(key),"Asset unavailable in "+screen.stage+": "+key);
-        return route.fulfill({contentType:"image/svg+xml",body:svg});
+        assert.ok(assets.has(key),"Missing fixture "+key);
+        return route.fulfill({contentType:"image/svg+xml",body:assets.get(key)});
       }
       assert.equal(url.search,"");
       if(get)poll();
@@ -113,6 +131,26 @@ async function exercise(browser,width,height,reducedMotion){
   const studio=page.locator("dialog.imprintStudio[open]");
   const click=(name,root=studio)=>root.getByRole("button",{name,exact:true}).click();
   const wait=selector=>studio.locator(selector).first().waitFor({state:"visible"});
+  async function opening(stage,placement,box){
+    if(reducedMotion==="reduce")return;
+    const frame=page.getByTestId("transition-"+stage);
+    await frame.waitFor();
+    const actual=await frame.evaluate(async root=>{
+      const marks=root.querySelectorAll("svg image"),mark=marks[0];
+      if(!mark)return null;
+      return {count:marks.length,placement:mark.getAttribute("data-approved-mark"),
+        box:["x","y","width","height"].map(attr=>Number(mark.getAttribute(attr))),
+        fit:mark.getAttribute("preserveAspectRatio"),name:root.querySelector('[role="status"] bdi')?.textContent,
+        approved:await window.__approvedLogo(mark.getAttribute("href"))};
+    });
+    assert.deepEqual(actual,{count:1,placement,box,fit:"xMidYMid meet",name,approved:true},stage+" approved artwork");
+  }
+  async function approvedImages(selector,count){
+    const marks=studio.locator(selector);
+    await marks.nth(count-1).waitFor({state:"attached"});
+    const results=await marks.evaluateAll(images=>Promise.all(images.map(img=>window.__approvedLogo(img.src))));
+    assert.deepEqual(results,Array(count).fill(true),selector+" approved artwork");
+  }
   async function fit(label){
     const faults=await studio.evaluate(async root=>{
       await document.fonts.ready;
@@ -165,12 +203,13 @@ async function exercise(browser,width,height,reducedMotion){
     await click("Close ×");
     assert.deepEqual(posts,expected.slice(0,1),"Previewing a board cannot select it");
     await click("Use this moodboard");
-    if(reducedMotion==="no-preference")await page.getByTestId("transition-brand-applications").waitFor();
+    await opening("brand-applications","bag",[143,109,126,98]);
     await wait(".cards img");
     await click("Layout sketches");
     await studio.locator(".sketchSheet").nth(2).waitFor();
     await fit("Application layouts");
     assert.equal(await studio.locator(".sketchSheet").count(),3);
+    await approvedImages(".sketchSheet img.sketchLogo",3);
     await click("In use");
     await click("Return label");
     await click("Request a change");
@@ -213,7 +252,7 @@ async function exercise(browser,width,height,reducedMotion){
     assert.equal(await field.inputValue(),story);
     assert.deepEqual(posts,expected.slice(0,-1),"Draft edits must stay local until approval");
     await approve.click();
-    if(reducedMotion==="no-preference")await page.getByTestId("transition-brand-reveal").waitFor();
+    await opening("brand-reveal","reveal",[90,52,300,156]);
     for(const text of ["Studying your moodboard.","Making your PDF.","Checking the PDF."]){
       await studio.getByRole("heading",{name:text,exact:true}).waitFor();
       assert.ok(await page.getByTestId("studio-fingerprint").isVisible());
@@ -239,7 +278,7 @@ async function exercise(browser,width,height,reducedMotion){
     assert.equal(await studio.locator(".narrative h1").innerText(),boards[1].title);
     assert.deepEqual(await studio.locator(".narrative article p").allTextContents(),story.split("\n\n"));
     await click("Guide");
-    await wait(".guidePic");
+    await approvedImages(".guidePic img",1);
     await fit("Guide");
     await click("Files");
     await wait(".downloads");

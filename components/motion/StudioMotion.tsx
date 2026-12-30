@@ -4,6 +4,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "
 const STAGE_MS = 1650;
 import { ImprintFingerprint } from "../naming/ImprintResearchMotion";
 import s from "./studio-motion.module.css";
+import {motionPaper} from "./project-motion";
 
 const titles = {
   review: "Review your identity.",
@@ -19,6 +20,7 @@ export type StudioOpeningProps = Completion & {
   brandName: string;
   /** Supply the approved project's renderable image, never a generated substitute. */
   logoUrl?: string;
+  colours?: readonly {role:string;hex:string}[];
 };
 
 const paper = "#fffefa";
@@ -53,7 +55,7 @@ function useMotionEnd(duration: number, onComplete: () => void) {
   return finish;
 }
 
-function ReviewArt() {
+function ReviewArt({paper}:{paper:string}) {
   return <>
     <g className={s.imProof} stroke={ink} strokeWidth="2.4">
       <rect x="90" y="43" width="250" height="175" fill={paper} rx="6" />
@@ -72,7 +74,7 @@ function ReviewArt() {
   </>;
 }
 
-function CoreArt() {
+function CoreArt({paper}:{paper:string}) {
   const cards = [
     { x: 92, y: 138, face: paper, shape: ink, motion: s.tile0 },
     { x: 240, y: 122, face: lime, shape: ink, motion: s.tile1 },
@@ -94,7 +96,7 @@ function ApprovedMark({ logoUrl, onBag = false }: { logoUrl?: string; onBag?: bo
   const [failed, setFailed] = useState<string>();
   // A missing mark leaves only the framing and the actual name in the caption.
   if (!logoUrl || logoUrl === failed) return null;
-  return <image className={onBag ? s.bagLogo : s.identityMark}
+  return <image data-approved-mark={onBag ? "bag" : "reveal"} className={onBag ? s.bagLogo : s.identityMark}
     x={onBag ? 143 : 90} y={onBag ? 109 : 52}
     width={onBag ? 126 : 300} height={onBag ? 98 : 156}
     href={logoUrl} preserveAspectRatio="xMidYMid meet" onError={() => setFailed(logoUrl)} />;
@@ -137,15 +139,15 @@ function RevealArt({ logoUrl }: { logoUrl?: string }) {
   </>;
 }
 
-function OpeningFrame({ stage, brandName, logoUrl, onComplete }: StudioOpeningProps) {
+function OpeningFrame({ stage, brandName, logoUrl, colours, onComplete }: StudioOpeningProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const finish = useMotionEnd(STAGE_MS, onComplete);
   useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
   return <section className={s.paired} data-testid={"transition-" + stage} data-identity="true"
     onKeyDown={event => { if (event.key === "Escape") finish(); }}>
     <svg viewBox="0 0 480 260" className={s.art} aria-hidden="true" focusable="false">
-      {stage === "review" && <ReviewArt />}
-      {stage === "core-elements" && <CoreArt />}
+      {stage === "review" && <ReviewArt paper={motionPaper(colours)} />}
+      {stage === "core-elements" && <CoreArt paper={motionPaper(colours)} />}
       {stage === "brand-applications" && <ApplicationsArt logoUrl={logoUrl} />}
       {stage === "brand-reveal" && <RevealArt logoUrl={logoUrl} />}
     </svg>
@@ -162,7 +164,11 @@ function OpeningFrame({ stage, brandName, logoUrl, onComplete }: StudioOpeningPr
 }
 
 export function StudioOpening(props: StudioOpeningProps) {
-  return <OpeningFrame key={props.stage + ":" + props.brandName} {...props} />;
+  const mark = props.stage === "brand-applications" || props.stage === "brand-reveal";
+  // A new asset or palette starts a fresh frame. The logo can load in the
+  // background during core, without restarting the introductory timer.
+  const asset = mark ? props.logoUrl : motionPaper(props.colours);
+  return <OpeningFrame key={JSON.stringify([props.stage, props.brandName, asset])} {...props} />;
 }
 
 export type StudioResearchProps = {

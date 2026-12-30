@@ -89,7 +89,43 @@ export function resolveLaunch(answer:string,quote=answer) {
   }
   return {excerpt,place};
 }
-export function launchExcerpt(answer:string,quote=answer) {
+// The model chooses the span, not a sentence prefix dictionary. Inspect the
+// surrounding customer clause too, so "I grew up in X" cannot supply X by
+// selective quotation. These are evidence guards, not a world place database.
+export function launchSpanOK(answer:string,quote:string,value:string,intent:"place"|"online_only"){
+  if(!value||!answer.includes(quote)||!quote.includes(value)||privateAvaText(answer)||restrictedUse(answer))return false;
+  const at=answer.indexOf(quote)+quote.indexOf(value);
+  const split=/(?:[.!?;]\s+|\s*[—–]\s*|\s+(?:but|while|although|however|whereas|yet|so|(?:even )?though)\s+|,\s+(?=(?:we|i|my|our|the|now|and|though|even|but|first|not)\b))/i;
+  const before=answer.slice(0,at).split(split).at(-1)??"";
+  const after=answer.slice(at+value.length).split(split)[0];
+  if (background.test(before) || /\b(?:grew up|born|raised|childhood|home ?town|birthplace|suppliers?|school|parents?)\b/i.test(after) ||
+      uncertainValue(before+value) || /\b(?:not|no|never|nor|except|instead of|rather than|later|eventually)\s+(?:in |from )?$/i.test(before) ||
+      /^\s+(?:or\b|later\b|eventually\b|is (?:only |not |our next |where I )|isn['’]t\b)/i.test(after) ||
+      /\bor\s*$/i.test(before) || /[?？]/u.test(quote))return false;
+  if(intent==="online_only"){
+    const clause=before+value+after;
+    return /\b(?:online|web|website|internet|digital(?:ly)?|e-?commerce)\b/i.test(value) &&
+      /\b(?:solely|only|entire(?:ly)?|strictly|exclusively|just|purely|all|nothing else)\b/i.test(clause) &&
+      !/\b(?:not|mostly|mainly|also|sometimes|or)\b/i.test(clause);
+  }
+  // Do not clip the adjacent capitalized part of a place name, or use
+  // a branch reserved for future expansion as the first market.
+  if (/\b(?:in|from|at|near|inside|around|to|for)\s+\p{Lu}[\p{L}\p{M}.-]+\s+$/u.test(before) ||
+      /^\s+\p{Lu}[\p{L}\p{M}.-]+\b/u.test(after) ||
+      /\b(?:later (?:stage|phase|market)|later on|future (?:market|phase|expansion)|second (?:phase|branch)|next (?:stage|phase))\b/i.test(after))return false;
+  // Neither a prefix nor one word in a multiword city may replace a
+  // longer known market already supported by the same sentence.
+  const known=resolveLaunch(answer,quote)?.place;
+  return resolveLaunch(value)?.place===value && !statedOnline.test(value) &&
+    !(known && known!==value && known.includes(value) && stated(quote.trim()));
+}
+
+export function launchExcerpt(answer:string,quote=answer,turn?:Partial<Pick<AvaTurn,"id"|"extractions">>) {
+  const item=turn?.extractions?.find(x=>x.field==="launch");
+  if(item){
+    return item.turn===turn?.id && item.value===quote && (item.intent==="place" || item.intent==="online_only") &&
+      launchSpanOK(answer,item.quote,quote,item.intent) ? quote : "";
+  }
   return resolveLaunch(answer,quote)?.excerpt ?? "";
 }
 
@@ -101,7 +137,7 @@ export function reviewLaunch(row:AvaCoverage,turns:AvaTurn[]):AvaCoverage {
   const evidence=row.evidence.flatMap(e=>{
     if(row.status==="corrected" && e.turn!==last)return [];
     const turn=turns.find(t=>t.id===e.turn);
-    const quote=turn?launchExcerpt(turn.answer,e.quote):e.quote;
+    const quote=turn?launchExcerpt(turn.answer,e.quote,turn):e.quote;
     return quote ? [{...e,quote}] : [];
   });
   if(evidence.length===row.evidence.length && evidence.every((e,i)=>e.quote===row.evidence[i].quote))return row;

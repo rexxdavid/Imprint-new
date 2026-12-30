@@ -9,6 +9,7 @@ import {createIdentityStore, type IdentityDb} from "../identity-engine/store";
 import {IDENTITY_SCHEMA_VERSION} from "../identity-engine/types";
 import {createHash} from "node:crypto";
 import {editionDigest,validCampaignId} from "./campaign";
+import {studioBrief} from "../shared-brief-store";
 import {approvedProject} from "./project";
 
 // Limit a pilot to one day and at most twenty individual provider dispatches.
@@ -71,6 +72,7 @@ export async function provisionStudio(db:IdentityDb, mode:string, raw:unknown, e
     const state=await createIdentityStore(sessionId,db).readState(true);
     requireGrant(state.schema===IDENTITY_SCHEMA_VERSION && !state.context?.stale_decisions.length,
       "stale_identity");
+    await studioBrief(db.sql,sessionId,state);
     const project=approvedProject(state,sessionId);
     const pins={identityDigest:project.lock.identityDigest,masterDigest:sha256Svg(project.svg)};
     if (mode==="inspect") return pins;

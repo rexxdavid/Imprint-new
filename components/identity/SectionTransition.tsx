@@ -156,7 +156,7 @@ function Review({display,weight,colours}:Preview) {
 }
 
 export default function SectionTransition({to,name,onComplete,display,weight,colours}:Completion & Preview & {to:Destination;name?:string}) {
-  const safe=colours?.filter(hex=>/^#[0-9a-f]{6}$/i.test(hex)).slice(0,4);
+  const safe=colours?.filter(hex=>/^#[0-9a-f]{6}$/i.test(hex)).slice(0,5);
   const stages = {
     naming:{title:"Let’s find a name.", caption:"From your Brand DNA", Art:Naming},
     logo:{title:"Next, your logo.", caption:name?<bdi>{name}</bdi>:"Identity System", Art:Logo},

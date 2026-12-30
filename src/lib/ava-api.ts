@@ -74,6 +74,17 @@ export async function snapshot(token: string, lock = false, create = false): Pro
     attempts:0, voice_attempts:0, lease:null, busy:false, spoken:{}, expires_at:null, audit:[] } };
 }
 
+// The caller holds both session and interview locks. GET requests never
+// create a brief. A completed correction, spelling review or reconsent
+// produces a fresh reference in the same transaction as the Ava revision.
+async function completedState(s:Snapshot){
+  if(consented(s)&&s.row.memory.done&&s.row.memory.turns.length&&!s.row.lease&&!s.row.busy){
+    const {saveFoundation}=await import("./shared-brief");
+    await saveFoundation(sql,s.owner.id,s.row.memory,s.owner.semantic_consent_revision,s.row.revision);
+  }
+  return state(s);
+}
+
 export async function state(s: Snapshot) {
   const {owner,row} = s;
   const semantic = consented(s);
@@ -150,7 +161,7 @@ async function preferences(token: string, body: Body) {
       closeConversation(owner.id);
       await store.changeMode(owner.id,body.mode);
     }
-    return state(await snapshot(token));
+    return completedState(await snapshot(token));
   });
 }
 
@@ -241,7 +252,7 @@ async function settle(a:Attempt, usage:unknown[], outcome:string, memory?:AvaMem
     await store.endReceipt(a.session,a.id,outcome,usage);
     if (memory) {
       await sql("update sessions set updated_at=now() where id=$1",[a.session]);
-      return state(await snapshot(a.token));
+      return completedState(await snapshot(a.token));
     }
   });
 }

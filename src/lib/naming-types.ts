@@ -20,7 +20,7 @@ export type NamingView = {
   spellingOptions?:{value:string;index:number}[];
   costs?:NamingCost[];
   revision:number; canGenerate:boolean;fields:string[];conflicts:string[];suggested:NamingScope;issue?:string; evidence:string[]; language:string;
-  fill?:{proposals:NamingFillProposal[]};
+  fill?:{proposals:NamingFillProposal[];market?:{place:string;turn:number;value:string}};
   history?:NamingRound[]; rounds:Partial<Record<NamingMode,NamingRound>>; finalist:NamingChoice|null;
   progress:null | {mode:NamingMode; step:number; total:number; busy:boolean; evidence:string[]; language:string};
 };

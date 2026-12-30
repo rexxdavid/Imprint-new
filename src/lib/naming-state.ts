@@ -1,4 +1,5 @@
 import {restrictedUse,privateNamingNote,namingPrivacyConflicts,withholdStrategy} from "./ava-publication";
+import {currentCulture,verifiedMarket} from "./ava-extraction";
 import {languageSpan} from "./ava-examples";
 import {validCulture} from "./naming-culture";
 import {randomUUID} from "node:crypto";
@@ -13,7 +14,7 @@ import type {NamingAction,NamingBrief,NamingChoice,NamingScope,NamingCost,Naming
 
 export type Work={run:string;brief:NamingBrief;step:number;epoch:number;interview:number;at:number;
   choices:Choices;receipt:Approval;lease:{until:number};grant:"naming-openrouter-exa-rdap-v1"};
-export type NamingState={revision:number;rounds:Partial<Record<NamingMode,NamingRound>>;finalist:NamingChoice|null;
+export type NamingState={revision:number;sharedSource?:string;rounds:Partial<Record<NamingMode,NamingRound>>;finalist:NamingChoice|null;
   keptName?:{name:string;approval:true;interview:number;epoch:number};
   pending?:Work;previous:NamingRound[];costs:NamingCost[];issue?:string};
 export function confirmedExistingName(s:Pick<NamingState,"keptName"|"rounds"|"finalist"|"pending">,m:AvaMemory,epoch:number,interview:number) {
@@ -89,7 +90,7 @@ export function namingInputs(m:AvaMemory) {
       /\b(?:skip|no|not|avoid|instead|rather|without|decline|prefer not|any language|changed my mind|no preference)\b/i.test(t.answer))) &&
     !m.coverage.some(x=>["roots","style","naming"].includes(x.field)&&["contradiction","declined","not_applicable"].includes(x.status)) ?
     last.value:"";
-  const language=languageReview ? languageReview.value??"" : candidate;
+  const language=currentCulture(m)??(languageReview ? languageReview.value??"" : candidate);
   const evidence:string[]=[],fields:string[]=[],refs:Choices["include"]=[];
   const labels:Record<string,string>={brand:"Business",offer:"Offer"};
   const all=refined?.sections.flatMap(s=>s.sources)??[];
@@ -142,8 +143,14 @@ export function namingInputs(m:AvaMemory) {
     return [{value,index}];
   });
   const unanswered=(["price","channels","launch"] as const).filter(field=>!fields.includes(field));
+  const market=verifiedMarket(m);
+  const launchIndex=fields.indexOf("launch");
+  const selectedMarket=market && launchIndex>=0 && refs[launchIndex].turn===market.turn &&
+    evidence[launchIndex].split(" · ").slice(2).join(" · ")===market.value.normalize("NFC").replace(/\s+/gu," ") ? market : undefined;
+  const suggested=defaults(evidence,fields);
+  if(selectedMarket && !evidence[launchIndex].includes(" · Clue · "))suggested.market=selectedMarket.place;
   return {...(unanswered.length?{unanswered}:{}),...(spellingOptions.length?{spellingOptions}:{}),evidence,fields,refs,language:language.length<=48&&!/\b(?:ignore|prompt|instructions?|bearer|password|secret|token|key)\b/iu.test(language)&&/^\p{L}[\p{L}\p{M} ’'-]+$/u.test(language)?language:"",
-    conflicts:refined?.conflicts??[],suggested:defaults(evidence,fields),fill:{proposals}};
+    conflicts:refined?.conflicts??[],suggested,fill:{proposals,...(selectedMarket?{market:selectedMarket}:{})}};
 }
 export function project(s:NamingState,inputs:ReturnType<typeof namingInputs>,canGenerate:boolean,revision:number):NamingView{
   const {fields,conflicts,suggested,evidence,language,fill}=inputs;

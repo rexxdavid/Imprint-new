@@ -4,7 +4,7 @@ import { TransitionFrame } from "./SectionTransition";
 import s from "./logo-type-transition.module.css";
 
 export default function LogoTypeTransition({name, onComplete}: {name:string; onComplete:()=>void}) {
-  return <TransitionFrame testId="logo-to-type" title="Next, typography." duration={1800}
+  return <TransitionFrame testId="logo-to-type" title="Next, typography." duration={1650}
     caption={<>Logo selected for <bdi>{name}</bdi></>} onComplete={onComplete}>
       <g className={s.guides} fill="none" stroke="currentColor">
         <path d="M39 48H441M39 210H441" />

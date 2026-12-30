@@ -1,5 +1,6 @@
 "use client";
 
+import {pricePositions,pricePositionHint} from "../src/lib/price-position";
 import { privateAvaText } from "../src/lib/ava-privacy";
 import { resolveLaunch, reviewedDna, reviewLaunch } from "../src/lib/ava-current";
 
@@ -224,13 +225,12 @@ function Transcript({ session, expanded }: { session: Session; expanded: boolean
 
 // A quick pick edits the same unsaved text as the keyboard. The server
 // decides which prompts are eligible. No pick is inferred or sent on tap.
-const priceOptions=["Budget","Mid-range","Premium"];
 const channelOptions=["Instagram","WhatsApp","Website","Market stall","Retail"];
 function QuickChoices({field,id,value,change,waiting}:{
   field:"price"|"channels"|"launch"; id:string; value:string; change:(text:string)=>void; waiting:boolean;
 }) {
   const single=field!=="channels";
-  const choices=field==="launch"?["Online only"]:field==="price"?priceOptions:channelOptions;
+  const choices=field==="launch"?["Online only"]:field==="price"?pricePositions:channelOptions;
   const parts=single?[value]:value.split(",");
   const includes=(item:string)=>parts.some(part=>part.trim().toLowerCase()===item.toLowerCase());
   const custom=single && !!value.trim() && !choices.some(includes);
@@ -246,7 +246,7 @@ function QuickChoices({field,id,value,change,waiting}:{
       <small id={id+"-hint"}>{field==="launch"
         ? custom?"Clear your answer to choose Online only.":"Enter a city or place, or choose Online only."
         : custom?"Clear your answer to use a price range.":full?"Shorten your answer to add more options.":
-          single?"Choose one or type your own.":"Choose as many as you like or type your own."}</small>
+          single?pricePositionHint:"Choose as many as you like or type your own."}</small>
       <small aria-live="polite">{value.trim()?"Unsaved":"Not answered"}</small>
     </div>
     <div role="group" aria-labelledby={id+"-question"} aria-describedby={id+"-hint"}>
@@ -344,6 +344,7 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
                   onKeyDown={event=>{if(event.key==="Enter" && !event.nativeEvent.isComposing)event.preventDefault();}}
                   onChange={event=>update(event.target.value)} />
               : <textarea id={id} data-testid="ava-topup-answer" data-field={field} rows={quick?1:2} maxLength={480}
+                  aria-describedby={field==="price"?id+"-hint":undefined}
                   autoComplete="off" disabled={waiting} value={value} placeholder="Your answer"
                   onChange={event=>update(event.target.value)} />}
             {launch && <small id={id+"-preview"} role="status" data-testid="ava-launch-preview">

@@ -1,0 +1,73 @@
+// Exercise the customer Naming component with real saved plan shapes.
+// Change both the project and the finalist, then remove the scene entirely.
+const assert=require("node:assert/strict");
+const {buildSync}=require("esbuild");
+require("tsx/cjs");
+const {previewView}=require("../src/lib/naming-preview-fixtures.ts");
+const output=buildSync({stdin:{contents:[
+  'import {createRoot} from "react-dom/client";',
+  'import NamingStudio from "./components/naming/NamingStudio";',
+  'import "./app/globals.css";',
+  'const root=createRoot(document.getElementById("app"));',
+  'window.show=({key,initial,result})=>root.render(<NamingStudio endpoint={key} initial={initial} previewResult={result} onClose={()=>{}}/>);'
+].join("\n"),loader:"tsx",resolveDir:process.cwd()},bundle:true,jsx:"automatic",write:false,outfile:"app.js",
+  define:{"process.env.NODE_ENV":'"production"'},loader:{".woff2":"dataurl",".woff":"dataurl"}});
+const get=ext=>output.outputFiles.find(f=>f.path.endsWith(ext)).text;
+async function check(browser,width,height,reducedMotion){
+  const page=await browser.newPage({viewport:{width,height},reducedMotion});
+  const errors=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  page.setDefaultTimeout(9000);
+  try{
+    await page.route("**/*",route=>route.abort());
+    await page.setContent('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div id="app"></div>');
+    await page.addStyleTag({content:get(".css")});
+    await page.addScriptTag({content:get(".js")});
+    const show=payload=>page.evaluate(payload=>window.show(payload),payload);
+    const scene=page.locator('[data-print-target] svg[data-illustration="scene"]');
+    const result=previewView("coffee","review");
+    const initial=previewView("coffee","research");
+    initial.progress.step=initial.progress.total-1;
+    await show({key:"research",initial,result});
+    await page.getByTestId("naming-research").waitFor({state:"attached"});
+    await scene.waitFor({state:"attached"});
+    const studio=page.getByTestId("naming-studio");
+    if(reducedMotion!=="reduce"){
+      assert.equal(await studio.getAttribute("data-motion"),"revealing");
+      const ms=await page.getByTestId("naming-fingerprint").evaluate(node=>node.getAnimations()[0]?.effect?.getTiming().duration);
+      assert.equal(ms,1680);
+    }
+    await page.locator('[data-testid="naming-studio"][data-motion="idle"]').waitFor({state:"attached"});
+    assert.ok(await page.getByTestId("naming-fingerprint").evaluate(node=>node.hidden));
+    const signature=()=>scene.evaluate(svg=>svg.innerHTML);
+    const first=await signature();
+    assert.ok(first.length>100);
+    assert.equal(await page.locator('[data-testid="naming-review"] [data-print-target]').count(),1);
+    const names=page.getByTestId("naming-complete");
+    async function finalist(project,index,key,missing=false){
+      const view=previewView(project,"finalist");
+      view.finalist.index=index;
+      const round=view.rounds[view.finalist.mode], name=round.ideas[index].name;
+      if(missing)round.plan.illustration={...round.plan.illustration,plan:null,fallback:true};
+      await show({key,initial:view});
+      await names.locator("h1 bdi").filter({hasText:name}).waitFor({state:"attached"});
+      assert.equal(await names.locator("h1 bdi").textContent(),name);
+      assert.equal(await names.locator('span[dir="auto"]').textContent(),name);
+      assert.equal(await scene.count(),missing?0:1);
+      if(!missing)return signature();
+    }
+    assert.equal(await finalist("coffee",6,"coffee"),first);
+    assert.equal(await finalist("coffee",17,"new-winner"),first);
+    assert.notEqual(await finalist("bakery",3,"another-project"),first);
+    await finalist("yoruba",11,"no-plan",true);
+    const fallback=previewView("coffee","review");
+    fallback.rounds.open.plan.illustration=null;
+    await show({key:"no-scene",initial:fallback});
+    await page.locator('[data-testid="naming-review"] mark[data-print-target]').waitFor({state:"attached"});
+    assert.equal(await scene.count(),0);
+    assert.deepEqual(errors,[]);
+    console.log("Naming illustration, changed finalist, ticket and words-only fallback verified",width,reducedMotion);
+  }finally{await page.close();}
+}
+module.exports=async browser=>Promise.all([[1366,768,"no-preference"],[390,844,"no-preference"],[320,640,"reduce"]]
+  .map(args=>check(browser,...args)));

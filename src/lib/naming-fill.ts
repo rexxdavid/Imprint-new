@@ -14,6 +14,7 @@ export type NamingFillSource = {
   fields:string[];
   include:number[];
   proposals?:NamingFillProposal[];
+  market?:{place:string;turn:number;value:string};
 };
 
 const LIMITS: Record<FillField, number> = {
@@ -116,6 +117,8 @@ export function suggestNamingField(field:FillField, source:NamingFillSource): st
     return take(firstMatch(offer,categories) || subject || fromProposal(proposals,["offer","brand"],max,true));
   }
   if (field === "market") {
+    if(source.market && launch.length===1 && source.market.value.normalize("NFC").trim()===launch[0])
+      return launchMarket(source.market.place);
     return launchMarket(launch[0] ?? "");
   }
   if (field === "job") {

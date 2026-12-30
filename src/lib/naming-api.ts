@@ -1,3 +1,5 @@
+import {saveName,sharedInputs,saveFoundation} from "./shared-brief";
+import {readSharedBrief,briefPointer,BriefChanged} from "./shared-brief-store";
 import {selectionFor} from "./strategy-store";
 import { sql, transaction } from "./db";
 import { json, sha256, type Visitor } from "./http";
@@ -17,7 +19,7 @@ import {runNaming} from "./naming-engine/run";
 import {present} from "./naming-presentation";
 import {withScene} from "./naming-scene";
 import type {ApprovedIllustration} from "./naming-illustration";
-import { confirmedExistingName, changeNaming, fresh, namingInputs, NamingProblem, project, requireNaming, blank, refreshNamingLease, NAMING_HEARTBEAT_MS, NAMING_RUN_TIMEOUT_MS, type Work, type NamingState } from "./naming-state";
+import { confirmedExistingName, changeNaming, fresh, NamingProblem, project, requireNaming, blank, refreshNamingLease, NAMING_HEARTBEAT_MS, NAMING_RUN_TIMEOUT_MS, type Work, type NamingState } from "./naming-state";
 import type { NamingAction, NamingRound } from "./naming-types";
 
 type Body=NamingAction & {revision:number};
@@ -65,10 +67,14 @@ async function open(token:string) {
   const state=await read(s.owner.id,true);
   const m=s.row.memory;
   const preference=await selectionFor(s.owner.id,{interview:s.row.revision,epoch:s.owner.semantic_consent_revision});
-  const direction=preference?.choice;
+  const shared=await readSharedBrief(sql,s.owner.id);
+  const direction=shared?.direction?shared.direction.choice:preference?.choice;
+  if(shared?.direction)requireNaming(preference?.choice===direction,"stale_revision",409);
   const available=!preference||!!direction||preference.status==="skipped";
   const canGenerate=available&&namingReady()&&namingEntry(m)!=="closed";
-  const inputs=namingInputs(closingMemory(m));
+  let inputs:ReturnType<typeof sharedInputs>;
+  try{inputs=sharedInputs(shared,m,s.owner.semantic_consent_revision,s.row.revision);}
+  catch(error){if(error instanceof BriefChanged)throw new NamingProblem("stale_revision");throw error;}
   const view=()=>{const base=project(state,inputs,canGenerate,s.row.revision);
     // A stale naming form cannot silently accept a direction picked in another tab.
     return direction?{...base,direction,revision:1_000_000_000_000+(preference?.revision??0)*10_000_000_000+base.revision}:base;};
@@ -87,6 +93,8 @@ export async function saveExistingName(token:string,body:Record<string,unknown>)
   const name=confirmedExistingName(state,s.row.memory,epoch,interview);
   requireNaming(name,"invalid_name");
   requireNaming(await allow("naming:changes:"+s.owner.id,640,perDay),"spend_limit",429);
+  const approved=await saveName(sql,s.owner.id,s.row.memory,epoch,interview,state);
+  state.sharedSource=briefPointer(approved).source;
   await persist(s.owner.id,state);
   return name;
 }
@@ -139,11 +147,17 @@ async function startStep(token:string,body:Body|null,visitor:Visitor){
     changeNaming(state,body,s.row.memory,s.owner.semantic_consent_revision,s.row.revision,canGenerate,direction);
     if(body.action!=="start"){
       requireNaming(await allow("naming:changes:"+id,640,perDay),"spend_limit",429);
+      if(body.action==="confirm"||body.action==="reopen"){
+        const b=await saveName(sql,id,s.row.memory,s.owner.semantic_consent_revision,s.row.revision,state);
+        if(b.naming)state.sharedSource=briefPointer(b).source;
+        else delete state.sharedSource;
+      }
       await recordChanges(id,body,state,prior);
       await persist(id,state);
       if(body.action==="cancel")avaJobs.get(id)?.abort();
       return {response:json(view())};
     }
+    await saveFoundation(sql,id,s.row.memory,s.owner.semantic_consent_revision,s.row.revision);
     checkNamingResearchBudget();
     requireNaming(s.owner.live_ava||(await allow("naming:qa:"+visitor.id,6,perDay)&&await allow("naming:qa",12,perDay)),"spend_limit",429);
     await persist(id,state);
@@ -311,6 +325,7 @@ export async function handleNaming(request:Request,token:string,visitor:Visitor)
     if(start.job)void perform(token,start.job.id,start.job.work).catch(()=>{console.error("Naming checkpoint unavailable")});
     return start.response;
   }catch(error){
+    if(error instanceof BriefChanged)return json({error:"stale_revision"},409);
     if(error instanceof Problem||error instanceof NamingProblem)return json({error:error.code},error.status);
     return json({error:"unavailable"},503);
   }

@@ -7,6 +7,7 @@ import {processing,type Screen,type Choice,type MobileSpread,type Picture} from 
 import {matchesEntry,type Entry,type ApprovedScreen} from "../../src/lib/studio-live/entry";
 import {privateStudioText} from "../../src/lib/studio-live/publication";
 import {storyIssue,storyLimit,storyText} from "../../src/lib/studio-live/story";
+import {projectOpening} from "../motion/project-motion";
 import "./studio-live.css";
 
 const num=(i:number)=>String(i+1).padStart(2,"0");
@@ -83,12 +84,6 @@ type Motion=StudioStage|null;
 function resting(s:Screen):Panel{
   return s.stage==="revealed"?"case":s.stage==="review"?"set":"board";
 }
-function initialMotion(s:Screen):Motion{
-  if(s.stage==="ready"||s.stage==="research")return "core-elements";
-  if(s.stage==="building"||s.stage==="verifying")return "brand-reveal";
-  if(s.stage==="planning"||s.stage==="applications")return "brand-applications";
-  return null;
-}
 function Tabs({labels,index,choose}:{labels:string[];index:number;choose:(n:number)=>void}){
   return <>{labels.map((label,i)=><button key={i} aria-pressed={index===i} onClick={()=>choose(i)}>{label}</button>)}</>;
 }
@@ -140,7 +135,7 @@ function ReadingView({spread,s,selected,art,logo}:{spread:MobileSpread;s:Screen;
 
 export function StudioJourney({initial,token,close}:{initial:Screen;token?:string;close:(s:Screen)=>void}){
   const [s,setScreen]=useState(initial),[page,setPage]=useState<Panel>(resting(initial));
-  const [motion,setMotion]=useState<Motion>(initialMotion(initial));
+  const [motion,setMotion]=useState<Motion>(projectOpening(initial));
   const [tab,setTab]=useState(Math.max(0,s.boards.findIndex(b=>b.id===s.selected)));
   const [focus,setFocus]=useState(0),[slide,setSlide]=useState(0);
   const [layout,setLayout]=useState(false);
@@ -196,7 +191,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const readingImage=compact&&reading&&"image" in reading?reading.image:undefined;
   const spread=readingImage&&fallback===readingImage?undefined:reading;
   const accept=useCallback((next:Screen)=>{
-    if(next.campaign!==initial.campaign||next.version!==initial.version||next.proof!==initial.proof||next.revision<s.revision)throw Error("changed");
+    if(next.name!==initial.name||(s.logo&&next.logo!==s.logo)||next.campaign!==initial.campaign||next.version!==initial.version||next.proof!==initial.proof||next.revision<s.revision)throw Error("changed");
     setScreen(next);
     // A lost HTTP reply may have committed. Only retire acknowledged edits.
     setDrafts(old=>Object.fromEntries(Object.entries(old).filter(([image,text])=>
@@ -208,16 +203,18 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     else if(next.stage==="boards"){setPage("board");}
     else if(next.stage==="ready")setMotion("core-elements");
     if(next.selected)setTab(Math.max(0,next.boards.findIndex(b=>b.id===next.selected)));
-  },[initial.version,initial.proof,s.stage,s.revision]);
+  },[initial.name,initial.campaign,initial.version,initial.proof,s.logo,s.stage,s.revision]);
   const act=useCallback(async(event?:Choice,intro?:Motion)=>{
     if(controller.current)return;
     setSending(event?.type??"reload");setError("");setDialog(null);
-    if(intro)setMotion(intro);
     const ctl=controller.current=new AbortController();
     try{
       const next=await status(token,ctl.signal,s,event);
       if(!ctl.signal.aborted){
+        const opening=projectOpening(next);
+        if(intro&&opening===intro&&next.selected!==(event?.type==="select"?event.boardId:s.selected))throw Error("changed_board");
         accept(next);
+        if(intro&&opening===intro&&next.revision>s.revision)setMotion(intro);
         if(event?.type==="request_change"){
           setDrafts(prev=>{const next={...prev};delete next[item.image];return next;});
           setLayout(false);
@@ -283,6 +280,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         if(ctl.signal.aborted)return;
         // An optional mobile illustration must never hide a verified PDF.
         if(key===readingImage&&!s.applications.some(a=>a.image===key)){setFallback(key);return;}
+        if(key===s.logo)setMotion(null);
         setDialog(null);setError("A saved image couldn’t be opened.");
       });
     }
@@ -303,6 +301,15 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     finally{fileRequest.current=null;}
   }
   const wait=busy||processing(s.stage)||start,logo=s.logo?images[s.logo]:undefined;
+  const needsLogo=motion==="brand-reveal"||motion==="brand-applications";
+  useEffect(()=>{
+    if(!needsLogo||logo||error)return;
+    // The receipt can arrive before a slow image decode. If the asset is
+    // missing or never completes, skip only the decorative frame.
+    if(!s.logo){setMotion(null);return;}
+    const timeout=window.setTimeout(()=>setMotion(null),1650);
+    return ()=>clearTimeout(timeout);
+  },[needsLogo,logo,error,s.logo]);
   const pages:Panel[]=["case","story","guide","files"];
   const reveal=pages.includes(page)||motion==="brand-reveal"||sending==="approve"||["building","verifying","failed"].includes(s.stage);
   const stage=reveal?"Brand Reveal":motion==="core-elements"||!s.boards.length?"Core elements":
@@ -335,9 +342,8 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     content=<section className="middle"><h1>Let’s pick this back up.</h1><p role="alert">{error}</p></section>;
     foot=<>{prev("Identity",back)}{next("Check saved version",()=>void act())}</>;
   }else if(motion){
-    const needsLogo=s.logo&&(motion==="brand-reveal"||motion==="brand-applications");
     content=needsLogo&&!logo?<span role="status">Opening your artwork…</span>:
-      <StudioOpening stage={motion} brandName={s.name} logoUrl={logo}
+      <StudioOpening stage={motion} brandName={s.name} colours={s.colours} logoUrl={logo}
         onComplete={()=>{setMotion(null);if(s.stage==="ready"&&!s.exhausted)setStart(true);}}/>;
   }else if(!busy&&(s.stage==="paused"||s.stage==="failed"||s.stage==="ready"&&s.exhausted)){
     if(s.pendingReceipt){

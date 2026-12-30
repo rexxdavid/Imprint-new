@@ -1,0 +1,88 @@
+// Only server-side, reviewed projections cross the session boundary.
+// The complete Ava transcript stays in its own record.
+import type {AvaMemory} from "./ava-supervisor";
+import {closingMemory} from "./ava-closing-review";
+import {namingInputs,confirmedExistingName,type NamingState} from "./naming-state";
+import {chosen,type Study} from "./strategy";
+import {validCulture} from "./naming-culture";
+import {publicTerm} from "./naming-terms";
+import {digestOf} from "./identity-engine/digest";
+import {privateReviewEvidence} from "./identity-engine/context";
+import {keptName} from "./identity-engine/logo-source";
+import {commitBrief,readSharedBrief,sameBrief,type BriefSql,type Foundation,type NameDecision,type SharedBrief} from "./shared-brief-store";
+
+type Names=Pick<NamingState,"rounds"|"finalist"|"pending"|"keptName">;
+type Inputs=ReturnType<typeof namingInputs>;
+function foundation({fields,refs,evidence,language,unanswered,fill}:Inputs):Foundation{
+  return {fields,refs,evidence,language,unanswered,market:fill.market};
+}
+export function sharedInputs(b:SharedBrief|undefined,m:AvaMemory,epoch:number,interview:number):Inputs{
+  const current=namingInputs(closingMemory(m));
+  if(!b)return current;
+  sameBrief(b.epoch===epoch&&b.interview===interview&&digestOf(b.foundation)===digestOf(foundation(current)));
+  const {market,...facts}=b.foundation;
+  return {...current,...facts,fill:{...current.fill,market}};
+}
+function decision(m:AvaMemory,s:Names|null,inputs:Inputs,epoch:number,interview:number):NameDecision|undefined{
+  if(s?.pending)return;
+  const pick=s?.finalist,round=pick?s?.rounds[pick.mode]:undefined;
+  const confirmed=s?confirmedExistingName(s,m,epoch,interview):undefined;
+  const name=pick?round?.ideas[pick.index]?.name:keptName(m,confirmed);
+  if(!name)return;
+  const selection=round?round.evidence.map(e=>inputs.evidence.indexOf(e)):inputs.evidence.map((_,i)=>i);
+  sameBrief(selection.every(i=>i>=0)&&new Set(selection).size===selection.length);
+  const review=privateReviewEvidence(inputs,round?.evidence);
+  if(!round)return {name,route:"kept",culture:null,selection,review};
+  const {scope,mode,language}=round;
+  sameBrief(mode===pick?.mode&&(mode!=="cultural"||validCulture(language)));
+  // Price not set overrides previously selected evidence for this handover.
+  if(scope.priceUnset&&review.buying)delete review.buying.price;
+  return {name,route:mode,selection,review,culture:mode==="cultural"?language:null,
+    scopeDigest:digestOf({scope,run:round.run,preferences:round.preferences,selected:round.ideas[pick.index]}),
+    search:{market:scope.market,price:scope.priceUnset?null:publicTerm("price",scope.price),
+      category:scope.subcategory,job:scope.job}};
+}
+
+export async function saveFoundation(sql:BriefSql,id:string,m:AvaMemory,epoch:number,interview:number){
+  sameBrief(m.done&&Number.isSafeInteger(epoch)&&epoch>=0&&Number.isSafeInteger(interview)&&interview>=0);
+  const prior=await readSharedBrief(sql,id,true);
+  const inputs=sharedInputs(undefined,m,epoch,interview);
+  const facts=foundation(inputs);
+  if(prior){
+    sameBrief(prior.epoch<=epoch&&prior.interview<=interview);
+    if(prior.epoch===epoch&&prior.interview===interview){
+      sameBrief(digestOf(prior.foundation)===digestOf(facts));
+      return prior;
+    }
+  }
+  // Updating a foundation invalidates downstream references. Never mutate
+  // the corresponding approved files or reuse an old consent decision.
+  return commitBrief(sql,{version:1,sessionId:id,epoch,interview,revision:prior?.revision??0,
+    foundation:facts,naming:decision(m,null,inputs,epoch,interview)});
+}
+export async function saveDirection(sql:BriefSql,id:string,study:Study){
+  const b=await readSharedBrief(sql,id,true);
+  if(!b)return;
+  sameBrief(b.epoch===study.epoch&&b.interview===study.interview&&!b.identity&&
+    (!b.direction||study.revision>=b.direction.revision));
+  const direction={revision:study.revision,status:study.status,choice:chosen(study)};
+  if(b.direction&&b.direction.revision===study.revision){
+    sameBrief(digestOf(b.direction)===digestOf(direction));
+    return b;
+  }
+  return commitBrief(sql,{...b,direction});
+}
+export async function saveName(sql:BriefSql,id:string,m:AvaMemory,epoch:number,interview:number,s:Names|null){
+  const b=await readSharedBrief(sql,id,true)??await saveFoundation(sql,id,m,epoch,interview);
+  const inputs=sharedInputs(b,m,epoch,interview);
+  const naming=decision(m,s,inputs,epoch,interview);
+  sameBrief(!s?.finalist&&!s?.keptName||!!naming);
+  if(digestOf(b.naming??null)===digestOf(naming??null))return b;
+  const {identity,studio,...base}=b;
+  return commitBrief(sql,{...base,naming});
+}
+export function selectedBrief(b:SharedBrief,id:string,m:AvaMemory,epoch:number,interview:number,s:Names|null){
+  const inputs=sharedInputs(b,m,epoch,interview);
+  sameBrief(b.sessionId===id&&b.naming&&digestOf(b.naming)===digestOf(decision(m,s,inputs,epoch,interview)));
+  return b.naming;
+}

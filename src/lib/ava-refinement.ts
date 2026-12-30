@@ -113,7 +113,7 @@ export function refinedBrief(m:AvaMemory) {
       const t=turns.get(e.turn);
       if(!t || t.reviewRequired || hidden.has(e.turn) || !t.answer.includes(e.quote) ||
         avoid(field,t,e.quote) || (status==="corrected" && e.turn!==Math.max(...row.evidence.map(x=>x.turn)))) continue;
-      const value=field==="launch"?launchExcerpt(t.answer,e.quote):currentExcerpt(field,e.quote,status==="corrected");
+      const value=field==="launch"?launchExcerpt(t.answer,e.quote,t):currentExcerpt(field,e.quote,status==="corrected");
       if (!value || !e.quote.includes(value) || !specific(field,value)) continue;
       if ((field==="launch" || character(field)) && (privateAvaText(t.answer)||/\b(?:private|confidential)\b/i.test(t.answer)))continue;
 

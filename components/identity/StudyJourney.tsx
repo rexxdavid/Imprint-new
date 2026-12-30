@@ -62,7 +62,7 @@ function Journey(props:Props){
   const keptPalette=originalPalette(rules);
   const typeOK=!protectedType||!!(keptType&&type&&matchesType(rules,type)&&matchesType(project.styleEvidence,type));
   const paletteOK=!protectedColour||!!(keptPalette&&palette&&matchesColours(rules,palette.roles)&&matchesColours(project.styleEvidence,palette.roles));
-  const approved=useApprovedLogoMotion(record,choice,!stale&&typeOK&&paletteOK);
+  const {approved,pending}=useApprovedLogoMotion(record,choice,!stale&&typeOK&&paletteOK);
   const review=step==="review"||step==="to-review";
   const onType=step==="type";
   const onLogoColour=step==="logo-colour"||step==="to-logo-colour";
@@ -116,10 +116,10 @@ function Journey(props:Props){
   if(onType||!type)return <>{header}<ClientTypography {...props} line={line} setLine={setLine}
     protectedColour={protectedColour&&!keptPalette} onReady={setReady} onContinue={()=>go("to-colour")}/></>;
   if(transitioning&&(onLogoColour||onProduction))return <>{header}
-    <StudioInkOpening stage={onProduction?"production":"logo-colour"} brandName={name} approved={approved}
+    <StudioInkOpening stage={onProduction?"production":"logo-colour"} brandName={name} approved={approved} pending={pending}
       onComplete={()=>go(onProduction?"production":"logo-colour")}/></>;
   if(step==="to-review")return <>{header}<div className={s.motionFrame}>
-    <StudioOpening stage="review" brandName={name} onComplete={()=>go("review")}/></div></>;
+    <StudioOpening stage="review" brandName={name} colours={palette?.roles} onComplete={()=>go("review")}/></div></>;
   if(transitioning)return <>{header}
     <SectionTransition to={review?"review":onProduction?"production":onLogoColour?"logo-colour":"colour"} name={name} display={type.display} weight={type.weight}
       colours={palette?.roles.map(r=>r.hex)} onComplete={()=>go(review?"review":onProduction?"production":onLogoColour?"logo-colour":"colour")}/>

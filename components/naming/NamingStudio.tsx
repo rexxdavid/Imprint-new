@@ -1,4 +1,5 @@
 "use client";
+import {pricePositions,pricePositionHint} from "../../src/lib/price-position";
 import {unsafePublicContact} from "../../src/lib/ava-privacy";
 
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -8,7 +9,9 @@ import {publicTerm, validBuyer, validPublicTerm} from "../../src/lib/naming-term
 import { fillMissingNamingFields, suggestNamingField, type FillField, type NamingFillSource } from "../../src/lib/naming-fill";
 import {privateNamingNote,namingPrivacyConflicts,withholdStrategy} from "../../src/lib/ava-publication";
 import { directArt } from "../../src/lib/naming-art-direction";
-import { accentFor, HeroArt } from "./NamingArt";
+import { accentFor } from "./NamingArt";
+import { savedResearchPlan } from "./saved-research";
+import type { IllustrationPlan } from "../../src/lib/naming-illustration";
 import IllustrationCanvas from "./IllustrationCanvas";
 import artStyles from "./naming-art.module.css";
 import { ImprintResearchStage, ResearchTransfer } from "./ImprintResearchMotion";
@@ -133,7 +136,7 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
   const focus=selection!==null&&indices.includes(selection)?selection:indices[0];
   const idea=r.ideas[focus];
   const viewing=detail!==null&&indices.includes(detail)?detail:null;
-  const art=hasIllustration(r);
+  const art=savedResearchPlan(r,r.plan.illustration);
   const top=()=>requestAnimationFrame(()=>{heading.current?.focus({preventScroll:true});window.scrollTo(0,0)});
   const open=(i:number)=>{setSelection(i);setDetail(i);top()};
   const returnToList=()=>{setDetail(null);requestAnimationFrame(()=>document.getElementById("naming-idea-"+focus)?.focus())};
@@ -157,7 +160,7 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
       <div className={s.storyEyebrow}>{words(r.mode,r.language)} · {total} {hero.subject} names</div>
       <h1 tabIndex={-1}>{hero.title}<br/><mark data-print-target={!art?"":undefined}>{hero.emphasis}</mark></h1>
       <p>{hero.scenario}</p>
-      {art&&<RoundArt round={r} className={s.subjectArt}/>}
+      {art&&<RoundArt round={r} plan={art} className={s.subjectArt}/>}
     </header>}
     <div className={s.nameShelf}>
       <div className={s.listSide}>
@@ -221,7 +224,7 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
       <div className={s.over}>{words(r.mode,r.language)} · {total} {hero.subject} names</div>
       <h1 tabIndex={-1}>{hero.title}<br/><mark>{hero.emphasis}</mark></h1>
       <p>{hero.scenario}</p>
-      <HeroArt round={r} className={s.picture}/>
+      {art&&<RoundArt round={r} plan={art} className={s.picture}/>}
     </section>
     <div className={s.toolrow}>
       <div className={s.tools}>
@@ -388,6 +391,7 @@ const twine="M109 130C74 106 17 71 54 46C85 25 125 58 107 80C75 120 -5 29 -14 77
 
 function NamePlate({round,index}:{round?:NamingRound; index?:number}) {
   const name=round&&index!==undefined?round.ideas[index]?.name:undefined;
+  const art=round&&savedResearchPlan(round,round.plan.illustration);
   return <div className={s.plate+(name?" "+s.named:"")} aria-hidden="true">
     <div className={s.papers}>
       <div className={s.sheetBack}/><div className={s.middleCard}/>
@@ -397,7 +401,7 @@ function NamePlate({round,index}:{round?:NamingRound; index?:number}) {
         <span className={s.bigType} dir="auto" style={{"--len":Math.max(5,Array.from(name??"").length)} as CSSProperties}>{name??"Aa"}</span>
         <div className={s.tagfoot}><span>imprint.</span><span>{number(index??0)}</span></div>
       </div>
-      <div className={s.piccard}>{round&&hasIllustration(round)?<RoundArt round={round} className={s.miniArt}/>:<ImprintMark decorative/>}</div>
+      <div className={s.piccard}>{round&&art?<RoundArt round={round} plan={art} className={s.miniArt}/>:<ImprintMark decorative/>}</div>
       <svg className={s.twine} viewBox="0 0 500 420" fill="none" strokeLinecap="round">
         <path d={twine} stroke="#302b21" strokeWidth="4.5"/><path d={twine} strokeDasharray="1 3" stroke="#8c8873" strokeWidth="3"/>
       </svg>
@@ -405,17 +409,10 @@ function NamePlate({round,index}:{round?:NamingRound; index?:number}) {
   </div>;
 }
 
-function hasIllustration(round:NamingRound) {
-  const art=round.plan.illustration;
-  return !!round.evidence.length && !!art?.plan && !art.fallback;
-}
-
 // Use the saved research illustration for this round, even if the category
 // happens to match an older pre-drawn scene. A missing plan uses text alone.
-function RoundArt({round,className}:{round:NamingRound;className:string}){
-  const plan=round.plan.illustration?.plan;
-  if(!plan||!hasIllustration(round))return null;
-  return <div className={className} data-print-target="">
+function RoundArt({round,plan,className}:{round:NamingRound;plan:IllustrationPlan;className:string}){
+  return <div className={className} data-print-target="" data-research-scene={round.plan.illustration?.source}>
     <IllustrationCanvas className={artStyles.heroArt+" "+artStyles.art} plan={plan}/>
   </div>;
 }
@@ -479,7 +476,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
   const linked=!more||prior?.evidence.length===include.length;
   const complete=hasBusiness&&!view.conflicts.length&&linked&&safeNotes&&validAvoid&&validLang&&!invalidTerm&&
     !missing;
-  const fillSource=(next=include):NamingFillSource=>({evidence:view.evidence,fields:view.fields,include:next,proposals:view.fill?.proposals});
+  const fillSource=(next=include):NamingFillSource=>({evidence:view.evidence,fields:view.fields,include:next,proposals:view.fill?.proposals,market:view.fill?.market});
   const savedLaunch=suggestNamingField("market",fillSource());
   const fillable:FillField[]=[...terms.map(([key])=>key),...details.map(([key])=>key),"avoid","notes"];
   const applyFill=(fields:FillField[])=>{
@@ -641,7 +638,17 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
       <div className={s.fields}>
         {terms.map(([key,label,example,max])=><div key={key} className={s.field}>
           <div className={s.row}><label htmlFor={"naming-"+key}>{label}</label>{!(key==="price"&&unset)&&fillButton(key,!clean(scope[key]))}</div>
-          <input id={"naming-"+key} type="text" required={!(key==="price"&&unset)} autoComplete="off" readOnly={more} disabled={busy||(key==="price"&&unset)} maxLength={max} value={scope[key]}
+          {key==="price"&&!more&&!unset&&<>
+            <small id="naming-price-help">{pricePositionHint}</small>
+            <div role="group" className={s.chips} aria-label="Price position" aria-describedby="naming-price-help">
+              {pricePositions.map(item=>{
+                const active=clean(scope.price).toLowerCase()===item.toLowerCase();
+                return <button key={item} type="button" className={s.pill} aria-controls="naming-price"
+                  disabled={busy} aria-pressed={active} onClick={()=>edit({price:active?"":item})}>{item}</button>;
+              })}
+            </div>
+          </>}
+          <input id={"naming-"+key} aria-describedby={key==="price"&&!more&&!unset?"naming-price-help":undefined} type="text" required={!(key==="price"&&unset)} autoComplete="off" readOnly={more} disabled={busy||(key==="price"&&unset)} maxLength={max} value={scope[key]}
             onChange={e=>edit({[key]:e.target.value})} placeholder={"e.g. "+example} data-testid={"naming-"+key}
             aria-invalid={privacy.fields.includes(key)||!!clean(scope[key])&&!validPublicTerm(key,scope[key])}/>
           {key==="price"&&<label className={s.tick}><input type="checkbox" data-testid="naming-price-unset"
@@ -649,11 +656,11 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
             Price not set. Leave pricing out of research and design.</label>}
           {key==="market"&&!!clean(scope.market)&&savedLaunch&&clean(scope.market).toLowerCase()!==savedLaunch.toLowerCase()&&
             <small role="status">Your search market differs from your launch location, <bdi>{savedLaunch}</bdi>. Editing this search leaves your launch answer unchanged.</small>}
-          {key==="price"&&!unset&&<small>Include a currency or price range. You can use ₹350, €12,50 or AED 45.5.</small>}
+          {key==="price"&&!unset&&<small>If you enter an amount, include the currency, such as ₹350, €12,50 or AED 45.5.</small>}
           {key==="price"&&!unset&&validPublicTerm("price",scope.price)&&publicTerm("price",scope.price)!==scope.price&&
             <small role="status">Search price · <bdi>{publicTerm("price",scope.price)}</bdi></small>}
           {!!clean(scope[key])&&!validPublicTerm(key,scope[key])&&<small role="alert">{key==="price"?
-            "Use a price with a currency code such as USD or JPY, a range, or select Price not set. Leave private notes out.":
+            "Choose a position, include a currency code with your amount, or select Price not set. Leave private notes out.":
             "Use a complete phrase of up to "+max+" characters without links or private details."}</small>}
           {key==="job"&&!clean(scope.job)&&!!fillNote&&<small role="status">Summarise the customer’s problem in up to 90 characters. Ava keeps your full answer in the interview.</small>}
         </div>)}
@@ -807,7 +814,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   const [browse,setBrowse]=useState(false);
   const [intent,setIntent]=useState<Intent|undefined>(undefined);
   const [historyIndex,setHistoryIndex]=useState(-1);
-  const [pending,setPending]=useState<number|null>(null);
+  const [pending,setPending]=useState<{run:string;index:number;name:string}|null>(null);
   const [paused,setPaused]=useState(false);
   const [optimistic,setOptimistic]=useState(false);
   const top=()=>requestAnimationFrame(()=>{
@@ -912,7 +919,6 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
       if(trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({preventScroll:true});
     };
   },[]);
-  useEffect(()=>{ if(pending!==null) dialog.current?.showModal(); else dialog.current?.close(); },[pending]);
   const pick=view?.finalist;
   const winner=pick&&view?.rounds[pick.mode];
   const finalist=pick&&winner?.ideas[pick.index];
@@ -933,7 +939,9 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   const firstBrief=briefing&&!!view&&!Object.keys(view.rounds).length&&!view.history?.length;
   const close=()=>{current.current?.abort();onClose()};
   const opening=useSectionOpening("naming",firstBrief&&!!onLogo&&!initial&&!previewResult&&!readOnly&&!view?.issue&&!error);
-  const chosen=pending!==null&&active?active.ideas[pending]:null;
+  const chosen=pending && !locked && active?.run===pending.run && active.ideas[pending.index]?.name===pending.name
+    ? active.ideas[pending.index] : null;
+  useEffect(()=>{ if(chosen) dialog.current?.showModal(); else dialog.current?.close(); },[chosen]);
   return <section ref={studio} style={{"--art":art} as CSSProperties} aria-label="IMPRINT naming"
     data-testid="naming-studio" data-client={!readOnly||undefined} data-standalone={ownHeader||undefined} className={s.studio}>
     <ResearchTransfer research={researching} run={transferRun} paused={paused} step={view?.progress?.step}/>
@@ -964,7 +972,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
       {!view?busy&&<p role="status" className={s.blank}>Opening your naming studio…</p>:
         complete?<section className={s.finished} data-testid="naming-complete">
           <div className={s.finish}>
-            <div className={s.seal}><NamePlate round={winner} index={pick.index}/></div>
+            <div className={s.seal}><NamePlate key={winner.run+"-"+pick.index} round={winner} index={pick.index}/></div>
             <div className={s.verdict}>
               <div className={s.success}><span><Icon d={tick}/></span> Congratulations!</div>
               <h1 tabIndex={-1} dir="auto"
@@ -1029,8 +1037,8 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
             </div>}
             {active&&(!intent||!generation)?<>
               {readOnly&&pick&&browse&&<div className={s.row}><button className={s.plain} onClick={()=>{setBrowse(false);top()}}>{winner?.ideas[pick.index].name} · View finalist</button></div>}
-              <Round key={active.mode+"-"+historyIndex+"-"+active.ideas[0].name} r={active} readOnly={readOnly} send={action=>void load(action)}
-                busy={busy} locked={locked||!!old} onChoose={setPending}/>
+              <Round key={active.mode+"-"+historyIndex+"-"+active.run} r={active} readOnly={readOnly} send={action=>void load(action)}
+                busy={busy} locked={locked||!!old} onChoose={index=>setPending({run:active.run,index,name:active.ideas[index].name})}/>
               {generation&&!old&&<section className={s.followup}>
                 <div className={s.over}>Still looking?</div>
                 <p>Explore fresh names with the same brief, or use your ratings to refine the direction.</p>
@@ -1057,7 +1065,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
         </dl>
         <div className={s.cluster}>
           <button className={s.pill+" "+s.primary} data-testid="naming-confirm" disabled={busy}
-            onClick={()=>{if(active&&pending!==null) void load({action:"confirm",mode:active.mode,index:pending})}}>Confirm name <Icon d={right}/></button>
+            onClick={()=>{if(chosen&&active&&pending) void load({action:"confirm",mode:active.mode,index:pending.index})}}>Confirm name <Icon d={right}/></button>
           <button className={s.pill} onClick={()=>setPending(null)}>Keep looking</button>
         </div>
       </>}
