@@ -65,3 +65,15 @@ button.clear[aria-pressed=true]{text-decoration:underline;text-underline-offset:
   .clear i{display:none}
 }
 @media(forced-colors:active){.swatches button[aria-pressed=true]{outline:2px solid Highlight}}
+
+/* Keep the five finishes on a single row, including the white proof. */
+[data-testid="client-production"] .swatches {
+  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);column-gap:2px;padding-block:7px;
+}
+[data-testid="client-production"] .swatches button {
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  min-width:0;min-height:56px;padding:4px 0 6px;gap:5px;font-size:14px;line-height:1.25;overflow-wrap:anywhere;
+}
+@media(max-width:374px) {
+  [data-testid="client-production"] .swatches button {font-size:12px}
+}
