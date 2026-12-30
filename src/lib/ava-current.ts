@@ -16,9 +16,13 @@ export function currentExcerpt(field:string,quote:string,corrected=false) {
 // Preserve the full answer as evidence. Only isolate an explicitly
 // labelled first location when proposing a public market.
 export function launchFocus(value:string) {
-  const first=value.match(/^([^,;!?]+?) (?:first|now)(?:,\s*|\s+)(?:then |and then |followed by )[^!?]+$/i);
-  const online=value.match(/^(online only),\s*no (?:physical )?(?:storefront|shop|store|premises|outlet|location)s?[.!]?$/i);
-  return first?.[1] ?? online?.[1] ?? value;
+  const online=value.match(/^(?:no (?:city|storefront|physical location),\s*)?(online only)(?: for now|,\s*no (?:physical )?(?:storefront|shop|store|premises|outlet|location)s?)?[.!]?$/i);
+  if (online)return online[1];
+  const sequence=value.match(/^([^,;!?]+?)(?: (?:first|now))?(?:,\s*|\s+)(?:then |and then |followed by |and expand )[^!?]+$/i);
+  if(sequence)return sequence[1];
+  const exclusive=value.match(/^([^,;!?]+?)(?:,\s*no other (?:cities|locations|markets)| (?:first|now),\s*not [\p{L}\p{M} ’'.-]+)[.!]?$/iu);
+  if(exclusive && !uncertainValue(value) && !/\bnot (?:anymore|now|yet|really|actually|first|correct|there|true|confirmed)\b/i.test(value))return exclusive[1];
+  return value;
 }
 
 // An explicit negative or an unresolved alternative is not a place.

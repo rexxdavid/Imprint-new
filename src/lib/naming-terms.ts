@@ -40,8 +40,9 @@ export function launchMarket(raw:string) {
   const answer=launchFocus(cleanTerm(raw));
   const place=answer
     .replace(/^(?:our|the) (?:first |launch )?(?:market|location|city|launch) is (?:in )?/i,"")
-    .replace(/^(?:we (?:intend to |plan to |will )?)?(?:launch|start|sell|open)(?:ing)? (?:first )?(?:in|from) /i,"")
-    .replace(/^(?:(?:the|our) first [^.,!?;]+ )?in /i,"");
+    .replace(/^(?:(?:we|i) (?:intend to |plan to |will |are |am )?)?(?:launch|start|sell|open)(?:ing)? (?:first )?(?:in|from) /i,"")
+    .replace(/^(?:(?:the|our) first [^.,!?;]+ |first )?in /i,"")
+    .replace(/ (?:first|now)$/i,"");
   if (!standalonePlace(place) || /(?:\b(?:later|next|eventually|then|instead|except|maybe)\b|[,;]$)/i.test(place)) return "";
   // Internal dots in e.g. St. John's are permitted in the source, but
   // punctuation is limited in the separately reviewed public keyword.

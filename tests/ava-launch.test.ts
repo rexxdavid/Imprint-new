@@ -155,7 +155,12 @@ test("a short excerpt cannot override the privacy of its source or turn home det
 });
 
 test("clear first locations stay separate from expansion plans and storefront status",()=>{
-  for(const [answer,market] of [["Lagos first, then Abuja later","Lagos"],["Online only, no storefront","Online only"]]){
+  for(const [answer,market] of [
+    ["Lagos first, then Abuja later","Lagos"],["Online only, no storefront","Online only"],
+    ["Ilorin, then Lagos later","Ilorin"],["Lagos first, not Abuja","Lagos"],["Lagos, no other cities","Lagos"],
+    ["No city, online only","online only"],["We start in Nairobi now and expand later","Nairobi"],
+    ["First in Lagos","Lagos"],["Lagos/Abuja",""],
+  ]){
     const m=closed();
     m.topUp=validateTopUp(m,[{field:"launch",answer}]);
     assert.equal(fill(m),market);

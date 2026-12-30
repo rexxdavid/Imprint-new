@@ -68,6 +68,9 @@ const relevantNote=(field:string,s:string)=>{
   if (field==="launch") {
     if (unresolvedLaunch(s))return false;
     if (standalonePlace(s))return true;
+    // Keep both places as supplied. A slash cannot choose a public market.
+    const places=s.split("/");
+    if(places.length===2 && places.every(standalonePlace))return true;
   }
   if (character(field) && /^\p{L}[\p{L}\p{M}’'-]*[.!]?$/u.test(s) &&
       !/^(?:i|we|the|it|something|whatever|anything|not|random|stuff|things|help|nah|yep|hmm|dunno)$/.test(words)) return true;
