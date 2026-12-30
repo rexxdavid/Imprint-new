@@ -2,6 +2,8 @@
 // Ava and Naming routes stay unchanged. Client and admin logo requests have
 // separate authentication and explicit grants, with a single spend ledger.
 
+import { saveExistingName } from "../naming-api";
+import { NamingProblem } from "../naming-state";
 import { bounded, Problem } from "../ava-api";
 import { LogoError, object } from "./logo-engine";
 import { loadClientLogoProject, loadLogoProject } from "./logo-project";
@@ -100,7 +102,8 @@ export async function handleIdentityApi(
     }
     const live = liveSketchGenerationAuthorised(envOf(env));
     const key = path.join("/");
-    if (key === "submission" && (request.method === "GET" || request.method === "POST")) {
+    const confirming = key === "confirm-name" && request.method === "POST";
+    if (confirming || (key === "submission" && (request.method === "GET" || request.method === "POST"))) {
       const token = clientToken(request);
       if (!token) return json({error:"sign_in_required"},401);
       let body: Record<string,unknown> | undefined;
@@ -108,12 +111,19 @@ export async function handleIdentityApi(
         if(request.headers.get("sec-fetch-site") !== "same-origin" ||
           request.headers.get("content-type")?.split(";")[0].trim() !== "application/json")
           return json({error:"same_origin_required"},403);
-        const bytes = await bounded(request,maxSubmissionBytes);
+        const bytes = await bounded(request,confirming?8192:maxSubmissionBytes);
         try {body = object(JSON.parse(bytes.toString("utf8")));}
         catch {return json({error:"invalid_submission"},400);}
       }
       return await transaction(async()=>{
         // Same owner, consent, name and artwork protection checks as the study.
+        if(confirming&&body){
+          const name=await saveExistingName(token,body);
+          // Rejecting the resolved brief must also roll back the name.
+          const project=await loadClientLogoProject(token);
+          if(project.nameSource!=="kept"||project.brief.name!==name)throw new IdentityStoreError("name_unavailable");
+          return json({confirmed:true});
+        }
         const project=await loadClientLogoProject(token);
         const db={sql,transaction};
         const result=body?await writeReview(db,project,body):await reviewStatus(db,project.sessionId);
@@ -345,7 +355,7 @@ export async function handleIdentityApi(
 
     return disabled();
   } catch (error) {
-    if (error instanceof LogoError || error instanceof Problem) return json({error:error.code},error.status);
+    if (error instanceof LogoError || error instanceof Problem || error instanceof NamingProblem) return json({error:error.code},error.status);
     if (error instanceof IdentityDisabledError) return disabled();
     if (error instanceof IdentityStoreError) return json({ error: error.code }, error.status);
     if (error instanceof RefinementError) return json({ error: error.code }, 409);

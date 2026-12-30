@@ -16,7 +16,7 @@ const replies={6:'Adults aged 25 to 40 buying candles for their homes.',8:'Teste
   const cookie=login.headers.get('set-cookie').split(';')[0];
   const lr=await fetch(base+'/api/admin/links',{method:'POST',headers:{...apiHeaders,cookie},body:JSON.stringify({label:'E377 SYNTHETIC BROWSER ONLY'})});assert.equal(lr.status,200);
   const {link}=await lr.json();
-  browser=await chromium.launch({headless:true});
+  browser=await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHROME_CHANNEL});
   const context=await browser.newContext({viewport:{width:1365,height:900},acceptDownloads:true});
   page=await context.newPage();page.setDefaultTimeout(20000);
   // No provider calls or cross-origin resources are needed by the written fixture.

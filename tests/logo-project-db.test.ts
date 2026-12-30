@@ -16,7 +16,7 @@ import { loadLogoProject } from "../src/lib/identity-engine/logo-project";
 import { createIdentityStore, freshIdentityState } from "../src/lib/identity-engine/store";
 import { blank, changeNaming, fresh, namingInputs } from "../src/lib/naming-state";
 import { createLink, createSession, setSemanticConsent } from "../src/lib/sessions";
-import { fixture } from "./naming-fixtures";
+import { add, fixture } from "./naming-fixtures";
 
 const rejected = (code:string) => (error:unknown) => error instanceof LogoError && error.code === code;
 
@@ -173,6 +173,25 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     ["logo","client"],env);
   assert.deepEqual(await fromCookie.json(),archive);
   assert.notEqual(archive.key,session.token);
+  const retainedLink=await createLink("E441 fictional coffee three");
+  const kept=await createSession({name:"Fictional Kept",email:"kept@example.invalid",mode:"write",linkCode:retainedLink.code});
+  assert.ok(kept);
+  const [{id:keptId}]=await sql<{id:string}>("select id from sessions where resume_token_hash=$1",[sha256(kept.token)]);
+  const keptMemory=structuredClone(memory);
+  add(keptMemory,"naming","confirmed","We are keeping the name Harbour Oats.");
+  await ensureState(keptId,keptMemory);
+  await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[keptId]);
+  await setGrant(keptId,1,false,true,null,true);
+  const [{revision}]=await sql<{revision:number}>("select (payload->>'revision')::int as revision from discovery_assessment_groups where session_id=$1 and evidence_key='ava:v1:state'",[keptId]);
+  const confirmName=(name:string,flags:Record<string,string> = env)=>
+    handleIdentityApi(request(kept.token,{action:"keep",name,approval:true,revision}),["confirm-name"],flags);
+  assert.equal((await confirmName("Harbour Oats",{})).status,404);
+  assert.equal((await confirmName("https://example.invalid")).status,400);
+  assert.equal((await confirmName("secret")).status,409);
+  await assert.rejects(loadLogoProject(keptId),rejected("name_required"));
+  assert.deepEqual(await (await confirmName("Harbour Oats")).json(),{confirmed:true});
+  assert.equal((await loadLogoProject(keptId)).brief.name,"Harbour Oats");
+  assert.equal((await confirmName("Other name")).status,409);
   const otherLink=await createLink("E441 fictional coffee two");
   const other=await createSession({name:"Fictional Other",email:"other@example.invalid",mode:"write",linkCode:otherLink.code});
   assert.ok(other);

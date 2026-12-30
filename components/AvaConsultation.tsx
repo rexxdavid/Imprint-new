@@ -312,7 +312,7 @@ function ConfirmExistingName({token,session,open}:{token:string;session:Session;
     if(!name||busy)return;
     setBusy(true);setError("");
     try{
-      const result=await fetch("/api/sessions/current/ava/naming",{method:"POST",credentials:"same-origin",redirect:"error",
+      const result=await fetch("/api/identity/confirm-name",{method:"POST",credentials:"same-origin",redirect:"error",
         headers:{authorization:"Bearer "+token,"content-type":"application/json"},
         body:JSON.stringify({action:"keep",name,approval:true,revision:session.revision})});
       const data=await result.json();

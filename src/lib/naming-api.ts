@@ -17,11 +17,10 @@ import {runNaming} from "./naming-engine/run";
 import {present} from "./naming-presentation";
 import {withScene} from "./naming-scene";
 import type {ApprovedIllustration} from "./naming-illustration";
-import { identitySystemEnabled } from "./identity-engine/flag";
 import { confirmedExistingName, changeNaming, fresh, namingInputs, NamingProblem, project, requireNaming, blank, refreshNamingLease, NAMING_HEARTBEAT_MS, NAMING_RUN_TIMEOUT_MS, type Work, type NamingState } from "./naming-state";
 import type { NamingAction, NamingRound } from "./naming-types";
 
-type Body=(NamingAction | {action:"keep";name:string;approval:true}) & {revision:number};
+type Body=NamingAction & {revision:number};
 function namingFlags(){
   return process.env.IMPRINT_ENABLE_CLIENT_AI==="1"&&process.env.IMPRINT_REALTIME_SEMANTIC==="1"&&
     process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1"&&
@@ -71,6 +70,22 @@ async function open(token:string) {
   return {s,state,view,canGenerate,direction};
 }
 
+// Called only by the explicit existing-name form in the same transaction
+// as the caller's permission and project checks. Never start a naming round.
+export async function saveExistingName(token:string,body:Record<string,unknown>){
+  const {s,state}=await open(token);
+  const epoch=s.owner.semantic_consent_revision,interview=s.row.revision;
+  requireNaming(body.revision===interview&&!state.previous.length&&
+    !confirmedExistingName(state,s.row.memory,epoch,interview),"stale_revision",409);
+  requireNaming(body.action==="keep"&&body.approval===true&&typeof body.name==="string","invalid_name");
+  state.keptName={name:body.name,approval:true,interview,epoch};
+  const name=confirmedExistingName(state,s.row.memory,epoch,interview);
+  requireNaming(name,"invalid_name");
+  requireNaming(await allow("naming:changes:"+s.owner.id,640,perDay),"spend_limit",429);
+  await persist(s.owner.id,state);
+  return name;
+}
+
 async function bodyFor(request:Request):Promise<Body> {
   requireNaming(request.method==="POST","method",405);
   requireNaming(request.headers.get("content-type")?.split(";")[0]==="application/json","format",415);
@@ -114,25 +129,6 @@ async function startStep(token:string,body:Body|null,visitor:Visitor){
       return {response:body?json({error:"stale_revision"},409):json(view())};
     }
     if(!body)return {response:json(view())};
-    if(body.action==="keep"){
-      // The closing form is bound to the Ava revision. No generation, charge,
-      // transcript edit or synthetic naming round accompanies this approval.
-      requireNaming(identitySystemEnabled(),"unavailable",404);
-      const epoch=s.owner.semantic_consent_revision,interview=s.row.revision;
-      requireNaming(body.revision===interview&&!state.previous.length&&
-        !confirmedExistingName(state,s.row.memory,epoch,interview),"stale_revision",409);
-      state.keptName={name:body.name,approval:body.approval,interview,epoch};
-      const name=confirmedExistingName(state,s.row.memory,epoch,interview);
-      requireNaming(name,"invalid_name");
-      requireNaming(await allow("naming:changes:"+id,640,perDay),"spend_limit",429);
-      await persist(id,state);
-      // Reuse the locked logo checks before commit. Failure rolls this change
-      // back, including when another tab has protected the identity.
-      const {loadClientLogoProject}=await import("./identity-engine/logo-project");
-      const project=await loadClientLogoProject(token).catch(()=>null);
-      requireNaming(project?.nameSource==="kept"&&project.brief.name===name,"name_unavailable",409);
-      return {response:json({confirmed:true})};
-    }
     requireNaming(body.revision===view().revision,"stale_revision",409);
     const prior=body.action==="review"&&["open","cultural"].includes(body.mode)?structuredClone(state.rounds[body.mode]):undefined;
     changeNaming(state,body,s.row.memory,s.owner.semantic_consent_revision,s.row.revision,canGenerate,direction);
