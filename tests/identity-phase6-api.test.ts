@@ -4,6 +4,8 @@ import { randomBytes } from "node:crypto";
 import { GET as identityGet, POST as identityPost } from "../app/api/identity/[...path]/route";
 import { POST as livePost } from "../app/api/[...path]/route";
 import { resetLocalDbForTests, sql, transaction } from "../src/lib/db";
+import { ensureState, setGrant } from "../src/lib/ava-store";
+import { initialMemory } from "../src/lib/ava-supervisor";
 import { createIdentityStore } from "../src/lib/identity-engine/store";
 import { seedIdentitySession, seedTrackCSession } from "./identity-phase6-helpers";
 
@@ -43,6 +45,12 @@ function cookieOf(response: Response) {
   return value.split(";")[0];
 }
 
+async function grantConsent(sessionId:string) {
+  await sql("update sessions set semantic_consent=true, semantic_consent_revision=1 where id=$1",[sessionId]);
+  await ensureState(sessionId,initialMemory());
+  await setGrant(sessionId,1,false,true,null,true);
+}
+
 test("Customer workspace, approval and refinement stay behind the flag and enforce approval guards", async () => {
   await resetLocalDbForTests();
   process.env.IMPRINT_ENABLE_IDENTITY_SYSTEM = "1";
@@ -55,6 +63,8 @@ test("Customer workspace, approval and refinement stay behind the flag and enfor
     const sessionId = created.view.id as string;
     const seeded = await seedIdentitySession(sessionId, "early");
 
+    assert.equal((await identityCall("GET","workspace",undefined,cookie)).status,403);
+    await grantConsent(sessionId);
     const workspace = await identityCall("GET", "workspace", undefined, cookie);
     assert.equal(workspace.status, 200);
     const view = await workspace.json();
@@ -131,6 +141,8 @@ test("Admin inspection, exceptions and Track C sign-off require admin auth and a
     assert.equal(login.status, 200);
     const adminCookie = cookieOf(login);
 
+    assert.equal((await identityCall("GET","admin/"+sessionId,undefined,adminCookie)).status,403);
+    await grantConsent(sessionId);
     const inspection = await identityCall("GET", "admin/" + sessionId, undefined, adminCookie);
     assert.equal(inspection.status, 200);
     const view = await inspection.json();
@@ -154,6 +166,7 @@ test("Admin inspection, exceptions and Track C sign-off require admin auth and a
 
     const trackSession = "phase6-trackc-" + Date.now();
     await sql("insert into sessions(id, resume_token_hash) values ($1,$2)", [trackSession, "hash-" + trackSession]);
+    await grantConsent(trackSession);
     const track = await seedTrackCSession(trackSession);
     const trackView = await identityCall("GET", "admin/" + trackSession, undefined, adminCookie);
     assert.equal(trackView.status, 200);

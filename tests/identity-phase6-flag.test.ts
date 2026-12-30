@@ -48,10 +48,12 @@ test("Live generation stays hidden unless both identity flags are 1, and Phase 6
   assert.equal((await both.json()).error, "live_generation_not_authorised_in_phase6");
 });
 
-test("Coming soon, Ava and Naming source stay the default customer path", async () => {
+test("Ava and Naming explain the default path without promising unavailable Identity features", async () => {
   const naming = await readFile("components/naming/NamingStudio.tsx", "utf8");
-  assert.match(naming, /Coming soon/);
-  assert.match(naming, /\["Logo","Typography","Colour"\]/);
+  assert.doesNotMatch(naming, /Coming soon/i);
+  assert.match(naming, /Logo, typography and colour/);
+  assert.match(naming, /This preview covers naming only/);
+  assert.match(naming, /This naming review is read-only/);
   const ava = await readFile("components/AvaConsultation.tsx", "utf8");
   assert.doesNotMatch(ava, /identity-engine|IdentityWorkspace|IdentityComingSoonGate/);
   const route = await readFile("app/api/[...path]/route.ts", "utf8");
