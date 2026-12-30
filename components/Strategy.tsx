@@ -180,7 +180,8 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
   </>;
   const facts=highlights(saved.current.length?saved.current:notes??[]);
   const notesList=<dl>{facts.map(({label,kind,body},i)=><div key={i}><dt>{label}{kind!=="Direct"?" · "+kind:""}</dt><dd>{body}</dd></div>)}</dl>;
-  const find=(...names:string[])=>facts.slice().reverse().find(f=>names.includes(f.label));
+  const find=(...names:string[])=>facts.slice().reverse().find(f=>f.kind==="Note"&&names.includes(f.label))??
+    facts.find(f=>names.includes(f.label));
   const dna=(item?<dl>
     {([
       ["What you offer",find("Offer","Business")],

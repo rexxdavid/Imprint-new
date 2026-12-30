@@ -203,3 +203,30 @@ test("a large master and its reconstruction round-trip exactly, with bounded row
   rows.delete(key);
   await assert.rejects(store.getSnapshot("recon",1),/master_part_missing/);
 });
+
+test("a stopped Studio dispatch can only be closed once after explicit operator reconciliation",async()=>{
+  const {db,inspect}=fixture();
+  const pins=await inspect();
+  const requestDigest="b".repeat(64);
+  let closed=false;
+  const ops:IdentityDb={...db,async sql<T>(query:string,params:unknown[]=[]):Promise<T[]>{
+    if(query.startsWith("select d.revision,")){
+      assert.match(query,/for update of u,d/);
+      return closed?[]:[{revision:6,request_digest:requestDigest} as T];
+    }
+    if(query.startsWith("update imprint_studio_dispatch")){
+      assert.deepEqual(params,[sessionId,pins.identityDigest,6,requestDigest]);
+      assert.doesNotMatch(query,/remaining_calls|expires_at/);
+      closed=true;return [{revision:6} as T];
+    }
+    return db.sql<T>(query,params);
+  }};
+  const fields={sessionId,...pins};
+  const payload={...fields,revision:6,requestDigest,confirmedNoOutput:true};
+  const close=(v:unknown)=>provisionStudio(ops,"close-unfulfilled",v,env);
+  assert.deepEqual(await provisionStudio(ops,"pending",fields,env),{...pins,pending:[{revision:6,request_digest:requestDigest}]});
+  await assert.rejects(close({...payload,confirmedNoOutput:false}),/unverified_dispatch/);
+  await assert.rejects(close({...payload,revision:5}),/unverified_dispatch/);
+  assert.deepEqual(await close(payload),{...pins,closed:requestDigest});
+  await assert.rejects(close(payload),/unverified_dispatch/);
+});

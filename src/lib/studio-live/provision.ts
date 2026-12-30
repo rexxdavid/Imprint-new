@@ -37,9 +37,11 @@ export async function provisionStudio(db:IdentityDb, mode:string, raw:unknown, e
   requireGrant(typeof window==="undefined" && identitySystemEnabled(env) &&
     env.IMPRINT_STUDIO_ENABLED==="1" && env.IMPRINT_REQUIRE_DATABASE==="1" &&
     (approvedQaRuntime(env) || approvedClientRuntime(env)), "disabled");
-  requireGrant((mode==="inspect" || mode==="grant") &&
+  requireGrant((mode==="inspect" || mode==="grant" || mode==="pending" || mode==="close-unfulfilled") &&
     raw && typeof raw==="object" && !Array.isArray(raw), "invalid_request");
-  const fields=mode==="inspect" ? ["sessionId"] :
+  const pinned=["sessionId","identityDigest","masterDigest"];
+  const fields=mode==="inspect" ? ["sessionId"] : mode==="pending"?pinned:
+    mode==="close-unfulfilled"?[...pinned,"revision","requestDigest","confirmedNoOutput"]:
     ["sessionId","identityDigest","masterDigest","publicTopic","calls","expiresAt"];
   requireGrant(Object.keys(raw).length===fields.length && fields.every(key=>Object.hasOwn(raw,key)),
     "invalid_request");
@@ -61,6 +63,27 @@ export async function provisionStudio(db:IdentityDb, mode:string, raw:unknown, e
     if (mode==="inspect") return pins;
     requireGrant(hash(identityDigest) && hash(masterDigest) &&
       identityDigest===pins.identityDigest && masterDigest===pins.masterDigest, "stale_identity");
+    if(mode==="pending"||mode==="close-unfulfilled"){
+      const pair=[sessionId,identityDigest];
+      const pending=await db.sql<{revision:number;request_digest:string}>(
+        "select d.revision,split_part(d.operation,':',2) as request_digest from imprint_studio_runs u "+
+        "join imprint_studio_dispatch d using (session_id,identity_digest) where u.session_id=$1 and u.identity_digest=$2 "+
+        "and (u.stopped or (u.worker_id is not null and u.lease_until<now())) and d.operation like 'pending:%' "+
+        "and not exists (select 1 from imprint_studio_receipts r where r.session_id=$1 and r.identity_digest=$2 "+
+        "and r.request_digest=split_part(d.operation,':',2)) for update of u,d",pair);
+      if(mode==="pending")return {...pins,pending};
+      const {revision,requestDigest,confirmedNoOutput}=raw as Record<string,unknown>;
+      requireGrant(hash(requestDigest)&&Number.isSafeInteger(revision)&&confirmedNoOutput===true&&
+        pending.some(r=>r.revision===revision&&r.request_digest===requestDigest),"unverified_dispatch");
+      // Keep the original debit and trace. A subsequent retry still needs
+      // an explicit client action, a live grant and a positive balance.
+      const closed=await db.sql(
+        "update imprint_studio_dispatch set operation='closed-unfulfilled:'||operation "+
+        "where session_id=$1 and identity_digest=$2 and revision=$3 and operation like 'pending:%' "+
+        "and split_part(operation,':',2)=$4 returning revision",[...pair,revision,requestDigest]);
+      requireGrant(closed.length===1,"unverified_dispatch");
+      return {...pins,closed:requestDigest};
+    }
     const topic=category(publicTopic,project.name);
     requireGrant(typeof calls==="number" && Number.isSafeInteger(calls) &&
       calls>0 && calls<=MAX_CALLS, "invalid_calls");

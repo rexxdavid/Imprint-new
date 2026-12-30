@@ -114,7 +114,7 @@ function Journey(props:Props){
     </section></>;
   }
   if(onType||!type)return <>{header}<ClientTypography {...props} line={line} setLine={setLine}
-    protectedColour={protectedColour} onReady={setReady} onContinue={()=>go("to-colour")}/></>;
+    protectedColour={protectedColour&&!keptPalette} onReady={setReady} onContinue={()=>go("to-colour")}/></>;
   if(transitioning&&(onLogoColour||onProduction))return <>{header}
     <StudioInkOpening stage={onProduction?"production":"logo-colour"} brandName={name} approved={approved}
       onComplete={()=>go(onProduction?"production":"logo-colour")}/></>;

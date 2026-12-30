@@ -1,3 +1,4 @@
+import { restrictedUse } from "../ava-publication";
 import { dottedTradingName } from "../asset-intent";
 import {selectionFor} from "../strategy-store";
 import { closingMemory } from "../ava-closing-review";
@@ -203,9 +204,9 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   const resolve=[...new Set(intake.filter(a=>["logo","typography","colours"].includes(a.kind)&&(!a.disposition||a.disposition==="undecided")).map(a=>a.kind))];
   const refining=logoRows.filter(a=>a.disposition==="refine");
   const decision=refining.length?"refine":resolve.includes("logo")?"undecided":logoRows.length?"replace":"new";
-  const instructions=[...new Set(refining.map(a=>safe(a.note)).filter(v=>v&&!/\b(?:never share|do not (?:share|publish)|personal|do not disclose)\b/i.test(v)))];
+  const instructions=[...new Set(refining.map(a=>restrictedUse(a.note)?"":safe(a.note)).filter(v=>v&&!/\b(?:never share|do not (?:share|publish)|personal|do not disclose)\b/i.test(v)))];
   const instruction=instructions.join(" · ");
-  const missingDetail=!!refining.length&&(!instruction||instruction.length>600||refining.some(a=>!instructions.includes(safe(a.note))));
+  const missingDetail=!!refining.length&&(!instruction||instruction.length>600||refining.some(a=>!instructions.includes(safe(a.note))||restrictedUse(a.note)));
   const scope:LogoProject["scope"]=logoRows.length||resolve.length?{decision,resolve,instruction:missingDetail?"":instruction,missingDetail}:undefined;
   if(scope){
     const cue=decision==="refine"?"Refine the existing logo. Preserve its defining features. "+scope.instruction:

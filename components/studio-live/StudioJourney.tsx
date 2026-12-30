@@ -289,6 +289,11 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     if(page==="case"&&files)setSlide(Math.max(0,Math.min(slide+by,files.pages.length-1)));
     if(page==="item"&&item)chooseItem(focus+1+by>s.applications.length?0:focus+1+by);
   }
+  function clearNote(){
+    if(s.notes?.[item.image])return void act({type:"keep_note",applicationId:item.id,image:item.image,note:""});
+    setDrafts(old=>({...old,[item.image]:""}));
+    setDialog(null);
+  }
   const select=()=>void act({type:"select",boardId:board.id},"brand-applications");
   let content:ReactNode,nav:ReactNode,foot:ReactNode;
   if(error){
@@ -338,7 +343,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     const modes=<div className="seg" role="group" aria-label="Application view">
       <Tabs labels={["In use","Layout sketches"]} index={Number(layout)} choose={n=>setLayout(n===1)}/></div>;
     const reviewChanges=()=>{setFocus(s.applications.indexOf(pending[0]));setPage("item");setDialog("change");};
-    const noteBadge=(a:Picture)=>!files&&drafts[a.image]?.trim()&&<small className="pending">Change noted</small>;
+    const noteBadge=(a:Picture)=>!files&&drafts[a.image]?.trim()&&<small className="pending">{s.notes?.[a.image]===drafts[a.image]?"Change noted":"Unsaved note"}</small>;
     nav=<Tabs labels={["All three",...s.applications.map(a=>a.title)]} index={all?0:focus+1} choose={chooseItem}/>;
     content=all?<section className="group"><div className="groupHead"><h1>Three designs for {s.name}.</h1>{modes}</div>
       <div className="cards">{s.applications.map((a,i)=><button className="card" key={a.id} onClick={()=>chooseItem(i+1)}>
@@ -422,7 +427,8 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
          <p>Keep your note with this design for later, or apply it to request a revision.</p>
          <textarea maxLength={2000} value={note} aria-label="Change note" placeholder="Describe one change" onChange={e=>setDrafts({...drafts,[item.image]:e.target.value})}/>
          <small>{note.length} / 2,000 characters</small>
-        <div className="dual"><button onClick={()=>s.notes?.[item.image]?void act({type:"keep_note",applicationId:item.id,image:item.image,note:""}):void (setDrafts({...drafts,[item.image]:""}),setDialog(null))}>Clear note</button>
+        {note.length===2000&&<small role="status">You’ve reached the limit. Check that your full request is here before saving.</small>}
+        <div className="dual"><button onClick={clearNote}>Clear note</button>
          <button className="under" onClick={()=>void act({type:"keep_note",applicationId:item.id,image:item.image,note})} disabled={!note.trim()||busy}>Keep note</button></div>
          {next("Apply change",()=>void act({type:"request_change",applicationId:item.id,note}),!note.trim())}</>:null}
     </dialog>

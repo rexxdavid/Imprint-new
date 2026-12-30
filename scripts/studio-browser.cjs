@@ -140,6 +140,16 @@ async function exercise(browser,width,height,reducedMotion){
     if(reducedMotion==="no-preference")await page.getByTestId("transition-core-elements").waitFor();
     await wait(".composition img");
     await fit("Moodboards");
+    if(width===1366){
+      await studio.locator("nav button").nth(2).click();
+      for(const w of [759,760,761]){
+        await page.setViewportSize({width:w,height:960});
+        await wait(".composition img");
+        await fit("Tablet moodboard "+w);
+        assert.equal(await studio.locator(".explain h1").innerText(),boards[2].title);
+      }
+      await page.setViewportSize({width,height});
+    }
     await studio.locator("nav button").nth(1).click();
     await wait(".composition img");
     assert.equal(await studio.locator(".explain h1").innerText(),boards[1].title);
@@ -161,6 +171,8 @@ async function exercise(browser,width,height,reducedMotion){
     await click("Keep note");
     await click("All three",studio.locator("footer"));
     assert.equal(await studio.getByRole("button",{name:"Confirm all three"}).count(),0);
+    await click("Back",studio.locator("header"));
+    await entry.click();
     await click("Review changes (1)");
     assert.equal(await studio.getByLabel("Change note").inputValue(),note);
     await click("Apply change");

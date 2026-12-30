@@ -20,7 +20,7 @@ const pair=(p:Project)=>[p.lock.sessionId,p.lock.identityDigest];
 const where="session_id=$1 and identity_digest=$2";
 const lease="now()+interval '8 minutes'";
 export function studioReadsEnabled(env=process.env){
-  return identitySystemEnabled()&&env.IMPRINT_STUDIO_ENABLED==="1"&&(approvedClientRuntime()||approvedQaRuntime());
+  return identitySystemEnabled(env)&&env.IMPRINT_STUDIO_ENABLED==="1"&&(approvedClientRuntime(env)||approvedQaRuntime(env));
 }
 // A generation grant expires independently of ownership of a delivered edition.
 // Retain the existing session, consent, master, runtime and file visibility checks.

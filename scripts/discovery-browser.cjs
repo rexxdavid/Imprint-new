@@ -73,6 +73,12 @@ async function exercise(browser,width,height,reducedMotion){
     await click("Start using IMPRINT");
     await page.getByTestId("ava-intake").waitFor();
     await fit("intake");
+    await click("Add Logo");
+    await page.locator("dialog input[type=file]").setInputFiles({name:"brand.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4")});
+    await click("Save logo");
+    await page.getByText("Describe the file so Ava knows what matters. Your file is still here.",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Remove brand.pdf"}).waitFor();
+    await click("Cancel");
     await click("Add Brand name");
     await page.getByPlaceholder("Your brand name").fill("Àmì");
     await click("Save name");await click("Review details");await fit("summary");

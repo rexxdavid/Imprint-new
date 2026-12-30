@@ -5,7 +5,7 @@ import {parseMaterials} from "../src/lib/ava-materials";
 import {receiptCents} from "../src/lib/identity-engine/logo-meter";
 import {matchesType,matchesColours,originalType,originalPalette} from "../src/lib/identity-engine/protected-style";
 import type {LogoStyleEvidence} from "../src/lib/identity-engine/logo-contract";
-import {apply,deliveryReadable} from "../src/lib/studio-live/service";
+import {apply,deliveryReadable,studioReadsEnabled} from "../src/lib/studio-live/service";
 import {readChoice} from "../src/lib/studio-live/contract";
 import {projectScreen,type Run,type Project} from "../src/lib/studio-live/project";
 import {openStudio,advanceStudio} from "../src/lib/studio-live/studio-flow";
@@ -80,6 +80,13 @@ test("a lost Studio response cannot be retried before reconciliation",()=>{
   assert.equal(projectScreen(ctx.project,ctx.run).pendingReceipt,true);
   ctx.run.pendingReceipt=false;
   assert.equal(apply(ctx,{type:"retry"}),ctx.run.payload);
+});
+test("retrieval keeps runtime switches and does not depend on image generation settings",()=>{
+  const env:NodeJS.ProcessEnv={NODE_ENV:"production",IMPRINT_AVA_QA:"1",IMPRINT_ENABLE_IDENTITY_SYSTEM:"1",IMPRINT_STUDIO_ENABLED:"1"};
+  assert.equal(studioReadsEnabled(env),true);
+  assert.equal(studioReadsEnabled({...env,IMPRINT_STUDIO_ENABLED:"0"}),false);
+  assert.equal(studioReadsEnabled({...env,IMPRINT_AVA_QA:"0"}),false);
+  assert.equal(studioReadsEnabled({...env,IMPRINT_ENABLE_IDENTITY_SYSTEM:"0"}),false);
 });
 test("only completed deliveries survive expiry of the generation allowance",()=>{
   const {run}=context();

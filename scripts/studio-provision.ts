@@ -4,13 +4,17 @@
 //   node scripts/studio-provision.cjs grant     {sessionId, identityDigest,
 //       masterDigest, publicTopic, calls, expiresAt}
 // Review the two inspected hashes against approved artwork before granting.
+// pending takes the session and both reviewed digests. close-unfulfilled
+// additionally requires the dispatch revision, requestDigest, and
+// confirmedNoOutput:true after manually verifying no output can arrive.
+// This never restores credits, retries a job or changes the expiry.
 // Use an ISO UTC expiry within 24h and an explicit allowance of 1–20 calls.
 import {resolveDatabaseConfig} from "../src/lib/database-config.mjs";
 import {provisionStudio} from "../src/lib/studio-live/provision";
 
 async function main() {
   const [mode,...extra]=process.argv.slice(2);
-  if ((mode!=="inspect" && mode!=="grant") || extra.length || process.stdin.isTTY) {
+  if ((mode!=="inspect" && mode!=="grant" && mode!=="pending" && mode!=="close-unfulfilled") || extra.length || process.stdin.isTTY) {
     throw Error("studio_provision_pass_inspect_or_grant_and_json_on_stdin");
   }
   if (!resolveDatabaseConfig().runtimeUrl) throw Error("studio_provision_no_database");

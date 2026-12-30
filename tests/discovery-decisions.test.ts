@@ -29,7 +29,7 @@ const search=(hosts:string[]):typeof fetch=>async()=>Response.json({
 
 test("AV01 and AV09 keep non-answers local while preserving a substantive mixed greeting",async t=>{
   const original=process.env;
-  process.env={IMPRINT_AVA_QA:"1",IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",
+  process.env={NODE_ENV:"test",IMPRINT_AVA_QA:"1",IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",
     IMPRINT_REALTIME_SEMANTIC:"1",IMPRINT_OPENROUTER_MODELS:AVA_MODEL,
     IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention",IMPRINT_OPENROUTER_API_KEY:"fictional-only"};
   t.after(()=>{process.env=original});
