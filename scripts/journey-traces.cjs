@@ -94,6 +94,7 @@ async function audioTrial(chromium,origin){
   try{
     const script=buildSync({stdin:{contents:'import {AvaAudio,ConversationAudio} from "./components/ava-audio"; window.voice={AvaAudio,ConversationAudio}',resolveDir:process.cwd()},bundle:true,write:false}).outputFiles[0].text;
     browser=await chromium.launch({channel:"chrome",headless:true,args:["--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream","--use-file-for-fake-audio-capture="+f]});
+    for(const fallback of [false,true]){
     const page=await browser.newPage({serviceWorkers:"block"});
     const packets=[];
     const reply=Buffer.alloc(12000);
@@ -112,18 +113,30 @@ async function audioTrial(chromium,origin){
       return route.fulfill({status:204});
     });
     await page.goto(origin+"/audio-check");
-    await page.evaluate(()=>{
+    await page.evaluate(fallback=>{
+      const NativeContext=window.AudioContext;
+      window.AudioContext=class extends NativeContext {
+        constructor(){
+          super(fallback ? {sampleRate:96000} : {});
+          window.micRate=this.sampleRate;
+          if(fallback)Object.defineProperty(this,"audioWorklet",{value:undefined});
+        }
+        createScriptProcessor(...args){
+          window.usedBuffer=true;
+          return super.createScriptProcessor(...args);
+        }
+      };
       const tracks=[],get=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       navigator.mediaDevices.getUserMedia=async c=>{const s=await get(c);tracks.push(...s.getTracks());return s};
       const run=window.run={events:[],phases:[],errors:[],levels:0};
       const output=new window.voice.ConversationAudio();
       const audio=new window.voice.AvaAudio({onEvent:e=>run.events.push(e.type),onPhase:p=>run.phases.push(p),
         onError:e=>run.errors.push(e),onLevel:l=>{if(l>.01)run.levels++}},output);
-      window.statusCheck=()=>({...run,tracks:tracks.map(t=>t.readyState)});
+      window.statusCheck=()=>({...run,buffer:!!window.usedBuffer,rate:window.micRate,tracks:tracks.map(t=>t.readyState)});
       window.endTest=()=>{audio.cancel();output.close()};
       let revision=0;
       document.querySelector("button").onclick=()=>void audio.start({revision,consent:revision++>0});
-    });
+    },fallback);
     await page.locator("button").click();
     const denied=await page.evaluate(()=>window.statusCheck());
     for(let j=1;j<=2;j++){
@@ -131,7 +144,15 @@ async function audioTrial(chromium,origin){
       await page.waitForFunction(n=>window.run.phases.filter(p=>p==="idle").length>=n||window.run.errors.length>1,j,{timeout:8500}).catch(()=>{});
       if(packets.length<j)break;
     }
-    trace("JT01-audio",{denied,packets,final:await page.evaluate(()=>{window.endTest();return window.statusCheck()})});
+    const final=await page.evaluate(()=>{window.endTest();return window.statusCheck()});
+    trace(fallback?"JT01-buffer":"JT01-audio",{denied,packets,final});
+    if(denied.tracks.length||denied.events.length||denied.errors.length!==1||
+      final.errors.length!==1||final.buffer!==fallback||(fallback&&final.rate!==96000)||
+      packets.length!==2||packets.some(([r,n],i)=>r!==String(i+1)||!n)||
+      final.tracks.join()!=="ended,ended"||final.events.join()!=="heard,done,heard,done")
+      throw Error("Consent, capture or cleanup failed for "+(fallback?"buffer":"worklet"));
+    await page.close();
+    }
   }finally{await browser?.close();fs.rmSync(dir,{recursive:true,force:true})}
 }
 module.exports={record,tablet,storyCheck,summary,audioTrial};

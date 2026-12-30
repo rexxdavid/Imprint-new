@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {makeSpeechOnset,makeVoiceGate} from "../components/ava-audio";
+import {bufferedMic,makeSpeechOnset,makeVoiceGate} from "../components/ava-audio";
 
 function replay(seconds:number,sample:(t:number)=>number) {
   let gate=makeVoiceGate(),stream=false;
@@ -52,4 +52,32 @@ test("stream and recorded turns reject late hum and recover after a tap",()=>{
     assert.equal(observed.stops.length,1);
   }
   assert.equal(replay(2,t=>t>.45&&t<.69?tone(t):0).stops.length,1);
+});
+
+test("buffer fallback preserves timing, silences playback and stops at the sample limit",()=>{
+  for(const rate of [44100,48000,96000]){
+    let stopped=false;
+    const node={onaudioprocess:null as unknown as (event:AudioProcessingEvent)=>void,disconnect(){stopped=true;}};
+    const context={sampleRate:rate,currentTime:0,createScriptProcessor:()=>node};
+    const mic=bufferedMic(context as unknown as AudioContext,24000);
+    const times:number[]=[];
+    mic.listen(frame=>{
+      times.push(frame.capturedAt);
+      assert.equal(frame.bytes.length,480);
+      assert.equal(new DataView(frame.bytes.buffer).getInt16(0,true),8192);
+      assert.equal(frame.rms,.25);
+    },()=>assert.fail("unexpected recorder error"));
+    const input=new Float32Array(2048).fill(.25),out=new Float32Array(2048);
+    for(let i=0;i<rate+2048;i+=2048){
+      context.currentTime=(i+2048)/rate;
+      out.fill(1);
+      node.onaudioprocess({playbackTime:(i+4096)/rate,inputBuffer:{getChannelData:()=>input},outputBuffer:{getChannelData:()=>out}} as unknown as AudioProcessingEvent);
+      assert.ok(out.every(v=>v===0));
+    }
+    assert.equal(times.length,100);
+    times.forEach((t,i)=>assert.ok(Math.abs(t-i/100)<1e-6));
+    mic.close();
+    assert.ok(stopped);
+    assert.equal(node.onaudioprocess,null);
+  }
 });

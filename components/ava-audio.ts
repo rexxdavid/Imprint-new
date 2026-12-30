@@ -292,14 +292,13 @@ export class ConversationAudio {
       entry.began=performance.now();
       turn.source=context.createMediaStreamSource(stream);
       const node=turn.recorder=makeRecorder(context);
-      node.onprocessorerror=failed;
-      node.port.onmessage=({data})=>{
+      node.listen(data=>{
         if (this.lead!==entry) return;
         if (entry.frames.length>=800) return failed();
         entry.frames.push(data);
         listening(data.rms);
-      };
-      connectMic(turn.source,node,context);
+      },failed);
+      connectMic(turn.source,node.node,context);
     }).catch(failed);
   }
   async adopt(turn:Turn) {
@@ -326,7 +325,7 @@ export class ConversationAudio {
       if (context.state!=="running") await context.resume();
       return context.state==="running";
     }
-    this.module = context.audioWorklet.addModule("/ava-processor.js?v=26");
+    this.module = prepareRecorder(context);
     await Promise.all([context.resume(), this.module]);
     return context.state === "running";
   }
@@ -348,7 +347,7 @@ export class ConversationAudio {
 const micOptions = {
   audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: false }, video: false,
 };
-function connectMic(source:MediaStreamAudioSourceNode, recorder:AudioWorkletNode, context:AudioContext) {
+function connectMic(source:MediaStreamAudioSourceNode, recorder:AudioNode, context:AudioContext) {
   if (context.sampleRate<=RATE) {
     source.connect(recorder).connect(context.destination);
     return;
@@ -360,17 +359,111 @@ function connectMic(source:MediaStreamAudioSourceNode, recorder:AudioWorkletNode
   source.connect(filter).connect(recorder).connect(context.destination);
 }
 
-function makeRecorder(context:AudioContext,samples=INPUT_BYTES/2) {
-  return new AudioWorkletNode(context,"ava-recorder",{
-    channelCount:1, channelCountMode:"explicit",processorOptions:{samples},
-  });
+type MicPacket={bytes:Uint8Array;rms:number;capturedAt:number};
+type CaptureNode={
+  node:AudioNode;
+  listen(receive:(packet:MicPacket)=>void,failed:()=>void):void;
+  close():void;
+};
+const bufferContexts=new WeakSet<AudioContext>();
+async function prepareRecorder(context:AudioContext){
+  try {
+    if(typeof AudioWorkletNode==="undefined")throw Error("missing audio processor");
+    await context.audioWorklet.addModule("/ava-processor.js?v=26");
+  } catch(error) {
+    if(!context.createScriptProcessor)throw error;
+    bufferContexts.add(context);
+  }
+}
+
+// Match ava-processor.js at fractional sample rates too. Never echo the input
+// into playback. Only use this path when the preferred processor cannot start.
+export function bufferedMic(context:AudioContext,samples:number):CaptureNode {
+  const node=context.createScriptProcessor(2048,1,1);
+  const rate=context.sampleRate;
+  let sum=0,weight=0,offset=0,energy=0,closed=false;
+  let packet=new DataView(new ArrayBuffer(480));
+  return {
+    node,
+    listen(receive,failed){
+      node.onaudioprocess=event=>{
+        event.outputBuffer.getChannelData(0).fill(0);
+        if(closed||!samples)return;
+        try {
+          const mono=event.inputBuffer.getChannelData(0);
+          const duration=mono.length/rate;
+          // Input precedes the output slot. A delayed callback must never
+          // move old speech into a newly opened listening window.
+          const start=Math.min(context.currentTime-duration,event.playbackTime-2*duration);
+          for(let i=0;i<mono.length;i++){
+            let left=RATE;
+            while(left>0){
+              const part=Math.min(left,rate-weight);
+              sum+=mono[i]*part;
+              weight+=part;
+              left-=part;
+              if(weight<rate)continue;
+              const value=sum/rate;
+              weight=sum=0;
+              energy+=value*value;
+              packet.setInt16(offset,Math.max(-32768,Math.min(32767,Math.round(value*32768))),true);
+              offset+=2;
+              samples--;
+              if(offset===480||!samples){
+                const bytes=new Uint8Array(packet.buffer,0,offset);
+                const rms=Math.sqrt(energy/(offset/2));
+                const capturedAt=start+(i+1-left/RATE)/rate-offset/BYTES_PER_SECOND;
+                packet=new DataView(new ArrayBuffer(480));
+                offset=energy=0;
+                receive({bytes,rms,capturedAt});
+                if(closed||!samples)return;
+              }
+            }
+          }
+        } catch {failed();}
+      };
+    },
+    close(){
+      closed=true;
+      node.onaudioprocess=null;
+      new Uint8Array(packet.buffer).fill(0);
+      offset=energy=weight=sum=0;
+      node.disconnect();
+    },
+  };
+}
+
+function makeRecorder(context:AudioContext,samples=INPUT_BYTES/2):CaptureNode {
+  if(!bufferContexts.has(context)){
+    try{
+      const node=new AudioWorkletNode(context,"ava-recorder",{
+        channelCount:1,channelCountMode:"explicit",processorOptions:{samples},
+      });
+      return {
+        node,
+        listen(receive,failed){
+          node.onprocessorerror=failed;
+          node.port.onmessage=({data})=>receive(data);
+        },
+        close(){
+          node.port.onmessage=node.onprocessorerror=null;
+          node.port.close();
+          node.disconnect();
+        },
+      };
+    }catch(error){
+      if(!context.createScriptProcessor)throw error;
+      bufferContexts.add(context);
+    }
+  }
+  return bufferedMic(context,samples);
 }
 
 function createTurn(options: Options, context: AudioContext) {
   return {
     options: { ...options }, context, abort: new AbortController(),
     mic: undefined as MediaStream | undefined,
-    recorder: undefined as AudioWorkletNode | undefined,
+    recorder: undefined as CaptureNode | undefined,
     source: undefined as MediaStreamAudioSourceNode | undefined,
     input: new Uint8Array(INPUT_BYTES), length: 0, gate: makeVoiceGate(),
     output: context.createAnalyser(), samples: 0, next: 0, lastSpeech:0,
@@ -384,8 +477,7 @@ type Turn = ReturnType<typeof createTurn>;
 function releaseMic(turn: Turn) {
   turn.mic?.getTracks().forEach(track => track.stop());
   turn.source?.disconnect();
-  turn.recorder?.port.close();
-  turn.recorder?.disconnect();
+  turn.recorder?.close();
   turn.mic = turn.source = turn.recorder = undefined;
 }
 
@@ -527,7 +619,6 @@ export class AvaAudio<State = unknown> {
       mic.getAudioTracks().forEach(track => track.addEventListener("ended", unavailable, { signal }));
       turn.source ??= context.createMediaStreamSource(mic);
       const recorder = turn.recorder ??= makeRecorder(context);
-      recorder.onprocessorerror = unavailable;
       const capture = (data:{bytes:Uint8Array;rms:number}) => {
         if (this.turn !== turn || turn.phase !== "listening") return;
         turn.input.set(data.bytes, turn.length);
@@ -539,13 +630,19 @@ export class AvaAudio<State = unknown> {
           void this.finishAnswer();
         } else if (turn.length === INPUT_BYTES) void this.finishAnswer();
       };
-      recorder.port.onmessage=({data})=>capture(data);
-      if (!lead) connectMic(turn.source,recorder,context);
+      recorder.listen(capture,unavailable);
+      if (!lead) connectMic(turn.source,recorder.node,context);
       window.clearTimeout(turn.timeout);
       turn.timeout = window.setTimeout(() => { if (this.turn === turn) void this.finishAnswer(); }, AUDIO_LIMIT_SECONDS * 1000 - (lead ? performance.now()-lead.began : 0));
       this.phase(turn, "listening");
       for (const frame of lead?.frames ?? []) { capture(frame); frame.bytes.fill(0); }
-    } catch {
+    } catch(error) {
+      if (signal.aborted) return;
+      if(error instanceof DOMException){
+        if(error.name==="NotAllowedError")return this.fail(turn,"Microphone access was denied. Allow the microphone in your browser and device settings, or continue in text.");
+        if(error.name==="NotFoundError")return this.fail(turn,"No microphone was found. Select an input device or continue in text.");
+        if(error.name==="NotReadableError")return this.fail(turn,"The microphone is busy or unavailable. Close other recording apps or continue in text.");
+      }
       unavailable();
     }
   }
@@ -568,7 +665,6 @@ export class AvaAudio<State = unknown> {
     // The private exercise still stops after two listening windows.
     const maxWindows=options.clientStream ? Infinity : 2;
     const recorder=turn.recorder=makeRecorder(context,options.clientStream ? Number.MAX_SAFE_INTEGER : RATE*180);
-    recorder.onprocessorerror=unavailable;
     turn.output.connect(context.destination);
     const fail=()=>this.fail(turn,"Voice paused. Check the saved conversation before continuing.");
     const deadline=(ms:number)=>{
@@ -600,7 +696,7 @@ export class AvaAudio<State = unknown> {
       onset=makeSpeechOnset();
       this.hooks.onWindow?.(Infinity);
     };
-    recorder.port.onmessage=({data})=>{
+    recorder.listen(data=>{
       const bytes:Uint8Array=data.bytes;
       // Use capture time, not delivery time. Queued playback frames can be
       // delivered to the page long after the output graph has drained.
@@ -663,8 +759,8 @@ export class AvaAudio<State = unknown> {
       if (!heardVoice) return;
       if (data.rms>Math.max(.004,noise*1.7)) lastVoice=performance.now();
       flush();
-    };
-    connectMic(turn.source,recorder,context);
+    },unavailable);
+    connectMic(turn.source,recorder.node,context);
     const saved=(state:State)=>{
       if (revision===null || !state || (state as {revision?:number}).revision!==revision+1) throw new Error();
       revision=options.stream!(state);
