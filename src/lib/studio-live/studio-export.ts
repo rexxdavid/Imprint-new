@@ -1,5 +1,7 @@
 // Server-only. The worker supplies the approved revision and reads its immutable
 // assets. This module never fetches, redraws or composites a logo onto a scene.
+import {createHash} from "node:crypto";
+import type {MobileSpread} from "./contract";
 import sharp, { type OverlayOptions } from "sharp";
 import { caseZip } from "../identity-engine/logo-case-zip";
 import { assertStudioMaster } from "./master";
@@ -173,7 +175,7 @@ async function checked(pages:Bytes[]){
   return pdf;
 }
 
-export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:Bytes;guide:Bytes;kit:Bytes;pages:Bytes[]}> {
+export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:Bytes;guide:Bytes;kit:Bytes;pages:Bytes[];spreads:MobileSpread[]}> {
   const {name,story,core,logo,svg,colours,fonts,board,applications,media}=input;
   const valid=(v:string,n:number)=>typeof v==="string"&&!!compact(v)&&v.length<=n;
   check(valid(name,150)&&valid(story,5000)&&valid(core,1400)&&valid(board.title,100)&&valid(board.story,500));
@@ -201,7 +203,14 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
   const ground=await logoGround(logo,ink,paper);
   const strip=ground===paper?ink:paper;
   const accent=order[Math.floor(order.length/2)];
-  const pages:Bytes[]=[],guidePages:Bytes[]=[];
+  const pages:Bytes[]=[],guidePages:Bytes[]=[],spreads:MobileSpread[]=[];
+  // Record the actual editorial order alongside its rendered pages. Reflow must
+  // preserve story breaks, optional artwork and the selected application order.
+  const imageKey=(a:Image)=>createHash("sha256").update(a.image).digest("hex");
+  async function append(page:Spread,reading:MobileSpread){
+    pages.push(await page.jpeg());
+    spreads.push(reading);
+  }
   async function heading(section:string,guide=false,bg=paper){
     const p=new Spread(bg);
     const fg=on(bg);
@@ -222,26 +231,29 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
   await cover.text(board.title,1404,337,345,436,57,on(strip),true);
   await cover.image(logo,65,940,455,220);
   await cover.text(lead.purpose,598,958,1110,211,40,on(ground));
-  pages.push(await cover.jpeg());
+  await append(cover,{kind:"cover",image:imageKey(lead),title:board.title,copy:lead.purpose});
 
   for(const [index,paragraph] of passages(story).entries()){
     const p=await heading("The story");
     if(index===0)await p.text(board.story,76,244,620,757,75,on(paper),true);
     await p.text(paragraph,index===0?770:76,246,index===0?930:1620,814,49,on(paper));
     p.block(accent,74,1084,518,28);
-    pages.push(await p.jpeg());
+    await append(p,{kind:"story",copy:paragraph});
   }
   // The board is already a single composition. It gets a full page.
   const overview=new Spread(paper);
   await overview.image(board.image,0,0,W,H);
-  pages.push(await overview.jpeg());
+  await append(overview,{kind:"board"});
 
   async function identity(guide:boolean){
-    const dest=guide?guidePages:pages;
+    async function save(page:Spread,reading:MobileSpread){
+      if(guide)guidePages.push(await page.jpeg());
+      else await append(page,reading);
+    }
     const mark=await heading(guide?"Brand guide   /   Logo":"The logo",guide,ground);
     await mark.image(logo,227,205,1346,guide?623:845);
     if(guide)await mark.text("Use the original artwork. Keep the proportions and spacing intact. Give the logo a clear background and check it at the size people will see.",78,906,1490,220,39);
-    dest.push(await mark.jpeg());
+    await save(mark,{kind:"logo"});
     for(let start=0;start<colours.length;start+=6){
       const group=colours.slice(start,start+6);
       const p=await heading("Colour",guide);
@@ -261,7 +273,7 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
         }
       }
       if(guide)await p.text("Use these HEX values on screen. Check a printed sample on the intended material before a full run.",78,1050,1582,110,31);
-      dest.push(await p.jpeg());
+      await save(p,{kind:"colour",start});
     }
     for(let start=0;start<fonts.length;start+=4){
       const group=fonts.slice(start,start+4);
@@ -274,7 +286,7 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
         p.block(on(ink),74,top+step-12,W-148,1);
       }
       if(guide)await p.text("Use the named families for the roles shown. Check your licence before installing or sharing font files. Fonts are not included.",77,1040,1555,117,32);
-      dest.push(await p.jpeg());
+      await save(p,{kind:"type",start});
     }
     for(const [index,paragraph] of passages(core).entries()){
       const p=await heading("Core elements",guide);
@@ -284,7 +296,7 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
         await p.image(detail.image,917,205,805,608);
         await p.text(detail.purpose,917,862,805,256,30);
       }
-      dest.push(await p.jpeg());
+      await save(p,{kind:"core",copy:paragraph,image:detail&&imageKey(detail),caption:detail?.purpose});
     }
   }
   await identity(false);
@@ -294,13 +306,13 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
     await p.image(a.image,i%2?591:74,180,1135,895);
     await p.text(a.title,x,235,478,289,76,on(p.background),true);
     await p.text(a.purpose,x,575,470,506,34);
-    pages.push(await p.jpeg());
+    await append(p,{kind:"application",image:imageKey(a),title:a.title,copy:a.purpose});
   }
   for(const a of media.slice(2)){
     const p=new Spread(ink);
     await p.image(a.image,0,0,W,990);
     await p.text(a.purpose,75,1015,1644,158,34);
-    pages.push(await p.jpeg());
+    await append(p,{kind:"media",image:imageKey(a),title:name,copy:a.purpose});
   }
   await identity(true);
   const usage=await heading("Applications",true);
@@ -320,5 +332,5 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
       visuals:media.map(({purpose})=>({purpose}))},null,2)});
   for(const [i,data] of pages.entries())files.push({name:"Pages/"+number(i+1)+".jpg",data});
   const kit=new Uint8Array(await caseZip(files).arrayBuffer());
-  return {pdf,guide,kit,pages};
+  return {pdf,guide,kit,pages,spreads};
 }

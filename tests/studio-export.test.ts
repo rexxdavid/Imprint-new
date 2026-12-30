@@ -50,6 +50,11 @@ test("Additional commissioned visuals and long stories are retained in the deliv
   assert.ok(Buffer.from(result.kit).includes("Visuals/02.png"));
   assert.ok(Buffer.from(result.kit).includes(image));
   assert.ok(result.pages.length>f.applications.length);
+  assert.equal(result.spreads.length,result.pages.length);
+  const story=result.spreads.flatMap(page=>page.kind==="story"?[page.copy]:[]);
+  assert.equal(story.join(" "),"A new chapter. ".repeat(68).trim());
+  assert.equal(result.spreads[0].kind,"cover");
+  assert.ok(result.spreads.some(p=>p.kind==="core"&&p.image&&p.caption==="The detail"));
 });
 
 test("Missing approvals, unsafe masters, malformed colours and damaged assets fail before export",async()=>{

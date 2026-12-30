@@ -3,7 +3,7 @@ import {buildStudioHandoffV1, validateStudioHandoffV1} from "../identity-engine/
 import type {IdentityState} from "../identity-engine/types";
 import type {Asset, StudioLock, StudioState} from "./studio-flow";
 import {revealedPdf} from "./studio-flow";
-import type {Screen} from "./contract";
+import type {Screen,MobileSpread} from "./contract";
 import type {CaseDirection} from "./studio-director";
 import {assertStudioMaster} from "./master";
 
@@ -48,7 +48,7 @@ export function approvedProject(state:IdentityState, sessionId:string) {
 }
 export type Project=ReturnType<typeof approvedProject>;
 export type RunData={logo?:Asset;state?:StudioState;boardResearch?:Asset;edition?:CaseDirection;
-  media?:Asset[];files?:{guide:Asset;kit:Asset;pages:Asset[]}};
+  media?:Asset[];files?:{guide:Asset;kit:Asset;pages:Asset[];spreads?:MobileSpread[]}};
 export type Run={revision:number; stopped:boolean; expired:boolean; worker_id:string|null;
   proof_digest:string|null;public_topic:string;payload:RunData};
 export function projectScreen(p:Project,r:Run):Screen {
@@ -63,7 +63,12 @@ export function projectScreen(p:Project,r:Run):Screen {
   if(screen.stage==="building")screen.buildPhase=r.payload.edition?"assembly":"research";
   if(screen.stage==="revealed" && state && files){
     const pdf=revealedPdf(state,lock);
-    screen.delivery={pages:files.pages.map(x=>x.digest),guide:files.guide.digest,kit:files.kit.digest,
+    // Expose only illustrations already used in this verified delivery.
+    const approvedImages=new Set([...screen.applications.map(a=>a.image),...(r.payload.media??[]).map(m=>m.digest)]);
+    const spreads=files.spreads?.length===files.pages.length &&
+      files.spreads.every(page=>!("image" in page)||!page.image||approvedImages.has(page.image))
+        ?files.spreads:undefined;
+    screen.delivery={spreads,pages:files.pages.map(x=>x.digest),guide:files.guide.digest,kit:files.kit.digest,
       pdf:pdf.asset.digest,story:pdf.story};
   }
   return screen;
@@ -75,6 +80,7 @@ export function visibleAsset(screen:Screen,id:string) {
     return {mime:"image/png",name:"artwork.png"};
   const files=screen.delivery;
   if(screen.stage!=="revealed"||!files)return;
+  if(files.spreads?.some(page=>"image" in page&&page.image===id))return {mime:"image/png",name:"visual.png"};
   if(files.pages.includes(id))return {mime:"image/jpeg",name:"page.jpg"};
   if(files.pdf===id)return {mime:"application/pdf",name:"Case-study.pdf"};
   if(files.guide===id)return {mime:"application/pdf",name:"Brand-guide.pdf"};

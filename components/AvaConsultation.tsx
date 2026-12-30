@@ -1,9 +1,10 @@
 "use client";
 
+import {Strategy} from "./Strategy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AvaMemory, AvaMode } from "../src/lib/ava-supervisor";
 import type { AvaMaterialContext } from "../src/lib/ava-materials";
-import { MaterialsEditor, SavedMaterials, type Upload } from "./AvaMaterials";
+import { MaterialsEditor, SavedMaterials, useIntakeDraft, type Upload } from "./AvaMaterials";
 import { FIELD_LABELS } from "../src/lib/questions";
 import ClientLogo from "./identity/ClientLogo";
 import {LogoAccess} from "./identity/LogoAccess";
@@ -97,6 +98,7 @@ type Session = {
   semantic: boolean;
   audio: boolean;
   voiceAvailable: boolean;
+  strategyAvailable?:boolean;
   liveInterview?: boolean;
   voiceCheck?: boolean;
   streamExercise?: boolean;
@@ -408,7 +410,9 @@ function ClosingPage({ token, session, interrupted, unheard, save, waiting, extr
         <BrandDNA memory={session.memory} />
       </details>}
       <Transcript session={session} expanded={false} />
-      {done && <section className={styles.nextPhase} aria-labelledby="ava-next-title">
+      {done && <Strategy next={entry} key={session.revision} enabled={session.strategyAvailable} token={token} interview={session.revision}
+        waiting={waiting||savingExtra} unfinished={pending.length>0||!!(session.topUp?.length&&!session.topUpSaved&&!session.memory.topUp?.length&&extra.status!=="skipped")}>
+      <section className={styles.nextPhase} aria-labelledby="ava-next-title">
         {entry==="requested" ? <>
           <h2 id="ava-next-title">Find a name that feels like you.</h2>
           <p>Choose a language or leave it open. You’ll check your Brand DNA and approve the search before IMPRINT explores names in groups of five.</p>
@@ -428,7 +432,7 @@ function ClosingPage({ token, session, interrupted, unheard, save, waiting, extr
           </>}/>
         </>}
         {entry==="requested"&&<LogoAccess token={token} disabled={waiting||savingExtra} open={onOpenLogo}/>}
-      </section>}
+      </section></Strategy>}
     </section>
   );
 }
@@ -488,10 +492,12 @@ function Consent({ session, voice, disabled, save, close }: {
 }) {
   const [semantic, setSemantic] = useState(session.semantic);
   const [needsName, setNeedsName] = useState(false);
+  const intake=useIntakeDraft();
   const initial = !session.semantic && !session.memory.turns.length && !session.memory.done;
   // Revision zero is the first grant only. Withdrawing before answering
   // must not re-offer the choice or change a previously saved preference.
-  const offerNaming = initial && session.revision===0 && !session.voiceCheck && !session.expiresAt &&
+  const prepareDraft=!!intake && initial && !session.voiceCheck && session.revision===0;
+  const offerNaming = !prepareDraft && initial && session.revision===0 && !session.voiceCheck && !session.expiresAt &&
     !session.receipts.length && !session.memory.materials && !session.memory.startingFromScratch;
   const allowVoice = session.semantic && session.voiceAvailable && !session.memory.done &&
     !voiceLimit(session) && !answerLimit(session) && !!session.expiresAt && deadline(session) > Date.now();
@@ -550,12 +556,12 @@ function Consent({ session, voice, disabled, save, close }: {
       )}
       <div className={styles.choices}>
         <button className={styles.primary} data-testid="ava-save-consent"
-          disabled={disabled || (!session.semantic && !semantic)} onClick={() => submit(session.audio)}>
+          disabled={disabled || (!session.semantic && !semantic)} onClick={() => submit(session.audio,prepareDraft)}>
           {session.semantic ? semantic ? "Save choices" : "Withdraw permission" : "Continue"}
         </button>
         {session.semantic && <button disabled={disabled} onClick={close}>Cancel</button>}
       </div>
-      {initial && !session.voiceCheck && (
+      {initial && !session.voiceCheck && !prepareDraft && (
         <button className={styles.prepareLink} data-testid="ava-prepare"
           disabled={disabled || !semantic} onClick={() => submit(false, true)}>
           Add a name, logo or files first <span aria-hidden="true">↗</span>

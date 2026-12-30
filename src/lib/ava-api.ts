@@ -1,3 +1,4 @@
+import {strategyEnabled} from "./strategy-store";
 import * as store from "./ava-store";
 import { randomUUID } from "node:crypto";
 import { attachMaterial, MaterialError, MAX_MATERIAL_BYTES, parseMaterialFile, parseMaterials, type AvaMaterialFile } from "./ava-materials";
@@ -76,7 +77,7 @@ export async function state(s: Snapshot) {
   const {owner,row} = s;
   const semantic = consented(s);
   const receipts = await store.receiptsFor(owner.id);
-  return { revision:row.revision, liveInterview:owner.live_ava===true, mode:effectiveMode(s), voiceCheck:micCheck(s), streamExercise:streams(owner), followUpCheck:followUpCheck(s), checkSlots:remainingSlots(s),
+  return { ...(semantic&&row.memory.done&&row.memory.turns.length&&!row.busy&&!row.lease&&strategyEnabled()?{strategyAvailable:true}:{}),revision:row.revision, liveInterview:owner.live_ava===true, mode:effectiveMode(s), voiceCheck:micCheck(s), streamExercise:streams(owner), followUpCheck:followUpCheck(s), checkSlots:remainingSlots(s),
     semantic, audio:voiceConsented(s), voiceAvailable:voiceAvailable(), busy:row.busy,
     memory:semantic && !row.busy && !row.lease ? closingMemory(row.memory) : row.memory,
     topUp:semantic && !row.busy && !row.lease ? topUpQuestions(row.memory) : [],

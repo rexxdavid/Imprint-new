@@ -26,7 +26,7 @@ export type LogoColourPreference = LogoColourOption & {logo:Choice; paletteAt:st
 // Browser study metadata only. No value here grants delivery or Studio access.
 export type ProductionProof={
   engine:"logo-production/1"; logo:Choice; colourAt:string; paletteAt:string; typeAt:string;
-  markAt?:string; mark?:number; digest:string; checkedAt:string; delivery:"locked";
+  markAt?:string; mark?:number; digest:string; masterDigest?:string; checkedAt:string; delivery:"locked";
   iconFrom:"logo"|"mark"; smallWarning:boolean; fileCount:number; comparisons:{id:string;score:number}[];
 };
 export type ReviewPreference = {productionDigest?:string;logo:Choice; typeAt:string; paletteAt:string; logoColourAt?:string; at:string};

@@ -1,0 +1,215 @@
+// Run against the compiled Next application with IMPRINT_ENABLE_IDENTITY_SYSTEM=1.
+// Only the document and local Next assets reach the server. No provider, database,
+// login, or saved browser profile is involved.
+const assert = require("node:assert/strict");
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const origin = "http://127.0.0.1:3000";
+const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><path fill="#25372F" d="M110 310V90h215l110 110-110 110z"/></svg>';
+const fonts = [{family:"Newsreader",role:"display"},{family:"Instrument Sans",role:"body"}];
+const colours = [
+  {name:"Forest",hex:"#25372F",role:"primary"},
+  {name:"Paper",hex:"#FFF4CC",role:"background"},
+  {name:"Tomato",hex:"#EE6746",role:"accent"}
+];
+const identity = {
+  schema:"identity-customer-workspace/v1",enabled:true,revision:1,
+  brand:{approved_name:"Roomlet",positioning:"Toys to share",personality:["Curious"]},
+  logo:{present:true,status:"approved",production_ready_claimed:true,needs_review:false,svg_renderable:true,svg},
+  typography:{present:true,roles:fonts},colour:{present:true,roles:colours},
+  approvals:{identity_system:true,logo_direction:true}
+};
+const pictures = (prefix,titles) => titles.map((title,i)=>({
+  id:prefix+i,image:prefix+i,title,copy:"One wooden train follows the toy box from home to home."
+}));
+const boards = pictures("board",["Play at home","One small journey","All aboard"]);
+const applications = pictures("design",["Delivery box","Return label","Play card"]);
+const story = "One family packs the train away. Another opens the box for the first time.";
+const note = "Make the return instructions larger.";
+const expected = [
+  {type:"start"},{type:"select",boardId:boards[1].id},
+  {type:"request_change",applicationId:applications[1].id,note},{type:"approve"}
+];
+
+async function exercise(browser,width,height,reducedMotion){
+  const mobile=width<=760;
+  const context=await browser.newContext({viewport:{width,height},hasTouch:mobile,isMobile:mobile,
+    reducedMotion,serviceWorkers:"block"});
+  const page=await context.newPage();
+  page.setDefaultTimeout(15000);
+  const errors=[],posts=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  const screen={name:"Roomlet",identityRevision:1,version:"f".repeat(64),revision:1,
+    stage:"ready",boards:[],applications:[],colours,fonts,core:"The train connects the three homes."};
+  function advance(stage,fields={}){
+    Object.assign(screen,{stage,revision:screen.revision+1},fields);
+  }
+  // A job only advances on a later status check. The client must never expose
+  // the delivery on an approval POST, a motion timer or an unfinished check.
+  function poll(){
+    switch(screen.stage){
+      case "research":return advance("boards",{boards,logo:"logo"});
+      case "planning":return advance("applications");
+      case "applications":return advance("review",{applications});
+      case "changes":return advance("review",{applications:applications.map((a,i)=>
+        i===1?{...a,image:"revision",copy:"The return instructions are now larger."}:a)});
+      case "building":
+        if(screen.buildPhase==="research")return advance("building",{buildPhase:"assembly"});
+        return advance("verifying");
+      case "verifying":return advance("revealed",{delivery:{
+        pages:["page1","page2","page3"],pdf:"pdf",guide:"guide",kit:"kit",story,
+        spreads:[{kind:"cover",image:"design0",title:boards[1].title,copy:"A toy library."},
+          {kind:"story",copy:story},{kind:"application",image:"revision",title:"Return label",copy:note}]
+      }});
+    }
+  }
+  await context.route("**/*",async route=>{
+    const req=route.request(),url=new URL(req.url());
+    const get=req.method()==="GET",path=url.pathname;
+    try{
+      assert.equal(url.origin,origin,"Non-loopback request blocked");
+      if(get&&(path==="/logo"||path.startsWith("/_next/static/")))return route.continue();
+      if(get&&(path==="/favicon.ico"||path==="/icon.svg"))return route.fulfill({status:204});
+      if(get&&path==="/api/identity/logo/client")return route.fulfill({status:409,json:{error:"existing_identity"}});
+      if(get&&path==="/api/identity/workspace")return route.fulfill({json:identity});
+      assert.equal(path,"/api/studio","Unexpected route");
+      if(get&&url.searchParams.has("asset")){
+        const key=url.searchParams.get("asset");
+        const permitted=[screen.logo,...screen.boards.map(b=>b.image),...screen.applications.map(a=>a.image),
+          ...(screen.delivery?.pages??[])];
+        assert.ok(permitted.includes(key),"Asset unavailable in "+screen.stage+": "+key);
+        return route.fulfill({contentType:"image/svg+xml",body:svg});
+      }
+      assert.equal(url.search,"");
+      if(get)poll();
+      else{
+        assert.equal(req.method(),"POST");
+        const {version,revision,event}=req.postDataJSON();
+        assert.equal(version,screen.version);
+        assert.equal(revision,screen.revision);
+        assert.deepEqual(event,expected[posts.length],"Unexpected or duplicate action");
+        assert.equal(screen.stage,["ready","boards","review","review"][posts.length]);
+        posts.push(event);
+        switch(event.type){
+          case "start":advance("research");break;
+          case "select":advance("planning",{selected:event.boardId});break;
+          case "request_change":advance("changes");break;
+          case "approve":advance("building",{buildPhase:"research"});break;
+        }
+      }
+      return route.fulfill({status:get?200:202,json:screen});
+    }catch(e){
+      errors.push(e.message);
+      return route.abort();
+    }
+  });
+  const studio=page.locator("dialog.imprintStudio[open]");
+  const click=(name,root=studio)=>root.getByRole("button",{name,exact:true}).click();
+  const wait=selector=>studio.locator(selector).first().waitFor({state:"visible"});
+  async function fit(label){
+    const faults=await studio.evaluate(async root=>{
+      await document.fonts.ready;
+      // A newly mounted panel enters from below. Measure its resting geometry.
+      await Promise.allSettled(root.getAnimations({subtree:true})
+        .filter(a=>a.effect.getComputedTiming().endTime<=1000).map(a=>a.finished));
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const issues=[];
+      if(root.scrollWidth>innerWidth+2)issues.push("Dialog wider than viewport");
+      for(const el of root.querySelectorAll("header,nav,.studioCanvas,footer")){
+        if(el.scrollWidth>el.clientWidth+2)issues.push(el.tagName+" horizontal overflow "+el.scrollWidth+"/"+el.clientWidth);
+      }
+      const canvas=root.querySelector(".studioCanvas");
+      if(root.querySelector(".composition")&&innerWidth>760&&canvas.scrollHeight>canvas.clientHeight+2)
+        issues.push("The complete board does not fit");
+      if(Math.abs(root.querySelector("header").getBoundingClientRect().top)>2||
+         Math.abs(root.querySelector("footer").getBoundingClientRect().bottom-innerHeight)>2)
+        issues.push("The controls left the viewport");
+      return issues;
+    });
+    assert.deepEqual(faults,[],label+" at "+width+"px: "+faults.join(", "));
+  }
+  try{
+    const res=await page.goto(origin+"/logo");
+    assert.equal(res.status(),200,"Enable the Identity System in the local Next process");
+    const entry=page.getByTestId("open-studio");
+    await page.getByTestId("saved-identity").getByRole("heading",{name:"Review Roomlet"}).waitFor();
+    await entry.waitFor();
+    assert.deepEqual(posts,[]);
+    await entry.click();
+    if(reducedMotion==="no-preference")await page.getByTestId("transition-core-elements").waitFor();
+    await wait(".composition img");
+    await fit("Moodboards");
+    await studio.locator("nav button").nth(1).click();
+    await wait(".composition img");
+    assert.equal(await studio.locator(".explain h1").innerText(),boards[1].title);
+    await click("Core element");
+    await wait(".element img");
+    await click("Close ×");
+    assert.deepEqual(posts,expected.slice(0,1),"Previewing a board cannot select it");
+    await click("Use this moodboard");
+    if(reducedMotion==="no-preference")await page.getByTestId("transition-brand-applications").waitFor();
+    await wait(".cards img");
+    await click("Layout sketches");
+    await studio.locator(".sketchSheet").nth(2).waitFor();
+    await fit("Application layouts");
+    assert.equal(await studio.locator(".sketchSheet").count(),3);
+    await click("In use");
+    await click("Return label");
+    await click("Request a change");
+    await studio.getByLabel("Change note").fill(note);
+    await click("Keep note");
+    await click("All three",studio.locator("footer"));
+    assert.equal(await studio.getByRole("button",{name:"Confirm all three"}).count(),0);
+    await click("Review changes (1)");
+    assert.equal(await studio.getByLabel("Change note").inputValue(),note);
+    await click("Apply change");
+    await studio.getByText("The return instructions are now larger.",{exact:true}).waitFor();
+    await click("Confirm all three");
+    if(reducedMotion==="no-preference")await page.getByTestId("transition-brand-reveal").waitFor();
+    for(const text of ["Studying your moodboard.","Making your PDF.","Checking the PDF."]){
+      await studio.getByRole("heading",{name:text,exact:true}).waitFor();
+      assert.ok(await page.getByTestId("studio-fingerprint").isVisible());
+      assert.equal(await studio.locator(".caseWrap").count(),0);
+    }
+    if(reducedMotion==="no-preference")await studio.getByLabel("Your case study is ready").waitFor();
+    await wait(mobile?".mobileView img":".fullpage img");
+    assert.equal(screen.stage,"revealed");
+    await fit("Reveal");
+    if(mobile){
+      assert.equal(await studio.locator(".fullpage").isVisible(),false);
+      await click("See PDF page");
+      await wait(".zoomScroll img");
+      await click("Close ×");
+    }
+    await click("Next");
+    if(mobile)await studio.locator(".mobileView").getByText(story,{exact:true}).waitFor();
+    await fit("Story spread");
+    await click("Next");
+    await click("Your story",studio.locator("footer"));
+    await wait(".narrative p");
+    assert.equal(await studio.locator(".narrative h1").innerText(),boards[1].title);
+    await click("Guide");
+    await wait(".guidePic");
+    await fit("Guide");
+    await click("Files");
+    await wait(".downloads");
+    assert.equal(await studio.locator(".downloads button").count(),3);
+    await fit("Files");
+    await click("Done");
+    await entry.click();
+    await wait(".caseWrap");
+    assert.deepEqual(posts,expected,"Reopening a delivery must not start a job");
+    assert.deepEqual(errors,[]);
+    console.log("Studio journey passed",width,height,reducedMotion);
+  }catch(e){
+    console.error({width,height,stage:screen.stage,errors,posts});
+    throw e;
+  }finally{await context.close();}
+}
+
+(async()=>{
+  const browser=await chromium.launch({channel:"chrome",headless:true});
+  try{
+    await Promise.all([exercise(browser,1366,768,"no-preference"),exercise(browser,390,844,"no-preference"),
+      exercise(browser,320,640,"reduce")]);
+  }finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

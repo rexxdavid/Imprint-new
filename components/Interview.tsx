@@ -4,6 +4,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import AvaConsultation, { AvaWelcome } from "./AvaConsultation";
 import { ImprintMark } from "./ImprintMark";
 import { ClientIntro } from "./ClientIntro";
+import ClientIntake from "./ClientIntake";
+import { IntakeContext } from "./AvaMaterials";
+import type { IntakeDraft } from "./client-intake";
 import { DISCOVERY_ENTRY_LABEL } from "../src/lib/client-intro";
 import "./client-intro.css";
 import { readClientLocation, saveClientLocation, reviewWasOpen, rememberReviewOpen } from "../src/lib/client-navigation";
@@ -102,6 +105,16 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
   // A new public consultation must never replace the previous direct interview.
   const resumeStore = publicAva ? PUBLIC_STORE : inviteStore(linkCode);
   const locationKey = publicAva ? PUBLIC_LOCATION : linkCode;
+  // Pre-consent drafts belong to a single fresh visit. Never store them with
+  // the resume shortcut, restore them into a prior interview or attach on GET.
+  const [intake, setIntake] = useState<IntakeDraft>({});
+  const [intakeReady, setIntakeReady] = useState(false);
+  const [draftOwner, setDraftOwner] = useState("");
+  function clearIntake() {
+    setIntake({});
+    setIntakeReady(false);
+    setDraftOwner("");
+  }
   const [startingFresh, setStartingFresh] = useState(false);
   const [previousToken, setPreviousToken] = useState("");
   const [token, setToken] = useState("");
@@ -160,6 +173,7 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 15000);
     setCheckingResume(true);
+    clearIntake();
     setStartingFresh(false);
     setView(null);
     setDiscoveryStarted(false);
@@ -247,6 +261,8 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
         : { name, email };
       const data = await api("", "/api/sessions", "POST", { ...identity, mode, linkCode, ...(publicAva ? { publicAva: true } : {}) });
       remember(data.token);
+      if (data.view.avaAvailable && intakeReady && Object.keys(intake).length) setDraftOwner(data.token);
+      else clearIntake();
       setStartingFresh(false);
       if (avaInvitation) { setName(""); setEmail(""); }
       setView(data.view);
@@ -278,6 +294,7 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
         return;
       }
       if (!data.view) throw new Error("No saved interview was found on this device.");
+      clearIntake();
       setToken(credential);
       setView(data.view);
       setDraft(data.view.brandStatus);
@@ -476,10 +493,13 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
     return <main className="client-restoring" aria-busy="true"><ImprintMark decorative /><p role="status">Loading your page…</p></main>;
   }
   if (view?.avaAvailable) {
-    return <AvaConsultation token={token} onExit={() => {
-      setView(null);
-      enterDiscovery();
-    }} />;
+    return <IntakeContext.Provider value={draftOwner && draftOwner === token ? intake : undefined}>
+      <AvaConsultation key={token} token={token} onExit={() => {
+        clearIntake();
+        setView(null);
+        enterDiscovery();
+      }} />
+    </IntakeContext.Provider>;
   }
   if (avaInvitation && !view) {
     const shouldResume = Boolean(token) && !startingFresh;
@@ -487,13 +507,17 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
       sample={linkCode.length === 8} contact={{name,email,setName,setEmail}}
       resumePrevious={publicAva && previousToken ? () => void resume(previousToken, true) : undefined}
       switchStart={publicAva && token ? () => {
+        clearIntake();
         setStartingFresh(shouldResume);
         setHomeNote(shouldResume ? "Starting a new interview replaces this browser’s resume shortcut. Download your previous transcript first." : "");
       } : undefined}
       onStart={() => void (shouldResume ? resume() : begin("write"))} />;
-    // Keep the animated opening for fresh visits and invitations.
-    // Resume and Exit always go straight to the saved interview's welcome.
-    return token || discoveryStarted ? welcome : <ClientIntro invitation>{welcome}</ClientIntro>;
+    if (shouldResume) return welcome;
+    const entry = intakeReady ? welcome : <ClientIntake items={intake} change={setIntake}
+      notice={homeNote} next={useDraft => { if (!useDraft) setIntake({}); setIntakeReady(true); }}
+      resume={publicAva && token ? () => { clearIntake(); setStartingFresh(false); setHomeNote(""); } :
+        publicAva && previousToken ? () => void resume(previousToken, true) : undefined} />;
+    return token || discoveryStarted ? entry : <ClientIntro invitation>{entry}</ClientIntro>;
   }
   if (!view && !discoveryStarted) {
     return <ClientIntro invitation={Boolean(linkCode)} onStart={enterDiscovery} />;

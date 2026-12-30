@@ -11,7 +11,10 @@ import {produce,type JobIO} from "./jobs";
 import type {DirectorConfig} from "./studio-director";
 
 type Schedule=(work:()=>Promise<void>)=>void;
-type Context={project:Project;run:Run};
+type Context={project:Project;run:Run;identityRevision:number};
+function clientScreen({project,run,identityRevision}:Context){
+  return {...projectScreen(project,run),identityRevision,masterDigest:sha256(project.svg)};
+}
 const hash=(b:Uint8Array)=>createHash("sha256").update(b).digest("hex");
 const pair=(p:Project)=>[p.lock.sessionId,p.lock.identityDigest];
 const where="session_id=$1 and identity_digest=$2";
@@ -35,7 +38,7 @@ async function resolve(tokenHash:string):Promise<Context>{
     " (worker_id is not null and lease_until<now()) as expired from imprint_studio_runs where "+where+
     " and expires_at>now() for update",pair(project));
   if(!run)throw new Denied(404);
-  return {project,run};
+  return {project,run,identityRevision:state.revision};
 }
 async function readBytes(p:Project,digest:string){
   const [row]=await sql<{body:Uint8Array}>("select body from imprint_studio_blobs where "+where+" and digest=$3",[...pair(p),digest]);
@@ -99,7 +102,7 @@ async function persist(ctx:Context,data:RunData,worker:string|null):Promise<Cont
     "lease_until=case when $4::text is null then null else "+lease+" end where "+where+" and revision=$5 returning revision",
     [...pair(project),JSON.stringify(data),worker,run.revision]);
   if(!result.length)throw new Denied(409);
-  return {project,run:{...run,payload:data,worker_id:worker,revision:run.revision+1,expired:false,stopped:false}};
+  return {...ctx,run:{...run,payload:data,worker_id:worker,revision:run.revision+1,expired:false,stopped:false}};
 }
 async function perform(initial:Context,tokenHash:string,cfg:DirectorConfig){
   let ctx=initial;
@@ -134,8 +137,9 @@ export async function handleStudio(request:Request,schedule:Schedule){
     const owner=sha256(token);
     if(request.method==="GET"){
       return await transaction(async()=>{
-        const {project,run}=await resolve(owner);
-        const view=projectScreen(project,run);
+        const ctx=await resolve(owner);
+        const {project}=ctx;
+        const view=clientScreen(ctx);
         const id=new URL(request.url).searchParams.get("asset");
         if(id===null)return json(view);
         const info=visibleAsset(view,id);
@@ -166,7 +170,7 @@ export async function handleStudio(request:Request,schedule:Schedule){
       return persist(current,next,randomUUID());
     });
     schedule(()=>perform(ctx,owner,cfg));
-    return json(projectScreen(ctx.project,ctx.run),202);
+    return json(clientScreen(ctx),202);
   }catch(error){
     return json({error:"studio_unavailable"},error instanceof Denied?error.status:503);
   }

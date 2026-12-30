@@ -102,7 +102,9 @@ export async function prepareProduction(record:CaseRecord,choice:Choice):Promise
     sketch.crop,record.typography,record.palette,colour,core,mark?.art,designs.map(d=>d.svg),files.map(f=>f.name)]);
   const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(inputs));
   const digest=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
-  const proof:ProductionProof={
+  const masterHash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(designs[0].svg));
+  const masterDigest=Array.from(new Uint8Array(masterHash),b=>b.toString(16).padStart(2,"0")).join("");
+  const proof:ProductionProof={masterDigest,
     engine:"logo-production/1",logo:choice,colourAt:colour.at,paletteAt:record.palette.at,typeAt:record.typography.at,
     markAt:core?.at,mark:core?.mark,digest,checkedAt:new Date().toISOString(),delivery:"locked",iconFrom,smallWarning,
     fileCount,comparisons:designs.map(({id,score})=>({id,score})),

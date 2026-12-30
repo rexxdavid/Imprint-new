@@ -101,6 +101,16 @@ test("selected board and approved set drive research, story and checked delivery
   await step();
   assert.equal(screen().stage,"revealed");
   assert.equal(screen().delivery?.story,narrative);
+  const delivery=screen().delivery!;
+  assert.equal(delivery.spreads!.length,delivery.pages.length);
+  const pictures=screen().applications;
+  assert.deepEqual(delivery.spreads!.filter(p=>p.kind==="application").map(p=>"image" in p?p.image:null),
+    [pictures[2].image,pictures[0].image,pictures[1].image]);
+  // Neither private research nor an unrecognised image can become visible via page metadata.
+  const privateImage=data.edition!.research.digest;
+  data.files!.spreads![0]={kind:"cover",image:privateImage,title:"Cover",copy:"Test"};
+  assert.equal(screen().delivery?.spreads,undefined);
+  assert.equal(visibleAsset(screen(),privateImage),undefined);
   assert.equal(visibleAsset(screen(),pdf)?.mime,"application/pdf");
   assert.equal(calls.length,before);
   assert.deepEqual(data.media,[]);

@@ -28,23 +28,23 @@ function fresh(mode='write') { return { id: 'e398-synthetic', phase:'status', mo
     await page.route('**/api/**', route => { posts++;return route.fulfill({status:500,json:{error:'Unexpected API request before choosing mode'}}); });
     await page.goto(base, {waitUntil:'domcontentloaded'});
     await page.locator('[data-intro-phase="intro"]').waitFor();
-    assert.equal(await page.getByRole('button',{name:/^Get started/}).count(),0,'CTA is inert during the intro');
+    assert.equal(await page.getByRole('button',{name:/^Start using IMPRINT/}).count(),0,'CTA is inert during the intro');
     await shot('01-fullscreen-introduction.png');
     assert.ok(await page.locator('.imprint-intro-veil').evaluate(el => el.getBoundingClientRect().height >= innerHeight-1));
     await page.locator('[data-intro-phase="dissolving"]').waitFor();
     await page.waitForTimeout(280);
     await shot('02-bubble-transition.png');
-    assert.equal(await page.locator('.intro-bubbles i').count(),48);
-    assert.equal(await page.locator('.intro-bubbles i').first().evaluate(el=>getComputedStyle(el).animationName),'imprint-bubble-exit');
-    await page.getByRole('button',{name:/^Get started/}).waitFor({state:'visible'});
-    check('Full-screen introduction dissolves through 48 animated circles, then exposes Get started');
+    assert.equal(await page.locator('.finger .trace').count(),9);
+    assert.ok(await page.locator('.imOrbit canvas').isVisible());
+    await page.getByRole('button',{name:/^Start using IMPRINT/}).waitFor({state:'visible'});
+    check('The fingerprint animation docks the wordmark, then exposes Start using IMPRINT');
     await shot('03-get-started.png');
-    await page.getByRole('button',{name:/^Get started/}).press('Enter');
+    await page.getByRole('button',{name:/^Start using IMPRINT/}).press('Enter');
     await page.getByRole('heading',{name:'Brand discovery.'}).waitFor();
     assert.equal(await page.locator('#brand-discovery-title').evaluate(el=>el===document.activeElement),true);
     assert.equal(await page.locator('.client-stage').innerText(),'01 / Brand discovery');
-    assert.equal(posts,0,'Get started must not create an interview');
-    check('Get started opens Step 1, focuses its heading and makes no session/API request');
+    assert.equal(posts,0,'Start using IMPRINT must not create an interview');
+    check('Start using IMPRINT opens Step 1, focuses its heading and makes no session/API request');
     await shot('04-brand-discovery-desktop.png');
     await page.setViewportSize({width:1280,height:720});
     await page.getByText('How your answers are used',{exact:true}).click();
@@ -62,11 +62,11 @@ function fresh(mode='write') { return { id: 'e398-synthetic', phase:'status', mo
     await shot('05-fixed-panel-scrolled.png');
     await page.getByPlaceholder('Your name',{exact:true}).fill('E398 synthetic name');
     await page.getByRole('button',{name:'← Back to welcome',exact:true}).click();
-    await page.getByRole('button',{name:/^Get started/}).waitFor();
+    await page.getByRole('button',{name:/^Start using IMPRINT/}).waitFor();
     assert.equal(await page.locator('.imprint-intro-veil').count(),0);
-    await page.getByRole('button',{name:/^Get started/}).click();
+    await page.getByRole('button',{name:/^Start using IMPRINT/}).click();
     assert.equal(await page.getByPlaceholder('Your name',{exact:true}).inputValue(),'E398 synthetic name');
-    check('Back to welcome and Get started preserve entered details without replaying the introduction');
+    check('Back to welcome and Start using IMPRINT preserve entered details without replaying the introduction');
     for(const [width,height] of [[390,844],[320,568],[844,390]]) {
       await page.setViewportSize({width,height});await page.evaluate(()=>scrollTo(0,0));await noOverflow();
       if(width<=800)assert.equal((await page.locator('.client-hero-title').innerText()).replace(/\s+/g,' ').trim(),'Make your mark.');
@@ -80,18 +80,18 @@ function fresh(mode='write') { return { id: 'e398-synthetic', phase:'status', mo
     page=await reduced.newPage();await page.goto(base,{waitUntil:'networkidle'});
     assert.equal(await page.locator('.imprint-intro-veil').count(),0);await noOverflow();
     await shot('07-get-started-phone.png');
-    check('Reduced-motion preference skips the entire bubble transition and exposes the CTA');
+    check('Reduced-motion preference skips the entire opening sequence and exposes the CTA');
     await reduced.close();
 
     const skipped=await context();page=await skipped.newPage();await page.goto(base,{waitUntil:'domcontentloaded'});
     await page.getByRole('button',{name:/Skip introduction/}).focus();await page.keyboard.press('Escape');
-    await page.getByRole('button',{name:/^Get started/}).waitFor();
+    await page.getByRole('button',{name:/^Start using IMPRINT/}).waitFor();
     assert.equal(await page.locator('.imprint-intro-veil').count(),0);
-    check('Keyboard Escape skips the intro and moves focus to Get started');await skipped.close();
+    check('Keyboard Escape skips the intro and moves focus to Start using IMPRINT');await skipped.close();
 
     const blocked=await context();await blocked.addInitScript(()=>{Object.defineProperty(window,'sessionStorage',{get(){throw new Error('Storage unavailable');}})});
     page=await blocked.newPage();await page.goto(base,{waitUntil:'networkidle'});
-    await page.getByRole('button',{name:/^Get started/}).waitFor();await page.getByRole('button',{name:/^Get started/}).click();
+    await page.getByRole('button',{name:/^Start using IMPRINT/}).waitFor();await page.getByRole('button',{name:/^Start using IMPRINT/}).click();
     await page.getByRole('heading',{name:'Brand discovery.'}).waitFor();
     check('Blocked animation storage cannot prevent entering discovery');await blocked.close();
 
@@ -132,7 +132,7 @@ function fresh(mode='write') { return { id: 'e398-synthetic', phase:'status', mo
       return route.fulfill({status:500,json:{error:'Unexpected synthetic path'}});
     });
     await page.goto(base+'/i/e398fresh',{waitUntil:'networkidle'});
-    await page.getByRole('button',{name:/^Get started/}).click();
+    await page.getByRole('button',{name:/^Start using IMPRINT/}).click();
     await page.getByPlaceholder('Your name',{exact:true}).fill('Synthetic UI');
     await page.getByPlaceholder('you@example.com').fill('ui@example.invalid');
     assert.equal(createCount,0);
@@ -148,7 +148,7 @@ function fresh(mode='write') { return { id: 'e398-synthetic', phase:'status', mo
     // Repeat the intro at phone dimensions and switch motion preference mid-animation.
     const switched=await context({viewport:{width:320,height:568}});page=await switched.newPage();
     await page.goto(base,{waitUntil:'domcontentloaded'});await noOverflow();
-    await page.emulateMedia({reducedMotion:'reduce'});await page.getByRole('button',{name:/^Get started/}).waitFor();
+    await page.emulateMedia({reducedMotion:'reduce'});await page.getByRole('button',{name:/^Start using IMPRINT/}).waitFor();
     assert.equal(await page.locator('.imprint-intro-veil').count(),0);
     check('Phone intro fits 320px and responds immediately when reduced motion is enabled');await switched.close();
     assert.deepEqual(errors,[],'No uncaught browser errors');check('No uncaught browser errors across all tested entry and resume paths');

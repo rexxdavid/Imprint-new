@@ -92,7 +92,7 @@ function validateScope(v:NamingScope){
     if(x)field(x,200);
   }
 }
-function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemory,epoch:number,revision:number){
+function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemory,epoch:number,revision:number,direction?:string){
   requireNaming(a.approval===true&&a.consent===true,"consent_required",403);
   const r=s.rounds[a.mode],p=a.preferences;
   requireNaming(a.intent===undefined||a.intent==="more"||a.intent==="refine");
@@ -119,7 +119,7 @@ function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemor
     const messages=[r.ratings[i]?r.ratings[i]+"/10":"",r.rejected?.includes(i)?"passed over":"",r.reasons?.[i]].filter(Boolean);
     return messages.length?[d.name+" · "+messages.join(" · ")]:[];
   }):[];
-  const choices:Choices={subcategory:scope.subcategory,businessModel:scope.businessModel,market:scope.market,
+  const choices:Choices={...(direction?{direction}:{}),subcategory:scope.subcategory,businessModel:scope.businessModel,market:scope.market,
     job:scope.job,price:scope.price,balance:scope.balance,freedom:p.freedom,aesthetics:p.styles,target:p.target,
     avoid:scope.avoid.split(",").map(t=>t.trim()).filter(Boolean),include:input.refs.filter((_,i)=>a.include.includes(i)),
     supplement:{audience:scope.audience,channels:scope.channels,character:scope.character},
@@ -132,7 +132,7 @@ function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemor
   s.costs.push({at,models:0,queries:0,unverified:0,modelUSD:0,searchUSD:0,status:"working"});
   delete s.issue;
 }
-export function changeNaming(s:NamingState,a:NamingAction,m:AvaMemory,epoch:number,revision:number,enabled:boolean){
+export function changeNaming(s:NamingState,a:NamingAction,m:AvaMemory,epoch:number,revision:number,enabled:boolean,direction?:string){
   if(a.action==="reopen"){requireNaming(s.finalist);s.finalist=null;return}
   requireNaming(!s.finalist,"selection_locked",409);
   if(a.action==="cancel"){
@@ -146,7 +146,7 @@ export function changeNaming(s:NamingState,a:NamingAction,m:AvaMemory,epoch:numb
   requireNaming(a.mode==="open"||a.mode==="cultural");
   if(a.action==="start"){
     requireNaming(enabled,"unavailable",503);
-    try{start(s,a,closingMemory(m),epoch,revision)}catch(e){
+    try{start(s,a,closingMemory(m),epoch,revision,direction)}catch(e){
       if(e instanceof NamingProblem)throw e;
       throw new NamingProblem(e instanceof Error&&/^(resolve_conflicts|confirm_spelling|confirm_language|public_keywords_required|incomplete_dna|unsafe_field|invalid_style)$/.test(e.message)?e.message:"brief_required",400);
     }

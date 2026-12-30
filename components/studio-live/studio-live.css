@@ -239,3 +239,35 @@ dialog.imprintStudio[open]{position:fixed;inset:0;max-height:none;max-width:none
   .imprintStudio .dual .primary{font-size:14px;gap:5px;padding-inline:14px}
   .imprintStudio nav button{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 }
+
+/* Application comparison, matching the two views in the walkthrough. */
+.imprintStudio .seg{display:flex;align-items:center;background:#eeeee6;padding:4px;border-radius:40px;gap:2px;width:fit-content}
+.imprintStudio .seg button{white-space:nowrap;padding:0 16px;min-height:36px;font-size:14px;border-radius:25px}
+.imprintStudio .seg [aria-pressed=true]{background:var(--bg);box-shadow:0 2px 5px #0001}
+.imprintStudio .element img{width:100%;max-height:31dvh;object-fit:contain}
+.imprintStudio .pending{display:inline-block;background:var(--lime);color:var(--fg);border-radius:20px;padding:4px 12px;margin-top:10px}
+.imprintStudio .dual+.primary{margin-top:14px;width:100%}
+.imprintStudio .sketchFrame{display:grid;place-items:center;width:100%;aspect-ratio:1.5;container-type:inline-size;background:#ebe9e1}
+.imprintStudio .sketchSheet{width:76cqw;height:54cqw;display:grid;gap:2cqw;padding:3.5cqw;grid-template-columns:40% 1fr;grid-template-rows:35% 1fr;grid-template-areas:'logo photo' 'title photo';box-shadow:1px 5px 11px #241a0d1f}
+.imprintStudio .sketchSheet[data-layout="0"]{width:52cqw;height:58cqw;grid-template-columns:1fr;grid-template-rows:19% 46% 1fr;grid-template-areas:'logo' 'photo' 'title'}
+.imprintStudio .sketchSheet[data-layout="2"]{width:90cqw;height:38cqw;grid-template-columns:33% 1fr;grid-template-rows:29% 1fr;grid-template-areas:'photo logo' 'photo title'}
+.imprintStudio .sketchSheet img{min-width:0;min-height:0;width:100%;height:100%;object-fit:contain;max-width:100%}
+.imprintStudio .sketchSheet .sketchLogo{grid-area:logo;background:#fff}
+.imprintStudio .sketchSheet .sketchPhoto{grid-area:photo}
+.imprintStudio .sketchSheet strong{grid-area:title;align-self:center;text-align:center;font-size:4.5cqw;letter-spacing:-.045em;line-height:1.04;font-weight:650;text-wrap:balance;overflow-wrap:anywhere}
+.imprintStudio .zoomScroll .sketchFrame{min-width:900px}
+.imprintStudio .mobileView,.imprintStudio .pdfpage{display:none}
+@media(max-width:760px){
+  .imprintStudio .groupHead{gap:16px}
+  .imprintStudio .caseWrap[data-reflow=true] .fullpage{display:none}
+  .imprintStudio .mobileView{display:grid;align-items:center;background:white;container-type:inline-size;animation:imStudiorise .38s var(--ease) both}
+  .imprintStudio .mobileView .art{aspect-ratio:1.5;border-radius:0}
+  .imprintStudio .mobileView>div,.imprintStudio .readSwatch{display:grid;gap:4cqw;padding:7cqw}
+  .imprintStudio .mobileView h1{font-size:clamp(25px,9.3cqw,48px);font-weight:700;line-height:1.02;letter-spacing:-.05em}
+  .imprintStudio .mobileView p{font-size:clamp(16px,4.6cqw,20px);color:inherit;line-height:1.4}
+  .imprintStudio .mobileView .readLogo{width:51%;max-height:27cqw;object-fit:contain;object-position:left center}
+  .imprintStudio .mobileView .markOnly .readLogo{width:100%;max-height:90cqw;object-position:center;min-height:64cqw}
+  .imprintStudio .readSwatch{gap:2cqw;padding-block:5cqw}
+  .imprintStudio .pdfpage{display:flex;margin:9px auto 0;font-size:14px}
+  .imprintStudio .pdfpage .zoom{position:static;box-shadow:none;width:20px;height:20px}
+}

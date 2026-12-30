@@ -27,6 +27,27 @@ jobs:
       - run: npm test
       - run: npx tsc --noEmit
       - run: npm run build
+      - name: Exercise client journey in desktop and mobile Chrome
+        if: github.ref == 'refs/heads/feature/imprint-client-journey-d29'
+        env:
+          IMPRINT_ENABLE_IDENTITY_SYSTEM: '1'
+          IMPRINT_ACCEPTANCE_SYNTHETIC: '1'
+          IMPRINT_ENABLE_CLIENT_AI: '0'
+          IMPRINT_REALTIME_SEMANTIC: '0'
+          PLAYWRIGHT_MODULE: /tmp/imprint-browser/node_modules/playwright
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/imprint-browser --ignore-scripts --no-audit --no-fund playwright@1.57.0
+          node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3000 &
+          app=$!
+          trap 'kill "$app" || true' EXIT
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/logo -o /dev/null
+          node scripts/discovery-browser.cjs &
+          qa=$!
+          result=0
+          node scripts/studio-browser.cjs || result=1
+          wait "$qa" || result=1
+          exit "$result"
   postgres-migration:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

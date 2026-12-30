@@ -23,7 +23,7 @@ const replies={6:'Adults aged 25 to 40 buying candles for their homes.',8:'Teste
   await context.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
   await page.goto(base+link.path,{waitUntil:'networkidle'});
   // E398 presentation step does not create or consume an interview.
-  await page.getByRole('button',{name:/^Get started/}).click();
+  await page.getByRole('button',{name:/^Start using IMPRINT/}).click();
   await page.getByPlaceholder('Your name',{exact:true}).fill('E377 Browser Synthetic');
   await page.getByPlaceholder('you@example.com').fill('browser@example.invalid');
   const started=page.waitForResponse(r=>r.url()===base+'/api/sessions'&&r.request().method()==='POST');

@@ -51,7 +51,7 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
         board:{title:board.title,story:board.story,image:await io.read(board.asset)},applications,media});
       const pages:Asset[]=[];
       for(const image of out.pages)pages.push(await io.save("page",image));
-      const files={pages,guide:await io.save("guide",out.guide),kit:await io.save("kit",out.kit)};
+      const files={pages,spreads:out.spreads,guide:await io.save("guide",out.guide),kit:await io.save("kit",out.kit)};
       return {...data,media:refs,files,state:step({type:"pdf_created",pdf:{
         lock,boardId:board.id,boardDigest:board.asset.digest,approvalRevision:state.approvalRevision,
         asset:await io.save("pdf",out.pdf),pages:pages.length,story:storyText}})};

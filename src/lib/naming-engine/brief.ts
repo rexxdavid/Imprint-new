@@ -14,6 +14,7 @@ type AvaSpelling=NonNullable<AvaReport["memory"]["spellings"]>[number];
 // accepts a language row when supplied by a newer spelling review.
 type Spelling=Pick<AvaSpelling,"heard"|"turn"|"value"> & {kind?:AvaSpelling["kind"]|"language"};
 type Guidance={
+  direction?:string;
   supplement?:{audience:string;channels:string;character:string};
   // Private refinement data belongs to a single generator request. Never
   // use it in a public query, external domain lookup, blind test or story.
@@ -86,6 +87,7 @@ function guidance(c:Choices,selected:Evidence[]):Guidance{
     requireValue(has("audience")&&has("channels")&&has("feeling","personality","values")&&
       has("need","difference")&&has("launch","reach")&&has("price"),"incomplete_dna");
   }
+  if(c.direction!==undefined)extra.direction=privateText(c.direction,440);
   if(c.notes!==undefined&&c.notes!=="")extra.notes=privateText(c.notes,220);
   if(c.feedback!==undefined){
     requireValue(Array.isArray(c.feedback)&&c.feedback.length<=20,"invalid_choices");

@@ -300,3 +300,6 @@ body:has(> .client-header), .imprint-entry, .client-restoring {
     background-position: left 14px center;
   }
 }
+
+.studio-availability{margin-top:16px;font-size:15px}
+.studio-availability button{padding:8px 0;background:transparent;color:inherit;text-decoration:underline;text-underline-offset:4px;border:0}

@@ -1,0 +1,261 @@
+"use client";
+
+import {useCallback,useEffect,useRef,useState,type ReactNode} from "react";
+import type {StrategyView} from "../src/lib/strategy";
+import {StudioResearch} from "./motion/StudioMotion";
+import {ImprintMark} from "./ImprintMark";
+import {AvaSphere} from "./AvaSphere";
+import s from "./strategy.module.css";
+
+type Props={token:string;interview:number;waiting:boolean;unfinished:boolean;children:ReactNode;
+  notes?:string[];next?:"requested"|"optional"|"closed"};
+export function Strategy({enabled,...props}:Props&{enabled?:boolean}){
+  return enabled?<Pilot {...props}/>:<>{props.children}</>;
+}
+
+function Arrow({back=false}:{back?:boolean}){
+  return <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={back?"M20 12H4m7-7-7 7 7 7":"M4 12h16m-7-7 7 7-7 7"}/>
+  </svg>;
+}
+function Tick(){
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 6"/></svg>;
+}
+
+// Editorial stationery belongs to IMPRINT's navigation. The lettering comes from
+// the direction titles. It is never passed on as an identity or a logo proposal.
+function Paper({index,title}:{index:number;title:string}){
+  const first=Array.from(title.trim())[0]?.toLocaleUpperCase();
+  return <svg aria-hidden="true" viewBox="0 0 270 205" fill="none" stroke="#27291e" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.6">
+    <ellipse cx="136" cy="182" rx="88" ry="7" fill="#27291e" stroke="none" opacity=".09"/>
+    {index===0?<g transform="rotate(-10 137 105)">
+      <rect x="59" y="32" width="143" height="146" rx="8" fill="#fb7549"/>
+      <rect x="65" y="28" width="142" height="143" rx="8" fill="#fffbed"/>
+      {[81,104,127,150,173,196].map(x=><path key={x} d={`M${x} 36q-1 -26 8 -20q5 2 3 11`}/>)}
+      <text x="132" y="121" textAnchor="middle" fontFamily="Newsreader,Georgia,serif" fontSize="86" fill="#27291e" stroke="none">{first}</text>
+      <path d="M95 131q40 -8 74 -3m-61 12q29 -5 48 -2"/>
+      <g transform="rotate(37 193 123)"><path d="M183 61h21v103l-11 24-10-24Z" fill="#f9d467"/>
+        <path d="M183 164h21l-11 24Z" fill="#fffbed"/><path d="m190 180 6 0-3 8Z" fill="#27291e"/>
+        <rect x="183" y="50" width="21" height="24" rx="5" fill="#ffa59a"/><path d="M189 83v70"/></g>
+    </g>:index===1?<g transform="rotate(5 137 100)">
+      <path d="M32 53q57 -17 103 6 47 -25 105 -6l-3 118q-57 -11 -102 7 -45 -21 -100 -4Z" fill="#818ee8"/>
+      <path d="M39 41q55 -13 96 15 45 -28 96 -15l-3 119q-47 -9 -93 12 -36 -22 -92 -12Z" fill="#fffbed"/>
+      <path d="M135 56v116m-76-44q35 -6 60 9m-60 4q35 -5 60 8"/>
+      <text x="85" y="111" textAnchor="middle" fontFamily="Newsreader,Georgia,serif" fontSize="66" fill="#27291e" stroke="none">{first}</text>
+      <path d="M153 75q33 -13 60 -12m-60 26q33 -13 60 -12m-60 26q33 -13 60 -12m-60 26q33 -13 60 -12m-60 26q16 -6 32 -8"/>
+      <path d="M180 35q8-2 22-2l-1 39-11-7-10 11Z" fill="#fb7549"/>
+    </g>:<g transform="rotate(-7 130 110)">
+      <path d="M40 96l91-75 92 75v76H40Z" fill="#bcd76c"/>
+      <rect x="65" y="32" width="137" height="128" rx="6" fill="#fffbed"/>
+      <text x="133" y="109" textAnchor="middle" fontFamily="Newsreader,Georgia,serif" fontSize="84" fill="#27291e" stroke="none">{first}</text>
+      <path d="M40 92l91 48 92-48v84H40Z" fill="#f9d467"/>
+      <path d="m40 176 79-43q13-8 26 0l78 43" fill="#f9d467"/>
+      <circle cx="132" cy="134" r="16" fill="#fb7549"/><path d="m126 134 4 4 8-9" stroke="#fffbed"/>
+    </g>}
+    <path d="m44 62-14-5m18-5-9-12m10 32-13 3M218 24q0 17 15 18q-14 2-15 18-1-16-15-18 14-2 15-18Z" fill="#fffbed"/>
+  </svg>;
+}
+
+function highlights(lines:string[]){
+  return lines.map(line=>{
+    const [label,kind,...rest]=line.split(" · ");
+    return {label,kind,body:rest.join(" · ")};
+  }).filter(x=>x.body);
+}
+
+function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
+  const [view,setView]=useState<StrategyView>();
+  const [scope,setScope]=useState("");
+  const [market,setMarket]=useState(false);
+  const [busy,setBusy]=useState(false), [error,setError]=useState(false);
+  const [index,setIndex]=useState(0);
+  const [returned,setReturned]=useState(false);
+  const [played,setPlayed]=useState(false);
+  const [sheet,setSheet]=useState<"none"|"notes"|"dna"|null>(null);
+  const pending=useRef<AbortController|null>(null);
+  const saved=useRef<string[]>([]);
+  const dialog=useRef<HTMLDialogElement>(null), details=useRef<HTMLDialogElement>(null);
+  const pane=useRef<HTMLDivElement>(null),tabs=useRef<(HTMLButtonElement|null)[]>([]);
+  const level=useRef(0);
+  const load=useCallback(async(input?:Record<string,unknown>)=>{
+    if(pending.current)return;
+    const c=new AbortController();
+    pending.current=c;
+    setBusy(true);
+    setError(false);
+    try{
+      const headers:Record<string,string>={};
+      if(token)headers.authorization="Bearer "+token;
+      if(input)headers["content-type"]="application/json";
+      const r=await fetch("/api/strategy",{method:input?"POST":"GET",cache:"no-store",credentials:"same-origin",redirect:"error",headers,
+        signal:AbortSignal.any([c.signal,AbortSignal.timeout(12_000)]),body:input?JSON.stringify(input):undefined});
+      if(!r.ok)throw Error();
+      const response:StrategyView=await r.json();
+      if(response.status!=="off"&&response.interview!==interview)throw Error();
+      if(c.signal.aborted)return;
+      if(response.status==="ready")setScope(response.scope);
+      if(response.status!=="off"&&response.facts.length)saved.current=response.facts;
+      setView(response);
+    }catch{if(!c.signal.aborted)setError(true);}
+    finally{if(pending.current===c){pending.current=null;setBusy(false);}}
+  },[token,interview]);
+  useEffect(()=>{
+    void load();
+    return ()=>{pending.current?.abort();pending.current=null;};
+  },[load]);
+  const work=view?.status==="research"||view?.status==="creating";
+  const stage=view?.status;
+  const show=!!view&&stage!=="off"&&stage!=="skipped"&&!returned&&!(stage==="ready"&&unfinished)&&!error;
+  const intro=show&&stage==="review"&&!played;
+  useEffect(()=>{
+    if(!work||busy||error)return;
+    const timer=window.setTimeout(()=>void load(),1800);
+    return ()=>clearTimeout(timer);
+  },[work,busy,error,load]);
+  useEffect(()=>{
+    const el=dialog.current;
+    if(show&&el){el.showModal();return ()=>el.close();}
+  },[show]);
+  useEffect(()=>{
+    if(!show)return;
+    pane.current?.scrollTo(0,0);
+    pane.current?.focus({preventScroll:true});
+    if(!intro)return;
+    const reduced=window.matchMedia("(prefers-reduced-motion: reduce)");
+    const skip=()=>{if(reduced.matches)setPlayed(true);};
+    skip();
+    const timer=window.setTimeout(()=>setPlayed(true),1650);
+    reduced.addEventListener("change",skip);
+    return ()=>{clearTimeout(timer);reduced.removeEventListener("change",skip);};
+  },[stage,intro,show]);
+  useEffect(()=>{
+    const el=details.current;
+    if(!sheet||!el||!show)return;
+    el.showModal();
+    return ()=>el.close();
+  },[sheet,show]);
+  if(error)return <section className={s.wrap}><p role="alert">We couldn’t confirm the latest update. Check your saved progress before continuing.</p>
+    <button type="button" disabled={busy} onClick={()=>void load()}>Check progress</button></section>;
+  if(!view)return <p role="status">Checking your saved direction…</p>;
+  if(view.status==="off"||view.status==="skipped")return <>{children}</>;
+  const research=!!view.canResearch&&(!view.canUseAnswers||market);
+  const selected=stage==="selected";
+  const active=selected?view.index!:index;
+  const item=view.directions[active];
+  const leave=()=>{setSheet(null);setReturned(true);};
+  if(!show)return <section className={s.wrap}>
+    {unfinished&&stage==="ready"?<p>Finish or skip the questions above to see three ways to tell your story.</p>:
+    <button type="button" onClick={()=>setReturned(false)}>{selected?"View your direction":work?"Check research":"Continue to directions"} <Arrow/></button>}
+    {selected&&children}
+  </section>;
+  const submit=(fields:Record<string,unknown>)=>void load({interview,revision:view.revision,...fields});
+  const blocked=busy||waiting;
+  const validScope=/^[\p{L}\p{M} ,&-]{3,90}$/u.test(scope.trim())&&/\p{L}/u.test(scope)
+    &&scope.trim().split(/\s+/).length<=10&&!/\b(?:token|private|prompt|secret|ignore|instructions?|password|bearer)\b/i.test(scope);
+  const facts=highlights(saved.current.length?saved.current:notes??[]);
+  const notesList=<dl>{facts.map(({label,kind,body},i)=><div key={i}><dt>{label}{kind!=="Direct"?" · "+kind:""}</dt><dd>{body}</dd></div>)}</dl>;
+  const find=(...names:string[])=>facts.find(f=>names.includes(f.label));
+  const dna=(item?<dl>
+    {([
+      ["What you offer",find("Offer","Business")],
+      ["Who it’s for",find("Customers")],
+      ["What you stand for",find("What the brand stands for")],
+      ["What comes first",{body:item.idea,kind:"Direct"}],
+      ["Why they’d pick you",find("Why people should pick it","What's missing for customers")],
+      ["How you’d sound",find("Personality","How people should feel")],
+      ["Where they’d find you",find("Where customers buy","Where it starts")]
+    ] as const).map(([label,value])=>value&&<div key={label}>
+      <dt>{label}</dt><dd>{value.kind==="Direct"?"":value.kind+" · "}{value.body}</dd></div>)}
+    {facts.length<2&&<div><dt>The market</dt><dd>{view.scope}</dd></div>}
+  </dl>:null);
+  const tryTab=(n:number)=>{
+    tabs.current[n]?.focus({preventScroll:true});
+    setIndex(n);pane.current?.scrollTo(0,0);
+  };
+  const picture=(i:number)=><div className={s.picture} data-card={i}><Paper index={i} title={view.directions[i].title}/></div>;
+  const skip=<button type="button" disabled={blocked} onClick={()=>{setSheet(null);submit({action:"skip"});}}>Continue without a direction</button>;
+  return <dialog ref={dialog} aria-label="Your brand directions" className={s.frame} onCancel={event=>{
+    event.preventDefault();
+    if(intro)setPlayed(true);else leave();
+  }}>
+    <div className={s.top}>
+      <div className={s.mark}><ImprintMark decorative/>imprint.</div>
+      <div className={s.trail}><span><Tick/> Your brand</span><i/><span><Tick/> Meet Ava</span><i/><strong aria-current="step">Directions</strong></div>
+      <button type="button" onClick={leave}><Arrow back/>Back</button>
+    </div>
+    {stage==="review"&&!intro&&<div className={s.tabs} role="tablist" aria-label="Three directions">
+      {view.directions.map((d,i)=><button key={i} role="tab" id={"direction-"+i} type="button" aria-label={"0"+(i+1)+" "+d.title} aria-controls="direction-story"
+        ref={node=>{tabs.current[i]=node;}} disabled={blocked} aria-selected={i===index} tabIndex={index===i?0:-1}
+        onClick={()=>tryTab(i)} onKeyDown={event=>{
+          const n=({ArrowLeft:(i+2)%3,ArrowRight:(i+1)%3,Home:0,End:2} as Record<string,number>)[event.key];
+          if(n!==undefined){event.preventDefault();tryTab(n);}
+        }}><small>0{i+1}</small><span>{d.title}</span></button>)}
+    </div>}
+    <div ref={pane} tabIndex={-1} className={s.pane}>
+      {work?<div className={s.work}><StudioResearch brandName="Brand discovery" title={stage==="research"?"Exploring your market":"Finding your angle"}
+        status={stage==="research"?"Looking at what your customers already have to choose from.":"Turning your answers into three ways to present your brand."}/></div>:
+      intro?<div className={s.bridge}>
+        <div className={s.fan}>{view.directions.map((_,i)=><div key={i} data-card={i}><Paper index={i} title={view.directions[i].title}/></div>)}</div>
+        <h1>Three ways to tell your story.</h1>
+      </div>:
+      stage==="failed"?<div className={s.bridge}><h1>We couldn’t finish the research.</h1><p>Your interview is saved. You can keep going with those answers.</p></div>:
+      stage==="ready"?<section className={s.recap}>
+        <div>
+          <div className={s.sphere}><AvaSphere phase="idle" level={level}/></div>
+          <h1>Thanks, I’ve got it.</h1>
+          <p>{research?"I’ll compare what similar businesses offer and show you three ways to tell your story.":
+            "I’ll use your answers to show you three ways to tell your story."}</p>
+          {view.canResearch&&view.canUseAnswers&&<label className={s.toggle}>
+            <input type="checkbox" checked={market} disabled={blocked} onChange={e=>setMarket(e.target.checked)}/>
+            Use public market research
+          </label>}
+          {research&&<>
+            <label className={s.field}>Category and market<input type="text" value={scope} maxLength={90} placeholder="What you offer and where" autoComplete="off"
+              onChange={e=>setScope(e.target.value)} disabled={blocked}/></label>
+            {scope&&!validScope&&<p role="status">Use up to ten words, with letters, commas, ampersands or hyphens.</p>}
+            <p className={s.note}>Leave out names and private details. Starting research lets OpenAI search the category and market, then use these notes with the findings to develop your three directions.</p>
+          </>}
+        </div>
+        <div className={s.notes}><h2>What I heard</h2>{notesList}</div>
+      </section>:
+      selected?<section className={s.result}>{picture(active)}
+        <div><span className={s.done}><Tick/></span><h1>Your direction is set.</h1>
+          <p>You chose <strong>“{item.title}”</strong>.</p><p>{item.idea}</p>
+          {next==="requested"&&<><h3>Up next, naming</h3><p>We’ll explore names that fit the people and the idea you chose.</p></>}
+          {next==="optional"&&<><h3>Up next, your name</h3><p>Keep your name or explore alternatives with this direction in mind.</p></>}
+          {next==="closed"&&<><h3>Up next, your identity</h3><p>We’ll keep your choices and use this direction to guide the design.</p></>}
+        </div>
+      </section>:
+      <section className={s.option} key={active} role="tabpanel" id="direction-story" aria-labelledby={"direction-"+active}>
+        <div>{picture(active)}<h1>{item.title}</h1><p>{view.sources.length?item.example:item.idea}</p><p className={s.fit}>{item.difference}</p></div>
+        <div className={s.meaning}>
+          <div className={s.dnaTitle}><h2>Brand DNA</h2><button type="button" onClick={()=>setSheet("notes")}>What it’s based on <Arrow/></button></div>
+          {dna}
+        </div>
+      </section>}
+    </div>
+    {!work&&<div className={s.actions} data-phase={intro?"intro":stage}>
+      {intro?<button type="button" onClick={()=>setPlayed(true)}>Skip <Arrow/></button>:
+        stage==="ready"?<>{skip}<button type="button" className={s.primary} disabled={blocked||(research?!validScope:!view.canUseAnswers)}
+          onClick={()=>submit(research?{action:"research",scope,consent:true}:{action:"answers"})}>{research?"Start research":"Use my answers"} <Arrow/></button></>:
+        stage==="failed"?skip:
+        selected?<><button type="button" onClick={()=>setSheet("dna")}>View Brand DNA</button>
+          <div className={s.onward}>{children}</div></>:
+        <><button type="button" disabled={blocked} onClick={()=>setSheet("none")}>None feel right</button>
+          <button className={s.primary} type="button" disabled={blocked} onClick={()=>submit({action:"choose",index})}>Choose 0{index+1} <Arrow/></button></>}
+    </div>}
+    {sheet&&<dialog className={s.sheet} ref={details} aria-labelledby="direction-notes-title" onCancel={event=>{event.preventDefault();setSheet(null);}}>
+      <h2 id="direction-notes-title">{sheet==="none"?"None feel right?":sheet==="notes"?"Behind this direction":item.title}</h2>
+      {sheet==="none"?<><p>You can return to your answers or carry on with the brief you gave Ava.</p>
+        <button type="button" onClick={leave}>Review my answers <Arrow/></button>{skip}</>:
+        <>{sheet==="dna"?dna:notesList}
+          {view.scope?<><h3>What we looked up</h3><p>{view.scope}</p></>:<><h3>From your interview</h3><p>{item.example}</p></>}
+          {view.sources.map(a=><a key={a.url} href={a.url} target="_blank" rel="noreferrer noopener">{a.title} ↗</a>)}
+        </>}
+      <button type="button" className={s.primary} onClick={()=>setSheet(null)}>{sheet==="dna"?"Close":"Back to the story"}</button>
+    </dialog>}
+  </dialog>;
+}
+

@@ -19,6 +19,7 @@ export default function IdentityComingSoonGate({
 }) {
   const [view, setView] = useState<CustomerWorkspaceView | null>(null);
   useEffect(() => {
+    setView(null);
     if (readOnly) return;
     const headers: Record<string, string> = {};
     if (token) headers.authorization = "Bearer " + token;
@@ -27,16 +28,17 @@ export default function IdentityComingSoonGate({
       .then(async (response) => {
         if (!response.ok) return;
         const data = await response.json() as CustomerWorkspaceView;
-        if (data?.schema === "identity-customer-workspace/v1") setView(data);
+        if (!controller.signal.aborted && data?.schema === "identity-customer-workspace/v1") setView(data);
       })
       .catch(() => undefined);
     return () => controller.abort();
   }, [token, readOnly]);
   if (!view) return <>{fallback}</>;
-  if(onLogo&&!readOnly&&!view.logo.present&&!view.approvals.logo_direction&&!view.approvals.identity_system&&
-    !view.typography.present&&!view.colour.present){
+  if(readOnly)return <>{fallback}</>;
+  if(onLogo){
+    const saved=view.logo.present||view.approvals.logo_direction||view.approvals.identity_system||view.typography.present||view.colour.present;
     return <button type="button" data-testid="naming-open-logo" className={actionClass} onClick={onLogo}>
-      Continue to your logo
+      {saved?"Review your identity":"Continue to your logo"}
       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg>
     </button>;
   }

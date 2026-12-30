@@ -651,6 +651,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
       </>}
       {sheet==="review"&&<>
         <dl className={s.summary}>
+          {view.direction&&<div><dt>Your chosen direction</dt><dd>{view.direction}</dd></div>}
           <div><dt>Your brief</dt><dd>{[...terms,...details].map(([k])=>scope[k]).filter(Boolean).join(" · ")}</dd></div>
           <div><dt>What we’re naming</dt><dd>{targets.find(([id])=>id===prefs.target)?.[1]}</dd></div>
           <div><dt>Your preferences</dt><dd>{overview.preferences} · {freedomOptions.find(([id])=>id===prefs.freedom)?.[1]} · {scope.balance}{cultural&&scope.marksRequired?" · Tone marks required":""}</dd></div>

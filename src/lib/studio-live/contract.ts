@@ -1,12 +1,20 @@
 import type {StudioClientEvent, StudioState} from "./studio-flow";
 export type Stage = StudioState["stage"] | "ready" | "research" | "paused";
 export type Picture = {id:string; title:string; copy:string; image:string};
+// A reading view for the same verified page. Older deliveries without this
+// metadata continue to show the full PDF artwork.
+export type MobileSpread =
+  | {kind:"cover"|"application"|"media"; image:string; title:string; copy:string}
+  | {kind:"story"; copy:string}
+  | {kind:"core"; copy:string; image?:string; caption?:string}
+  | {kind:"colour"|"type"; start:number}
+  | {kind:"board"|"logo"};
 export type Screen = {
   version:string; revision:number; stage:Stage; name:string; core:string; logo?:string; proof?:string;
   colours:{name:string;role:string;hex:string}[]; fonts:{family:string;role:string}[];
   boards:Picture[]; selected?:string; applications:Picture[];
   buildPhase?:"research"|"assembly";
-  delivery?:{pages:string[]; guide:string; kit:string; pdf:string; story:string};
+  delivery?:{pages:string[]; spreads?:MobileSpread[]; guide:string; kit:string; pdf:string; story:string};
 };
 export type Choice = StudioClientEvent | {type:"start"} | {type:"retry"};
 export function readChoice(body:unknown): {revision:number;version:string;event:Choice}|null {

@@ -4,6 +4,7 @@ import {useEffect,useRef,useState} from "react";
 import {currentLogoColour,currentProduction,sameChoice,type CaseRecord,type Choice,type Change} from "../../src/lib/identity-engine/logo-case";
 import type {LogoProject} from "../../src/lib/identity-engine/logo-contract";
 import {typeSampleText} from "../../src/lib/identity-engine/type-specimens";
+import {surfaceKey} from "../../src/lib/studio-live/entry";
 import {StudioEntry} from "../studio-live/StudioJourney";
 import {StudioOpening} from "../motion/StudioMotion";
 import {StudioIdentityHeader as LogoHeader, StudioInkOpening, useApprovedLogoMotion} from "../motion/StudioInk";
@@ -160,7 +161,9 @@ function StudyReview({studioToken,record,choice,saving,failure,change,line,back,
         </div>
         <p className={s.note}>{!failure&&!saving&&"Your study stays in this browser. "}Final files unlock after your case study and brand guidelines.</p>
         {confirmed&&!saving&&!failure&&record.clientStudy&&
-          <StudioEntry key={proof.digest} proof={proof.digest} name={brief.name} token={studioToken} className={ui.next}/>}
+          <StudioEntry key={proof.digest} proof={proof.digest} name={brief.name} token={studioToken} className={ui.next}
+            surface={mark ? undefined : surfaceKey({master:proof.masterDigest,display:type.display,body:type.body,colours:palette.roles})}
+            pending="Your choices are saved here. Core elements will open when the matching identity is approved and ready."/>}
         {!confirmed&&<button type="button" className={ui.next} data-testid="confirm-study" disabled={saving||!!failure}
           onClick={()=>void change({review:{productionDigest:proof.digest,logo:choice,typeAt:type.at,paletteAt:palette.at,logoColourAt:treatment.at,at:new Date().toISOString()}},
             "Identity direction confirmed",title+" · "+type.display+" + "+type.body+" · "+palette.title+" · "+treatment.title)}>

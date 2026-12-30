@@ -1,3 +1,4 @@
+import {selectionFor} from "../strategy-store";
 import { closingMemory } from "../ava-closing-review";
 import { clientProjection, eligible, onlyMaterialFiles, type Identity } from "../ava-gate";
 import { readState } from "../ava-store";
@@ -24,6 +25,7 @@ type Records = {
   naming:Pick<NamingState,"rounds"|"finalist"|"pending">|null;
   identity:IdentityState;
   logoApproved:boolean;
+  direction?:string;
 };
 
 const unavailable = "Choose an available IMPRINT interview.";
@@ -168,10 +170,13 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   brief.audience = excerpts(320,source.audience);
   brief.personality = excerpts(320,source.personality,...(ctx?.values.value ?? []),...(ctx?.emotional_objectives.value ?? []));
   brief.positioning = excerpts(320,source.positioning);
+  if(records.direction){
+    sources.push("Selected discovery direction");
+  }
   brief.meaning = excerpts(320,source.meaning,selected?.why);
   const say = safe(selected?.say);
   const language = safe(round?.language);
-  brief.research = excerpts(800,language && "Naming language — "+language,
+  brief.research = excerpts(800,records.direction,language && "Naming language — "+language,
     say && "Pronunciation from Naming — "+say,
     ...(intelligence?.d06_visual_metaphors.value ?? []),source.research,
     ...(intelligence?.d07_narrative_opportunities.value ?? []),
@@ -259,7 +264,10 @@ async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbo
       if (!identity.research && identity.context?.research?.version) {
         identity.research = await store.getSnapshot<CreativeResearchDossier>("research",identity.context.research.version) ?? undefined;
       }
-      return projectLogoBrief(owner.id,{owner,interview,identity,...result},client,forSymbol);
+      const selection=await selectionFor(owner.id,{interview:interview.revision,epoch:owner.semantic_consent_revision});
+      ensure(!selection||selection.choice||selection.status==="skipped",
+        "Choose or skip a direction with Ava before starting your logo.","brief_unavailable",409);
+      return projectLogoBrief(owner.id,{owner,interview,identity,...result,direction:selection?.choice},client,forSymbol);
     });
   } catch (error) {
     if (error instanceof LogoError) throw error;

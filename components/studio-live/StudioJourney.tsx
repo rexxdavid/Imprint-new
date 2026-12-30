@@ -3,7 +3,8 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {createPortal} from "react-dom";
 import {StudioCountdown,StudioOpening,StudioResearch,StudioUnveil,type StudioStage} from "../motion/StudioMotion";
-import {processing,type Screen,type Choice} from "../../src/lib/studio-live/contract";
+import {processing,type Screen,type Choice,type MobileSpread,type Picture} from "../../src/lib/studio-live/contract";
+import {matchesEntry,type Entry,type ApprovedScreen} from "../../src/lib/studio-live/entry";
 import "./studio-live.css";
 
 const num=(i:number)=>String(i+1).padStart(2,"0");
@@ -16,7 +17,7 @@ async function status(token?:string,signal?:AbortSignal,current?:Screen,event?:C
   const response=await fetch(endpoint,{signal,method:event?"POST":"GET",headers:h,cache:"no-store",redirect:"error",
     credentials:"same-origin",body:event?JSON.stringify({revision:current?.revision,version:current?.version,event}):undefined});
   if(!response.ok)throw Error("unavailable");
-  const screen=await response.json() as Screen;
+  const screen=await response.json() as ApprovedScreen;
   if(screen.stage==="revealed"&&(!screen.delivery?.pages.length||!screen.selected||
       !screen.boards.some(board=>board.id===screen.selected)))throw Error("incomplete_delivery");
   return screen;
@@ -27,20 +28,24 @@ async function asset(key:string,token?:string,signal?:AbortSignal){
   if(!response.ok)throw Error("missing_asset");
   return URL.createObjectURL(await response.blob());
 }
-type LinkProps={token?:string;name:string;proof?:string;className?:string};
-export function StudioEntry({token,name,proof,className}:LinkProps){
-  const [available,setAvailable]=useState<Screen>();
+type LinkProps=Entry & {token?:string;className?:string;pending?:string};
+export function StudioEntry({token,name,proof,surface,identityRevision,className,pending}:LinkProps){
+  const [attempt,setAttempt]=useState(0),[loaded,setLoaded]=useState(false);
+  const expected={name,proof,surface,identityRevision};
+  const [available,setAvailable]=useState<ApprovedScreen>();
   const [open,setOpen]=useState(false),[checking,setChecking]=useState(false),[issue,setIssue]=useState(false);
   const request=useRef<AbortController|null>(null);
   useEffect(()=>{
     const ctl=new AbortController();
-    setAvailable(undefined);setOpen(false);setChecking(false);setIssue(false);
+    setAvailable(undefined);setLoaded(false);setOpen(false);setChecking(false);setIssue(false);
     void status(token,ctl.signal).then(s=>{
-      if(!ctl.signal.aborted&&s.name===name&&(!proof||s.proof===proof))setAvailable(s);
-    }).catch(()=>{ /* No entitlement. Keep the existing review and saved work available. */ });
+      if(!ctl.signal.aborted&&matchesEntry(s,expected))setAvailable(s);
+    }).catch(()=>{/* Keep the review available. */}).finally(()=>{if(!ctl.signal.aborted)setLoaded(true);});
     return ()=>{ctl.abort();request.current?.abort();request.current=null;};
-  },[token,name,proof]);
-  if(!available||available.name!==name||(proof&&proof!==available.proof))return null;
+  },[token,name,proof,surface,identityRevision,attempt]);
+  if(!available||!matchesEntry(available,expected))return pending?<div role="status" className="studio-availability">
+    <p>{loaded?pending:"Checking your saved identity…"}</p>
+    {loaded&&<button type="button" onClick={()=>setAttempt(a=>a+1)}>Check again</button>}</div>:null;
   async function resume(){
     if(!available||request.current)return;
     const ctl=request.current=new AbortController();
@@ -49,7 +54,7 @@ export function StudioEntry({token,name,proof,className}:LinkProps){
       // The job can advance while the client reviews their identity in another tab.
       const current=await status(token,ctl.signal);
       if(ctl.signal.aborted)return;
-      if(current.version!==available.version||current.proof!==available.proof||current.name!==name)throw Error("changed");
+      if(current.version!==available.version||current.proof!==available.proof||!matchesEntry(current,expected))throw Error("changed");
       setAvailable(current);setOpen(true);
     }catch{if(!ctl.signal.aborted)setIssue(true);}
     finally{if(!ctl.signal.aborted){request.current=null;setChecking(false);}}
@@ -75,13 +80,59 @@ function Tabs({labels,index,choose}:{labels:string[];index:number;choose:(n:numb
   return <>{labels.map((label,i)=><button key={i} aria-pressed={index===i} onClick={()=>choose(i)}>{label}</button>)}</>;
 }
 
+function brightness(hex:string){
+  return [1,3,5].reduce((n,start,i)=>n+parseInt(hex.slice(start,start+2),16)*[.299,.587,.114][i],0);
+}
+function contrastingInk(hex:string){return brightness(hex)>151?"#171914":"#fff";}
+const family=(font?:string)=>font?JSON.stringify(font)+', "Instrument Sans", sans-serif':undefined;
+
+// A layout sketch is a separate composition of the existing artwork, never
+// a new mockup or a replacement for a customer's approved image.
+function LayoutSketch({s,item,logo,photo,index}:{s:Screen;item:Picture;logo?:string;photo:string;index:number}){
+  const colours=s.colours.map(c=>c.hex).sort((a,b)=>brightness(a)-brightness(b));
+  const paper=colours.at(-1)??"#fff";
+  const dark=colours[0]??"#171914";
+  const background=index===1?dark:paper;
+  const ink=Math.abs(brightness(background)-brightness(dark))>135?dark:contrastingInk(background);
+  return <span className="sketchFrame" aria-label={item.title+" layout sketch"}>
+    <span className="sketchSheet" data-layout={index} style={{background,color:ink}}>
+      {logo&&<img className="sketchLogo" alt={s.name} src={logo}/>}
+      <img className="sketchPhoto" alt={item.title} src={photo}/>
+      <strong style={{fontFamily:family(s.fonts[0]?.family),fontSize:item.title.length>70?"2.55cqw":item.title.length>38?"3.4cqw":undefined}}>{item.title}</strong>
+    </span>
+  </span>;
+}
+
+type RenderArt=(key:string,alt:string,style?:string)=>ReactNode;
+function ReadingView({spread,s,selected,art,logo}:{spread:MobileSpread;s:Screen;selected:Picture;art:RenderArt;logo?:string}){
+  const heading=(title:string)=><h1 style={{fontFamily:family(s.fonts[0]?.family)}}>{title}</h1>;
+  const mark=logo&&<img className="readLogo" src={logo} alt={s.name}/>;
+  switch(spread.kind){
+    case "cover":case "application":case "media":
+      return <>{art(spread.image,spread.title)}<div>{spread.kind==="cover"&&mark}
+        {heading(spread.title)}<p>{spread.copy}</p></div></>;
+    case "story":
+      return <>{art(selected.image,selected.title)}<div>{heading("The story of "+s.name)}<p>{spread.copy}</p></div></>;
+    case "board":return art(selected.image,selected.title,"complete");
+    case "logo":return <div className="markOnly">{mark}</div>;
+    case "colour":return <section>{s.colours.slice(spread.start,spread.start+6).map(c=>
+      <div className="readSwatch" key={c.role} style={{background:c.hex,color:contrastingInk(c.hex)}}>
+        {heading(c.name)}<p>{c.hex}</p></div>)}</section>;
+    case "type":return <div>{mark}{s.fonts.slice(spread.start,spread.start+4).map(f=>
+      <section key={f.role}><small>{f.role}</small><h1 style={{fontFamily:family(f.family)}}>{f.family}</h1></section>)}</div>;
+    case "core":return <>{art(spread.image??selected.image,spread.caption??selected.title)}
+      <div>{heading("Core elements")}<p>{spread.copy}</p>{spread.caption&&<small>{spread.caption}</small>}</div></>;
+  }
+}
+
 export function StudioJourney({initial,token,close}:{initial:Screen;token?:string;close:(s:Screen)=>void}){
   const [s,setScreen]=useState(initial),[page,setPage]=useState<Panel>(resting(initial));
   const [motion,setMotion]=useState<Motion>(initialMotion(initial));
   const [tab,setTab]=useState(Math.max(0,s.boards.findIndex(b=>b.id===s.selected)));
   const [focus,setFocus]=useState(0),[slide,setSlide]=useState(0);
-  const [dialog,setDialog]=useState<"element"|"change"|"zoom"|"replace"|null>(null);
-  const [draft,setDraft]=useState<{image:string;note:string}>();
+  const [layout,setLayout]=useState(false);
+  const [dialog,setDialog]=useState<"sketch"|"element"|"change"|"zoom"|"replace"|null>(null);
+  const [drafts,setDrafts]=useState<Record<string,string>>({});
   const [zoom,setZoom]=useState(""),[error,setError]=useState("");
   const [sending,setSending]=useState<Choice["type"]|"reload"|null>(null);
   const [countdown,setCountdown]=useState(false);
@@ -95,7 +146,20 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const urls=useRef(new Map<string,string>());
   const selected=s.boards.find(b=>b.id===s.selected);
   const files=s.stage==="revealed"?s.delivery:undefined,board=s.boards[tab],item=s.applications[focus];
-  const note=draft&&draft.image===item?.image?draft.note:"";
+  const note=drafts[item?.image]??"";
+  const pending=s.applications.filter(a=>drafts[a.image]?.trim());
+  const [compact,setCompact]=useState(false);
+  const [fallback,setFallback]=useState<string>();
+  useEffect(()=>{
+    const viewport=window.matchMedia?.("(max-width:760px)");
+    const resize=()=>setCompact(viewport?.matches??false);
+    resize();
+    viewport?.addEventListener?.("change",resize);
+    return ()=>viewport?.removeEventListener?.("change",resize);
+  },[]);
+  const reading=files?.spreads?.[slide];
+  const readingImage=compact&&reading&&"image" in reading?reading.image:undefined;
+  const spread=readingImage&&fallback===readingImage?undefined:reading;
   const accept=useCallback((next:Screen)=>{
     if(next.version!==initial.version||next.proof!==initial.proof||next.revision<s.revision)throw Error("changed");
     setScreen(next);
@@ -116,13 +180,17 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       const next=await status(token,ctl.signal,s,event);
       if(!ctl.signal.aborted){
         accept(next);
-        if(event?.type==="request_change")setDraft(undefined);
+        if(event?.type==="request_change"){
+          setDrafts(prev=>({...prev,[item.image]:""}));
+          setLayout(false);
+        }
+        if(event?.type==="select"){setDrafts({});setLayout(false);}
         // A status refresh never repeats a chargeable request.
         if(!event)setRefresh(n=>n+1);
       }
     }catch{if(!ctl.signal.aborted){setMotion(null);setError("We couldn’t confirm the latest step. Check the saved version before trying again.");}}
     finally{if(!ctl.signal.aborted){controller.current=null;setSending(null);}}
-  },[accept,s,token]);
+  },[accept,s,token,item]);
   useEffect(()=>{
     const root=shell.current;root?.showModal();
     const prev=document.body.style.overflow;document.body.style.overflow="hidden";
@@ -161,7 +229,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     return ()=>{clearTimeout(timer);ctl.abort();};
   },[s.stage,s.revision,s.buildPhase,token,accept,busy,error,refresh,motion]);
   const needed=[s.logo,...s.boards.map(b=>b.image),...s.applications.map(a=>a.image),
-    files?.pages[slide],files?.pages[slide+1]].filter((x):x is string=>!!x).join(",");
+    files?.pages[slide],files?.pages[slide+1],spread&&readingImage].filter((x):x is string=>!!x).join(",");
   useEffect(()=>{
     const ctl=new AbortController();
     for(const key of new Set(needed.split(",").filter(Boolean))){
@@ -171,10 +239,15 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         catch{URL.revokeObjectURL(url);throw Error("bad_image");}
         if(ctl.signal.aborted)return URL.revokeObjectURL(url);
         urls.current.set(key,url);setImages(old=>({...old,[key]:url}));
-      }).catch(()=>{if(!ctl.signal.aborted){setDialog(null);setError("A saved image couldn’t be opened.");}});
+      }).catch(()=>{
+        if(ctl.signal.aborted)return;
+        // An optional mobile illustration must never hide a verified PDF.
+        if(key===readingImage&&!s.applications.some(a=>a.image===key)){setFallback(key);return;}
+        setDialog(null);setError("A saved image couldn’t be opened.");
+      });
     }
     return ()=>ctl.abort();
-  },[token,needed,refresh]);
+  },[token,needed,refresh,readingImage,s.applications]);
   async function download(key:string,name:string){
     if(fileRequest.current)return;
     const ctl=fileRequest.current=new AbortController();
@@ -195,9 +268,12 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const stage=reveal?"Brand Reveal":motion==="core-elements"||!s.boards.length?"Core elements":
     page==="board"&&!["planning","applications","changes"].includes(s.stage)&&!busy?"Choose a moodboard":"Brand Applications";
   const pic=(key:string,alt:string)=>images[key]?<img src={images[key]} alt={alt}/>:<span className="loading" role="status">Opening artwork…</span>;
+  const magnifier=<span className="zoom"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg></span>;
   const art=(key:string,alt:string,style="")=><button className={"art "+style} aria-label={"Enlarge "+alt} disabled={!images[key]}
     onClick={()=>{setZoom(key);setDialog("zoom");}}>{pic(key,alt)}
-    <span className="zoom"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg></span></button>;
+    {magnifier}</button>;
+  const sketch=(a:Picture,i:number)=>images[a.image]?
+    <LayoutSketch s={s} index={i} item={a} photo={images[a.image]} logo={logo}/>:pic(a.image,a.title);
   const next=(label:string,onClick:()=>void,disabled=false)=><button className="primary" disabled={disabled||busy} onClick={onClick}>{label}<Arrow/></button>;
   const prev=(label:string,onClick:()=>void)=><button className="prev" onClick={onClick}><Arrow/>{label}</button>;
   const back=()=>{if(!controller.current)close(s);};
@@ -249,23 +325,38 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         selected?setDialog("replace"):select(),!images[board.image])}</>;
   }else if((page==="set"||page==="item")&&item){
     const all=page==="set";
+    const modes=<div className="seg" role="group" aria-label="Application view">
+      <Tabs labels={["In use","Layout sketches"]} index={Number(layout)} choose={n=>setLayout(n===1)}/></div>;
+    const reviewChanges=()=>{setFocus(s.applications.indexOf(pending[0]));setPage("item");setDialog("change");};
+    const noteBadge=(a:Picture)=>!files&&drafts[a.image]?.trim()&&<small className="pending">Change noted</small>;
     nav=<Tabs labels={["All three",...s.applications.map(a=>a.title)]} index={all?0:focus+1} choose={chooseItem}/>;
-    content=all?<section className="group"><div className="groupHead"><h1>Three designs for {s.name}.</h1><small>{selected?.title}</small></div>
+    content=all?<section className="group"><div className="groupHead"><h1>Three designs for {s.name}.</h1>{modes}</div>
       <div className="cards">{s.applications.map((a,i)=><button className="card" key={a.id} onClick={()=>chooseItem(i+1)}>
-        <div className="proof">{pic(a.image,a.title)}</div><div className="cardtitle"><h2>{a.title}</h2><Arrow/></div>
-        <p>{a.copy}</p></button>)}</div></section>:
-      <section className="pair" key={focus}><div className="media">{art(item.image,item.title)}</div>
-        <div className="words"><small>{num(focus)} / {s.name}</small><h1>{item.title}</h1><p>{item.copy}</p>
-          {!files&&<button className="under" onClick={()=>setDialog("change")}>Request a change</button>}</div></section>;
+        <div className="proof">{layout?sketch(a,i):pic(a.image,a.title)}</div><div className="cardtitle"><h2>{a.title}</h2><Arrow/></div>
+        <p>{a.copy}</p>{noteBadge(a)}</button>)}</div></section>:
+      <section className="pair" key={focus}><div className="media">{layout?
+        <button className="art" disabled={!images[item.image]} aria-label={"Enlarge "+item.title+" layout sketch"}
+          onClick={()=>setDialog("sketch")}>{sketch(item,focus)}{magnifier}</button>:art(item.image,item.title)}</div>
+        <div className="words"><small>{num(focus)} / {s.name}</small><h1>{item.title}</h1><p>{item.copy}</p>{modes}
+          {!files&&<button className="under" onClick={()=>setDialog("change")}>{note.trim()?"Edit change note":"Request a change"}</button>}{noteBadge(item)}</div></section>;
     foot=all?<>{files?prev("Identity",back):prev("Moodboards",()=>{setTab(s.boards.findIndex(b=>b.id===s.selected));setPage("board");})}
-      {next(files?"Open Brand Reveal":"Confirm all three",()=>files?setPage("case"):void act({type:"approve"},"brand-reveal"),
+      {!files&&pending.length?next("Review changes ("+pending.length+")",reviewChanges):
+        !files&&layout?next("Review in use",()=>setLayout(false)):
+        next(files?"Open Brand Reveal":"Confirm all three",()=>files?setPage("case"):void act({type:"approve"},"brand-reveal"),
         s.applications.length!==3||s.applications.some(a=>!images[a.image]))}</>:<>{prev("All three",()=>setPage("set"))}
       {next(focus===2?"Review set":"Next design",()=>chooseItem(focus===2?0:focus+2))}</>;
   }else if(files&&selected){
     nav=<Tabs labels={["Case study","Your story","Guide","Files"]} index={pages.indexOf(page)} choose={n=>setPage(pages[n])}/>;
     if(page==="case"){
       const last=slide===files.pages.length-1;
-      content=<StudioUnveil><div className="caseWrap">{art(files.pages[slide],"Case study · Page "+(slide+1),"fullpage")}</div></StudioUnveil>;
+      const pageKey=files.pages[slide];
+      content=<StudioUnveil><div className="caseWrap" data-reflow={!!spread}>
+        {art(pageKey,"Case study · Page "+(slide+1),"fullpage")}
+        {spread&&<><article className="mobileView" key={pageKey}>
+          <ReadingView spread={spread} s={s} selected={selected} art={art} logo={logo}/>
+        </article><button className="pdfpage" disabled={!images[pageKey]}
+          onClick={()=>{setZoom(pageKey);setDialog("zoom");}}>See PDF page {magnifier}</button></>}
+      </div></StudioUnveil>;
       foot=<>{prev(slide?"Previous":"Applications",()=>slide?setSlide(slide-1):setPage("set"))}
         <span className="pageNum" aria-live="polite">{num(slide)} / {num(files.pages.length-1)}</span>{next(last?"Your story":"Next",()=>last?setPage("story"):setSlide(slide+1))}</>;
     }else if(page==="story"){
@@ -277,7 +368,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         <div className="rule"><small>01 / Logo</small><p>Use the approved master and keep its proportions.</p></div>
         <div className="rule"><small>02 / Colour</small><div className="palette">{s.colours.map((c,i)=>
           <div key={i}><i style={{background:c.hex}}/><span>{c.name}</span><small>{c.hex}</small></div>)}</div></div>
-        <div className="rule"><small>03 / Type</small>{s.fonts.map((f,i)=><p key={i}>{f.family} · {f.role}</p>)}</div>
+        <div className="rule"><small>03 / Type</small>{s.fonts.map((f,i)=><p key={i} style={{fontFamily:family(f.family)}}>{f.family} · {f.role}</p>)}</div>
         <div className="rule"><small>04 / Core elements</small><p>{s.core}</p></div></div></section>;
       foot=<>{prev("Your story",()=>setPage("story"))}{next("Get the files",()=>setPage("files"))}</>;
     }else{
@@ -306,17 +397,22 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         const dx=e.changedTouches[0].clientX-p.x,dy=e.changedTouches[0].clientY-p.y;
         if(Math.abs(dx)>52&&Math.abs(dy)<35)move(dx<0?1:-1);
       }}>{content}</main><footer>{foot}</footer>
-    <dialog className={dialog==="zoom"?"big":""} ref={ref} onCancel={()=>setDialog(null)} aria-label="Details">
+    <dialog className={dialog==="zoom"||dialog==="sketch"?"big":""} ref={ref} onCancel={()=>setDialog(null)} aria-label="Details">
       <div className="xrow"><button onClick={()=>setDialog(null)}>Close ×</button></div>
-      {dialog==="element"?<div className="element"><h1>Core elements</h1><p>{s.core}</p>
+      {dialog==="element"?<div className="element">
+        {pic(board.image,board.title+" moodboard")}<h1>Core elements</h1><p>{s.core}</p>
         <p>All three moodboards share this identity. Your pick sets the look of your applications and case study.</p>
         <button className="under" onClick={back}>Review identity</button></div>:
+       dialog==="sketch"?<div className="zoomScroll" tabIndex={0}>{sketch(item,focus)}</div>:
        dialog==="zoom"?<div className="zoomScroll" tabIndex={0}><img className="expanded" src={images[zoom]} alt="Enlarged artwork"/></div>:
        dialog==="replace"&&selected?<><h1>Switch to {board.title}?</h1>
          <p>This replaces the three designs for {selected.title}. Your logo, colours and core elements stay the same.</p>
          <div className="dual"><button onClick={()=>setDialog(null)}>Cancel</button>{next("Switch moodboard",select)}</div></>:
-       dialog==="change"?<><h1>What should change?</h1><p>Only this application will be revised.</p>
-         <textarea maxLength={2000} value={note} aria-label="Change note" onChange={e=>setDraft({image:item.image,note:e.target.value})}/>
+       dialog==="change"?<><small>{item.title}</small><h1>What should change?</h1>
+         <p>Keep your note here while you review the set, or apply it to revise this design.</p>
+         <textarea maxLength={2000} value={note} aria-label="Change note" placeholder="Describe one change" onChange={e=>setDrafts({...drafts,[item.image]:e.target.value})}/>
+         <div className="dual"><button onClick={()=>{setDrafts({...drafts,[item.image]:""});setDialog(null);}}>Clear note</button>
+         <button className="under" onClick={()=>setDialog(null)} disabled={!note.trim()}>Keep note</button></div>
          {next("Apply change",()=>void act({type:"request_change",applicationId:item.id,note}),!note.trim())}</>:null}
     </dialog>
   </dialog>;

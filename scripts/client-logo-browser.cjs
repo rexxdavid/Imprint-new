@@ -129,6 +129,8 @@ async function exercise(browser,width){
   try{
     await page.route("**/*",async route=>{
       const req=route.request(),url=new URL(req.url());
+      if(url.origin===origin&&url.pathname==="/api/studio"&&req.method()==="GET"&&!url.search)
+        return route.fulfill({status:404,json:{error:"not_available"}});
       if(req.url()===api&&req.method()==="GET"){
         if(!signedIn)return route.fulfill({status:401,json:{error:"sign_in_required",message:"Open your interview to continue."}});
         return route.fulfill({json:{project,ready:true,message:"",archiveScope}});

@@ -1,3 +1,4 @@
+import {selectionFor} from "./strategy-store";
 import { sql, transaction } from "./db";
 import { json, sha256, type Visitor } from "./http";
 import { allow } from "./limits";
@@ -58,10 +59,15 @@ async function open(token:string) {
   requireNaming(s.row.memory.done&&s.row.memory.turns.length&&!s.row.lease&&!s.row.busy,"unavailable",409);
   const state=await read(s.owner.id,true);
   const m=s.row.memory;
-  const canGenerate=namingReady()&&namingEntry(m)!=="closed";
+  const preference=await selectionFor(s.owner.id,{interview:s.row.revision,epoch:s.owner.semantic_consent_revision});
+  const direction=preference?.choice;
+  const available=!preference||!!direction||preference.status==="skipped";
+  const canGenerate=available&&namingReady()&&namingEntry(m)!=="closed";
   const inputs=namingInputs(closingMemory(m));
-  const view=()=>project(state,inputs,canGenerate,s.row.revision);
-  return {s,state,view,canGenerate};
+  const view=()=>{const base=project(state,inputs,canGenerate,s.row.revision);
+    // A stale naming form cannot silently accept a direction picked in another tab.
+    return direction?{...base,direction,revision:1_000_000_000_000+base.revision}:base;};
+  return {s,state,view,canGenerate,direction};
 }
 
 async function bodyFor(request:Request):Promise<Body> {
@@ -96,7 +102,7 @@ async function recordChanges(id:string,body:Body,state:NamingState,prior?:Naming
 }
 async function startStep(token:string,body:Body|null,visitor:Visitor){
   return transaction(async()=>{
-    const {s,state,view,canGenerate}=await open(token);
+    const {s,state,view,canGenerate,direction}=await open(token);
     const id=s.owner.id;
     if(state.pending&&state.pending.lease.until<=Date.now()){
       delete state.pending;
@@ -109,7 +115,7 @@ async function startStep(token:string,body:Body|null,visitor:Visitor){
     if(!body)return {response:json(view())};
     requireNaming(body.revision===view().revision,"stale_revision",409);
     const prior=body.action==="review"&&["open","cultural"].includes(body.mode)?structuredClone(state.rounds[body.mode]):undefined;
-    changeNaming(state,body,s.row.memory,s.owner.semantic_consent_revision,s.row.revision,canGenerate);
+    changeNaming(state,body,s.row.memory,s.owner.semantic_consent_revision,s.row.revision,canGenerate,direction);
     if(body.action!=="start"){
       requireNaming(await allow("naming:changes:"+id,640,perDay),"spend_limit",429);
       await recordChanges(id,body,state,prior);

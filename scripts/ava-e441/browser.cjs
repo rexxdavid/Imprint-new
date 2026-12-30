@@ -610,6 +610,18 @@ async function checkAdmin(browser, rich, established, assets, reference) {
 
     const ui = id => page.getByTestId('ava-' + id);
     const click = id => ui(id).click();
+    const freshIntake = async () => {
+      // Each isolated browser context has its own first-visit animation. Wait
+      // for a settled entry, including when a tab already saw the opening.
+      const start = page.locator('[data-intro-phase="ready"] [data-testid="intro-start"]');
+      await ui('intake').or(start).first().waitFor();
+      if (await start.isVisible()) await start.click();
+      await ui('intake').waitFor();
+      check('A new interview starts with a local brand folder before Ava', await ui('intake').getByRole('heading', { name: 'What do you already have?' }).isVisible()
+        && await ui('intake').locator('.asset').count() === 5 && !await ui('consultation').count() && await noCapture());
+      await ui('intake').getByRole('button', {name:'Start from scratch', exact:true}).click();
+      await ui('start').waitFor();
+    };
     const phase = value => page.locator('[data-testid="ava-sphere"][data-state="' + value + '"]').waitFor();
     const mode = value => page.locator('[data-testid="ava-consultation"][data-mode="' + value + '"]').waitFor();
     const publicScreens = report.publicScreens = [];
@@ -660,7 +672,17 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       !await openingVeil.count() && !await ui('consultation').count() && await noCapture() &&
       !await enter.evaluate(el => !!el.closest('[inert]')) && !report.apiStatuses.length);
     await enter.click();
-    await ui('start').waitFor();
+    const folder = ui('intake');
+    await folder.getByRole('button', {name:'Add Brand name'}).click();
+    await folder.getByPlaceholder('Your brand name').fill('Àmì');
+    await folder.getByRole('button', {name:'Save name'}).click();
+    await folder.getByRole('button', {name:'Review details'}).click();
+    check('The local draft preserves accents without claiming an invitation or starting audio',
+      await folder.getByRole('button', {name:'Edit Brand name'}).innerText().then(text=>text.includes('Àmì'))
+        && !report.apiStatuses.length && await noCapture());
+    await folder.getByRole('button', {name:'Edit Brand name'}).click();
+    await folder.getByRole('button', {name:'Remove', exact:true}).click();
+    await freshIntake();
     check('Welcome sets a five-minute target',
       /About 5 minutes/i.test(await ui('time-hint').innerText()));
     check('Fresh invitations show two optional contact fields and a single Start action',
@@ -1076,6 +1098,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await page.goto(handsURL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: /Skip introduction/ }).click();
     await page.getByTestId('intro-start').click();
+    await freshIntake();
     check('Skipping the opening leaves one visible Start action and no microphone request',
       await ui('start').isVisible() && !await page.locator('.imprint-intro-veil').count() && await noCapture());
     await click('start');
@@ -1176,6 +1199,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       if (request.url() === origin + audioPath) continuationUploads++;
     });
     await page.goto(followURL, {waitUntil:'domcontentloaded'});
+    await freshIntake();
     await click('start');
     await ui('semantic-consent').check();
     check('The continuation cannot request paid visual reviews', !await ui('prepare').count());
@@ -1280,6 +1304,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
         if (req.url() === origin + sessionPath && req.postDataJSON().action === 'opening') intros++;
       });
       await page.goto(address,{waitUntil:'domcontentloaded'});
+      await freshIntake();
       await click('start');
       await ui('semantic-consent').check();
       const [grantRequest] = await Promise.all([
@@ -1377,6 +1402,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       else failures++;
     });
     await page.goto(streamURL,{waitUntil:'domcontentloaded'});
+    await freshIntake();
     await click('start');
     await ui('semantic-consent').check();
     const [grant]=await Promise.all([
@@ -1511,6 +1537,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       if (path === sessionPath + '/review') ++established.reviews;
     });
     await page.goto(establishedURL, { waitUntil: 'domcontentloaded' });
+    await freshIntake();
     await click('start');
     await open();
     await ui('semantic-consent').check();
@@ -1798,6 +1825,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       if (new URL(response.url()).pathname.startsWith('/api/') && !response.ok()) ++rich.errors;
     });
     await page.goto(richURL, {waitUntil:'domcontentloaded'});
+    await freshIntake();
     await click('start');
     await ui('semantic-consent').check();
     const consentTime = Date.now();
@@ -1862,6 +1890,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await page.exposeFunction('observeAva',()=>{});
     page.on('pageerror',()=>unexpected++);
     await page.goto(detourURL,{waitUntil:'domcontentloaded'});
+    await freshIntake();
     await click('start');
     const scratch=ui('starting-from-scratch');
     await scratch.waitFor();
