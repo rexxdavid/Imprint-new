@@ -897,3 +897,138 @@
 @media(prefers-reduced-motion:reduce) {
   .page .turnPrompt, .page[data-stage="interview"] .conversation { animation: none; }
 }
+
+/* The recap shares the interview paper and the same full-width action bar. */
+.page[data-recap] {
+  --recap-top:76px;
+  --talk-dock:85px;
+  min-height:100dvh;
+  padding-bottom:0;
+  font-weight:450;
+  line-height:1.45;
+  letter-spacing:-.014em;
+}
+.page[data-recap] .sessionBar {
+  display:grid;
+  grid-template-columns:1fr auto 1fr;
+  max-width:none;
+  min-height:var(--recap-top);
+  border:0;
+}
+.page[data-recap] .sessionBar::before {border-bottom:1px solid var(--ava-line)}
+.page[data-recap] .sessionBar>.actions {justify-self:end;grid-column:-2}
+.page[data-recap] .layout,.page[data-recap] .conversation {
+  display:block;min-height:0;max-width:none;width:100%;padding:0;
+}
+.page[data-recap] .conversation>.notice {max-width:1120px;margin:8px auto}
+.answerReview {
+  width:min(100%,1120px);margin:auto;
+  min-height:calc(100dvh - var(--recap-top));
+  display:flex;flex-direction:column;
+}
+.reviewSpread {
+  flex:1;display:grid;align-items:center;grid-template-columns:minmax(0,.9fr) minmax(0,1fr);
+  gap:clamp(45px,8.3vw,130px);padding-block:clamp(24px,4.5svh,60px);
+}
+.reviewLead {position:relative;max-width:510px;min-width:0}
+.reviewSphere {width:min(22svh,175px);position:relative;aspect-ratio:1;isolation:isolate;margin:0 0 14px -5%}
+.reviewSphere:before {
+  content:"";position:absolute;inset:13%;border-radius:50%;background:var(--lemon);
+  box-shadow:inset -4px -9px 25px #99b4472b;
+}
+.reviewSphere .sphere {position:absolute;inset:0;width:100%;height:100%}
+.page .reviewLead h1,.page .reviewNotes h2,.page .sheetHeading h2 {
+  font:460 clamp(46px,5vw,74px)/1.03 "Newsreader",Georgia,serif;
+  letter-spacing:-.042em;text-wrap:balance;outline:none;
+}
+.page .reviewLead p {font-size:18px;line-height:1.48;margin-top:16px;max-width:40ch;text-wrap:pretty}
+.page .reviewLead details {margin-top:24px}
+.page .reviewLead .notice,.page .reviewLead .transcript p {font-size:15px}
+.reviewNotes {min-width:0}
+.page .reviewNotes h2 {font-size:clamp(32px,3.2vw,49px);margin-bottom:10px}
+.page .reviewNotes button {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;
+  text-align:left;width:100%;padding:12px 0;border:0;border-bottom:1px solid var(--ava-line);border-radius:0;
+  font:450 16px/1.4 "Instrument Sans",Arial,sans-serif;letter-spacing:-.014em;
+}
+.page .reviewNotes button:last-child {border-bottom:0}
+.page .reviewNotes button:enabled:hover {border-color:var(--ava-line);background:transparent}
+.page .reviewNotes button:hover strong {text-decoration:underline;text-underline-offset:4px}
+.reviewNotes strong {display:block;font-size:17px;font-weight:590;letter-spacing:-.02em}
+.reviewNotes button>span {display:grid;min-width:0;gap:3px}
+.reviewNotes [data-testid="review-row-value"] {
+  white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:var(--ava-muted);
+}
+.reviewNotes svg {color:var(--ava-muted)}
+.reviewActions {
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  background:var(--ava-bg);border-top:1px solid var(--ava-line);
+  min-height:var(--talk-dock);padding-block:10px max(10px,env(safe-area-inset-bottom));
+}
+.answerReview>.reviewActions {position:sticky;bottom:0;z-index:4}
+.page .reviewActions button {display:flex;gap:8px;align-items:center;justify-content:center;font-size:16px}
+.page .reviewActions button:not(.primary) {padding:8px 0;border:none;background:none;font-weight:545;color:#53574e}
+.page .reviewActions button:not(.primary):hover:enabled {text-decoration:underline;text-underline-offset:4px}
+.page .reviewActions button.primary {padding:10px 24px;min-height:54px;font-weight:625;letter-spacing:-.018em;gap:20px}
+.page .reviewActions span {font-size:20px;line-height:1}
+.page .answerSheet {
+  position:fixed;background:var(--ava-bg);color:var(--ava-text);
+  width:min(518px,94vw);max-width:94vw;max-height:90dvh;border:0;
+  padding:0;border-radius:24px;box-shadow:0 14px 70px #15170922;
+  overflow:hidden;margin:auto;font-family:inherit;
+}
+.answerSheet[open] {display:flex;flex-direction:column}
+.answerSheet::backdrop {background:#20211b54}
+.sheetHeading {display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:26px 32px 13px}
+.page .sheetHeading h2 {font-size:clamp(27px,4vw,36px);margin-top:6px;max-height:28dvh;overflow:auto}
+.page .sheetHeading button {display:grid;place-items:center;width:44px;margin-right:-10px;padding:0;border:0;flex:none}
+.sheetContent {min-height:0;overflow:auto;overscroll-behavior:contain;padding:10px 32px 26px}
+.sheetContent textarea {
+  display:block;width:100%;border:1px solid #cecec2;background:#fffefa;
+  border-radius:10px;padding:13px 14px;color:inherit;resize:vertical;
+  font:450 17px/1.45 "Instrument Sans",Arial,sans-serif;letter-spacing:inherit;
+}
+.page .sheetContent textarea:focus-visible {outline:2px solid var(--ink);outline-offset:2px}
+.sheetContent>.quickChoices {margin-bottom:16px;gap:12px}
+.sheetContent>small {display:block;margin-top:8px;font-size:14px}
+.sheetContent>[role="alert"] {color:#922a21}
+.answerSheet .reviewActions {padding:16px 32px 22px;min-height:0;flex:none}
+.page .nameCheck[data-testid="ava-topup"] {gap:13px}
+.page .nameCheck[data-testid="ava-topup"] h2 {
+  font:460 clamp(32px,3.2vw,46px)/1.06 "Newsreader",Georgia,serif;letter-spacing:-.04em;
+}
+.page .nameCheck .extraField {border-top:1px solid var(--ava-line);padding-top:15px;gap:10px}
+.page .nameCheck .extraField label {font-size:17px}
+.page .nameCheck .extraField :is(input,textarea) {background:#fffefa;border-radius:12px;font-size:16px}
+.page .quickChoices button {min-height:44px}
+@media(prefers-reduced-motion:no-preference) {
+  .reviewSpread,.answerSheet[open] {animation:avaArrive .3s var(--ease) both}
+}
+@media(min-width:1500px){.answerReview {width:min(100%,1250px)}}
+@media(max-width:1040px) {
+  .reviewSpread {gap:5vw}
+  .reviewSphere {width:130px}
+  .page[data-recap] .sessionBar {grid-template-columns:1fr auto}
+  .page[data-recap] .interviewTrail {display:none}
+}
+@media(max-width:760px) {
+  .page[data-recap] {--recap-top:64px;--talk-dock:78px;padding-inline:clamp(18px,5.6vw,32px)}
+  .answerReview {max-width:520px}
+  .reviewSpread {display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:23px;padding-block:24px}
+  .reviewSphere {width:75px;position:absolute;right:0;top:-14px;margin:0}
+  .page .reviewLead h1 {font-size:clamp(36px,9.5vw,50px);max-width:calc(100% - 77px)}
+  .page .reviewLead p {font-size:16px;margin-top:11px;max-width:none}
+  .page .reviewNotes h2 {font-size:30px;margin-bottom:2px}
+  .page .reviewNotes button {padding:10px 0;font-size:15px}
+  .reviewNotes strong {font-size:16px}
+  .page .reviewActions button:not(.primary) {font-size:14px;gap:4px}
+  .page .reviewActions button.primary {padding-inline:17px;min-height:49px;font-size:15px;gap:9px}
+  .sheetHeading, .sheetContent, .answerSheet .reviewActions {padding-inline:22px}
+  .sheetHeading {padding-top:18px}
+  .sheetContent textarea {font-size:16px}
+  .sheetContent>.quickChoices .tools {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:390px){
+  .page .reviewActions button.primary {font-size:14px;padding-inline:13px}
+  .page .reviewActions button:not(.primary) span {display:none}
+}

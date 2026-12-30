@@ -21,7 +21,7 @@ const research=(cited=true)=>({status:"completed",output:[
 const plan={concepts:[1,2,3].map(n=>({title:"Study "+n,purpose:"Purpose "+n,scene:"Moment "+n})),
   media:[{medium:"3D illustration",purpose:"Explain how parts fit"}]};
 const narrative="On the way home, a visitor spots a familiar face at the counter. That small welcome makes the trip worth taking.";
-async function fixture() {
+async function fixture(developedCore?:unknown) {
   const files=new Map<string,Uint8Array>();
   const calls:{url:string;body:Record<string,unknown>}[]=[];
   const reserved:string[]=[];
@@ -38,7 +38,7 @@ async function fixture() {
       if (body.tools) return Response.json(research());
       if (body.input) return Response.json({status:"completed",output:[
         {type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify(
-          body.text?.format?.name==="studio_case_story"?edit:plan)}]}]});
+          body.text?.format?.name==="studio_case_story"?edit:developedCore?{...plan,developedCore}:plan)}]}]});
       return Response.json({data:[{b64_json:(await image(calls.length)).toString("base64")}]});
     }
   };
@@ -245,4 +245,31 @@ test("the authorized selection drives private planning, complete scenes, one rev
     }
     if(i===11)assert.match(String(c.body.prompt),/3D illustration/);
   }
+});
+
+test("The research call develops one shared idea and carries it into every board without an extra request",async()=>{
+  const availableElements:NonNullable<StudioBrief["availableElements"]>=[
+    {id:"type",title:"Type",detail:"Rounded headline"},
+    {id:"colour",title:"Colour",detail:"Warm red"},
+    {id:"graphics",title:"Illustration",detail:"A wooden train"}];
+  const design={elements:["graphics","colour","type"],idea:"The red train runs along the rounded letters to connect each home."};
+  const {b,calls,io,d,reserved}=await fixture(design);
+  const result=await d.boards({...b,availableElements});
+  assert.deepEqual(result.developedCore,design);
+  const receipt=JSON.parse(Buffer.from(await io.read(result.research)).toString());
+  assert.deepEqual(receipt.plan.developedCore,design);
+  assert.equal(receipt.research.sources.length,2);
+  assert.deepEqual(reserved,["boards:search","boards:direction","board-1","board-2","board-3"]);
+  assert.ok(JSON.stringify(calls[1].body).includes("availableElements"));
+  for(const call of calls.slice(2)){
+    assert.ok(String(call.body.prompt).includes(design.idea));
+    assert.ok(String(call.body.prompt).includes(b.core));
+  }
+  for(const elements of [[],["type","type"],["imagery"],["type","colour","graphics","type"]]){
+    const bad=await fixture({...design,elements});
+    await assert.rejects(bad.d.boards({...bad.b,availableElements}),/invalid_core_design/);
+    assert.deepEqual(bad.reserved,["boards:search","boards:direction"]);
+  }
+  const unsafe=await fixture({...design,idea:"Email name@example.org."});
+  await assert.rejects(unsafe.d.boards({...unsafe.b,availableElements}),/unsafe_studio_request/);
 });

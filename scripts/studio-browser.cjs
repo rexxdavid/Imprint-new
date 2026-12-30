@@ -37,7 +37,7 @@ const story = "One family packs the train away. Another opens the box for the fi
 const storyDraft = "Families borrow the wooden train for a week.";
 const note = "Make the return instructions larger.";
 const expected = [
-  {type:"start",coreLead:"graphics"},{type:"select",boardId:boards[1].id},
+  {type:"start"},{type:"select",boardId:boards[1].id},
   {type:"keep_note",applicationId:applications[1].id,image:applications[1].image,note},
   {type:"request_change",applicationId:applications[1].id,note},{type:"approve",inspected:true,story}
 ];
@@ -67,8 +67,6 @@ async function exercise(browser,width,height,reducedMotion){
   page.on("pageerror",e=>errors.push(e.message));
   const screen={name,identityRevision:1,version:"f".repeat(64),revision:1,
     stage:"ready",boards:[],applications:[],colours,fonts,
-    coreOptions:[{id:"colour",title:"Colour",detail:"A tomato red box."},
-      {id:"graphics",title:"Illustration",detail:"A wooden train travels from home to home."}],
     core:"The train connects the three homes."};
   function advance(stage,fields={}){
     Object.assign(screen,{stage,revision:screen.revision+1},fields);
@@ -77,7 +75,8 @@ async function exercise(browser,width,height,reducedMotion){
   // the delivery on an approval POST, a motion timer or an unfinished check.
   function poll(){
     switch(screen.stage){
-      case "research":return advance("boards",{boards:boardsHere,logo:"logo"});
+      case "research":return advance("boards",{boards:boardsHere,logo:"logo",coreElements:["graphics","colour","type"],
+        core:"A tomato red train leads the eye from one home to the next. The rounded letters follow the shape of its wheels."});
       case "planning":return advance("applications");
       case "applications":return advance("review",{applications,storyDraft,reviewChecks});
       case "changes":return advance("review",{applications:applications.map((a,i)=>
@@ -121,7 +120,7 @@ async function exercise(browser,width,height,reducedMotion){
         assert.equal(screen.stage,["ready","boards","review","review","review"][posts.length]);
         posts.push(event);
         switch(event.type){
-          case "start":advance("research",{coreLead:event.coreLead});break;
+          case "start":advance("research");break;
           case "select":advance("planning",{selected:event.boardId});break;
           case "keep_note":advance("review",{notes:{[event.image]:event.note}});break;
           case "request_change":advance("changes",{notes:{}});break;
@@ -188,14 +187,15 @@ async function exercise(browser,width,height,reducedMotion){
     assert.deepEqual(posts,[]);
     await entry.click();
     if(reducedMotion==="no-preference")await page.getByTestId("transition-core-elements").waitFor();
-    await wait(".corePick");
-    await fit("Core element selection");
-    await click("Illustration",studio.locator("nav"));
-    assert.deepEqual(posts,[],"Looking at core choices must not start generation");
-    await click("Use illustration",studio.locator("footer"));
+    await wait(".coreStart");
+    await fit("Core introduction");
+    assert.equal(await studio.locator("nav button").count(),0,"No manual Core picker");
+    assert.deepEqual(posts,[],"Viewing the approved identity must not start generation");
+    await click("Develop core elements",studio.locator("footer"));
     if(reducedMotion==="no-preference")await click("Skip",studio.locator("footer"));
     await wait(".coreIntro img");
     assert.equal(await studio.locator(".coreIntro h1").innerText(),boardsHere[0].opening);
+    assert.equal(await studio.locator(".coreIdea").innerText(),screen.core);
     const detail=await studio.locator(".coreIntro img").getAttribute("src");
     await fit("Three boards ready");
     await click("Replay");

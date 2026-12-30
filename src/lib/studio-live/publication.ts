@@ -29,7 +29,7 @@ export function privateStudioBrief(value:string) {
 export function unsafeStudioEdition(p:Project,data:RunData) {
   const {state,edition,files}=data;
   return privateStudioBrief(p.story)||privateStudioBrief(p.identity)||privateStudioCopy([
-    p.name,p.core,p.coreOptions,p.namingCulture,p.fonts,p.colours,p.storyDraft,data.reviewedStory,edition?.story,state?.pdf?.story,
+    p.name,p.core,p.coreOptions,data.developedCore,p.namingCulture,p.fonts,p.colours,p.storyDraft,data.reviewedStory,edition?.story,state?.pdf?.story,
     state?.boards.map(b=>[b.title,b.story,b.opening,b.feeling]),
     state?.applications?.map(a=>[a.title,a.purpose]),
     state?.plan?.media.map(m=>[m.medium,m.purpose]),

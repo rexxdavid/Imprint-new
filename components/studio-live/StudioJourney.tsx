@@ -268,9 +268,6 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     if(!motion&&canvas.current){canvas.current.scrollTop=0;canvas.current.focus({preventScroll:true});}
   },[page,slide,tab,focus,motion,s.stage,countdown,preview,replaying]);
   // The animation can finish without authorising a paid job.
-  const [leadIndex,setLeadIndex]=useState(()=>Math.max(0,s.coreOptions?.findIndex(o=>o.id===s.coreLead)??0));
-  const options=s.coreOptions??[];
-  const lead=options[leadIndex];
   useEffect(()=>{
     // Let the opening finish before polling. A quick export must still show
     // the fingerprint, even if the server has already verified every page.
@@ -359,8 +356,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const chooseItem=(i:number)=>{if(i===0)setPage("set");else{setFocus(i-1);setPage("item");}};
   function move(by:1|-1){
     if(wait||error||dialog||motion||preview||countdown||files&&page==="case"&&!images[files.pages[slide]])return;
-    if(s.stage==="ready"&&options.length)setLeadIndex((leadIndex+by+options.length)%options.length);
-    else if(page==="board"&&board)setTab((tab+by+s.boards.length)%s.boards.length);
+    if(page==="board"&&board)setTab((tab+by+s.boards.length)%s.boards.length);
     if(page==="case"&&files)setSlide(Math.max(0,Math.min(slide+by,files.pages.length-1)));
     if(page==="item"&&item)chooseItem(focus+1+by>s.applications.length?0:focus+1+by);
   }
@@ -394,7 +390,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     }
   }else if(research&&beat<3&&!busy){
     const beats=[
-      ["What feels like "+s.name+"?",s.core||"We’ll start with the colours and type you chose."],
+      ["What feels like "+s.name+"?","We’re looking at your story alongside the name, logo, type and colours you approved."],
       ["What will people remember?",s.namingCulture?"How might the "+s.namingCulture+" direction come through in the artwork?":"We’re looking at how similar brands make one detail their own."],
       ["Does it work small?","Cover the name. Could someone still recognise "+s.name+" on a smaller surface?"],
     ];
@@ -422,27 +418,24 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     foot=!busy&&prev("Identity",back);
   }else if(countdown&&files){content=<StudioCountdown onComplete={()=>setCountdown(false)}/>;}
   else if(s.stage==="ready"){
-    if(options.length)nav=<Tabs labels={options.map(o=>o.title)} index={leadIndex} choose={setLeadIndex}/>;
-    content=<section className="pair corePick">
-      <div className="coreTile" data-lead={lead?.id} style={{background:canvasColour,color:contrastingInk(canvasColour)}}>
-        {lead?.id==="colour"?s.colours.map(c=><div key={c.role} style={{background:c.hex,color:contrastingInk(c.hex)}}>{c.name}</div>):
-          lead?.id==="imagery"||lead?.id==="graphics"?
-            <div className="coreWords"><small>{s.name} · {lead.title}</small><strong>{lead.detail}</strong></div>:
-            <strong style={{fontFamily:family(s.fonts[0]?.family)}}>{s.name}</strong>}
+    content=<section className="pair coreIntro coreStart">
+      <div className="coreSignature" style={{background:canvasColour,color:contrastingInk(canvasColour)}}>
+        {logo?<img src={logo} alt={s.name}/>:<strong style={{fontFamily:family(s.fonts[0]?.family)}}>{s.name}</strong>}
+        <div aria-hidden="true">{s.colours.slice(0,6).map((c,i)=><i key={i} style={{backgroundColor:c.hex}}/>)}</div>
       </div>
-      <div className="words" key={leadIndex}><small>{s.name} · Core elements</small>
-        <h1>What should stand out?</h1>
-        {lead?.id!=="imagery"&&lead?.id!=="graphics"&&<p>{lead?.detail||s.core}</p>}
-        <p>Pick one idea for all three moodboards. Next, choose the mood that feels right for {s.name}.</p>
+      <div className="words"><small><bdi>{s.name}</bdi> · Core elements</small>
+        <h1>What makes it yours?</h1>
+        <p>We’ll look at your story and your identity, then show you what will make <bdi>{s.name}</bdi> recognisable, even without the logo.</p>
       </div>
     </section>;
-    foot=<>{prev("Identity",back)}{next(lead?"Use "+lead.title.toLowerCase():"Start Core elements",()=>void act({type:"start",coreLead:lead?.id}),!!s.exhausted)}</>;
+    foot=<>{prev("Identity",back)}{next("Develop core elements",()=>void act({type:"start"}),!!s.exhausted)}</>;
   }
   else if(page==="board"&&board&&preview){
     content=<section className="pair coreIntro">
       <div className="coreDetail">{pic(detailImage,"A detail from the "+s.name+" story")}</div>
-      <div className="words"><small><bdi>{s.name}</bdi> · Three moodboards</small>
-        <h1>{board.opening||board.copy.split(/(?<=[.!?])\s/)[0]||board.title}</h1></div>
+      <div className="words"><small><bdi>{s.name}</bdi> · Core elements</small>
+        <h1>{board.opening||board.copy.split(/(?<=[.!?])\s/)[0]||board.title}</h1>
+        <p className="coreIdea">{s.core}</p></div>
     </section>;
     foot=<><button className="under" onClick={()=>{setBeat(0);setReplaying(true);}}>Replay</button>
       {next("See three moodboards",()=>setPreview(false),!images[detailImage])}</>;
@@ -545,7 +538,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       <div className="xrow"><button onClick={()=>setDialog(null)}>Close ×</button></div>
       {dialog==="element"?<div className="element">
         {pic(detailImage,coreImage&&detailImage===coreImage?s.name+" core element":board.title+" moodboard")}<h1>Core elements</h1>{s.namingCulture&&<p data-testid="studio-culture">Cultural direction · <bdi>{s.namingCulture}</bdi></p>}<p>{s.core}</p>
-        <p>One idea runs through all three moodboards. Your choice sets the mood for the designs and the case study.</p>
+        <p>The same idea runs through all three moodboards. Pick the mood you want for your designs and case study.</p>
         <button className="under" onClick={back}>Review identity</button></div>:
        dialog==="sketch"?<div className="zoomScroll" tabIndex={0}>{sketch(item,focus)}</div>:
        dialog==="zoom"?<div className="zoomScroll" tabIndex={0}><img className="expanded" src={images[zoom]} alt="Enlarged artwork"/></div>:

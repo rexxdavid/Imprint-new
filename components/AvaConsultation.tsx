@@ -1,6 +1,6 @@
 "use client";
 
-import {pricePositions,pricePositionHint} from "../src/lib/price-position";
+import {AvaAnswerReview, QuickChoices} from "./AvaAnswerReview";
 import { privateAvaText } from "../src/lib/ava-privacy";
 import { resolveLaunch, reviewedDna, reviewLaunch } from "../src/lib/ava-current";
 
@@ -246,42 +246,6 @@ function Transcript({ session, expanded }: { session: Session; expanded: boolean
       </section>}
     </details>
   );
-}
-
-// A quick pick edits the same unsaved text as the keyboard. The server
-// decides which prompts are eligible. No pick is inferred or sent on tap.
-const channelOptions=["Instagram","WhatsApp","Website","Market stall","Retail"];
-function QuickChoices({field,id,value,change,waiting}:{
-  field:"price"|"channels"|"launch"; id:string; value:string; change:(text:string)=>void; waiting:boolean;
-}) {
-  const single=field!=="channels";
-  const choices=field==="launch"?["Online only"]:field==="price"?pricePositions:channelOptions;
-  const parts=single?[value]:value.split(",");
-  const includes=(item:string)=>parts.some(part=>part.trim().toLowerCase()===item.toLowerCase());
-  const custom=single && !!value.trim() && !choices.some(includes);
-  const nextValue=(item:string)=>{
-    if(single)return includes(item)?"":item;
-    if(includes(item))return parts.filter(p=>p.trim().toLowerCase()!==item.toLowerCase()).join(",").trim();
-    const text=value.trimEnd();
-    return text?text+(text.endsWith(",")?" ":", ")+item:item;
-  };
-  const full=!single && choices.some(item=>!includes(item) && nextValue(item).length>480);
-  return <div className={styles.quickChoices}>
-    <div className={styles.tools}>
-      <small id={id+"-hint"}>{field==="launch"
-        ? custom?"Clear your answer to choose Online only.":"Enter a city or place, or choose Online only."
-        : custom?"Clear your answer to use a price range.":full?"Shorten your answer to add more options.":
-          single?pricePositionHint:"Choose as many as you like or type your own."}</small>
-      <small aria-live="polite">{value.trim()?"Unsaved":"Not answered"}</small>
-    </div>
-    <div role="group" aria-labelledby={id+"-question"} aria-describedby={id+"-hint"}>
-      {choices.map(item=>{
-        const next=nextValue(item);
-        return <button type="button" key={item} aria-pressed={includes(item)} aria-controls={id}
-          disabled={waiting||custom||next.length>480} onClick={()=>change(next)}>{item}</button>;
-      })}
-    </div>
-  </div>;
 }
 
 function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
@@ -1220,12 +1184,12 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   if(logo&&closing&&session)return <main><ClientLogo token={token} back={()=>setLogo(false)}/></main>;
   return (
     <main className={styles.page} data-testid="ava-consultation"
-      data-writing={writing || undefined}
+      data-writing={writing || undefined} data-recap={reviewing&&!closing&&!completed||undefined}
       data-stage={naming && closing ? "naming" : closing ? "complete" : privacy ? "privacy" : editing || preparing || completed || reviewing ? "review" : "interview"}
       data-hands-free={String(handsFree)} data-mode={session?.mode} data-revision={session?.revision}>
       <div className={`${styles.bar} ${styles.sessionBar}`} data-testid="ava-header">
         <div className="imprint-brand-lockup"><ImprintMark decorative /><span className="wordmark">imprint.</span></div>
-        {showTalk && <div className={styles.interviewTrail} aria-label="Your progress">
+        {(showTalk||reviewing&&!closing&&!completed) && <div className={styles.interviewTrail} aria-label="Your progress">
           <span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d="m4 13 5 5L20 6"/></svg>Your brand</span>
           <i/><span aria-current="step">Meet Ava</span><i/><span>Directions</span>
         </div>}
@@ -1250,14 +1214,14 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
         waiting={waiting} save={values => void sync({action:"spellings", values},session.revision)}
         onOpenLogo={()=>setLogo(true)} onOpenNaming={()=>setNaming(true)} /> :
       <div className={styles.layout} data-files={editing||preparing?"yes":"no"}>
-        <div className={styles.presence} data-state={phase}>
+        {!reviewing&&<div className={styles.presence} data-state={phase}>
           <div className={styles.orbit}><AvaSphere phase={phase} level={level} /></div>
           <div className={styles.identity}>
             <strong>Ava</strong>
             <span>AI brand strategist</span>
             <div className={styles.status} role="status" data-testid="ava-status">{writing && label==="Ready"?"Ava":label}</div>
           </div>
-        </div>
+        </div>}
         <div className={styles.conversation}>
           {offline && <div role="alert" className={styles.notice} data-testid="ava-connection">
             {reconnecting ? "Checking your saved conversation…"
@@ -1358,18 +1322,27 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
               {completed ? (
                 <>{voiceControls}<BrandDNA memory={session.memory} /></>
               ) : (qaEnded || (session.voiceCheck && capped && !activeAudio)) ? null : reviewing ? (
-                <>
-                  <h1>Ready to wrap up?</h1>
-                  <p>I’ll use the saved answers below to propose a brand direction and flag what’s still open. Finishing closes this conversation.</p>
-                  {text.trim() && <p className={styles.notice}>Your unsent draft won’t be included.</p>}
-                  <div className={styles.actions}>
-                    <button className={styles.primary} data-testid="ava-finish" disabled={waiting}
-                      onClick={() => void sync({ action: "finish", text: "", id: crypto.randomUUID() }, session.revision)}>
-                      {operation === "finish" ? "Preparing Brand DNA…" : "Finish & see Brand DNA"}
-                    </button>
-                    <button disabled={waiting} onClick={() => setPanel(null)}>Go back</button>
-                  </div>
-                </>
+                <AvaAnswerReview
+                  rows={session.memory.turns.map((turn,i)=>({
+                    field:turn.focus,value:turn.answer,question:questionAt(session,i),limit
+                  }))}
+                  waiting={waiting}
+                  correcting
+                  primary={operation==="finish"?"Preparing Brand DNA…":"Finish & see Brand DNA"}
+                  back={()=>setPanel(null)}
+                  next={()=>void sync({action:"finish",text:"",id:crypto.randomUUID()},session.revision)}
+                  save={canStart&&!text.trim()?(_,draft)=>{
+                    // A correction is a new, explicit answer. The founder reviews
+                    // it in the composer before the ordinary send action.
+                    setPanel(null);
+                    setSuggestion(undefined);
+                    setReworded(false);
+                    mode("write");
+                    editReply(draft);
+                  }:undefined}>
+                  {text.trim()&&<p className={styles.notice}>You have an unsent draft. Go back to send it before you finish.</p>}
+                  <Transcript session={session} expanded={false}/>
+                </AvaAnswerReview>
               ) : (
                 <>
                   {heard && <p className={styles.heard}>You · {heard}</p>}
@@ -1497,7 +1470,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                   )}
                 </>
               )}
-              {turns > 0 && <Transcript session={session} expanded={reviewing} />}
+              {turns > 0 && !reviewing && <Transcript session={session} expanded={false} />}
             </>
           ))}
         </div>

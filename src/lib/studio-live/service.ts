@@ -198,12 +198,8 @@ export function apply(ctx:Context,event:Choice):RunData{
   if(event.type==="retry"&&(run.expired||run.stopped)&&data.state?.stage!=="failed")return data;
   if(run.worker_id||run.stopped)throw new Denied(409);
   if(!data.state && event.type==="start"){
-    if(!event.coreLead){
-      if(project.coreOptions?.length)throw new Denied(409);
-      return data; // legacy projects had one fixed core
-    }
-    if(!project.coreOptions?.some(option=>option.id===event.coreLead))throw new Denied(409);
-    return {...data,coreLead:event.coreLead};
+    if(Object.keys(event).length!==1)throw new Denied(409);
+    return data;
   }
   if(!data.state||event.type==="start")throw new Denied(409);
   if((event.type==="keep_note"||event.type==="request_change")&&privateStudioText(event.note))throw new Denied(409);

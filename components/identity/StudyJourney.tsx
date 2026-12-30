@@ -75,10 +75,11 @@ function Journey(props:Props){
   const transitioning=step==="to-production"||step==="to-colour"||step==="to-review"||step==="to-logo-colour";
   const canNavigate=!transitioning&&!stale&&!saving&&!failure;
   const canAdvance=canNavigate&&ready&&typeOK&&(onType||paletteOK);
-  const header=<LogoHeader disabled={saving} toLogos={onType} stage={onType?"type":review?"review":"colour"}
+  const header=<LogoHeader disabled={saving} toLogos={onType} stage={onType?"type":review?"review":onProduction?"production":"colour"}
     onLogos={back} markLabel={record.brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={!!onMark} onMark={canNavigate?onMark:undefined}
     onType={!onType&&canNavigate?()=>go("type"):undefined}
-    onColour={(canAdvance&&onType&&type)||(canNavigate&&step==="review"&&type)?()=>go(onType?"to-colour":"colour"):undefined}
+    onColour={(canAdvance&&onType&&type)||(canNavigate&&(step==="review"||step==="production")&&type)?()=>go(onType?"to-colour":"colour"):undefined}
+    onProduction={canNavigate&&step==="review"&&proof?()=>go("production"):undefined}
     onReview={canAdvance&&palette&&treatment&&proof&&step==="production"?()=>go("to-review"):undefined}
     destination={onType?undefined:review?"production":onProduction?"logo-colour":onLogoColour?"palette":"type"}
     back={onType?back:()=>go(review?"production":onProduction?"logo-colour":onLogoColour?"colour":"type")}/>;

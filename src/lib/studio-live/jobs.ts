@@ -16,7 +16,7 @@ export type JobIO=Omit<DirectorIO,"save">&{
 export async function produce(project:Project,data:RunData,publicTopic:string,config:DirectorConfig,io:JobIO):Promise<RunData>{
   if(unsafeStudioEdition(project,data))throw Error("unsafe_studio_copy");
   const {lock,name,story,svg,fonts,colours}=project;
-  const core=coreForRun(project,data.coreLead);
+  const core=coreForRun(project,data.coreLead,data.developedCore);
   const {identity}=project;
   const {state}=data;
   const artwork=async(source:string)=>io.save("logo",await sharp(Buffer.from(source),{limitInputPixels:16777216})
@@ -26,9 +26,11 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
   // persisted bytes on retries, never an image from an unselected draft.
   const mark=project.mark?(data.mark??await artwork(project.mark)):undefined;
   const director=createStudioDirector(config,io);
-  const brief={lock,logo,name,story,core,identity,...(data.coreLead?{approvedContext:project.core}:{}),publicTopic,references:mark?[mark]:[]};
+  const brief={lock,logo,name,story,core,identity,...(data.coreLead||data.developedCore?{approvedContext:project.core}:{}),
+    ...(!state&&!data.coreLead&&project.coreOptions?.length?{availableElements:project.coreOptions}:{}),
+    ...(data.developedCore?{developedCore:data.developedCore}:{}),publicTopic,references:mark?[mark]:[]};
   if(!state){
-    const {boards,research}=await director.boards(brief);
+    const {boards,research,developedCore}=await director.boards(brief);
     // The board artist reserves its top-left photograph for the opening.
     // Slice the exact pixels locally, without another model request.
     let openingArt:Asset|undefined;
@@ -40,7 +42,7 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
         openingArt=await io.save("board",await first.extract({left:0,top:0,width:side,height:side}).png().toBuffer());
       }
     }
-    return {...data,logo,mark,openingArt,boardResearch:research,state:openStudio(lock,boards)};
+    return {...data,logo,mark,openingArt,...(developedCore?{developedCore}:{}),boardResearch:research,state:openStudio(lock,boards)};
   }
   const step=(event:Parameters<typeof advanceStudio>[3])=>advanceStudio(state,lock,state.revision,event);
   switch(state.stage){

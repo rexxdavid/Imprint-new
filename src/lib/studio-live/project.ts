@@ -5,7 +5,7 @@ import {buildStudioHandoffV1, validateStudioHandoffV1} from "../identity-engine/
 import type {IdentityState} from "../identity-engine/types";
 import type {Asset, StudioLock, StudioState} from "./studio-flow";
 import {revealedPdf} from "./studio-flow";
-import type {Screen,MobileSpread,CoreLead,CoreOption} from "./contract";
+import type {Screen,MobileSpread,CoreLead,CoreOption,CoreDesign} from "./contract";
 import type {CaseDirection} from "./studio-director";
 import {checkedFacts,draftStory} from "./story";
 import {assertStudioMaster} from "./master";
@@ -71,7 +71,7 @@ export function approvedProject(state:IdentityState, sessionId:string) {
     .filter(Boolean).join(" · ") || language.treatment;
   const colours=colour.roles.map(({role,name,hex})=>({role,name,hex}));
   const fonts=typography.roles.map(({role,family})=>({role,family}));
-  // These are emphases within the approved system. Never introduce a device just to fill a tab.
+  // Server-only design vocabulary. Keep the original entries for older, already issued studies.
   const coreOptions:CoreOption[]=[];
   if(colours.length)coreOptions.push({id:"colour",title:"Colour",detail:"Let "+colours.slice(0,3).map(c=>c.name).join(", ")+" make the first impression."});
   if(language.photography_imagery_direction?.trim())coreOptions.push({id:"imagery",title:"Imagery",detail:language.photography_imagery_direction});
@@ -84,13 +84,20 @@ export function approvedProject(state:IdentityState, sessionId:string) {
   })};
 }
 export type Project=ReturnType<typeof approvedProject>;
-export function coreForRun(p:Project,lead?:CoreLead){
+export function coreForRun(p:Project,lead?:CoreLead,design?:CoreDesign){
+  if(design){
+    if(lead||!design.idea?.trim()||design.idea.length>240||!Array.isArray(design.elements)||
+       !design.elements.length||design.elements.length>3||new Set(design.elements).size!==design.elements.length||
+       design.elements.some(id=>!p.coreOptions?.some(o=>o.id===id)))throw Error("invalid_core_design");
+    return design.idea;
+  }
+  // Preserve outstanding approvals and exports that predate automatic direction.
   if(!lead)return p.core;
   const selected=p.coreOptions?.find(o=>o.id===lead);
   if(!selected)throw Error("unknown_core_lead");
   return selected.title+" · "+selected.detail;
 }
-export type RunData={coreLead?:CoreLead;reviewedStory?:string;notes?:Record<string,string>;logo?:Asset;mark?:Asset;state?:StudioState;openingArt?:Asset;boardResearch?:Asset;edition?:CaseDirection;
+export type RunData={developedCore?:CoreDesign;coreLead?:CoreLead;reviewedStory?:string;notes?:Record<string,string>;logo?:Asset;mark?:Asset;state?:StudioState;openingArt?:Asset;boardResearch?:Asset;edition?:CaseDirection;
   media?:Asset[];files?:{guide:Asset;kit:Asset;pages:Asset[];spreads?:MobileSpread[]}};
 export type Run={remaining_calls?:number;repairOnly?:boolean;campaign_id?:string;
   campaigns?:Screen["campaigns"];pendingReceipt?:boolean;revision:number; stopped:boolean; expired:boolean; worker_id:string|null;
@@ -98,10 +105,10 @@ export type Run={remaining_calls?:number;repairOnly?:boolean;campaign_id?:string
 export function projectScreen(p:Project,r:Run):Screen {
   const {state,logo,files}=r.payload;
   const {name,colours,fonts,lock}=p;
-  const core=coreForRun(p,r.payload.coreLead);
+  const core=coreForRun(p,r.payload.coreLead,r.payload.developedCore);
   const screen:Screen={version:lock.identityDigest,revision:r.revision,
     stage:r.stopped||r.expired?"paused":state?.stage??(r.worker_id?"research":"ready"),
-    name,core,colours,fonts,coreLead:r.payload.coreLead,...(!state?{coreOptions:p.coreOptions}:{}),...(p.namingCulture?{namingCulture:p.namingCulture}:{}),proof:r.proof_digest??undefined,logo:logo?.digest,
+    name,core,colours,fonts,...(r.payload.developedCore?{coreElements:r.payload.developedCore.elements}:{}),...(p.namingCulture?{namingCulture:p.namingCulture}:{}),proof:r.proof_digest??undefined,logo:logo?.digest,
     boards:state?.boards.map(b=>({id:b.id,title:b.title,copy:b.story,image:b.asset.digest,...(b.opening?{opening:b.opening}:{}),...(b===state.boards[0]&&r.payload.openingArt?{openingImage:r.payload.openingArt.digest}:{}),...(b.feeling?{feeling:b.feeling}:{})}))??[],
     selected:state?.selectedBoardId,
     applications:state?.applications?.map(a=>({id:a.id,title:a.title,copy:a.purpose,image:a.asset.digest}))??[]};

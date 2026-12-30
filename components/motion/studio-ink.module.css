@@ -85,8 +85,9 @@
   --paper:#fffcf6;
   --pad:clamp(24px,5vw,92px);
   box-sizing:border-box;
-  position:relative;
+  position:sticky;
   flex:none;
+  width:100%;max-width:none;margin:0;
   box-shadow:none;
   top:0;
   z-index:2;
@@ -144,6 +145,12 @@
 @media(min-width:761px) and (max-height:760px) {
   .header{height:calc(60px + env(safe-area-inset-top,0px))}
   .inkStage{min-height:calc(100svh - 60px - env(safe-area-inset-top,0px))}
+}
+@media(min-width:931px) and (max-width:1180px){
+  .header:has(.trail button:nth-of-type(5)){grid-template-columns:auto minmax(0,1fr) auto;gap:14px}
+  .trail{justify-content:center;gap:7px}
+  .trail button{font-size:14px}
+  .trail i{width:12px}
 }
 @media(max-width:1040px){
   .trail button{font-size:14px}

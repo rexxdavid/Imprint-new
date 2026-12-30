@@ -76,49 +76,51 @@ const post=(event:unknown)=>readChoice({revision:run.revision,version:lock.ident
 const boards=["1","2","3"].map(id=>({id,lock,title:"Mood "+id,story:"Story "+id,feeling:"Warm "+id,
   opening:"A square for you",asset:{id,digest:id.repeat(64)},pixelDigest:id.repeat(64)}));
 
-test("The Studio contract accepts exactly one known core lead and refuses unavailable options",()=>{
-  for(const coreLead of [null,42,"","texture","colour,graphics",["type","graphics"],{id:"type"}]){
-    assert.equal(post({type:"start",coreLead}),null);
-  }
-  const restrained={...project,coreOptions:options.filter(o=>o.id!=="graphics")};
-  assert.throws(()=>apply({...context,project:restrained},{type:"start",coreLead:"graphics"}),{status:409});
-  assert.throws(()=>coreForRun(restrained,"graphics"),/unknown_core_lead/);
-  assert.throws(()=>projectScreen(restrained,{...run,payload:{coreLead:"graphics"}}),/unknown_core_lead/);
+test("The founder can start a study but cannot prescribe or override the Core design",()=>{
   assert.deepEqual(post({type:"start"})?.event,{type:"start"});
-  assert.throws(()=>apply(context,{type:"start"}),{status:409});
-  const legacy={...project,coreOptions:undefined};
-  assert.equal(apply({...context,project:legacy},{type:"start"}),run.payload);
-  assert.equal(coreForRun(legacy),legacy.core);
+  assert.equal(apply(context,{type:"start"}),run.payload);
+  assert.equal("coreOptions" in projectScreen(project,run),false);
+  for(const patch of [{coreLead:"graphics"},{coreLead:null},{elements:["colour","type"]},{idea:"Use a crown."}]){
+    const event={type:"start" as const,...patch};
+    assert.equal(post(event),null);
+    assert.throws(()=>apply(context,event),{status:409});
+  }
 });
 
-test("A saved lead survives reload and moodboard selection. A graphic set stays one choice",()=>{
-  assert.deepEqual(projectScreen(project,run).coreOptions,options);
-  for(const {id,title,detail} of options){
-    const choice=post({type:"start",coreLead:id,detail:"Unapproved detail"});
-    assert.ok(choice);
-    assert.deepEqual(choice.event,{type:"start",coreLead:id});
-    const payload=apply(context,choice.event);
-    assert.equal(payload.coreLead,id);
-    assert.equal(run.payload.coreLead,undefined);
-    assert.equal(payload.logo,run.payload.logo);
-    const saved={...run,payload:{...structuredClone(payload),state:openStudio(lock,boards)}};
+test("One developed idea can use one, two or three approved elements across tabs, selection and reload",()=>{
+  const state=openStudio(lock,boards);
+  for(const n of [1,2,3]){
+    const developedCore={elements:options.slice(0,n).map(o=>o.id),idea:"The orange wrapper echoes the first light of morning."};
+    const saved={...run,payload:structuredClone({developedCore,state})};
     const screen=projectScreen(project,saved);
-    assert.equal(screen.core,title+" · "+detail);
-    assert.equal(screen.coreLead,id);
-    assert.equal(screen.coreOptions,undefined);
+    assert.equal(screen.core,developedCore.idea);
+    assert.deepEqual(screen.coreElements,developedCore.elements);
     assert.equal(screen.boards[0].opening,"A square for you");
     assert.equal(screen.boards[1].feeling,"Warm 2");
-    assert.throws(()=>apply({...context,run:saved},{type:"start",coreLead:"type"}),{status:409});
-    const select=post({type:"select",boardId:"2",coreLead:id==="colour"?"graphics":"colour"});
-    assert.ok(select);
-    const planned=apply({...context,run:saved},select.event);
+    assert.throws(()=>apply({...context,run:saved},{type:"start"}),{status:409});
+    const choice=post({type:"select",boardId:"2",developedCore:{idea:"client override"}});
+    assert.ok(choice);
+    const planned=apply({...context,run:saved},choice.event);
     assert.equal(planned.state?.stage,"planning");
-    assert.equal(planned.coreLead,id);
+    assert.deepEqual(planned.developedCore,developedCore);
     const next=projectScreen(project,{...saved,payload:planned});
     assert.equal(next.selected,"2");
     assert.equal(next.core,screen.core);
-    assert.equal(next.coreLead,id);
   }
+  const fake={elements:options.map(o=>o.id),idea:"Too many."};
+  assert.throws(()=>coreForRun(project,undefined,fake),/invalid_core_design/);
+  assert.throws(()=>coreForRun(project,undefined,{...fake,elements:["colour","colour"]}),/invalid_core_design/);
+  assert.equal(unsafeStudioEdition(project,{developedCore:{elements:["type"],idea:"name@example.org"}}),true);
+});
+
+test("Previously issued single-lead work keeps its original approval and cannot add unapproved graphics",()=>{
+  assert.equal(coreForRun(project),project.core);
+  for(const {id,title,detail} of options){
+    assert.equal(coreForRun(project,id),title+" · "+detail);
+  }
+  const restrained={...project,coreOptions:options.filter(o=>o.id!=="graphics")};
+  assert.throws(()=>coreForRun(restrained,"graphics"),/unknown_core_lead/);
+  assert.throws(()=>coreForRun(restrained,undefined,{elements:["graphics"],idea:"A crown."}),/invalid_core_design/);
 });
 
 test("Only a linked opening photograph is visible. Research files stay private",()=>{

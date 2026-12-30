@@ -225,7 +225,7 @@ export function StudioInkOpening({stage,brandName,approved,pending,onComplete}: 
   </div>;
 }
 
-type HeaderStep = "logos" | "mark" | "type" | "colour" | "review" | "core-elements";
+type HeaderStep = "logos" | "mark" | "type" | "colour" | "production" | "review" | "core-elements";
 type HeaderProps = {
   stage?: HeaderStep;
   back?: () => void;
@@ -238,12 +238,13 @@ type HeaderProps = {
   onMark?: () => void;
   onType?: () => void;
   onColour?: () => void;
+  onProduction?: () => void;
   onReview?: () => void;
 };
 
 export function StudioIdentityHeader({
   stage, back, disabled=false, destination, toLogos, onLogos, onType, onMark,
-  onColour, onReview, markLabel="Mark", includeMark=!!onMark,
+  onColour, onProduction, onReview, markLabel="Mark", includeMark=!!onMark,
 }: HeaderProps) {
   const [testId,label] = destination ? {
     production: ["review-back","Back to logo files"],
@@ -257,6 +258,7 @@ export function StudioIdentityHeader({
   // Keep optional live branches discoverable when they can actually be used.
   if (stage !== "core-elements") {
     if (includeMark || stage === "mark") steps.splice(1,0,["mark",markLabel,onMark]);
+    if (onProduction || stage === "production" || stage === "review") steps.push(["production","Proof",onProduction]);
     if (onReview || stage === "review") steps.push(["review","Review",onReview]);
   }
   const index = steps.findIndex(([step]) => stage === step);

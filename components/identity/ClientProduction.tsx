@@ -4,7 +4,8 @@ import {useEffect,useRef,useState} from "react";
 import {currentProduction,type CaseRecord,type Choice,type ProductionProof} from "../../src/lib/identity-engine/logo-case";
 import {prepareProduction,type ProductionPreview} from "./prepareProduction";
 import {NextArrow} from "./LogoIntroduction";
-import ui from "./identity-specimen.module.css";
+import {IdentitySpread, PreviewPicks} from "./IdentitySpread";
+import spread from "./identity-spread.module.css";
 import s from "./client-production.module.css";
 
 type Props={
@@ -68,7 +69,7 @@ function Production({record,choice,saving,failure,onSelect,onContinue,onReady}:P
   const ready=painted===frame&&!failed&&!saving&&!failure;
 
   useEffect(()=>{
-    heading.current?.focus({preventScroll:true});
+
     let active=true;
     prepareProduction(input.record,input.choice).then(result=>{
       if(!active)return;
@@ -77,6 +78,7 @@ function Production({record,choice,saving,failure,onSelect,onContinue,onReady}:P
     }).catch(()=>{if(active)setFailed(true);});
     return ()=>{active=false;};
   },[input]);
+  useEffect(()=>{heading.current?.focus({preventScroll:true});},[preview]);
   useEffect(()=>{onReady(applied&&ready);},[applied,ready,onReady]);
 
   useEffect(()=>{
@@ -95,84 +97,77 @@ function Production({record,choice,saving,failure,onSelect,onContinue,onReady}:P
     return ()=>{active=false;};
   },[preview,design,colour,frame]);
 
-  return <section className={ui.stage} data-testid="client-production">
-    <header className={s.heading}>
-      <h1 tabIndex={-1} ref={heading}>Logo production</h1>
-      <p>Compare the edges, spacing and fine details of {record.brief.name} with the original artwork.</p>
-    </header>
+  if(failed||!preview||!design||!colour)return <section className={s.wait} data-testid="client-production">
     {failed?<p role="alert" data-testid="production-unavailable">We couldn’t prepare this preview. Go back to your logo colours and check the saved artwork. Your original is unchanged.</p>:
-      !preview||!design||!colour?<p role="status">Preparing your artwork for comparison…</p>:
-      <div className={s.layout}>
-        <div className={s.gallery}>
-          {preview.designs.length>1&&<div className={s.tabs} role="group" aria-label="Artwork">
-            {preview.designs.map((d,i)=><button type="button" key={d.id} aria-pressed={item===i}
-              data-testid="production-design" onClick={()=>{if(item!==i){setPainted("");setItem(i);}}}>{d.title}</button>)}
-          </div>}
-          <div className={s.tools}>
-            <div className={s.tabs} role="group" aria-label="Compare artwork">
-              {views.map(v=><button key={v} type="button" aria-pressed={view===v} onClick={()=>setView(v)}>{v}</button>)}
-            </div>
-            <button className={s.clear} data-testid="production-transparent" type="button"
-              aria-pressed={transparent} onClick={()=>setTransparent(!transparent)}><i aria-hidden="true"/> Transparent</button>
-          </div>
-          <div ref={art} data-ready={painted===frame}>
-            <div key={"art"+frame} className={s.surface} data-compare={view==="Compare"} data-transparent={transparent}
-              style={{backgroundColor:colour.paper}}>
-              <figure hidden={view==="Vector"}>
-                <canvas width="960" height="960" role="img" aria-label={design.title+" original"}
-                  data-testid="production-original"/>
-                <figcaption>Original</figcaption>
-              </figure>
-              <figure hidden={view==="Original"}>
-                <canvas width="960" height="960" role="img" aria-label={design.title+" vector trace"}
-                  data-testid="production-vector" data-ink={colour.ink} data-score={design.score}/>
-                <figcaption>Vector trace</figcaption>
-              </figure>
-            </div>
-            <div className={s.swatches} role="group" aria-label="Preview colours">
-              {preview.colours.map((c,i)=><button key={i} type="button" aria-pressed={swatch===i}
-                data-testid="production-colour" onClick={()=>{if(swatch!==i){setPainted("");setSwatch(i);}}}>
-                <i aria-hidden="true" style={{backgroundColor:c.paper,color:c.ink}}/>{c.title}</button>)}
-            </div>
-            <div className={s.mini}>
-              <div><h2>Favicon</h2><p>{preview.iconFrom==="mark"?"Your separate mark":"Your logo"} at actual size</p></div>
-              <div key={"icons"+frame} className={s.sizes}>{sizes.map(size=><figure key={size}>
-                <div style={{backgroundColor:colour.paper}} data-transparent={transparent}>
-                  <canvas width={size} height={size} role="img" aria-label={size+" pixel favicon"}
-                    data-testid="production-favicon"/>
-                </div>
-                <figcaption>{size} px</figcaption>
-              </figure>)}</div>
-            </div>
-            {preview.smallWarning&&<p className={s.warning}>Fine details may disappear at small sizes. Check that you can still recognise the shape at 16 px.</p>}
-          </div>
-        </div>
-        <div className={s.summary}>
-          <h2>Planned files <span>{preview.fileCount}</span></h2>
-          <dl>
-            <div><dt>Scalable artwork</dt><dd>SVG, PDF and EPS</dd></div>
-            <div><dt>Transparent PNG and WebP</dt><dd>512, 1024, 2048 and 4096 px</dd></div>
-            <div><dt>Favicons and app icons</dt><dd>PNG at 16, 32, 48, 180, 192 and 512 px, plus ICO</dd></div>
-          </dl>
-          <div className={s.lock} data-testid="production-locked">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-              <rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/>
-            </svg>
-            <div><strong>Preview only</strong><p>Individual downloads and the full ZIP stay locked until final delivery, after your case study and brand guidelines are complete.</p></div>
-          </div>
-          {applied?<p className={s.checked} role="status" data-testid="production-selected">Visual check saved in this browser.</p>:
-            <label className={s.check}>
-              <input data-testid="production-check" type="checkbox" checked={checked} disabled={!ready}
-                onChange={e=>setChecked(e.target.checked)}/>
-              I’ve compared the artwork and checked the favicon at small sizes.
-            </label>}
-          {failure&&<p role="alert">{failure}</p>}
-          {applied?<button type="button" className={ui.next} data-testid="continue-review" disabled={!ready}
-            onClick={onContinue}>Review your identity <NextArrow/></button>:
-            <button type="button" className={ui.next} disabled={!ready||!checked} data-testid="apply-production"
-              onClick={()=>onSelect(preview.proof)}>{saving?"Saving…":"Save visual check"} <NextArrow/></button>}
-          <p className={s.note}>Your final identity approval is a separate step.</p>
-        </div>
-      </div>}
+      <p role="status">Preparing your artwork for comparison…</p>}
   </section>;
+
+  return <IdentitySpread testId="client-production" actions={<>
+    <button className={s.clear} data-testid="production-transparent" type="button"
+      aria-pressed={transparent} onClick={()=>setTransparent(!transparent)}><i aria-hidden="true"/> Transparent</button>
+    {applied?<button type="button" data-testid="continue-review" disabled={!ready}
+      onClick={onContinue}>Review your identity <NextArrow/></button>:
+      <button type="button" disabled={!ready||!checked} data-testid="apply-production"
+        onClick={()=>onSelect(preview.proof)}>{saving?"Saving…":"Save visual check"} <NextArrow/></button>}
+  </>}>
+    <div className={spread.left} ref={art} data-ready={painted===frame}>
+      {preview.designs.length>1&&<div className={s.tabs} role="group" aria-label="Artwork">
+        {preview.designs.map((d,i)=><button type="button" key={d.id} aria-pressed={item===i}
+          data-testid="production-design" onClick={()=>{if(item!==i){setPainted("");setItem(i);}}}>{d.title}</button>)}
+      </div>}
+      <div key={"art"+frame} className={s.surface} data-compare={view==="Compare"} data-transparent={transparent}
+        style={{backgroundColor:colour.paper}}>
+        <figure hidden={view==="Vector"}>
+          <canvas width="960" height="960" role="img" aria-label={design.title+" original"}
+            data-testid="production-original"/>
+          <figcaption>Original</figcaption>
+        </figure>
+        <figure hidden={view==="Original"}>
+          <canvas width="960" height="960" role="img" aria-label={design.title+" vector trace"}
+            data-testid="production-vector" data-ink={colour.ink} data-score={design.score}/>
+          <figcaption>Vector trace</figcaption>
+        </figure>
+      </div>
+      <PreviewPicks label="Compare artwork" options={views.map(v=>[v,v] as const)} active={view} set={setView}/>
+      <div className={s.mini}>
+        <div><h2>At smaller sizes</h2><p>{preview.iconFrom==="mark"?"Your separate mark":"Your logo"} at actual size</p></div>
+        <div key={"icons"+frame} className={s.sizes}>{sizes.map(size=><figure key={size}>
+          <div style={{backgroundColor:colour.paper}} data-transparent={transparent}>
+            <canvas width={size} height={size} role="img" aria-label={size+" pixel favicon"}
+              data-testid="production-favicon"/>
+          </div>
+          <figcaption>{size} px</figcaption>
+        </figure>)}</div>
+      </div>
+    </div>
+    <div className={spread.right}>
+      <div className={spread.kicker}><bdi>{record.brief.name}</bdi> · Logo proof</div>
+      <h1 tabIndex={-1} ref={heading} className={s.title}>Check the details.</h1>
+      <p>Compare the edges and spacing with your original. Can you still recognise the logo at its smallest size?</p>
+      <div className={s.swatches} role="group" aria-label="Preview colours">
+        {preview.colours.map((c,i)=><button key={i} type="button" aria-pressed={swatch===i}
+          data-testid="production-colour" onClick={()=>{if(swatch!==i){setPainted("");setSwatch(i);}}}>
+          <i aria-hidden="true" style={{backgroundColor:c.paper,color:c.ink}}/>{c.title}</button>)}
+      </div>
+      {preview.smallWarning&&<div className={s.warning}>Fine details may disappear at 16 px. Check the smallest version before you continue.</div>}
+      {applied?<p role="status" data-testid="production-selected">Visual check saved in this browser.</p>:
+        <label className={s.check}>
+          <input data-testid="production-check" type="checkbox" checked={checked} disabled={!ready}
+            onChange={e=>setChecked(e.target.checked)}/>
+          I’ve compared the artwork and checked the favicon at small sizes.
+        </label>}
+      {failure&&<p role="alert">{failure}</p>}
+      <details className={s.files}>
+        <summary>Planned files <span>{preview.fileCount}</span></summary>
+        <dl>
+          <div><dt>Scalable artwork</dt><dd>SVG, PDF and EPS</dd></div>
+          <div><dt>Transparent PNG and WebP</dt><dd>512, 1024, 2048 and 4096 px</dd></div>
+          <div><dt>Favicons and app icons</dt><dd>PNG at 16, 32, 48, 180, 192 and 512 px, plus ICO</dd></div>
+        </dl>
+      </details>
+      <div className={spread.note} data-testid="production-locked">
+        Preview only. Your files unlock at final delivery, after your case study and brand guidelines are complete.
+      </div>
+    </div>
+  </IdentitySpread>;
 }
