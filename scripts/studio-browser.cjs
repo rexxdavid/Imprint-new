@@ -3,6 +3,7 @@
 // login, or saved browser profile is involved.
 const assert = require("node:assert/strict");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const trials = require("./journey-traces.cjs");
 const origin = "http://127.0.0.1:3000";
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><path fill="#25372F" d="M110 310V90h215l110 110-110 110z"/></svg>';
 const fonts = [{family:"Newsreader",role:"display"},{family:"Instrument Sans",role:"body"}];
@@ -23,7 +24,7 @@ const pictures = (prefix,titles) => titles.map((title,i)=>({
 }));
 const boards = pictures("board",["Play at home","One small journey","All aboard"]);
 const applications = pictures("design",["Delivery box","Return label","Play card"]);
-const story = "One family packs the train away. Another opens the box for the first time.";
+const story = "One family packs the train away. Another opens the box for the first time. Each child has a turn to play, then the train goes home in the same little pouch.\n\nAfter a week, the borrowing card is ready for the next family. The return label tells them where to leave the box and when the train is due back.";
 const note = "Make the return instructions larger.";
 const expected = [
   {type:"start"},{type:"select",boardId:boards[1].id},
@@ -32,14 +33,17 @@ const expected = [
 ];
 
 async function exercise(browser,width,height,reducedMotion){
+  const name=width===1366?"Àgbáyé Àwọn Ọmọdé àti Ìdílé · Roomlet":"Roomlet";
+  const boardsHere=boards.map((b,i)=>width===1366&&i===2?{...b,title:"Àwọn ìtàn ìrìnàjò kékeré láti ilé kan sí òmíràn"}:b);
   const mobile=width<=760;
   const context=await browser.newContext({viewport:{width,height},hasTouch:mobile,isMobile:mobile,
     reducedMotion,serviceWorkers:"block"});
   const page=await context.newPage();
   page.setDefaultTimeout(15000);
   const errors=[],posts=[];
+  await trials.record(page);
   page.on("pageerror",e=>errors.push(e.message));
-  const screen={name:"Roomlet",identityRevision:1,version:"f".repeat(64),revision:1,
+  const screen={name,identityRevision:1,version:"f".repeat(64),revision:1,
     stage:"ready",boards:[],applications:[],colours,fonts,core:"The train connects the three homes."};
   function advance(stage,fields={}){
     Object.assign(screen,{stage,revision:screen.revision+1},fields);
@@ -48,7 +52,7 @@ async function exercise(browser,width,height,reducedMotion){
   // the delivery on an approval POST, a motion timer or an unfinished check.
   function poll(){
     switch(screen.stage){
-      case "research":return advance("boards",{boards,logo:"logo"});
+      case "research":return advance("boards",{boards:boardsHere,logo:"logo"});
       case "planning":return advance("applications");
       case "applications":return advance("review",{applications});
       case "changes":return advance("review",{applications:applications.map((a,i)=>
@@ -71,7 +75,7 @@ async function exercise(browser,width,height,reducedMotion){
       if(get&&(path==="/logo"||path.startsWith("/_next/static/")))return route.continue();
       if(get&&(path==="/favicon.ico"||path==="/icon.svg"))return route.fulfill({status:204});
       if(get&&path==="/api/identity/logo/client")return route.fulfill({status:409,json:{error:"existing_identity"}});
-      if(get&&path==="/api/identity/workspace")return route.fulfill({json:identity});
+      if(get&&path==="/api/identity/workspace")return route.fulfill({json:{...identity,brand:{...identity.brand,approved_name:name}}});
       assert.equal(path,"/api/studio","Unexpected route");
       if(get&&url.searchParams.has("asset")){
         const key=url.searchParams.get("asset");
@@ -133,7 +137,7 @@ async function exercise(browser,width,height,reducedMotion){
     const res=await page.goto(origin+"/logo");
     assert.equal(res.status(),200,"Enable the Identity System in the local Next process");
     const entry=page.getByTestId("open-studio");
-    await page.getByTestId("saved-identity").getByRole("heading",{name:"Review Roomlet"}).waitFor();
+    await page.getByTestId("saved-identity").getByRole("heading",{name:"Review "+name}).waitFor();
     await entry.waitFor();
     assert.deepEqual(posts,[]);
     await entry.click();
@@ -146,7 +150,8 @@ async function exercise(browser,width,height,reducedMotion){
         await page.setViewportSize({width:w,height:960});
         await wait(".composition img");
         await fit("Tablet moodboard "+w);
-        assert.equal(await studio.locator(".explain h1").innerText(),boards[2].title);
+        assert.equal(await studio.locator(".explain h1").innerText(),boardsHere[2].title);
+        await trials.tablet(page,studio,w);
       }
       await page.setViewportSize({width,height});
     }
@@ -197,6 +202,7 @@ async function exercise(browser,width,height,reducedMotion){
     await click("Next");
     if(mobile)await studio.locator(".mobileView").getByText(story,{exact:true}).waitFor();
     await fit("Story spread");
+    if(width===320)await trials.storyCheck(page,studio,story,click,wait);
     await click("Next");
     await click("Your story",studio.locator("footer"));
     await wait(".narrative p");
@@ -217,13 +223,13 @@ async function exercise(browser,width,height,reducedMotion){
   }catch(e){
     console.error({width,height,stage:screen.stage,errors,posts});
     throw e;
-  }finally{await context.close();}
+  }finally{try{await trials.summary(page,width)}finally{await context.close();}}
 }
 
 (async()=>{
   const browser=await chromium.launch({channel:"chrome",headless:true});
   try{
-    await Promise.all([exercise(browser,1366,768,"no-preference"),exercise(browser,390,844,"no-preference"),
+    await Promise.all([trials.audioTrial(chromium,origin),exercise(browser,1366,768,"no-preference"),exercise(browser,390,844,"no-preference"),
       exercise(browser,320,640,"reduce")]);
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
