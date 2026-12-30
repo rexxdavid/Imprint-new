@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { ReviewSelection } from "../../src/lib/identity-engine/review-submission";
 import type { AdminInspectionView } from "../../src/lib/identity-engine/identity-view";
 import s from "./admin-identity.module.css";
 
@@ -21,6 +22,40 @@ async function adminPost(sessionId: string, action: "exception" | "track-c", bod
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Request failed.");
   return data as AdminInspectionView;
+}
+
+function SubmittedIdentity({sessionId}:{sessionId:string}){
+  const [draft,setDraft]=useState<ReviewSelection>();
+  const [issue,setIssue]=useState("");
+  const [attempt,setAttempt]=useState(0);
+  useEffect(()=>{
+    const ctl=new AbortController();
+    setDraft(undefined);setIssue("");
+    void fetch("/api/identity/admin/"+encodeURIComponent(sessionId)+"/submission",{
+      credentials:"same-origin",cache:"no-store",redirect:"error",signal:ctl.signal
+    }).then(async response=>{
+      if(!response.ok)throw Error(String(response.status));
+      const result=await response.json();
+      if(!ctl.signal.aborted)setDraft(result.draft);
+    }).catch(error=>{
+      if(!ctl.signal.aborted)setIssue(error.message==="409"?"The brief has changed since submission.":"Couldn’t open the client’s submission.");
+    });
+    return ()=>ctl.abort();
+  },[sessionId,attempt]);
+  if(issue)return <p role="status">{issue} <button onClick={()=>setAttempt(a=>a+1)}>Check again</button></p>;
+  if(!draft)return null;
+  return <div className={s.section} data-testid="admin-client-study">
+    <h3>{draft.name} · Client selection for review</h3>
+    <p className={s.note}>This draft is awaiting production review. The approved identity is unchanged.</p>
+    <div style={{display:"flex",gap:20,padding:24,justifyContent:"center",backgroundColor:draft.paper}}>
+      {[draft.logo,draft.mark].map((svg,i)=>svg&&<img key={i} alt={i?"Selected mark":"Selected logo"}
+        style={{height:145,maxWidth:i?"24%":"68%",objectFit:"contain"}} src={"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg)}/>)}
+    </div>
+    <p>Display · {draft.display} {draft.weight}　 Body · {draft.body} {draft.bodyWeight}</p>
+    <div style={{display:"flex",height:32}}>{draft.colours.map(c=><div key={c.role} style={{flex:c.proportion,backgroundColor:c.hex}}/>)}</div>
+    <p>{draft.colours.map(c=>c.name+" "+c.hex+" ("+c.proportion+"%)").join(" · ")}</p>
+    <button type="button" onClick={()=>setAttempt(a=>a+1)}>Check for changes</button>
+  </div>;
 }
 
 export default function AdminIdentityInspection({ sessionId }: { sessionId: string }) {
@@ -79,6 +114,7 @@ export default function AdminIdentityInspection({ sessionId }: { sessionId: stri
       {open ? "Hide identity inspection" : "View identity inspection →"}
     </button>
     {open && <>
+      <SubmittedIdentity key={sessionId} sessionId={sessionId}/>
       <div className={s.section} data-testid="admin-identity-gates">
         <h3>Supervisor Gates 1–4</h3>
         {view.gates.map((gate) => (

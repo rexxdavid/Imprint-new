@@ -12,6 +12,8 @@ import {NextArrow} from "./LogoIntroduction";
 import ClientTypography from "./ClientTypography";
 import ClientLogoColour from "./ClientLogoColour";
 import ClientProduction from "./ClientProduction";
+import SavedIdentity from "./SavedIdentity";
+import StudySubmission from "./StudySubmission";
 import ClientPalette from "./ClientPalette";
 import {IdentitySpecimen,ColourKey} from "./IdentitySpecimen";
 import SectionTransition from "./SectionTransition";
@@ -36,6 +38,7 @@ function Journey(props:Props){
   const {record,choice,change,saving,failure,project,back,onMark}=props;
   const [step,setStep]=useState<Step>("type");
   const [ready,setReady]=useState(false);
+  const [savedReview,setSavedReview]=useState(false);
   const [line,setLine]=useState(()=>{
     const {brief}=record;
     const sentence=brief.positioning.split(/\s+·\s+/).map(s=>s.trim()).find(s=>s.length<=44&&/[.!?。！？]$/.test(s));
@@ -109,11 +112,12 @@ function Journey(props:Props){
       void change({production:{...preview,checkedAt:new Date().toISOString()}},"Logo production preview checked",
         preview.comparisons.map(c=>c.id).join(", ")+" · "+treatment.ink+" · delivery locked");
     }} onContinue={()=>{if(canAdvance&&proof)go("to-review");}}/></>;
-  return <>{header}<StudyReview {...props} line={line} toType={()=>go("type")} toColour={()=>go("colour")} toLogoColour={()=>go("logo-colour")} toProduction={()=>go("production")}/></>;
+  if(savedReview)return <SavedIdentity token={props.studioToken??""} fromStudy back={()=>setSavedReview(false)}/>;
+  return <>{header}<StudyReview {...props} openSaved={()=>setSavedReview(true)} line={line} toType={()=>go("type")} toColour={()=>go("colour")} toLogoColour={()=>go("logo-colour")} toProduction={()=>go("production")}/></>;
 }
 
-function StudyReview({studioToken,record,choice,saving,failure,change,line,back,onMark,toType,toColour,toLogoColour,toProduction}:Props & {
-  line:string;toType:()=>void;toColour:()=>void;toLogoColour:()=>void;toProduction:()=>void;
+function StudyReview({studioToken,project,openSaved,record,choice,saving,failure,change,line,back,onMark,toType,toColour,toLogoColour,toProduction}:Props & {
+  openSaved:()=>void;line:string;toType:()=>void;toColour:()=>void;toLogoColour:()=>void;toProduction:()=>void;
 }){
   const {brief,typography:type,palette,review,core}=record;
   const h=useRef<HTMLHeadingElement>(null);
@@ -159,11 +163,13 @@ function StudyReview({studioToken,record,choice,saving,failure,change,line,back,
             </div>
           </div>:null)}
         </div>
-        <p className={s.note}>{!failure&&!saving&&"Your study stays in this browser. "}Final files unlock after your case study and brand guidelines.</p>
+        {!confirmed&&<p className={s.note}>Confirming saves this choice in your browser. You can then send it for review.</p>}
         {confirmed&&!saving&&!failure&&record.clientStudy&&
           <StudioEntry key={proof.digest} proof={proof.digest} name={brief.name} token={studioToken} className={ui.next}
             surface={mark ? undefined : surfaceKey({master:proof.masterDigest,display:type.display,body:type.body,colours:palette.roles})}
-            pending="Your choices are saved here. Core elements will open when the matching identity is approved and ready."/>}
+            pending="Your selection is saved in this browser."
+            unavailable={refresh=><StudySubmission token={studioToken??""} sourceRevision={project.sourceRevision}
+              record={record} choice={choice} proof={proof.digest} openSaved={openSaved} refresh={refresh}/>}/>}
         {!confirmed&&<button type="button" className={ui.next} data-testid="confirm-study" disabled={saving||!!failure}
           onClick={()=>void change({review:{productionDigest:proof.digest,logo:choice,typeAt:type.at,paletteAt:palette.at,logoColourAt:treatment.at,at:new Date().toISOString()}},
             "Identity direction confirmed",title+" · "+type.display+" + "+type.body+" · "+palette.title+" · "+treatment.title)}>

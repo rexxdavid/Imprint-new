@@ -1,5 +1,6 @@
 import {randomUUID} from "node:crypto";
 import type {AvaMemory} from "./ava-supervisor";
+import {canConfirmExistingName} from "./naming-access";
 import {closingMemory} from "./ava-closing-review";
 import {refinedBrief} from "./ava-refinement";
 import {FIELD_LABELS} from "./questions";
@@ -9,7 +10,18 @@ import type {NamingAction,NamingBrief,NamingChoice,NamingScope,NamingCost,Naming
 export type Work={run:string;brief:NamingBrief;step:number;epoch:number;interview:number;at:number;
   choices:Choices;receipt:Approval;lease:{until:number};grant:"naming-openrouter-exa-rdap-v1"};
 export type NamingState={revision:number;rounds:Partial<Record<NamingMode,NamingRound>>;finalist:NamingChoice|null;
+  keptName?:{name:string;approval:true;interview:number;epoch:number};
   pending?:Work;previous:NamingRound[];costs:NamingCost[];issue?:string};
+export function confirmedExistingName(s:Pick<NamingState,"keptName"|"rounds"|"finalist"|"pending">,m:AvaMemory,epoch:number,interview:number) {
+  const kept=s.keptName;
+  if(kept?.approval!==true||kept.epoch!==epoch||kept.interview!==interview||s.pending||s.finalist||
+     s.rounds.open||s.rounds.cultural||!canConfirmExistingName(m))return;
+  const name=kept.name;
+  if(typeof name!=="string"||name.length>48||name!==name.normalize("NFC").trim()||
+     !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ’'.&-]*$/u.test(name)||!/\p{L}/u.test(name)||name.includes("  ")||
+     m.spellings?.some(row=>row.kind==="brand"&&row.value&&row.value!==name))return;
+  return name;
+}
 export const fresh=():NamingState=>({revision:0,rounds:{},finalist:null,previous:[],costs:[]});
 // Crash recovery still uses a 15-minute lease. Active workers roll that lease
 // forward so Firecrawl rate-limit waits can run past the original window.

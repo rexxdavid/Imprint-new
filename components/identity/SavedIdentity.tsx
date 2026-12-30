@@ -29,7 +29,7 @@ async function readView(token:string,signal:AbortSignal,decision?:{kind:Decision
 
 // An existing or protected identity never enters the fresh logo generator.
 // Read the registered artwork again after returning from another device.
-export default function SavedIdentity({token,back}:{token:string;back?:()=>void}){
+export default function SavedIdentity({token,back,fromStudy}:{token:string;back?:()=>void;fromStudy?:boolean}){
   const [view,setView]=useState<View>(),[panel,setPanel]=useState<Panel>("review");
   const [busy,setBusy]=useState(false),[failure,setFailure]=useState(false),[attempt,setAttempt]=useState(0);
   const request=useRef<AbortController|null>(null);
@@ -65,7 +65,7 @@ export default function SavedIdentity({token,back}:{token:string;back?:()=>void}
   const canReview=!!(view&&name&&image&&!logo?.needs_review&&!busy&&!failure);
   const open=(target:Panel)=>()=>setPanel(target);
   const again=<button type="button" className={s.minor} onClick={reload}>Check saved identity</button>;
-  return <div className={s.page} data-testid="client-logo">
+  return <div className={s.page} data-testid={fromStudy?undefined:"client-logo"}>
     <LogoHeader back={back} disabled={busy} stage={panel} onLogos={image?open("logos"):undefined}
       onType={fonts.length?open("type"):undefined} onColour={colours.length?open("colour"):undefined} onReview={open("review")}/>
     {!view?<div className={s.loading} role="status">{failure?<div>We couldn’t load your identity. {again}</div>:"Opening your identity…"}</div>:
@@ -84,7 +84,8 @@ export default function SavedIdentity({token,back}:{token:string;back?:()=>void}
         <div className={ui.controls}>
           <h1 tabIndex={-1} ref={heading}>{panel==="review"&&name?"Review "+name:labels[panel]}</h1>
           {panel==="review"?<>
-            <p className={ui.description}>{locked?"Your approved logo, type and colours stay together as you move into Core elements.":
+            <p className={ui.description}>{fromStudy&&!image?"There’s no registered artwork to review yet. Your study is still saved in this browser.":
+              fromStudy?"This is the version saved to your project. Check it against the study you chose on this device.":locked?"Your approved logo, type and colours stay together as you move into Core elements.":
               "Your original artwork stays in place. Open each part to review what’s been saved."}</p>
             <div className={ui.choices}>
               {([["logos","Logo",image?(logo?.concept_name||name||"Saved logo"):"Awaiting artwork",!!image],
@@ -93,6 +94,7 @@ export default function SavedIdentity({token,back}:{token:string;back?:()=>void}
                 .map(([target,label,detail,ready])=><button type="button" key={target} className={ui.choice} disabled={!ready||busy} onClick={open(target)}>
                   <span><small>{label}</small>{detail}</span>{ready&&<NextArrow/>}</button>)}
             </div>
+            {fromStudy&&back&&<button className={s.minor} type="button" disabled={busy} onClick={back}>Back to my study</button>}
             {failure?<div role="alert">We couldn’t verify that change. Check the saved version before trying again.{again}</div>:
               locked&&canReview&&name?<StudioEntry key={view.revision} token={token} identityRevision={view.revision} name={name} className={ui.next}
                 pending="Your identity is approved. Your moodboards aren’t available yet."/>:

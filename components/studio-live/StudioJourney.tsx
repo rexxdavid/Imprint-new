@@ -28,8 +28,8 @@ async function asset(key:string,token?:string,signal?:AbortSignal){
   if(!response.ok)throw Error("missing_asset");
   return URL.createObjectURL(await response.blob());
 }
-type LinkProps=Entry & {token?:string;className?:string;pending?:string};
-export function StudioEntry({token,name,proof,surface,identityRevision,className,pending}:LinkProps){
+type LinkProps=Entry & {token?:string;className?:string;pending?:string;unavailable?:(refresh:()=>void)=>ReactNode};
+export function StudioEntry({token,name,proof,surface,identityRevision,className,pending,unavailable}:LinkProps){
   const [attempt,setAttempt]=useState(0),[loaded,setLoaded]=useState(false);
   const expected={name,proof,surface,identityRevision};
   const [available,setAvailable]=useState<ApprovedScreen>();
@@ -43,9 +43,13 @@ export function StudioEntry({token,name,proof,surface,identityRevision,className
     }).catch(()=>{/* Keep the review available. */}).finally(()=>{if(!ctl.signal.aborted)setLoaded(true);});
     return ()=>{ctl.abort();request.current?.abort();request.current=null;};
   },[token,name,proof,surface,identityRevision,attempt]);
-  if(!available||!matchesEntry(available,expected))return pending?<div role="status" className="studio-availability">
+  if(!available||!matchesEntry(available,expected)){
+    const refresh=()=>setAttempt(a=>a+1);
+    if(loaded&&unavailable)return <>{unavailable(refresh)}</>;
+    return pending?<div role="status" className="studio-availability">
     <p>{loaded?pending:"Checking your saved identity…"}</p>
-    {loaded&&<button type="button" onClick={()=>setAttempt(a=>a+1)}>Check again</button>}</div>:null;
+    {loaded&&<button type="button" onClick={refresh}>Check again</button>}</div>:null;
+  }
   async function resume(){
     if(!available||request.current)return;
     const ctl=request.current=new AbortController();

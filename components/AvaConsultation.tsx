@@ -10,7 +10,7 @@ import ClientLogo from "./identity/ClientLogo";
 import {LogoAccess} from "./identity/LogoAccess";
 import NamingStudio from "./naming/NamingStudio";
 import { sampleText, withoutExample } from "../src/lib/ava-examples";
-import { namingEntry } from "../src/lib/naming-access";
+import { canConfirmExistingName, namingEntry } from "../src/lib/naming-access";
 import { discoveryReach } from "../src/lib/ava-report";
 import { spellingHeader } from "../src/lib/ava-spelling";
 import { ImprintMark } from "./ImprintMark";
@@ -303,6 +303,52 @@ const spellingQuestions = {
   language: "Which language did you mean for the name?",
 };
 
+function ConfirmExistingName({token,session,open}:{token:string;session:Session;open:()=>void}) {
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [text,setText]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const name=text.normalize("NFC").trim();
+  const spelling=session.memory.spellings?.find(row=>row.kind==="brand"&&row.value)?.value;
+  async function confirm(){
+    if(!name||busy)return;
+    setBusy(true);setError("");
+    try{
+      const result=await fetch("/api/sessions/current/ava/naming",{method:"POST",credentials:"same-origin",redirect:"error",
+        headers:{authorization:"Bearer "+token,"content-type":"application/json"},
+        body:JSON.stringify({action:"keep",name,approval:true,revision:session.revision})});
+      const data=await result.json();
+      if(result.ok&&data.confirmed===true){dialog.current?.close();open();return}
+      setError(data.error==="invalid_name"||data.error==="name_unavailable"?
+        "Check the spelling. Enter just the brand name, without links or instructions.":
+        "We couldn’t verify this name. Refresh to check the latest saved details.");
+    }catch{setError("We couldn’t verify the change. Refresh to check your saved name.")}
+    finally{setBusy(false)}
+  }
+  return <>
+    <button id="ava-next-title" type="button" data-testid="ava-keep-name" onClick={()=>dialog.current?.showModal()}>Confirm my existing name →</button>
+    <dialog className={styles.confirmBrand} ref={dialog} aria-labelledby="confirm-brand-title"
+      onCancel={event=>{event.stopPropagation();if(busy)event.preventDefault()}}>
+      <form className={styles.contactForm} onSubmit={event=>{event.preventDefault();void confirm()}}>
+        <h3 id="confirm-brand-title">What name should appear on your logo?</h3>
+        <div className={styles.contactFields}>
+          <label>Brand name
+            <input data-testid="ava-brand-name" autoComplete="off" required maxLength={48} value={text} disabled={busy}
+              onChange={event=>{setText(event.target.value);setError("")}}/>
+          </label>
+        </div>
+        {spelling&&<small>Your saved spelling is <strong>{spelling}</strong>. Enter it exactly as shown.</small>}
+        <small>Confirming locks this spelling for your logo. You’ll review the design brief before any work starts.</small>
+        {error&&<small role="alert">{error}</small>}
+        <div>
+          <button type="submit" data-testid="ava-confirm-brand" disabled={busy||!name||!!spelling&&name!==spelling}>
+            {busy?"Saving…":"Confirm name and continue →"}
+          </button>
+          <button type="button" disabled={busy} onClick={()=>dialog.current?.close()}>Cancel</button>
+        </div>
+      </form>
+    </dialog>
+  </>;
+}
+
 function ClosingPage({ token, session, interrupted, unheard, save, waiting, extra, changeExtra, saveExtra, savingExtra, onOpenNaming, onOpenLogo }: {
   token: string; session: Session; interrupted: boolean; unheard: boolean; save: (values: string[]) => void; waiting: boolean;
   extra: ExtraDraft; changeExtra: (value:ExtraDraft)=>void; saveExtra:(answers:ExtraAnswer[])=>void; savingExtra:boolean;
@@ -425,7 +471,9 @@ function ClosingPage({ token, session, interrupted, unheard, save, waiting, extr
             <button type="button" className={styles.primary} data-testid="ava-request-naming" disabled={waiting||savingExtra}
               onClick={onOpenNaming}>Continue to naming →</button>
           </>}
-          <LogoAccess token={token} disabled={waiting||savingExtra} open={onOpenLogo} fallback={<>
+          <LogoAccess token={token} disabled={waiting||savingExtra} open={onOpenLogo}
+            missingName={canConfirmExistingName(session.memory)?<ConfirmExistingName token={token} session={session} open={onOpenLogo}/>:undefined}
+            fallback={<>
           <span className={styles.overline}>Coming soon</span>
           <h2 id="ava-next-title">Logo, typography and colour</h2>
           <p>Your brand direction is saved. You can revisit your answers in the transcript above.</p>

@@ -1,6 +1,15 @@
 import type { AvaMemory } from "./ava-supervisor";
 import { fixedName, namingDetailsOpen } from "./ava-examples";
 
+// An explicit existing-name confirmation is separate from permission to
+// research alternatives. Neither a transcript nor a spelling check is approval.
+export function canConfirmExistingName(memory:AvaMemory) {
+  const m=memory.materials;
+  return memory.done&&!!memory.turns.length&&namingEntry(memory)==="closed"&&
+    !memory.coverage.some(row=>row.field==="naming"&&row.status==="contradiction")&&
+    ![...(m?.assets??[]),...(m?.uploads??[])].some(a=>a.kind==="name"||(a.kind==="logo"&&a.disposition==="keep"));
+}
+
 export type NamingEntry = "requested" | "optional" | "closed";
 
 // A missing interview answer leaves the decision to the participant.

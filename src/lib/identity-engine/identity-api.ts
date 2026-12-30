@@ -2,6 +2,10 @@
 // Ava and Naming routes stay unchanged. Client and admin logo requests have
 // separate authentication and explicit grants, with a single spend ledger.
 
+import { bounded, Problem } from "../ava-api";
+import { LogoError, object } from "./logo-engine";
+import { loadClientLogoProject, loadLogoProject } from "./logo-project";
+import { maxSubmissionBytes, readReview, reviewStatus, writeReview } from "./review-submission";
 import { adminSessionValid, openAdminSession } from "../auth";
 import { sql, transaction } from "../db";
 import { assertSameOrigin, clientToken, json, readCookie, readJson, sha256 } from "../http";
@@ -96,6 +100,26 @@ export async function handleIdentityApi(
     }
     const live = liveSketchGenerationAuthorised(envOf(env));
     const key = path.join("/");
+    if (key === "submission" && (request.method === "GET" || request.method === "POST")) {
+      const token = clientToken(request);
+      if (!token) return json({error:"sign_in_required"},401);
+      let body: Record<string,unknown> | undefined;
+      if(request.method === "POST"){
+        if(request.headers.get("sec-fetch-site") !== "same-origin" ||
+          request.headers.get("content-type")?.split(";")[0].trim() !== "application/json")
+          return json({error:"same_origin_required"},403);
+        const bytes = await bounded(request,maxSubmissionBytes);
+        try {body = object(JSON.parse(bytes.toString("utf8")));}
+        catch {return json({error:"invalid_submission"},400);}
+      }
+      return await transaction(async()=>{
+        // Same owner, consent, name and artwork protection checks as the study.
+        const project=await loadClientLogoProject(token);
+        const db={sql,transaction};
+        const result=body?await writeReview(db,project,body):await reviewStatus(db,project.sessionId);
+        return json(result);
+      });
+    }
     if (key === "logo/client") return await handleClientLogo(request,env);
     if (key === "logo/test") return await handlePaidLogo(request,env);
     if (key === "logo") return await handleLogoRequest(request);
@@ -221,13 +245,24 @@ export async function handleIdentityApi(
       return json(buildCustomerWorkspaceView({ ...stored, cost_ledger: result.cost_ledger }, live));
     }
 
-    const adminMatch = key.match(/^admin\/([^/]+)(?:\/(exception|track-c|handoff))?$/);
+    const adminMatch = key.match(/^admin\/([^/]+)(?:\/(exception|track-c|handoff|submission))?$/);
     if (adminMatch) {
       const denied = await requireAdmin(request);
       if (denied) return denied;
       const sessionId = decodeURIComponent(adminMatch[1]);
       if (!(await sessionExists(sessionId))) return json({ error: "Not found." }, 404);
       const action = adminMatch[2];
+      if (action === "submission" && request.method === "GET") {
+        return await transaction(async()=>{
+          const data=await readReview({sql,transaction},sessionId);
+          if(data.draft){
+            // Hide a superseded brief and respect any consent withdrawal.
+            const current=await loadLogoProject(sessionId);
+            if(current.sourceRevision!==data.draft.sourceRevision)return json({error:"brief_changed"},409);
+          }
+          return json(data);
+        });
+      }
       const store = storeFor(sessionId);
       const state = await store.readState();
 
@@ -310,6 +345,7 @@ export async function handleIdentityApi(
 
     return disabled();
   } catch (error) {
+    if (error instanceof LogoError || error instanceof Problem) return json({error:error.code},error.status);
     if (error instanceof IdentityDisabledError) return disabled();
     if (error instanceof IdentityStoreError) return json({ error: error.code }, error.status);
     if (error instanceof RefinementError) return json({ error: error.code }, 409);

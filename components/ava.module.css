@@ -438,6 +438,11 @@
 .signoff button span { font-size: 22px; line-height: 1; }
 .signoff button:not(.primary) { border: none; padding-inline: 0; gap: 9px; min-height: 44px; text-decoration: underline; text-underline-offset: 4px; }
 .signoff button:not(.primary):hover:enabled { background: transparent; color: var(--muted); }
+.confirmBrand { width: min(440px, calc(100% - 32px)); margin: auto; color: var(--ink); background: #fffcf6; border: none; border-radius: 22px; padding: clamp(20px, 4vw, 32px); }
+.confirmBrand::backdrop { background: #20241d70; }
+.confirmBrand h3 { font: 400 32px/1.08 Newsreader, Georgia, serif; letter-spacing: -.03em; text-align: left; }
+.confirmBrand .contactFields { grid-template-columns: minmax(0, 1fr); }
+.confirmBrand form > div:last-child { display: flex; flex-wrap: wrap; gap: 8px; }
 .nextPhase { display: grid; gap: 14px; padding-block: clamp(24px, 4svh, 42px); border-top: 1px solid var(--line); }
 .nextPhase > button { justify-self: start; min-height: 52px; padding: 12px 23px; }
 .nextPhase > button:only-of-type { background: var(--accent); border-color: transparent; }

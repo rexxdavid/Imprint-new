@@ -5,7 +5,7 @@ import { readState } from "../ava-store";
 import type { AvaMemory } from "../ava-supervisor";
 import { sql, transaction } from "../db";
 import { sha256 } from "../http";
-import { namingInputs, type NamingState } from "../naming-state";
+import { confirmedExistingName, namingInputs, type NamingState } from "../naming-state";
 import { digestOf } from "./digest";
 import { FONT_CATALOGUE } from "./font-catalogue";
 import type { LogoProject, LogoStyleEvidence } from "./logo-contract";
@@ -22,7 +22,7 @@ type Owner = Identity & {semantic_consent:boolean;semantic_consent_revision:numb
 type Records = {
   owner:Owner;
   interview:Interview;
-  naming:Pick<NamingState,"rounds"|"finalist"|"pending">|null;
+  naming:Pick<NamingState,"rounds"|"finalist"|"pending"|"keptName">|null;
   identity:IdentityState;
   logoApproved:boolean;
   direction?:string;
@@ -142,7 +142,8 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     "This project has a protected logo or identity. Use its review process.","existing_identity",409);
 
   const chosen = naming?.finalist;
-  const kept = intake.some(a=>a.kind === "name" && a.disposition === "keep");
+  const confirmed = naming ? confirmedExistingName(naming,memory,owner.semantic_consent_revision,interview.revision) : undefined;
+  const kept = !!confirmed || intake.some(a=>a.kind === "name" && a.disposition === "keep");
   // Do not infer a name from a prior admin entry or an interview sentence.
   const needsName = "Choose a finalist in Naming or confirm an existing name in the interview.";
   ensure(chosen ? !kept : kept,needsName,"name_required",409);
@@ -152,9 +153,9 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   const current = stale.some(s=>/name|naming|dna|discovery|research|context/i.test(s.stage)) ? null :
     identity.gate1 && (identity.gate1.technical.status !== "pass" || identity.gate1.supervisor.decision !== "pass")
     ? {...identity,research:undefined} : identity;
-  const resolved=resolveLogoSource(sessionId,{memory:evidence,naming,identity:current});
+  const resolved=resolveLogoSource(sessionId,{memory:evidence,naming,identity:current},confirmed);
   const {source,selected,brief:round,ctx,intelligence,discovery,research}=resolved;
-  ensure(source.lockedName && source.name === safe(source.name) && source.name.length <= 48 &&
+  ensure(source.lockedName && (!confirmed || source.name===confirmed) && source.name === safe(source.name) && source.name.length <= 48 &&
     (!chosen || (selected && round?.run && round.evidence?.length)),needsName,"name_required",409);
   ensure(!round || round.evidence.every(line=>inputs.evidence.includes(line)),
     "The interview changed. Review the selected brief in Naming first.","stale_naming",409);

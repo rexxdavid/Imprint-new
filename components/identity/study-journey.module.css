@@ -5,3 +5,8 @@
 .nextStage p:last-child{font-size:16px}
 
 .motionFrame{height:calc(100dvh - var(--imprint-nav-height,68px));container-type:size;overflow:auto}
+
+.submission{font-size:15px;line-height:1.4;max-width:48ch}
+.submission p+p{margin-top:10px}
+.reviewLinks{display:flex;flex-wrap:wrap;gap:0 20px;margin-top:7px}
+.reviewLinks button{min-height:42px;padding:6px 0;border:0;background:none;color:var(--ink);font-size:14px;font-weight:570;text-decoration:underline;text-underline-offset:4px}

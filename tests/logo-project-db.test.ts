@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { loginAdmin, signAdminSession } from "../src/lib/auth";
+import { proofSvg } from "../src/lib/identity-engine/production-formats";
 import { randomUUID } from "node:crypto";
 import { handleIdentityApi } from "../src/lib/identity-engine/identity-api";
 import { handleClientLogo } from "../src/lib/identity-engine/logo-test-api";
@@ -185,6 +187,48 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.match(otherArchive.key,/^[0-9a-f]{64}$/);
   assert.notEqual(archive.key,otherArchive.key);
   assert.notEqual(archive.archiveScope,otherArchive.archiveScope);
+  // A client can send one selected, private draft without approving it or
+  // opening any paid jobs. The customer endpoint returns only a receipt.
+  const submit=(data?:unknown,token=session.token,site="same-origin")=>
+    handleIdentityApi(request(token,data,"",site),["submission"],env);
+  const viewSubmitted=(cookie="")=>
+    handleIdentityApi(request("",undefined,"","same-origin",cookie),["admin",id,"submission"],env);
+  const admin=await loginAdmin(markers.IMPRINT_ADMIN_KEY!);
+  assert.ok(admin.ok);
+  const adminCookie="imprint_admin="+signAdminSession(admin.token);
+  const triangle="M2 2L17 2L9 16Z";
+  const draft={
+    revision:0,sourceRevision:updated.sourceRevision,proof:"a".repeat(64),
+    logo:proofSvg({width:20,height:20,paths:[triangle.repeat(4001)]},"#3B1713"),
+    mark:proofSvg({width:20,height:20,paths:[triangle]},"#3B1713"),
+    display:"Newsreader",weight:600,body:"DM Sans",paper:"#FFFFFF",
+    colours:[{role:"canvas",name:"Chalk",hex:"#FFFFFF",proportion:75},{role:"ink",name:"Brown",hex:"#3B1713",proportion:25}]
+  };
+  assert.deepEqual(await (await submit()).json(),{revision:0});
+  assert.equal((await submit(draft,"")).status,401);
+  assert.equal((await submit(draft,session.token,"cross-site")).status,403);
+  assert.equal((await submit({...draft,sourceRevision:initial.sourceRevision})).status,409);
+  assert.equal((await submit({...draft,logo:draft.logo.replace("<svg ",'<svg class="changed" ')})).status,400);
+  assert.equal((await submit({...draft,sessionId:otherId})).status,400);
+  assert.equal((await submit(draft,other.token)).status,409);
+  assert.equal((await viewSubmitted()).status,401);
+  assert.deepEqual(await (await submit(draft)).json(),{revision:1,proof:draft.proof});
+  assert.deepEqual(await (await submit(undefined,other.token)).json(),{revision:0});
+  assert.equal((await submit(draft)).status,409);
+  const inbox=await (await viewSubmitted(adminCookie)).json();
+  assert.equal(inbox.revision,1);
+  assert.equal(inbox.draft.logo,draft.logo);
+  assert.equal(inbox.draft.mark,draft.mark);
+  assert.equal(inbox.draft.name,updated.brief.name);
+  const edit={...draft,revision:1,logo:draft.mark,mark:undefined,proof:"b".repeat(64)};
+  assert.deepEqual(await (await submit(edit)).json(),{revision:2,proof:edit.proof});
+  assert.deepEqual(await (await submit()).json(),{revision:2,proof:edit.proof});
+  assert.equal((await (await viewSubmitted(adminCookie)).json()).draft.mark,undefined);
+  const parts=await sql("select evidence_key from discovery_assessment_groups where session_id=$1 and evidence_key like 'identity:v1:client-review:part:%'",[id]);
+  assert.equal(parts.length,1);
+  assert.equal((await store.readState()).revision,1);
+  assert.deepEqual(await loadLogoProject(id),updated);
+  assert.equal(network.mock.callCount(),0);
   const body={action:"research",visualConsent:true,confirmed:true,requestId:randomUUID(),brief:updated.brief,
     publicTopic:"coffee Ilorin",sourceRevision:updated.sourceRevision,designEvidence:view.project.designEvidence};
   assert.ok(body.designEvidence.length);
@@ -434,6 +478,9 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     ...api,imageCheck:async()=>{await setSemanticConsent(session.token,false,"ava");return "";},
   });
   assert.equal((await revoked.json()).error,"consent_required");
+  assert.equal((await submit()).status,403);
+  assert.equal((await submit({...edit,revision:2})).status,403);
+  assert.equal((await viewSubmitted(adminCookie)).status,403);
   await assert.rejects(loadLogoProject(id),rejected("consent_required"));
   assert.equal((await call(undefined,unlock)).status,403);
   assert.equal((await call(refine)).status,403);
