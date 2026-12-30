@@ -577,7 +577,10 @@ export interface IdentityState {
   colour?: ColourArchitectureContract;
   calibration_refs?: VersionRef[];
   handoff?: StudioHandoffContract;
-  production_handoff?: import("./studio-handoff").StudioHandoffV1;
+  production_handoff?: Pick<import("./studio-handoff").StudioHandoffV1,
+    "contract_version"|"session_id"|"generated_at"|"identity_system"|"approvals"> & {
+      logo_variants?: Pick<import("./studio-handoff").StudioHandoffLogoVariant,"kind"|"asset_id"|"version"|"sha256">[];
+    };
   assets: IdentityAssetRecord[];
   influence_traces: NameInfluenceTrace[];
   cost_ledger: IdentityCostLedger;

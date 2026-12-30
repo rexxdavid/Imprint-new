@@ -1,14 +1,10 @@
 // Persist Phase 6 approval, refinement and admin-exception writes in
 // identity:v1 JSONB. Snapshot versions increment. No new tables.
 
-import { IDENTITY_ROW_BUDGET, IdentityStoreError, snapshotKey, type createIdentityStore } from "./store";
+import { needsMetadataCompaction, snapshotKey, type createIdentityStore } from "./store";
 import type { ApprovalLedger, AssetRegistry, IdentityState, ReconstructionResult, RefinementLedger } from "./types";
 
 type Store = ReturnType<typeof createIdentityStore>;
-
-function bytes(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), "utf8");
-}
 
 async function nextSnapshotVersion(store: Store, kind: string): Promise<number> {
   const keys = await store.listIdentityKeys();
@@ -66,13 +62,11 @@ export async function persistPhase6Records(input: {
     stale_decisions: input.state.stale_decisions,
   };
 
-  if (bytes(next) > IDENTITY_ROW_BUDGET) {
+  if (needsMetadataCompaction(next)) {
     const compact: IdentityState = {
       ...next,
-      reconstruction: next.reconstruction ? { ...next.reconstruction, svg: next.reconstruction.svg.slice(0, 4000) } : undefined,
       colour: next.colour ? { ...next.colour, contrast_matrix: next.colour.contrast_matrix.slice(0, 8) } : undefined,
     };
-    if (bytes(compact) > IDENTITY_ROW_BUDGET) throw new IdentityStoreError("row_budget_exceeded", 413);
     return input.store.writeState(input.expectedRevision, compact);
   }
   return input.store.writeState(input.expectedRevision, next);

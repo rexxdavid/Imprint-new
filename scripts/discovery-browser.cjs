@@ -77,7 +77,7 @@ async function exercise(browser,width,height,reducedMotion){
     await page.getByPlaceholder("Your brand name").fill("Àmì");
     await click("Save name");await click("Review details");await fit("summary");
     await click("Edit Brand name");assert.equal(await page.getByPlaceholder("Your brand name").inputValue(),"Àmì");
-    await click("Cancel");await click("Meet Ava");
+    await click("Close");await click("Meet Ava");
     await page.getByTestId("ava-start").waitFor();await fit("welcome");
     assert.deepEqual(errors,[]);assert.deepEqual(posts,[]);
     await page.goto(origin+"/directions");

@@ -2,17 +2,13 @@
 // handoff manifest in identity:v1 JSONB. Full SVG bodies stay in the
 // reconstruction snapshot; the handoff row stores hashes and summaries.
 
-import { IDENTITY_ROW_BUDGET, IdentityStoreError, snapshotKey, type createIdentityStore } from "./store";
+import { needsMetadataCompaction, snapshotKey, type createIdentityStore } from "./store";
 import type { IdentityState } from "./types";
 import type { StudioHandoffV1 } from "./studio-handoff";
 import type { RenderProofSuite } from "./render-proofs";
 import type { ProductionSvgReport } from "./production-validator";
 
 type Store = ReturnType<typeof createIdentityStore>;
-
-function bytes(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), "utf8");
-}
 
 async function nextSnapshotVersion(store: Store, kind: string): Promise<number> {
   const keys = await store.listIdentityKeys();
@@ -66,17 +62,16 @@ export async function persistPhase7Records(input: {
         generated_at: input.handoff.generated_at,
         identity_system: input.handoff.identity_system,
         approvals: input.handoff.approvals,
-      } as IdentityState["production_handoff"]
+        logo_variants: input.handoff.logo_variants.map(({kind,asset_id,version,sha256})=>({kind,asset_id,version,sha256})),
+      }
       : input.state.production_handoff,
   };
 
-  if (bytes(next) > IDENTITY_ROW_BUDGET) {
+  if (needsMetadataCompaction(next)) {
     const compact: IdentityState = {
       ...next,
-      reconstruction: next.reconstruction ? { ...next.reconstruction, svg: next.reconstruction.svg.slice(0, 4000) } : undefined,
       colour: next.colour ? { ...next.colour, contrast_matrix: next.colour.contrast_matrix.slice(0, 8) } : undefined,
     };
-    if (bytes(compact) > IDENTITY_ROW_BUDGET) throw new IdentityStoreError("row_budget_exceeded", 413);
     return input.store.writeState(input.expectedRevision, compact);
   }
   return input.store.writeState(input.expectedRevision, next);

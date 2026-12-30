@@ -1,7 +1,7 @@
 // Persist Phase 4 typography, colour and Gate 3 records in versioned
 // identity:v1 JSONB. Full payloads live in insert-only snapshots.
 
-import { IDENTITY_ROW_BUDGET, IdentityStoreError, type createIdentityStore } from "./store";
+import { needsMetadataCompaction, type createIdentityStore } from "./store";
 import { buildStudioHandoff } from "./handoff";
 import type {
   ColourArchitectureContract,
@@ -12,10 +12,6 @@ import type {
 } from "./types";
 
 type Store = ReturnType<typeof createIdentityStore>;
-
-function bytes(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), "utf8");
-}
 
 export function mapPhase4StudioHandoff(input: {
   state: IdentityState;
@@ -87,7 +83,7 @@ export async function persistPhase4Records(input: {
     ],
   };
 
-  if (bytes(next) > IDENTITY_ROW_BUDGET) {
+  if (needsMetadataCompaction(next)) {
     const compact: IdentityState = {
       ...next,
       typography: next.typography
@@ -97,7 +93,6 @@ export async function persistPhase4Records(input: {
         ? { ...next.colour, contrast_matrix: next.colour.contrast_matrix.slice(0, 12) }
         : undefined,
     };
-    if (bytes(compact) > IDENTITY_ROW_BUDGET) throw new IdentityStoreError("row_budget_exceeded", 413);
     return input.store.writeState(input.expectedRevision, compact);
   }
   return input.store.writeState(input.expectedRevision, next);

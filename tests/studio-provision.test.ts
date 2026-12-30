@@ -7,7 +7,11 @@ import {buildSharedIdentityContext} from "../src/lib/identity-engine/context";
 import {versionRef} from "../src/lib/identity-engine/digest";
 import {sha256Svg} from "../src/lib/identity-engine/production-validator";
 import {promoteReconstruction,reconstructLogo} from "../src/lib/identity-engine/reconstruction";
-import {freshIdentityState,type IdentityDb} from "../src/lib/identity-engine/store";
+import {persistPhase3Records} from "../src/lib/identity-engine/phase3-persist";
+import {persistPhase7Records} from "../src/lib/identity-engine/phase7-persist";
+import {approvedProject} from "../src/lib/studio-live/project";
+import {buildStudioHandoffV1} from "../src/lib/identity-engine/studio-handoff";
+import {createIdentityStore,IDENTITY_ROW_BUDGET,freshIdentityState,type IdentityDb} from "../src/lib/identity-engine/store";
 import {GATE4_VERSION,type IdentityState} from "../src/lib/identity-engine/types";
 import {developTypographySystem} from "../src/lib/identity-engine/typography-engine";
 import {provisionStudio} from "../src/lib/studio-live/provision";
@@ -123,4 +127,61 @@ test("operator input cannot introduce private search terms, invalid expiry or an
     await assert.rejects(grant({...request,expiresAt}),/invalid_expiry/);
   }
   assert.equal(writes.length,0);
+});
+
+function identityRows(){
+  const rows=new Map<string,unknown>();
+  const store=createIdentityStore(sessionId,{
+    transaction:work=>work(),
+    async sql<T>(query:string,params:unknown[]=[]):Promise<T[]>{
+      assert.equal(params[0],sessionId);
+      const key=String(params[1]);
+      if(query.startsWith("select evidence_key"))return Array.from(rows.keys(),evidence_key=>({evidence_key} as T));
+      if(query.startsWith("select payload"))return rows.has(key)?[{payload:rows.get(key)} as T]:[];
+      assert.match(query,/insert into discovery_assessment_groups/);
+      if(query.includes("do nothing")&&rows.has(key))return [];
+      const json=String(params[3]);
+      assert.ok(Buffer.byteLength(json)<=IDENTITY_ROW_BUDGET);
+      rows.set(key,JSON.parse(json));
+      return [{evidence_key:key} as T];
+    }
+  });
+  return {store,rows};
+}
+
+test("a persisted production handoff reopens the exact approved project and rejects changed pins",async()=>{
+  const {store}=identityRows();
+  const state=approved();
+  const digest=approvedProject(state,sessionId).lock.identityDigest;
+  await persistPhase7Records({store,expectedRevision:0,state,handoff:buildStudioHandoffV1(state)});
+  const loaded=await store.readState();
+  assert.equal(approvedProject(loaded,sessionId).lock.identityDigest,digest);
+  const pin=loaded.production_handoff!.logo_variants!.find(x=>x.kind==="full_colour")!;
+  pin.version++;
+  assert.throws(()=>approvedProject(loaded,sessionId),/approval_changed/);
+  delete loaded.production_handoff!.logo_variants;
+  assert.throws(()=>approvedProject(loaded,sessionId),/approval_changed/);
+});
+
+test("a large master and its reconstruction round-trip exactly, with bounded rows and integrity checks",async()=>{
+  const {store,rows}=identityRows();
+  const state=approved();
+  const reconstruction={...state.reconstruction!,svg:state.reconstruction!.svg.replace("</svg>","Àmì".repeat(22000)+"</svg>")};
+  assert.ok(Buffer.byteLength(reconstruction.svg)>100000);
+  await persistPhase3Records({store,expectedRevision:0,state,reconstruction});
+  const loaded=await store.readState();
+  assert.equal(loaded.reconstruction!.svg,reconstruction.svg);
+  assert.equal((await store.getSnapshot<typeof reconstruction>("recon",1))!.svg,reconstruction.svg);
+  const count=rows.size;
+  await persistPhase7Records({store,expectedRevision:1,state:loaded});
+  const reopened=await store.readState();
+  assert.equal(reopened.reconstruction!.svg,reconstruction.svg);
+  assert.deepEqual(reopened.colour,loaded.colour);
+  assert.equal(rows.size,count);
+  const key=[...rows.keys()].find(key=>key.includes(":svg-"))!;
+  assert.ok(key);
+  rows.set(key,{data:"YQ=="});
+  await assert.rejects(store.readState(),/master_changed/);
+  rows.delete(key);
+  await assert.rejects(store.getSnapshot("recon",1),/master_part_missing/);
 });

@@ -19,8 +19,9 @@ export function approvedProject(state:IdentityState, sessionId:string) {
      primary.asset_id!=="logo-primary" || !["approved","production_ready"].includes(primary.status))
     throw Error("approved_master_required");
   assertStudioMaster(svg);
-  const recorded=state.production_handoff?.logo_variants.find(v=>v.kind==="full_colour");
+  const recorded=state.production_handoff?.logo_variants?.find(v=>v.kind==="full_colour");
   if (state.production_handoff && (!recorded || recorded.sha256!==primary.sha256 ||
+      recorded.asset_id!==primary.asset_id || recorded.version!==primary.version ||
       state.production_handoff.identity_system.digest!==approval.identity_system.digest ||
       state.production_handoff.session_id!==sessionId)) throw Error("approval_changed");
   const {brand_dna:dna,typography,colour,visual_language:language}=approval;
