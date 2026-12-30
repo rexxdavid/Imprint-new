@@ -115,7 +115,8 @@ function Logo() {
 
 type Preview={display?:string;weight?:number;colours?:string[]};
 function Colour({colours}:Preview) {
-  const swatches=colours??["#22241e","#376758","#eba78a","#f2eace","var(--highlight)"];
+  // The demonstration fan is decorative until a palette is saved. Never persist these swatches.
+  const swatches=colours??["#301F18","#F9F4F1","#E5A77B","#463511","#B7EAF1"];
   return <>
     {swatches.map((fill,i)=>
       <g key={i} className={s.swatch} style={{"--angle":(i-(swatches.length-1)/2)*(swatches.length<4?44:32)+"deg"} as CSSProperties}>

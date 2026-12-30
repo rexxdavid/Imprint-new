@@ -75,8 +75,9 @@ export function ResearchTransfer({research,run,paused,step}:{
       idle();return;
     }
     root.dataset.motion="revealing";
-    const destination=position(target,-10,1.03);
-    const inside=position(target,8,.53);
+    const words=target.matches("mark");
+    const destination=position(target,-10,words ? .62 : 1.03);
+    const inside=position(target,8,words ? .16 : .53);
     const flight=print.animate([
       {transform:from.pose,opacity:1,offset:0,easing:"cubic-bezier(.5,0,.18,1)"},
       {transform:destination,opacity:1,offset:.43,easing:"cubic-bezier(.4,0,.15,1)"},
@@ -97,6 +98,16 @@ export function ResearchTransfer({research,run,paused,step}:{
   return <div hidden ref={node} aria-hidden="true" data-testid="naming-fingerprint" className={styles.flight}>
     <ImprintFingerprint paused={paused}/>
   </div>;
+}
+
+export function ResearchReplay({title,onSkip}:{title:string;onSkip:()=>void}) {
+  return <section className={styles.stage} data-testid="naming-replay">
+    <div aria-hidden="true" className={styles.slot} data-print-slot=""/>
+    <h1 tabIndex={-1}>{title}</h1>
+    <p>From your direction to a name.</p>
+    <div className={styles.caption}>Replay · Saved round</div>
+    <button type="button" className={styles.motionControl} onClick={onSkip}>Skip animation</button>
+  </section>;
 }
 
 type ResearchProps =

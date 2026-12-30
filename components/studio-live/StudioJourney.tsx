@@ -139,6 +139,22 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const [tab,setTab]=useState(Math.max(0,s.boards.findIndex(b=>b.id===s.selected)));
   const [focus,setFocus]=useState(0),[slide,setSlide]=useState(0);
   const [layout,setLayout]=useState(false);
+  // Only a new board receipt opens the preview. Resuming ready artwork
+  // goes straight to the boards. Replaying never repeats a provider request.
+  const [preview,setPreview]=useState(false);
+  const [beat,setBeat]=useState(0);
+  const [replaying,setReplaying]=useState(false);
+  const research=(s.stage==="research"||s.stage==="boards"&&preview&&replaying)&&!motion;
+  const advanceBeat=useCallback(()=>{
+    if(beat<2)setBeat(beat+1);
+    else if(replaying)setReplaying(false);
+    else setBeat(3);
+  },[beat,replaying]);
+  useEffect(()=>{
+    if(!research||beat>=3||window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)return;
+    const id=window.setTimeout(advanceBeat,4100);
+    return ()=>window.clearTimeout(id);
+  },[advanceBeat,research,beat]);
   const [dialog,setDialog]=useState<"sketch"|"element"|"change"|"zoom"|"replace"|"inspect"|"storyReview"|"detached"|null>(null);
   const [storyEdit,setStoryEdit]=useState<string>();
   const storyValue=storyEdit??s.storyDraft??"";
@@ -200,7 +216,12 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     if(next.stage==="revealed"&&s.stage!=="revealed"){
       setPage("case");setSlide(0);setCountdown(true);
     }else if(next.stage==="review"&&s.stage!=="review"){setPage("set");}
-    else if(next.stage==="boards"){setPage("board");}
+    else if(next.stage==="boards"){
+      setPage("board");
+      if(s.stage==="ready"||s.stage==="research"){
+        setPreview(next.boards.length===3&&!next.selected);setReplaying(false);
+      }
+    }else if(next.stage==="research")setBeat(0);
     else if(next.stage==="ready")setMotion("core-elements");
     if(next.selected)setTab(Math.max(0,next.boards.findIndex(b=>b.id===next.selected)));
   },[initial.name,initial.campaign,initial.version,initial.proof,s.logo,s.stage,s.revision]);
@@ -241,7 +262,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   },[dialog]);
   useLayoutEffect(()=>{
     if(!motion&&canvas.current){canvas.current.scrollTop=0;canvas.current.focus({preventScroll:true});}
-  },[page,slide,tab,focus,motion,s.stage,countdown]);
+  },[page,slide,tab,focus,motion,s.stage,countdown,preview,replaying]);
   // Schedule the first request outside the opening's mount cycle, including in
   // reduced-motion and React strict mode. An ambiguous failure needs a fresh check.
   const [start,setStart]=useState(false);
@@ -265,7 +286,9 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     timer=window.setTimeout(check,1500);
     return ()=>{clearTimeout(timer);ctl.abort();};
   },[s.stage,s.revision,s.buildPhase,token,accept,busy,error,refresh,motion]);
-  const needed=[s.logo,...s.boards.map(b=>b.image),...s.applications.map(a=>a.image),
+  const cover=files?.spreads?.find(spread=>spread.kind==="cover");
+  const storyImage=page==="story"&&cover?.kind==="cover"?cover.image:undefined;
+  const needed=[s.logo,storyImage,...s.boards.map(b=>b.image),...s.applications.map(a=>a.image),
     files?.pages[slide],files?.pages[slide+1],spread&&readingImage].filter((x):x is string=>!!x).join(",");
   useEffect(()=>{
     const ctl=new AbortController();
@@ -279,13 +302,14 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       }).catch(()=>{
         if(ctl.signal.aborted)return;
         // An optional mobile illustration must never hide a verified PDF.
+        if(key===storyImage&&!s.applications.some(a=>a.image===key)&&!s.boards.some(b=>b.image===key)&&key!==s.logo)return;
         if(key===readingImage&&!s.applications.some(a=>a.image===key)){setFallback(key);return;}
         if(key===s.logo)setMotion(null);
         setDialog(null);setError("A saved image couldn’t be opened.");
       });
     }
     return ()=>ctl.abort();
-  },[token,needed,refresh,readingImage,s.applications]);
+  },[token,needed,refresh,readingImage,storyImage,s.applications,s.boards,s.logo]);
   async function download(key:string,name:string){
     if(fileRequest.current)return;
     const ctl=fileRequest.current=new AbortController();
@@ -310,9 +334,11 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     const timeout=window.setTimeout(()=>setMotion(null),1650);
     return ()=>clearTimeout(timeout);
   },[needsLogo,logo,error,s.logo]);
+  const paper=s.colours.find(c=>c.role==="canvas")??s.colours.find(c=>c.role==="background");
+  const canvasColour=paper&&/^#[0-9a-f]{6}$/i.test(paper.hex)?paper.hex:"#fffefa";
   const pages:Panel[]=["case","story","guide","files"];
   const reveal=pages.includes(page)||motion==="brand-reveal"||sending==="approve"||["building","verifying","failed"].includes(s.stage);
-  const stage=reveal?"Brand Reveal":motion==="core-elements"||!s.boards.length?"Core elements":
+  const stage=reveal?"Brand Reveal":motion==="core-elements"||preview||!s.boards.length?"Core elements":
     page==="board"&&!["planning","applications","changes"].includes(s.stage)&&!busy?"Choose a moodboard":"Brand Applications";
   const pic=(key:string,alt:string)=>images[key]?<img src={images[key]} alt={alt}/>:<span className="loading" role="status">Opening artwork…</span>;
   const magnifier=<span className="zoom"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg></span>;
@@ -326,7 +352,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const back=()=>{if(!controller.current)close(s);};
   const chooseItem=(i:number)=>{if(i===0)setPage("set");else{setFocus(i-1);setPage("item");}};
   function move(by:1|-1){
-    if(wait||error||dialog||motion||countdown||files&&page==="case"&&!images[files.pages[slide]])return;
+    if(wait||error||dialog||motion||preview||countdown||files&&page==="case"&&!images[files.pages[slide]])return;
     if(page==="board"&&board)setTab((tab+by+s.boards.length)%s.boards.length);
     if(page==="case"&&files)setSlide(Math.max(0,Math.min(slide+by,files.pages.length-1)));
     if(page==="item"&&item)chooseItem(focus+1+by>s.applications.length?0:focus+1+by);
@@ -359,6 +385,15 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     content=<section className="middle"><h1>We paused here.</h1><p>Your approved work is saved. Retrying can use more of the project’s generation allowance.</p></section>;
     foot=<>{prev("Identity",back)}{next("Retry this step",()=>void act({type:"retry"}))}</>;
     }
+  }else if(research&&beat<3&&!busy){
+    const beats=[
+      ["What makes it familiar?",s.core||"Start with the colours and type in your approved identity."],
+      ["What might stick?",s.namingCulture?"How could the "+s.namingCulture+" direction you chose carry into the artwork?":"Look for a detail that people will remember across all three moodboards."],
+      ["Does it work small?","Cover the name. Could someone still recognise "+s.name+" on a smaller surface?"],
+    ];
+    content=<StudioResearch brandName={s.name} direction={num(beat)+" of 03"}
+      title={beats[beat][0]} status={beats[beat][1]}/>;
+    foot=<>{replaying?prev("Skip",()=>setReplaying(false)):prev("Identity",back)}{next("Next",advanceBeat)}</>;
   }else if(wait||files&&page==="case"&&(
     !images[files.pages[slide]]||compact&&spread&&(
       !!readingImage&&!images[readingImage]||
@@ -382,6 +417,15 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   else if(s.stage==="ready"){
     content=<section className="middle"><h1>Ready to explore?</h1><p>Your identity is saved. Start when you’re ready for three moodboards.</p></section>;
     foot=<>{prev("Identity",back)}{next("Start Core elements",()=>void act({type:"start"}))}</>;
+  }
+  else if(page==="board"&&board&&preview){
+    content=<section className="pair coreIntro">
+      <div className="media">{art(board.image,board.title)}</div>
+      <div className="words"><small><bdi>{s.name}</bdi> · Three moodboards</small>
+        <h1>{board.title}</h1><p>{s.core}</p></div>
+    </section>;
+    foot=<><button className="under" onClick={()=>{setBeat(0);setReplaying(true);}}>Replay</button>
+      {next("See three moodboards",()=>setPreview(false),!images[board.image])}</>;
   }
   else if(page==="board"&&board){
     nav=<Tabs labels={s.boards.map((b,i)=>num(i)+"  "+b.title)} index={tab} choose={setTab}/>;
@@ -427,7 +471,8 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       const pageKey=files.pages[slide];
       content=<StudioUnveil><div className="caseWrap" data-reflow={!!spread}>
         {art(pageKey,"Case study · Page "+(slide+1),"fullpage")}
-        {spread&&<><article className="mobileView" key={pageKey}>
+        {spread&&<><article className="mobileView" data-kind={spread.kind} key={pageKey}
+          style={{backgroundColor:canvasColour,color:contrastingInk(canvasColour)}}>
           <ReadingView spread={spread} s={s} selected={selected} art={art} logo={logo}/>
         </article><button className="pdfpage" disabled={!images[pageKey]}
           onClick={()=>{setZoom(pageKey);setDialog("zoom");}}>See PDF page {magnifier}</button></>}
@@ -435,22 +480,25 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       foot=<>{prev(slide?"Previous":"Applications",()=>slide?setSlide(slide-1):setPage("set"))}
         <span className="pageNum" aria-live="polite">{num(slide)} / {num(files.pages.length-1)}</span>{next(last?"Your story":"Next",()=>last?setPage("story"):setSlide(slide+1))}</>;
     }else if(page==="story"){
-      content=<section className="narrative">{art(selected.image,selected.title)}<article><small>The story of {s.name}</small>
+      content=<section className="narrative">{art(storyImage&&images[storyImage]?storyImage:selected.image,selected.title)}<article><small>The story of {s.name}</small>
         <h1>{selected.title}</h1>{files.story.split("\n\n").map((line,i)=><p key={i}>{line}</p>)}</article></section>;
       foot=<>{prev("Case study",()=>setPage("case"))}{next("Brand guide",()=>setPage("guide"))}</>;
     }else if(page==="guide"){
-      content=<section className="guide"><div className="guidePic">{s.logo&&pic(s.logo,s.name)}</div><div>
-        <div className="rule"><small>01 / Logo</small><p>Use the approved master and keep its proportions.</p></div>
+      content=<section className="guide"><div className="guidePic" style={{backgroundColor:canvasColour}}>{s.logo&&pic(s.logo,s.name)}</div><div>
+        <div className="rule"><small>01 / Logo</small><p>Use the full mark where people meet <bdi>{s.name}</bdi> for the first time. Leave space around it and keep its proportions.</p></div>
         <div className="rule"><small>02 / Colour</small><div className="palette">{s.colours.map((c,i)=>
           <div key={i}><i style={{background:c.hex}}/><span>{c.name}</span><small>{c.hex}</small></div>)}</div></div>
-        <div className="rule"><small>03 / Type</small>{s.fonts.map((f,i)=><p key={i} style={{fontFamily:family(f.family)}}>{f.family} · {f.role}</p>)}</div>
+        <div className="rule"><small>03 / Typography</small>{s.fonts.map((f,i)=>{
+          const Sample=i===0?"h2":"p";
+          return <Sample key={i} style={{fontFamily:family(f.family)}}>{f.family} · {f.role}</Sample>;
+        })}</div>
         <div className="rule"><small>04 / Core elements</small><p>{s.core}</p>{s.namingCulture&&<p>Cultural direction · <bdi>{s.namingCulture}</bdi></p>}</div></div></section>;
       foot=<>{prev("Your story",()=>setPage("story"))}{next("Get the files",()=>setPage("files"))}</>;
     }else{
       content=<section className="pair"><div className="media">{art(selected.image,selected.title)}</div>
-        <div className="words"><small>{s.name} / {selected.title}</small><h1>Your brand files.</h1><div className="downloads">
+        <div className="words"><small>{s.name} / {selected.title}</small><h1>Your brand files.</h1><p>Check the artwork and dimensions before printing.</p><div className="downloads">
         {([["Case study",files.pdf,"pdf"],["Brand guide",files.guide,"pdf"],["Brand kit",files.kit,"zip"]] as const).map(([title,key,ext])=>
-          <button key={key} disabled={downloadStatus==="Preparing your download…"} onClick={()=>void download(key,title+"."+ext)}>{title}<small>{ext.toUpperCase()} ↓</small></button>)}
+          <button key={key} disabled={downloadStatus==="Preparing your download…"} onClick={()=>void download(key,title+"."+ext)}>{ext==="zip"?"Complete brand kit":title}<small>{ext.toUpperCase()} ↓</small></button>)}
         </div><small role="status">{downloadStatus}</small></div></section>;
       foot=<>{prev("Guide",()=>setPage("guide"))}{next("Done",back)}</>;
     }
@@ -462,7 +510,8 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       if(e.key==="ArrowLeft"||e.key==="ArrowRight")move(e.key==="ArrowRight"?1:-1);
     }}>
     <header><div className="brand"><b>i.</b>imprint.</div><div className="studioLabel">{stage}</div>
-      <button className="studioFlag" onClick={back} disabled={busy}>Back</button></header>
+      <div className="studioFlag"><small title={s.name}><bdi>{s.name}</bdi></small>
+        <button onClick={back} disabled={busy}>Back</button></div></header>
     <nav aria-label={stage}>{nav}</nav><main tabIndex={-1} className="studioCanvas" ref={canvas}
       onTouchStart={e=>{swipe.current=e.touches.length===1?{x:e.touches[0].clientX,y:e.touches[0].clientY}:null;}}
       onTouchCancel={()=>{swipe.current=null;}}

@@ -685,8 +685,10 @@
   .studio[data-client] .brief.namestart{min-height:calc(100svh - var(--nav-row) - var(--nav-top) - 16px)}
   .namestart .leftArt{margin-top:auto}
   .namestart .nbar{margin-top:auto}
-  .namestart .plate,.selectedName .plate,.seal .plate{height:min(24svh,240px)}
-  .studio .briefcopy h1,.selectedName h1,.verdict h1{font-size:clamp(35px,9.8vw,50px)}
+  .namestart .plate{height:min(24svh,240px)}
+  .selectedName .plate{height:clamp(140px,23svh,254px)}
+  .seal .plate{height:clamp(148px,26svh,253px)}
+  .studio .briefcopy h1,.selectedName h1,.verdict h1{font-size:clamp(37px,9.6vw,52px);line-height:1.02}
   .eyekey{font-size:13px;margin-bottom:6px}
   .briefcopy>p{font-size:16px;margin:7px 0 12px}
   .studio .prefrow{min-height:58px;gap:11px;padding:8px 2px}
@@ -706,12 +708,30 @@
   .finish .nextLogo{width:100%;margin:8px auto 0}
   .finish .follow{margin-top:0}
 }
+@media(max-width:760px) and (max-height:790px){
+  .namestart .plate{height:22svh}
+  .studio .briefcopy h1{font-size:35px}
+}
 @media(max-width:760px) and (max-height:730px){
-  .namestart .plate{height:20svh}
   .briefcopy .eyekey{display:none}
   .briefcopy>p{font-size:14px}
   .studio .prefrow{min-height:51px;padding:6px 2px}
 }
+@media(max-width:760px) and (max-height:685px){
+  .namestart .plate{height:18svh}
+  .studio .briefcopy h1{font-size:30px}
+}
 @media(prefers-reduced-motion:reduce){
+  .studio .playLine button{display:none}
   .studio .papers,.studio .piccard,.studio[data-motion] :is(.storyHead>*,.storyHead mark,.quick,.nameShelf,.playLine){animation:none!important}
+}
+
+.studio[data-motion="revealing"] .pullIn{animation:chug .79s .52s cubic-bezier(.18,.78,.3,1.05) both}
+.studio[data-motion="revealing"] .wheelturn{animation:wheelSpin .79s .52s cubic-bezier(.18,.78,.3,1.05) both}
+.studio[data-motion="revealing"] .steam{animation:puff .71s .88s ease-out both}
+@keyframes chug{from{transform:translateX(-34px)}to{transform:none}}
+@keyframes wheelSpin{from{transform:rotate(-96deg)}to{transform:none}}
+@keyframes puff{from{transform:translate(12px,15px);opacity:0}to{transform:none}}
+@media(prefers-reduced-motion:reduce){
+  .studio[data-motion="revealing"] :is(.pullIn,.wheelturn,.steam){animation:none}
 }

@@ -70,3 +70,7 @@
 @media(prefers-reduced-motion:reduce) {
   .stage .researchControls .motionControl {display:none}
 }
+
+/* Reopening a saved selection should leave the original illustration still. */
+[data-motion="idle"] .heroArt,[data-motion="idle"] .heroArt [data-layer],
+[data-motion="idle"] .heroArt [data-trace]{animation:none;stroke-dashoffset:0}

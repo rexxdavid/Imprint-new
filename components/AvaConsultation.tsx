@@ -20,6 +20,7 @@ import { discoveryReach } from "../src/lib/ava-report";
 import { spellingHeader } from "../src/lib/ava-spelling";
 import { ImprintMark } from "./ImprintMark";
 import { AvaAudio, ConversationAudio, AUDIO_LIMIT_SECONDS, type AudioPhase } from "./ava-audio";
+import type { IntakeDraft } from "./client-intake";
 import { AvaSphere } from "./AvaSphere";
 import styles from "./ava.module.css";
 
@@ -30,7 +31,30 @@ function VoiceMark({pause=false}:{pause?:boolean}) {
   </svg>;
 }
 
-export function AvaWelcome({ resume, busy, notice, onStart, sample, contact, resumePrevious, switchStart }: {
+// Use only a fresh intake's explicitly kept brand. Do not display the
+// contact name, inspiration files, references or a prior visitor's draft.
+function WelcomeTicket({ intake }: { intake?: IntakeDraft }) {
+  const name=intake?.name,logo=intake?.logo;
+  const label=name?.disposition==="keep"&&!name.inspiration&&!privateAvaText(name.value)?name.value.trim():"";
+  const file=logo?.disposition==="keep"&&!logo.inspiration
+    ?logo.uploads.find(item=>["image/png","image/webp","image/jpeg"].includes(item.type)):undefined;
+  const [preview,setPreview]=useState<{file:File;url:string}>();
+  useEffect(()=>{
+    if(!file||!URL.createObjectURL)return;
+    const url=URL.createObjectURL(file);
+    setPreview({file,url});
+    return ()=>URL.revokeObjectURL(url);
+  },[file]);
+  return <div className={styles.ticket}>
+    <div className={styles.clipper}/>
+    {file&&preview?.file===file?
+      <img src={preview.url} alt="" onError={()=>setPreview(undefined)}/>:
+      <strong dir="auto" data-long={label.length>8||undefined}>{label||"imprint."}</strong>}
+  </div>;
+}
+
+export function AvaWelcome({ intake, resume, busy, notice, onStart, sample, contact, resumePrevious, switchStart }: {
+  intake?: IntakeDraft;
   sample: boolean;
   resumePrevious?: () => void;
   switchStart?: () => void;
@@ -53,7 +77,7 @@ export function AvaWelcome({ resume, busy, notice, onStart, sample, contact, res
           <div className={styles.deskshadow}/>
           <div className={styles.folio}><div className={styles.lip}/><div className={styles.cover}><strong>i.</strong><i/></div></div>
           <div className={styles.voiceObject}><div className={styles.orbit}><AvaSphere phase="idle" level={level} /></div></div>
-          <div className={styles.ticket}><div className={styles.clipper}/><strong>imprint.</strong></div>
+          <WelcomeTicket intake={resume?undefined:intake}/>
           <div className={styles.record}>{[8,13,34,15,23,40,65,47,22,32,57,30,18,28,12,8].map((height,i)=>
             <span key={i} style={{height:height+"%",animationDelay:(i*.08)+"s"}}/>)}</div>
         </div>
@@ -1164,6 +1188,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   if(logo&&closing&&session)return <main><ClientLogo token={token} back={()=>setLogo(false)}/></main>;
   return (
     <main className={styles.page} data-testid="ava-consultation"
+      data-writing={writing || undefined}
       data-stage={naming && closing ? "naming" : closing ? "complete" : privacy ? "privacy" : editing || preparing || completed || reviewing ? "review" : "interview"}
       data-hands-free={String(handsFree)} data-mode={session?.mode} data-revision={session?.revision}>
       <div className={`${styles.bar} ${styles.sessionBar}`} data-testid="ava-header">

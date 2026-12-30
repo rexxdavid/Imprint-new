@@ -314,7 +314,7 @@ async function exercise(browser,width){
     assert.equal(await find("consent").isChecked(),false);
     assert.equal(await find("start").isEnabled(),false);
     await capture("brief");
-    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    await checkHeader(page,page.getByTestId("identity-header"));
     const symbol=page.getByTestId("client-mark-symbol");
     assert.match(await symbol.innerText(),/Logo \+ icon/);
     await symbol.click();
@@ -449,6 +449,12 @@ async function exercise(browser,width){
       assert.equal(await typography.count(),0);
       assert.equal(await find("sketch").count(),3);
     }finally{releaseSave();holdSave=undefined;}
+    const receipt=page.getByTestId("logo-confirmed");
+    await receipt.waitFor();
+    assert.match(await receipt.innerText(),/Drawn taut/);
+    assert.equal(await receipt.locator("img").getAttribute("src"),images[1].master);
+    assert.equal(await transition.count(),0);
+    await receipt.getByTestId("logo-confirmed-next").click();
     if(companion!=="none"){
       const studio=page.getByTestId("client-mark");
       await studio.waitFor();
@@ -534,7 +540,7 @@ async function exercise(browser,width){
     assert.ok(confirmation.length>0);
     assert.ok((await typography.innerText()).includes("Each Folio Press edition starts at the bindery."));
     assert.doesNotMatch(await typography.innerText(),/clipped excer/);
-    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    await checkHeader(page,page.getByTestId("identity-header"));
     assert.equal(await pairs.nth(1).getAttribute("aria-pressed"),"true");
     const roles=await typography.locator("dl dd").evaluateAll(elements=>elements.map(el=>{
       const css=getComputedStyle(el);
@@ -615,7 +621,7 @@ async function exercise(browser,width){
         assert.equal(await save.isEnabled(),false);
         assert.equal(await production.getByTestId("continue-review").count(),0);
         if(!changed){
-          await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+          await checkHeader(page,page.getByTestId("identity-header"));
           await capture("production");
           const inks=production.getByTestId("production-colour");
           for(const which of ["Black","White"]){
@@ -662,7 +668,7 @@ async function exercise(browser,width){
     const colourChoice=(await paletteSaved.innerText()).trim();
     const colours=await palette.locator("code").allTextContents();
     assert.ok(colours.length>=2&&colours.every(c=>/^#[a-f0-9]{6}$/i.test(c)));
-    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    await checkHeader(page,page.getByTestId("identity-header"));
     await capture("palette");
     await enterColour();
     assert.equal(await colourSaved.count(),0);
@@ -680,13 +686,13 @@ async function exercise(browser,width){
     assert.equal(proofPixel,selectedInk.toLowerCase());
     await page.getByTestId("apply-logo-colour").click();
     await colourSaved.waitFor();
-    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    await checkHeader(page,page.getByTestId("identity-header"));
     await capture("logo-colour");
     await enterProduction();
     await advance(page.getByTestId("continue-review"),"transition-review",review);
     assert.equal(await confirmed.count(),0);
     await checkReview(false);
-    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    await checkHeader(page,page.getByTestId("identity-header"));
     assert.equal(await page.getByTestId("review-logo-colour").getAttribute("data-ink"),selectedInk);
     await capture("identity");
     await page.getByTestId("confirm-study").click();

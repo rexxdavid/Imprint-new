@@ -66,7 +66,8 @@ export default function ClientLogoColour({record,choice,saving,failure,onSelect,
   return <section className={ui.stage} data-testid="client-logo-colour">
     <div className={s.layout}>
       <div className={s.intro}>
-        <h1 ref={heading} tabIndex={-1}>Colour your logo</h1>
+        <div className={ui.kicker}>Colour · {palette.title}</div>
+        <h1 ref={heading} tabIndex={-1}>Which finish?</h1>
         <p className={ui.description}>Choose how {brief.name} looks in your {palette.title} palette.</p>
       </div>
       <div className={s.preview}>

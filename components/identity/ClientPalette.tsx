@@ -145,7 +145,8 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
         {fontError&&<p role="alert">A typeface couldn’t load. The sample may use a substitute.</p>}
       </div>
       <div className={ui.controls}>
-        <h1 ref={heading} tabIndex={-1}>Choose a palette</h1>
+        <div className={ui.kicker}>Colour palette · <bdi>{brief.name}</bdi></div>
+        <h1 ref={heading} tabIndex={-1}>{sample.title}</h1>
         <p className={ui.description}>{sample.conflict??sample.rationale}</p>
         <div className={ui.choices} role="group" aria-label="Preview a palette">
           {choices.map(p=>{

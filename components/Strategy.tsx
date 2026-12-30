@@ -4,6 +4,8 @@ import {useCallback,useEffect,useRef,useState,type ReactNode} from "react";
 import {publicQuery} from "../src/lib/strategy-topic";
 import {safeNote,type Answers} from "../src/lib/strategy-questions";
 import type {StrategyView} from "../src/lib/strategy";
+import {directionIllustration} from "../src/lib/direction-illustration";
+import {DirectionDrawing} from "./DirectionDrawing";
 import {StudioResearch} from "./motion/StudioMotion";
 import {ImprintMark} from "./ImprintMark";
 import {AvaSphere} from "./AvaSphere";
@@ -199,7 +201,14 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
     tabs.current[n]?.focus({preventScroll:true});
     setIndex(n);pane.current?.scrollTo(0,0);
   };
-  const picture=(i:number)=><div className={s.picture} data-card={i}><Paper index={i} title={view.directions[i].title}/></div>;
+  const offer=find("Offer","Business")?.body??"";
+  const illustration=(i:number)=>{
+    const direction=view.directions[i];
+    const story=view.sources.length?direction.example:direction.idea;
+    const subject=directionIllustration(offer,story);
+    return subject?<DirectionDrawing subject={subject}/>:<Paper index={i} title={direction.title}/>;
+  };
+  const picture=(i:number)=><div className={s.picture} data-card={i}>{illustration(i)}</div>;
   const skip=<button type="button" disabled={blocked} onClick={()=>{setSheet(null);submit({action:"skip"});}}>Continue without a direction</button>;
   return <dialog ref={dialog} aria-label="Your brand directions" className={s.frame} onCancel={event=>{
     event.preventDefault();
@@ -222,7 +231,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
       {work?<div className={s.work}><StudioResearch brandName="Brand discovery" title={stage==="research"?"Exploring your market":"Finding your angle"}
         status={stage==="research"?"Looking at what your customers already have to choose from.":"Turning your answers into three ways to present your brand."}/></div>:
       intro?<div className={s.bridge}>
-        <div className={s.fan}>{view.directions.map((_,i)=><div key={i} data-card={i}><Paper index={i} title={view.directions[i].title}/></div>)}</div>
+        <div className={s.fan}>{view.directions.map((_,i)=><div key={i} data-card={i}>{illustration(i)}</div>)}</div>
         <h1>Three ways to tell your story.</h1>
       </div>:
       stage==="failed"?<div className={s.bridge}><h1>We couldn’t finish the research.</h1><p>Your interview is saved. You can keep going with those answers.</p></div>:

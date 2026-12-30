@@ -1,7 +1,7 @@
 .layout {
-  display:grid;grid-template-columns:minmax(0,1.43fr) minmax(0,1fr);
+  display:grid;grid-template-columns:minmax(0,1.09fr) minmax(0,.91fr);
   grid-template-areas:"preview intro" "preview controls";
-  column-gap:clamp(38px,5.8vw,95px);
+  column-gap:clamp(38px,6vw,92px);
 }
 .intro{grid-area:intro;align-self:end}
 .controls{grid-area:controls;align-self:start}

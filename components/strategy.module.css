@@ -35,9 +35,10 @@
 .tabs button span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .frame .tabs button[aria-selected=true] {background:var(--ink);color:white;border-color:var(--ink)}
 .frame .tabs button[aria-selected=true] small {color:var(--lemon)}
-.pane {min-height:0;flex:1;display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain;outline:none;padding:clamp(16px,3.2vh,48px) var(--pad)}
+.pane {min-height:0;flex:1;display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain;outline:none;padding:clamp(24px,4.1vh,55px) var(--pad)}
+.tabs+.pane {padding-block:clamp(16px,3.2vh,48px)}
 .pane>* {flex:none;width:min(100%,1120px);margin:auto;animation:arrive .28s var(--ease) both}
-@keyframes arrive {from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes arrive {from{opacity:.4;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 .option,.recap,.result {display:grid;align-items:center;gap:clamp(38px,6vw,95px);grid-template-columns:.9fr 1.15fr}
 .option>div,.recap>div,.result>div {min-width:0}
 .recap,.result {grid-template-columns:.9fr 1fr;gap:clamp(45px,8.3vw,130px)}
@@ -115,6 +116,8 @@
   .meaning dl>div {padding:9px 0;gap:15px}
   .picture {height:26vh;margin-bottom:20px}
   .meaning h2 {font-size:36px}
+  .meaning dd {line-height:1.35}
+  .dnaTitle {margin-bottom:7px}
   .sphere {width:130px}
 }
 @media(max-width:990px) {
@@ -129,8 +132,10 @@
   .trail {display:none}
   .mark {font-size:28px;gap:7px}
   .tabs {padding:9px 12px;gap:4px}
-  .frame .tabs button {padding:0 10px;min-height:42px;font-size:14px}
-  .pane {padding-block:24px}
+  .frame .tabs button {padding:0 10px;min-height:44px;font-size:14px}
+  .pane,.tabs+.pane {padding-block:24px}
+  .meaning dl>div {padding:13px 0}
+  .meaning dd {line-height:1.45}
   .option,.result,.recap {width:min(100%,520px);display:flex;flex-direction:column;align-items:stretch;gap:24px}
   .recap>div:first-child {position:relative}
   .sphere {width:75px;position:absolute;right:0;top:-14px;margin:0}

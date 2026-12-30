@@ -503,7 +503,7 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
   }
   if (avaInvitation && !view) {
     const shouldResume = Boolean(token) && !startingFresh;
-    const welcome = <AvaWelcome resume={shouldResume} busy={busy || checkingResume} notice={homeNote}
+    const welcome = <AvaWelcome intake={!shouldResume && intakeReady ? intake : undefined} resume={shouldResume} busy={busy || checkingResume} notice={homeNote}
       sample={linkCode.length === 8} contact={{name,email,setName,setEmail}}
       resumePrevious={publicAva && previousToken ? () => void resume(previousToken, true) : undefined}
       switchStart={publicAva && token ? () => {

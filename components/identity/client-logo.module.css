@@ -13,11 +13,14 @@
 }
 .page :is(a,button,summary,input,textarea):focus-visible {outline:3px solid #4f78ae;outline-offset:3px}
 .intro,.naming {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:clamp(45px,8vw,144px);max-width:1430px;min-height:calc(100svh - var(--imprint-nav-height));margin:auto;padding:clamp(38px,5vw,78px) clamp(30px,7.5vw,128px)}
-.intro:has(form) {align-items:start;padding-top:clamp(38px,4.35vw,72px);gap:clamp(44px,6.5vw,108px)}
+.intro:has(form) {align-items:center;padding-top:clamp(16px,3.6svh,52px);gap:clamp(38px,6vw,92px)}
+@media(min-width:1011px){
+  .intro:has(form){width:min(90%,1120px);padding-inline:0;grid-template-columns:minmax(0,1.09fr) minmax(0,.91fr)}
+}
 .introText {width:100%;max-width:540px}
 .introText h1 {margin:18px 0;letter-spacing:-.055em;font-size:clamp(44px,4.65vw,72px);line-height:1.015;font-weight:600;text-wrap:balance}
 .introText h1 strong {font:500 1.08em/1 var(--imprint-display,Georgia,serif);letter-spacing:-.05em}
-.introText:has(form) h1 {font-size:clamp(40px,4.45vw,68px);margin:14px 0}
+.introText:has(form) h1 {font:500 clamp(44px,min(5vw,8vh),76px)/1.01 var(--imprint-display,Newsreader,Georgia,serif);letter-spacing:-.053em;margin:14px 0}
 .introText p {margin:0;color:var(--muted);font-size:clamp(16px,1.3vw,20px);line-height:1.55;max-width:43ch;letter-spacing:-.011em}
 .label {font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
 .label span {margin:0 6px;opacity:.5}

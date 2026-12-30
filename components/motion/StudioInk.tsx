@@ -260,7 +260,7 @@ export function StudioIdentityHeader({
     if (onReview || stage === "review") steps.push(["review","Review",onReview]);
   }
   const index = steps.findIndex(([step]) => stage === step);
-  return <header className={s.header}>
+  return <header data-testid="identity-header" className={s.header}>
     <span className={s.brand}><b aria-hidden="true">i.</b>imprint.</span>
     {stage && <>
       <nav className={s.trail} aria-label="Identity system">

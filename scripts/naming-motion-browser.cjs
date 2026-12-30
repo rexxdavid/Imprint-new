@@ -43,6 +43,15 @@ async function check(browser,width,height,reducedMotion){
     const first=await signature();
     assert.ok(first.length>100);
     assert.equal(await page.locator('[data-testid="naming-review"] [data-print-target]').count(),1);
+    const replay=page.getByTestId("naming-replay-reveal");
+    if(reducedMotion==="reduce")assert.equal(await replay.isVisible(),false);
+    else{
+      await replay.click();
+      await page.getByTestId("naming-replay").waitFor();
+      await page.locator('[data-testid="naming-studio"][data-motion="revealing"]').waitFor();
+      await page.locator('[data-testid="naming-studio"][data-motion="idle"]').waitFor();
+      assert.equal(await signature(),first);
+    }
     const names=page.getByTestId("naming-complete");
     // A visible result can still be covered or inherit pointer-events:none.
     // Use real clicks to go from the list to a different name and approve it.

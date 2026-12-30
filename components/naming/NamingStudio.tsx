@@ -10,11 +10,12 @@ import { fillMissingNamingFields, suggestNamingField, type FillField, type Namin
 import {privateNamingNote,namingPrivacyConflicts,withholdStrategy} from "../../src/lib/ava-publication";
 import { directArt } from "../../src/lib/naming-art-direction";
 import { accentFor } from "./NamingArt";
-import { savedResearchPlan } from "./saved-research";
+import ToyTrain from "./ToyTrain";
+import {savedResearchPlan,isLocalToyTrain} from "./saved-research";
 import type { IllustrationPlan } from "../../src/lib/naming-illustration";
 import IllustrationCanvas from "./IllustrationCanvas";
 import artStyles from "./naming-art.module.css";
-import { ImprintResearchStage, ResearchTransfer } from "./ImprintResearchMotion";
+import { ImprintResearchStage, ResearchReplay, ResearchTransfer } from "./ImprintResearchMotion";
 import { ImprintMark } from "../ImprintMark";
 import IdentityComingSoonGate from "../identity/IdentityComingSoonGate";
 import SectionTransition, {useSectionOpening} from "../identity/SectionTransition";
@@ -110,7 +111,7 @@ function Feedback({r,i,send,busy}:{r:NamingRound;i:number;send:Send;busy:boolean
   </div>;
 }
 
-function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:boolean;send:Send;locked:boolean;readOnly?:boolean;onChoose:(i:number)=>void}) {
+function Round({r,busy,send,locked,readOnly=false,onChoose,onReplay,replaying}:{replaying:boolean;onReplay?:()=>void;r:NamingRound;busy:boolean;send:Send;locked:boolean;readOnly?:boolean;onChoose:(i:number)=>void}) {
   const [group,setGroup]=useState(0);
   const [onlySaved,setOnlySaved]=useState(false);
   const [expanded,setExpanded]=useState<number[]>([]);
@@ -142,7 +143,7 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
   const returnToList=()=>{setDetail(null);requestAnimationFrame(()=>document.getElementById("naming-idea-"+focus)?.focus())};
   const inspect=(i:number)=>{
     setSelection(i);
-    if(window.matchMedia?.("(max-width:760px)").matches)open(i);
+    if(i===focus||window.matchMedia?.("(max-width:760px)").matches)open(i);
   };
   const notes=<details className={s.notes}><summary>Behind the names · Research and inspiration</summary>
     <p>{r.plan.insight}</p><p>{r.plan.crossover}</p>
@@ -151,14 +152,14 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
       {" · "}{source.sector} — {source.principle}
     </p>)}
   </details>;
-  if(!readOnly&&viewing===null)return <div className={s.reading} data-testid="naming-review">
+  if(!readOnly&&viewing===null)return <div hidden={replaying} className={s.reading} data-testid="naming-review">
     {onlySaved?<header className={s.storyHead+" "+s.shortlistHead}>
       <div className={s.storyEyebrow}>{words(r.mode,r.language)}</div>
       <h1 ref={heading} tabIndex={-1}>Your shortlist</h1>
       <p>Which name sounds right when you tell a friend?</p>
     </header>:<header className={s.storyHead+(!art?" "+s.wordsOnly:"")}>
       <div className={s.storyEyebrow}>{words(r.mode,r.language)} · {total} {hero.subject} names</div>
-      <h1 tabIndex={-1}>{hero.title}<br/><mark data-print-target={!art?"":undefined}>{hero.emphasis}</mark></h1>
+      <h1 tabIndex={-1}>{hero.title}{art?<br/>:" "}<mark data-print-target={!art?"":undefined}>{hero.emphasis}</mark></h1>
       <p>{hero.scenario}</p>
       {art&&<RoundArt round={r} plan={art} className={s.subjectArt}/>}
     </header>}
@@ -192,10 +193,13 @@ function Round({r,busy,send,locked,readOnly=false,onChoose}:{r:NamingRound;busy:
         <div className={s.under}><strong><bdi lang={r.mode==="cultural"?culturalLang(r.language):undefined}>{idea.name}</bdi></strong><span>{idea.say}</span></div>
         <h2>{idea.idea||idea.meaning}</h2>
         <p>{idea.story}</p>
-        <button type="button" onClick={()=>open(focus)}>Read the full story <Icon d={right}/></button>
+        <button type="button" className={s.text} onClick={()=>open(focus)}>Read the full story <Icon d={right}/></button>
       </div>}
     </div>
-    <div className={s.playLine}><small>Check spelling, trademarks and availability before launch.</small></div>
+    <div className={s.playLine}><small>Check spelling, trademarks and availability before launch.</small>
+      {!onlySaved&&onReplay&&<button type="button" className={s.text} disabled={busy}
+        data-testid="naming-replay-reveal" onClick={onReplay}><Icon d={loop}/>Replay reveal</button>}
+    </div>
     {notes}
     <div className={s.nbar}>
       <button type="button" className={s.pill} onClick={()=>go(group,!onlySaved)}>
@@ -413,7 +417,9 @@ function NamePlate({round,index}:{round?:NamingRound; index?:number}) {
 // happens to match an older pre-drawn scene. A missing plan uses text alone.
 function RoundArt({round,plan,className}:{round:NamingRound;plan:IllustrationPlan;className:string}){
   return <div className={className} data-print-target="" data-research-scene={round.plan.illustration?.source}>
-    <IllustrationCanvas className={artStyles.heroArt+" "+artStyles.art} plan={plan}/>
+    {isLocalToyTrain(round,round.plan.illustration,plan)
+      ?<ToyTrain className={artStyles.heroArt+" "+artStyles.art}/>
+      :<IllustrationCanvas className={artStyles.heroArt+" "+artStyles.art} plan={plan}/>}
   </div>;
 }
 
@@ -816,6 +822,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   const [historyIndex,setHistoryIndex]=useState(-1);
   const [pending,setPending]=useState<{run:string;index:number;name:string}|null>(null);
   const [paused,setPaused]=useState(false);
+  const [replayRun,setReplayRun]=useState<string|null>(null);
   const [optimistic,setOptimistic]=useState(false);
   const top=()=>requestAnimationFrame(()=>{
     studio.current?.scrollIntoView({block:"start"});
@@ -934,6 +941,15 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   const transferRun=researching&&view?.progress?view.rounds[view.progress.mode]?.run:
     !error&&!view?.issue&&!view?.progress&&!browse&&!old&&!complete?active?.run:undefined;
   const locked=readOnly||!!pick||!!view?.progress;
+  // Replay only the saved round in memory. Keep its focused name, collection
+  // and shortlist mounted, with no new research or generation request.
+  const replaying=!!replayRun&&replayRun===transferRun&&!researching&&!locked&&!busy;
+  useEffect(()=>{
+    if(!replayRun)return;
+    if(!replaying){setReplayRun(null);return}
+    const timer=window.setTimeout(()=>{setReplayRun(null);top()},1750);
+    return ()=>window.clearTimeout(timer);
+  },[replayRun,replaying]);
   const generation=!!view&&!locked&&!view.conflicts.length&&(initial?!Object.keys(view.rounds).length:view.canGenerate);
   const briefing=generation&&!active&&!researching&&!complete;
   const firstBrief=briefing&&!!view&&!Object.keys(view.rounds).length&&!view.history?.length;
@@ -944,7 +960,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   useEffect(()=>{ if(chosen) dialog.current?.showModal(); else dialog.current?.close(); },[chosen]);
   return <section ref={studio} style={{"--art":art} as CSSProperties} aria-label="IMPRINT naming"
     data-testid="naming-studio" data-client={!readOnly||undefined} data-standalone={ownHeader||undefined} className={s.studio}>
-    <ResearchTransfer research={researching} run={transferRun} paused={paused} step={view?.progress?.step}/>
+    <ResearchTransfer research={researching||replaying} run={replaying?undefined:transferRun} paused={paused} step={view?.progress?.step}/>
     <nav className={s.nav} data-testid="naming-nav" aria-label="Naming">
       {ownHeader&&<div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>}
       {ownHeader&&!readOnly&&<div className={s.trail}>
@@ -1018,7 +1034,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
             </div>
             {!busy&&Object.keys(view.rounds).length>0&&<button className={s.link} onClick={()=>{setBrowse(true);setMode(view.rounds.open?"open":"cultural")}}>View completed names</button>}</>
           :<>
-            {!firstBrief&&<nav className={s.cluster} aria-label="Naming briefs" style={{paddingTop:12}}>
+            {!firstBrief&&!replaying&&<nav className={s.cluster} aria-label="Naming briefs" style={{paddingTop:12}}>
               {modes.map(m=>(view.rounds[m]||generation)&&<button className={s.pill} key={m} data-testid={"naming-mode-"+m}
                 disabled={busy} aria-pressed={!old&&mode===m} onClick={()=>select(m)}>
                 {words(m,view.rounds[m]?.language??"")}{view.rounds[m]?" · "+view.rounds[m]?.ideas.length:""}
@@ -1037,9 +1053,11 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
             </div>}
             {active&&(!intent||!generation)?<>
               {readOnly&&pick&&browse&&<div className={s.row}><button className={s.plain} onClick={()=>{setBrowse(false);top()}}>{winner?.ideas[pick.index].name} · View finalist</button></div>}
-              <Round key={active.mode+"-"+historyIndex+"-"+active.run} r={active} readOnly={readOnly} send={action=>void load(action)}
+              {replaying&&<ResearchReplay title={words(active.mode,active.language)} onSkip={()=>{setReplayRun(null);top()}}/>}
+              <Round replaying={replaying} onReplay={transferRun&&!locked&&!paused?()=>{setReplayRun(transferRun);top()}:undefined}
+                key={active.mode+"-"+historyIndex+"-"+active.run} r={active} readOnly={readOnly} send={action=>void load(action)}
                 busy={busy} locked={locked||!!old} onChoose={index=>setPending({run:active.run,index,name:active.ideas[index].name})}/>
-              {generation&&!old&&<section className={s.followup}>
+              {generation&&!old&&!replaying&&<section className={s.followup}>
                 <div className={s.over}>Still looking?</div>
                 <p>Explore fresh names with the same brief, or use your ratings to refine the direction.</p>
                 <div className={s.cluster}>

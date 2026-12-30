@@ -103,7 +103,8 @@ export default function ClientTypography({record,choice,change,saving,failure,on
         </div>
       </div>
       <div className={ui.controls}>
-        <h1 tabIndex={-1} ref={heading}>Choose a pairing</h1>
+        <div className={ui.kicker}><bdi>{brief.name}</bdi> · Typography</div>
+        <h1 tabIndex={-1} ref={heading}>{canAdvance&&!saving&&!failure?"Your type is set.":"Choose a pairing"}</h1>
         {saved&&!active&&<p role="alert">Your saved pair, {saved.display} and {saved.body}, is unavailable.
           Your choice stays saved until you use a replacement. {retryButton}</p>}
         <p className={ui.description}>{sample.reason}</p>

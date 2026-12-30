@@ -3,6 +3,7 @@
 import {useEffect,useState} from "react";
 import SavedIdentity from "./SavedIdentity";
 import PaidLogoLab from "./PaidLogoLab";
+import {StudioIdentityHeader} from "../motion/StudioInk";
 import {LogoHeader,LogoIntro,NextArrow} from "./LogoIntroduction";
 import SectionTransition, {useSectionOpening} from "./SectionTransition";
 import type {ClientAccess} from "./ClientLogoBrief";
@@ -69,7 +70,7 @@ export default function ClientLogo({token,back}:Props){
   if(state==="kept")return <SavedIdentity key={token??"direct"} token={token??publicInterview()} back={back}/>;
   if(state==="admin")return <PaidLogoLab/>;
   if(opening.pending&&state&&typeof state==="object")return <div className={s.page} data-testid="client-logo">
-    <LogoHeader back={back}/>
+    <StudioIdentityHeader stage="logos" back={back}/>
     {opening.show&&<SectionTransition to="logo" name={state.project.brief.name} onComplete={opening.complete}/>}
   </div>;
   if(state&&typeof state==="object")return <PaidLogoLab key={state.archiveScope} client={state} back={back} reload={retry}/>;

@@ -175,7 +175,8 @@ function StudyReview({studioToken,project,openSaved,record,choice,saving,failure
         <ColourKey palette={palette}/>
       </div>
       <div className={ui.controls}>
-        <h1 ref={h} tabIndex={-1}>Review {brief.name}</h1>
+        <div className={ui.kicker}>Review your identity</div>
+        <h1 ref={h} tabIndex={-1}>{confirmed&&!saving&&!failure?"Your direction is set.":<><bdi>{brief.name}</bdi>, together.</>}</h1>
         <p className={ui.description}>Open any part to compare your choices.</p>
         <div className={ui.choices}>
           {items.map(({name,detail,action})=><button key={name} type="button" className={ui.choice}

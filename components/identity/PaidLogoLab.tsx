@@ -20,7 +20,8 @@ import { CaseJournal } from "./CaseJournal";
 import s from "./paid-logo.module.css";
 import clientStyle from "./client-logo.module.css";
 import {ClientLogoBrief,type ClientAccess} from "./ClientLogoBrief";
-import {LogoHeader} from "./LogoIntroduction";
+import {StudioIdentityHeader as LogoHeader} from "../motion/StudioInk";
+import LogoSelected from "./LogoSelected";
 import LogoTypeTransition from "./LogoTypeTransition";
 import StudyJourney from "./StudyJourney";
 import ClientMark from "./ClientMark";
@@ -489,7 +490,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     setRecovery(undefined);setRecoveryWarning("");
   }
   const [choice,choose]=useState<Choice|null>(null);
-  const [screen,setScreen]=useState<"logos"|"mark"|"transition"|"type">("logos");
+  const [screen,setScreen]=useState<"logos"|"confirmed"|"mark"|"transition"|"type">("logos");
   const [selecting,setSelecting]=useState(false);
   const [markBusy,setMarkBusy]=useState(false);
   const wantsMark=!!client && !!brief.secondary && brief.secondary!=="none";
@@ -796,7 +797,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       const saved=await archive.change({choice:next},next?"Logo selected":"Selection cleared",detail);
       if(!saved){focus(status);return;}
       choose(next);
-      if(next){if(wantsMark)openMark();else showTypography();}
+      if(next)setScreen("confirmed");
     } finally {setSelecting(false);}
   }
   function field(key:Field,label:string,placeholder:string,rows=1,optional=false) {
@@ -871,26 +872,30 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const eligible=!!choice&&selectableSketch(book[choice.index]?.[choice.version]);
   if(client && screen!=="logos" && choice && eligible && archive.record && study){
     return <div className={clientStyle.page} data-testid="client-logo">
-      {screen==="mark"?<>
+      {screen==="confirmed"?<>
+        <LogoHeader stage="logos" back={returnToLogos} disabled={pendingChange}/>
+        <LogoSelected record={archive.record} choice={choice} back={returnToLogos} disabled={locked}
+          proceed={wantsMark?openMark:showTypography}/>
+      </>:screen==="mark"?<>
         <LogoHeader stage="mark" markLabel={brief.secondary==="monogram"?"Monogram":"Symbol"} back={returnToLogos} toLogos disabled={pendingChange}
           onLogos={returnToLogos} onType={locked?undefined:showTypography}/>
         <ClientMark project={client.project} token={client.token} onBusyChange={setMarkBusy} record={archive.record} choice={choice} change={archive.change}
           failure={archive.failure} saving={archive.saving} onContinue={showTypography}/>
       </>:screen==="transition"
-        ?<><LogoHeader back={returnToLogos} toLogos disabled={archive.saving}/>
+        ?<><LogoHeader stage="type" back={returnToLogos} toLogos disabled={archive.saving}/>
           <LogoTypeTransition name={archive.record.brief.name} onComplete={()=>setScreen("type")}/></>
         :<StudyJourney studioToken={client.token} onMark={openMark} record={archive.record} choice={choice} change={archive.change}
           project={client.project} back={returnToLogos} saving={archive.saving} failure={archive.failure} />}
     </div>;
   }
   if(client&&!study)return <div className={clientStyle.page} ref={top} tabIndex={-1} data-testid="client-logo">
-    <LogoHeader back={back} disabled={busy||archive.saving}/>
+    <LogoHeader stage="logos" back={back} disabled={busy||archive.saving}/>
     {researching?progress:<ClientLogoBrief client={client} brief={brief} setBrief={setBrief} topic={publicTopic} setTopic={setTopic}
       consent={consent} confirm={value=>{setConsent(value);setError("")}} canStart={canStart}
       busy={busy} start={start} progress={progress} saved={archive.list} restore={restore}
       warning={archive.listError||archive.failure||error} reload={reload}/>}
   </div>;
-  const clientHeader=client&&<LogoHeader stage={hasTrio?"logos":undefined} markLabel={brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={wantsMark||eligible} back={back} disabled={pendingChange}
+  const clientHeader=client&&<LogoHeader stage="logos" markLabel={brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={wantsMark||eligible} back={back} disabled={pendingChange}
     onMark={eligible&&!locked?openMark:undefined} onType={eligible&&!locked?showTypography:undefined}/>;
   const lab=<div className={s.lab+(client?" "+s.client:"")} data-testid="paid-logo-lab">
     <div className={s.wrap} tabIndex={-1} ref={top}>

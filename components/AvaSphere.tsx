@@ -61,7 +61,7 @@ export function AvaSphere({ phase, level }: { phase: AudioPhase; level: RefObjec
       ctx.clearRect(0, 0, size, size);
       // Use IMPRINT ink across the illuminated lemon surface. Depth and
       // the audio envelope change the silhouette without switching palettes.
-      ctx.fillStyle = "#22241e";
+      ctx.fillStyle = "#20241d";
       for (const p of points) {
         const scale = 1 + amplitude * (Math.sin(p.wave + t * 4) + .58 * Math.cos(p.band - t * 6));
         const side = p.x * cos - p.z * sin;
@@ -69,7 +69,7 @@ export function AvaSphere({ phase, level }: { phase: AudioPhase; level: RefObjec
         const y = p.y * cosTilt - depth * sinTilt;
         const z = p.y * sinTilt + depth * cosTilt;
         const project = radius * scale * 4 / (4 - z * scale);
-        const dot = Math.max(.75, size * .0049 * (1 + .43 * z));
+        const dot = Math.max(.75, size * .00425 * (1 + .43 * z));
         ctx.globalAlpha = .08 + .88 * (z + 1) * .5;
         ctx.fillRect(center + side * project - dot / 2, center + y * project - dot / 2, dot, dot);
       }

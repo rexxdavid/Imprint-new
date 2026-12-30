@@ -13,6 +13,7 @@ function bundle(){
   const result=buildSync({stdin:{contents:`
 import {createRoot} from "react-dom/client";
 import {colourCanvas} from "./components/identity/LogoColourArt";
+import LogoSelected from "./components/identity/LogoSelected";
 import SectionTransition from "./components/identity/SectionTransition";
 import {StudioOpening} from "./components/motion/StudioMotion";
 import LogoTypeTransition from "./components/identity/LogoTypeTransition";
@@ -43,6 +44,8 @@ function Trial({i,stage}){
   const motion=useApprovedLogoMotion(record,record.choice,true);
   const done=()=>{window.completed.push([i,stage]);root.render(<Trial i={i} stage=""/>)};
   if(!stage)return null;
+  if(stage==="receipt")return <LogoSelected record={{...record,brief:{name:record.name},
+    study:{directions:[{title:"Saved drawing"}]}}} choice={record.choice} disabled={false} back={done} proceed={done}/>;
   if(stage==="review"||stage==="core-elements")return <StudioOpening stage={stage} brandName={record.name} colours={record.palette.roles} onComplete={done}/>;
   if(stage==="logo"||stage==="colour")return <SectionTransition to={stage} name={record.name} colours={stage==="colour"?record.palette.roles.map(r=>r.hex):undefined} onComplete={done}/>;
   return stage==="type"?<LogoTypeTransition name={record.name} onComplete={done}/>:
@@ -133,6 +136,22 @@ async function exercise(browser,source,width,height,reducedMotion){
       }
       await page.waitForFunction(n=>window.completed.length>=n,expected.length);
       await frame.waitFor({state:"detached"});
+      assert.deepEqual(await page.evaluate(()=>window.completed),expected);
+    }
+    for(const [i,f] of cases.entries()){
+      await page.evaluate(index=>window.playFixture(index,"receipt"),i);
+      const receipt=page.getByTestId("logo-confirmed");
+      await receipt.waitFor();
+      assert.equal(await receipt.locator("bdi").textContent(),f.name);
+      assert.equal(await receipt.locator("h1").innerText(),"Your logo is set.");
+      const dimensions=await receipt.locator("img").evaluate(async img=>{
+        await img.decode();return [img.naturalWidth,img.naturalHeight];
+      });
+      assert.deepEqual(dimensions,[f.width,f.height]);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+      await receipt.getByTestId("logo-confirmed-next").click();
+      await receipt.waitFor({state:"detached"});
+      expected.push([i,"receipt"]);
       assert.deepEqual(await page.evaluate(()=>window.completed),expected);
     }
     assert.deepEqual(errors,[]);

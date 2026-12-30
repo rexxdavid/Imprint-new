@@ -65,6 +65,14 @@ export function buildIllustrationBrief(brief:BriefLike): IllustrationBrief | nul
   const text = offerText(brief);
   const objects = OBJECTS.filter(([pattern]) => pattern.test(text)).map(([, name]) => name);
   const offer = brief.scope.subcategory.trim();
+  // Require a toy rental offer and a direct toy mention. A toy in a
+  // founder’s background, a rail service or a preference is not sufficient.
+  if (/\b(?:toy[ -](?:rentals?|library|subscription|swap)|(?:rent|borrow|swap)(?:ing)? toys)\b/i.test(offer) &&
+      brief.evidence.some(row=>/^(?:Offer|Business) · /.test(row)&&/\btoys?\b/i.test(excerpt(row))) &&
+      !/\b(?:trains?|toys?|railways?)\b/i.test(brief.scope.avoid) &&
+      !/\b(?:avoid|without|exclude|no|never|not|don['’]t|do not)\b[^.?!]{0,45}\b(?:trains?|toys?|railways?)\b/i.test(haystack(brief))) {
+    objects.unshift("toy train");
+  }
   return {
     offer,
     audience: brief.scope.audience.trim(),
@@ -84,6 +92,7 @@ export function buildIllustrationBrief(brief:BriefLike): IllustrationBrief | nul
 }
 
 function paletteFor(brief:IllustrationBrief): PaintToken[] {
+  if (brief.subject==="toy train") return ["clay","gold","lime","cream","ink"];
   if (brief.objects.includes("cup")) return ["teal","warm","cocoa","cream","ink"];
   if (brief.objects.includes("loaf") || brief.objects.includes("cake")) return ["forest","gold","clay","cream","ink"];
   if (brief.objects.includes("bottle")) return ["berry","gold","cream","shadow","ink"];
@@ -107,6 +116,14 @@ function subjectLayers(brief:IllustrationBrief, paint:PaintToken[]): PlanLayer[]
   const accent = paint[0], gold = "gold", cream = "cream";
   const wash: PlanLayer = {role:"base", shapes:[ellipse(140,215,88,10,"shadow")]};
   const object = brief.objects[0];
+  if (object==="toy train") return [wash,
+    {role:"subject",shapes:[
+      rect(21,113,86,40,accent),rect(16,108,94,11,gold,4),
+      rect(134,79,65,64,accent),rect(125,68,80,14,gold,5),
+      rect(149,92,32,30,cream,6),rect(198,104,56,39,"lime",6),rect(122,140,143,15,gold,4)]},
+    {role:"detail",shapes:[ellipse(40,169,18,18,"ink"),ellipse(87,169,18,18,"ink"),
+      ellipse(163,160,27,27,"ink"),ellipse(226,168,19,19,"ink")]},
+    {role:"accent",shapes:[ellipse(208,35,24,14,cream),ellipse(166,26,9,6,cream)]}];
   if (object==="cup") return [wash, {role:"subject", transform:"rotate(-8 142 132)", shapes:[
     ellipse(142,132,100,100,accent), curve([188,128,230,132,228,176,188,168],cream,14),
     ellipse(142,132,73,73,"ink"), ellipse(142,128,73,73,cream), ellipse(142,128,62,62,"cocoa"),

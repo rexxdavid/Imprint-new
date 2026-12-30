@@ -182,8 +182,24 @@ async function exercise(browser,width,height,reducedMotion){
     assert.deepEqual(posts,[]);
     await entry.click();
     if(reducedMotion==="no-preference")await page.getByTestId("transition-core-elements").waitFor();
+    await wait(".coreIntro img");
+    assert.equal(await studio.locator(".coreIntro h1").innerText(),boardsHere[0].title);
+    await fit("Three boards ready");
+    await click("Replay");
+    for(let i=0;i<3;i++){
+      await studio.getByText("0"+(i+1)+" of 03",{exact:true}).waitFor();
+      await click("Next",studio.locator("footer"));
+    }
+    await click("See three moodboards");
+    assert.deepEqual(posts,expected.slice(0,1),"Replay cannot restart research or select artwork");
     await wait(".composition img");
     await fit("Moodboards");
+    assert.equal(await studio.locator("header .brand").textContent(),"i.imprint.");
+    const flag=studio.locator("header .studioFlag");
+    assert.equal(await flag.locator("bdi").textContent(),name);
+    assert.equal(await flag.locator("small").isVisible(),!mobile);
+    const back=await flag.getByRole("button",{name:"Back",exact:true}).boundingBox();
+    assert.ok(back&&back.width>=44&&back.height>=44,"Usable Back control at each width");
     if(width===1366){
       await studio.locator("nav button").nth(2).click();
       for(const w of [759,760,761]){
@@ -279,6 +295,8 @@ async function exercise(browser,width,height,reducedMotion){
     assert.deepEqual(await studio.locator(".narrative article p").allTextContents(),story.split("\n\n"));
     await click("Guide");
     await approvedImages(".guidePic img",1);
+    assert.equal(await studio.locator(".guidePic").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 244, 204)");
+    assert.equal(await studio.locator(".guide .rule h2").textContent(),fonts[0].family+" · "+fonts[0].role);
     await fit("Guide");
     await click("Files");
     await wait(".downloads");
