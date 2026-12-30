@@ -13,12 +13,30 @@ export function currentExcerpt(field:string,quote:string,corrected=false) {
   return value;
 }
 
+// Preserve the full answer as evidence. Only isolate an explicitly
+// labelled first location when proposing a public market.
+export function launchFocus(value:string) {
+  const first=value.match(/^([^,;!?]+?) (?:first|now)(?:,\s*|\s+)(?:then |and then |followed by )[^!?]+$/i);
+  const online=value.match(/^(online only),\s*no (?:physical )?(?:storefront|shop|store|premises|outlet|location)s?[.!]?$/i);
+  return first?.[1] ?? online?.[1] ?? value;
+}
+
+// An explicit negative or an unresolved alternative is not a place.
+// Run on the current excerpt, after corrections have been resolved.
+export function unresolvedLaunch(answer:string) {
+  const value=launchFocus(answer);
+  return uncertainValue(value) ||
+    /\b(?:not|never|no|nowhere|don['’]?t|won['’]?t|can['’]?t|aren['’]?t|haven['’]?t|isn['’]?t|cannot|undetermined|not applicable|unspecified|unanswered|nope|skip)\b/i.test(value) ||
+    /^(?:go to|move on|anywhere|somewhere|still deciding|please|ignore)\b|\sor\s|\b(?:later|eventually|yet)[.! ]*$/i.test(value);
+}
+
 // A customer can name a place in any script, including one-character
 // place names. This checks the shape of a short input, never its geography.
 export function standalonePlace(value:string) {
   const s=value.trim().normalize("NFC");
-  return s.length<=90 && /^\p{L}[\p{L}\p{M} ’',.-]*$/u.test(s) &&
-    !uncertainValue(s) && !/^(?:place|location|town|city|online or offline|no idea|no preference|anywhere|nowhere|somewhere|tba|unanswered|unspecified|later|pending|pass|skip|none|n a|not applicable|any|whatever|something|test|idk|yes|no|ok|okay|first|here|there|i|we|our|from|in|at|not|dont|do not|you|please|ignore|never|just|still|rather|prefer|it|they|what|where|who|how|when|this|that|let|no longer)(?:\s|$)/i.test(s);
+  return s.length<=90 && /^[’']?\p{L}[\p{L}\p{M} ’',.-]*$/u.test(s) &&
+    !unresolvedLaunch(s) && !/\b(?:private|confidential|(?:my|our) (?:home|house|address|apartment|flat))\b/i.test(s) &&
+    !/^(?:place|location|town|city|tba|later|pending|pass|none|n a|any|whatever|something|test|idk|yes|ok|okay|first|here|there|i|we|our|from|in|at|you|just|still|rather|prefer|it|they|what|where|who|how|when|this|that|let)(?:\s|$)/i.test(s);
 }
 
 export function vagueAnswer(field:string,text:string) {

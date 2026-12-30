@@ -25,7 +25,7 @@ const fill=(memory:AvaMemory,keep=true)=>{
 };
 
 test("a launch note stays optional until selected, retains its source and never becomes an inferred culture",()=>{
-  for(const answer of ["Lagos","Port Harcourt","Abuja","Online only","São Paulo","東京","Accra","N'Djamena","İzmir","القاهرة","The Hague","Łódź","津"]) {
+  for(const answer of ["Lagos","Port Harcourt","Abuja","Online only","São Paulo","東京","Accra","N'Djamena","İzmir","القاهرة","The Hague","Łódź","津","Nice","’s-Hertogenbosch"]) {
     const m=closed();
     add(m,"values","confirmed","We treat workers fairly.");
     const before=structuredClone(m);
@@ -71,6 +71,7 @@ test("short direct launch answers work independently of closing review, even out
 
 test("no location comes from the origin story, expansion market, vague answers or a private or declined note",()=>{
   for(const answer of ["","Not answered","Not sure","Skip","I don't know","Maybe Accra","Not Lagos","I meant Lagos instead of Ilorin",
+    "Confidential, Lagos","Confidential","No city yet","No launch location yet","We do not operate in Lagos","Lagos later","Lagos or Abuja","Go to London",
     "Prefer not to say","Lagos, keep this private","ada at lagosbrand dot studio","testing@example.org","An email?","n/a"]){
     const m=closed();
     if(answer)m.topUp=[{field:"launch",question:"Where do you start?",answer}];
@@ -128,5 +129,36 @@ test("Online only can answer two separate questions without filling either autom
     assert.equal(c.launch?.value,"Online only");
     assert.equal(c.buying?.channels?.value,"Online only");
     assert.notDeepEqual(c.launch?.evidence,c.buying?.channels?.evidence);
+  }
+});
+
+test("an explicit city can repeat earlier words, including the same unconfirmed clue",()=>{
+  for(const field of ["founder","offer","audience","channels","launch"]){
+    const m=closed();
+    add(m,field,field==="launch"?"partial":"confirmed","Lagos");
+    m.topUp=validateTopUp(m,[{field:"launch",answer:"Lagos"}]);
+    assert.equal(fill(m),"Lagos",field);
+    assert.deepEqual(context(m).launch?.evidence,["Founder note 1"],field);
+    assert.equal(namingInputs(m).fields.filter(key=>key==="launch").length,1);
+  }
+});
+
+test("a short excerpt cannot override the privacy of its source or turn home details into a search term",()=>{
+  const m=closed();
+  add(m,"launch","confirmed","Confidential, Lagos");
+  m.coverage.find(c=>c.field==="launch")!.evidence[0].quote="Lagos";
+  assert.equal(context(m).launch,undefined);
+  const home=closed();
+  add(home,"launch","confirmed","My home in London");
+  assert.equal(fill(home),"");
+  assert.equal(namingInputs(home).suggested.market,"");
+});
+
+test("clear first locations stay separate from expansion plans and storefront status",()=>{
+  for(const [answer,market] of [["Lagos first, then Abuja later","Lagos"],["Online only, no storefront","Online only"]]){
+    const m=closed();
+    m.topUp=validateTopUp(m,[{field:"launch",answer}]);
+    assert.equal(fill(m),market);
+    assert.equal(context(m).launch?.value,answer);
   }
 });

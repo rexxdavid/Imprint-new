@@ -1,5 +1,5 @@
 import {privateAvaText} from "./ava-privacy";
-import {currentExcerpt,standalonePlace,uncertainValue,vagueAnswer} from "./ava-current";
+import {currentExcerpt,standalonePlace,uncertainValue,unresolvedLaunch,vagueAnswer} from "./ava-current";
 import {restrictedUse} from "./ava-publication";
 import type { AvaMemory, AvaTurn } from "./ava-supervisor";
 import { exampleClaim, exampleEcho, namingDetailsOpen } from "./ava-examples";
@@ -25,9 +25,11 @@ const quote=(s:Source)=>"“"+slug(s.quote)+"”";
 const character=(field:string)=>["personality","feeling","values"].includes(field);
 const specific=(field:string,s:string)=>{
   const words=normal(s);
-  if (!/[\p{L}\p{N}]/u.test(s) || noAnswer.test(words) || hold.test(words))return false;
+  if (!/[\p{L}\p{N}]/u.test(s) || hold.test(words) ||
+     (noAnswer.test(words) && !(field==="launch" && words==="nice")))return false;
   if (field==="launch" || character(field)) {
-    if (privateAvaText(s) || uncertainValue(s) || /^(?:skip|not answered|not applicable|unanswered|unspecified|pass|none|tba|pending|later|test|n a|no comment|dont know|i dont know|not decided|not now|no answer|not saying|rather not say|any|dunno|never mind)$/.test(words))return false;
+    if (privateAvaText(s) || uncertainValue(s) || /\bconfidential\b/i.test(s) ||
+        /^(?:skip|not answered|not applicable|unanswered|unspecified|pass|none|tba|pending|later|test|n a|no comment|dont know|i dont know|not decided|not now|no answer|not saying|rather not say|any|dunno|never mind)$/.test(words))return false;
     return /\p{L}/u.test(s);
   }
   return s.length>=3;
@@ -63,7 +65,10 @@ const relevantNote=(field:string,s:string)=>{
   if (!specific(field,s) || correction.test(words) || /[?]/.test(s) ||
       /^(?:not |i (?:think|want) (?:it|that)$|we will see|up to you|you decide|i need help|no plans?|i have no|test |something (?:good|nice|great)|anything (?:good|nice|great))/.test(words)) return false;
   // Short answers belong to the question they were supplied for.
-  if (field==="launch" && standalonePlace(s)) return true;
+  if (field==="launch") {
+    if (unresolvedLaunch(s))return false;
+    if (standalonePlace(s))return true;
+  }
   if (character(field) && /^\p{L}[\p{L}\p{M}’'-]*[.!]?$/u.test(s) &&
       !/^(?:i|we|the|it|something|whatever|anything|not|random|stuff|things|help|nah|yep|hmm|dunno)$/.test(words)) return true;
   if (words.split(" ").length<2) return false;
@@ -110,6 +115,8 @@ export function refinedBrief(m:AvaMemory) {
         avoid(field,t,e.quote) || (status==="corrected" && e.turn!==Math.max(...row.evidence.map(x=>x.turn)))) continue;
       const value=currentExcerpt(field,e.quote,status==="corrected");
       if (!value || !e.quote.includes(value) || !specific(field,value)) continue;
+      if ((field==="launch" || character(field)) && (privateAvaText(t.answer)||/\b(?:private|confidential)\b/i.test(t.answer)))continue;
+      if (field==="launch" && unresolvedLaunch(value))continue;
       if ((field==="price"||field==="channels") && (privateAvaText(t.answer) || !usableBuyingDetail(field,value,m,e.turn)))continue;
       const weak=vagueAnswer(field,value);
       // Unconfirmed buyers, prices and channels stay private until supplied
@@ -120,11 +127,17 @@ export function refinedBrief(m:AvaMemory) {
     }
   }
   const words=(s:string)=>normal(s).split(" ").filter(w=>w.length>=4 && !/^(?:this|that|from|have|want|their|also|they|with|what|like|will|your|people|customer|customers|brand|business|good|best|would|make|great|better|product|products|something)$/.test(w));
-  // Online only can legitimately answer two separate questions. Require a
-  // separate response for each field rather than inferring one from the other.
-  const repeats=(field:string,s:string)=>inputs.some(x=>normal(s)===normal(x.quote) &&
-    !(normal(s)==="online only" && ((field==="launch" && x.field==="channels") ||
-      (field==="channels" && x.field==="launch"))));
+  // Multiple questions can have the same short answer. An explicit
+  // selection can confirm a partial clue or repeat a place from the story.
+  // Keep rejecting duplicate notes and copied open-ended responses.
+  const repeats=(field:string,s:string)=>{
+    const words=normal(s);
+    const short=field==="launch" && standalonePlace(s) ||
+      field==="price" && priceChoice.test(words) ||
+      field==="channels" && (channelChoice.test(words)||words==="online only") ||
+      character(field) && !words.includes(" ");
+    return inputs.some(x=>words===normal(x.quote) && (!short || (x.field===field && x.kind!=="Clue")));
+  };
   const sharesTopic=(s:string)=>words(s).some(w=>inputs.some(x=>words(x.quote).includes(w)));
   for(const [i,item] of (m.topUp??[]).entries()) {
     const {field,answer}=item;
