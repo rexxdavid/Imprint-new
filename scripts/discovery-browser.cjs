@@ -25,7 +25,8 @@ const html='<!doctype html><meta name="viewport" content="width=device-width,ini
 // A completed interview with the language check still open. Only a
 // user-initiated save can turn a draft into an additional transcript note.
 function reviewFixture(){
-  const topUp=[{field:"price",question:"Where do your prices sit?"},{field:"channels",question:"Where do customers buy?"}];
+  const topUp=[{field:"price",question:"Where do your prices sit?"},{field:"channels",question:"Where do customers buy?"},
+    {field:"launch",question:"Where do you serve customers first?"}];
   const state={revision:3,mode:"write",semantic:true,busy:false,voiceAvailable:false,spoken:{},receipts:[],topUp,
     memory:{done:true,question:"",focus:"",dna:null,usage:[],spellings:[{kind:"language",heard:"Yoruba",turn:1}],
       turns:[{id:1,mode:"write",focus:"brand",question:"What do you sell?",answer:"Coffee"}],
@@ -43,12 +44,24 @@ async function checkReview(page,review,fit,width){
   await page.goto(origin+"/review");
   const form=page.getByTestId("ava-topup"),save=page.getByTestId("ava-save-topup");
   const price=form.locator('textarea[data-field="price"]'),channels=form.locator('textarea[data-field="channels"]');
+  const launch=form.locator('input[data-field="launch"]');
   const pick=name=>form.getByRole("button",{name,exact:true});
   await form.waitFor();await page.getByTestId("ava-name-check").waitFor();await fit("closing review");
-  assert.equal(await form.getByText("Not answered",{exact:true}).count(),2);
+  assert.equal(await form.getByText("Not answered",{exact:true}).count(),3);
   assert.equal(await save.isDisabled(),true);
   const boxes=await form.locator("button[aria-pressed]").evaluateAll(buttons=>buttons.map(b=>b.getBoundingClientRect().height));
-  assert.equal(boxes.length,8);assert.ok(boxes.every(h=>h>=44));
+  assert.equal(boxes.length,9);assert.ok(boxes.every(h=>h>=44));
+  assert.ok((await launch.boundingBox()).height>=44);
+  const online=pick("Online only");
+  assert.equal(await launch.inputValue(),"");
+  await online.click();assert.equal(await launch.inputValue(),"Online only");
+  await online.click();assert.equal(await launch.inputValue(),"");
+  await launch.fill("Port Harcourt");await launch.press("Enter");
+  assert.equal(await online.isDisabled(),true);
+  assert.equal(await launch.inputValue(),"Port Harcourt");
+  if(width<=390)await launch.fill("");
+  if(width===390)await online.click();
+  const location=width===320?"":width===390?"Online only":"Port Harcourt";
   await pick("Premium").click();await pick("Mid-range").click();
   assert.equal(await price.inputValue(),"Mid-range");
   await channels.fill("Orders at events");
@@ -56,14 +69,18 @@ async function checkReview(page,review,fit,width){
   assert.equal(await channels.inputValue(),"Orders at events, WhatsApp");
   await page.getByTestId("ava-skip-topup").click();await page.getByTestId("ava-reopen-topup").click();
   assert.equal(await pick("WhatsApp").getAttribute("aria-pressed"),"true");
+  assert.equal(await launch.inputValue(),location);
   assert.deepEqual(review.writes,[]);
   await save.click();await page.getByTestId("ava-topup-saved").waitFor();
-  assert.deepEqual(review.writes,[[{field:"price",answer:"Mid-range"},{field:"channels",answer:"Orders at events, WhatsApp"}]]);
+  assert.deepEqual(review.writes,[[{field:"price",answer:"Mid-range"},{field:"channels",answer:"Orders at events, WhatsApp"},
+    ...(location?[{field:"launch",answer:location}]:[])]]);
   await page.reload();await page.getByTestId("ava-topup-saved").waitFor();
   assert.equal(await form.count(),0);
   assert.match(await page.getByTestId("ava-topup-notes").textContent(),/Orders at events, WhatsApp/);
+  if(location)assert.ok((await page.getByTestId("ava-topup-notes").textContent()).includes(location));
+  else assert.match(await page.getByTestId("ava-topup-saved").textContent(),/Not answered · Where it starts/);
   await page.getByTestId("ava-name-check").waitFor();
-  console.log("Ava optional buying details passed",width);
+  console.log("Ava optional buying details and launch location passed",width,location||"skipped");
 }
 async function exercise(browser,width,height,reducedMotion){
   const page=await browser.newPage({viewport:{width,height},reducedMotion,serviceWorkers:"block"});

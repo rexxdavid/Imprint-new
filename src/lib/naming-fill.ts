@@ -1,4 +1,4 @@
-import {cleanTerm, validPublicTerm, unfinished} from "./naming-terms";
+import {cleanTerm, launchMarket, validPublicTerm, unfinished} from "./naming-terms";
 import type { NamingScope } from "./naming-types";
 
 // Fill the naming brief from saved interview analysis only. Never call a
@@ -22,7 +22,6 @@ const LIMITS: Record<FillField, number> = {
 };
 const PUBLIC = new Set<FillField>(["subcategory","market","job","price"]);
 const categories = /\b(?:food delivery|coffee tables?|instant coffee|coffee shop|coffee|bakery|bread|architecture|bookkeeping|fintech|cosmetics|skincare|plantain chips|haircare|fashion|clothing|photography|software|real estate|furniture|perfume|restaurant|hotel|cleaning|jewellery|consulting)\b/i;
-const places = /\b(?:Lagos|Abuja|Ibadan|Ilorin|Kano|Port Harcourt|London|Bristol|Accra|Nairobi|Toronto|Nigeria|Ghana|UK|Kenya|Canada)\b/i;
 const prices = /\b(?:mid range|mid-range|affordable|budget|premium|luxury|low cost)\b/i;
 const blankPref = /^(?:unknown|tbd|not sure|any|not applicable|unsure|none|any language|no preference)$/i;
 
@@ -98,7 +97,7 @@ export function suggestNamingField(field:FillField, source:NamingFillSource): st
   if (!rows.length) return "";
   const proposals = supportedProposals(source, rows);
   const offer = quotes(rows, "offer", "brand");
-  const launch = quotes(rows, "launch", "reach");
+  const launch = quotes(rows, "launch");
   const audience = quotes(rows, "audience");
   const need = quotes(rows, "need");
   const price = quotes(rows, "price");
@@ -107,7 +106,6 @@ export function suggestNamingField(field:FillField, source:NamingFillSource): st
   const difference = quotes(rows, "difference");
   const limits = quotes(rows, "limits");
   const naming = quotes(rows, "naming", "ideas", "style", "admired");
-  const all = rows.map(row => row.text);
   const max = LIMITS[field];
   const take = (value:string) => PUBLIC.has(field) ? publicPhrase(value, max) : privatePhrase(value, max);
 
@@ -117,7 +115,7 @@ export function suggestNamingField(field:FillField, source:NamingFillSource): st
     return take(firstMatch(offer,categories) || subject || fromProposal(proposals,["offer","brand"],max,true));
   }
   if (field === "market") {
-    return take(firstMatch(launch, places) || firstMatch(all, places) || launch[0] || "");
+    return launchMarket(launch[0] ?? "");
   }
   if (field === "job") {
     const phrase=take(need[0] || fromProposal(proposals, ["need"], max, true));

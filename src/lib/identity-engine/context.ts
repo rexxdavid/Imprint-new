@@ -12,6 +12,7 @@ import { buildVisualLanguageProfile } from "./visual-language";
 import {
   CONTEXT_VERSION,
   type BuyingDecisions,
+  type PrivateReviewEvidence,
   type DnaSnapshot,
   type IntakeAssetInput,
   type InterpretedNameFields,
@@ -122,26 +123,32 @@ export function intakeFromMemory(memory?: AvaMemory, extra: IntakeAssetInput[] =
 
 // Reuse Naming’s vetted excerpts and exact selection, not public search
 // terms, a provider proposal, or an answer the owner deselected.
-export function buyingDecisions(inputs:ReturnType<typeof namingInputs>, selected?:readonly string[]):BuyingDecisions {
-  const result:BuyingDecisions={};
-  for(const field of ["price","channels"] as const) {
+export function privateReviewEvidence(inputs:ReturnType<typeof namingInputs>, selected?:readonly string[]):PrivateReviewEvidence {
+  const buying:BuyingDecisions={};
+  const result:PrivateReviewEvidence={buying};
+  for(const field of ["price","channels","launch","personality","feeling","values"] as const) {
     const i=inputs.fields.indexOf(field);
     if(i<0 || (selected && !selected.includes(inputs.evidence[i])))continue;
     const [,kind,...parts]=inputs.evidence[i].split(" · ");
     const value=publishable(parts.join(" · "));
     const ref=inputs.refs[i];
     if(!value || !ref || !["Note","Plan","Direct"].includes(kind))continue;
-    result[field]={value,provenance:"supplied",evidence:[kind==="Note"?"Founder note "+ref.note:kind+" · Answer "+ref.turn]};
+    const source=tagged(value);
+    source.evidence=[kind==="Note"?"Founder note "+ref.note:kind+" · Answer "+ref.turn];
+    if(field==="launch")result.launch=source;
+    else if(field==="price"||field==="channels")buying[field]=source;
+    // Other character evidence is already represented in the approved DNA.
+    // Supplemental notes remain private and never become a verified trait.
+    else if(kind==="Note")(result.character_notes??={})[field]=source;
   }
   return result;
 }
 
-export function buildSharedIdentityContext(input: {
+export function buildSharedIdentityContext(input: PrivateReviewEvidence & {
   session_id: string;
   memory?: AvaMemory;
   naming?: NamingState | null;
   dna?: DnaSnapshot;
-  buying?: BuyingDecisions;
   supplied_name?: string;
   admin_entered?: boolean;
   intake?: IntakeAssetInput[];
@@ -182,10 +189,14 @@ export function buildSharedIdentityContext(input: {
   const researchRef = versionRef("research", 1, { pending: true });
 
   const selected=input.naming?.finalist ? input.naming.rounds[input.naming.finalist.mode]?.evidence??[] : undefined;
-  const buying=input.buying ?? (input.memory?.done ? buyingDecisions(namingInputs(input.memory),selected) : undefined);
+  const {buying,launch,character_notes}=input.memory?.done
+    ? privateReviewEvidence(namingInputs(input.memory),selected) : input;
   const missing: SharedIdentityContext["missing_information"] = [];
-  if(buying)for(const field of ["price","channels"] as const) {
-    if(!buying[field])missing.push({field,blocking:false,reason:"not_answered"});
+  if(buying) {
+    const decisions={...buying,launch};
+    for(const field of ["price","channels","launch"] as const) {
+      if(!decisions[field])missing.push({field,blocking:false,reason:"not_answered"});
+    }
   }
   if (!resolved) missing.push({ field: "approved_name", blocking: true });
   if (!dna.audience) missing.push({ field: "audience", blocking: false });
@@ -210,6 +221,8 @@ export function buildSharedIdentityContext(input: {
     industry: tagged(dna.industry ?? ""),
     business_model: dna.business_model && (!buying || buying.channels) ? tagged(dna.business_model) : undefined,
     ...(buying?{buying}:{}),
+    ...(launch?{launch}:{}),
+    ...(character_notes?{character_notes}:{}),
     applications: dna.applications ?? [],
     previous_feedback: input.previous?.previous_feedback ?? [],
     approved_decisions: input.previous?.approved_decisions ?? [],

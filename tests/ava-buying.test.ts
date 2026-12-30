@@ -18,6 +18,7 @@ function openBuying() {
   add(memory,"brand","confirmed","We blend coffee for night shifts.");
   add(memory,"audience","confirmed","Nurses on the night shift.");
   add(memory,"values","confirmed","Being thoughtful about breaks.");
+  add(memory,"launch","confirmed","Dakar");
   return {memory,choices:fixture().choices};
 }
 const context=(memory:AvaMemory)=>buildSharedIdentityContext({session_id:"test",memory}).context;

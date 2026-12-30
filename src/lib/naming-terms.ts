@@ -1,4 +1,4 @@
-import {uncertainValue, vagueAnswer} from "./ava-current";
+import {standalonePlace, uncertainValue, vagueAnswer} from "./ava-current";
 import {restrictedUse} from "./ava-publication";
 
 export function cleanTerm(value:string) {
@@ -32,4 +32,19 @@ export function validPublicTerm(key:string,raw:string) {
     /^[\p{L}\p{M}\p{N} &’',-]+$/u.test(s) && /\p{L}/u.test(s) &&
     !/^(?:unknown|tbd|not sure|any|not applicable|unsure|none|any language|no preference)$/i.test(s) &&
     !/(?:\d[ ,-]*){7}|\b(?:sk-or|email|phone|password|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/iu.test(s);
+}
+
+// Derive only from the selected launch answer. Expansion plans, founder
+// addresses and other mentions of cities are not launch locations.
+export function launchMarket(raw:string) {
+  const answer=cleanTerm(raw);
+  const place=answer
+    .replace(/^(?:our|the) (?:first |launch )?(?:market|location|city|launch) is (?:in )?/i,"")
+    .replace(/^(?:we (?:intend to |plan to |will )?)?(?:launch|start|sell|open)(?:ing)? (?:first )?(?:in|from) /i,"")
+    .replace(/^(?:(?:the|our) first [^.,!?;]+ )?in /i,"");
+  if (!standalonePlace(place) || /(?:\b(?:later|next|eventually|then|instead|except|maybe)\b|[,;]$)/i.test(place)) return "";
+  // Internal dots in e.g. St. John's are permitted in the source, but
+  // punctuation is limited in the separately reviewed public keyword.
+  const term=place.replace(/\.(?=\s)/g,"");
+  return validPublicTerm("market",term) ? term : "";
 }

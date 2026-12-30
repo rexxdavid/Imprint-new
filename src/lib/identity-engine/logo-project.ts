@@ -11,7 +11,7 @@ import { sql, transaction } from "../db";
 import { sha256 } from "../http";
 import { confirmedExistingName, namingInputs, type NamingState } from "../naming-state";
 import { digestOf } from "./digest";
-import { buyingDecisions } from "./context";
+import { privateReviewEvidence } from "./context";
 import { FONT_CATALOGUE } from "./font-catalogue";
 import type { LogoProject, LogoStyleEvidence } from "./logo-contract";
 import { ensure, initialBrief, LogoError } from "./logo-engine";
@@ -294,7 +294,7 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     add("Creative boundaries",source.avoid);
   }
   return {sessionId,sourceRevision,nameSource,brief,publicTopic,sources,storyFacts,...(keptMaster?{keptMaster}:{}),
-    ...(records.review?{buying:buyingDecisions(inputs,round?.evidence)}:{}),
+    ...(records.review?privateReviewEvidence(inputs,round?.evidence):{}),
     ...(client && forSymbol?{symbolEvidence}:{}),
     ...(scope?{scope}:{}),...(client?{styleEvidence:styles}:{})};
 }

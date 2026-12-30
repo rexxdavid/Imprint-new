@@ -13,6 +13,14 @@ export function currentExcerpt(field:string,quote:string,corrected=false) {
   return value;
 }
 
+// A customer can name a place in any script, including one-character
+// place names. This checks the shape of a short input, never its geography.
+export function standalonePlace(value:string) {
+  const s=value.trim().normalize("NFC");
+  return s.length<=90 && /^\p{L}[\p{L}\p{M} ’',.-]*$/u.test(s) &&
+    !uncertainValue(s) && !/^(?:place|location|town|city|online or offline|no idea|no preference|anywhere|nowhere|somewhere|tba|unanswered|unspecified|later|pending|pass|skip|none|n a|not applicable|any|whatever|something|test|idk|yes|no|ok|okay|first|here|there|i|we|our|from|in|at|not|dont|do not|you|please|ignore|never|just|still|rather|prefer|it|they|what|where|who|how|when|this|that|let|no longer)(?:\s|$)/i.test(s);
+}
+
 export function vagueAnswer(field:string,text:string) {
   const s=text.trim().replace(/[.!?]+$/,"").toLowerCase();
   if(!s) return true;

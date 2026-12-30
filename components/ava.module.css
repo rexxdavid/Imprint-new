@@ -370,7 +370,7 @@
 .materials fieldset { margin: 0; padding: 0; border: 0; }
 .materials label { display: grid; min-width: 0; gap: 7px; font-size: 14px; font-weight: 570; }
 .materials h2 { padding-top: 25px; margin-top: 10px; border-top: 1px solid var(--ava-line); }
-.materials input[type="url"], .materials textarea, .materials select, .materials input[type="file"] {
+.materials input[type="url"], .materials .extraField input, .materials textarea, .materials select, .materials input[type="file"] {
   width: 100%;
   min-width: 0;
   border: 1px solid var(--ava-line);
@@ -458,14 +458,14 @@
 .nameCheck .contactFields { grid-template-columns: minmax(0, 1fr); }
 .nameCheck label { font-size: 16px; }
 .nameCheck label small { font-weight: 400; line-height: 1.45; }
-.extraField, .buyingChoices { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 8px; }
-.materials .extraField textarea[rows="1"] { min-height: 48px; }
-.buyingChoices [role="group"] { display: flex; flex-wrap: wrap; gap: 8px; }
-.buyingChoices .tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
-.buyingChoices .tools > small:last-child { min-width: 7em; text-align: right; }
-.page .buyingChoices button { font-size: 14px; padding: 9px 14px; }
-.page .buyingChoices button[aria-pressed="true"],
-.page .buyingChoices button[aria-pressed="true"]:hover:enabled {
+.extraField, .quickChoices { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 8px; }
+.materials .extraField input, .materials .extraField textarea[rows="1"] { min-height: 48px; }
+.quickChoices [role="group"] { display: flex; flex-wrap: wrap; gap: 8px; }
+.quickChoices .tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+.quickChoices .tools > small:last-child { min-width: 7em; text-align: right; }
+.page .quickChoices button { font-size: 14px; padding: 9px 14px; }
+.page .quickChoices button[aria-pressed="true"],
+.page .quickChoices button[aria-pressed="true"]:hover:enabled {
   color: var(--panel); background: var(--ink); border-color: var(--ink);
 }
 .nameCheck button { justify-self: start; }

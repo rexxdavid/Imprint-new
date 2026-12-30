@@ -33,7 +33,8 @@ export type LogoStyleEvidence = {
 };
 
 // Keep the session reference in memory. Persist only the reviewed evidence.
-export type LogoProject = {
+// Private review evidence stays outside the provider prompt, story and client response.
+export type LogoProject = import("./types").PrivateReviewEvidence & {
   sessionId:string;
   sourceRevision:string;
   nameSource:"naming"|"kept";
@@ -42,8 +43,6 @@ export type LogoProject = {
   sources:string[];
   styleEvidence?:LogoStyleEvidence;
   storyFacts?:import("../studio-live/story").StoryFacts;
-  // Private review only, outside the provider prompt and story.
-  buying?:import("./types").BuyingDecisions;
   symbolEvidence?:string[];
   designEvidence?:string[];
   // Kept masters are only attached by the private, non-generating review route.

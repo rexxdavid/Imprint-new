@@ -506,12 +506,14 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
     if(next.some(i=>view.fields[i]==="price")) nextScope.priceUnset=false;
     // Only a deliberate selection may copy an optional note into a public
     // search term. Never overwrite a customer's own edit.
-    const priceNote=(i:number)=>view.fields[i]==="price" && view.evidence[i].includes(" · Note · ");
-    if (!nextScope.price && next.some(i=>!include.includes(i) && priceNote(i))) {
-      nextScope.price=suggestNamingField("price",source) || "";
+    for(const [field,key] of [["price","price"],["launch","market"]] as const) {
+      const note=(i:number)=>view.fields[i]===field && view.evidence[i].includes(" · Note · ");
+      if (!nextScope[key] && next.some(i=>!include.includes(i) && note(i))) {
+        nextScope[key]=suggestNamingField(key,source);
+      }
+      if (include.some(i=>!next.includes(i) && note(i)) &&
+          nextScope[key]===suggestNamingField(key,fillSource(include))) nextScope[key]="";
     }
-    if (include.some(i=>!next.includes(i) && priceNote(i)) &&
-        nextScope.price===suggestNamingField("price",fillSource(include))) nextScope.price="";
     // A deselected source cannot leave its suggested search term behind.
     for(const [key] of terms) {
       if(nextScope[key]===view.suggested[key] && nextScope[key] &&
@@ -629,8 +631,8 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
             <span><strong>{label}{kind&&kind!=="Direct"?" · "+kind:""}</strong>{answer.join(" · ")}{privacy.answers.includes(i)&&<strong> · Deselect to keep private</strong>}</span>
           </label>;
         })}
-        {!more && view.unanswered?.map(key=>!clean(scope[key]) && !(key==="price" && unset) &&
-          <p key={key}>{key==="price"?"Price position":"Where customers buy"} · Not answered</p>)}
+        {!more && view.unanswered?.map(key=>!clean(scope[key==="launch"?"market":key]) && !(key==="price" && unset) &&
+          <p key={key}>{key==="price"?"Price position":key==="launch"?"Where it starts":"Where customers buy"} · Not answered</p>)}
         {!hasBusiness&&<p role="status">{view.evidence.some(business)?"Choose a Business or Offer detail to start.":"Add what your business offers to the closing form before starting naming."}</p>}
       </section>
       <div className={s.fields}>

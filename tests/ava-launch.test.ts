@@ -1,0 +1,132 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {initialMemory,topUpQuestions,validateTopUp,type AvaMemory} from "../src/lib/ava-supervisor";
+import {briefReadiness,reportText} from "../src/lib/ava-report";
+import {refinedBrief} from "../src/lib/ava-refinement";
+import {fromReport} from "../src/lib/naming-engine/brief";
+import {fresh,namingInputs,project} from "../src/lib/naming-state";
+import {suggestNamingField} from "../src/lib/naming-fill";
+import {buildSharedIdentityContext} from "../src/lib/identity-engine/context";
+import {add,fixture} from "./naming-fixtures";
+
+function closed(){
+  const memory:AvaMemory={...initialMemory(),done:true,question:"",focus:"",startingFromScratch:true};
+  add(memory,"brand","confirmed","We roast coffee for shift workers.");
+  add(memory,"audience","confirmed","People working overnight.");
+  add(memory,"origin","confirmed","My grandparents grew up in Lagos.");
+  add(memory,"reach","planned","We will eventually serve London.");
+  return memory;
+}
+const context=(memory:AvaMemory)=>buildSharedIdentityContext({session_id:"optional",memory}).context;
+const report=(memory:AvaMemory)=>reportText({memory,receipts:[],spoken:{},attempts:0,voice_attempts:0,updated_at:"",approval:"",audit:[]});
+const fill=(memory:AvaMemory,keep=true)=>{
+  const inputs=namingInputs(memory);
+  return suggestNamingField("market",{...inputs,include:inputs.fields.flatMap((f,i)=>keep||f!=="launch"?[i]:[])});
+};
+
+test("a launch note stays optional until selected, retains its source and never becomes an inferred culture",()=>{
+  for(const answer of ["Lagos","Port Harcourt","Abuja","Online only","São Paulo","東京","Accra","N'Djamena","İzmir","القاهرة","The Hague","Łódź","津"]) {
+    const m=closed();
+    add(m,"values","confirmed","We treat workers fairly.");
+    const before=structuredClone(m);
+    const answers=[{field:"launch",answer},{field:"price",answer:"Premium"},{field:"channels",answer:"WhatsApp"}];
+    const questions=topUpQuestions(m);
+    assert.ok(questions.length<=7);
+    assert.deepEqual(questions.slice(0,3).map(q=>q.field),["price","channels","launch"]);
+    assert.equal(validateTopUp(m,[answers[0],answers[0]]),undefined);
+    m.topUp=validateTopUp(m,answers);
+    assert.equal(m.topUp?.length,3);
+    const saved=JSON.parse(JSON.stringify(m)) as AvaMemory;
+    assert.deepEqual(saved.turns,before.turns);
+    assert.deepEqual(saved.coverage,before.coverage);
+    assert.deepEqual(briefReadiness(saved),briefReadiness(before));
+    assert.deepEqual(topUpQuestions(saved),[]);
+    assert.match(report(saved),/Where it starts  ·  Founder note for review/);
+    const n=namingInputs(saved);
+    assert.equal(n.suggested.market,"");
+    assert.equal(n.language,"");
+    assert.equal(n.unanswered,undefined);
+    assert.equal(fill(saved),answer);
+    assert.equal(fill(saved,false),"");
+    const brief=fromReport({memory:saved},{...fixture().choices,include:n.refs,market:fill(saved),price:"Premium",
+      supplement:{audience:"",character:"",channels:""}},1);
+    assert.equal(brief.publicScope.market,answer);
+    assert.deepEqual(brief.soft.filter(s=>s.field==="launch").map(s=>[s.kind,s.quote,s.note]),[["Note",answer,1]]);
+    assert.ok(!brief.hard.some(s=>s.field==="launch"));
+    assert.deepEqual(context(saved).launch,{value:answer,provenance:"supplied",evidence:["Founder note 1"]});
+  }
+});
+
+test("short direct launch answers work independently of closing review, even outside the original city list",()=>{
+  for(const answer of ["Lagos","Online only","東京","津","São Paulo","St. John's"]){
+    const m=closed();
+    add(m,"launch","confirmed",answer);
+    assert.equal(topUpQuestions(m).some(q=>q.field==="launch"),false);
+    assert.equal(context(m).launch?.value,answer);
+    assert.equal(namingInputs(m).suggested.market,answer.replace(".",""));
+    assert.equal(fill(m),answer.replace(".",""));
+    assert.equal(fill(m,false),"");
+  }
+});
+
+test("no location comes from the origin story, expansion market, vague answers or a private or declined note",()=>{
+  for(const answer of ["","Not answered","Not sure","Skip","I don't know","Maybe Accra","Not Lagos","I meant Lagos instead of Ilorin",
+    "Prefer not to say","Lagos, keep this private","ada at lagosbrand dot studio","testing@example.org","An email?","n/a"]){
+    const m=closed();
+    if(answer)m.topUp=[{field:"launch",question:"Where do you start?",answer}];
+    const n=namingInputs(m);
+    assert.ok(project(fresh(),n,false,1).unanswered?.includes("launch"),answer);
+    assert.equal(n.suggested.market,"");
+    assert.equal(fill(m),"");
+    assert.equal(context(m).launch,undefined);
+    assert.ok(context(m).missing_information.some(x=>x.field==="launch"&&x.reason==="not_answered"&&!x.blocking));
+    assert.match(report(m),/Where it starts  ·  Not answered/);
+  }
+  const m=closed();
+  add(m,"launch","declined","I prefer not to say.");
+  assert.equal(validateTopUp(m,[{field:"launch",answer:"Abuja"}]),undefined);
+  m.topUp=[{field:"launch",answer:"Abuja",question:"Where?"}];
+  assert.equal(context(m).launch,undefined);
+});
+
+test("a saved place takes precedence over a partial clue without rewriting the interview",()=>{
+  const m=closed();
+  add(m,"launch","partial","Near the coast.");
+  m.topUp=validateTopUp(m,[{field:"launch",answer:"Dakar"}]);
+  assert.equal(fill(m),"Dakar");
+  assert.equal(context(m).launch?.value,"Dakar");
+  assert.equal(m.turns.at(-1)?.answer,"Near the coast.");
+});
+
+test("single-word character, pricing and channel notes remain selectable in their own fields",()=>{
+  const values={personality:["Warm","Bold","Calm","Playful","溫暖"],feeling:["Trust","Joy"],values:["Honesty","Respect"],
+    price:["Premium","Budget","Mid-range"],channels:["Instagram","WhatsApp","Website","Retail"]};
+  for(const [field,samples] of Object.entries(values))for(const answer of samples){
+    const m=closed();
+    for(const row of m.coverage)if(row.status==="missing"&&row.field!==field)row.status="not_applicable";
+    m.topUp=validateTopUp(m,[{field,answer}]);
+    assert.equal(m.topUp?.length,1);
+    const n=namingInputs(m);
+    const i=n.fields.indexOf(field);
+    assert.ok(i>=0,answer);
+    const key=field==="price"||field==="channels"?field:"character";
+    assert.equal(suggestNamingField(key,{...n,include:[i]}),answer);
+    assert.equal(suggestNamingField(key,{...n,include:[]}),"");
+    assert.ok(refinedBrief(m)?.sections.some(s=>s.sources.some(x=>x.kind==="Note"&&x.field===field&&x.quote===answer)));
+    const c=context(m);
+    assert.equal(key==="character"?c.character_notes?.[field as keyof NonNullable<typeof c.character_notes>]?.value:c.buying?.[key]?.value,answer);
+  }
+});
+
+test("Online only can answer two separate questions without filling either automatically",()=>{
+  for(const [first,second] of [["channels","launch"],["launch","channels"]]){
+    const m=closed();
+    add(m,first,"confirmed","Online only");
+    assert.ok(namingInputs(m).unanswered?.includes(second as "channels"|"launch"));
+    m.topUp=validateTopUp(m,[{field:second,answer:"Online only"}]);
+    const c=context(m);
+    assert.equal(c.launch?.value,"Online only");
+    assert.equal(c.buying?.channels?.value,"Online only");
+    assert.notDeepEqual(c.launch?.evidence,c.buying?.channels?.evidence);
+  }
+});

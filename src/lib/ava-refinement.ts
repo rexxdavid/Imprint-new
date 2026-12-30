@@ -1,5 +1,5 @@
 import {privateAvaText} from "./ava-privacy";
-import {currentExcerpt,uncertainValue,vagueAnswer} from "./ava-current";
+import {currentExcerpt,standalonePlace,uncertainValue,vagueAnswer} from "./ava-current";
 import {restrictedUse} from "./ava-publication";
 import type { AvaMemory, AvaTurn } from "./ava-supervisor";
 import { exampleClaim, exampleEcho, namingDetailsOpen } from "./ava-examples";
@@ -22,7 +22,16 @@ const correction = /\b(?:actually not|i meant|correction|instead of|no longer|ch
 const label=(key:string)=>FIELD_LABELS[key] || key;
 const slug=(s:string)=>s.replace(/(?:[.?!,]|\s)+$/g,"").trim();
 const quote=(s:Source)=>"“"+slug(s.quote)+"”";
-const specific=(s:string)=>/[\p{L}\p{N}]/u.test(s) && s.length>=3 && !noAnswer.test(normal(s)) && !hold.test(normal(s));
+const character=(field:string)=>["personality","feeling","values"].includes(field);
+const specific=(field:string,s:string)=>{
+  const words=normal(s);
+  if (!/[\p{L}\p{N}]/u.test(s) || noAnswer.test(words) || hold.test(words))return false;
+  if (field==="launch" || character(field)) {
+    if (privateAvaText(s) || uncertainValue(s) || /^(?:skip|not answered|not applicable|unanswered|unspecified|pass|none|tba|pending|later|test|n a|no comment|dont know|i dont know|not decided|not now|no answer|not saying|rather not say|any|dunno|never mind)$/.test(words))return false;
+    return /\p{L}/u.test(s);
+  }
+  return s.length>=3;
+};
 const scoreReason = ["No usable detail yet","", "A starting point to check", "A stated plan we can design for", "A decision backed by the interview"];
 const priceChoice=/^(?:budget|affordable|mid range|midrange|premium|luxury|high end|low cost|expensive)$/;
 const channelChoice=/^(?:instagram|whatsapp|website|market stall|retail|online|offline|shop|store|app|phone|delivery|facebook|tiktok|telegram)$/;
@@ -51,8 +60,13 @@ const relevantNote=(field:string,s:string)=>{
   const words=normal(s);
   if (field==="price" && (priceChoice.test(words) || /^(?:[₦£€$]|NGN|GBP|USD|EUR)\s*\d[\d,.]*$/i.test(s)))return true;
   if (field==="channels" && channelChoice.test(words))return true;
-  if (!specific(s) || correction.test(words) || words.split(" ").length<2 || /[?]/.test(s) ||
+  if (!specific(field,s) || correction.test(words) || /[?]/.test(s) ||
       /^(?:not |i (?:think|want) (?:it|that)$|we will see|up to you|you decide|i need help|no plans?|i have no|test |something (?:good|nice|great)|anything (?:good|nice|great))/.test(words)) return false;
+  // Short answers belong to the question they were supplied for.
+  if (field==="launch" && standalonePlace(s)) return true;
+  if (character(field) && /^\p{L}[\p{L}\p{M}’'-]*[.!]?$/u.test(s) &&
+      !/^(?:i|we|the|it|something|whatever|anything|not|random|stuff|things|help|nah|yep|hmm|dunno)$/.test(words)) return true;
+  if (words.split(" ").length<2) return false;
   // A field label cannot convert arbitrary text in a form into a business fact.
   if (field==="need") return /\b(?:sub ?standard|bad|poor|expensive|cost|unreliable|slow|late|hard|difficult|trouble|struggle|waiting|wait|quality|lack|pain|problem|tired|inconsistent|need|takes|time|confus\w+|unsafe|limited|cant|cannot|too|delays?|waste|stress\w*|frustrat\w+|access|unavailable|unhappy)\b/i.test(words);
   if (field==="price") return /[0-9₦£€$]|\b(?:affordable|cheap|price|premium|luxury|budget|expensive|mid[ -]?range)\b/i.test(s);
@@ -77,7 +91,7 @@ export function refinedBrief(m:AvaMemory) {
   const held=new Set<string>();
   const conflicts=new Set<string>();
   const names=namingDetailsOpen(m.coverage,m.startingFromScratch);
-  const avoid=(t:Pick<AvaTurn,"question"|"answer">,detail:string)=> !specific(detail) ||
+  const avoid=(field:string,t:Pick<AvaTurn,"question"|"answer">,detail:string)=> !specific(field,detail) ||
     exampleEcho(t.question,detail,t.answer) || exampleClaim(t.question,detail) ||
     /(?:https?:\/\/|[\w.+-]+@[\w.-]+|\d{8,})/i.test(detail);
   for(const row of m.coverage) {
@@ -93,9 +107,9 @@ export function refinedBrief(m:AvaMemory) {
     for(const e of row.evidence) {
       const t=turns.get(e.turn);
       if(!t || t.reviewRequired || hidden.has(e.turn) || !t.answer.includes(e.quote) ||
-        avoid(t,e.quote) || (status==="corrected" && e.turn!==Math.max(...row.evidence.map(x=>x.turn)))) continue;
+        avoid(field,t,e.quote) || (status==="corrected" && e.turn!==Math.max(...row.evidence.map(x=>x.turn)))) continue;
       const value=currentExcerpt(field,e.quote,status==="corrected");
-      if (!value || !e.quote.includes(value) || !specific(value)) continue;
+      if (!value || !e.quote.includes(value) || !specific(field,value)) continue;
       if ((field==="price"||field==="channels") && (privateAvaText(t.answer) || !usableBuyingDetail(field,value,m,e.turn)))continue;
       const weak=vagueAnswer(field,value);
       // Unconfirmed buyers, prices and channels stay private until supplied
@@ -106,12 +120,16 @@ export function refinedBrief(m:AvaMemory) {
     }
   }
   const words=(s:string)=>normal(s).split(" ").filter(w=>w.length>=4 && !/^(?:this|that|from|have|want|their|also|they|with|what|like|will|your|people|customer|customers|brand|business|good|best|would|make|great|better|product|products|something)$/.test(w));
-  const repeats=(s:string)=>inputs.some(x=>normal(s)===normal(x.quote));
+  // Online only can legitimately answer two separate questions. Require a
+  // separate response for each field rather than inferring one from the other.
+  const repeats=(field:string,s:string)=>inputs.some(x=>normal(s)===normal(x.quote) &&
+    !(normal(s)==="online only" && ((field==="launch" && x.field==="channels") ||
+      (field==="channels" && x.field==="launch"))));
   const sharesTopic=(s:string)=>words(s).some(w=>inputs.some(x=>words(x.quote).includes(w)));
   for(const [i,item] of (m.topUp??[]).entries()) {
     const {field,answer}=item;
     if(!m.coverage.some(r=>r.field===field) || held.has(field) || !Object.hasOwn(FIELD_LABELS,field) ||
-       restrictedUse(answer) || avoid(item,answer) || repeats(answer)) continue;
+       restrictedUse(answer) || avoid(field,item,answer) || repeats(field,answer)) continue;
     if(correction.test(normal(answer))) {conflicts.add(field);held.add(field);continue;}
     if(!relevantNote(field,answer) && !(["offer","brand"].includes(field) && sharesTopic(answer) &&
        !answer.includes("?") && !/^(?:no|not|maybe|unsure|nothing)\b/.test(normal(answer)))) continue;

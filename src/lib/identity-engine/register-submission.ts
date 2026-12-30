@@ -96,6 +96,7 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   },inspection);
   const selected_logo=versionRef("logo-primary",1,{svg:logo});
   const initial=buildSharedIdentityContext({session_id:sessionId,supplied_name:name,buying:project.buying,
+    launch:project.launch,character_notes:project.character_notes,
     dna:{audience:brief.audience,positioning:brief.positioning,personality:[brief.personality].filter(Boolean),
       industry:brief.business,applications:[brief.use].filter(Boolean)},
     visual_language:{brand_specific_visual_rules:["Use the "+name+" logo on "+paper+"."],
@@ -106,10 +107,17 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   const receipt={at,by,notes,research,...(repair?{repair:repair.receipt}:{}),...(project.storyFacts?{storyFacts:project.storyFacts}:{}),...(original?{originalDigest:original.digest}:{}),proof:draft.proof,paper,sourceRevision:draft.sourceRevision,
     reviewRevision:selection.revision,selectionDigest:digestOf(draft),lettering:ocr.detected_text,
     fontsChecked:true,inspected:true};
-  const context={...base,selected_logo,...(original?{asset_locks:[...base.asset_locks.filter(a=>a.asset!=="logo"),
+  // A previously prepared context may predate the latest closing review.
+  // Replace its private snapshot as a unit, including fields since deselected.
+  const refreshed=state.context&&project.buying?{
+    buying:project.buying,launch:project.launch,character_notes:project.character_notes,
+    missing_information:[...base.missing_information.filter(x=>x.reason!=="not_answered"||!["price","channels","launch"].includes(x.field)),
+      ...initial.context.missing_information.filter(x=>x.reason==="not_answered")],
+  }:undefined;
+  const context={...base,...refreshed,selected_logo,...(original?{asset_locks:[...base.asset_locks.filter(a=>a.asset!=="logo"),
     {asset:"logo" as const,disposition:"keep" as const,original_ref:{file_id:original.fileId,source_format:"pdf_vector" as const,integrity:"vector_source" as const},
       keep_invariants:["exact geometry","no redraw"]}]}:{}),
-    context:versionRef(base.context.id,base.context.version+1,{base:base.context,selected_logo,selection:receipt.selectionDigest})};
+    context:versionRef(base.context.id,base.context.version+1,{base:base.context,selected_logo,selection:receipt.selectionDigest,...(refreshed?{refreshed}:{})})};
   function trace(engine:"logo"|"research",decision:string):NameInfluenceTrace{
     return {...emptyInfluenceTrace(engine,profile),used:[
       {dimension:"d01_literal_and_implied_meaning",insight:brief.meaning||name,decision},

@@ -1011,9 +1011,10 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
   const topics = ["need","difference","audience","brand","offer","origin","values","naming","competitors",
     "launch","price","channels","personality","feeling","vision","reach","founder","ideas","admired","style","limits","roots"];
   const priority=(r:AvaCoverage)=>{
-    // A timed wrap can leave both purchasing decisions unanswered. Give
-    // each a written slot before asking for optional brand details.
-    if (["price","channels"].includes(r.field) && r.status==="missing") return -1;
+    // Reserve space in the same seven optional slots. This never adds
+    // another timed question or reopens a skipped topic.
+    if (["price","channels"].includes(r.field) && r.status==="missing") return -2;
+    if (r.field==="launch" && r.status==="missing") return -1;
     if (memory.pacing && core.includes(r.field) && r.status==="missing") return 0;
     const unclear=["partial","assumption","contradiction"].includes(r.status) || (confused && last.focus===r.field);
     if (unclear && core.includes(r.field)) return 0;
@@ -1055,9 +1056,9 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
     areas.add(area);
     if (selected.length===7) break;
   }
-  // Keep the optional cultural follow-up, with any purchasing gaps first.
-  const buying=(field:string)=>Number(field==="price" || field==="channels");
-  return selected.sort((a,b)=>buying(b.field)-buying(a.field));
+  // Keep the optional cultural follow-up, with quick choices first.
+  const quick=(field:string)=>field==="price" || field==="channels" ? 2 : field==="launch" ? 1 : 0;
+  return selected.sort((a,b)=>quick(b.field)-quick(a.field));
 }
 
 // Forecast the last two exchanges. A long first answer can consume the

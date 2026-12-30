@@ -415,7 +415,13 @@ export interface StaleDecision {
 // a note, a plan or an unanswered field into a verified selling claim.
 export type BuyingDecisions = Partial<Record<"price"|"channels", Tagged<string>>>;
 
-export interface SharedIdentityContext {
+export interface PrivateReviewEvidence {
+  buying?: BuyingDecisions;
+  launch?: Tagged<string>;
+  character_notes?: Partial<Record<"personality"|"feeling"|"values",Tagged<string>>>;
+}
+
+export interface SharedIdentityContext extends PrivateReviewEvidence {
   schema: typeof CONTEXT_VERSION;
   context: VersionRef;
   session_id: string;
@@ -435,7 +441,6 @@ export interface SharedIdentityContext {
   narrative?: Tagged<string>;
   industry: Tagged<string>;
   business_model?: Tagged<string>;
-  buying?: BuyingDecisions;
   applications: string[];
   previous_feedback: { at: string; target: string; feedback: string; decision?: string }[];
   approved_decisions: { stage: string; decision: string; ref: VersionRef }[];

@@ -136,6 +136,15 @@ test("AP10 a reverse logo is checked against the selected dark paper through han
   assert.ok(!complete.approved_icon);
 });
 
+function handoffFor(master:string,mark?:string) {
+  const draft=reviewSelection(project,{...body,logo:master,mark});
+  const review={revision:1,draft};
+  assert.equal(previewRegistration(project,review).status,"unchanged");
+  const state=prepareRegistration(project,freshIdentityState(),review,decision,env).next;
+  const complete=applyCustomerDecision(applyCustomerDecision(state,"logo_direction",env),"identity_system",env);
+  return buildStudioHandoffV1(complete);
+}
+
 test("A 16px wordmark preview stays informational and cannot become a favicon without an approved mark",()=>{
   const logo=proofSvg({width:100,height:100,paths:["M2 20L80 20L80 80L2 80Z"]},"#001122");
   const raw=evaluateRenderProofs(logo),wordmark=evaluateRenderProofs(logo,body.paper,"wordmark");
@@ -149,14 +158,6 @@ test("A 16px wordmark preview stays informational and cannot become a favicon wi
   assert.equal(wordmark.proofs[0].raster_sha256,raw.proofs[0].raster_sha256);
   assert.deepEqual(wordmark.proofs.slice(1),raw.proofs.slice(1));
 
-  function handoffFor(master:string,mark?:string) {
-    const draft=reviewSelection(project,{...body,logo:master,mark});
-    const review={revision:1,draft};
-    assert.equal(previewRegistration(project,review).status,"unchanged");
-    const state=prepareRegistration(project,freshIdentityState(),review,decision,env).next;
-    const complete=applyCustomerDecision(applyCustomerDecision(state,"logo_direction",env),"identity_system",env);
-    return buildStudioHandoffV1(complete);
-  }
   const only=handoffFor(logo);
   assert.equal(only.logo_variants[0].sha256,sha256Hex(logo));
   assert.equal(only.logo_variants[0].render_proofs.status,"pass");
@@ -188,7 +189,49 @@ test("A 16px wordmark preview stays informational and cannot become a favicon wi
   assert.ok(!validateStudioHandoffV1({...withIcon,small_icon_16px:only.small_icon_16px}).ok);
 });
 
-test("Wordmark diagnostics retain 32px, monochrome and blocking 16px findings",()=>{
+test("Only matching 32px wordmark edge warnings move to preview information",()=>{
+  const logo=proofSvg({width:200,height:100,paths:["M0 20L120 20L120 80L0 80Z"]},"#001122");
+  const strict=evaluateRenderProofs(logo),preview=evaluateRenderProofs(logo,body.paper,"wordmark");
+  assert.equal(strict.status,"warning");
+  assert.deepEqual(strict.defects.map(d=>d.id),[
+    "px16:edge_clipping","px32:edge_clipping","mono_black_on_white:edge_clipping","mono_white_on_black:edge_clipping"]);
+  assert.equal(preview.status,"pass");
+  assert.deepEqual(preview.defects,[]);
+  assert.deepEqual(preview.information,strict.defects.map(({id,detail})=>({id,detail})));
+  for(const [i,p] of preview.proofs.entries()){
+    assert.equal(p.raster_sha256,strict.proofs[i].raster_sha256);
+    assert.deepEqual(p.metrics,strict.proofs[i].metrics);
+  }
+  const handoff=handoffFor(logo);
+  assert.equal(handoff.logo_variants[0].sha256,sha256Hex(logo));
+  for(const {render_proofs:r} of handoff.logo_variants){
+    assert.deepEqual(r.wordmark_16px?.information,preview.information?.slice(0,1));
+    assert.deepEqual(r.wordmark_32px?.information,preview.information?.slice(1));
+    assert.deepEqual(r.proofs.map(p=>p.kind),["px32","mono_black_on_white","mono_white_on_black"]);
+    assert.ok(r.proofs.every(p=>p.verdict==="pass" && p.edge_clipping===0.0526));
+  }
+  const icon=handoffFor(body.logo,logo).logo_variants.find(v=>v.kind==="icon_mark")!;
+  assert.equal(icon.render_proofs.status,"warning");
+  assert.ok(!icon.render_proofs.wordmark_32px);
+  assert.ok(icon.render_proofs.proofs.every(p=>p.verdict==="warning"));
+});
+
+test("Different ink masks, contrast issues and severe clipping stay actionable on wide wordmarks",()=>{
+  const logo=proofSvg({width:200,height:100,paths:["M0 20L120 20L120 80L0 80Z"]},"#001122");
+  // A paper-coloured detail disappears when every fill becomes black or white.
+  const cutout=logo.replace("</svg>",'<rect x="40" y="40" width="20" height="20" fill="#FFFFFF"/></svg>');
+  for(const svg of [cutout,logo.replace("#001122","#888888"),logo.replace("#001122","#D0D0D0")]){
+    const raw=evaluateRenderProofs(svg),preview=evaluateRenderProofs(svg,body.paper,"wordmark");
+    assert.notEqual(preview.status,"pass");
+    assert.deepEqual(preview.proofs.slice(1),raw.proofs.slice(1));
+  }
+  const clipped=proofSvg({width:200,height:100,paths:["M0 0L50 0L50 40L0 40Z"]},"#001122");
+  const failed=evaluateRenderProofs(clipped,body.paper,"wordmark");
+  assert.equal(failed.status,"fail");
+  assert.ok(failed.proofs.slice(1).every(p=>p.defects.some(d=>d.id==="edge_clipping"&&d.severity==="blocking")));
+});
+
+test("Square marks retain 32px, monochrome and blocking 16px findings",()=>{
   const logo=proofSvg({width:100,height:100,paths:["M0 20L60 20L60 80L0 80Z"]},"#001122");
   const suite=evaluateRenderProofs(logo,body.paper,"wordmark");
   assert.equal(suite.status,"warning");

@@ -4,6 +4,7 @@ import type {AvaMemory} from "./ava-supervisor";
 import {canConfirmExistingName} from "./naming-access";
 import {closingMemory} from "./ava-closing-review";
 import {refinedBrief} from "./ava-refinement";
+import {launchMarket} from "./naming-terms";
 import {FIELD_LABELS} from "./questions";
 import {fromReport,digest,version,field,type Approval,type Choices} from "./naming-engine/brief";
 import type {NamingAction,NamingBrief,NamingChoice,NamingScope,NamingCost,NamingMode,NamingRound,NamingView} from "./naming-types";
@@ -58,9 +59,10 @@ function defaults(lines:string[],fields:string[]){
   const offer=quotes("offer","brand");
   const categories=/\b(?:food delivery|coffee tables?|instant coffee|coffee shop|coffee|bakery|bread|architecture|bookkeeping|fintech|cosmetics|skincare|plantain chips|haircare|fashion|clothing|photography|software|real estate|furniture|perfume|restaurant|hotel|cleaning|jewellery|consulting)\b/i;
   s.subcategory=offer.match(categories)?.[0]??"";
-  s.market=quotes("launch").match(/\b(?:Lagos|Abuja|Ibadan|Ilorin|Kano|Port Harcourt|London|Bristol|Accra|Nairobi|Toronto|Nigeria|Ghana|UK|Kenya|Canada)\b/i)?.[0]??"";
   // Private founder notes require an explicit selection before any keyword
   // can be proposed for a public search.
+  const launch=lines.find((line,i)=>fields[i]==="launch" && !line.includes(" · Note · ") && !line.includes(" · Clue · "));
+  if(launch)s.market=launchMarket(launch.split(" · ").slice(2).join(" · "));
   const price=lines.find((line,i)=>fields[i]==="price" && !line.includes(" · Note · "));
   s.price=price?.split(" · ").slice(2).join(" ").match(/\b(?:mid range|mid-range|affordable|budget|premium|luxury|low cost)\b/i)?.[0]??"";
   return s;
@@ -75,6 +77,9 @@ export function namingInputs(m:AvaMemory) {
   const all=refined?.sections.flatMap(s=>s.sources)??[];
   for(const item of all){
     if(item.field==="audience" && item.kind==="Note")continue;
+    // A closing answer should not be displaced by an earlier partial clue.
+    if(item.kind==="Clue" && ["launch","personality","feeling","values"].includes(item.field) &&
+       all.some(s=>s.field===item.field && s.kind==="Note"))continue;
     if(fields.includes(item.field)||["naming","roots"].includes(item.field)||fields.length>=22)continue;
     if(all.filter(s=>s.field===item.field&&s.turn===item.turn&&s.note===item.note).length!==1)continue;
     const excerpt=item.quote.trim().normalize("NFC").replace(/\s+/gu," ");
@@ -118,7 +123,7 @@ export function namingInputs(m:AvaMemory) {
     seen.add(key);
     return [{value,index}];
   });
-  const unanswered=(["price","channels"] as const).filter(field=>!fields.includes(field));
+  const unanswered=(["price","channels","launch"] as const).filter(field=>!fields.includes(field));
   return {...(unanswered.length?{unanswered}:{}),...(spellingOptions.length?{spellingOptions}:{}),evidence,fields,refs,language:language.length<=48&&!/\b(?:ignore|prompt|instructions?|bearer|password|secret|token|key)\b/iu.test(language)&&/^\p{L}[\p{L}\p{M} ’'-]+$/u.test(language)?language:"",
     conflicts:refined?.conflicts??[],suggested:defaults(evidence,fields),fill:{proposals}};
 }

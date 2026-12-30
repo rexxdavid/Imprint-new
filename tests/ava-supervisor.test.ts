@@ -1519,7 +1519,7 @@ test("R28: a completed interview gets up to seven optional invitations without c
   const m=await supervise(open,fields.map(x=>x.quote).join(". "),"write",true);
   const prior=structuredClone(m);
   const suggestions=topUpQuestions(m);
-  assert.deepEqual(suggestions.map(s=>s.field),["price","need","difference","origin","values","naming","competitors"]);
+  assert.deepEqual(suggestions.map(s=>s.field),["price","launch","need","difference","origin","values","naming"]);
   const all=suggestions.map(({field})=>({field,answer:"Custom evening classes."}));
   assert.equal(validateTopUp(m,all)?.length,7);
   assert.equal(validateTopUp(m,[...all,{field:"price",answer:"Five pounds."}]),undefined);
