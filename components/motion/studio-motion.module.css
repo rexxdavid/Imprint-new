@@ -123,7 +123,10 @@
   width:100%;
   min-width:0;
 }
-.paired {animation:none;flex:auto}
+.paired {animation:none;flex:auto;display:flex;align-items:center;justify-content:center;flex-direction:column;min-height:100%;padding:18px 0}
+.paired .art {flex:none;max-width:100%;max-height:48dvh;overflow:visible}
+.paired .copy {display:flex;align-items:center;flex-direction:column}
+@media(max-height:465px) and (min-width:560px){.paired{flex-direction:row;gap:3vw}.paired .art,.paired .copy{width:46%}}
 .paired button {cursor:pointer}
 .processing, .countIn {
   color:var(--fg,#20241d);
@@ -131,34 +134,36 @@
   letter-spacing:-.014em;
 }
 .processing {
-  max-width:830px;
+  max-width:710px;
+  justify-content:center;min-height:100%;
   display:flex;
   align-items:center;
   flex-direction:column;
   text-align:center;
-  gap:12px;
+  gap:0;
   overflow-wrap:anywhere;
   animation:rise .48s var(--ease) both;
 }
 @keyframes rise {from{opacity:0;transform:translateY(11px)}to{opacity:1;transform:none}}
-.processing > div:first-child {width:min(49vw,30cqh,236px);flex:none;margin-bottom:min(14px,1.6cqh)}
-.processing small {margin-top:12px;font-weight:560;letter-spacing:-.002em;color:var(--sub,#606358);font-size:14px}
+.processing > div:first-child {width:min(59vw,260px,33svh);flex:none;margin:0 auto}
+.processing small {order:3;margin-top:20px;font-weight:560;letter-spacing:-.002em;color:var(--sub,#606358);font-size:14px}
 .processing h1 {
-  margin:0;
-  font:570 clamp(36px,min(8cqh,5.7vw),66px)/1.02 "Instrument Sans",Arial,sans-serif;
-  letter-spacing:-.062em;
+  margin:15px 0 0;
+  font:460 clamp(40px,3.85vw,62px)/1.03 "Newsreader",Georgia,serif;
+  letter-spacing:-.042em;
   text-wrap:balance;
 }
 .processing p {
   margin:0;
-  font-size:clamp(16px,1.6vw,21px);
+  font-size:17px;
+  margin-top:14px;
   color:var(--sub,#606358);
   min-height:3em;
   line-height:1.4;
-  max-width:43ch;
+  max-width:495px;
   text-wrap:balance;
 }
-@media(max-width:760px){.processing h1{font-size:36px}}
+@media(max-width:760px){.processing h1{font-size:clamp(33px,8.4vw,42px)}.processing p{font-size:16px}}
 @media(prefers-reduced-motion:reduce){
   .processing {animation:none}
   .countIn {display:none}

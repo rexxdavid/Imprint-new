@@ -5,7 +5,7 @@ import {buildStudioHandoffV1, validateStudioHandoffV1} from "../identity-engine/
 import type {IdentityState} from "../identity-engine/types";
 import type {Asset, StudioLock, StudioState} from "./studio-flow";
 import {revealedPdf} from "./studio-flow";
-import type {Screen,MobileSpread} from "./contract";
+import type {Screen,MobileSpread,CoreLead,CoreOption} from "./contract";
 import type {CaseDirection} from "./studio-director";
 import {checkedFacts,draftStory} from "./story";
 import {assertStudioMaster} from "./master";
@@ -71,25 +71,38 @@ export function approvedProject(state:IdentityState, sessionId:string) {
     .filter(Boolean).join(" · ") || language.treatment;
   const colours=colour.roles.map(({role,name,hex})=>({role,name,hex}));
   const fonts=typography.roles.map(({role,family})=>({role,family}));
+  // These are emphases within the approved system. Never introduce a device just to fill a tab.
+  const coreOptions:CoreOption[]=[];
+  if(colours.length)coreOptions.push({id:"colour",title:"Colour",detail:"Let "+colours.slice(0,3).map(c=>c.name).join(", ")+" make the first impression."});
+  if(language.photography_imagery_direction?.trim())coreOptions.push({id:"imagery",title:"Imagery",detail:language.photography_imagery_direction});
+  if(devices.length)coreOptions.push({id:"graphics",title:devices.length>1?"The graphic set":"The graphic detail",detail:devices.join(" · ")});
+  if(fonts.length)coreOptions.push({id:"type",title:"Type",detail:"Let the shapes and rhythm of "+fonts[0].family+" carry the idea."});
   const review=state.registration?{storyDraft:draftStory(facts??{audience:dna.audience})}:{};
-  return {lock,name:dna.approved_name,...culture,...review,svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({
+  return {lock,name:dna.approved_name,...culture,...review,...(coreOptions.length?{coreOptions}:{}),svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({
     ...culture,colours,fonts,composition:language.composition_layout_principles,avoid:language.prohibited_decorative_elements,
     treatment:language.treatment,patterns:language.shapes_patterns_textures
   })};
 }
 export type Project=ReturnType<typeof approvedProject>;
-export type RunData={reviewedStory?:string;notes?:Record<string,string>;logo?:Asset;mark?:Asset;state?:StudioState;boardResearch?:Asset;edition?:CaseDirection;
+export function coreForRun(p:Project,lead?:CoreLead){
+  if(!lead)return p.core;
+  const selected=p.coreOptions?.find(o=>o.id===lead);
+  if(!selected)throw Error("unknown_core_lead");
+  return selected.title+" · "+selected.detail;
+}
+export type RunData={coreLead?:CoreLead;reviewedStory?:string;notes?:Record<string,string>;logo?:Asset;mark?:Asset;state?:StudioState;openingArt?:Asset;boardResearch?:Asset;edition?:CaseDirection;
   media?:Asset[];files?:{guide:Asset;kit:Asset;pages:Asset[];spreads?:MobileSpread[]}};
 export type Run={remaining_calls?:number;repairOnly?:boolean;campaign_id?:string;
   campaigns?:Screen["campaigns"];pendingReceipt?:boolean;revision:number; stopped:boolean; expired:boolean; worker_id:string|null;
   proof_digest:string|null;public_topic:string;payload:RunData};
 export function projectScreen(p:Project,r:Run):Screen {
   const {state,logo,files}=r.payload;
-  const {name,core,colours,fonts,lock}=p;
+  const {name,colours,fonts,lock}=p;
+  const core=coreForRun(p,r.payload.coreLead);
   const screen:Screen={version:lock.identityDigest,revision:r.revision,
     stage:r.stopped||r.expired?"paused":state?.stage??(r.worker_id?"research":"ready"),
-    name,core,colours,fonts,...(p.namingCulture?{namingCulture:p.namingCulture}:{}),proof:r.proof_digest??undefined,logo:logo?.digest,
-    boards:state?.boards.map(b=>({id:b.id,title:b.title,copy:b.story,image:b.asset.digest}))??[],
+    name,core,colours,fonts,coreLead:r.payload.coreLead,...(!state?{coreOptions:p.coreOptions}:{}),...(p.namingCulture?{namingCulture:p.namingCulture}:{}),proof:r.proof_digest??undefined,logo:logo?.digest,
+    boards:state?.boards.map(b=>({id:b.id,title:b.title,copy:b.story,image:b.asset.digest,...(b.opening?{opening:b.opening}:{}),...(b===state.boards[0]&&r.payload.openingArt?{openingImage:r.payload.openingArt.digest}:{}),...(b.feeling?{feeling:b.feeling}:{})}))??[],
     selected:state?.selectedBoardId,
     applications:state?.applications?.map(a=>({id:a.id,title:a.title,copy:a.purpose,image:a.asset.digest}))??[]};
   if(r.campaign_id)screen.campaign=r.campaign_id;
@@ -122,7 +135,7 @@ export function projectScreen(p:Project,r:Run):Screen {
 // A blob in the research archive is never, by itself, a customer-facing file.
 export function visibleAsset(screen:Screen,id:string) {
   if(!/^[0-9a-f]{64}$/.test(id))return;
-  if(id===screen.logo || [...screen.boards,...screen.applications].some(x=>x.image===id))
+  if(id===screen.logo || screen.boards.some(b=>b.openingImage===id) || [...screen.boards,...screen.applications].some(x=>x.image===id))
     return {mime:"image/png",name:"artwork.png"};
   const files=screen.delivery;
   if(screen.stage!=="revealed"||!files)return;

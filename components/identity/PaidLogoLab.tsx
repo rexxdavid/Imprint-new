@@ -453,6 +453,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
 
 export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;back?:()=>void;reload?:()=>void}) {
   const archive=useLogoCases(client);
+  const [briefPage,setBriefPage]=useState<import("./ClientLogoBrief").BriefPage>("brief");
   const [packing,setPacking]=useState(false);
   const [access,setAccess]=useState<Access|null>(null);
   const [checking,setChecking]=useState(!client);
@@ -889,8 +890,8 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     </div>;
   }
   if(client&&!study)return <div className={clientStyle.page} ref={top} tabIndex={-1} data-testid="client-logo">
-    <LogoHeader stage="logos" back={back} disabled={busy||archive.saving}/>
-    {researching?progress:<ClientLogoBrief client={client} brief={brief} setBrief={setBrief} topic={publicTopic} setTopic={setTopic}
+    <LogoHeader stage="logos" back={briefPage==="brief"?back:()=>setBriefPage(briefPage==="styles"?"brief":"styles")} disabled={busy||archive.saving}/>
+    {researching?progress:<ClientLogoBrief page={briefPage} onPage={setBriefPage} client={client} brief={brief} setBrief={setBrief} topic={publicTopic} setTopic={setTopic}
       consent={consent} confirm={value=>{setConsent(value);setError("")}} canStart={canStart}
       busy={busy} start={start} progress={progress} saved={archive.list} restore={restore}
       warning={archive.listError||archive.failure||error} reload={reload}/>}

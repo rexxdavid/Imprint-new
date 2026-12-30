@@ -6,7 +6,7 @@ import {sharedInputs} from "./shared-brief";
 import {readSharedBrief} from "./shared-brief-store";
 import {refinedBrief} from "./ava-refinement";
 import {readStrategy,saveStrategy,strategyConfig,strategyEnabled} from "./strategy-store";
-import {answerDirections,ensure,expired,createDirections,researchMarket,strategyReady,submitted,topic,viewStudy,type Study} from "./strategy";
+import {canBuildFromAnswers,answerDirections,ensure,expired,createDirections,researchMarket,strategyReady,submitted,topic,viewStudy,type Study} from "./strategy";
 import {collectNotes,compareFromNotes,interviewQuestions,marketQuestions} from "./strategy-questions";
 import {hasProtectedTerm,publicQuery} from "./strategy-topic";
 
@@ -24,8 +24,9 @@ async function read(token:string) {
   const brief=await readSharedBrief(sql,id);
   const {evidence,suggested,conflicts,refs}=sharedInputs(brief,memory,source.epoch,source.interview);
   if(!evidence.length||conflicts.length)return;
-  const answers=!saved?answerDirections(refinedBrief(memory)?.directions??[],refs):undefined;
-  const questions=!saved&&!answers?interviewQuestions(memory,evidence):undefined;
+  const recover=!!saved&&canBuildFromAnswers(saved);
+  const answers=!saved||recover?answerDirections(refinedBrief(memory)?.directions??[],refs):undefined;
+  const questions=(!saved||recover)&&!answers?interviewQuestions(memory,evidence):undefined;
   const study:Study=saved??{...source,status:"ready",scope:suggested.subcategory?
     topic([suggested.subcategory,suggested.market].filter(Boolean).join(" ")):"",revision:0};
   // Never introduce an extra step to existing work or reopen its inputs.
@@ -74,7 +75,7 @@ async function perform(token:string,run:string,phase:"research"|"creating") {
       const {id,study}=await active();
       if(study.status==="research"||study.status==="creating")
         await saveStrategy(id,{...study,revision:study.revision+1,status:"failed"});
-    }).catch(()=>{}); // Expired attempts can only be skipped. Never retry a billable call.
+    }).catch(()=>{}); // Expired attempts can use interview-only directions. Never retry a billable call.
   }
 }
 
@@ -99,9 +100,10 @@ export async function handleStrategy(req:Request,schedule:(work:()=>Promise<void
       const {study,evidence,id,cfg,answers,questions,suggested,memory}=ctx;
       const present=(state:Study)=>{
         const facts=[...evidence,...(state.notes??[])];
+        const ready=canBuildFromAnswers(state);
         return {...viewStudy(state,facts),canResearch:!!cfg,
           canReopen:state.status==="selected"&&(study.status==="review"||ctx.canReopen),
-          ...(state.status==="ready"?{questions,category:suggested.subcategory,market:suggested.market,
+          ...(ready?{questions,category:suggested.subcategory,market:suggested.market,
             canUseAnswers:!!answers||!!questions?.length||!!compareFromNotes(evidence)}:{}),
           // Supply the current interview notes, never the private market summary.
           ...(state.status==="review"||state.status==="selected"?{facts}:{})};
@@ -116,7 +118,7 @@ export async function handleStrategy(req:Request,schedule:(work:()=>Promise<void
         const notes=collectNotes(study.questions,input.answers,false);
         next={...study,status:"creating",revision:study.revision+1,questions:undefined,notes,expires:Date.now()+120_000};
       }else if(input.action==="answers"&&!answers){
-        ensure(study.status==="ready"&&questions);
+        ensure(canBuildFromAnswers(study)&&questions);
         const notes=collectNotes(questions,input.answers,true);
         const options=compareFromNotes([...evidence,...notes]);
         if(!options)throw Error("invalid_notes");

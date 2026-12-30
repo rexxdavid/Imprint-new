@@ -165,3 +165,66 @@
 @media(prefers-reduced-motion:reduce) {
   .frame .pane>*,.fan>div {animation:none}
 }
+
+/* Keep the top of the DNA panel level with the artwork, even for short briefs. */
+.frame :is(h1,h2,h3,p,dl) {margin-block-start:0}
+.frame :is(h1,h2) {font-weight:460;margin-block-end:0}
+.frame .option,.frame .result {align-items:start}
+.frame .option h1 {margin-bottom:12px}
+.frame .option .fit {margin-top:14px}
+.frame .result p,.frame .recap p {margin-top:16px}
+.frame .result h3 {margin-top:25px}
+.frame .result h3+p {margin-top:6px}
+.frame .picture {margin-top:0}
+.frame .meaning dl {margin:0}
+.frame .work {display:grid;place-items:center;min-height:min(470px,100%);height:100%;width:100%;margin:auto;animation:none}
+.frame .work h1{margin-top:15px}
+.frame .work p{margin-top:14px}
+.frame .quick {display:flex;flex-direction:column;align-items:center;text-align:center;width:min(710px,100%);margin:auto}
+.frame .quick .sphere {position:relative;width:clamp(93px,14vh,136px);margin:0;inset:auto}
+.status {font-size:15px;font-weight:570;color:var(--sub);margin:0 0 13px}
+.frame .quick h1 {font-size:clamp(35px,3.4vw,52px)}
+.frame .quick p {max-width:495px;margin:10px auto 0;text-wrap:pretty}
+.composer {width:min(100%,610px);background:white;border:1px solid #d2d3c7;border-radius:20px;margin-top:24px;padding:18px 18px 12px;box-shadow:0 3px 9px #1c260608}
+.composer:focus-within {outline:2px solid #9db04f;outline-offset:1px}
+.composer textarea {color:var(--ink);width:100%;padding:0 3px;border:0;background:transparent;font:450 18px/1.38 "Instrument Sans",Arial,sans-serif;resize:none;display:block;outline:0;min-height:0}
+.composer textarea::placeholder {color:#7a7d73}
+.composeFoot {margin-top:10px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.composeFoot button:last-child {margin-left:auto}
+.badge {display:grid;place-items:center;background:var(--ink);border-radius:50%;color:var(--lemon);width:23px;height:23px;font-size:13px;font-weight:700;letter-spacing:-.06em;line-height:1}
+.quick small {margin:14px 0 0;min-height:22px;font-size:14px;color:var(--sub)}
+.frame .actions[data-phase="clarify"] {border:0;min-height:70px}
+@media (min-width:761px) and (min-height:801px){.top{min-height:calc(76px + env(safe-area-inset-top))}.actions{min-height:85px}}
+@media (min-width:761px) and (max-height:800px){.frame .quick .sphere{width:95px}.frame .quick h1{font-size:38px}}
+@media (max-width:760px){
+ .frame .option,.frame .result {align-items:stretch}
+ .frame .quick .sphere {width:min(34vw,15dvh)}
+ .frame .quick h1{font-size:clamp(30px,7.5vw,37px)}
+ .frame .quick p{margin-top:9px}
+ .frame .composer {margin-top:20px;padding:15px 13px 9px}
+ .composer textarea {font-size:16px}
+ .composeFoot {gap:7px;margin-top:5px}
+ .frame .composeFoot button {font-size:13px;gap:5px}
+ .quick small {font-size:13px;margin-top:9px}
+ .actions {gap:6px}
+ .frame .actions[data-phase="clarify"] button {font-size:13px;padding-inline:0}
+ .frame .actions[data-phase="clarify"] .primary {padding-inline:11px}
+}
+@media (max-width:370px){.frame .actions[data-phase="clarify"] svg{display:none}.frame .composeFoot {gap:3px}}
+
+
+.frame .tabs small{white-space:nowrap;flex:none}
+.frame .work{padding-bottom:min(11.5vh,98px);box-sizing:border-box}
+@media(max-width:760px){
+ .frame{--pad:clamp(16px,5.64vw,24px)}
+ .frame .tabs{padding-inline:8px}
+ .frame .tabs button{flex:1 1 0;gap:4px;min-width:0;padding:0 6px}
+ .frame .tabs small{font-size:12px}
+ .frame .work{padding-bottom:min(8vh,70px)}
+}
+@media(max-height:550px){.frame .work{padding-bottom:0}}
+
+@media(max-width:760px){
+ .frame .work h1{font-size:clamp(33px,8.4vw,42px)}
+ .frame .bridge h1{font-size:clamp(35px,8.8vw,42px)}
+}

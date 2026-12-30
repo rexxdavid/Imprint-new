@@ -75,7 +75,9 @@ async function open(token:string) {
   let inputs:ReturnType<typeof sharedInputs>;
   try{inputs=sharedInputs(shared,m,s.owner.semantic_consent_revision,s.row.revision);}
   catch(error){if(error instanceof BriefChanged)throw new NamingProblem("stale_revision");throw error;}
-  const view=()=>{const base=project(state,inputs,canGenerate,s.row.revision);
+  const view=()=>{
+    const searchProvider=process.env.FIRECRAWL_API_KEY?.trim()?"Firecrawl" as const:"OpenRouter and Exa" as const;
+    const base={...project(state,inputs,canGenerate,s.row.revision),searchProvider};
     // A stale naming form cannot silently accept a direction picked in another tab.
     return direction?{...base,direction,revision:1_000_000_000_000+(preference?.revision??0)*10_000_000_000+base.revision}:base;};
   return {s,state,view,canGenerate,direction};

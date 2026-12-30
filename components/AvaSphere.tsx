@@ -79,8 +79,9 @@ export function AvaSphere({ phase, level }: { phase: AudioPhase; level: RefObjec
     function resize() {
       if (!node || !ctx) return;
       cancelAnimationFrame(frame);
-      size = node.getBoundingClientRect().width;
-      const ratio = Math.min(2, window.devicePixelRatio || 1);
+      // Layout dimensions stay constant while the welcome animation scales the sphere.
+      size = node.clientWidth;
+      const ratio = 2;
       node.width = node.height = Math.round(size * ratio);
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       last = 0;

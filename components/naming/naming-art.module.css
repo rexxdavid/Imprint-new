@@ -57,7 +57,7 @@
 .stage[data-indeterminate] .finger {width:min(56vw,260px,31svh)}
 .stage[data-indeterminate] h1 {
   margin:0;max-width:min(100%,23ch);text-wrap:balance;overflow-wrap:anywhere;
-  font:570 clamp(30px,4vw,52px)/1.1 system-ui,sans-serif;letter-spacing:-.055em;
+  font:460 clamp(36px,4vw,58px)/1.03 Newsreader,Georgia,serif;letter-spacing:-.042em;
 }
 .stage[data-indeterminate] p {margin:0;max-width:min(100%,42ch);text-wrap:pretty;color:#61645b;line-height:1.5}
 .researchControls {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 22px}
@@ -74,3 +74,23 @@
 /* Reopening a saved selection should leave the original illustration still. */
 [data-motion="idle"] .heroArt,[data-motion="idle"] .heroArt [data-layer],
 [data-motion="idle"] .heroArt [data-trace]{animation:none;stroke-dashoffset:0}
+
+/* Use the same reference frame on research, reveal and replay. */
+.flight{z-index:6}
+.flight .finger,.flight .print{width:100%;height:100%}
+.stage:not([data-indeterminate]){padding:22px 0;min-height:calc(100dvh - var(--nav-row,76px) - var(--nav-top,0px) - 163px);gap:14px}
+.stage:not([data-indeterminate]) h1{font:460 clamp(40px,3.85vw,62px)/1.03 "Newsreader",Georgia,serif;letter-spacing:-.042em;margin:0}
+.stage:not([data-indeterminate]) p{max-width:495px;font:450 17px/1.48 "Instrument Sans",Arial,sans-serif;color:#606358;margin:0}
+.stage .slot{flex:none}
+.stage .caption{font:450 14px/1.42 "Instrument Sans",Arial,sans-serif;letter-spacing:inherit;text-transform:none}
+@media(max-width:760px){
+ .stage:not([data-indeterminate]) h1{font-size:clamp(33px,8.4vw,42px)}
+ .stage:not([data-indeterminate]) p{font-size:16px}
+}
+
+.stage[data-indeterminate] .caption{order:3}
+.stage[data-indeterminate] .researchControls{order:4}
+.stage[data-indeterminate] p,.stage .researchControls button{font-family:"Instrument Sans",Arial,sans-serif}
+@media(max-width:760px){.stage[data-indeterminate] h1{font-size:clamp(36px,9vw,44px)}}
+
+.stage[data-testid="logo-research"]{padding-bottom:clamp(50px,12.5svh,130px)}

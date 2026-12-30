@@ -263,13 +263,10 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   useLayoutEffect(()=>{
     if(!motion&&canvas.current){canvas.current.scrollTop=0;canvas.current.focus({preventScroll:true});}
   },[page,slide,tab,focus,motion,s.stage,countdown,preview,replaying]);
-  // Schedule the first request outside the opening's mount cycle, including in
-  // reduced-motion and React strict mode. An ambiguous failure needs a fresh check.
-  const [start,setStart]=useState(false);
-  useEffect(()=>{
-    if(!start||s.stage!=="ready"||s.exhausted)return;
-    setStart(false);void act({type:"start"});
-  },[start,s.stage,act]);
+  // The animation can finish without authorising a paid job.
+  const [leadIndex,setLeadIndex]=useState(()=>Math.max(0,s.coreOptions?.findIndex(o=>o.id===s.coreLead)??0));
+  const options=s.coreOptions??[];
+  const lead=options[leadIndex];
   useEffect(()=>{
     // Let the opening finish before polling. A quick export must still show
     // the fingerprint, even if the server has already verified every page.
@@ -288,7 +285,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   },[s.stage,s.revision,s.buildPhase,token,accept,busy,error,refresh,motion]);
   const cover=files?.spreads?.find(spread=>spread.kind==="cover");
   const storyImage=page==="story"&&cover?.kind==="cover"?cover.image:undefined;
-  const needed=[s.logo,storyImage,...s.boards.map(b=>b.image),...s.applications.map(a=>a.image),
+  const needed=[s.logo,storyImage,...(preview&&board?.openingImage?[board.openingImage]:[]),...s.boards.map(b=>b.image),...s.applications.map(a=>a.image),
     files?.pages[slide],files?.pages[slide+1],spread&&readingImage].filter((x):x is string=>!!x).join(",");
   useEffect(()=>{
     const ctl=new AbortController();
@@ -324,7 +321,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     }catch{if(!ctl.signal.aborted)setDownloadStatus("We couldn’t open that file. Please try again.");}
     finally{fileRequest.current=null;}
   }
-  const wait=busy||processing(s.stage)||start,logo=s.logo?images[s.logo]:undefined;
+  const wait=busy||processing(s.stage),logo=s.logo?images[s.logo]:undefined;
   const needsLogo=motion==="brand-reveal"||motion==="brand-applications";
   useEffect(()=>{
     if(!needsLogo||logo||error)return;
@@ -353,7 +350,8 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const chooseItem=(i:number)=>{if(i===0)setPage("set");else{setFocus(i-1);setPage("item");}};
   function move(by:1|-1){
     if(wait||error||dialog||motion||preview||countdown||files&&page==="case"&&!images[files.pages[slide]])return;
-    if(page==="board"&&board)setTab((tab+by+s.boards.length)%s.boards.length);
+    if(s.stage==="ready"&&options.length)setLeadIndex((leadIndex+by+options.length)%options.length);
+    else if(page==="board"&&board)setTab((tab+by+s.boards.length)%s.boards.length);
     if(page==="case"&&files)setSlide(Math.max(0,Math.min(slide+by,files.pages.length-1)));
     if(page==="item"&&item)chooseItem(focus+1+by>s.applications.length?0:focus+1+by);
   }
@@ -370,7 +368,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   }else if(motion){
     content=needsLogo&&!logo?<span role="status">Opening your artwork…</span>:
       <StudioOpening stage={motion} brandName={s.name} colours={s.colours} logoUrl={logo}
-        onComplete={()=>{setMotion(null);if(s.stage==="ready"&&!s.exhausted)setStart(true);}}/>;
+        onComplete={()=>setMotion(null)}/>;
   }else if(!busy&&(s.stage==="paused"||s.stage==="failed"||s.stage==="ready"&&s.exhausted)){
     if(s.pendingReceipt){
       content=<section className="middle"><h1>We’re checking the last request.</h1><p>The receipt is still pending. Your work is saved and we won’t repeat the request. Please contact your reviewer if this continues.</p></section>;
@@ -387,8 +385,8 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     }
   }else if(research&&beat<3&&!busy){
     const beats=[
-      ["What makes it familiar?",s.core||"Start with the colours and type in your approved identity."],
-      ["What might stick?",s.namingCulture?"How could the "+s.namingCulture+" direction you chose carry into the artwork?":"Look for a detail that people will remember across all three moodboards."],
+      ["What feels like "+s.name+"?",s.core||"We’ll start with the colours and type you chose."],
+      ["What will people remember?",s.namingCulture?"How might the "+s.namingCulture+" direction come through in the artwork?":"We’re looking at how similar brands make one detail their own."],
       ["Does it work small?","Cover the name. Could someone still recognise "+s.name+" on a smaller surface?"],
     ];
     content=<StudioResearch brandName={s.name} direction={num(beat)+" of 03"}
@@ -415,22 +413,35 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     foot=!busy&&prev("Identity",back);
   }else if(countdown&&files){content=<StudioCountdown onComplete={()=>setCountdown(false)}/>;}
   else if(s.stage==="ready"){
-    content=<section className="middle"><h1>Ready to explore?</h1><p>Your identity is saved. Start when you’re ready for three moodboards.</p></section>;
-    foot=<>{prev("Identity",back)}{next("Start Core elements",()=>void act({type:"start"}))}</>;
+    if(options.length)nav=<Tabs labels={options.map(o=>o.title)} index={leadIndex} choose={setLeadIndex}/>;
+    content=<section className="pair corePick">
+      <div className="coreTile" data-lead={lead?.id} style={{background:canvasColour,color:contrastingInk(canvasColour)}}>
+        {lead?.id==="colour"?s.colours.map(c=><div key={c.role} style={{background:c.hex,color:contrastingInk(c.hex)}}>{c.name}</div>):
+          lead?.id==="imagery"||lead?.id==="graphics"?
+            <div className="coreWords"><small>{s.name} · {lead.title}</small><strong>{lead.detail}</strong></div>:
+            <strong style={{fontFamily:family(s.fonts[0]?.family)}}>{s.name}</strong>}
+      </div>
+      <div className="words" key={leadIndex}><small>{s.name} · Core elements</small>
+        <h1>What should stand out?</h1>
+        {lead?.id!=="imagery"&&lead?.id!=="graphics"&&<p>{lead?.detail||s.core}</p>}
+        <p>Pick one idea for all three moodboards. Next, choose the mood that feels right for {s.name}.</p>
+      </div>
+    </section>;
+    foot=<>{prev("Identity",back)}{next(lead?"Use "+lead.title.toLowerCase():"Start Core elements",()=>void act({type:"start",coreLead:lead?.id}),!!s.exhausted)}</>;
   }
   else if(page==="board"&&board&&preview){
     content=<section className="pair coreIntro">
-      <div className="media">{art(board.image,board.title)}</div>
+      <div className="coreDetail">{pic(board.openingImage??board.image,"A detail from the "+s.name+" story")}</div>
       <div className="words"><small><bdi>{s.name}</bdi> · Three moodboards</small>
-        <h1>{board.title}</h1><p>{s.core}</p></div>
+        <h1>{board.opening||board.copy.split(/(?<=[.!?])\s/)[0]||board.title}</h1></div>
     </section>;
     foot=<><button className="under" onClick={()=>{setBeat(0);setReplaying(true);}}>Replay</button>
-      {next("See three moodboards",()=>setPreview(false),!images[board.image])}</>;
+      {next("See three moodboards",()=>setPreview(false),!images[board.openingImage??board.image])}</>;
   }
   else if(page==="board"&&board){
     nav=<Tabs labels={s.boards.map((b,i)=>num(i)+"  "+b.title)} index={tab} choose={setTab}/>;
     content=<section className="choice" key={tab}>{art(board.image,board.title,"composition")}
-      <div className="explain"><h1>{board.title}</h1><p>{board.copy}</p>{s.exhausted&&<p role="status">Your allowance is used up. Contact your reviewer before choosing another board.</p>}</div></section>;
+      <div className="explain"><h1>{board.title}</h1><p>{board.copy}{board.feeling&&<> {board.feeling}</>}</p>{s.exhausted&&<p role="status">Your allowance is used up. Contact your reviewer before choosing another board.</p>}</div></section>;
     foot=<><button className="under" onClick={()=>setDialog("element")}>Core element</button>
       {next(board.id===s.selected?"Continue":"Use this moodboard",()=>board.id===s.selected?setPage("set"):
         selected?setDialog("replace"):select(),!images[board.image]||!!((pending.length||s.exhausted)&&board.id!==s.selected))}</>;
@@ -512,7 +523,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     <header><div className="brand"><b>i.</b>imprint.</div><div className="studioLabel">{stage}</div>
       <div className="studioFlag"><small title={s.name}><bdi>{s.name}</bdi></small>
         <button onClick={back} disabled={busy}>Back</button></div></header>
-    <nav aria-label={stage}>{nav}</nav><main tabIndex={-1} className="studioCanvas" ref={canvas}
+    <nav aria-label={stage}>{nav}</nav><main tabIndex={-1} className="studioCanvas" data-research={motion?undefined:research?"core":wait?"applications":undefined} ref={canvas}
       onTouchStart={e=>{swipe.current=e.touches.length===1?{x:e.touches[0].clientX,y:e.touches[0].clientY}:null;}}
       onTouchCancel={()=>{swipe.current=null;}}
       onTouchEnd={e=>{
@@ -525,7 +536,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       <div className="xrow"><button onClick={()=>setDialog(null)}>Close ×</button></div>
       {dialog==="element"?<div className="element">
         {pic(board.image,board.title+" moodboard")}<h1>Core elements</h1>{s.namingCulture&&<p data-testid="studio-culture">Cultural direction · <bdi>{s.namingCulture}</bdi></p>}<p>{s.core}</p>
-        <p>All three moodboards share this identity. Your pick sets the look of your applications and case study.</p>
+        <p>One idea runs through all three moodboards. Your choice sets the mood for the designs and the case study.</p>
         <button className="under" onClick={back}>Review identity</button></div>:
        dialog==="sketch"?<div className="zoomScroll" tabIndex={0}>{sketch(item,focus)}</div>:
        dialog==="zoom"?<div className="zoomScroll" tabIndex={0}><img className="expanded" src={images[zoom]} alt="Enlarged artwork"/></div>:

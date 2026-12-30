@@ -6,7 +6,10 @@ import {sameChoice,type CaseRecord} from "../../src/lib/identity-engine/logo-cas
 import {LogoColourArt} from "./LogoColourArt";
 import {customPalette,paletteStudies,type PaletteStudy,type CustomColours} from "../../src/lib/identity-engine/palette-study";
 import {wcagForPair} from "../../src/lib/identity-engine/colour-math";
-import {ColourKey,IdentitySpecimen} from "./IdentitySpecimen";
+import {ApplicationPreview} from "./IdentityApplication";
+import {IdentitySpread,numberLabel,tabLabel} from "./IdentitySpread";
+import spread from "./identity-spread.module.css";
+import SectionTransition from "./SectionTransition";
 import {NextArrow} from "./LogoIntroduction";
 import s from "./client-palette.module.css";
 import ui from "./identity-specimen.module.css";
@@ -16,12 +19,6 @@ type Props={
   record:CaseRecord;onSelect:(palette:PaletteStudy)=>void;line:string;
   saving:boolean;failure:string;onContinue:()=>void;
 };
-function Strip({palette}:{palette:PaletteStudy}){
-  return <span className={s.strip} aria-hidden="true">
-    {palette.roles.map(r=><i key={r.role} style={{background:r.hex,flex:r.proportion}}/>)}
-  </span>;
-}
-
 function ColourEditor({record,base,value,busy,apply,close}:{
   record:CaseRecord; base:PaletteStudy; value?:CustomColours; busy:boolean;
   apply:(palette:PaletteStudy)=>void; close:()=>void;
@@ -95,7 +92,8 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
   const [editing,setEditing]=useState(false);
   const [preview,setPreview]=useState<string>();
   const heading=useRef<HTMLHeadingElement>(null);
-  const proof=useRef<HTMLDivElement>(null);
+  const [swatch,setSwatch]=useState<string>();
+  const [replaying,setReplaying]=useState(false);
   useEffect(()=>{
     window.scrollTo(0,0);
     if(!type||!choice)return;
@@ -137,29 +135,36 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
   const applied=sample.id===saved?.id;
   const custom=saved?.custom&&options.some(p=>p.id===saved.custom?.base)?saved.custom:undefined;
   const base=options.find(p=>p.id===(sample.custom?.base??sample.id))??options[0];
-  return <section data-testid="client-palette" className={ui.stage}>
-    <div className={ui.split}>
-      <div className={ui.proof} ref={proof} tabIndex={-1}>
-        <IdentitySpecimen record={record} choice={choice} pair={type} line={line} palette={sample}/>
-        <ColourKey palette={sample}/>
-        {fontError&&<p role="alert">A typeface couldn’t load. The sample may use a substitute.</p>}
+  if(replaying)return <SectionTransition to="colour" name={brief.name} display={type.display} weight={type.weight} colours={sample.roles.map(r=>r.hex)} onComplete={()=>setReplaying(false)}/>;
+  const index=choices.findIndex(p=>p.id===(sample.custom?.base??sample.id));
+  const [canvas,ink]=sample.roles;
+  const contrast=wcagForPair(ink.hex,canvas.hex);
+  return <IdentitySpread testId="client-palette" tabs={{
+    label:"Preview a palette",testId:"palette-choice",active:Math.max(0,index),
+    options:choices.map(p=>({title:p.title,short:tabLabel(p.title,"compact" in p?p.compact:undefined)})),
+    disabled:saving||!!failure,choose:i=>{setPreview(choices[i].id);setSwatch(undefined)}
+  }} actions={<>
+    <button type="button" disabled={saving||!!failure} onClick={()=>setReplaying(true)}>Replay opening</button>
+    {applied?<button type="button" data-testid="continue-logo-colour" disabled={saving||!!failure}
+      onClick={onContinue}>Apply colours to your logo <NextArrow/></button>:
+      <button type="button" data-testid="apply-palette" disabled={saving||!!failure||!!sample.conflict}
+        onClick={()=>onSelect(sample)}>Choose palette {numberLabel(index)} <NextArrow/></button>}
+  </>}>
+    <div className={spread.left}>
+      <ApplicationPreview record={record} choice={choice} pair={type} line={line} palette={sample}/>
+      {fontError&&<p role="alert">A typeface couldn’t load. The sample may use a substitute.</p>}
+    </div>
+    <div className={spread.right}>
+      <div className={spread.kicker}>Colour palette · {numberLabel(Math.max(0,index))} of {numberLabel(choices.length-1)}</div>
+      <h1 ref={heading} tabIndex={-1}>{sample.title}.</h1>
+      <p>{sample.conflict??sample.rationale}</p>
+      <div className={spread.list}>
+        {sample.roles.map(r=><button type="button" key={r.role} aria-expanded={swatch===r.role}
+          onClick={()=>setSwatch(swatch===r.role?undefined:r.role)}>
+          <i style={{background:r.hex}}/><span>{r.name}{swatch===r.role&&<small>{r.role} · {r.proportion}% suggested use</small>}</span><small><code>{r.hex}</code></small>
+        </button>)}
       </div>
-      <div className={ui.controls}>
-        <div className={ui.kicker}>Colour palette · <bdi>{brief.name}</bdi></div>
-        <h1 ref={heading} tabIndex={-1}>{sample.title}</h1>
-        <p className={ui.description}>{sample.conflict??sample.rationale}</p>
-        <div className={ui.choices} role="group" aria-label="Preview a palette">
-          {choices.map(p=>{
-            const [canvas,ink]=p.roles;
-            const contrast=wcagForPair(ink.hex,canvas.hex);
-            return <button type="button" key={p.id} className={ui.choice} data-testid="palette-choice"
-              aria-pressed={sample.id===p.id} disabled={saving||!!failure} onClick={()=>setPreview(p.id)}>
-              <Strip palette={p}/>
-              <span>{p.title}<small>Ink on canvas {contrast.contrast_ratio.toFixed(1)}:1 ({contrast.wcag_normal})</small></span>
-              <i className={ui.pick} aria-hidden="true"/>
-            </button>;
-          })}
-        </div>
+      <span className={spread.note}>Ink on paper · {contrast.contrast_ratio.toFixed(1)}:1 contrast ({contrast.wcag_normal})</span>
         {base&&<button type="button" className={s.more} data-testid="custom-colours" aria-haspopup="dialog"
           onClick={()=>setEditing(true)} disabled={saving||!!failure}>
           {custom?"Edit my colours":"Use my own colours"} <NextArrow/>
@@ -170,22 +175,12 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
             setPreview(undefined);
             if(p.id!==saved?.id)onSelect(p);
           }}/>}
-        <div role="status" className={ui.status}>
+        <div role="status" className={spread.note}>
           {failure?<p role="alert">Couldn’t save this palette. {failure}</p>:saving?"Saving your palette…":
             applied?<span data-testid="palette-selected">{sample.title} saved in this browser.</span>:
             saved?<span data-testid="palette-impact">Using this palette replaces {saved.title}.{record.review?" You’ll need to confirm the direction again.":""} Earlier choices stay in your history.</span>:
-            "Preview any palette before saving your choice."}
+            null}
         </div>
-        <div className={s.actions}>
-          {applied?<button type="button" data-testid="continue-logo-colour" disabled={saving||!!failure}
-            className={ui.next} onClick={onContinue}>Apply colours to your logo <NextArrow/></button>:
-            <button type="button" data-testid="apply-palette" disabled={saving||!!failure||!!sample.conflict}
-              className={ui.next} onClick={()=>onSelect(sample)}>Use this palette</button>}
-          <button type="button" className={s.jump} onClick={()=>{
-            proof.current?.focus({preventScroll:true});proof.current?.scrollIntoView({block:"start"});
-          }}>View sample</button>
-        </div>
-      </div>
     </div>
-  </section>;
+  </IdentitySpread>;
 }

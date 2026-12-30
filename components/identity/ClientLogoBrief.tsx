@@ -3,14 +3,20 @@
 import {logoKinds,logoFeelings,selectableKinds,type LogoIntent,type ClientBrief} from "../../src/lib/identity-engine/logo-intent";
 import {useEffect,useRef,useState,type FormEvent,type ReactNode} from "react";
 import {logoInitials,type LogoBrief,type LogoProject} from "../../src/lib/identity-engine/logo-contract";
-import {LogoIntro,NextArrow} from "./LogoIntroduction";
+import {NextArrow} from "./LogoIntroduction";
+import SectionTransition from "./SectionTransition";
+import {BriefArtwork} from "./IdentityApplication";
+import {IdentitySpread,Preference} from "./IdentitySpread";
+import ui from "./identity-spread.module.css";
 import s from "./client-logo.module.css";
 
 export type ClientAccess={
   token:string; project:Omit<LogoProject,"sessionId">; archiveScope:string; ready:boolean; message:string;
 };
 type Fields=Exclude<keyof LogoBrief,"preference"|"format"|"secondary"|"initials">;
+export type BriefPage="brief"|"styles"|"confirm";
 type Props={
+  page?:BriefPage;onPage?:(page:BriefPage)=>void;
   client:ClientAccess; brief:ClientBrief; setBrief:(brief:ClientBrief)=>void;
   topic:string; setTopic:(topic:string)=>void; consent:boolean; confirm:(approved:boolean)=>void;
   canStart:boolean; busy:boolean; start:(e:FormEvent<HTMLFormElement>)=>void; progress:ReactNode;
@@ -100,17 +106,22 @@ function DesignChoices({brief,update}:{brief:ClientBrief;update:(patch:Partial<C
   const {kinds,feelings,essential}=intent;
   const available=selectableKinds(brief);
   const choose=(i:LogoIntent)=>update({logoIntent:i.kinds.length||i.feelings.length?i:undefined});
-  return <section className={s.intent} aria-labelledby="logo-types">
-    <h2 id="logo-types">What catches your eye?</h2>
-    <p>Pick up to three logo types. We’ll make one of each and choose the rest for you.</p>
-    <button type="button" className={s.auto} aria-pressed={!kinds.length}
-      onClick={()=>choose({...intent,kinds:[]})}>{decide}</button>
-    <p role="status" className={s.hint}>{counts[kinds.length]}</p>
-    <button type="button" aria-haspopup="dialog" className={s.feel} onClick={()=>setEditing(true)}>
-      Feeling{essential?" · required":""}<span>{feelings.join(" · ")||decide}</span><NextArrow/>
-    </button>
-    {editing&&<FeelingSheet value={intent} close={()=>setEditing(false)}
-      save={draft=>{choose(draft);setEditing(false)}}/>}
+  return <>
+    <div className={ui.right}>
+      <div className={ui.kicker}>{brief.name} · Logo</div>
+      <h1 id="logo-types">What catches your eye?</h1>
+      <p>Pick up to three logo types. We’ll make one of each and choose the rest for you.</p>
+      <div className={s.catControls}>
+        <button type="button" className={s.auto} aria-pressed={!kinds.length}
+          onClick={()=>choose({...intent,kinds:[]})}>{!kinds.length?"✓ ":""}{decide}</button>
+        <span role="status">{counts[kinds.length]}</span>
+      </div>
+      <div className={ui.rows}><Preference kind="feeling" title={essential?"Feeling · required":"Feeling"}
+        detail={feelings.join(" · ")||decide} open={()=>setEditing(true)}/></div>
+      {editing&&<FeelingSheet value={intent} close={()=>setEditing(false)}
+        save={draft=>{choose(draft);setEditing(false)}}/>}
+      <span id="kind-hint" className={ui.note}>Examples only. Tap again to remove a choice.</span>
+    </div>
     <div role="group" aria-label="Logo types" aria-describedby="kind-hint" className={s.kinds}>
       {logoKinds.map(([id,title,subtitle])=>{
         const index=kinds.indexOf(id),valid=available.includes(id);
@@ -123,12 +134,59 @@ function DesignChoices({brief,update}:{brief:ClientBrief;update:(patch:Partial<C
         </button>;
       })}
     </div>
-    <p id="kind-hint" className={s.hint}>Examples only. Tap again to remove a choice.</p>
-  </section>;
+  </>;
+}
+
+function BriefSheet({brief,notes,save,close}:{brief:ClientBrief;notes:boolean;save:(b:ClientBrief)=>void;close:()=>void}){
+  const modal=useRef<HTMLDialogElement>(null);
+  const [draft,setDraft]=useState(brief);
+  const [undo,setUndo]=useState<string>();
+  useEffect(()=>{const el=modal.current!;el.showModal();return ()=>el.close();},[]);
+  const edit=(key:Fields,title:string,optional=false)=><label className={s.field}>{title}
+    <textarea value={draft[key]} rows={notes?4:2} required={!optional} maxLength={320}
+      onChange={e=>setDraft({...draft,[key]:e.target.value})}/></label>;
+  return <dialog className={s.feelings} ref={modal} aria-labelledby="logo-sheet-title"
+    onCancel={e=>{e.preventDefault();close()}}>
+    <form onSubmit={e=>{e.preventDefault();save(draft)}}>
+      <h2 id="logo-sheet-title">{notes?"Anything on your mind?":"Your logo brief"}</h2>
+      {notes?<><p>Leave this blank, or tell us what you’d like to see or avoid.</p>
+        {edit("positioning","Ideas to explore",true)}
+        {edit("avoid","Things to avoid",true)}
+        <button type="button" className={s.auto} onClick={()=>{
+          setUndo(draft.positioning);
+          const style=draft.logoIntent?.feelings.join(", ")||draft.personality;
+          const note=[draft.positioning,style&&"Keep the feeling of "+style,
+            draft.use&&"Make the name easy to recognise on "+draft.use].filter(Boolean).join(" ").slice(0,320);
+          setDraft({...draft,positioning:note});
+        }}>Fill with Ava</button>
+        {undo!==undefined&&<button type="button" onClick={()=>{setDraft({...draft,positioning:undo});setUndo(undefined)}}>Undo</button>}
+      </>:<>
+        <p>Confirmed name · {brief.name}</p>
+        {brief.meaning&&<p>{brief.meaning}</p>}
+        {edit("business","What you offer")}{edit("audience","Who it’s for")}{edit("personality","How it should feel")}
+        {edit("use","Where the logo will appear")}
+      </>}
+      <div className={s.sheetActions}><button type="button" className={s.minor} onClick={close}>Cancel</button>
+        <button type="submit" className={s.primary}>{notes?"Save notes":"Save brief"}</button></div>
+    </form>
+  </dialog>;
 }
 
 export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,confirm,canStart,busy,start,progress,
-  saved,restore,warning,reload}:Props){
+  saved,restore,warning,reload,page,onPage}:Props){
+  const [replaying,setReplaying]=useState(false);
+  const [local,setLocal]=useState<BriefPage>("brief");
+  const [sheet,setSheet]=useState<"facts"|"notes"|"feeling">();
+  const step=page??local;
+  const reviewSheet=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{
+    const dialog=reviewSheet.current;
+    if(!dialog||step!=="confirm")return;
+    dialog.showModal();
+    return ()=>dialog.close();
+  },[step]);
+  const show=(value:BriefPage)=>{setLocal(value);onPage?.(value);window.scrollTo(0,0);};
+  const intent=brief.logoIntent??empty;
   const {project,ready}=client;
   const scope=project.scope;
   const [review,setReview]=useState(!brief.business||!brief.personality||!brief.audience);
@@ -146,10 +204,28 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
       {rows>1?<textarea {...props} rows={rows}/>:<input {...props} pattern={optional?undefined:".*\\S.*"}/>}
     </label>
   };
-  return <LogoIntro>
-    <h1>Let’s draw <bdi>{brief.name}</bdi>.</h1>
-    <p>Explore three directions shaped by your story. Compare the logos, then open their annotated sketches to see how each idea developed.</p>
-    {project.namingCulture&&<p className={s.hint} data-testid="logo-culture">Cultural direction · <bdi>{project.namingCulture}</bdi>. We’ll include this in visual research. To change it, return to Naming.</p>}
+  if(replaying)return <SectionTransition to="logo" name={brief.name} onComplete={()=>setReplaying(false)}/>;
+  if(step==="brief")return <IdentitySpread testId="logo-brief-start" actions={<>
+    <button type="button" className={s.replay} disabled={busy} onClick={()=>setReplaying(true)}>Replay opening</button>
+    <button type="button" data-testid="explore-logo-types" disabled={busy} onClick={()=>show("styles")}>Explore logo types <NextArrow/></button>
+  </>}>
+    <div className={ui.left}><BriefArtwork brief={brief}/>
+      <div className={s.briefCaption}>
+        <button type="button" onClick={()=>setSheet("facts")}>✓ {brief.name} <NextArrow/></button>
+        <button type="button" disabled={busy} onClick={()=>setReplaying(true)}>Replay</button>
+      </div></div>
+    <div className={ui.right}>
+      <div className={ui.kicker}>Your name is set</div>
+      <h1>Let’s draw <bdi>{brief.name}</bdi>.</h1>
+      <p>{brief.positioning&&brief.positioning.length<90?brief.positioning+" ":""}What would make someone recognise {brief.name} at a glance?</p>
+      <div className={ui.rows}>
+        <Preference kind="brief" title="Your brief from Ava" detail={brief.business||"Check your answers"} open={()=>setSheet("facts")}/>
+        <Preference kind="feeling" title="How should it feel?" detail={intent.feelings.join(" · ")||decide} open={()=>setSheet("feeling")}/>
+        <Preference kind="notes" title="Ideas or things to avoid" detail={brief.avoid||"Optional"} open={()=>setSheet("notes")}/>
+      </div>
+      {sheet==="feeling"?<FeelingSheet value={intent} close={()=>setSheet(undefined)} save={value=>{
+        update({logoIntent:value.feelings.length||value.kinds.length?value:undefined});setSheet(undefined);
+      }}/>:sheet&&<BriefSheet brief={brief} notes={sheet==="notes"} close={()=>setSheet(undefined)} save={value=>{update(value);setSheet(undefined)}}/>}
     {saved.length>0&&<details className={s.saved} open>
       <summary>Your saved sketches ({saved.length})</summary>
       {saved.map(item=><button key={item.id} type="button" data-testid="paid-open-case" disabled={busy} onClick={()=>restore(item.id)}>
@@ -159,6 +235,30 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
       </button>)}
     </details>}
 
+      {warning&&<p role="alert">{warning}</p>}
+      {!ready&&<p role="status" className={ui.note}>{client.message||"You can review the brief while drawing is unavailable."}</p>}
+    </div>
+  </IdentitySpread>;
+  return <><IdentitySpread catalogue testId="logo-styles" actions={<>
+    <button type="button" onClick={()=>show("brief")}>Your brief</button>
+    <button type="button" disabled={busy||incompatible} onClick={()=>show("confirm")}>Review my choices <NextArrow/></button>
+  </>}><DesignChoices brief={brief} update={update}/></IdentitySpread>
+  {step==="confirm"&&<dialog className={s.introText+" "+s.feelings+" "+s.reviewSheet} ref={reviewSheet}
+    aria-labelledby="logo-approval" onCancel={event=>{event.preventDefault();if(!busy)show("styles")}}>
+    <div className={s.reviewHeading}>
+      <h2 id="logo-approval">Before we draw</h2>
+      <button type="button" className={s.minor} disabled={busy} onClick={()=>show("styles")}>Edit choices</button>
+    </div>
+    <dl className={s.summary}>
+      <div><dt>Name</dt><dd>{brief.name}</dd></div>
+      <div><dt>What you offer</dt><dd>{brief.business||"Check your brief"}</dd></div>
+      <div><dt>Audience</dt><dd>{brief.audience||"Check your brief"}</dd></div>
+      <div><dt>Brand voice</dt><dd>{brief.personality||"Check your brief"}</dd></div>
+      <div><dt>Logo types</dt><dd>{intent.kinds.map(k=>logoKinds.find(row=>row[0]===k)?.[1]).join(", ")||decide}</dd></div>
+      <div><dt>Logo feeling{intent.essential?" · required":""}</dt><dd>{intent.feelings.join(" · ")||decide}</dd></div>
+      {brief.avoid&&<div><dt>What to avoid</dt><dd>{brief.avoid}</dd></div>}
+    </dl>
+    {project.namingCulture&&<p className={s.hint} data-testid="logo-culture">Cultural direction · <bdi>{project.namingCulture}</bdi>. We’ll include this in visual research. To change it, return to Naming.</p>}
     <form onSubmit={start} data-testid="client-logo-brief">
       <fieldset disabled={busy}>
         {scope?.decision==="refine"&&<div className={s.hint}>
@@ -188,7 +288,6 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
             </details>}
           </div>
         </details>
-        <DesignChoices brief={brief} update={update}/>
         <div className={s.pair}>
           {field("use","Where will it appear?","e.g. Packaging, signs")}
           <label className={s.field}>Public search terms
@@ -224,5 +323,5 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
       {progress}
       <p className={s.hint}>Sketches are saved privately in this browser. Download your study to keep it on another device.</p>
     </form>
-  </LogoIntro>;
+  </dialog>}</>;
 }

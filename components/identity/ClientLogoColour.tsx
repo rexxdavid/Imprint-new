@@ -7,18 +7,20 @@ import {LogoColourArt,downloadLogoColour} from "./LogoColourArt";
 import {NextArrow} from "./LogoIntroduction";
 import ui from "./identity-specimen.module.css";
 import s from "./client-logo-colour.module.css";
+import {IdentitySpread,PreviewPicks} from "./IdentitySpread";
+import spread from "./identity-spread.module.css";
 
 type Props={
   record:CaseRecord;choice:Choice;saving:boolean;failure:string;
-  onSelect:(value:LogoColourOption)=>void;onContinue:()=>void;onReady:(ready:boolean)=>void;
+  replay?:()=>void;onSelect:(value:LogoColourOption)=>void;onContinue:()=>void;onReady:(ready:boolean)=>void;
 };
 const proofs=[
   {id:"black",title:"Black",ink:"#000000",paper:"#FFFFFF"},
   {id:"white",title:"White",ink:"#FFFFFF",paper:"#000000"},
 ];
 
-export default function ClientLogoColour({record,choice,saving,failure,onSelect,onContinue,onReady}:Props){
-  const {brief,palette,typography,core}=record;
+export default function ClientLogoColour({record,choice,saving,failure,onSelect,onContinue,onReady,replay}:Props){
+  const {palette,typography,core}=record;
   const linked=core&&sameChoice(core,choice)?core:undefined;
   const mark=linked&&record.marks[linked.index]?.[linked.mark];
   const valid=!!palette&&!!typography&&sameChoice(choice,record.choice)&&
@@ -27,6 +29,7 @@ export default function ClientLogoColour({record,choice,saving,failure,onSelect,
   const saved=valid?currentLogoColour(record):undefined;
   const [preview,setPreview]=useState<string>();
   const [proof,setProof]=useState<string>();
+  const [part,setPart]=useState<"logo"|"mark">("logo");
   const [logoReady,setLogoReady]=useState<boolean>();
   const [markReady,setMarkReady]=useState<boolean>();
   const [downloading,setDownloading]=useState(false);
@@ -63,30 +66,57 @@ export default function ClientLogoColour({record,choice,saving,failure,onSelect,
   }
   const name=(hex:string)=>palette.roles.find(r=>r.hex===hex)?.name??hex;
   const markName=mark?.kind==="monogram"?"Monogram":"Icon";
-  return <section className={ui.stage} data-testid="client-logo-colour">
-    <div className={s.layout}>
-      <div className={s.intro}>
-        <div className={ui.kicker}>Colour · {palette.title}</div>
-        <h1 ref={heading} tabIndex={-1}>Which finish?</h1>
-        <p className={ui.description}>Choose how {brief.name} looks in your {palette.title} palette.</p>
+  const optionIndex=options.findIndex(o=>o.id===chosen.id);
+  const label=(title:string)=>title==="Primary"?"Main colours":title==="Reverse"?"Reversed":title;
+  const pick=(id:string)=>{show(id);setPart("logo")};
+  return <IdentitySpread testId="client-logo-colour" actions={<>
+    {!proof&&replay&&<button type="button" disabled={busy} onClick={replay}>Replay colour drops</button>}
+        {proof?<button type="button"  disabled={busy}
+          onClick={()=>show(chosen.id)}>Back to palette colours</button>:
+          applied?<button type="button"  data-testid="continue-production" disabled={!canAdvance}
+            onClick={onContinue}>Preview logo files <NextArrow/></button>:
+            <button type="button"  data-testid="apply-logo-colour" disabled={busy||!rendered}
+              onClick={()=>onSelect(chosen)}>Use these colours <NextArrow/></button>}
+  </>}>
+    <div className={spread.left} id="ink-preview" role="tabpanel" aria-labelledby={"ink-option-"+optionIndex}>
+      <div className={spread.face} style={{backgroundColor:sample.paper,color:sample.ink}}
+        data-testid="logo-colour-proof" data-ink={sample.ink} data-paper={sample.paper} data-linked={!!mark}>
+        <div hidden={!!mark&&part==="mark"} className={s.inkFace}>
+          <LogoColourArt key={sample.id} record={record} choice={choice} ink={sample.ink}
+            className={s.logo} onReady={setLogoReady}/>
+        </div>
+        {mark&&<div hidden={part!=="mark"} className={s.inkFace} aria-label={markName}>
+          <LogoColourArt key={sample.id} record={record} choice={choice} ink={sample.ink}
+            part="mark" className={s.icon} onReady={setMarkReady}/>
+        </div>}
       </div>
-      <div className={s.preview}>
-        <div className={s.tabs} role="group" aria-label="Preview logo in colour or monochrome">
-          {[{id:undefined,title:"Palette"},...proofs].map(p=>
-            <button key={p.id??"palette"} type="button" aria-pressed={proof===p.id}
-              disabled={busy} onClick={()=>show(chosen.id,p.id)}>{p.title}</button>)}
-        </div>
-        <div className={s.proof} style={{backgroundColor:sample.paper,color:sample.ink}}
-          data-testid="logo-colour-proof" data-ink={sample.ink} data-paper={sample.paper} data-linked={!!mark}>
-          <div className={s.artwork}>
-            <LogoColourArt key={sample.id} record={record} choice={choice} ink={sample.ink}
-              className={s.logo} onReady={setLogoReady}/>
-          </div>
-          {mark&&<div className={s.artwork} aria-label={markName}>
-            <LogoColourArt key={sample.id} record={record} choice={choice} ink={sample.ink}
-              part="mark" className={s.icon} onReady={setMarkReady}/>
-          </div>}
-        </div>
+      {mark&&<PreviewPicks options={[["logo","Logo"],["mark",markName]]} active={part} set={setPart} disabled={busy}/>}
+      {proof&&<PreviewPicks options={[["black","Black"],["white","White"]]} active={proof}
+        set={value=>show(chosen.id,value)} disabled={busy}/>}
+    </div>
+    <div className={spread.right}>
+      <div className={spread.kicker}>Colour · {palette.title}</div>
+      <h1 ref={heading} tabIndex={-1}>Which finish?</h1>
+      <p>Pick the version people should see most often.{mark?" The logo and "+markName.toLowerCase()+" use the same colours.":""}</p>
+      <div className={spread.list} role="tablist" aria-orientation="vertical" aria-label="Choose logo colours">
+        {options.map((o,i)=><button key={o.id} type="button" data-testid="logo-colour-choice"
+          id={"ink-option-"+i} role="tab" aria-selected={chosen.id===o.id} aria-controls="ink-preview"
+          tabIndex={chosen.id===o.id?0:-1} title={name(o.ink)+" on "+name(o.paper)}
+          disabled={busy} onClick={()=>pick(o.id)} onKeyDown={event=>{
+            const n=options.length,index=event.key==="ArrowDown"?(i+1)%n:event.key==="ArrowUp"?(i+n-1)%n:
+              event.key==="Home"?0:event.key==="End"?n-1:undefined;
+            if(index===undefined)return;
+            event.preventDefault();pick(options[index].id);document.getElementById("ink-option-"+index)?.focus();
+          }}>
+          <span className={spread.ink} style={{backgroundColor:o.paper}} aria-hidden="true">
+            <LogoColourArt record={record} choice={choice} ink={o.ink} maxSize={240}/>
+          </span>
+          <span>{label(o.title)}</span>
+          {chosen.id===o.id&&<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" strokeWidth="2" fill="none"><path d="m4 13 5 5L20 6"/></svg>}
+        </button>)}
+      </div>
+      <details className={spread.detail}><summary>Colour details and downloads</summary>
+        {!proof&&<button type="button" disabled={busy} onClick={()=>show(chosen.id,"black")}>Check in black and white</button>}
         <div className={s.key} aria-live="polite">
           <span><i style={{backgroundColor:sample.ink}}/>Logo <code>{sample.ink}</code></span>
           <span><i style={{backgroundColor:sample.paper}}/>Background <code>{sample.paper}</code></span>
@@ -99,20 +129,8 @@ export default function ClientLogoColour({record,choice,saving,failure,onSelect,
           <span>Transparent background</span>
         </div>
         {downloadFailed&&<p role="alert">Couldn’t prepare this PNG. Please try again.</p>}
-      </div>
-      <div className={s.controls}>
-        <div className={ui.choices} role="group" aria-label="Choose logo colours">
-          {options.map(o=><button key={o.id} type="button" data-testid="logo-colour-choice"
-            className={ui.choice} aria-pressed={!proof&&chosen.id===o.id}
-            disabled={busy} onClick={()=>show(o.id)}>
-            <span className={s.thumbnail} style={{backgroundColor:o.paper}} aria-hidden="true">
-              <LogoColourArt record={record} choice={choice} ink={o.ink} className={s.logo} maxSize={240}/>
-            </span>
-            <span>{o.title}<small>{name(o.ink)} on {name(o.paper)}</small></span>
-            <i className={ui.pick} aria-hidden="true"/>
-          </button>)}
-        </div>
-        <div role="status" className={ui.status}>
+      </details>
+        <div role="status" className={spread.note}>
           {failure?<p role="alert">Couldn’t save the logo colours. {failure}</p>:
             unavailable?<p role="alert">Check the saved artwork before applying colour. Your original is unchanged.</p>:
             saving?"Saving your logo colours…":!rendered?"Preparing the preview…":
@@ -122,13 +140,6 @@ export default function ClientLogoColour({record,choice,saving,failure,onSelect,
             mark?"The logo and "+markName.toLowerCase()+" will use the same ink. Both originals stay saved.":
             "Your original drawing stays saved."}
         </div>
-        {proof?<button type="button" className={ui.next} disabled={busy}
-          onClick={()=>show(chosen.id)}>Back to palette colours</button>:
-          applied?<button type="button" className={ui.next} data-testid="continue-production" disabled={!canAdvance}
-            onClick={onContinue}>Preview logo files <NextArrow/></button>:
-            <button type="button" className={ui.next} data-testid="apply-logo-colour" disabled={busy||!rendered}
-              onClick={()=>onSelect(chosen)}>Use these colours <NextArrow/></button>}
-      </div>
     </div>
-  </section>;
+  </IdentitySpread>;
 }

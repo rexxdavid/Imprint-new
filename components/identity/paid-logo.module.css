@@ -309,3 +309,8 @@
   .sketchDetails .row {gap:0 8px}
   .sketchDetails .link {font-size:13px}
 }
+.client .wrap:has([data-testid=wordmark-comparison]){width:100%;max-width:none;padding-top:0}
+.client [data-testid=paid-results]:has([data-testid=wordmark-comparison])>div:not([data-testid=wordmark-comparison]){width:min(90%,1120px);margin-inline:auto}
+.thumb{display:grid;place-items:center;overflow:hidden;width:77%;height:70%;container-type:size}
+.thumb .imageFrame[data-cropped=true] img{position:absolute}
+.surface[data-proof-mode=reverse]{background:#161615}

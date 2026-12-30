@@ -4,7 +4,7 @@
 .nextStage h2{margin:4px 0 8px;font-size:clamp(24px,2.2vw,32px)}
 .nextStage p:last-child{font-size:16px}
 
-.motionFrame{height:calc(100dvh - var(--imprint-nav-height,68px));container-type:size;overflow:auto}
+.motionFrame{min-height:calc(100dvh - var(--imprint-nav-height,76px));display:grid;place-items:center}.motionFrame>section{width:100%}
 
 .submission{font-size:15px;line-height:1.4;max-width:48ch}
 .submission p+p{margin-top:10px}

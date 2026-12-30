@@ -21,6 +21,7 @@ import { spellingHeader } from "../src/lib/ava-spelling";
 import { ImprintMark } from "./ImprintMark";
 import { AvaAudio, ConversationAudio, AUDIO_LIMIT_SECONDS, type AudioPhase } from "./ava-audio";
 import type { IntakeDraft } from "./client-intake";
+import { answerGuide, unchangedExample } from "./ava-answer-guide";
 import { AvaSphere } from "./AvaSphere";
 import styles from "./ava.module.css";
 
@@ -748,6 +749,9 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const recovery = useRef(false);
   const [notice, setNotice] = useState("");
   const [text, setText] = useState("");
+  const replyBox=useRef<HTMLTextAreaElement>(null);
+  const [suggestion,setSuggestion]=useState<{before:string; example:string}>();
+  const [reworded,setReworded]=useState(false);
   // Keep edits above the closing panel, which unmounts during recovery.
   // Never persist unsent answers in browser storage or retry a write.
   const [extra, setExtra] = useState<ExtraDraft>({values:{},status:"editing"});
@@ -839,7 +843,9 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       const sent = pending.current;
       if (sent && next.memory.turns[sent.count]?.answer === sent.text) {
         pending.current = null;
-        setTyping(false);
+        setTyping(true);
+        setSuggestion(undefined);
+        setReworded(false);
         setText(draft => draft.trim() === sent.text ? "" : draft);
         failure = "";
       }
@@ -1121,9 +1127,27 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       spelling: spellingHeader(spellings, shareSpellings) });
   }
 
+  const exampleOnly=!!suggestion?.example && unchangedExample(text,suggestion.example);
+  function editReply(value:string) {
+    setText(value);
+    if (notice===privateNotice && !privateAvaText(value)) setNotice("");
+  }
+  function suggest(value:string) {
+    if(!canStart)return;
+    setSuggestion({before:suggestion?.before??text,example:value});
+    editReply(value);
+    replyBox.current?.focus();
+  }
+  function undoSuggestion() {
+    if(!suggestion||!canStart)return;
+    editReply(suggestion.before);
+    setSuggestion(undefined);
+    replyBox.current?.focus();
+  }
+
   function submit() {
     const answer = text.trim();
-    if (!session || checkOver(session) || !canStart || !answer || !session.semantic || session.mode !== "write") return;
+    if (exampleOnly || !session || checkOver(session) || !canStart || !answer || !session.semantic || session.mode !== "write") return;
     if (privateAvaText(answer)) {setNotice(privateNotice);return;}
     if (pending.current?.text !== answer || pending.current.revision !== session.revision) {
       pending.current = { text: answer, count: turns, revision: session.revision, id: crypto.randomUUID() };
@@ -1161,6 +1185,12 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const reconnecting = !!offline && operation === "restore";
   const qaEnded = !!session?.voiceCheck && expired && !activeAudio && !offline;
   const writing = session?.mode === "write" && (typing || !session.voiceAvailable || capped);
+  const currentLine=session ? reply || questionAt(session,turns) || "" : "";
+  const guide=answerGuide(session?.memory.focus??"", currentLine, turns===0);
+  const alternate=writing && reworded;
+  // Keep the complete approved prompt available to assistive technology,
+  // even when the visual example sits on its own line below the question.
+  const prompt=alternate ? guide.again : phase==="speaking" || reply ? currentLine : guide.question;
   const lastAudio = session?.receipts.at(-1);
   const recognitionFailed = !activeAudio && lastAudio?.mode === "voice" &&
     (lastAudio.outcome === "realtime_no_speech" || lastAudio.outcome.startsWith("realtime_transcription"));
@@ -1175,6 +1205,8 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const label = reconnecting ? "Reconnecting…" : offline === "access" ? "Unavailable" : offline ? "Offline"
     : voiceProblem || recognitionFailed ? "Voice paused" : qaEnded ? "Session ended" : localCapture ? phaseLabels.listening : continuing ? "Getting ready" : opening ? "Waiting for microphone" : phase === "idle" && !session ? "Connecting"
     : phase === "idle" && completed ? "Complete" : phaseLabels[phase];
+  const showTalk=session && !closing && !privacy && !editing && !preparing && !completed && !reviewing &&
+    !qaEnded && !(session.voiceCheck && capped && !activeAudio);
   const voiceControls = (activeAudio || continuing) && (
       <div className={`${styles.actions} ${styles.call}`}>
         {playbackBlocked && <button className={styles.primary} data-testid="ava-resume-sound" onClick={()=>recorder.current?.resumePlayback()}>Tap to hear Ava</button>}
@@ -1193,6 +1225,10 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       data-hands-free={String(handsFree)} data-mode={session?.mode} data-revision={session?.revision}>
       <div className={`${styles.bar} ${styles.sessionBar}`} data-testid="ava-header">
         <div className="imprint-brand-lockup"><ImprintMark decorative /><span className="wordmark">imprint.</span></div>
+        {showTalk && <div className={styles.interviewTrail} aria-label="Your progress">
+          <span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d="m4 13 5 5L20 6"/></svg>Your brand</span>
+          <i/><span aria-current="step">Meet Ava</span><i/><span>Directions</span>
+        </div>}
         <div className={styles.actions}>
           {session?.semantic && !privacy && (
             <button data-testid="ava-privacy" onClick={() => { stop(); setPanel("privacy"); }}>
@@ -1219,7 +1255,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
           <div className={styles.identity}>
             <strong>Ava</strong>
             <span>AI brand strategist</span>
-            <div className={styles.status} role="status" data-testid="ava-status">{label}</div>
+            <div className={styles.status} role="status" data-testid="ava-status">{writing && label==="Ready"?"Ava":label}</div>
           </div>
         </div>
         <div className={styles.conversation}>
@@ -1340,35 +1376,43 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                   {handsFree && !reply && lastAudio?.outcome==="speech_drift" && (
                     <p className={styles.heard} role="status">Your answer is saved. Please use the question below.</p>
                   )}
-                  <h1 className={styles.question} data-testid="ava-question" aria-live="polite" aria-busy={submittingAudio}>
-                    {reply || questionAt(session, turns)}
-                  </h1>
+                  <div key={turns} className={styles.turnPrompt}>
+                    <h1 className={styles.question} data-testid="ava-question" aria-live="polite" aria-busy={submittingAudio}
+                      aria-label={!alternate && currentLine!==prompt ? currentLine : undefined}>{prompt}</h1>
+                    {currentLine && !reply && phase!=="speaking" && <p data-testid="ava-question-context"
+                      aria-hidden={!alternate && !!sampleText(currentLine) || undefined}>{alternate ? guide.hint : guide.context}</p>}
+                  </div>
                   {writing ? (
                     <>
                       <div className={styles.composer}>
-                        <textarea autoFocus aria-label="Your answer" data-testid="ava-answer" rows={3} maxLength={limit}
-                          disabled={!canStart} value={text} onChange={event => {
-                            setText(event.target.value);
-                            if (notice===privateNotice && !privateAvaText(event.target.value)) setNotice("");
-                          }}
-                          placeholder={atCutoff?"Type your full answer here…":"Tell me in your own words…"}
+                        <textarea ref={replyBox} autoFocus aria-label="Your answer" aria-describedby="ava-answer-hint"
+                          data-testid="ava-answer" rows={3} maxLength={limit}
+                          disabled={!canStart} value={text} onChange={event => editReply(event.target.value)}
+                          placeholder={atCutoff?"Type your full answer here…":"Write as much or as little as you like…"}
                           onKeyDown={event => {
                             if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
                               event.preventDefault();
                               submit();
                             }
                           }} />
-                        <div className={styles.tools}>
-                          <small>{text.length} / {limit}</small>
-                          <button className={styles.primary} data-testid="ava-send" onClick={submit}
-                            disabled={!text.trim() || !canStart}>
-                            {operation === "answer" ? "Sending…" : "Send answer"}
+                        <div className={styles.composeFoot}>
+                          <button type="button" className={styles.fill} data-testid="ava-fill" disabled={!canStart} onClick={()=>suggest(guide.fill)}>
+                            <span className={styles.avaMini} aria-hidden="true">i.</span>Fill with Ava
+                          </button>
+                          {suggestion && <button type="button" data-testid="ava-undo-fill" disabled={!canStart} onClick={undoSuggestion}>Undo</button>}
+                          <button type="button" className={styles.reword} data-testid="ava-reword" disabled={!canStart}
+                            aria-pressed={reworded} onClick={()=>setReworded(value=>!value)}>
+                            {reworded?"Original question":"Ask another way"}
                           </button>
                         </div>
                       </div>
+                      <div className={styles.answerHint} id="ava-answer-hint" role="status">
+                        {exampleOnly ? "Edit the example to make it yours before continuing."
+                          : text.length ? text.length+" / "+limit : "Fill with Ava adds an editable example."}
+                      </div>
                       {session.voiceAvailable && !capped && !expired && !attemptsUsed && (
                         <button className={styles.inlineChoice} data-testid="ava-mode-voice"
-                          disabled={waiting} onClick={() => mode("voice")}>Back to voice</button>
+                          disabled={waiting} onClick={() => mode("voice")}><VoiceMark />Speak with Ava</button>
                       )}
                       {!session.voiceAvailable && <p>Voice is unavailable. You can type your answer here.</p>}
                     </>
@@ -1447,7 +1491,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                       {session.memory.materials && <SavedMaterials value={session.memory.materials} />}
                     </>
                   )}
-                  {turns > 0 && !session.voiceCheck && (
+                  {turns > 0 && !session.voiceCheck && !writing && (
                     <button className={styles.review} data-testid="ava-review" disabled={waiting || activeAudio}
                       onClick={() => { stop(false); setPanel("review"); }}>Review & finish</button>
                   )}
@@ -1457,6 +1501,23 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
             </>
           ))}
         </div>
+      </div>}
+      {showTalk && writing && session && <div className={styles.answerDock}>
+        {turns > 0 && !session.voiceCheck
+          ? <button type="button" data-testid="ava-review" disabled={waiting || activeAudio}
+              onClick={()=>{ stop(false); setPanel("review"); }}>Review &amp; finish</button>
+          : session.voiceAvailable && !capped
+          ? <button type="button" disabled={waiting} onClick={()=>setTyping(false)}><span aria-hidden="true">←</span> Back</button>
+          : <span/>}
+        <button type="button" disabled={!canStart} data-testid="ava-unsure" onClick={()=>{
+          setSuggestion({before:suggestion?.before??text,example:""});
+          editReply("I’m not sure yet.");
+          replyBox.current?.focus();
+        }}>I’m not sure</button>
+        <button type="button" className={styles.primary} data-testid="ava-send" onClick={submit}
+          disabled={!text.trim() || !canStart || exampleOnly}>
+          {operation === "answer" ? "Sending…" : "Continue"} <span aria-hidden="true">→</span>
+        </button>
       </div>}
     </main>
   );

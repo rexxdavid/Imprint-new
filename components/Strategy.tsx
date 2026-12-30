@@ -5,6 +5,7 @@ import {publicQuery} from "../src/lib/strategy-topic";
 import {safeNote,type Answers} from "../src/lib/strategy-questions";
 import type {StrategyView} from "../src/lib/strategy";
 import {directionIllustration} from "../src/lib/direction-illustration";
+import {DirectionConcept} from "./DirectionConcept";
 import {DirectionDrawing} from "./DirectionDrawing";
 import {StudioResearch} from "./motion/StudioMotion";
 import {ImprintMark} from "./ImprintMark";
@@ -69,12 +70,25 @@ function highlights(lines:string[]){
   }).filter(x=>x.body);
 }
 
+const promptsByField:Record<keyof Answers,[string,string,string]>={
+  offer:["What will someone walk away with?","A product, a service or what’s included is enough.","They get one main product and help choosing the right one."],
+  audience:["Who would choose this, and who would use it?","Sometimes the person paying is buying for somebody else.","The person buying it is also the one who will use it."],
+  channels:["How would someone get it from you?","Tell me where they would place an order or find you.","They can order directly from us on our website."],
+  need:["What feels like hard work for them now?","Think about the last time someone needed your help.","It takes too long to compare the options and decide."],
+  difference:["What would make someone come back to you?","A little detail about the experience can say a lot.","We help them choose and follow up after their first order."],
+  launch:["Where can your first customers find you?","A city or online only is enough.","We’re starting online only."],
+  feeling:["How would you like people to feel afterwards?","Imagine what they would say to a friend.","I want them to feel understood and confident about their choice."],
+};
+
 function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
   const [view,setView]=useState<StrategyView>();
   const [category,setCategory]=useState(""),[region,setRegion]=useState("");
   const [answers,setAnswers]=useState<Answers>({});
   const [notice,setNotice]=useState("");
   const scope=publicQuery(category,region);
+  const [step,setStep]=useState(0),[reword,setReword]=useState(false);
+  const [undo,setUndo]=useState<string>();
+  const [startNotes,setStartNotes]=useState(false);
   const [market,setMarket]=useState(false);
   const [busy,setBusy]=useState(false), [error,setError]=useState(false);
   const [index,setIndex]=useState(0);
@@ -111,6 +125,9 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
       if(response.status==="ready"){setCategory(response.category??"");setRegion(response.market??"");}
       if(response.status!=="clarify"&&response.status!=="ready")setAnswers({});
       if(response.status!=="off"&&response.facts.length)saved.current=response.facts;
+      if(response.status!=="clarify"&&response.status!=="ready"&&response.status!=="failed"){
+        setStep(0);setStartNotes(false);setUndo(undefined);setReword(false);
+      }
       setView(response);
     }catch{if(!c.signal.aborted)setError(true);}
     finally{if(pending.current===c){pending.current=null;setBusy(false);}}
@@ -143,7 +160,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
     const timer=window.setTimeout(()=>setPlayed(true),1650);
     reduced.addEventListener("change",skip);
     return ()=>{clearTimeout(timer);reduced.removeEventListener("change",skip);};
-  },[stage,intro,show]);
+  },[stage,intro,show,step,startNotes]);
   useEffect(()=>{
     const el=details.current;
     if(!sheet||!el||!show)return;
@@ -154,7 +171,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
     <button type="button" disabled={busy} onClick={()=>void load()}>Check progress</button></section>;
   if(!view)return <p role="status">Checking your saved direction…</p>;
   if(view.status==="off"||view.status==="skipped")return <>{children}</>;
-  const research=!!view.canResearch&&market;
+  const research=stage==="ready"&&!!view.canResearch&&market;
   const clarifying=stage==="clarify";
   const selected=stage==="selected";
   const active=selected?view.index!:index;
@@ -170,16 +187,41 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
   const prompts=view.questions??[];
   const responseNotes=Object.fromEntries(prompts.map(({field})=>[field,(answers[field]??"").trim().normalize("NFC")]));
   const validAnswers=Object.values(responseNotes).every(text=>(clarifying&&!text)||safeNote(text));
-  const answerFields=prompts.map(({field,question})=><label key={field} className={s.field}>{question}
-    <input value={answers[field]??""} autoComplete="off" maxLength={160} disabled={blocked}
-      onChange={event=>{setNotice("");setAnswers({...answers,[field]:event.target.value})}}/>
-  </label>);
-  const guidance=<>
-    <p className={s.note}>These notes guide your directions only. Leave out names, links and private details.</p>
-    {!validAnswers&&Object.values(responseNotes).some(text=>!!text&&!safeNote(text))&&
-      <p className={s.note} role="status">Use a short, specific answer without private details.</p>}
-    {notice&&<p role="alert">{notice}</p>}
-  </>;
+  const q=prompts[step], last=step===prompts.length-1;
+  const asking=!!q&&(clarifying||startNotes);
+  const changeStep=(i:number)=>{if(q&&i<step&&undo!==undefined&&responseNotes[q.field]===promptsByField[q.field][2])setAnswers({...answers,[q.field]:undo});setStep(i);setReword(false);setNotice("");setUndo(undefined)};
+  const endQuestions=()=>{changeStep(0);setStartNotes(false);if(clarifying)leave()};
+  const answer=(value:string)=>{if(q){setNotice("");setAnswers({...answers,[q.field]:value})}};
+  const advance=(pass=false)=>{
+    if(!q||blocked)return;
+    if(pass)answer("");
+    if(!last)return changeStep(step+1);
+    const result=pass?{...responseNotes,[q.field]:""}:responseNotes;
+    if(clarifying)submit({action:"clarify",answers:result,confirm:true});
+    else submit({action:"answers",answers:result});
+  };
+  const example=promptsByField[q?.field??"offer"];
+  const untouched=q&&undo!==undefined&&responseNotes[q.field]===example[2].trim().normalize("NFC");
+  const invalid=q&&!!responseNotes[q.field]&&!safeNote(responseNotes[q.field]);
+  const question=asking&&<section className={s.quick} key={q.field}>
+    <div className={s.sphere}><AvaSphere phase="idle" level={level}/></div>
+    <span className={s.status}>Ava · {last?"One last detail":"Quick check"}</span>
+    <h1 aria-live="polite">{reword?example[0]:q.question}</h1>
+    <p>{example[1]}</p>
+    <div className={s.composer}>
+      <textarea aria-label="Your answer" maxLength={160} rows={3} autoComplete="off" value={answers[q.field]??""}
+        placeholder="Write as much or as little as you like…" disabled={blocked} onChange={e=>answer(e.target.value)}/>
+      <div className={s.composeFoot}>
+        <button type="button" disabled={blocked} onClick={()=>{setUndo(undo??answers[q.field]??"");answer(example[2])}}>
+          <span className={s.badge} aria-hidden="true">i.</span>Fill with Ava</button>
+        {undo!==undefined&&<button type="button" disabled={blocked} onClick={()=>{answer(undo);setUndo(undefined)}}>Undo</button>}
+        <button type="button" onClick={()=>setReword(!reword)}>{reword?"Original question":"Ask another way"}</button>
+      </div>
+    </div>
+    <small role="status">{notice||(invalid?"Give a short answer without contact details or private information.":
+      untouched?"Change the example to match your business before you continue.":undo!==undefined?"Check your answer before you continue.":"Fill with Ava adds an editable example.")}</small>
+    {clarifying&&<button type="button" onClick={()=>setSheet("notes")}>Your answers and sources <Arrow/></button>}
+  </section>;
   const facts=highlights(saved.current.length?saved.current:notes??[]);
   const notesList=<dl>{facts.map(({label,kind,body},i)=><div key={i}><dt>{label}{kind!=="Direct"?" · "+kind:""}</dt><dd>{body}</dd></div>)}</dl>;
   const find=(...names:string[])=>facts.slice().reverse().find(f=>f.kind==="Note"&&names.includes(f.label))??
@@ -206,10 +248,10 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
     const direction=view.directions[i];
     const story=view.sources.length?direction.example:direction.idea;
     const subject=directionIllustration(offer,story);
-    return subject?<DirectionDrawing subject={subject}/>:<Paper index={i} title={direction.title}/>;
+    return subject?<DirectionDrawing subject={subject}/>:
+      <DirectionConcept offer={offer} title={direction.title} index={i}><Paper index={i} title={direction.title}/></DirectionConcept>;
   };
   const picture=(i:number)=><div className={s.picture} data-card={i}>{illustration(i)}</div>;
-  const skip=<button type="button" disabled={blocked} onClick={()=>{setSheet(null);submit({action:"skip"});}}>Continue without a direction</button>;
   return <dialog ref={dialog} aria-label="Your brand directions" className={s.frame} onCancel={event=>{
     event.preventDefault();
     if(intro)setPlayed(true);else leave();
@@ -228,32 +270,24 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
         }}><small>0{i+1}</small><span>{d.title}</span></button>)}
     </div>}
     <div ref={pane} tabIndex={-1} className={s.pane}>
-      {work?<div className={s.work}><StudioResearch brandName="Brand discovery" title={stage==="research"?"Exploring your market":"Finding your angle"}
-        status={stage==="research"?"Looking at what your customers already have to choose from.":"Turning your answers into three ways to present your brand."}/></div>:
+      {work?<div className={s.work}><StudioResearch brandName={stage==="research"?"Market research":"Your directions"} title={stage==="research"?"Reviewing your answers":"Finding your direction"}
+        status={stage==="research"?"What else can your customers choose today?":"Turning your answers into three ways to present your brand."}/></div>:
       intro?<div className={s.bridge}>
         <div className={s.fan}>{view.directions.map((_,i)=><div key={i} data-card={i}>{illustration(i)}</div>)}</div>
         <h1>Three ways to tell your story.</h1>
       </div>:
-      stage==="failed"?<div className={s.bridge}><h1>We couldn’t finish the research.</h1><p>Your interview is saved. You can keep going with those answers.</p></div>:
-      clarifying?<section className={s.recap}>
-        <div><h1>One last check.</h1>
-          <p>The research raised {prompts.length===1?"a question":"a few questions"}. Answer what you can, correct anything that’s changed or leave it open.</p>
-          {answerFields}{guidance}
-          <p className={s.note}>Continuing uses your original permission to develop three directions with these answers. There’s no second market search.</p>
-        </div>
-        <div className={s.notes}><h2>Your answers so far</h2>{notesList}
-          <h3>Market sources</h3>{view.sources.map(source=><a key={source.url} href={source.url} target="_blank" rel="noopener noreferrer">{source.title} ↗</a>)}
-        </div>
-      </section>:
+      asking?question:
+      stage==="failed"||clarifying?<div className={s.bridge}><h1>Let’s get back to your direction.</h1>
+        <p>{view.canUseAnswers?"We couldn’t finish the research. We can still explore three directions from your answers, without another search.":"We need a little more to work with. Review your answers with Ava."}</p></div>:
       stage==="ready"?<section className={s.recap}>
         <div>
           <div className={s.sphere}><AvaSphere phase="idle" level={level}/></div>
           <h1>{!research&&prompts.length?"A few details will help.":"Thanks, I’ve got it."}</h1>
           <p>{research?"I’ll compare what similar businesses offer and show you three ways to tell your story.":
-            !view.canUseAnswers?"There isn’t enough detail for three distinct options. You can continue with your saved brief.":
+            !view.canUseAnswers?"There isn’t enough detail for three distinct options. Review your answers with Ava.":
             prompts.length?"Tell me a little more so I can compare three directions using just your answers.":
             "I’ll use your answers to show you three ways to tell your story."}</p>
-          {!research&&prompts.length>0&&<>{answerFields}{guidance}</>}
+          {!research&&notice&&<p role="alert">{notice}</p>}
           {view.canResearch&&<label className={s.toggle}>
             <input type="checkbox" checked={market} disabled={blocked} onChange={e=>{setNotice("");setMarket(e.target.checked)}}/>
             Use public market research
@@ -272,7 +306,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
         <div className={s.notes}><h2>What I heard</h2>{notesList}</div>
       </section>:
       selected?<section className={s.result}>{picture(active)}
-        <div><span className={s.done}><Tick/></span><h1>Your direction is set.</h1>
+        <div><h1>Your direction is set.</h1>
           <p>You chose <strong>“{item.title}”</strong>.</p><p>{item.idea}</p>
           {view.canReopen&&<button type="button" disabled={blocked} onClick={()=>setSheet("change")}>Change direction <Arrow/></button>}
           {next==="requested"&&<><h3>Up next, naming</h3><p>We’ll explore names that fit the people and the idea you chose.</p></>}
@@ -290,27 +324,30 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
     </div>
     {!work&&<div className={s.actions} data-phase={intro?"intro":stage}>
       {intro?<button type="button" onClick={()=>setPlayed(true)}>Skip <Arrow/></button>:
-        stage==="ready"?<>{skip}{(research||view.canUseAnswers)&&<button type="button" className={s.primary} disabled={blocked||(research?!scope:!validAnswers)}
-          onClick={()=>submit(research?{action:"research",category,market:region,scope,consent:true}:{action:"answers",answers:responseNotes})}>{research?"Start research":"Use my answers"} <Arrow/></button>}</>:
-        clarifying?<>{skip}{view.canResearch&&<button className={s.primary} type="button" disabled={blocked||!validAnswers}
-          onClick={()=>submit({action:"clarify",answers:responseNotes,confirm:true})}>{Object.values(responseNotes).some(Boolean)?"Use these answers":"Leave open and continue"} <Arrow/></button>}</>:
-        stage==="failed"?skip:
+        asking?<><button type="button" disabled={blocked} onClick={()=>step?changeStep(step-1):endQuestions()}><Arrow back/>Back</button>
+          {clarifying&&<button type="button" disabled={blocked||!view.canResearch} onClick={()=>advance(true)}>Leave open</button>}
+          <button type="button" className={s.primary} disabled={blocked||!responseNotes[q.field]||invalid||untouched||(last&&!validAnswers)||(clarifying&&!view.canResearch)}
+            onClick={()=>advance()}>{last?"See directions":"Next question"} <Arrow/></button></>:
+        stage==="ready"||stage==="failed"||clarifying?<><button type="button" disabled={blocked} onClick={leave}>Review my answers</button>
+          {(research||view.canUseAnswers)&&<button type="button" className={s.primary} disabled={blocked||(research&&!scope)}
+          onClick={()=>research?submit({action:"research",category,market:region,scope,consent:true}):prompts.length?setStartNotes(true):submit({action:"answers",answers:responseNotes})}>
+          {research?"Start research":prompts.length?"Answer with Ava":"Use my answers"} <Arrow/></button>}</>:
         selected?<><button type="button" onClick={()=>setSheet("dna")}>View Brand DNA</button>
           <div className={s.onward}>{children}</div></>:
         <><button type="button" disabled={blocked} onClick={()=>setSheet("none")}>None feel right</button>
           <button className={s.primary} type="button" disabled={blocked} onClick={()=>submit({action:"choose",index})}>Choose 0{index+1} <Arrow/></button></>}
     </div>}
     {sheet&&<dialog className={s.sheet} ref={details} aria-labelledby="direction-notes-title" onCancel={event=>{event.preventDefault();setSheet(null);}}>
-      <h2 id="direction-notes-title">{sheet==="change"?"Compare your directions again?":sheet==="none"?"None feel right?":sheet==="notes"?"Behind this direction":item.title}</h2>
+      <h2 id="direction-notes-title">{sheet==="change"?"Compare your directions again?":sheet==="none"?"None feel right?":sheet==="notes"?(asking?"Your answers and sources":"Behind this direction"):item.title}</h2>
       {sheet==="change"?<><p>Your research and answers will stay saved. Choose again before continuing to the next step.</p>
         <button type="button" disabled={blocked} onClick={()=>{setSheet(null);setIndex(active);setPlayed(true);submit({action:"reopen"})}}>Compare again <Arrow/></button></>:
-      sheet==="none"?<><p>You can return to your answers or carry on with the brief you gave Ava.</p>
-        <button type="button" onClick={leave}>Review my answers <Arrow/></button>{skip}</>:
+      sheet==="none"?<><p>Review what you told Ava or take another look at the three directions.</p>
+        <button type="button" onClick={leave}>Review my answers <Arrow/></button></>:
         <>{sheet==="dna"?dna:notesList}
-          {view.scope?<><h3>What we looked up</h3><p>{view.scope}</p></>:<><h3>From your interview</h3><p>{item.example}</p></>}
+          {view.scope?<><h3>What we looked up</h3><p>{view.scope}</p></>:item?<><h3>From your interview</h3><p>{item.example}</p></>:null}
           {view.sources.map(a=><a key={a.url} href={a.url} target="_blank" rel="noreferrer noopener">{a.title} ↗</a>)}
         </>}
-      <button type="button" className={s.primary} onClick={()=>setSheet(null)}>{sheet==="change"?"Keep my choice":sheet==="dna"?"Close":"Back to the story"}</button>
+      <button type="button" className={s.primary} onClick={()=>setSheet(null)}>{sheet==="change"?"Keep my choice":sheet==="dna"||asking?"Close":"Back to the story"}</button>
     </dialog>}
   </dialog>;
 }

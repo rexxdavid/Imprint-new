@@ -5,6 +5,7 @@ import {advanceStudio, openStudio, type Asset} from "./studio-flow";
 import {createHash} from "node:crypto";
 import {approvedStory, createStudioDirector, type DirectorIO, type DirectorConfig} from "./studio-director";
 import {buildStudioExport, checkStudioExport,checkStudioKit} from "./studio-export";
+import {coreForRun} from "./project";
 import type {Project, RunData} from "./project";
 
 export type JobIO=Omit<DirectorIO,"save">&{
@@ -14,7 +15,9 @@ export type JobIO=Omit<DirectorIO,"save">&{
 // Validate against the same master again at reservation, commit and download.
 export async function produce(project:Project,data:RunData,publicTopic:string,config:DirectorConfig,io:JobIO):Promise<RunData>{
   if(unsafeStudioEdition(project,data))throw Error("unsafe_studio_copy");
-  const {lock,name,identity,core,story,svg,fonts,colours}=project;
+  const {lock,name,story,svg,fonts,colours}=project;
+  const core=coreForRun(project,data.coreLead);
+  const {identity}=project;
   const {state}=data;
   const artwork=async(source:string)=>io.save("logo",await sharp(Buffer.from(source),{limitInputPixels:16777216})
     .resize(1400,900,{fit:"contain",background:"#ffffff00"}).png().toBuffer());
@@ -23,10 +26,21 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
   // persisted bytes on retries, never an image from an unselected draft.
   const mark=project.mark?(data.mark??await artwork(project.mark)):undefined;
   const director=createStudioDirector(config,io);
-  const brief={lock,logo,name,story,core,identity,publicTopic,references:mark?[mark]:[]};
+  const brief={lock,logo,name,story,core,identity,...(data.coreLead?{approvedContext:project.core}:{}),publicTopic,references:mark?[mark]:[]};
   if(!state){
     const {boards,research}=await director.boards(brief);
-    return {logo,mark,boardResearch:research,state:openStudio(lock,boards)};
+    // The board artist reserves its top-left photograph for the opening.
+    // Slice the exact pixels locally, without another model request.
+    let openingArt:Asset|undefined;
+    if(boards[0]?.opening){
+      const first=sharp(await io.read(boards[0].asset),{limitInputPixels:16777216});
+      const {width,height}=await first.metadata();
+      if(width&&height){
+        const side=Math.min(Math.floor(width/2),height);
+        openingArt=await io.save("board",await first.extract({left:0,top:0,width:side,height:side}).png().toBuffer());
+      }
+    }
+    return {...data,logo,mark,openingArt,boardResearch:research,state:openStudio(lock,boards)};
   }
   const step=(event:Parameters<typeof advanceStudio>[3])=>advanceStudio(state,lock,state.revision,event);
   switch(state.stage){

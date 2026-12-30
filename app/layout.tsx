@@ -1,7 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import "@fontsource/instrument-sans/400.css";
-import "@fontsource/instrument-sans/700.css";
-import "@fontsource/newsreader/400.css";
+import "./demo-fonts.css";
 import "./globals.css";
 
 export const metadata: Metadata = {

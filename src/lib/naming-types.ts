@@ -17,6 +17,7 @@ export type NamingFillProposal = { title:string; proposal:string; fields:string[
 export type NamingView = {
   unanswered?:("price"|"channels"|"launch")[];
   direction?:string;
+  searchProvider?:"Firecrawl"|"OpenRouter and Exa";
   spellingOptions?:{value:string;index:number}[];
   costs?:NamingCost[];
   revision:number; canGenerate:boolean;fields:string[];conflicts:string[];suggested:NamingScope;issue?:string; evidence:string[]; language:string;

@@ -61,7 +61,7 @@
   width:100%;
   flex:auto;
   display:grid;
-  min-height:calc(100svh - 68px - env(safe-area-inset-top,0px));
+  min-height:calc(100svh - 76px - env(safe-area-inset-top,0px));
 }
 .inkStage > section {min-height:100%;padding-inline:clamp(24px,5vw,92px)}
 .inkStage > section h1 {
@@ -85,14 +85,16 @@
   --paper:#fffcf6;
   --pad:clamp(24px,5vw,92px);
   box-sizing:border-box;
-  position:sticky;
+  position:relative;
+  flex:none;
+  box-shadow:none;
   top:0;
-  z-index:40;
+  z-index:2;
   display:grid;
   grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
   align-items:center;
   padding:env(safe-area-inset-top,0px) var(--pad) 0;
-  height:calc(68px + env(safe-area-inset-top,0px));
+  height:calc(76px + env(safe-area-inset-top,0px));
   color:var(--ink);
   background:var(--paper);
   font:450 16px/1.45 "Instrument Sans",Arial,sans-serif;
@@ -148,8 +150,8 @@
   .trail i{width:13px}
 }
 @media(max-width:760px), (max-width:930px) and (min-width:761px) {
-  .header {--pad:clamp(18px,5.6vw,32px);height:calc(62px + env(safe-area-inset-top,0px))}
-  .inkStage {min-height:calc(100svh - 62px - env(safe-area-inset-top,0px))}
+  .header {--pad:clamp(18px,5.6vw,32px);height:calc(60px + env(safe-area-inset-top,0px))}
+  .inkStage {min-height:calc(100svh - 60px - env(safe-area-inset-top,0px))}
   .brand {font-size:28px;gap:7px}
   .brand b {font-size:15px;width:31px;height:31px}
   .trail {display:none}

@@ -7,6 +7,8 @@
   overflow-wrap:anywhere;
 }
 .page * {box-sizing:border-box; min-width:0}
+.page>[data-testid="identity-header"] {position:sticky;top:0;z-index:20}
+.page [id="logo-sketch-details"] {scroll-margin-top:var(--imprint-nav-height)}
 .page:focus {outline:none}
 .intro :is(input,textarea,button,summary,a,[role=status]) {
   scroll-margin-block-start:calc(var(--imprint-nav-height) + 18px);
@@ -176,3 +178,49 @@
 .moods,.sheetActions {display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .sheetActions {justify-content:space-between;align-items:baseline}
 @media(max-width:380px){.kinds {grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Match the real StudioIdentityHeader, including its compact breakpoints. */
+.page{--imprint-nav-height:calc(76px + env(safe-area-inset-top,0px))}
+@media(max-width:930px),(max-height:760px){.page{--imprint-nav-height:calc(60px + env(safe-area-inset-top,0px))}}
+@media(max-width:365px),(max-width:760px) and (max-height:730px){.page{--imprint-nav-height:calc(55px + env(safe-area-inset-top,0px))}}
+.page .catControls{display:flex;flex-direction:column;align-items:flex-start;gap:14px;font-size:15px;font-weight:590;line-height:1.32}
+.page .catControls .auto{display:flex;gap:8px;min-height:46px;padding:8px 18px;border-radius:38px;border:1px solid #c8c9bd;font-size:15px}
+.page .catControls .auto[aria-pressed=true]{border-color:var(--ink);background:var(--ink);color:var(--paper)}
+.page .kinds{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.page .kinds button{display:flex;flex-direction:column;align-items:center;justify-content:start;background:#fff;box-shadow:inset 0 0 0 1px #dfdfd6;text-align:center;border-radius:9px;gap:3px;padding:clamp(10px,2vh,22px) 6px 13px}
+.page .kinds button:hover{box-shadow:inset 0 0 0 1px #6a6b61}
+.page .kinds button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--ink)}
+.page .kinds button[aria-pressed=true] span{top:8px;right:8px;background:var(--lemon);color:var(--ink);border:0}
+.page .example{height:clamp(53px,min(11vh,7.4vw),110px);width:73%;margin:5px 0 10px}
+.page .kinds strong{font-weight:610;font-size:16px;letter-spacing:-.025em}
+.page .kinds small{font-size:13px;line-height:1.25}
+.page .feelings{border-radius:15px;width:min(94vw,510px)}
+.page .feelings .field{margin:14px 0}
+.page .feelings .moods button[aria-pressed=true],.page .feelings .auto[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.page .feelings .primary{min-height:48px;padding:0 20px;background:var(--lemon,var(--accent));border-radius:38px}
+.page .feelings h2{font:460 36px/1 var(--imprint-display);letter-spacing:-.048em}
+@media(max-width:1030px){.page .kinds small{display:none}.page .kinds strong{font-size:14px}}
+@media(max-width:760px){
+  .page .catControls{flex-direction:row;align-items:center;gap:12px;font-size:13px}
+  .page .catControls .auto{padding:0 12px;min-height:44px;font-size:14px;flex:none}
+  .page .kinds{gap:7px}.page .kinds button{border-radius:8px;padding:10px 1px 9px;gap:0}
+  .page .example{height:clamp(47px,min(8.3svh,17vw),78px);margin:8px 0 10px;width:70%}
+  .page .kinds strong{font-size:clamp(12px,3.52vw,16px)}
+}
+.briefCaption{display:flex;justify-content:space-between;align-items:center;margin-top:5px;gap:8px}
+.page .briefCaption button{font-size:14px}
+.page .briefCaption button:last-child{display:none}
+@media(max-width:760px){
+ .page button.replay{display:none}
+ .page button.replay+button{width:100%}
+ .page .briefCaption button:last-child{display:inline-flex}
+}
+
+.page .feelings.reviewSheet{width:min(94vw,580px);max-width:580px;overscroll-behavior:contain}
+.reviewHeading{display:flex;align-items:baseline;gap:12px;justify-content:space-between;flex-wrap:wrap}
+.reviewHeading .minor{margin:0}
+.summary{font-size:15px;line-height:1.4}
+.summary div{display:grid;grid-template-columns:minmax(94px,30%) 1fr;gap:16px;padding:8px 0;border-top:1px solid var(--line)}
+.summary dt{color:var(--muted)}
+.summary dd{margin:0}
+@media(max-width:460px){.page .feelings.reviewSheet{padding:18px}.summary{font-size:14px}.summary div{gap:10px}}

@@ -610,6 +610,19 @@ async function checkAdmin(browser, rich, established, assets, reference) {
 
     const ui = id => page.getByTestId('ava-' + id);
     const click = id => ui(id).click();
+    // The demo shows the example as supporting copy beneath the main question.
+    // Check both visible parts and the full accessible prompt against the transcript.
+    const currentPrompt = async () => {
+      const heading=ui('question');
+      const visible=await heading.innerText();
+      const prompt=await heading.getAttribute('aria-label') || visible;
+      if (visible!==prompt) {
+        assert.ok(visible && prompt.includes(visible.replace(/[?？]$/u,'')), 'visible question should match the prompt');
+        const sample=prompt.match(/“([^”]+)”[^“”]*[?？]$/u)?.[1];
+        if(sample) assert.ok((await ui('question-context').innerText()).includes(sample),'show the example under the heading');
+      }
+      return prompt;
+    };
     const freshIntake = async () => {
       // Each isolated browser context has its own first-visit animation. Wait
       // for a settled entry, including when a tab already saw the opening.
@@ -647,12 +660,17 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       const palette = await ui('consultation').evaluate(el => {
         const style = getComputedStyle(el);
         const mode = el.querySelector('[data-testid="ava-status"]');
+        const orb = el.querySelector('[data-testid="ava-sphere"]');
+        const surface = orb && getComputedStyle(orb.parentElement, '::before');
         return [style.colorScheme, style.backgroundColor, style.color, style.backgroundImage,
-          mode && getComputedStyle(mode).backgroundColor, el.scrollWidth <= innerWidth + 2];
+          surface?.backgroundColor, el.scrollWidth <= innerWidth + 2,
+          mode && getComputedStyle(mode).color,
+          mode && orb && mode.getBoundingClientRect().top - orb.getBoundingClientRect().bottom];
       });
       check(name + ' uses IMPRINT white and ink even under OS dark mode',
         palette[0] === 'light' && palette[1] === 'rgb(255, 252, 246)' && palette[2] === 'rgb(32, 36, 29)' &&
-        palette[3] === 'none' && palette[5] && (!selected || palette[4] === 'rgb(222, 246, 126)'));
+        palette[3] === 'none' && palette[5] && (!selected || (palette[4] === 'rgb(222, 246, 126)' &&
+          palette[6] === 'rgb(96, 99, 88)' && palette[7] >= -1)));
     };
     const persisted = text => page.waitForFunction(sentence =>
       document.querySelector('[data-testid="ava-transcript"]')?.textContent.includes(sentence), text);
@@ -798,6 +816,16 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await ui('answer').fill('Unsent draft');
     check('Typing needs no microphone permission and preserves the first question',
       await ui('question').innerText() === originalQuestion && await noCapture());
+    await click('fill');
+    const suggestion=await ui('answer').inputValue();
+    check('Fill with Ava adds an editable example without posting it',
+      !!suggestion && suggestion!=='Unsent draft' && await ui('send').isDisabled() && await noCapture());
+    await click('reword');
+    check('Asking another way keeps the example and the draft',
+      (await ui('question').innerText())!==originalQuestion && await ui('answer').inputValue()===suggestion);
+    await click('reword');
+    await click('undo-fill');
+    check('Undo restores the exact typed draft', await ui('answer').inputValue()==='Unsent draft' && await ui('send').isEnabled());
     step = 'audio consent';
     await click('mode-voice');
     await ui('audio-consent').waitFor();
@@ -904,8 +932,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('The typed draft survives a switch to voice without becoming an answer',
       await ui('answer').inputValue() === 'Unsent draft');
     await ui('answer').fill(typed);
-    check('Only typing requires Send answer', await ui('send').isEnabled() &&
-      await ui('send').innerText() === 'Send answer' && !await ui('send-voice').count());
+    check('Only typing requires Continue', await ui('send').isEnabled() &&
+      /^Continue(?:\s*→)?$/.test(await ui('send').innerText()) && !await ui('send-voice').count());
     await click('send');
     await persisted(typed);
     await persisted(speech);
@@ -1683,7 +1711,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       page.waitForRequest(req => req.url() === api && req.method() === 'POST'),
       click('start-conversation'),
     ]);
-    established.question = await ui('question').innerText();
+    established.question = await currentPrompt();
     const started = await snapshot();
     const expires = Date.parse(started.expiresAt);
     const extension = Date.parse(started.hardEndsAt) - expires;
@@ -1703,7 +1731,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await ui('answer').fill(established.answer);
     await click('send');
     await persisted(established.answer);
-    established.followUp = await ui('question').innerText();
+    established.followUp = await currentPrompt();
     check('The original review prompt and customer follow-up both show an example',
       illustrated(established.question) && illustrated(established.followUp) &&
       established.followUp.startsWith('What still slows these commuters down when choosing parts before work, '));
@@ -1830,7 +1858,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await ui('semantic-consent').check();
     const consentTime = Date.now();
     await click('save-consent');
-    rich.question = await ui('question').innerText();
+    rich.question = await currentPrompt();
     rich.answer = 'Harbour Oats is our breakfast stall in Bristol. We make oat bowls for ferry commuters who miss breakfast before early sailings. A separate fruit pot keeps the oats warm. Each bowl costs four pounds. Customers order at the pier kiosk. Our voice is warm and uncomplicated, like breakfast at home. ' +
       'I worked in a port cafe. I started after seeing drivers leave hungry. The alternative is a vending machine. We serve only this quay. Fresh food matters more than speed. Customers should feel cared for. Our long-term goal is a stall at every local pier. We are keeping the name Harbour Oats.';
     await click('mode-write');
@@ -1912,9 +1940,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       !scratchStart.memory.turns.length && !scratchStart.receipts.length &&
       scratchStart.memory.coverage.every(c=>!c.evidence.length) && markers().length===beforeNav);
     step='rephrase, change topic and recover after an unrelated answer';
-    const original=await ui('question').innerText();
+    const original=await currentPrompt();
     const submit=async answer=>{
-      await click('mode-write');
+      if(!await ui('answer').isVisible()) await click('mode-write');
       await ui('answer').fill(answer);
       const [response]=await Promise.all([
         page.waitForResponse(r=>r.url()===origin+sessionPath && r.request().method()==='POST' &&
@@ -1923,7 +1951,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       const {state}=await response.json();
       assert.equal(state.memory.startingFromScratch,true);
       await persisted(answer);
-      assert.equal(await ui('question').innerText(),state.memory.question);
+      assert.equal(await currentPrompt(),state.memory.question);
       return state;
     };
     const simpler=await submit('Can you rephrase the question?');
@@ -1959,7 +1987,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     assert.deepEqual(scratchResume.receipts,recoveredAnswer.receipts);
     check('The selected naming path survives four answers and reload without new calls or lost evidence',
       scratchResume.memory.startingFromScratch===true && scratchResume.revision===recoveredAnswer.revision &&
-      scratchResume.expiresAt===scratchStart.expiresAt && await ui('question').innerText()===recoveredAnswer.memory.question &&
+      scratchResume.expiresAt===scratchStart.expiresAt && await currentPrompt()===recoveredAnswer.memory.question &&
       !unexpected && await noCapture() && markers().slice(beforeNav)==='detour\nreturned\n');
     step='finish a fictional bakery and launch naming from the original interview';
     await submit('We run a bakery by the ferry pier. We sell fresh bread each morning.');

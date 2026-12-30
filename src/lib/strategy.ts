@@ -212,11 +212,17 @@ export async function createDirections(config:StrategyConfig,study:Study,facts:s
   return proposed;
 }
 
+export function canBuildFromAnswers(study:Study){
+  return study.status==="ready"||study.status==="failed"||expired(study);
+}
 export function submitted(value:unknown,current:Study,answers?:Direction[]):Study {
   ensure(row(value)&&value.interview===current.interview&&value.revision===current.revision);
   const {action,index,scope,consent}=value;
   if(action==="answers"){
-    ensure(current.status==="ready"&&answers?.length===3);
+    ensure(canBuildFromAnswers(current)&&answers?.length===3);
+    // Retain the original run for accounting. Never attribute local directions to a failed study.
+    if(current.status!=="ready")return {...current,scope:"",status:"review",revision:current.revision+1,
+      questions:undefined,notes:undefined,findings:undefined,expires:undefined,directions:answers};
     return {...current,scope:"",status:"review",revision:current.revision+1,directions:answers};
   }
   if(action==="research"){
@@ -228,8 +234,8 @@ export function submitted(value:unknown,current:Study,answers?:Direction[]):Stud
     return advance(current,current.revision,{action,index});
   }
   if(action==="reopen")return advance(current,current.revision,{action});
-  ensure(action==="skip");
-  return advance(current,current.revision,{action});
+  // Existing skipped studies remain readable. New submissions must choose a direction.
+  throw Error("strategy_unavailable");
 }
 export function viewStudy(study:Study,facts:string[]):StrategyView {
   return {status:expired(study)?"failed":study.status,revision:study.revision,interview:study.interview,
