@@ -10,7 +10,7 @@ import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { clientBudget, clientProjection, clientStream, AVA_CLIENT_STREAM_SCOPE, AVA_AUDIO_SCOPE, AVA_STREAM_SCOPE, streamExercise, audioGranted, avaJobs as jobs, eligible, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
-import { topUpQuestions, validateTopUp, spellingReview, initialMemory, supervise, retainUnverifiedAnswer, spokenChoices, ordinarySpeech, acceptSpoken, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
+import { paceInterview, topUpQuestions, validateTopUp, spellingReview, initialMemory, supervise, retainUnverifiedAnswer, spokenChoices, ordinarySpeech, acceptSpoken, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeOpening, realtimeTurn, closeConversation } from "./ava-realtime";
 import { closingMemory, savePendingSpellings } from "./ava-closing-review";
 import { readSpellingHeader } from "./ava-spelling";
@@ -216,7 +216,7 @@ async function reserve(token:string, body:Body, voice:boolean, visitor: Visitor,
     const attempt: Attempt = {token,session:owner.id,id,revision:row.revision,voice};
     const lastCheck=micCheck(s) && row.attempts+1 >= (remainingSlots(s)||3);
     const lastVoiceSlot=lastCheck || (!owner.live_ava && (row.voice_attempts+1>=12 || row.attempts+1>=20));
-    return { attempt, memory:row.memory, streaming, finish, softEnd:deadline(row), hardEnd, lastCheck, lastVoiceSlot };
+    return { attempt, memory:row.memory, streaming, finish, checkOnly:micCheck(s), softEnd:deadline(row), hardEnd, lastCheck, lastVoiceSlot };
   });
 }
 
@@ -476,7 +476,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           body.text.length>MAX_AVA_ANSWER) return bad("invalid_answer",400);
     }
 
-    const {attempt:a,memory,finish,softEnd,hardEnd,lastCheck,lastVoiceSlot,streaming} = await reserve(token,body,voice,visitor,submittedAt);
+    const {attempt:a,memory,finish,checkOnly,softEnd,hardEnd,lastCheck,lastVoiceSlot,streaming} = await reserve(token,body,voice,visitor,submittedAt);
     const cancel = new AbortController();
     const signal = AbortSignal.any([request.signal,cancel.signal,AbortSignal.timeout(75000)]);
     jobs.set(a.session,cancel);
@@ -508,9 +508,14 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
               throw error;
             }
           }
+          // Use the remaining server time *after* analysis, including provider
+          // latency. Direct speech already selected a question before analysis
+          // and is only enabled in the opening minutes.
+          if (!checkOnly && !direct) next=paceInterview(next,hardEnd-Date.now());
           // Locally handled requests to clarify or repeat add no model usage.
           usage.push(...next.usage.slice(memory.usage.length));
           await recheck(a);
+          if (next.pacing) return "I’ve saved your answers. Let’s review your brief. You can add details in writing.";
           return next.question || "Thank you for sharing this with me. Your draft is ready to review together.";
         };
         if (audio || feed) {

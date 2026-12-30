@@ -5,6 +5,7 @@ import type {LogoProject} from "./logo-contract";
 import {proofSvg} from "./production-formats";
 import {lookupCatalogueFont} from "./font-catalogue";
 import {sha256Hex} from "./digest";
+import {customerProofCheck,reviewProduction,type ProofCheck} from "./production-recovery";
 import {IDENTITY_LEDGER_GROUP,IdentityStoreError,type IdentityDb} from "./store";
 
 const key="identity:v1:client-review";
@@ -73,15 +74,15 @@ export function reviewSelection(project:Project,body:Record<string,unknown>){
     logo:vector(body.logo),...(body.mark!==undefined?{mark:vector(body.mark)}:{})};
 }
 export type ReviewSelection=ReturnType<typeof reviewSelection>;
-type Summary={revision:number;proof?:string;hash?:string;parts?:number};
+type Summary={revision:number;proof?:string;hash?:string;parts?:number;proofCheck?:ProofCheck};
 async function summary(db:IdentityDb,sessionId:string):Promise<Summary>{
   const [row]=await db.sql<{payload:Summary}>("select payload from discovery_assessment_groups where session_id=$1 and evidence_key=$2 and group_no=$3",
     [sessionId,key,IDENTITY_LEDGER_GROUP]);
   return row?.payload??{revision:0};
 }
 export async function reviewStatus(db:IdentityDb,sessionId:string){
-  const {revision,proof}=await summary(db,sessionId);
-  return {revision,proof};
+  const {revision,proof,proofCheck}=await summary(db,sessionId);
+  return {revision,proof,...(proofCheck?{proofCheck}:{})};
 }
 // Caller holds the session row lock throughout the transaction, including the
 // source revision lookup. Only one draft exists, and replacing it is explicit.
@@ -97,7 +98,8 @@ export async function writeReview(db:IdentityDb,project:Project,body:Record<stri
   const json=JSON.stringify(selection),bytes=Buffer.from(json);
   const parts=Math.ceil(bytes.length/block);
   if(parts>maxBlocks)throw new IdentityStoreError("submission_too_large",413);
-  const next={revision:current.revision+1,proof:selection.proof,hash:sha256Hex(json),parts};
+  const proofCheck=customerProofCheck(reviewProduction(project,selection,current.revision+1));
+  const next={revision:current.revision+1,proof:selection.proof,hash:sha256Hex(json),parts,...(proofCheck?{proofCheck}:{})};
   await db.sql("delete from discovery_assessment_groups where session_id=$1 and evidence_key like $2 and group_no=$3",
     [sessionId,key+":part:%",IDENTITY_LEDGER_GROUP]);
   const rows=Array.from({length:parts},(_,i)=>({k:key+":part:"+i,
@@ -106,7 +108,7 @@ export async function writeReview(db:IdentityDb,project:Project,body:Record<stri
     select $1,k,$2,v from jsonb_to_recordset($3::jsonb) as input(k text,v jsonb)
     on conflict(session_id,evidence_key,group_no) do update set payload=excluded.payload`,
     [sessionId,IDENTITY_LEDGER_GROUP,JSON.stringify([...rows,{k:key,v:next}])]);
-  return {revision:next.revision,proof:next.proof};
+  return {revision:next.revision,proof:next.proof,...(proofCheck?{proofCheck}:{})};
 }
 export async function readReview(db:IdentityDb,sessionId:string){
   const {revision,hash,proof,parts}=await summary(db,sessionId);

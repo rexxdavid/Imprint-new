@@ -4,10 +4,13 @@ import {checkOcrSpelling} from "../src/lib/identity-engine/ocr-check";
 import {emptyApprovalLedger,recordCustomerApproval,recordAdminException} from "../src/lib/identity-engine/approvals";
 import {buildCustomerWorkspaceView} from "../src/lib/identity-engine/identity-view";
 import {applyCustomerDecision} from "../src/lib/identity-engine/customer-decision";
-import {prepareRegistration,registerSubmission} from "../src/lib/identity-engine/register-submission";
+import {prepareRegistration,previewRegistration,registerSubmission} from "../src/lib/identity-engine/register-submission";
 import {buildStudioHandoffV1,evaluateStudioHandoffReadiness,validateStudioHandoffV1} from "../src/lib/identity-engine/studio-handoff";
 import {proofSvg} from "../src/lib/identity-engine/production-formats";
-import {readReview,reviewSelection,writeReview} from "../src/lib/identity-engine/review-submission";
+import {validateProductionSvg} from "../src/lib/identity-engine/production-validator";
+import {evaluateRenderProofs,renderProofsPass} from "../src/lib/identity-engine/render-proofs";
+import {sha256Hex} from "../src/lib/identity-engine/digest";
+import {readReview,reviewSelection,reviewStatus,writeReview} from "../src/lib/identity-engine/review-submission";
 import {freshIdentityState,createIdentityStore,type IdentityDb} from "../src/lib/identity-engine/store";
 import {gate4TechnicalWithoutApprovals} from "../src/lib/identity-engine/supervisor-gate4";
 import type {LogoProject} from "../src/lib/identity-engine/logo-contract";
@@ -161,4 +164,102 @@ test("AP10 the identity store retains both large artwork files in bounded rows",
   const stored=await store.readState();
   assert.equal(stored.approved_icon?.svg,icon);
   assert.equal(stored.reconstruction?.svg,master);
+});
+
+const clipped=shape("M0 0L14 0L14 14L0 14ZM3 3L11 3L11 11L3 11Z");
+
+test("A single submission can recover edge clipping without altering the saved proof or granting either approval",async()=>{
+  const db=memoryStore(),store=createIdentityStore(project.sessionId,db);
+  const sent=await writeReview(db,project,{...body,logo:clipped});
+  assert.deepEqual(sent.proofCheck,{status:"adjusted",assets:["logo"]});
+  assert.deepEqual(await reviewStatus(db,project.sessionId),sent);
+  const original=await readReview(db,project.sessionId);
+  const preview=previewRegistration(project,original);
+  assert.equal(preview.status,"adjusted");
+  assert.deepEqual(previewRegistration(project,original),preview);
+  const fixed=preview.artwork.logo!,change=preview.receipt.changes[0];
+  assert.equal(change.before,sha256Hex(clipped));
+  assert.equal(change.after,sha256Hex(fixed));
+  assert.ok(change.addedMargin>0&&change.checks<=6);
+  assert.equal(fixed.slice(fixed.indexOf("<path")),clipped.slice(clipped.indexOf("<path")));
+  assert.ok(!renderProofsPass(evaluateRenderProofs(clipped))&&renderProofsPass(evaluateRenderProofs(fixed)));
+  for(const extra of [{},{repairDigest:preview.receipt.digest},{repairInspected:true,repairDigest:"0".repeat(64)}])
+    await assert.rejects(registerSubmission(db,project,{...decision,...extra},env),/repair_review_required/);
+  assert.equal((await store.readState()).revision,0);
+  const consent={...decision,repairDigest:preview.receipt.digest,repairInspected:true};
+  await registerSubmission(db,project,consent,env);
+  const state=await store.readState();
+  assert.equal(state.reconstruction?.svg,fixed);
+  assert.equal(state.registration?.proof,body.proof);
+  assert.deepEqual(state.registration?.repair,preview.receipt);
+  assert.deepEqual(await readReview(db,project.sessionId),original);
+  assert.equal(buildCustomerWorkspaceView(state,false).logo.svg,fixed);
+  assert.equal(state.approvals?.customer.length??0,0);
+  assert.ok(!evaluateStudioHandoffReadiness(state).ok);
+  const first=applyCustomerDecision(state,"logo_direction",env);
+  assert.ok(!evaluateStudioHandoffReadiness(first).ok);
+  const final=applyCustomerDecision(first,"identity_system",env);
+  assert.ok(validateStudioHandoffV1(buildStudioHandoffV1(final)).ok);
+  await assert.rejects(registerSubmission(db,project,{...consent,revision:1},env),/existing_identity/);
+});
+
+test("A repair acknowledgement is bound to the exact draft, project and review revision",()=>{
+  const snapshot={revision:1,draft:reviewSelection(project,{...body,logo:clipped})};
+  const preview=previewRegistration(project,snapshot);
+  assert.equal(preview.status,"adjusted");
+  const action={...decision,repairInspected:true,repairDigest:preview.receipt.digest};
+  for(const modified of [{...snapshot,revision:2},{...snapshot,draft:{...snapshot.draft,display:"Inter"}}])
+    assert.throws(()=>prepareRegistration(project,freshIdentityState(),modified,{...action,reviewRevision:modified.revision},env),/repair_review_required/);
+  assert.throws(()=>prepareRegistration({...project,sessionId:"other"},freshIdentityState(),snapshot,action,env),/repair_review_required/);
+  assert.equal(previewRegistration(project,selection).status,"unchanged");
+  assert.throws(()=>prepareRegistration(project,freshIdentityState(),selection,action,env),/review_changed/);
+  assert.throws(()=>previewRegistration(project,{...snapshot,draft:{...snapshot.draft,logo:clipped.replace("<path","<image")}}),/invalid_artwork/);
+});
+
+function denseProof(count:number,closeExactly=true){
+  const paths=Array.from({length:count},(_,i)=>{
+    const x=5+(i%5)*20,y=5+Math.floor(i/5)*20;
+    const top=Array.from({length:i<9?23:22},(_,j)=>"L"+(x+(j+1)*.5)+" "+y).join("");
+    return "M"+x+" "+y+top+"L"+(x+12)+" "+(y+12)+"L"+x+" "+(y+12)+
+      "Q"+x+" "+(y+6)+" "+x+" "+(closeExactly?y:y+.001)+"Z";
+  });
+  return proofSvg({width:100,height:80,paths},"#001122");
+}
+test("Only zero-length closes are removed. The unchanged 400-command limit and filled pixels both still apply",()=>{
+  const logo=denseProof(15);
+  const inspect=(svg:string)=>previewRegistration(project,{revision:1,draft:reviewSelection(project,{...body,logo:svg})});
+  const proposal=inspect(logo);
+  assert.equal(proposal.status,"adjusted");
+  const corrected=proposal.artwork.logo!,change=proposal.receipt.changes[0];
+  assert.equal(change.removedClosures,15);
+  assert.equal(change.addedMargin,0);
+  assert.equal(corrected,logo.replaceAll("Z",""));
+  assert.equal(validateProductionSvg(logo).checks.find(c=>c.id==="path_node_hygiene")?.detail,"nodes=414");
+  assert.equal(validateProductionSvg(corrected).checks.find(c=>c.id==="path_node_hygiene")?.detail,"nodes=399");
+  const raster=(svg:string)=>evaluateRenderProofs(svg).proofs.map(p=>p.raster_sha256);
+  assert.deepEqual(raster(logo),raster(corrected));
+  assert.equal(inspect(denseProof(15,false)).status,"blocked");
+  assert.equal(inspect(denseProof(16)).status,"blocked");
+});
+
+test("Kept masters, original marks and unresolved checks remain locked and cannot be registered by accepting a repair",async()=>{
+  const db=memoryStore();
+  const preserved={...project,keptMaster:{fileId:"kept",svg:clipped,ink:"#001122",digest:"0".repeat(64)}};
+  const kept={revision:1,draft:reviewSelection(preserved,{...body,logo:clipped})};
+  assert.equal(previewRegistration(preserved,kept).status,"blocked");
+  const markProject={...project,scope:{decision:"new" as const,keepMark:true,resolve:[],instruction:"",missingDetail:false}};
+  const sent=await writeReview(db,markProject,{...body,mark:clipped});
+  assert.deepEqual(sent.proofCheck,{status:"blocked",assets:["mark"],protected:true});
+  await assert.rejects(registerSubmission(db,markProject,{...decision,repairInspected:true,repairDigest:"f".repeat(64)},env),/render_proofs_failed/);
+  const unlocked=previewRegistration(project,{revision:1,draft:reviewSelection(project,{...body,mark:clipped})});
+  assert.equal(unlocked.status,"adjusted");
+  assert.ok(unlocked.artwork.mark&&!unlocked.artwork.logo);
+  const blocked=previewRegistration(project,{revision:1,draft:reviewSelection(project,{...body,logo:clipped,mark:denseProof(16)})});
+  assert.equal(blocked.status,"blocked");
+  assert.equal(blocked.blockers[0].code,"artwork_path_node_hygiene");
+  assert.ok(!("artwork" in blocked));
+  for(const logo of [shape("M0 0L14 0L14 14L0 14Z"),shape(triangle,"#EEEEEE"),shape("M0 2L3 2L3 12L0 12Z")]){
+    const p=previewRegistration(project,{revision:1,draft:reviewSelection(project,{...body,logo})});
+    assert.equal(p.status,"blocked");
+  }
 });

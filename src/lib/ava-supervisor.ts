@@ -70,6 +70,9 @@ export type AvaDNA = {
 };
 type AvaSpelling = {turn:number; kind:"brand"|"candidate"|"place"|"language"; heard:string; value?:string};
 export type AvaMemory = {
+  // Saved only on automatic wrap. No elapsed clock or forecast comes
+  // from the browser, and this decision never marks a field confirmed.
+  pacing?: {reason:"review"|"deadline"; remainingSeconds:number; nextSeconds:number; deferredField:string};
   startingFromScratch?:boolean;
   topUp?: {field:string;question:string;answer:string}[];
   spellings?: AvaSpelling[];
@@ -993,6 +996,9 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
   const topics = ["need","difference","audience","brand","offer","origin","values","naming","competitors",
     "launch","price","channels","personality","feeling","vision","reach","founder","ideas","admired","style","limits","roots"];
   const priority=(r:AvaCoverage)=>{
+    // A timed wrap can leave both purchasing decisions unanswered. Give
+    // each a written slot before asking for optional brand details.
+    if (memory.pacing && core.includes(r.field) && r.status==="missing") return 0;
     const unclear=["partial","assumption","contradiction"].includes(r.status) || (confused && last.focus===r.field);
     if (unclear && core.includes(r.field)) return 0;
     if (r.status==="missing" && !invited.has(r.field)) return 1;
@@ -1012,7 +1018,9 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
   }
   for (const row of [...coverage].sort((a,b)=>priority(a)-priority(b) || topics.indexOf(a.field)-topics.indexOf(b.field))) {
     const {field,area,status}=row;
-    if (areas.has(area) || !topics.includes(field) || declined(field) || (field==="naming" && memory.startingFromScratch)) continue;
+    const buyingPair=memory.pacing && (field==="price"||field==="channels") &&
+      selected.some(s=>s.field===(field==="price"?"channels":"price"));
+    if ((areas.has(area) && !buyingPair) || !topics.includes(field) || declined(field) || (field==="naming" && memory.startingFromScratch)) continue;
     if (!["missing","partial","assumption","contradiction"].includes(status) &&
         !(status==="unknown" && last.focus===field && confused)) continue;
     if ((area>=15 && fixed) || (area>15 && (!active || declined("naming"))) ||
@@ -1032,6 +1040,39 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
     if (selected.length===7) break;
   }
   return selected;
+}
+
+// Run immediately after an accepted turn and before dispatching the next
+// question. The API supplies time left on the original seven-minute clock.
+// A return to a saved session must never start a second clock.
+export function paceInterview(next:AvaMemory,remainingMs:number):AvaMemory {
+  if(next.done || !next.turns.length || !Number.isFinite(remainingMs) || remainingMs>120_000)return next;
+  const last=next.turns.at(-1)!;
+  const seconds=Math.max(0,remainingMs/1000);
+  // Compare actual time per exchange with recent answer length in the
+  // current mode. Do not treat a quick yes or a mode change as a new pace.
+  const words=(s:string)=>(s.match(/[\p{L}\p{N}]+(?:[’'.,-][\p{L}\p{N}]+)*/gu)??[]).length;
+  const recent=next.turns.filter(t=>t.mode===last.mode).slice(-4);
+  const answerWords=recent.reduce((sum,t)=>sum+words(t.answer),0)/recent.length;
+  const voice=last.mode==="voice";
+  const reading=words(next.question)*60/(voice?150:200);
+  const responding=voice?Math.min(25,2+answerWords*60/130):answerWords*60/35;
+  const observed=(420-seconds)/next.turns.length;
+  const estimate=Math.ceil(Math.min(100,Math.max(12,observed,reading+responding+2)));
+  const character=["personality","feeling","values"];
+  const firstCharacter=character.includes(next.focus) && !next.coverage.some(row=>
+    character.includes(row.field) && ["confirmed","corrected","planned"].includes(row.status) && row.evidence.length);
+  const urgent=core.includes(next.focus)||firstCharacter||next.voiceChecks?.some(c=>c.status==="pending")||
+    next.coverage.some(row=>row.status==="contradiction") || next.focus==="roots";
+  // Keep a smaller allowance for a necessary clarification. An incomplete
+  // decision still goes to review if there is no room to ask it safely.
+  if(seconds>estimate+(urgent?10:25))return next;
+  const review=voiceReview(next,undefined,true);
+  return {...next,done:true,question:"",focus:"",
+    ...(review.checks.length?{voiceChecks:review.checks}:{}),
+    pacing:{reason:seconds>0?"review":"deadline",remainingSeconds:Math.floor(seconds),
+      nextSeconds:estimate,deferredField:next.focus},
+    dna:draft(next.coverage,[],next.materials,next.turns,review,true)};
 }
 
 export function validateTopUp(memory:AvaMemory, answers:unknown): AvaMemory["topUp"] | undefined {

@@ -6,7 +6,7 @@ import { saveExistingName } from "../naming-api";
 import { NamingProblem } from "../naming-state";
 import { bounded, Problem } from "../ava-api";
 import { LogoError, object } from "./logo-engine";
-import { registerSubmission } from "./register-submission";
+import { previewRegistration, registerSubmission } from "./register-submission";
 import { applyCustomerDecision } from "./customer-decision";
 import {retainedChoices,retainedDraft} from "./retained-master";
 import { loadClientLogoProject, loadReviewLogoProject,loadKeptProject,originalFile } from "./logo-project";
@@ -303,6 +303,8 @@ export async function handleIdentityApi(
             // Hide a superseded brief and respect any consent withdrawal.
             const current=await loadReviewLogoProject(sessionId);
             if(current.sourceRevision!==data.draft.sourceRevision)return json({error:"brief_changed"},409);
+            const recovery=previewRegistration(current,data);
+            if(recovery.status!=="unchanged")return json({...data,recovery});
           }
           return json(data);
         });

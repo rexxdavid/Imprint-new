@@ -231,7 +231,10 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal((await submit({...draft,sessionId:otherId})).status,400);
   assert.equal((await submit(draft,other.token)).status,409);
   assert.equal((await viewSubmitted()).status,401);
-  assert.deepEqual(await (await submit(draft)).json(),{revision:1,proof:draft.proof});
+  // A receipt confirms the upload, even when the unusually dense logo needs review.
+  const blocked={revision:1,proof:draft.proof,proofCheck:{status:"blocked",assets:["logo"],protected:false}};
+  assert.deepEqual(await (await submit(draft)).json(),blocked);
+  assert.deepEqual(await (await submit()).json(),blocked);
   assert.deepEqual(await (await submit(undefined,other.token)).json(),{revision:0});
   assert.equal((await submit(draft)).status,409);
   const inbox=await (await viewSubmitted(adminCookie)).json();
@@ -310,9 +313,34 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     assert.ok([400,403,409].includes(response.status),"wrong stage must fail before dispatch: "+response.status);
   };
   await rejectedStage({...draw,action:"develop",requestId:randomUUID()});
+  const first={...draw,requestId:randomUUID()};
+  const recoverFirst={...first,recoverOnly:true};
+  assert.equal((await call(recoverFirst)).status,409);
+  assert.equal(draws.length,0);
   for(const index of [0,1,2]){
-    const photo=await call({...draw,index,requestId:randomUUID()});
-    const next=await continueDrawing(photo,index);
+    const photo=index===0?await handleClientLogo(request(session.token,first),env,{...api,
+      rough:async(brief,idea)=>{
+        const pending=await call(recoverFirst);
+        assert.equal(pending.status,409);
+        assert.equal((await pending.json()).error,"redraw_pending");
+        return api.rough(brief,idea);
+      }}):await call({...draw,index,requestId:randomUUID()});
+    // Losing the HTTP response cannot authorize a second charge or commission
+    // an ink drawing. A separate confirmed continuation is still required.
+    const recovered=index===0?await call(recoverFirst):photo;
+    if(index===0){
+      assert.equal(recovered.status,200);
+      assert.deepEqual(await recovered.clone().json(),await photo.json());
+      assert.equal((await call(first)).status,409);
+      assert.equal((await call({...recoverFirst,index:1})).status,409);
+      assert.equal((await call({...recoverFirst,requestId:randomUUID()})).status,409);
+      assert.equal((await call({...recoverFirst,confirmed:false})).status,403);
+      assert.equal((await call(recoverFirst,"",other.token)).status,403);
+      assert.equal(await unsettledLogoCents(),0);
+      assert.equal(finishes.length,0);
+      assert.equal(draws.length,1);
+    }
+    const next=await continueDrawing(recovered,index);
     assert.equal(await remainingLogoCents(),991-index*8-4);
     if(index===0){
       assert.equal((await call(next,"",other.token)).status,403);
@@ -503,6 +531,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   await assert.rejects(loadLogoProject(id),rejected("consent_required"));
   assert.equal((await call(undefined,unlock)).status,403);
   assert.equal((await call(refine)).status,403);
+  assert.equal((await call(recoverFirst)).status,403);
   assert.equal((await symbolCall(symbolBrief)).status,403);
   assert.equal((await symbolCall(another)).status,403);
   assert.equal(sentSymbols.length,1);

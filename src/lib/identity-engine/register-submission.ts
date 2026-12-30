@@ -2,6 +2,7 @@
 // The client supplies neither approval records nor the technical gate results.
 import type {LogoProject} from "./logo-contract";
 import {readReview,reviewSelection} from "./review-submission";
+import {reviewProduction} from "./production-recovery";
 import {createIdentityStore,IdentityStoreError,type IdentityDb} from "./store";
 import {digestOf,versionRef} from "./digest";
 import {buildSharedIdentityContext} from "./context";
@@ -38,6 +39,16 @@ function requirePass(gate:NonNullable<IdentityState["gate2"|"gate3"|"gate4"]>){
     "gate_"+gate.gate+"_"+(problem??"review_required"));
 }
 
+// Both the admin preview and the write re-validate the original submission.
+// A decision can only attest the proposed changes it actually displayed.
+export function previewRegistration(project:LogoProject,selection:Selection){
+  requireReview(selection.draft,"review_changed");
+  const {name,...input}=selection.draft;
+  const draft=reviewSelection(project,input);
+  requireReview(name===draft.name&&digestOf(draft)===digestOf(selection.draft),"brief_changed");
+  return reviewProduction(project,draft,selection.revision);
+}
+
 export function prepareRegistration(project:LogoProject,state:IdentityState,selection:Selection,
   decision:Decision,env:Env,at=new Date().toISOString()){
   const {brief,sessionId}=project;
@@ -50,15 +61,21 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
     (!state.context?.asset_locks.some(lock=>lock.asset==="logo"&&lock.disposition==="keep")||!!original)&&
     (!state.gate1||state.gate1.supervisor.decision==="pass"),"existing_identity_or_review_needed");
   requireReview(selection.draft&&selection.revision===decision.reviewRevision&&selection.draft.proof===decision.proof,"review_changed");
-  const {name,...input}=selection.draft;
-  const draft=reviewSelection(project,input);
-  requireReview(name===draft.name&&digestOf(draft)===digestOf(selection.draft),"brief_changed");
+  const draft=selection.draft;
+  const {name}=draft;
   requireReview(decision.inspected===true&&decision.fontsChecked===true&&decision.action==="register","inspection_required");
   const by=checkedText(decision.actor,100),notes=checkedText(decision.notes,500);
   const research=checkedText(decision.research,400);
   const ocr=checkOcrSpelling({approved_name:name,detected_text:checkedText(decision.lettering,200),exactCase:true});
   requireReview(!ocr.blocked,"check_logo_spelling");
-  const {display,body,weight,bodyWeight,logo,mark,paper,colours}=draft;
+  const recovery=previewRegistration(project,selection);
+  if(recovery.status==="blocked")throw new IdentityStoreError(recovery.blockers[0].code);
+  const repair=recovery.status==="adjusted"?recovery:undefined;
+  if(repair)requireReview(decision.repairInspected===true&&decision.repairDigest===repair.receipt.digest,
+    "repair_review_required");
+  else requireReview(!decision.repairDigest&&!decision.repairInspected,"review_changed");
+  const {display,body,weight,bodyWeight,paper,colours}=draft;
+  const logo=repair?.artwork.logo??draft.logo,mark=repair?.artwork.mark??draft.mark;
   requireReview(lookupCatalogueFont(display)?.weights.includes(weight)&&lookupCatalogueFont(body)?.weights.includes(bodyWeight),
     "unsupported_font_weight");
   const options=logoColourOptions({roles:colours,title:"",id:"",rationale:"",contrast:0});
@@ -75,7 +92,7 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   const reconstruction=inspectTrackC({
     schema:RECONSTRUCTION_VERSION,track:"C",blueprint:{track:"C",risks:[]},
     svg:logo,status:"reconstructed_draft",spelling:name,live_text:false,
-    hygiene:validateSvg(logo,"production"),fidelity_notes:"Client vector checked against the submitted proof."
+    hygiene:validateSvg(logo,"production"),fidelity_notes:repair?.artwork.logo?"Reviewer compared the submitted vector with its production adjustment.":"Client vector checked against the submitted proof."
   },inspection);
   const selected_logo=versionRef("logo-primary",1,{svg:logo});
   const initial=buildSharedIdentityContext({session_id:sessionId,supplied_name:name,
@@ -86,7 +103,7 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   const base=state.context??initial.context,profile=state.name_profile??initial.name_profile;
   requireReview(base.session_id===sessionId&&base.approved_name.value===name&&profile.name.value===name&&
     base.name_profile.digest===profile.profile.digest,"brief_changed");
-  const receipt={at,by,notes,research,...(project.storyFacts?{storyFacts:project.storyFacts}:{}),...(original?{originalDigest:original.digest}:{}),proof:draft.proof,paper,sourceRevision:draft.sourceRevision,
+  const receipt={at,by,notes,research,...(repair?{repair:repair.receipt}:{}),...(project.storyFacts?{storyFacts:project.storyFacts}:{}),...(original?{originalDigest:original.digest}:{}),proof:draft.proof,paper,sourceRevision:draft.sourceRevision,
     reviewRevision:selection.revision,selectionDigest:digestOf(draft),lettering:ocr.detected_text,
     fontsChecked:true,inspected:true};
   const context={...base,selected_logo,...(original?{asset_locks:[...base.asset_locks.filter(a=>a.asset!=="logo"),

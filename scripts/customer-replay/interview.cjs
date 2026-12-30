@@ -80,7 +80,16 @@ function getStudy(c,m,revision,inputs,refined){
  const chose=act(review,{action:'choose',index:(+c.id.slice(1))%3})
  return {status:chose.status,study:chose,choice:strategy.chosen(chose)}
 }
+// Standard comparison clock. Model the preceding question in its actual mode,
+// including a voice-to-text switch. Do not accept answers after the deadline.
+const count=s=>(s.match(/[\p{L}\p{N}_]+(?:[’'.,-][\p{L}\p{N}_]+)*/gu)||[]).length;
+function turnMs(memory,answer,mode){
+ const prior=memory.turns.at(-1)?.mode||mode;
+ return 1000*(count(memory.question)*60/(prior==='voice'?150:200)+count(answer)*60/(mode==='voice'?130:35)
+  +2+(mode==='voice'?2:0)+(prior!==mode?4:0));
+}
 async function run(c){
+ let elapsed=0;
  const k=+c.id.slice(1),x=readProfile(c);
  const kept=c.route==='kept',materials=kept?parseMaterials({stage:'established',business:c.brand,keep:'Keep our business name.',change:k===15?'A restrained wordmark without decorative motifs.':'We need new lettering, typography and colours.',references:[],assets:[{kind:'name',disposition:'keep',note:c.name}]}):undefined;
  let m=av.initialMemory(materials,undefined,!kept),revision=0,c0=calls,events=[],history=[]
@@ -92,7 +101,13 @@ async function run(c){
    if(k===20&&m.focus==='brand')questions.push({field:"audience",question:"Who would take an oven home for just one weekend?"});
    responseData={updates,questions,strategy:[]};
    a.ok(updates.every(q=>answer.includes(q.quote)));const old=calls,prev=m;
-   try{m=await av.supervise(m,answer,mode,false,undefined,false,false,false,true)}catch(e){console.log(c.id,'ERROR',m.focus,e.code,e.validation,answer);throw e}
+   elapsed+=turnMs(m,answer,mode);
+   const at=Math.round(elapsed);
+   a.ok(at<420000,c.id+' answer would arrive at or after seven minutes');
+   try{
+     m=await av.supervise(m,answer,mode,false,undefined,at>=180000,at>=300000,false,true);
+     m=av.paceInterview(m,420000-at);
+   }catch(e){console.log(c.id,'ERROR',m.focus,e.code,e.validation,answer);throw e}
    revision++;
    if(revision===3&&!m.done){m=JSON.parse(JSON.stringify(m));a.equal(m.turns.at(-1).answer,answer);events.push('Serialized and restored interview state after three replies')}
    history.push({id:revision,mode,focus:prev.focus,assessmentCalls:calls-old,assessed:m.turns.at(-1).assessment.map(v=>[v.field,v.status]),next:m.focus,words:words(answer)})
@@ -106,7 +121,7 @@ async function run(c){
  if(c.id==="C08")a.ok(!inputs.fields.includes('price'));
  if(c.id==="C11")a.doesNotMatch(published,/family story/i);
  const result={id:c.id,profile:c,revision,memory:m,history,events,entry,refined,readiness,reach:{...reach,invited:[...reach.invited],conditional:[...reach.conditional]},strategy:study.study,study,topup,namingInputs:inputs,semanticResponses:calls-c0,providerSpend:0}
- const metrics={id:c.id,turns:m.turns.length,words:history.reduce((sum,t)=>sum+t.words,0),voice:history.filter(t=>t.mode==='voice').length,ready:readiness.score,refined:refined?.score,explored:reach.explored,total:reach.total,entry,meaningful:av.hasMeaningfulAnswer(m),strategy:study.status,missing:readiness.gaps,conflicts:inputs.conflicts,closure:/^(end|stop|finish)/i.test(m.turns.at(-1)?.answer)?'customer':m.turns.length===18?'turn cap':'engine'}
+ const metrics={id:c.id,seconds:Math.round(elapsed/100)/10,turns:m.turns.length,words:history.reduce((sum,t)=>sum+t.words,0),voice:history.filter(t=>t.mode==='voice').length,ready:readiness.score,refined:refined?.score,explored:reach.explored,total:reach.total,entry,meaningful:av.hasMeaningfulAnswer(m),strategy:study.status,missing:readiness.gaps,conflicts:inputs.conflicts,closure:m.pacing?"timed review":/^(end|stop|finish)/i.test(m.turns.at(-1)?.answer)?'customer':m.turns.length===18?'turn cap':'engine'}
  fs.writeFileSync(p+'/ava/'+c.id+'.json',JSON.stringify({...result,metrics},null,2));console.log(Object.values(metrics).map(x=>typeof x==='object'?JSON.stringify(x):x).join(' '));return metrics
 }
 (async()=>{let data=[];for(let c of profiles)try{data.push(await run(c))}catch(e){console.log(c.id,e.stack?.split('\n').slice(0,3))}fs.writeFileSync(p+'/ava/index.json',JSON.stringify(data,null,2));if(data.length!==20)process.exitCode=1})()

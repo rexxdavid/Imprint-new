@@ -350,8 +350,8 @@ function ConfirmExistingName({token,session,open}:{token:string;session:Session;
   </>;
 }
 
-function ClosingPage({ token, session, interrupted, unheard, save, waiting, extra, changeExtra, saveExtra, savingExtra, onOpenNaming, onOpenLogo }: {
-  token: string; session: Session; interrupted: boolean; unheard: boolean; save: (values: string[]) => void; waiting: boolean;
+function ClosingPage({ token, session, unsentText, interrupted, unheard, save, waiting, extra, changeExtra, saveExtra, savingExtra, onOpenNaming, onOpenLogo }: {
+  token: string; session: Session; unsentText: string; interrupted: boolean; unheard: boolean; save: (values: string[]) => void; waiting: boolean;
   extra: ExtraDraft; changeExtra: (value:ExtraDraft)=>void; saveExtra:(answers:ExtraAnswer[])=>void; savingExtra:boolean;
   onOpenNaming:()=>void; onOpenLogo:()=>void;
 }) {
@@ -402,10 +402,20 @@ function ClosingPage({ token, session, interrupted, unheard, save, waiting, extr
   return (
     <section className={styles.closing} data-testid="ava-closing" aria-labelledby="ava-closing-title">
       <div className={styles.signoff}>
-        <span className={styles.overline} data-testid="ava-status">{interrupted || unheard ? "Voice paused" : "Discovery · Session ended"}</span>
+        <span className={styles.overline} data-testid="ava-status">{interrupted || unheard ? "Voice paused" : session.memory.pacing ? "Discovery · Ready for review" : "Discovery · Session ended"}</span>
         <h1 id="ava-closing-title" tabIndex={-1} ref={heading}>Your brand starts <em>here.</em></h1>
+        {session.memory.pacing && <p role="status" data-testid="ava-paced-close">
+          {session.memory.pacing.reason==="review"
+            ? "We were close to seven minutes. I saved your answers and stopped before asking another question."
+            : "We reached seven minutes. Your submitted answers are saved."}
+        </p>}
+        {!!unsentText.trim() && <div className={styles.notice} data-testid="ava-unsent">
+          <p role="alert">Your last draft wasn’t sent. Copy it before leaving this page if you want to keep it.</p>
+          <div className={styles.composer}><textarea aria-label="Unsent draft" readOnly rows={3} value={unsentText}/></div>
+        </div>}
         <p>{done && session.topUp?.length && !session.topUpSaved && !session.memory.topUp?.length && extra.status!=="skipped"
-          ? "Your conversation is saved. A few optional questions below can help your strategist fill in missing details."
+          ? session.memory.pacing ? "You can add optional details in writing below, at your own pace."
+            : "Your conversation is saved. A few optional questions below can help your strategist fill in missing details."
           : "You’ve put the idea behind your brand into words. Keep a copy of the conversation and come back to it as your brand takes shape."}</p>
         {review&&<div className={styles.notice} data-testid="ava-evidence-review">
           <strong>Brief coverage · {review.score}%</strong>
@@ -1096,7 +1106,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       </div>
       {closing && session && naming && namingEntry(session.memory)!=="closed" ?
         <NamingStudio endpoint="/api/sessions/current/ava/naming" token={token} onLogo={()=>setLogo(true)} onClose={()=>setNaming(false)} /> :
-      closing && session ? <ClosingPage token={token} session={session} interrupted={!!voiceProblem} unheard={!!recognitionFailed}
+      closing && session ? <ClosingPage token={token} session={session} unsentText={text} interrupted={!!voiceProblem} unheard={!!recognitionFailed}
         extra={extra} changeExtra={setExtra} savingExtra={operation==="topup"}
         saveExtra={answers=>void sync({action:"topup",answers},session.revision)}
         waiting={waiting} save={values => void sync({action:"spellings", values},session.revision)}

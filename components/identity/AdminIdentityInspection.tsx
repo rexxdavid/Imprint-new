@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import "./specimen-fonts";
 import type { ReviewSelection } from "../../src/lib/identity-engine/review-submission";
+import type { ProductionReview } from "../../src/lib/identity-engine/production-recovery";
 import type { AdminInspectionView } from "../../src/lib/identity-engine/identity-view";
 import s from "./admin-identity.module.css";
 
@@ -30,21 +31,26 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
 }){
   const [reviewRevision,setReviewRevision]=useState(0);
   const [registered,setRegistered]=useState(false);
+  const [recovery,setRecovery]=useState<ProductionReview>();
+  const [repairAccepted,setRepairAccepted]=useState(false);
   const [pending,setPending]=useState(false);
   const [problem,setProblem]=useState("");
   async function register(form:HTMLFormElement){
-    if(!draft||pending||fonts!=="ready")return;
+    if(!draft||pending||fonts!=="ready"||recovery?.status==="blocked"||
+      (recovery?.status==="adjusted"&&!repairAccepted))return;
     const fields=new FormData(form);
     setPending(true);setProblem("");
     try{
       const next=await adminPost(sessionId,"submission",{action:"register",revision,reviewRevision,proof:draft.proof,
         actor:fields.get("actor"),lettering:fields.get("lettering"),notes:fields.get("notes"),research:fields.get("research"),
-        inspected:fields.has("inspected"),fontsChecked:fields.has("fontsChecked")});
+        inspected:fields.has("inspected"),fontsChecked:fields.has("fontsChecked"),
+        ...(recovery?.status==="adjusted"?{repairDigest:recovery.receipt.digest,repairInspected:fields.has("repairInspected")}:{})});
       setRegistered(true);
       onRegistered(next);
     }catch(error){
       const cause=error instanceof Error?error.message:"";
       setProblem(({
+        repair_review_required:"Check for changes and compare the updated proof before registering it.",
         review_changed:"The selection changed. Check for changes and inspect the new version.",
         stale_revision:"The identity changed. Reload this page before reviewing again.",
         brief_changed:"The project brief changed. Ask for a fresh submission.",
@@ -75,14 +81,14 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     const ctl=new AbortController();
-    setDraft(undefined);setIssue("");setProblem("");
+    setDraft(undefined);setRecovery(undefined);setRepairAccepted(false);setIssue("");setProblem("");
     void fetch("/api/identity/admin/"+encodeURIComponent(sessionId)+"/submission",{
       credentials:"same-origin",cache:"no-store",redirect:"error",signal:ctl.signal
     }).then(async response=>{
       if(!response.ok)throw Error(String(response.status));
       const result=await response.json();
       if(!ctl.signal.aborted){
-        setDraft(result.draft);setRegistered(!!result.registered);setReviewRevision(result.revision);
+        setDraft(result.draft);setRecovery(result.recovery);setRegistered(!!result.registered);setReviewRevision(result.revision);
       }
     }).catch(error=>{
       if(!ctl.signal.aborted)setIssue(error.message==="409"?"The brief has changed since submission.":"Couldn’t open the client’s submission.");
@@ -99,6 +105,32 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
       {[draft.logo,draft.mark].map((svg,i)=>svg&&<img key={i} alt={i?"Selected mark":"Selected logo"}
         style={{height:145,maxWidth:i?"24%":"68%",objectFit:"contain"}} src={"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg)}/>)}
     </div>
+    {recovery?.status==="adjusted"&&<section data-testid="review-repair">
+      <h4>Proposed production adjustment</h4>
+      <p>Compare the submitted proof above with the adjusted artwork below. The lettering and colours are unchanged.</p>
+      {recovery.receipt.changes.map(change=>{
+        const svg=recovery.artwork[change.asset]!;
+        const src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);
+        return <div key={change.asset}>
+          <p>{change.asset==="logo"?"Logo":"Mark"} · {change.addedMargin>0&&<>Added {change.addedMargin} units of clear space on each side. </>}
+            {change.removedClosures>0&&<>Removed {change.removedClosures} empty closing segments. </>}The artwork passed the required size and outline checks.</p>
+          <div style={{display:"flex",gap:12,alignItems:"center",flexWrap:"wrap",padding:16,backgroundColor:draft.paper}}>
+            <img src={src} alt={"Adjusted "+change.asset} style={{maxWidth:"100%",height:130,objectFit:"contain"}}/>
+            {[16,32].map(size=><img key={size} src={src} width={size} height={size} style={{objectFit:"contain"}}
+              alt={"Adjusted "+change.asset+" at "+size+" pixels"}/>)}
+          </div>
+        </div>;
+      })}
+    </section>}
+    {recovery?.status==="blocked"&&<section role="alert" data-testid="review-repair-blocked">
+      <h4>Another proof is needed</h4>
+      {recovery.blockers.map(issue=><p key={issue.asset}>{issue.asset==="logo"?"Logo":"Mark"} · {issue.protected?
+        "The original is locked. Ask for a verified production file and review the preservation requirements.":
+        issue.code==="artwork_path_node_hygiene"?"The outline exceeds the path limit. Request a simpler outline or ask the customer to choose another version.":
+        issue.reasons.some(r=>r.endsWith(":low_contrast"))?"Ask the customer to select a higher contrast ink and paper pairing.":
+        "Ask for a new proof with readable details and clear space, or ask the customer to choose another version."}</p>)}
+      <p>The client’s choice is still saved. A new version requires a separate review.</p>
+    </section>}
     <p>Display · {draft.display} {draft.weight}　 Body · {draft.body} {draft.bodyWeight}</p>
     <p style={{fontFamily:draft.display,fontWeight:draft.weight,fontSize:32}}>{draft.name}</p>
     <p style={{fontFamily:draft.body,fontWeight:draft.bodyWeight}}>{draft.name} · Aa Bb Cc 0123456789</p>
@@ -106,18 +138,20 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
     <div style={{display:"flex",height:32}}>{draft.colours.map(c=><div key={c.role} style={{flex:c.proportion,backgroundColor:c.hex}}/>)}</div>
     <p>{draft.colours.map(c=>c.name+" "+c.hex+" ("+c.proportion+"%)").join(" · ")}</p>
     <button type="button" disabled={pending} onClick={()=>setAttempt(a=>a+1)}>Check for changes</button>
-    <form key={reviewRevision} className={s.form} onSubmit={event=>{event.preventDefault();void register(event.currentTarget);}}>
+    {recovery?.status!=="blocked"&&<form key={reviewRevision} className={s.form} onSubmit={event=>{event.preventDefault();void register(event.currentTarget);}}>
       <h4>Production review · Submission {reviewRevision}</h4>
       <label>Reviewer name<input name="actor" maxLength={100} required/></label>
       <label>Transcribe the logo exactly, including capitals and accents<input name="lettering" autoCapitalize="off" spellCheck={false} maxLength={200} required/></label>
       <label>How did the research into this name inform the direction?<textarea name="research" maxLength={400} required/></label>
       <label>How does the artwork reflect the name and fit the brief?<textarea name="notes" maxLength={500} required/></label>
       <label><input type="checkbox" name="fontsChecked" required/> I verified both rendered typefaces and their weights against the selected proof.</label>
+      {recovery?.status==="adjusted"&&<label><input type="checkbox" name="repairInspected" required checked={repairAccepted}
+        onChange={e=>setRepairAccepted(e.currentTarget.checked)}/> I compared both proofs and accept this exact adjustment for customer review.</label>}
       <label><input type="checkbox" name="inspected" required/> I inspected the logo{draft.mark?" and standalone mark":""}, spelling, small sizes and colours. The design is ready for customer review.</label>
       <p className={s.note}>Registration fixes this study as the production master. The customer must still approve the logo and then the identity.</p>
-      <button type="submit" data-testid="admin-register-study" disabled={pending||fonts!=="ready"}>{pending?"Checking production files…":"Register for customer review"}</button>
+      <button type="submit" data-testid="admin-register-study" disabled={pending||fonts!=="ready"||(recovery?.status==="adjusted"&&!repairAccepted)}>{pending?"Checking production files…":"Register for customer review"}</button>
       {problem&&<p role="alert" className={s.error}>{problem}</p>}
-    </form>
+    </form>}
   </div>;
 }
 

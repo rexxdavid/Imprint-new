@@ -606,13 +606,16 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   async function sketch(research:Research,index:number,feedback?:string,resume?:Recovery) {
     if(!research.ticket || !research.study.directions[index])throw new Error("Choose a logo from this set.");
     setStage(client && research.study.references?.length ? {index,message:"Sketching two alternatives and comparing them · "+(index+1)+" of 3…"} : feedback ? {index,message:"Redrawing direction "+serial(index+1)+"…"} : stageFor(index,research.study.directions.length));
-    if(resume)setStage({index,message:"Checking the original redraw…"});
+    if(resume)setStage({index,message:resume.ready?"Developing the saved rough…":feedback?"Checking the original redraw…":"Checking the original drawing…"});
     if(!resume&&!await archive.change({},feedback?"Refinement requested":"Drawing requested","Logo "+(index+1)+(feedback?" · "+feedback:"")))
       throw Error("The study couldn’t be saved. No drawing was requested.");
     if(stop.current)throw Error("Drawing stopped before the next request.");
     const caseId=archive.current.current!.id;
     const id=resume?.id??crypto.randomUUID();
-    if(!resume&&feedback)await checkpoint({caseId,research,index,feedback,id});
+    // Save the same request ID and signed ticket before the first drawing too.
+    // A lookup can restore its reply, never commission a replacement.
+    if(!resume&&(feedback||archive.current.current!.source?.sourceRevision))
+      await checkpoint({caseId,research,index,feedback,id});
     if(stop.current)throw Error("Drawing stopped before the next request.");
     const drawing=resume?.rough??await request<SketchReply>({action:feedback?"refine":"draw",ticket:research.ticket,index,
       requestId:id,recoverOnly:resume?true:undefined,...(feedback?{feedback}:{})},undefined,client);
@@ -855,7 +858,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     {recovery&&recovery.caseId===archive.record?.id&&!busy&&!stale&&<div className={s.row}>
       {recovery.ready&&<p className={s.note}>Logo {serial(recovery.index+1)} · Your original pencil studies are saved. Developing the selected rough starts one paid ink request and review.</p>}
       <button className={s.secondary} type="button" data-testid="recover-redraw" disabled={archive.saving||!!archive.failure}
-        onClick={()=>void checkRedraw()}>{recovery.ready?"Develop saved rough · up to $0.45":"Check original redraw · no charge"}</button>
+        onClick={()=>void checkRedraw()}>{recovery.ready?"Develop saved rough · up to $0.45":recovery.feedback?"Check original redraw · no charge":"Check original drawing · no charge"}</button>
       <button className={s.link} type="button" onClick={dismissRecovery}>Dismiss recovery</button>
     </div>}
     {error && <p className={s.warn} role="alert">{error} No automatic retry was made.</p>}

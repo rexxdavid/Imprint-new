@@ -468,9 +468,19 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     const isStudy=action==="research" || action==="symbol";
     const cents=visual?(isStudy?VISUAL_RESEARCH_CENTS:PHASE_CENTS):isStudy?studyCents:sketchCents;
     const id=client?sha256(session+"."+requestId):requestId;
-    const recovery=action==="refine"||action==="develop"?redrawRecovery(session,id,body):undefined;
-    ensure(!body.recoverOnly||!!recovery,"Select a redraw to recover.","invalid_request");
-    const prior=await recovery?.lookup();
+    // A first drawing may only be recovered from a project-bound ticket.
+    // Check the current consent and revision under the same lock as the read.
+    // Standalone admin sketches retain their original one-use behaviour.
+    const first=action==="draw"&&(client||!!project);
+    const recovery=first||action==="refine"||action==="develop"?redrawRecovery(session,id,body):undefined;
+    ensure(!body.recoverOnly||body.recoverOnly===true&&!!recovery,"Select a saved drawing to recover.","invalid_request");
+    const prior=first&&body.recoverOnly?await transaction(async()=>{
+      await checkProject();
+      return recovery!.lookup();
+    }):await recovery?.lookup();
+    if(first&&prior)ensure(body.recoverOnly===true,"This drawing was already requested.","duplicate_request",409);
+    // A lookup must never fall through to availability checks or dispatch.
+    ensure(!body.recoverOnly||prior,"No matching drawing was found.","redraw_not_found",409);
     if(prior)return client?clientReply(prior):json({...prior,remainingCents:await remainingLogoCents(),heldCents:await unsettledLogoCents()});
     const pending=await unsettledLogoCents();
     // The provider check is free and precedes the durable action lock. Check
