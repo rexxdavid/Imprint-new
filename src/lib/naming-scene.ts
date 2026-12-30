@@ -9,7 +9,7 @@ import type { Model } from "./naming-engine/editor";
 const roles=["base","subject","detail","accent"] as const;
 const prompt=[
   'After all naming fields, if space permits add "scene":{"ref":"one ID from artRefs","subject":"specific object","title":["short conversational lead","emphasized ending?"],"moment":"customer asking a friend for this service","layers":[[],[],[],[]]}.',
-  "Use a concrete word from the reviewed offer in the subject or moment. Draw one memorable customer moment from the approved offer and brief. Choose the silhouette and props freely, including unfamiliar businesses. Show the action or outcome. No private details, copied quotes, identities, brands, text in artwork, guessed cultural symbols or generic discs.",
+  "Anchor the subject in the reviewed offer. Use a relevant product or action word in the customer moment too. Draw one memorable customer moment from the approved offer and brief. Choose the silhouette and props freely, including unfamiliar businesses. Show the action or outcome. No private details, copied quotes, identities, brands, text in artwork, guessed cultural symbols or generic discs.",
   "Use bold editorial shapes on ivory, strong contrast, tactile details and highlights. In a 285 by 264 canvas, keep 10px margins. Layers in order: grounding shadow, large clear subject, inset details, finishing highlights. 8 to 16 shapes total, one or more per layer.",
   "Each shape is an array [kind,paint,...numbers]. Filled r x y width height, e centerX centerY radiusX radiusY, p x1 y1 x2 y2 x3 y3 ... . Strokes l x1 y1 x2 y2 width, c x1 y1 cx1 cy1 cx2 cy2 x2 y2 width.",
   "Paint must be one of "+Object.keys(PAINT_TOKENS).filter(t=>t!=="none").join(" ")+". No markup, transforms or code. Keep scene under 500 tokens. If tight omit scene and finish all naming fields."
@@ -85,13 +85,17 @@ export function directedScene(raw:unknown,brief:NamingBrief):ApprovedIllustratio
   // offer. Require a distinctive anchor shared with the cited answer or
   // the reviewed offer. Fall back to the saved text when uncertain.
   const tokens=(value:string)=>(value.normalize("NFKD").toLowerCase().replace(/\p{M}/gu,"")
-    .match(/[\p{L}\p{N}]{3,}/gu)??[]).map(word=>word.replace(/s$/,""));
+    .match(/[\p{L}\p{N}]{3,}/gu)??[]).map(word=>word.replace(/s$/,"").replace(/^sharp(?:er|en(?:ing|ed)?)$/,"sharp"));
   const generic=/^(?:the|this|that|our|and|with|from|their|for|you|your|make|made|sell|have|customer|people|shop|store|market|service|help|business|company|offer|product|every|need|brand|repair|design|small|best|local|day|time|work|use|new|ask|friend|founder|buy|visit|online)$/;
   const excerpt=brief.evidence[art.evidenceIds.indexOf(raw.ref)]?.split(" · ").slice(2).join(" ")??"";
   const subject=tokens(raw.subject),moment=tokens(raw.moment);
   const anchors=tokens([art.offer,...art.objects].join(" ")).filter(word=>!generic.test(word));
-  const match=(words:string[])=>words.some(word=>subject.includes(word)||moment.includes(word));
-  if(!match(anchors.length?anchors:tokens(excerpt).filter(word=>!generic.test(word))))return null;
+  // An offer can identify a class of objects rather than one implement.
+  if(anchors.includes("tool")&&anchors.includes("sharp"))
+    anchors.push("blade","knife","knive","shear","scissor","chisel","saw","axe");
+  const relevant=anchors.length?anchors:tokens(excerpt).filter(word=>!generic.test(word));
+  const action=[...relevant,...tokens(art.job+" "+excerpt).filter(word=>!generic.test(word))];
+  if(!relevant.some(word=>subject.includes(word))||!action.some(word=>moment.includes(word)))return null;
   const copy=[raw.subject,...raw.title,raw.moment].join(" ").normalize("NFC").toLowerCase();
   if(art.exclusions.some(term=>copy.includes(term.toLowerCase()))||
     [...brief.evidence.map(e=>e.split(" · ").slice(2).join(" · ")),brief.preferences?.notes??""]

@@ -37,7 +37,10 @@ export function hasProtectedTerm(value:string,memory:AvaMemory) {
       if(i&&protectedPhrase(words[i-1]+" "+words[i]))return true;
       if(i&&/^(?:partner|supplier|named|called|competitor)$/.test(words[i-1])&&protectedPhrase(words[i]))return true;
     }
-    if([...line.matchAll(/\b\p{Lu}[\p{L}\p{M}-]{2,}/gu)].some(match=>match.index!>0&&protectedPhrase(match[0])))return true;
+    for(const match of line.matchAll(/\b(?:partner|supplier|brand name|competitor|business name|company|named|called)\s+(?:(?:is|was|called|named)\s+)?([\p{L}\p{M}-]{3,})/giu)){
+      if(protectedPhrase(match[1]))return true;
+    }
+    if(restrictedUse(line)&&[...line.matchAll(/\b\p{Lu}[\p{L}\p{M}-]{2,}/gu)].some(match=>protectedPhrase(match[0])))return true;
   }
   return false;
 }

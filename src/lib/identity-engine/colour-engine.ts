@@ -180,7 +180,11 @@ export function developColourArchitecture(input: ColourEngineInput): ColourArchi
   let verification: VerificationMark = "unverified";
   let rationale: string;
 
-  if (keepLock && kept.length) {
+  if (keepLock && kept.length && input.proposed_roles?.length && keptHexPreserved(kept,input.proposed_roles.map(role=>role.hex))) {
+    roles = input.proposed_roles.map(roleFrom);
+    rationale = "The reviewed layout uses the exact retained colours.";
+    verification = "verified";
+  } else if (keepLock && kept.length) {
     roles = kept.map((hex, index) => roleFrom({
       role: index === 0 ? "ink" : index === 1 ? "canvas" : "support",
       name: "Kept colour " + (index + 1),

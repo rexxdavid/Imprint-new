@@ -65,6 +65,9 @@ test("typography uses actual distinct demo specimens and no substitute for missi
   const newsreader=await typeSpecimen("Newsreader","#ffffff");
   const sans=await typeSpecimen("Instrument Sans","#ffffff");
   assert.ok(newsreader&&sans&&!newsreader.equals(sans));
+  const regular=await typeSpecimen("Bricolage Grotesque","#ffffff");
+  const heavy=await typeSpecimen("Bricolage Grotesque Extra Bold","#ffffff");
+  assert.ok(regular&&heavy&&!regular.equals(heavy));
   const glyphs=await sharp(newsreader).extractChannel("alpha").raw().toBuffer();
   assert.ok(glyphs.includes(0)&&glyphs.includes(255));
   assert.equal(await typeSpecimen("Unlicensed custom face","#ffffff"),undefined);

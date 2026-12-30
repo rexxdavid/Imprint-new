@@ -1,6 +1,7 @@
 "use client";
 
 import {useEffect,useRef,useState} from "react";
+import "./specimen-fonts";
 import type {CustomerWorkspaceView as View} from "../../src/lib/identity-engine/identity-view";
 import {StudioEntry} from "../studio-live/StudioJourney";
 import {LogoHeader,NextArrow} from "./LogoIntroduction";

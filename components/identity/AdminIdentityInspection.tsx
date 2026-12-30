@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import "./specimen-fonts";
 import type { ReviewSelection } from "../../src/lib/identity-engine/review-submission";
 import type { AdminInspectionView } from "../../src/lib/identity-engine/identity-view";
 import s from "./admin-identity.module.css";
@@ -32,7 +33,7 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
   const [pending,setPending]=useState(false);
   const [problem,setProblem]=useState("");
   async function register(form:HTMLFormElement){
-    if(!draft||pending)return;
+    if(!draft||pending||fonts!=="ready")return;
     const fields=new FormData(form);
     setPending(true);setProblem("");
     try{
@@ -56,6 +57,20 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
     }finally{setPending(false);}
   }
   const [draft,setDraft]=useState<ReviewSelection>();
+  const [fonts,setFonts]=useState<"loading"|"failed"|"ready">("loading");
+  useEffect(()=>{
+    if(!draft)return;
+    let current=true;
+    setFonts("loading");
+    async function check(family:string,weight:number,sample:string){
+      const faces=await document.fonts.load(weight+' 24px "'+family+'"',sample);
+      return faces.length>0&&faces.every(face=>face.status==="loaded"&&face.weight===String(weight));
+    }
+    void Promise.all([check(draft.display,draft.weight,draft.name),check(draft.body,draft.bodyWeight,draft.name)])
+      .then(results=>{if(current)setFonts(results.every(Boolean)?"ready":"failed");})
+      .catch(()=>{if(current)setFonts("failed");});
+    return ()=>{current=false;};
+  },[draft]);
   const [issue,setIssue]=useState("");
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
@@ -85,6 +100,9 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
         style={{height:145,maxWidth:i?"24%":"68%",objectFit:"contain"}} src={"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg)}/>)}
     </div>
     <p>Display · {draft.display} {draft.weight}　 Body · {draft.body} {draft.bodyWeight}</p>
+    <p style={{fontFamily:draft.display,fontWeight:draft.weight,fontSize:32}}>{draft.name}</p>
+    <p style={{fontFamily:draft.body,fontWeight:draft.bodyWeight}}>{draft.name} · Aa Bb Cc 0123456789</p>
+    {fonts==="failed"&&<p role="alert">The selected font files could not be verified. Check the type pairing and reload this review.</p>}
     <div style={{display:"flex",height:32}}>{draft.colours.map(c=><div key={c.role} style={{flex:c.proportion,backgroundColor:c.hex}}/>)}</div>
     <p>{draft.colours.map(c=>c.name+" "+c.hex+" ("+c.proportion+"%)").join(" · ")}</p>
     <button type="button" disabled={pending} onClick={()=>setAttempt(a=>a+1)}>Check for changes</button>
@@ -97,7 +115,7 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
       <label><input type="checkbox" name="fontsChecked" required/> I verified both rendered typefaces and their weights against the selected proof.</label>
       <label><input type="checkbox" name="inspected" required/> I inspected the logo{draft.mark?" and standalone mark":""}, spelling, small sizes and colours. The design is ready for customer review.</label>
       <p className={s.note}>Registration fixes this study as the production master. The customer must still approve the logo and then the identity.</p>
-      <button type="submit" data-testid="admin-register-study" disabled={pending}>{pending?"Checking production files…":"Register for customer review"}</button>
+      <button type="submit" data-testid="admin-register-study" disabled={pending||fonts!=="ready"}>{pending?"Checking production files…":"Register for customer review"}</button>
       {problem&&<p role="alert" className={s.error}>{problem}</p>}
     </form>
   </div>;

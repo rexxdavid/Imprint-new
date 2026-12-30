@@ -246,3 +246,26 @@ test("rejects changed grants, unfinished or busy projects, invalid selections an
     preserved:true,digest:"f",version:1}); });
   await assert.rejects(loadLogoProject("invalid id"),code("project_unavailable"));
 });
+
+test("refining, replacing, deciding and starting new remain distinct through the brief revision",()=>{
+  const inputs=["none","refine","replace","undecided"] as const;
+  const results=inputs.map(disposition=>{
+    const data=project();
+    data.interview.memory.materials={stage:"established",business:"Coffee",keep:"",change:"",references:[],uploads:[],
+      assets:disposition==="none"?[]:[{kind:"logo",disposition,note:"A square cup stamp Keep original proportions"}]};
+    return projectLogoBrief(id,data,true);
+  });
+  assert.equal(new Set(results.map(p=>p.sourceRevision)).size,4);
+  assert.ok(results[1].brief.research.includes("Keep original proportions"));
+  assert.ok(!results[2].brief.research.includes("original proportions"));
+  assert.deepEqual(results[3].scope?.resolve,["logo"]);
+});
+test("a literal name survives the full logo input without accepting a generic keep command",()=>{
+  for(const name of ["Keep Going","Afro.Co","Map  A","Keep my name"]){
+    const d=project();d.naming=null;
+    d.interview.memory.materials={stage:"established",business:"Coffee",keep:"",change:"",references:[],uploads:[],
+      assets:[{kind:"name",disposition:"keep",note:name}]};
+    if(name==="Keep my name")assert.throws(()=>projectLogoBrief(id,d,true),code("name_required"));
+    else assert.equal(projectLogoBrief(id,d,true).brief.name,name);
+  }
+});

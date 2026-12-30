@@ -180,13 +180,13 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
   </>;
   const facts=highlights(saved.current.length?saved.current:notes??[]);
   const notesList=<dl>{facts.map(({label,kind,body},i)=><div key={i}><dt>{label}{kind!=="Direct"?" · "+kind:""}</dt><dd>{body}</dd></div>)}</dl>;
-  const find=(...names:string[])=>facts.find(f=>names.includes(f.label));
+  const find=(...names:string[])=>facts.slice().reverse().find(f=>names.includes(f.label));
   const dna=(item?<dl>
     {([
       ["What you offer",find("Offer","Business")],
       ["Who it’s for",find("Customers")],
       ["What you stand for",find("What the brand stands for")],
-      ["What comes first",{body:item.idea,kind:"Direct"}],
+      ["What comes first",{body:item.idea,kind:selected?"Selected":"Proposal"}],
       ["Why they’d pick you",find("Why people should pick it","What's missing for customers")],
       ["How you’d sound",find("Personality","How people should feel")],
       ["Where they’d find you",find("Where customers buy","Where it starts")]

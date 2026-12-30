@@ -19,9 +19,10 @@ export type StrategyQuestion={field:Key;question:string};
 export type Answers=Partial<Record<Key,string>>;
 const asked=(key:Key):StrategyQuestion=>({field:key,question:prompts[key]});
 const label=(key:Key)=>key==="offer"?"Offer":FIELD_LABELS[key];
-const available=(m:AvaMemory,key:Key)=>{
+const available=(m:AvaMemory,key:Key,roles=false)=>{
   const row=m.coverage.find(r=>r.field===key);
-  return row&&["missing","partial","research","assumption"].includes(row.status)&&
+  return row&&(["missing","partial","research","assumption"].includes(row.status)||
+    roles&&["confirmed","corrected","planned"].includes(row.status))&&
     !m.turns.some(t=>t.focus===key&&(restrictedUse(t.answer)||/^(?:skip|pass|no comment|prefer not to answer)\b/i.test(t.answer)))&&
     !m.topUp?.some(t=>t.field===key);
 };
@@ -54,11 +55,13 @@ export function marketQuestions(summary:string,memory:AvaMemory,facts:string[]):
     feeling:/\b(?:emotional|trust|confidence|anxiety|reassurance)\b/i,
   };
   const result:StrategyQuestion[]=[];
-  const splitRoles=/\b(?:choos\w*|decid\w*|select\w*|pays?|payer|buyer)\b/i.test(summary)&&
-    /\b(?:use[rs]?|users?|collect\w*|receiv\w*|recipient\w*|pick.up)\b/i.test(summary);
+  const roles=(text:string)=>/\b(?:choos\w*|decid\w*|select\w*|pays?|payer|buyer)\b/i.test(text)&&
+    /\b(?:use[rs]?|users?|collect\w*|receiv\w*|recipient\w*|pick.up)\b/i.test(text);
+  const splitRoles=roles(summary);
   for(const key of Object.keys(triggers) as Key[]){
-    if(!triggers[key].test(summary)||!available(memory,key))continue;
-    if(key==="audience"&&splitRoles){
+    const askRoles=key==="audience"&&splitRoles&&!roles(excerpt(facts,key));
+    if((!triggers[key].test(summary)&&!askRoles)||!available(memory,key,askRoles))continue;
+    if(askRoles){
       result.push({field:key,question:"Who chooses or pays, and who receives or uses what you offer?"});
       continue;
     }

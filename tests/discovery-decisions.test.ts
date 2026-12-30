@@ -151,6 +151,9 @@ test("DS12 ask once about split buyer and user roles after research, allow a ski
     ["Customers · Note · Teachers collect and parents decide."]);
   assert.throws(()=>collectNotes(questions,{other:"Mislabelled"},false));
   assert.deepEqual(marketQuestions("The market is stable.",memory,facts),[]);
+  add(memory,"audience","confirmed","Schools");
+  assert.equal(marketQuestions(summary,memory,namingInputs(memory).evidence).length,1);
+  assert.deepEqual(marketQuestions(summary,memory,["Customers · Direct · Teachers choose and parents collect"]),[]);
   memory.coverage.find(r=>r.field==="audience")!.status="declined";
   assert.deepEqual(marketQuestions(summary,memory,facts),[]);
 });
@@ -174,6 +177,11 @@ test("NM02 preserve reviewed spelling rules within the approved evidence and sco
   assert.deepEqual(trial({protectedSpellings:[]}),[]);
   assert.deepEqual(trial({include:[0]}),[]);
   assert.throws(()=>trial({protectedSpellings:["Alien"]}));
+  memory.coverage.find(row=>row.field==="ideas")!.status="assumption";
+  assert.deepEqual(namingInputs(memory).spellingOptions,[{value:"Mêlin",index:-1}]);
+  assert.deepEqual(trial({include:[0]}),[]);
+  assert.deepEqual(trial({include:[0],protectedSpellings:["Mêlin"]}),["Mêlin"]);
+  memory.coverage.find(row=>row.field==="ideas")!.status="confirmed";
   assert.throws(()=>trial({include:[0],protectedSpellings:["Mêlin"]}));
   assert.ok(gateNames(["Melin"],{competitors:[],history:[],lockedSpellings:trial({})})[0].reasons.includes("changed_spelling"));
 });
@@ -192,6 +200,8 @@ const scene={ref:"offer-0",subject:"Violin bridge",title:["Ready to","play again
 test("NM09 a valid evidence reference alone cannot ground an unrelated illustration",()=>{
   assert.ok(directedScene(scene,brief)?.plan);
   assert.equal(directedScene({...scene,subject:"Marina sailboat",moment:"Two sailors ask for help at the dock."},brief),null);
+  assert.equal(directedScene({...scene,subject:"Marina sailboat"},brief),null);
+  assert.equal(directedScene({...scene,moment:"Two sailors ask for help at the dock."},brief),null);
   assert.equal(directedScene({...scene,ref:"missing"},brief),null);
 });
 test("NM10 only an actual illustration request uses up the attempt",async()=>{

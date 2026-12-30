@@ -109,9 +109,11 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   // Preserve the exact two inspected weights, including non-default weights.
   for(const role of typography.roles)role.face.weights_used=[["display","heading"].includes(role.role)?weight:bodyWeight];
   typography.typography=versionRef(typography.typography.id,1,{selected_logo,roles:typography.roles});
-  const colour=developColourArchitecture({...common,proposed_roles:colours.map(c=>({...c,
+  const colour=developColourArchitecture({...common,
+    kept_hex:project.styleEvidence?.colourLock==="keep"?colours.map(c=>c.hex):undefined,proposed_roles:colours.map(c=>({...c,
     meaning:"Client selection for "+c.role,usage_proportion_pct:c.proportion}))});
-  requireReview(colour.roles.every((role,i)=>role.hex===colours[i].hex),"colour_changed");
+  requireReview(colour.roles.length===colours.length&&colour.roles.every((role,i)=>role.hex===colours[i].hex&&
+    role.role===colours[i].role&&role.usage_proportion_pct===colours[i].proportion),"colour_changed");
   const gate3=runSupervisorGate3({...common,typography,colour});
   requirePass(gate3);
   const gate4=runSupervisorGate4({...common,paper,typography,colour,reconstruction,influence_traces,

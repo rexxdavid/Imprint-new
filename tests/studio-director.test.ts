@@ -72,6 +72,21 @@ test("flat proofs and re-encoded duplicate boards fail before publication",async
   assert.equal(reserved.at(-1),"board-2");
 });
 
+test("the application plan rejects repeated purposes before rendering any application",async()=>{
+  const {b,io,d,reserved}=await fixture();
+  const boards=await d.boards(b);
+  const selected=advanceStudio(openStudio(b.lock,boards.boards),b.lock,1,
+    {type:"select",boardId:boards.boards[0].id});
+  const original=io.fetch!;
+  const bags={concepts:["Bag","Carry bag","Shopping bag"].map((title,i)=>({
+    title,purpose:"Carry the purchase home",scene:"Scene "+i})),media:[]};
+  io.fetch=async(url,init)=>JSON.parse(String(init?.body)).tools?original(url,init):
+    Response.json({status:"completed",output:[{type:"message",role:"assistant",content:[
+      {type:"output_text",text:JSON.stringify(bags)}]}]});
+  await assert.rejects(d.plan(b,selected),/duplicate_application_purpose/);
+  assert.deepEqual(reserved.slice(5),["applications:search","applications:direction"]);
+});
+
 test("an interrupted run reuses validated outputs only, including the first completed board",async()=>{
   const {b,io,d,reserved,files}=await fixture();
   const receipts=new Map<string,Asset>();
@@ -192,6 +207,7 @@ test("the authorized selection drives private planning, complete scenes, one rev
   const board=initial.boards[1];
   const chosen=advanceStudio(initial,b.lock,1,{type:"select",boardId:board.id});
   const planned=advanceStudio(chosen,b.lock,2,{type:"plan",plan:await d.plan(b,chosen)});
+  await assert.rejects(d.applications({...b,references:[b.logo]},planned),/studio_plan_mismatch/);
   const apps=await d.applications(b,planned);
   assert.ok(apps.every(a=>a.boardDigest===board.asset.digest));
   const review=advanceStudio(planned,b.lock,3,{type:"applications",applications:apps});

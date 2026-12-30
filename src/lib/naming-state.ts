@@ -96,11 +96,17 @@ export function namingInputs(m:AvaMemory) {
     if(row.kind!=="candidate"||!row.value||row.value.length>48)return [];
     const value=row.value.normalize("NFC"),key=value.toLowerCase();
     const source=all.find(x=>x.turn===row.turn&&x.quote.includes(row.heard));
-    if(!source||seen.has(key))return [];
+    // Tentative ideas are deliberately absent from factual evidence. Allow
+    // a reviewed one as an opt-in spelling rule, never as a founder fact.
+    const tentative=m.coverage.some(r=>r.field==="ideas"&&r.status==="assumption"&&
+      r.evidence.some(e=>e.turn===row.turn&&e.quote.includes(row.heard)))&&
+      m.turns.some(t=>t.id===row.turn&&t.mode==="voice"&&!t.reviewRequired&&t.answer.includes(row.heard))&&
+      !m.voiceChecks?.some(c=>c.turn===row.turn||c.replyTurn===row.turn);
+    if((!source&&!tentative)||seen.has(key))return [];
     const index=refs.findIndex((r,i)=>r.turn===row.turn&&evidence[i].includes(row.heard));
     // A corrected spelling can be explicitly included on its own. Its
     // unreliable original sentence remains excluded from the naming brief.
-    if(index===-1&&row.heard===value)return [];
+    if(index===-1&&row.heard===value&&!tentative)return [];
     seen.add(key);
     return [{value,index}];
   });

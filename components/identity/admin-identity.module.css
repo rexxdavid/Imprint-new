@@ -8,5 +8,7 @@
 .form { max-width: 520px; display: grid; gap: 8px; margin-top: 10px; }
 .form input, .form textarea, .form select { width: 100%; border: 1px solid #cbcdc1; padding: 10px; font: inherit; }
 .form button, .open { min-height: 40px; border: 1px solid #d3d5ca; background: transparent; padding: 8px 14px; font: inherit; cursor: pointer; }
+.form input[type="checkbox"] { width: 1.1em; height: 1.1em; padding: 0; margin-right: 6px; vertical-align: middle; }
+.form button:disabled { opacity: .55; cursor: default; }
 .error { color: #752b1c; }
 .note { color: #61645b; font-size: 13px; }

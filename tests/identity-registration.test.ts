@@ -142,3 +142,23 @@ test("AP11 each commercial family requires its own current clearance at both che
     assert.equal(gate.checks.find(c=>c.id==="font_licence_recorded")?.passed,approvals===both);
   }
 });
+
+test("AP10 locked original styles survive registration and cannot be swapped",()=>{
+  const locked:LogoProject={...project,styleEvidence:{...project.styleEvidence!,typeLock:"keep",colourLock:"keep",
+    preservedType:["Lora","Figtree"],preservedColours:["#FFFFFF","#001122"]}};
+  const colours=body.colours.map((c,i)=>({...c,proportion:i===0?70:30}));
+  const draft=reviewSelection(locked,{...body,colours});
+  const registered=prepareRegistration(locked,freshIdentityState(),{revision:1,draft},decision,env).next;
+  assert.deepEqual(registered.colour?.roles.map(role=>role.hex),locked.styleEvidence?.preservedColours);
+  assert.throws(()=>prepareRegistration(locked,freshIdentityState(),{revision:1,draft:{...draft,display:"Inter"}},decision,env),/brief_changed/);
+});
+
+test("AP10 the identity store retains both large artwork files in bounded rows",async()=>{
+  const db=memoryStore(),store=createIdentityStore(project.sessionId,db);
+  const state=prepare(),master=body.logo+" ".repeat(78000),icon=shape("M2 2L12 2L12 12L2 12Z")+" ".repeat(51000);
+  await store.writeState(0,{...state,reconstruction:{...state.reconstruction!,svg:master},
+    approved_icon:{svg:icon,version:1,asset_id:"logo-icon"}});
+  const stored=await store.readState();
+  assert.equal(stored.approved_icon?.svg,icon);
+  assert.equal(stored.reconstruction?.svg,master);
+});

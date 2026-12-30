@@ -127,7 +127,8 @@ export function approvalReference(state: IdentityState, kind: CustomerApprovalKi
 }
 export function approvalCurrent(state: IdentityState, kind: CustomerApprovalKind) {
   const vote = state.approvals?.customer.find(item => item.kind === kind);
-  return !!vote?.technical_gate_passed && (!vote.ref.startsWith("identity-v2/") || vote.ref === approvalReference(state,kind));
+  return !!vote?.technical_gate_passed && ((!state.registration && !vote.ref.startsWith("identity-v2/")) ||
+    vote.ref === approvalReference(state,kind));
 }
 
 export function blockingTechnicalDefects(checks: { id: string; passed: boolean; detail: string }[]): string[] {

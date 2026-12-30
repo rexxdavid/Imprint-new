@@ -196,6 +196,7 @@ class Spread {
 // Fixed alpha masks of "Aa Bb Qq Rr 0123" from the demo's OFL families.
 // Other catalogue faces must render from an available licensed local package.
 export async function typeSpecimen(family:string,ink:string){
+  check(/^#[a-f0-9]{6}$/i.test(ink),"invalid_specimen_colour");
   const requested=family.trim().toLowerCase().replace("extra bold","extrabold");
   const match=Object.keys(specimens).find(name=>name.toLowerCase()===requested);
   if(!match){

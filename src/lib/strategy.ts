@@ -86,7 +86,9 @@ export function answerDirections(proposals:Proposal[], refs:{field:string;turn?:
       if(!key||seen.has(key))return;
       seen.add(key);
     }
-    rows.push({title,idea,example,difference});
+    const direction={title,idea,example,difference};
+    if(!supportedPromises(direction,p.sources.map(s=>s.field+" · "+s.kind+" · "+s.quote)))return;
+    rows.push(direction);
   }
   return rows;
 }
