@@ -79,7 +79,7 @@ function guidance(c:Choices,selected:Evidence[]):Guidance{
         return "";
       }
       const t=privateText(v,140);
-      requireValue(/\p{L}/u.test(t)&&!/^(?:n a|tbd|none|unknown|not sure|no idea|skip|unsure)$/iu.test(normalize(t)),"incomplete_dna");
+      requireValue(/\p{L}/u.test(t)&&!/^(?:n a|tbd|none|unknown|not sure|no idea|skip|unsure|not answered|unanswered|undecided)$/iu.test(normalize(t)),"incomplete_dna");
       return t;
     };
     extra.supplement={audience:entry(value.audience,has("audience")),

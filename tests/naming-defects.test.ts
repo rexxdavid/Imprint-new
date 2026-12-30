@@ -115,13 +115,16 @@ test("Generator and critic keep Jester, category fit and anti-mashup rules witho
   assert.equal(row.pass,true);
 });
 
-test("Cultural Surprise me builds a Nigeria query plan and verifies sources beyond four searches",async()=>{
+test("Cultural Surprise me keeps research open across regions and verifies sources beyond four searches",async()=>{
   const plan=culturalQueryPlan({...clothing,language:"Surprise me"},"Surprise me");
   assert.ok(plan.length>=4);
   assert.ok(plan.every(([,query])=>!/surprise/i.test(query)));
-  assert.ok(plan.some(([,query])=>/Yoruba/.test(query)));
-  assert.ok(plan.some(([,query])=>/Igbo/.test(query)));
-  assert.ok(plan.some(([,query])=>/Hausa/.test(query)));
+  assert.ok(plan.every(([,query])=>!/Yoruba|Igbo|Hausa|Nigeria|Lagos/i.test(query)));
+  for(const choice of ["Māori","日本語","ʻŌlelo Hawaiʻi","Quechua","Gàidhlig","العربية","Yorùbá","Ainu","Sámi"]) {
+    const queries=culturalQueryPlan({...clothing,market:"Accra",language:choice});
+    assert.ok(queries.length>=3 && queries.every(([,q])=>q.includes(choice) && !/Accra|Akan/.test(q)));
+  }
+  assert.deepEqual(culturalQueryPlan({...clothing,language:""}),[]);
   assert.ok(plan.some(([,query])=>/cultural design heritage|cultural brand names/.test(query)));
 
   const queries:string[]=[];

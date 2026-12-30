@@ -187,11 +187,14 @@ export function deriveMonochromeVariant(svg: string, mode: "black_on_white" | "w
   let next = replaceFills(svg, ink);
   next = ensureRootFill(next, ink);
   next = next.replace(/\sstroke\s*=\s*["'][^"']*["']/gi, ` stroke="${ink}"`);
-  if (!/<rect\b[^>]*data-production-background=/i.test(next)) {
-    next = next.replace(
-      /<svg\b([^>]*)>/i,
-      `<svg$1><rect data-production-background="1" x="${viewBox.minX}" y="${viewBox.minY}" width="${viewBox.width}" height="${viewBox.height}" fill="${background}"/>`,
-    );
+  const paper = (fill: string) =>
+    `<rect data-production-background="1" x="${viewBox.minX}" y="${viewBox.minY}" width="${viewBox.width}" height="${viewBox.height}" fill="${fill}"/>`;
+  // Re-proofing a generated mono master must not treat its paper as ink.
+  // Only restore the exact full-viewBox rectangle emitted by this function.
+  if (next.includes(paper(ink))) {
+    next = next.replace(paper(ink), paper(background));
+  } else if (!/<rect\b[^>]*data-production-background=/i.test(next)) {
+    next = next.replace(/<svg\b([^>]*)>/i, `<svg$1>${paper(background)}`);
   }
   return { mode, ink, background, svg: next, sha256: sha256Svg(next) };
 }

@@ -356,7 +356,7 @@ test("Each pool is capped at twenty proposals and publication requires four revi
   assert.doesNotMatch(String(capped.jobs[0].system),/25–30 total/);
   assert.match(String(capped.jobs[0].system),/syllable-salad/);
   assert.match(String(capped.jobs[0].system),/moodboard/);
-  assert.match(String(capped.jobs[0].system),/Yoruba or Pidgin/);
+  assert.match(String(capped.jobs[0].system),/Never force local or cultural dictionary words from any language/);
   assert.match(String(capped.jobs[0].system),/coined or blended/);
   assert.doesNotMatch(String(capped.jobs[0].system),/everyday idioms/);
 });

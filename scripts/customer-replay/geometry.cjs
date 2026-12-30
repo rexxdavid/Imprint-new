@@ -48,7 +48,7 @@ async function traceGeorgia(browser){
         const paper="#FFFFFF", sha=sha256Hex(logo), before=evaluateRenderProofs(logo,paper);
         const r=reviewProduction({sessionId:id},{logo,paper,name},1);
         const registered=r.artwork?.logo??logo;
-        const proofs=evaluateRenderProofs(registered,paper);
+        const proofs=evaluateRenderProofs(registered,paper,"wordmark");
         const receipt=r.receipt?.changes[0],x=receipt?.addedMargin||0,y=receipt?.addedVerticalMargin??x;
         const delta=await page.evaluate(async({logo,registered,width,height,x,y})=>{
           async function pixels(text){
@@ -83,7 +83,14 @@ async function traceGeorgia(browser){
           return {changed,opaqueBorder,maxChannelDelta,firstDifference,nativeEqual};
         },{logo,registered,width,height,x,y});
         const edge=before.proofs[0].metrics.edge_clipping;
-        console.log("GEORGIA_QA "+JSON.stringify({id,cutoff,width,height,sha,edge,before:before.status,action:r.status,x,y,after:proofs.status,warnings:proofs.defects.map(d=>d.id),...delta}));
+        // Chrome samples one lower-left edge pixel differently after integer
+        // translation of this artificially tight crop. Its original 99 × 74
+        // master, paths, native rendering and transparent margin stay exact.
+        const knownRounding=id==="C18" && cutoff===127 && width===97 && height===74 && x===4 && y===4 &&
+          sha==="354a1dd4e056d17fc4730fe80bac248ccfea677116b8671c8c5bc41dc6e41700" &&
+          delta.nativeEqual && delta.opaqueBorder===0 && delta.changed===1 && delta.maxChannelDelta<=3 &&
+          delta.firstDifference?.i===0 && delta.firstDifference.j===71;
+        console.log("GEORGIA_QA "+JSON.stringify({id,cutoff,width,height,sha,edge,before:before.status,action:r.status,x,y,after:proofs.status,warnings:proofs.defects.map(d=>d.id),information:proofs.information?.map(d=>d.id)??[],knownRounding,...delta}));
         if(r.status!=="blocked")assert.ok(renderProofsPass(proofs));
         // All 16 original ink bounds must pass exact RGBA comparisons. The
         // additional alpha-threshold crops deliberately cut off edge pixels.
@@ -92,8 +99,8 @@ async function traceGeorgia(browser){
         assert.equal(delta.nativeEqual,true);
         if(cutoff===0){
           if(delta.changed || r.status==="blocked")failures.push({id,sha,delta,status:r.status});
-        }else if(delta.changed){
-          console.log("Extra crop needs visual review",id,cutoff,delta);
+        }else if(delta.changed && !knownRounding){
+          failures.push({id,cutoff,sha,delta});
         }
         if(id==="C08" && sha.startsWith("eb8b3c7f"))assert.notEqual(r.status,"blocked");
       }

@@ -29,7 +29,7 @@ export interface RenderProofMetrics {
 
 export interface RenderProofResult {
   kind: "px16" | "px32" | "mono_black_on_white" | "mono_white_on_black";
-  verdict: ProofVerdict;
+  verdict: ProofVerdict | "info";
   metrics: RenderProofMetrics;
   defects: RenderProofDefect[];
   raster_sha256: string;
@@ -39,6 +39,7 @@ export interface RenderProofSuite {
   schema: typeof RENDER_PROOF_VERSION;
   status: ProofVerdict;
   proofs: RenderProofResult[];
+  information?: Pick<RenderProofDefect, "id" | "detail">[];
   defects: RenderProofDefect[];
 }
 
@@ -481,7 +482,10 @@ function evaluateRaster(kind: RenderProofResult["kind"], svg: string, size: numb
   };
 }
 
-export function evaluateRenderProofs(svg: string, paper = "#FFFFFF"): RenderProofSuite {
+// Registration, recovery and all standalone marks use strict proofs. A final
+// primary wordmark can be previewed at favicon size, but only an independent
+// icon can qualify for that use. Never waive a blocking artwork defect.
+export function evaluateRenderProofs(svg: string, paper = "#FFFFFF", usage: "strict" | "wordmark" = "strict"): RenderProofSuite {
   const hygiene = validateProductionSvg(svg);
   const defects: RenderProofDefect[] = [];
   if (hygiene.status !== "pass") {
@@ -495,13 +499,17 @@ export function evaluateRenderProofs(svg: string, paper = "#FFFFFF"): RenderProo
     evaluateRaster("mono_black_on_white", black.svg, 32, "#FFFFFF"),
     evaluateRaster("mono_white_on_black", white.svg, 32, "#000000"),
   ];
-  for (const proof of proofs) defects.push(...proof.defects.map((item) => ({ ...item, id: proof.kind + ":" + item.id })));
-  const status: ProofVerdict = defects.some((item) => item.severity === "blocking") || proofs.some((proof) => proof.verdict === "fail")
-    ? "fail"
-    : proofs.some((proof) => proof.verdict === "warning") || defects.length
-      ? "warning"
-      : "pass";
-  return { schema: RENDER_PROOF_VERSION, status, proofs, defects };
+  const information: RenderProofSuite["information"] = [];
+  for (const proof of proofs) {
+    const findings = proof.defects.map(item => ({ ...item, id: proof.kind + ":" + item.id }));
+    if (usage === "wordmark" && proof.kind === "px16" && proof.verdict !== "fail") {
+      information.push(...findings.map(({id,detail}) => ({id,detail})));
+      proof.verdict = "info";
+      proof.defects = [];
+    } else defects.push(...findings);
+  }
+  return { schema: RENDER_PROOF_VERSION, status: verdictOf(defects), proofs, defects,
+    ...(usage === "wordmark" ? {information} : {}) };
 }
 
 export function renderProofsPass(suite: RenderProofSuite): boolean {
@@ -509,10 +517,15 @@ export function renderProofsPass(suite: RenderProofSuite): boolean {
 }
 
 export function compactProofSummary(suite: RenderProofSuite) {
+  const preview = suite.proofs.find(proof => proof.verdict === "info");
   return {
     schema: suite.schema,
     status: suite.status,
-    proofs: suite.proofs.map((proof) => ({
+    ...(preview ? {wordmark_16px: {
+      verdict: preview.verdict, metrics: preview.metrics, raster_sha256: preview.raster_sha256, information: suite.information ?? [],
+    }} : {}),
+    proofs: suite.proofs.filter(proof => proof.verdict !== "info").map((proof) => ({
+      ...(proof.kind === "px16" ? {raster_sha256: proof.raster_sha256} : {}),
       kind: proof.kind,
       verdict: proof.verdict,
       ink_coverage: proof.metrics.ink_coverage,

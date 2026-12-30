@@ -7,7 +7,7 @@ import {applyCustomerDecision} from "../src/lib/identity-engine/customer-decisio
 import {prepareRegistration,previewRegistration,registerSubmission} from "../src/lib/identity-engine/register-submission";
 import {buildStudioHandoffV1,evaluateStudioHandoffReadiness,validateStudioHandoffV1} from "../src/lib/identity-engine/studio-handoff";
 import {proofSvg} from "../src/lib/identity-engine/production-formats";
-import {validateProductionSvg} from "../src/lib/identity-engine/production-validator";
+import {deriveMonochromeVariant,validateProductionSvg} from "../src/lib/identity-engine/production-validator";
 import {evaluateRenderProofs,renderProofsPass} from "../src/lib/identity-engine/render-proofs";
 import {sha256Hex} from "../src/lib/identity-engine/digest";
 import {readReview,reviewSelection,reviewStatus,writeReview} from "../src/lib/identity-engine/review-submission";
@@ -101,7 +101,16 @@ test("AP10 fresh submission persists exact masters, opens customer review and re
   const approved=applyCustomerDecision(logo,"identity_system",env);
   const handoff=buildStudioHandoffV1(approved);
   assert.ok(validateStudioHandoffV1(handoff).ok);
-  assert.ok(handoff.logo_variants.some(v=>v.kind==="icon_mark"));
+  const icon=handoff.logo_variants.find(v=>v.kind==="icon_mark")!;
+  const proof=evaluateRenderProofs(mark,body.paper).proofs[0];
+  assert.deepEqual(handoff.small_icon_16px,{status:"pass",asset_id:"logo-icon",version:1,
+    sha256:sha256Hex(mark),raster_sha256:proof.raster_sha256});
+  assert.equal(icon.render_proofs.proofs[0].raster_sha256,proof.raster_sha256);
+  assert.ok(!icon.render_proofs.wordmark_16px);
+  assert.ok(!evaluateStudioHandoffReadiness({...approved,approved_icon:{...approved.approved_icon!,version:2}}).ok);
+  assert.ok(!evaluateStudioHandoffReadiness({...approved,approved_icon:{...approved.approved_icon!,svg:body.logo}}).ok);
+  const forged={...handoff,small_icon_16px:{...handoff.small_icon_16px!,raster_sha256:"0".repeat(64)}};
+  assert.ok(validateStudioHandoffV1(forged).errors.includes("small_icon_proof_mismatch"));
   assert.ok(handoff.audit.customer_approvals.every(v=>v.asset_ids.includes("logo-icon")));
   assert.ok(approved.asset_registry?.assets.every(a=>a.status==="approved"));
   const changed={...approved,reconstruction:{...approved.reconstruction!,svg:mark}};
@@ -125,6 +134,69 @@ test("AP10 a reverse logo is checked against the selected dark paper through han
   const complete=applyCustomerDecision(applyCustomerDecision(state,"logo_direction",env),"identity_system",env);
   assert.ok(evaluateStudioHandoffReadiness(complete).ok);
   assert.ok(!complete.approved_icon);
+});
+
+test("A 16px wordmark preview stays informational and cannot become a favicon without an approved mark",()=>{
+  const logo=proofSvg({width:100,height:100,paths:["M2 20L80 20L80 80L2 80Z"]},"#001122");
+  const raw=evaluateRenderProofs(logo),wordmark=evaluateRenderProofs(logo,body.paper,"wordmark");
+  assert.deepEqual(raw.defects.map(d=>d.id),["px16:edge_clipping"]);
+  assert.equal(raw.status,"warning");
+  assert.equal(wordmark.status,"pass");
+  assert.deepEqual(wordmark.defects,[]);
+  assert.equal(wordmark.proofs[0].verdict,"info");
+  assert.deepEqual(wordmark.information,[{id:"px16:edge_clipping",detail:"edge_clipping=0.0769"}]);
+  assert.deepEqual(wordmark.proofs[0].metrics,raw.proofs[0].metrics);
+  assert.equal(wordmark.proofs[0].raster_sha256,raw.proofs[0].raster_sha256);
+  assert.deepEqual(wordmark.proofs.slice(1),raw.proofs.slice(1));
+
+  function handoffFor(master:string,mark?:string) {
+    const draft=reviewSelection(project,{...body,logo:master,mark});
+    const review={revision:1,draft};
+    assert.equal(previewRegistration(project,review).status,"unchanged");
+    const state=prepareRegistration(project,freshIdentityState(),review,decision,env).next;
+    const complete=applyCustomerDecision(applyCustomerDecision(state,"logo_direction",env),"identity_system",env);
+    return buildStudioHandoffV1(complete);
+  }
+  const only=handoffFor(logo);
+  assert.equal(only.logo_variants[0].sha256,sha256Hex(logo));
+  assert.equal(only.logo_variants[0].render_proofs.status,"pass");
+  assert.deepEqual(only.logo_variants[0].render_proofs.wordmark_16px?.information,wordmark.information);
+  assert.ok(only.logo_variants.every(v=>!v.render_proofs.proofs.some(p=>p.kind==="px16")));
+  for (const mode of ["black_on_white","white_on_black"] as const) {
+    const mono=deriveMonochromeVariant(logo,mode);
+    const recorded=only.logo_variants.find(v=>v.kind===(mode==="black_on_white"?"mono_black":"mono_white"))!;
+    // Re-proofing a white-on-black master must keep its black background.
+    assert.deepEqual(deriveMonochromeVariant(mono.svg,mode),mono);
+    assert.equal(recorded.sha256,mono.sha256);
+    assert.equal(recorded.render_proofs.status,"pass");
+    assert.equal(recorded.render_proofs.wordmark_16px?.metrics.edge_clipping,0.0769);
+  }
+  assert.deepEqual(only.small_icon_16px,{status:"unavailable",reason:"no_approved_icon"});
+  assert.ok(validateStudioHandoffV1(only).ok);
+  // Previously issued v1 snapshots have no favicon result.
+  const legacy={...only};delete legacy.small_icon_16px;
+  assert.ok(validateStudioHandoffV1(legacy).ok);
+
+  const withIcon=handoffFor(body.logo,logo);
+  assert.deepEqual(withIcon.small_icon_16px,{status:"warning",asset_id:"logo-icon",version:1,
+    sha256:sha256Hex(logo),raster_sha256:raw.proofs[0].raster_sha256});
+  const mark=withIcon.logo_variants.find(v=>v.kind==="icon_mark")!;
+  assert.equal(mark.render_proofs.status,"warning");
+  assert.equal(mark.render_proofs.proofs[0].verdict,"warning");
+  assert.ok(validateStudioHandoffV1(withIcon).ok);
+  assert.ok(!validateStudioHandoffV1({...only,small_icon_16px:withIcon.small_icon_16px}).ok);
+  assert.ok(!validateStudioHandoffV1({...withIcon,small_icon_16px:only.small_icon_16px}).ok);
+});
+
+test("Wordmark diagnostics retain 32px, monochrome and blocking 16px findings",()=>{
+  const logo=proofSvg({width:100,height:100,paths:["M0 20L60 20L60 80L0 80Z"]},"#001122");
+  const suite=evaluateRenderProofs(logo,body.paper,"wordmark");
+  assert.equal(suite.status,"warning");
+  assert.deepEqual(suite.defects.map(d=>d.id),[
+    "px32:edge_clipping","mono_black_on_white:edge_clipping","mono_white_on_black:edge_clipping"]);
+  const solid=evaluateRenderProofs(shape("M0 0L14 0L14 14L0 14Z"),body.paper,"wordmark");
+  assert.equal(solid.status,"fail");
+  assert.ok(solid.defects.some(d=>d.id==="px16:edge_clipping"&&d.severity==="blocking"));
 });
 
 test("AP11 each commercial family requires its own current clearance at both checkpoints",()=>{

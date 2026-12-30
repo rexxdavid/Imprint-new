@@ -1519,7 +1519,7 @@ test("R28: a completed interview gets up to seven optional invitations without c
   const m=await supervise(open,fields.map(x=>x.quote).join(". "),"write",true);
   const prior=structuredClone(m);
   const suggestions=topUpQuestions(m);
-  assert.deepEqual(suggestions.map(s=>s.field),["need","difference","origin","values","naming","competitors","launch"]);
+  assert.deepEqual(suggestions.map(s=>s.field),["price","need","difference","origin","values","naming","competitors"]);
   const all=suggestions.map(({field})=>({field,answer:"Custom evening classes."}));
   assert.equal(validateTopUp(m,all)?.length,7);
   assert.equal(validateTopUp(m,[...all,{field:"price",answer:"Five pounds."}]),undefined);
@@ -1821,4 +1821,33 @@ test("legacy private turns and their citations stay out of subsequent provider c
   const context=request(0).messages[1].content;
   assert.doesNotMatch(context,/sales@example\.invalid/);
   assert.match(context,/We sell hand woven fabrics/);
+});
+
+test("paired buying prompts cannot turn one shared excerpt into two facts",async t=>{
+  const {reply}=gateway(t,true);
+  const row=initialMemory();
+  row.focus="price";
+  row.question=groupQuestions.price;
+  const text="Mid-range, mostly through our website.";
+  reply({updates:[update("price",text),update("channels",text)]});
+  const next=await supervise(row,text,"write",false,undefined,false,false,false,true);
+  assert.ok(next.coverage.filter(r=>["price","channels"].includes(r.field)).every(r=>r.status==="partial"));
+  reply({updates:[update("price","Mid-range"),update("channels","through our website")]});
+  const separate=await supervise(row,text,"write",false,undefined,false,false,false,true);
+  for(const f of ["price","channels"]) assert.equal(separate.coverage.find(r=>r.field===f)?.status,"confirmed");
+});
+
+test("a chosen naming tradition can be anywhere and independent of the sales market",async t=>{
+  const {reply}=gateway(t,true);
+  for(const value of ["Māori","Welsh","Quechua","日本語","Gàidhlig","العربية","Sámi","Te Reo Māori"]){
+    const text="I want a name in "+value+".";
+    reply({updates:[update("roots",text)]});
+    const next=await supervise(initialMemory(undefined,undefined,true),text,"write",false,undefined,false,false,false,true);
+    assert.match(questionBody(next.question),/meaning/i,value);
+  }
+  for(const text of ["We sell in Japan.","Our customers speak Arabic.","We live in Wales.","I am Māori."]) {
+    reply({updates:[update("launch",text)]});
+    const next=await supervise(initialMemory(undefined,undefined,true),text,"write",false,undefined,false,false,false,true);
+    assert.notEqual(next.focus,"roots",text);
+  }
 });

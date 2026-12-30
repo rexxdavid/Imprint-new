@@ -365,29 +365,26 @@ function fallbackQueries(scope:ResearchScope):[Purpose,string][] {
     ...extra.map((c):[Purpose,string]=>["analogue",c+" "+price+" brand design cultural reference"]),
     ["analogue",analogueSectors(scope)[0]+" "+job+" brand identity case study"]];
 }
-const nigerianLanguages=["Yoruba","Igbo","Hausa"];
-function marketLanguages(market:string,language?:string) {
-  const confirmed=publicLanguage(language);
-  if(confirmed)return [confirmed];
-  const place=normal(market);
-  if(/\b(?:nigeria|lagos|ibadan|ilorin|abuja|kano|enugu|kaduna|phc|port harcourt)\b/.test(place))
-    return nigerianLanguages;
-  if(/\b(?:ghana|accra|kumasi)\b/.test(place))return ["Akan","Ga"];
-  if(/\b(?:kenya|nairobi)\b/.test(place))return ["Swahili"];
-  return [];
-}
+// A market describes the audience. Only the customer's chosen tradition
+// belongs in cultural research. Creative freedom never selects a language.
 export function culturalQueryPlan(scope:ResearchScope,language=scope.language):[Purpose,string][] {
-  if(!language||(!isPreferenceLanguage(language)&&!publicLanguage(language)))return [];
-  const langs=marketLanguages(scope.market,language);
-  const queries:[Purpose,string][]=langs.slice(0,3).map(lang=>["cultural",lang+" "+scope.market+" naming heritage"]);
-  queries.push(["cultural",scope.market+" cultural design heritage"]);
-  queries.push(["cultural",scope.subcategory+" "+scope.market+" cultural brand names"]);
-  if(!langs.length)queries.push(["cultural",scope.market+" indigenous language expressions"]);
-  return queries;
+  if(!language?.trim())return [];
+  const choice=publicLanguage(language);
+  if(choice){
+    const term=keyword(choice,48);
+    return [["cultural",term+" naming traditions and heritage"],
+      ["cultural",term+" language community sources and pronunciation"],
+      ["cultural",term+" "+scope.subcategory+" naming references"]];
+  }
+  return [["cultural",scope.subcategory+" cultural brand names worldwide"],
+    ["cultural",scope.subcategory+" cultural design heritage"],
+    ["cultural",scope.subcategory+" community naming traditions"],
+    ["cultural",scope.subcategory+" cross-cultural naming case studies"]];
 }
 function culturalFallbacks(scope:ResearchScope):[Purpose,string][] {
-  return [["cultural",scope.market+" design heritage brands"],
-    ["cultural",scope.subcategory+" "+scope.market+" heritage brands"]];
+  const context=publicLanguage(scope.language)??scope.subcategory;
+  return [["cultural",context+" design heritage brands"],
+    ["cultural",context+" contemporary naming traditions"]];
 }
 export function isLowSignalSource(hit:{url:string;title:string;description:string}) {
   const host=hostOf(hit.url),blob=hit.title+" "+hit.description;

@@ -37,6 +37,7 @@ export async function persistPhase7Records(input: {
     await input.store.putSnapshot("proofs", version, {
       schema: input.proofs.schema,
       status: input.proofs.status,
+      ...(input.proofs.information?.length ? {information: input.proofs.information} : {}),
       proofs: input.proofs.proofs.map((proof) => ({
         kind: proof.kind,
         verdict: proof.verdict,

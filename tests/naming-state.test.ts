@@ -304,3 +304,12 @@ test("privacy checks include public terms, supplemental copy and the avoid box, 
   }
 });
 
+
+test("cultural naming accepts a customer's choice across scripts without substituting the market language",()=>{
+  for(const language of ["Māori","Te Reo Māori","日本語","Gàidhlig","Sámi","العربية","हिन्दी","한국어","Quechua","Diné Bizaad","ʻŌlelo Hawaiʻi"]) {
+    const s=fresh();
+    apply(s,{...start,mode:"cultural",language});
+    assert.equal(s.pending?.brief.language,language);
+    assert.equal(s.pending?.choices.language?.value,language);
+  }
+});

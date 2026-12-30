@@ -12,18 +12,63 @@ import "@fontsource/newsreader/400.css";
 import "./app/globals.css";
 import {Interview} from "./components/Interview";
 import {Strategy} from "./components/Strategy";
+import AvaConsultation from "./components/AvaConsultation";
 createRoot(document.getElementById("app")).render(location.pathname==="/directions"
  ? <Strategy enabled token="synthetic" interview={4} next="requested" waiting={false} unfinished={false}><button>Continue to naming</button></Strategy>
+ : location.pathname==="/review"?<AvaConsultation token="synthetic" onExit={()=>{}}/>
  : <Interview avaInvitation/>);
 `,loader:"tsx",resolveDir:process.cwd()},bundle:true,jsx:"automatic",write:false,outfile:"app.js",
   define:{"process.env.NODE_ENV":'"production"'},external:["@huggingface/transformers","kokoro-js"],
   loader:{".woff2":"dataurl",".woff":"dataurl"}});
 const get=ext=>output.outputFiles.find(f=>f.path.endsWith(ext)).text;
 const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"><div id="app"></div><script src="/app.js"></script>';
+// A completed interview with the language check still open. Only a
+// user-initiated save can turn a draft into an additional transcript note.
+function reviewFixture(){
+  const topUp=[{field:"price",question:"Where do your prices sit?"},{field:"channels",question:"Where do customers buy?"}];
+  const state={revision:3,mode:"write",semantic:true,busy:false,voiceAvailable:false,spoken:{},receipts:[],topUp,
+    memory:{done:true,question:"",focus:"",dna:null,usage:[],spellings:[{kind:"language",heard:"Yoruba",turn:1}],
+      turns:[{id:1,mode:"write",focus:"brand",question:"What do you sell?",answer:"Coffee"}],
+      coverage:topUp.map(({field})=>({field,area:8,status:"missing",evidence:[]}))}};
+  const writes=[];
+  function submit(event){
+    assert.equal(event.action,"topup");assert.equal(event.revision,state.revision);
+    writes.push(event.answers);
+    state.memory.topUp=event.answers.map(row=>({...row,question:topUp.find(q=>q.field===row.field).question}));
+    state.topUp=[];state.topUpSaved=true;state.revision++;
+  }
+  return {state,writes,submit};
+}
+async function checkReview(page,review,fit,width){
+  await page.goto(origin+"/review");
+  const form=page.getByTestId("ava-topup"),save=page.getByTestId("ava-save-topup");
+  const price=form.locator('textarea[data-field="price"]'),channels=form.locator('textarea[data-field="channels"]');
+  const pick=name=>form.getByRole("button",{name,exact:true});
+  await form.waitFor();await page.getByTestId("ava-name-check").waitFor();await fit("closing review");
+  assert.equal(await form.getByText("Not answered",{exact:true}).count(),2);
+  assert.equal(await save.isDisabled(),true);
+  const boxes=await form.locator("button[aria-pressed]").evaluateAll(buttons=>buttons.map(b=>b.getBoundingClientRect().height));
+  assert.equal(boxes.length,8);assert.ok(boxes.every(h=>h>=44));
+  await pick("Premium").click();await pick("Mid-range").click();
+  assert.equal(await price.inputValue(),"Mid-range");
+  await channels.fill("Orders at events");
+  await pick("Instagram").click();await pick("WhatsApp").click();await pick("Instagram").click();
+  assert.equal(await channels.inputValue(),"Orders at events, WhatsApp");
+  await page.getByTestId("ava-skip-topup").click();await page.getByTestId("ava-reopen-topup").click();
+  assert.equal(await pick("WhatsApp").getAttribute("aria-pressed"),"true");
+  assert.deepEqual(review.writes,[]);
+  await save.click();await page.getByTestId("ava-topup-saved").waitFor();
+  assert.deepEqual(review.writes,[[{field:"price",answer:"Mid-range"},{field:"channels",answer:"Orders at events, WhatsApp"}]]);
+  await page.reload();await page.getByTestId("ava-topup-saved").waitFor();
+  assert.equal(await form.count(),0);
+  assert.match(await page.getByTestId("ava-topup-notes").textContent(),/Orders at events, WhatsApp/);
+  await page.getByTestId("ava-name-check").waitFor();
+  console.log("Ava optional buying details passed",width);
+}
 async function exercise(browser,width,height,reducedMotion){
   const page=await browser.newPage({viewport:{width,height},reducedMotion,serviceWorkers:"block"});
   page.setDefaultTimeout(10000);
-  const errors=[],posts=[];
+  const errors=[],posts=[],review=reviewFixture();
   page.on("pageerror",error=>errors.push(error.message));
   const data={status:"ready",interview:4,revision:0,scope:"Toy rental Lagos",facts:["Offer · Toy boxes for families"],canUseAnswers:true,
     directions:[],sources:[]};
@@ -34,8 +79,15 @@ async function exercise(browser,width,height,reducedMotion){
       const path=url.pathname;
       if(path==="/app.js")return route.fulfill({contentType:"text/javascript",body:get(".js")});
       if(path==="/app.css")return route.fulfill({contentType:"text/css",body:get(".css")});
-      if(path==="/intake"||path==="/directions")return route.fulfill({contentType:"text/html",body:html});
+      if(path==="/intake"||path==="/directions"||path==="/review")return route.fulfill({contentType:"text/html",body:html});
       if(path==="/favicon.ico")return route.fulfill({status:204});
+      const inReview=page.url()===origin+"/review";
+      if(inReview&&path==="/api/identity/logo/client"&&request.method()==="GET")return route.fulfill({status:404,json:{}});
+      if(inReview&&path==="/api/sessions/current/ava"){
+        assert.equal(request.headers().authorization,"Bearer synthetic");
+        if(request.method()==="POST")review.submit(request.postDataJSON());
+        return route.fulfill({json:{state:review.state}});
+      }
       assert.equal(path,"/api/strategy");
       assert.equal(request.headers().authorization,"Bearer synthetic");
       if(request.method()==="POST"){
@@ -57,7 +109,7 @@ async function exercise(browser,width,height,reducedMotion){
   const fit=async label=>{
     const overflow=await page.evaluate(async()=>{
       await document.fonts.ready;
-      return [...document.querySelectorAll("html,#imt,#pane,dialog[open],dialog[open]>div,[data-testid=ava-welcome]")]
+      return [...document.querySelectorAll("html,#imt,#pane,dialog[open],dialog[open]>div,[data-testid=ava-welcome],[data-testid=ava-topup]")]
         .filter(e=>e.clientWidth&&e.scrollWidth>e.clientWidth+2).map(e=>[e.tagName,e.className,e.scrollWidth,e.clientWidth]);
     });
     assert.deepEqual(overflow,[],label+" overflow at "+width+"px "+JSON.stringify(overflow));
@@ -96,6 +148,7 @@ async function exercise(browser,width,height,reducedMotion){
     await page.getByRole("button",{name:"Continue to naming"}).waitFor();
     assert.deepEqual(posts,["answers","choose"]);assert.deepEqual(errors,[]);
     console.log("Intake, Ava welcome and directions passed",width,height,reducedMotion);
+    await checkReview(page,review,fit,width);assert.deepEqual(errors,[]);
   }catch(error){console.error({width,height,errors,posts});throw error;}
   finally{await page.close();}
 }

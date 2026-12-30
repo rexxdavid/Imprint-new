@@ -1,4 +1,5 @@
-import {currentExcerpt,vagueAnswer} from "./ava-current";
+import {privateAvaText} from "./ava-privacy";
+import {currentExcerpt,uncertainValue,vagueAnswer} from "./ava-current";
 import {restrictedUse} from "./ava-publication";
 import type { AvaMemory, AvaTurn } from "./ava-supervisor";
 import { exampleClaim, exampleEcho, namingDetailsOpen } from "./ava-examples";
@@ -23,13 +24,38 @@ const slug=(s:string)=>s.replace(/(?:[.?!,]|\s)+$/g,"").trim();
 const quote=(s:Source)=>"“"+slug(s.quote)+"”";
 const specific=(s:string)=>/[\p{L}\p{N}]/u.test(s) && s.length>=3 && !noAnswer.test(normal(s)) && !hold.test(normal(s));
 const scoreReason = ["No usable detail yet","", "A starting point to check", "A stated plan we can design for", "A decision backed by the interview"];
+const priceChoice=/^(?:budget|affordable|mid range|midrange|premium|luxury|high end|low cost|expensive)$/;
+const channelChoice=/^(?:instagram|whatsapp|website|market stall|retail|online|offline|shop|store|app|phone|delivery|facebook|tiktok|telegram)$/;
+
+// Treat the two parts of a buying question independently. A legacy assessment
+// may have copied the entire answer into both rows. Keep a narrower excerpt
+// when present but never use one ambiguous sentence to fill both decisions.
+export function usableBuyingDetail(field:string,value:string,m:AvaMemory,turn?:number) {
+  if(field!=="price"&&field!=="channels")return true;
+  const words=normal(value);
+  if(uncertainValue(value)||privateAvaText(value)||restrictedUse(value)||
+     /\b(?:no|not|never|dont|doesnt|cannot|wont|unanswered|unspecified)\b/.test(words)||
+     /^(?:none|n a|skip|still deciding|tba)$/.test(words))return false;
+  if(turn===undefined)return true;
+  const other=m.coverage.find(r=>r.field===(field==="price"?"channels":"price"));
+  return !other?.evidence.some(e=>{
+    if(e.turn!==turn)return false;
+    const counterpart=normal(e.quote);
+    if(!counterpart)return false;
+    if(words===counterpart)return !(field==="price"?priceChoice:channelChoice).test(words);
+    return (" "+words+" ").includes(" "+counterpart+" ");
+  });
+}
+
 const relevantNote=(field:string,s:string)=>{
   const words=normal(s);
+  if (field==="price" && (priceChoice.test(words) || /^(?:[₦£€$]|NGN|GBP|USD|EUR)\s*\d[\d,.]*$/i.test(s)))return true;
+  if (field==="channels" && channelChoice.test(words))return true;
   if (!specific(s) || correction.test(words) || words.split(" ").length<2 || /[?]/.test(s) ||
       /^(?:not |i (?:think|want) (?:it|that)$|we will see|up to you|you decide|i need help|no plans?|i have no|test |something (?:good|nice|great)|anything (?:good|nice|great))/.test(words)) return false;
   // A field label cannot convert arbitrary text in a form into a business fact.
   if (field==="need") return /\b(?:sub ?standard|bad|poor|expensive|cost|unreliable|slow|late|hard|difficult|trouble|struggle|waiting|wait|quality|lack|pain|problem|tired|inconsistent|need|takes|time|confus\w+|unsafe|limited|cant|cannot|too|delays?|waste|stress\w*|frustrat\w+|access|unavailable|unhappy)\b/i.test(words);
-  if (field==="price") return /[0-9₦£€$]|\b(?:affordable|cheap|price|premium|luxury|budget|expensive)\b/i.test(s);
+  if (field==="price") return /[0-9₦£€$]|\b(?:affordable|cheap|price|premium|luxury|budget|expensive|mid[ -]?range)\b/i.test(s);
   if (field==="channels") return /\b(?:online|market|shop|whatsapp|instagram|social|website|store|order|offline|retail|delivery|phone|app|message)\b/i.test(words);
   if (field==="audience") return /\b(?:people|buyers|customers|teams|workers|who|women|men|parents|families|students|owners|businesses|adults|children|professionals|\w+ers|companies)\b/i.test(words);
   if (field==="offer" || field==="brand") return /\b(?:make|sell|run|book|offer|service|product|provide|build|teach|brand|deliver|design|create|repair|supply|produce|workshop|course|shop|business|company|studio|bakery|class)\w*\b/i.test(words);
@@ -70,10 +96,11 @@ export function refinedBrief(m:AvaMemory) {
         avoid(t,e.quote) || (status==="corrected" && e.turn!==Math.max(...row.evidence.map(x=>x.turn)))) continue;
       const value=currentExcerpt(field,e.quote,status==="corrected");
       if (!value || !e.quote.includes(value) || !specific(value)) continue;
+      if ((field==="price"||field==="channels") && (privateAvaText(t.answer) || !usableBuyingDetail(field,value,m,e.turn)))continue;
       const weak=vagueAnswer(field,value);
-      // An unconfirmed audience or price is private until supplied again
+      // Unconfirmed buyers, prices and channels stay private until supplied
       // in the owner-approved naming form. Never turn it into a direction.
-      if ((field==="audience"||field==="price") && (weak || kind==="Clue")) continue;
+      if ((field==="audience"||field==="price"||field==="channels") && (weak || kind==="Clue")) continue;
       if(!inputs.some(x=>x.field===field&&x.turn===e.turn&&x.quote===value))
         inputs.push({field,kind:weak?"Clue":kind,turn:e.turn,quote:value});
     }
@@ -88,7 +115,7 @@ export function refinedBrief(m:AvaMemory) {
     if(correction.test(normal(answer))) {conflicts.add(field);held.add(field);continue;}
     if(!relevantNote(field,answer) && !(["offer","brand"].includes(field) && sharesTopic(answer) &&
        !answer.includes("?") && !/^(?:no|not|maybe|unsure|nothing)\b/.test(normal(answer)))) continue;
-    if (vagueAnswer(field,answer)) continue;
+    if (vagueAnswer(field,answer) || !usableBuyingDetail(field,answer,m)) continue;
     inputs.push({field,kind:"Note",quote:answer,note:i+1});
   }
   const usable=inputs.filter(x=>!held.has(x.field));

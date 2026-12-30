@@ -95,7 +95,7 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
     hygiene:validateSvg(logo,"production"),fidelity_notes:repair?.artwork.logo?"Reviewer compared the submitted vector with its production adjustment.":"Client vector checked against the submitted proof."
   },inspection);
   const selected_logo=versionRef("logo-primary",1,{svg:logo});
-  const initial=buildSharedIdentityContext({session_id:sessionId,supplied_name:name,
+  const initial=buildSharedIdentityContext({session_id:sessionId,supplied_name:name,buying:project.buying,
     dna:{audience:brief.audience,positioning:brief.positioning,personality:[brief.personality].filter(Boolean),
       industry:brief.business,applications:[brief.use].filter(Boolean)},
     visual_language:{brand_specific_visual_rules:["Use the "+name+" logo on "+paper+"."],

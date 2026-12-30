@@ -458,6 +458,16 @@
 .nameCheck .contactFields { grid-template-columns: minmax(0, 1fr); }
 .nameCheck label { font-size: 16px; }
 .nameCheck label small { font-weight: 400; line-height: 1.45; }
+.extraField, .buyingChoices { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 8px; }
+.materials .extraField textarea[rows="1"] { min-height: 48px; }
+.buyingChoices [role="group"] { display: flex; flex-wrap: wrap; gap: 8px; }
+.buyingChoices .tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+.buyingChoices .tools > small:last-child { min-width: 7em; text-align: right; }
+.page .buyingChoices button { font-size: 14px; padding: 9px 14px; }
+.page .buyingChoices button[aria-pressed="true"],
+.page .buyingChoices button[aria-pressed="true"]:hover:enabled {
+  color: var(--panel); background: var(--ink); border-color: var(--ink);
+}
 .nameCheck button { justify-self: start; }
 .closing > details > summary { padding-block: 20px; }
 .savedDraft .dna { padding: 16px 0; }

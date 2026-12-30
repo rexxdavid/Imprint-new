@@ -11,7 +11,7 @@ export function unfinished(value:string) {
 export function publicPrice(value:string) {
   const text=cleanTerm(value);
   if (!text || uncertainValue(text) || restrictedUse(text) ||
-      /\b(?:private|confidential|not|later|decide|pending|unspecified|undetermined|none|unavailable|prefer|no price|cancelled|withdrawn|unpriced|tba)\b/i.test(text)) return "";
+      /\b(?:private|confidential|not|later|decide|pending|unspecified|unanswered|undetermined|none|unavailable|prefer|no price|cancelled|withdrawn|unpriced|tba)\b/i.test(text)) return "";
   // Keep the customer's display string intact. Numeric amounts in public
   // search use the currency the customer supplied, with no locale guessing.
   return text.replace(/^we charge\s+/i,"")

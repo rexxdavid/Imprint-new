@@ -131,7 +131,7 @@ export function suggestNamingField(field:FillField, source:NamingFillSource): st
     return take(audience[0] || fromProposal(proposals, ["audience"], max, false));
   }
   if (field === "channels") {
-    return take(channels[0] || fromProposal(proposals, ["channels"], max, false));
+    return take(channels[0] || "");
   }
   if (field === "character") {
     return take(character[0] || fromProposal(proposals, ["personality","feeling","values"], max, false));

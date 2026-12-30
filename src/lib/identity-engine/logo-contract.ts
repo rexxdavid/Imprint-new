@@ -42,6 +42,8 @@ export type LogoProject = {
   sources:string[];
   styleEvidence?:LogoStyleEvidence;
   storyFacts?:import("../studio-live/story").StoryFacts;
+  // Private review only, outside the provider prompt and story.
+  buying?:import("./types").BuyingDecisions;
   symbolEvidence?:string[];
   designEvidence?:string[];
   // Kept masters are only attached by the private, non-generating review route.

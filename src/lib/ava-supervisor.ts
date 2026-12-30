@@ -4,7 +4,7 @@ import {restrictedUse} from "./ava-publication";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { materialEvidence, type AvaDisposition, type AvaMaterials } from "./ava-materials";
 import { openRouterProviderPolicy } from "./llm";
-import { namingLanguage, fixedName, namingDetailsOpen, groupQuestions, paired, invitedFields, withoutExample, withExample, exampleEcho, exampleClaim } from "./ava-examples";
+import { knownLanguage, languageSpan, namingLanguage, fixedName, namingDetailsOpen, groupQuestions, quickBuyingQuestion, paired, invitedFields, withoutExample, withExample, exampleEcho, exampleClaim } from "./ava-examples";
 import { FIELD_LABELS, QUESTIONS } from "./questions";
 
 // The caller owns consent, QA session isolation, idempotency and spend reservations.
@@ -222,7 +222,7 @@ const instructions = (compact: boolean) => [
   "Allowed statuses: confirmed for explicitly stated present facts or preferences, planned for intentions, partial for vague or incomplete evidence, assumption for hypotheses, unknown for an acknowledged unknown, declined for boundaries, research for a question needing external evidence. Use contradiction for statements at odds with earlier evidence on that field. Only corrected can settle a conflict when the founder explicitly clarifies a fact. Mark future goals separately as planned. A refusal must close its field.",
   "Aim for five minutes. Finish early only when the client asks or there are no useful questions left. Offer a chance to touch each applicable discovery area. One rich answer can cover many. Reassess importantBeforeAnswer after the latest updates. Give unexplored areas priority over improving earlier answers. Never end discovery on a percentage or because you have one proposal. Leave gaps visible. Respect unknowns, refusals and requests to move on.",
   "Ask one simple question inspired by what the founder shared. Use words a first-time business owner would use with a friend. Ask directly about a real choice. For competition ask what the customer would buy if this were unavailable. For customer needs ask what they find difficult. For prices ask whether it feels like an everyday purchase or a treat. Avoid idioms and abstract comparisons. Explore the business and its origins, customers, alternatives, what makes it different, buying experience, markets and growth, values, personality, desired feelings and naming needs. Never press for private history. Only explore naming preferences when a new name is in scope. The app adds a short conversational example after the question. Supply only the question itself. Never absorb a question or illustrative example into the client’s facts or proposals.",
-  "Keep vague evidence partial. Resolve a real contradiction with one neutral question. After an explicit retraction mark that SAME field corrected. Never carry retracted evidence into strategy. Absence of a sales outlet does not identify the buying route. Mark channels partial if only an exclusion is known. Accept a rough price tier without pressing for a number.",
+  "Keep vague evidence partial. Resolve a real contradiction with one neutral question. After an explicit retraction mark that SAME field corrected. Never carry retracted evidence into strategy. Absence of a sales outlet does not identify the buying route. Mark channels partial if only an exclusion is known. Accept a rough price tier without pressing for a number. For a combined buying question, quote the price and buying channel separately. If just one is given, update only that field.",
   "clarification: leave empty while new areas remain. When only an essential gap remains, offer a single concrete question about an earlier unclear offer, buyer, need or reason to choose. An imperfect answer is fine. Never rephrase in a loop or press after a refusal.",
   "Use launch for the starting or current market and reach for later expansion. Quote only the relevant place and its context. A future destination excluded from current service does not establish the starting market. Correct the withdrawn location, keep the future goal in reach and ask where the business operates now if that remains unclear. When an answer gives the current base and a later goal, cite each separately.",
   "questions: while discovery is still needed, " + (compact ? "supply just ONE short natural question, with at most one backup. Never list all open topics" : "supply THREE different independently usable alternatives") + " or as many open topics as remain. Only one will be spoken. First target the most urgent gap. Choose from still-missing importantBeforeAnswer fields, especially after corrections. A field you just marked confirmed, corrected, planned, unknown or declined cannot be asked again. Use each alternative's actual topic for its field key. Ask ONE short question, usually 6–12 words, at most 16 words, ending in ?. Connect it to a detail they shared. An occasional warm acknowledgment is fine when earned. Avoid repeated praise or filler. Sound interested, never formal. For example: What made you start with a serum? Who would you love to see using it? What would make them come back for more? Use the person’s own details, never import these examples. Avoid marketing terms and phrases like target market, differentiator, proposition, brand identity, product range or compromise on. A specific customer moment can reveal the buyer, need and difference together. Do not stack questions. Show you listened through the question itself. Leave unverified spellings of spoken brand and place names out of questions and proposals. Quote a shorter, exact description when the name is uncertain. Never silently repair a name. Clarify a real contradiction first. Otherwise put the most natural next question first, mixing new discovery with earlier gaps. One gentle follow-up at most per detail. Never introduce unsupported names, places or figures. Never pursue answered, declined or unknown areas. Avoid contact details, medical history, religion, finances and family history.",
@@ -396,7 +396,8 @@ export function spellingReview(m:AvaMemory) {
         /^ is (?:an? |our |my ).{0,45}\b(?:brand|business|company|store|label)\b/i.test(after) ? "brand" :
         /\b(?:expand to|expanding to|shipping to|deliver to|move to) $/i.test(before) ||
         market && (/\bin $/i.test(before) || /^ is (?:only )?a (?:possibility|future market)\b/i.test(after)) ? "place" : null;
-      if (kind==="place" && /^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|monday|tuesday|wednesday|thursday|friday|saturday|sunday|english|french|yoruba|igbo|hausa|naira|dollars?|summer|spring|winter|autumn|fall|christmas|ramadan|easter)$/i.test(heard)) continue;
+      if (kind==="place" && knownLanguage(heard)) continue;
+      if (kind==="place" && /^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|monday|tuesday|wednesday|thursday|friday|saturday|sunday|naira|dollars?|summer|spring|winter|autumn|fall|christmas|ramadan|easter)$/i.test(heard)) continue;
       if (!kind || picks.some(p=>p.heard.normalize("NFC").toLowerCase()===key)) continue;
       const fields=kind==="place"?["launch","reach"]:["brand","naming"];
       if (m.coverage.some(r=>fields.includes(r.field) && (r.status==="declined" ||
@@ -556,6 +557,14 @@ function excludesLaunch(item: Update, answer: string) {
 
 function mergeEvidence(memory: AvaMemory, turn: AvaTurn, updates: Update[], review: ReturnType<typeof voiceReview>): AvaCoverage[] {
   const incoming = new Map(updates.map(item => [item.field, item]));
+  // A duplicated excerpt cannot independently establish both buying facts.
+  const price=incoming.get("price"), channels=incoming.get("channels");
+  if (price && channels && price.quote.trim()===channels.quote.trim()) {
+    for (const item of [price,channels]) {
+      if (["confirmed","corrected","planned"].includes(item.status))
+        incoming.set(item.field,{...item,status:"partial"});
+    }
+  }
   const skip = navigation(turn.answer)?.cue === "skip";
   // The spoken boundary itself wins even if the semantic model missed it.
   if (!review.replying && !skip && refusal.test(turn.answer) && !updates.some(item => item.status === "declined")) {
@@ -858,11 +867,16 @@ const order = ["brand","offer","audience","need","difference","launch","price","
 // Follow the founder's naming intent. A country of operation alone never
 // establishes a cultural brief. Ask about the name, never about ancestry.
 const namingSteps = {
-  namePlace:"Which country or place should the name draw inspiration from?",
-  nameCommunity:"Which community, language or tradition there would you like the name to reflect?",
+  namePlace:"Which language, tradition, country or place should inspire the name?",
+  nameCommunity:"Which community, language or tradition would you like the name to reflect?",
   nameMeaning:"What meaning or feeling would you like the name to carry?",
 };
-const namedStep = (turn:AvaTurn)=>Object.values(namingSteps).includes(withoutExample(turn.question));
+const olderSteps={
+  namePlace:"Which country or place should the name draw inspiration from?",
+  nameCommunity:"Which community, language or tradition there would you like the name to reflect?",
+  nameMeaning:namingSteps.nameMeaning,
+};
+const namedStep = (turn:AvaTurn)=>[...Object.values(namingSteps),...Object.values(olderSteps)].includes(withoutExample(turn.question));
 function namingContext(coverage:AvaCoverage[], turns:AvaTurn[], scratch=false) {
   if (!namingDetailsOpen(coverage,scratch)) return;
   const last=turns.at(-1);
@@ -876,7 +890,7 @@ function namingContext(coverage:AvaCoverage[], turns:AvaTurn[], scratch=false) {
      /\b(?:nam(?:e|ing)|call (?:it|the brand))\b/i.test(t.answer)) &&
     !exampleEcho(t.question,t.answer));
   const step=(key:keyof typeof namingSteps)=>({field:"roots",question:withExample(key,namingSteps[key])});
-  const asked=(key:keyof typeof namingSteps)=>turns.some(t=>withoutExample(t.question)===namingSteps[key]);
+  const asked=(key:keyof typeof namingSteps)=>turns.some(t=>[namingSteps[key],olderSteps[key]].includes(withoutExample(t.question)));
   // Compare only naming clauses. Other clauses may locate the market,
   // customers or suppliers without saying anything about a naming preference.
   const namingWords=(t:AvaTurn)=>t.answer.normalize("NFD").replace(/\p{M}/gu,"")
@@ -885,20 +899,20 @@ function namingContext(coverage:AvaCoverage[], turns:AvaTurn[], scratch=false) {
       /\b(?:cultur\w*|heritage|name|language)\b/i.test(s))
     .join(" ");
   const narrative=related.map(namingWords).join("\n");
-  const culture=related.some(t=>{
-    const phrase=namingWords(t);
-    return /\b(?:cultur\w*|heritage|traditional|indigenous|native language|roots|ancestr\w*|trib\w*|local language|my language|yoruba|igbo|hausa|nigerian (?:word|name|culture)|inspired by nigeria|from nigeria for the name)\b/i.test(phrase) ||
-      (["roots","style"].includes(t.focus) && /\bnigerian?\b/i.test(phrase));
-  });
+  // A stated language or tradition can stand on its own. A sales
+  // territory, personal background or customer language cannot choose it.
+  const chosen=related.some(t=>t.answer.split(/[.!?;。！？]/u).some(part=>!!languageSpan(part)) ||
+    /\b(?:in (?:the )?[\p{L}\p{M}’'-]+ language|[\p{L}\p{M}’'-]+ (?:tradition|community|heritage|dialect|culture))\b/iu.test(namingWords(t)));
+  const culture=chosen || /\b(?:cultur\w*|heritage|traditional|indigenous|native language|roots|ancestr\w*|trib\w*|local language|my language|name (?:from|inspired by)|inspiration from)\b/i.test(narrative);
   const blocked=coverage.some(r=>r.field==="roots" && ["declined","unknown","research"].includes(r.status)) ||
     turns.some(t=>(t.focus==="roots" || t.focus==="style") &&
       (refusal.test(t.answer) || unknownAnswer.test(t.answer.trim()) || ["skip","move","confused"].includes(navigation(t.answer)?.cue ?? ""))) ||
-    /\b(?:no|not|without|don['’]?t want|avoid|nothing|isn['’]?t)\b[^\n.!?]{0,38}\b(?:cultur\w*|roots|tradition\w*|regional|language|heritage|trib\w*)\b/i.test(narrative) ||
+    /\b(?:no|not|without|don['’]?t want|avoid|nothing|isn['’]?t)\b[^\n.!?]{0,38}\b(?:cultur\w*|roots|tradition\w*|region(?:al)?|language|heritage|trib\w*)\b/i.test(narrative) ||
     related.some(t=>namedStep(t) && (navigation(t.answer) || acknowledgement.test(t.answer.trim()) ||
       /\b(?:broad|general|no preference|anywhere|no particular|doesn['’]?t matter|any culture|none)\b/i.test(t.answer)));
   if (culture && !blocked && related.includes(last) && namingWords(last).trim() && !unknownAnswer.test(last.answer.trim())) {
-    const place=asked("namePlace") || /\b(?:nigerian?|ghana(?:ian)?|kenya[n]?|south africa[n]?|senegal(?:ese)?|india[n]?|japan(?:ese)?|mexic(?:o|an)|brazil(?:ian)?|ital(?:y|ian)|france|french|[a-z]+ (?:state|country))\b/i.test(narrative);
-    const community=asked("nameCommunity") || /\b(?:yoruba|igbo|hausa|fulani|efik|ibibio|ijaw|tiv|edo|akan|twi|swahili|zulu|xhosa|wolof|[a-z]+ (?:tribe|dialect|people))\b/i.test(narrative);
+    const place=asked("namePlace") || /\b(?:name from|inspired by|inspiration from|state|country|region)\b/i.test(narrative);
+    const community=asked("nameCommunity") || chosen;
     const meaning=asked("nameMeaning") || /\b(?:mean(?:s|ing)? |signif(?:y|ies) |stand for |represent |symboli[sz]e |express |translate[s]? to )/i.test(narrative);
     if (!place && !community) return step("namePlace");
     if (!community) return step("nameCommunity");
@@ -999,6 +1013,7 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
   const priority=(r:AvaCoverage)=>{
     // A timed wrap can leave both purchasing decisions unanswered. Give
     // each a written slot before asking for optional brand details.
+    if (["price","channels"].includes(r.field) && r.status==="missing") return -1;
     if (memory.pacing && core.includes(r.field) && r.status==="missing") return 0;
     const unclear=["partial","assumption","contradiction"].includes(r.status) || (confused && last.focus===r.field);
     if (unclear && core.includes(r.field)) return 0;
@@ -1019,7 +1034,7 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
   }
   for (const row of [...coverage].sort((a,b)=>priority(a)-priority(b) || topics.indexOf(a.field)-topics.indexOf(b.field))) {
     const {field,area,status}=row;
-    const buyingPair=memory.pacing && (field==="price"||field==="channels") &&
+    const buyingPair=(field==="price"||field==="channels") &&
       selected.some(s=>s.field===(field==="price"?"channels":"price"));
     if ((areas.has(area) && !buyingPair) || !topics.includes(field) || declined(field) || (field==="naming" && memory.startingFromScratch)) continue;
     if (!["missing","partial","assumption","contradiction"].includes(status) &&
@@ -1040,16 +1055,47 @@ export function topUpQuestions(memory:AvaMemory): Candidate[] {
     areas.add(area);
     if (selected.length===7) break;
   }
-  return selected;
+  // Keep the optional cultural follow-up, with any purchasing gaps first.
+  const buying=(field:string)=>Number(field==="price" || field==="channels");
+  return selected.sort((a,b)=>buying(b.field)-buying(a.field));
+}
+
+// Forecast the last two exchanges. A long first answer can consume the
+// final 90-second window before the next opportunity to choose a question.
+const launchOnly="Where will you sell first?";
+function priorityQuestion(m:AvaMemory,seconds:number,observed:number):AvaMemory {
+  const last=m.turns.at(-1)!;
+  if (seconds<=0 || seconds>Math.min(240,Math.max(90,observed*2+40)) ||
+      navigation(last.answer) || last.reviewRequired || m.voiceChecks?.some(c=>c.status==="pending") ||
+      m.coverage.some(r=>r.status==="contradiction") || !hasMeaningfulAnswer(m)) return m;
+  const invited=invitedFields(m.turns,m.voiceChecks);
+  const missing=(field:string)=>!invited.has(field) && m.coverage.some(r=>r.field===field && r.status==="missing");
+  const ask=(focus:string,body:string)=>({...m,focus,question:withExample(focus,body)});
+  // Establish what is sold and for whom before asking how it is bought.
+  // Do not replace a clarification, a rephrase or a deliberately skipped topic.
+  const basics=["brand","offer","audience","need","difference"];
+  if (basics.some(missing) || m.coverage.some(r=>r.field===m.focus && ["partial","assumption"].includes(r.status))) return m;
+  const price=missing("price"),channels=missing("channels");
+  if (price || channels) {
+    if (price && channels) return ask("price",quickBuyingQuestion);
+    return price?ask("price",extraPrompts.price):ask("channels",extraPrompts.channels);
+  }
+  if (missing("launch") && m.focus==="launch") return ask("launch",launchOnly);
+  if (!core.includes(m.focus) && m.focus!=="roots" && !identity.includes(m.focus) &&
+      identity.every(missing) && !missing("launch")) return ask("values",extraPrompts.values);
+  return m;
 }
 
 // Run immediately after an accepted turn and before dispatching the next
 // question. The API supplies time left on the original seven-minute clock.
 // A return to a saved session must never start a second clock.
 export function paceInterview(next:AvaMemory,remainingMs:number):AvaMemory {
-  if(next.done || !next.turns.length || !Number.isFinite(remainingMs) || remainingMs>120_000)return next;
+  if(next.done || !next.turns.length || !Number.isFinite(remainingMs) || remainingMs>240_000)return next;
   const last=next.turns.at(-1)!;
   const seconds=Math.max(0,remainingMs/1000);
+  const observed=(420-seconds)/next.turns.length;
+  next=priorityQuestion(next,seconds,observed);
+  if(remainingMs>120_000)return next;
   // Compare actual time per exchange with recent answer length in the
   // current mode. Do not treat a quick yes or a mode change as a new pace.
   const words=(s:string)=>(s.match(/[\p{L}\p{N}]+(?:[’'.,-][\p{L}\p{N}]+)*/gu)??[]).length;
@@ -1058,8 +1104,12 @@ export function paceInterview(next:AvaMemory,remainingMs:number):AvaMemory {
   const voice=last.mode==="voice";
   const reading=words(next.question)*60/(voice?150:200);
   const responding=voice?Math.min(25,2+answerWords*60/130):answerWords*60/35;
-  const observed=(420-seconds)/next.turns.length;
-  const estimate=Math.ceil(Math.min(100,Math.max(12,observed,reading+responding+2)));
+  // Asking for one place no longer invites a long expansion plan.
+  const shortPlace=next.focus==="launch" && withoutExample(next.question)===launchOnly;
+  const shortPair=next.focus==="price" && withoutExample(next.question)===quickBuyingQuestion;
+  // A tier and an outlet are a shorter reply than a brand story. Leave
+  // at least ten seconds for processing and use review if they cannot fit.
+  const estimate=Math.ceil(Math.min(shortPlace?36:shortPair?75:100,Math.max(12,observed,reading+responding+2)));
   const character=["personality","feeling","values"];
   const firstCharacter=character.includes(next.focus) && !next.coverage.some(row=>
     character.includes(row.field) && ["confirmed","corrected","planned"].includes(row.status) && row.evidence.length);

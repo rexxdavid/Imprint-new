@@ -48,6 +48,11 @@ export interface StudioHandoffV1 {
     literal_traps: string[];
   };
   logo_variants: StudioHandoffLogoVariant[];
+  // Absent on older v1 snapshots. New manifests always state whether an
+  // independently approved favicon-size master was available.
+  small_icon_16px?:
+    | { status: "unavailable"; reason: "no_approved_icon" }
+    | { status: "pass" | "warning"; asset_id: string; version: number; sha256: string; raster_sha256: string };
   typography: {
     families: string[];
     roles: { role: string; family: string; licence: string; availability: string; commercial_clearance_required: boolean }[];
@@ -189,8 +194,21 @@ function variant(input: {
     sha256: sha256Svg(input.svg),
     status: input.status,
     svg_validation: validateProductionSvg(input.svg),
-    render_proofs: compactProofSummary(evaluateRenderProofs(input.svg,input.paper)),
+    render_proofs: compactProofSummary(evaluateRenderProofs(input.svg,input.paper,
+      input.kind === "icon_mark" ? "strict" : "wordmark")),
   };
+}
+
+// Never synthesize a small mark from an initial, the full logo or a draft.
+// Read the actual 16px result, since a 32px warning can be independent.
+function smallIconProof(variants: StudioHandoffLogoVariant[]): NonNullable<StudioHandoffV1["small_icon_16px"]> {
+  const icon = variants.find(v => v.kind === "icon_mark");
+  if (!icon) return { status: "unavailable", reason: "no_approved_icon" };
+  const proof = icon.render_proofs.proofs.find(p => p.kind === "px16");
+  if (!proof?.raster_sha256 || (proof.verdict !== "pass" && proof.verdict !== "warning"))
+    throw new Error("independent_icon_required");
+  return { status: proof.verdict, asset_id: icon.asset_id, version: icon.version,
+    sha256: icon.sha256, raster_sha256: proof.raster_sha256 };
 }
 
 export function buildStudioHandoffV1(state: IdentityState, at = new Date().toISOString()): StudioHandoffV1 {
@@ -214,8 +232,8 @@ export function buildStudioHandoffV1(state: IdentityState, at = new Date().toISO
     const black = deriveMonochromeVariant(svg, "black_on_white");
     const white = deriveMonochromeVariant(svg, "white_on_black");
     variants.push(variant({ paper:state.registration?.paper, kind: "full_colour", asset_id: "logo-primary", version, status, svg }));
-    variants.push(variant({ kind: "mono_black", asset_id: "logo-mono-black", version, status, svg: black.svg }));
-    variants.push(variant({ kind: "mono_white", asset_id: "logo-mono-white", version, status, svg: white.svg }));
+    variants.push(variant({ paper: black.background, kind: "mono_black", asset_id: "logo-mono-black", version, status, svg: black.svg }));
+    variants.push(variant({ paper: white.background, kind: "mono_white", asset_id: "logo-mono-white", version, status, svg: white.svg }));
     // A primary reconstruction or a local study can never supply a standalone master.
     if(state.approved_icon)variants.push(variant({...state.approved_icon,paper:state.registration?.paper,kind:"icon_mark",status:"approved"}));
   } else if (rasterKeep) {
@@ -266,6 +284,7 @@ export function buildStudioHandoffV1(state: IdentityState, at = new Date().toISO
       literal_traps: profile.d10_literal_traps_to_avoid.value.map((item) => item.trap),
     },
     logo_variants: variants,
+    small_icon_16px: smallIconProof(variants),
     typography: {
       families: [...new Set(typography.roles.map((role) => role.face.family))],
       roles: typography.roles.map((role) => ({
@@ -334,6 +353,15 @@ export function validateStudioHandoffV1(manifest: StudioHandoffV1): { ok: boolea
     icon.svg_validation?.status !== "pass" || manifest.logo_variants.some(v =>
       v.kind !== "icon_mark" && (v.asset_id === icon.asset_id || v.sha256 === icon.sha256)))) {
     errors.push("independent_icon_required");
+  }
+  if (manifest.small_icon_16px !== undefined) {
+    try {
+      const expected = smallIconProof(manifest.logo_variants);
+      if (digestOf(expected) !== digestOf(manifest.small_icon_16px) ||
+          icons.some(icon => icon.asset_id !== "logo-icon" || icon.svg_validation.sha256 !== icon.sha256 ||
+            icon.render_proofs.status === "fail" || icon.render_proofs.proofs.filter(p => p.kind === "px16").length !== 1))
+        errors.push("small_icon_proof_mismatch");
+    } catch { errors.push("small_icon_proof_mismatch"); }
   }
   if (!manifest.audit.gates.some((gate) => gate.gate === 4 && gate.technical === "pass")) errors.push("gate4_audit");
   return { ok: errors.length === 0, errors };

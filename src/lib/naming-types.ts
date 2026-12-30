@@ -15,6 +15,7 @@ export type NamingChoice = {mode:NamingMode; index:number};
 export type NamingCost={at:number;modelUSD:number;searchUSD:number;unverified:number;queries:number;models:number;status:string};
 export type NamingFillProposal = { title:string; proposal:string; fields:string[]; quotes:string[] };
 export type NamingView = {
+  unanswered?:("price"|"channels")[];
   direction?:string;
   spellingOptions?:{value:string;index:number}[];
   costs?:NamingCost[];

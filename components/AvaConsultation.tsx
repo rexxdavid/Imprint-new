@@ -221,6 +221,41 @@ function Transcript({ session, expanded }: { session: Session; expanded: boolean
   );
 }
 
+// A quick pick edits the same unsaved text as the keyboard. The server
+// decides which prompts are eligible. No pick is inferred or sent on tap.
+const priceOptions=["Budget","Mid-range","Premium"];
+const channelOptions=["Instagram","WhatsApp","Website","Market stall","Retail"];
+function BuyingChoices({field,id,value,change,waiting}:{
+  field:"price"|"channels"; id:string; value:string; change:(text:string)=>void; waiting:boolean;
+}) {
+  const price=field==="price";
+  const choices=price?priceOptions:channelOptions;
+  const parts=price?[value]:value.split(",");
+  const includes=(item:string)=>parts.some(part=>part.trim().toLowerCase()===item.toLowerCase());
+  const customPrice=price && !!value.trim() && !choices.some(includes);
+  const nextValue=(item:string)=>{
+    if(price)return includes(item)?"":item;
+    if(includes(item))return parts.filter(p=>p.trim().toLowerCase()!==item.toLowerCase()).join(",").trim();
+    const text=value.trimEnd();
+    return text?text+(text.endsWith(",")?" ":", ")+item:item;
+  };
+  const full=!price && choices.some(item=>!includes(item) && nextValue(item).length>480);
+  return <div className={styles.buyingChoices}>
+    <div className={styles.tools}>
+      <small id={id+"-hint"}>{customPrice?"Clear your answer to use a price range.":full?"Shorten your answer to add more options.":
+        price?"Choose one or type your own.":"Choose as many as you like or type your own."}</small>
+      <small aria-live="polite">{value.trim()?"Unsaved":"Not answered"}</small>
+    </div>
+    <div role="group" aria-labelledby={id+"-question"} aria-describedby={id+"-hint"}>
+      {choices.map(item=>{
+        const next=nextValue(item);
+        return <button type="button" key={item} aria-pressed={includes(item)} aria-controls={id}
+          disabled={waiting||customPrice||next.length>480} onClick={()=>change(next)}>{item}</button>;
+      })}
+    </div>
+  </div>;
+}
+
 function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
   session: Session; draft: ExtraDraft; change: (value:ExtraDraft)=>void;
   save: (answers:ExtraAnswer[])=>void; waiting: boolean; saving: boolean;
@@ -231,6 +266,10 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
     if (saved && draft.status==="submitted") heading.current?.focus();
   },[saved,draft.status]);
   if (!session.memory.done) return null;
+  const unanswered=session.memory.coverage.filter(row=>
+    (row.field==="price" || row.field==="channels") && row.status==="missing" &&
+    !session.memory.topUp?.some(note=>note.field===row.field));
+  const omitted=unanswered.length>0 && <small>Not answered · {unanswered.map(row=>FIELD_LABELS[row.field]).join(" · ")}</small>;
   // A different tab may have saved first. Keep unsent differences available
   // to copy, outside the canonical transcript, even after a failed restore.
   const unsent=Object.entries(draft.values).filter(([field,value])=>value.trim() &&
@@ -239,6 +278,7 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
     <section className={styles.nameCheck} data-testid="ava-topup-saved" role="status">
       <h2 tabIndex={-1} ref={heading}>{unsent.length ? "Other answers were already saved" : "Additional answers saved"}</h2>
       <p>Your strategist can review these notes alongside the original interview. They’re included in your transcript.</p>
+      {omitted}
       {unsent.length>0 && <div>
         <h3>Unsaved edits</h3>
         <p>Copy these before leaving. They aren’t in your transcript.</p>
@@ -251,6 +291,7 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
   if (draft.status==="skipped") return (
     <section className={styles.nameCheck}>
       <p>Your interview is saved as it is.</p>
+      {omitted}
       <button type="button" data-testid="ava-reopen-topup" onClick={()=>change({...draft,status:"editing"})}>Add details</button>
     </section>
   );
@@ -276,14 +317,18 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
         {questions.map(({field,question},i)=>{
           const example=sampleText(question);
           const id="ava-topup-"+i;
-          return <div className={styles.contactFields} key={field}>
+          const value=draft.values[field] ?? "";
+          const update=(text:string)=>change({values:{...draft.values,[field]:text},status:"editing"});
+          const buying=field==="price" || field==="channels";
+          return <div className={styles.extraField} key={field}>
             <label htmlFor={id}>
-              <span>{i+1}. {withoutExample(question)}</span>
+              <span id={id+"-question"}>{i+1}. {withoutExample(question)}</span>
               {example && <small>For example, “{example}”</small>}
-              <textarea id={id} data-testid="ava-topup-answer" data-field={field} rows={2} maxLength={480}
-                autoComplete="off" disabled={waiting} value={draft.values[field] ?? ""} placeholder="Your answer"
-                onChange={event=>change({values:{...draft.values,[field]:event.target.value},status:"editing"})} />
             </label>
+            {buying && <BuyingChoices field={field} id={id} value={value} change={update} waiting={waiting}/>}
+            <textarea id={id} data-testid="ava-topup-answer" data-field={field} rows={buying?1:2} maxLength={480}
+              autoComplete="off" disabled={waiting} value={value} placeholder="Your answer"
+              onChange={event=>update(event.target.value)} />
           </div>;
         })}
       </div>
@@ -484,7 +529,7 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
       <section className={styles.nextPhase} aria-labelledby="ava-next-title">
         {entry==="requested" ? <>
           <h2 id="ava-next-title">Find a name that feels like you.</h2>
-          <p>Choose a language or leave it open. You’ll check your Brand DNA and approve the search before IMPRINT explores names in groups of five.</p>
+          <p>Choose a language or cultural tradition, or leave it open. You’ll check your Brand DNA and approve the search before IMPRINT explores names in groups of five.</p>
           <button type="button" className={styles.primary} data-testid="ava-open-naming" disabled={waiting||savingExtra}
             onClick={onOpenNaming}>Continue to naming →</button>
         </> : <>

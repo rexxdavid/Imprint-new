@@ -282,3 +282,12 @@ test("Additional language review cannot exceed five slots or change an old pendi
   assert.equal(fresh.length,5);
   assert.equal(fresh[0].kind,"language");
 });
+
+test("explicit voice naming choices preserve native scripts and multi-word names",()=>{
+  for(const value of ["Māori","Te Reo Māori","日本語","Gàidhlig","العربية","Diné Bizaad","हिन्दी","한국어","Quechua"]){
+    const memory=spokenNaming("I want a name in "+value+".");
+    assert.deepEqual(spellingReview(memory)[0],{kind:"language",turn:1,heard:value});
+  }
+  for(const answer of ["Our customers speak Welsh.","I work in Japan.","We sell in India.","No cultural preference."])
+    assert.ok(!spellingReview(spokenNaming(answer)).some(r=>r.kind==="language"));
+});

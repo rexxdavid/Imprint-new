@@ -11,6 +11,7 @@ import { sql, transaction } from "../db";
 import { sha256 } from "../http";
 import { confirmedExistingName, namingInputs, type NamingState } from "../naming-state";
 import { digestOf } from "./digest";
+import { buyingDecisions } from "./context";
 import { FONT_CATALOGUE } from "./font-catalogue";
 import type { LogoProject, LogoStyleEvidence } from "./logo-contract";
 import { ensure, initialBrief, LogoError } from "./logo-engine";
@@ -29,6 +30,7 @@ type Records = {
   naming:Pick<NamingState,"rounds"|"finalist"|"pending"|"keptName">|null;
   identity:IdentityState;
   logoApproved:boolean;
+  review?:boolean;
   direction?:string;
 };
 
@@ -292,6 +294,7 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     add("Creative boundaries",source.avoid);
   }
   return {sessionId,sourceRevision,nameSource,brief,publicTopic,sources,storyFacts,...(keptMaster?{keptMaster}:{}),
+    ...(records.review?{buying:buyingDecisions(inputs,round?.evidence)}:{}),
     ...(client && forSymbol?{symbolEvidence}:{}),
     ...(scope?{scope}:{}),...(client?{styleEvidence:styles}:{})};
 }
@@ -378,7 +381,7 @@ async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbo
       const keep=review&&interview.memory.materials?.uploads.some(f=>f.kind==="logo"&&f.disposition==="keep");
       ensure(!required||keep,unavailable,"no_kept_file",404);
       const master=keep?(await keptFile(owner.id,interview)).master:undefined;
-      return projectLogoBrief(owner.id,{owner,interview,identity,...result,direction:selection?.choice},client||review,forSymbol,master);
+      return projectLogoBrief(owner.id,{owner,interview,identity,...result,review:review&&!client,direction:selection?.choice},client||review,forSymbol,master);
     });
   } catch (error) {
     if (error instanceof LogoError) throw error;

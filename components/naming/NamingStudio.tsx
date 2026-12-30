@@ -504,6 +504,14 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
     const source=fillSource(next);
     const nextScope={...scope};
     if(next.some(i=>view.fields[i]==="price")) nextScope.priceUnset=false;
+    // Only a deliberate selection may copy an optional note into a public
+    // search term. Never overwrite a customer's own edit.
+    const priceNote=(i:number)=>view.fields[i]==="price" && view.evidence[i].includes(" · Note · ");
+    if (!nextScope.price && next.some(i=>!include.includes(i) && priceNote(i))) {
+      nextScope.price=suggestNamingField("price",source) || "";
+    }
+    if (include.some(i=>!next.includes(i) && priceNote(i)) &&
+        nextScope.price===suggestNamingField("price",fillSource(include))) nextScope.price="";
     // A deselected source cannot leave its suggested search term behind.
     for(const [key] of terms) {
       if(nextScope[key]===view.suggested[key] && nextScope[key] &&
@@ -559,7 +567,7 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
     ?"facts":!validLang?"preferences":!validAvoid||!safeNotes?"words":null;
   const overview:Record<Sheet,string>={
     facts:[scope.subcategory,scope.market].filter(Boolean).join(" · ")||"Review your answers",
-    preferences:[cultural?lang||"Choose a language":"Open to ideas", ...prefs.styles].join(" · "),
+    preferences:[cultural?lang||"Choose a language or tradition":"Open to ideas", ...prefs.styles].join(" · "),
     words:privateNote?"Private note":scope.avoid||prefs.notes||"Optional",
     review:"",
   };
@@ -621,6 +629,8 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
             <span><strong>{label}{kind&&kind!=="Direct"?" · "+kind:""}</strong>{answer.join(" · ")}{privacy.answers.includes(i)&&<strong> · Deselect to keep private</strong>}</span>
           </label>;
         })}
+        {!more && view.unanswered?.map(key=>!clean(scope[key]) && !(key==="price" && unset) &&
+          <p key={key}>{key==="price"?"Price position":"Where customers buy"} · Not answered</p>)}
         {!hasBusiness&&<p role="status">{view.evidence.some(business)?"Choose a Business or Offer detail to start.":"Add what your business offers to the closing form before starting naming."}</p>}
       </section>
       <div className={s.fields}>
@@ -651,10 +661,10 @@ function Start({mode,view,send,busy,intent,switchMode}:{mode:NamingMode;view:Nam
         {modes.map(m=><button type="button" key={m} data-testid={"naming-mode-"+m} disabled={busy}
           aria-pressed={mode===m} onClick={()=>{if(m!==mode){clear();if(m==="open")setPrefs({...prefs,styles:prefs.styles.filter(style=>style!=="Cultural")});switchMode(m)}}}>{words(m,"")}</button>)}
       </nav>}
-      {switchMode&&<p className={s.modeHint}>{cultural?"Start with a language or cultural tradition that matters to you.":"Explore original names across different styles and influences."}</p>}
+      {switchMode&&<p className={s.modeHint}>{cultural?"Choose a language or tradition from anywhere in the world, even if you sell somewhere else.":"Explore original names across different styles and influences."}</p>}
       {cultural&&<div className={s.language}>
-        <label className={s.field}>Naming language
-          <input type="text" required maxLength={48} data-testid="naming-language" value={language} placeholder="e.g. Yorùbá"
+        <label className={s.field}>Language or cultural tradition
+          <input type="text" required maxLength={48} data-testid="naming-language" value={language} placeholder="e.g. Māori, Japanese, Yorùbá" dir="auto"
             disabled={busy} readOnly={more} onChange={e=>{setLanguage(e.target.value);clear()}}/>
         </label>
         <label className={s.tick}><input type="checkbox" data-testid="naming-marks" disabled={busy||more} checked={scope.marksRequired}

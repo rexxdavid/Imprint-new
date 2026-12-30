@@ -2,7 +2,8 @@ import {currentExcerpt} from "../ava-current";
 import {restrictedUse} from "../ava-publication";
 import {privateAvaText} from "../ava-privacy";
 import type { AvaMemory } from "../ava-supervisor";
-import type { NamingState } from "../naming-state";
+import { namingInputs, type NamingState } from "../naming-state";
+import { usableBuyingDetail } from "../ava-refinement";
 import { namingEntry } from "../naming-access";
 import { digestOf, versionRef } from "./digest";
 import { normalizeIntakeLocks } from "./assets";
@@ -10,6 +11,7 @@ import { buildNameIntelligenceProfile } from "./name-intelligence";
 import { buildVisualLanguageProfile } from "./visual-language";
 import {
   CONTEXT_VERSION,
+  type BuyingDecisions,
   type DnaSnapshot,
   type IntakeAssetInput,
   type InterpretedNameFields,
@@ -31,7 +33,7 @@ function publishable(value?:string) {
 // innocent. Recheck the source turn and never fall back to a superseded claim.
 export function coverageQuote(memory: AvaMemory | undefined, field: string): string {
   const row = memory?.coverage.find(item=>item.field===field);
-  if (!row || !["confirmed","corrected","planned","founder_note"].includes(row.status)) return "";
+  if (!memory || !row || !["confirmed","corrected","planned","founder_note"].includes(row.status)) return "";
   const corrected=row.status==="corrected";
   const evidence=corrected?row.evidence.reduce<typeof row.evidence>((latest,item)=>
     !latest.length || item.turn>=latest[0].turn ? [item] : latest,[]):row.evidence;
@@ -40,7 +42,7 @@ export function coverageQuote(memory: AvaMemory | undefined, field: string): str
     if(source && (source.reviewRequired || !publishable(source.answer)))return [];
     if(!source && memory?.turns?.length && row.status!=="founder_note")return [];
     const excerpt=currentExcerpt(field,publishable(item.quote),corrected);
-    if(!excerpt || !publishable(excerpt))return [];
+    if(!excerpt || !publishable(excerpt) || !usableBuyingDetail(field,excerpt,memory,item.turn))return [];
     return [excerpt];
   });
   return publishable(quotes.join(" ").trim());
@@ -118,11 +120,28 @@ export function intakeFromMemory(memory?: AvaMemory, extra: IntakeAssetInput[] =
   return [...fromMaterials, ...extra];
 }
 
+// Reuse Naming’s vetted excerpts and exact selection, not public search
+// terms, a provider proposal, or an answer the owner deselected.
+export function buyingDecisions(inputs:ReturnType<typeof namingInputs>, selected?:readonly string[]):BuyingDecisions {
+  const result:BuyingDecisions={};
+  for(const field of ["price","channels"] as const) {
+    const i=inputs.fields.indexOf(field);
+    if(i<0 || (selected && !selected.includes(inputs.evidence[i])))continue;
+    const [,kind,...parts]=inputs.evidence[i].split(" · ");
+    const value=publishable(parts.join(" · "));
+    const ref=inputs.refs[i];
+    if(!value || !ref || !["Note","Plan","Direct"].includes(kind))continue;
+    result[field]={value,provenance:"supplied",evidence:[kind==="Note"?"Founder note "+ref.note:kind+" · Answer "+ref.turn]};
+  }
+  return result;
+}
+
 export function buildSharedIdentityContext(input: {
   session_id: string;
   memory?: AvaMemory;
   naming?: NamingState | null;
   dna?: DnaSnapshot;
+  buying?: BuyingDecisions;
   supplied_name?: string;
   admin_entered?: boolean;
   intake?: IntakeAssetInput[];
@@ -162,7 +181,12 @@ export function buildSharedIdentityContext(input: {
   const visualDiscoveryRef = versionRef("visual-discovery", 1, { pending: true });
   const researchRef = versionRef("research", 1, { pending: true });
 
+  const selected=input.naming?.finalist ? input.naming.rounds[input.naming.finalist.mode]?.evidence??[] : undefined;
+  const buying=input.buying ?? (input.memory?.done ? buyingDecisions(namingInputs(input.memory),selected) : undefined);
   const missing: SharedIdentityContext["missing_information"] = [];
+  if(buying)for(const field of ["price","channels"] as const) {
+    if(!buying[field])missing.push({field,blocking:false,reason:"not_answered"});
+  }
   if (!resolved) missing.push({ field: "approved_name", blocking: true });
   if (!dna.audience) missing.push({ field: "audience", blocking: false });
   if (!dna.industry) missing.push({ field: "industry", blocking: false });
@@ -184,7 +208,8 @@ export function buildSharedIdentityContext(input: {
     emotional_objectives: tagged(dna.emotional_objectives ?? []),
     founder_story: dna.founder_story ? tagged(dna.founder_story) : undefined,
     industry: tagged(dna.industry ?? ""),
-    business_model: dna.business_model ? tagged(dna.business_model) : undefined,
+    business_model: dna.business_model && (!buying || buying.channels) ? tagged(dna.business_model) : undefined,
+    ...(buying?{buying}:{}),
     applications: dna.applications ?? [],
     previous_feedback: input.previous?.previous_feedback ?? [],
     approved_decisions: input.previous?.approved_decisions ?? [],

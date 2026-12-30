@@ -411,6 +411,10 @@ export interface StaleDecision {
   preserved_asset_ids: string[];
 }
 
+// Optional, private source-labelled inputs for review. Never convert
+// a note, a plan or an unanswered field into a verified selling claim.
+export type BuyingDecisions = Partial<Record<"price"|"channels", Tagged<string>>>;
+
 export interface SharedIdentityContext {
   schema: typeof CONTEXT_VERSION;
   context: VersionRef;
@@ -431,11 +435,12 @@ export interface SharedIdentityContext {
   narrative?: Tagged<string>;
   industry: Tagged<string>;
   business_model?: Tagged<string>;
+  buying?: BuyingDecisions;
   applications: string[];
   previous_feedback: { at: string; target: string; feedback: string; decision?: string }[];
   approved_decisions: { stage: string; decision: string; ref: VersionRef }[];
   selected_logo?: VersionRef;
-  missing_information: { field: string; blocking: boolean }[];
+  missing_information: { field: string; blocking: boolean; reason?: "not_answered" }[];
   calibration_refs: VersionRef[];
   upstream: { dna: VersionRef; approved_name: VersionRef; intake: VersionRef };
   stale_decisions: StaleDecision[];

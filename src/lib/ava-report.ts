@@ -173,7 +173,13 @@ export function reportText(report: AvaReport) {
   }
   lines.push("", "DISCOVERY EVIDENCE");
   for (const row of m.coverage) {
-    lines.push(fieldName(row.field)+"  ·  "+(reach.intakeNaming && row.field==="naming"?"New name requested at intake":reach.conditional.has(row.field)?"Only if naming is requested":row.status==="missing" && reach.invited.has(row.field)?"Asked, no recorded detail":readingLabel(row.status)));
+    const buying=m.done && (row.field==="price"||row.field==="channels") && row.status==="missing";
+    const reviewed=buying && refined?.sections.some(s=>s.sources.some(x=>x.field===row.field && x.kind==="Note"));
+    const status=buying?(reviewed?"Founder note for review":"Not answered"):
+      reach.intakeNaming && row.field==="naming"?"New name requested at intake":
+      reach.conditional.has(row.field)?"Only if naming is requested":
+      row.status==="missing" && reach.invited.has(row.field)?"Asked, no recorded detail":readingLabel(row.status);
+    lines.push(fieldName(row.field)+"  ·  "+status);
     if (row.status !== "declined") for (const e of row.evidence) {
       lines.push(supportedQuote(m,e.turn,e.quote)?"  #"+e.turn+"  “"+e.quote+"”":"  Source needs review");
     }
