@@ -68,7 +68,9 @@ export async function colourCanvas(record:CaseRecord,choice:Choice,ink:string,pa
     const scale=Math.min(1,maxSize/Math.max(width,height));
     canvas.width=Math.max(1,Math.round(width*scale));
     canvas.height=Math.max(1,Math.round(height*scale));
-    ctx.imageSmoothingQuality="high";
+    // Avoid resampling the approved alpha channel for a native-size copy.
+    ctx.imageSmoothingEnabled=scale!==1;
+    if(scale!==1)ctx.imageSmoothingQuality="high";
     ctx.drawImage(source,x,y,width,height,0,0,canvas.width,canvas.height);
     ctx.globalCompositeOperation="source-in";
     ctx.fillStyle=ink;

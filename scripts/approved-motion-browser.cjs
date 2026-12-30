@@ -1,5 +1,5 @@
-// Chrome component checks. All artwork is local, with hard-edged silhouettes
-// so an exact alpha comparison does not depend on a font or a rasteriser.
+// Local silhouettes include a translucent edge. Compare every opacity value
+// with the source artwork as well as with the recoloured proof.
 const assert=require("node:assert/strict");
 const {buildSync}=require("esbuild");
 
@@ -23,6 +23,9 @@ const fixtures=${JSON.stringify(cases)}.map(({name,width,height,ink,paper,extras
   canvas.width=width;canvas.height=height;
   const ctx=canvas.getContext("2d");
   bars.forEach(bar=>ctx.fillRect(...bar));
+  const edge=ctx.createImageData(1,1);
+  edge.data[3]=193;
+  ctx.putImageData(edge,0,0);
   const choice={index:0,version:0};
   const development={master:canvas.toDataURL(),fidelity:"pass",creative:"pass",verdict:"ready"};
   const palette={at:"p",typeAt:"t",logo:choice,roles:[paper,ink,...extras].map((hex,j)=>({hex,role:["canvas","ink","accent","support"][j]}))};
@@ -82,7 +85,8 @@ async function inspect(frame,fixture){
       for(let y=0;y<f.height;y++)for(let x=0;x<f.width;x++){
         const ink=f.bars.some(([a,b,w,h])=>x>=a&&x<a+w&&y>=b&&y<b+h);
         const a=4*(y*f.width+x)+3;
-        if(pixels[a]!==approved[a]||(pixels[a]>=128)!==ink)results.mismatches++;
+        const expected=x===0&&y===0?193:ink?255:0;
+        if(pixels[a]!==expected||approved[a]!==expected)results.mismatches++;
       }
     }
     return results;
@@ -160,6 +164,7 @@ async function exercise(browser,source,width,height,reducedMotion){
 }
 module.exports=async function(browser){
   const source=bundle();
+  await exercise(browser,source,1366,800,"no-preference");
   await Promise.all([exercise(browser,source,1366,768,"no-preference"),
     exercise(browser,source,390,844,"no-preference"),exercise(browser,source,320,640,"reduce")]);
 };

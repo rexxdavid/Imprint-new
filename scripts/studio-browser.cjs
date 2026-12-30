@@ -317,6 +317,7 @@ async function exercise(browser,width,height,reducedMotion){
 (async()=>{
   const browser=await chromium.launch({channel:"chrome",headless:true});
   try{
+    await exercise(browser,1366,800,"no-preference");
     await Promise.all([trials.audioTrial(chromium,origin),exercise(browser,1366,768,"no-preference"),exercise(browser,390,844,"no-preference"),
       exercise(browser,320,640,"reduce")]);
   }finally{await browser.close();}

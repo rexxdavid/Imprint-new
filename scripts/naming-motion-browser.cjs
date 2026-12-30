@@ -99,5 +99,5 @@ async function check(browser,width,height,reducedMotion){
     console.log("Naming illustration, changed finalist, ticket and words-only fallback verified",width,reducedMotion);
   }finally{await page.close();}
 }
-module.exports=async browser=>Promise.all([[1366,768,"no-preference"],[390,844,"no-preference"],[320,640,"reduce"]]
+module.exports=async browser=>Promise.all([[1366,800,"no-preference"],[1366,768,"no-preference"],[390,844,"no-preference"],[320,640,"reduce"]]
   .map(args=>check(browser,...args)));

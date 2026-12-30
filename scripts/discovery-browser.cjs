@@ -266,6 +266,7 @@ async function signedOutEntry(browser){
     await signedOutEntry(browser);
     await require("./naming-motion-browser.cjs")(browser);
     await require("./approved-motion-browser.cjs")(browser);
+    await exercise(browser,1366,800,"no-preference");
     await Promise.all([exercise(browser,1366,768,"no-preference"),exercise(browser,390,844,"no-preference"),exercise(browser,320,640,"reduce")]);}
   finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
