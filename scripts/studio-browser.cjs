@@ -23,10 +23,13 @@ const pictures = (prefix,titles) => titles.map((title,i)=>({
   id:prefix+i,image:prefix+i,title,copy:"One wooden train follows the toy box from home to home."
 }));
 const boards = pictures("board",["Play at home","One small journey","All aboard"]);
+boards[0].opening="Your turn to play.";
+boards[0].openingImage="opening";
+boards[1].opening="From one home to the next.";
 const applications = pictures("design",["Delivery box","Return label","Play card"]);
 // Distinct artwork makes a swapped moodboard, application or page detectable.
 const assets=new Map([["logo",svg]]);
-[...boards.map(b=>b.image),...applications.map(a=>a.image),"revision","page1","page2","page3"].forEach((key,i)=>{
+[...boards.map(b=>b.image),...applications.map(a=>a.image),"revision","page1","page2","page3","opening"].forEach((key,i)=>{
   assets.set(key,svg.replace(/<path[^>]*\/>/,'<rect x="'+(45+i*16)+'" y="70" width="295" height="240" fill="#EE6746"/>'));
 });
 assert.equal(new Set(assets.values()).size,assets.size);
@@ -34,7 +37,7 @@ const story = "One family packs the train away. Another opens the box for the fi
 const storyDraft = "Families borrow the wooden train for a week.";
 const note = "Make the return instructions larger.";
 const expected = [
-  {type:"start"},{type:"select",boardId:boards[1].id},
+  {type:"start",coreLead:"graphics"},{type:"select",boardId:boards[1].id},
   {type:"keep_note",applicationId:applications[1].id,image:applications[1].image,note},
   {type:"request_change",applicationId:applications[1].id,note},{type:"approve",inspected:true,story}
 ];
@@ -63,7 +66,10 @@ async function exercise(browser,width,height,reducedMotion){
   },identity.logo.svg);
   page.on("pageerror",e=>errors.push(e.message));
   const screen={name,identityRevision:1,version:"f".repeat(64),revision:1,
-    stage:"ready",boards:[],applications:[],colours,fonts,core:"The train connects the three homes."};
+    stage:"ready",boards:[],applications:[],colours,fonts,
+    coreOptions:[{id:"colour",title:"Colour",detail:"A tomato red box."},
+      {id:"graphics",title:"Illustration",detail:"A wooden train travels from home to home."}],
+    core:"The train connects the three homes."};
   function advance(stage,fields={}){
     Object.assign(screen,{stage,revision:screen.revision+1},fields);
   }
@@ -91,14 +97,14 @@ async function exercise(browser,width,height,reducedMotion){
     const get=req.method()==="GET",path=url.pathname;
     try{
       assert.equal(url.origin,origin,"Non-loopback request blocked");
-      if(get&&(path==="/logo"||path.startsWith("/_next/static/")))return route.continue();
+      if(get&&(path==="/logo"||path==="/fonts/News.ttf"||path==="/fonts/Instrument.ttf"||path.startsWith("/_next/static/")))return route.continue();
       if(get&&(path==="/favicon.ico"||path==="/icon.svg"))return route.fulfill({status:204});
       if(get&&path==="/api/identity/logo/client")return route.fulfill({status:409,json:{error:"existing_identity"}});
       if(get&&path==="/api/identity/workspace")return route.fulfill({json:{...identity,brand:{...identity.brand,approved_name:name}}});
       assert.equal(path,"/api/studio","Unexpected route");
       if(get&&url.searchParams.has("asset")){
         const key=url.searchParams.get("asset");
-        const permitted=[screen.logo,...screen.boards.map(b=>b.image),...screen.applications.map(a=>a.image),
+        const permitted=[screen.logo,screen.boards[0]?.openingImage,...screen.boards.map(b=>b.image),...screen.applications.map(a=>a.image),
           ...(screen.delivery?.pages??[])];
         assert.ok(permitted.includes(key),"Asset unavailable in "+screen.stage+": "+key);
         assert.ok(assets.has(key),"Missing fixture "+key);
@@ -115,7 +121,7 @@ async function exercise(browser,width,height,reducedMotion){
         assert.equal(screen.stage,["ready","boards","review","review","review"][posts.length]);
         posts.push(event);
         switch(event.type){
-          case "start":advance("research");break;
+          case "start":advance("research",{coreLead:event.coreLead});break;
           case "select":advance("planning",{selected:event.boardId});break;
           case "keep_note":advance("review",{notes:{[event.image]:event.note}});break;
           case "request_change":advance("changes",{notes:{}});break;
@@ -182,8 +188,15 @@ async function exercise(browser,width,height,reducedMotion){
     assert.deepEqual(posts,[]);
     await entry.click();
     if(reducedMotion==="no-preference")await page.getByTestId("transition-core-elements").waitFor();
+    await wait(".corePick");
+    await fit("Core element selection");
+    await click("Illustration",studio.locator("nav"));
+    assert.deepEqual(posts,[],"Looking at core choices must not start generation");
+    await click("Use illustration",studio.locator("footer"));
+    if(reducedMotion==="no-preference")await click("Skip",studio.locator("footer"));
     await wait(".coreIntro img");
-    assert.equal(await studio.locator(".coreIntro h1").innerText(),boardsHere[0].title);
+    assert.equal(await studio.locator(".coreIntro h1").innerText(),boardsHere[0].opening);
+    const detail=await studio.locator(".coreIntro img").getAttribute("src");
     await fit("Three boards ready");
     await click("Replay");
     for(let i=0;i<3;i++){
@@ -216,6 +229,7 @@ async function exercise(browser,width,height,reducedMotion){
     assert.equal(await studio.locator(".explain h1").innerText(),boards[1].title);
     await click("Core element");
     await wait(".element img");
+    assert.equal(await studio.locator(".element img").getAttribute("src"),detail,"The Core close-up must survive tab changes");
     await click("Close ×");
     assert.deepEqual(posts,expected.slice(0,1),"Previewing a board cannot select it");
     await click("Use this moodboard");
@@ -291,7 +305,7 @@ async function exercise(browser,width,height,reducedMotion){
     await click("Next");
     await click("Your story",studio.locator("footer"));
     await wait(".narrative p");
-    assert.equal(await studio.locator(".narrative h1").innerText(),boards[1].title);
+    assert.equal(await studio.locator(".narrative h1").innerText(),boards[1].opening);
     assert.deepEqual(await studio.locator(".narrative article p").allTextContents(),story.split("\n\n"));
     await click("Guide");
     await approvedImages(".guidePic img",1);

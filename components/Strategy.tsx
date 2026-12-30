@@ -144,7 +144,8 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
     if(!work||busy||error)return;
     const timer=window.setTimeout(()=>void load(),1800);
     return ()=>clearTimeout(timer);
-  },[work,busy,error,load]);
+  // A fast response may batch both busy updates. Re-arm on each fresh study snapshot.
+  },[view,work,busy,error,load]);
   useEffect(()=>{
     const el=dialog.current;
     if(show&&el){el.showModal();return ()=>el.close();}
