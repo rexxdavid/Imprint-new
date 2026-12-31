@@ -5,7 +5,9 @@ import {journeyTabs} from "../journey-tabs";
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {createPortal} from "react-dom";
 import {StudioCountdown,StudioOpening,StudioResearch,StudioUnveil,type StudioStage} from "../motion/StudioMotion";
-import {processing,type Screen,type Choice,type MobileSpread,type Picture} from "../../src/lib/studio-live/contract";
+import {processing,publicationReading,type Screen,type Choice,type MobileSpread,type Picture} from "../../src/lib/studio-live/contract";
+import {families} from "../../src/lib/studio-live/case-sequence";
+import "../identity/specimen-fonts";
 import {matchesEntry,type Entry,type ApprovedScreen} from "../../src/lib/studio-live/entry";
 import {privateStudioText} from "../../src/lib/studio-live/publication";
 import {storyIssue,storyLimit,storyText} from "../../src/lib/studio-live/story";
@@ -140,11 +142,41 @@ function LayoutSketch({s,item,logo,photo,index}:{s:Screen;item:Picture;logo?:str
 }
 
 type RenderArt=(key:string,alt:string,style?:string)=>ReactNode;
+function PublicationReading({spread,s,art,logo}:{spread:MobileSpread;s:Screen;art:RenderArt;logo?:string}){
+  if(spread.kind==="board")return null;
+  const display=s.fonts.find(f=>/^(display|heading|headline|title)$/i.test(f.role))??s.fonts[0];
+  const title="title" in spread?spread.title:undefined;
+  const copy=spread.kind==="story"&&title&&spread.copy.startsWith(title)?
+    spread.copy.slice(title.length).trim():"copy" in spread?spread.copy:undefined;
+  const photo=spread.image&&art(spread.image,title||copy||s.name);
+  const mark=logo&&<img className="readLogo" src={logo} alt={s.name}/>;
+  const heading=(text:string)=><h1 style={{fontFamily:family(display?.family)}}>{text}</h1>;
+  if(spread.kind==="logo")return <>{photo}<div className="markOnly">{mark}</div></>;
+  const cover=spread.kind==="cover";
+  return <>
+    {photo}
+    {(cover||title||copy)&&<div>
+      {cover&&mark}
+      {title&&(!cover||title!==s.name)&&heading(title)}
+      {copy&&<p>{copy}</p>}
+      {spread.kind==="core"&&spread.caption&&spread.caption!==copy&&<small>{spread.caption}</small>}
+    </div>}
+    {spread.kind==="colour"&&<section>{s.colours.slice(spread.start,spread.start+6).map(c=>
+      <div className="readSwatch" key={c.name} style={{background:c.hex,color:contrastingInk(c.hex)}}>
+        {heading(c.name)}<p>{c.hex.toUpperCase()}</p></div>)}</section>}
+    {spread.kind==="type"&&<div>{families(s.fonts).slice(spread.start,spread.start+4).map(f=>
+      <section key={f.family}>
+        <h1 style={{fontFamily:family(f.family),fontWeight:display?.family===f.family?700:400}}>{f.family}</h1>
+        <small>{f.roles.join(" · ")}</small>
+      </section>)}</div>}
+  </>;
+}
 function ReadingView({spread,s,selected,art,logo,storyArt}:{spread:MobileSpread;s:Screen;selected:Picture;art:RenderArt;logo?:string;storyArt:string}){
+  if(spread.publication)return <PublicationReading spread={spread} s={s} art={art} logo={logo}/>;
   const heading=(title:string)=><h1 style={{fontFamily:family(s.fonts[0]?.family)}}>{title}</h1>;
   const mark=logo&&<img className="readLogo" src={logo} alt={s.name}/>;
   switch(spread.kind){
-    case "cover":case "application":case "media":
+    case "cover":case "application":case "media":case "feature":
       return <>{art(spread.image,spread.title)}<div>{spread.kind==="cover"&&mark}
         {heading(spread.title)}<p>{spread.copy}</p></div></>;
     case "story":
@@ -224,6 +256,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const pending=s.applications.filter(a=>drafts[a.image]?.trim()||s.notes?.[a.image]);
   const [compact,setCompact]=useState(()=>typeof window!=="undefined"&&!!window.matchMedia?.("(max-width:760px)").matches);
   const [fallback,setFallback]=useState<string>();
+  const [unavailable,setUnavailable]=useState<ReadonlySet<string>>(()=>new Set());
   useEffect(()=>{
     const viewport=window.matchMedia?.("(max-width:760px)");
     const resize=()=>setCompact(viewport?.matches??false);
@@ -232,8 +265,11 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     return ()=>viewport?.removeEventListener?.("change",resize);
   },[]);
   const reading=files?.spreads?.[slide];
-  const readingImage=compact&&reading&&"image" in reading?reading.image:undefined;
-  const spread=readingImage&&fallback===readingImage?undefined:reading;
+  const published=files?.spreads?.[0]?.publication===true;
+  const readingBook=published&&page==="case";
+  const spread=reading?.publication?publicationReading(reading,s,unavailable):
+    compact&&reading&&"image" in reading&&reading.image&&fallback===reading.image?undefined:reading;
+  const readingImage=compact&&spread&&"image" in spread?spread.image:undefined;
   const accept=useCallback((next:Screen)=>{
     if(next.name!==initial.name||(s.logo&&next.logo!==s.logo)||next.campaign!==initial.campaign||next.version!==initial.version||next.proof!==initial.proof||next.revision<s.revision)throw Error("changed");
     setScreen(next);
@@ -313,12 +349,18 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     return ()=>{clearTimeout(timer);ctl.abort();};
   },[s.stage,s.revision,s.buildPhase,token,accept,busy,error,refresh,motion]);
   const cover=files?.spreads?.find(spread=>spread.kind==="cover");
-  const showingStory=page==="story"||page==="case"&&compact&&spread?.kind==="story";
-  const storyImage=showingStory&&cover?.kind==="cover"?cover.image:undefined;
+  const showingStory=page==="story"||page==="case"&&compact&&spread?.kind==="story"&&!published;
+  const storyImage=showingStory&&cover?.kind==="cover"&&(!published||publicationReading(cover,s,unavailable))?cover.image:undefined;
   const coreImage=page==="board"?s.boards[0]?.openingImage:undefined;
   const detailImage=coreImage&&coreImage!==fallback?coreImage:board?.image;
-  const needed=[s.logo,storyImage,coreImage,...s.boards.map(b=>b.image),...s.applications.map(a=>a.image),
-    files?.pages[slide],files?.pages[slide+1],spread&&readingImage].filter((x):x is string=>!!x).join(",");
+  // The publication already contains the final photographs. Do not fetch
+  // the illustrated proofs just to read it or let a missing proof block it.
+  const bookAssets=readingBook||published&&page==="story";
+  const needed=(bookAssets?
+    [s.logo&&!unavailable.has(s.logo)?s.logo:undefined,storyImage,readingBook?files.pages[slide]:files.pages[0],
+      readingBook&&files.pages[slide+1],readingBook&&readingImage]:
+    [s.logo,storyImage,coreImage,...s.boards.map(b=>b.image),...s.applications.map(a=>a.image),
+      files?.pages[slide],files?.pages[slide+1],readingImage]).filter((x):x is string=>!!x).join(",");
   useEffect(()=>{
     const ctl=new AbortController();
     for(const key of new Set(needed.split(",").filter(Boolean))){
@@ -330,6 +372,11 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         urls.current.set(key,url);setImages(old=>({...old,[key]:url}));
       }).catch(()=>{
         if(ctl.signal.aborted)return;
+        if(bookAssets&&(key===storyImage||key===readingImage||key===s.logo)){
+          if(key===s.logo)setMotion(null);
+          setUnavailable(old=>new Set(old).add(key));
+          return;
+        }
         // An optional mobile illustration must never hide a verified PDF.
         if((key===storyImage||key===coreImage)&&!s.applications.some(a=>a.image===key)&&!s.boards.some(b=>b.image===key)&&key!==s.logo){
           if(key===coreImage)setFallback(key);
@@ -341,7 +388,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       });
     }
     return ()=>ctl.abort();
-  },[token,needed,refresh,readingImage,storyImage,coreImage,s.applications,s.boards,s.logo]);
+  },[token,needed,refresh,readingImage,storyImage,coreImage,s.applications,s.boards,s.logo,bookAssets]);
   async function download(key:string,name:string){
     if(fileRequest.current)return;
     const ctl=fileRequest.current=new AbortController();
@@ -438,8 +485,8 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   }else if(wait||files&&page==="case"&&(
     !images[files.pages[slide]]||compact&&spread&&(
       !!readingImage&&!images[readingImage]||
-      (spread.kind==="story"||spread.kind==="board"||spread.kind==="core"&&!spread.image)&&!images[selected!.image]||
-      (spread.kind==="cover"||spread.kind==="logo"||spread.kind==="type")&&!!s.logo&&!logo
+      !spread.publication&&(spread.kind==="story"||spread.kind==="board"||spread.kind==="core"&&!spread.image)&&!images[selected!.image]||
+      (spread.kind==="cover"||spread.kind==="logo"||!spread.publication&&spread.kind==="type")&&!!s.logo&&!logo
     ))){
     const studying=s.stage==="building"&&s.buildPhase==="research";
     const title=busy&&sending!=="start"?"Saving your choice.":studying?"Studying your moodboard.":
@@ -517,16 +564,20 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         s.applications.length!==3||s.applications.some(a=>!images[a.image]))}</>:<>{prev("All three",()=>setPage("set"))}
       {next(focus===2?"Review set":"Next design",()=>chooseItem(focus===2?0:focus+2))}</>;
   }else if(files&&selected){
-    // Keep the approved hero with the story. The complete moodboard has its own page.
-    const storyArt=storyImage&&images[storyImage]?storyImage:selected.image;
+    // When the optional hero is unavailable, the verified photographic
+    // cover page is still a faithful view of this edition.
+    const storyArt=storyImage&&images[storyImage]?storyImage:published?files.pages[0]:selected.image;
     nav=<Tabs labels={["Case study","Your story","Guide","Files"]} index={pages.indexOf(page)} choose={n=>setPage(pages[n])}/>;
     if(page==="case"){
       const last=slide===files.pages.length-1;
       const pageKey=files.pages[slide];
+      const ground=spread?.publication&&"ground" in spread&&spread.ground&&/^#[0-9a-f]{6}$/i.test(spread.ground)?
+        spread.ground:canvasColour;
       content=<StudioUnveil><div className="caseWrap" data-reflow={!!spread}>
         {art(pageKey,"Case study · Page "+(slide+1),"fullpage")}
-        {spread&&<><article className="mobileView" data-kind={spread.kind} key={pageKey}
-          style={{backgroundColor:canvasColour,color:contrastingInk(canvasColour)}}>
+        {spread&&<><article className="mobileView" data-kind={spread.kind} data-publication={spread.publication} key={pageKey}
+          style={{backgroundColor:ground,color:contrastingInk(ground),
+            fontFamily:spread.publication?family(s.fonts.find(f=>/^body$/i.test(f.role))?.family):undefined}}>
           <ReadingView spread={spread} s={s} selected={selected} art={art} logo={logo} storyArt={storyArt}/>
         </article><button className="pdfpage" disabled={!images[pageKey]}
           onClick={()=>{setZoom(pageKey);setDialog("zoom");}}>See PDF page {magnifier}</button></>}

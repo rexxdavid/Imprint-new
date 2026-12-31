@@ -10,7 +10,7 @@ import type {SharedBrief} from "../src/lib/shared-brief-store";
 import {produce,type JobIO} from "../src/lib/studio-live/jobs";
 import {projectScreen,visibleAsset,type RunData} from "../src/lib/studio-live/project";
 import {checkedShoot} from "../src/lib/studio-live/photography";
-import {requestRetouch} from "../src/lib/studio-live/editorial-job";
+import {independentPrintReview,requestReshoot,requestRetouch,verifyEditorialReceipt} from "../src/lib/studio-live/editorial-job";
 
 const config: DirectorConfig={enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test-model",
   imageModel:"gpt-image-2.6-flare",quality:"high"};
@@ -94,13 +94,17 @@ async function editorialFixture(){
   const decision={story:narrative,applicationOrder:[2,0,1],editorial};
   const assessment=()=>({frames:editorial.shots.map((_,index)=>({index,lead:"Coffee",shown:["Coffee"],identity:true,
     packaging:true,lettering:true,colour:true,camera:true,realism:true,composition:true,claims:true,correction:""}))});
+  const storyGrade={distinct:true,frames:[0,1].map(index=>({index,photographic:true,fitsOccasion:true,
+    natural:true,unbranded:true,noLettering:true,noMerchandise:true,composition:true}))};
   let grade=assessment(),images=0;
   f.io.fetch=async(url,init)=>{
     const body=JSON.parse(String(init?.body));
     f.calls.push({url:String(url),body});
     if(body.tools)return Response.json(research());
     if(body.images)return Response.json({data:[{b64_json:(await image(67+images++)).toString("base64")}]});
-    const reply=body.text.format.name==="studio_editorial"?decision:grade;
+    const reply=body.text.format.name==="studio_story_review"?storyGrade:
+      body.text.format.name==="studio_editorial"?decision:body.text.format.schema.properties.cover?
+      Object.fromEntries(["cover","detail","firstUse","secondUse","thirdUse"].map((slot,i)=>[slot,grade.frames[i]])):grade;
     return Response.json({status:"completed",output:[
       {type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify(reply)}]}]});
   };
@@ -163,30 +167,38 @@ test("Five directed photographs and a bound visual decision precede the real cas
   d=await step(d);
   assert.match(String(calls.at(-1)!.body.prompt),/approved accents/);
   assert.deepEqual(d.media!.map((a,i)=>a.digest===old[i]),[true,true,true,false,true]);
-  // A second review can clear enough frames for the original application
-  // layout. All exclusions are derived from the immutable response.
+  // Three passing photographs must never authorize a mixed illustrated
+  // export. An operator can request just the two failed exposures.
   grade.frames[0].packaging=false;
   const chosen=await step(d);
-  assert.deepEqual(chosen.photography?.selection,[4,1,2]);
-  const staleChoice=structuredClone(chosen);
-  staleChoice.photography!.selection![0]=0;
-  await assert.rejects(step(staleChoice),/unsafe_photo_selection/);
-  const beforeAssembly=reserved.length;
-  const originalPlates=await step(chosen);
-  assert.equal(reserved.length,beforeAssembly);
-  const selectedProof=await inspectDelivery(project,originalPlates,io.read,async()=>"");
-  assert.equal(selectedProof.proof.assets.filter(a=>a.photo?.editorial).length,6);
-  assert.ok(!selectedProof.proof.issues.some(x=>x.includes("differs from")||x.includes("inconsistent")));
-  const excluded=[0,3].map(i=>chosen.media![i]);
-  for(const ref of excluded){
-    assert(!originalPlates.files!.spreads!.some(s=>"image" in s&&s.image===ref.digest));
-    assert.equal(Buffer.from(await io.read(originalPlates.files!.kit)).includes(Buffer.from(await io.read(ref))),false);
-  }
+  assert.equal(chosen.state?.failure?.reason,"photo_review_required");
+  assert.equal(chosen.photography?.selection,undefined);
+  assert.equal(chosen.files,undefined);
+  const before=reserved.length;
+  const revision=await requestReshoot(project,chosen,io.read);
+  assert.equal(revision.photography?.reshoot?.inspection.digest,chosen.photography?.inspection?.digest);
+  assert.equal(revision.photography?.reshoot?.version,2);
+  const altered=structuredClone(revision);
+  altered.media![2]={id:"replaced",digest:old[3]};
+  altered.photography!.frames[2].output=altered.media![2].digest;
+  await assert.rejects(step(altered),/stale_reshoot/);
+  await assert.rejects(step({...revision,photography:{...revision.photography!,selection:[4,1,2]}}),/full_photography_required/);
+  const fresh=await step(await step(revision));
+  assert.deepEqual(fresh.media!.map((a,i)=>a.digest===chosen.media![i].digest),[false,true,true,false,true]);
+  assert.equal(fresh.files,undefined);
+  assert.deepEqual(reserved.slice(before),["case:photo:0:reshoot","case:photo:3:reshoot"]);
+  const failedAgain=await step(fresh);
+  assert.equal(reserved.at(-1),"case:reshoot-review");
+  assert.equal(failedAgain.state?.failure?.reason,"photo_review_required");
+  assert.equal(failedAgain.files,undefined);
+  await assert.rejects(requestReshoot(project,failedAgain,io.read),/reshoot_unavailable/);
+  await assert.rejects(requestRetouch(project,failedAgain,io.read),/retouch_unavailable/);
   // With only two clean views there is no usable editorial selection.
   grade.frames[1].colour=false;
   const pdfCount=()=>[...files.keys()].filter(k=>k.startsWith("pdf-")).length;
   const priorPdfs=pdfCount();
   const held=await step(d);
+  await assert.rejects(requestReshoot(project,held,io.read),/reshoot_limit/);
   assert.equal(held.state?.failure?.reason,"photo_review_required");
   assert.equal(held.files,undefined);
   assert.notEqual(held.photography?.inspection?.digest,d.photography?.inspection?.digest);
@@ -205,6 +217,15 @@ test("Five directed photographs and a bound visual decision precede the real cas
   assert.equal(stop.files,undefined);
   await assert.rejects(requestRetouch(project,stop,io.read),/retouch_unavailable/);
   reset();
+  const successful=await step(fresh);
+  assert.equal(successful.files,undefined);
+  await verifyEditorialReceipt(project,successful,io.read);
+  const revisionCalls=reserved.length;
+  const revisedPdf=await step(successful);
+  assert.equal(revisedPdf.state?.stage,"verifying");
+  assert.equal(reserved.length,revisionCalls);
+  assert.deepEqual(revisedPdf.files!.spreads!.filter(s=>s.kind==="application").map(s=>"image" in s?s.image:null),
+    fresh.media!.slice(2).map(ref=>ref.digest));
   const inspected=await step(newExposure);
   assert.equal(reserved.at(-1),"case:retouch-review");
   assert.ok(inspected.photography?.retouch);
@@ -225,6 +246,77 @@ test("Five directed photographs and a bound visual decision precede the real cas
   assert.ok(!proof.issues.some(x=>x.includes("differs from")||x.includes("inconsistent")));
   assert.equal((await step(done)).state?.stage,"failed");
   assert.ok(!done.deliveryApproval);
+});
+
+test("A seven-photo publication binds both story views and all three applications before private review",async()=>{
+  const {step,data,project,io,reserved}=await editorialFixture();
+  let current=await step(data);
+  for(let i=0;i<6;i++)current=await step(current);
+  const products=current.media!,start=reserved.length;
+  const storyStep=(d:RunData)=>produce(project,d,project.publicTopic,{...config,photography:"editorial",storyPhotos:true},io);
+  const first=await storyStep(current);
+  await assert.rejects(step(first),/unverified_story_shoot/);
+  const checked=await storyStep(await storyStep(first));
+  assert.equal(checked.files,undefined);
+  assert.deepEqual(checked.media,products);
+  const photos=checked.features!.photos;
+  assert.equal(photos.length,2);
+  await assert.rejects(step({...checked,features:{...checked.features!,photos:[photos[1],photos[0]]}}),/invalid_story_shoot/);
+  const done=await step(checked);
+  assert.deepEqual(reserved.slice(start),["case:story:0","case:story:1","case:story-review"]);
+  const pages=done.files!.spreads!;
+  assert.ok(pages.every(page=>page.publication));
+  assert.ok(pages.some(page=>page.kind==="story"&&page.image===photos[0].digest));
+  assert.ok(pages.some(page=>page.kind==="feature"&&page.image===photos[1].digest));
+  assert.deepEqual(pages.flatMap(page=>page.kind==="application"?[page.image]:[]),products.slice(2).map(a=>a.digest));
+  const {proof}=await inspectDelivery(project,done,io.read,async()=>"");
+  assert.equal(proof.assets.filter(a=>a.photo?.editorial).length,10);
+  assert.equal(proof.assets.filter(a=>a.path.startsWith("Visuals/")).length,7);
+  assert.ok(!proof.issues.some(x=>x.includes("differs from")||x.includes("inconsistent")));
+  assert.equal(done.state?.stage,"verifying");
+  assert(!done.deliveryApproval);
+  const screen=projectScreen(project,{payload:done,revision:1,expired:false,stopped:false,
+    worker_id:null,proof_digest:null,public_topic:project.publicTopic});
+  assert(!screen.delivery&&photos.every(a=>!visibleAsset(screen,a.digest)));
+  await assert.rejects(inspectDelivery(project,{...done,features:undefined},io.read,async()=>""),/invalid_publication_images/);
+});
+
+test("One independent composition check preserves every exposure and never signs delivery",async()=>{
+  const {step,data,project,io,reserved,grade,reset}=await editorialFixture();
+  const director=createStudioDirector({...config,photography:"editorial"},io);
+  let d=await step(data);
+  for(let i=0;i<5;i++)d=await step(d);
+  grade.frames[3].packaging=false;
+  const held=await step(await step(await step(d)));
+  const fresh=await step(await requestReshoot(project,held,io.read));
+  const mismatch=await step(fresh),request=digest(Buffer.from("assessment"));
+  const attempt=(snapshot:RunData)=>independentPrintReview(project,snapshot,project.publicTopic,
+    {request,status:"saved",prior:snapshot.photography?.inspection},io.read,director);
+  const chargeCount=reserved.length;
+  await assert.rejects(attempt(mismatch),/not_composition_only/);
+  assert.equal(reserved.length,chargeCount);
+  grade.frames[3].packaging=true;
+  grade.frames[3].composition=false;
+  const composition=await step(fresh);
+  const stillHeld=await attempt(composition);
+  assert.equal(stillHeld.state?.failure?.reason,"photo_review_required");
+  assert.deepEqual(stillHeld.media,composition.media);
+  assert(!stillHeld.files&&!stillHeld.deliveryApproval);
+  await assert.rejects(verifyEditorialReceipt(project,stillHeld,io.read),/photo_review_required/);
+  await assert.rejects(attempt(stillHeld),/print_review_unavailable/);
+  reset();
+  const checked=await attempt(composition);
+  assert.equal(reserved.at(-1),"case:print-review");
+  assert.equal(checked.photography?.printReview?.prior?.digest,composition.photography?.inspection?.digest);
+  assert.deepEqual(checked.media,composition.media);
+  assert.equal(checked.state?.stage,"building");
+  assert(!checked.files&&!checked.deliveryApproval);
+  await verifyEditorialReceipt(project,checked,io.read);
+  await assert.rejects(attempt(checked),/print_review_unavailable/);
+  const badFormat=await independentPrintReview(project,fresh,project.publicTopic,{request,status:"invalid"},io.read,director);
+  assert.equal(badFormat.photography?.printReview?.status,"invalid");
+  assert.deepEqual(badFormat.media,fresh.media);
+  await verifyEditorialReceipt(project,badFormat,io.read);
 });
 
 test("Photography rejects invented leads and conflicts with the approved offer before requesting images",async()=>{

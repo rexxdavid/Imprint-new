@@ -10,6 +10,7 @@ import {copyConflicts,deliveryVersion,type Inspection,type InspectionAsset} from
 import {rangeMatchesOffers} from "../product-range";
 import {checkFrames} from "./photography";
 import {verifyPhoto} from "./photo-plate";
+import {verifyStoryShoot} from "./story-shoot";
 
 type Read=(ref:Asset)=>Promise<Uint8Array>;
 const hash=(bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex");
@@ -36,13 +37,38 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
   const selection=data.photography?.selection;
   if(selection&&!edition.editorial)throw Error("invalid_photo_selection");
   const published=selection??edition.mediaOrder;
-  if(manifest.casePhotos!==(edition.editorial&&!selection?true:undefined))throw Error("invalid_photo_edition");
+  const publication=manifest.publication===1;
+  const features=data.features?.photos??[];
+  if(manifest.casePhotos!==(edition.editorial&&!selection?true:undefined)||
+    (data.features||data.photography?.reshoot)&&!publication||
+    publication&&(!edition.editorial||selection))throw Error("invalid_photo_edition");
   if(edition.editorial){
     if(!edition.binding||edition.shoot||edition.editorial.shots.length!==5||
        digestOf(edition.mediaOrder)!==digestOf([0,1,2,3,4])||digestOf(files.spreads)!==digestOf(spreads))
       throw Error("invalid_editorial_sequence");
     const {verifyEditorialReceipt}=await import("./editorial-job");
     await verifyEditorialReceipt(p,data,verified);
+    if(publication){
+      // The five full product views and the optional pair of contextual
+      // photographs are distinct sets, each with its own bound assessment.
+      const photos=[...data.media!,...features].map(a=>a.digest);
+      if(manifest.visuals.length!==photos.length||new Set(photos).size!==photos.length||
+        [data.logo,...s.boards.map(b=>b.asset),...s.applications.map(a=>a.asset)].some(a=>photos.includes(a.digest))||
+        spreads.some(page=>!page.publication||"image" in page&&page.image&&!photos.includes(page.image)))
+        throw Error("invalid_publication_images");
+      if(data.features){
+        if(!data.features.inspection||features.length!==2)throw Error("unverified_story_shoot");
+        const receipt=JSON.parse(Buffer.from(await verified(data.features.inspection)).toString("utf8"));
+        verifyStoryShoot(receipt,edition.binding,features.map(a=>a.digest));
+        for(const [i,asset] of features.entries()){
+          await verified(asset);
+          const index=published.length+i,visual=archive.get("Visuals/"+n(index)+".png");
+          if(!visual||hash(visual)!==asset.digest||manifest.visuals[index].purpose!==(i===0?board.title:board.story)||
+             !spreads.some(page=>page.kind===(i===0?"story":"feature")&&page.image===asset.digest))
+            throw Error("invalid_story_photo");
+        }
+      }
+    }
   }
   // A later worker without OCR cannot clear a previously recorded conflict.
   // A newly assembled file set starts with a fresh issue list.
@@ -71,7 +97,7 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
      !imageHash("Direction/Moodboard",board.asset.digest)||!imageHash("Identity/Logo",data.logo.digest)||
      !exact(manifest.fonts,p.fonts)||manifest.name!==p.name||
      edition.applicationOrder.length!==s.applications.length||new Set(edition.applicationOrder).size!==s.applications.length||
-     edition.mediaOrder.length!==(data.media??[]).length||manifest.visuals.length!==published.length)
+     edition.mediaOrder.length!==(data.media??[]).length||manifest.visuals.length!==published.length+features.length)
     issues.add("The kit is inconsistent with the approved direction, story or artwork.");
   for(const [i,index] of edition.applicationOrder.entries()){
     const app=s.applications[index],entry=manifest.applications[i];
@@ -104,7 +130,10 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
     if(edition.editorial){
       // Story, type and colour sections can span many pages. Use the verified
       // render to find each actual page instead of assuming fixed page numbers.
-      const views=spreads.flatMap((page,index)=>"image" in page&&page.image&&(!selection||page.kind!=="application")?
+      // A publication can repeat crops on supporting pages. Only the cover,
+      // first core photograph and three applications are full views.
+      const views=spreads.flatMap((page,index)=>"image" in page&&page.image&&
+        (publication?["cover","core","application"].includes(page.kind):!selection||page.kind!=="application")?
         [{path:"Pages/"+n(index)+".jpg",kind:page.kind,digest:page.image}]:[]);
       if(views.length!==published.length)throw Error("invalid_editorial_pages");
       for(const [i,index] of published.entries()){

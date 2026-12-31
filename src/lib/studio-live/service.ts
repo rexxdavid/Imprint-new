@@ -43,14 +43,16 @@ function config():DirectorConfig|null {
      !env.IMPRINT_STUDIO_TEXT_MODEL||!env.IMPRINT_STUDIO_IMAGE_MODEL)return null;
   return {enabled:true,apiKey:env.IMPRINT_STUDIO_OPENAI_KEY,textModel:env.IMPRINT_STUDIO_TEXT_MODEL,
     imageModel:env.IMPRINT_STUDIO_IMAGE_MODEL,quality:"high",
-    photography:env.IMPRINT_STUDIO_PHOTOGRAPHY==="protected"?"protected":"editorial"};
+    photography:env.IMPRINT_STUDIO_PHOTOGRAPHY==="protected"?"protected":"editorial",
+    storyPhotos:env.IMPRINT_STUDIO_STORY_PHOTOS==="1"};
 }
 class Denied extends Error{constructor(readonly status:number){super("unavailable");}}
 // An approved edition can be assembled again solely from its recorded inputs.
 // A missing plan, unapproved revision, or missing media must never reopen generation.
 export function localAssembly(data:RunData){
   const {state,edition,media}=data;
-  if(edition?.editorial&&(!data.photography?.inspection||data.photography.corrections?.length&&!data.photography.selection||media?.length!==5))return false;
+  if(data.features&&(!data.features.inspection||data.features.photos.length!==2))return false;
+  if(edition?.editorial&&(!data.photography?.inspection||data.photography.corrections?.length||data.photography.selection||media?.length!==5))return false;
   if(!state?.approvalRevision||!state.plan||state.applications?.length!==3||state.changes.length||
      !data.logo||!edition||state.approvalRevision!==edition.approvalRevision||
      state.boards.find(b=>b.id===state.selectedBoardId)?.asset.digest!==edition.boardDigest)return false;
@@ -309,6 +311,7 @@ export async function handleStudio(request:Request,schedule:Schedule){
       if(input.event.type==="select"){
         next.edition=undefined;
         next.photography=undefined;
+        next.features=undefined;
         next.media=undefined;
         next.files=undefined;
       }

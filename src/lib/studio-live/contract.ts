@@ -6,12 +6,14 @@ export type CoreDesign={elements:CoreLead[];idea:string};
 export type Picture = {opening?:string;openingImage?:string;feeling?:string;id:string; title:string; copy:string; image:string};
 // A reading view for the same verified page. Older deliveries without this
 // metadata continue to show the full PDF artwork.
-export type MobileSpread =
-  | {kind:"cover"|"application"|"media"; image:string; title:string; copy:string}
-  | {kind:"story"; copy:string}
+export type MobileSpread = {publication?:true} & (
+  | {kind:"cover"|"application"|"media"|"feature"; image:string; title:string; copy:string; ground?:string}
+  | {kind:"story"; copy:string; title?:string; image?:string}
   | {kind:"core"; copy:string; image?:string; caption?:string}
-  | {kind:"colour"|"type"; start:number}
-  | {kind:"board"|"logo"};
+  | {kind:"colour"|"type"; start:number; image?:string; title?:string; copy?:string}
+  | {kind:"logo"; image?:string; ground?:string}
+  | {kind:"board"}
+);
 export type Screen = {
   namingCulture?:string;
   coreElements?:CoreLead[];
@@ -27,6 +29,18 @@ export type Screen = {
   buildPhase?:"research"|"assembly";
   delivery?:{pages:string[]; spreads?:MobileSpread[]; guide:string; kit:string; kitFileCount?:number; pdf:string; story:string};
 };
+// Optional reading assets never replace the actual PDF page with a board,
+// an application proof or a photograph from another spread.
+export function publicationReading(spread:MobileSpread,screen:Pick<Screen,"boards"|"applications"|"logo">,
+  unavailable:ReadonlySet<string>){
+  if(spread.kind==="board")return;
+  const photo=spread.image;
+  if(photo&&(unavailable.has(photo)||screen.applications.some(a=>a.image===photo)||
+      screen.boards.some(b=>b.image===photo)||photo===screen.logo))return;
+  if(!photo&&["cover","application","feature","media"].includes(spread.kind))return;
+  if((spread.kind==="logo"||spread.kind==="cover")&&(!screen.logo||unavailable.has(screen.logo)))return;
+  return spread;
+}
 export type NoteEvent={type:"keep_note";applicationId:string;image:string;note:string};
 export type Choice = (StudioClientEvent & {story?:string}) | NoteEvent | {type:"start"} | {type:"retry"};
 export function readChoice(body:unknown): {revision:number;version:string;event:Choice}|null {

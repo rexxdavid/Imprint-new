@@ -116,6 +116,7 @@ export function coreForRun(p:Project,lead?:CoreLead,design?:CoreDesign){
 }
 export type RunData={
   photography?:import("./photography").Photography;
+  features?:{photos:Asset[];inspection?:Asset};
   deliveryApproval?:{version:string;[key:string]:unknown};deliveryIssues?:string[];
   developedCore?:CoreDesign;coreLead?:CoreLead;reviewedStory?:string;notes?:Record<string,string>;logo?:Asset;mark?:Asset;state?:StudioState;openingArt?:Asset;boardResearch?:Asset;edition?:CaseDirection;
   media?:Asset[];files?:{guide:Asset;kit:Asset;pages:Asset[];spreads?:MobileSpread[]}};
@@ -157,10 +158,11 @@ export function projectScreen(p:Project,r:Run):Screen {
   if(screen.stage==="building")screen.buildPhase=r.payload.edition?"assembly":"research";
   if(screen.stage==="revealed" && state && files){
     const pdf=revealedPdf(state,lock);
-    // Expose only illustrations already used in this verified delivery.
+    // Expose only images already used in this verified delivery.
     const choice=r.payload.photography?.selection;
     const allowed=(r.payload.media??[]).filter((_,i)=>!choice||choice.includes(i));
-    const approvedImages=new Set([...screen.applications.map(a=>a.image),...allowed.map(m=>m.digest)]);
+    const approvedImages=new Set([...screen.applications.map(a=>a.image),...allowed.map(m=>m.digest),
+      ...(r.payload.features?.inspection?r.payload.features.photos.map(a=>a.digest):[])]);
     const spreads=files.spreads?.length===files.pages.length &&
       files.spreads.every(page=>!("image" in page)||!page.image||approvedImages.has(page.image))
         ?files.spreads:undefined;

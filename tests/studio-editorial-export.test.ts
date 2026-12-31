@@ -72,3 +72,43 @@ test("The five-photo layout rejects extra or missing views and malformed flags",
   await assert.rejects(buildStudioExport({...f,casePhotos:true,applications:f.applications.slice(0,2)}),/invalid_studio_export/);
   await assert.rejects(buildStudioExport({...f,casePhotos:JSON.parse("false")}),/invalid_studio_export/);
 });
+
+test("Photographic publications use every commissioned view, the actual logo and the original guide",async()=>{
+  const f=await fixture();
+  const legacy=await buildStudioExport({...f,casePhotos:true});
+  const extras=await Promise.all(["#118877","#D7DBA0"].map(async(background,i)=>({
+    purpose:i===0?f.board.title:f.board.story,image:await sharp({create:{width:300,height:200,channels:3,background}}).png().toBuffer()
+  })));
+  const media=[...f.media,...extras],publication={...f,casePhotos:true as const,publication:1 as const,media};
+  const book=await buildStudioExport(publication);
+  const digest=(bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex");
+  const expected=["cover","story","logo","type","colour","core","feature","feature","application","application","application","logo"];
+  assert.deepEqual(book.spreads.map(s=>s.kind),expected);
+  assert(book.spreads.every(s=>s.publication));
+  assert.deepEqual(book.guide,legacy.guide);
+  const views=book.spreads.map(s=>"image" in s?s.image:undefined);
+  assert.deepEqual([views[0],views[5],...views.slice(8,11),views[1],views[6]],media.map(m=>digest(m.image)));
+  assert.equal(views[11],undefined);
+  for(const [i,a] of f.applications.entries()){
+    const spread=book.spreads[8+i];
+    assert(spread.kind==="application"&&spread.title===a.title&&spread.copy===a.purpose);
+    assert(!views.includes(digest(a.image)));
+    const rgb=await sharp(book.pages[8+i]).extract({left:841,top:571,width:1,height:1}).raw().toBuffer();
+    assert.ok(rgb[i]>245&&rgb[(i+1)%3]<10&&rgb[(i+2)%3]<10);
+  }
+  const checked=await inspectKit(book.kit,book.pdf,book.guide,f.svg,undefined,book.pages,f.fonts,f.name);
+  assert.deepEqual(checked.spreads,book.spreads);
+  const restored=readStudioKit(book.kit,f.svg);
+  assert.equal(restored.input.publication,1);
+  assert.deepEqual(restored.input.media.map(m=>digest(m.image)),media.map(m=>digest(m.image)));
+  const changed={...publication,core:"A strip of linen wraps amber glass.",story:"We remember the first morning.\n\nA new start."};
+  const material=await buildStudioExport(changed);
+  assert.deepEqual(material.spreads.slice(3,5).map(s=>s.kind),["colour","type"]);
+  assert.deepEqual(material.pages.at(-1),book.pages.at(-1));
+  const intro=material.spreads[1];
+  assert(intro.kind==="story"&&intro.title==="We remember the first morning."&&intro.copy===changed.story);
+  for(const invalid of [media.slice(0,6),[...media.slice(0,6),extras[0]],
+    media.map((m,i)=>i===2?{...m,image:f.applications[0].image}:m)]){
+    await assert.rejects(buildStudioExport({...publication,media:invalid}),/invalid_studio_export|studio_photographs_required/);
+  }
+});

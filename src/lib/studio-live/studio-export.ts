@@ -29,6 +29,8 @@ export type StudioExportInput = {
   media: readonly (Image & {purpose:string})[];
   /** Cover, material detail and one photo per application in editorial order. */
   casePhotos?:true;
+  /** Stored only on editions with the photo-led narrative renderer. */
+  publication?:1;
 };
 
 const W=1800,H=1200;
@@ -181,9 +183,9 @@ async function logoGround(logo:Bytes,ink:string,paper:string) {
   return contrast(light(paper))>=contrast(light(ink))?paper:ink;
 }
 
-class Spread {
+export class Spread {
   layers:OverlayOptions[]=[];
-  constructor(readonly background:string,readonly type:EditorialType){}
+  constructor(readonly background:string,readonly type:EditorialType,readonly publication=false){}
   block(colour:string,left:number,top:number,width:number,height:number){
     this.layers.push({input:{create:{width,height,channels:3,background:colour}},left,top});
   }
@@ -200,7 +202,7 @@ class Spread {
     // but its unavailable specimen still prevents release.
     const markup='<span foreground="'+colour+'">'+label+'</span>';
     for(let pixels=size;pixels>=19;pixels-=Math.max(1,Math.floor(pixels/12))){
-      const result=face?await outlinedText(face,paragraphs(s),colour,width,height,pixels,center):
+      const result=face?await outlinedText(face,paragraphs(s),colour,width,height,pixels,center,this.publication&&pixels>19):
         await sharp({text:{text:markup,font:(bold?"Sans Bold ":"Sans ")+pixels,
           width,wrap:"word-char",align:center?"centre":"left",spacing:Math.floor(pixels*.12),rgba:true}})
           .png().toBuffer({resolveWithObject:true});
@@ -285,7 +287,13 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
   const valid=(v:string,n:number)=>typeof v==="string"&&!!compact(v)&&v.length<=n;
   check(valid(name,150)&&valid(story,5000)&&valid(core,1400)&&valid(board.title,100)&&valid(board.story,500));
   check(applications.length===3&&applications.every(a=>valid(a.title,100)&&valid(a.purpose,500)));
-  check(input.casePhotos===undefined||input.casePhotos===true&&media.length===5);
+  check(input.publication===undefined||input.publication===1&&input.casePhotos===true);
+  check(input.casePhotos===undefined||input.casePhotos===true&&(media.length===5||input.publication===1&&media.length===7));
+  if(input.publication){
+    const hashes=media.map(m=>createHash("sha256").update(m.image).digest("hex"));
+    check(new Set(hashes).size===hashes.length&&![...applications,board].some(a=>
+      hashes.includes(createHash("sha256").update(a.image).digest("hex"))),"studio_photographs_required");
+  }
   check(media.every(a=>valid(a.purpose,500))&&colours.length&&fonts.length);
   check(colours.every(c=>/^#[\da-f]{6}$/i.test(c.hex)&&valid(c.name,150)&&valid(c.role,150)));
   check(fonts.every(f=>valid(f.family,150)&&valid(f.role,150)));
@@ -331,6 +339,7 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
       applications:views,
       layoutNote,
       casePhotos:input.casePhotos,
+      publication:input.publication,
       visuals:media.map(({purpose})=>({purpose}))},null,2)});
   for(const [i,data] of pages.entries())files.push({name:"Pages/"+number(i+1)+".jpg",data});
   const kit=new Uint8Array(await caseZip(files).arrayBuffer());
@@ -370,6 +379,7 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
 
   // The opening image is the selected direction's first commissioned visual.
   // If the direction needs no additional media, its first application leads.
+  if(!input.publication){
   const lead=media[0]??applications[0];
   const cover=new Spread(ground,type);
   await cover.image(lead.image,0,0,1350,900);
@@ -391,6 +401,7 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
   const overview=new Spread(paper,type);
   await overview.image(board.image,0,0,W,H);
   await append(overview,{kind:"board"});
+  }
 
   async function identity(guide:boolean){
     async function save(page:Spread,reading:MobileSpread){
@@ -452,6 +463,12 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
       await save(p,{kind:"core",copy:paragraph,image:detail&&imageKey(detail),caption:detail?.purpose});
     }
   }
+  if(input.publication){
+    const {renderCaseBook}=await import("./case-book");
+    const book=await renderCaseBook(input,{paper,ink,ground},bg=>new Spread(bg,type,true),passages);
+    pages.push(...book.pages);
+    spreads.push(...book.spreads);
+  }else{
   await identity(false);
   for(const [i,a] of applications.entries()){
     // Only the editorial presentation changes. The guide, sketches and kit
@@ -469,6 +486,7 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
     await p.image(a.image,0,0,W,990);
     await p.text(a.purpose,75,1015,1644,158,34);
     await append(p,{kind:"media",image:imageKey(a),title:name,copy:a.purpose});
+  }
   }
   await identity(true);
   const usage=await heading("Applications",true);

@@ -24,7 +24,7 @@ export function deliveryVersion(p:Project,d:RunData){
     svg:p.svg,mark:p.mark,fonts:p.fonts,colours:p.colours,core:p.core,story:d.reviewedStory,
     developedCore:d.developedCore,coreLead:d.coreLead,boards:s?.boards,chosen:s?.selectedBoardId,plan:s?.plan,applications:s?.applications,
     approval:s?.approvalRevision,pdf:s?.pdf,files:d.files,media:d.media,edition:d.edition,logo:d.logo,opening:d.openingArt,
-    photography:d.photography});
+    photography:d.photography,...(d.features?{features:d.features}:{})});
 }
 
 export function reviewIssues(proof:Inspection,raw:unknown):string[]{

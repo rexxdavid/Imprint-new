@@ -4,11 +4,13 @@ import assert from "node:assert/strict";
 import {link,mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
+import {pathToFileURL} from "node:url";
 import sharp from "sharp";
 import {digestOf} from "../../src/lib/identity-engine/digest";
 import {selectedRange} from "../../src/lib/product-range";
 import {produce,type JobIO} from "../../src/lib/studio-live/jobs";
-import {requestRetouch,selectReviewedViews} from "../../src/lib/studio-live/editorial-job";
+import {independentPrintReview,requestReshoot,requestRetouch,verifyEditorialReceipt} from "../../src/lib/studio-live/editorial-job";
+import {createStudioDirector} from "../../src/lib/studio-live/studio-director";
 import {projectScreen,visibleAsset,type Project,type RunData} from "../../src/lib/studio-live/project";
 import {unsafeStudioEdition} from "../../src/lib/studio-live/publication";
 import {hasProofReader} from "../../src/lib/studio-live/proof-inspection";
@@ -41,7 +43,7 @@ async function selectedFacts(key:Brand){
   return facts;
 }
 
-async function handoff(key:Brand,io:JobIO){
+export async function handoff(key:Brand,io:JobIO){
   const coffee=key==="dawnfold",root=coffee?"../work/dawnfold/studio/":"../work/studio/";
   const svg=await readFile(root+"Logo.svg","utf8");
   const original=await readFile(root+"verified.zip");
@@ -141,7 +143,14 @@ async function install(dir:string,bytes:Uint8Array,filename="case.pdf"){
   }finally{await rm(temp,{recursive:true,force:true});}
 }
 
-async function run(key:Brand,live:boolean,retouchOnly:boolean,assemble:boolean,proofOnly:boolean){
+export function journalBinding(project:Project,initial:RunData,topic:string,imageModel:string,textModel:string){
+  return digestOf({project,initial,topic,imageModel,textModel,quality:"high",mode:"editorial"});
+}
+
+async function run(key:Brand,mode:string){
+  const live=mode!=="--check",retouchOnly=mode==="--retouch",reshoot=mode==="--reshoot",storyOnly=mode==="--story";
+  const proofOnly=mode==="--proof",assemble=mode==="--assemble"||proofOnly;
+  const reviewOnly=mode==="--review",fitOnly=mode==="--story-fit";
   process.umask(0o077);
   const base="../work/engine-live";
   if(live)privateFolder(base);
@@ -156,18 +165,46 @@ async function run(key:Brand,live:boolean,retouchOnly:boolean,assemble:boolean,p
     delete process.env.IMPRINT_STUDIO_OPENAI_KEY;
     if((!apiKey&&!assemble)||!textModel||!imageModel)throw Error("studio_configuration_missing");
     if(!hasProofReader())throw Error("studio_local_ocr_missing");
-    const config={enabled:!assemble,apiKey:assemble?"":apiKey!,textModel,imageModel,quality:"high",photography:"editorial"} as const;
-    const maxCalls=Number(process.env.IMPRINT_LOCAL_CASE_CALLS??"10");
-    const binding=digestOf({project,initial,topic,imageModel,textModel,quality:config.quality,mode:config.photography});
-    let data=journal.resume(binding,maxCalls,initial,retouchOnly);
+    const config={enabled:!assemble,apiKey:assemble?"":apiKey!,textModel,imageModel,quality:"high",photography:"editorial",
+      ...(storyOnly||fitOnly?{storyPhotos:true as const}:{})} as const;
+    const maxCalls=assemble?0:Number(process.env.IMPRINT_LOCAL_CASE_CALLS??(fitOnly?"29":reviewOnly||storyOnly?"28":reshoot?"24":"10"));
+    const binding=journalBinding(project,initial,topic,imageModel,textModel);
+    let data=journal.resume(binding,maxCalls,initial,assemble?"offline":fitOnly?"fit":reviewOnly?"review":storyOnly?"story":reshoot?"reshoot":retouchOnly);
+    if(fitOnly){
+      const {state,logo,edition,features}=data;
+      assert(state&&logo&&edition?.editorial&&features&&!state.pdf&&!data.files&&!data.deliveryApproval);
+      const prior=await journal.sceneSource(data,textModel);
+      const {photoEvidence}=await import("../../src/lib/studio-live/editorial-job");
+      const brief={...project,logo,photoEvidence:photoEvidence(project),publicTopic:topic,references:data.mark?[data.mark]:[]};
+      const inspection=await createStudioDirector(config,io).inspectStory(brief,state,edition,features.photos,prior);
+      journal.persist({...data,features:{...features,inspection}});
+      console.log(project.name+" story scenes checked against their commission.");
+      return;
+    }
+    if(reviewOnly){
+      const source=await journal.reviewSource(data,textModel);
+      data=await independentPrintReview(project,data,topic,source,io.read,createStudioDirector(config,io));
+      journal.persist(data);
+      await verifyEditorialReceipt(project,data,io.read);
+      console.log(project.name+" photographic print check complete. Release remains private.");
+      return;
+    }
+    if(reshoot&&!data.photography?.reshoot){
+      for(const photo of data.media??[])assert(await journal.hasOutput(photo.digest));
+      data=await requestReshoot(project,data,io.read);
+      journal.persist(data);
+    }
+    if(data.photography?.reshoot&&!reshoot&&!storyOnly&&!assemble)throw Error("studio_reshoot_review_only");
+    const out=data.photography?.reshoot?join(dir,"v2"):dir;
+    if(out!==dir)privateFolder(out);
     if(assemble){
       io.reserve=async()=>false;
-      if(!proofOnly&&data.state?.failure?.reason==="photo_review_required"){
-        data=await selectReviewedViews(project,data,io.read);
-        if(!data.photography?.selection)throw Error("studio_review_hold");
-        journal.persist(data);
-      }
+      if(data.state?.failure?.reason==="photo_review_required")throw Error("studio_review_hold");
       assert(data.photography?.inspection&&data.media?.length===5);
+      if(data.features){
+        if(!data.features.inspection||data.features.photos.length!==2)throw Error("studio_incomplete_story");
+        for(const photo of data.features.photos)assert(await journal.hasOutput(photo.digest));
+      }
     }
     if(retouchOnly&&!data.photography?.retouch){
       data=await requestRetouch(project,data,io.read);
@@ -178,15 +215,53 @@ async function run(key:Brand,live:boolean,retouchOnly:boolean,assemble:boolean,p
         proof_digest:null,public_topic:topic,payload:data});
       assert(!screen.delivery&&!data.deliveryApproval);
       for(const item of data.media??[])assert(!visibleAsset(screen,item.digest));
+      for(const item of data.features?.photos??[])assert(!visibleAsset(screen,item.digest));
       const {state,edition}=data;
       if(edition&&!edition.editorial)throw Error("studio_editorial_unavailable");
+      if(storyOnly){
+        const held=state?.stage==="failed"&&state.failure?.reason==="photo_review_required"&&data.photography?.reshoot;
+        assert(edition?.editorial&&edition.binding&&data.photography?.inspection&&!data.photography.selection&&
+          data.media?.length===5&&(state?.stage==="building"||held)&&!state.pdf&&!data.files);
+        if(!held)await verifyEditorialReceipt(project,data,io.read);
+        const photos=data.features?.photos??[];
+        assert(photos.length<=2&&new Set(photos.map(a=>a.digest)).size===photos.length);
+        for(const photo of photos){
+          assert(await journal.hasOutput(photo.digest));
+          await io.read(photo);
+        }
+        if(data.features?.inspection){
+          assert(photos.length===2);
+          const {verifyStoryShoot}=await import("../../src/lib/studio-live/story-shoot");
+          const report=JSON.parse(Buffer.from(await io.read(data.features.inspection)).toString("utf8"));
+          verifyStoryShoot(report,edition.binding,photos.map(a=>a.digest));
+          console.log(project.name+" story photos checked. Main review and release status unchanged.");
+          return;
+        }
+        // Story work cannot alter an existing hold, master, photo decision
+        // or delivery. No automatic assembly follows the final assessment.
+        const untouched=digestOf({...data,features:undefined});
+        const next=await produce(project,data,topic,config,io);
+        assert(digestOf({...next,features:undefined})===untouched&&next.features&&
+          (next.features.inspection||next.features.photos.length===photos.length+1));
+        journal.persist(next);
+        data=next;
+        continue;
+      }
+      if(reshoot&&data.photography?.inspection){
+        // No renderer, customer state or additional generation runs here.
+        // Assembly is a separate provider-disabled command.
+        await verifyEditorialReceipt(project,data,io.read);
+        for(const photo of data.media??[])assert(await journal.hasOutput(photo.digest));
+        console.log(project.name+" photography verified. Ready for offline assembly.");
+        return;
+      }
       if(proofOnly){
         assert(screen.deliveryReview==="blocked"&&state?.pdf&&state.pdf.story===initial.reviewedStory);
         for(const photo of data.media??[])assert(await journal.hasOutput(photo.digest));
         const {privateProof}=await import("./proof");
         const bytes=await privateProof(project,data,io.read);
         assert.equal(sha(bytes),state.pdf.asset.digest);
-        const path=await install(dir,bytes,"private-proof.pdf");
+        const path=await install(out,bytes,"private-proof.pdf");
         console.log(project.name+" private inspection only. Release remains on hold. "+path);
         return;
       }
@@ -198,7 +273,7 @@ async function run(key:Brand,live:boolean,retouchOnly:boolean,assemble:boolean,p
         assert(edition?.editorial&&data.media?.length===edition.editorial.shots.length);
         assert(data.photography?.inspection&&data.photography.frames.every(f=>f.method==="reconstructed"));
         for(const photo of data.media)assert(await journal.hasOutput(photo.digest));
-        const path=await install(dir,await io.read(state.pdf.asset));
+        const path=await install(out,await io.read(state.pdf.asset));
         console.log(project.name+" ready for private review. "+path);
         return;
       }
@@ -213,12 +288,14 @@ async function run(key:Brand,live:boolean,retouchOnly:boolean,assemble:boolean,p
   }
 }
 
-const [flag,brand,...rest]=process.argv.slice(2);
-if(rest.length||!["--check","--live","--retouch","--assemble","--proof"].includes(flag)||!(brand==="ileri"||brand==="dawnfold")){
-  console.error("Usage: node --import tsx scripts/photography/live.ts --check|--live|--retouch|--assemble|--proof ileri|dawnfold");
-  process.exitCode=2;
-}else run(brand,flag!=="--check",flag==="--retouch",flag==="--assemble"||flag==="--proof",flag==="--proof").catch(error=>{
-  // No provider response, secrets, stack traces or project data in logs.
-  console.error(error instanceof Error&&/^[a-z][a-z0-9_]{2,79}$/.test(error.message)?error.message:"studio_trial_failed");
-  process.exitCode=1;
-});
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+  const [flag,brand,...rest]=process.argv.slice(2);
+  if(rest.length||!["--check","--live","--retouch","--reshoot","--story","--story-fit","--review","--assemble","--proof"].includes(flag)||!(brand==="ileri"||brand==="dawnfold")){
+    console.error("Usage: node --import tsx scripts/photography/live.ts --check|--live|--retouch|--reshoot|--story|--story-fit|--review|--assemble|--proof ileri|dawnfold");
+    process.exitCode=2;
+  }else run(brand,flag).catch(error=>{
+    // No provider response, secrets, stack traces or project data in logs.
+    console.error(error instanceof Error&&/^[a-z][a-z0-9_]{2,79}$/.test(error.message)?error.message:"studio_trial_failed");
+    process.exitCode=1;
+  });
+}

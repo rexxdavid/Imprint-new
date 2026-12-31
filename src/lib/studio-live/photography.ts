@@ -10,13 +10,17 @@ import type {StudioBrief,CaseDirection} from "./studio-director";
 export type Shot={index:number;application:number;lead:string;composition:string};
 export type Shoot={lighting:string;palette:string;setting:string;lens:string;shots:Shot[]};
 export type PhotoEvidence={range:ProductRange;facts:string[]};
+export type PriorPhotoReview={request:string;status:"invalid"|"saved";prior?:Asset};
 export type Photography={
   binding:string;
   frames:{index:number;source?:string;output:string;method:"protected"|"approved"|"existing"|"artwork"|"reconstructed";attempts:number}[];
   inspection?:Asset;
   /** The exact held assessment an operator requested be retouched once. */
   retouch?:Asset;
-  /** Indices of checked photographs in the study with original application plates. */
+  /** A new internal edition references the prior assessment and never resets its attempt counts. */
+  reshoot?:{version:2;parent:string;inspection:Asset;attempts:number[]};
+  printReview?:PriorPhotoReview;
+  /** Historical editions only. Never issue new mixed photographic and illustrated studies. */
   selection?:number[];
   corrections?:{index:number;note:string}[];
   retry?:number;
@@ -102,13 +106,16 @@ export function sourceOf(s:StudioState,edition:CaseDirection,index:number):Asset
   return shot&&s.applications?.[shot.application]?.asset;
 }
 export function checkFrames(s:StudioState,edition:CaseDirection,photos:Photography,media:Asset[]){
+  if(photos.printReview)check(edition.editorial&&photos.reshoot&&photos.inspection&&!photos.selection&&
+    /^[a-f0-9]{64}$/.test(photos.printReview.request),"invalid_print_review");
   check(photos.binding===edition.binding&&photos.frames.length===media.length&&
     media.length<=edition.mediaOrder.length,"stale_photography");
   for(const [i,f] of photos.frames.entries()){
     const index=edition.mediaOrder[i],source=sourceOf(s,edition,index);
     check(f.index===index&&f.output===media[i].digest&&f.source===source?.digest,"stale_photo_frame");
     if(edition.editorial){
-      check(source&&f.method==="reconstructed"&&(f.attempts===1||f.attempts===2||!!photos.retouch&&f.attempts===3)&&
+      check(source&&f.method==="reconstructed"&&(f.attempts===1||f.attempts===2||
+        !!photos.retouch&&f.attempts===3||!!photos.reshoot&&(f.attempts===3||f.attempts===4))&&
         !s.applications?.some(a=>a.asset.digest===f.output),"invalid_editorial_frame");
     }else if(source){
       check(f.method==="protected"||f.method==="approved"&&source.digest===f.output,"unprotected_photo");
@@ -116,5 +123,5 @@ export function checkFrames(s:StudioState,edition:CaseDirection,photos:Photograp
   }
   check(photos.retry===undefined||photos.retry===edition.mediaOrder[media.length],"invalid_photo_retry");
   if(edition.editorial)check(photos.retry===undefined&&new Set(media.map(m=>m.digest)).size===media.length,"duplicate_photo");
-  else check(!photos.inspection&&!photos.corrections&&!photos.retouch&&!photos.selection,"unexpected_editorial_review");
+  else check(!photos.inspection&&!photos.corrections&&!photos.retouch&&!photos.selection&&!photos.reshoot,"unexpected_editorial_review");
 }

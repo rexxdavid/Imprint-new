@@ -24,11 +24,32 @@ Both use the production worker and configured provider. They start at the approv
 
 The local default is ten dispatches per brand. Set `IMPRINT_LOCAL_CASE_CALLS` to a value from 1 to 15 within the authorization for that run. A full set with a correction to each frame and a second review takes 14 calls. Interrupted dispatches also count. The limit counts requests and does not estimate price. Repeating the same command resumes saved work. A request with an uncertain outcome blocks further spending until reconciled. Do not erase a journal to retry it. Production uses its own operator grant.
 
-When three or four views pass and together show every confirmed hero, the editor can use the original application layout. The best available product view opens the case, a supporting photograph accompanies the core elements, and the remaining photographs close it. All three approved applications retain their original artwork. Only views that passed every criterion enter the PDF, mobile spreads or archive. The selection is recomputed from the signed-off application inputs and the provider's bound report at assembly and inspection. The human release check remains mandatory.
+For a new photographic edition, all five views must pass together. Each application uses its own checked photograph. A failed view stops assembly. An existing book made under the earlier partial selection rule can still be inspected against its original records. Its partial selection cannot be used to generate another book.
 
 If there are too few verified views, the worker stops before assembly. For an operator-authorized local retouch only, use `--retouch` in place of `--live` and set the cumulative call limit explicitly. This mode requires the held project, its exact photographs and the saved review. It permits one targeted edit per outstanding frame and one fresh evaluation of the complete set, up to six additional dispatches and 21 total. It cannot start another shoot, accept a substitute file, repeat an edit or approve a delivery. A further hold requires operator attention.
 
-Use `--assemble` to apply the same selection to a fully evaluated local shoot without provider access. Supply only the two original model identifiers for the journal binding and configure the local OCR worker. The provider is disabled and reservations are refused.
+### Revising a private edition
+
+Each paid mode requires specific operator authorization. Replace `--live` in the commands above with the appropriate flag and set `IMPRINT_LOCAL_CASE_CALLS` within the cumulative limit. Every earlier request on the journal counts towards the limit. Each mode stops before assembly and leaves release approval to a person.
+
+| Mode | Required inputs and scope | Maximum new requests | Cumulative ceiling per brand |
+| --- | --- | ---: | ---: |
+| `--reshoot` | One private edition with one or two unresolved views. Preserve every passed frame. Replace only those views requested by the saved assessment, then check all five together. | 3 | 24 |
+| `--review` | A completed pair of replacements with a composition-only dispute or an invalid assessment response. Request a second opinion on exactly the same five image digests. Preserve the previous decision. Any new failure keeps the edition on hold. | 1 | 28 |
+| `--story` | An evaluated photographic set. Create two additional story photographs in order and assess the pair. These cannot replace a product photograph or clear a hold. Once started the pair and its check must be complete before assembly. | 3 | 28 |
+| `--story-fit` | The original two story photographs passed every check except fit to the scene. Check the exact same pair once against the commissioned scenes. This cannot change the images or the product review. | 1 | 29 |
+
+The local journal binds each revision to the original handoff, models and parent project. It retains prior decisions, image bytes and request receipts. Repeating a mode cannot reset its allowance. A new edition goes in the brand's `v2/` directory, preserving the earlier PDF.
+
+In the production worker, set `IMPRINT_STUDIO_STORY_PHOTOS=1` only when the grant covers two additional images and their inspection. The environmental portrait and sensory detail are commissioned before layout. Inspection uses the two scene briefs. Private interview copy stays local. The default photographic edition uses the five required product views.
+
+### Owner review of a held shoot
+
+For the two local test handoffs, run `node --import tsx scripts/photography/book-proof.ts ileri` or replace `ileri` with `dawnfold`. This is a read-only review of a held, independently inspected second edition. It verifies the original artwork, provider receipts, shot order, story requests, rendered pages and archive before writing a new private `v2/owner-proof.pdf`. The separate JSON summary reports outstanding checks. The command cannot request images, complete an interrupted evaluation, change a journal, replace a PDF or grant customer access. A proof can show a disputed photograph for owner review. It is never a delivery file.
+
+### Customer delivery checks
+
+Use `--assemble` to assemble a fully evaluated local shoot without provider access. Supply only the two original model identifiers for the journal binding and configure the local OCR worker. The provider is disabled and the existing journal is reopened with zero dispatches allowed.
 
 For a private visual inspection of a disputed price reading on a photograph, `--proof` rechecks the complete edition, then reads the affected images with the independent classic Tesseract model. It requires recognizable product words and no confirmed amount or contradictory claim. Only the existing internal reviewer PDF can be copied to `private-proof.pdf`. The recorded issue stays in place. The command cannot approve a delivery, remove a hold or call a provider.
 
@@ -37,7 +58,7 @@ For a private visual inspection of a disputed price reading on a photograph, `--
 Run from the repository root with the project dependencies installed. Use the two local Studio fixtures from [the journey instructions](../ileri/README.md). Each of `../work/studio/` and `../work/dawnfold/studio/` must contain `Logo.svg`, `verified.zip`, `verification.json` and `fixtures.json`. The replay verifies the input hashes. It never contacts a provider, reads a key or approves delivery.
 
 ```sh
-node --import tsx --test tests/studio-director.test.ts tests/studio-photo-plate.test.ts tests/studio-inspection.test.ts tests/ileri-delivery.test.ts
+node --import tsx --test scripts/photography/live-store.test.ts tests/studio-director.test.ts tests/studio-exposure.test.ts tests/studio-photo-plate.test.ts tests/studio-inspection.test.ts tests/ileri-delivery.test.ts
 node --import tsx scripts/photography/trial.ts
 ```
 

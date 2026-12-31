@@ -269,6 +269,20 @@ dialog.imprintStudio[open]{position:fixed;inset:0;max-height:none;max-width:none
   .imprintStudio .mobileView .art.complete{aspect-ratio:1800/1116}
   .imprintStudio .mobileView[data-kind=cover] .readLogo{width:65%;margin-inline:auto;object-position:center}
   .imprintStudio .mobileView .markOnly .readLogo{width:100%;max-height:90cqw;object-position:center;min-height:64cqw}
+  .imprintStudio .mobileView[data-publication]{grid-template-columns:minmax(0,1fr);font-weight:400;letter-spacing:normal}
+  .imprintStudio .mobileView[data-publication] .art{aspect-ratio:auto}
+  .imprintStudio .mobileView[data-publication] .art img{width:100%;height:auto;object-fit:contain}
+  .imprintStudio .mobileView[data-publication] .art .zoom{width:29px;height:29px;bottom:8px;right:8px}
+  .imprintStudio .mobileView[data-publication] h1{font-size:clamp(26px,8.1cqw,46px);line-height:1.09;letter-spacing:-.025em}
+  .imprintStudio .mobileView[data-publication] p{max-width:44ch;line-height:1.48}
+  .imprintStudio .mobileView[data-publication] small{font-weight:400;text-transform:none;letter-spacing:normal}
+  .imprintStudio .mobileView[data-publication][data-kind=cover]{text-align:center}
+  .imprintStudio .mobileView[data-publication][data-kind=cover] p{margin-inline:auto}
+  .imprintStudio .mobileView[data-publication][data-kind=type] section{display:grid;gap:2cqw}
+  .imprintStudio .mobileView[data-publication][data-kind=type] section+section{margin-top:2cqw}
+  .imprintStudio .mobileView[data-publication] .readSwatch{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap}
+  .imprintStudio .mobileView[data-publication] .readSwatch h1{font-size:clamp(23px,7cqw,36px)}
+  .imprintStudio .mobileView[data-publication][data-kind=logo] .art+.markOnly .readLogo{min-height:0;max-height:38cqw}
   .imprintStudio .readSwatch{gap:2cqw;padding-block:5cqw}
   .imprintStudio .pdfpage{display:flex;margin:9px auto 0;font-size:14px}
   .imprintStudio .pdfpage .zoom{position:static;box-shadow:none;width:20px;height:20px}

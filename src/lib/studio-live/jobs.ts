@@ -10,7 +10,8 @@ import {coreForRun} from "./project";
 import {checkFrames,checkedShoot,photoBinding,RejectedPhoto,sourceOf,type Photography} from "./photography";
 import {verifyPhoto} from "./photo-plate";
 import {digestOf} from "../identity-engine/digest";
-import {editorialStep,photoEvidence} from "./editorial-job";
+import {editorialStep,photoEvidence,verifyEditorialReceipt} from "./editorial-job";
+import {verifyStoryShoot} from "./story-shoot";
 import type {Project, RunData} from "./project";
 
 export type JobIO=Omit<DirectorIO,"save">&{
@@ -51,8 +52,22 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
     return {...data,logo,mark,openingArt,...(developedCore?{developedCore}:{}),boardResearch:research,state:openStudio(lock,boards)};
   }
   const step=(event:Parameters<typeof advanceStudio>[3])=>advanceStudio(state,lock,state.revision,event);
+  const held=state.stage==="failed"&&state.failure?.reason==="photo_review_required"&&state.failure.resume==="building";
+  if(config.storyPhotos&&!data.features?.inspection&&data.edition?.editorial&&data.photography?.inspection&&
+      (held&&data.photography.reshoot||state.stage==="building"&&!data.photography.corrections?.length)){
+    const {edition,media}=data,photos=data.features?.photos??[];
+    if(media?.length!==5||data.photography.selection||state.pdf||data.files||!edition.binding||
+      photoBinding(brief,state,edition)!==edition.binding||photos.length>2)throw Error("invalid_story_shoot");
+    if(!held)await verifyEditorialReceipt(project,data,io.read);
+    if(photos.length<2){
+      const shot=await director.storyPhotograph(brief,state,edition,photos.length===0?0:1,[...media,...photos]);
+      return {...data,features:{photos:[...photos,shot]}};
+    }
+    const inspection=await director.inspectStory(brief,state,edition,photos);
+    return {...data,features:{photos,inspection}};
+  }
   switch(state.stage){
-    case "planning":return {...data,edition:undefined,photography:undefined,media:[],files:undefined,state:step({type:"plan",plan:await director.plan(brief,state)})};
+    case "planning":return {...data,edition:undefined,photography:undefined,features:undefined,media:[],files:undefined,state:step({type:"plan",plan:await director.plan(brief,state)})};
     case "applications":return {...data,state:step({type:"applications",applications:await director.applications(brief,state)})};
     case "changes":return {...data,state:step({type:"revise",application:await director.revise(brief,state,state.changes[0].applicationId)})};
     case "building":{
@@ -71,7 +86,7 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
       if(!prior||restored?.some(ref=>!ref)){
         if(prior&&!config.enabled)throw Error("incomplete_photo_receipt");
         const edition=await director.caseStudy(brief,state);
-        return {...data,edition,media:[],files:undefined,photography:edition.mediaOrder.length?
+        return {...data,edition,media:[],files:undefined,features:edition.editorial&&config.storyPhotos?{photos:[]}:undefined,photography:edition.mediaOrder.length?
           {binding:edition.binding!,frames:[]}:undefined};
       }
       const edition=prior;
@@ -129,13 +144,22 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
       }
       if(refs.length!==edition.mediaOrder.length)throw Error("incomplete_photo_set");
       const selection=data.photography?.selection;
-      if(selection&&!edition.editorial)throw Error("invalid_photo_selection");
-      for(const [position,i] of (selection??edition.mediaOrder).entries()){
+      if(selection)throw Error("studio_photographs_required");
+      for(const [position,i] of edition.mediaOrder.entries()){
         const entry=edition.editorial?.shots[i]??state.plan.media[i];
-        const image=await verified(refs[selection?i:position]);
+        const image=await verified(refs[position]);
         const source=sourceOf(state,edition,i);
         if(source&&data.photography?.frames[position].method==="protected")await verifyPhoto(await verified(source),image);
         media.push({image,purpose:entry.purpose});
+      }
+      if(data.features){
+        const {photos,inspection}=data.features;
+        if(!edition.editorial||!edition.binding||!inspection)throw Error("unverified_story_shoot");
+        const receipt=JSON.parse(Buffer.from(await verified(inspection)).toString("utf8"));
+        verifyStoryShoot(receipt,edition.binding,photos.map(a=>a.digest));
+        for(const [i,photo] of photos.entries()){
+          media.push({image:await verified(photo),purpose:i===0?board.title:board.story});
+        }
       }
       // Customer wording is local export material. Never include it in a model
       // prompt or let an editor replace it during assembly, retries or repairs.
@@ -149,7 +173,7 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
       if(mark)await verified(mark);
       const out=await buildStudioExport({name,story:storyText,core,namingCulture:project.namingCulture,logo:await verified(logo),svg,mark:project.mark,productionCount:project.productionCount,colours,fonts,
         board:{title:board.title,story:board.story,image:await verified(board.asset)},applications,media,
-        ...(edition.editorial&&!selection?{casePhotos:true as const}:{})});
+        ...(edition.editorial?{casePhotos:true as const,publication:1 as const}:{})});
       const pages:Asset[]=[];
       const save=async(kind:"guide"|"kit"|"pdf"|"page",bytes:Uint8Array)=>{
         const digest=createHash("sha256").update(bytes).digest("hex");

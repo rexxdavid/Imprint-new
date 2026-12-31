@@ -81,7 +81,7 @@ function shape(faces:Face,text:string){
   return {advance:x,left,right:Math.max(x,right),top,bottom,paths:paths.join("")};
 }
 
-export async function outlinedText(face:Face,text:string,colour:string,width:number,height:number,size:number,center=false){
+export async function outlinedText(face:Face,text:string,colour:string,width:number,height:number,size:number,center=false,wholeWords=false){
   if(!/^#[a-f0-9]{6}$/i.test(colour))throw Error("invalid_specimen_colour");
   const space=face[0].layout(" ").advanceWidth;
   const words=new Map<string,ReturnType<typeof shape>>();
@@ -99,6 +99,9 @@ export async function outlinedText(face:Face,text:string,colour:string,width:num
     let line={left:0,right:0,paths:""},x=0;
     for(const value of paragraph){
       const whole=word(value);
+      // The publication renderer will try a smaller size before breaking a
+      // product name or a word in the middle. Keep historical kits identical.
+      if(wholeWords&&whole.right-whole.left>available)return;
       // A single long unbroken word must still fit inside the text box.
       const parts=whole.right-whole.left>available?Array.from(value,word):[whole];
       if(x)x+=space;
