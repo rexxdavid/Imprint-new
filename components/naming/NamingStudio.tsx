@@ -444,7 +444,7 @@ function RoundArt({round,plan,className}:{round:NamingRound;plan:IllustrationPla
     {isLocalToyTrain(round,round.plan.illustration,plan)
       ?<ToyTrain className={artStyles.heroArt+" "+artStyles.art}/>
       :<IllustrationCanvas className={artStyles.heroArt+" "+artStyles.art} plan={plan}
-          botanical={plan.subject==="bottle"&&round.plan.illustration?.source==="local"&&
+          reveal={(plan.subject==="bottle"||plan.subject==="cup")&&round.plan.illustration?.source==="local"&&
             plan.layers.some(layer=>layer.role==="detail"&&layer.shapes.length===4)}/>}
   </div>;
 }

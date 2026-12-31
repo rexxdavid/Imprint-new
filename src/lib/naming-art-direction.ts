@@ -167,11 +167,26 @@ function subjectLayers(brief:IllustrationBrief, paint:PaintToken[]): PlanLayer[]
       ]}
     ];
   }
-  if (object==="cup") return [wash, {role:"subject", transform:"rotate(-8 142 132)", shapes:[
-    ellipse(142,132,100,100,accent), curve([188,128,230,132,228,176,188,168],cream,14),
-    ellipse(142,132,73,73,"ink"), ellipse(142,128,73,73,cream), ellipse(142,128,62,62,"cocoa"),
-    curve([100,128,110,54,210,140,144,132],"warm",4),
-  ]}];
+  if (object==="cup") {
+    const tilt="rotate(-8 142 132)";
+    return [wash,
+      {role:"subject",transform:tilt,shapes:[
+        ellipse(142,132,100,100,accent), curve([188,128,230,132,228,176,188,168],cream,14),
+        ellipse(142,132,73,73,"ink"), ellipse(142,128,73,73,cream), ellipse(142,128,62,62,"cocoa"),
+        curve([100,128,109,64,187,76,189,118],"warm",4)
+      ]},
+      {role:"detail",transform:tilt,shapes:[
+        // The four leaves of the milk rosetta open as the cup settles.
+        poly([140,131,128,126,120,117,118,106,129,109,137,118],cream),
+        poly([144,131,156,126,164,117,166,106,155,109,147,118],cream),
+        poly([141,154,126,150,115,142,109,129,123,131,135,140],cream),
+        poly([143,154,158,150,169,142,175,129,161,131,149,140],cream)
+      ]},
+      {role:"accent",shapes:[
+        poly([214,39,218,55,233,59,218,63,214,78,210,63,195,59,210,55],"warm")
+      ]}
+    ];
+  }
   if (object==="loaf") return [wash, {role:"subject", transform:"rotate(-16 142 132)", shapes:[
     ellipse(142,148,92,42,"clay"), ellipse(142,128,92,40,gold),
     poly([90,118,108,86,126,118], cream), poly([132,112,150,78,168,112], cream),

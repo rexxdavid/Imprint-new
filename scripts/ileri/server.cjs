@@ -2,6 +2,7 @@
 const fs=require("node:fs"),http=require("node:http"),path=require("node:path");
 const {randomUUID}=require("node:crypto");
 const {dest,modules}=require("./build.cjs");
+const {comparison:output,brand}=require("./trial.cjs");
 const read=p=>fs.readFileSync(p,"utf8"),own=name=>read(path.join(__dirname,name));
 const token=randomUUID(),runs=new Map();
 function frame(part){
@@ -39,9 +40,9 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader("Content-Security-Policy","default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';img-src data: blob:;font-src data:;connect-src 'self';frame-src 'self' about:;base-uri 'none';form-action 'none';frame-ancestors 'none'");
   try{
     if("http://"+req.headers.host!==home||url.origin!==home)throw Error("Host mismatch");
-    if(req.method==="GET"&&url.pathname==="/")return res.end(own("driver.html").replace("__TOKEN__",token));
+    if(req.method==="GET"&&url.pathname==="/")return res.end(own("driver.html").replace("Ìlérí",brand).replace("__TOKEN__",token));
     if(req.method==="GET"&&url.pathname==="/compare"){
-      const comparison=read(path.resolve(dest,"../../outputs/IMPRINT_Ileri_Comparison.html"));
+      const comparison=read(output);
       if(url.searchParams.get("audit")==="1"){
         return res.end(comparison.replace("</body></html>",()=>"<script>"+own("audit.js").replace("__TOKEN__",token)+"</script></body></html>"));
       }

@@ -10,7 +10,18 @@ Run from the project root on an isolated branch. The replay uses React, esbuild,
 4. Run `node scripts/ileri/build.cjs journey studio`. Open the printed origin at `/` for the joined path, including the three download buttons. Wait for 120 checkpoints at each size. These runs check the actual chosen name, original text, price, location, corrected channels, both leads, proposed concept and the signed master. The runner cancels only the final browser file save and verifies the download blobs. The closing action must succeed.
 5. Open `/?reduce=1` for the JS reduced-motion path. It preserves the full-motion records. It does not change OS or CSS preferences. Use the same rendering engine for the seed and the connected run. If a master differs, investigate before reseeding. The optional JSDOM runner can exercise individual components with a separate canvas implementation. It cannot certify layout or reuse a browser-signed traced SVG reliably.
 
+## Run Dawnfold after Ìlérí
+
+Use a fresh shell in the same checkout. Keep the server and all build commands for each founder in their own environment. Dawnfold uses locally drawn marks and requires no supplied kit. The approvals, interview replies, name shortlist and image scenes are fixtures. This replay cannot produce a live model score.
+
+1. Set `export IMPRINT_TRIAL=dawnfold` in both the build and server shells. Run `node scripts/dawnfold/marks.cjs` and `node scripts/ileri/build.cjs`.
+2. Start `node scripts/ileri/server.cjs`. Open its printed loopback URL at `/?part=identity` and wait for 32 checkpoints at each width.
+3. Run `node --import tsx scripts/dawnfold/studio-assets.ts`, then `node --import tsx scripts/dawnfold/check-delivery.ts`. Run `node --import tsx scripts/dawnfold/icon-proof.cjs` for a separate compact icon proposal. It leaves the signed kit intact.
+4. Run `node scripts/ileri/build.cjs journey studio`. Follow steps 4 and 5 above at the Dawnfold origin. Its files stay in `../work/dawnfold/`. Unset `IMPRINT_TRIAL` to return to Ìlérí.
+
 ## Build and verify the comparison
+
+Optionally set `IMPRINT_COMPARISON_DIR` in both shells before starting the server to keep a new set of portable HTML files separate from a previous run.
 
 Supply three local inputs from the original demo package. Use the 83-scene v3 comparison index, its font notices and the complete Studio fragment. Only the demo side of the index is read for display. Its two split boundaries dropped shared motion styles, restored for three rows from the fragment. The Demo motion control can reveal their unmodified captures.
 

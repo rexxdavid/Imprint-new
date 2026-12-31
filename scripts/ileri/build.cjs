@@ -2,16 +2,25 @@
 const path = require("node:path");
 const fs = require("node:fs");
 const esbuild = require("esbuild");
-const dest = path.resolve(__dirname, "../../../work/compare");
+const {dest,fixture} = require("./trial.cjs");
 const root = path.resolve(__dirname,"../..");
 const modules = ["discovery", "identity", "studio", "journey"];
 const offline = {name: "offline-fixtures", setup(b) {
+  // Reuse the same connected React entry. Only its three local fixture
+  // modules change when running a different founder.
+  b.onResolve({filter:/^\.\/(?:discovery|identity|studio)(?:-play)?$/},a=>{
+    if(a.resolveDir!==__dirname||fixture===__dirname)return;
+    const stem=path.resolve(fixture,a.path);
+    const file=[".ts",".tsx",".jsx",".js"].map(ext=>stem+ext).find(p=>fs.existsSync(p));
+    if(!file)throw Error("Missing offline fixture "+a.path);
+    return {path:file};
+  });
   b.onResolve({filter: /^\/fonts\//}, a => ({path:path.join(root,"public",a.path)}));
   if (/(identity|journey)\.js$/.test(b.initialOptions.outfile)) {
-    b.onResolve({filter:/\/type-research$/},()=>({path:path.join(__dirname,"selection.js")}));
+    b.onResolve({filter:/\/type-research$/},()=>({path:path.join(fixture,"selection.js")}));
     b.onLoad({filter:/palette-study\.ts$/},({path:file})=>({
       contents:fs.readFileSync(file,"utf8").replace("export function paletteStudies(","function catalogue(")
-        +'\nimport {paletteStudies} from '+JSON.stringify(path.join(__dirname,"selection.js"))+';export {paletteStudies};',loader:"ts"}));
+        +'\nimport {paletteStudies} from '+JSON.stringify(path.join(fixture,"selection.js"))+';export {paletteStudies};',loader:"ts"}));
   }
   // Optional speech models are never loaded. A new call fails visibly.
   b.onResolve({filter: /^(kokoro-js|@huggingface\/transformers)$/}, a=>({path:a.path,namespace:"offline"}));

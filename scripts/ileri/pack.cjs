@@ -2,6 +2,7 @@
 // The other side always comes from a locally completed browser run.
 const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
 const esbuild=require("esbuild"),{dest}=require("./build.cjs");
+const trial=require("./trial.cjs");
 const read=file=>fs.readFileSync(file,"utf8");
 const js=read(process.argv[2]).split('id="data" type="application/json">')[1].split("</script>")[0];
 const ref=JSON.parse(js);
@@ -86,6 +87,8 @@ const notes={
   "studio-case-1":"On mobile the story now shows the approved opening image and headline. The moodboard has its own page.",
   "studio-files":"The local review ZIP includes the 51 promised production files. The 25-file original omitted them."
 };
+Object.assign(notes,trial.notes);
+if(trial.coffee)labels["studio-revised"]="Revised drip bags";
 const snippet=s=>'<script>'+s.replace(/<\/script/gi,"<\\/script")+'</script>';
 // Reuse the application’s canvas math. The shared scrubber supplies its clock.
 const opening=esbuild.buildSync({stdin:{contents:read("components/client-opening.ts")
@@ -142,14 +145,16 @@ for(const r of rows){
   r.title=labels[r.id]||r.title.replace(/^(Direction \d\d|Moodboard \d|Design) · .+$/,"$1").replace(/(\w)([A-Z])/g,"$1 $2");
   if(r.id.startsWith("studio-item-"))r.title="Application "+(1+Number(r.id.at(-1)));
   r.note=notes[r.id]||(r.demo?("Compare the "+r.group+" layout and controls. The reference uses its original sample brand. The local view uses the Ìlérí trial."):"This additional checkpoint has no corresponding screen in the original demo.");
+  r.note=r.note.replaceAll("Ìlérí",trial.brand);
   if(!r.demo){
     r.extra=true;
     r.demo=[insert('<!doctype html><html><head></head><body style="background:#f1f0e9;display:grid;place-content:center;height:100vh;margin:0;color:#626355;font:500 clamp(14px,2vw,26px) Instrument Sans,Arial,sans-serif;text-align:center">No separate demo screen<br>for this additional step</body></html>')];
   }
 }
 const json=JSON.stringify({parts,rows,fonts,originals,sequence,notices:[read(process.argv[3]),...["fraunces","atkinson-hyperlegible"].map(f=>read("node_modules/@fontsource/"+f+"/LICENSE"))].join("\n\n")}).replaceAll("<","\\u003c");
-const html=read(path.join(__dirname,"viewer.html")).replace("__DATA__",()=>json);
-const file=path.resolve(dest,"../../outputs/IMPRINT_Ileri_Comparison.html");
+const template=read(path.join(__dirname,"viewer.html")).replaceAll("Ìlérí",trial.brand);
+const html=template.replace("__DATA__",()=>json);
+const file=trial.comparison;
 fs.mkdirSync(path.dirname(file),{recursive:true});
 fs.writeFileSync(file,html);
 console.log("Saved",file,fs.statSync(file).size,"bytes,",captured.size,"states at each size");

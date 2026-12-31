@@ -8,7 +8,8 @@ const {checkMotionAssets}=require("./motion-assets.cjs");
 const read=f=>fs.readFileSync(path.resolve(dest,f),"utf8");
 const json=f=>JSON.parse(read(f));
 const hash=s=>createHash("sha256").update(s).digest("hex");
-const viewer=read("../../outputs/IMPRINT_Ileri_Comparison.html");
+const trial=require("./trial.cjs");
+const viewer=read(trial.comparison);
 const data=JSON.parse(viewer.split('id="data" type="application/json">')[1].split("</script>")[0]);
 const {rows,sequence}=data;
 const expected=json("../studio/verification.json"),archive=fs.readFileSync(path.resolve(dest,"../studio/verified.zip"));
@@ -37,9 +38,7 @@ for(const [width,height] of [[1366,800],[390,844]]){
   assert.deepEqual(dimensions("studio-bag").bar,dimensions("studio-curtain").bar,"Motion header shifted");
   const coordinates=tabs=>tabs.map(({selected,bg,clipped,...box})=>box);
   const layout=coordinates(dimensions("studio-set").tabGeometry);
-  assert.deepEqual(dimensions("studio-set").tabLabels.map(t=>[t.title,t.short]),[
-    ["The daily pair","TDP"],["Counter card","CC"],["Linen wrap","LW"]
-  ]);
+  assert.deepEqual(dimensions("studio-set").tabLabels.map(t=>[t.title,t.short]),trial.tabs);
   for(const id of ["studio-case-0","studio-story","studio-guide","studio-files"]){
     assert.deepEqual(dimensions(id).tabLabels,[],id+" should not abbreviate reveal tabs");
   }
@@ -81,7 +80,13 @@ for(const [width,height] of [[1366,800],[390,844]]){
     if(/^name-(flight|results|wordflight|words|saved|detail|confirm)$/.test(step.label)){
       assert.doesNotMatch(body,/Current rounds|naming-history|naming-mode-|Yorùbá · 10 body care names/i);
     }
-    if(/^(identity|studio)-/.test(step.label))assert.doesNotMatch(body,/Tola Adeyemi|Hand balm/i);
+    if(trial.coffee){
+      const words=body.replace(/<[^>]*>/g," ").replace(/\s+/g," ");
+      assert.doesNotMatch(words,/Ìlérí|Tola Adeyemi|shea-baobab|body oils|hand balm|Port Harcourt|Calabar|amber glass|skincare|Yorùbá/i,"Unrelated founder in "+step.label);
+      if(/^(identity|studio)-/.test(step.label))assert.doesNotMatch(words,/cold brew/i,"Unapproved offer in "+step.label);
+      if(["name-done","identity-founder","identity-studio","studio-story","studio-files"].includes(step.label))
+        assert.match(words,/Dawnfold/,step.label);
+    }else if(/^(identity|studio)-/.test(step.label))assert.doesNotMatch(body,/Tola Adeyemi|Hand balm/i);
     if(["identity-founder","identity-logo-approved","identity-studio"].includes(step.label)){
       const svg=decodeURIComponent(body.match(/src="data:image\/svg\+xml;charset=utf-8,([^"]+)"/)[1]);
       assert.equal(hash(svg),expected.vector);
