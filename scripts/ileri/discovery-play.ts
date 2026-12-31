@@ -313,6 +313,18 @@ export async function play(capture:(label:string)=>Promise<void>){
     if(!more)await shot("name-review");
     await click(id("naming-start"));
     await wait(id("naming-pause-motion"));
+    const research=await wait(id("naming-research"));
+    const update=await wait('[data-research-status]');
+    const fingerprint=await wait(id("naming-fingerprint"));
+    // Check both the illustrated and word-only rounds, including reduced motion.
+    const bounds=update.getBoundingClientRect();
+    if(!update.querySelector('[role="status"][aria-live="polite"]')?.textContent?.trim()||
+      bounds.height>1||bounds.width>1||getComputedStyle(update).clipPath==="none"||
+      getComputedStyle(update).display==="none"||fingerprint.hidden||
+      !fingerprint.getBoundingClientRect().width||!query(id("naming-cancel"))||
+      Array.from(research.children).some(el=>!el.matches("[data-print-slot],[data-research-status]"))){
+      throw Error("Naming should show only the fingerprint, with accessible progress and separate controls");
+    }
     if(!more)await shot("name-study");
     await wait(id("naming-review"));
     const art=query(id("naming-review")+" [data-research-scene]");

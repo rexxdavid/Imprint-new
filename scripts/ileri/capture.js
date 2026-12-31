@@ -37,10 +37,13 @@ function installReplay(part,run){
   addEventListener("load",async()=>{
     try{
       const logs=[];
+      let printSlot;
       const start=performance.now();
       await document.fonts.ready;
       await window.play(async label=>{
         await new Promise(r=>requestAnimationFrame(r));
+        const slot=document.querySelector("[data-print-slot]");
+        if(slot)printSlot={className:slot.className,width:slot.getBoundingClientRect().width};
         const root=document.body.cloneNode(true);
         const tree=[...document.body.querySelectorAll("*")];
         const copy=[...root.querySelectorAll("*")];
@@ -48,7 +51,17 @@ function installReplay(part,run){
           const el=copy[tree.indexOf(a.effect?.target)];
           if(!el||a.animationName||a.transitionProperty||!a.effect)continue;
           const frames=a.effect.getKeyframes().map(({computedOffset,...props})=>props);
-          el.dataset.recordedMotion=JSON.stringify({frames,timing:a.effect.getTiming()});
+          // Save the live destination, too. Different device scales can round
+          // inline text and illustration bounds to different fractions of a pixel.
+          let landing;
+          if(el.matches('[data-testid="naming-fingerprint"]')){
+            const parent=a.effect.target.parentElement;
+            const box=parent.querySelector("[data-print-target]").getBoundingClientRect();
+            const origin=parent.getBoundingClientRect();
+            landing={x:box.left-origin.left+box.width/2-142.5,
+              y:box.top-origin.top+box.height/2-132,width:box.width};
+          }
+          el.dataset.recordedMotion=JSON.stringify({frames,timing:a.effect.getTiming(),landing,departure:landing?printSlot:undefined});
         }
         root.querySelectorAll("script,link,iframe").forEach(e=>e.remove());
         for(const selector of ["canvas","input","textarea","select"]){

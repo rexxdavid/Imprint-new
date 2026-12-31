@@ -81,24 +81,58 @@ function frameClock(id,expectsMotion) {
     if(window.__seekAva)window.__seekAva(ms);
     if(window.__seekNaming)window.__seekNaming(ms);
   }
+  function printDestination(t){
+    const target=document.querySelector("[data-print-target]");
+    if(!target)return;
+    const rect=target.getBoundingClientRect();
+    const base=t.hasAttribute("data-recorded-motion")?t.parentElement.getBoundingClientRect():{left:0,top:0};
+    const factor=Number(getComputedStyle(document.documentElement).getPropertyValue("--panel-scale"))||1;
+    return {x:(rect.left-base.left+rect.width/2)/factor-142.5,
+      y:(rect.top-base.top+rect.height/2)/factor-132,width:rect.width/factor};
+  }
+  function restoreMotion(target){
+    const {frames,timing,landing,departure}=JSON.parse(target.dataset.recordedMotion);
+    if(departure){
+      // Measure the actual responsive slot rule in this viewer. The research
+      // screen has already unmounted when its transfer animation is recorded.
+      const slot=document.createElement("div");
+      slot.className=departure.className;
+      slot.style.cssText="position:absolute;visibility:hidden";
+      target.parentElement.append(slot);
+      const width=slot.getBoundingClientRect().width;
+      slot.remove();
+      if(width!==departure.width){
+        frames[0].transform=frames[0].transform.replace(/scale\(([\d.]+)\)/,
+          "scale("+width/target.querySelector("svg").viewBox.baseVal.width+")");
+      }
+    }
+    if(landing){
+      // The live ResearchTransfer repositions the three landing poses on
+      // resize. Carry the captured offsets over to this browser's font metrics.
+      // Preserve the recorded rotation, easing and clock.
+      const here=printDestination(target);
+      const dx=here.x-landing.x,dy=here.y-landing.y,ratio=here.width/landing.width;
+      if(dx||dy||ratio!==1){
+        for(const frame of frames.slice(1)){
+          frame.transform=frame.transform
+            .replace(/translate3d\(([-.\d]+)px, ([-.\d]+)px,/,(_,x,y)=>"translate3d("+(Number(x)+dx)+"px, "+(Number(y)+dy)+"px,")
+            .replace(/scale\(([\d.]+)\)/,(_,zoom)=>"scale("+Number(zoom)*ratio+")");
+        }
+      }
+    }
+    target.animate(frames,timing).pause();
+  }
   function describe(a){
     const e=a.effect,t=e.target,style=getComputedStyle(t);
     const frames=e.getKeyframes().map(({computedOffset,offset,...props})=>({at:computedOffset,...props}));
     const timing=e.getTiming();
-    let destination;
-    if(a.constructor.name==="Animation"&&document.querySelector("[data-print-target]")){
-      const rect=document.querySelector("[data-print-target]").getBoundingClientRect();
-      const base=t.hasAttribute("data-recorded-motion")?t.parentElement.getBoundingClientRect():{left:0,top:0};
-      const factor=Number(getComputedStyle(document.documentElement).getPropertyValue("--panel-scale"))||1;
-      destination={x:(rect.left-base.left+rect.width/2)/factor-142.5,
-        y:(rect.top-base.top+rect.height/2)/factor-132,width:rect.width/factor};
-    }
+    const destination=a.constructor.name==="Animation"?printDestination(t):undefined;
     return {destination,target:t.localName+"."+t.getAttribute("class"),name:a.animationName||a.constructor.name,
       timing:{...timing,iterations:String(timing.iterations)},frames,origin:style.transformOrigin,box:style.transformBox};
   }
   function measure(){
     const scope=[...document.querySelectorAll("dialog[open]")].at(-1)||document;
-    const heading=Array.from(scope.querySelectorAll('h1,h2,[role=heading]')).find(h=>h.getBoundingClientRect().width>0);
+    const heading=Array.from(scope.querySelectorAll('h1,h2,[role=heading]')).find(h=>!h.closest("[data-research-status]")&&h.getBoundingClientRect().width>0);
     let ink=0;
     if(window.__seekAva){
       const c=document.querySelector("canvas");
@@ -214,11 +248,8 @@ function frameClock(id,expectsMotion) {
       const photo=new Image();photo.src=canvas.dataset.poster;
       try{await photo.decode();canvas.getContext("2d").drawImage(photo,0,0)}catch{send("problem",{message:"A canvas did not restore."})}
     }
-    for(const target of document.querySelectorAll("[data-recorded-motion]")){
-      const info=JSON.parse(target.dataset.recordedMotion);
-      target.animate(info.frames,info.timing).pause();
-    }
     if(document.fonts)await document.fonts.ready;
+    for(const target of document.querySelectorAll("[data-recorded-motion]"))restoreMotion(target);
     let attempts=0;
     const init=()=>{
       if(ready)return;

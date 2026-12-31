@@ -866,7 +866,7 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
       <div className={s.sheetDone}>
         {sheet!=="direction"&&<button type="button" className={s.text} onClick={dismiss}>{sheet==="review"?"Edit brief":sheet==="words"?"Cancel":"Back"}</button>}
         {sheet==="review"?<button className={s.pill+" "+s.primary} data-testid="naming-start" disabled={busy||!complete||!consent||!approval||!estimate.fits}
-          onClick={submit}>{busy?"Opening research…":<>Explore names <Icon d={right}/></>}</button>:
+          aria-busy={busy} onClick={submit}>Explore names <Icon d={right}/></button>:
           <button type="button" className={s.primary+" "+s.pill}
             disabled={busy||(sheet==="words"&&(!validAvoid||!safeText(clean(prefs.notes))))||(sheet==="preferences"&&!validLang)}
             onClick={()=>{wordDraft.current=null;setSheet(null)}}>
@@ -1162,13 +1162,13 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
           </div>}
           <p className={s.beforeLaunch}>Check spelling, trademarks and availability before launch.</p>
         </section>:researching?
-          <><ImprintResearchStage shared step={view.progress?.step??0} total={view.progress?.total??6} paused={paused}/>
-            <p className={s.little} style={{textAlign:"center"}}>{previewResult?"Preview · Simulated research, no charges.":"This can take a few minutes. You can leave this page and return to the same interview."}</p>
+          <ImprintResearchStage shared step={view.progress?.step??0} paused={paused}>
             <div className={s.cluster} style={{justifyContent:"center"}}>
               <button className={s.plain} data-testid="naming-pause-motion" onClick={()=>setPaused(v=>!v)}>{paused?"Resume motion":"Pause motion"}</button>
               <button className={s.link} disabled={busy&&!view.progress} data-testid="naming-cancel" onClick={()=>previewResult?onClose():void load({action:"cancel"})}>Stop this research</button>
             </div>
-            {!busy&&Object.keys(view.rounds).length>0&&<button className={s.link} onClick={()=>{setBrowse(true);setMode(view.rounds.open?"open":"cultural")}}>View completed names</button>}</>
+            {!busy&&Object.keys(view.rounds).length>0&&<button className={s.link} onClick={()=>{setBrowse(true);setMode(view.rounds.open?"open":"cultural")}}>View completed names</button>}
+          </ImprintResearchStage>
           :<>
             {old&&<div className={s.row}>
               <span>Earlier round · Read only</span>

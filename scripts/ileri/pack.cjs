@@ -63,6 +63,7 @@ const notes={
   "foundation-speech":"The test reaches the voice controls, then continues in writing. Microphone and paid speech services stay off.",
   "foundation-recap":"Ava keeps the founder’s original answers. The additional checks include repeated corrections before research.",
   "foundation-check":"The founder’s Lagos background, first stockists in Port Harcourt and later plans for Calabar are separate facts.",
+  "name-study":"The fingerprint is the only visible progress signal for Ìlérí. Step updates are announced to screen readers. Pause and Stop remain available in the app.",
   "name-flight":"The demo sends the print into a toy train. Ìlérí uses a skincare bottle. Both use a 1.68-second flight.",
   "name-wordflight":"The second reveal is intentionally words-only. Watch where the print settles.",
   "name-done":"The selected spelling carries all three accents into the logo brief.",

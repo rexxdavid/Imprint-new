@@ -19,3 +19,15 @@ for(const [scene,role] of [["studio-bag","bag"],["studio-curtain","reveal"]]){
     assert.throws(()=>checkMotionAssets(scene,image(png).replace("href=","xlink:href=\"blob:stale\" href="),expected),/temporary/);
   });
 }
+
+test("Naming starts with the fingerprint and keeps progress for screen readers",()=>{
+  const research='<div data-testid="naming-fingerprint"></div><div data-research-status=""><p role="status" aria-live="polite">Reading your brief</p></div>';
+  const check=html=>checkMotionAssets("name-study",html);
+  check(research);
+  assert.throws(()=>check(research.replace("naming-fingerprint","placeholder")),/fingerprint/);
+  assert.throws(()=>check(research.replace("data-research-status","class")),/off screen/);
+  assert.throws(()=>check(research.replace("polite","off")),/accessible/);
+  for(const label of ["Research · 01 / 06","Opening research…","This can take a few minutes."]){
+    assert.throws(()=>check(research+"<p>"+label+"</p>"),/progress message/);
+  }
+});

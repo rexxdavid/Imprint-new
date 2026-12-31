@@ -3,7 +3,7 @@
 const fs=require("node:fs"),path=require("node:path");
 const assert=require("node:assert/strict"),{createHash}=require("node:crypto");
 const {dest}=require("./build.cjs");
-const {compareMotion}=require("./motion-parity.cjs");
+const {compareMotion,flight}=require("./motion-parity.cjs");
 const {checkMotionAssets}=require("./motion-assets.cjs");
 const read=f=>fs.readFileSync(path.resolve(dest,f),"utf8");
 const json=f=>JSON.parse(read(f));
@@ -70,6 +70,14 @@ for(const [width,height] of [[1366,800],[390,844]]){
     const contents=row[width===390?"appMobile":"app"].map(i=>data.parts[i]).join("");
     checkMotionAssets(step.label,contents,expected.approvedLogo);
     assert.ok(contents.includes(body),"Stale capture "+step.label);
+    // Check the live positions independently of the portable viewer's resize.
+    if(step.label==="name-flight"||step.label==="name-wordflight"){
+      const saved=body.match(/data-recorded-motion="([^"]+)"/);
+      assert.ok(saved,"Missing original fingerprint flight");
+      const {landing,departure,frames}=JSON.parse(saved[1].replaceAll("&quot;",'"'));
+      const original=flight({destination:landing,frames:frames.map(({offset,...f})=>({...f,at:offset}))},step.label==="name-wordflight");
+      assert.ok(departure.width>0&&Math.abs(original[0].scale-departure.width/285)<.00001,"Wrong fingerprint start size");
+    }
     if(/^name-(flight|results|wordflight|words|saved|detail|confirm)$/.test(step.label)){
       assert.doesNotMatch(body,/Current rounds|naming-history|naming-mode-|Yorùbá · 10 body care names/i);
     }
