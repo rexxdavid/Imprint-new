@@ -8,6 +8,8 @@ import {deliveryCopyIssue,unsafeStudioEdition} from "./publication";
 import {readProofText} from "./proof-inspection";
 import {copyConflicts,deliveryVersion,type Inspection,type InspectionAsset} from "./delivery-policy";
 import {rangeMatchesOffers} from "../product-range";
+import {checkFrames} from "./photography";
+import {verifyPhoto} from "./photo-plate";
 
 type Read=(ref:Asset)=>Promise<Uint8Array>;
 const hash=(bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex");
@@ -69,6 +71,25 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
     if(manifest.visuals[i]?.purpose!==s.plan.media[index]?.purpose||
        !imageHash("Visuals/"+n(i),data.media![i].digest))issues.add("A visual or caption differs from its approval.");
   }
+  // Bind the admin's existing image review to the actual approved application.
+  // Neither an editor's description nor an OCR result establishes a product match.
+  const protectedPhotos=new Map<string,NonNullable<InspectionAsset["photo"]>>();
+  if(edition.binding&&edition.mediaOrder.length){
+    if(!data.photography||!data.media||data.media.length!==edition.mediaOrder.length)throw Error("missing_photo_receipt");
+    checkFrames(s,edition,data.photography,data.media);
+    for(const shot of edition.shoot?.shots??[]){
+      const i=edition.mediaOrder.indexOf(shot.index);
+      const source=manifest.applications[edition.applicationOrder.indexOf(shot.application)]?.inUse;
+      const visual="Visuals/"+n(i)+".png";
+      if(!source||!archive.has(source)||!archive.has(visual)||!range.heroes.includes(shot.lead))
+        throw Error("invalid_photo_source");
+      const original=data.photography.frames[i].method==="approved";
+      if(!original)await verifyPhoto(archive.get(source)!,archive.get(visual)!,recognize);
+      const rule={application:source,lead:shot.lead,original};
+      protectedPhotos.set(visual,rule);
+      if(i===0)protectedPhotos.set("Pages/01.jpg",rule);
+    }
+  }
   const check=(path:string,text:string)=>{
     const issue=copyConflicts(text,{range,facts});
     if(issue)issues.add(path+" · "+issue);
@@ -96,6 +117,10 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
     add(path,bytes,"image",role);
   }
   for(const [i,bytes] of guidePages.entries())add("Brand guide / "+n(i),bytes,"image","reference");
+  for(const asset of assets){
+    const photo=protectedPhotos.get(asset.path);
+    if(photo)asset.photo=photo;
+  }
   for(const [i,other] of s.boards.entries()){
     if(other.id!==board.id)add("Moodboard / "+n(i),await verified(other.asset),"image","reference");
   }

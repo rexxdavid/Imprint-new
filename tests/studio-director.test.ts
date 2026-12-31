@@ -9,6 +9,7 @@ import {deliveryVersion,finalizeDelivery} from "../src/lib/studio-live/delivery-
 import type {SharedBrief} from "../src/lib/shared-brief-store";
 import {produce,type JobIO} from "../src/lib/studio-live/jobs";
 import {projectScreen,visibleAsset,type RunData} from "../src/lib/studio-live/project";
+import {checkedShoot} from "../src/lib/studio-live/photography";
 
 const config: DirectorConfig={enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test-model",
   imageModel:"gpt-image-2.6-flare",quality:"high"};
@@ -51,6 +52,173 @@ async function fixture(developedCore?:unknown) {
     core:"Approved core",publicTopic:"Retail identity in West Africa"};
   return {b,io,calls,reserved,files,edit,d:createStudioDirector(config,io)};
 }
+
+async function productShoot(){
+  const {b,io,edit,reserved,files,calls}=await fixture();
+  const {lock}=b;
+  const shared:SharedBrief={version:1,sessionId:lock.sessionId,epoch:1,interview:1,revision:1,
+    naming:{name:b.name,selection:[0,1],culture:null,route:"kept",review:{}},
+    foundation:{evidence:["Coffee"],fields:[],refs:[],language:"",unanswered:[]},
+    provenance:[{field:"offer",turn:1,value:"Coffee",original:"Coffee",status:"confirmed"},
+      {field:"reach",turn:2,value:"Jos later",original:"Jos later",status:"confirmed"}],
+    range:{heroes:["Coffee"],proposals:[{name:"Cold brew",reason:"A second format",category:"Drink",
+      priceLevel:"Same tier",materials:"Glass",story:"The same beans for a longer journey"}]}};
+  const project={...b,shared,svg:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0 H24 V24 H0Z"/></svg>',
+    colours:[{name:"Ink",hex:"#331100",role:"Text"}],fonts:[{family:"Instrument Sans",role:"Headline"}]};
+  const board=await io.save("board",await image(17));
+  const source={lock,boardId:"selected",boardDigest:board.digest};
+  const applications=await Promise.all([0,1,2].map(async n=>({...source,id:"app-"+n,title:"Use "+n,purpose:"Moment "+n,
+    asset:await io.save("application",await image(40+n))})));
+  const shoot={lighting:"Morning light",palette:"Roast and parchment",setting:"A warm café counter",lens:"Normal lens",
+    shots:[{index:0,application:2,lead:"Coffee",composition:"Keep the bag beside its shadow"}]};
+  Object.assign(edit,{mediaOrder:[0],shoot});
+  const data:RunData={logo:b.logo,reviewedStory:"Only the founder and local PDF should see this sentence.",
+    state:{lock,revision:6,stage:"building",changes:[],selectedBoardId:"selected",approvalRevision:5,applications,
+      plan:{...source,research:board,media:[{medium:"studio photography",purpose:"The morning roast"}]},
+      boards:[{id:"selected",asset:board,lock,title:"Counter",story:"Coffee.",pixelDigest:board.digest}]}};
+  const step=(d:RunData)=>produce(project,JSON.parse(JSON.stringify(d)),b.publicTopic,config,io);
+  return {step,data,applications,io,files,shoot,reserved,calls,project};
+}
+
+test("Photography rejects invented leads and conflicts with the approved offer before requesting images",async()=>{
+  const {data,step,shoot,reserved}=await productShoot();
+  const first=shoot.shots[0];
+  for(const lead of ["Cold brew","Tea"]){
+    first.lead=lead;
+    await assert.rejects(step(data),/unapproved_photo_lead/);
+  }
+  first.lead="Coffee";
+  first.application=3;
+  await assert.rejects(step(data),/invalid_shoot/);
+  first.application=1;
+  for(const [copy,reason] of [["Now available in Jos",/conflicting_photo_brief/],
+    ["A package for ₦4500",/conflicting_photo_brief/],["Please contact me at name@example.com",/invalid_shoot/]] as const){
+    first.composition=copy;
+    await assert.rejects(step(data),reason);
+  }
+  shoot.shots=[];
+  await assert.rejects(step(data),/invalid_shoot/);
+  assert.ok(reserved.every(op=>op.startsWith("case:")));
+});
+
+test("The same packaging proof cannot lead with two different products or repeat an identical shot",async()=>{
+  const {shoot}=await productShoot();
+  const media=[0,1].map(i=>({medium:"Photography",purpose:"Scene "+i}));
+  const evidence={facts:[],range:{heroes:["Coffee","Drip bags"],proposals:[]}};
+  shoot.shots.push({...shoot.shots[0],index:1});
+  assert.throws(()=>checkedShoot(shoot,[0,1],media,evidence),/duplicate_shot/);
+  shoot.shots[1].composition="Continue the shadow";
+  shoot.shots[1].lead="Drip bags";
+  assert.throws(()=>checkedShoot(shoot,[0,1],media,evidence),/conflicting_photo_lead/);
+  shoot.shots[1].application=1;
+  assert.deepEqual(checkedShoot(shoot,[0,1],media,evidence),shoot);
+  assert.throws(()=>checkedShoot(shoot,[0,1],[{...media[0],medium:"Photo of clear glass bottles"},media[1]],
+    {...evidence,facts:["Amber glass"]}),/conflicting_photo_brief/);
+});
+
+test("A crash after saving a photograph replays the same receipt even with reordered database keys",async()=>{
+  const {step,data,io,files,reserved}=await productShoot();
+  const receipts=new Map<string,Asset>();
+  io.receipts={async recall(key){return receipts.get(key);},async remember(key,a){receipts.set(key,a);}};
+  const plan=await step(data);
+  io.fetch=async()=>Response.json({data:[{b64_json:(await image(38)).toString("base64")}]});
+  const first=await step(plan);
+  assert.equal(first.photography?.frames[0].method,"protected");
+  const reordered=JSON.parse(JSON.stringify(plan,(_key,value)=>
+    value&&typeof value==="object"&&!Array.isArray(value)?Object.fromEntries(Object.entries(value).reverse()):value));
+  const resumed=await step(reordered);
+  assert.deepEqual(resumed.media,first.media);
+  assert.deepEqual(reserved,["case:search","case:edit","media:0"]);
+  files.set(first.media![0].id,Buffer.from("wrong stored photograph"));
+  await assert.rejects(step(plan),/studio_asset_changed/);
+  await assert.rejects(step(first),/studio_asset_changed/);
+  assert.equal(reserved.length,3);
+});
+
+test("A legacy repair reads complete existing artwork offline and replans only missing authorized work",async()=>{
+  const {project,io,applications,data,reserved,step}=await productShoot();
+  const state=data.state!,plan=state.plan!;
+  const edition={mediaOrder:[0],applicationOrder:[0,1,2],research:plan.research,story:narrative,
+    approvalRevision:state.approvalRevision!,boardDigest:plan.boardDigest};
+  const old={...data,edition};
+  const offline=(d:RunData)=>produce(project,d,"Retail identity in West Africa",{...config,enabled:false},io);
+  await assert.rejects(offline(old),/incomplete_photo_receipt/);
+  const art=applications[2].asset;
+  const repaired=await offline({...old,state:{...state,plan:{...plan,media:[{...plan.media[0],existing:art}]}}});
+  assert.deepEqual(repaired.media,[art]);
+  assert.equal(repaired.state?.stage,"verifying");
+  assert.deepEqual(reserved,[]);
+  const planned=await step(old);
+  assert.ok(planned.edition?.binding);
+  assert.equal(planned.files,undefined);
+  assert.deepEqual(reserved,["case:search","case:edit"]);
+});
+
+test("Changing the approval, source art, locked shoot or saved frame blocks export before any new dispatch",async()=>{
+  const {data,step,applications,files,reserved}=await productShoot();
+  const planned=await step(data);
+  const before=reserved.length;
+  const state=planned.state!;
+  await assert.rejects(step({...planned,state:{...state,approvalRevision:8}}),/stale_case_direction/);
+  await assert.rejects(step({...planned,state:{...state,applications:[...applications].reverse()}}),/stale_photography/);
+  const edition=structuredClone(planned.edition!);
+  edition.shoot!.shots[0].application=0;
+  await assert.rejects(step({...planned,edition}),/stale_photography/);
+  await assert.rejects(step({...planned,media:[applications[0].asset]}),/stale_photography/);
+  files.set(applications[1].asset.id,await image(113));
+  await assert.rejects(step(planned),/studio_asset_changed/);
+  assert.equal(reserved.length,before);
+  assert.ok(![...files.keys()].some(k=>k.startsWith("pdf-")));
+});
+
+test("Only rejected pixels get one correction. Two mismatches quarantine generated art and keep the reviewed product",async()=>{
+  const {data,step,io,calls,reserved,files,applications}=await productShoot();
+  const planned=await step(data);
+  const outcomes:string[]=[];
+  io.received=async(_,outcome)=>{outcomes.push(outcome);};
+  const bad=await image(234);
+  io.fetch=async(url,init)=>{
+    calls.push({url:String(url),body:JSON.parse(String(init?.body))});
+    return Response.json({data:[{b64_json:bad.toString("base64")}]});
+  };
+  const retry=await step(planned);
+  assert.equal(retry.photography?.retry,0);
+  assert.equal(retry.files,undefined);
+  assert.equal(retry.media?.length,0);
+  const safe=await step(retry);
+  assert.deepEqual(reserved,["case:search","case:edit","media:0","media:0:repair"]);
+  assert.deepEqual(outcomes,["invalid","invalid"]);
+  assert.deepEqual(safe.media,[applications[2].asset]);
+  assert.equal(safe.photography?.frames[0].attempts,2);
+  assert.equal(safe.photography?.frames[0].method,"approved");
+  assert.ok(![...files.values()].some(bytes=>digest(bytes)===digest(bad)));
+  assert.equal(safe.state?.stage,"building");
+  assert.equal(safe.files,undefined);
+  assert.ok(calls.slice(-2).every(c=>(c.body.images as unknown[]).length===5));
+  assert.match(String(calls.at(-1)!.body.prompt),/Correction pass/);
+  assert.doesNotMatch(JSON.stringify(calls),/Only the founder and local PDF/);
+  await assert.rejects(step({...safe,media:[applications[0].asset]}),/stale_photo_frame/);
+  assert.equal(reserved.length,4);
+});
+
+test("Unknown, unavailable and unbudgeted photos neither auto-retry nor create a PDF",async()=>{
+  for(const reason of ["network","queued","allowance"]){
+    const {step,data,io,reserved,files}=await productShoot();
+    const planned=await step(data);
+    if(reason==="allowance")io.reserve=async()=>false;
+    let sent=0;
+    io.fetch=async()=>{
+      sent++;
+      if(reason==="network")throw Error("connection lost");
+      return Response.json({status:"queued"});
+    };
+    await assert.rejects(step(planned),/studio_(provider_error|pending|budget_denied)/);
+    assert.equal(sent,reason==="allowance"?0:1);
+    assert.ok(!reserved.includes("media:0:repair"));
+    assert.ok(![...files.keys()].some(k=>k.startsWith("pdf-")));
+  }
+});
+
 
 test("only relevant cited research can reach a private design plan",async()=>{
   const {b,io,reserved,d}=await fixture();
@@ -305,7 +473,11 @@ test("the authorized selection drives private planning, complete scenes, one rev
       assert.equal(refs[2],await url(apps[1].asset));
       assert.match(String(c.body.prompt),/Change a label/);
     }
-    if(i===11)assert.match(String(c.body.prompt),/3D illustration/);
+    if(i===11){
+      assert.match(String(c.body.prompt),/3D illustration/);
+      assert.deepEqual(refs,[logo,selected,...await Promise.all(amended.applications!.map(a=>url(a.asset)))]);
+      assert.ok(!refs.includes(await url(apps[1].asset)),"superseded label reached the new visual");
+    }
   }
 });
 

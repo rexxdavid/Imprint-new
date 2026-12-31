@@ -12,15 +12,29 @@ const {join,isAbsolute}=require("node:path");
 // Re-read only an isolated ambiguous line. Retain the original evidence
 // unless the word itself reads clearly as letters in the second pass.
 async function recheckCents({text,blocks},recognize){
-  if(!/^\d+¢ +\d+[:.]?$/m.test(text)||text.split("¢").length!==2)return text;
+  const candidate=text.match(/^\d+¢ +(?:\d+[:.]?|\d +:)$/m)?.[0];
+  if(!candidate||text.split("¢").length!==2)return text;
   const lines=blocks.flatMap(b=>b.paragraphs).flatMap(p=>p.lines);
-  const line=lines.find(l=>/^\d+¢ +\d+[:.]?$/.test(l.text.trim()));
-  if(!line||line.words.length!==2||!line.words.every(w=>w.confidence<70))return text;
-  const word=line.words[0];
-  const {x0,y0,x1,y1}=word.bbox,pad=Math.floor((y1-y0)/2);
-  if(x0<pad||y0<pad)return text;
+  const line=lines.find(l=>l.text.trim()===candidate);
+  const detached=candidate.endsWith(" :");
+  if(!line||line.words.length!==(detached?3:2)||!line.words.every(w=>w.confidence<70))return text;
+  const [word,accent,colon]=line.words;
+  if(word.text!==candidate.split(" ")[0]||!word.bbox)return text;
+  const {x0,y0,x1,y1}=word.bbox,h=y1-y0,pad=Math.floor(h/2);
+  if(detached){
+    // Only reconsider a near-zero reading with a tiny raised glyph and an
+    // unrelated punctuation mark well beyond it. A baseline number stays.
+    const a=accent.bbox,c=colon.bbox;
+    if(!(word.confidence<10&&/^\d$/.test(accent.text)&&colon.text===":"&&a&&c&&
+      a.x0>=x1+pad&&a.x0<=x1+h&&a.y0>=y0&&a.y1<=y0+h*2/3&&a.y1-a.y0<=h/3&&
+      c.x0-a.x1>=h))return text;
+  }
+  // Add vertical context for a detached accent without widening the crop
+  // into the neighbouring token.
+  const vertical=detached?Math.floor(h*.6):pad;
+  if(x0<pad||y0<vertical)return text;
   try{
-    const result=await recognize({left:x0-pad,top:y0-pad,width:x1-x0+2*pad,height:y1-y0+2*pad});
+    const result=await recognize({left:x0-pad,top:y0-vertical,width:x1-x0+2*pad,height:h+2*vertical});
     const reading=result.text.trim();
     if(result.confidence>=70&&/^\p{L}{3,}$/u.test(reading))return text.replace(word.text,reading);
   }catch{/* Preserve the first pass on any crop or reader failure. */}

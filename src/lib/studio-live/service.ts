@@ -307,6 +307,7 @@ export async function handleStudio(request:Request,schedule:Schedule){
       const next=apply(current,input.event);
       if(input.event.type==="select"){
         next.edition=undefined;
+        next.photography=undefined;
         next.media=undefined;
         next.files=undefined;
       }

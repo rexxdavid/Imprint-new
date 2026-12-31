@@ -5,7 +5,8 @@ import {digestOf} from "../identity-engine/digest";
 import type {RunData,Project} from "./project";
 import {briefPointer} from "../shared-brief-store";
 
-export type InspectionAsset={id:string;path:string;kind:"image"|"pdf"|"kit";role:"cover"|"reveal"|"scene"|"reference"};
+export type InspectionAsset={id:string;path:string;kind:"image"|"pdf"|"kit";role:"cover"|"reveal"|"scene"|"reference";
+  photo?:{application:string;lead:string;original:boolean}};
 export type Scene={id:string;shown:string[];lead:string|null};
 export type DeliveryReview={
   version:string;reviewer:string;promised:string[];scenes:Scene[];checkedAssets:string[];
@@ -21,7 +22,8 @@ export function deliveryVersion(p:Project,d:RunData){
   return digestOf({policy:2,productionCount:p.productionCount,planning:p.planning,lock:p.lock,source:p.shared&&briefPointer(p.shared),name:p.name,
     svg:p.svg,mark:p.mark,fonts:p.fonts,colours:p.colours,core:p.core,story:d.reviewedStory,
     developedCore:d.developedCore,coreLead:d.coreLead,boards:s?.boards,chosen:s?.selectedBoardId,plan:s?.plan,applications:s?.applications,
-    approval:s?.approvalRevision,pdf:s?.pdf,files:d.files,media:d.media,edition:d.edition,logo:d.logo,opening:d.openingArt});
+    approval:s?.approvalRevision,pdf:s?.pdf,files:d.files,media:d.media,edition:d.edition,logo:d.logo,opening:d.openingArt,
+    photography:d.photography});
 }
 
 export function reviewIssues(proof:Inspection,raw:unknown):string[]{
@@ -55,6 +57,13 @@ export function reviewIssues(proof:Inspection,raw:unknown):string[]{
     for(const name of scene.shown)if(proposals.includes(name))extensions.add(name);
     if(scene.lead!==null && (!scene.shown.includes(scene.lead)||!heroes.includes(scene.lead)))
       errors.add("A proposed extension cannot lead.");
+    if(image.photo){
+      const source=images.find(a=>a.path===image.photo!.application);
+      const original=source&&scenes.find(s=>s?.id===source.id);
+      if(scene.lead!==image.photo.lead||original?.lead!==scene.lead||!Array.isArray(original?.shown)||
+        original.shown.length!==scene.shown.length||original.shown.some(name=>!scene.shown.includes(name)))
+        errors.add("Check "+image.path+" against "+image.photo.application+". The products and the lead must match.");
+    }
     if(!scene.lead && (image.role==="cover"||image.role==="reveal"||scene.shown.some(n=>proposals.includes(n))))
       errors.add("Keep a confirmed offer in the lead on the cover, first reveal and every extension scene.");
     if(scene.lead&&image.role!=="reference")leads.add(scene.lead);

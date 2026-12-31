@@ -5,14 +5,18 @@ import type {CoreDesign,CoreLead,CoreOption} from "./contract";
 import {privateStudioText,privateStudioCopy,privateStudioBrief} from "./publication";
 import {unsafePublicContact} from "../ava-privacy";
 import { createHash } from "node:crypto";
+import {canonicalJson} from "../identity-engine/digest";
 import sharp from "sharp";
 import {checkArtworkPalette,inspectProof,revisedDescription} from "./proof-inspection";
 import {distinctUses} from "./studio-flow";
+import {checkedShoot,needsPlate,photoBinding,RejectedPhoto,shootSchema,type Shoot,type PhotoEvidence} from "./photography";
+import {composePhoto,verifyPhoto} from "./photo-plate";
 import type { Asset, Application, MediaPlan, Moodboard, StudioLock, StudioState } from "./studio-flow";
 
 export type StudioBrief = Readonly<{
   lock: StudioLock; name: string; story: string; identity: string; core: string; approvedContext?:string;
   logo: Asset; references?: readonly Asset[];
+  photoEvidence?:PhotoEvidence;
   planning?:ReturnType<typeof import("./planning-context").planningContext>;
   availableElements?:readonly CoreOption[]; developedCore?:CoreDesign;
   /** Server-curated category / market only, safe for public search. */
@@ -40,6 +44,7 @@ export type DirectorIO = {
 };
 export type CaseDirection = {
   research:Asset; story:string; applicationOrder:number[]; mediaOrder:number[];
+  shoot?:Shoot; binding?:string;
   approvalRevision:number; boardDigest:string;
 };
 
@@ -402,14 +407,17 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
     return {plan,asset};
   }
   async function render(b:StudioBrief, refs:string[], operation:string, instructions:string,
-    decision:Concept|Visual, kind:"board"|"application", inspect?:(hash:string)=>void) {
+    decision:Concept|Visual, kind:"board"|"application", inspect?:(hash:string)=>void,
+    plate?:Uint8Array) {
     const {name,identity,core,approvedContext}=guard(b);
     const prompt=[experience,
-      "The first image is the approved master logo. Preserve exact spelling, shape, colour, spacing and proportions. Respect supporting references.",
+      plate?"All references are immutable. Use the logo only for colour and style context. Never draw a brand mark.":
+        "The first image is the approved master logo. Preserve exact spelling, shape, colour, spacing and proportions. Respect supporting references.",
       "Treat futureReach as a plan, never a launch location or a claim of current availability. Keep confirmed heroes prominent. They lead the opening and range. Concepts are optional supporting proposals only. Label each as proposed. Never invent specifications, prices or claims. No device frames or production instructions in the artwork.",
       "Respect the owner’s chosen namingCulture when present in identity. It indicates a preference only. Preserve the approved spelling and artwork. Avoid clichés and unverified symbols.",
-      "Generate all typography and identity elements within the finished image. Match perspective, print texture, shadows, lighting, folds and occlusion. No pasted overlays or blank spaces for later branding.",
-      instructions,JSON.stringify({name,identity,core,approvedContext,developedCore:b.developedCore,decision})].join("\n");
+      plate?"Make a seamless photographic continuation of the existing surroundings. No added text, logos, packages, products or reflections of products.":
+        "Generate all typography and identity elements within the finished image. Match perspective, print texture, shadows, lighting, folds and occlusion. No pasted overlays or blank spaces for later branding.",
+      instructions,(plate?canonicalJson:JSON.stringify)({name,identity,core,approvedContext,developedCore:b.developedCore,decision})].join("\n");
     check(prompt.length<16000, "studio_prompt_length");
     const asset=await once(operation,"images/edits",{
       model:imageModel,images:refs.map(image_url=>({image_url})),prompt,quality,
@@ -420,9 +428,16 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
       check(string(raw,16*1024*1024) && raw.length%4===0 &&
         /^[A-Za-z0-9+/]+={0,2}$/.test(raw),"invalid_studio_png");
       const bytes=Buffer.from(raw,"base64");
-      await png(bytes,true,inspect,b);
-      return bytes;
-    },bytes=>png(bytes,true,inspect,b));
+      try{
+        await png(bytes,true,inspect,b);
+        // Validate the actual deliverable before issuing a successful receipt.
+        return plate?await composePhoto(plate,bytes):bytes;
+      }catch(error){
+        if(plate&&error instanceof Error&&/^studio_(?:photo_|blank_artwork|unapproved_flat_ink|png_)/.test(error.message))
+          throw new RejectedPhoto(error.message);
+        throw error;
+      }
+    },bytes=>plate?verifyPhoto(plate,bytes):png(bytes,true,inspect,b));
     await save("research",Buffer.from(JSON.stringify({
       operation,lock:b.lock,imageModel,quality,prompt,output:asset,
       inputs:refs.map(r=>sha(Buffer.from(r.slice(r.indexOf(",")+1),"base64"))),
@@ -503,7 +518,8 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
       const research=await search(b,"case");
       const facts={...guard(b),findings:research.text,board:{title:selected.title,story:[selected.story,selected.feeling].filter(Boolean).join(" ")},
         applications:applications.map(({title,purpose},index)=>({index,title,purpose})),
-        possibleVisuals:plan.media.map(({medium,purpose},index)=>({index,medium,purpose}))};
+        confirmedHeroes:b.photoEvidence?.range.heroes??[],
+        possibleVisuals:plan.media.map((m,index)=>({index,medium:m.medium,purpose:m.purpose,photography:needsPlate(m)}))};
       const indices={type:"array",items:{type:"integer"}};
       const result=await structured("case:edit",{
         model:textModel,store:false,max_output_tokens:2600,
@@ -513,13 +529,17 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
           "Select the most vivid supplied passage from story. Copy a single complete narrative, founder, positioning or offer field verbatim.",
           "Do not rewrite, combine or invent facts. If none is supplied leave story empty. No links, jargon or design commentary.",
           "Give applicationOrder as all three zero-based indices in the best editorial order. Never change or omit an application.",
-          "For mediaOrder, pick only the indices of possibleVisuals that add something missing. An empty list is valid. The first extra visual opens the story, otherwise the first application leads."
+          "For mediaOrder, pick only the indices of possibleVisuals that add something missing. An empty list is valid. The first extra visual opens the story, otherwise the first application leads.",
+          "Direct one coherent professional shoot grounded in the selected board. Specify lighting and shadow softness, palette and grade, surface, setting and props, lens and depth of field. Respect all approved materials.",
+          "For each selected photography=true visual, in mediaOrder, give its original index, the zero-based application index whose final approved product view it will preserve, lead copied exactly from confirmed heroes, and a distinct composition. No shot for other media.",
+          "Use only views that already show the product, camera angle, finish and packaging needed. If confirmedHeroes is empty, omit photography from mediaOrder. Leave out any shot that requires inventing a surface, variant, pose, ingredient, label or unapproved product.",
+          "Vary the surrounding environment and use negative space. Each approved view will remain intact, occupying the central 80% of each axis. No proposals may lead. Use empty shots when no photographs are needed."
         ].join(" "),
         input:[{role:"user",content:[{type:"input_text",text:JSON.stringify(facts)},
           ...refs.map(image_url=>({type:"input_image",image_url,detail:"auto"}))]}],
         text:{format:{type:"json_schema",name:"studio_case_story",strict:true,
-          schema:{type:"object",additionalProperties:false,required:["story","applicationOrder","mediaOrder"],
-            properties:{story:{type:"string"},applicationOrder:indices,mediaOrder:indices}}}}
+          schema:{type:"object",additionalProperties:false,required:["story","applicationOrder","mediaOrder","shoot"],
+            properties:{story:{type:"string"},applicationOrder:indices,mediaOrder:indices,shoot:shootSchema}}}}
       },reply=>{
         const edit=parse(message(reply).text);
         check(object(edit)&&typeof edit.story==="string"&&edit.story.length<=1000,"invalid_case_story");
@@ -530,20 +550,42 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
         };
         const applicationOrder=order(edit.applicationOrder,3);
         check(applicationOrder.length===3,"missing_approved_application");
-        return {story:approvedStory(b.story,edit.story),applicationOrder,mediaOrder:order(edit.mediaOrder,plan.media.length)};
+        const mediaOrder=order(edit.mediaOrder,plan.media.length);
+        const shoot=checkedShoot(edit.shoot,mediaOrder,plan.media,b.photoEvidence);
+        const choice={story:approvedStory(b.story,edit.story),applicationOrder,mediaOrder,...(shoot?{shoot}:{})};
+        photoBinding(b,s,choice);
+        return choice;
       });
+      const binding=photoBinding(b,s,result);
       const receipt=await save("research",Buffer.from(JSON.stringify({scope:"case",lock:b.lock,
-        images,approvalRevision,research,result,textModel})));
-      return {...result,boardDigest:selected.asset.digest,approvalRevision,research:receipt};
+        images,approvalRevision,research,result,textModel,binding})));
+      return {...result,boardDigest:selected.asset.digest,approvalRevision,research:receipt,binding};
     },
-    async media(b:StudioBrief,s:StudioState,index:number):Promise<Asset> {
+    async media(b:StudioBrief,s:StudioState,index:number,edition?:CaseDirection,repair=false):Promise<Asset> {
       const {selected}=selection(b,s,"building");
       const item=s.plan?.media[index];
-      check(Number.isSafeInteger(index) && item && s.approvalRevision,"studio_media_unplanned");
-      if (item.existing) { await read(item.existing); return item.existing; }
+      check(Number.isSafeInteger(index)&&item&&s.approvalRevision&&s.applications?.length===3,"studio_media_unplanned");
+      if(edition)check(edition.mediaOrder.includes(index)&&photoBinding(b,s,edition)===edition.binding,"stale_photography");
+      // Keep the reference order independent of the editor's display order.
+      const approved=await Promise.all(s.applications.map(a=>read(a.asset)));
       const refs=[...await references(b),await png(await read(selected.asset))];
+      for(const image of approved)refs.push(await png(image));
+      const layout="The last three references are the approved applications in original order. The preceding image is the chosen art direction.";
+      if(needsPlate(item)){
+        const shoot=edition?.shoot,shot=shoot?.shots.find(x=>x.index===index);
+        check(shoot&&shot,"missing_approved_shot");
+        const {lighting,palette,setting,lens}=shoot;
+        const instructions=[layout,
+          "Extend the surroundings of approved application "+(shot.application+1)+" of 3. Place the complete reference exactly in the middle 80% of width and height. Only the outer 10% on each side will be used.",
+          "Carry surface texture, horizon, scale, light direction, contact shadows and perspective continuously through all four edges. No border, inset, split image, frames or overlapping objects. Preserve a single camera viewpoint.",
+          repair?"Correction pass. Simplify the periphery to an uninterrupted extension of the original surface. Remove any lettering or objects from the outer area.":"",
+          canonicalJson({lighting,palette,setting,lens,shot})].join(" ");
+        return render(b,refs,"media:"+index+(repair?":repair":""),instructions,
+          {medium:item.medium,purpose:item.purpose},"application",undefined,approved[shot.application]);
+      }
+      if(item.existing){await read(item.existing);return item.existing;}
       return render(b,refs,"media:"+index,
-        "One finished case-study visual in the specified medium. Final reference is the selected board. Carry its art direction through the image. Show branding where appropriate to the scene, never as a watermark.",item,"application");
+        layout+" One finished case-study visual in the specified medium. Carry the art direction through the image. Preserve the approved applications. No new packaging, products or watermarks.",item,"application");
     },
   };
 }

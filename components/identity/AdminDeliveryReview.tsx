@@ -26,6 +26,11 @@ function Artifact({asset,proof,endpoint,index}:{asset:InspectionAsset;proof:Insp
           onLoad={()=>setLoaded(true)} onError={()=>{setLoaded(false);setFailed(true);}}/>
       </a>
       {failed&&<p role="alert">Preview unavailable. Reload the inspection to try again.</p>}
+      {asset.photo&&<p>
+        {asset.photo.original?"This uses the original approved artwork. ":""}
+        Compare with {asset.photo.application}. Check the packaging, label, lighting and edges.
+        Confirm that {asset.photo.lead} leads and the same products appear in both.
+      </p>}
       <p>Select every offer visible here. Leave the list empty if none appear.</p>
       {[...heroes,...proposals.map(item=>item.name)].map(name=><div key={name}>
         <label><input type="checkbox" name={"shown-"+index} value={name} checked={shown.includes(name)}

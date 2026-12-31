@@ -23,6 +23,21 @@ test("Ìlérí • repeated hand balm counts once and two supported concepts can
   assert.equal(copyConflicts("Hand balm concept",proof),undefined);
   assert.equal(copyConflicts("Body oils in amber glass. ₦18,000",proof),undefined);
 });
+test("A protected photograph cannot silently drop a product, switch the hero or introduce another proposal",()=>{
+  const {proof,decision}=approval();
+  proof.assets[4].photo={application:proof.assets[2].path,lead:heroes[0],original:false};
+  assert.deepEqual(reviewIssues(proof,decision),[]);
+  const mismatch=()=>assert.ok(reviewIssues(proof,decision).some(issue=>issue.includes("products and the lead")));
+  decision.scenes[4].shown=[heroes[0]];
+  mismatch();
+  decision.scenes[4].shown=[heroes[0],"Foot balm"];
+  mismatch();
+  decision.scenes[4].shown=decision.scenes[2].shown=[...heroes];
+  decision.scenes[4].lead=heroes[1];
+  mismatch();
+  decision.scenes[2].lead=heroes[1];
+  mismatch();
+});
 test("No opening takeover, missing hero, unrecorded service, unsupported extension, or incomplete kit",()=>{
   const {proof,decision}=approval();
   const fails=(d:Partial<DeliveryReview>)=>assert.ok(reviewIssues(proof,{...decision,...d}).length);

@@ -116,6 +116,38 @@ test("An ambiguous cent suffix requires a clearer isolated reading before replac
   assert.equal(await recheckCents(original,letters),text);
 });
 
+test("A split accent and detached colon can trigger a crop, never erase an actual price",async()=>{
+  const {recheckCents}=createRequire(import.meta.url)("../scripts/local-proof-ocr.cjs");
+  // Sparse text output on the smaller label in the Ìlérí case-study cover.
+  const text="BODY OIL\n\n11¢ 2 :\n\nSHEA-BAOBAB BALM";
+  const words=[
+    {text:"11¢",confidence:0,bbox:{x0:745,y0:573,x1:795,y1:622}},
+    {text:"2",confidence:27,bbox:{x0:819,y0:586,x1:831,y1:596}},
+    {text:":",confidence:43,bbox:{x0:916,y0:593,x1:918,y1:614}},
+  ];
+  const scan=(tokens=words)=>({text,blocks:[{paragraphs:[{lines:[{text:"11¢ 2 :\n",words:tokens}]}]}]});
+  const letters=async(rectangle:unknown)=>{
+    assert.deepEqual(rectangle,{left:721,top:544,width:98,height:107});
+    return {text:"ler",confidence:76};
+  };
+  assert.equal(await recheckCents(scan(),letters),text.replace("11¢","ler"));
+  for(const result of [{text:"11¢",confidence:98},{text:"11",confidence:91},{text:"ler",confidence:69}]){
+    assert.equal(await recheckCents(scan(),async()=>result),text);
+  }
+  for(const change of [
+    (copy:typeof words)=>{copy[0].confidence=80;},
+    (copy:typeof words)=>{copy[1].bbox.y1=622;},
+    (copy:typeof words)=>{copy[2].bbox.x0=835;},
+    (copy:typeof words)=>{copy[2].text="left";},
+  ]){
+    const copy=structuredClone(words);
+    change(copy);
+    let attempts=0;
+    assert.equal(await recheckCents(scan(copy),async()=>{attempts++;return {text:"ler",confidence:76};}),text);
+    assert.equal(attempts,0);
+  }
+});
+
 test("installed worker OCR reads a mismatched sign and sales text from real proof pixels",
   {skip:!hasProofReader()},async()=>{
     const picture=(text:string)=>sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1024"><rect width="100%" height="100%" fill="white"/><text x="100" y="350" font-family="sans-serif" font-size="105" fill="black">'+text+'</text></svg>')).png().toBuffer();

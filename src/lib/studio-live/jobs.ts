@@ -7,6 +7,10 @@ import {approvedStory, createStudioDirector, type DirectorIO, type DirectorConfi
 import {inspectDelivery} from "./inspect-delivery";
 import {buildStudioExport} from "./studio-export";
 import {coreForRun} from "./project";
+import {checkFrames,checkedShoot,photoBinding,RejectedPhoto,sourceOf,type Photography} from "./photography";
+import {verifyPhoto} from "./photo-plate";
+import {digestOf} from "../identity-engine/digest";
+import {selectedRange} from "../product-range";
 import type {Project, RunData} from "./project";
 
 export type JobIO=Omit<DirectorIO,"save">&{
@@ -27,7 +31,12 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
   // persisted bytes on retries, never an image from an unselected draft.
   const mark=project.mark?(data.mark??await artwork(project.mark)):undefined;
   const director=createStudioDirector(config,io);
-  const brief={lock,logo,name,story,core,identity,planning:project.planning,...(data.coreLead||data.developedCore?{approvedContext:project.core}:{}),
+  const range=selectedRange(project.shared);
+  const shared=project.shared;
+  const facts=shared?.provenance?.flatMap((f,i)=>shared.naming?.selection.includes(i)&&
+    (f.field!=="price"||shared.naming.search?.price!==null)?[(f.field==="reach"?"Future reach":f.field)+" · "+f.value]:[])??[];
+  const brief={lock,logo,name,story,core,identity,planning:project.planning,photoEvidence:range?{range,facts}:undefined,
+    ...(data.coreLead||data.developedCore?{approvedContext:project.core}:{}),
     ...(!state&&!data.coreLead&&project.coreOptions?.length?{availableElements:project.coreOptions}:{}),
     ...(data.developedCore?{developedCore:data.developedCore}:{}),publicTopic,references:mark?[mark]:[]};
   if(!state){
@@ -47,7 +56,7 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
   }
   const step=(event:Parameters<typeof advanceStudio>[3])=>advanceStudio(state,lock,state.revision,event);
   switch(state.stage){
-    case "planning":return {...data,edition:undefined,media:[],files:undefined,state:step({type:"plan",plan:await director.plan(brief,state)})};
+    case "planning":return {...data,edition:undefined,photography:undefined,media:[],files:undefined,state:step({type:"plan",plan:await director.plan(brief,state)})};
     case "applications":return {...data,state:step({type:"applications",applications:await director.applications(brief,state)})};
     case "changes":return {...data,state:step({type:"revise",application:await director.revise(brief,state,state.changes[0].applicationId)})};
     case "building":{
@@ -55,16 +64,77 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
       if(!state.plan||!state.approvalRevision||!state.applications||!board)throw Error("missing_approval");
       // Persist the case-study decision before rendering. This lets the customer
       // see progress and avoids repeating private editing after a failed export.
-      if(!data.edition)return {...data,edition:await director.caseStudy(brief,state)};
-      const edition=data.edition;
-      if(edition.boardDigest!==board.asset.digest || edition.approvalRevision!==state.approvalRevision)
+      const prior=data.edition;
+      if(prior&&(prior.boardDigest!==board.asset.digest||prior.approvalRevision!==state.approvalRevision))
         throw Error("stale_case_direction");
-      const refs:Asset[]=[],media:{image:Uint8Array;purpose:string}[]=[];
+      // Before the photography pass, the case editor and renderer could be
+      // interrupted between jobs. Reuse complete local sets, and only plan
+      // missing work again when generation is enabled and authorized.
+      const legacy=prior&&!prior.binding&&!prior.shoot&&!data.photography;
+      const restored=legacy?prior.mediaOrder.map((index,i)=>data.media?.[i]??state.plan!.media[index]?.existing):undefined;
+      if(!prior||restored?.some(ref=>!ref)){
+        if(prior&&!config.enabled)throw Error("incomplete_photo_receipt");
+        const edition=await director.caseStudy(brief,state);
+        return {...data,edition,media:[],files:undefined,photography:edition.mediaOrder.length?
+          {binding:edition.binding!,frames:[]}:undefined};
+      }
+      const edition=prior;
+      const verified=async(ref:Asset)=>{
+        const bytes=await io.read(ref);
+        if(!bytes?.length||createHash("sha256").update(bytes).digest("hex")!==ref.digest)throw Error("studio_asset_changed");
+        return bytes;
+      };
+      const refs=restored?.filter((ref):ref is Asset=>!!ref)??data.media??[],media:{image:Uint8Array;purpose:string}[]=[];
+      if(edition.binding){
+        if(photoBinding(brief,state,edition)!==edition.binding)throw Error("stale_photography");
+        const receipt=JSON.parse(Buffer.from(await verified(edition.research)).toString("utf8"));
+        if(receipt.binding!==edition.binding)throw Error("stale_photo_receipt");
+        const shoot=checkedShoot(edition.shoot,edition.mediaOrder,state.plan.media,brief.photoEvidence);
+        if(shoot&&(!range||digestOf(shoot)!==digestOf(edition.shoot)))throw Error("unapproved_shoot");
+      }
+      if(edition.mediaOrder.length&&edition.binding){
+        const photos=data.photography;
+        if(!photos)throw Error("missing_photo_receipt");
+        checkFrames(state,edition,photos,refs);
+        // One frame per persisted worker transition. Failed writes resume from
+        // the existing dispatch receipt, never by rendering earlier frames again.
+        if(refs.length<edition.mediaOrder.length){
+          const index=edition.mediaOrder[refs.length],entry=state.plan.media[index];
+          const source=sourceOf(state,edition,index),repair=photos.retry===index;
+          let ref:Asset,method:Photography["frames"][number]["method"];
+          if(entry.existing){
+            if(source&&source.digest!==entry.existing.digest)throw Error("unapproved_existing_photo");
+            ref=entry.existing;
+            method=source?"approved":"existing";
+          }else{
+            try{
+              ref=await director.media(brief,state,index,edition,repair);
+              method=source?"protected":"artwork";
+            }catch(error){
+              // Only a known, invalid visual can trigger one correction.
+              // Unknown outcomes, missing inputs and budget errors stay blocked.
+              if(!(error instanceof RejectedPhoto)||!source)throw error;
+              if(!repair)return {...data,photography:{...photos,retry:index}};
+              // Never send the failed generation to export. Retain the signed
+              // view for the existing private reviewer and record the fallback.
+              ref=source;
+              method="approved";
+            }
+          }
+          await verified(ref);
+          const frame={index,method,output:ref.digest,source:source?.digest,attempts:entry.existing?0:repair?2:1};
+          return {...data,media:[...refs,ref],photography:{binding:photos.binding,frames:[...photos.frames,frame]}};
+        }
+      }else if(data.photography||edition.shoot){
+        throw Error("incomplete_photo_receipt");
+      }
+      if(refs.length!==edition.mediaOrder.length)throw Error("incomplete_photo_set");
       for(const [position,i] of edition.mediaOrder.entries()){
         const entry=state.plan.media[i];
-        const ref=data.media?.[position]??entry.existing??await director.media(brief,state,i);
-        refs.push(ref);
-        media.push({image:await io.read(ref),purpose:entry.purpose});
+        const image=await verified(refs[position]);
+        const source=sourceOf(state,edition,i);
+        if(source&&data.photography?.frames[position].method==="protected")await verifyPhoto(await verified(source),image);
+        media.push({image,purpose:entry.purpose});
       }
       // Customer wording is local export material. Never include it in a model
       // prompt or let an editor replace it during assembly, retries or repairs.
@@ -73,10 +143,11 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
       const applications=[];
       for(const index of edition.applicationOrder){
         const a=state.applications[index];
-        applications.push({title:a.title,purpose:a.purpose,layout:index,image:await io.read(a.asset)});
+        applications.push({title:a.title,purpose:a.purpose,layout:index,image:await verified(a.asset)});
       }
-      const out=await buildStudioExport({name,story:storyText,core,namingCulture:project.namingCulture,logo:await io.read(logo),svg,mark:project.mark,productionCount:project.productionCount,colours,fonts,
-        board:{title:board.title,story:board.story,image:await io.read(board.asset)},applications,media});
+      if(mark)await verified(mark);
+      const out=await buildStudioExport({name,story:storyText,core,namingCulture:project.namingCulture,logo:await verified(logo),svg,mark:project.mark,productionCount:project.productionCount,colours,fonts,
+        board:{title:board.title,story:board.story,image:await verified(board.asset)},applications,media});
       const pages:Asset[]=[];
       const save=async(kind:"guide"|"kit"|"pdf"|"page",bytes:Uint8Array)=>{
         const digest=createHash("sha256").update(bytes).digest("hex");

@@ -115,6 +115,7 @@ export function coreForRun(p:Project,lead?:CoreLead,design?:CoreDesign){
   return selected.title+" · "+selected.detail;
 }
 export type RunData={
+  photography?:import("./photography").Photography;
   deliveryApproval?:{version:string;[key:string]:unknown};deliveryIssues?:string[];
   developedCore?:CoreDesign;coreLead?:CoreLead;reviewedStory?:string;notes?:Record<string,string>;logo?:Asset;mark?:Asset;state?:StudioState;openingArt?:Asset;boardResearch?:Asset;edition?:CaseDirection;
   media?:Asset[];files?:{guide:Asset;kit:Asset;pages:Asset[];spreads?:MobileSpread[]}};
