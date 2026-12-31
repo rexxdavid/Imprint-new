@@ -381,7 +381,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const cover=files?.spreads?.find(spread=>spread.kind==="cover");
   const showingStory=page==="story"||page==="case"&&compact&&spread?.kind==="story"&&!published;
   const storyImage=showingStory&&cover?.kind==="cover"&&cover.edition!==2&&(!published||publicationReading(cover,s,unavailable))?cover.image:undefined;
-  const coreImage=page==="board"?s.boards[0]?.openingImage:undefined;
+  const coreImage=page==="board"?board?.openingImage:undefined;
   const detailImage=coreImage&&coreImage!==fallback?coreImage:board?.image;
   // The publication already contains the final photographs. Do not fetch
   // the illustrated proofs just to read it or let a missing proof block it.
@@ -547,7 +547,9 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   }
   else if(page==="board"&&board&&preview){
     content=<section className="pair coreIntro">
-      <div className="coreDetail">{pic(detailImage,"A detail from the "+s.name+" story")}</div>
+      <div className="coreDetail" data-full-board={detailImage===board.image||undefined}>
+        {pic(detailImage,detailImage===board.image?board.title+" moodboard":"A detail from the "+s.name+" story")}
+      </div>
       <div className="words"><small><bdi>{s.name}</bdi> · Core elements</small>
         <h1>{board.opening||board.copy.split(/(?<=[.!?])\s/)[0]||board.title}</h1>
         <p className="coreIdea">{s.core}</p></div>

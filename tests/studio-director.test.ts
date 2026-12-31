@@ -32,6 +32,19 @@ const research=(cited=true)=>({status:"completed",output:[
       ({type:"url_citation",title:"Retail "+site,url:"https://"+site+".example/art"}))}]}]});
 const plan={concepts:[1,2,3].map(n=>({title:"Study "+n,purpose:"Purpose "+n,scene:"Moment "+n})),
   media:[{medium:"3D illustration",purpose:"Explain how parts fit"}]};
+const directions={
+  opening:"There’s a place by the window.",media:[],
+  concepts:plan.concepts.map((c,i)=>({...c,feeling:"It feels familiar.",art:{
+    evidence:"a familiar face at the counter",signature:"Light catches the edge of the counter.",
+    composition:["Follow the queue into a tight cut.","Open with the wood grain, then pull back.","Read the shop reflected in the window."][i],
+    light:"Soft side light",headline:"A seat by the door",support:"Take the long way home.",
+    moments:[
+      {view:"context",job:"Find the place",subject:["Street corner","A counter at dusk","A table by the window"][i],cue:"A lit edge"},
+      {view:"action",job:"See the exchange",subject:"A returning visitor",cue:"A face turns into the light"},
+      {view:"detail",job:"Remember the visit",subject:"Fingers on the counter",cue:"A bright strip across the hand"}
+    ],channel:"Walk-in visits are the point of contact.",posts:[]
+  }}))
+};
 const narrative="On the way home, a visitor spots a familiar face at the counter. That small welcome makes the trip worth taking.";
 function storyboard(visuals:number[]):CaseStoryboard{
   const placement=(edge:"top"|"bottom"|"left"|"right",emphasis:number)=>({
@@ -76,7 +89,7 @@ async function fixture(developedCore?:unknown) {
       if (body.input) return Response.json({status:"completed",output:[
         {type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify(
           body.text?.format?.name==="studio_case_story"?{...edit,storyboard:storyboard(edit.mediaOrder)}:
-            developedCore?{...plan,developedCore}:plan)}]}]});
+          body.text?.format?.schema?.properties?.opening?{...directions,developedCore}:plan)}]}]});
       return Response.json({data:[{b64_json:(await image(calls.length)).toString("base64")}]});
     }
   };
@@ -588,6 +601,71 @@ test("Unknown, unavailable and unbudgeted photos neither auto-retry nor create a
   }
 });
 
+
+test("Each board gets its own composition and only the chosen visual decisions reach applications",async()=>{
+  const {b,d,calls,io}=await fixture();
+  const identity=JSON.stringify({colours:["Ink"],decision:{heroes:["Tea"],conceptsOnly:["Flask"],unverifiedResearch:"Unverified study"}});
+  const r=await d.boards({...b,identity});
+  const instructions=String(calls[1].body.instructions);
+  assert.match(instructions,/recognise with the logo covered/);
+  for(const [i,c] of directions.concepts.entries()){
+    const prompt=String(calls[2+i].body.prompt);
+    assert.match(prompt,/flat profile/);
+    assert.match(prompt,/Tea/);
+    assert.doesNotMatch(prompt,/Unverified study|Flask/);
+    assert.doesNotMatch(prompt,/left 50%|top 75%|top.left square|a familiar face at the counter/i);
+    assert.ok(prompt.includes(c.art.signature)&&prompt.includes(c.art.composition));
+    assert.ok(!prompt.includes(directions.concepts[(i+1)%3].art.composition));
+    assert.ok(r.boards[i].direction?.includes(c.art.signature));
+  }
+  const initial=openStudio(b.lock,r.boards);
+  const chosen=advanceStudio(initial,b.lock,1,{type:"select",boardId:r.boards[1].id});
+  await d.plan(b,chosen);
+  const followup=JSON.stringify(calls.at(-1)!.body.input);
+  assert.ok(followup.includes(directions.concepts[1].art.composition));
+  assert.ok(!followup.includes(directions.concepts[0].art.composition));
+  const project={...b,svg:"",fonts:[],colours:[]};
+  const data=await produce(project,{logo:b.logo,openingArt:r.boards[2].asset},b.publicTopic,config,io);
+  assert.equal(data.openingArt,undefined);
+  const screen=(payload:RunData)=>projectScreen(project,{revision:1,stopped:false,expired:false,worker_id:null,
+    proof_digest:null,public_topic:b.publicTopic,payload});
+  assert.equal(screen(data).boards[0].openingImage,undefined);
+  assert.equal(screen({...data,openingArt:r.boards[0].asset}).boards[0].openingImage,r.boards[0].asset.digest);
+  assert.ok(!JSON.stringify(screen(data)).includes("Light catches the edge"));
+});
+
+test("A weak or unsafe moodboard route blocks the set before any image request",async()=>{
+  for(const [change,expected] of [
+    [(x:typeof directions)=>{x.concepts[1].art.composition=x.concepts[0].art.composition;},/repeated_board_idea/],
+    [(x:typeof directions)=>{x.concepts[0].art.moments=x.concepts[2].art.moments.slice().reverse();},/repeated_board_idea/],
+    [(x:typeof directions)=>{x.concepts[1].art.evidence="award winning bakery";},/unverified_board_evidence/],
+    [(x:typeof directions)=>{x.concepts[2].art.moments[1].view="detail";},/limited_board_views/],
+    [(x:typeof directions)=>{x.concepts[0].art.headline="Render a scene of our collection";},/unsafe_board_copy/],
+    [(x:typeof directions)=>{x.concepts[1].art.channel="Contact info@example.org";},/unsafe_studio_request/]
+  ] as const){
+    const {b,d,io,reserved}=await fixture();
+    const reply=structuredClone(directions);
+    change(reply);
+    io.fetch=async()=>Response.json(reserved.length===1?research():{status:"completed",output:[
+      {type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify(reply)}]}]});
+    await assert.rejects(d.boards(b),expected);
+    assert.deepEqual(reserved,["boards:search","boards:direction"]);
+  }
+});
+
+test("A later oversized route stops the set before any image reservation or direction receipt",async()=>{
+  const {b,d,io,reserved}=await fixture();
+  const reply=structuredClone(directions);
+  reply.concepts[2].scene="a".repeat(1550);
+  reply.concepts[2].art.moments.forEach(m=>{m.subject+="b".repeat(150);});
+  const accepted:string[]=[];
+  io.receipts={async recall(){return undefined;},async remember(key){accepted.push(key);}};
+  io.fetch=async()=>Response.json(reserved.length===1?research():{status:"completed",output:[
+    {type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify(reply)}]}]});
+  await assert.rejects(d.boards({...b,identity:"x".repeat(9900),core:"y".repeat(920)}),/studio_prompt_length/);
+  assert.deepEqual(reserved,["boards:search","boards:direction"]);
+  assert.equal(accepted.length,1);
+});
 
 test("only relevant cited research can reach a private design plan",async()=>{
   const {b,io,reserved,d}=await fixture();

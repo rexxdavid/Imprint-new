@@ -299,9 +299,9 @@ dialog.imprintStudio[open]{position:fixed;inset:0;max-height:none;max-width:none
 .imprintStudio .storyReview .dual{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:16px}
 .imprintStudio .storyReview [role=status]{display:block;line-height:1.4;letter-spacing:normal;text-transform:none}
 
-/* The opening is a single detail. Full artwork stays behind the founder’s choice. */
+/* Preserve saved opening details and show complete art for new directions. */
 .imprintStudio .coreDetail{justify-self:center;display:flex;align-items:stretch;width:min(100%,58cqh,465px);aspect-ratio:3/4;max-height:78cqh;overflow:hidden;border-radius:5px}
-.imprintStudio .coreDetail img{display:block;flex:none;width:100%;height:100%;object-fit:cover;object-position:left center;max-height:none}
+.imprintStudio .coreDetail img{display:block;flex:none;width:100%;height:100%;object-fit:contain;object-position:center;max-height:none}
 .imprintStudio .coreIntro .words h1{font:460 clamp(42px,4.7vw,73px)/1.02 Newsreader,Georgia,serif;letter-spacing:-.045em;text-wrap:balance}
 .imprintStudio .studioCanvas>.choice .explain {align-items:center}
 .imprintStudio .explain h1{font-family:Newsreader,Georgia,serif;font-weight:460;letter-spacing:-.04em;line-height:1.06}
@@ -314,10 +314,12 @@ dialog.imprintStudio[open]{position:fixed;inset:0;max-height:none;max-width:none
 
 .imprintStudio .studioCanvas>.coreIntro{width:min(100%,1120px);grid-template-columns:1.25fr 1fr;gap:clamp(36px,6vw,108px)}
 .imprintStudio .coreDetail{aspect-ratio:1;width:min(100%,81cqh,500px);max-height:none;border-radius:5px}
+.imprintStudio .coreIntro .coreDetail[data-full-board]{aspect-ratio:3/2;width:min(100%,100cqh,590px)}
 .imprintStudio .coreIntro .words h1{font-size:clamp(46px,6.8vw,92px);line-height:.98;letter-spacing:-.05em;max-width:11em}
 @media(max-width:760px){
  .imprintStudio .studioCanvas>.coreIntro{grid-template-columns:100%;gap:20px;width:100%}
  .imprintStudio .coreDetail{width:min(100%,47dvh)}
+ .imprintStudio .coreIntro .coreDetail[data-full-board]{width:min(100%,57dvh)}
  .imprintStudio .coreIntro .words h1{font-size:clamp(38px,12vw,54px);max-width:10em}
 }
 

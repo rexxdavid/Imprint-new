@@ -40,18 +40,9 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
     ...(data.developedCore?{developedCore:data.developedCore}:{}),publicTopic,references:mark?[mark]:[]};
   if(!state){
     const {boards,research,developedCore}=await director.boards(brief);
-    // The board artist reserves its top-left photograph for the opening.
-    // Slice the exact pixels locally, without another model request.
-    let openingArt:Asset|undefined;
-    if(boards[0]?.opening){
-      const first=sharp(await io.read(boards[0].asset),{limitInputPixels:16777216});
-      const {width,height}=await first.metadata();
-      if(width&&height){
-        const side=Math.min(Math.floor(width/2),height);
-        openingArt=await io.save("board",await first.extract({left:0,top:0,width:side,height:side}).png().toBuffer());
-      }
-    }
-    return {...data,logo,mark,openingArt,...(developedCore?{developedCore}:{}),boardResearch:research,state:openStudio(lock,boards)};
+    // New directions can use the entire canvas. A saved, independent opening
+    // still works for earlier projects, but never carry it into a new set.
+    return {...data,logo,mark,openingArt:undefined,...(developedCore?{developedCore}:{}),boardResearch:research,state:openStudio(lock,boards)};
   }
   const step=(event:Parameters<typeof advanceStudio>[3])=>advanceStudio(state,lock,state.revision,event);
   const held=state.stage==="failed"&&state.failure?.reason==="photo_review_required"&&state.failure.resume==="building";

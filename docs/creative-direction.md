@@ -1,5 +1,17 @@
 # IMPRINT case study engine
 
+## How Studio builds the three moodboards
+
+The director receives one approved identity and three different ways to tell its story. Each direction quotes a phrase from the approved brief or a selected example in the private planning record. It describes a customer encounter, the light, the composition and a detail a customer could recognise with the mark covered. The artist receives the scene and visual decisions. The source excerpt, channel rationale, other routes and research dossier stay out of the artist’s instructions.
+
+A moment records a subject, a customer need and a visible use of the recurring detail. A single photograph can serve several moments. A bakery can show the same check on a bag closure and an awning. A clothing collection might carry recognition through fit, a seam and a label without any extra ornament. A service can show the work, the setting and a result. The planner sets the scale and reading order for each direction.
+
+When social serves the audience, plan three distinct posts with their own copy, purpose and image. Otherwise leave that set empty. Use real headlines and practical copy to demonstrate the typography. Protect the confirmed offers. A clearly labelled proposal can appear in supporting text. Only established offers belong in the shoot.
+
+Before the first image request, the director validates all three plans and their prompt sizes. Repeated compositions, recycled sets of subjects, incomplete social sets and unsupported source phrases stop the run. The first board has the full canvas. The opening screen fits it to the available space and still reads separately saved opening artwork from earlier projects.
+
+Review the rendered work at full size. Check which details survive when the name is covered, the actual master lettering, colour chips, typography, the products or service and each planned use. Confirm a flat profile and three finished pieces whenever social was planned. Passing a plan and the local image checks alone cannot establish that every requested element appears in the pixels.
+
 ## What the selected board controls
 
 A founder choosing another board should see a different treatment of the same identity. The logo master, approved spelling, actual font cuts, palette and confirmed offers stay fixed. The board controls the light, styling, material, scale, editorial pacing and relationship between type and image. Its sample copy, mock products and layout are references. They cannot override the approved identity.
