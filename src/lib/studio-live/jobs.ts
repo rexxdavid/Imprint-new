@@ -34,7 +34,7 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
   // persisted bytes on retries, never an image from an unselected draft.
   const mark=project.mark?(data.mark??await artwork(project.mark)):undefined;
   const director=createStudioDirector(config,io);
-  const brief={lock,logo,name,story,core,identity,planning:project.planning,photoEvidence:photoEvidence(project),
+  const brief={lock,logo,name,story,core,identity,designEvidence:project.designEvidence,planning:project.planning,photoEvidence:photoEvidence(project),
     ...(data.coreLead||data.developedCore?{approvedContext:project.core}:{}),
     ...(!state&&!data.coreLead&&project.coreOptions?.length?{availableElements:project.coreOptions}:{}),
     ...(data.developedCore?{developedCore:data.developedCore}:{}),publicTopic,references:mark?[mark]:[]};
@@ -181,7 +181,7 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
       if(mark)await verified(mark);
       const out=await buildStudioExport({name,story:storyText,core,namingCulture:project.namingCulture,logo:await verified(logo),svg,mark:project.mark,productionCount:project.productionCount,colours,fonts,
         board:{title:board.title,story:board.story,image:await verified(board.asset)},applications,media,
-        publication:2,direction:bookDirection(project,data),...(edition.editorial?{casePhotos:true as const}:{})});
+        publication:2,design:edition.storyboard?.design,direction:bookDirection(project,data),...(edition.editorial?{casePhotos:true as const}:{})});
       const pages:Asset[]=[];
       const save=async(kind:"guide"|"kit"|"pdf"|"page",bytes:Uint8Array)=>{
         const digest=createHash("sha256").update(bytes).digest("hex");

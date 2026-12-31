@@ -100,6 +100,7 @@ export function photoBinding(b:StudioBrief,s:StudioState,edit:Pick<CaseDirection
     references:b.references??[],applications:s.applications,core:b.core,context:b.approvedContext,identity:b.identity,
     evidence:b.photoEvidence,plan:s.plan,applicationOrder:edit.applicationOrder,mediaOrder:edit.mediaOrder,shoot:edit.shoot,
     ...(edit.storyboard?{storyboard:edit.storyboard}:{}),
+    ...(edit.storyboard?.design&&b.designEvidence?{designEvidence:b.designEvidence}:{}),
     ...(edit.editorial?{editorial:edit.editorial,planning:b.planning}:{})});
 }
 export function sourceOf(s:StudioState,edition:CaseDirection,index:number):Asset|undefined{

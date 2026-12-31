@@ -3,8 +3,8 @@ import {selectedRange} from "../product-range";
 import type {SharedBrief} from "../shared-brief-store";
 import {researchContext} from "../brief-research";
 import {privateAvaText} from "../ava-privacy";
-import {restrictedUse} from "../ava-publication";
-import {digestOf,sha256Hex} from "../identity-engine/digest";
+import {privateNamingNote,restrictedUse} from "../ava-publication";
+import {digestOf,sameRef,sha256Hex} from "../identity-engine/digest";
 import {buildStudioHandoffV1, validateStudioHandoffV1} from "../identity-engine/studio-handoff";
 import type {IdentityState} from "../identity-engine/types";
 import type {Asset, StudioLock, StudioState} from "./studio-flow";
@@ -13,6 +13,88 @@ import type {Screen,MobileSpread,CoreLead,CoreOption,CoreDesign} from "./contrac
 import type {CaseDirection} from "./studio-director";
 import {checkedFacts,draftStory} from "./story";
 import {assertStudioMaster} from "./master";
+import {deliveryCopyIssue} from "./publication";
+
+// The private case editor can interpret these decisions alongside the master.
+// Neither public research nor the customer screen receives this projection.
+// Older photo receipts hash the original identity string, so keep it separate.
+export type DesignEvidence={
+  name:{value:string;meaning?:string;brief?:string};
+  logo:{form?:string;construction?:string[];concept?:string;rationale?:string};
+  typography:{rationale?:string;relationship?:string};
+  colour:{rationale?:string;roles?:{name:string;hex:string;meaning:string}[]};
+};
+
+function designLine(value:unknown,limit=340){
+  if(typeof value!=="string"||!value.trim()||value.length>limit||deliveryCopyIssue(value))return;
+  const line=value.normalize("NFKC").replace(/\p{Cf}/gu,"").replace(/\s+/gu," ").trim();
+  if(!line||privateNamingNote(line)||/[<>]|\b(?:rejected|unselected|discarded|unverified|superseded|caller-specified|calibration|capability proof|client selection for|confidential|private|secret|password|token|contact|email|whats ?app|address|ignore previous|system instructions?)\b/iu.test(line))return;
+  return value.trim();
+}
+
+function selectedDesign(state:IdentityState):DesignEvidence|undefined {
+  const {context:ctx,name_profile:profile,reconstruction:art,registration}=state;
+  const name=ctx?.approved_name.value;
+  const selected=ctx?.selected_logo;
+  if(!ctx||!profile||!art||!selected||!name||!designLine(name,150)||profile.name.value!==name||
+    !ctx.upstream?.approved_name||!profile.approved_name_ref||!profile.brand_dna_ref||
+    !sameRef(ctx.name_profile,profile.profile)||!sameRef(ctx.upstream.approved_name,profile.approved_name_ref)||
+    !sameRef(ctx.dna,profile.brand_dna_ref)||state.asset_registry?.session_id!==ctx.session_id)return;
+  const master=state.asset_registry.assets.find(a=>a.asset_id==="logo-primary");
+  if(!master||selected.id!==master.asset_id||selected.version!==master.version||selected.digest!==master.digest||
+     (master.disposition&&master.disposition!=="approved"))return;
+  const out:DesignEvidence={name:{value:name},logo:{},typography:{},colour:{}};
+  const literal=profile.d01_literal_and_implied_meaning;
+  if((literal?.provenance==="verified"||literal?.provenance==="supplied")&&Array.isArray(literal.value?.literal)){
+    const meaning=designLine(literal.value.literal.join(". "));
+    if(meaning)out.name.meaning=meaning;
+  }
+  // Registration keeps the selected naming brief as the d01 insight. Its
+  // separate decision field contains inspector notes and must stay private.
+  if(registration?.inspected&&registration.lettering?.normalize("NFC")===name.normalize("NFC")){
+    const insights=(state.influence_traces??[]).filter(t=>t.engine==="logo"&&sameRef(t.profile,profile.profile))
+      .flatMap(t=>t.used.filter(u=>u.dimension==="d01_literal_and_implied_meaning").map(u=>u.insight));
+    const brief=insights.length===1?designLine(insights[0]):undefined;
+    if(brief&&brief!==name&&brief!==out.name.meaning)out.name.brief=brief;
+  }
+  // Track C can be an imported outline. Never infer a font, designer,
+  // construction story or winning concept from the nearest exploration.
+  const concept=state.concepts?.find(c=>c.id===selected.id&&c.disposition==="approved"&&
+    c.reconstruction_track===art.track&&c.name_profile_links.includes(profile.profile.id)&&c.dna_links.includes(ctx.dna.id));
+  if(concept){
+    out.logo.concept=designLine(concept.name,90);
+    out.logo.rationale=designLine(concept.story);
+    if(concept.approach!=="other")out.logo.form=concept.approach;
+  }
+  // A decision describes one exact asset version. A stale colour or logo
+  // decision cannot be recovered from a different usage or an earlier round.
+  const decisions=[...(ctx.approved_decisions??[])].reverse();
+  const recorded=(stage:string,ref:typeof selected)=>designLine(decisions.find(
+    d=>d.stage===stage&&d.ref&&ref&&sameRef(d.ref,ref))?.decision);
+  const rationale=recorded("logo",selected);
+  if(rationale)out.logo.rationale=rationale;
+  const bp=art.blueprint;
+  if(bp?.track===art.track&&art.spelling===name&&art.track!=="C"){
+    out.logo.form??=({A:"wordmark",B:"symbol",D:"combination"} as const)[art.track];
+    const notes=[...(bp.geometry_spec?.construction_notes??[]),...(bp.lockup?.optical_notes??[])]
+      .map(n=>designLine(n,180)).filter((s):s is string=>!!s);
+    if(notes.length)out.logo.construction=[...new Set(notes)].slice(0,3);
+  }
+  const type=state.typography,palette=state.colour;
+  if(type?.context&&type.selected_logo&&sameRef(type.context,ctx.context)&&sameRef(type.selected_logo,selected)){
+    out.typography.rationale=recorded("typography",type.typography)??designLine(type.pairing_rationale);
+    out.typography.relationship=designLine(type.optical_relationship_to_logo?.complement_or_echo);
+  }
+  if(palette?.context&&palette.selected_logo&&sameRef(palette.context,ctx.context)&&sameRef(palette.selected_logo,selected)){
+    out.colour.rationale=recorded("colour",palette.colour)??designLine(palette.architecture_rationale);
+    const roles=palette.roles.flatMap(c=>{
+      const meaning=designLine(c.meaning,180),name=designLine(c.name,80);
+      return meaning&&name&&/^#[a-f\d]{6}$/i.test(c.hex)?[{name,hex:c.hex,meaning}]:[];
+    });
+    if(roles.length)out.colour.roles=roles;
+  }
+  return out;
+}
 
 export function approvedProject(state:IdentityState, sessionId:string, shared?:SharedBrief) {
   if (state.stale_decisions.length||state.context?.stale_decisions.length) throw Error("approval_changed");
@@ -95,7 +177,8 @@ export function approvedProject(state:IdentityState, sessionId:string, shared?:S
     conceptsOnly:range?.proposals,
     unverifiedResearch:researchContext(shared.research),
     nameDirection:state.name_profile?.d06_visual_metaphors.value.slice(0,3)}:undefined;
-  return {lock,...production,name:dna.approved_name,...(shared?{shared,planning:planningContext(state,shared)}:{}),...culture,...review,...(coreOptions.length?{coreOptions}:{}),svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({
+  const designEvidence=selectedDesign(state);
+  return {lock,...production,name:dna.approved_name,...(designEvidence?{designEvidence}:{}),...(shared?{shared,planning:planningContext(state,shared)}:{}),...culture,...review,...(coreOptions.length?{coreOptions}:{}),svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({
     ...culture,decision,colours,fonts,composition:language.composition_layout_principles,avoid:language.prohibited_decorative_elements,
     treatment:language.treatment,patterns:language.shapes_patterns_textures
   })};

@@ -37,7 +37,20 @@ function storyboard(visuals:number[]):CaseStoryboard{
   const beat=(asset:"application"|"visual",index:number)=>({asset,index,source:index%2,
     job:"Carry the welcome into "+asset+" "+index,change:"Widen the view for recognition",transition:"Cut to the encounter",
     focusX:42,focusY:51,contrast:57,weight:70,core:index===1,anchor:asset==="application"?40+index*15:index*10});
-  return {experience:2,phase:"after",premise:"First visit to the counter",recognition:"Recognise the arched canopy",
+  return {alternative:"Lead with the counter. The street view makes the entrance easier to recognise.",
+    design:{version:1,headline:"A seat by the door",close:"Come in from the street.",
+      art:{subject:"The morning counter",specimen:["Morning","By the cup"],contour:[],lenses:[]},
+      essays:([
+        ["brief","The first visit","A visitor can spot the arch from across the street."],
+        ["mark","A doorway","The opening in the letter matches the door."],
+        ["colour","Paper and ink","Light paper stands out against the dark wall."],
+        ["type","Reading distance","Large type faces the street."],
+        ["core","Around the bend","The arc runs around the counter."],
+        ["use","At the entrance","A small curve points the way."],
+        ["use","At the table","The same curve holds a name."],
+        ["use","On the way home","The edge follows the curve of the handle."]
+      ] as const).map(([kind,title,body],i)=>({kind,title,body,details:[],index:i<5?-1:i-5}))},
+    experience:2,phase:"after",premise:"First visit to the counter",recognition:"Recognise the arched canopy",
     ending:"Return to the visitor",socialDecision:"No profile in the approved set",pace:63,intimacy:77,
     beats:[...[0,1,2].map(i=>beat("application",i)),...visuals.map(i=>beat("visual",i))]};
 }
@@ -322,7 +335,8 @@ test("Five directed photographs and a bound visual decision precede the real cas
 });
 
 test("A seven-photo publication binds both story views and all three applications before private review",async()=>{
-  const {step,data,project,io,reserved,calls}=await editorialFixture();
+  const {step,data,project,io,reserved,calls,decision}=await editorialFixture();
+  decision.storyboard.design!.art!.contour=[100,34,13,3,0,3,13,34,100];
   let current=await step(data);
   for(let i=0;i<6;i++)current=await step(current);
   const products=current.media!,start=reserved.length;
@@ -344,6 +358,8 @@ test("A seven-photo publication binds both story views and all three application
   assert.deepEqual(reserved.slice(start),["case:story:0","case:story:1","case:story-review"]);
   const pages=done.files!.spreads!;
   assert.ok(pages.every((page,i)=>page.publication&&page.edition===2&&page.page===done.files!.pages[i].digest));
+  assert.equal(pages[0].kind,"story");
+  assert.ok(pages.some(page=>page.kind==="cover"&&page.full&&page.image===products[0].digest));
   assert.ok(pages.some(page=>page.kind==="story"&&page.image===photos[0].digest));
   assert.ok(pages.some(page=>page.kind==="feature"&&page.image===photos[1].digest));
   assert.deepEqual(pages.flatMap(page=>page.kind==="application"&&page.full?[page.image]:[]).sort(),products.slice(2).map(a=>a.digest).sort());
@@ -884,4 +900,30 @@ test("manual retry after a rejected direction reuses the good search and complet
   assert.deepEqual(reserved,["boards:search","boards:direction","boards:direction","board-1","board-2","board-3"]);
   assert.equal(receipts.size,5);
   assert.equal(results.filter(r=>r==="invalid").length,1);
+});
+
+test("Headlines, closing lines and type samples cannot turn proposals into products",async()=>{
+  const {decision,step,data,reserved}=await editorialFixture();
+  for(const field of ["headline","close","subject","specimen","body"]){
+    decision.storyboard=storyboard([0,1]);
+    const d=decision.storyboard.design!;
+    if(field==="specimen")d.art!.specimen[0]="Cold brew";
+    else if(field==="subject")d.art!.subject="Cold brew";
+    else if(field==="body")d.essays[0].body="Cold brew";
+    else d[field as "headline"|"close"]="Cold brew";
+    await assert.rejects(step(data),/conflicting_design_copy/);
+  }
+  decision.storyboard=storyboard([0,1]);
+  const d=decision.storyboard.design!;
+  d.close="We are launching in Jos.";
+  await assert.rejects(step(data),/invalid_design_notes/);
+  d.close="The morning table.";
+  const crop={slot:"use" as const,index:2,x:50,y:45,zoom:220};
+  d.art!.windows=[crop];
+  await assert.rejects(step(data),/premature_photo_details/);
+  for(const windows of [[crop,crop],[{...crop,index:0}],[{...crop,x:-1}],[{...crop,zoom:900}]]){
+    d.art!.windows=windows;
+    await assert.rejects(step(data),/invalid_design_notes/);
+  }
+  assert.ok(reserved.every(s=>s==="case:search"||s==="case:edit"));
 });

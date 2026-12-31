@@ -7,6 +7,7 @@ import {deliveryCopyIssue,privateStudioCopy} from "./publication";
 import type {StudioExportInput} from "./studio-export";
 import {caseLength} from "./sequence-legacy";
 import {validateDirection} from "./case-sequence";
+import {readDesignNotes} from "./case-notes";
 
 const number=(n:number)=>String(n).padStart(2,"0");
 const decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
@@ -46,8 +47,9 @@ function storedFiles(kit:Uint8Array){
 type Manifest=Pick<StudioExportInput,"name"|"story"|"core"|"fonts"|"colours"|"namingCulture"|"casePhotos"|"publication">&{
   direction:{title:string;story:string};
   caseDirection?:StudioExportInput["direction"];
+  design?:StudioExportInput["design"];
   edition?:{count:number;digest:number[]};
-  applications:{title:string;purpose:string;inUse:string;layoutSketch:string}[];
+  applications:{title:string;purpose:string;inUse:string;layoutSketch:string;layout?:number}[];
   visuals:{purpose:string}[];
   layoutNote:string;
   productionCount?:number;
@@ -74,6 +76,14 @@ export function distinctPhotographs({media,logo,applications,board,publication}:
   return hashes.size===media.length&&(publication!==2||!hashes.has(hash(logo)))&&
     ![...applications,board].some(a=>hashes.has(hash(a.image)));
 }
+
+// A design essay points to its original review index even when the editor
+// has chosen a different order. Every source needs exactly one position.
+export function validLayouts(applications:readonly {layout?:number}[]){
+  const positions=Array.from(applications,a=>a?.layout);
+  return positions.every(i=>i!==undefined&&Number.isInteger(i)&&i>=0&&i<positions.length)&&
+    new Set(positions).size===positions.length;
+}
 export const layoutNote="Each layout sketch is a concept preview for reference. Confirm dimensions with your supplier before printing.";
 const keys=(value:object,expected:string[])=>Object.keys(value).length===expected.length&&expected.every(k=>Object.hasOwn(value,k));
 const text=(value:string,max:number)=>typeof value==="string"&&!!value.trim()&&value.length<=max;
@@ -85,7 +95,8 @@ function parseManifest(bytes:Buffer){
   check(JSON.stringify(m,null,2)===source&&!privateStudioCopy(m)&&
     keys(m,["name","story","core","fonts","colours","direction","applications","layoutNote","visuals",
       ...(m.casePhotos===true?["casePhotos"]:[]),
-      ...(m.publication===2?["publication","edition",...(m.caseDirection===undefined?[]:["caseDirection"])]:
+      ...(m.publication===2?["publication","edition",...(m.caseDirection===undefined?[]:["caseDirection"]),
+        ...(m.design===undefined?[]:["design"])]:
         m.publication===1&&m.casePhotos?["publication"]:[]),
       ...(m.namingCulture===undefined?[]:["namingCulture"]),...(m.productionCount===undefined?[]:["productionCount"])])&&
     (m.productionCount===undefined||Number.isSafeInteger(m.productionCount)&&m.productionCount>7)&&
@@ -96,11 +107,13 @@ function parseManifest(bytes:Buffer){
     Array.isArray(m.colours)&&m.colours.length>0&&m.colours.every(c=>keys(c,["name","role","hex"])&&
       text(c.name,150)&&text(c.role,150)&&/^#[\da-f]{6}$/i.test(c.hex))&&
     Array.isArray(m.applications)&&m.applications.length===3&&m.applications.every(a=>
-      keys(a,["title","purpose","inUse","layoutSketch"])&&text(a.title,100)&&text(a.purpose,500))&&
+      keys(a,["title","purpose","inUse","layoutSketch",...(m.design===undefined?[]:["layout"])])&&
+      text(a.title,100)&&text(a.purpose,500))&&
     Array.isArray(m.visuals)&&(!m.casePhotos||(m.publication===2?m.visuals.length>=5:
       m.visuals.length===5||m.publication===1&&m.visuals.length===7))&&
     m.visuals.every(v=>keys(v,["purpose"])&&text(v.purpose,500)));
   if(m.publication===2){
+    if(m.design!==undefined)check(validLayouts(m.applications));
     const {edition}=m;
     check(edition&&keys(edition,["count","digest"])&&Number.isSafeInteger(edition.count)&&edition.count>0&&
       Array.isArray(edition.digest)&&edition.digest.length===32&&
@@ -140,7 +153,7 @@ export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,p
     const stem="Applications/"+number(i+1);
     check([stem+".jpg",stem+".png"].includes(a.inUse)&&a.layoutSketch===stem+" Layout sketch.jpg");
     file(a.layoutSketch);
-    return {title:a.title,purpose:a.purpose,image:file(a.inUse)};
+    return {title:a.title,purpose:a.purpose,image:file(a.inUse),...(m.design===undefined?{}:{layout:a.layout})};
   });
   const identityPages=1+Math.ceil(m.colours.length/6)+Math.ceil(m.fonts.length/4)+passages(m.core).length;
   const extraPages=m.casePhotos?0:Math.max(media.length-2,0);
@@ -164,6 +177,12 @@ export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,p
     const expected=editionProof(source,count,files).digest;
     check(edition!.digest.every((n,i)=>n===expected[i])&&(!m.casePhotos||distinctPhotographs(input)));
     check(JSON.stringify(validateDirection(input))===JSON.stringify(m.caseDirection));
+    if(m.design!==undefined){
+      // Revalidate against these exact assets even for a re-packed archive
+      // with freshly calculated CRCs and a new edition digest.
+      input.design=readDesignNotes(m.design,input);
+      check(JSON.stringify(input.design)===JSON.stringify(m.design));
+    }
   }
   return {files,input,pages,pdf,guide,guideCount:identityPages+1};
 }

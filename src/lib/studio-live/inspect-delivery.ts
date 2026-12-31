@@ -38,6 +38,8 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
   if(selection&&!edition.editorial)throw Error("invalid_photo_selection");
   const published=selection??edition.mediaOrder;
   const adaptive=manifest.publication===2;
+  if(digestOf(manifest.design??null)!==digestOf(edition.storyboard?.design??null))
+    throw Error("invalid_case_manuscript");
   const publication=manifest.publication===1||adaptive&&manifest.casePhotos===true;
   const features=data.features?.photos??[];
   if(manifest.casePhotos!==(edition.editorial&&!selection?true:undefined)||
@@ -132,6 +134,7 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
     issues.add("The kit is inconsistent with the approved direction, story or artwork.");
   for(const [i,index] of edition.applicationOrder.entries()){
     const app=s.applications[index],entry=manifest.applications[i];
+    if(manifest.design&&entry?.layout!==index)throw Error("invalid_case_manuscript");
     if(!app||!entry||entry.title!==app.title||entry.purpose!==app.purpose||!sameBytes(entry.inUse,app.asset.digest))
       issues.add("Application "+n(i)+" differs from its approval.");
   }

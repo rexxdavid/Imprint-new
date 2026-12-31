@@ -1,5 +1,5 @@
-// Server-only. A storyboard can steer hierarchy, scale and pacing, never
-// supply quotations, headlines, product data or a new asset to the publisher.
+// Server only. Only the separately validated design manuscript goes to print.
+import {designSchema,readManuscript,type DesignNotes} from "./case-notes";
 import {privateStudioCopy} from "./publication";
 
 type Beat={
@@ -8,6 +8,8 @@ type Beat={
   anchor:number;focusX:number;focusY:number;weight:number;contrast:number;
 };
 export type CaseStoryboard={
+  design?:DesignNotes;
+  alternative?:string;
   premise:string;recognition:string;ending:string;socialDecision:string;
   experience:number;phase:"before"|"during"|"after";
   pace:number;intimacy:number;beats:Beat[];
@@ -19,6 +21,7 @@ const strict=(properties:Record<string,object>)=>({
   type:"object",additionalProperties:false,required:Object.keys(properties),properties
 });
 export const storyboardSchema=strict({
+  design:designSchema,alternative:paragraph,
   premise:paragraph,recognition:paragraph,ending:paragraph,socialDecision:paragraph,
   experience:index,phase:{type:"string",enum:["before","during","after"]},
   pace:scale,intimacy:scale,beats:{type:"array",items:strict({
@@ -28,6 +31,7 @@ export const storyboardSchema=strict({
   })}
 });
 export const storyboardBrief=[
+  "Describe another credible editorial route in alternative and give the concrete reason for the one chosen. Do not send that comparison to the customer.",
   "Before deciding on any photographs, prepare a private storyboard. Read the approved material and research. Decide which customer moment, unmet need and differentiating idea the work can actually prove. State this in premise.",
   "In recognition, describe what makes the applications a family with the logo covered. State how the ending resolves the opening. Give socialDecision a concrete reason to show or omit genuine approved social work. Social needs a flat profile and three distinct designed posts. Never invent a device, campaign, price, quote or artwork.",
   "Plan beats for assets, not pages. Each beat names the business job, specifies in change how one cited source changes this composition, and describes the cut, copy hierarchy and scale in transition. Omit optional visuals with no distinct job. Avoid a page quota, explanatory labels, repeated product shots and preview grids.",
@@ -68,6 +72,7 @@ export function readStoryboard(value:unknown,apps:number[],visuals:number[],sour
       weight:integer(b.weight,100),contrast:integer(b.contrast,100)};
   });
   check(sources.size>=2&&jobs.size===beats.length&&!jobs.has("")&&!pending.size);
-  return {experience,phase,premise:note(value.premise),recognition:note(value.recognition),ending:note(value.ending),
+  return {...(value.design===undefined?{}:{design:readManuscript(value.design,apps),alternative:note(value.alternative)}),
+    experience,phase,premise:note(value.premise),recognition:note(value.recognition),ending:note(value.ending),
     socialDecision:note(value.socialDecision),pace:integer(value.pace,100),intimacy:integer(value.intimacy,100),beats};
 }

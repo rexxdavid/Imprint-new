@@ -17,6 +17,7 @@ import {buildStudioExport,checkStudioExport,inspectKit} from "../../src/lib/stud
 import type {Asset} from "../../src/lib/studio-live/studio-flow";
 import {handoff,journalBinding} from "./live";
 import {sha} from "./live-store";
+import {proofManuscript} from "./proof-manuscripts";
 
 type Brand=Parameters<typeof handoff>[0];
 type Snapshot=Awaited<ReturnType<typeof handoff>>;
@@ -216,7 +217,7 @@ export async function proofInputs(db:DatabaseSync,{project,data:initial,topic}:S
   const {name,core,namingCulture,svg,productionCount,colours,fonts}=project;
   const input={name,core,namingCulture,svg,productionCount,colours,fonts,story:reviewedStory,logo:await read(logo),
     board:{title:board.title,story:board.story,image:await read(board.asset)},applications,media:visuals,
-    casePhotos:true as const,publication:2 as const,direction:bookDirection(project,data)};
+    casePhotos:true as const,publication:2 as const,direction:bookDirection(project,data),design:proofManuscript(svg,binding)};
   return {input,summary:{binding,job:digestOf(data),edition:edition.binding,printReview:shoot.inspection.digest,
     storyReview:audit,photos:visuals.map(v=>sha(v.image)),order:edition.applicationOrder,
     flags:shoot.corrections.map(f=>f.index),hold:state.failure.reason}};
@@ -224,7 +225,7 @@ export async function proofInputs(db:DatabaseSync,{project,data:initial,topic}:S
 
 async function run(key:Brand){
   process.umask(0o077);
-  const root="../work/engine-live",folder=join(root,key),out=join(folder,"v3"),file=join(folder,"run.sqlite");
+  const root="../work/engine-live",folder=join(root,key),out=join(folder,"v4"),file=join(folder,"run.sqlite");
   for(const path of [root,folder,file]){
     const info=await lstat(path);
     assert((path===file?info.isFile():info.isDirectory())&&info.uid===process.getuid?.()&&!(info.mode&0o077),
@@ -249,7 +250,8 @@ async function run(key:Brand){
     const uses=spreads.flatMap(s=>s.kind==="application"&&s.full?[s.image]:[]);
     same(uses.sort(),summary.photos.slice(2,2+input.applications.length).sort());
     assert(spreads.every((s,i)=>s.publication&&s.edition===2&&s.page===sha(pages[i]))&&
-      summary.photos.every(hash=>spreads.some(s=>("image" in s&&s.image===hash)||s.companion===hash)));
+      summary.photos.every((hash,j)=>spreads.some(s=>"image" in s&&s.image===hash&&s.full&&
+        s.kind===["cover","core","application","application","application","story","feature"][j])));
     const path=join(out,"owner-proof.pdf");
     const target=await open(path,"wx+",0o600);
     try{

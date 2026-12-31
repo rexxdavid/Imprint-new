@@ -54,7 +54,9 @@ node --import tsx scripts/photography/book-proof.ts dawnfold
 
 Each command opens the original journal read-only and checks the signed artwork, research, application order, photograph receipts and story requests. These historical commissions predate the new storyboard. The worker derives composition priorities from the selected board, story, audience, benchmark lessons and shot directions already on file. It uses the same adaptive planner and PDF renderer as new Studio books. It verifies the archive by recomposing the pages, checks each application's photograph by digest independently of page order and matches the reading view to each PDF page.
 
-The proof is written once to `../work/engine-live/<brand>/v3/owner-proof.pdf`, preserving earlier editions. The separate JSON summary reports outstanding checks. This command has no provider access and cannot change the journal, replace a PDF, finish a missing inspection or approve delivery. A proof can show a disputed photograph for owner review. The original hold stays in force.
+These historical shoots predate the design manuscript. For this offline review, an editor wrote the copy and marked details on the existing photographs in `proof-manuscripts.ts`. Each record requires the exact master and commission. Both go through the Studio export, archive inspection and page checks. This checks layout and packaging. It cannot measure the quality of a fresh provider response. During a new run the case editor receives the selected design evidence and writes its own manuscript before the shoot. Photo details are optional and require existing images.
+
+The proof is written once to `../work/engine-live/<brand>/v4/owner-proof.pdf`, preserving earlier editions. The separate JSON summary reports outstanding checks. This command has no provider access and cannot change the journal, replace a PDF, finish a missing inspection or approve delivery. A proof can show a disputed photograph for owner review. The original hold stays in force.
 
 ### Customer delivery checks
 

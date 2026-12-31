@@ -7,8 +7,9 @@ import type {MobileSpread} from "./contract";
 import sharp, { type OverlayOptions } from "sharp";
 import { caseZip } from "../identity-engine/logo-case-zip";
 import {renderProduction,verifyProduction} from "./production-artwork";
-import {readKitArchive,layoutNote,editionProof,distinctPhotographs} from "./studio-kit";
+import {readKitArchive,layoutNote,editionProof,distinctPhotographs,validLayouts} from "./studio-kit";
 import {validateDirection,type CaseDirection} from "./case-sequence";
+import {readDesignNotes,type DesignNotes} from "./case-notes";
 import {deliveryCopyIssue,privateStudioCopy} from "./publication";
 import { assertStudioMaster } from "./master";
 
@@ -34,6 +35,8 @@ export type StudioExportInput = {
   publication?:1|2;
   /** Only the public choices required to recompose an adaptive publication. */
   direction?:CaseDirection;
+  /** Validated public design decisions. Absent in previously signed editions. */
+  design?:DesignNotes;
 };
 
 const W=1800,H=1200;
@@ -286,13 +289,19 @@ async function checked(pages:Bytes[]){
 
 export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:Bytes;guide:Bytes;kit:Bytes;pages:Bytes[];spreads:MobileSpread[]}> {
   if(input.namingCulture!==undefined&&!validCulture(input.namingCulture))throw Error("unsafe_studio_request");
-  const {name,story,core,logo,svg,colours,fonts,board,applications,media}=input;
+  const {name,story,core,logo,svg,colours,fonts,board,media}=input;
   const valid=(v:string,n:number)=>typeof v==="string"&&!!compact(v)&&v.length<=n;
   check(valid(name,150)&&valid(story,5000)&&valid(core,1400)&&valid(board.title,100)&&valid(board.story,500));
-  check(applications.length===3&&applications.every(a=>valid(a.title,100)&&valid(a.purpose,500)));
+  check(input.applications.length===3&&input.applications.every(a=>valid(a.title,100)&&valid(a.purpose,500)));
   const adaptive=input.publication===2;
   check(adaptive||input.publication===undefined||input.publication===1&&input.casePhotos===true);
-  check(adaptive||input.direction===undefined);
+  check(adaptive||(input.direction===undefined&&input.design===undefined));
+  if(input.design!==undefined){
+    const ordered=input.applications.map((a,i)=>({...a,layout:a.layout===undefined?i:a.layout}));
+    check(validLayouts(ordered),"invalid_layout");
+    input={...input,applications:ordered};
+  }
+  const {applications}=input;
   check(input.casePhotos===undefined||input.casePhotos===true&&(adaptive?media.length>=5:
     media.length===5||input.publication===1&&media.length===7));
   if(input.publication&&input.casePhotos)check(distinctPhotographs(input),"studio_photographs_required");
@@ -301,9 +310,10 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
   check(fonts.every(f=>valid(f.family,150)&&valid(f.role,150)));
   // Recheck the complete input, including generated captions and optional
   // visuals, before rendering or packaging any part of a delivery.
-  const copy=[name,story,core,input.namingCulture,colours,fonts,board,applications,media,input.direction];
+  const copy=[name,story,core,input.namingCulture,colours,fonts,board,applications,media,input.direction,input.design];
   check(!(adaptive?deliveryCopyIssue(copy):privateStudioCopy(copy)),"unsafe_studio_copy");
   if(adaptive)input={...input,direction:validateDirection(input)};
+  if(input.design!==undefined)input={...input,design:readDesignNotes(input.design,input)};
   // Only archive the worker's static vector proof. Do not parse it as a scene
   // or embed it in the markup passed to the text renderer.
   assertStudioMaster(svg);
@@ -334,7 +344,7 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
     const path="Applications/"+number(i+1);
     const inUse=await include(path,a.image);
     const layoutSketch=await include(path+" Layout sketch",await sketch(a,i,logo,colours,palette.ground,type));
-    views.push({title:a.title,purpose:a.purpose,inUse,layoutSketch});
+    views.push({title:a.title,purpose:a.purpose,inUse,layoutSketch,...(input.design===undefined?{}:{layout:a.layout})});
   }
   const {pages,guidePages,spreads}=await renderPages(input,palette,type);
   const pdf=await checked(pages);
@@ -347,6 +357,7 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
     direction:{title:board.title,story:board.story},
     applications:views,layoutNote,
     casePhotos:input.casePhotos,publication:input.publication,caseDirection:input.direction,
+    design:input.design,
     visuals:media.map(({purpose})=>({purpose}))};
   files.push({name:"Case study.pdf",data:pdf},{name:"Brand guide.pdf",data:guide});
   const previews=pages.map((data,i)=>({name:"Pages/"+number(i+1)+".jpg",data}));
@@ -474,8 +485,13 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
     }
   }
   if(input.publication){
-    const {renderCaseBook}=input.publication===2?await import("./case-book"):await import("./case-legacy");
-    const book=await renderCaseBook(input,{paper,ink,ground},bg=>new Spread(bg,type,true),passages);
+    // Never infer a new edition from the available assets. Independent
+    // inspection must replay older signed books with their exact renderer.
+    const render:typeof import("./case-book").renderCaseBook=
+      input.design!==undefined?(await import("./case-design")).renderDesignBook:
+      input.publication===2?(await import("./case-book")).renderCaseBook:
+      (await import("./case-legacy")).renderCaseBook;
+    const book=await render(input,{paper,ink,ground},bg=>new Spread(bg,type,true),passages);
     check(book.pages.length&&book.pages.length===book.spreads.length,"studio_render_mismatch");
     pages.push(...book.pages);
     spreads.push(...book.spreads);
@@ -550,6 +566,7 @@ export async function inspectKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark
     const stored=files.get("Applications/"+number(i+1)+" Layout sketch.jpg")!;
     const count=remaining.size;
     for(const layout of remaining){
+      if(item.layout!==undefined&&layout!==item.layout)continue;
       const sample=await sketch(item,layout,input.logo,input.colours,palette.ground,type);
       if(stored.equals(sample)){remaining.delete(layout);break;}
     }
