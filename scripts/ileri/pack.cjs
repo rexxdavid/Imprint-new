@@ -64,6 +64,8 @@ const notes={
   "name-done":"The selected spelling carries all three accents into the logo brief.",
   "identity-logos":"Each choice uses a local wordmark. The selected lettering includes the thread underline.",
   "identity-types":"Newsreader and Instrument Sans are the selected pair. The logo-only path skips a separate symbol.",
+  "studio-bag":"The approved Ìlérí logo prints onto the bag as the tag swings into place.",
+  "studio-curtain":"The curtains open to reveal the same approved Ìlérí artwork that appears on the bag and in the kit.",
   "studio-core":"The original tiles introduce Core elements. The local Studio opens with the selected brand name.",
   "studio-core-pick":"The demo repeats the transition here. The local step shows the approved identity and waits for the founder to start Core elements.",
   "identity-to-review":"The magnifier checks the chosen paper and logo before the review opens.",
@@ -90,6 +92,8 @@ const opening=esbuild.buildSync({stdin:{contents:read("components/client-opening
     };`),
   resolveDir:path.resolve("components"),loader:"ts"},minify:true,bundle:true,write:false,globalName:"avenue"}).outputFiles[0].text;
 const intro=snippet(opening+'\naddEventListener("load",()=>avenue.playOpening(document.querySelector("#introRoot"),false,()=>{},()=>{}))');
+const {checkMotionAssets}=require("./motion-assets.cjs");
+const {approvedLogo}=JSON.parse(read(path.resolve(dest,"../studio/verification.json")));
 const captured=new Set();
 const sequence=[];
 for(const part of ["journey"]){
@@ -114,6 +118,7 @@ for(const part of ["journey"]){
       assert(!row[key],"Duplicate "+id);
       const body=read(path.join(folder,id+".html"));
       assert.match(body,/^<body/);
+      checkMotionAssets(id,body,approvedLogo);
       assert.doesNotMatch(body,/<script\b|<iframe\b|\son[a-z]+="/i);
       const page=[insert('<!doctype html><html lang="en"><head><meta charset="utf-8"><style>'),...css,
         insert('</style></head>'),...split(body),insert(id==="foundation-opening"?intro:""),insert("</html>")];

@@ -3,6 +3,7 @@
 const fs=require("node:fs"),path=require("node:path");
 const assert=require("node:assert/strict"),{createHash}=require("node:crypto");
 const {dest}=require("./build.cjs");
+const {checkMotionAssets}=require("./motion-assets.cjs");
 const read=f=>fs.readFileSync(path.resolve(dest,f),"utf8");
 const json=f=>JSON.parse(read(f));
 const hash=s=>createHash("sha256").update(s).digest("hex");
@@ -42,6 +43,7 @@ for(const [width,height] of [[1366,800],[390,844]]){
     const row=rows.find(r=>r.id===step.label);
     assert.ok(row,"Missing scene "+step.label);
     const contents=row[width===390?"appMobile":"app"].map(i=>data.parts[i]).join("");
+    checkMotionAssets(step.label,contents,expected.approvedLogo);
     assert.ok(contents.includes(body),"Stale capture "+step.label);
     if(/^(identity|studio)-/.test(step.label))assert.doesNotMatch(body,/Tola Adeyemi|Hand balm/i);
     if(["identity-founder","identity-logo-approved","identity-studio"].includes(step.label)){
@@ -59,6 +61,11 @@ for(const [width,height] of [[1366,800],[390,844]]){
       for(const side of pair){
         assert.deepEqual([side.wide,side.tall,side.excess,side.broken],[width,height,0,0],step.label);
       }
+    }
+    if(["studio-bag","studio-curtain"].includes(row.id)){
+      const mark=row.id==="studio-bag"?"bag":"reveal";
+      assert.equal(m.samples[0][1].visibleMark,null,"Mark should enter with the animation");
+      for(const sample of m.samples.slice(-2))assert.equal(sample[1].visibleMark,mark,"Logo did not appear in "+row.id);
     }
     if(row.extra)continue;
     summary.paired++;

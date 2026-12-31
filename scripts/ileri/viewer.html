@@ -73,7 +73,7 @@ details{margin:17px 0}summary{font-weight:650;cursor:pointer}.about{display:grid
 function frameClock(id) {
   window.__imprintPaired=true;
   const send=(kind,fields={})=>parent.postMessage({id,kind,...fields},"*");
-  let animations=[],ready=false;
+  let animations=[],ready=false,brokenSVG=0;
   function seek(ms){
     for(const a of animations){try{a.pause();a.currentTime=ms}catch{}}
     if(window.__seekAva)window.__seekAva(ms);
@@ -91,9 +91,14 @@ function frameClock(id) {
         ink=ctx.getImageData(0,0,64,48).data.reduce((x,c)=>(Math.imul(x,31)+c)|0,0);
       }
     }
-    send("measure",{ink,wide:innerWidth,tall:innerHeight,heading:heading?Math.round(parseFloat(getComputedStyle(heading).fontSize)*10)/10:0,excess:Math.max(0,document.documentElement.scrollWidth-innerWidth,...Array.from(document.querySelectorAll("dialog[open]"),e=>e.scrollWidth-e.clientWidth)),
+    const logo=scope.querySelector("svg image[data-approved-mark]");
+    const bounds=logo?.getBoundingClientRect();
+    const visibleMark=logo&&bounds.width>0&&bounds.height>0&&bounds.right>0&&bounds.bottom>0&&
+      bounds.left<innerWidth&&bounds.top<innerHeight&&getComputedStyle(logo).visibility==="visible"&&
+      Number(getComputedStyle(logo).opacity)>.9?logo.dataset.approvedMark:null;
+    send("measure",{ink,visibleMark,wide:innerWidth,tall:innerHeight,heading:heading?Math.round(parseFloat(getComputedStyle(heading).fontSize)*10)/10:0,excess:Math.max(0,document.documentElement.scrollWidth-innerWidth,...Array.from(document.querySelectorAll("dialog[open]"),e=>e.scrollWidth-e.clientWidth)),
       font:heading?getComputedStyle(heading).fontFamily.split(",")[0]:"",
-      broken:[...document.images].filter(i=>i.complete&&!i.naturalWidth&&i.hasAttribute("src")).length,
+      broken:brokenSVG+[...document.images].filter(i=>i.complete&&!i.naturalWidth&&i.hasAttribute("src")).length,
       animations:animations.length,canvas:!!window.__seekAva,scripted:!!window.__seekNaming,
       times:[...new Set(animations.map(a=>a.effect?.getTiming().duration))].sort((a,b)=>a-b),
       stamp:animations.slice(0,100).map(a=>a.effect?.target).concat(window.__seekAva?[...document.querySelectorAll(".imLock,.imStock,.introMain,.imSun,.imType span")]:[]).map(e=>{if(!e)return "";const s=getComputedStyle(e);return [s.opacity,s.transform,s.strokeDashoffset,s.clipPath,s.translate,s.rotate,s.scale,s.filter].join(" ")}).join("/").split("").reduce((x,c)=>(Math.imul(x,31)+c.charCodeAt(0))|0,0)});
@@ -117,6 +122,22 @@ function frameClock(id) {
   addEventListener('load',async()=>{
     for(const d of document.querySelectorAll("dialog[open]")){
       if(!d.matches(":modal")){d.removeAttribute("open");d.showModal()}
+    }
+    // SVG image nodes do not appear in document.images. Wait for decoding
+    // before starting the clock so the first reveal also works offline.
+    for(const image of document.querySelectorAll("svg image")){
+      try{
+        if(!image.href.baseVal.startsWith("data:image/"))throw Error("External image");
+        if(typeof image.decode==="function")await image.decode();
+        else{
+          const probe=new Image();
+          probe.src=image.href.baseVal;
+          await probe.decode();
+        }
+      }catch{
+        brokenSVG++;
+        send("problem",{message:"An illustration or logo could not be loaded."});
+      }
     }
     for(const canvas of document.querySelectorAll("canvas[data-poster]")){
       if(canvas.closest("#introRoot"))continue;

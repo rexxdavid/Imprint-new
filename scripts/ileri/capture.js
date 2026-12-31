@@ -14,6 +14,22 @@ function installReplay(part,run){
       removeItem:k=>m.delete(String(k)),clear:()=>m.clear(),key:n=>[...m.keys()][n]??null,get length(){return m.size}
     }});
   }
+  // SVG <image> is not in document.images. Keep the original bytes until
+  // the application revokes its object URL, without allowing network access.
+  const blobs=new Map();
+  const create=URL.createObjectURL.bind(URL),revoke=URL.revokeObjectURL.bind(URL);
+  URL.createObjectURL=object=>{
+    const url=create(object);
+    if(object instanceof Blob)blobs.set(url,object);
+    return url;
+  };
+  URL.revokeObjectURL=url=>{blobs.delete(url);revoke(url)};
+  const embedded=blob=>new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=()=>reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
   window.fetch=async()=>{throw Error("Network is disabled in this replay")};
   const fail=e=>send("failure",{message:String(e?.stack||e).slice(0,700),text:document.body.innerText.slice(-600)});
   addEventListener("error",e=>fail(e.error||e.message));
@@ -54,6 +70,14 @@ function installReplay(part,run){
             const c=document.createElement("canvas");c.width=src.naturalWidth;c.height=src.naturalHeight;
             c.getContext("2d").drawImage(src,0,0);e.src=c.toDataURL();
           }else throw Error("Asset not embedded in "+label);
+        }
+        for(const image of root.querySelectorAll("svg image")){
+          const href=image.href.baseVal;
+          if(href.startsWith("data:image/"))continue;
+          const blob=blobs.get(href);
+          if(!blob?.type.startsWith("image/"))throw Error("Unresolved SVG image in "+label);
+          image.setAttribute("href",await embedded(blob));
+          image.removeAttributeNS("http://www.w3.org/1999/xlink","href");
         }
         const scroll=[];
         [...document.body.querySelectorAll("*")].forEach(el=>{if(el.scrollTop||el.scrollLeft)scroll.push([el.className?.toString()?.slice(0,70),el.scrollTop,el.scrollLeft])});
