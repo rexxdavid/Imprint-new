@@ -12,7 +12,13 @@ export type Shoot={lighting:string;palette:string;setting:string;lens:string;sho
 export type PhotoEvidence={range:ProductRange;facts:string[]};
 export type Photography={
   binding:string;
-  frames:{index:number;source?:string;output:string;method:"protected"|"approved"|"existing"|"artwork";attempts:number}[];
+  frames:{index:number;source?:string;output:string;method:"protected"|"approved"|"existing"|"artwork"|"reconstructed";attempts:number}[];
+  inspection?:Asset;
+  /** The exact held assessment an operator requested be retouched once. */
+  retouch?:Asset;
+  /** Indices of checked photographs in the study with original application plates. */
+  selection?:number[];
+  corrections?:{index:number;note:string}[];
   retry?:number;
 };
 export class RejectedPhoto extends Error {}
@@ -70,7 +76,7 @@ export function checkedShoot(value:unknown,order:number[],media:readonly Visual[
 
 // Bind all downstream work to the approved revision including a changed
 // application, even when an editor happens to choose the same lead again.
-export function photoBinding(b:StudioBrief,s:StudioState,edit:Pick<CaseDirection,"mediaOrder"|"applicationOrder"|"shoot">){
+export function photoBinding(b:StudioBrief,s:StudioState,edit:Pick<CaseDirection,"mediaOrder"|"applicationOrder"|"shoot"|"editorial">){
   const board=s.boards.find(x=>x.id===s.selectedBoardId);
   const same=(x:{lock:StudioState["lock"];boardId:string;boardDigest:string})=>
     digestOf(b.lock)===digestOf(x.lock)&&x.boardId===board?.id&&x.boardDigest===board?.asset.digest;
@@ -80,17 +86,19 @@ export function photoBinding(b:StudioBrief,s:StudioState,edit:Pick<CaseDirection
     "stale_photo_approval");
   check(edit.applicationOrder.length===3&&new Set(edit.applicationOrder).size===3&&
     edit.applicationOrder.every(i=>[0,1,2].includes(i))&&new Set(edit.mediaOrder).size===edit.mediaOrder.length&&
-    edit.mediaOrder.every(i=>Number.isInteger(i)&&s.plan!.media[i]),"invalid_case_sequence");
+    (edit.editorial?!edit.shoot&&edit.mediaOrder.length===5&&edit.mediaOrder.every((i,k)=>i===k):
+      edit.mediaOrder.every(i=>Number.isInteger(i)&&s.plan!.media[i])),"invalid_case_sequence");
   for(const shot of edit.shoot?.shots??[]){
     const existing=s.plan.media[shot.index]?.existing;
     check(!existing||existing.digest===s.applications[shot.application]?.asset.digest,"unapproved_existing_photo");
   }
   return digestOf({version:1,lock:b.lock,approved:s.approvalRevision,board:board.asset,logo:b.logo,
     references:b.references??[],applications:s.applications,core:b.core,context:b.approvedContext,identity:b.identity,
-    evidence:b.photoEvidence,plan:s.plan,applicationOrder:edit.applicationOrder,mediaOrder:edit.mediaOrder,shoot:edit.shoot});
+    evidence:b.photoEvidence,plan:s.plan,applicationOrder:edit.applicationOrder,mediaOrder:edit.mediaOrder,shoot:edit.shoot,
+    ...(edit.editorial?{editorial:edit.editorial,planning:b.planning}:{})});
 }
 export function sourceOf(s:StudioState,edition:CaseDirection,index:number):Asset|undefined{
-  const shot=edition.shoot?.shots.find(x=>x.index===index);
+  const shot=edition.editorial?.shots[index]??edition.shoot?.shots.find(x=>x.index===index);
   return shot&&s.applications?.[shot.application]?.asset;
 }
 export function checkFrames(s:StudioState,edition:CaseDirection,photos:Photography,media:Asset[]){
@@ -99,9 +107,14 @@ export function checkFrames(s:StudioState,edition:CaseDirection,photos:Photograp
   for(const [i,f] of photos.frames.entries()){
     const index=edition.mediaOrder[i],source=sourceOf(s,edition,index);
     check(f.index===index&&f.output===media[i].digest&&f.source===source?.digest,"stale_photo_frame");
-    if(source){
+    if(edition.editorial){
+      check(source&&f.method==="reconstructed"&&(f.attempts===1||f.attempts===2||!!photos.retouch&&f.attempts===3)&&
+        !s.applications?.some(a=>a.asset.digest===f.output),"invalid_editorial_frame");
+    }else if(source){
       check(f.method==="protected"||f.method==="approved"&&source.digest===f.output,"unprotected_photo");
     }else check(f.method==="artwork"||f.method==="existing","invalid_photo_frame");
   }
   check(photos.retry===undefined||photos.retry===edition.mediaOrder[media.length],"invalid_photo_retry");
+  if(edition.editorial)check(photos.retry===undefined&&new Set(media.map(m=>m.digest)).size===media.length,"duplicate_photo");
+  else check(!photos.inspection&&!photos.corrections&&!photos.retouch&&!photos.selection,"unexpected_editorial_review");
 }

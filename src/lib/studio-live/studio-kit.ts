@@ -40,7 +40,7 @@ function storedFiles(kit:Uint8Array){
   return files;
 }
 
-type Manifest=Pick<StudioExportInput,"name"|"story"|"core"|"fonts"|"colours"|"namingCulture">&{
+type Manifest=Pick<StudioExportInput,"name"|"story"|"core"|"fonts"|"colours"|"namingCulture"|"casePhotos">&{
   direction:{title:string;story:string};
   applications:{title:string;purpose:string;inUse:string;layoutSketch:string}[];
   visuals:{purpose:string}[];
@@ -57,6 +57,7 @@ function parseManifest(bytes:Buffer){
   // extra fields and malformed values before deriving the expected inventory.
   check(JSON.stringify(m,null,2)===source&&!privateStudioCopy(m)&&
     keys(m,["name","story","core","fonts","colours","direction","applications","layoutNote","visuals",
+      ...(m.casePhotos===true?["casePhotos"]:[]),
       ...(m.namingCulture===undefined?[]:["namingCulture"]),...(m.productionCount===undefined?[]:["productionCount"])])&&
     (m.productionCount===undefined||Number.isSafeInteger(m.productionCount)&&m.productionCount>7)&&
     (m.namingCulture===undefined||validCulture(m.namingCulture))&&
@@ -67,7 +68,8 @@ function parseManifest(bytes:Buffer){
       text(c.name,150)&&text(c.role,150)&&/^#[\da-f]{6}$/i.test(c.hex))&&
     Array.isArray(m.applications)&&m.applications.length===3&&m.applications.every(a=>
       keys(a,["title","purpose","inUse","layoutSketch"])&&text(a.title,100)&&text(a.purpose,500))&&
-    Array.isArray(m.visuals)&&m.visuals.every(v=>keys(v,["purpose"])&&text(v.purpose,500)));
+    Array.isArray(m.visuals)&&(!m.casePhotos||m.visuals.length===5)&&
+    m.visuals.every(v=>keys(v,["purpose"])&&text(v.purpose,500)));
   return m;
 }
 
@@ -105,7 +107,8 @@ export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,p
     return {title:a.title,purpose:a.purpose,image:file(a.inUse)};
   });
   const identityPages=1+Math.ceil(m.colours.length/6)+Math.ceil(m.fonts.length/4)+passages(m.core).length;
-  const count=2+passages(m.story).length+identityPages+applications.length+Math.max(media.length-2,0);
+  const extraPages=m.casePhotos?0:Math.max(media.length-2,0);
+  const count=2+passages(m.story).length+identityPages+applications.length+extraPages;
   check(count<files.size);
   const pages=Array.from({length:count},(_,i)=>file("Pages/"+number(i+1)+".jpg"));
   const pdf=file("Case study.pdf"),guide=file("Brand guide.pdf");
@@ -115,6 +118,7 @@ export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,p
   for(const name of plan)file(name);
   check(expected.size===files.size);
   const input:StudioExportInput={name:m.name,story:m.story,core:m.core,namingCulture:m.namingCulture,
+    ...(m.casePhotos?{casePhotos:true}:{}),
     colours:m.colours,fonts:m.fonts,svg,mark,logo,board,applications,media,productionCount:m.productionCount};
   return {files,input,pages,pdf,guide,guideCount:identityPages+1};
 }

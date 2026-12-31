@@ -40,7 +40,7 @@ export async function studioAllowance(sql:Sql,sessionId:string,parent:string,
     campaign_id,campaign_title as title,remaining_calls as balance,
     (remaining_calls=0 and worker_id is null and expires_at>clock_timestamp()
       and coalesce(payload#>>'{state,stage}','') not in ('revealed','verifying')
-      and coalesce(payload#>>'{state,failure,reason}','') not in ('delivery_hold','delivery_review','pdf_verification_failed')
+      and coalesce(payload#>>'{state,failure,reason}','') not in ('delivery_hold','delivery_review','pdf_verification_failed','photo_review_required')
       and not exists (select 1 from imprint_studio_dispatch d where d.session_id=u.session_id
         and d.identity_digest=u.identity_digest and d.operation like 'pending:%'
         and not exists (select 1 from imprint_studio_receipts r where r.session_id=d.session_id

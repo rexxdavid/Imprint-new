@@ -27,6 +27,8 @@ export type StudioExportInput = {
   board: Image & {title:string; story:string};
   applications: readonly (Image & {title:string; purpose:string;layout?:number})[];
   media: readonly (Image & {purpose:string})[];
+  /** Cover, material detail and one photo per application in editorial order. */
+  casePhotos?:true;
 };
 
 const W=1800,H=1200;
@@ -283,6 +285,7 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
   const valid=(v:string,n:number)=>typeof v==="string"&&!!compact(v)&&v.length<=n;
   check(valid(name,150)&&valid(story,5000)&&valid(core,1400)&&valid(board.title,100)&&valid(board.story,500));
   check(applications.length===3&&applications.every(a=>valid(a.title,100)&&valid(a.purpose,500)));
+  check(input.casePhotos===undefined||input.casePhotos===true&&media.length===5);
   check(media.every(a=>valid(a.purpose,500))&&colours.length&&fonts.length);
   check(colours.every(c=>/^#[\da-f]{6}$/i.test(c.hex)&&valid(c.name,150)&&valid(c.role,150)));
   check(fonts.every(f=>valid(f.family,150)&&valid(f.role,150)));
@@ -327,6 +330,7 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
       direction:{title:board.title,story:board.story},
       applications:views,
       layoutNote,
+      casePhotos:input.casePhotos,
       visuals:media.map(({purpose})=>({purpose}))},null,2)});
   for(const [i,data] of pages.entries())files.push({name:"Pages/"+number(i+1)+".jpg",data});
   const kit=new Uint8Array(await caseZip(files).arrayBuffer());
@@ -450,14 +454,17 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
   }
   await identity(false);
   for(const [i,a] of applications.entries()){
+    // Only the editorial presentation changes. The guide, sketches and kit
+    // application files still refer to the founder's approved originals.
+    const view=input.casePhotos?media[i+2]:a;
     const p=await heading("Application   /   "+number(i+1),false,i%2?ink:paper);
     const x=i%2?76:1244;
-    await p.image(a.image,i%2?591:74,180,1135,895);
+    await p.image(view.image,i%2?591:74,180,1135,895);
     await p.text(a.title,x,235,478,289,76,on(p.background),true);
     await p.text(a.purpose,x,575,470,506,34);
-    await append(p,{kind:"application",image:imageKey(a),title:a.title,copy:a.purpose});
+    await append(p,{kind:"application",image:imageKey(view),title:a.title,copy:a.purpose});
   }
-  for(const a of media.slice(2)){
+  for(const a of input.casePhotos?[]:media.slice(2)){
     const p=new Spread(ink,type);
     await p.image(a.image,0,0,W,990);
     await p.text(a.purpose,75,1015,1644,158,34);
@@ -524,5 +531,5 @@ export async function inspectKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark
   const rendered=await renderPages(input,palette,type);
   check(archive.pages.every((page,i)=>page.equals(rendered.pages[i]))&&
     guidePages.every((page,i)=>page.equals(rendered.guidePages[i])),"studio_render_mismatch");
-  return {files,guidePages,fontProof:rendered.fontProof};
+  return {files,guidePages,fontProof:rendered.fontProof,spreads:rendered.spreads};
 }

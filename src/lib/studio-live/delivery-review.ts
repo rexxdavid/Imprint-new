@@ -6,7 +6,7 @@ import {approvedProject,type RunData} from "./project";
 import type {Asset} from "./studio-flow";
 import {deliveryPreview,inspectDelivery} from "./inspect-delivery";
 import {finalizeDelivery,deliveryVersion} from "./delivery-policy";
-import {editionDigest,validCampaignId} from "./campaign";
+import {campaignProject,editionDigest,validCampaignId} from "./campaign";
 
 // Admin authentication, same-origin checks and a consented, locked founder
 // session are required by the enclosing Identity endpoint.
@@ -22,14 +22,18 @@ export async function reviewDelivery(id:string,request:Request,body:Record<strin
   if(!shared)return json({status:"empty"});
   const p=approvedProject(state,id,shared);
   const digest=editionDigest(p.lock.identityDigest,campaign);
-  const [run]=await sql<{payload:RunData;revision:number;campaign_id:string|null;parent_digest:string|null}>(`
-    select payload,revision,campaign_id,parent_digest from imprint_studio_runs where session_id=$1
+  const [run]=await sql<{payload:RunData;revision:number;campaign_id:string|null;parent_digest:string|null;
+    campaign_title:string;campaign_brief:string}>(`
+    select payload,revision,campaign_id,parent_digest,campaign_title,campaign_brief from imprint_studio_runs where session_id=$1
     and identity_digest=$2 and worker_id is null for update`,[id,digest]);
+  if(run?.payload.state?.failure?.reason==="photo_review_required"&&run.payload.state.stage==="failed"&&
+    (run.campaign_id??undefined)===campaign&&(!campaign||run.parent_digest===p.lock.identityDigest))
+    return json({status:"blocked",assets:[],issues:["The private photography review needs a correction before this case study can be assembled."]},409);
   if(!run||!run.payload.files||!run.payload.state?.pdf||!run.payload.state.approvalRevision||
       (run.campaign_id??undefined)!==campaign||campaign&&run.parent_digest!==p.lock.identityDigest)return json({status:"empty"});
   const data=run.payload,s=data.state!;
   if(s.stage!=="revealed" && !(s.stage==="failed"&&s.failure?.resume==="verifying"))return json({status:"empty"});
-  const project={...p,lock:{...p.lock,identityDigest:digest}};
+  const project=campaign?campaignProject(p,digest,run):p;
   const version=deliveryVersion(project,data);
   const approved=data.deliveryApproval?.version===version&&s.stage==="revealed";
   const blocked=(issues:string[])=>json({status:"blocked",version,assets:[],paths:[],facts:[],fonts:[],

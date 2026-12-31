@@ -31,13 +31,24 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
   const pages=await Promise.all(files.pages.map(verified));
   const pdf=await verified(s.pdf.asset),guide=await verified(files.guide),kit=await verified(files.kit);
   if(!await checkStudioExport(pdf,pages))throw Error("invalid_pdf");
-  const {files:archive,guidePages,fontProof}=await inspectKit(kit,pdf,guide,p.svg,p.mark,pages,p.fonts,p.name,p.productionCount);
+  const {files:archive,guidePages,fontProof,spreads}=await inspectKit(kit,pdf,guide,p.svg,p.mark,pages,p.fonts,p.name,p.productionCount);
   const manifest=JSON.parse(archive.get("Identity/Identity.json")!.toString());
+  const selection=data.photography?.selection;
+  if(selection&&!edition.editorial)throw Error("invalid_photo_selection");
+  const published=selection??edition.mediaOrder;
+  if(manifest.casePhotos!==(edition.editorial&&!selection?true:undefined))throw Error("invalid_photo_edition");
+  if(edition.editorial){
+    if(!edition.binding||edition.shoot||edition.editorial.shots.length!==5||
+       digestOf(edition.mediaOrder)!==digestOf([0,1,2,3,4])||digestOf(files.spreads)!==digestOf(spreads))
+      throw Error("invalid_editorial_sequence");
+    const {verifyEditorialReceipt}=await import("./editorial-job");
+    await verifyEditorialReceipt(p,data,verified);
+  }
   // A later worker without OCR cannot clear a previously recorded conflict.
   // A newly assembled file set starts with a fresh issue list.
   const issues=new Set<string>(data.deliveryIssues??[]);
-  const selection=p.shared?.naming?.selection??[];
-  const selected=p.shared?.provenance?.filter((f,i)=>selection.includes(i)&&
+  const factIndices=p.shared?.naming?.selection??[];
+  const selected=p.shared?.provenance?.filter((f,i)=>factIndices.includes(i)&&
     (f.field!=="price"||p.shared?.naming?.search?.price!==null))??[];
   const facts=selected.map(f=>(f.field==="reach"?"Future reach":f.field)+" · "+f.value);
   const range=p.shared?.range??{heroes:[],proposals:[]};
@@ -60,20 +71,21 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
      !imageHash("Direction/Moodboard",board.asset.digest)||!imageHash("Identity/Logo",data.logo.digest)||
      !exact(manifest.fonts,p.fonts)||manifest.name!==p.name||
      edition.applicationOrder.length!==s.applications.length||new Set(edition.applicationOrder).size!==s.applications.length||
-     edition.mediaOrder.length!==(data.media??[]).length||manifest.visuals.length!==edition.mediaOrder.length)
+     edition.mediaOrder.length!==(data.media??[]).length||manifest.visuals.length!==published.length)
     issues.add("The kit is inconsistent with the approved direction, story or artwork.");
   for(const [i,index] of edition.applicationOrder.entries()){
     const app=s.applications[index],entry=manifest.applications[i];
     if(!app||!entry||entry.title!==app.title||entry.purpose!==app.purpose||!sameBytes(entry.inUse,app.asset.digest))
       issues.add("Application "+n(i)+" differs from its approval.");
   }
-  for(const [i,index] of edition.mediaOrder.entries()){
-    if(manifest.visuals[i]?.purpose!==s.plan.media[index]?.purpose||
-       !imageHash("Visuals/"+n(i),data.media![i].digest))issues.add("A visual or caption differs from its approval.");
+  for(const [i,index] of published.entries()){
+    const purpose=edition.editorial?edition.editorial.shots[index].purpose:s.plan.media[index]?.purpose;
+    if(manifest.visuals[i]?.purpose!==purpose||
+       !imageHash("Visuals/"+n(i),data.media![selection?index:i].digest))issues.add("A visual or caption differs from its approval.");
   }
   // Bind the admin's existing image review to the actual approved application.
   // Neither an editor's description nor an OCR result establishes a product match.
-  const protectedPhotos=new Map<string,NonNullable<InspectionAsset["photo"]>>();
+  const reviewPhotos=new Map<string,NonNullable<InspectionAsset["photo"]>>();
   if(edition.binding&&edition.mediaOrder.length){
     if(!data.photography||!data.media||data.media.length!==edition.mediaOrder.length)throw Error("missing_photo_receipt");
     checkFrames(s,edition,data.photography,data.media);
@@ -86,8 +98,28 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
       const original=data.photography.frames[i].method==="approved";
       if(!original)await verifyPhoto(archive.get(source)!,archive.get(visual)!,recognize);
       const rule={application:source,lead:shot.lead,original};
-      protectedPhotos.set(visual,rule);
-      if(i===0)protectedPhotos.set("Pages/01.jpg",rule);
+      reviewPhotos.set(visual,rule);
+      if(i===0)reviewPhotos.set("Pages/01.jpg",rule);
+    }
+    if(edition.editorial){
+      // Story, type and colour sections can span many pages. Use the verified
+      // render to find each actual page instead of assuming fixed page numbers.
+      const views=spreads.flatMap((page,index)=>"image" in page&&page.image&&(!selection||page.kind!=="application")?
+        [{path:"Pages/"+n(index)+".jpg",kind:page.kind,digest:page.image}]:[]);
+      if(views.length!==published.length)throw Error("invalid_editorial_pages");
+      for(const [i,index] of published.entries()){
+        const shot=edition.editorial.shots[index];
+        const position=edition.applicationOrder.indexOf(shot.application);
+        const source=manifest.applications[position]?.inUse,visual="Visuals/"+n(i)+".png";
+        const page=views[i];
+        const kind=selection?(i===0?"cover":i===1?"core":"media"):(shot.role==="detail"?"core":shot.role);
+        if(!source||!archive.has(source)||!sameBytes(visual,data.media[index].digest)||
+           (index>=2&&position!==index-2)||page.digest!==data.media[index].digest||
+           page.kind!==kind)throw Error("invalid_editorial_source");
+        const rule={application:source,lead:shot.lead,original:false,editorial:{slot:shot.role,shown:shot.shown}};
+        reviewPhotos.set(visual,rule);
+        reviewPhotos.set(page.path,rule);
+      }
     }
   }
   const check=(path:string,text:string)=>{
@@ -118,7 +150,7 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
   }
   for(const [i,bytes] of guidePages.entries())add("Brand guide / "+n(i),bytes,"image","reference");
   for(const asset of assets){
-    const photo=protectedPhotos.get(asset.path);
+    const photo=reviewPhotos.get(asset.path);
     if(photo)asset.photo=photo;
   }
   for(const [i,other] of s.boards.entries()){

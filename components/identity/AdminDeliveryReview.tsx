@@ -29,7 +29,9 @@ function Artifact({asset,proof,endpoint,index}:{asset:InspectionAsset;proof:Insp
       {asset.photo&&<p>
         {asset.photo.original?"This uses the original approved artwork. ":""}
         Compare with {asset.photo.application}. Check the packaging, label, lighting and edges.
-        Confirm that {asset.photo.lead} leads and the same products appear in both.
+        {asset.photo.editorial
+          ?<> Confirm that {asset.photo.lead} leads. This {asset.photo.editorial.slot} should show only {asset.photo.editorial.shown.join(", ")}.</>
+          :<> Confirm that {asset.photo.lead} leads and the same products appear in both.</>}
       </p>}
       <p>Select every offer visible here. Leave the list empty if none appear.</p>
       {[...heroes,...proposals.map(item=>item.name)].map(name=><div key={name}>
@@ -108,7 +110,7 @@ export default function AdminDeliveryReview({sessionId}:{sessionId:string}){
   const [campaign,setCampaign]=useState("");
   const endpoint="/api/identity/admin/"+encodeURIComponent(sessionId)+"/delivery"+(campaign?"?campaign="+encodeURIComponent(campaign):"");
   const [attempt,setAttempt]=useState(0);
-  const [proof,setProof]=useState<Delivery|{status:"empty"|"error"}>();
+  const [proof,setProof]=useState<Delivery|{status:"blocked";issues:string[]}|{status:"empty"|"error"}>();
   useEffect(()=>{
     const ctl=new AbortController();
     setProof(undefined);
@@ -135,6 +137,7 @@ export default function AdminDeliveryReview({sessionId}:{sessionId:string}){
     <p>Reviewing · {campaign||"Main edition"}</p>
     {!proof?<p>Checking for a saved version…</p>:"version" in proof?
       <DecisionForm key={proof.version} endpoint={endpoint} proof={proof}/>:
+      proof.status==="blocked"?<ul role="alert" className={s.error}>{proof.issues.map((issue,i)=><li key={i}>{issue}</li>)}</ul>:
       <p>{proof.status==="empty"?"No saved delivery to inspect.":"Couldn’t open this delivery."}</p>}
     <button type="button" className={s.open} disabled={!proof} onClick={()=>setAttempt(n=>n+1)}>Reload delivery</button>
   </section>;

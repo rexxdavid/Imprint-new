@@ -10,7 +10,7 @@ import {coreForRun} from "./project";
 import {checkFrames,checkedShoot,photoBinding,RejectedPhoto,sourceOf,type Photography} from "./photography";
 import {verifyPhoto} from "./photo-plate";
 import {digestOf} from "../identity-engine/digest";
-import {selectedRange} from "../product-range";
+import {editorialStep,photoEvidence} from "./editorial-job";
 import type {Project, RunData} from "./project";
 
 export type JobIO=Omit<DirectorIO,"save">&{
@@ -31,11 +31,7 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
   // persisted bytes on retries, never an image from an unselected draft.
   const mark=project.mark?(data.mark??await artwork(project.mark)):undefined;
   const director=createStudioDirector(config,io);
-  const range=selectedRange(project.shared);
-  const shared=project.shared;
-  const facts=shared?.provenance?.flatMap((f,i)=>shared.naming?.selection.includes(i)&&
-    (f.field!=="price"||shared.naming.search?.price!==null)?[(f.field==="reach"?"Future reach":f.field)+" · "+f.value]:[])??[];
-  const brief={lock,logo,name,story,core,identity,planning:project.planning,photoEvidence:range?{range,facts}:undefined,
+  const brief={lock,logo,name,story,core,identity,planning:project.planning,photoEvidence:photoEvidence(project),
     ...(data.coreLead||data.developedCore?{approvedContext:project.core}:{}),
     ...(!state&&!data.coreLead&&project.coreOptions?.length?{availableElements:project.coreOptions}:{}),
     ...(data.developedCore?{developedCore:data.developedCore}:{}),publicTopic,references:mark?[mark]:[]};
@@ -70,7 +66,7 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
       // Before the photography pass, the case editor and renderer could be
       // interrupted between jobs. Reuse complete local sets, and only plan
       // missing work again when generation is enabled and authorized.
-      const legacy=prior&&!prior.binding&&!prior.shoot&&!data.photography;
+      const legacy=prior&&!prior.binding&&!prior.shoot&&!prior.editorial&&!data.photography;
       const restored=legacy?prior.mediaOrder.map((index,i)=>data.media?.[i]??state.plan!.media[index]?.existing):undefined;
       if(!prior||restored?.some(ref=>!ref)){
         if(prior&&!config.enabled)throw Error("incomplete_photo_receipt");
@@ -85,14 +81,17 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
         return bytes;
       };
       const refs=restored?.filter((ref):ref is Asset=>!!ref)??data.media??[],media:{image:Uint8Array;purpose:string}[]=[];
-      if(edition.binding){
+      if(edition.editorial){
+        const progress=await editorialStep(project,data,brief,verified,director);
+        if(progress)return progress;
+      }else if(edition.binding){
         if(photoBinding(brief,state,edition)!==edition.binding)throw Error("stale_photography");
         const receipt=JSON.parse(Buffer.from(await verified(edition.research)).toString("utf8"));
         if(receipt.binding!==edition.binding)throw Error("stale_photo_receipt");
         const shoot=checkedShoot(edition.shoot,edition.mediaOrder,state.plan.media,brief.photoEvidence);
-        if(shoot&&(!range||digestOf(shoot)!==digestOf(edition.shoot)))throw Error("unapproved_shoot");
+        if(shoot&&(!brief.photoEvidence||digestOf(shoot)!==digestOf(edition.shoot)))throw Error("unapproved_shoot");
       }
-      if(edition.mediaOrder.length&&edition.binding){
+      if(!edition.editorial&&edition.mediaOrder.length&&edition.binding){
         const photos=data.photography;
         if(!photos)throw Error("missing_photo_receipt");
         checkFrames(state,edition,photos,refs);
@@ -125,13 +124,15 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
           const frame={index,method,output:ref.digest,source:source?.digest,attempts:entry.existing?0:repair?2:1};
           return {...data,media:[...refs,ref],photography:{binding:photos.binding,frames:[...photos.frames,frame]}};
         }
-      }else if(data.photography||edition.shoot){
+      }else if(!edition.editorial&&(data.photography||edition.shoot)){
         throw Error("incomplete_photo_receipt");
       }
       if(refs.length!==edition.mediaOrder.length)throw Error("incomplete_photo_set");
-      for(const [position,i] of edition.mediaOrder.entries()){
-        const entry=state.plan.media[i];
-        const image=await verified(refs[position]);
+      const selection=data.photography?.selection;
+      if(selection&&!edition.editorial)throw Error("invalid_photo_selection");
+      for(const [position,i] of (selection??edition.mediaOrder).entries()){
+        const entry=edition.editorial?.shots[i]??state.plan.media[i];
+        const image=await verified(refs[selection?i:position]);
         const source=sourceOf(state,edition,i);
         if(source&&data.photography?.frames[position].method==="protected")await verifyPhoto(await verified(source),image);
         media.push({image,purpose:entry.purpose});
@@ -147,7 +148,8 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
       }
       if(mark)await verified(mark);
       const out=await buildStudioExport({name,story:storyText,core,namingCulture:project.namingCulture,logo:await verified(logo),svg,mark:project.mark,productionCount:project.productionCount,colours,fonts,
-        board:{title:board.title,story:board.story,image:await verified(board.asset)},applications,media});
+        board:{title:board.title,story:board.story,image:await verified(board.asset)},applications,media,
+        ...(edition.editorial&&!selection?{casePhotos:true as const}:{})});
       const pages:Asset[]=[];
       const save=async(kind:"guide"|"kit"|"pdf"|"page",bytes:Uint8Array)=>{
         const digest=createHash("sha256").update(bytes).digest("hex");

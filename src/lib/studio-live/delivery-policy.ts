@@ -6,7 +6,8 @@ import type {RunData,Project} from "./project";
 import {briefPointer} from "../shared-brief-store";
 
 export type InspectionAsset={id:string;path:string;kind:"image"|"pdf"|"kit";role:"cover"|"reveal"|"scene"|"reference";
-  photo?:{application:string;lead:string;original:boolean}};
+  photo?:{application:string;lead:string;original:boolean;
+    editorial?:{slot:"cover"|"detail"|"application";shown:readonly string[]}}};
 export type Scene={id:string;shown:string[];lead:string|null};
 export type DeliveryReview={
   version:string;reviewer:string;promised:string[];scenes:Scene[];checkedAssets:string[];
@@ -60,7 +61,16 @@ export function reviewIssues(proof:Inspection,raw:unknown):string[]{
     if(image.photo){
       const source=images.find(a=>a.path===image.photo!.application);
       const original=source&&scenes.find(s=>s?.id===source.id);
-      if(scene.lead!==image.photo.lead||original?.lead!==scene.lead||!Array.isArray(original?.shown)||
+      const shot=image.photo.editorial;
+      if(shot){
+        // A close-up can isolate one approved item. A full application must
+        // preserve its entire range. Compare each image and page independently.
+        if(scene.lead!==image.photo.lead||scene.shown.length!==shot.shown.length||
+           !Array.isArray(original?.shown)||original.shown.some(name=>!heroes.includes(name))||
+           scene.shown.some(name=>!shot.shown.includes(name)||!original.shown.includes(name))||
+           shot.slot==="application"&&(original.lead!==scene.lead||original.shown.length!==scene.shown.length))
+          errors.add("Check "+image.path+" against "+image.photo.application+". Confirm the planned products and lead.");
+      }else if(scene.lead!==image.photo.lead||original?.lead!==scene.lead||!Array.isArray(original?.shown)||
         original.shown.length!==scene.shown.length||original.shown.some(name=>!scene.shown.includes(name)))
         errors.add("Check "+image.path+" against "+image.photo.application+". The products and the lead must match.");
     }
@@ -74,6 +84,10 @@ export function reviewIssues(proof:Inspection,raw:unknown):string[]{
 }
 
 const normal=(s:string)=>s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu," ").trim();
+export function mentionsOffer(text:string,name:string){
+  const singular=(s:string)=>normal(s).replace(/([a-z]{3,})s\b/g,"$1");
+  return (" "+singular(text)+" ").includes(" "+singular(name)+" ");
+}
 // In "11¢ 2 left" the cent sign closes the first amount.
 const amounts=(s:string)=>s.match(/[\d.,]*\d¢|\p{Sc}\s*[\d.,]*\d/gu)?.map(v=>v.replace(/\s+/g,""))??[];
 export function copyConflicts(text:string,proof:Pick<Inspection,"range"|"facts">){
@@ -97,8 +111,7 @@ export function copyConflicts(text:string,proof:Pick<Inspection,"range"|"facts">
   }
   if(amounts(text).some(a=>!amounts(source).includes(a)))return "unsupported price";
   for(const {name} of proof.range.proposals){
-    const singular=(s:string)=>normal(s).replace(/([a-z]{3,})s\b/g,"$1");
-    if(!(" "+singular(text)+" ").includes(" "+singular(name)+" "))continue;
+    if(!mentionsOffer(text,name))continue;
     if(!/\b(?:proposal|proposed|concept|exploration)\b/i.test(text)||
        /\b(?:now in stores|currently available|now available|available (?:now|in|from)|shop now|buy now|on sale|contains|clinically proven|in stock)\b/i.test(text)||amounts(text).length)
       return "an extension must be labelled as a proposal without unsupported claims";

@@ -9,7 +9,7 @@ import {identitySystemEnabled} from "../identity-engine/flag";
 import {createIdentityStore} from "../identity-engine/store";
 import {advanceStudio as recordStudioStep,studioBrief,type BriefPointer} from "../shared-brief-store";
 import {approvedProject,projectScreen,visibleAsset,type Project,type Run,type RunData} from "./project";
-import {editionDigest,validCampaignId} from "./campaign";
+import {campaignProject,editionDigest,validCampaignId} from "./campaign";
 import {processing,readChoice,type Choice} from "./contract";
 import {advanceStudio,type Asset} from "./studio-flow";
 import {deliveryVersion} from "./delivery-policy";
@@ -42,13 +42,15 @@ function config():DirectorConfig|null {
      !(approvedClientRuntime()||approvedQaRuntime())||!env.IMPRINT_STUDIO_OPENAI_KEY||
      !env.IMPRINT_STUDIO_TEXT_MODEL||!env.IMPRINT_STUDIO_IMAGE_MODEL)return null;
   return {enabled:true,apiKey:env.IMPRINT_STUDIO_OPENAI_KEY,textModel:env.IMPRINT_STUDIO_TEXT_MODEL,
-    imageModel:env.IMPRINT_STUDIO_IMAGE_MODEL,quality:"high"};
+    imageModel:env.IMPRINT_STUDIO_IMAGE_MODEL,quality:"high",
+    photography:env.IMPRINT_STUDIO_PHOTOGRAPHY==="protected"?"protected":"editorial"};
 }
 class Denied extends Error{constructor(readonly status:number){super("unavailable");}}
 // An approved edition can be assembled again solely from its recorded inputs.
 // A missing plan, unapproved revision, or missing media must never reopen generation.
 export function localAssembly(data:RunData){
   const {state,edition,media}=data;
+  if(edition?.editorial&&(!data.photography?.inspection||data.photography.corrections?.length&&!data.photography.selection||media?.length!==5))return false;
   if(!state?.approvalRevision||!state.plan||state.applications?.length!==3||state.changes.length||
      !data.logo||!edition||state.approvalRevision!==edition.approvalRevision||
      state.boards.find(b=>b.id===state.selectedBoardId)?.asset.digest!==edition.boardDigest)return false;
@@ -98,9 +100,7 @@ async function resolve(tokenHash:string,reading=false,campaign?:string,setupRevi
   if(campaign){
     // Scope every blob, receipt, reservation and revision to this edition.
     // The approved SVG stays unchanged. Campaign copy never reaches public search.
-    project={...project,lock:{...project.lock,identityDigest:edition},identity:JSON.stringify({
-      ...JSON.parse(project.identity),campaign:{title:run.campaign_title,brief:run.campaign_brief}
-    })};
+    project=campaignProject(project,edition,run);
   }
   // Screen JSON and every asset route resolve the same stored edition first.
   if(unsafeStudioEdition(project,run.payload))throw new Denied(409);
@@ -225,6 +225,7 @@ async function perform(initial:Context,tokenHash:string,cfg:DirectorConfig){
 }
 export function apply(ctx:Context,event:Choice):RunData{
   const {run,project}=ctx,data=run.payload;
+  if(data.state?.stage==="failed"&&data.state.failure?.reason==="photo_review_required")throw new Denied(409);
   if(data.state?.stage==="failed"&&data.state.failure?.resume==="verifying"&&data.state.pdf)throw new Denied(409);
   if(!run.repairOnly&&project.shared&&!selectedRange(project.shared))throw new Denied(409);
   if(run.pendingReceipt||run.repairOnly&&event.type!=="retry")throw new Denied(409);

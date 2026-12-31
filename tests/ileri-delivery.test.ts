@@ -38,6 +38,50 @@ test("A protected photograph cannot silently drop a product, switch the hero or 
   decision.scenes[2].lead=heroes[1];
   mismatch();
 });
+function editorial(slot:"cover"|"detail"|"application"){
+  const {proof,decision}=approval();
+  const lead=heroes[slot==="application"?0:1],shown=slot==="application"?[...heroes]:[lead];
+  decision.scenes[2].shown=[...heroes];
+  for(const i of [0,4]){
+    proof.assets[i].photo={application:proof.assets[2].path,lead,original:false,editorial:{slot,shown}};
+    decision.scenes[i]={id:proof.assets[i].id,lead,shown:[...shown].reverse()};
+  }
+  return {proof,decision};
+}
+test("Cover and detail may isolate a confirmed product, but the visual and page must match the exact shot",()=>{
+  for(const slot of ["cover","detail"] as const){
+    const {proof,decision}=editorial(slot);
+    const fails=()=>assert.ok(reviewIssues(proof,decision).some(issue=>issue.includes("planned products")));
+    assert.deepEqual(reviewIssues(proof,decision),[]);
+    for(const i of [0,4]){
+      decision.scenes[i].shown.push(heroes[0]);
+      fails();
+      decision.scenes[i].shown=[heroes[1],"Hand balm"];
+      fails();
+      decision.scenes[i].shown=[heroes[1]];
+    }
+    decision.scenes[2].shown=[heroes[0]];
+    fails();
+  }
+});
+test("Reconstructed application photos preserve every confirmed product and the original lead",()=>{
+  const {proof,decision}=editorial("application");
+  const fails=()=>assert.ok(reviewIssues(proof,decision).some(issue=>issue.includes("planned products")));
+  assert.deepEqual(reviewIssues(proof,decision),[]);
+  for(const i of [0,2,4]){
+    decision.scenes[i].lead=heroes[1];
+    fails();
+    decision.scenes[i].lead=heroes[0];
+    decision.scenes[i].shown=[heroes[0]];
+    fails();
+    decision.scenes[i].shown=[...heroes,"Hand balm"];
+    fails();
+    decision.scenes[i].shown=[...heroes];
+  }
+  // A reviewer cannot extend the plan by selecting the same additional product everywhere.
+  for(const i of [0,2,4])decision.scenes[i].shown.push("Foot balm");
+  fails();
+});
 test("No opening takeover, missing hero, unrecorded service, unsupported extension, or incomplete kit",()=>{
   const {proof,decision}=approval();
   const fails=(d:Partial<DeliveryReview>)=>assert.ok(reviewIssues(proof,{...decision,...d}).length);

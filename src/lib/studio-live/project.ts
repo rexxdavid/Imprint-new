@@ -134,6 +134,7 @@ export function projectScreen(p:Project,r:Run):Screen {
     applications:state?.applications?.map(a=>({id:a.id,title:a.title,copy:a.purpose,image:a.asset.digest}))??[]};
   if(state?.stage==="failed"&&state.failure?.resume==="verifying"&&state.pdf)
     screen.deliveryReview=state.failure.reason==="delivery_hold"?"blocked":"pending";
+  if(state?.stage==="failed"&&state.failure?.reason==="photo_review_required")screen.deliveryReview="blocked";
   if(r.campaign_id)screen.campaign=r.campaign_id;
   if(r.campaigns?.length)screen.campaigns=r.campaigns;
   if(r.repairOnly)screen.repairOnly=true;
@@ -157,7 +158,9 @@ export function projectScreen(p:Project,r:Run):Screen {
   if(screen.stage==="revealed" && state && files){
     const pdf=revealedPdf(state,lock);
     // Expose only illustrations already used in this verified delivery.
-    const approvedImages=new Set([...screen.applications.map(a=>a.image),...(r.payload.media??[]).map(m=>m.digest)]);
+    const choice=r.payload.photography?.selection;
+    const allowed=(r.payload.media??[]).filter((_,i)=>!choice||choice.includes(i));
+    const approvedImages=new Set([...screen.applications.map(a=>a.image),...allowed.map(m=>m.digest)]);
     const spreads=files.spreads?.length===files.pages.length &&
       files.spreads.every(page=>!("image" in page)||!page.image||approvedImages.has(page.image))
         ?files.spreads:undefined;

@@ -6,6 +6,10 @@ import {randomUUID,createHash} from "node:crypto";
 import sharp from "sharp";
 import {restoreDispatch} from "../src/lib/studio-live/allowance";
 import {handleStudio} from "../src/lib/studio-live/service";
+import {campaignProject,editionDigest} from "../src/lib/studio-live/campaign";
+import {editorialVersion,validateEditorial} from "../src/lib/studio-live/editorial";
+import {photoEvidence} from "../src/lib/studio-live/editorial-job";
+import {photoBinding} from "../src/lib/studio-live/photography";
 import {handleIdentityApi} from "../src/lib/identity-engine/identity-api";
 import {loginAdmin,signAdminSession} from "../src/lib/auth";
 import {sha256} from "../src/lib/http";
@@ -420,7 +424,7 @@ test("Studio · signed delivery review releases one exact local kit, with no ret
   const version=lock.identityDigest,pair=[sessionId,version];
   await sql(`insert into imprint_studio_runs(session_id,identity_digest,public_topic,remaining_calls,expires_at,revision)
     values($1,$2,$3,0,now()+interval '1 hour',12)`,[...pair,publicTopic]);
-  const io:JobIO={
+  const storage=(pair:string[]):JobIO=>({
     async save(kind,bytes){
       const digest=hash(bytes);
       await sql("insert into imprint_studio_blobs(session_id,identity_digest,digest,kind,body) values($1,$2,$3,$4,$5) on conflict do nothing",
@@ -432,7 +436,8 @@ test("Studio · signed delivery review releases one exact local kit, with no ret
       return row.body;
     },
     async reserve(){throw Error("no generation");}
-  };
+  });
+  const io=storage(pair);
   const swatch=(background:string)=>sharp({create:{width:288,height:192,channels:3,background}}).png().toBuffer();
   const board=await io.save("board",await swatch("#202a40"));
   const source={lock,boardId:"chosen",boardDigest:board.digest};
@@ -463,9 +468,19 @@ test("Studio · signed delivery review releases one exact local kit, with no ret
       headers:{authorization:"Bearer "+token,"sec-fetch-site":"same-origin","content-type":"application/json","content-length":String(body.length)},
       body:retry?body:undefined}),()=>{scheduled++;});
   };
-  for(const [reason,status] of [["delivery_hold","blocked"],["delivery_review","pending"]]){
+  for(const [reason,status] of [["photo_review_required","blocked"],["delivery_hold","blocked"],["delivery_review","pending"]]){
+    const photoHold=reason==="photo_review_required";
     await sql("update imprint_studio_runs set payload=$3 where session_id=$1 and identity_digest=$2",
-      [...pair,JSON.stringify({...review,state:{...review.state,failure:{reason,resume:"verifying"}}})]);
+      [...pair,JSON.stringify({...review,files:photoHold?undefined:review.files,state:{...review.state,
+        pdf:photoHold?undefined:review.state?.pdf,failure:{reason,resume:photoHold?"building":"verifying"}}})]);
+    if(photoHold){
+      const response=await route("delivery");
+      assert.equal(response.status,409);
+      const hold=await response.json();
+      assert.equal(hold.status,"blocked");
+      assert.deepEqual(hold.assets,[]);
+      assert.match(hold.issues[0],/photography review/);
+    }
     const client=await (await studio()).json();
     assert.equal(client.deliveryReview,status);
     assert.equal(client.delivery,undefined);
@@ -508,6 +523,54 @@ test("Studio · signed delivery review releases one exact local kit, with no ret
   assert.equal(client.revision,13);
   assert.equal((await readSharedBrief(sql,sessionId))?.studio?.revision,13);
   assert.equal(client.remainingCalls,0);
+  await t.test("a signed campaign review verifies the same private brief used to build the photographs",async()=>{
+    const campaign="autumn",digest=editionDigest(version,campaign);
+    const copy={campaign_title:"Autumn books",campaign_brief:"Show the autumn binding in use."};
+    const p=campaignProject(project,digest,copy),{lock}=p;
+    const ids=[sessionId,digest],store=storage(ids);
+    await sql(`insert into imprint_studio_runs(session_id,identity_digest,public_topic,expires_at,revision,
+      parent_digest,campaign_id,campaign_title,campaign_brief) values($1,$2,$3,now()+interval '1 hour',12,$4,$5,$6,$7)`,
+      [...ids,publicTopic,version,campaign,copy.campaign_title,copy.campaign_brief]);
+    await sql(`insert into imprint_studio_blobs select session_id,$2,digest,kind,body from imprint_studio_blobs
+      where session_id=$1 and identity_digest=$3 and kind in ('board','application','logo')`,[...ids,version]);
+    const s={lock,revision:6,stage:"building" as const,changes:[],selectedBoardId:"chosen",approvalRevision:5,
+      applications:applications.map(a=>({...a,lock})),plan:{...source,lock,research:board,media:[]},
+      boards:built.state!.boards.map(b=>({...b,lock}))};
+    const evidence=photoEvidence(p)!,applicationOrder=[2,0,1],mediaOrder=[0,1,2,3,4],logo=built.logo!;
+    const editorial=validateEditorial({lighting:"Side light",setting:"Reading desk",palette:"Warm",lens:"85 mm",
+      benchmarks:[{source:0,lesson:"Show the binding",avoid:"Glare"},{source:1,lesson:"Show use",avoid:"Clutter"}],
+      shots:[2,1,...applicationOrder].map((application,i)=>({role:i===0?"cover":i===1?"detail":"application",
+        application,lead:hero,shown:[hero],purpose:"The binding",composition:"Binding view "+i,lettering:[],benchmark:i%2}))},
+      s,applicationOrder,evidence,2);
+    const result={editorial,applicationOrder,mediaOrder,story};
+    const binding=photoBinding({...p,publicTopic,logo,photoEvidence:evidence},s,result);
+    const receipt=(value:unknown)=>store.save("research",Buffer.from(JSON.stringify(value)));
+    const research=await receipt({version:editorialVersion,scope:"case",binding,approvalRevision:s.approvalRevision,
+      lock,result,research:{sources:["Book design","Binderies"]}});
+    const media=await Promise.all(mediaOrder.map(async i=>store.save("application",await swatch("#00440"+i))));
+    const frames=media.map(({digest:output},index)=>({index,output,method:"reconstructed" as const,attempts:1,
+      source:applications[editorial.shots[index].application].asset.digest}));
+    const inspection=await receipt({binding,outputs:frames.map(f=>f.output),report:{frames:mediaOrder.map(index=>({
+      index,lead:hero,shown:[hero],identity:true,packaging:true,lettering:true,colour:true,camera:true,realism:true,
+      composition:true,claims:true,correction:""}))}});
+    const assembled=await produce(p,{state:s,logo,media,reviewedStory:story,photography:{binding,frames,inspection},
+      edition:{...result,binding,research,approvalRevision:s.approvalRevision,boardDigest:board.digest}},publicTopic,cfg,store);
+    const pending=await produce(p,assembled,publicTopic,cfg,store);
+    assert.equal(pending.state?.failure?.reason,"delivery_review",JSON.stringify(pending.deliveryIssues));
+    await sql("update imprint_studio_runs set payload=$3 where session_id=$1 and identity_digest=$2",[...ids,JSON.stringify(pending)]);
+    const review=(body?:object)=>route("delivery",body,true,"?campaign="+campaign);
+    const proof=await (await review()).json() as Inspection&{status:string};
+    assert.equal(proof.status,"pending",JSON.stringify(proof.issues));
+    assert.ok(!JSON.stringify(proof).includes(copy.campaign_brief));
+    const approval={...signOff,version:proof.version,promised:proof.paths,checkedAssets:proof.assets.map(a=>a.id),
+      scenes:proof.assets.filter(a=>a.kind==="image").map(({id})=>({id,lead:hero,shown:[hero]}))};
+    const changeBrief=(text:string)=>sql("update imprint_studio_runs set campaign_brief=$3 where session_id=$1 and identity_digest=$2",[...ids,text]);
+    await changeBrief("A different collection.");
+    assert.equal((await review()).status,409);
+    assert.equal((await review(approval)).status,409);
+    await changeBrief(copy.campaign_brief);
+    assert.deepEqual(await (await review(approval)).json(),{status:"approved"});
+  });
   assert.deepEqual([scheduled,sends],[0,0]);
   assert.equal((await sql("select 1 from imprint_studio_dispatch")).length,0);
   assert.equal((await sql("select 1 from imprint_studio_adjustments")).length,0);

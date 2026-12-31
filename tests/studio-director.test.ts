@@ -10,6 +10,7 @@ import type {SharedBrief} from "../src/lib/shared-brief-store";
 import {produce,type JobIO} from "../src/lib/studio-live/jobs";
 import {projectScreen,visibleAsset,type RunData} from "../src/lib/studio-live/project";
 import {checkedShoot} from "../src/lib/studio-live/photography";
+import {requestRetouch} from "../src/lib/studio-live/editorial-job";
 
 const config: DirectorConfig={enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test-model",
   imageModel:"gpt-image-2.6-flare",quality:"high"};
@@ -79,6 +80,152 @@ async function productShoot(){
   const step=(d:RunData)=>produce(project,JSON.parse(JSON.stringify(d)),b.publicTopic,config,io);
   return {step,data,applications,io,files,shoot,reserved,calls,project};
 }
+
+async function editorialFixture(){
+  const f=await productShoot();
+  f.data.logo=await f.io.save("logo",await sharp(Buffer.from(f.project.svg))
+    .resize(1400,900,{fit:"contain",background:"#ffffff00"}).png().toBuffer());
+  const editorial={lighting:"Warm directional light",setting:"A breakfast counter",palette:"Brown and ivory",lens:"85 mm",
+    benchmarks:[{source:0,lesson:"Use a physical gesture",avoid:"Unrelated props"},
+      {source:1,lesson:"Move from wide to macro",avoid:"Repetition"}],
+    shots:[2,1,2,0,1].map((application,i)=>({role:i===0?"cover":i===1?"detail":"application",
+      application,lead:"Coffee",shown:["Coffee"],purpose:"Our coffee "+i,composition:"Roasted beans, shot "+i,
+      lettering:["Coffee"],benchmark:i%2}))};
+  const decision={story:narrative,applicationOrder:[2,0,1],editorial};
+  const assessment=()=>({frames:editorial.shots.map((_,index)=>({index,lead:"Coffee",shown:["Coffee"],identity:true,
+    packaging:true,lettering:true,colour:true,camera:true,realism:true,composition:true,claims:true,correction:""}))});
+  let grade=assessment(),images=0;
+  f.io.fetch=async(url,init)=>{
+    const body=JSON.parse(String(init?.body));
+    f.calls.push({url:String(url),body});
+    if(body.tools)return Response.json(research());
+    if(body.images)return Response.json({data:[{b64_json:(await image(67+images++)).toString("base64")}]});
+    const reply=body.text.format.name==="studio_editorial"?decision:grade;
+    return Response.json({status:"completed",output:[
+      {type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify(reply)}]}]});
+  };
+  const step=(d:RunData)=>produce(f.project,JSON.parse(JSON.stringify(d)),f.project.publicTopic,
+    {...config,photography:"editorial"},f.io);
+  return {...f,editorial,decision,grade,reset:()=>{grade=assessment();},step};
+}
+test("The case editor links the shoot to real source slots, preserves the offer and binds original application order",async()=>{
+  const {step,data,editorial,reserved}=await editorialFixture();
+  const frame=editorial.shots[2];
+  frame.application=0;
+  await assert.rejects(step(data),/wrong_photo_source/);
+  frame.application=2;
+  frame.shown.push("Cold brew");
+  await assert.rejects(step(data),/unapproved_photo_offer/);
+  frame.shown.pop();
+  frame.lettering.push("Now available in Jos");
+  await assert.rejects(step(data),/conflicting_photo_brief/);
+  frame.lettering.pop();
+  editorial.benchmarks[0].lesson="Now available in Jos";
+  await assert.rejects(step(data),/conflicting_photo_brief/);
+  editorial.benchmarks[0].lesson="Use a physical gesture";
+  editorial.benchmarks[1].source=0;
+  await assert.rejects(step(data),/missing_editorial_benchmarks/);
+  assert.ok(reserved.every(s=>s==="case:search"||s==="case:edit"));
+});
+test("Approved proposal artwork stays original even if the editor suggests a reconstruction",async()=>{
+  const {data,applications,reserved,step}=await editorialFixture();
+  applications[2].purpose="Coffee with a proposed Cold Brew concept.";
+  const choice=await step(data);
+  assert.equal(choice.edition?.editorial,undefined);
+  assert.deepEqual(choice.edition?.mediaOrder,[]);
+  assert.deepEqual(choice.edition?.applicationOrder,[2,0,1]);
+  assert.deepEqual(reserved,["case:search","case:edit"]);
+});
+test("Five directed photographs and a bound visual decision precede the real case PDF and kit",async()=>{
+  const {step,data,project,io,files,reserved,grade,reset,calls}=await editorialFixture();
+  let d=await step(data);
+  assert.ok(d.edition?.editorial);
+  const stale=structuredClone(d);
+  stale.edition!.editorial!.lighting="Different";
+  await assert.rejects(step(stale),/stale_photography/);
+  for(let i=0;i<5;i++){
+    d=await step(d);
+    assert.equal(d.media!.length,i+1);
+    assert.equal(d.files,undefined);
+    const body=calls.at(-1)!.body;
+    assert.equal((body.images as unknown[]).length,i?4:3);
+    const source=d.edition!.editorial!.shots[i].application;
+    assert.match(String(body.prompt),new RegExp("approved application "+source+" — primary artwork"));
+    assert.ok(!String(body.prompt).includes("approved application "+((source+1)%3)+" — primary artwork"));
+    assert.ok(String(body.prompt).includes(i%2?"Move from wide to macro":"Use a physical gesture"));
+    assert.ok(!String(body.prompt).includes("Only the founder"));
+  }
+  const old=d.media!.map(a=>a.digest);
+  grade.frames[3].lettering=false;
+  grade.frames[3].correction="Restore the approved accents";
+  d=await step(d);
+  assert.deepEqual(d.photography!.corrections?.map(f=>f.index),[3]);
+  d=await step(d);
+  assert.match(String(calls.at(-1)!.body.prompt),/approved accents/);
+  assert.deepEqual(d.media!.map((a,i)=>a.digest===old[i]),[true,true,true,false,true]);
+  // A second review can clear enough frames for the original application
+  // layout. All exclusions are derived from the immutable response.
+  grade.frames[0].packaging=false;
+  const chosen=await step(d);
+  assert.deepEqual(chosen.photography?.selection,[4,1,2]);
+  const staleChoice=structuredClone(chosen);
+  staleChoice.photography!.selection![0]=0;
+  await assert.rejects(step(staleChoice),/unsafe_photo_selection/);
+  const beforeAssembly=reserved.length;
+  const originalPlates=await step(chosen);
+  assert.equal(reserved.length,beforeAssembly);
+  const selectedProof=await inspectDelivery(project,originalPlates,io.read,async()=>"");
+  assert.equal(selectedProof.proof.assets.filter(a=>a.photo?.editorial).length,6);
+  assert.ok(!selectedProof.proof.issues.some(x=>x.includes("differs from")||x.includes("inconsistent")));
+  const excluded=[0,3].map(i=>chosen.media![i]);
+  for(const ref of excluded){
+    assert(!originalPlates.files!.spreads!.some(s=>"image" in s&&s.image===ref.digest));
+    assert.equal(Buffer.from(await io.read(originalPlates.files!.kit)).includes(Buffer.from(await io.read(ref))),false);
+  }
+  // With only two clean views there is no usable editorial selection.
+  grade.frames[1].colour=false;
+  const pdfCount=()=>[...files.keys()].filter(k=>k.startsWith("pdf-")).length;
+  const priorPdfs=pdfCount();
+  const held=await step(d);
+  assert.equal(held.state?.failure?.reason,"photo_review_required");
+  assert.equal(held.files,undefined);
+  assert.notEqual(held.photography?.inspection?.digest,d.photography?.inspection?.digest);
+  assert.equal(projectScreen(project,{payload:held,revision:1,expired:false,stopped:false,
+    worker_id:null,proof_digest:null,public_topic:project.publicTopic}).deliveryReview,"blocked");
+  assert.equal(pdfCount(),priorPdfs);
+  await assert.rejects(requestRetouch(project,d,io.read),/retouch_unavailable/);
+  const retouch=await requestRetouch(project,held,io.read);
+  assert.equal(retouch.photography!.retouch?.digest,held.photography!.inspection?.digest);
+  const newExposure=await step(await step(await step(retouch)));
+  assert.equal(newExposure.photography?.frames[3].attempts,3);
+  assert.equal(reserved.at(-1),"case:photo:3:retouch");
+  assert.equal(newExposure.files,undefined);
+  const stop=await step(newExposure);
+  assert.equal(stop.state?.failure?.reason,"photo_review_required");
+  assert.equal(stop.files,undefined);
+  await assert.rejects(requestRetouch(project,stop,io.read),/retouch_unavailable/);
+  reset();
+  const inspected=await step(newExposure);
+  assert.equal(reserved.at(-1),"case:retouch-review");
+  assert.ok(inspected.photography?.retouch);
+  assert.equal(inspected.files,undefined);
+  assert.equal((await step(inspected)).state?.stage,"verifying");
+  d=await step(d);
+  assert.equal(d.files,undefined);
+  assert.ok(d.photography?.inspection);
+  const tampered=structuredClone(d);
+  tampered.media![0]=tampered.media![1];
+  await assert.rejects(step(tampered),/stale_photo_frame/);
+  const reviewed=reserved.length;
+  const done=await step(d);
+  assert.equal(reserved.length,reviewed);
+  assert.equal(done.state?.stage,"verifying");
+  const {proof}=await inspectDelivery(project,done,io.read,async()=>"");
+  assert.equal(proof.assets.filter(a=>a.photo?.editorial).length,10);
+  assert.ok(!proof.issues.some(x=>x.includes("differs from")||x.includes("inconsistent")));
+  assert.equal((await step(done)).state?.stage,"failed");
+  assert.ok(!done.deliveryApproval);
+});
 
 test("Photography rejects invented leads and conflicts with the approved offer before requesting images",async()=>{
   const {data,step,shoot,reserved}=await productShoot();
