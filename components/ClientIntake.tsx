@@ -83,7 +83,7 @@ export default function ClientIntake({items,change,next,resume,notice}:Props){
       <div className="trail"><span className="current" aria-current="step">Your brand</span><i/><span>Meet Ava</span><i/><span>Directions</span></div>
       <button className="brandHelp" onClick={resume??(()=>setSheet("help"))}>{resume?"Resume interview":"Help"}</button>
     </div>
-    <main id="pane" ref={pane} tabIndex={-1}>
+    <main id="pane" ref={pane} tabIndex={-1} aria-label="Your brand">
       <div key={String(review)} className="enter">
         <section className={"spread "+(review?"review":"home")}>
           <div className="storycol">

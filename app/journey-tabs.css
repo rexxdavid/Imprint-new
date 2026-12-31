@@ -47,6 +47,9 @@
 @media(max-width:375px){
   :root body [data-journey-tabs]>button:is([aria-pressed],[aria-selected],[data-testid^="identity-nav-"]){font-size:13px;padding-inline:4px}
 }
+@media(max-width:350px){
+  :root body [data-journey-tabs="sections"]>button[aria-pressed]{padding-inline:2px;letter-spacing:-.025em}
+}
 @media(forced-colors:active){
   :root body [data-journey-tabs]>button:is([aria-current="step"],[aria-pressed=true],[aria-selected=true]){outline:3px solid Highlight;outline-offset:-4px}
 }

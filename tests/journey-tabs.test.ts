@@ -6,9 +6,16 @@ const visible=(labels:string[])=>journeyTabs(labels).map(t=>t.compact);
 
 test("Mobile uses initials for design titles and keeps the overview and view controls in full",()=>{
   assert.deepEqual(visible(["All three","The daily pair","Counter card","Linen wrap"]),["All three","TDP","CC","LW"]);
-  assert.deepEqual(visible(["Case study","Your story","Guide","Files"]),["CS","YS","Guide","Files"]);
   assert.deepEqual(visible(["In use","Layout sketches"]),["In use","Layout sketches"]);
   assert.deepEqual(visible(["Logo","In use","64 px"]),["Logo","In use","64 px"]);
+});
+
+test("Brand reveal keeps the full section names on mobile and desktop",()=>{
+  const sections=["Case study","Your story","Guide","Files"];
+  const tabs=journeyTabs(sections);
+  assert.deepEqual(tabs.map(tab=>tab.compact),sections);
+  assert.deepEqual(tabs.map(tab=>tab.label),sections);
+  assert.deepEqual(tabs.map(tab=>tab.props["aria-label"]),sections);
 });
 
 test("Initials preserve accents, every word and measurements, excluding standalone punctuation",()=>{
@@ -20,7 +27,7 @@ test("Initials preserve accents, every word and measurements, excluding standalo
 });
 
 test("Conflicting initials stay distinct and an existing one-word label keeps its spelling",()=>{
-  assert.deepEqual(visible(["Counter card","Care card","CC","Case study"]),["CC 1","CC 2","CC","CS"]);
+  assert.deepEqual(visible(["Counter card","Care card","CC","Counter sign"]),["CC 1","CC 2","CC","CS"]);
   assert.deepEqual(visible(["Daily Pair","Discovery Pack"]),["DP 1","DP 2"]);
 });
 

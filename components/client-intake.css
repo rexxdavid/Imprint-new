@@ -172,9 +172,9 @@ to{opacity:1;transform:translateY(0)}
 #imt .asset .rowcopy small{font-size:14px}
 }
 @media(max-width:760px){ #imt{--pad:clamp(18px,5.6vw,32px)}
-#imt #top{height:64px;grid-template-columns:1fr auto}
+#imt #top{height:64px;grid-template-columns:minmax(0,1fr) auto;gap:6px}
 #imt .trail{display:none}
-#imt .brand{font-size:28px;gap:7px}
+#imt .brand{font-size:clamp(20px,6vw,26px);gap:6px}
 #imt .brand b{font-size:15px;width:31px;height:31px}
 #imt .enter{padding:28px var(--pad) 20px;justify-content:flex-start}
 #imt .spread{width:min(100%,520px);display:flex;flex-direction:column;align-items:stretch;gap:17px}
@@ -248,6 +248,7 @@ to{opacity:1;transform:translateY(0)}
 #imt .sheet .genericmark {font:700 .105em/1 "Instrument Sans",sans-serif;margin-top:.15em}
 #imt .brand {width:max-content}
 #imt .brandHelp {justify-self:end;font-size:15px;color:var(--sub)}
+@media(max-width:480px){#imt .brandHelp{max-width:100%;font-size:14px;line-height:1.2;white-space:normal;text-align:right}}
 #imt .brandHelp:hover {text-decoration:underline;text-underline-offset:4px}
 #imt .safe {max-width:480px}
 #imt .dropwrap + .field {margin-top:14px}

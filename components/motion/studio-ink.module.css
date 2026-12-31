@@ -141,6 +141,7 @@
 .trail [data-past] {color:var(--ink)}
 .trail i {width:20px;height:1px;background:#cbcdc1}
 .header .back {grid-column:3;justify-self:end;min-width:66px;font-weight:595;gap:6px}
+.header a.back svg {display:none}
 .current {display:none}
 @media(min-width:761px) and (max-height:760px) {
   .header{height:calc(60px + env(safe-area-inset-top,0px))}
@@ -162,16 +163,19 @@
   .brand {font-size:28px;gap:7px}
   .brand b {font-size:15px;width:31px;height:31px}
   .trail {display:none}
-  .current {display:block;font-size:14px;font-weight:600}
+  .current {position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px;white-space:nowrap;display:block}
+  .header a.back {min-width:44px;justify-content:center}
+  .header a.back span {display:none}
+  .header a.back svg {display:block;width:20px}
 }
-@media(max-width:480px) {
-  .header{grid-template-columns:auto minmax(0,1fr) auto;column-gap:9px}
-  .current{text-align:center;line-height:1.1}
+@media(max-width:410px) {
+  .header:not([data-switchable]){--pad:16px;column-gap:4px}
+  .header:not([data-switchable]) .brand{font-size:25px;gap:5px}
+  .header:not([data-switchable]) .brand b{width:26px;height:26px;font-size:13px}
 }
 @media(max-width:365px), (max-width:760px) and (max-height:730px) {
   .header{--pad:16px;height:calc(55px + env(safe-area-inset-top,0px))}
   .inkStage{min-height:calc(100svh - 55px - env(safe-area-inset-top,0px))}
-  .current{font-size:12px}
   .brand{font-size:23px;gap:5px}
   .brand b{width:25px;height:25px;font-size:13px}
   .header .back{font-size:14px;min-width:0}

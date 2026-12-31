@@ -300,7 +300,12 @@ export function StudioIdentityHeader({
       className={s.back} disabled={disabled}>
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m6-6-6 6 6 6"/></svg>
       Back
-    </button> : <a href="/" className={s.back} aria-disabled={disabled}
-      onClick={event => { if (disabled) event.preventDefault(); }}>Brand discovery ↗</a>}
+    </button> : <a href="/" className={s.back} aria-label="Brand discovery" title="Brand discovery"
+      aria-disabled={disabled} onClick={event => { if (disabled) event.preventDefault(); }}>
+      <span>Brand discovery ↗</span>
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="m3 10 9-7 9 7v10H15v-7H9v7H3Z"/>
+      </svg>
+    </a>}
   </header>;
 }

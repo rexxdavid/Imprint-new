@@ -38,15 +38,91 @@ async function fill(selector:string,value:string,index=0){
   if(input.value!==value)throw Error("Discovery input did not retain "+selector);
 }
 
+// Read the download locally, without sending a file to the browser's Downloads folder.
+async function checkReviewExport(){
+  const menu=await wait(id("naming-nav")+" [data-header-actions]");
+  const trigger=menu.querySelector("summary")!;
+  trigger.click();
+  const button=await wait(id("naming-export"));
+  const create=URL.createObjectURL;
+  const urls=new Map<string,Blob>();
+  let file:Blob|undefined;
+  URL.createObjectURL=object=>{
+    const url=create.call(URL,object);
+    if(object instanceof Blob)urls.set(url,object);
+    return url;
+  };
+  const record=(e:MouseEvent)=>{
+    const link=e.target;
+    if(!(link instanceof HTMLAnchorElement)||!link.download)return;
+    e.preventDefault();
+    if(link.download==="IMPRINT_Naming_Review.txt")file=urls.get(link.href);
+  };
+  document.addEventListener("click",record,true);
+  try{
+    button.focus();
+    button.click();
+    // Assert the synchronous focus handoff before another frame can take focus during Blob I/O.
+    if(menu.hasAttribute("open")||document.activeElement!==trigger)throw Error("Export did not return focus to More options");
+    if(!file||!(await file.text()).includes("Ìlérí · Saved"))throw Error("Missing saved name in Export review");
+  }finally{
+    URL.createObjectURL=create;
+    document.removeEventListener("click",record,true);
+  }
+}
+
+async function checkPrivacyReturn(expected:string){
+  await click(id("naming-nav")+" [data-header-actions] summary");
+  await click(id("naming-nav")+" "+id("ava-privacy"));
+  await wait("#privacy-title");
+  if(query(id("naming-studio"))?.getClientRects().length)throw Error("Naming visible behind Privacy");
+  await press(/^Cancel$/,'[aria-labelledby="privacy-title"]');
+  await wait(id("naming-review"));
+  if(!query(expected)?.getClientRects().length)throw Error("Lost Naming position after cancelling Privacy");
+}
+
 // Operate the same controls a founder uses. Reduced-motion sessions skip
 // transient labels when the production component omits that transition.
 export async function play(capture:(label:string)=>Promise<void>){
   const snapshot=async(label:string)=>{
-    // The DOM-only runner has no layout. Measure the actual button in a browser.
-    const button=query(id("naming-export"));
-    if(button&&document.documentElement.clientWidth&&window.innerWidth<=760){
-      const {width,height}=button.getBoundingClientRect();
-      if(width<44||height<44)throw Error("Export review measures "+width+"×"+height+" in "+label);
+    const bar=query(id("naming-nav"))||query(id("ava-header"));
+    if(bar&&document.documentElement.clientWidth){
+      const menu=bar.querySelector<HTMLDetailsElement>("[data-header-actions]");
+      const trigger=menu?.querySelector("summary");
+      if(!menu||!trigger||menu.open)throw Error("Expected one collapsed actions menu on "+label);
+      const current=bar.querySelector<HTMLElement>('[aria-current="step"]')!;
+      const mobile=window.innerWidth<=760;
+      const centre=(current.parentElement===bar?current:current.parentElement!).getBoundingClientRect();
+      if(mobile?centre.width>0:!centre.width||Math.abs(centre.left+centre.width/2-window.innerWidth/2)>1)
+        throw Error("Unexpected stage placement on "+label);
+      if(["foundation-conversation","name-brief","name-saved"].includes(label)){
+        const target=trigger.getBoundingClientRect();
+        if(target.width<44||target.height<44)throw Error("More options too small");
+        trigger.click();
+        const context=menu.querySelector<HTMLElement>("[data-menu-stage]");
+        if(!context||context.textContent!==current.textContent||!!context.getClientRects().length!==mobile)
+          throw Error("More options lost the current stage on "+label);
+        const opened=trigger.getBoundingClientRect();
+        const dots=trigger.querySelector("svg")!.getBoundingClientRect();
+        if(Math.abs(opened.top-target.top)>1||Math.abs(opened.left-target.left)>1||
+          Math.abs(dots.top+dots.height/2-opened.top-opened.height/2)>1||
+          Math.abs(dots.left+dots.width/2-opened.left-opened.width/2)>1||
+          !["none","normal"].includes(getComputedStyle(trigger,"::after").content))
+          throw Error("More options shifted or gained an accordion marker on "+label);
+        const actions=[id("ava-privacy"),id("ava-exit")];
+        if(label==="name-saved")actions.push(id("naming-export"));
+        for(const selector of actions){
+          const box=menu.querySelector(selector)?.getBoundingClientRect();
+          if(!box||box.width<44||box.height<44||box.left<0||box.right>window.innerWidth+1||box.bottom>window.innerHeight)
+            throw Error("Missing or clipped "+selector+" on "+label);
+        }
+        trigger.dispatchEvent(new KeyboardEvent("keydown",{bubbles:true,key:"Escape"}));
+        if(menu.open||document.activeElement!==trigger)throw Error("More options did not return focus");
+        trigger.click();
+        bar.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}));
+        if(menu.open)throw Error("Outside tap did not dismiss More options");
+        trigger.blur();
+      }
     }
     if(label==="name-brief"||label==="name-done"){
       const bar=await wait(id("naming-nav"));
@@ -95,6 +171,25 @@ export async function play(capture:(label:string)=>Promise<void>){
   await click(id("ava-mode-voice"));
   await wait(id("ava-audio-consent"));
   await shot("foundation-voice-permission");
+  if(document.documentElement.clientWidth){
+    const footer=await wait(id("ava-voice-footer"));
+    const pane=await wait('[role="region"][aria-labelledby="voice-title"]');
+    const buttons=Array.from(footer.querySelectorAll("button"));
+    if(buttons.length!==2||!buttons[0].matches(id("ava-audio-consent"))||buttons[1].textContent!=="Cancel")
+      throw Error("Both voice choices must be in the permission footer");
+    const top=footer.getBoundingClientRect().top;
+    for(const offset of [0,pane.scrollHeight,0]){
+      pane.scrollTop=offset;
+      const box=footer.getBoundingClientRect();
+      if(Math.abs(box.bottom-innerHeight)>1||Math.abs(box.top-top)>1||pane.getBoundingClientRect().bottom>box.top+1)
+        throw Error("Voice permission footer moved or covered the terms");
+      for(const button of buttons){
+        const rect=button.getBoundingClientRect();
+        if(rect.height<44||rect.width<44||rect.left<0||rect.right>innerWidth+1||rect.top<box.top||rect.bottom>box.bottom)
+          throw Error("Voice permission choice clipped or too small");
+      }
+    }
+  }
   // Exercise the voice choice without granting access to the microphone.
   await press(/^Cancel$/);
   await click(id("ava-mode-write"));
@@ -247,6 +342,10 @@ export async function play(capture:(label:string)=>Promise<void>){
   await press(/^Saved \(1\)/,id("naming-review"));
   await shot("name-saved");
   checkNameLayout();
+  if(document.documentElement.clientWidth){
+    await checkPrivacyReturn("[data-shortlist]");
+    await checkReviewExport();
+  }
   const review=await wait(id("naming-review"));
   const allNames=Array.from(review.querySelectorAll("button")).find(b=>b.textContent?.trim()==="All names");
   const more=await wait(id("naming-more")),refine=await wait(id("naming-refine"));
@@ -271,6 +370,7 @@ export async function play(capture:(label:string)=>Promise<void>){
   await wait(id("naming-choose-0"));
   await shot("name-detail");
   checkNameLayout();
+  if(document.documentElement.clientWidth)await checkPrivacyReturn(id("naming-choose-0"));
   await click(id("naming-choose-0"));
   await wait(id("naming-confirm"));
   if(!query("dialog[open]")?.textContent?.includes("A promise of care"))throw Error("Naming lost the selected direction");

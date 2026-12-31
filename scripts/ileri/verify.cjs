@@ -40,7 +40,9 @@ for(const [width,height] of [[1366,800],[390,844]]){
   assert.deepEqual(dimensions("studio-set").tabLabels.map(t=>[t.title,t.short]),[
     ["The daily pair","TDP"],["Counter card","CC"],["Linen wrap","LW"]
   ]);
-  assert.deepEqual(dimensions("studio-case-0").tabLabels.map(t=>t.short),["CS","YS"]);
+  for(const id of ["studio-case-0","studio-story","studio-guide","studio-files"]){
+    assert.deepEqual(dimensions(id).tabLabels,[],id+" should not abbreviate reveal tabs");
+  }
   for(const id of ["studio-set","studio-item-0","studio-item-1","studio-item-2","studio-case-0","studio-story","studio-guide","studio-files"]){
     const {tabGeometry:tabs,bar}=dimensions(id);
     assert.deepEqual(bar,dimensions("studio-set").bar,id+" stage bar");

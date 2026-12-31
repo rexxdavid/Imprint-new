@@ -56,9 +56,13 @@ export async function play(capture:(label:string)=>Promise<void>){
       checkLabels(".seg",["In use","Layout sketches"]);
     }
     if(name.startsWith("case-")||["story","guide","files"].includes(name)){
-      checkLabels("nav",phone?["CS","YS","Guide","Files"]:["Case study","Your story","Guide","Files"]);
+      checkLabels("nav",["Case study","Your story","Guide","Files"]);
     }
     if(["set","item-0","item-1","item-2","case-0","story","guide","files"].includes(name)){
+      const context=get(".studioCanvas>.studioContext");
+      verify(!!get("header .studioLabel")?.getClientRects().length!==phone,"Unexpected stage title in the header");
+      verify(context&&!!context.getClientRects().length===phone&&context.textContent===get("nav")?.getAttribute("aria-label"),
+        "Missing stage context in the content");
       const tabs=Array.from(document.querySelectorAll<HTMLButtonElement>(root+" nav button"));
       verify(tabs.length===4&&tabs.filter(t=>t.getAttribute("aria-pressed")==="true").length===1,"Ambiguous tab state");
       const geometry=tabs.map(t=>{

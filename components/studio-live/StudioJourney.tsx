@@ -577,7 +577,10 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         if(!p||e.touches.length||!e.changedTouches.length)return;
         const dx=e.changedTouches[0].clientX-p.x,dy=e.changedTouches[0].clientY-p.y;
         if(Math.abs(dx)>52&&Math.abs(dy)<35)move(dx<0?1:-1);
-      }}>{content}</main><footer>{foot}</footer>
+      }}>
+        {nav&&<small className="studioContext" aria-hidden="true">{stage}</small>}
+        {content}
+    </main><footer>{foot}</footer>
     <dialog className={dialog==="zoom"||dialog==="sketch"?"big":""} ref={ref} onCancel={()=>setDialog(null)} aria-label="Details">
       <div className="xrow"><button onClick={()=>setDialog(null)}>Close ×</button></div>
       {dialog==="element"?<div className="element">

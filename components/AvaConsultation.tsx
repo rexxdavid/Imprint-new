@@ -21,6 +21,7 @@ import { refinedBrief } from "../src/lib/ava-refinement";
 import { discoveryReach } from "../src/lib/ava-report";
 import { spellingHeader } from "../src/lib/ava-spelling";
 import { ImprintMark } from "./ImprintMark";
+import { HeaderActions } from "./HeaderActions";
 import { AvaAudio, ConversationAudio, AUDIO_LIMIT_SECONDS, type AudioPhase } from "./ava-audio";
 import type { IntakeDraft } from "./client-intake";
 import { answerGuide, unchangedExample } from "./ava-answer-guide";
@@ -690,11 +691,11 @@ function Consent({ session, voice, disabled, save, close }: {
       <p id="voice-terms">{session.streamExercise && <>Your microphone stays on while Ava speaks. You can interrupt her. Your device listens for speech and briefly holds the start of your answer. When it detects speech, it streams your answer, including interruptions, pauses and possible background voices or speaker audio. Use headphones and a quiet room. </>}Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
       <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} {session.streamExercise ? (session.voiceCheck ? "Start once for a greeting and two listening windows. Pause or type to stop the microphone." : "Take your time before answering. Speak in short turns and pause for two seconds when you’re done. Pause, type or leave to stop your microphone.") : "Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers."} Each spoken answer has a {AUDIO_LIMIT_SECONDS}-second limit. For a longer answer, switch to text.</p>
       <small>Turn voice off anytime in Privacy. You can always use text.</small>
-      <div className={styles.choices}>
+      <footer className={styles.voiceFooter} data-testid="ava-voice-footer">
         <button className={styles.primary} data-testid="ava-audio-consent" aria-describedby="voice-terms"
           disabled={disabled || !allowVoice} onClick={() => submit(true)}>{session.streamExercise ? "Enable continuous voice" : "Enable voice"}</button>
         <button disabled={disabled} onClick={close}>Cancel</button>
-      </div>
+      </footer>
     </section>
   );
   return (
@@ -1210,8 +1211,9 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     (lastAudio.outcome === "realtime_no_speech" || lastAudio.outcome.startsWith("realtime_transcription"));
   const voiceProblem = !activeAudio && !offline && lastAudio?.mode === "voice" &&
     (lastAudio.outcome === "audio_interrupted" || lastAudio.outcome === "speech_drift");
-  const closing = !!session?.semantic && !privacy && !offline && !session.busy && !activeAudio && !continuing &&
+  const readyForClosing = !!session?.semantic && !offline && !session.busy && !activeAudio && !continuing &&
     turns > 0 && (completed || (session.voiceCheck && (qaEnded || capped)));
+  const closing = readyForClosing && !privacy;
   const secondsLeft = Math.max(0, Math.ceil((recordUntil - now) / 1000));
   const atCutoff=voiceCutoff && !waiting && !activeAudio && !privacy && !completed && !reviewing &&
     session?.semantic && turns===voiceCutoff.count && session.memory.question===voiceCutoff.question;
@@ -1234,16 +1236,23 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
   const sessionActions=<>
           {session?.semantic && !privacy && (
             <button data-testid="ava-privacy" onClick={() => { stop(); setPanel("privacy"); }}>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>
               Privacy
             </button>
           )}
-          <button data-testid="ava-exit" onClick={() => { stop(false); onExit(); }}>Exit
+          <button data-testid="ava-exit" onClick={() => { stop(false); onExit(); }}>
             <svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
               <path d="M8 3H3v14h5M8 10h10m-4-4 4 4-4 4"/>
             </svg>
+            Exit
           </button>
   </>;
-  const inNaming=!!(closing && session && naming && namingEntry(session.memory)!=="closed");
+  // Cancelling Privacy should return to the same shortlist or story. Drop the
+  // old view on consent changes and reload from the authorised session.
+  const keepNaming=!!(readyForClosing && session && naming && namingEntry(session.memory)!=="closed" &&
+    (!privacy || (panel==="privacy" && operation!=="consent")));
+  const inNaming=keepNaming && !privacy;
+  const stageTitle=panel==="voice"?"Speak with Ava":privacy?"Privacy":closing?"Brand DNA":editing||preparing?"Your brand":"Meet Ava";
   if(logo&&closing&&session)return <main><ClientLogo token={token} back={()=>setLogo(false)}/></main>;
   return (
     <main className={styles.page} data-testid="ava-consultation"
@@ -1252,21 +1261,25 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       data-hands-free={String(handsFree)} data-mode={session?.mode} data-revision={session?.revision}>
       {!inNaming&&<div className={`${styles.bar} ${styles.sessionBar}`} data-testid="ava-header">
         <div className="imprint-brand-lockup"><ImprintMark decorative /><span className="wordmark">imprint.</span></div>
-        {(showTalk||reviewing&&!closing&&!completed) && <div className={styles.interviewTrail} aria-label="Your progress">
+        {(showTalk||reviewing&&!closing&&!completed) ? <div className={styles.interviewTrail} aria-label="Your progress">
           <span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d="m4 13 5 5L20 6"/></svg>Your brand</span>
           <i/><span aria-current="step">Meet Ava</span><i/><span>Directions</span>
-        </div>}
-        <div className={styles.actions}>{sessionActions}</div>
+        </div> : <span className={styles.sessionTitle} aria-current="step">
+          {stageTitle}
+        </span>}
+        <div className={styles.sessionTools}><HeaderActions stage={stageTitle}>{sessionActions}</HeaderActions></div>
       </div>}
-      {inNaming ?
-        <NamingStudio standalone sessionActions={sessionActions} endpoint="/api/sessions/current/ava/naming" token={token} onLogo={()=>setLogo(true)} onClose={()=>setNaming(false)} /> :
-      closing && session ? <ClosingPage token={token} session={session} unsentText={text} interrupted={!!voiceProblem} unheard={!!recognitionFailed}
+      {keepNaming && <NamingStudio key={session?.revision} standalone suspended={!inNaming} sessionActions={sessionActions}
+        endpoint="/api/sessions/current/ava/naming" token={token} onLogo={()=>setLogo(true)} onClose={()=>setNaming(false)} />}
+      {inNaming ? null : closing && session ? <ClosingPage token={token} session={session} unsentText={text} interrupted={!!voiceProblem} unheard={!!recognitionFailed}
         extra={extra} changeExtra={setExtra} savingExtra={operation==="topup"}
         saveExtra={answers=>void sync({action:"topup",answers,confirm:true},session.revision)}
         saveRange={range=>void sync({action:"range",range,confirm:true},session.revision)}
         waiting={waiting} save={values => void sync({action:"spellings", values},session.revision)}
         onOpenLogo={()=>setLogo(true)} onOpenNaming={()=>setNaming(true)} /> :
-      <div className={styles.layout} data-files={editing||preparing?"yes":"no"}>
+      <div className={styles.layout} data-files={editing||preparing?"yes":"no"}
+        {...(panel==="voice" && session?.semantic && !session.audio
+          ? {tabIndex:0,role:"region","aria-labelledby":"voice-title"} : {})}>
         {!reviewing&&<div className={styles.presence} data-state={phase}>
           <div className={styles.orbit}><AvaSphere phase={phase} level={level} /></div>
           <div className={styles.identity}>

@@ -121,17 +121,20 @@ function frameClock(id,expectsMotion) {
         shortVisible:getComputedStyle(short).display!=="none",named:button.getAttribute("aria-label")?.includes(full.textContent)};
     });
     const rail=scope.querySelector("nav[data-journey-tabs=sections]");
+    // A compensated iframe paints at half scale. Compare native CSS layout pixels
+    // at both display densities, independently of the viewer's fit-to-window zoom.
+    const panelScale=Number(getComputedStyle(document.documentElement).getPropertyValue("--panel-scale"))||1;
     const tabGeometry=rail?.children.length?[...rail.children].map(tab=>{
       const {x,y,width,height}=tab.getBoundingClientRect();
       const css=getComputedStyle(tab),label=tab.querySelector("span");
-      return {x,y,width,height,radius:css.borderRadius,font:css.fontSize,weight:css.fontWeight,
+      return {x:x/panelScale,y:y/panelScale,width:width/panelScale,height:height/panelScale,radius:css.borderRadius,font:css.fontSize,weight:css.fontWeight,
         selected:tab.getAttribute("aria-pressed")==="true",bg:css.backgroundColor,
         clipped:!!label&&(label.scrollHeight>label.clientHeight+1||label.scrollWidth>label.clientWidth+1)};
     }):undefined;
     const header=rail?.closest("dialog")?.querySelector("header");
     const bar=header?[header,header.querySelector(".brand b"),header.querySelector(".studioLabel"),header.querySelector("button")].map(el=>{
       const {x,y,width,height}=el.getBoundingClientRect();
-      return [Math.round(x+width/2),Math.round(y+height/2),height,getComputedStyle(el).fontSize];
+      return [Math.round((x+width/2)/panelScale),Math.round((y+height/2)/panelScale),height/panelScale,getComputedStyle(el).fontSize];
     }):undefined;
     send("measure",{ink,typePose,tabGeometry,bar,visibleMark,wide:innerWidth,tall:innerHeight,heading:heading?Math.round(parseFloat(getComputedStyle(heading).fontSize)*10)/10:0,excess:Math.max(0,document.documentElement.scrollWidth-innerWidth,...Array.from(document.querySelectorAll("dialog[open]"),e=>e.scrollWidth-e.clientWidth)),
       tabLabels,font:heading?getComputedStyle(heading).fontFamily.split(",")[0]:"",
@@ -151,7 +154,9 @@ function frameClock(id,expectsMotion) {
     if(e.data.kind==="top"){scrollTo(0,0);document.querySelectorAll('[data-stage],main,#pane').forEach(el=>el.scrollTop=0)}
   });
   addEventListener('error',e=>{if(e.message)send('problem',{message:e.message.slice(0,100)})});
-  document.addEventListener("click",e=>{if(e.target.closest('a,button,input,summary'))e.preventDefault();
+  document.addEventListener("click",e=>{
+    if(e.target.closest('[data-header-actions] summary'))return;
+    if(e.target.closest('a,button,input,summary'))e.preventDefault();
     const hit=e.target.closest('button:enabled');
     if(hit){
       const rail=hit.closest("[data-journey-tabs]");
@@ -166,8 +171,21 @@ function frameClock(id,expectsMotion) {
     if(e.target.closest('#introRoot .introHead button'))send('replay');
     else if(e.target.closest('#introRoot .imSkip'))send('finish')},true);
   document.addEventListener('submit',e=>e.preventDefault(),true);
-  document.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight',' '].includes(e.key)){e.preventDefault();send('key',{key:e.key})}});
+  document.addEventListener('keydown',e=>{if(!e.target.closest('[data-header-actions]')&&['ArrowLeft','ArrowRight',' '].includes(e.key)){e.preventDefault();send('key',{key:e.key})}});
   addEventListener('load',async()=>{
+    // Keep the native disclosure interactive in the snapshot. Session actions
+    // stay local to the running application, as with all other saved controls.
+    const options=document.querySelector("[data-header-actions]");
+    if(options){
+      const dismiss=e=>{if(!options.contains(e.target))options.open=false};
+      document.addEventListener("pointerdown",dismiss);
+      document.addEventListener("focusin",dismiss);
+      document.addEventListener("keydown",e=>{
+        if(e.key==="Escape"&&options.open){
+          options.open=false;options.querySelector("summary").focus();e.preventDefault();
+        }
+      });
+    }
     // A captured Naming page has no React timer to dismiss its save notice.
     for(const notice of document.querySelectorAll('[data-testid="naming-studio"] [role="status"]')){
       if(notice.textContent==="Saved")setTimeout(()=>{notice.textContent=""},2400);
@@ -222,7 +240,12 @@ function frameClock(id,expectsMotion) {
       if(expectsMotion&&!animations.length&&!window.__seekAva&&attempts++<5){
         setTimeout(init,40);return;
       }
-      ready=true;seek(0);measure();send("ready",{tracks:animations.map(describe),paths:svgClocks.flatMap(svg=>[...svg.querySelectorAll("animateMotion")].map(el=>el.outerHTML))});
+      // Scripted motion measures its destination using page coordinates.
+      // Finish that layout pass before fitting these frames in the viewer.
+      ready=true;seek(0);
+      const tracks=animations.map(describe);
+      document.documentElement.removeAttribute("data-native-layout");
+      measure();send("ready",{tracks,paths:svgClocks.flatMap(svg=>[...svg.querySelectorAll("animateMotion")].map(el=>el.outerHTML))});
     };
     requestAnimationFrame(()=>requestAnimationFrame(init));setTimeout(init,1200);
   },{once:true});
@@ -328,7 +351,10 @@ function show(i){
     const el=document.createElement('iframe');
     el.setAttribute("sandbox","allow-scripts");el.setAttribute('referrerpolicy','no-referrer');el.referrerPolicy='no-referrer';
     el.width=w/frameScale;el.height=h/frameScale;el.title=(side==='demo'?'Original · ':'Ìlérí · ')+r.title;
-    const compensate=frameScale===2?"<style>html{min-height:100vh;transform:scale(.5);transform-origin:0 0;--panel-scale:.5}</style>":"";
+    const nativeLayout=["foundation-opening","name-flight","name-wordflight"].includes(r.id);
+    const compensate=frameScale===2?
+      (nativeLayout?'<script>document.documentElement.setAttribute("data-native-layout","")<\/script>':"")+
+      "<style>html{min-height:100vh;transform-origin:0 0}html:not([data-native-layout]){transform:scale(.5);--panel-scale:.5}</style>":"";
     const extra=compensate+(side==="demo"&&shared&&r.shared!=null?parts[r.shared]:"");
     const s=join((phone?r[side+'Mobile']:null)||r[side]);
     el.srcdoc=/<head\b[^>]*>/i.test(s)?s.replace(/<head\b[^>]*>/i,head=>head+add+extra):'<!doctype html><head>'+add+'</head>'+s;

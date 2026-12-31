@@ -427,6 +427,8 @@
 .closing { width: min(100%, 690px); margin-inline: auto; padding: clamp(36px, 8svh, 96px) 0 50px; }
 /* The shortlist footer already includes the bottom safe area. */
 .page[data-stage="naming"]:has([data-shortlist]) { padding-bottom: 0; }
+.sessionTools{justify-self:end}
+.sessionTitle{font-size:15px;line-height:1.2;font-weight:620;text-align:center}
 .page[data-stage="naming"] .sessionBar {
   height: var(--imprint-nav-height);
   padding-block: env(safe-area-inset-top, 0px) 0;
@@ -525,6 +527,44 @@
 .page .permission h1 { font-weight: 540; letter-spacing: -.043em; }
 .page .permission summary { color: var(--ava-muted); font-weight: 500; }
 .page .permission .choices { gap: 10px; }
+/* Only the voice disclosure scrolls. Keep both choices reachable even when
+   the longer continuous-voice terms need more than one screen. */
+.page[data-stage="privacy"]:has(.voiceFooter) {
+  --voice-footer-height: calc(75px + env(safe-area-inset-bottom, 0px));
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  height: 100dvh;
+  padding-bottom: var(--voice-footer-height);
+}
+.page[data-stage="privacy"] .layout:has(.voiceFooter) {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  align-content: safe center;
+}
+.page .layout:has(.voiceFooter) .presence { position: static; }
+.page .layout:has(.voiceFooter):focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.voiceFooter {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: minmax(0, 360px) auto;
+  justify-content: center;
+  gap: 10px;
+  height: var(--voice-footer-height);
+  background: var(--ava-bg);
+  border-top: 1px solid var(--ava-line);
+  padding: 10px max(5vw, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(5vw, env(safe-area-inset-left, 0px));
+}
+.page .voiceFooter button {
+  padding: 4px clamp(10px, 3vw, 24px);
+  min-width: 0;
+  text-wrap: balance;
+}
+@media (max-width: 780px) {
+  .page[data-stage="privacy"] .layout:has(.voiceFooter) .orbit { width: min(100%, 28dvh, 320px); }
+}
 @media (min-width: 781px) {
   .page[data-stage="welcome"] .layout, .page[data-stage="privacy"] .layout {
     max-width: 1190px;
@@ -1041,6 +1081,24 @@
   .page .reviewNotes button {padding-block:7px}
 }
 .reviewNotes button {scroll-margin-block:var(--recap-top) calc(var(--talk-dock) + 10px)}
+
+.page .sessionBar:has(.sessionTools){
+  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px;
+}
+@media(max-width:1040px){
+  .page .sessionBar .interviewTrail{display:flex}
+  .page .sessionBar .interviewTrail>:not([aria-current]){display:none}
+  .page .sessionBar :is(.sessionTitle,.interviewTrail span){font-size:14px}
+}
+@media(max-width:480px){
+  .page .sessionBar:has(.sessionTools) :global(.imprint-brand-lockup .wordmark){font-size:24px}
+  .page .sessionBar:has(.sessionTools) :global(.imprint-mark){height:29px;width:29px;font-size:14px}
+  .page .sessionBar:has(.sessionTools) :global(.imprint-brand-lockup){gap:6px}
+}
+@media(max-width:760px){
+  .page .sessionBar:has(.sessionTools){grid-template-columns:minmax(0,1fr) auto}
+  .page .sessionBar :is(.sessionTitle,.interviewTrail){display:none}
+}
 
 @media (prefers-reduced-motion:no-preference) {
   .page[data-stage="welcome"] .layout {animation:avaArrive .28s var(--ease) both}

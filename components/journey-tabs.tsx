@@ -3,7 +3,7 @@ import React from "react";
 type TabTitle = string | {title:string; detail?:string};
 
 // Keep navigation instructions readable at every width.
-const fullLabels=new Set(["All three","In use","Layout sketches"]);
+const fullLabels=new Set(["All three","In use","Layout sketches","Case study","Your story"]);
 
 function initials(title:string):string {
   if(fullLabels.has(title))return title;

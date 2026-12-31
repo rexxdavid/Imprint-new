@@ -98,12 +98,13 @@
 .sentence{margin:25px 0 12px;padding:20px 23px;background:var(--wash);border-radius:16px}
 .sentence blockquote{font:normal clamp(21px,2.2vw,28px)/1.35 Georgia,serif;letter-spacing:-.023em;margin:7px 0;color:var(--ink)}
 .detail,.notes{border-bottom:1px solid var(--line)}
-.studio summary{font-weight:575;list-style:none;padding:16px 0;display:flex;align-items:center;gap:10px;line-height:1.4}
-.studio summary::-webkit-details-marker{display:none}
-.studio summary:after{content:'+';margin-left:auto;font-size:22px;font-weight:400}
-.studio details[open]>summary:after{content:'−'}
-.studio details[open]{padding-bottom:16px}
-.studio details[open]>:not(summary){animation:rise .24s both}
+/* Keep the accordion markers and spacing out of the header disclosure. */
+.studio :where(details:not([data-header-actions]))>summary{font-weight:575;list-style:none;padding:16px 0;display:flex;align-items:center;gap:10px;line-height:1.4}
+.studio :where(details:not([data-header-actions]))>summary::-webkit-details-marker{display:none}
+.studio :where(details:not([data-header-actions]))>summary:after{content:'+';margin-left:auto;font-size:22px;font-weight:400}
+.studio details[open]:where(:not([data-header-actions]))>summary:after{content:'−'}
+.studio details[open]:where(:not([data-header-actions])){padding-bottom:16px}
+.studio details[open]:where(:not([data-header-actions]))>:not(summary){animation:rise .24s both}
 .notes{font-size:14px}
 .score{font-size:14px;font-weight:550;border-bottom:1px solid var(--line);padding:10px 0}
 .decide{padding-top:20px;display:flex;justify-content:space-between;align-items:flex-end;gap:20px;flex-wrap:wrap}
@@ -885,16 +886,27 @@
 .studio .editSheet .searchPreview strong{font-weight:595}
 .studio[data-client] .reading[hidden]{display:none}
 
-/* One navigation row for the embedded interview and Naming. */
-.studio[data-standalone] .nav[data-session] {gap:clamp(8px,1.4vw,22px)}
-.studio .nav[data-session] button {min-height:44px;min-width:44px;padding-inline:0;justify-content:center}
-@media(max-width:1120px){.nav[data-session] .trail{display:none}}
-@media(max-width:590px){
-  .studio[data-standalone] .nav[data-session]{padding-inline:3vw;gap:5px}
-  .nav[data-session] :global(.imprint-brand-lockup .wordmark){font-size:23px}
-  .nav[data-session] [data-testid="ava-exit"] svg{display:none}
+/* The centre column stays on the viewport axis regardless of the actions. */
+.studio[data-client][data-standalone] .nav{
+  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px;
 }
-@media(max-width:370px){.nav[data-session] :global(.imprint-brand-lockup .wordmark){display:none}}
+.studio[data-client] .nav .trail{display:flex;position:static;transform:none}
+.navTools{display:flex;align-items:center;justify-self:end;gap:12px;margin-inline-start:auto}
+.studio .nav .navTools>.back{order:0;min-width:44px;min-height:44px}
+.studio .nav .navTools [data-header-actions] .export span{display:inline}
+@media(max-width:960px){
+  .nav .trail>:not([aria-current]){display:none}
+  .nav .trail{font-size:14px}
+}
+@media(max-width:760px){
+  .studio[data-client][data-standalone] .nav{padding-inline:0;grid-template-columns:minmax(0,1fr) auto}
+  .studio[data-client] .nav .trail{display:none}
+  .studio[data-client][data-standalone] .nav:not([data-session]){padding-inline:5vw}
+  .studio .nav .navTools{gap:0}
+  .studio[data-client] .nav .back span{display:none}
+  .studio[data-client] .nav .back svg{width:20px;height:20px}
+  .studio[data-client] .nav :global(.imprint-brand-lockup .wordmark){font-size:24px}
+}
 
 @keyframes enterPage {from{opacity:.4;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 @media (prefers-reduced-motion:no-preference) {
