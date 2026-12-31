@@ -11,7 +11,7 @@ import { currentOffers, rangeMatchesOffers } from "../../src/lib/product-range";
 
 export const interview = [
   ["offer", "What do you make?", "We make body oils and shea-baobab balms."],
-  ["audience", "Who are you making them for?", "Women with dry skin who want a simple daily routine."],
+  ["audience", "Who are you making them for?", "Young urban professionals aged 24 to 38 who want lightweight skin care in humid weather."],
   ["difference", "What makes your approach different?", "We wrap amber apothecary glass in raw linen."],
   ["origin", "What started this idea?", "My family’s Yorùbá tradition of caring for skin inspired this business."],
   ["founder", "Where did you grow up?", "I grew up in Lagos."],

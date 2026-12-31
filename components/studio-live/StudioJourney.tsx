@@ -102,7 +102,16 @@ function resting(s:Screen):Panel{
   return s.stage==="revealed"?"case":s.stage==="review"?"set":"board";
 }
 function Tabs({labels,index,choose}:{labels:string[];index:number;choose:(n:number)=>void}){
-  return <>{labels.map((label,i)=><button key={i} aria-pressed={index===i} onClick={()=>choose(i)}>{label}</button>)}</>;
+  return <>{labels.map((label,i)=><button key={i} type="button" title={label}
+    aria-pressed={index===i} onClick={()=>choose(i)}
+    onKeyDown={e=>{
+      const k=e.key;
+      if(e.ctrlKey||e.altKey||e.metaKey||!["ArrowLeft","ArrowRight","Home","End"].includes(k))return;
+      e.preventDefault();e.stopPropagation();
+      const n=labels.length,next=k==="Home"?0:k==="End"?n-1:(i+(k==="ArrowRight"?1:n-1))%n;
+      const buttons=e.currentTarget.parentElement!.querySelectorAll("button");
+      choose(next);buttons[next]?.focus({preventScroll:true});
+    }}><span>{label}</span></button>)}</>;
 }
 
 function brightness(hex:string){
@@ -421,7 +430,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       ["What will people remember?",s.namingCulture?"How might the "+s.namingCulture+" direction come through in the artwork?":"We’re looking at how similar brands make one detail their own."],
       ["Does it work small?","Cover the name. Could someone still recognise "+s.name+" on a smaller surface?"],
     ];
-    content=<StudioResearch brandName={s.name} direction={num(beat)+" of 03"}
+    content=<StudioResearch entrance="core" brandName={s.name} direction={num(beat)+" of 03"}
       title={beats[beat][0]} status={beats[beat][1]}/>;
     foot=<>{replaying?prev("Skip",()=>setReplaying(false)):prev("Identity",back)}{next("Next",advanceBeat)}</>;
   }else if(wait||files&&page==="case"&&(
@@ -477,7 +486,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         selected?setDialog("replace"):select(),!images[board.image]||!!((pending.length||s.exhausted)&&board.id!==s.selected))}</>;
   }else if((page==="set"||page==="item")&&item){
     const all=page==="set";
-    const modes=<div className="seg" role="group" aria-label="Application view">
+    const modes=<div className="seg" data-journey-tabs="preview" role="group" aria-label="Application view">
       <Tabs labels={["In use","Layout sketches"]} index={Number(layout)} choose={n=>setLayout(n===1)}/></div>;
     const reviewChanges=()=>{setFocus(s.applications.indexOf(pending[0]));setPage("item");setDialog("change");};
     const noteBadge=(a:Picture)=>!files&&drafts[a.image]?.trim()&&<small className="pending">{s.notes?.[a.image]===drafts[a.image]?"Change noted":"Unsaved note"}</small>;
@@ -555,8 +564,10 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     }}>
     <header><div className="brand"><b>i.</b>imprint.</div><div className="studioLabel">{stage}</div>
       <div className="studioFlag"><small title={s.name}><bdi>{s.name}</bdi></small>
-        <button onClick={back} disabled={busy}>Back</button></div></header>
-    <nav aria-label={stage}>{nav}</nav><main tabIndex={-1} className="studioCanvas" data-research={motion?undefined:research?"core":wait?"applications":undefined} ref={canvas}
+        <button type="button" onClick={back} disabled={busy}><svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M20 12H4m6-6-6 6 6 6"/></svg>Back</button></div></header>
+    <nav data-journey-tabs="sections" aria-label={stage}>{nav}</nav><main tabIndex={-1} className="studioCanvas" data-research={motion?undefined:research?"core":wait?"applications":undefined} ref={canvas}
       onTouchStart={e=>{swipe.current=e.touches.length===1?{x:e.touches[0].clientX,y:e.touches[0].clientY}:null;}}
       onTouchCancel={()=>{swipe.current=null;}}
       onTouchEnd={e=>{

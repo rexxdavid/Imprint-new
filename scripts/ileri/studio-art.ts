@@ -1,21 +1,12 @@
 // Synthetic test compositions, rendered offline. The wordmark is the same
 // transparent raster as the identity fixture, scaled with a locked aspect ratio.
 import sharp from "sharp";
-import {GlobalFonts,convertSVGTextToPath} from "@napi-rs/canvas";
-GlobalFonts.registerFromPath("public/fonts/News.ttf","Ileri Serif");
-GlobalFonts.registerFromPath("public/fonts/Instrument.ttf","Ileri Sans");
+import {localFace} from "../../src/lib/studio-live/studio-type";
 
-export const paper="#F6EFE3",ink="#49251A",accent="#AA542A";
+export const paper="#F8F7F6",ink="#1D1916";
+const accent=ink;
 const rect=(x:number,y:number,w:number,h:number,fill:string,r=0)=>
   `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}"/>`;
-const caption=(x:number,y:number,text:string,size=22,colour=ink,serif=false)=>
-{
-  const label=`<text x="${x}" y="${y}" font-family="${serif?"Ileri Serif":"Ileri Sans"}" font-size="${size}" fill="${colour}" text-anchor="middle" letter-spacing="${serif?-1:1.8}">${text}</text>`;
-  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960">'+label+'</svg>';
-  const outline=convertSVGTextToPath(Buffer.from(svg)).toString().split(/<svg [^>]*>/)[1]?.split("</svg>")[0];
-  if(!outline?.includes("<path")||outline.includes("<text"))throw Error("Missing local label outlines");
-  return outline;
-};
 const group=(x:number,y:number,k:number,children:string,angle=0)=>
   `<g transform="translate(${x} ${y}) scale(${k}) rotate(${angle})">${children}</g>`;
 const amber="url(#amber)",cap="url(#cap)",weave="url(#linen)";
@@ -36,11 +27,26 @@ function svg(w:number,h:number,body:string){
 const jpg=(scene:string,w=1440,h=960)=>sharp(svg(w,h,scene)).jpeg({quality:91,chromaSubsampling:"4:4:4"}).toBuffer();
 
 export async function draw(logo:Buffer){
+  const [title,copy]=await Promise.all([localFace("Fraunces",true),localFace("Atkinson Hyperlegible")]);
+  if(!title||!copy)throw Error("Missing approved type");
+  function caption(x:number,y:number,text:string,size=22,colour=ink,serif=false){
+    const face=(serif?title:copy)![0],run=face.layout(text);
+    const scale=Math.min(size/face.unitsPerEm, (text==="Shea-baobab balm"?604:700)/run.advanceWidth);
+    let offset=-run.advanceWidth/2;
+    const paths=run.glyphs.map((glyph,i)=>{
+      if(!glyph.id)throw Error("Missing approved character");
+      const pos=run.positions[i];
+      const path='<path transform="translate('+(offset+pos.xOffset)+' '+pos.yOffset+')" d="'+glyph.path.toSVG()+'"/>';
+      offset+=pos.xAdvance;
+      return path;
+    });
+    return '<g fill="'+colour+'" transform="translate('+x+' '+y+') scale('+scale+' '+(-scale)+')">'+paths.join("")+'</g>';
+  }
   const mark=(x:number,y:number,w:number)=>
     `<image x="${x-w/2}" y="${y-w/3}" width="${w}" height="${w*2/3}" preserveAspectRatio="xMidYMid meet" xlink:href="data:image/png;base64,${logo.toString("base64")}"/>`;
   function label(w:number,h:number,line:string){
-    return rect(-w/2,0,w,h,"url(#cloth)")+rect(-w/2,0,w,h,weave)+mark(0,h*.36,Math.min(w*.64,h*.88))+
-      caption(0,h*.84,line,line.length<10?18:15);
+    return rect(-w/2,0,w,h,"url(#cloth)")+rect(-w/2,0,w,h,weave)+mark(0,h*.36,Math.min(w*.94,h*1.55))+
+      caption(0,h*.84,line,line.length<10?30:25);
   }
   const bottle=
     '<path d="M-54 -530V-470C-54 -440 -130 -465 -130 -370V-36Q-130 0 -94 0H94Q130 0 130 -36V-370C130 -465 54 -440 54 -470V-530Z" fill="url(#amber)"/>'+
@@ -67,7 +73,7 @@ export async function draw(logo:Buffer){
       group(929,632,.9,shadow(275)+bottle)+
       caption(426,267,"A little light",103,paper,true)+caption(426,379,"before the day.",103,paper,true)+
       rect(0,680,1440,280,weave)+mark(269,815,313)+caption(801,820,"THE MORNING PAIR")+
-      [ink,accent,"#DAAB63"].map((c,i)=>`<circle cx="${1110+i*102}" cy="820" r="42" fill="${c}"/>`).join(""),
+      [ink,paper].map((c,i)=>`<circle cx="${1130+i*102}" stroke="${ink}" cy="820" r="42" fill="${c}"/>`).join(""),
     rect(0,0,1440,960,ink)+rect(37,37,527,886,paper)+rect(37,37,527,886,weave)+mark(302,225,338)+
       caption(300,582,"At the close",63,ink,true)+caption(300,650,"of the day.",63,ink,true)+caption(300,800,"BODY CARE",19)+
       '<circle cx="979" cy="449" r="337" fill="#A4532D"/>'+group(960,826,1.03,pair)
@@ -84,9 +90,7 @@ export async function draw(logo:Buffer){
     group(8,320,.93,bottle)+group(305,180,.9,balm),-5);
   const media=await Promise.all([
     room+band+group(691,857,1.23,pair),
-    rect(0,0,1440,960,"url(#wall)")+group(806,944,2.4,pair),
-    rect(0,0,1440,960,ink)+rect(603,0,837,960,"url(#sun)")+group(933,820,1.12,pair)+
-      caption(300,404,"A moment",99,paper,true)+caption(300,521,"to yourself.",99,paper,true)
+    rect(0,0,1440,960,"url(#wall)")+group(686,944,2.4,pair),
   ].map(scene=>jpg(scene)));
   return {media,boards:await Promise.all(layouts.map(s=>jpg(s))),opening:await jpg(close,900,900),
     applications:await Promise.all([hero,card(false),wrap].map(s=>jpg(s))),revision:await jpg(card(true))};

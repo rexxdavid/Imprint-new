@@ -177,3 +177,35 @@
   .header .back{font-size:14px;min-width:0}
   .back svg{width:15px}
 }
+
+/* A navigable step uses the same selected pill as a direction preview.
+   Keep the quiet, single heading during non-interactive transitions. */
+.header[data-switchable] .trail{position:relative;gap:5px}
+.header[data-switchable] .trail button{
+  flex:none;min-width:44px;min-height:44px;padding:0 14px;justify-content:center;
+  border-radius:32px;border:1px solid var(--line,#deded4);white-space:nowrap;
+}
+.header[data-switchable] .trail [aria-current]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.header[data-switchable] .trail :enabled:hover{background:#efefe6;opacity:1}
+.header[data-switchable] .trail i{display:none}
+@media(min-width:931px) and (max-width:1130px){
+  .header[data-switchable] .trail button{padding-inline:9px}
+}
+@media(max-width:930px){
+  .header[data-switchable]{
+    grid-template-columns:1fr auto;grid-template-rows:1fr 54px;
+    height:var(--imprint-nav-height,114px);column-gap:8px;
+  }
+  .header[data-switchable] .back{grid-row:1;grid-column:2}
+  .header[data-switchable] .current,.header[data-switchable] .trail svg{display:none}
+  .header[data-switchable] .trail{
+    display:flex;grid-area:2/1/3/-1;gap:4px;padding:4px 8px 6px;
+    justify-content:safe center;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain;
+    margin-inline:calc(-1 * var(--pad));
+  }
+  .header[data-switchable] .trail button{font-size:14px;padding:0 clamp(8px,2.7vw,16px);flex:1 0 auto;max-width:134px}
+  .header[data-switchable] .trail:has(button:nth-of-type(5)) button{font-size:13px;padding:0 7px}
+}
+@media(max-width:365px){
+  .header[data-switchable] .trail button{font-size:13px;padding-inline:7px}
+}

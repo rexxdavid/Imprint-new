@@ -1,42 +1,10 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
-import { ImprintMark } from "../ImprintMark";
+import {StudioIdentityHeader} from "../motion/StudioInk";
 import s from "./client-logo.module.css";
-import nav from "./logo-header.module.css";
 
-type Step="logos"|"mark"|"type"|"colour"|"review";
-type HeaderProps={
-  back?:()=>void;disabled?:boolean;toLogos?:boolean;destination?:"type"|"palette"|"logo-colour"|"production";
-  stage?:Step;markLabel?:string;includeMark?:boolean;onLogos?:()=>void;onMark?:()=>void;
-  onType?:()=>void;onColour?:()=>void;onReview?:()=>void;
-};
-
-export function LogoHeader({back,disabled=false,toLogos=false,destination,stage,
-  onLogos,onMark,onType,onColour,onReview,markLabel="Mark",includeMark=!!onMark}:HeaderProps){
-  const testId=destination==="production"?"review-back":destination==="logo-colour"?"production-back":destination==="palette"?"logo-colour-back":destination==="type"?"palette-back":toLogos?"type-back":undefined;
-  const label=destination==="production"?"Back to logo files":destination==="logo-colour"?"Back to logo colour":destination==="palette"?"Back to palette":destination==="type"?"Back to typography":toLogos?"Back to logos":"Back";
-  const steps:[Step,string,(()=>void)|undefined][]=[
-    ["logos","Logo",onLogos],["mark",markLabel,onMark],["type","Typography",onType],
-    ["colour","Colour",onColour],["review","Review",onReview],
-  ];
-  return <div className={nav.head}>
-    <div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>
-    {stage&&<nav className={nav.steps} aria-label="Identity system">
-      {steps.map(([key,title,visit])=>{
-        if(key==="mark"&&!includeMark&&stage!=="mark")return null;
-        const current=key===stage;
-        return <button type="button" key={key} data-testid={"identity-nav-"+key}
-          aria-current={current?"step":undefined} disabled={disabled||!visit||current} onClick={visit}>{title}</button>;
-      })}
-    </nav>}
-    {back?<button className={nav.exit} type="button" onClick={back} disabled={disabled} data-testid={testId}>
-      <span aria-hidden="true">←</span> {label}
-    </button>:<a className={nav.exit} href="/" aria-disabled={disabled} onClick={e=>{if(disabled)e.preventDefault()}}>
-      Brand discovery <span aria-hidden="true">↗</span>
-    </a>}
-  </div>;
-}
+export const LogoHeader=StudioIdentityHeader;
 
 const states=["Sketch","Construction","Mark"] as const;
 const stem="M132 230 C154 187 195 159 232 159 C269 159 277 179 265 214 L228 311 C218 337 226 353 244 353 C260 353 280 339 297 318 L308 327 C279 375 237 407 192 407 C153 407 136 384 150 345 L193 235 C200 216 197 207 187 207 C174 207 157 221 143 239 Z";
@@ -73,7 +41,7 @@ function Construction(){
         {[[224,65],[224,117],[318,65],[318,117],[244,44],[298,44],[325,407],[377,407],[325,321],[377,321],[154,187],[195,159],[269,159]].map(([x,y])=><circle key={x+"-"+y} cx={x} cy={y} r="2.5"/>)}
       </g>}
     </svg>
-    <div className={s.tabs} role="group" aria-label="How the IMPRINT example takes shape">
+    <div data-journey-tabs="preview" className={s.tabs} role="group" aria-label="How the IMPRINT example takes shape">
       {states.map((title,i)=><button key={title} type="button" aria-pressed={i===step} onClick={()=>setStep(i)}>{title}</button>)}
     </div>
   </div>;

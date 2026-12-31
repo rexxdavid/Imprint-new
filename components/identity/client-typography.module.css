@@ -12,3 +12,10 @@
 .roleSamples{display:grid;gap:4px}
 .roleSamples div{display:grid;grid-template-columns:1fr 2fr;gap:8px}
 .roleSamples dd{margin:0;font-synthesis:none}
+@media(max-width:760px){
+  .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;order:0}
+  .pair.pair>div{align-items:flex-start;flex-direction:column;gap:4px;justify-content:start}
+  .pair.pair strong{font-size:15px;line-height:1.2}
+  .pair.pair small{font-size:13px}
+  .pair.pair b{font-size:36px;line-height:1.1}
+}

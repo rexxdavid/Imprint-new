@@ -40,7 +40,7 @@ async function raster(shape:VectorShape,ink:string,edge:number,format:"png"|"web
 // The caller puts the selected ink first, followed by any approved alternates
 // and monochromes. Keep one transparent variant per distinct ink. No drawing,
 // data URLs or downloads occur when planning a set.
-export function productionFiles(art:ArtInput[],colours:InkInput[],iconFrom:"logo"|"mark"):ProofFile[]{
+export function productionFiles(art:ArtInput[],colours:InkInput[],iconFrom:"logo"|"mark",rasterize=raster):ProofFile[]{
   if(!art.length||art.length>8||!colours.length||colours.length>16||
     (iconFrom!=="logo"&&iconFrom!=="mark"))throw Error("invalid_proof_set");
   const inks=new Set<string>();
@@ -69,14 +69,14 @@ export function productionFiles(art:ArtInput[],colours:InkInput[],iconFrom:"logo
       );
       for(const size of [512,1024,2048,4096]){
         for(const format of ["png","webp"] as const){
-          files.push({name:stem+"-"+size+"."+format,render:()=>raster(shape,ink,size,format)});
+          files.push({name:stem+"-"+size+"."+format,render:()=>rasterize(shape,ink,size,format)});
         }
       }
     }
   }
   const icon=designs.get(iconFrom);
   if(!icon)throw Error("missing_favicon_source");
-  const iconPng=(size:number)=>raster(icon,selected,size,"png",true);
+  const iconPng=(size:number)=>rasterize(icon,selected,size,"png",true);
   for(const size of [...faviconSizes,180,192,512]){
     files.push({name:"icons/icon-"+size+".png",render:()=>iconPng(size)});
   }

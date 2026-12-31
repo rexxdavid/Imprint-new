@@ -16,5 +16,6 @@ export function deliveryDecision(proof:Inspection,form:FormData):DeliveryReview{
       throw Error("Choose a visible, confirmed offer as the lead.");
     return [{id,shown,lead}];
   });
-  return {version:proof.version,reviewer,promised,scenes,facts:true,clean:true,master:true,typography:true,concepts:true};
+  return {version:proof.version,reviewer,promised,scenes,checkedAssets:proof.assets.map(({id})=>id),
+    facts:true,clean:true,master:true,typography:true,concepts:true};
 }

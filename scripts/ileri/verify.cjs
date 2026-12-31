@@ -3,6 +3,7 @@
 const fs=require("node:fs"),path=require("node:path");
 const assert=require("node:assert/strict"),{createHash}=require("node:crypto");
 const {dest}=require("./build.cjs");
+const {compareMotion}=require("./motion-parity.cjs");
 const {checkMotionAssets}=require("./motion-assets.cjs");
 const read=f=>fs.readFileSync(path.resolve(dest,f),"utf8");
 const json=f=>JSON.parse(read(f));
@@ -12,23 +13,41 @@ const data=JSON.parse(viewer.split('id="data" type="application/json">')[1].spli
 const {rows,sequence}=data;
 const expected=json("../studio/verification.json"),archive=fs.readFileSync(path.resolve(dest,"../studio/verified.zip"));
 assert.equal(hash(archive),expected.zipDigest);
-assert.equal(expected.kitFileCount,26);
+assert.equal(expected.productionCount,51);
+assert.equal(expected.kitFileCount,25+expected.productionCount);
+assert.equal(expected.vector,hash(read("../studio/Logo.svg")));
+assert.equal(expected.approvedLogo,hash(fs.readFileSync(path.resolve(dest,"../studio/Logo.png"))));
 assert.equal(expected.casePages,11);
 assert.equal(archive.readUInt16LE(archive.length-12),expected.kitFileCount);
-assert.equal(rows.length,115);
+assert.equal(rows.length,120);
 assert.equal(rows.filter(r=>!r.extra).length,83);
 assert.equal(rows.filter(r=>!r.extra&&r.kind==="motion").length,27);
-assert.equal(new Set(sequence).size,115);
+assert.equal(new Set(sequence).size,120);
 const audit=json("audit.json");
-assert.equal(audit.length,230);
+assert.equal(audit.length,240);
 const measured=new Map(audit.map(m=>[m.width+"/"+m.id,m]));
-assert.equal(measured.size,230);
+assert.equal(measured.size,240);
 const summary={sha256:hash(viewer),rows:rows.length,paired:0,moving:0,headings:0,matched:0,controls:0};
 function signature(samples,column){
   return new Set(samples.map(pair=>[pair[column].ink,pair[column].stamp].join(":"))).size;
 }
 const perWidth={};
 for(const [width,height] of [[1366,800],[390,844]]){
+  const dimensions=id=>measured.get(width+"/"+id).samples.at(-1)[1];
+  assert.deepEqual(dimensions("studio-bag").bar,dimensions("studio-curtain").bar,"Motion header shifted");
+  const coordinates=tabs=>tabs.map(({selected,bg,clipped,...box})=>box);
+  const layout=coordinates(dimensions("studio-set").tabGeometry);
+  for(const id of ["studio-set","studio-item-0","studio-item-1","studio-item-2","studio-case-0","studio-story","studio-guide","studio-files"]){
+    const {tabGeometry:tabs,bar}=dimensions(id);
+    assert.deepEqual(bar,dimensions("studio-set").bar,id+" stage bar");
+    assert.equal(tabs.length,4);
+    assert.equal(tabs.filter(t=>t.selected).length,1);
+    assert.deepEqual(coordinates(tabs),layout,id+" tabs moved");
+    for(const t of tabs){
+      assert.ok(!t.clipped&&t.height>=44&&t.width>=44&&t.radius==="32px",id+" tab size");
+      assert.equal(t.bg,t.selected?"rgb(32, 36, 29)":"rgba(0, 0, 0, 0)");
+    }
+  }
   const folder="journey-"+width+"/",run=json(folder+"run.json");
   assert.deepEqual(run.map(r=>r.label),sequence);
   const counts={headings:0,matched:0,controls:0,small:0,overflow:0};
@@ -51,11 +70,12 @@ for(const [width,height] of [[1366,800],[390,844]]){
       assert.equal(hash(svg),expected.vector);
       assert.ok(archive.includes(Buffer.from(svg)),"Archived vector differs");
     }
+    if(step.label==="identity-production")assert.ok(body.includes("Planned files <span>"+expected.productionCount+"</span>"));
     if(step.label==="studio-files")assert.ok(body.includes(expected.kitFileCount+" files · ZIP"));
     const m=measured.get(width+"/"+step.label);
     assert.ok(m);
     assert.equal(m.problem,"",step.label);
-    assert.equal(m.samples.length,row.kind==="motion"?5:1,step.label);
+    assert.equal(m.samples.length,row.id==="identity-to-type"?10:row.kind==="motion"?5:1,step.label);
     for(const pair of m.samples){
       assert.equal(pair.length,2);
       for(const side of pair){
@@ -76,6 +96,7 @@ for(const [width,height] of [[1366,800],[390,844]]){
     }
     if(row.kind==="motion"){
       assert.ok([0,1].every(i=>signature(m.samples,i)>1),"No motion in "+step.label);
+      compareMotion(m);
       summary.moving++;
     }
   }
@@ -83,6 +104,7 @@ for(const [width,height] of [[1366,800],[390,844]]){
   assert.equal(counts.overflow,0);
   for(const key of ["headings","matched","controls"])summary[key]+=counts[key];
 }
+assert.equal(summary.matched,summary.headings,"Comparable heading sizes must match the demo");
 const lines=["| # | Scene | Desktop px | Mobile px | Replay ms | Motion samples D · M |",
              "| --- | --- | --- | --- | --- | --- |"];
 for(const [i,r] of rows.entries()){

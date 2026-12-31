@@ -170,8 +170,13 @@ function Round({r,direction,busy,send,locked,readOnly=false,onChoose,onReplay,re
       <h1 ref={heading} tabIndex={-1}>Your shortlist</h1>
       <p>Which name sounds right when you tell a friend?</p>
     </div>:<div className={s.storyHead+(!art?" "+s.wordsOnly:"")}>
-      <div className={s.storyEyebrow}>{words(r.mode,r.language)} · {total} {hero.subject} names</div>
-      <h1 tabIndex={-1}>{hero.title}{art?<br/>:" "}<mark data-print-target={!art?"":undefined}>{hero.emphasis}</mark></h1>
+      {art ? <>
+        <div className={s.storyEyebrow}>{words(r.mode,r.language)} · {total} {hero.subject} names</div>
+        <h1 tabIndex={-1}>{hero.title}<br/><mark>{hero.emphasis}</mark></h1>
+      </> : <div>
+        <div className={s.storyEyebrow}>{words(r.mode,r.language)} · {total} {hero.subject} names</div>
+        <h1 tabIndex={-1}>{hero.title} <mark data-print-target="">{hero.emphasis}</mark></h1>
+      </div>}
       <p>{hero.scenario}</p>
       {art&&<RoundArt round={r} plan={art} className={s.subjectArt}/>}
     </div>}
@@ -250,7 +255,7 @@ function Round({r,direction,busy,send,locked,readOnly=false,onChoose,onReplay,re
       {art&&<RoundArt round={r} plan={art} className={s.picture}/>}
     </section>
     <div className={s.toolrow}>
-      <div className={s.tools}>
+      <div className={s.tools} data-journey-tabs="choices">
         {groups.map((name,i)=><button key={i} className={s.pill} aria-pressed={!onlySaved && group===i} onClick={()=>go(i)}>{name}</button>)}
       </div>
       <div className={s.tools}>
@@ -436,7 +441,9 @@ function RoundArt({round,plan,className}:{round:NamingRound;plan:IllustrationPla
   return <div className={className} data-print-target="" data-research-scene={round.plan.illustration?.source}>
     {isLocalToyTrain(round,round.plan.illustration,plan)
       ?<ToyTrain className={artStyles.heroArt+" "+artStyles.art}/>
-      :<IllustrationCanvas className={artStyles.heroArt+" "+artStyles.art} plan={plan}/>}
+      :<IllustrationCanvas className={artStyles.heroArt+" "+artStyles.art} plan={plan}
+          botanical={plan.subject==="bottle"&&round.plan.illustration?.source==="local"&&
+            plan.layers.some(layer=>layer.role==="detail"&&layer.shapes.length===4)}/>}
   </div>;
 }
 
@@ -1058,7 +1065,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   // Keep a single label above the illustration. Other briefs remain available
   // alongside the follow-up actions without moving the target during a reveal.
   const afterRound=!!(active&&(!intent||!generation)&&!old&&!readOnly&&!browse&&!view?.history?.length);
-  const roundTools=view&&!firstBrief&&!replaying&&<nav className={s.cluster} aria-label="Naming briefs" style={{paddingTop:12}}>
+  const roundTools=view&&!firstBrief&&!replaying&&<nav className={s.cluster} data-journey-tabs="choices" aria-label="Naming briefs" style={{paddingTop:12}}>
               {modes.map(m=>(view.rounds[m]||generation)&&<button className={s.pill} key={m} data-testid={"naming-mode-"+m}
                 disabled={busy} aria-pressed={!old&&mode===m} onClick={()=>select(m)}>
                 {words(m,view.rounds[m]?.language??"")}{view.rounds[m]?" · "+view.rounds[m]?.ideas.length:""}

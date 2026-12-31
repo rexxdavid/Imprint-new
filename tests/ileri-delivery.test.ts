@@ -11,6 +11,7 @@ function approval(){
     version:"one",paths:Array.from({length:51},(_,i)=>"file-"+i),facts:["Amber apothecary glass, raw linen, ₦18,000–₦28,000."],
     fonts:["Fraunces"],range:{heroes,proposals:[concept("Hand balm"),concept("Foot balm")]}};
   const decision:DeliveryReview={version:"one",reviewer:"Reviewer",promised:[...proof.paths],facts:true,clean:true,master:true,
+    checkedAssets:proof.assets.map(a=>a.id),
     typography:true,concepts:true,scenes:proof.assets.map(({id},i)=>({id,lead:heroes[i%2],shown:i<2?[heroes[i]]:[heroes[i%2],"Hand balm"]}))};
   return {proof,decision};
 }
@@ -44,6 +45,17 @@ test("Material, amount and availability conflicts are independent of the count",
   const {proof}=approval();
   for(const text of ["Frosted white glass.","Hand balm is available now.","Hand balm","Proposed hand balm contains shea.","Body oils ₦19,000"])
     assert.ok(copyConflicts(text,proof),text);
+});
+
+test("A cent sign after a number belongs to that price, even when another number follows",()=>{
+  const {proof}=approval();
+  for(const price of ["11¢","11¢ 2:","¢2","$12","₦19,000"])
+    assert.equal(copyConflicts(price,proof),"unsupported price",price);
+  proof.facts.push("price · 11¢");
+  assert.equal(copyConflicts("11¢ 2: remaining",proof),undefined);
+  assert.equal(copyConflicts("11¢ or $12",proof),"unsupported price");
+  assert.equal(copyConflicts("12¢ 2:",proof),"unsupported price");
+  assert.equal(copyConflicts("Proposed hand balm 11¢",proof),"an extension must be labelled as a proposal without unsupported claims");
 });
 
 test("Plural and store wording never turn a concept into a current offer",()=>{

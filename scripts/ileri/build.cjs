@@ -25,7 +25,9 @@ async function build(name) {
   if (!modules.includes(name)) throw Error("Unknown section");
   fs.mkdirSync(dest,{recursive:true});
   const entries = [
-    'import "../../app/demo-fonts.css"; import "../../app/globals.css";',
+    ...["fraunces","atkinson-hyperlegible"].flatMap(name=>[400,700].map(weight=>
+      'import "../../node_modules/@fontsource/'+name+'/latin-'+weight+'.css";')),
+    'import "../../app/demo-fonts.css"; import "../../app/globals.css"; import "../../app/journey-tabs.css";',
     'import {createRoot} from "react-dom/client";',
     'import Section from "./'+name+'";import {play} from "./'+name+'-play";',
     'window.play=play;createRoot(document.getElementById("root")).render(<Section/>);'

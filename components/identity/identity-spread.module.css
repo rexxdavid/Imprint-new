@@ -19,7 +19,6 @@
 .tabs button span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tabs button span:last-child{display:none}
 .frame .tabs button:hover{background:#eeeee5}
-.frame .tabs button[aria-selected=true]{background:var(--ink);color:white;border-color:var(--ink)}
 .frame .tabs button[aria-selected=true] small{color:var(--lemon)}
 .tabs button small{flex:none;white-space:nowrap;overflow-wrap:normal;word-break:keep-all;font-variant-numeric:tabular-nums;font-weight:580;font-size:14px;color:var(--sub)}
 .pane{flex:1;min-height:0;display:flex;overflow:auto;padding:clamp(16px,3.6vh,52px) var(--pad);scrollbar-width:thin;scrollbar-color:#dadad1 transparent}

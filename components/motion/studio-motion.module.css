@@ -169,3 +169,11 @@
   .countIn {display:none}
   .countIn * {animation:none!important}
 }
+
+@keyframes enterPage {from{opacity:.4;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.beat {display:flex;flex-direction:column;align-items:center;max-width:100%}
+@media (prefers-reduced-motion:no-preference) {
+  .processing[data-entrance] {animation:enterPage .28s var(--ease) both}
+  .processing[data-entrance] .beat {animation:enterPage .3s var(--ease) both}
+  .processing[data-entrance="core"] .beat {animation-duration:.38s}
+}

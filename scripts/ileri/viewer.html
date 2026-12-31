@@ -64,20 +64,37 @@ details{margin:17px 0}summary{font-weight:650;cursor:pointer}.about{display:grid
 <div class="row" id="notes"><p id="note"></p><small id="metrics"></small></div>
 <details><summary>About these comparisons</summary><div class="about">
 <p>The original demo uses its own example brands. The other view comes from the Ìlérí browser trial at 1366 × 800 and 390 × 844. Each panel scrolls independently. Step through with the arrows or use All scenes to jump.</p>
-<p>The timeline plays the saved screen’s CSS animations, the opening canvas and the fingerprint flights. It shows a representative interval for open-ended research. Interactions and microphone input are disabled inside the captured screens.</p>
-<p>The trial used local replies and test artwork. Each viewport ran the interview through all three downloads in one browser session. Play journey follows that path, including extra steps without a separate demo screen. The numbered index preserves the original demo order first. On a wide screen, use Enlarge to read both mobile panels at full size. The review decisions and release were simulated. Additional checkpoints include corrections and approval screens outside the demo index.</p>
-<p>The kit in this run contains 26 verified files. The historical 51-file delivery still needs its original manifest and artwork. No paid services are connected.</p>
+<p>The timeline plays the saved screen’s CSS animations, the opening canvas and the fingerprint flights. It shows a representative interval for open-ended research. The Identity and Studio tabs on the right jump between captured screens. Saving changes and microphone input are disabled.</p>
+<p>The trial used local replies, the supplied logo study and newly drawn packaging examples. Approvals are simulated. Each viewport ran the interview through all three downloads in one browser session. Play journey follows that path, including extra steps without a separate demo screen. The numbered index preserves the original demo order first. On a wide screen, use Enlarge to read both mobile panels at full size. The review decisions and release were simulated. Additional checkpoints include corrections and approval screens outside the demo index.</p>
+<p>The trial kit includes 51 logo production files. The supplied SVG and PNG are preserved exactly. The new layouts await human review. No paid services are connected.</p>
 </div></details><details><summary>Font licences</summary><pre id="notices"></pre></details></div></main>
 <script id="data" type="application/json">__DATA__</script>
 <script>
-function frameClock(id) {
+function frameClock(id,expectsMotion) {
   window.__imprintPaired=true;
   const send=(kind,fields={})=>parent.postMessage({id,kind,...fields},"*");
   let animations=[],ready=false,brokenSVG=0;
+  let svgClocks=[];
   function seek(ms){
+    for(const svg of svgClocks)svg.setCurrentTime(ms/1000);
     for(const a of animations){try{a.pause();a.currentTime=ms}catch{}}
     if(window.__seekAva)window.__seekAva(ms);
     if(window.__seekNaming)window.__seekNaming(ms);
+  }
+  function describe(a){
+    const e=a.effect,t=e.target,style=getComputedStyle(t);
+    const frames=e.getKeyframes().map(({computedOffset,offset,...props})=>({at:computedOffset,...props}));
+    const timing=e.getTiming();
+    let destination;
+    if(a.constructor.name==="Animation"&&document.querySelector("[data-print-target]")){
+      const rect=document.querySelector("[data-print-target]").getBoundingClientRect();
+      const base=t.hasAttribute("data-recorded-motion")?t.parentElement.getBoundingClientRect():{left:0,top:0};
+      const factor=Number(getComputedStyle(document.documentElement).getPropertyValue("--panel-scale"))||1;
+      destination={x:(rect.left-base.left+rect.width/2)/factor-142.5,
+        y:(rect.top-base.top+rect.height/2)/factor-132,width:rect.width/factor};
+    }
+    return {destination,target:t.localName+"."+t.getAttribute("class"),name:a.animationName||a.constructor.name,
+      timing:{...timing,iterations:String(timing.iterations)},frames,origin:style.transformOrigin,box:style.transformBox};
   }
   function measure(){
     const scope=[...document.querySelectorAll("dialog[open]")].at(-1)||document;
@@ -96,7 +113,22 @@ function frameClock(id) {
     const visibleMark=logo&&bounds.width>0&&bounds.height>0&&bounds.right>0&&bounds.bottom>0&&
       bounds.left<innerWidth&&bounds.top<innerHeight&&getComputedStyle(logo).visibility==="visible"&&
       Number(getComputedStyle(logo).opacity)>.9?logo.dataset.approvedMark:null;
-    send("measure",{ink,visibleMark,wide:innerWidth,tall:innerHeight,heading:heading?Math.round(parseFloat(getComputedStyle(heading).fontSize)*10)/10:0,excess:Math.max(0,document.documentElement.scrollWidth-innerWidth,...Array.from(document.querySelectorAll("dialog[open]"),e=>e.scrollWidth-e.clientWidth)),
+    const letters=[...document.querySelectorAll("[data-type-part]")];
+    const typePose=letters.length?Object.fromEntries(letters.map(el=>[el.dataset.typePart,+getComputedStyle(el).opacity])):undefined;
+    const rail=scope.querySelector("nav[data-journey-tabs=sections]");
+    const tabGeometry=rail?.children.length?[...rail.children].map(tab=>{
+      const {x,y,width,height}=tab.getBoundingClientRect();
+      const css=getComputedStyle(tab),label=tab.querySelector("span");
+      return {x,y,width,height,radius:css.borderRadius,font:css.fontSize,weight:css.fontWeight,
+        selected:tab.getAttribute("aria-pressed")==="true",bg:css.backgroundColor,
+        clipped:!!label&&(label.scrollHeight>label.clientHeight+1||label.scrollWidth>label.clientWidth+1)};
+    }):undefined;
+    const header=rail?.closest("dialog")?.querySelector("header");
+    const bar=header?[header,header.querySelector(".brand b"),header.querySelector(".studioLabel"),header.querySelector("button")].map(el=>{
+      const {x,y,width,height}=el.getBoundingClientRect();
+      return [Math.round(x+width/2),Math.round(y+height/2),height,getComputedStyle(el).fontSize];
+    }):undefined;
+    send("measure",{ink,typePose,tabGeometry,bar,visibleMark,wide:innerWidth,tall:innerHeight,heading:heading?Math.round(parseFloat(getComputedStyle(heading).fontSize)*10)/10:0,excess:Math.max(0,document.documentElement.scrollWidth-innerWidth,...Array.from(document.querySelectorAll("dialog[open]"),e=>e.scrollWidth-e.clientWidth)),
       font:heading?getComputedStyle(heading).fontFamily.split(",")[0]:"",
       broken:brokenSVG+[...document.images].filter(i=>i.complete&&!i.naturalWidth&&i.hasAttribute("src")).length,
       animations:animations.length,canvas:!!window.__seekAva,scripted:!!window.__seekNaming,
@@ -115,6 +147,17 @@ function frameClock(id) {
   });
   addEventListener('error',e=>{if(e.message)send('problem',{message:e.message.slice(0,100)})});
   document.addEventListener("click",e=>{if(e.target.closest('a,button,input,summary'))e.preventDefault();
+    const hit=e.target.closest('button:enabled');
+    if(hit){
+      const rail=hit.closest("[data-journey-tabs]");
+      if(rail?.closest("dialog.imprintStudio")&&rail.contains(hit)){
+        send("studioTab",{group:rail.dataset.journeyTabs,number:[...rail.querySelectorAll("button")].indexOf(hit)});
+      }
+      const id=hit.dataset.testid||'';
+      if(id.startsWith('identity-nav-'))send('tab',{stage:id.slice(13)});
+      else if(hit.querySelector('strong,small')?.textContent==="Typography")send('tab',{stage:'type'});
+      else if(['Back to review','Keep my type'].some(label=>hit.textContent.trim().startsWith(label)))send('tab',{stage:'review'});
+    }
     if(e.target.closest('#introRoot .introHead button'))send('replay');
     else if(e.target.closest('#introRoot .imSkip'))send('finish')},true);
   document.addEventListener('submit',e=>e.preventDefault(),true);
@@ -149,6 +192,7 @@ function frameClock(id) {
       target.animate(info.frames,info.timing).pause();
     }
     if(document.fonts)await document.fonts.ready;
+    let attempts=0;
     const init=()=>{
       if(ready)return;
       if(getComputedStyle(document.documentElement).getPropertyValue("--panel-scale")){
@@ -160,8 +204,16 @@ function frameClock(id) {
           dialog.style.scale="0.5";
         }
       }
+      svgClocks=[...document.querySelectorAll("svg:has(animateMotion)")];
+      for(const svg of svgClocks)svg.pauseAnimations();
+      // Flush modal styles before enumerating tracks. A background browser
+      // can run the load timeout before its first compositor update.
+      document.body.getBoundingClientRect();
       animations=document.getAnimations?document.getAnimations():[];
-      ready=true;seek(0);measure();send("ready");
+      if(expectsMotion&&!animations.length&&!window.__seekAva&&attempts++<5){
+        setTimeout(init,40);return;
+      }
+      ready=true;seek(0);measure();send("ready",{tracks:animations.map(describe),paths:svgClocks.flatMap(svg=>[...svg.querySelectorAll("animateMotion")].map(el=>el.outerHTML))});
     };
     requestAnimationFrame(()=>requestAnimationFrame(init));setTimeout(init,1200);
   },{once:true});
@@ -171,12 +223,12 @@ const {parts,rows,fonts,originals,sequence,notices}=JSON.parse($("data").textCon
 $("data").remove();
 const join=ids=>ids.map(i=>parts[i]).join(''),ff=join(fonts),style=document.createElement("style");
 style.textContent=ff;document.head.append(style);
-const tour=sequence.map(id=>rows.findIndex(row=>row.id===id));
+const tour=sequence.filter(id=>id!=="studio-core-pick").map(id=>rows.findIndex(row=>row.id===id));
 let touring=false,tourTimer;
 function advanceTour(){
   clearTimeout(tourTimer);
   if(!touring)return;
-  const next=tour[tour.indexOf(index)+1];
+  const next=tour[tour.indexOf(rows[index].id==="studio-core-pick"?index-1:index)+1];
   if(next===undefined){endTour();return}
   tourTimer=setTimeout(()=>show(next),rows[index].kind==="motion"?850:2700);
 }
@@ -262,7 +314,7 @@ function show(i){
   allGroups.forEach((g,j)=>press("group"+j,g===r.group));
   $("time").max=span;seek(0);say("play","Play");view();statusLine("Loading both views…");
   for(const k of ["time","play","replay"])$(k).disabled=true;
-  const add=csp+'<style>'+ff+'</style><script>('+frameClock.toString()+')('+token+')<\/script>';
+  const add=csp+'<style>'+ff+'</style><script>('+frameClock.toString()+')('+token+','+(r.kind==='motion'&&!r.extra)+')<\/script>';
   for(const side of ["demo","app"]){
     const el=document.createElement('iframe');
     el.setAttribute("sandbox","allow-scripts");el.setAttribute('referrerpolicy','no-referrer');el.referrerPolicy='no-referrer';
@@ -282,11 +334,24 @@ addEventListener('message',e=>{
   if(m.kind==="measure"){p.info=m;measure()}
   if(m.kind==="sampled")p.sampled=m.at;
   if(m.kind==="frameResize"&&loaded&&m.w!==size()[0]&&m.h!==size()[1]){show(index);return}
+  if(m.kind==="studioTab"&&p===panes[1]&&Number.isInteger(m.number)){
+    const current=rows[index].id;
+    const options=m.group==="preview"?["set","layout"]:current.startsWith("studio-board-")?
+      ["board-0","board-1","board-2"]:/^studio-(case-|story|guide|files)/.test(current)?
+      ["case-0","story","guide","files"]:["set","item-0","item-1","item-2"];
+    if(options[m.number])show(rows.findIndex(row=>row.id==="studio-"+options[m.number]));
+  }
+  if(m.kind==="tab"&&p===panes[1]&&rows[index].id.startsWith("identity-")){
+    const saved=/^identity-(?:founder|saved-|logo-approved|studio)/.test(rows[index].id);
+    const to=saved?{type:"saved-type",colour:"saved-colour",logos:"saved-logo",review:"founder"}:
+      {type:rows[index].id==="identity-review"?"type-revisit":"types",colour:"palettes",logos:"logos",production:"production",review:"review"};
+    if(Object.hasOwn(to,m.stage))show(rows.findIndex(r=>r.id==="identity-"+to[m.stage]));
+  }
   if(m.kind==="key")key(m.key);
   if(m.kind==="replay")$("replay").click();
   if(m.kind==="finish"){seek(span);stop()}
   if(m.kind!=="ready"||loaded)return;
-  p.ready=true;
+  p.ready=true;p.tracks=m.tracks;p.paths=m.paths;
   if(panes.length===2&&panes.every(p=>p.ready)){
     // Some embedded browsers switch the child layout to device pixels
     // when the panel is shown. Calibrate only on agreement from both frames.

@@ -179,9 +179,26 @@ function subjectLayers(brief:IllustrationBrief, paint:PaintToken[]): PlanLayer[]
   if (object==="cake") return [wash, {role:"subject", shapes:[
     rect(72,112,140,90,"clay",12),rect(78,118,128,78,cream,10), rect(78,108,128,22,"berry",8), ellipse(142,108,64,16,gold),
   ]}];
-  if (object==="bottle") return [wash, {role:"subject", transform:"rotate(10 142 132)", shapes:[
-    rect(118,48,48,28, "ink", 10), rect(108,76,68,128, accent, 16), rect(118,118,48,46, cream),
-  ]}];
+  if (object==="bottle") {
+    const tilt="rotate(10 142 132)";
+    return [wash,
+      {role:"subject",transform:tilt,shapes:[
+        rect(130,17,24,45,"ink",12),rect(116,46,52,27,gold,5),
+        rect(123,71,38,16,accent,5),rect(98,80,88,132,accent,21),
+        rect(98,115,88,65,cream),curve([108,105,110,91,123,90],cream,3)
+      ]},
+      {role:"detail",transform:tilt,shapes:[
+        // Four petals open on the paper label as the bottle settles.
+        poly([142,145,135,134,142,124,149,134],accent),
+        poly([144,147,155,140,165,147,155,154],accent),
+        poly([142,149,149,160,142,170,135,160],accent),
+        poly([140,147,129,154,119,147,129,140],accent)
+      ]},
+      {role:"accent",shapes:[
+        poly([206,76,210,92,225,96,210,100,206,115,202,100,187,96,202,92],gold),
+        curve([54,193,62,208,77,209,88,206],accent,3)
+      ]}];
+  }
   if (object==="garment") return [wash, {role:"subject", transform:"rotate(-10 142 132)", shapes:[
     poly([112,48,58,78,78,128,108,112,104,206,180,206,176,112,206,128,226,78,172,48], accent),
     poly([112,48,142,86,172,48], "ink"),

@@ -1,3 +1,4 @@
+import {productionPaths} from "./production-artwork";
 import {crc32} from "../identity-engine/logo-case-zip";
 import {validCulture} from "../naming-culture";
 import {assertStudioMaster} from "./master";
@@ -44,6 +45,7 @@ type Manifest=Pick<StudioExportInput,"name"|"story"|"core"|"fonts"|"colours"|"na
   applications:{title:string;purpose:string;inUse:string;layoutSketch:string}[];
   visuals:{purpose:string}[];
   layoutNote:string;
+  productionCount?:number;
 };
 export const layoutNote="Each layout sketch is a concept preview for reference. Confirm dimensions with your supplier before printing.";
 const keys=(value:object,expected:string[])=>Object.keys(value).length===expected.length&&expected.every(k=>Object.hasOwn(value,k));
@@ -55,7 +57,8 @@ function parseManifest(bytes:Buffer){
   // extra fields and malformed values before deriving the expected inventory.
   check(JSON.stringify(m,null,2)===source&&!privateStudioCopy(m)&&
     keys(m,["name","story","core","fonts","colours","direction","applications","layoutNote","visuals",
-      ...(m.namingCulture===undefined?[]:["namingCulture"])])&&
+      ...(m.namingCulture===undefined?[]:["namingCulture"]),...(m.productionCount===undefined?[]:["productionCount"])])&&
+    (m.productionCount===undefined||Number.isSafeInteger(m.productionCount)&&m.productionCount>7)&&
     (m.namingCulture===undefined||validCulture(m.namingCulture))&&
     text(m.name,150)&&text(m.story,5000)&&text(m.core,1400)&&m.layoutNote===layoutNote&&
     keys(m.direction,["title","story"])&&text(m.direction.title,100)&&text(m.direction.story,500)&&
@@ -106,8 +109,12 @@ export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,p
   check(count<files.size);
   const pages=Array.from({length:count},(_,i)=>file("Pages/"+number(i+1)+".jpg"));
   const pdf=file("Case study.pdf"),guide=file("Brand guide.pdf");
+  // Derive every path independently of the received file listing.
+  const plan=productionPaths({svg,mark,colours:m.colours,productionCount:m.productionCount});
+  check(plan.length===(m.productionCount??0));
+  for(const name of plan)file(name);
   check(expected.size===files.size);
   const input:StudioExportInput={name:m.name,story:m.story,core:m.core,namingCulture:m.namingCulture,
-    colours:m.colours,fonts:m.fonts,svg,mark,logo,board,applications,media};
+    colours:m.colours,fonts:m.fonts,svg,mark,logo,board,applications,media,productionCount:m.productionCount};
   return {files,input,pages,pdf,guide,guideCount:identityPages+1};
 }

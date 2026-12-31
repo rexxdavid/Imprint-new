@@ -29,7 +29,12 @@ export function privateStudioBrief(value:string) {
 export function deliveryCopyIssue(value:unknown):string|undefined {
   if(typeof value==="string"){
     if(privateStudioText(value))return "private copy";
-    const text=value.normalize("NFKC").replace(/[\p{Cf}\p{Cc}]/gu," ").replace(/\s+/gu," ");
+    const source=value.normalize("NFKC").replace(/\p{Cf}/gu,"");
+    // Check imperatives at a caption or sentence boundary. A founder can
+    // still describe what the pictures show, or tell buyers to show a receipt.
+    if(/(?:^|[.!?\r\n])\s*show\s+(?:the|a|an)\s+(?:[\p{L}\p{N}-]+\s+){0,6}(?:moment|scene|unboxing|packaging|page|website|screen)\s+(?:in\s+(?:a|an)\s+(?:realistic|photorealistic|natural)\b|as\s+(?:a|an)\s+(?:functional|digital|realistic)\b)/iu.test(source))
+      return "production instructions";
+    const text=source.replace(/\p{Cc}/gu," ").replace(/\s+/gu," ");
     if(/\b(?:system prompt|negative prompt|prompt instructions?|api[_ -]?key|bearer\s+[\w.-]+|sk-(?:or|proj)-|(?:generate|render|create) (?:a |an |the )?(?:photorealistic |realistic )?(?:image|mockup|scene|illustration) of|(?:use|edit|match) (?:the |this )?(?:attached|provided|reference|supplied|last) (?:reference )?(?:image|logo|artwork)|no (?:other|additional|extra) text|leave (?:the )?.{0,25}blank for (?:the )?logo)\b/i.test(text))return "production instructions";
     if(/\b(?:(?:phone|smartphone|mobile|device|screen|tablet|laptop|iphone) (?:screen|frame|bezel|prop|mock[ -]?up)|(?:inside|on) (?:an? |the )?(?:smartphone|iphone|mobile device)|mock[ -]?up of (?:an? )?(?:phone|device))\b/i.test(text))return "device frame";
     if(/\b(?:specimen unavailable|font (?:missing|unavailable))\b/i.test(text))return "missing type specimen";

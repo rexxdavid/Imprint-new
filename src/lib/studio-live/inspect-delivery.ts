@@ -29,7 +29,7 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
   const pages=await Promise.all(files.pages.map(verified));
   const pdf=await verified(s.pdf.asset),guide=await verified(files.guide),kit=await verified(files.kit);
   if(!await checkStudioExport(pdf,pages))throw Error("invalid_pdf");
-  const {files:archive,guidePages,fontProof}=await inspectKit(kit,pdf,guide,p.svg,p.mark,pages,p.fonts,p.name);
+  const {files:archive,guidePages,fontProof}=await inspectKit(kit,pdf,guide,p.svg,p.mark,pages,p.fonts,p.name,p.productionCount);
   const manifest=JSON.parse(archive.get("Identity/Identity.json")!.toString());
   // A later worker without OCR cannot clear a previously recorded conflict.
   // A newly assembled file set starts with a fresh issue list.
@@ -86,8 +86,11 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
   examine("Customer copy",manifest);
   examine("Reading view",files.spreads.map(s=>Object.fromEntries(Object.entries(s).filter(([key])=>key!=="image"))));
   for(const [path,bytes] of archive){
-    if(deliveryCopyIssue(path))issues.add("Unsafe archive filename.");
-    if(!/\.(png|jpg)$/i.test(path))continue;
+    // inspectKit has verified every Production/ name and byte against the
+    // approved artwork. A hex ink followed by a size can resemble a phone number.
+    if(!path.startsWith("Production/")&&deliveryCopyIssue(path))issues.add("Unsafe archive filename.");
+    if(path.startsWith("Production/")&&path.endsWith(".pdf"))add(path,bytes,"pdf","reference");
+    if(!/\.(png|jpg|webp)$/i.test(path))continue;
     const role=path==="Pages/01.jpg"?"cover":path.startsWith("Direction/Moodboard.")?"reveal":
       /^(Pages|Visuals|Applications)\//.test(path)&&!path.includes(" Layout sketch")?"scene":"reference";
     add(path,bytes,"image",role);
@@ -101,6 +104,9 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
   // The authenticated reviewer must inspect each distinct surface below.
   const readings=new Map<string,string>();
   for(const a of assets){
+    // The derivative logo files already match a fresh rendering of the
+    // approved paths byte-for-byte. Review their images, OCR the master once.
+    if(a.path.startsWith("Production/"))continue;
     const bytes=inventory.get(a.id)!,key=hash(bytes);
     if(!readings.has(key))readings.set(key,await recognize(bytes));
     check(a.path,readings.get(key)!);
@@ -134,8 +140,12 @@ export async function deliveryPreview(p:Project,data:RunData,read:Read,id:string
   const picture=(bytes:Uint8Array)=>({bytes,mime:bytes[0]===255?"image/jpeg":"image/png"});
   for(const {path,ref} of images)if(digestOf({path,hash:ref.digest})===id)return picture(await raw(ref));
   const kit=readStudioKit(await raw(files.kit),p.svg,p.mark);
-  for(const [path,bytes] of kit.files)if(/\.(png|jpg)$/i.test(path)&&digestOf({path,hash:hash(bytes)})===id)
+  for(const [path,bytes] of kit.files){
+    if(!/\.(png|jpg|webp|pdf)$/i.test(path)||digestOf({path,hash:hash(bytes)})!==id)continue;
+    if(path.endsWith(".pdf"))return {bytes,mime:"application/pdf"};
+    if(path.endsWith(".webp"))return {bytes,mime:"image/webp"};
     return picture(bytes);
+  }
   for(const [i,bytes] of kit.guidePages.entries())if(digestOf({path:"Brand guide / "+n(i),hash:hash(bytes)})===id)
     return picture(bytes);
 }

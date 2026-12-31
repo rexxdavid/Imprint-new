@@ -7,7 +7,7 @@ import {openStudio,advanceStudio,type StudioState,type StudioEvent} from "../../
 import type {ApprovedScreen} from "../../src/lib/studio-live/entry";
 
 type Fixture={
-  study:Pick<ApprovedScreen,"name"|"fonts"|"colours"|"core"|"logo"|"namingCulture"|"identityRevision"|"version"|"proof">;
+  study:{productionCount:number}&Pick<ApprovedScreen,"name"|"fonts"|"colours"|"core"|"logo"|"namingCulture"|"identityRevision"|"version"|"proof">;
   boards:Picture[];pixels:string[];applications:Picture[];revision:Picture;
   delivery:NonNullable<Screen["delivery"]>;
   index:Record<string,{start:number;length:number;mime:string}>;content:string;
@@ -134,12 +134,12 @@ let active:OfflineStudio|undefined;
 // Bind the local archive only to the actual reviewed master in this tab.
 export async function connectStudio(workspace: {
   brand:{approved_name:string};revision:number;logo:{svg:string};approvals:{logo_direction:boolean;identity_system:boolean}
-},submission:{proof:string;display:string;body:string;colours:{role:string;hex:string}[]}){
+},submission:{proof:string;productionCount:number;display:string;body:string;colours:{role:string;hex:string}[]}){
   const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(workspace.logo.svg));
   const master=Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,"0")).join("");
-  if(active||master!==study.version||workspace.brand.approved_name!==study.name||
+  if(active||submission.productionCount!==study.productionCount||master!==study.version||workspace.brand.approved_name!==study.name||
     !workspace.approvals.logo_direction||!workspace.approvals.identity_system||
-    submission.display!==study.fonts[0].family||submission.body!==study.fonts[1].family||
+    submission.display!==study.fonts[0].family||submission.body!==study.fonts.find(f=>f.role==="body")?.family||
     submission.colours.length!==study.colours.length||submission.colours.some((c,i)=>
       c.role!==study.colours[i].role||c.hex!==study.colours[i].hex))throw Error("Studio archive mismatch");
   active=new OfflineStudio();

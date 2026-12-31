@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import {existsSync} from "node:fs";
 import test from "node:test";
+import {createRequire} from "node:module";
 import sharp from "sharp";
-import {inspectProof,revisedDescription,checkArtworkPalette} from "../src/lib/studio-live/proof-inspection";
+import {inspectProof,revisedDescription,checkArtworkPalette,hasProofReader,readProofText} from "../src/lib/studio-live/proof-inspection";
 import {approvedStory} from "../src/lib/studio-live/studio-director";
 import {readChoice} from "../src/lib/studio-live/contract";
 import {advanceStudio,type StudioState} from "../src/lib/studio-live/studio-flow";
@@ -98,11 +98,31 @@ test("a broad extra ink in a restricted two-colour direction cannot reach select
   assert.doesNotThrow(()=>checkArtworkPalette(image,brand));
 });
 
+test("An ambiguous cent suffix requires a clearer isolated reading before replacing it",async()=>{
+  const {recheckCents}=createRequire(import.meta.url)("../scripts/local-proof-ocr.cjs");
+  const text="BODY OIL\n\n11¢ 2:\n\nSHEA-BAOBAB BALM";
+  const line={text:"11¢ 2:\n\n",words:[
+    {text:"11¢",confidence:62,bbox:{x0:573,y0:817,x1:649,y1:890}},{text:"2:",confidence:54}]};
+  const original={text,blocks:[{paragraphs:[{lines:[line]}]}]};
+  const letters=async()=>({text:"ler\n",confidence:75});
+  assert.equal(await recheckCents(original,letters),text.replace("11¢","ler"));
+  for(const second of [{text:"11¢",confidence:99},{text:"11",confidence:97},{text:"oil",confidence:60},
+    {text:"",confidence:99},{text:"$12",confidence:85}])
+    assert.equal(await recheckCents(original,async()=>second),text);
+  assert.equal(await recheckCents(original,async()=>{throw Error("read failed");}),text);
+  for(const price of ["11¢","11¢ 2: remaining","₦19,000","11¢ 2:\n\n11¢"])
+    assert.equal(await recheckCents({...original,text:price},letters),price);
+  line.words[0].confidence=90;
+  assert.equal(await recheckCents(original,letters),text);
+});
+
 test("installed worker OCR reads a mismatched sign and sales text from real proof pixels",
-  {skip:!existsSync("/usr/bin/tesseract")},async()=>{
+  {skip:!hasProofReader()},async()=>{
     const picture=(text:string)=>sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1024"><rect width="100%" height="100%" fill="white"/><text x="100" y="350" font-family="sans-serif" font-size="105" fill="black">'+text+'</text></svg>')).png().toBuffer();
     assert.ok((await inspectProof(brand,sign,await picture("Old Wave"))).reviewConflict);
     assert.ok((await inspectProof(library,reminder,await picture("Buy a train today"))).reviewConflict);
     assert.ok(!(await inspectProof(brand,sign,await picture("Tide Works"))).reviewConflict);
+    assert.match(await readProofText(await picture("Tide Works")),/Tide Works/);
+    assert.match((await inspectProof(brand,mini,await picture("Net weight 80 g"))).reviewConflict??"",/amount/);
   });
 

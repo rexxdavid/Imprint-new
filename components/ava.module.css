@@ -1039,3 +1039,7 @@
   .page .reviewNotes button {padding-block:7px}
 }
 .reviewNotes button {scroll-margin-block:var(--recap-top) calc(var(--talk-dock) + 10px)}
+
+@media (prefers-reduced-motion:no-preference) {
+  .page[data-stage="welcome"] .layout {animation:avaArrive .28s var(--ease) both}
+}

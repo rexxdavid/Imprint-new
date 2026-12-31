@@ -544,3 +544,13 @@ test("Studio rejects drift in the reviewed location, buying evidence, consent-bo
     assert.throws(()=>approvedProject(copy,source.sessionId),/approval_changed/);
   }
 });
+
+test("The planned production quantity survives registration and rejects invalid counts",()=>{
+  const draft=reviewSelection(project,{...body,productionCount:40});
+  const {next}=prepareRegistration(project,freshIdentityState(),{revision:1,draft},decision,env);
+  assert.equal(next.registration?.productionCount,40);
+  for(const productionCount of [0,null,51.5,43,51,29,"51",9000]){
+    assert.throws(()=>reviewSelection(project,{...body,productionCount}),/invalid_submission/);
+  }
+  assert.equal(prepare().registration?.productionCount,undefined);
+});

@@ -8,7 +8,7 @@ import {briefPointer} from "../shared-brief-store";
 export type InspectionAsset={id:string;path:string;kind:"image"|"pdf"|"kit";role:"cover"|"reveal"|"scene"|"reference"};
 export type Scene={id:string;shown:string[];lead:string|null};
 export type DeliveryReview={
-  version:string;reviewer:string;promised:string[];scenes:Scene[];
+  version:string;reviewer:string;promised:string[];scenes:Scene[];checkedAssets:string[];
   facts:true;clean:true;master:true;typography:true;concepts:true;
 };
 export type Inspection={assets:InspectionAsset[];issues:string[];version:string;paths:string[];
@@ -18,7 +18,7 @@ export type Inspection={assets:InspectionAsset[];issues:string[];version:string;
 // but never its approved source, artwork, ordering, captions or byte digests.
 export function deliveryVersion(p:Project,d:RunData){
   const s=d.state;
-  return digestOf({policy:1,planning:p.planning,lock:p.lock,source:p.shared&&briefPointer(p.shared),name:p.name,
+  return digestOf({policy:2,productionCount:p.productionCount,planning:p.planning,lock:p.lock,source:p.shared&&briefPointer(p.shared),name:p.name,
     svg:p.svg,mark:p.mark,fonts:p.fonts,colours:p.colours,core:p.core,story:d.reviewedStory,
     developedCore:d.developedCore,coreLead:d.coreLead,boards:s?.boards,chosen:s?.selectedBoardId,plan:s?.plan,applications:s?.applications,
     approval:s?.approvalRevision,pdf:s?.pdf,files:d.files,media:d.media,edition:d.edition,logo:d.logo,opening:d.openingArt});
@@ -31,7 +31,10 @@ export function reviewIssues(proof:Inspection,raw:unknown):string[]{
   if(![decision.facts,decision.clean,decision.master,decision.typography,decision.concepts].every(x=>x===true)||
      typeof decision.reviewer!=="string"||!decision.reviewer.trim()||decision.reviewer.length>100||
      deliveryCopyIssue(decision.reviewer))errors.add("Complete the reviewer and visual checks.");
-  const {promised,scenes}=decision;
+  const {promised,scenes,checkedAssets}=decision;
+  if(!Array.isArray(checkedAssets)||checkedAssets.length!==proof.assets.length||
+     new Set(checkedAssets).size!==proof.assets.length||!proof.assets.every(({id})=>checkedAssets.includes(id)))
+    errors.add("Inspect each image, PDF and ZIP for this edition.");
   if(!Array.isArray(promised)||!promised.length||promised.length!==proof.paths.length||
      new Set(promised).size!==promised.length||!proof.paths.every(name=>promised.includes(name)))
     errors.add("The archive differs from the promised file list.");
@@ -62,7 +65,8 @@ export function reviewIssues(proof:Inspection,raw:unknown):string[]{
 }
 
 const normal=(s:string)=>s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu," ").trim();
-const amounts=(s:string)=>s.match(/\p{Sc}\s*[\d.,]*\d/gu)?.map(v=>v.replace(/\s+/g,""))??[];
+// In "11¢ 2 left" the cent sign closes the first amount.
+const amounts=(s:string)=>s.match(/[\d.,]*\d¢|\p{Sc}\s*[\d.,]*\d/gu)?.map(v=>v.replace(/\s+/g,""))??[];
 export function copyConflicts(text:string,proof:Pick<Inspection,"range"|"facts">){
   const issue=deliveryCopyIssue(text);
   if(issue)return issue;
@@ -105,6 +109,7 @@ export function finalizeDelivery(project:Project,data:RunData,proof:Inspection,b
   // Retain the verified ZIP order even if the reviewer checked the same list in another order.
   const promised=[...proof.paths];
   const receipt={version:proof.version,actor,reviewer,scenes:scenes.map(({id,shown,lead})=>({id,shown,lead})),promised,
+    checkedAssets:proof.assets.map(({id})=>id),
     facts:true,clean:true,master:true,typography:true,concepts:true,
     checkedAt:new Date().toISOString(),manifestDigest:digestOf(proof.paths)};
   const verifying=s.stage==="revealed"?s:advanceStudio(s,project.lock,s.revision,{type:"retry"});

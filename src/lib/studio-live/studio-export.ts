@@ -1,17 +1,15 @@
 // Server-only. The worker supplies the approved revision and reads its immutable
 // assets. This module never fetches, redraws or composites a logo onto a scene.
 import {createHash} from "node:crypto";
-import {access} from "node:fs/promises";
-import {join} from "node:path";
 import {validCulture} from "../naming-culture";
-import {lookupCatalogueFont} from "../identity-engine/font-catalogue";
+import {editorialType,headingRole,localFace,outlinedText,type EditorialType} from "./studio-type";
 import type {MobileSpread} from "./contract";
 import sharp, { type OverlayOptions } from "sharp";
 import { caseZip } from "../identity-engine/logo-case-zip";
+import {renderProduction,verifyProduction} from "./production-artwork";
 import {readKitArchive,layoutNote} from "./studio-kit";
 import { privateStudioCopy } from "./publication";
 import { assertStudioMaster } from "./master";
-import specimens from "./type-specimens.json";
 
 type Bytes = Uint8Array;
 type Image = { image: Bytes };
@@ -23,6 +21,7 @@ export type StudioExportInput = {
   logo: Bytes;
   svg: string;
   mark?:string;
+  productionCount?:number;
   colours: readonly {name:string; hex:string; role:string}[];
   fonts: readonly {family:string; role:string}[];
   board: Image & {title:string; story:string};
@@ -149,8 +148,11 @@ export function readStudioKit(kit:Bytes,svg:string,mark?:string){
   return {...archive,guidePages:readGuide(archive.guide,archive.guideCount)};
 }
 
-export function safeStudioKit(kit:Bytes,svg:string,mark?:string):boolean{
-  try{return !!readStudioKit(kit,svg,mark);}catch{return false;}
+export function safeStudioKit(kit:Bytes,svg:string,mark?:string,productionCount?:number):boolean{
+  try{
+    const {input}=readStudioKit(kit,svg,mark);
+    return productionCount===undefined||input.productionCount===productionCount;
+  }catch{return false;}
 }
 export function checkStudioKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark?:string):boolean{
   try{
@@ -179,7 +181,7 @@ async function logoGround(logo:Bytes,ink:string,paper:string) {
 
 class Spread {
   layers:OverlayOptions[]=[];
-  constructor(readonly background:string){}
+  constructor(readonly background:string,readonly type:EditorialType){}
   block(colour:string,left:number,top:number,width:number,height:number){
     this.layers.push({input:{create:{width,height,channels:3,background:colour}},left,top});
   }
@@ -188,16 +190,20 @@ class Spread {
     const {data,info}=await raster(bytes).rotate().resize({width,height,fit:"inside"}).png().toBuffer({resolveWithObject:true});
     this.layers.push({input:data,left:left+Math.floor((width-info.width)/2),top:top+Math.floor((height-info.height)/2)});
   }
-  async text(s:string,left:number,top:number,width:number,height:number,size:number,colour=on(this.background),bold=false,center=false){
+  async text(s:string,left:number,top:number,width:number,height:number,size:number,colour=on(this.background),bold=false,center=false,override?:EditorialType["copy"]){
     const label=escape(s);
     check(label && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(label),"studio_export_copy");
-    // Only the editorial captions are typeset here. The approved artwork and
-    // specimens supply the identity. Never label a fallback font as a specimen.
+    const face=override??(bold?this.type.heading:this.type.copy);
+    // A missing or restricted face may produce a legible private review,
+    // but its unavailable specimen still prevents release.
     const markup='<span foreground="'+colour+'">'+label+'</span>';
     for(let pixels=size;pixels>=19;pixels-=Math.max(1,Math.floor(pixels/12))){
-      const {data,info}=await sharp({text:{text:markup,font:(bold?"Sans Bold ":"Sans ")+pixels,
-        width,wrap:"word-char",align:center?"centre":"left",spacing:Math.floor(pixels*.12),rgba:true}})
-        .png().toBuffer({resolveWithObject:true});
+      const result=face?await outlinedText(face,paragraphs(s),colour,width,height,pixels,center):
+        await sharp({text:{text:markup,font:(bold?"Sans Bold ":"Sans ")+pixels,
+          width,wrap:"word-char",align:center?"centre":"left",spacing:Math.floor(pixels*.12),rgba:true}})
+          .png().toBuffer({resolveWithObject:true});
+      if(!result)continue;
+      const {data,info}=result;
       if(info.width<=width&&info.height<=height){
         this.layers.push({input:data,left:center?left+Math.floor((width-info.width)/2):left,
           top:center?top+Math.floor((height-info.height)/2):top});
@@ -213,49 +219,25 @@ class Spread {
   }
 }
 
-// Fixed alpha masks of "Aa Bb Qq Rr 0123" from the demo's OFL families.
-// Other catalogue faces must render from an available licensed local package.
-export async function typeSpecimen(family:string,ink:string){
+// The specimen and the pages use the same local decoding and shaping path.
+async function specimen(face:EditorialType["copy"],ink:string){
   check(/^#[a-f0-9]{6}$/i.test(ink),"invalid_specimen_colour");
-  const requested=family.trim().toLowerCase().replace("extra bold","extrabold");
-  const match=Object.keys(specimens).find(name=>name.toLowerCase()===requested);
-  if(!match){
-    const face=lookupCatalogueFont(family);
-    if(!face||face.commercial||!face.licence.verified||!face.licence.redistribution_allowed||
-      !face.weights.includes(400)||face.family.toLowerCase()!==requested)return;
-    // Only the catalogue supplies the package name, never customer text.
-    const slug=face.family.toLowerCase().replaceAll(" ","-");
-    const render=(name:string,fontfile?:string)=>sharp({text:{fontfile,font:name+" 96",rgba:true,
-      text:'<span foreground="'+ink+'">Aa Bb Qq Rr 0123</span>'}}).png().toBuffer();
-    for(const format of ["woff2","woff"]){
-      const path=join(process.cwd(),"node_modules","@fontsource",slug,"files",slug+"-latin-400-normal."+format);
-      try{
-        await access(path);
-        const sample=await render(face.family,path);
-        // Some libvips builds cannot load webfonts and silently render their
-        // default face. Compare actual glyph output before offering a sample.
-        if(!sample.equals(await render("Unavailable Studio Face")))return sample;
-      }catch{ /* Continue to the next permitted package format. */ }
-    }
-    return;
-  }
-  const mask=Buffer.from(specimens[match as keyof typeof specimens],"base64");
-  const {data,info}=await raster(mask).greyscale().raw().toBuffer({resolveWithObject:true});
-  const {width,height}=info;
-  return sharp({create:{width,height,channels:3,background:ink}})
-    .joinChannel(data,{raw:{width,height,channels:1}}).png().toBuffer();
+  if(face)return (await outlinedText(face,"Aa Bb Qq Rr 0123",ink,2300,180,96))?.data;
+}
+export async function typeSpecimen(family:string,ink:string,role="body"){
+  return specimen(await localFace(family,headingRole(role)),ink);
 }
 
 // Mirror the three LayoutSketch grid arrangements. Use the original review
 // position even when the case editor chooses a different editorial sequence.
 async function sketch(item:StudioExportInput["applications"][number],index:number,
-  logo:Bytes,colours:StudioExportInput["colours"],ground:string){
+  logo:Bytes,colours:StudioExportInput["colours"],ground:string,type:EditorialType){
   const layout=item.layout??index;
   check(Number.isInteger(layout)&&layout>=0&&layout<=2,"invalid_layout");
   const brightness=(hex:string)=>[1,3,5].reduce((n,i,k)=>n+parseInt(hex.slice(i,i+2),16)*[.299,.587,.114][k],0);
   const palette=colours.map(c=>c.hex).sort((a,b)=>brightness(a)-brightness(b));
   const sheet=layout===1?palette[0]:palette.at(-1)!;
-  const page=new Spread("#ebe9e1");
+  const page=new Spread("#ebe9e1",type);
   type Box=[number,number,number,number];
   const grid:{paper:Box;logo:Box;photo:Box;title:Box}[]=[
     {paper:[432,78,936,1044],logo:[495,141,810,174],photo:[495,351,810,422],title:[495,809,810,250]},
@@ -322,22 +304,26 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
     files.push({name:path+(meta.format==="jpeg"?".jpg":".png"),data});
     return files.at(-1)!.name;
   }
+  const production=await renderProduction(input);
+  files.push(...production);
   await include("Identity/Logo",logo);
   await include("Direction/Moodboard",board.image);
   for(const [i,m] of media.entries())await include("Visuals/"+number(i+1),m.image);
   const palette=await studioPalette(logo,colours);
+  const type=await editorialType(fonts);
   const views=[];
   for(const [i,a] of applications.entries()){
     const path="Applications/"+number(i+1);
     const inUse=await include(path,a.image);
-    const layoutSketch=await include(path+" Layout sketch",await sketch(a,i,logo,colours,palette.ground));
+    const layoutSketch=await include(path+" Layout sketch",await sketch(a,i,logo,colours,palette.ground,type));
     views.push({title:a.title,purpose:a.purpose,inUse,layoutSketch});
   }
-  const {pages,guidePages,spreads}=await renderPages(input,palette);
+  const {pages,guidePages,spreads}=await renderPages(input,palette,type);
   const pdf=await checked(pages);
   const guide=await checked(guidePages);
   files.push({name:"Case study.pdf",data:pdf},{name:"Brand guide.pdf",data:guide},
     {name:"Identity/Identity.json",data:JSON.stringify({name,story,core,colours,fonts,...(input.namingCulture?{namingCulture:input.namingCulture}:{}),
+      ...(production.length?{productionCount:production.length}:{}),
       direction:{title:board.title,story:board.story},
       applications:views,
       layoutNote,
@@ -355,7 +341,7 @@ async function studioPalette(logo:Bytes,colours:StudioExportInput["colours"]){
   return {order,paper,ink,ground};
 }
 
-async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awaited<ReturnType<typeof studioPalette>>){
+async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awaited<ReturnType<typeof studioPalette>>,type:EditorialType){
   const {name,story,core,logo,colours,fonts,board,applications,media}=input;
   const strip=ground===paper?ink:paper;
   const accent=order[Math.floor(order.length/2)];
@@ -369,7 +355,7 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
     spreads.push(reading);
   }
   async function heading(section:string,guide=false,bg=paper){
-    const p=new Spread(bg);
+    const p=new Spread(bg,type);
     const fg=on(bg);
     await p.text(name,74,57,760,52,32,fg,true);
     await p.text(section,890,61,730,45,26,fg);
@@ -381,7 +367,7 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
   // The opening image is the selected direction's first commissioned visual.
   // If the direction needs no additional media, its first application leads.
   const lead=media[0]??applications[0];
-  const cover=new Spread(ground);
+  const cover=new Spread(ground,type);
   await cover.image(lead.image,0,0,1350,900);
   cover.block(strip,1350,0,450,900);
   await cover.text("Brand case study",1404,69,346,103,30,on(strip));
@@ -398,7 +384,7 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
     await append(p,{kind:"story",copy:paragraph});
   }
   // The board is already a single composition. It gets a full page.
-  const overview=new Spread(paper);
+  const overview=new Spread(paper,type);
   await overview.image(board.image,0,0,W,H);
   await append(overview,{kind:"board"});
 
@@ -439,8 +425,9 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
       for(const [i,f] of group.entries()){
         const top=196+step*i;
         await p.text(f.role,76,top+22,435,step-56,36,on(ink));
-        await p.text(f.family,548,top+10,1154,Math.floor(step*.43),85,on(ink),true);
-        const example=await typeSpecimen(f.family,on(ink));
+        const face=await localFace(f.family,headingRole(f.role));
+        await p.text(f.family,548,top+10,1154,Math.floor(step*.43),85,on(ink),headingRole(f.role),false,face);
+        const example=await specimen(face,on(ink));
         if(guide)fontProof.push({family:f.family,role:f.role,embedded:false,specimen:example?"available":"unavailable"});
         const baseline=top+Math.floor(step*.53);
         if(example)await p.image(example,548,baseline,820,Math.floor(step*.34));
@@ -471,7 +458,7 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
     await append(p,{kind:"application",image:imageKey(a),title:a.title,copy:a.purpose});
   }
   for(const a of media.slice(2)){
-    const p=new Spread(ink);
+    const p=new Spread(ink,type);
     await p.image(a.image,0,0,W,990);
     await p.text(a.purpose,75,1015,1644,158,34);
     await append(p,{kind:"media",image:imageKey(a),title:name,copy:a.purpose});
@@ -500,14 +487,17 @@ async function compareLogo(logo:Bytes,svg:string){
 
 /** Verify persisted files locally. No model requests, OCR or provider calls. */
 export async function inspectKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark:string|undefined,
-  pages:readonly Bytes[],fonts:StudioExportInput["fonts"],name:string){
+  pages:readonly Bytes[],fonts:StudioExportInput["fonts"],name:string,productionCount?:number){
   const archive=readStudioKit(kit,svg,mark);
   const {input,guidePages,files}=archive;
+  check(productionCount===undefined||input.productionCount===productionCount,"studio_promise_mismatch");
+  await verifyProduction(input,files);
   check(archive.pdf.equals(buffer(pdf))&&archive.guide.equals(buffer(guide))&&archive.pages.length===pages.length&&
     archive.pages.every((p,i)=>p.equals(buffer(pages[i]))),"studio_pdf_mismatch");
   check(name===input.name&&fonts.length===input.fonts.length&&fonts.every((f,i)=>
     f.family===input.fonts[i].family&&f.role===input.fonts[i].role),"studio_identity_mismatch");
   for(const [path,bytes] of files){
+    if(path.startsWith("Production/"))continue; // already verified byte for byte
     if(path.endsWith(".png"))await decodeImage(bytes,"png");
     if(path.endsWith(".jpg"))await decodeImage(bytes,"jpeg",path.startsWith("Pages/")||path.endsWith(" Layout sketch.jpg"));
   }
@@ -518,19 +508,20 @@ export async function inspectKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark
   // The PDF order may differ from the three original layout positions.
   // Match each sketch once against its own application, approved logo and palette.
   const palette=await studioPalette(input.logo,input.colours);
+  const type=await editorialType(input.fonts);
   const remaining=new Set([0,1,2]);
   for(const [i,item] of input.applications.entries()){
     const stored=files.get("Applications/"+number(i+1)+" Layout sketch.jpg")!;
     const count=remaining.size;
     for(const layout of remaining){
-      const sample=await sketch(item,layout,input.logo,input.colours,palette.ground);
+      const sample=await sketch(item,layout,input.logo,input.colours,palette.ground,type);
       if(stored.equals(sample)){remaining.delete(layout);break;}
     }
     check(remaining.size<count,"studio_layout_mismatch");
   }
   // Independently render from the archived inputs. This catches stale artwork,
   // relabelled specimens and substituted guide pages even with recomputed CRCs.
-  const rendered=await renderPages(input,palette);
+  const rendered=await renderPages(input,palette,type);
   check(archive.pages.every((page,i)=>page.equals(rendered.pages[i]))&&
     guidePages.every((page,i)=>page.equals(rendered.guidePages[i])),"studio_render_mismatch");
   return {files,guidePages,fontProof:rendered.fontProof};

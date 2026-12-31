@@ -31,6 +31,7 @@ function checked(){
 test("Delivery form maps exact names, an empty reference and an independent ZIP promise to the signed review",()=>{
   const raw=deliveryDecision(proof,checked());
   assert.deepEqual(raw.promised,["logo.svg","guide.pdf"]);
+  assert.deepEqual(raw.checkedAssets,["cover","reveal","reference","pdf","kit"]);
   assert.deepEqual(raw.scenes,[
     {id:"cover",shown:["Cocoa soap"],lead:"Cocoa soap"},
     {id:"reveal",shown:["Body wash","Hand cream"],lead:"Body wash"},
@@ -38,6 +39,15 @@ test("Delivery form maps exact names, an empty reference and an independent ZIP 
   ]);
   assert.deepEqual(reviewIssues(proof,raw),[]);
   assert.ok(reviewIssues({...proof,version:"v2"},raw).length);
+});
+test("The server binds each checked image, PDF and ZIP to this edition",()=>{
+  const raw=deliveryDecision(proof,checked());
+  for(const checkedAssets of [undefined,null,"yes",["cover","reveal","reference"],
+    ["cover","reveal","reference","pdf","pdf"],["cover","reveal","reference","pdf","old-kit"],
+    ["cover","reveal","reference","kit","old-pdf"],["cover","reveal","pdf","kit"]]){
+    assert.ok(reviewIssues(proof,{...raw,checkedAssets}).length);
+  }
+  assert.deepEqual(reviewIssues(proof,{...raw,checkedAssets:proof.assets.map(a=>a.id).reverse()}),[]);
 });
 test("Missing checks, unchecked PDF/ZIP, missing promises, unseen leads and proposed leads never pass the form",()=>{
   for(const field of ["facts","clean","master","typography","concepts","promised","checked-0","checked-2","checked-3","checked-4"]){

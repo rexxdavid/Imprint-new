@@ -75,7 +75,7 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
         const a=state.applications[index];
         applications.push({title:a.title,purpose:a.purpose,layout:index,image:await io.read(a.asset)});
       }
-      const out=await buildStudioExport({name,story:storyText,core,namingCulture:project.namingCulture,logo:await io.read(logo),svg,mark:project.mark,colours,fonts,
+      const out=await buildStudioExport({name,story:storyText,core,namingCulture:project.namingCulture,logo:await io.read(logo),svg,mark:project.mark,productionCount:project.productionCount,colours,fonts,
         board:{title:board.title,story:board.story,image:await io.read(board.asset)},applications,media});
       const pages:Asset[]=[];
       const save=async(kind:"guide"|"kit"|"pdf"|"page",bytes:Uint8Array)=>{

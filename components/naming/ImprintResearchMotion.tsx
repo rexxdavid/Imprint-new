@@ -88,7 +88,7 @@ export function ResearchTransfer({research,run,paused,step}:{
         {transform:inside,opacity:0,offset:1}
       ];
     };
-    const flight=print.animate(frames(),{duration:1680,fill:"forwards"});
+    const flight=print.animate(frames(),{duration:1680,fill:"both"});
     const retarget=()=>{
       const effect=flight.effect as KeyframeEffect|null;
       effect?.setKeyframes?.(frames());
@@ -138,9 +138,11 @@ export function ImprintResearchStage(props:ResearchProps) {
     data-indeterminate={stage.total===0||undefined}>
     {stage.shared?<div aria-hidden="true" className={styles.slot} data-print-slot=""/>:
       <ImprintFingerprint paused={stage.paused} testId={stage.context+"-fingerprint"}/>}
-    <div className={styles.caption}>{props.caption ?? "Research · "+stage.label+" / "+String(stage.total).padStart(2,"0")}</div>
-    <h1 tabIndex={-1}>{stage.title}</h1>
-    <p role="status" aria-live="polite">{stage.detail}</p>
+    <div className={styles.beat} key={stage.index}>
+      <div className={styles.caption}>{props.caption ?? "Research · "+stage.label+" / "+String(stage.total).padStart(2,"0")}</div>
+      <h1 tabIndex={-1}>{stage.title}</h1>
+      <p role="status" aria-live="polite">{stage.detail}</p>
+    </div>
     {"step" in props?<div className={styles.steps} aria-hidden="true">
       {Array.from({length:stage.total},(_,i)=><i key={i} className={i===stage.index?styles.active:i<stage.index?styles.done:undefined}/>)}
     </div>:<div className={styles.researchControls}>

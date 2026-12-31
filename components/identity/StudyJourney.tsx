@@ -48,10 +48,12 @@ function Journey(props:Props){
     const sentence=brief.positioning.split(/\s+·\s+/).map(s=>s.trim()).find(s=>s.length<=44&&/[.!?。！？]$/.test(s));
     return sentence&&sentence!==typeSampleText(brief,record.study!.directions[choice.index])?sentence:brief.name;
   });
+  const [reviewType,setReviewType]=useState(false);
   function go(next:Step){
     if(next===step)return;
     window.scrollTo(0,0);
     setReady(false);
+    setReviewType(step==="review"&&next==="type");
     setStep(next);
   }
   const type=sameChoice(record.typography?.logo,choice)?record.typography:undefined;
@@ -75,14 +77,15 @@ function Journey(props:Props){
   const transitioning=step==="to-production"||step==="to-colour"||step==="to-review"||step==="to-logo-colour";
   const canNavigate=!transitioning&&!stale&&!saving&&!failure;
   const canAdvance=canNavigate&&ready&&typeOK&&(onType||paletteOK);
-  const header=<LogoHeader disabled={saving} toLogos={onType} stage={onType?"type":review?"review":onProduction?"production":"colour"}
+  const returnToReview=reviewType&&onType&&canNavigate&&typeOK&&paletteOK&&proof&&treatment&&palette?()=>go("review"):undefined;
+  const header=<LogoHeader disabled={saving} transitioning={transitioning} toLogos={onType&&!returnToReview} stage={onType?"type":review?"review":onProduction?"production":"colour"}
     onLogos={back} markLabel={record.brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={!!onMark && (!!record.core || (!!record.brief.secondary && record.brief.secondary!=="none"))} onMark={canNavigate?onMark:undefined}
     onType={!onType&&canNavigate?()=>go("type"):undefined}
     onColour={(canAdvance&&onType&&type)||(canNavigate&&(step==="review"||step==="production")&&type)?()=>go(onType?"to-colour":"colour"):undefined}
     onProduction={canNavigate&&step==="review"&&proof?()=>go("production"):undefined}
-    onReview={canAdvance&&palette&&treatment&&proof&&step==="production"?()=>go("to-review"):undefined}
+    onReview={step==="production"&&canAdvance&&palette&&treatment&&proof?()=>go("to-review"):returnToReview}
     destination={onType?undefined:review?"production":onProduction?"logo-colour":onLogoColour?"palette":"type"}
-    back={onType?back:()=>go(review?"production":onProduction?"logo-colour":onLogoColour?"colour":"type")}/>;
+    back={onType?returnToReview??back:()=>go(review?"production":onProduction?"logo-colour":onLogoColour?"colour":"type")}/>;
   if(!stale&&protectedType&&onType&&keptType&&matchesType(project.styleEvidence,keptType)){
     const {display,body}=keptType;
     return <>{header}<section className={s.retain} aria-label="Confirm typography">
@@ -117,7 +120,7 @@ function Journey(props:Props){
       <button onClick={back}>Return to your saved logos</button>
     </section></>;
   }
-  if(onType||!type)return <>{header}<ClientTypography {...props} line={line} setLine={setLine}
+  if(onType||!type)return <>{header}<ClientTypography {...props} returnToReview={returnToReview} line={line} setLine={setLine}
     protectedColour={protectedColour&&!keptPalette} onReady={setReady} onContinue={()=>go("to-colour")}/></>;
   if(transitioning&&(onLogoColour||onProduction))return <>{header}
     <StudioInkOpening stage={onProduction?"production":"logo-colour"} brandName={name} approved={approved} pending={pending}

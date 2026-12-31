@@ -29,9 +29,6 @@
 .imprintStudio nav,.imprintStudio footer,.imprintStudio .groupHead,.imprintStudio .dual,.imprintStudio .cardtitle,.imprintStudio .xrow,.imprintStudio .downloads button{display:flex;align-items:center;justify-content:space-between}
 .imprintStudio nav{padding:10px var(--pad);gap:6px;border-bottom:1px solid var(--line)}
 .imprintStudio nav:empty,.imprintStudio footer:empty{display:none}
-.imprintStudio nav button{flex:1;position:relative;font-size:15px;border-radius:32px;min-height:40px;color:var(--sub);font-weight:520}
-.imprintStudio nav button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
-.imprintStudio nav button:not([aria-pressed=true]):hover{background:#eeeee6;color:var(--fg)}
 .imprintStudio footer{padding:10px var(--pad) max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line);min-height:70px;position:relative}
 .imprintStudio .pageNum{position:absolute;left:50%;transform:translateX(-50%);color:var(--sub);font-size:14px;font-variant-numeric:tabular-nums}
 
@@ -96,7 +93,6 @@
 .imprintStudio .brand b{width:26px;height:26px;font-size:13px}
 .imprintStudio .studioLabel{font-size:14px}
 .imprintStudio nav{gap:3px;padding:8px 9px}
-.imprintStudio nav button{font-size:clamp(11.5px,3.35vw,14px);min-height:37px;line-height:1.06;padding:0 4px}
 .imprintStudio footer{min-height:65px;gap:5px}
 .imprintStudio footer button{font-size:14px}
 .imprintStudio footer .primary{padding:0 15px;min-height:46px;gap:10px}
@@ -175,6 +171,11 @@
 
 .imprintStudio .fullpage{border-radius:0;aspect-ratio:1.5}
 
+/* The 48px section buttons add 12px to the row. Preserve the demo's
+   story canvas height so its container-based type and artwork stay aligned. */
+@media(min-width:761px){
+  .imprintStudio[data-step="story"] .studioCanvas{padding-block:calc(clamp(15px,3.4vh,52px) - 6px)}
+}
 @media(min-width:761px){.imprintStudio[data-step="board"] .studioCanvas,.imprintStudio[data-step="case"] .studioCanvas{padding-block:12px}
 }
 
@@ -202,7 +203,6 @@ dialog.imprintStudio[open]{position:fixed;inset:0;max-height:none;max-width:none
 .imprintStudio .studioCanvas>[data-identity]{height:100%;min-height:100%;width:100%;animation:none;background:none}
 .imprintStudio .studioCanvas>section:has([data-testid="studio-fingerprint"]){max-width:830px}
 .imprintStudio .studioCanvas>span[role=status]{margin:auto}
-.imprintStudio nav button{min-width:0}
 .imprintStudio[data-step="countdown"] .studioCanvas{padding-block:0}
 .imprintStudio .loading{display:grid;place-items:center;min-height:6rem}
 
@@ -210,14 +210,12 @@ dialog.imprintStudio[open]{position:fixed;inset:0;max-height:none;max-width:none
 .imprintStudio .caseWrap .fullpage{display:block}
 .imprintStudio .explain h1{white-space:normal;text-wrap:balance}
 .imprintStudio button:disabled{opacity:.6;cursor:default}
-.imprintStudio nav button{padding-inline:9px;overflow-wrap:anywhere}
 .imprintStudio dialog textarea{display:block;margin:20px auto;width:100%;min-height:110px;font:inherit}
 @media(max-width:760px){
 .imprintStudio header{display:grid;grid-template-columns:auto 1fr auto;gap:8px;text-align:center}
 .imprintStudio .studioFlag{font-size:13px}
 .imprintStudio .studioFlag small{display:none}
 .imprintStudio .caseWrap{width:100%}
-.imprintStudio nav button{line-height:1.14;padding:6px 4px;border-radius:15px}
 .imprintStudio .caseWrap .fullpage{display:block;width:100%}
 .imprintStudio footer>.under{font-size:13px}
 .imprintStudio .proof{width:100%}
@@ -240,13 +238,10 @@ dialog.imprintStudio[open]{position:fixed;inset:0;max-height:none;max-width:none
   .imprintStudio .pageNum{position:static;transform:none;white-space:nowrap}
   .imprintStudio footer .primary{padding-inline:13px}
   .imprintStudio .dual .primary{font-size:14px;gap:5px;padding-inline:14px}
-  .imprintStudio nav button{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 }
 
 /* Application comparison, matching the two views in the walkthrough. */
-.imprintStudio .seg{display:flex;align-items:center;background:#eeeee6;padding:4px;border-radius:40px;gap:2px;width:fit-content}
-.imprintStudio .seg button{white-space:nowrap;padding:0 16px;min-height:36px;font-size:14px;border-radius:25px}
-.imprintStudio .seg [aria-pressed=true]{background:var(--bg);box-shadow:0 2px 5px #0001}
+.imprintStudio .seg{display:flex;align-items:center;max-width:100%;width:fit-content}
 .imprintStudio .element img{width:100%;max-height:31dvh;object-fit:contain}
 .imprintStudio .pending{display:inline-block;background:var(--lime);color:var(--fg);border-radius:20px;padding:4px 12px;margin-top:10px}
 .imprintStudio .dual+.primary{margin-top:14px;width:100%}
@@ -263,7 +258,7 @@ dialog.imprintStudio[open]{position:fixed;inset:0;max-height:none;max-width:none
 @media(max-width:760px){
   .imprintStudio .groupHead{gap:16px}
   .imprintStudio .caseWrap[data-reflow=true] .fullpage{display:none}
-  .imprintStudio .mobileView{display:grid;align-items:center;background:white;container-type:inline-size;animation:imStudiorise .48s var(--ease) both}
+  .imprintStudio .mobileView{display:grid;align-items:center;background:white;container-type:inline-size}
   .imprintStudio .mobileView .art{aspect-ratio:1.5;border-radius:0}
   .imprintStudio .mobileView>div,.imprintStudio .readSwatch{display:grid;gap:4cqw;padding:7cqw}
   .imprintStudio .mobileView h1{font-size:clamp(25px,9.3cqw,48px);font-weight:700;line-height:1.02;letter-spacing:-.05em}
@@ -297,7 +292,6 @@ dialog.imprintStudio[open]{position:fixed;inset:0;max-height:none;max-width:none
 @media(max-width:760px){
   .imprintStudio .coreDetail{width:min(100%,34dvh);max-height:42dvh}
   .imprintStudio .coreIntro .words h1{font-size:clamp(36px,9vw,47px)}
-  .imprintStudio nav button{min-height:44px;white-space:normal;line-height:1.18}
 }
 
 
@@ -331,4 +325,18 @@ dialog.imprintStudio[open]{position:fixed;inset:0;max-height:none;max-width:none
 @media(max-width:760px){
  .imprintStudio .coreSignature,.imprintStudio .coreIntro .coreDetail{width:min(100%,40dvh,340px)}
  .imprintStudio .coreIntro .words p{font-size:16px;margin-top:10px;line-height:1.35}
+}
+
+.imprintStudio .studioCanvas[data-research=applications] h1,
+.imprintStudio .explain h1{font-family:"Instrument Sans",Arial,sans-serif;font-weight:570;letter-spacing:-.062em;line-height:1.02}
+.imprintStudio .studioFlag button{display:inline-flex;align-items:center;justify-content:flex-end;gap:6px;font-weight:595;padding:0}
+@media(max-width:760px){
+  .imprintStudio header{height:calc(60px + env(safe-area-inset-top,0px));padding:env(safe-area-inset-top,0px) 16px 0;grid-template-columns:1fr auto 1fr;column-gap:4px}
+  .imprintStudio .studioLabel{font-size:14px;line-height:1.14;letter-spacing:-.014em;max-width:38vw;text-wrap:balance}
+  .imprintStudio .brand{justify-self:start;white-space:nowrap;gap:5px;font-size:25px}
+  .imprintStudio .studioFlag button{font-size:14px}
+}
+@media(max-width:365px){
+  .imprintStudio .brand{font-size:21px}.imprintStudio header{padding-inline:10px}
+  .imprintStudio .studioLabel{font-size:13px}
 }

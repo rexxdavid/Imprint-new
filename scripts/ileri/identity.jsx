@@ -11,7 +11,7 @@ const project={
     research:["Keep the acute and grave accents clear on small labels."]},
   brief:{name:"Ìlérí",meaning:"Promise in Yorùbá. The daily promise to care for your skin.",
     business:"I grew up in Lagos. My family’s Yorùbá tradition of caring for skin inspired this business. We make body oils and shea-baobab balms. We wrap amber apothecary glass in raw linen. ₦18,000–₦28,000. Instagram, WhatsApp and stockists. We are launching in Port Harcourt. We plan to add stockists in Calabar later.",
-    audience:"Women with dry skin who want a simple daily routine.",positioning:"Small daily rituals, made to keep.",
+    audience:"Young urban professionals aged 24 to 38 who want lightweight skin care in humid weather.",positioning:"Small daily rituals, made to keep.",
     personality:"Grounded, warm and quiet.",use:"Bottle and jar labels.",avoid:"Frosted white packs.",
     research:"Keep the accents distinct on the smallest amber bottle.",preference:"open",format:"open"}
 };
@@ -19,9 +19,9 @@ const studies=new Map();
 const study={
   sources:[{title:"Offline founder brief",url:"https://preview.invalid/brief"}],references:[{source:1,digest:"a".repeat(64),observation:"Amber glass",avoid:"White bottles"}],findings:["Keep the accents clear on both the bottle and jar."],explored:3,costUSD:0,
   directions:[
-    ["A written promise","The serif letters carry the rhythm of a handwritten note.","Leave space above all three accents and keep the thread beneath the name."],
-    ["Every day","Simple, upright letters echo the straight side of the jar.","Open up the counters for a small label."],
-    ["The pour","A forward slant follows a drop of body oil.","Tilt the strokes together and leave the accents clear."]
+    ["Promise Thread","The serif letters carry the rhythm of a handwritten note.","Leave space above all three accents and keep the thread beneath the name."],
+    ["Dry-to-Touch Arc","A light arc follows the glide of the oil.","Open up the counters for a small label."],
+    ["Amber Seal","A circular seal follows the shoulder of the bottle.","Keep enough space between the ring and the name."]
   ].map(([title,idea,construction])=>({title,idea,construction,rationale:construction,source:1,
     strategy:{form:"wordmark",presentation:"name",insight:idea,technique:"direct",basis:project.designEvidence[0],feature:construction,why:idea},
     process:{source:"Read the founder’s brief.",extraction:idea,application:construction}}))
@@ -38,7 +38,7 @@ export async function reviewQueued(){
   const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(logo));
   const digest=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
   if(sourceRevision!==project.sourceRevision||record?.source?.sourceRevision!==sourceRevision||
-     record.review?.productionDigest!==proof||record.production.masterDigest!==digest||
+     record.review?.productionDigest!==proof||record.production.masterDigest!==digest||record.production.fileCount!==submission.productionCount||
      record.typography.display!==display||record.typography.body!==body||
      record.palette.roles.length!==colours.length||record.palette.roles.some(({role,hex},i)=>
        role!==colours[i].role||hex!==colours[i].hex))throw Error("Submitted identity differs from the study");

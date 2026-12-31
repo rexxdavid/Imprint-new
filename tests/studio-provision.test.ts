@@ -490,9 +490,14 @@ test("Studio · signed delivery review releases one exact local kit, with no ret
   assert.equal((await route("delivery",undefined,true,query.replace(proof.version,"expired"))).status,409);
   assert.equal((await route("delivery",undefined,true,query.replace(proof.assets[0].id,"x"))).status,404);
   const signOff={reviewer:"Reviewer",version:proof.version,promised:[...proof.paths].reverse(),facts:true,clean:true,master:true,
+    checkedAssets:proof.assets.map(a=>a.id),
     typography:true,concepts:true,scenes:proof.assets.filter(a=>a.kind==="image").map(({id})=>({id,lead:hero,shown:[hero]}))};
   const wrongList={...signOff,promised:Array.from({length:51},(_,i)=>"promised-file-"+i)};
   assert.equal((await route("delivery",wrongList)).status,409);
+  const uncheckedKit={...signOff,checkedAssets:proof.assets.filter(a=>a.kind!=="kit").map(a=>a.id)};
+  const blocked=await route("delivery",uncheckedKit);
+  assert.equal(blocked.status,409);
+  assert.ok((await blocked.json()).issues.includes("Inspect each image, PDF and ZIP for this edition."));
   assert.equal((await (await studio()).json()).delivery,undefined);
   const responses=await Promise.all([route("delivery",signOff),route("delivery",signOff)]);
   for(const response of responses)assert.deepEqual(await response.json(),{status:"approved"});

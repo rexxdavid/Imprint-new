@@ -8,6 +8,30 @@ import {namingDossier,researchContext} from "../src/lib/brief-research";
 import {initialMemory} from "../src/lib/ava-supervisor";
 import {add} from "./naming-fixtures";
 
+test("Postgres rejects JSON nulls and wrong types in stored brief and logo study versions",async t=>{
+  await resetLocalDbForTests();
+  t.after(resetLocalDbForTests);
+  const id="fictional-ileri";
+  await sql("insert into sessions(id,resume_token_hash) values($1,'test')",[id]);
+  const brief={version:1,sessionId:id,revision:1,epoch:1,interview:2,foundation:{}};
+  const saveBrief=(patch:Record<string,unknown>)=>sql(
+    "insert into imprint_brief_versions(session_id,project_key,revision,epoch,interview,payload) values ($1,$2,1,1,2,$3)",
+    [id,briefKey,JSON.stringify({...brief,...patch})]);
+  for(const key of Object.keys(brief))await assert.rejects(saveBrief({[key]:null}),{code:"23514"});
+  await assert.rejects(saveBrief({revision:"1"}),{code:"23514"});
+  await saveBrief({});
+
+  const sourceRevision="a".repeat(64);
+  const study={schema:"imprint-logo-study/1",id:"study",revision:1,clientStudy:true,source:{sourceRevision},brief:{name:"Ìlérí"}};
+  const saveStudy=(patch:Record<string,unknown>)=>sql(
+    "insert into imprint_logo_studies(session_id,study_id,revision,source_revision,consent_revision,digest,payload) "+
+    "values ($1,'study',1,$2,1,$2,$3)",[id,sourceRevision,JSON.stringify({...study,...patch})]);
+  for(const key of Object.keys(study))await assert.rejects(saveStudy({[key]:null}),{code:"23514"});
+  await assert.rejects(saveStudy({revision:"1"}),{code:"23514"});
+  await assert.rejects(saveStudy({brief:{name:null}}),{code:"23514"});
+  await saveStudy({});
+});
+
 test("Postgres • migrate a checkpoint once, preserve corrections and reject stale, foreign or revoked writes",async t=>{
   await resetLocalDbForTests();
   t.after(resetLocalDbForTests);

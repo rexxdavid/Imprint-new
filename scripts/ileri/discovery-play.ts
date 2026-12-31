@@ -188,7 +188,7 @@ export async function play(capture:(label:string)=>Promise<void>){
   await press(/^Show less/,id("naming-evidence"));
   for(const [field,value] of Object.entries({
     businessModel:"Direct sales",job:"Daily body care",price:"Premium",character:"Warm and understated",
-    audience:"Women with dry skin",channels:"Instagram, WhatsApp and stockists",
+    audience:"Young urban professionals aged 24 to 38",channels:"Instagram, WhatsApp and stockists",
   })){
     const selector=id("naming-"+field);
     if(query(selector))await fill(selector,value);

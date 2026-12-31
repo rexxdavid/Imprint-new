@@ -1,6 +1,6 @@
 "use client";
 
-import {useId,type ReactNode} from "react";
+import {useId,useRef,type ReactNode} from "react";
 import s from "./identity-spread.module.css";
 
 type Tabs={
@@ -22,21 +22,26 @@ export function IdentitySpread({tabs,children,actions,testId,catalogue=false}:{
   tabs?:Tabs;children:ReactNode;actions:ReactNode;testId?:string;catalogue?:boolean;
 }){
   const uid=useId(),panel=uid+"-panel";
+  const pane=useRef<HTMLDivElement>(null);
+  const preview=(i:number)=>{
+    if(pane.current)pane.current.scrollTop=0;
+    tabs?.choose(i);
+  };
   const tabId=(i:number)=>uid+"-"+i;
   return <section className={s.frame} data-testid={testId}>
-    {tabs&&<div className={s.tabs} role="tablist" aria-label={tabs.label}>
+    {tabs&&<div className={s.tabs} data-journey-tabs="choices" role="tablist" aria-label={tabs.label}>
       {tabs.options.map(({title,short,detail},i)=><button key={i} type="button" role="tab" id={tabId(i)}
         disabled={tabs.disabled} aria-label={detail??title} title={title} data-testid={tabs.testId}
         aria-controls={panel} aria-selected={tabs.active===i} tabIndex={tabs.active===i?0:-1}
-        onClick={()=>tabs.choose(i)} onKeyDown={event=>{
+        onClick={()=>preview(i)} onKeyDown={event=>{
           const n=tabs.options.length;
           const next=event.key==="ArrowRight"?(i+1)%n:event.key==="ArrowLeft"?(i+n-1)%n:
             event.key==="Home"?0:event.key==="End"?n-1:undefined;
           if(next===undefined)return;
-          event.preventDefault();tabs.choose(next);document.getElementById(tabId(next))?.focus();
+          event.preventDefault();preview(next);document.getElementById(tabId(next))?.focus();
         }}><small>{numberLabel(i)}</small><span>{title}</span><span>{short??title}</span></button>)}
     </div>}
-    <div className={s.pane} id={panel} role={tabs?"tabpanel":undefined}
+    <div ref={pane} className={s.pane} id={panel} role={tabs?"tabpanel":undefined}
       aria-labelledby={tabs?tabId(tabs.active):undefined}>
       <div className={catalogue?s.catalogue:s.split}>{children}</div>
     </div>
@@ -46,7 +51,7 @@ export function IdentitySpread({tabs,children,actions,testId,catalogue=false}:{
 export function PreviewPicks<T extends string>({options,active,set,label="Preview",disabled}:{
   options:readonly (readonly [T,string])[];active:T;set:(value:T)=>void;label?:string;disabled?:boolean;
 }){
-  return <div role="group" aria-label={label} className={s.picks}>
+  return <div role="group" aria-label={label} data-journey-tabs="preview" className={s.picks}>
     {options.map(([value,title])=><button key={value} type="button" disabled={disabled}
       aria-pressed={active===value} onClick={()=>set(value)}>{title}</button>)}
   </div>;

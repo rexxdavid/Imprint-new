@@ -5,7 +5,8 @@ import "./specimen-fonts";
 import type {CustomerWorkspaceView as View} from "../../src/lib/identity-engine/identity-view";
 import {TrackCStatus} from "./TrackCStatus";
 import {StudioEntry} from "../studio-live/StudioJourney";
-import {LogoHeader,NextArrow} from "./LogoIntroduction";
+import {StudioIdentityHeader as LogoHeader} from "../motion/StudioInk";
+import {NextArrow} from "./LogoIntroduction";
 import s from "./client-logo.module.css";
 import ui from "./identity-specimen.module.css";
 import css from "./saved-identity.module.css";
@@ -92,23 +93,27 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
   const image=logo?.svg&&logo.svg_renderable?"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(logo.svg):"";
   const icon=logo?.icon_svg?"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(logo.icon_svg):"";
   const fonts=selected?[{family:selected.display,role:"display",weight:selected.weight},{family:selected.body,role:"body",weight:selected.bodyWeight}]:view?.typography.roles??[];
+  const headline=fonts.find(f=>f.role==="display")??fonts.find(f=>f.role==="heading")??fonts[0];
+  const reading=fonts.find(f=>f.role==="body")??fonts.find(f=>f.role==="caption")??headline;
   const colours=palette?palette.colours.map(c=>({...c,usage_proportion_pct:c.proportion})):view?.colour.roles??[];
   const locked=!!(approvals?.identity_system&&approvals.logo_direction);
   const canReview=!!(view&&name&&image&&!logo?.needs_review&&!busy&&!failure);
   const open=(target:Panel)=>()=>setPanel(target);
   const again=<button type="button" className={s.minor} onClick={reload}>Check saved identity</button>;
   return <div className={s.page} data-testid={fromStudy?undefined:"client-logo"}>
-    <LogoHeader back={back} disabled={busy} stage={panel} onLogos={image?open("logos"):undefined}
+    <LogoHeader saved back={panel==="review"?back:open("review")} disabled={busy} stage={panel} onLogos={image?open("logos"):undefined}
       onType={kept||fonts.length?open("type"):undefined} onColour={kept||colours.length?open("colour"):undefined} onReview={open("review")}/>
     {!view?<div className={s.loading} role="status">{failure?<div>We couldn’t load your identity. {again}</div>:"Opening your identity…"}</div>:
-    <section className={ui.stage+" "+css.saved} data-testid="saved-identity">
+    <section className={ui.stage+" "+css.saved} data-view={panel} data-testid="saved-identity">
       <div className={ui.split}>
         <div className={ui.proof}>
           <div key={panel} className={css.art} data-panel={panel}
             style={image&&(panel==="review"||panel==="logos")?{backgroundColor:palette?.paper??logo?.paper}:undefined}>
             {panel==="colour"&&colours.length?colours.map(c=><div key={c.role} style={{backgroundColor:c.hex,flexGrow:c.usage_proportion_pct||1}}/>):
-              panel==="type"&&fonts.length?<div className={css.type}>{fonts.filter(f=>["display","body"].includes(f.role)).map(f=>
-                <div key={f.role} style={{fontWeight:f.weight,fontFamily:'"'+f.family+'",sans-serif'}}>{f.role==="display"?name:view.brand.positioning||f.family}</div>)}</div>:
+              panel==="type"&&headline&&reading?<div className={css.type} data-testid="saved-type-preview">
+                <div style={{fontWeight:headline.weight,fontFamily:'"'+headline.family+'",serif'}}>{name||headline.family}</div>
+                <p style={{fontWeight:reading.weight,fontFamily:'"'+reading.family+'",sans-serif'}}>{view.brand.positioning||reading.family}</p>
+              </div>:
               image?<><img src={image} alt={(name||"Your brand")+" logo"} style={icon?{maxWidth:"65%",padding:"5%"}:undefined}/>
                 {icon&&<img src={icon} alt={(name||"Your brand")+" mark"} style={{maxWidth:"25%",padding:"2%"}}/>}</>:<span>{name||"Your original logo"}</span>}
           </div>
@@ -160,7 +165,11 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
                 kept.colours.map((option,i)=><button className={ui.choice} key={i} type="button" aria-pressed={colour===i} onClick={()=>setColour(i)}>
                   <span>{option.title}<small>{option.colours.map(c=>c.hex).join(" · ")}</small></span>{colour===i&&"Selected"}</button>)}
             </div>:panel==="logos"?<p className={ui.description}>{logo?.story||"This is the artwork saved with your identity."}</p>:
-              <dl className={css.list}>{panel==="type"?fonts.map(f=><div key={f.role}><dt>{f.role}</dt><dd>{f.family}</dd></div>):
+              <dl className={css.list}>{panel==="type"?fonts.map(f=><div key={f.role} className={css.typeRole}>
+                  <dt><b aria-hidden="true" style={{fontWeight:f.weight,fontFamily:'"'+f.family+'",sans-serif'}}>Aa</b>
+                    {f.role==="display"?"Headlines":f.role==="body"?"Body text":f.role}</dt>
+                  <dd>{f.family}{f.weight&&<small> · {f.weight}</small>}</dd>
+                </div>):
                 colours.map(c=><div key={c.role}><dt>{c.name}</dt><dd>{c.hex}</dd></div>)}</dl>}
             <button type="button" className={ui.next} onClick={open("review")}>Back to review<NextArrow/></button>
           </>}

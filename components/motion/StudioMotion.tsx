@@ -172,6 +172,7 @@ export function StudioOpening(props: StudioOpeningProps) {
 }
 
 export type StudioResearchProps = {
+  entrance?: "foundation" | "core";
   brandName: string;
   direction?: string;
   title: string;
@@ -180,12 +181,14 @@ export type StudioResearchProps = {
 };
 
 /** Keep this mounted across progress updates. The job owns both status and completion. */
-export function StudioResearch({ brandName, direction, title, status, paused }: StudioResearchProps) {
-  return <section className={s.processing}>
+export function StudioResearch({ brandName, direction, title, status, paused, entrance }: StudioResearchProps) {
+  return <section className={s.processing} data-entrance={entrance}>
     <ImprintFingerprint paused={paused} testId="studio-fingerprint" />
-    <small><bdi>{brandName}</bdi>{direction && <> / <bdi>{direction}</bdi></>}</small>
-    <h1>{title}</h1>
-    <p role="status" aria-live="polite" aria-atomic="true">{status}</p>
+    <div className={s.beat} key={entrance ? title : "status"}>
+      <small><bdi>{brandName}</bdi>{direction && <> / <bdi>{direction}</bdi></>}</small>
+      <h1>{title}</h1>
+      <p role="status" aria-live="polite" aria-atomic="true">{status}</p>
+    </div>
   </section>;
 }
 

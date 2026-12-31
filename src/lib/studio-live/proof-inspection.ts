@@ -1,4 +1,6 @@
 import {execFile} from "node:child_process";
+import {existsSync} from "node:fs";
+import {isAbsolute,join} from "node:path";
 import type {Application} from "./studio-flow";
 
 type Description=Pick<Application,"title"|"purpose">;
@@ -83,13 +85,27 @@ export function checkArtworkPalette(pixels:Uint8Array,b:Identity){
   }
 }
 
-// Process only the generated image in memory. No arbitrary arguments, paths,
-// web requests, copied environment secrets, temporary files or provider calls.
-// If the worker lacks local OCR, the server still requires visual confirmation.
+// Keep the deployed worker on native Tesseract. For a local run without it,
+// the operator can supply a standalone, offline JS installation. No command,
+// language, file name or installation path comes from the proof or request.
+function ocrWorker(){
+  const native=["/usr/bin/tesseract","/opt/homebrew/bin/tesseract","/usr/local/bin/tesseract"].find(file=>existsSync(file));
+  if(native)return {executable:native,args:["stdin","stdout","-l","eng","--psm","11"],modules:undefined};
+  const modules=process.env.IMPRINT_LOCAL_OCR_MODULES;
+  if(modules&&isAbsolute(modules))
+    return {executable:process.execPath,args:[join(process.cwd(),"scripts","local-proof-ocr.cjs")],modules};
+}
+export function hasProofReader(){return !!ocrWorker();}
+
+// Process only the generated image in memory. A failed reader cannot stand in
+// for the explicit visual confirmation required from the reviewer.
 export function readProofText(bytes:Uint8Array):Promise<string>{
+  const worker=ocrWorker();
+  if(!worker||!bytes.length)return Promise.resolve("");
   return new Promise(resolve=>{
-    const child=execFile("/usr/bin/tesseract",["stdin","stdout","-l","eng","--psm","11"],
-      {timeout:8000,maxBuffer:32768,env:{NODE_ENV:"production",OMP_THREAD_LIMIT:"1",LC_ALL:"C"}},
+    const child=execFile(worker.executable,worker.args,
+      {timeout:8000,maxBuffer:32768,env:{NODE_ENV:"production",OMP_THREAD_LIMIT:"1",LC_ALL:"C",
+        IMPRINT_LOCAL_OCR_MODULES:worker.modules}},
       (error,stdout)=>resolve(error?"":stdout.trim()));
     child.stdin?.on("error",()=>resolve(""));
     child.stdin?.end(bytes);

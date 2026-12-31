@@ -34,9 +34,24 @@ async function fill(label:string,value:string){
 // No direct component state edits. A simulated reviewer responds separately.
 export async function play(capture:(label:string)=>Promise<void>){
   const reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let sections:string|undefined;
   const snap=async(name:string,selector?:string)=>{
     if(selector)await until(()=>get(selector),selector);
     await delay(40);
+    if(["set","item-0","item-1","item-2","case-0","story","guide","files"].includes(name)){
+      const tabs=Array.from(document.querySelectorAll<HTMLButtonElement>(root+" nav button"));
+      verify(tabs.length===4&&tabs.filter(t=>t.getAttribute("aria-pressed")==="true").length===1,"Ambiguous tab state");
+      const geometry=tabs.map(t=>{
+        const {left,top,width,height}=t.getBoundingClientRect();
+        verify(height>=44&&width>=44&&left>=0&&left+width<=innerWidth+1,"Studio tab outside viewport");
+        const style=getComputedStyle(t);
+        verify(style.borderRadius==="32px"&&style.textDecorationLine==="none"&&
+          style.backgroundColor===(t.getAttribute("aria-pressed")==="true"?"rgb(32, 36, 29)":"rgba(0, 0, 0, 0)"),"Studio tab style changed");
+        return [left,top,width,height,style.fontSize,style.fontWeight];
+      });
+      sections??=JSON.stringify(geometry);
+      verify(sections===JSON.stringify(geometry),"Tab geometry changed on "+name);
+    }
     await capture("studio-"+name);
   };
   const motion=async(stage:string,name:string)=>{
@@ -59,7 +74,10 @@ export async function play(capture:(label:string)=>Promise<void>){
   const run=fixture();
   verify(run.events.join()==="setup","entry must not start a worker");
   await motion("core-elements","core");
-  await snap("core-pick",".coreSignature img");
+  // Demo rows 50 and 51 are two identical references to one transition.
+  // Capture it again before it finishes, then record the real approval separately.
+  if(!reduced)await snap("core-pick",'[data-testid="transition-core-elements"]');
+  await snap("core-confirm",".coreSignature img");
   await press("Develop core elements");
   for(let i=0;i<3;i++){
     await until(()=>get("main small")?.textContent?.includes("0"+(i+1)+" of 03"),"core research "+i);

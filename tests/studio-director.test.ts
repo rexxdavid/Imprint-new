@@ -170,7 +170,9 @@ test("selected board and approved set drive research, story and checked delivery
   const {proof}=await inspectDelivery(p,data,io.read,async()=>"");
   assert.deepEqual(proof.issues,[]);
   assert.equal(proof.version,deliveryVersion(p,JSON.parse(JSON.stringify(data))));
+  assert.notEqual(proof.version,deliveryVersion({...p,productionCount:51},data));
   const decision={...{facts:true,clean:true,master:true,typography:true,concepts:true},version:proof.version,reviewer:"Test reviewer",
+    checkedAssets:proof.assets.map(a=>a.id),
     scenes:proof.assets.filter(a=>a.kind==="image").map(a=>({id:a.id,shown:["Coffee"],lead:"Coffee"})),promised:proof.paths};
   const release=(body:unknown)=>finalizeDelivery(p,data,proof,body,"local-reviewer");
   assert.ok(release({...decision,promised:decision.promised.slice(1)}).problems?.length);
@@ -189,6 +191,7 @@ test("selected board and approved set drive research, story and checked delivery
   const delivery=screen().delivery!;
   assert.equal(delivery.kitFileCount,proof.paths.length);
   const receipt=data.deliveryApproval!;
+  assert.deepEqual(receipt.checkedAssets,decision.checkedAssets);
   data.deliveryApproval={version:receipt.version};
   assert.equal(screen().delivery?.kitFileCount,undefined,"no guess for older receipts");
   data.deliveryApproval={...receipt,promised:proof.paths.slice(1)};
@@ -207,6 +210,30 @@ test("selected board and approved set drive research, story and checked delivery
   assert.equal(visibleAsset(screen(),pdf)?.mime,"application/pdf");
   assert.equal(calls.length,before);
   assert.deepEqual(data.media,[]);
+});
+
+test("Verified black logo raster names are not mistaken for phone numbers during delivery",async()=>{
+  const {b,io}=await fixture();
+  const {lock}=b;
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="240" height="45" viewBox="0 0 240 45"><path fill="#000000" fill-rule="evenodd" d="M5 5L235 5L235 40L5 40Z"/></svg>';
+  const project={...b,svg,productionCount:29,
+    colours:[{name:"White",role:"canvas",hex:"#ffffff"},{name:"Black",role:"ink",hex:"#000000"}],
+    fonts:[{role:"Headline",family:"Instrument Sans"}]};
+  const logo=await io.save("logo",await sharp(Buffer.from(svg)).png().toBuffer());
+  const board=await io.save("board",await image(17));
+  const source={lock,boardId:"selected",boardDigest:board.digest};
+  const applications=await Promise.all([1,2,3].map(async n=>({...source,id:"a"+n,title:"Test "+n,purpose:"Serve "+n,
+    asset:await io.save("application",await image(30+n))})));
+  const built=await produce(project,{logo,reviewedStory:narrative,
+    edition:{research:board,applicationOrder:[0,1,2],mediaOrder:[],story:narrative,approvalRevision:5,boardDigest:board.digest},
+    state:{lock,revision:6,stage:"building",changes:[],selectedBoardId:"selected",approvalRevision:5,applications,
+      plan:{...source,research:board,media:[]},
+      boards:[{id:"selected",asset:board,lock,title:"Counter",story:"Coffee.",pixelDigest:board.digest}]}},
+    b.publicTopic,config,io);
+  const {proof}=await inspectDelivery(project,built,io.read,async()=>"");
+  assert.ok(proof.paths.includes("Production/art-logo/logo-000000-512.png"));
+  assert.ok(proof.assets.some(a=>a.path==="Production/art-logo/logo-000000.pdf"&&a.kind==="pdf"));
+  assert.ok(!proof.issues.includes("Unsafe archive filename."),JSON.stringify(proof.issues));
 });
 
 test("explicit activation, approved logo bytes and budget are required before sending",async()=>{

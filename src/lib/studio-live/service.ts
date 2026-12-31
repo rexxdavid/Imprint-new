@@ -281,7 +281,7 @@ export async function handleStudio(request:Request,schedule:Schedule){
         const info=visibleAsset(view,id);
         if(!info)throw new Denied(404);
         const bytes=await readBytes(project,id);
-        if(info.mime==="application/zip"&&!safeStudioKit(bytes,project.svg,project.mark))throw new Denied(409);
+        if(info.mime==="application/zip"&&!safeStudioKit(bytes,project.svg,project.mark,project.productionCount))throw new Denied(409);
         return new Response(new Uint8Array(bytes),{headers:{"content-type":info.mime,
           "cache-control":"private, no-store","x-content-type-options":"nosniff",
           "content-disposition":(info.mime.startsWith("image/")?"inline":"attachment")+'; filename="'+info.name+'"'}});

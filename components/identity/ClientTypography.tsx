@@ -17,12 +17,12 @@ import ui from "./identity-specimen.module.css";
 export {SelectedSketch} from "./IdentitySpecimen";
 
 type Props={
-  onReady:(ready:boolean)=>void;
+  onReady:(ready:boolean)=>void;returnToReview?:()=>void;
   record:CaseRecord;choice:Choice;change:Change;saving:boolean;failure:string;onContinue:()=>void;
   line:string;setLine:(line:string)=>void;protectedColour:boolean;
 };
 
-export default function ClientTypography({record,choice,change,saving,failure,onContinue,onReady,line,setLine,protectedColour}:Props){
+export default function ClientTypography({record,choice,change,saving,failure,onContinue,onReady,line,setLine,protectedColour,returnToReview}:Props){
   const {brief,study}=record;
   const direction=study!.directions[choice.index];
   const label=direction.title+" · v"+(choice.version+1);
@@ -31,7 +31,7 @@ export default function ClientTypography({record,choice,change,saving,failure,on
   const [error,setError]=useState(false);
   const [editing,setEditing]=useState(false);
   const [preview,setPreview]=useState<TypeResearch["options"][number]>();
-  const [comparing,setComparing]=useState(false);
+  const [comparing,setComparing]=useState(!!returnToReview);
   const [replaying,setReplaying]=useState(false);
   const heading=useRef<HTMLHeadingElement>(null);
   const text=useRef<HTMLInputElement>(null);
@@ -89,9 +89,10 @@ export default function ClientTypography({record,choice,change,saving,failure,on
     choose:i=>setPreview(options[i])
   }} actions={receipt?<><button type="button" onClick={()=>setComparing(true)}>See all {options.length===3?"three":"options"}</button>
     <button type="button" data-testid="continue-colour" onClick={onContinue}>Continue to Colour <NextArrow/></button></>:<>
-    <button type="button" onClick={()=>setReplaying(true)}>Replay opening</button>
+    {returnToReview&&sample!==active?<button type="button" data-testid="type-return-review" onClick={returnToReview}>Back to review</button>:
+      <button type="button" onClick={()=>setReplaying(true)}>Replay opening</button>}
     <button type="button" data-testid="apply-type" disabled={saving||!!failure||blocked&&sample!==active}
-      onClick={()=>{setComparing(false);save(sample)}}>Choose type {numberLabel(index)} <NextArrow/></button></>}>
+      onClick={()=>{if(returnToReview&&sample===active)return returnToReview();setComparing(false);save(sample)}}>{returnToReview&&sample===active?"Keep my type":"Choose type "+numberLabel(index)} <NextArrow/></button></>}>
     <div className={spread.left}>
       <ApplicationPreview record={record} choice={choice} pair={sample} line={line} confirmed={receipt}/>
     </div>
@@ -104,7 +105,7 @@ export default function ClientTypography({record,choice,change,saving,failure,on
         {saved&&!active&&<p role="alert">Your saved pair, {saved.display} and {saved.body}, is unavailable.
           Your choice stays saved until you use a replacement. {retryButton}</p>}
         <p>{sample.reason}</p>
-        <div className={spread.list} aria-live="polite">
+        <div className={spread.list+" "+s.pair} aria-live="polite">
           <div><b style={{fontFamily:'"'+sample.display+'"',fontWeight:sample.weight}}>Aa</b><span><small>Headlines</small><strong>{sample.display}</strong></span></div>
           <div><b style={body}>Aa</b><span><small>Body text</small><strong>{sample.body}</strong></span></div>
         </div>

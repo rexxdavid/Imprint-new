@@ -587,7 +587,7 @@
 .storyHead.wordsOnly{display:grid;grid-template-columns:1fr 1fr;column-gap:5.8%;padding-block:clamp(15px,4svh,55px) clamp(22px,5svh,72px)}
 .wordsOnly h1{margin:10px 0 0;text-wrap:balance}
 .wordsOnly mark{display:inline-block}
-.storyHead.wordsOnly p{grid-column:2;grid-row:1/3;align-self:end;padding:0 0 6px 4%;font-size:clamp(17px,1.5vw,22px);line-height:1.4}
+.storyHead.wordsOnly p{grid-column:2;align-self:end;padding:0 0 6px 4%;font-size:clamp(17px,1.5vw,22px);line-height:1.4}
 @media(max-width:760px){.storyHead.wordsOnly{display:block;padding-block:6px 22px}.wordsOnly h1{line-height:1.05;font-size:clamp(39px,11vw,53px)}.storyHead.wordsOnly p{font-size:16px;padding:10px 0 0}}
 .studio[data-client] {
   --lemon:#def67e; --lime:#def67e; --ink:#20241d; --line:#deded4; --paper:#fffcf6; --sub:#606358;
@@ -778,7 +778,7 @@
 .studio[data-client] .verdict .success svg{width:24px;height:24px}
 .studio[data-client] .verdict h1{margin-bottom:0}
 .studio[data-motion="revealing"] .nbar{animation:readIn .43s .88s var(--ease) both;pointer-events:none}
-.studio[data-motion="revealing"] .notes,.studio[data-motion="revealing"] .followup{animation:readIn .43s .88s var(--ease) both}
+
 .studio[data-motion="revealing"] .storyHead .subjectArt{animation:none}
 
 /* Use the demo’s modal silhouette and stationary controls. Keep the middle
@@ -867,3 +867,8 @@
   .nav[data-session] [data-testid="ava-exit"] svg{display:none}
 }
 @media(max-width:370px){.nav[data-session] :global(.imprint-brand-lockup .wordmark){display:none}}
+
+@keyframes enterPage {from{opacity:.4;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+@media (prefers-reduced-motion:no-preference) {
+  .studio .namestart {animation:enterPage .28s cubic-bezier(.22,1,.36,1) both}
+}

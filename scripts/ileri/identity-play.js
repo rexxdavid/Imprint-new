@@ -66,6 +66,28 @@ export async function play(capture){
   await click("continue-review");
   await transition("transition-review","to-review");
   await snap("confirm-study","review");
+  // A preview from Review must not replace the approved choice or force
+  // the founder through Colour and Proof again.
+  const visit=async step=>{
+    const tab=await wait("identity-nav-"+step);
+    const box=tab.getBoundingClientRect();
+    if(box.width<44||box.height<44||box.right<1||box.left>=innerWidth)
+      throw Error("Unreachable Identity tab "+step);
+    tab.click();
+    await wait("active "+step,()=>byId("identity-nav-"+step)?.getAttribute("aria-current")==="step");
+    const active=byId("identity-nav-"+step),style=getComputedStyle(active);
+    if(parseFloat(style.borderRadius)<20||style.textDecorationLine!=="none"||
+       getComputedStyle(active,"::after").content!=="none")throw Error("Inconsistent tab "+step);
+  };
+  await visit("type");
+  await snap("apply-type","type-revisit");
+  const pairings=document.querySelectorAll('[data-testid="type-choice"]');
+  if(pairings.length<2||pairings[0].getAttribute("aria-selected")!=="true")throw Error("Lost selected pair");
+  pairings[1].click();
+  await wait("preview",()=>pairings[1].getAttribute("aria-selected")==="true");
+  await click("type-return-review");
+  await wait("confirm-study");
+  if(!byId("client-logo").textContent.includes("Fraunces + Atkinson Hyperlegible"))throw Error("Preview changed approved type");
   await click("confirm-study");
   await snap("send-for-review","approved");
   await click("send-for-review");
@@ -86,6 +108,15 @@ export async function play(capture){
     throw Error("Saved identity changed after review");
   if(button("Approve identity")||byId("open-studio"))throw Error("Reviewer bypassed founder approval");
   await snap("saved-identity","founder");
+  await visit("type");
+  await snap("saved-type-preview","saved-type");
+  if(!saved.textContent.includes(signed.display)||!saved.textContent.includes(signed.body))
+    throw Error("Type roles missing");
+  await visit("colour");
+  await snap("saved-identity","saved-colour");
+  await visit("logos");
+  await snap("saved-identity","saved-logo");
+  await visit("review");
   await press("Approve logo direction");
   await wait("identity decision",()=>button("Approve identity"));
   if(byId("open-studio"))throw Error("Logo approval alone enabled Studio");

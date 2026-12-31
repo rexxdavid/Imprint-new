@@ -52,7 +52,7 @@ export default function StudySubmission({keepMark,token,sourceRevision,record,ch
       if(ctl.signal.aborted)return;
       const logo=preview.designs[0],mark=preview.designs.find(d=>d.id==="mark");
       if(preview.proof.digest!==proof||logo?.id!=="logo"||!!record.core!==!!mark)throw Error("stale_artwork");
-      const body=JSON.stringify({revision:revision.current,sourceRevision,proof,logo:logo.svg,mark:keepMark?original:mark?.svg,
+      const body=JSON.stringify({revision:revision.current,sourceRevision,proof,productionCount:preview.fileCount,logo:logo.svg,mark:keepMark?original:mark?.svg,
         display:type.display,weight:type.weight,body:type.body,bodyWeight:type.bodyWeight,
         colours:palette.roles.map(({role,name,hex,proportion})=>({role,name,hex,proportion})),paper:treatment.paper});
       dispatched=true;

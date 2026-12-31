@@ -68,8 +68,9 @@ export function approvedProject(state:IdentityState, sessionId:string, shared?:S
   // Do not silently rewrite a signed-off story or pass it to a provider.
   if([approval.brand_dna.approved_name,...Object.values(JSON.parse(story)).flat()].some(
     text=>typeof text==="string"&&(privateAvaText(text)||restrictedUse(text))))throw Error("approval_changed");
+  const production=state.registration?.productionCount===undefined?{}:{productionCount:state.registration.productionCount};
   const lock:StudioLock={sessionId,projectId:approval.identity_system.id,
-    identityDigest:digestOf({approval,story}),coreDigest:digestOf(language)};
+    identityDigest:digestOf({approval,story,...production}),coreDigest:digestOf(language)};
   const {devices,rationale}=language.supporting_graphic_devices;
   const core=[...devices,rationale,language.photography_imagery_direction,...language.brand_specific_visual_rules]
     .filter(Boolean).join(" · ") || language.treatment;
@@ -94,7 +95,7 @@ export function approvedProject(state:IdentityState, sessionId:string, shared?:S
     conceptsOnly:range?.proposals,
     unverifiedResearch:researchContext(shared.research),
     nameDirection:state.name_profile?.d06_visual_metaphors.value.slice(0,3)}:undefined;
-  return {lock,name:dna.approved_name,...(shared?{shared,planning:planningContext(state,shared)}:{}),...culture,...review,...(coreOptions.length?{coreOptions}:{}),svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({
+  return {lock,...production,name:dna.approved_name,...(shared?{shared,planning:planningContext(state,shared)}:{}),...culture,...review,...(coreOptions.length?{coreOptions}:{}),svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({
     ...culture,decision,colours,fonts,composition:language.composition_layout_principles,avoid:language.prohibited_decorative_elements,
     treatment:language.treatment,patterns:language.shapes_patterns_textures
   })};

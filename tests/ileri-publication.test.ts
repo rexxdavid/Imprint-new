@@ -12,3 +12,20 @@ for(const [id,text] of [["page 1","Generate an image of the approved logo."],["p
 test("Ordinary founder copy about telephone repairs or phone orders stays valid",()=>{
   assert.equal(unsafeStudioEdition(p,{reviewedStory:"We repair phones. Place your order by phone."}),false);
 });
+
+test("Original Ìlérí scene instructions cannot ship as captions or page copy",()=>{
+  for(const copy of [
+    "Show the delivery unboxing moment in a realistic home setting with tactile materials and protective packaging details.",
+    "Show the mobile routine page as a functional digital touchpoint that extends the packaging system into everyday use.",
+    "Everyday care. Show the delivery unboxing moment in a realistic home setting.",
+    "A routine\nShow the mobile routine page as a functional\ndigital touchpoint.",
+  ]){
+    assert.ok(unsafeStudioEdition(p,{files:{spreads:[{kind:"story",copy}]}} as RunData),copy);
+  }
+  for(const reviewedStory of [
+    "The pictures show the delivery unboxing moment in a realistic home setting.",
+    "Show the receipt at collection. You can order by phone.",
+    "The mobile routine page is a functional digital touchpoint.",
+    "We show the unboxing moment in a realistic setting.",
+  ])assert.equal(unsafeStudioEdition(p,{reviewedStory}),false,reviewedStory);
+});

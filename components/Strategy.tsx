@@ -263,7 +263,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
       <div className={s.trail}><span><Tick/> Your brand</span><i/><span><Tick/> Meet Ava</span><i/><strong aria-current="step">Directions</strong></div>
       <button type="button" onClick={leave}><Arrow back/>Back</button>
     </div>
-    {stage==="review"&&!intro&&<div className={s.tabs} role="tablist" aria-label="Three directions">
+    {stage==="review"&&!intro&&<div className={s.tabs} data-journey-tabs="choices" role="tablist" aria-label="Three directions">
       {view.directions.map((d,i)=><button key={i} role="tab" id={"direction-"+i} type="button" aria-label={"0"+(i+1)+" "+d.title} aria-controls="direction-story"
         ref={node=>{tabs.current[i]=node;}} disabled={blocked} aria-selected={i===index} tabIndex={index===i?0:-1}
         onClick={()=>tryTab(i)} onKeyDown={event=>{
@@ -272,7 +272,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
         }}><small>0{i+1}</small><span>{d.title}</span></button>)}
     </div>}
     <div ref={pane} tabIndex={-1} className={s.pane}>
-      {work?<div className={s.work}><StudioResearch brandName={stage==="research"?"Market research":"Your directions"} title={stage==="research"?"Reviewing your answers":"Finding your direction"}
+      {work?<div className={s.work}><StudioResearch entrance="foundation" brandName={stage==="research"?"Market research":"Your directions"} title={stage==="research"?"Reviewing your answers":"Finding your direction"}
         status={stage==="research"?"What else can your customers choose today?":"Turning your answers into three ways to present your brand."}/></div>:
       intro?<div className={s.bridge}>
         <div className={s.fan}>{view.directions.map((_,i)=><div key={i} data-card={i}>{illustration(i)}</div>)}</div>

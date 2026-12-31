@@ -95,3 +95,22 @@
 @media(max-width:760px){.stage[data-indeterminate] h1{font-size:clamp(36px,9vw,44px)}}
 
 .stage[data-testid="logo-research"]{padding-bottom:clamp(50px,12.5svh,130px)}
+
+@keyframes enterPage {from{opacity:.4;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.beat {display:flex;flex-direction:column;align-items:center;gap:inherit;max-width:100%}
+@media (prefers-reduced-motion:no-preference) {
+  .stage {animation:enterPage .28s cubic-bezier(.22,1,.36,1) both}
+  .stage .beat {animation:enterPage .3s cubic-bezier(.22,1,.36,1) both}
+}
+
+/* Preserve the approved subject while applying the demonstration's
+   slide, spin, line drawing and finishing accent to its separate layers. */
+.heroArt:has([data-bottle]) {transform:rotate(-5deg)}
+@media (prefers-reduced-motion:no-preference) {
+  [data-motion="revealing"] .heroArt [data-bottle] {animation:slideIn .79s .52s cubic-bezier(.18,.78,.3,1.05) both}
+  [data-motion="revealing"] .heroArt [data-petal] {transform-box:fill-box;transform-origin:center;animation:openPetal .79s .52s cubic-bezier(.18,.78,.3,1.05) both}
+  [data-motion="revealing"] .heroArt [data-bottle] [data-layer=accent]>g {animation:glint .71s .88s ease-out both}
+}
+@keyframes slideIn {from{transform:translateX(-34px)}to{transform:none}}
+@keyframes openPetal {from{transform:rotate(-96deg)}to{transform:none}}
+@keyframes glint {from{transform:translate(12px,15px);opacity:0}to{transform:none}}

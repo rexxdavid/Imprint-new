@@ -82,3 +82,27 @@ test("Studio checks the exact signed-off edition before file delivery",async t=>
     await assert.rejects(inspectKit(kit,pdf,guide,f.svg,f.mark,[...pages].reverse(),f.fonts,f.name));
   });
 });
+
+test("A verified kit includes every promised production variant and rejects tampering", {timeout:120000},async()=>{
+  const f=await fixture();
+  f.svg='<svg xmlns="http://www.w3.org/2000/svg" width="240" height="90" viewBox="0 0 240 90"><path fill="#1D1916" fill-rule="evenodd" d="M10 10L225 40L50 80Z"/></svg>';
+  f.logo=await sharp(Buffer.from(f.svg)).resize(1400,900,{fit:"contain",background:"#ffffff00"}).png().toBuffer();
+  f.colours=[{role:"canvas",name:"Porcelain",hex:"#F8F7F6"},{role:"ink",name:"Graphite",hex:"#1D1916"}];
+  f.productionCount=51;
+  const {kit,pdf,guide,pages}=await buildStudioExport(f);
+  const inspect=(zip:Uint8Array,count=51)=>inspectKit(zip,pdf,guide,f.svg,undefined,pages,f.fonts,f.name,count);
+  const {files}=await inspect(kit);
+  const production=[...files.keys()].filter(path=>path.startsWith("Production/"));
+  assert.equal(production.length,51);
+  assert.equal(files.get("Production/art-logo/logo-1d1916.svg")?.toString(),f.svg);
+  await assert.rejects(inspect(kit,62),/promise_mismatch/);
+  await assert.rejects(buildStudioExport({...f,productionCount:40}),/invalid_studio_production/);
+  const repack=(items:Map<string,Buffer>)=>caseZip([...items].map(([name,data])=>({name,data}))).arrayBuffer().then(b=>new Uint8Array(b));
+  const copy=new Map(files);
+  copy.delete("Production/icons/favicon.ico");
+  assert.equal(safeStudioKit(await repack(copy),f.svg,undefined,51),false);
+  const path="Production/art-logo/logo-1d1916.pdf";
+  copy.set("Production/icons/favicon.ico",files.get("Production/icons/favicon.ico")!);
+  copy.set(path,files.get("Case study.pdf")!);
+  await assert.rejects(inspect(await repack(copy)),/invalid_studio_production/);
+});
