@@ -1,5 +1,7 @@
 "use client";
 
+import {journeyTabs} from "../journey-tabs";
+
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { TransitionFrame } from "../identity/SectionTransition";
 import s from "./studio-ink.module.css";
@@ -268,6 +270,7 @@ export function StudioIdentityHeader({
   }
   const index = steps.findIndex(([step]) => stage === step);
   const switchable=saved||!transitioning&&steps.some(([step,,visit])=>step!==stage&&!!visit);
+  const labels=journeyTabs(steps.map(([,title])=>title));
   const nav=useRef<HTMLElement>(null);
   useLayoutEffect(()=>{
     const rail=nav.current;
@@ -281,13 +284,13 @@ export function StudioIdentityHeader({
       <nav ref={nav} data-journey-tabs={switchable?"steps":undefined} className={s.trail} aria-label="Identity system">
         {steps.map(([step,title,visit],i) => <Fragment key={step}>
           {i > 0 && <i aria-hidden="true"/>}
-          <button type="button" onClick={visit} disabled={disabled || !visit || i === index}
+          <button type="button" {...(switchable?labels[i].props:{})} onClick={visit} disabled={disabled || !visit || i === index}
             data-testid={"identity-nav-" + step} data-past={i < index || undefined}
             aria-current={i === index ? "step" : undefined}>
             {i < index && <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
               <path d="m4 13 5 5L20 6"/>
             </svg>}
-            {title}
+            {switchable?labels[i].label:title}
           </button>
         </Fragment>)}
       </nav>

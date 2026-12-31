@@ -37,6 +37,10 @@ for(const [width,height] of [[1366,800],[390,844]]){
   assert.deepEqual(dimensions("studio-bag").bar,dimensions("studio-curtain").bar,"Motion header shifted");
   const coordinates=tabs=>tabs.map(({selected,bg,clipped,...box})=>box);
   const layout=coordinates(dimensions("studio-set").tabGeometry);
+  assert.deepEqual(dimensions("studio-set").tabLabels.map(t=>[t.title,t.short]),[
+    ["The daily pair","TDP"],["Counter card","CC"],["Linen wrap","LW"]
+  ]);
+  assert.deepEqual(dimensions("studio-case-0").tabLabels.map(t=>t.short),["CS","YS"]);
   for(const id of ["studio-set","studio-item-0","studio-item-1","studio-item-2","studio-case-0","studio-story","studio-guide","studio-files"]){
     const {tabGeometry:tabs,bar}=dimensions(id);
     assert.deepEqual(bar,dimensions("studio-set").bar,id+" stage bar");
@@ -64,6 +68,9 @@ for(const [width,height] of [[1366,800],[390,844]]){
     const contents=row[width===390?"appMobile":"app"].map(i=>data.parts[i]).join("");
     checkMotionAssets(step.label,contents,expected.approvedLogo);
     assert.ok(contents.includes(body),"Stale capture "+step.label);
+    if(/^name-(flight|results|wordflight|words|saved|detail|confirm)$/.test(step.label)){
+      assert.doesNotMatch(body,/Current rounds|naming-history|naming-mode-|Yorùbá · 10 body care names/i);
+    }
     if(/^(identity|studio)-/.test(step.label))assert.doesNotMatch(body,/Tola Adeyemi|Hand balm/i);
     if(["identity-founder","identity-logo-approved","identity-studio"].includes(step.label)){
       const svg=decodeURIComponent(body.match(/src="data:image\/svg\+xml;charset=utf-8,([^"]+)"/)[1]);
@@ -74,6 +81,10 @@ for(const [width,height] of [[1366,800],[390,844]]){
     if(step.label==="studio-files")assert.ok(body.includes(expected.kitFileCount+" files · ZIP"));
     const m=measured.get(width+"/"+step.label);
     assert.ok(m);
+    for(const label of dimensions(step.label).tabLabels){
+      assert.ok(label.named&&label.fullVisible===(width===1366)&&label.shortVisible===(width===390),
+        step.label+" · "+label.title+" · wrong tab label at "+width);
+    }
     assert.equal(m.problem,"",step.label);
     assert.equal(m.samples.length,row.id==="identity-to-type"?10:row.kind==="motion"?5:1,step.label);
     for(const pair of m.samples){

@@ -6,7 +6,7 @@ import {studyFonts} from "../../src/lib/identity-engine/type-specimens";
 import {ImprintResearchStage} from "../naming/ImprintResearchMotion";
 import {researchTypography,type TypeResearch} from "./type-research";
 import {ApplicationPreview} from "./IdentityApplication";
-import {IdentitySpread,numberLabel,tabLabel} from "./IdentitySpread";
+import {IdentitySpread,numberLabel} from "./IdentitySpread";
 import spread from "./identity-spread.module.css";
 import LogoTypeTransition from "./LogoTypeTransition";
 import {NextArrow} from "./LogoIntroduction";
@@ -85,7 +85,7 @@ export default function ClientTypography({record,choice,change,saving,failure,on
   const receipt=canAdvance&&!saving&&!failure&&!comparing;
   return <IdentitySpread key={receipt?"receipt":"options"} testId="client-typography" tabs={receipt?undefined:{
     label:"Preview a type pairing",testId:"type-choice",active:index,disabled:saving||!!failure,
-    options:options.map(p=>({title:title(p),short:tabLabel(title(p),"short" in p?p.short:undefined),detail:title(p)+" · "+p.display+" and "+p.body})),
+    options:options.map(p=>({title:title(p),detail:title(p)+" · "+p.display+" and "+p.body})),
     choose:i=>setPreview(options[i])
   }} actions={receipt?<><button type="button" onClick={()=>setComparing(true)}>See all {options.length===3?"three":"options"}</button>
     <button type="button" data-testid="continue-colour" onClick={onContinue}>Continue to Colour <NextArrow/></button></>:<>

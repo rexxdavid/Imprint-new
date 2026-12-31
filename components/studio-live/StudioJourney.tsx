@@ -1,5 +1,7 @@
 "use client";
 
+import {journeyTabs} from "../journey-tabs";
+
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {createPortal} from "react-dom";
 import {StudioCountdown,StudioOpening,StudioResearch,StudioUnveil,type StudioStage} from "../motion/StudioMotion";
@@ -101,8 +103,8 @@ type Motion=StudioStage|null;
 function resting(s:Screen):Panel{
   return s.stage==="revealed"?"case":s.stage==="review"?"set":"board";
 }
-function Tabs({labels,index,choose}:{labels:string[];index:number;choose:(n:number)=>void}){
-  return <>{labels.map((label,i)=><button key={i} type="button" title={label}
+function Tabs({labels,index,choose,numbered}:{labels:string[];numbered?:boolean;index:number;choose:(n:number)=>void}){
+  return <>{journeyTabs(labels,{numbered}).map(({number,label,props},i)=><button key={i} type="button" {...props}
     aria-pressed={index===i} onClick={()=>choose(i)}
     onKeyDown={e=>{
       const k=e.key;
@@ -111,7 +113,7 @@ function Tabs({labels,index,choose}:{labels:string[];index:number;choose:(n:numb
       const n=labels.length,next=k==="Home"?0:k==="End"?n-1:(i+(k==="ArrowRight"?1:n-1))%n;
       const buttons=e.currentTarget.parentElement!.querySelectorAll("button");
       choose(next);buttons[next]?.focus({preventScroll:true});
-    }}><span>{label}</span></button>)}</>;
+    }}><span>{number&&number+" "}{label}</span></button>)}</>;
 }
 
 function brightness(hex:string){
@@ -477,7 +479,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       {next("See three moodboards",()=>setPreview(false),!images[detailImage])}</>;
   }
   else if(page==="board"&&board){
-    nav=<Tabs labels={s.boards.map((b,i)=>num(i)+"  "+b.title)} index={tab} choose={setTab}/>;
+    nav=<Tabs numbered labels={s.boards.map(b=>b.title)} index={tab} choose={setTab}/>;
     content=<section className="choice" key={tab}>{art(board.image,board.title,"composition")}
       <div className="explain"><h1>{board.title}</h1><p>{board.copy}{board.feeling&&<> {board.feeling}</>}</p>{topUp}{s.exhausted&&<p role="status">0 calls left. Ask your reviewer for a top-up before choosing another board.
         {" "}<button className="under" onClick={()=>void act()}>Check balance</button></p>}</div></section>;

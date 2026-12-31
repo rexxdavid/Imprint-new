@@ -1,5 +1,7 @@
 "use client";
 
+import {journeyTabs} from "../journey-tabs";
+
 import { useId, useState, type ReactNode } from "react";
 import {StudioIdentityHeader} from "../motion/StudioInk";
 import s from "./client-logo.module.css";
@@ -42,7 +44,7 @@ function Construction(){
       </g>}
     </svg>
     <div data-journey-tabs="preview" className={s.tabs} role="group" aria-label="How the IMPRINT example takes shape">
-      {states.map((title,i)=><button key={title} type="button" aria-pressed={i===step} onClick={()=>setStep(i)}>{title}</button>)}
+      {journeyTabs(states).map(({label,props},i)=><button key={props.title} type="button" {...props} aria-pressed={i===step} onClick={()=>setStep(i)}>{label}</button>)}
     </div>
   </div>;
 }

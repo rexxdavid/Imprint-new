@@ -205,6 +205,11 @@ export async function play(capture:(label:string)=>Promise<void>){
   await fill(id("naming-notes"),"Keep the Yorùbá tone marks.");
   await shot("name-avoid");
   await press(/^Save notes/,"dialog[open]");
+  const checkNameLayout=()=>{
+    const page=query(id("naming-studio"));
+    if(!page||page.querySelector('[aria-label="Naming briefs"],[data-testid="naming-history"],[data-testid^="naming-mode-"]')||
+       /Current rounds|Yorùbá\s*·\s*10/i.test(page.innerText))throw Error("Extra Naming toolbar or category label");
+  };
   for(const more of [false,true]){
     if(more)await click(id("naming-more"));
     await click(id("naming-review-brief"));
@@ -222,17 +227,35 @@ export async function play(capture:(label:string)=>Promise<void>){
       await until(()=>!query('[data-motion="revealing"]'),"Naming reveal");
     }
     await shot(more?"name-words":"name-results");
+    checkNameLayout();
   }
+  // An older set is still available on request without displacing the results.
+  const earlier=await wait(id("naming-earlier-0"));
+  const notes=earlier.closest("details");
+  // Chromium can give descendants of closed details a layout rectangle.
+  // Check what the user sees on the page before and after the toggle.
+  const historyVisible=()=>query(id("naming-review"))?.innerText.includes("Earlier names ·");
+  if(!notes||notes.open||historyVisible())throw Error("History exposed above the results");
+  notes.querySelector("summary")!.click();
+  await until(historyVisible,"earlier names inside research notes");
+  await click(id("naming-earlier-0"));
+  await wait(id("naming-latest"));
+  if(!query(id("naming-review")+" [data-research-scene]"))throw Error("Did not reopen the illustrated set");
+  await click(id("naming-latest"));
+  if(query(id("naming-review")+" [data-research-scene]"))throw Error("Lost the current set");
   await click(id("naming-save-0"));
   await press(/^Saved \(1\)/,id("naming-review"));
   await shot("name-saved");
+  checkNameLayout();
   await click(id("naming-idea-0"));
   await wait(id("naming-choose-0"));
   await shot("name-detail");
+  checkNameLayout();
   await click(id("naming-choose-0"));
   await wait(id("naming-confirm"));
   if(!query("dialog[open]")?.textContent?.includes("A promise of care"))throw Error("Naming lost the selected direction");
   await shot("name-confirm");
+  checkNameLayout();
   await click(id("naming-confirm"));
   const done=await wait(id("naming-complete"));
   if(!done.textContent?.includes("Ìlérí"))throw Error("Naming lost the founder’s chosen spelling");

@@ -1,21 +1,15 @@
 "use client";
 
+import {journeyTabs} from "../journey-tabs";
+
 import {useId,useRef,type ReactNode} from "react";
 import s from "./identity-spread.module.css";
 
 type Tabs={
   label:string; testId:string; active:number; choose:(i:number)=>void;
-  options:{title:string;short?:string;detail?:string}[]; disabled?:boolean;
+  options:{title:string;detail?:string}[]; disabled?:boolean;
 };
 export function numberLabel(index:number){return String(index+1).padStart(2,"0")}
-
-// Keep the full direction in the accessible name even on narrow screens.
-export function tabLabel(title:string,short?:unknown){
-  if(typeof short==="string"&&short.trim())return short.trim();
-  if(title.length<=11)return title;
-  const words=title.replace(/[,.:!?]/g,"").trim().split(/\s+/);
-  return words.find(word=>word.length>=4&&word.length<=10)??words[0];
-}
 
 // Tabs only preview. The separate action in the dock saves the choice.
 export function IdentitySpread({tabs,children,actions,testId,catalogue=false}:{
@@ -30,8 +24,8 @@ export function IdentitySpread({tabs,children,actions,testId,catalogue=false}:{
   const tabId=(i:number)=>uid+"-"+i;
   return <section className={s.frame} data-testid={testId}>
     {tabs&&<div className={s.tabs} data-journey-tabs="choices" role="tablist" aria-label={tabs.label}>
-      {tabs.options.map(({title,short,detail},i)=><button key={i} type="button" role="tab" id={tabId(i)}
-        disabled={tabs.disabled} aria-label={detail??title} title={title} data-testid={tabs.testId}
+      {journeyTabs(tabs.options,{numbered:true}).map(({number,label,props},i)=><button key={i} type="button" role="tab" id={tabId(i)}
+        disabled={tabs.disabled} {...props} data-testid={tabs.testId}
         aria-controls={panel} aria-selected={tabs.active===i} tabIndex={tabs.active===i?0:-1}
         onClick={()=>preview(i)} onKeyDown={event=>{
           const n=tabs.options.length;
@@ -39,7 +33,7 @@ export function IdentitySpread({tabs,children,actions,testId,catalogue=false}:{
             event.key==="Home"?0:event.key==="End"?n-1:undefined;
           if(next===undefined)return;
           event.preventDefault();preview(next);document.getElementById(tabId(next))?.focus();
-        }}><small>{numberLabel(i)}</small><span>{title}</span><span>{short??title}</span></button>)}
+        }}><small>{number}</small><span>{label}</span></button>)}
     </div>}
     <div ref={pane} className={s.pane} id={panel} role={tabs?"tabpanel":undefined}
       aria-labelledby={tabs?tabId(tabs.active):undefined}>
@@ -52,8 +46,8 @@ export function PreviewPicks<T extends string>({options,active,set,label="Previe
   options:readonly (readonly [T,string])[];active:T;set:(value:T)=>void;label?:string;disabled?:boolean;
 }){
   return <div role="group" aria-label={label} data-journey-tabs="preview" className={s.picks}>
-    {options.map(([value,title])=><button key={value} type="button" disabled={disabled}
-      aria-pressed={active===value} onClick={()=>set(value)}>{title}</button>)}
+    {journeyTabs(options.map(([,title])=>title)).map(({label,props},i)=><button key={options[i][0]} type="button" disabled={disabled} {...props}
+      aria-pressed={active===options[i][0]} onClick={()=>set(options[i][0])}>{label}</button>)}
   </div>;
 }
 export function Preference({kind,title,detail,open,disabled}:{

@@ -115,6 +115,11 @@ function frameClock(id,expectsMotion) {
       Number(getComputedStyle(logo).opacity)>.9?logo.dataset.approvedMark:null;
     const letters=[...document.querySelectorAll("[data-type-part]")];
     const typePose=letters.length?Object.fromEntries(letters.map(el=>[el.dataset.typePart,+getComputedStyle(el).opacity])):undefined;
+    const tabLabels=[...scope.querySelectorAll("[data-journey-tabs] button [data-tab-full]")].map(full=>{
+      const button=full.closest("button"),short=button.querySelector("[data-tab-short]");
+      return {title:button.title,short:short.textContent,fullVisible:getComputedStyle(full).display!=="none",
+        shortVisible:getComputedStyle(short).display!=="none",named:button.getAttribute("aria-label")?.includes(full.textContent)};
+    });
     const rail=scope.querySelector("nav[data-journey-tabs=sections]");
     const tabGeometry=rail?.children.length?[...rail.children].map(tab=>{
       const {x,y,width,height}=tab.getBoundingClientRect();
@@ -129,7 +134,7 @@ function frameClock(id,expectsMotion) {
       return [Math.round(x+width/2),Math.round(y+height/2),height,getComputedStyle(el).fontSize];
     }):undefined;
     send("measure",{ink,typePose,tabGeometry,bar,visibleMark,wide:innerWidth,tall:innerHeight,heading:heading?Math.round(parseFloat(getComputedStyle(heading).fontSize)*10)/10:0,excess:Math.max(0,document.documentElement.scrollWidth-innerWidth,...Array.from(document.querySelectorAll("dialog[open]"),e=>e.scrollWidth-e.clientWidth)),
-      font:heading?getComputedStyle(heading).fontFamily.split(",")[0]:"",
+      tabLabels,font:heading?getComputedStyle(heading).fontFamily.split(",")[0]:"",
       broken:brokenSVG+[...document.images].filter(i=>i.complete&&!i.naturalWidth&&i.hasAttribute("src")).length,
       animations:animations.length,canvas:!!window.__seekAva,scripted:!!window.__seekNaming,
       times:[...new Set(animations.map(a=>a.effect?.getTiming().duration))].sort((a,b)=>a-b),
@@ -163,6 +168,10 @@ function frameClock(id,expectsMotion) {
   document.addEventListener('submit',e=>e.preventDefault(),true);
   document.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight',' '].includes(e.key)){e.preventDefault();send('key',{key:e.key})}});
   addEventListener('load',async()=>{
+    // A captured Naming page has no React timer to dismiss its save notice.
+    for(const notice of document.querySelectorAll('[data-testid="naming-studio"] [role="status"]')){
+      if(notice.textContent==="Saved")setTimeout(()=>{notice.textContent=""},2400);
+    }
     for(const d of document.querySelectorAll("dialog[open]")){
       if(!d.matches(":modal")){d.removeAttribute("open");d.showModal()}
     }

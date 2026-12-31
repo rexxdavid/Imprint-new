@@ -11,7 +11,7 @@ import {NextArrow} from "./LogoIntroduction";
 import s from "./paid-logo.module.css";
 import {LogoColourArt,separatePart} from "./LogoColourArt";
 import {LogoInUse,applicationLabel} from "./IdentityApplication";
-import {IdentitySpread,PreviewPicks,numberLabel,tabLabel} from "./IdentitySpread";
+import {IdentitySpread,PreviewPicks,numberLabel} from "./IdentitySpread";
 import spread from "./identity-spread.module.css";
 
 type Props = {
@@ -154,7 +154,7 @@ export default function WordmarkComparison({name,study,book,record,choice,stageI
     <IdentitySpread testId="wordmark-comparison" tabs={{
       label:"Preview a direction",testId:"paid-choose",active:index,disabled:saving,
       choose:i=>preview(i),options:study.directions.map((direction,i)=>({
-        title:title(i),short:tabLabel(title(i),!blind&&"short" in direction?direction.short:undefined),detail:title(i)+(sameChoice(choice,{index:i,version:versionOf(i)})?", saved":"")+
+        title:title(i),detail:title(i)+(sameChoice(choice,{index:i,version:versionOf(i)})?", saved":"")+
           (!blind&&direction.strategy?", "+logoFormLabel(direction.strategy.form):"")
       }))
     }} actions={<>

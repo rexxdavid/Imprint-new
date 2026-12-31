@@ -18,7 +18,7 @@ function verify(condition:unknown,problem:string):asserts condition{
 }
 async function press(label:string,area=""){
   const button=await until(()=>Array.from(document.querySelectorAll<HTMLButtonElement>(root+" "+area+" button:enabled"))
-    .find(b=>b.textContent?.trim()===label),label);
+    .find(b=>b.textContent?.trim()===label||b.title===label),label);
   button.click();
   await delay(42);
 }
@@ -35,9 +35,29 @@ async function fill(label:string,value:string){
 export async function play(capture:(label:string)=>Promise<void>){
   const reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let sections:string|undefined;
+  const phone=window.matchMedia("(max-width:760px)").matches;
+  const checkLabels=(selector:string,expected:string[])=>{
+    const buttons=Array.from(document.querySelectorAll<HTMLButtonElement>(root+" "+selector+" button"));
+    verify(buttons.length===expected.length,"Unexpected switcher size");
+    buttons.forEach((button,i)=>{
+      const label=button.innerText.trim().replace(/\s+/g," ");
+      verify(label===expected[i],button.title+" showed "+label);
+      verify(button.title&&button.getAttribute("aria-label")?.includes(button.title),"Missing full tab name");
+      const text=button.querySelector("span")??button;
+      verify(text.scrollWidth<=text.clientWidth+1&&text.scrollHeight<=text.clientHeight+1,"Clipped tab "+label);
+    });
+  };
   const snap=async(name:string,selector?:string)=>{
     if(selector)await until(()=>get(selector),selector);
     await delay(40);
+    if(name.startsWith("board-"))checkLabels("nav",phone?["01 AQR","02 FL","03 AD"]:["01 A quiet ritual","02 First light","03 After dusk"]);
+    if(["set","layout","revised","item-0","item-1","item-2"].includes(name)){
+      checkLabels("nav",phone?["All three","TDP","CC","LW"]:["All three","The daily pair","Counter card","Linen wrap"]);
+      checkLabels(".seg",["In use","Layout sketches"]);
+    }
+    if(name.startsWith("case-")||["story","guide","files"].includes(name)){
+      checkLabels("nav",phone?["CS","YS","Guide","Files"]:["Case study","Your story","Guide","Files"]);
+    }
     if(["set","item-0","item-1","item-2","case-0","story","guide","files"].includes(name)){
       const tabs=Array.from(document.querySelectorAll<HTMLButtonElement>(root+" nav button"));
       verify(tabs.length===4&&tabs.filter(t=>t.getAttribute("aria-pressed")==="true").length===1,"Ambiguous tab state");
@@ -148,22 +168,21 @@ export async function play(capture:(label:string)=>Promise<void>){
   await press("Check review status");
   if(!reduced)await snap("count",'[aria-label="Your case study is ready"]');
   const delivery=fixture().screen.delivery!;
-  const compact=window.matchMedia("(max-width:760px)").matches;
   let cover:string|undefined;
   for(let i=0;i<delivery.pages.length;i++){
     await snap("case-"+i,'.fullpage[aria-label="Enlarge Case study · Page '+(i+1)+'"] img');
     const kind=delivery.spreads?.[i].kind;
-    if(compact&&kind==="cover"){
+    if(phone&&kind==="cover"){
       cover=get(".mobileView .art img")?.getAttribute("src")??undefined;
       verify(cover,"cover unavailable");
     }
-    if(compact&&kind==="story"){
+    if(phone&&kind==="story"){
       verify(get(".mobileView .art img")?.getAttribute("src")===cover,
         "mobile story substituted a moodboard for the approved cover");
       verify(get(".mobileView h1")?.textContent===run.screen.boards[0].opening,
         "mobile story lost the approved opening line");
     }
-    if(compact&&kind==="board"){
+    if(phone&&kind==="board"){
       const board=get(".mobileView .complete img")?.getAttribute("src");
       verify(board&&board!==cover,"moodboard lost its own page");
     }

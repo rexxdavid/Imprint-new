@@ -1,5 +1,7 @@
 "use client";
 
+import {journeyTabs} from "../journey-tabs";
+
 import {useEffect,useRef,useState} from "react";
 import {currentProduction,type CaseRecord,type Choice,type ProductionProof} from "../../src/lib/identity-engine/logo-case";
 import {prepareProduction,type ProductionPreview} from "./prepareProduction";
@@ -112,8 +114,8 @@ function Production({record,choice,saving,failure,onSelect,onContinue,onReady}:P
   </>}>
     <div className={spread.left} ref={art} data-ready={painted===frame}>
       {preview.designs.length>1&&<div data-journey-tabs="preview" className={s.tabs} role="group" aria-label="Artwork">
-        {preview.designs.map((d,i)=><button type="button" key={d.id} aria-pressed={item===i}
-          data-testid="production-design" onClick={()=>{if(item!==i){setPainted("");setItem(i);}}}>{d.title}</button>)}
+        {journeyTabs(preview.designs).map(({label,props},i)=><button type="button" {...props} key={preview.designs[i].id} aria-pressed={item===i}
+          data-testid="production-design" onClick={()=>{if(item!==i){setPainted("");setItem(i);}}}>{label}</button>)}
       </div>}
       <div key={"art"+frame} className={s.surface} data-compare={view==="Compare"} data-transparent={transparent}
         style={{backgroundColor:colour.paper}}>

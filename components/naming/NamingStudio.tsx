@@ -1,4 +1,6 @@
 "use client";
+
+import {journeyTabs} from "../journey-tabs";
 import {keepDraft,readDraft} from "./draft";
 import {namingEstimate,namingPlan} from "../../src/lib/naming-engine/plan";
 import {pricePositions,pricePositionHint} from "../../src/lib/price-position";
@@ -123,7 +125,7 @@ function usableDirection(view:NamingView,round:NamingRound){
   return view.direction;
 }
 
-function Round({r,direction,busy,send,locked,readOnly=false,onChoose,onReplay,replaying}:{replaying:boolean;onReplay?:()=>void;r:NamingRound;direction?:string;busy:boolean;send:Send;locked:boolean;readOnly?:boolean;onChoose:(i:number)=>void}) {
+function Round({r,direction,busy,send,locked,readOnly=false,onChoose,onReplay,replaying,otherNames}:{otherNames?:ReactNode;replaying:boolean;onReplay?:()=>void;r:NamingRound;direction?:string;busy:boolean;send:Send;locked:boolean;readOnly?:boolean;onChoose:(i:number)=>void}) {
   const [group,setGroup]=useState(0);
   const [onlySaved,setOnlySaved]=useState(false);
   const [expanded,setExpanded]=useState<number[]>([]);
@@ -163,18 +165,16 @@ function Round({r,direction,busy,send,locked,readOnly=false,onChoose,onReplay,re
       {/^https:\/\//i.test(source.url)?<a href={source.url} target="_blank" rel="noopener noreferrer">{source.brand}</a>:source.brand}
       {" · "}{source.sector} — {source.principle}
     </p>)}
+    {otherNames}
   </details>;
   if(!readOnly&&viewing===null)return <div hidden={replaying} className={s.reading} data-testid="naming-review">
     {onlySaved?<div className={s.storyHead+" "+s.shortlistHead}>
-      <div className={s.storyEyebrow}>{words(r.mode,r.language)}</div>
       <h1 ref={heading} tabIndex={-1}>Your shortlist</h1>
       <p>Which name sounds right when you tell a friend?</p>
     </div>:<div className={s.storyHead+(!art?" "+s.wordsOnly:"")}>
-      {art ? <>
-        <div className={s.storyEyebrow}>{words(r.mode,r.language)} · {total} {hero.subject} names</div>
-        <h1 tabIndex={-1}>{hero.title}<br/><mark>{hero.emphasis}</mark></h1>
-      </> : <div>
-        <div className={s.storyEyebrow}>{words(r.mode,r.language)} · {total} {hero.subject} names</div>
+      {art?<h1 className={s.illustratedTitle} tabIndex={-1}>
+        <span>{hero.title}</span>{" "}<span><mark>{hero.emphasis}</mark></span>
+      </h1>:<div>
         <h1 tabIndex={-1}>{hero.title} <mark data-print-target="">{hero.emphasis}</mark></h1>
       </div>}
       <p>{hero.scenario}</p>
@@ -249,14 +249,13 @@ function Round({r,direction,busy,send,locked,readOnly=false,onChoose,onReplay,re
     </div>}
     {readOnly&&<>
     <section className={s.hero}>
-      <div className={s.over}>{words(r.mode,r.language)} · {total} {hero.subject} names</div>
       <h1 tabIndex={-1}>{hero.title}<br/><mark>{hero.emphasis}</mark></h1>
       <p>{hero.scenario}</p>
       {art&&<RoundArt round={r} plan={art} className={s.picture}/>}
     </section>
     <div className={s.toolrow}>
       <div className={s.tools} data-journey-tabs="choices">
-        {groups.map((name,i)=><button key={i} className={s.pill} aria-pressed={!onlySaved && group===i} onClick={()=>go(i)}>{name}</button>)}
+        {journeyTabs(groups).map(({label,props},i)=><button key={i} {...props} className={s.pill} aria-pressed={!onlySaved && group===i} onClick={()=>go(i)}>{label}</button>)}
       </div>
       <div className={s.tools}>
         <button className={s.pill+" "+s.book} aria-pressed={onlySaved} onClick={()=>go(group,!onlySaved)}>
@@ -1062,21 +1061,18 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   const chosenDirection=view&&active?usableDirection(view,active):undefined;
   const title=chosenDirection?.split(" · ")[0];
   const showRecords=!!(records&&complete);
-  // Keep a single label above the illustration. Other briefs remain available
-  // alongside the follow-up actions without moving the target during a reveal.
-  const afterRound=!!(active&&(!intent||!generation)&&!old&&!readOnly&&!browse&&!view?.history?.length);
-  const roundTools=view&&!firstBrief&&!replaying&&<nav className={s.cluster} data-journey-tabs="choices" aria-label="Naming briefs" style={{paddingTop:12}}>
-              {modes.map(m=>(view.rounds[m]||generation)&&<button className={s.pill} key={m} data-testid={"naming-mode-"+m}
-                disabled={busy} aria-pressed={!old&&mode===m} onClick={()=>select(m)}>
-                {words(m,view.rounds[m]?.language??"")}{view.rounds[m]?" · "+view.rounds[m]?.ideas.length:""}
-              </button>)}
-              {!!view.history?.length&&<select data-testid="naming-history" aria-label="Earlier rounds" disabled={busy} value={historyIndex}
-                onChange={e=>{setHistoryIndex(Number(e.target.value));setIntent(undefined);top()}}>
-                <option value="-1">Current rounds</option>
-                {view.history.map((past,i)=><option key={i} value={i}>Earlier {i+1} · {words(past.mode,past.language)} · {past.ideas[0].name}</option>)}
-              </select>}
-              {browse&&<button className={s.link} onClick={()=>{setBrowse(false);setIntent(undefined);setHistoryIndex(-1);top()}}>{pick?"View finalist":"Back to research"}</button>}
-            </nav>;
+  // The result, shortlist and story start with their own content. Other
+  // sets are available inside the existing research notes, without a toolbar.
+  const alternative=mode==="cultural"?"open":"cultural";
+  const other=view?.rounds[alternative];
+  const otherNames=view&&<div className={s.cluster}>
+    {(other||generation)&&<button type="button" className={s.link} disabled={busy}
+      onClick={()=>select(alternative)}>{other?"View "+other.ideas[0].name+" and more":
+        alternative==="open"?"Explore an open brief":"Explore a cultural brief"}</button>}
+    {view.history?.map((past,i)=>i!==historyIndex&&<button type="button" key={past.run}
+      className={s.link} disabled={busy} data-testid={"naming-earlier-"+i}
+      onClick={()=>{setHistoryIndex(i);setIntent(undefined);top()}}>Earlier names · {past.ideas[0].name}</button>)}
+  </div>;
   useEffect(()=>{
     const el=dialog.current;
     if(!el)return;
@@ -1167,19 +1163,21 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
             </div>
             {!busy&&Object.keys(view.rounds).length>0&&<button className={s.link} onClick={()=>{setBrowse(true);setMode(view.rounds.open?"open":"cultural")}}>View completed names</button>}</>
           :<>
-            {!afterRound&&roundTools}
             {old&&<div className={s.row}>
               <span>Earlier round · Read only</span>
+              <button type="button" className={s.link} data-testid="naming-latest"
+                disabled={busy} onClick={()=>select(mode)}>Back to latest names</button>
               {!locked&&!initial&&<button className={s.pill+" "+s.primary} data-testid="naming-restore" disabled={busy}
                 onClick={()=>{setMode(old.mode);void load({action:"restore",index:historyIndex})}}>Make this round current</button>}
             </div>}
             {active&&(!intent||!generation)?<>
-              {readOnly&&pick&&browse&&<div className={s.row}><button className={s.plain} onClick={()=>{setBrowse(false);top()}}>{winner?.ideas[pick.index].name} · View finalist</button></div>}
               {replaying&&<ResearchReplay title={words(active.mode,active.language)} onSkip={()=>{setReplayRun(null);top()}}/>}
-              <Round direction={usableDirection(view,active)} replaying={replaying} onReplay={transferRun&&!locked&&!paused?()=>{setReplayRun(transferRun);top()}:undefined}
+              <Round otherNames={otherNames} direction={usableDirection(view,active)} replaying={replaying} onReplay={transferRun&&!locked&&!paused?()=>{setReplayRun(transferRun);top()}:undefined}
                 key={active.mode+"-"+historyIndex+"-"+active.run} r={active} readOnly={readOnly} send={action=>void load(action)}
                 busy={busy} locked={locked||!!old} onChoose={index=>setPending({run:active.run,index,name:active.ideas[index].name})}/>
-              {afterRound&&roundTools}
+              {browse&&<button type="button" className={s.link} onClick={()=>{
+                setBrowse(false);setIntent(undefined);setHistoryIndex(-1);top();
+              }}>{pick?"View finalist":"Back to research"}</button>}
               {generation&&!old&&!replaying&&<section className={s.followup}>
                 <div className={s.over}>Still looking?</div>
                 <p>Explore fresh names with the same brief, or use your ratings to refine the direction.</p>
@@ -1189,7 +1187,8 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
                 </div>
               </section>}
             </>:generation?<>
-              {intent&&<button className={s.link} disabled={busy} onClick={()=>select(mode)}>← Back to names</button>}
+              {(intent||other)&&<button type="button" className={s.link} disabled={busy}
+                onClick={()=>select(intent?mode:alternative)}>← Back to names</button>}
               <Start key={(firstBrief?"first":mode)+"-"+view.revision+"-"+intent+"-"+view.providers?.grant} mode={mode} intent={intent} view={view} send={load} busy={busy}
                 error={error} switchMode={firstBrief?setMode:undefined}/>
             </>:

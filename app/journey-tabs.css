@@ -20,7 +20,7 @@
 :root body [data-journey-tabs="sections"]>button[aria-pressed]{
   height:48px;min-width:0;padding-inline:10px;white-space:normal;
 }
-:root body [data-journey-tabs="sections"]>button span{
+:root body [data-journey-tabs="sections"]>button>span{
   min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
   text-wrap:balance;overflow-wrap:anywhere;
 }
@@ -32,10 +32,13 @@
     gap:5px;padding-inline:10px;font-size:14px;
   }
 }
+:root body [data-journey-tabs] [data-tab-short]{display:none}
 @media(max-width:760px){
+  :root body [data-journey-tabs] [data-tab-full]{display:none}
+  :root body [data-journey-tabs] [data-tab-short]{display:inline}
   :root body [data-journey-tabs="sections"]:not(:empty){padding:8px max(8px,calc((100vw - 540px)/2));gap:4px}
   :root body [data-journey-tabs]>button:is([aria-pressed],[aria-selected],[data-testid^="identity-nav-"]){
-    padding-inline:6px;gap:4px;font-size:14px;
+    min-width:44px;padding-inline:6px;gap:4px;font-size:14px;
   }
   :root body [data-journey-tabs="preview"]>button[aria-pressed]{padding-inline:12px}
   :root body [data-journey-tabs="sections"]>button[aria-pressed]{height:46px;padding-inline:5px}

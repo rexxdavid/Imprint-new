@@ -1,5 +1,7 @@
 "use client";
 
+import {journeyTabs} from "./journey-tabs";
+
 import {useCallback,useEffect,useRef,useState,type ReactNode} from "react";
 import {publicQuery} from "../src/lib/strategy-topic";
 import {safeNote,type Answers} from "../src/lib/strategy-questions";
@@ -264,12 +266,12 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
       <button type="button" onClick={leave}><Arrow back/>Back</button>
     </div>
     {stage==="review"&&!intro&&<div className={s.tabs} data-journey-tabs="choices" role="tablist" aria-label="Three directions">
-      {view.directions.map((d,i)=><button key={i} role="tab" id={"direction-"+i} type="button" aria-label={"0"+(i+1)+" "+d.title} aria-controls="direction-story"
+      {journeyTabs(view.directions,{numbered:true}).map(({number,label,props},i)=><button key={i} role="tab" id={"direction-"+i} type="button" {...props} aria-controls="direction-story"
         ref={node=>{tabs.current[i]=node;}} disabled={blocked} aria-selected={i===index} tabIndex={index===i?0:-1}
         onClick={()=>tryTab(i)} onKeyDown={event=>{
           const n=({ArrowLeft:(i+2)%3,ArrowRight:(i+1)%3,Home:0,End:2} as Record<string,number>)[event.key];
           if(n!==undefined){event.preventDefault();tryTab(n);}
-        }}><small>0{i+1}</small><span>{d.title}</span></button>)}
+        }}><small>{number}</small><span>{label}</span></button>)}
     </div>}
     <div ref={pane} tabIndex={-1} className={s.pane}>
       {work?<div className={s.work}><StudioResearch entrance="foundation" brandName={stage==="research"?"Market research":"Your directions"} title={stage==="research"?"Reviewing your answers":"Finding your direction"}

@@ -7,7 +7,7 @@ import {LogoColourArt} from "./LogoColourArt";
 import {customPalette,paletteStudies,type PaletteStudy,type CustomColours} from "../../src/lib/identity-engine/palette-study";
 import {wcagForPair} from "../../src/lib/identity-engine/colour-math";
 import {ApplicationPreview} from "./IdentityApplication";
-import {IdentitySpread,numberLabel,tabLabel} from "./IdentitySpread";
+import {IdentitySpread,numberLabel} from "./IdentitySpread";
 import spread from "./identity-spread.module.css";
 import SectionTransition from "./SectionTransition";
 import {NextArrow} from "./LogoIntroduction";
@@ -141,7 +141,7 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
   const contrast=wcagForPair(ink.hex,canvas.hex);
   return <IdentitySpread testId="client-palette" tabs={{
     label:"Preview a palette",testId:"palette-choice",active:Math.max(0,index),
-    options:choices.map(p=>({title:p.title,short:tabLabel(p.title,"compact" in p?p.compact:undefined)})),
+    options:choices.map(p=>({title:p.title})),
     disabled:saving||!!failure,choose:i=>{setPreview(choices[i].id);setSwatch(undefined)}
   }} actions={<>
     <button type="button" disabled={saving||!!failure} onClick={()=>setReplaying(true)}>Replay opening</button>

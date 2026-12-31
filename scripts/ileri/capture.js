@@ -66,6 +66,8 @@ function installReplay(part,run){
         for(const e of root.querySelectorAll("img[src]"))if(!e.getAttribute("src").startsWith("data:")){
           if(e.src.startsWith("blob:")){
             const src=[...document.images].find(img=>img.src===e.src);
+            // A fast transition can reach Files before the blob image decodes.
+            if(src&&!src.complete)await src.decode();
             if(!src?.naturalWidth)throw Error("Unresolved image in "+label);
             const c=document.createElement("canvas");c.width=src.naturalWidth;c.height=src.naturalHeight;
             c.getContext("2d").drawImage(src,0,0);e.src=c.toDataURL();
