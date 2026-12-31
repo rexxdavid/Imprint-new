@@ -88,3 +88,27 @@ The private editor selects useful views from approved applications. A single lig
 Each saved frame has a receipt tied to its approval and source. A known visual failure permits one correction within the existing authorization and budget. If both visuals fail, the original application goes to private review. Uncertain requests and storage failures stop the job. The worker rechecks the complete set before assembling the PDF, then inspects the packaged files.
 
 In the existing private delivery review, compare each scene with its source. Confirm the same lead and products, the correct packaging, materials and lettering, natural edges and shadows, and a consistent light and grade across the set. Reject unintended additions or misleading crops. New viewpoints require approved source views. The illustrated fixtures test preservation and sequencing. Photographic realism needs a separate visual review using suitable source photographs.
+
+## Connected photographic studies
+
+The internal page worker commissions a sequence for an approved set of hero products. The director receives the existing research, original mark, approved applications, selected design decisions and photographs. It plans the story before any new exposure. Each shot inherits the art direction, the relevant approved reference and context from the sequence. The closing signature always uses the master. Proposed extensions are outside this treatment. The print worker uses the existing Studio PDF checks and makes no change to an approval, release, kit or public screen.
+
+The server functions accept a project commission. The local operator scripts below are limited to the two existing private handoffs and the twelve subjects requested for this comparison. The original shoot journal, approved assets, research and locked models must be available locally. No credentials or photography belong in Git. Use Node 24 from the repository root. Replace `ileri` with `dawnfold` to use the second handoff.
+
+```sh
+node --import tsx scripts/photography/pages.ts --check ileri
+node --import tsx scripts/photography/print-pages.ts --offline ileri /private/path/to/registration.json
+```
+
+The first command validates the source material. The second requires a completed photographic run. It replays the recorded requests with network access and reservations blocked, then writes a private PDF, twelve JPEG pages, a profile and three separate posts. The optional registration file maps zero-based page numbers to the SHA-256 digest of that exposure, a type area, crop focus or type size. On a specimen or showcase it can also locate the master, a planned title or a confirmed product name in a photographed print area. Coordinates use the 1800 by 1200 page. Recheck fit and contrast on the printed proof. A changed exposure invalidates its placement.
+
+Only with explicit authorization for the configured paid provider and a fresh allowance can an operator start a new commission. Preserve the configured network settings. Load the three private Studio variables described above. The following commands can incur charges.
+
+```sh
+node --import tsx scripts/photography/pages.ts --commission ileri 11
+node --import tsx scripts/photography/print-pages.ts --review ileri /private/path/to/registration.json
+```
+
+Each private pages-v1 journal permits a plan, eleven new exposures, a proof inspection and a final review. Operations are reserved before dispatch. Any unresolved operation stops new spending. Only after separately authorized reconciliation of an interrupted first plan can an operator count its exact request digest as spent with `pages.ts --reconcile-plan ileri DIGEST`. One replacement plan then consumes the intermediate inspection slot. The last review covers the complete book. Neither mode permits automatic paid retries. A changed layout can be reprinted offline but cannot be sent for a second paid review on this journal.
+
+These files are private design proofs. A photograph can vary from approved artwork and the visual review is advisory. Keep notes, model responses, usage and provider credentials out of the finished book. Only a separately approved production workflow can publish a kit.

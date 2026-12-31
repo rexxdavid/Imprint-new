@@ -122,6 +122,12 @@ export function openJournal(directory:string){
     db.prepare("INSERT INTO jobs(binding,payload) VALUES (?,?)").run(input,JSON.stringify(payload));
   }
   return {io,persist,close:()=>db.close(),
+    // Use the journal's exclusive connection, never a snapshot or a second ledger.
+    summary(){
+      const rows=db.prepare("SELECT operation,status,cost_usd FROM requests ORDER BY rowid").all() as
+        {operation:string;status:string;cost_usd:number|null}[];
+      return rows.map(({operation,status,cost_usd})=>({operation,status,cost_usd}));
+    },
     // Explicit local reconciliation only. Count an interrupted dispatch
     // against the cap forever. Its exact request cannot be sent again.
     countLost(key:string){

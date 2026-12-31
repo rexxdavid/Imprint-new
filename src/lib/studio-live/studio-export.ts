@@ -580,3 +580,19 @@ export async function inspectKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark
     guidePages.every((page,i)=>page.equals(rendered.guidePages[i])),"studio_render_mismatch");
   return {files,guidePages,fontProof:rendered.fontProof,spreads:rendered.spreads};
 }
+
+// A private collection uses the very same master comparison, type drawing,
+// JPEG encoder and verified PDF streams as Studio. This path cannot create a
+// delivery record, grant a release or change an existing kit.
+export async function buildCollectionProof(input:StudioExportInput,
+  commission:import("./case-edition").Commission,plan:import("./case-commission").Sequence,
+  plates:Uint8Array[],register:import("./case-press").RegistrationSet={},
+  proof?:import("./case-commission").VisualRead){
+  assertStudioMaster(input.svg);
+  await compareLogo(input.logo,input.svg);
+  const {printCollection}=await import("./case-press");
+  const {pages,social}=await printCollection(input,commission,plan,plates,
+    await studioPalette(input.logo,input.colours),register,proof);
+  const pdf=await checked(pages);
+  return {pages,social,pdf};
+}

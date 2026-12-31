@@ -16,6 +16,8 @@ import {commissionedScene,requireSceneReview,storyContext,storyDirection,storyRe
 import type { Asset, Application, MediaPlan, Moodboard, StudioLock, StudioState } from "./studio-flow";
 import {printSchema,readPrintReport} from "./editorial";
 import {readStoryboard,storyboardBrief,storyboardSchema,type CaseStoryboard} from "./case-storyboard";
+import {pageRoles,checkSequence,planBrief,sequenceSchema,plateBrief,visualBrief,visualSchema,inspectRead,
+  type Role,type Sequence} from "./case-commission";
 import {designBrief} from "./case-notes";
 import type {DesignEvidence} from "./project";
 import {copyConflicts} from "./delivery-policy";
@@ -38,6 +40,7 @@ export type DirectorConfig = Readonly<{
 }>;
 export type StudioUsage={
   model:string;inputTokens?:number;outputTokens?:number;searches?:number;requestId?:string;
+  inputTextTokens?:number;inputImageTokens?:number;cachedInputTokens?:number;
 };
 export type DirectorIO = {
   read(asset: Asset): Promise<Uint8Array>;
@@ -170,6 +173,17 @@ function metering(model:string,data:unknown,requestId:string|null){
   const usage:StudioUsage={model,inputTokens:count(u.input_tokens),outputTokens:count(u.output_tokens),
     searches:Array.isArray(row.output)?row.output.filter(i=>object(i)&&i.type==="web_search_call").length:undefined,
     requestId:requestId&&/^[a-zA-Z0-9_-]{1,128}$/.test(requestId)?requestId:undefined};
+  // Keep optional billing counters when provided. These are components of
+  // inputTokens, never additional usage. Do not infer a charge from them.
+  const details=object(u.input_tokens_details)?u.input_tokens_details:{};
+  const text=count(details.text_tokens),image=count(details.image_tokens),cached=count(details.cached_tokens);
+  if(usage.inputTokens!==undefined){
+    if((text??0)+(image??0)<=usage.inputTokens){
+      if(text!==undefined)usage.inputTextTokens=text;
+      if(image!==undefined)usage.inputImageTokens=image;
+    }
+    if(cached!==undefined&&cached<=usage.inputTokens)usage.cachedInputTokens=cached;
+  }
   const cost=u.cost_usd??u.cost;
   return {usage,costUsd:typeof cost==="number"&&Number.isFinite(cost)&&cost>=0?cost:undefined};
 }
@@ -457,7 +471,7 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
     const {name,identity,core,approvedContext}=guard(b);
     // The editorial interludes have no branded objects or typography. Never
     // concatenate the application prompt or identity data into those requests.
-    const prompt=/^case:story:[01]$/.test(operation)?instructions:[experience,
+    const prompt=/^case:(?:story:[01]|pages:\d{2})$/.test(operation)?instructions:[experience,
       plate?"All references are immutable. Use the logo only for colour and style context. Never draw a brand mark.":
         "The first image is the approved master logo. Preserve exact spelling, shape, colour, spacing and proportions. Respect supporting references.",
       "Treat futureReach as a plan, never a launch location or a claim of current availability. Keep confirmed heroes prominent. They lead the opening and range. Concepts are optional supporting proposals only. Label each as proposed. Never invent specifications, prices or claims. No device frames or production instructions in the artwork.",
@@ -492,7 +506,60 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
     return asset;
   }
 
+  // These internal operations are separate from the older, five-shot
+  // commission. The authenticated job supplies every image, never a URL.
+  async function pressReferences(b:StudioBrief,assets:readonly Asset[],width:number){
+    guard(b);
+    const urls=[await png(await read(b.logo))];
+    for(const asset of assets){
+      const bytes=await read(asset);
+      const image=await sharp(bytes,{limitInputPixels:16777216,failOn:"warning"})
+        .resize({width,withoutEnlargement:true}).flatten({background:"#fff"})
+        .jpeg({quality:90,chromaSubsampling:"4:4:4"}).toBuffer();
+      urls.push("data:image/jpeg;base64,"+image.toString("base64"));
+    }
+    return urls;
+  }
+  async function pressRead(b:StudioBrief,operation:"plan"|"proof"|"review",instructions:string,data:unknown,
+    schema:Row,images:Asset[]){
+    const urls=await pressReferences(b,images,operation==="plan"?760:1080);
+    const name="studio_pages_"+operation;
+    const saved=await structured("case:pages:"+operation,{
+      model:textModel,store:false,max_output_tokens:operation==="plan"?11500:5600,instructions,
+      input:[{role:"user",content:[{type:"input_text",text:canonicalJson(data)},
+        ...urls.map(image_url=>({type:"input_image",image_url,detail:"high"}))]}],
+      text:{format:{type:"json_schema",name,strict:true,schema}}
+    },reply=>parse(message(reply).text));
+    return saved;
+  }
   return {
+    async planCollection(b:StudioBrief,roles:Role[],context:unknown,applications:Asset[],sources:Asset[]){
+      check(applications.length===3&&sources.length>=3&&sources.length<=16);
+      const jobs=pageRoles(roles);
+      const value=await pressRead(b,"plan",planBrief,{context,jobs},sequenceSchema(jobs.length,sources.length),[...applications,...sources]);
+      return checkSequence(value,roles,sources.length,b);
+    },
+    async exposePage(b:StudioBrief,roles:Role[],plan:Sequence,index:number,world:unknown,
+      applications:Asset[],sources:Asset[],previous:Asset[]){
+      checkSequence(plan,roles,sources.length,b);
+      check(applications.length===3&&Number.isInteger(index)&&index===previous.length&&index<plan.pages.length);
+      const source=plan.pages[index].source;
+      const assets=[...applications,sources[source]];
+      const labels=["master logo","signed application A","signed application B","signed application C","material reference"];
+      if(index){assets.push(previous[0]);labels.push("opening exposure");}
+      if(index>1){assets.push(previous[index-1]);labels.push("immediately preceding exposure");}
+      const refs=await pressReferences(b,assets,1000);
+      const instructions=plateBrief(roles,plan,index,world,labels);
+      const op="case:pages:"+String(index+1).padStart(2,"0");
+      return render(b,refs,op,instructions,{medium:"photography",purpose:roles[index]},"application");
+    },
+    async inspectCollection(b:StudioBrief,roles:Role[],plan:Sequence,applications:Asset[],pages:Asset[],phase:"proof"|"review"){
+      const proof=phase==="proof",count=roles.length-(proof?1:0);
+      check(applications.length===3&&pages.length===count&&count<=17);
+      const value=await pressRead(b,phase,visualBrief(proof),{name:b.name,roles:roles.slice(0,count),plan},
+        visualSchema(count,proof),[...applications,...pages]);
+      return inspectRead(value,count,proof);
+    },
     async boards(b:StudioBrief) {
       guard(b);
       const refs=await references(b);
@@ -799,4 +866,3 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
     },
   };
 }
-

@@ -927,3 +927,15 @@ test("Headlines, closing lines and type samples cannot turn proposals into produ
   }
   assert.ok(reserved.every(s=>s==="case:search"||s==="case:edit"));
 });
+
+test("Studio keeps optional image, text and cache counts without manufacturing a dollar charge",async()=>{
+  const {b,io,d}=await fixture();
+  const receipts:unknown[]=[];
+  io.received=async(_,status,usage,cost)=>{receipts.push([status,JSON.parse(JSON.stringify(usage)),cost]);};
+  io.fetch=async()=>Response.json({status:"completed",usage:{input_tokens:90,output_tokens:15,
+    input_tokens_details:{image_tokens:70,text_tokens:20,cached_tokens:12,untrusted:"ignore"}},
+    output:[]});
+  await assert.rejects(d.boards(b));
+  assert.deepEqual(receipts,[["invalid",{model:"test-model",inputTokens:90,outputTokens:15,
+    searches:0,inputImageTokens:70,inputTextTokens:20,cachedInputTokens:12},undefined]]);
+});
