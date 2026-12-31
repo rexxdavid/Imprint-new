@@ -105,7 +105,7 @@
 
 /* Preserve the approved subject while applying the demonstration's
    slide, spin, line drawing and finishing accent to its separate layers. */
-.heroArt:has([data-reveal-subject="bottle"]) {transform:rotate(-5deg)}
+.heroArt:has([data-reveal-subject]) {transform:rotate(-5deg)}
 @media (prefers-reduced-motion:no-preference) {
   [data-motion="revealing"] .heroArt [data-reveal-subject] {animation:slideIn .79s .52s cubic-bezier(.18,.78,.3,1.05) both}
   [data-motion="revealing"] .heroArt [data-petal] {transform-box:fill-box;transform-origin:center;animation:openPetal .79s .52s cubic-bezier(.18,.78,.3,1.05) both}
