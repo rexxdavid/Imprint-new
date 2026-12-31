@@ -22,7 +22,9 @@ function creativeDecision(proof:CreativeInspection,form:FormData):CreativeReview
       throw Error("Review the social work or explain why it falls outside this edition.");
     social={kind:"omitted",reason};
   }
-  return {pages:[...proof.pages],applications:proof.applications.map(a=>a.id),recognition,colour:true,craft:true,
+  const continuity=value("continuity");
+  if(proof.moodboard&&!continuity)throw Error("Compare this book with the selected board.");
+  return {...(proof.moodboard?{moodboard:{id:proof.moodboard.id,continuity}}:{}),pages:[...proof.pages],applications:proof.applications.map(a=>a.id),recognition,colour:true,craft:true,
     pacing:true,verdict:"approve",social};
 }
 

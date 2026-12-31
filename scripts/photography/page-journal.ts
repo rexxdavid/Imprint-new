@@ -11,7 +11,7 @@ const operations=["case:pages:plan",
 
 export function openPageJournal(directory:string,binding:string,reconcile?:string){
   if(typeof binding!=="string"||!binding.trim())throw Error("studio_journal_mismatch");
-  const edition="pages-v1:"+sha(JSON.stringify([binding,operations]));
+  const edition="pages-v2:"+sha(JSON.stringify([binding,operations]));
   privateFolder(directory);
   // Never open an older shoot for writing, even if given its original binding.
   const file=join(directory,"run.sqlite"),info=lstatSync(file,{throwIfNoEntry:false});

@@ -32,7 +32,7 @@ async function edition(roles:Role[]=["opening","showcase","signature"]){
   const input:StudioExportInput={name,core,logo,svg,colours,fonts,applications,media,story:"Paper for writers.",
     board:{image:media[0].image,title:"Corners",story:"Follow the fold."}};
   const heroes=["Notebook","Writing pad"];
-  const c:Commission={roles,revision:"revision",applications:applications.map(a=>asset(a.image)),photos:media.map(m=>asset(m.image)),
+  const c:Commission={board:{id:"chosen",title:input.board.title,story:input.board.story,asset:asset(input.board.image),pixelDigest:hash(input.board.image),lock:{sessionId:"local",projectId:"paper",identityDigest:hash(svg),coreDigest:hash(core)}},roles,revision:"revision",applications:applications.map(a=>asset(a.image)),photos:media.map(m=>asset(m.image)),
     brief:{name,core,logo:asset(logo),publicTopic:"Stationery",story:input.story,identity:core,
       lock:{identityDigest:hash(svg),coreDigest:hash(core),projectId:"books",sessionId:"press"},
       photoEvidence:{range:{heroes,proposals:[]},facts:[]}},
@@ -46,7 +46,7 @@ async function edition(roles:Role[]=["opening","showcase","signature"]){
       {headline:"A desk",line:"",source:5},{headline:"Together",line:"",source:0}]}};
   const plates=await Promise.all(plan.pages.map((_,i)=>negative(240-i)));
   const print=(regs:RegistrationSet={})=>printCollection(input,c,plan,plates,palette,regs);
-  return {input,plates,print};
+  return {input,plates,print,plan,c};
 }
 
 test("The full book prints one page per role, three separate social artworks and the exact closing mark",async()=>{
@@ -124,4 +124,20 @@ test("The press rejects wrong-size, missing or duplicated negatives and substitu
     await assert.rejects(print(),/invalid_page_art/);
     Object.assign(input,original);
   }
+});
+
+test("A directed edition reprints just the changed type page and rejects a swapped board",async()=>{
+  const {print,plan,input}=await edition(["opening","colour","typography","campaign","signature"]);
+  plan.route={alternative:"Paper folds",reason:"Show the light on ink",signature:"Ink",exclusions:"No flourishes"};
+  for(const [i,page] of plan.pages.entries()){
+    page.composition={edge:"left",emphasis:63,focusX:80,focusY:50,echo:"none",tone:"paper"};
+    page.purpose="Show "+page.title;
+  }
+  plan.social.posts.forEach(post=>post.job=post.headline);
+  const first=await print();
+  plan.pages[2].title="Fold the page.";
+  const revised=await print();
+  assert.deepEqual(first.pages.flatMap((p,i)=>hash(p)===hash(revised.pages[i])?[]:[i]),[2]);
+  input.board.image=input.media[2].image;
+  await assert.rejects(print(),/invalid_page_art/);
 });

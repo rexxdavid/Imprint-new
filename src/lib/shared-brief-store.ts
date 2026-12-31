@@ -1,4 +1,5 @@
 import type {Dossier} from "./brief-research";
+import type {Direction} from "./strategy";
 import type {ProductRange} from "./product-range";
 // Private, server-side checkpoint. All authors use their existing transaction
 // and session lock. Neither a client payload nor a provider can set this row.
@@ -13,6 +14,7 @@ export type Foundation=Pick<Inputs,"evidence"|"fields"|"refs"|"language"|"unansw
   market?:NonNullable<Inputs["fill"]["market"]>;
 };
 export type NameDecision={
+  strategyApproved?:true;
   name:string; route:"open"|"cultural"|"kept"; culture:string|null;
   selection:number[]; review:PrivateReviewEvidence;
   search?:{market:string;price:string|null;category:string;job:string};
@@ -24,7 +26,7 @@ export type SharedBrief={
   provenance?:{field:string;turn?:number;note?:number;original:string;value:string;status:string}[];
   range?:ProductRange;
   research?:Dossier[];
-  foundation:Foundation;direction?:{revision:number;status:string;choice?:string};
+  foundation:Foundation;direction?:{revision:number;status:string;choice?:string;selected?:Direction};
   naming?:NameDecision;
   identity?:{revision:number;context:string;receipt:string;stage:string};
   studio?:{revision:number;edition:string;stage:string};

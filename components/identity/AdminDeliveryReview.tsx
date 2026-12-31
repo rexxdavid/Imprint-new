@@ -64,6 +64,14 @@ function EditorialReview({book,endpoint,version,verdict,onVerdict}:{
   return <fieldset style={{minWidth:0}}>
     <legend>Editorial review</legend>
     <div className={s.form}>
+      {book.moodboard&&<>
+        <p>Selected direction · {book.moodboard.title}</p>
+        <img src={preview(endpoint,version,book.moodboard.id)} alt={book.moodboard.story} style={{width:"100%",height:"auto"}}/>
+        <label>Which choices in the board carry from the opening through the applications to the close?
+          <textarea required name="continuity" rows={3} maxLength={320}/>
+        </label>
+      </>}
+      {book.changedPages?.length?<p>Check the corrected pages and their neighbours · {book.changedPages.join(", ")}</p>:null}
       <p>Read the whole case study in order. Open any page for a closer look. These notes stay private.</p>
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(84px,1fr))",gap:6}}>
         {book.pages.map((id,i)=>{
@@ -114,7 +122,24 @@ function EditorialReview({book,endpoint,version,verdict,onVerdict}:{
   </fieldset>;
 }
 
-function DecisionForm({proof,endpoint}:{proof:Delivery;endpoint:string}){
+function DecisionForm({proof,endpoint,reload}:{proof:Delivery;endpoint:string;reload:()=>void}){
+  const fields=proof.creative?.copyFields;
+  const [current,select]=useState("");
+  const selected=fields?.find(f=>f.key===current);
+  async function revise(form:HTMLFormElement){
+    if(!selected||approved||pending)return;
+    setPending(true);
+    try{
+      const after=String(new FormData(form).get("after")??"").trim();
+      const body={action:"correct_copy",version:proof.version,key:selected.key,before:selected.text,after};
+      const response=await fetch(endpoint,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+      const result=await response.json();
+      if(response.ok&&result.status==="corrected")reload();
+      else setIssues(result.issues??["Reload the current proof before making a change."]);
+    }catch{setIssues(["Check the current proof before submitting again."]);}
+    finally{setPending(false);}
+  }
   const [pending,setPending]=useState(false);
   const [verdict,setVerdict]=useState("");
   const [issues,setIssues]=useState(proof.issues);
@@ -139,6 +164,18 @@ function DecisionForm({proof,endpoint}:{proof:Delivery;endpoint:string}){
   return <>
     <p>Version · <code style={{overflowWrap:"anywhere"}}>{proof.version}</code></p>
     {approved?<p role="status">This version has passed delivery inspection.</p>:<>
+      {fields?.length?<details>
+        <summary>Correct one line of case study copy</summary>
+        <form className={s.form} onSubmit={event=>{event.preventDefault();void revise(event.currentTarget);}}>
+          <label>Current wording<select required value={current} onChange={e=>select(e.target.value)}>
+            <option value="">Choose the text</option>
+            {fields.map(f=><option key={f.key} value={f.key}>{f.text}</option>)}
+          </select></label>
+          {selected&&<label>Replacement<textarea key={current} required name="after" defaultValue={selected.text} maxLength={350}/></label>}
+          <p>This reprints the page locally. The full revised book needs a fresh review. Existing form entries will be cleared.</p>
+          <button type="submit" disabled={!selected||pending}>Reprint for review</button>
+        </form>
+      </details>:null}
       <h4>Confirmed offers in founder order</h4>
       <ol>{heroes.map(name=><li key={name}>{name}</li>)}</ol>
       <p>Each must lead at least one final scene. The cover, first reveal and every scene featuring a concept must give a confirmed offer the lead.</p>
@@ -202,7 +239,7 @@ export default function AdminDeliveryReview({sessionId}:{sessionId:string}){
     </form>
     <p>Reviewing · {campaign||"Main edition"}</p>
     {!proof?<p>Checking for a saved version…</p>:"version" in proof?
-      <DecisionForm key={proof.version} endpoint={endpoint} proof={proof}/>:
+      <DecisionForm reload={()=>setAttempt(n=>n+1)} key={proof.version} endpoint={endpoint} proof={proof}/>:
       proof.status==="blocked"?<ul role="alert" className={s.error}>{proof.issues.map((issue,i)=><li key={i}>{issue}</li>)}</ul>:
       <p>{proof.status==="empty"?"No saved delivery to inspect.":"Couldn’t open this delivery."}</p>}
     <button type="button" className={s.open} disabled={!proof} onClick={()=>setAttempt(n=>n+1)}>Reload delivery</button>

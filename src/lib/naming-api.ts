@@ -1,6 +1,6 @@
 import {rangeMatchesOffers} from "./product-range";
 import {generationReady} from "./generation-readiness";
-import {namingDossier,researchContext} from "./brief-research";
+import {directionText,namingDossier,researchContext} from "./brief-research";
 import {saveName,sharedInputs,saveFoundation,saveNamingResearch} from "./shared-brief";
 import {readSharedBrief,briefPointer,BriefChanged} from "./shared-brief-store";
 import {selectionFor} from "./strategy-store";
@@ -90,7 +90,7 @@ async function open(token:string) {
     const base={...project(state,inputs,canGenerate,s.row.revision),providers,searchProvider:providers.search,draftScope};
     // A stale naming form cannot silently accept a direction picked in another tab.
     return direction?{...base,direction,revision:1_000_000_000_000+(preference?.revision??0)*10_000_000_000+base.revision}:base;};
-  return {s,state,view,canGenerate,direction};
+  return {s,state,view,canGenerate,direction:shared?.direction?.selected?directionText(shared.direction.selected):direction};
 }
 
 // Called only by the explicit existing-name form in the same transaction
@@ -317,6 +317,8 @@ async function perform(token:string,id:string,job:Work) {
             if(!await ledger.publish(r,names,language))return false;
             const current=state.rounds[round.mode];
             if(current)state.previous.push(current);
+            const dossier=namingDossier(market,work.brief.scope.market,namingProviders().search,pool.analogues);
+            (state.studies??=[]).push({run:round.run,dossier});
             state.rounds[round.mode]=round;
             Object.assign(state.costs[state.costs.length-1],budget.usage,{status:"complete"});
             delete state.pending;

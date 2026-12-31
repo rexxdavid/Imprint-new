@@ -4,6 +4,7 @@ import {languageSpan} from "./ava-examples";
 import {validCulture} from "./naming-culture";
 import {randomUUID} from "node:crypto";
 import type {AvaMemory} from "./ava-supervisor";
+import type {Dossier} from "./brief-research";
 import {canConfirmExistingName} from "./naming-access";
 import {closingMemory} from "./ava-closing-review";
 import {refinedBrief} from "./ava-refinement";
@@ -15,6 +16,8 @@ import type {NamingAction,NamingBrief,NamingChoice,NamingScope,NamingCost,Naming
 export type Work={run:string;brief:NamingBrief;step:number;epoch:number;interview:number;at:number;
   choices:Choices;receipt:Approval;lease:{until:number};grant:string};
 export type NamingState={revision:number;sharedSource?:string;rounds:Partial<Record<NamingMode,NamingRound>>;finalist:NamingChoice|null;
+  // Keep the evidence for restored rounds too. Excluded from project().
+  studies?:{run:string;dossier:Dossier}[];
   keptName?:{name:string;approval:true;interview:number;epoch:number};
   pending?:Work;previous:NamingRound[];costs:NamingCost[];issue?:string};
 export function confirmedExistingName(s:Pick<NamingState,"keptName"|"rounds"|"finalist"|"pending">,m:AvaMemory,epoch:number,interview:number) {

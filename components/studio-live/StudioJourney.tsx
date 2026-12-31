@@ -136,7 +136,7 @@ function LayoutSketch({s,item,logo,photo,index}:{s:Screen;item:Picture;logo?:str
     <span className="sketchSheet" data-layout={index} style={{background,color:ink}}>
       {logo&&<img className="sketchLogo" alt={s.name} src={logo}/>}
       <img className="sketchPhoto" alt={item.title} src={photo}/>
-      <strong style={{fontFamily:family(s.fonts[0]?.family),fontSize:item.title.length>70?"2.55cqw":item.title.length>38?"3.4cqw":undefined}}>{item.title}</strong>
+      <strong style={{fontFamily:family(s.fonts[0]?.family),fontWeight:s.fonts[0]?.weight,fontSize:item.title.length>70?"2.55cqw":item.title.length>38?"3.4cqw":undefined}}>{item.title}</strong>
     </span>
   </span>;
 }
@@ -163,11 +163,11 @@ function Transcript({spread,s,ground}:{spread:MobileSpread;s:Screen;ground:strin
   const display=s.fonts.find(f=>/^(display|heading|headline|title)$/i.test(f.role))??s.fonts[0];
   const body=s.fonts.find(f=>/^body$/i.test(f.role))??s.fonts.at(-1);
   return <article className="mobileView" data-kind={spread.kind} data-publication data-edition="2"
-    style={{backgroundColor:ground,color:readingInk(ground,s.colours),fontFamily:family(body?.family)}}>
+    style={{backgroundColor:ground,color:readingInk(ground,s.colours),fontFamily:family(body?.family),fontWeight:body?.weight}}>
     <div dir="auto">
-      {words.title&&<h1 style={{fontFamily:family(display?.family)}}>{words.title}</h1>}
+      {words.title&&<h1 style={{fontFamily:family(display?.family),fontWeight:display?.weight}}>{words.title}</h1>}
       {words.body&&<p>{words.body}</p>}
-      {words.caption&&<small>{words.caption}</small>}
+      {words.caption&&<small style={{fontWeight:body?.weight}}>{words.caption}</small>}
     </div>
   </article>;
 }
@@ -180,7 +180,7 @@ function PublicationReading({spread,s,art,logo}:{spread:MobileSpread;s:Screen;ar
     spread.copy.slice(title.length).trim():"copy" in spread?spread.copy:undefined;
   const photo=spread.image&&art(spread.image,title||copy||s.name);
   const mark=logo&&<img className="readLogo" src={logo} alt={s.name}/>;
-  const heading=(text:string)=><h1 style={{fontFamily:family(display?.family)}}>{text}</h1>;
+  const heading=(text:string)=><h1 style={{fontFamily:family(display?.family),fontWeight:display?.weight}}>{text}</h1>;
   if(spread.kind==="logo")return <>{photo}<div className="markOnly">{mark}</div></>;
   const cover=spread.kind==="cover";
   return <>
@@ -196,14 +196,14 @@ function PublicationReading({spread,s,art,logo}:{spread:MobileSpread;s:Screen;ar
         {heading(c.name)}<p>{c.hex.toUpperCase()}</p></div>)}</section>}
     {spread.kind==="type"&&<div>{families(s.fonts).slice(spread.start,spread.start+4).map(f=>
       <section key={f.family}>
-        <h1 style={{fontFamily:family(f.family),fontWeight:display?.family===f.family?700:400}}>{f.family}</h1>
+        <h1 style={{fontFamily:family(f.family),fontWeight:display?.family===f.family?(display.weight??700):(s.fonts.find(item=>item.family===f.family)?.weight??400)}}>{f.family}</h1>
         <small>{f.roles.join(" · ")}</small>
       </section>)}</div>}
   </>;
 }
 function ReadingView({spread,s,selected,art,logo,storyArt}:{spread:MobileSpread;s:Screen;selected:Picture;art:RenderArt;logo?:string;storyArt:string}){
   if(spread.publication)return <PublicationReading spread={spread} s={s} art={art} logo={logo}/>;
-  const heading=(title:string)=><h1 style={{fontFamily:family(s.fonts[0]?.family)}}>{title}</h1>;
+  const heading=(title:string)=><h1 style={{fontFamily:family(s.fonts[0]?.family),fontWeight:s.fonts[0]?.weight}}>{title}</h1>;
   const mark=logo&&<img className="readLogo" src={logo} alt={s.name}/>;
   switch(spread.kind){
     case "cover":case "application":case "media":case "feature":
@@ -217,7 +217,7 @@ function ReadingView({spread,s,selected,art,logo,storyArt}:{spread:MobileSpread;
       <div className="readSwatch" key={c.role} style={{background:c.hex,color:contrastingInk(c.hex)}}>
         {heading(c.name)}<p>{c.hex}</p></div>)}</section>;
     case "type":return <div>{mark}{s.fonts.slice(spread.start,spread.start+4).map(f=>
-      <section key={f.role}><small>{f.role}</small><h1 style={{fontFamily:family(f.family)}}>{f.family}</h1></section>)}</div>;
+      <section key={f.role}><small>{f.role}</small><h1 style={{fontFamily:family(f.family),fontWeight:f.weight}}>{f.family}</h1></section>)}</div>;
     case "core":return <>{art(spread.image??selected.image,spread.caption??selected.title)}
       <div>{heading("Core elements")}<p>{spread.copy}</p>{spread.caption&&<small>{spread.caption}</small>}</div></>;
   }
@@ -535,7 +535,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   else if(s.stage==="ready"){
     content=<section className="pair coreIntro coreStart">
       <div className="coreSignature" style={{background:canvasColour,color:contrastingInk(canvasColour)}}>
-        {logo?<img src={logo} alt={s.name}/>:<strong style={{fontFamily:family(s.fonts[0]?.family)}}>{s.name}</strong>}
+        {logo?<img src={logo} alt={s.name}/>:<strong style={{fontFamily:family(s.fonts[0]?.family),fontWeight:s.fonts[0]?.weight}}>{s.name}</strong>}
         <div aria-hidden="true">{s.colours.slice(0,6).map((c,i)=><i key={i} style={{backgroundColor:c.hex}}/>)}</div>
       </div>
       <div className="words"><small><bdi>{s.name}</bdi> · Core elements</small>
@@ -607,7 +607,8 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         {art(pageKey,"Case study · Page "+(slide+1),"fullpage")}
         {spread?.edition===2?<Transcript spread={spread} s={s} ground={ground}/>:spread&&<><article className="mobileView" data-kind={spread.kind} data-publication={spread.publication} key={pageKey}
           style={{backgroundColor:ground,color:contrastingInk(ground),
-            fontFamily:spread.publication?family(s.fonts.find(f=>/^body$/i.test(f.role))?.family):undefined}}>
+            fontFamily:spread.publication?family(s.fonts.find(f=>/^body$/i.test(f.role))?.family):undefined,
+            fontWeight:spread.publication?s.fonts.find(f=>/^body$/i.test(f.role))?.weight:undefined}}>
           <ReadingView spread={spread} s={s} selected={selected} art={art} logo={logo} storyArt={storyArt}/>
         </article><button className="pdfpage" disabled={!images[pageKey]}
           onClick={()=>{setZoom(pageKey);setDialog("zoom");}}>See PDF page {magnifier}</button></>}
@@ -620,14 +621,16 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       foot=<>{prev("Case study",()=>setPage("case"))}{next("Brand guide",()=>setPage("guide"))}</>;
     }else if(page==="guide"){
       content=<section className="guide"><div className="guidePic" style={{backgroundColor:canvasColour}}>{s.logo&&pic(s.logo,s.name)}</div><div>
-        <div className="rule"><small>01 / Logo</small><p>Use the full mark where people meet <bdi>{s.name}</bdi> for the first time. Leave space around it and keep its proportions.</p></div>
+        <div className="rule"><small>01 / Logo</small><p>Use the full mark where people meet <bdi>{s.name}</bdi> for the first time. Leave space around it and keep its proportions.</p>
+          {files.guideRules?.markUse&&<p>{files.guideRules.markUse}</p>}</div>
         <div className="rule"><small>02 / Colour</small><div className="palette">{s.colours.map((c,i)=>
-          <div key={i}><i style={{background:c.hex}}/><span>{c.name}</span><small>{c.hex}</small></div>)}</div></div>
+          <div key={i}><i style={{background:c.hex}}/><span>{c.name}</span><small>{c.hex}{c.proportion!==undefined&&<> · {c.proportion}%</>}</small></div>)}</div></div>
         <div className="rule"><small>03 / Typography</small>{s.fonts.map((f,i)=>{
           const Sample=i===0?"h2":"p";
-          return <Sample key={i} style={{fontFamily:family(f.family)}}>{f.family} · {f.role}</Sample>;
+          return <Sample key={i} style={{fontFamily:family(f.family),fontWeight:f.weight}}>{f.family} · {f.role}{f.weight&&<> {f.weight}</>}</Sample>;
         })}</div>
-        <div className="rule"><small>04 / Core elements</small><p>{s.core}</p>{s.namingCulture&&<p>Cultural direction · <bdi>{s.namingCulture}</bdi></p>}</div></div></section>;
+        <div className="rule"><small>04 / Core elements</small><p>{s.core}</p>
+          {files.guideRules?.graphics.map(g=><p key={g.device}><strong>{g.device}</strong> · {g.role} {g.variation} {g.limit}</p>)}{s.namingCulture&&<p>Cultural direction · <bdi>{s.namingCulture}</bdi></p>}</div></div></section>;
       foot=<>{prev("Your story",()=>setPage("story"))}{next("Get the files",()=>setPage("files"))}</>;
     }else{
       content=<section className="pair"><div className="media">{art(selected.image,selected.title)}</div>

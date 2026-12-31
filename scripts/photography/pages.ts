@@ -15,16 +15,6 @@ import {fullStudy} from "../../src/lib/studio-live/case-commission";
 import {commissionPages,editionBinding,type Commission} from "../../src/lib/studio-live/case-edition";
 import type {DirectorConfig} from "../../src/lib/studio-live/studio-director";
 type Brand="ileri"|"dawnfold";
-async function decisions(key:Brand){
-  const file=await readFile("scripts/"+key+"/identity.jsx","utf8");
-  const field=(k:string)=>{
-    const s=file.match(new RegExp(k+':"([^"]+)"'))?.[1];
-    assert(s);return s;
-  };
-  const marks=file.match(/directions:\[\s*(\[[^\n]+?\]),/);
-  assert(marks);
-  return {meaning:field("meaning"),mark:JSON.parse(marks[1]) as string[],avoid:field("avoid"),direction:field("personality")};
-}
 export async function sources(key:Brand){
   assert(key==="ileri"||key==="dawnfold");
   const raw=new Map<string,Uint8Array>();
@@ -41,18 +31,28 @@ export async function sources(key:Brand){
     const {textModel,imageModel}=ledger;
     const research=await ledger.decision("case:search");
     assert(research.sources.length>=2&&research.text.length>100);
-    const selected=await decisions(key);
+    // Use the manuscript matched to both the approved SVG and the signed
+    // handoff, never a route number from the exploratory identity screen.
+    const approved=data.state!.boards.find(b=>b.id===data.state!.selectedBoardId);
+    assert(approved&&approved.asset.digest===sha(input.board.image)&&
+      approved.title===input.board.title&&approved.story===input.board.story);
+    const essay=(kind:string)=>input.design.essays.find(e=>e.kind===kind);
+    const mark=essay("mark"),origin=essay("brief");
+    assert(mark&&origin);
+    const selected={meaning:origin.body,mark:[mark.body,...mark.details],
+      direction:[approved.title,approved.story,approved.feeling].filter(Boolean).join(" "),
+      avoid:"Preserve the approved master, lettering and application materials."};
     const facts=photoEvidence(project)!;
     const world={...selected,name:input.name,core:input.core,heroes:facts.range.heroes,colours:input.colours,
-      fonts:input.fonts,direction:selected.direction+" "+input.board.title+". "+input.board.story};
+      fonts:input.fonts};
     const brief={...project,photoEvidence:facts,logo:data.logo!,publicTopic:topic};
     const applications=input.applications.map(a=>ref(a.image));
     const photos=input.media.map(m=>ref(m.image));
-    const commission:Commission={brief,roles:fullStudy,world,applications,photos,
+    const commission:Commission={board:approved,brief,roles:fullStudy,world,applications,photos,
       revision:digestOf({binding:summary.binding,edition:summary.edition,decision:selected}),
       editorial:{evidence:JSON.parse(project.story),research:research.text,
         applications:input.applications.map(a=>a.title+". "+a.purpose),
-        sources:["both hero products","signature material",...input.applications.map(a=>a.title),"human moment","use detail"].map((s,i)=>i+" · "+s)}};
+        sources:["confirmed offers","signature material",...input.applications.map(a=>a.title),"human moment","use detail"].map((s,i)=>i+" · "+s)}};
     return {commission,raw,folder,models:{textModel,imageModel,quality:"high" as const},input,summary};
   }finally{db.close();}
 }
@@ -76,7 +76,7 @@ async function run(){
   const {IMPRINT_STUDIO_OPENAI_KEY:apiKey,IMPRINT_STUDIO_TEXT_MODEL,IMPRINT_STUDIO_IMAGE_MODEL}=process.env;
   assert(apiKey&&IMPRINT_STUDIO_TEXT_MODEL===models.textModel&&IMPRINT_STUDIO_IMAGE_MODEL===models.imageModel);
   const config:DirectorConfig={...models,enabled:true,apiKey};
-  const dir=join(folder,"pages-v1");privateFolder(dir);
+  const dir=join(folder,"pages-v2");privateFolder(dir);
   if(mode==="--reconcile-plan"){
     assert(stop&&/^[a-f0-9]{64}$/.test(stop));
     openPageJournal(dir,binding,stop).close();

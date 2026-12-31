@@ -1,3 +1,4 @@
+import {validMarkUse} from "../studio-live/publication";
 import {productionPaths} from "../studio-live/production-artwork";
 import {privateAvaText} from "../ava-privacy";
 import {restrictedUse} from "../ava-publication";
@@ -66,7 +67,7 @@ export function reviewSelection(project:Project,body:Record<string,unknown>){
     !matchesType(project.styleEvidence,{display:body.display,body:body.body,weight:body.weight,bodyWeight:body.bodyWeight})||
     (project.styleEvidence?.colourLock&&project.styleEvidence.colourLock!=="open"&&!project.styleEvidence.preservedColours))
     throw new IdentityStoreError("brief_changed");
-  requireInput(Object.keys(body).every(k=>["revision","sourceRevision","proof","productionCount","logo","mark","display","body","weight","bodyWeight","paper","colours"].includes(k)));
+  requireInput(Object.keys(body).every(k=>["revision","sourceRevision","proof","productionCount","logo","mark","markUse","display","body","weight","bodyWeight","paper","colours"].includes(k)));
   requireInput(typeof proof==="string"&&digest.test(proof)&&typeof paper==="string"&&hex.test(paper));
   requireInput(Array.isArray(body.colours)&&body.colours.length>=2&&body.colours.length<=4);
   const colours=body.colours.map(colour);
@@ -78,6 +79,8 @@ export function reviewSelection(project:Project,body:Record<string,unknown>){
   requireInput(productionCount===undefined||typeof productionCount==="number"&&Number.isSafeInteger(productionCount)&&
     productionCount>7&&productionCount<=7+11*6*4&&(productionCount-7)%11===0);
   const logo=vector(body.logo),mark=body.mark===undefined?undefined:vector(body.mark);
+  const {markUse}=body;
+  requireInput(markUse===undefined||mark&&!project.scope?.keepMark&&validMarkUse(markUse));
   if(productionCount!==undefined){
     try{productionPaths({svg:logo,mark,colours,productionCount});}
     catch{throw new IdentityStoreError("invalid_submission",400);}
@@ -85,7 +88,7 @@ export function reviewSelection(project:Project,body:Record<string,unknown>){
   return {name:project.brief.name,sourceRevision:project.sourceRevision,proof,paper,colours,
     ...(productionCount===undefined?{}:{productionCount}),
     display:font(body.display),weight:weight(body.weight),body:font(body.body),bodyWeight:weight(body.bodyWeight??400),
-    logo,...(mark!==undefined?{mark}:{})};
+    logo,...(mark!==undefined?{mark}:{}),...(markUse===undefined?{}:{markUse:markUse.trim()})};
 }
 export type ReviewSelection=ReturnType<typeof reviewSelection>;
 export type ReviewReceipt={

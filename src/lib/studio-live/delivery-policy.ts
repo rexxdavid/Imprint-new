@@ -12,10 +12,14 @@ export type Scene={id:string;shown:string[];lead:string|null};
 // Private review evidence. Each ID names a rendered page in this edition,
 // never a source photograph or a shot number.
 export type CreativeInspection={
+  moodboard?:{id:string;title:string;story:string};
+  copyFields?:{key:string;text:string}[];
+  changedPages?:number[];
   pages:string[]; colours:string[]; core:string;
   applications:{id:string;title:string;social:boolean}[];
 };
 export type CreativeReview={
+  moodboard?:{id:string;continuity:string};
   pages:string[]; applications:string[]; recognition:string;
   colour:true; craft:true; pacing:true; verdict:"approve";
   social:{kind:"omitted";reason:string}|
@@ -34,7 +38,7 @@ const adaptive=(d:RunData)=>d.files?.spreads?.some(s=>s.edition===2)??false;
 // but never its approved source, artwork, ordering, captions or byte digests.
 export function deliveryVersion(p:Project,d:RunData){
   const s=d.state;
-  return digestOf({policy:adaptive(d)?3:2,productionCount:p.productionCount,planning:p.planning,lock:p.lock,source:p.shared&&briefPointer(p.shared),name:p.name,
+  return digestOf({policy:adaptive(d)?3:2,...(d.corrections?.length?{corrections:d.corrections}:{}),productionCount:p.productionCount,planning:p.planning,lock:p.lock,source:p.shared&&briefPointer(p.shared),name:p.name,
     svg:p.svg,mark:p.mark,fonts:p.fonts,colours:p.colours,core:p.core,story:d.reviewedStory,
     developedCore:d.developedCore,coreLead:d.coreLead,boards:s?.boards,chosen:s?.selectedBoardId,plan:s?.plan,applications:s?.applications,
     approval:s?.approvalRevision,pdf:s?.pdf,files:d.files,media:d.media,edition:d.edition,logo:d.logo,opening:d.openingArt,
@@ -48,10 +52,13 @@ function creativeIssues(proof:CreativeInspection,c?:CreativeReview):string[]{
     /\p{L}/u.test(s)&&!/^(?:yes|no|true|false|pass|approve[d]?|ok|on)$/i.test(normal(s));
   const same=(values:unknown,expected:string[])=>Array.isArray(values)&&values.length===expected.length&&
     expected.every((id,i)=>values[i]===id);
-  if(!c||!shape(c,["pages","applications","recognition","colour","craft","pacing","verdict","social"])||
+  if(!c||!shape(c,[...(proof.moodboard?["moodboard"]:[]),"pages","applications","recognition","colour","craft","pacing","verdict","social"])||
      !same(c.pages,proof.pages)||!same(c.applications,proof.applications.map(a=>a.id)))
     return ["Review the full sequence and every application in this edition."];
   const issues:string[]=[];
+  if(proof.moodboard&&(!shape(c.moodboard,["id","continuity"])||c.moodboard?.id!==proof.moodboard.id||
+    !observation(c.moodboard.continuity)||typeof c.recognition!=="string"||normal(c.moodboard.continuity)===normal(c.recognition)))
+    issues.push("Compare the exact selected board to the opening, applications and close before sign-off.");
   if(c.verdict!=="approve"||c.craft!==true||c.pacing!==true||c.colour!==true||!observation(c.recognition))
     issues.push("Record how the work is recognisable without the logo. Check craft, pacing and colour before giving an editorial verdict.");
   const social=c.social,required=proof.applications.filter(a=>a.social);

@@ -402,14 +402,19 @@ function notesFor(value:unknown):SketchNotes | undefined {
   }
 }
 
-// This checks structure and exact repetition only. The owner evaluates
-// the visual differences and chooses a direction after seeing the drawings.
+// Two copies of a construction reworded only with a different ink or
+// font weight are one idea. Keep geometry, word order and numbers intact.
+// The owner still evaluates the actual drawings.
+function constructionKey(value:string){
+  return norm(value.replace(/#[a-f\d]{6}\b/gi," ").replace(/\b(?:black|white|red|blue|brown|green|orange|violet|indigo|yellow|pink|purple|gold|silver|navy|cream|bold|semibold|regular|medium|italic)\b/gi," "));
+}
 export function isLogoTrio(directions:SketchConcept[]) {
   // The case notes are optional. Invalid copy was removed by parseDraft.
   if(directions.some(d=>d.strategy)){
     if(directions.some(d=>!d.strategy) || new Set(directions.map(d=>norm(d.strategy!.feature))).size!==3)return false;
   }
-  return directions.length===3 && directions.every(d=>d.notes===undefined || !!notesFor(d.notes)) &&
+  return directions.length===3 && new Set(directions.map(d=>constructionKey(d.construction))).size===3 &&
+    directions.every(d=>d.notes===undefined || !!notesFor(d.notes)) &&
     (["title","idea","construction"] as const).every(key=>
       new Set(directions.map(d=>norm(d[key]))).size===3);
 }

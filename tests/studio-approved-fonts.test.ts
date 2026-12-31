@@ -1,8 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
+import {readFile} from "node:fs/promises";
+import {FONT_CATALOGUE} from "../src/lib/identity-engine/font-catalogue";
 import {buildStudioExport, inspectKit, readStudioKit, typeSpecimen} from "../src/lib/studio-live/studio-export";
 import {localFace, outlinedText} from "../src/lib/studio-live/studio-type";
+
+test("Each open catalogue weight is declared for browsers and matches an installed local cut",async()=>{
+  const css=await readFile("components/identity/specimen-fonts.ts","utf8");
+  for(const item of FONT_CATALOGUE){
+    if(item.commercial)continue;
+    const slug=item.family.toLowerCase().replaceAll(" ","-");
+    for(const weight of item.weights){
+      const path="@fontsource/"+slug+"/"+weight+".css";
+      assert.ok(css.includes('import "' + path + '";'),path);
+      assert.ok((await readFile("node_modules/"+path,"utf8")).includes("font-weight: "+weight+";"),path);
+      const face=await localFace(item.family,false,weight);
+      assert.equal(face?.[0]["OS/2"].usWeightClass,weight,path);
+    }
+  }
+});
 
 test("The archived Ìlérí families produce distinct, correctly weighted local glyphs",async()=>{
   const [heading,copy]=await Promise.all([localFace("Fraunces",true),localFace("Atkinson Hyperlegible")]);

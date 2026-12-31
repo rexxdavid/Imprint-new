@@ -32,6 +32,31 @@ const pack=async(files:Map<string,Buffer>)=>new Uint8Array(await caseZip(
   [...files].map(([name,data])=>({name,data}))).arrayBuffer());
 const path="Identity/Identity.json";
 
+test("The guide and archive reproduce the registered cuts, balance and individual graphic rules",async()=>{
+  const base=await project();
+  const fonts=[{family:"Lora",role:"display",weight:600},{family:"Lora",role:"body",weight:500}];
+  const colours=base.colours.map((c,i)=>({...c,proportion:i?73:27}));
+  const guideRules={smallSizeUse:"icon_required" as const,graphics:[
+    {device:"Join",role:"One phrase links the voices.",variation:"The stroke follows the length of the pause.",limit:"One per duet."}
+  ]};
+  const input={...base,fonts,colours,guideRules};
+  const out=await buildStudioExport(input);
+  const read=readStudioKit(out.kit,base.svg);
+  assert.deepEqual(read.input.fonts,fonts);
+  assert.deepEqual(read.input.colours,colours);
+  assert.deepEqual(read.input.guideRules,guideRules);
+  assert.equal(read.guidePages.length,6);
+  const inspect=(approved:typeof fonts)=>inspectKit(out.kit,out.pdf,out.guide,input.svg,undefined,out.pages,approved,input.name);
+  await inspect(fonts);
+  await assert.rejects(inspect(fonts.map(f=>({...f,weight:400}))),/studio_identity_mismatch/);
+  await assert.rejects(buildStudioExport({...input,colours:colours.map(c=>({...c,proportion:51}))}),/invalid_identity_style/);
+  await assert.rejects(buildStudioExport({...input,guideRules:{...guideRules,smallSizeUse:"use_icon"}}),/invalid_identity_style/);
+  await assert.rejects(buildStudioExport({...input,fonts:fonts.map(f=>({...f,weight:300}))}),/studio_missing_approved_weight/);
+  const strip=await sharp(read.guidePages[1]).removeAlpha().extract({left:78,top:1008,width:1600,height:1}).raw().toBuffer();
+  const red=(x:number)=>strip[x*3];
+  assert.ok(red(427)<50&&red(437)>220,"the 27% changeover is visible in the rendered guide");
+});
+
 test("An adaptive service book needs no extra photographs and binds its variable inventory to source and pages",async()=>{
   const f=await project();
   const out=await buildStudioExport(f);

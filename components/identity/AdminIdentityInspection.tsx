@@ -123,6 +123,7 @@ function SubmittedIdentity({sessionId,revision,onRegistered}:{
       {[draft.logo,draft.mark].map((svg,i)=>svg&&<img key={i} alt={i?"Selected mark":"Selected logo"}
         style={{height:145,maxWidth:i?"24%":"68%",objectFit:"contain"}} src={"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg)}/>)}
     </div>
+    {draft.markUse&&<p>Mark usage · {draft.markUse}</p>}
     {recovery?.status==="adjusted"&&<section data-testid="review-repair">
       <h4>Proposed production adjustment</h4>
       <p>Compare the submitted proof above with the adjusted artwork below. The lettering and colours are unchanged.</p>

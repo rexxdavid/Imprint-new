@@ -47,6 +47,13 @@ export function deliveryCopyIssue(value:unknown):string|undefined {
   }
 }
 
+// An approved icon can carry a short placement rule into the public guide.
+// Never send private annotations or image-generation directions as mark copy.
+export function validMarkUse(value:unknown):value is string{
+  return typeof value==="string"&&!!value.trim()&&value.length<=500&&!deliveryCopyIssue(value)&&
+    !/[<>]|\b(?:ignore previous|system instructions?|private|confidential|credentials?)\b/iu.test(value.normalize("NFKC").replace(/\p{Cf}/gu,""));
+}
+
 // Legacy runs can have no reviewedStory and no mobile spreads. Inspect every
 // retained source independently, including the final PDF's own story.
 export function unsafeStudioEdition(p:Project,data:RunData) {

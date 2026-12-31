@@ -1,8 +1,27 @@
 import type {StudioClientEvent, StudioState} from "./studio-flow";
 export type Stage = StudioState["stage"] | "ready" | "research" | "paused";
-export type CoreLead = "colour"|"imagery"|"graphics"|"type";
-export type CoreOption={id:CoreLead;title:string;detail:string};
-export type CoreDesign={elements:CoreLead[];idea:string};
+export type CoreLead = "colour"|"imagery"|"graphics"|"type"|"none";
+export type CoreOption={id:CoreLead;title:string;detail:string;devices?:readonly string[]};
+export type GraphicUse={device:string;role:string;variation:string;limit:string};
+export type GuideRules={smallSizeUse:import("../identity-engine/render-proofs").SmallSizeUse;markUse?:string;graphics:GraphicUse[]};
+export type CoreDesign={elements:CoreLead[];idea:string;graphics?:GraphicUse[]};
+
+// The server selects a direction from the inspected identity. Recheck the
+// complete selection after reload, including the individual graphic rules.
+export function validCoreDesign(design:CoreDesign,options:readonly CoreOption[]){
+  const {elements,idea,graphics}=design;
+  if(typeof idea!=="string"||!idea.trim()||idea.length>240||!Array.isArray(elements)||
+    elements.length<1||elements.length>3||new Set(elements).size!==elements.length||
+    elements.some(id=>!options.some(o=>o.id===id))||(elements.includes("none")&&elements.length!==1))return false;
+  if(!elements.includes("graphics"))return graphics===undefined||Array.isArray(graphics)&&!graphics.length;
+  const approved=options.find(o=>o.id==="graphics")?.devices;
+  // Prior receipts only recorded the category. They cannot add new artwork.
+  if(!approved)return graphics===undefined;
+  if(!Array.isArray(graphics)||!graphics.length||graphics.length>approved.length)return false;
+  return graphics.every(g=>g&&typeof g==="object"&&Object.keys(g).length===4&&approved.includes(g.device)&&
+    [g.role,g.variation,g.limit].every(s=>typeof s==="string"&&!!s.trim()&&s.length<=130))&&
+    new Set(graphics.map(g=>g.device)).size===graphics.length;
+}
 export type Picture = {opening?:string;openingImage?:string;feeling?:string;id:string; title:string; copy:string; image:string};
 // A reading view for the same verified page. Older deliveries without this
 // metadata continue to show the full PDF artwork.
@@ -26,7 +45,7 @@ export type Screen = {
   namingCulture?:string;
   coreElements?:CoreLead[];
   version:string; revision:number; stage:Stage; name:string; core:string; logo?:string; proof?:string;
-  colours:{name:string;role:string;hex:string}[]; fonts:{family:string;role:string}[];
+  colours:{name:string;role:string;hex:string;proportion?:number}[]; fonts:{family:string;role:string;weight?:number}[];
   boards:Picture[]; selected?:string; applications:Picture[];
   notes?:Record<string,string>; pendingReceipt?:boolean;deliveryReview?:"blocked"|"pending";
   storyDraft?:string;
@@ -35,7 +54,7 @@ export type Screen = {
   remainingCalls?:number; restored?:boolean; topUp?:number;
   campaign?:string; campaigns?:{id:string;title:string}[];
   buildPhase?:"research"|"assembly";
-  delivery?:{pages:string[]; spreads?:MobileSpread[]; guide:string; kit:string; kitFileCount?:number; pdf:string; story:string};
+  delivery?:{guideRules?:GuideRules;pages:string[]; spreads?:MobileSpread[]; guide:string; kit:string; kitFileCount?:number; pdf:string; story:string};
 };
 // Optional reading assets never replace the actual PDF page with a board,
 // an application proof or a photograph from another spread.

@@ -128,3 +128,15 @@ test("A social application needs a flat profile and exactly three distinct post 
     {profile:"cover",posts:posts.map(post=>({...post,page:"reveal"}))}])
     assert.ok(reviewIssues(p,{...decision,creative:{...c,social:{...c.social,...change}}}).length,JSON.stringify(change));
 });
+
+test("A directed publication requires a separate observation against the exact approved board",()=>{
+  const p=book(),form=signed();
+  p.creative!.moodboard={id:"reveal",title:"At the press",story:"A binding in daylight."};
+  assert.throws(()=>deliveryDecision(p,form),/selected board/);
+  form.set("continuity","The binding stitches line up with the repeated edge on the cover.");
+  const review=deliveryDecision(p,form);
+  assert.deepEqual(reviewIssues(p,review),[]);
+  assert.equal(review.creative?.moodboard?.id,"reveal");
+  p.creative!.moodboard.id="another";
+  assert.ok(reviewIssues(p,review).length);
+});

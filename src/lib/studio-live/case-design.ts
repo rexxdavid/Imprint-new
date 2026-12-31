@@ -4,7 +4,7 @@ import sharp from "sharp";
 import {createHash} from "node:crypto";
 import type {StudioExportInput,Spread} from "./studio-export";
 import type {MobileSpread} from "./contract";
-import type {Essay,ArtNotes} from "./case-notes";
+import type {Essay,ArtNotes,Composition,DetailWindow} from "./case-notes";
 import {readDesignNotes} from "./case-notes";
 import {surveyCase} from "./case-book";
 import {typeGroups,viewOf} from "./case-sequence";
@@ -107,12 +107,15 @@ interface Task{essay?:Essay;kind:Reading["kind"];source?:number;first?:boolean;l
 
 // The list of decisions need not match the list of images. Match uses by
 // original index even after a photo editor has changed the shooting order.
-function assignments(input:StudioExportInput,essays:Essay[],arch:boolean){
+function assignments(input:StudioExportInput,essays:Essay[],arch:boolean,directed=false){
   const photo=!!input.casePhotos,media=input.media;
   const tasks:Task[]=[];
   const hasPortrait=photo&&media.length>=6;
   const hasGesture=photo&&media.length>=7;
-  const lead=arch&&hasPortrait?5:hasGesture?6:undefined;
+  // In a people-led story the portrait can open the book. The product still
+  // appears in full alongside the introduction. A motif never selects a shot.
+  const peopleFirst=hasPortrait&&(input.direction?.intimacy??0)>=65;
+  const lead=directed?(peopleFirst?5:undefined):arch&&hasPortrait?5:hasGesture?6:undefined;
   const secondary=photo?0:media.length?0:undefined;
   const onlyArt=secondary===undefined;
   const featured=onlyArt?-(1+(input.direction?.connections[0]??0)):secondary;
@@ -151,8 +154,193 @@ function assignments(input:StudioExportInput,essays:Essay[],arch:boolean){
 }
 
 
-// An arch can hold a photograph. A fine stroke can cross a gutter and
-// join it to a caption. A plain identity gets neither treatment by default.
+// Divide the trim in the editor's chosen direction. The headline share
+// responds to copy length. No contour or category decides the reading axis.
+function divide([x,y,w,h]:R,edge:Composition["edge"],amount:number):[R,R]{
+  const dx=round(w*amount),dy=round(h*amount);
+  switch(edge){
+    case "left":return [[x,y,dx,h],[x+dx,y,w-dx,h]];
+    case "right":return [[x+w-dx,y,dx,h],[x,y,w-dx,h]];
+    case "top":return [[x,y,w,dy],[x,y+dy,w,h-dy]];
+    case "bottom":return [[x,y+h-dy,w,dy],[x,y,w,h-dy]];
+  }
+}
+function margin([x,y,w,h]:R,a:number,b=a):R{return [x+a,y+b,w-2*a,h-2*b];}
+
+function pageGround(c:Composition,palette:Palette,prior:string,input:StudioExportInput){
+  if(c.tone==="carry")return prior||palette.ground;
+  if(c.tone!=="brand")return palette[c.tone];
+  const permitted=input.colours.filter(x=>x.proportion!==0);
+  return (permitted.find(x=>/primary|signature|brand/i.test(x.role))??
+    permitted.find(x=>/accent/i.test(x.role))??permitted[0]).hex;
+}
+
+// The same page is used by the printed book, mobile reader and archive replay.
+// A secondary detail may run off the trim. The main proof always fits in full.
+async function directedPage(input:StudioExportInput,p:Spread,palette:Palette,t:Task,c:Composition,
+  seal:Uint8Array,markAspect:number,reading:Reading){
+  const {essay:e,source}=t;
+  const {edge,focusX,focusY,emphasis,echo}=c;
+  const design=input.design!,cue=design.art!;
+  const lateral=edge==="left"||edge==="right";
+  const scale=emphasis/100,fx=focusX/100,fy=focusY/100;
+  const foreground=inkOn(p.background,palette);
+  const headline=e?.title??(t.first?design.headline:design.close);
+  const density=clamp(reading.copy.length/800,0,1);
+  const share=lateral ? .305+scale*.118+density*.135 : .232+scale*.11+density*.204;
+  const [copy,art]=divide([0,0,W,H],edge,share);
+  const [x,y,w,h]=margin(copy,lateral?62:76,lateral?85:50);
+  const main=source===undefined?undefined:viewOf(input,source).image;
+  const gesture=echo==="gesture";
+  const detail=echo==="detail";
+  const mark=async(box:R,pad:number)=>{
+    if(p.background!==palette.ground)p.block(palette.ground,...box);
+    await p.image(seal,...margin(box,pad));
+  };
+  const wordsBlock=async(caption:string,point=76+scale*97)=>{
+    if(gesture)brush(p,cue.contour,foreground,y+h-55,54,3,x,w);
+    const end=h-(gesture?76:0);
+    if(lateral){
+      const titleHeight=caption?round(end*clamp(.62-caption.length*.00046,.27,.61)):end;
+      const line=await text(p,headline,[x,y,w,titleHeight],point,foreground,true,"left",caption ? .45 : .5);
+      if(caption)await text(p,caption,[x,line+36,w,y+end-line-36],44,foreground);
+    }else{
+      const titleWidth=caption?round(w*(.42+scale*.10-density*.128)):w;
+      await text(p,headline,[x,y,titleWidth,end],point,foreground,true,"left",.5);
+      if(caption)await text(p,caption,[x+titleWidth+55,y,w-titleWidth-55,end],42,foreground,false,"left",.5);
+    }
+  };
+  const accentSource=(slot:DetailWindow["slot"],fallback:Uint8Array)=>{
+    const selected=cue.windows?.find(a=>a.slot===slot&&(slot!=="use"||a.index===source));
+    return async(box:R)=>selected?
+      windowArt(p,input.media[selected.index].image,box,selected.x/100,selected.y/100,selected.zoom/100):
+      windowArt(p,fallback,box,fx,fy,1.45+scale);
+  };
+
+  if(t.last){
+    reading.title=headline;
+    await wordsBlock("",107+82*scale);
+    const surface=input.casePhotos&&input.media[1]?.image;
+    if(detail&&surface){
+      const [strip,master]=divide(art,lateral?"bottom":"right",.28);
+      await accentSource("core",surface)(strip);
+      await mark(master,97);
+    }else await mark(art,120);
+    return;
+  }
+  if(t.first){
+    reading.title=headline;reading.copy=cue.subject;
+    if(lateral){
+      await mark([x,y,Math.min(w,360),171],24);
+      await text(p,headline,[x,y+216,w,h-423],106+scale*104,foreground,true,"left",.50);
+      if(gesture)brush(p,cue.contour,foreground,y+h-166,64,3,x,w);
+      await text(p,cue.subject,[x,y+h-86,w,86],36,foreground);
+    }else{
+      const logoWidth=round(w*.20);
+      await mark([x,y,logoWidth,Math.min(h,177)],24);
+      const left=x+logoWidth+61;
+      await text(p,headline,[left,y,865,h],96+scale*75,foreground,true,"left",.5);
+      await text(p,cue.subject,[left+926,y,w-logoWidth-987,h],36,foreground,false,"left",.5);
+      if(gesture)brush(p,cue.contour,foreground,y+h+5,40,3,x,w);
+    }
+    if(source!<0)reading.full=false;
+  }else if(!e){
+    // A wordless interlude follows the visual's own prominence. It keeps
+    // the preceding ground, and never repeats the opening headline.
+    const frame=input.direction?.frames[source!];
+    const gap=frame?round(160*(1-frame.weight/100)):0;
+    await p.image(main!,...margin([0,0,W,H],gap));
+    return;
+  }else if(e.kind==="type"){
+    const offset=t.start??0;
+    const types=typeGroups(input).sort((a,b)=>Number(b.bold)-Number(a.bold));
+    const group=types.slice(offset,offset+2);
+    const caption=[e.body,...e.details.slice(Math.max(2,types.length))].join(" ");
+    await wordsBlock(caption);
+    const field=margin(art,55,54);
+    // Display and practical copy are two different messages even where
+    // the identity uses a single family. Preserve each approved cut.
+    const samples=types.length===1?[types[0],types[0]]:group;
+    const cells=samples.length===1?[field]:divide(field,lateral?"top":"left",.51+scale*.12);
+    reading.copy=caption;
+    for(const [j,g] of samples.entries()){
+      const face=await localFace(g.family,g.bold,g.weight);
+      const [left,top,width,height]=margin(cells[j],19,18);
+      const name=g.family+(g.weight?" · "+g.weight:"");
+      const phrase=cue.specimen[offset+j]??cue.specimen[g.bold?0:1];
+      const note=e.details[offset+j];
+      const foot=note?186:63;
+      await text(p,phrase,[left,top,width,height-foot-16],j?72+34*scale:113+113*scale,
+        foreground,g.bold,"left",.55,face);
+      await text(p,name,[left,top+height-foot,width,54],37,foreground,g.bold,"left",.5,face);
+      if(note)await text(p,note,[left,top+height-125,width,125],32,foreground);
+      reading.copy+="\n"+[phrase,name,note].filter(Boolean).join("\n");
+    }
+    return;
+  }else if(e.kind==="colour"){
+    await wordsBlock(reading.copy);
+    const colours=input.colours.slice(t.start!,t.start!+5);
+    const proportions=colours.map(a=>a.proportion??0),sum=proportions.reduce((a,b)=>a+b,0);
+    const scaled=colours.every(a=>a.proportion!==undefined);
+    // Swatches use the registered proportions, never a sampled photograph.
+    // Set names separately so even a small accent stays true to its area.
+    let sample=art;
+    if(detail&&input.casePhotos){
+      const [surface,swatches]=divide(art,lateral?"top":"right",.31);
+      await accentSource("colour",input.media[1].image)(surface);
+      sample=swatches;
+    }
+    const [legend,field]=divide(sample,"bottom",Math.min(.42,175/sample[3]));
+    let covered=0;
+    for(const [i,a] of colours.entries()){
+      const portion=scaled?proportions[i]/(sum||1):1/colours.length;
+      const start=round(covered*field[2]);covered+=portion;
+      const width=round(covered*field[2])-start;
+      if(width>0)p.block(a.hex,field[0]+start,field[1],width,field[3]);
+      const name=a.name+(a.proportion===undefined?"":" · "+a.proportion+"%");
+      const hex=a.hex.toUpperCase();
+      reading.copy+="\n"+name+"   "+hex;
+      const col=Math.floor(legend[2]/colours.length);
+      const at=legend[0]+i*col+20;
+      if(scaled)p.block(a.hex,at,legend[1]+13,Math.min(col-40,83),8);
+      await text(p,name,[at,legend[1]+19,col-40,legend[3]-91],41,foreground,true,"left",.6);
+      await text(p,hex,[at,legend[1]+legend[3]-60,col-40,41],31,foreground);
+    }
+    return;
+  }else if(e.kind==="mark"){
+    await wordsBlock(reading.copy);
+    if(!detail||!cue.lenses.length)await mark(art,94);
+    else{
+      const [studies,complete]=divide(art,lateral?"bottom":"right",.32);
+      await mark(complete,78);
+      if(p.background!==palette.ground)p.block(palette.ground,...studies);
+      const [left,top,width,height]=studies;
+      const span=Math.floor(width/cue.lenses.length),side=Math.min(span-26,height-48,340);
+      for(const [j,lens] of cue.lenses.entries()){
+        await windowArt(p,seal,[left+span*j+round((span-side)/2),top+round((height-side)/2),side,side],
+          lens.x/100,lens.y/100,Math.max(1,100/(markAspect*lens.span)));
+      }
+    }
+    return;
+  }else if(!main){
+    // A pause or idea can be led entirely by the approved type system.
+    await wordsBlock("",110+scale*90);
+    await text(p,reading.copy,margin(art,86),67,foreground,false,"left",.5);
+    return;
+  }else await wordsBlock(reading.copy);
+
+  if(detail){
+    const cut=lateral?(fy<.5?"top":"bottom"):(fx<.5?"left":"right");
+    const [strip,rest]=divide(art,cut,.18+.095*(1-scale));
+    await accentSource(e?.kind==="use"?"use":"core",main!)(strip);
+    await p.image(main!,...rest);
+  }else if(input.casePhotos&&(source===5||source===6)){
+    // Only the unbranded contextual photographs may bleed across the trim.
+    await windowArt(p,main!,art,fx,fy);
+  }else await p.image(main!,...art);
+}
+
+// Preserve the old contour-based press for signed pre-direction books only.
 export async function renderDesignBook(input:StudioExportInput,palette:Palette,
   page:(bg:string)=>Spread,_passages:(s:string)=>string[]){
   const {ink,paper,ground}=palette;
@@ -160,14 +348,15 @@ export async function renderDesignBook(input:StudioExportInput,palette:Palette,
   const {seal,markAspect,art:survey}=await surveyCase(input);
   const cue:ArtNotes=notes.art??{subject:"",specimen:[],lenses:[],contour:[]};
   const v=cue.contour;
-  const arch=v.length>3&&v[0]>65&&v.at(-1)!>65&&Math.min(...v)<24;
-  const thread=!arch&&v.length>0;
+  const directed=!!cue.opening;
+  const arch=!directed&&v.length>3&&v[0]>65&&v.at(-1)!>65&&Math.min(...v)<24;
+  const thread=!directed&&!arch&&v.length>0;
   const media=input.media,photo=!!input.casePhotos;
   const windows=cue.windows??[];
   const inset=async(p:Spread,box:R,f:typeof windows[number])=>
     windowArt(p,media[f.index].image,box,f.x/100,f.y/100,f.zoom/100);
   const texture=photo?media[1].image:undefined;
-  const plan=assignments(input,notes.essays,arch);
+  const plan=assignments(input,notes.essays,arch,directed);
   const pages:Uint8Array[]=[],spreads:MobileSpread[]=[];
   const cols=typeGroups(input).sort((a,b)=>Number(b.bold)-Number(a.bold));
   const mark=async(p:Spread,x:number,y:number,w:number,h:number)=>p.image(seal,x,y,w,h);
@@ -200,6 +389,16 @@ export async function renderDesignBook(input:StudioExportInput,palette:Palette,
   let usage=0;
   for(const [idx,t] of plan.entries()){
     const {essay:e,source,kind}=t,i=idx+1;
+    if(directed){
+      const c=t.first?cue.opening!:t.last?cue.closing!:e?.composition??cue.opening!;
+      const sheet=!t.first&&!t.last&&!e?previous:pageGround(c,palette,previous,input);
+      const p=page(sheet);
+      const reading:Reading={kind,source,title:e?.title??"",copy:e?words(e):"",start:t.start};
+      await directedPage(input,p,palette,t,c,seal,markAspect,reading);
+      await emit(p,reading);
+      previous=sheet;
+      continue;
+    }
     const asset=source!==undefined?viewOf(input,source).image:undefined;
     const position=source!==undefined?source<0?-1-source:source-2:-1;
     const frame=position>=0?input.direction?.frames[source!]??input.direction?.applications?.[position]:undefined;
@@ -350,7 +549,7 @@ export async function renderDesignBook(input:StudioExportInput,palette:Palette,
       const specimens=cue.specimen.length?cue.specimen:[input.name,input.applications[0].title];
       const samples=group.map((_,j)=>specimens[j]??input.name);
       reading.copy=[e.body,...group.flatMap((g,j)=>[g.family,samples[j]]),...e.details].join("\n");
-      const members=await Promise.all(group.map(g=>localFace(g.family,g.bold)));
+      const members=await Promise.all(group.map(g=>localFace(g.family,g.bold,g.weight)));
       const supplemental=e.details.slice(group.length);
       const body=[e.body,...supplemental].join(" ");
       if(arch){

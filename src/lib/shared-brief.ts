@@ -4,7 +4,9 @@ import {foundationDossier,type Dossier} from "./brief-research";
 import type {AvaMemory} from "./ava-supervisor";
 import {closingMemory} from "./ava-closing-review";
 import {namingInputs,confirmedExistingName,type NamingState} from "./naming-state";
-import {chosen,type Study} from "./strategy";
+import {chosen,selectedStrategy,type Study} from "./strategy";
+import {withholdStrategy} from "./ava-publication";
+import {privateAvaText} from "./ava-privacy";
 import {validCulture} from "./naming-culture";
 import {publicTerm} from "./naming-terms";
 import {digestOf} from "./identity-engine/digest";
@@ -12,7 +14,7 @@ import {privateReviewEvidence} from "./identity-engine/context";
 import {keptName} from "./identity-engine/logo-source";
 import {commitBrief,readSharedBrief,sameBrief,type BriefSql,type Foundation,type NameDecision,type SharedBrief} from "./shared-brief-store";
 
-type Names=Pick<NamingState,"rounds"|"finalist"|"pending"|"keptName">;
+type Names=Pick<NamingState,"rounds"|"finalist"|"pending"|"keptName"|"studies">;
 type Inputs=ReturnType<typeof namingInputs>;
 function foundation({fields,refs,evidence,language,unanswered,fill}:Inputs):Foundation{
   return {fields,refs,evidence,language,unanswered,market:fill.market};
@@ -24,7 +26,7 @@ export function sharedInputs(b:SharedBrief|undefined,m:AvaMemory,epoch:number,in
   const {market,...facts}=b.foundation;
   return {...current,...facts,fill:{...current.fill,market}};
 }
-function decision(m:AvaMemory,s:Names|null,inputs:Inputs,epoch:number,interview:number):NameDecision|undefined{
+function decision(m:AvaMemory,s:Names|null,inputs:Inputs,epoch:number,interview:number,hasStrategy=false):NameDecision|undefined{
   if(s?.pending)return;
   const pick=s?.finalist,round=pick?s?.rounds[pick.mode]:undefined;
   const confirmed=s?confirmedExistingName(s,m,epoch,interview):undefined;
@@ -39,6 +41,7 @@ function decision(m:AvaMemory,s:Names|null,inputs:Inputs,epoch:number,interview:
   // Price not set overrides previously selected evidence for this handover.
   if(scope.priceUnset&&review.buying)delete review.buying.price;
   return {name,route:mode,selection,review,culture:mode==="cultural"?language:null,
+    ...(hasStrategy&&!withholdStrategy(inputs.evidence.length,selection.length,round.preferences?.notes)?{strategyApproved:true as const}:{}),
     scopeDigest:digestOf({scope,run:round.run,preferences:round.preferences,selected:round.ideas[pick.index]}),
     search:{market:scope.market,price:scope.priceUnset?null:publicTerm("price",scope.price),
       category:scope.subcategory,job:scope.job}};
@@ -63,8 +66,12 @@ export async function saveFoundation(sql:BriefSql,id:string,m:AvaMemory,epoch:nu
     const note=ref.note!==undefined?m.topUp?.[ref.note-1]:undefined;
     const turn=m.turns.find(row=>row.id===ref.turn);
     const value=facts.evidence[i].split(" · ").slice(2).join(" · ");
-    const original=note?.answer??turn?.extractions?.find(x=>x.field===ref.field)?.quote??
-      current?.evidence.find(x=>x.turn===ref.turn)?.quote??value;
+    // A raw extraction can be wider than the reviewed phrase. Never retain
+    // contact details or another field's withdrawn text as its original.
+    const exact=(quote:string|undefined)=>quote?.normalize("NFC").replace(/\s+/gu," ").trim()===value;
+    const original=[note?.answer,turn?.extractions?.find(x=>x.field===ref.field)?.quote,
+      current?.evidence.find(x=>x.turn===ref.turn)?.quote].find(q=>q&&exact(q)&&!privateAvaText(q)&&
+        (note?.answer===q||turn?.answer.includes(q)))??value;
     return {...ref,original,value,status:note?(note.reviewed?"reviewed":"note"):current?.status??"unknown"};
   });
   // Updating a foundation invalidates downstream references. Never mutate
@@ -77,9 +84,13 @@ export async function saveDirection(sql:BriefSql,id:string,study:Study){
   if(!b)return;
   sameBrief(b.epoch===study.epoch&&b.interview===study.interview&&!b.identity&&
     (!b.direction||study.revision>=b.direction.revision));
-  const direction={revision:study.revision,status:study.status,choice:chosen(study)};
+  const selected=selectedStrategy(study);
+  const direction={revision:study.revision,status:study.status,choice:chosen(study),...(selected?{selected}:{})};
   if(b.direction&&b.direction.revision===study.revision){
-    sameBrief(digestOf(b.direction)===digestOf(direction));
+    // Old signed snapshots only carry the display label. Keep their exact
+    // digest and require a new revision to introduce the structured record.
+    sameBrief(digestOf(b.direction)===digestOf(b.direction.selected?direction:
+      {revision:study.revision,status:study.status,choice:direction.choice}));
     return b;
   }
   const dossier=foundationDossier(study);
@@ -88,15 +99,24 @@ export async function saveDirection(sql:BriefSql,id:string,study:Study){
 export async function saveName(sql:BriefSql,id:string,m:AvaMemory,epoch:number,interview:number,s:Names|null){
   const b=await readSharedBrief(sql,id,true)??await saveFoundation(sql,id,m,epoch,interview);
   const inputs=sharedInputs(b,m,epoch,interview);
-  const naming=decision(m,s,inputs,epoch,interview);
+  const naming=decision(m,s,inputs,epoch,interview,!!b.direction?.selected);
   sameBrief(!s?.finalist&&!s?.keptName||!!naming);
   if(digestOf(b.naming??null)===digestOf(naming??null))return b;
   const {identity,studio,...base}=b;
+  // Reopening one mode after exploring another must not apply the most
+  // recent search or a failed attempt to the selected name.
+  const mode=s?.finalist?.mode;
+  const study=mode?s.studies?.find(row=>row.run===s.rounds[mode]?.run):undefined;
+  if(s?.studies){
+    const research=(base.research??[]).filter(r=>r.stage!=="naming");
+    if(study)research.push(study.dossier);
+    base.research=research;
+  }
   return commitBrief(sql,{...base,naming});
 }
 export function selectedBrief(b:SharedBrief,id:string,m:AvaMemory,epoch:number,interview:number,s:Names|null){
   const inputs=sharedInputs(b,m,epoch,interview);
-  sameBrief(b.sessionId===id&&b.naming&&digestOf(b.naming)===digestOf(decision(m,s,inputs,epoch,interview)));
+  sameBrief(b.sessionId===id&&b.naming&&digestOf(b.naming)===digestOf(decision(m,s,inputs,epoch,interview,!!b.direction?.selected)));
   return b.naming;
 }
 

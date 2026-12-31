@@ -8,7 +8,7 @@ import {inspectDelivery} from "./inspect-delivery";
 import {buildStudioExport} from "./studio-export";
 import {bookDirection} from "./case-direction";
 import {readStoryboard} from "./case-storyboard";
-import {coreForRun} from "./project";
+import {coreForRun,guideRules} from "./project";
 import {checkFrames,checkedShoot,photoBinding,RejectedPhoto,sourceOf,type Photography} from "./photography";
 import {verifyPhoto} from "./photo-plate";
 import {digestOf} from "../identity-engine/digest";
@@ -179,7 +179,7 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
         applications.push({title:a.title,purpose:a.purpose,layout:index,image:await verified(a.asset)});
       }
       if(mark)await verified(mark);
-      const out=await buildStudioExport({name,story:storyText,core,namingCulture:project.namingCulture,logo:await verified(logo),svg,mark:project.mark,productionCount:project.productionCount,colours,fonts,
+      const out=await buildStudioExport({name,story:storyText,core,guideRules:guideRules(project,data.developedCore),namingCulture:project.namingCulture,logo:await verified(logo),svg,mark:project.mark,productionCount:project.productionCount,colours,fonts,
         board:{title:board.title,story:board.story,image:await verified(board.asset)},applications,media,
         publication:2,design:edition.storyboard?.design,direction:bookDirection(project,data),...(edition.editorial?{casePhotos:true as const}:{})});
       const pages:Asset[]=[];

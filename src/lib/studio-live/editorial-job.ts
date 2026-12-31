@@ -22,7 +22,7 @@ async function readPlan(p:Project,data:RunData,verified:Verified){
   const evidence=photoEvidence(p);
   requireValue(s&&e?.editorial&&e.binding&&photos&&evidence&&logo&&media&&(!p.mark||data.mark));
   const brief={...p,core:coreForRun(p,data.coreLead,data.developedCore),logo,publicTopic:"",
-    ...(data.coreLead||data.developedCore?{approvedContext:p.core}:{}),
+    ...(data.coreLead||data.developedCore?{approvedContext:p.core}:{}),developedCore:data.developedCore,
     photoEvidence:evidence,references:p.mark&&data.mark?[data.mark]:[]};
   requireValue(photoBinding(brief,s,e)===e.binding,"stale_photography");
   const record=JSON.parse(Buffer.from(await verified(e.research)).toString("utf8"));

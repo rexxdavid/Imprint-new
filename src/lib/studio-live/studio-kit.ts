@@ -3,7 +3,7 @@ import {productionPaths} from "./production-artwork";
 import {crc32} from "../identity-engine/logo-case-zip";
 import {validCulture} from "../naming-culture";
 import {assertStudioMaster} from "./master";
-import {deliveryCopyIssue,privateStudioCopy} from "./publication";
+import {deliveryCopyIssue,privateStudioCopy,validMarkUse} from "./publication";
 import type {StudioExportInput} from "./studio-export";
 import {caseLength} from "./sequence-legacy";
 import {validateDirection} from "./case-sequence";
@@ -44,7 +44,7 @@ function storedFiles(kit:Uint8Array){
   return files;
 }
 
-type Manifest=Pick<StudioExportInput,"name"|"story"|"core"|"fonts"|"colours"|"namingCulture"|"casePhotos"|"publication">&{
+type Manifest=Pick<StudioExportInput,"name"|"story"|"core"|"fonts"|"colours"|"guideRules"|"namingCulture"|"casePhotos"|"publication">&{
   direction:{title:string;story:string};
   caseDirection?:StudioExportInput["direction"];
   design?:StudioExportInput["design"];
@@ -87,6 +87,23 @@ export function validLayouts(applications:readonly {layout?:number}[]){
 export const layoutNote="Each layout sketch is a concept preview for reference. Confirm dimensions with your supplier before printing.";
 const keys=(value:object,expected:string[])=>Object.keys(value).length===expected.length&&expected.every(k=>Object.hasOwn(value,k));
 const text=(value:string,max:number)=>typeof value==="string"&&!!value.trim()&&value.length<=max;
+// Earlier editions omitted these fields. When present they describe every
+// role, including a zero-share accent, and never select a substitute cut.
+export function validStyleDetails(fonts:Manifest["fonts"],colours:Manifest["colours"]){
+  if(fonts.some(f=>f.weight!==undefined)&&!fonts.every(({weight})=>typeof weight==="number"&&
+    Number.isInteger(weight)&&weight>=100&&weight<=1000))return false;
+  return !colours.some(c=>c.proportion!==undefined)||(colours.every(({proportion})=>typeof proportion==="number"&&
+    Number.isInteger(proportion)&&proportion>=0&&proportion<=100)&&colours.reduce((n,c)=>n+c.proportion!,0)===100);
+}
+export function validGuideRules(rules:Manifest["guideRules"],hasMark:boolean){
+  if(rules===undefined)return true;
+  return !!rules&&keys(rules,["smallSizeUse","graphics",...(rules.markUse===undefined?[]:["markUse"])])&&
+    (rules.markUse===undefined||hasMark&&validMarkUse(rules.markUse))&&
+    (hasMark?["use_icon","review_icon"]:["icon_required","unavailable"]).includes(rules.smallSizeUse)&&
+    Array.isArray(rules.graphics)&&rules.graphics.every(g=>g&&keys(g,["device","role","variation","limit"])&&
+      text(g.device,160)&&text(g.role,130)&&text(g.variation,130)&&text(g.limit,130))&&
+    new Set(rules.graphics.map(g=>g.device)).size===rules.graphics.length&&!deliveryCopyIssue(rules);
+}
 function parseManifest(bytes:Buffer){
   const source=decoder.decode(bytes);
   const m=JSON.parse(source) as Manifest;
@@ -94,7 +111,7 @@ function parseManifest(bytes:Buffer){
   // extra fields and malformed values before deriving the expected inventory.
   check(JSON.stringify(m,null,2)===source&&!privateStudioCopy(m)&&
     keys(m,["name","story","core","fonts","colours","direction","applications","layoutNote","visuals",
-      ...(m.casePhotos===true?["casePhotos"]:[]),
+      ...(m.casePhotos===true?["casePhotos"]:[]),...(m.guideRules===undefined?[]:["guideRules"]),
       ...(m.publication===2?["publication","edition",...(m.caseDirection===undefined?[]:["caseDirection"]),
         ...(m.design===undefined?[]:["design"])]:
         m.publication===1&&m.casePhotos?["publication"]:[]),
@@ -103,10 +120,10 @@ function parseManifest(bytes:Buffer){
     (m.namingCulture===undefined||validCulture(m.namingCulture))&&
     text(m.name,150)&&text(m.story,5000)&&text(m.core,1400)&&m.layoutNote===layoutNote&&
     keys(m.direction,["title","story"])&&text(m.direction.title,100)&&text(m.direction.story,500)&&
-    Array.isArray(m.fonts)&&m.fonts.length>0&&m.fonts.every(f=>keys(f,["family","role"])&&text(f.family,150)&&text(f.role,150))&&
-    Array.isArray(m.colours)&&m.colours.length>0&&m.colours.every(c=>keys(c,["name","role","hex"])&&
+    Array.isArray(m.fonts)&&m.fonts.length>0&&m.fonts.every(f=>keys(f,["family","role",...(f.weight===undefined?[]:["weight"])])&&text(f.family,150)&&text(f.role,150))&&
+    Array.isArray(m.colours)&&m.colours.length>0&&m.colours.every(c=>keys(c,["name","role","hex",...(c.proportion===undefined?[]:["proportion"])])&&
       text(c.name,150)&&text(c.role,150)&&/^#[\da-f]{6}$/i.test(c.hex))&&
-    Array.isArray(m.applications)&&m.applications.length===3&&m.applications.every(a=>
+    validStyleDetails(m.fonts,m.colours)&&Array.isArray(m.applications)&&m.applications.length===3&&m.applications.every(a=>
       keys(a,["title","purpose","inUse","layoutSketch",...(m.design===undefined?[]:["layout"])])&&
       text(a.title,100)&&text(a.purpose,500))&&
     Array.isArray(m.visuals)&&(!m.casePhotos||(m.publication===2?m.visuals.length>=5:
@@ -146,6 +163,7 @@ export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,p
   vector("Identity/Logo.svg",svg);
   if(mark!==undefined)vector("Identity/Mark.svg",mark);
   const m=parseManifest(file("Identity/Identity.json"));
+  check(validGuideRules(m.guideRules,!!mark));
   const logo=image("Identity/Logo");
   const board={...m.direction,image:image("Direction/Moodboard")};
   const media=m.visuals.map((v,i)=>({...v,image:image("Visuals/"+number(i+1))}));
@@ -168,7 +186,7 @@ export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,p
   for(const name of plan)file(name);
   check(expected.size===files.size);
   const input:StudioExportInput={name:m.name,story:m.story,core:m.core,namingCulture:m.namingCulture,
-    ...(m.casePhotos?{casePhotos:true}:{}),
+    ...(m.casePhotos?{casePhotos:true}:{}),...(m.guideRules?{guideRules:m.guideRules}:{}),
     ...(m.publication?{publication:m.publication}:{}),
     ...(m.caseDirection===undefined?{}:{direction:m.caseDirection}),
     colours:m.colours,fonts:m.fonts,svg,mark,logo,board,applications,media,productionCount:m.productionCount};
@@ -184,5 +202,5 @@ export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,p
       check(JSON.stringify(input.design)===JSON.stringify(m.design));
     }
   }
-  return {files,input,pages,pdf,guide,guideCount:identityPages+1};
+  return {files,input,pages,pdf,guide,guideCount:identityPages+1+Math.ceil((m.guideRules?.graphics.length??0)/3)};
 }

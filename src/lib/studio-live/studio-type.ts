@@ -7,15 +7,18 @@ import {lookupCatalogueFont} from "../identity-engine/font-catalogue";
 // Decode only locally installed, licensed faces. No OS font registration,
 // mutable fontconfig settings, customer paths or remote lookups.
 type Face = readonly Font[];
-type Choice = {family:string;role:string};
+type Choice = {family:string;role:string;weight?:number};
 export const headingRole=(role:string)=>/^(display|heading|headline|title)$/i.test(role.trim());
-export async function localFace(request:string,bold=false):Promise<Face|undefined>{
+export async function localFace(request:string,bold=false,approvedWeight?:number):Promise<Face|undefined>{
   const item=lookupCatalogueFont(request);
   const requested=request.trim().toLowerCase().replace("extra bold","extrabold");
   const extra=requested==="bricolage grotesque extrabold";
   if(!item||item.commercial||!item.licence.verified||!item.licence.redistribution_allowed||
     (!extra&&requested!==item.family.toLowerCase()))return;
-  const weight=extra?800:bold&&item.weights.includes(700)?700:400;
+  // Legacy editions chose a title face by role. A registered cut always wins
+  // and may never silently fall back to the regular or bold file.
+  if(extra&&approvedWeight!==undefined&&approvedWeight!==800)return;
+  const weight=approvedWeight??(extra?800:bold&&item.weights.includes(700)?700:400);
   if(!item.weights.includes(weight))return;
   const slug=item.family.toLowerCase().replaceAll(" ","-");
   const portions:Font[]=[];
@@ -42,7 +45,8 @@ export async function editorialType(fonts:readonly Choice[]){
   const title=fonts.find(f=>/^(display|headline|title)$/i.test(f.role))??
     fonts.find(f=>/^heading$/i.test(f.role))??fonts[0];
   const body=fonts.find(f=>/^body$/i.test(f.role))??fonts.find(f=>/^caption$/i.test(f.role))??title;
-  const [heading,copy]=await Promise.all([localFace(title.family,true),localFace(body.family)]);
+  const [heading,copy]=await Promise.all([localFace(title.family,true,title.weight),localFace(body.family,false,body.weight)]);
+  if((title.weight!==undefined&&!heading)||(body.weight!==undefined&&!copy))throw Error("studio_missing_approved_weight");
   // A regular specimen alone must never clear a missing title weight.
   if(!heading&&await localFace(title.family))throw Error("studio_missing_title_weight");
   return {heading,copy};

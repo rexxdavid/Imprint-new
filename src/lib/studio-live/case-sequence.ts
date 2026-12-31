@@ -74,9 +74,13 @@ export function publicLine(line:string){
 }
 
 export function typeGroups(input:StudioExportInput){
-  return [...new Set(input.fonts.map(f=>f.family))].map(family=>({
-    family,bold:input.fonts.some(f=>f.family===family&&headingRole(f.role))
-  }));
+  const groups=new Map<string,{family:string;bold:boolean;weight?:number}>();
+  for(const {family,role,weight} of input.fonts){
+    const key=JSON.stringify([family,weight]);
+    const bold=headingRole(role)||!!groups.get(key)?.bold;
+    groups.set(key,{family,bold,...(weight===undefined?{}:{weight})});
+  }
+  return [...groups.values()];
 }
 
 // Let the reader compare parallel offers in the brand's own words. Only

@@ -24,7 +24,7 @@ test("A staging note changes the camera brief without introducing unrelated prop
   assert.match(product,/opaque backing/);
 });
 
-test("A new application exposure receives only the signed source and its magnified print details",async()=>{
+test("A new application exposure keeps the selected board separate from the signed source and magnified details",async()=>{
   const files=new Map<string,Uint8Array>();
   const reads:string[]=[],operations:string[]=[];
   const primary=await sharp({create:{width:160,height:100,channels:3,background:"#f00"}})
@@ -39,14 +39,16 @@ test("A new application exposure receives only the signed source and its magnifi
     async reserve(op){operations.push(op);return true;},
     async fetch(_,init){
       const {images,prompt}=JSON.parse(String(init?.body));
-      assert.equal(images.length,4);
+      assert.equal(images.length,5);
+      assert.match(prompt,/approved moodboard for lighting/);
       assert.match(prompt,/approved application 2/);
       assert.match(prompt,/small printed panel/);
       const readRGB=async(i:number)=>{
         const data=Buffer.from(images[i].image_url.split(",")[1],"base64");
         return sharp(data).resize(1,1,{fit:"fill"}).raw().toBuffer();
       };
-      const left=await readRGB(2),right=await readRGB(3);
+      const chosen=await readRGB(1),left=await readRGB(3),right=await readRGB(4);
+      assert(chosen[1]>200&&chosen[0]<55&&chosen[2]<55);
       assert(left[0]>200&&left[2]<55&&right[2]>200&&right[0]<55);
       const output=await sharp(primary).resize(1536,1024).png().toBuffer();
       return Response.json({data:[{b64_json:output.toString("base64")}]});
@@ -56,16 +58,23 @@ test("A new application exposure receives only the signed source and its magnifi
   const logo=await io.save("board",await sharp(primary).resize(80,50).png().toBuffer());
   const brief:StudioBrief={name:"Table",story:"At breakfast",identity:"Paper",core:"Cut edge",
     publicTopic:"Spices",lock,logo};
-  const source={lock,boardId:"approved",boardDigest:logo.digest};
+  const board=await io.save("board",await sharp({create:{width:80,height:50,channels:3,background:"#00ff00"}}).png().toBuffer());
+  const source={lock,boardId:"approved",boardDigest:board.digest};
   const applications=await Promise.all([0,1,2].map(async i=>({...source,id:String(i),title:"Study "+i,
     purpose:"Moment "+i,asset:await io.save("application",i===2?primary:await sharp(primary).resize(20+i).png().toBuffer())})));
   const state:StudioState={stage:"building",lock,changes:[],approvalRevision:5,revision:6,applications,
-    boards:[{id:"approved",asset:logo,pixelDigest:logo.digest,title:"A",story:"B",lock}],
+    boards:[{id:"approved",asset:board,pixelDigest:board.digest,direction:"Natural light",title:"A",story:"B",lock}],
     selectedBoardId:"approved",plan:{...source,research:logo,media:[]}};
-  const edition:CaseDirection={approvalRevision:5,boardDigest:logo.digest,research:logo,story:"At breakfast",
+  const edition:CaseDirection={approvalRevision:5,boardDigest:board.digest,research:logo,story:"At breakfast",
     applicationOrder:[2,1,0],mediaOrder:[0,1,2,3,4],editorial:{lighting:"Side",lens:"70 mm",setting:"Table",
       palette:"Ink",benchmarks:[{source:0,lesson:"Shape",avoid:"Repetition"}],shots:Array(5).fill(shot)}};
   edition.binding=photoBinding(brief,state,edition);
+  const device={device:"Stripe",role:"Join",variation:"Wrap",limit:"Lid only"};
+  const rule=(limit:string)=>photoBinding({...brief,developedCore:{
+    elements:["graphics"],idea:brief.core,graphics:[{...device,limit}]}},state,edition);
+  assert.notEqual(rule("Lid only"),rule("Band only"));
+  assert.notEqual(rule("Lid only"),edition.binding);
+  assert.notEqual(edition.binding,photoBinding({...brief,developedCore:{elements:["none"],idea:brief.core}},state,edition));
   const director=createStudioDirector({enabled:true,imageModel:"gpt-image-2.6-flare",apiKey:"sk-"+"0".repeat(24),
     textModel:"test",quality:"high"},io);
   const prior=Array(5).fill({id:"prior",digest:"c".repeat(64)});
@@ -74,7 +83,7 @@ test("A new application exposure receives only the signed source and its magnifi
   await assert.rejects(expose("A new exposure",true),/invalid_reshoot_request/);
   await expose("Restore the paper badge");
   assert.deepEqual(operations,["case:photo:2:reshoot"]);
-  assert.deepEqual(reads,[logo.id,applications[2].asset.id]);
+  assert.deepEqual(reads,[logo.id,board.id,applications[2].asset.id]);
 });
 
 test("A private story shoot uses no founder copy, identity artwork, prices or future markets and cannot lift a hold",async()=>{

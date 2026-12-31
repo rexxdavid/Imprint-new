@@ -3,11 +3,11 @@
 import {createHash} from "node:crypto";
 import {validCulture} from "../naming-culture";
 import {editorialType,headingRole,localFace,outlinedText,type EditorialType} from "./studio-type";
-import type {MobileSpread} from "./contract";
+import type {GuideRules,MobileSpread} from "./contract";
 import sharp, { type OverlayOptions } from "sharp";
 import { caseZip } from "../identity-engine/logo-case-zip";
 import {renderProduction,verifyProduction} from "./production-artwork";
-import {readKitArchive,layoutNote,editionProof,distinctPhotographs,validLayouts} from "./studio-kit";
+import {validStyleDetails,validGuideRules,readKitArchive,layoutNote,editionProof,distinctPhotographs,validLayouts} from "./studio-kit";
 import {validateDirection,type CaseDirection} from "./case-sequence";
 import {readDesignNotes,type DesignNotes} from "./case-notes";
 import {deliveryCopyIssue,privateStudioCopy} from "./publication";
@@ -20,12 +20,13 @@ export type StudioExportInput = {
   story: string;
   core: string;
   namingCulture?:string;
+  guideRules?:GuideRules;
   logo: Bytes;
   svg: string;
   mark?:string;
   productionCount?:number;
-  colours: readonly {name:string; hex:string; role:string}[];
-  fonts: readonly {family:string; role:string}[];
+  colours: readonly {name:string; hex:string; role:string; proportion?:number}[];
+  fonts: readonly {family:string; role:string; weight?:number}[];
   board: Image & {title:string; story:string};
   applications: readonly (Image & {title:string; purpose:string;layout?:number})[];
   media: readonly (Image & {purpose:string})[];
@@ -287,7 +288,21 @@ async function checked(pages:Bytes[]){
   return pdf;
 }
 
-export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:Bytes;guide:Bytes;kit:Bytes;pages:Bytes[];spreads:MobileSpread[]}> {
+// A commissioned proof can use the same publication machinery without
+// creating a customer approval. Its private inputs never enter the archive.
+type CommissionArt={
+  commission:import("./case-edition").Commission;
+  plan:import("./case-commission").Sequence;
+  plates:Uint8Array[];
+  register:import("./case-press").RegistrationSet;
+  proof?:import("./case-commission").VisualRead;
+};
+export async function buildStudioExport(input:StudioExportInput){
+  const {pdf,guide,kit,pages,spreads}=await assembleEdition(input);
+  return {pdf,guide,kit,pages,spreads};
+}
+
+async function assembleEdition(input:StudioExportInput,art?:CommissionArt){
   if(input.namingCulture!==undefined&&!validCulture(input.namingCulture))throw Error("unsafe_studio_request");
   const {name,story,core,logo,svg,colours,fonts,board,media}=input;
   const valid=(v:string,n:number)=>typeof v==="string"&&!!compact(v)&&v.length<=n;
@@ -308,6 +323,7 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
   check(media.every(a=>valid(a.purpose,500))&&colours.length&&fonts.length);
   check(colours.every(c=>/^#[\da-f]{6}$/i.test(c.hex)&&valid(c.name,150)&&valid(c.role,150)));
   check(fonts.every(f=>valid(f.family,150)&&valid(f.role,150)));
+  check(validStyleDetails(fonts,colours)&&validGuideRules(input.guideRules,!!input.mark),"invalid_identity_style");
   // Recheck the complete input, including generated captions and optional
   // visuals, before rendering or packaging any part of a delivery.
   const copy=[name,story,core,input.namingCulture,colours,fonts,board,applications,media,input.direction,input.design];
@@ -346,13 +362,14 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
     const layoutSketch=await include(path+" Layout sketch",await sketch(a,i,logo,colours,palette.ground,type));
     views.push({title:a.title,purpose:a.purpose,inUse,layoutSketch,...(input.design===undefined?{}:{layout:a.layout})});
   }
-  const {pages,guidePages,spreads}=await renderPages(input,palette,type);
+  const {pages,guidePages,spreads,social}=await renderPages(input,palette,type,art);
   const pdf=await checked(pages);
   const guide=await checked(guidePages);
   const manifest={name,story,core,
-    colours:adaptive?colours.map(({name,role,hex})=>({name,role,hex})):colours,
-    fonts:adaptive?fonts.map(({family,role})=>({family,role})):fonts,
+    colours:adaptive?colours.map(({name,role,hex,proportion})=>({name,role,hex,...(proportion===undefined?{}:{proportion})})):colours,
+    fonts:adaptive?fonts.map(({family,role,weight})=>({family,role,...(weight===undefined?{}:{weight})})):fonts,
     ...(input.namingCulture?{namingCulture:input.namingCulture}:{}),
+    ...(input.guideRules?{guideRules:input.guideRules}:{}),
     ...(production.length?{productionCount:production.length}:{}),
     direction:{title:board.title,story:board.story},
     applications:views,layoutNote,
@@ -364,7 +381,7 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
   const edition=adaptive?editionProof(manifest,pages.length,[...files,...previews].map(f=>[f.name,f.data] as const)):undefined;
   files.push({name:"Identity/Identity.json",data:JSON.stringify({...manifest,edition},null,2)},...previews);
   const kit=new Uint8Array(await caseZip(files).arrayBuffer());
-  return {pdf,guide,kit,pages,spreads};
+  return {pdf,guide,kit,pages,spreads,social};
 }
 
 async function studioPalette(logo:Bytes,colours:StudioExportInput["colours"]){
@@ -375,7 +392,7 @@ async function studioPalette(logo:Bytes,colours:StudioExportInput["colours"]){
   return {order,paper,ink,ground};
 }
 
-async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awaited<ReturnType<typeof studioPalette>>,type:EditorialType){
+async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awaited<ReturnType<typeof studioPalette>>,type:EditorialType,art?:CommissionArt){
   const {name,story,core,logo,colours,fonts,board,applications,media}=input;
   const strip=ground===paper?ink:paper;
   const accent=order[Math.floor(order.length/2)];
@@ -430,8 +447,19 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
       else await append(page,reading);
     }
     const mark=await heading(guide?"Brand guide   /   Logo":"The logo",guide,ground);
-    await mark.image(logo,227,205,1346,guide?623:845);
-    if(guide)await mark.text("Use the original artwork. Keep the proportions and spacing intact. Give the logo a clear background and check it at the size people will see.",78,906,1490,220,39);
+    await mark.image(logo,227,205,1346,guide?(input.guideRules?.markUse?472:623):845);
+    if(guide){
+      const sizes={
+        use_icon:"At 16 and 32 px, use the separate icon. Cropping the full logo changes the mark.",
+        review_icon:"Check the icon at 16 and 32 px before use. Allow more space if the fine detail closes up.",
+        icon_required:"The full logo loses detail at small sizes. Reserve more space until a separate icon is approved.",
+        unavailable:"Allow room for the full logo. No separate icon was approved for 16 or 32 px."
+      };
+      const note=input.guideRules?"Keep the original proportions and spacing on a clear background. "+sizes[input.guideRules.smallSizeUse]:
+        "Use the original artwork. Keep the proportions and spacing intact. Give the logo a clear background and check it at the size people will see.";
+      if(input.guideRules?.markUse)await mark.text(input.guideRules.markUse,78,704,1644,180,32);
+      await mark.text(note,78,906,1490,220,39);
+    }
     await save(mark,{kind:"logo"});
     for(let start=0;start<colours.length;start+=6){
       const group=colours.slice(start,start+6);
@@ -444,14 +472,24 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
           p.block(c.hex,76,y+1,648,step-9);
           await p.text(c.name,772,y+22,363,step-33,40,on(paper),true);
           await p.text(c.hex.toUpperCase(),1168,y+22,206,step-33,31);
-          await p.text(c.role,1398,y+22,321,step-33,31);
+          await p.text(c.proportion===undefined?c.role:c.role+" · "+c.proportion+"%",1398,y+22,321,step-33,31);
         }else{
           p.block(c.hex,74,y,W-148,step);
           await p.text(c.name,125,y+Math.floor(step*.28),1086,Math.floor(step*.61),69,on(c.hex),true);
           await p.text(c.hex.toUpperCase(),1422,y+Math.floor(step*.32),264,Math.floor(step*.5),41,on(c.hex));
         }
       }
-      if(guide)await p.text("Use these HEX values on screen. Check a printed sample on the intended material before a full run.",78,1050,1582,110,31);
+      if(guide&&colours[0].proportion!==undefined){
+        // Show overall balance including accents, even when a colour is too
+        // rare to carry a readable name inside the strip itself.
+        let x=78;
+        for(const c of colours){
+          const width=16*c.proportion!;
+          if(width)p.block(c.hex,x,995,width,31);
+          x+=width;
+        }
+        await p.text("Follow this balance across the range. Use HEX on screen and check a printed sample on the final material.",78,1050,1582,110,31);
+      }else if(guide)await p.text("Use these HEX values on screen. Check a printed sample on the intended material before a full run.",78,1050,1582,110,31);
       await save(p,{kind:"colour",start});
     }
     for(let start=0;start<fonts.length;start+=4){
@@ -460,8 +498,9 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
       const step=Math.floor((guide?789:941)/group.length);
       for(const [i,f] of group.entries()){
         const top=196+step*i;
-        await p.text(f.role,76,top+22,435,step-56,36,on(ink));
-        const face=await localFace(f.family,headingRole(f.role));
+        await p.text(f.weight===undefined?f.role:f.role+" · "+f.weight,76,top+22,435,step-56,36,on(ink));
+        const face=await localFace(f.family,headingRole(f.role),f.weight);
+        if(f.weight!==undefined&&!face)throw Error("studio_missing_approved_weight");
         await p.text(f.family,548,top+10,1154,Math.floor(step*.43),85,on(ink),headingRole(f.role),false,face);
         const example=await specimen(face,on(ink));
         if(guide)fontProof.push({family:f.family,role:f.role,embedded:false,specimen:example?"available":"unavailable"});
@@ -484,7 +523,24 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
       await save(p,{kind:"core",copy:paragraph,image:detail&&imageKey(detail),caption:detail?.purpose});
     }
   }
-  if(input.publication){
+  let social:Awaited<ReturnType<typeof import("./case-press").printCollection>>["social"];
+  if(art){
+    check(input.publication===2&&art.plan.route,"missing_creative_route");
+    const {printCollection}=await import("./case-press");
+    const book=await printCollection(input,art.commission,art.plan,art.plates,{paper,ink,ground},art.register,art.proof);
+    social=book.social;
+    for(const [i,bytes] of book.pages.entries()){
+      const role=art.commission.roles[i],record=art.plan.pages[i];
+      const title=record?.title??input.name;
+      // Use only text actually printed. A direction, reference, scene note
+      // or internal social job can never become a mobile caption.
+      const copy=role==="social"?[art.plan.social.bio,...art.plan.social.posts.flatMap(p=>[p.headline,p.line])].filter(Boolean).join("\n"):
+        role==="showcase"?"":record?.body??"";
+      const reading={publication:true as const,edition:2 as const,title:role==="showcase"?"":title,copy,page:imageKey({image:bytes})};
+      spreads.push(role==="signature"?{...reading,kind:"logo"}:{...reading,kind:"story"});
+      pages.push(bytes);
+    }
+  }else if(input.publication){
     // Never infer a new edition from the available assets. Independent
     // inspection must replay older signed books with their exact renderer.
     const render:typeof import("./case-book").renderCaseBook=
@@ -516,6 +572,18 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
   }
   }
   await identity(true);
+  const graphics=input.guideRules?.graphics??[];
+  for(let i=0;i<graphics.length;i+=3){
+    const page=await heading("Supporting graphics",true);
+    for(const [j,g] of graphics.slice(i,i+3).entries()){
+      const y=185+j*315;
+      await page.text(g.device,78,y,473,218,55,on(paper),true);
+      await page.text(g.role,615,y,1088,84,37,on(paper),true);
+      await page.text(g.variation,615,y+96,1088,80,33);
+      await page.text(g.limit,615,y+186,1088,80,33);
+    }
+    guidePages.push(await page.jpeg());
+  }
   const usage=await heading("Applications",true);
   for(const [i,a] of applications.entries()){
     const x=74+i*561;
@@ -524,7 +592,7 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
     await usage.text(a.purpose,x,846,512,290,29);
   }
   guidePages.push(await usage.jpeg());
-  return {pages,guidePages,spreads,fontProof};
+  return {pages,guidePages,spreads,fontProof,social};
 }
 
 async function compareLogo(logo:Bytes,svg:string){
@@ -539,7 +607,7 @@ async function compareLogo(logo:Bytes,svg:string){
 
 /** Verify persisted files locally. No model requests, OCR or provider calls. */
 export async function inspectKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark:string|undefined,
-  pages:readonly Bytes[],fonts:StudioExportInput["fonts"],name:string,productionCount?:number){
+  pages:readonly Bytes[],fonts:StudioExportInput["fonts"],name:string,productionCount?:number,art?:CommissionArt){
   const archive=readStudioKit(kit,svg,mark);
   const {input,guidePages,files}=archive;
   check(productionCount===undefined||input.productionCount===productionCount,"studio_promise_mismatch");
@@ -547,7 +615,7 @@ export async function inspectKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark
   check(archive.pdf.equals(buffer(pdf))&&archive.guide.equals(buffer(guide))&&archive.pages.length===pages.length&&
     archive.pages.every((p,i)=>p.equals(buffer(pages[i]))),"studio_pdf_mismatch");
   check(name===input.name&&fonts.length===input.fonts.length&&fonts.every((f,i)=>
-    f.family===input.fonts[i].family&&f.role===input.fonts[i].role),"studio_identity_mismatch");
+    f.family===input.fonts[i].family&&f.role===input.fonts[i].role&&f.weight===input.fonts[i].weight),"studio_identity_mismatch");
   for(const [path,bytes] of files){
     if(path.startsWith("Production/"))continue; // already verified byte for byte
     if(path.endsWith(".png"))await decodeImage(bytes,"png");
@@ -574,7 +642,7 @@ export async function inspectKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark
   }
   // Independently render from the archived inputs. This catches stale artwork,
   // relabelled specimens and substituted guide pages even with recomputed CRCs.
-  const rendered=await renderPages(input,palette,type);
+  const rendered=await renderPages(input,palette,type,art);
   check(archive.pages.length===rendered.pages.length&&guidePages.length===rendered.guidePages.length&&
     archive.pages.every((page,i)=>page.equals(rendered.pages[i]))&&
     guidePages.every((page,i)=>page.equals(rendered.guidePages[i])),"studio_render_mismatch");
@@ -588,11 +656,12 @@ export async function buildCollectionProof(input:StudioExportInput,
   commission:import("./case-edition").Commission,plan:import("./case-commission").Sequence,
   plates:Uint8Array[],register:import("./case-press").RegistrationSet={},
   proof?:import("./case-commission").VisualRead){
-  assertStudioMaster(input.svg);
-  await compareLogo(input.logo,input.svg);
-  const {printCollection}=await import("./case-press");
-  const {pages,social}=await printCollection(input,commission,plan,plates,
-    await studioPalette(input.logo,input.colours),register,proof);
-  const pdf=await checked(pages);
-  return {pages,social,pdf};
+  const art={commission,plan,plates,register,proof};
+  const out=await assembleEdition(input,art);
+  // Re-read actual kit bytes, including the PDF and guide, and independently
+  // recompose every page from the same approved artwork and press decisions.
+  const checked=await inspectKit(out.kit,out.pdf,out.guide,input.svg,input.mark,out.pages,
+    input.fonts,input.name,input.productionCount,art);
+  check(JSON.stringify(checked.spreads)===JSON.stringify(out.spreads),"invalid_mobile_edition");
+  return {...out,release:false as const};
 }

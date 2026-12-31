@@ -1,4 +1,4 @@
-import {researchContext} from "../brief-research";
+import {creativeEvidence,researchContext,directionText} from "../brief-research";
 import {selectedRange} from "../product-range";
 import {generationReady} from "../generation-readiness";
 import {sharedInputs,selectedBrief} from "../shared-brief";
@@ -198,7 +198,10 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   const evidence = chosen ? memory : confirmedMemory(memory,inputs);
   const activeRound=chosen?naming?.rounds[chosen.mode]:undefined;
   const narrowed=!!activeRound&&withholdStrategy(inputs.evidence.length,activeRound.evidence.length,activeRound.preferences?.notes);
-  const direction=narrowed?undefined:shared?.direction?shared.direction.choice:records.direction;
+  const guidance=!narrowed&&shared?creativeEvidence(shared):undefined;
+  const selectedDirection=guidance?.direction;
+  const direction=narrowed?undefined:shared?.direction?.selected?directionText(selectedDirection):
+    shared?.direction?shared.direction.choice:records.direction;
   const stale = [...identity.stale_decisions,...(identity.context?.stale_decisions ?? [])];
   // Separately approved style guidance stays usable unless a strategy or
   // a private instruction may have contaminated the derived context.
@@ -230,7 +233,10 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     "Shorten your lead offer names in Closing Review so each fits the brief.","brief_unavailable",409);
   brief.audience = excerpts(320,source.audience);
   brief.personality = excerpts(320,source.personality,...(ctx?.values.value ?? []),...(ctx?.emotional_objectives.value ?? []));
-  brief.positioning = excerpts(320,source.positioning);
+  // A long answer-based strategy can exceed the editable research field.
+  // Keep the approved example and trade-off together even in that case.
+  const longDirection=!!selectedDirection&&!!direction&&direction.length>800;
+  brief.positioning = excerpts(320,longDirection?"Trade-off — "+selectedDirection.difference:"",source.positioning);
   if(direction){
     sources.push("Selected discovery direction");
   }
@@ -240,8 +246,10 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   const language = safe(approved?.culture??round?.language);
   if(round?.mode==="cultural")ensure(validCulture(language),"Confirm your naming direction again.","stale_naming",409);
   const culture=round?.mode==="cultural"?{namingCulture:language}:{};
-  brief.research = excerpts(800,direction,language && "Naming language — "+language,
+  brief.research = excerpts(800,longDirection?[selectedDirection.title,selectedDirection.idea,
+      "Example — "+selectedDirection.example].join(" · "):direction,language && "Naming language — "+language,
     say && "Pronunciation from Naming — "+say,
+    ...(guidance?.observations.flatMap(o=>o.decision?["Design hypothesis — "+o.decision]:[])??[]),
     ...(intelligence?.d06_visual_metaphors.value ?? []),source.research,
     !narrowed&&researchContext(shared?.research),
     ...(intelligence?.d07_narrative_opportunities.value ?? []),
@@ -268,6 +276,11 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     if(resolve.length)sources.push("Decision needed for "+resolve.join(", "));
   }
   const styles=styleEvidence(records,resolved);
+  if(selectedDirection){
+    const selectedCues=signals(researchCues,[selectedDirection.idea,selectedDirection.example,selectedDirection.difference],
+      [source.avoid]);
+    styles.research=[...new Set([...styles.research,...selectedCues])];
+  }
   const locks=styles.typeLock!=="open"||styles.colourLock!=="open";
   // Stage only the selected, direct business facts. Never substitute a raw
   // turn or an earlier context when a customer removed an answer in Naming.

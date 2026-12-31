@@ -133,7 +133,7 @@ export async function renderCaseBook(input:StudioExportInput,palette:{paper:stri
       for(const [index,f] of group.entries()){
         const y=198+step*index;
         const bold=f.roles.some(headingRole);
-        const face=await localFace(f.family,bold);
+        const face=await localFace(f.family,bold,fonts.find(role=>role.family===f.family&&headingRole(role.role)===bold)?.weight);
         if(!face)throw Error("studio_missing_title_weight");
         const word=bold?display:note;
         await p.text(f.family,88,y,750,67,46,fg,bold,false,face);

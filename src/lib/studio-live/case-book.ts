@@ -261,10 +261,10 @@ async function letterpress(p:Spread,scene:Scene,input:StudioExportInput,fg:strin
   const x=reverse?left-50:left+span+50;
   const heading=groups.find(f=>f.bold)??groups[0];
   const other=groups.filter(f=>f!==heading);
-  const face=await localFace(heading.family,heading.bold);
+  const face=await localFace(heading.family,heading.bold,heading.weight);
   const mainText=heading.family;
   if(scene.comparisons&&other.length===1){
-    const support=other[0],small=await localFace(support.family,support.bold);
+    const support=other[0],small=await localFace(support.family,support.bold,support.weight);
     const rows=scene.comparisons;
     const longest=Math.max(...rows.map(r=>r.label.length));
     const measure=Math.round(room.w*clamp(.33+longest/68,.39,.61));
@@ -296,7 +296,7 @@ async function letterpress(p:Spread,scene:Scene,input:StudioExportInput,fg:strin
   if(!other.length){
     if(scene.copy)await p.text(scene.copy,right,room.y+room.h-190,width,190,38,fg,false,false,face);
   }else for(const [i,g] of other.entries()){
-    const font=await localFace(g.family,g.bold);
+    const font=await localFace(g.family,g.bold,g.weight);
     const span=Math.floor((room.h-zone)/other.length);
     const y=room.y+zone+span*i;
     p.block(fg,right,y,width,2);

@@ -34,12 +34,15 @@ const plan={concepts:[1,2,3].map(n=>({title:"Study "+n,purpose:"Purpose "+n,scen
   media:[{medium:"3D illustration",purpose:"Explain how parts fit"}]};
 const narrative="On the way home, a visitor spots a familiar face at the counter. That small welcome makes the trip worth taking.";
 function storyboard(visuals:number[]):CaseStoryboard{
+  const placement=(edge:"top"|"bottom"|"left"|"right",emphasis:number)=>({
+    edge,emphasis,focusX:40,focusY:55,tone:"paper" as const,echo:"none" as const});
   const beat=(asset:"application"|"visual",index:number)=>({asset,index,source:index%2,
     job:"Carry the welcome into "+asset+" "+index,change:"Widen the view for recognition",transition:"Cut to the encounter",
     focusX:42,focusY:51,contrast:57,weight:70,core:index===1,anchor:asset==="application"?40+index*15:index*10});
   return {alternative:"Lead with the counter. The street view makes the entrance easier to recognise.",
     design:{version:1,headline:"A seat by the door",close:"Come in from the street.",
-      art:{subject:"The morning counter",specimen:["Morning","By the cup"],contour:[],lenses:[]},
+      art:{subject:"The morning counter",specimen:["Morning","By the cup"],contour:[],lenses:[],
+        opening:placement("left",70),closing:placement("bottom",25)},
       essays:([
         ["brief","The first visit","A visitor can spot the arch from across the street."],
         ["mark","A doorway","The opening in the letter matches the door."],
@@ -49,7 +52,8 @@ function storyboard(visuals:number[]):CaseStoryboard{
         ["use","At the entrance","A small curve points the way."],
         ["use","At the table","The same curve holds a name."],
         ["use","On the way home","The edge follows the curve of the handle."]
-      ] as const).map(([kind,title,body],i)=>({kind,title,body,details:[],index:i<5?-1:i-5}))},
+      ] as const).map(([kind,title,body],i)=>({kind,title,body,details:[],index:i<5?-1:i-5,
+        composition:placement(kind==="type"?"right":kind==="brief"?"bottom":"top",30+i*5)}))},
     experience:2,phase:"after",premise:"First visit to the counter",recognition:"Recognise the arched canopy",
     ending:"Return to the visitor",socialDecision:"No profile in the approved set",pace:63,intimacy:77,
     beats:[...[0,1,2].map(i=>beat("application",i)),...visuals.map(i=>beat("visual",i))]};
@@ -184,6 +188,28 @@ test("The case director places actual artwork, validates references and keeps th
   await assert.rejects(step(data),/invalid_case_storyboard/);
   decision.storyboard={...storyboard([0,1]),experience:3};
   await assert.rejects(step(data),/invalid_case_storyboard/);
+  assert.ok(reserved.every(s=>s==="case:search"||s==="case:edit"));
+});
+test("New commissions require page direction and a selected graphic before a contour can go to press",async()=>{
+  const {decision,step,data,project,reserved}=await editorialFixture();
+  const old=decision.storyboard.design!;
+  delete old.art!.opening;
+  delete old.art!.closing;
+  for(const essay of old.essays)delete essay.composition;
+  await assert.rejects(step(data),/missing_design_manuscript/);
+  decision.storyboard=storyboard([0,1]);
+  const manuscript=decision.storyboard.design!;
+  manuscript.art!.contour=[90,64,10,64,90];
+  manuscript.essays[4].composition!.echo="gesture";
+  await assert.rejects(step(data),/unapproved_graphic/);
+  Object.assign(project,{coreOptions:[{id:"none"},{id:"type"},{id:"graphics",devices:["Arch"]}]});
+  for(const id of ["none","type"] as const){
+    data.developedCore={elements:[id],idea:"Let the words lead.",graphics:[]};
+    await assert.rejects(step(data),/unapproved_graphic/);
+  }
+  data.developedCore={elements:["graphics"],idea:"The arch frames the entrance.",
+    graphics:[{device:"Arch",role:"Identify the door",variation:"Widen for the counter",limit:"One per scene"}]};
+  assert.deepEqual((await step(data)).edition?.storyboard?.design,manuscript);
   assert.ok(reserved.every(s=>s==="case:search"||s==="case:edit"));
 });
 test("Existing photography follows approved audience evidence without a new plan or a brand-name lookup",async()=>{
@@ -336,7 +362,9 @@ test("Five directed photographs and a bound visual decision precede the real cas
 
 test("A seven-photo publication binds both story views and all three applications before private review",async()=>{
   const {step,data,project,io,reserved,calls,decision}=await editorialFixture();
-  decision.storyboard.design!.art!.contour=[100,34,13,3,0,3,13,34,100];
+  // A human-led story must work without a graphic contour.
+  assert.equal(decision.storyboard.intimacy,77);
+  assert.deepEqual(decision.storyboard.design!.art!.contour,[]);
   let current=await step(data);
   for(let i=0;i<6;i++)current=await step(current);
   const products=current.media!,start=reserved.length;
@@ -683,7 +711,8 @@ test("selected board and approved set drive research, story and checked delivery
   assert.ok(proof.creative);
   assert.deepEqual(proof.creative.pages,proof.assets.filter(a=>a.path.startsWith("Pages/")).sort((a,b)=>a.path.localeCompare(b.path)).map(a=>a.id));
   assert.deepEqual(proof.creative.applications.map(a=>a.title).sort(),data.state!.applications!.map(a=>a.title).sort());
-  const creative={pages:proof.creative.pages,applications:proof.creative.applications.map(a=>a.id),
+  assert.ok(proof.creative.moodboard);
+  const creative={moodboard:{id:proof.creative.moodboard.id,continuity:"The canopy casts the same soft shadow across the table and storefront."},pages:proof.creative.pages,applications:proof.creative.applications.map(a=>a.id),
     recognition:"The arch repeats at each point of sale.",craft:true,pacing:true,colour:true,verdict:"approve",
     social:{kind:"omitted",reason:"This edition covers visits to the counter."}};
   const decision={creative,...{facts:true,clean:true,master:true,typography:true,concepts:true},version:proof.version,reviewer:"Test reviewer",
@@ -691,6 +720,27 @@ test("selected board and approved set drive research, story and checked delivery
     scenes:proof.assets.filter(a=>a.kind==="image").map(a=>({id:a.id,shown:["Coffee"],lead:"Coffee"})),promised:proof.paths};
   const release=(body:unknown)=>finalizeDelivery(p,data,proof,body,"local-reviewer");
   assert.ok(release({...decision,creative:undefined}).problems?.length);
+  assert.ok(release({...decision,creative:{...creative,moodboard:{...creative.moodboard,id:"wrong"}}}).problems?.length);
+  const {correctCopy}=await import("../src/lib/studio-live/case-correction");
+  const patch={version:proof.version,action:"correct_copy",key:"0.title",before:"The first visit",after:"The first morning"};
+  const reprint=await correctCopy(p,data,proof,patch,"editor",io);
+  assert.equal(reprint.deliveryApproval,undefined);
+  assert.equal(reprint.files!.guide.digest,data.files!.guide.digest);
+  assert.equal(reprint.files!.pages.filter((v,i)=>v.digest!==data.files!.pages[i].digest).length,1);
+  const changedPath="Pages/"+String(reprint.corrections![0].page+1).padStart(2,"0")+".jpg";
+  const held={...reprint,deliveryIssues:[changedPath+" · old wording","Applications/01.png · retained"]};
+  assert.deepEqual((await inspectDelivery(p,held,io.read,async()=>"")).proof.issues,held.deliveryIssues);
+  assert.deepEqual((await inspectDelivery(p,held,io.read,async()=>patch.after)).proof.issues,["Applications/01.png · retained"]);
+  assert.ok(proof.creative.copyFields?.some(f=>f.key==="specimen.0"));
+  const checked=await inspectDelivery(p,reprint,io.read,async()=>"");
+  assert.equal(checked.proof.creative!.changedPages!.length,1);
+  assert.notEqual(checked.proof.version,proof.version);
+  assert.ok(finalizeDelivery(p,reprint,checked.proof,decision,"editor").problems?.length);
+  await assert.rejects(correctCopy(p,reprint,checked.proof,patch,"editor",io),/stale_copy_correction/);
+  const again=await correctCopy(p,reprint,checked.proof,{...patch,version:checked.proof.version,before:patch.after,after:"The morning queue"},"editor",io);
+  assert.equal(again.corrections?.length,2);
+  assert.deepEqual(again.corrections?.map(e=>e.page),[reprint.corrections![0].page,reprint.corrections![0].page]);
+  assert.equal(before,calls.length);
   assert.ok(finalizeDelivery(p,data,{...proof,creative:undefined},decision,"local-reviewer").problems?.length);
   assert.ok(release({...decision,promised:decision.promised.slice(1)}).problems?.length);
   assert.ok(release({...decision,scenes:decision.scenes.slice(1)}).problems?.length);
@@ -821,9 +871,11 @@ test("the authorized selection drives private planning, complete scenes, one rev
     const refs=(c.body.images as {image_url:string}[]).map(v=>v.image_url);
     assert.equal(refs[0],logo);
     assert.ok(String(c.body.prompt).includes(b.core));
-    if(i>6) assert.equal(refs[1],selected);
+    if(i>6&&i!==10) assert.equal(refs[1],selected);
+    if(i===8||i===9)assert.equal(refs.length,i-5);
     if(i===10){
-      assert.equal(refs[2],await url(apps[1].asset));
+      assert.equal(refs.at(-2),selected);
+      assert.equal(refs.at(-1),await url(apps[1].asset));
       assert.match(String(c.body.prompt),/Change a label/);
     }
     if(i===11){
@@ -859,6 +911,30 @@ test("The research call develops one shared idea and carries it into every board
   }
   const unsafe=await fixture({...design,idea:"Email name@example.org."});
   await assert.rejects(unsafe.d.boards({...unsafe.b,availableElements}),/unsafe_studio_request/);
+});
+
+test("The director can choose no supporting graphics, or assign each approved device its own job",async()=>{
+  const availableElements:NonNullable<StudioBrief["availableElements"]>=[
+    {id:"none",title:"No supporting graphics",detail:"Let the photographs carry the story."},
+    {id:"graphics",title:"A graphic family",detail:"Stitch and fold",devices:["Stitch","Fold"]}];
+  const idea="An open book carries the colours through each scene.";
+  const devices=[{device:"Stitch",role:"Close the edge",variation:"Wrap the label",limit:"One edge at a time"},
+    {device:"Fold",role:"Mark a chapter",variation:"Open wider",limit:"Only across the spine"}];
+  for(const design of [{elements:["none"],idea,graphics:[]},{elements:["graphics"],idea,graphics:devices}]){
+    const {d,b,calls}=await fixture(design);
+    const boards=await d.boards({...b,availableElements});
+    assert.deepEqual(boards.developedCore,design);
+    for(const call of calls.slice(2)){
+      assert.match(String(call.body.prompt),design.elements[0]==="none"?/no supporting graphics/i:/Only across the spine/);
+    }
+  }
+  for(const design of [{elements:["none","graphics"],idea,graphics:[]},{elements:["none"],idea,graphics:devices},
+    {elements:["graphics"],idea,graphics:[]},{elements:["graphics"],idea,graphics:[devices[0],devices[0]]},
+    {elements:["graphics"],idea,graphics:[{...devices[0],device:"Star"}]}]){
+    const {d,b,reserved}=await fixture(design);
+    await assert.rejects(d.boards({...b,availableElements}),/invalid_core_design/);
+    assert.deepEqual(reserved,["boards:search","boards:direction"]);
+  }
 });
 
 test("only a complete, unusable reply restores credit; an uncertain transport or storage failure does not",async()=>{

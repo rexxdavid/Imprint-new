@@ -6,6 +6,8 @@ export type StudioLock = Readonly<{
   projectId: string; sessionId: string; identityDigest: string; coreDigest: string;
 }>;
 export type Moodboard = Readonly<{
+  /** Private direction for the accepted composition. Never sent to the reading UI. */
+  direction?: string;
   opening?: string; feeling?:string;
   id: string; title: string; story: string; asset: Asset; lock: StudioLock;
   /** Fingerprint of the decoded RGB proof, independent of PNG encoding. */

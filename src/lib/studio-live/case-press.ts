@@ -153,10 +153,80 @@ function approvedTone(c:string,palette:Palette){
 }
 
 
+// Current commissioned artwork is already composed to trim. Preserve it
+// edge to edge, and typeset only within the photographed or inspected field.
+// Never infer a page treatment from the outline of the logo.
+async function directedPlate(p:Spread,role:Role,plan:Sequence,i:number,field:Field,
+  input:StudioExportInput,seal:Buffer,palette:Palette,job?:Registration){
+  const page=plan.pages[i],c=page.composition!;
+  const [x,y,w,h]=box(field),{ink,paper}=palette;
+  const fg=field.ink==="dark"?ink:paper;
+  const factor=c.emphasis/100;
+  const side=c.edge==="left"||c.edge==="right";
+  const title=page.title.trim(),body=page.body.trim();
+  const align=c.edge==="bottom"?1:c.edge==="top"?0:.5;
+  const unit=(v:number)=>round(h*v);
+  const line=(copy:string,at:number,height:number,size:number,bold=false,center=false)=>
+    set(p,copy,[x,y+unit(at),w,unit(height)],fg,size,bold,center,align);
+  if(job?.print)await registerInk(p,seal,plan,i,job,ink);
+  if(role==="showcase")return;
+  if(role==="opening"||role==="lettering"){
+    const share=role==="opening"?.54+factor*.15:.47;
+    const start=c.edge==="bottom"?1-share:0;
+    // Never invert or recolour the master. The press ground is chosen
+    // against the exact artwork by Studio's contrast checks.
+    const mark:Rect=[x,y+unit(start),w,unit(share)];
+    p.block(palette.ground,...mark);
+    const pad=round(min(w,unit(share))*.085);
+    await placeSeal(p,seal,[x+pad,mark[1]+pad,w-pad*2,mark[3]-pad*2],true);
+    const top=start?0:share+.04,room=1-share-.04;
+    const headline=role==="opening"&&title===input.name?"":title;
+    const head=body?(headline?room*.53:0):room;
+    await line(headline,top,head,62+factor*80,true);
+    await line(body,top+head,room-head,40);
+    return;
+  }
+  if(role==="colour"){
+    const colours=input.colours;
+    must(colours.length>0&&colours.length<=8);
+    await line(title,0,.20,65+factor*60,true);
+    const rows=colours.length;
+    const row=unit(.53)/rows;
+    const total=colours.reduce((sum,k)=>sum+(k.proportion??0),0);
+    for(const [index,k] of colours.entries()){
+      const top=y+unit(.23)+round(row*index);
+      // Keep even a small secondary ink legible. Never invent usage ratios.
+      const length=round(w*.39*(total&&k.proportion!==undefined?k.proportion/Math.max(...colours.map(a=>a.proportion??0)):1));
+      if(length>0)p.block(k.hex,x,top,length,round(row*.80));
+      await set(p,k.name+"  "+k.hex.toUpperCase(),[x+round(w*.42),top,round(w*.58),round(row*.8)],fg,38,false,false,.5);
+    }
+    await line(body,.79,.21,39);
+    return;
+  }
+  if(role==="typography"){
+    const display=input.fonts.find(a=>a.role==="display")??input.fonts[0];
+    const reading=input.fonts.find(a=>a.role==="body")??input.fonts.at(-1)!;
+    const credit=(font:typeof display)=>[font.family,font.weight].filter(Boolean).join(" ");
+    const scale=.36+factor*.17;
+    await line(title,0,scale,100+factor*128,true);
+    await line(credit(display),scale+.012,.093,36,true);
+    await line(body,scale+.16,.71-scale,56);
+    await line(credit(reading),.91,.09,33);
+    return;
+  }
+  // Keep the campaign in the actual scene. Its headline belongs to the
+  // composition, never an automatically appended sidebar.
+  const head=body?.34+.30*factor:1;
+  const size=job?.size??(role==="campaign"?122+factor*100:72+factor*79);
+  await line(title,0,head,size,true,!side&&c.emphasis>=75);
+  if(body)await line(body,head+.05,1-head-.05,46,false,!side&&c.emphasis>=75);
+}
+
 export async function printCollection(input:StudioExportInput,c:Commission,plan:Sequence,plates:Uint8Array[],
   palette:Palette,regs:RegistrationSet={},proof?:VisualRead){
   const {roles,brief}=c;
-  must(digestOf(input.colours)===digestOf(c.world.colours)&&digestOf(input.fonts)===digestOf(c.world.fonts)&&
+  must(hash(input.board.image)===c.board.asset.digest&&input.board.title===c.board.title&&input.board.story===c.board.story&&
+    digestOf(input.colours)===digestOf(c.world.colours)&&digestOf(input.fonts)===digestOf(c.world.fonts)&&
     input.name===brief.name&&hash(input.logo)===brief.logo.digest&&input.core===c.world.core&&
     hash(Buffer.from(input.svg))===brief.lock.identityDigest&&roles.length===plates.length+1&&
     input.media.length===c.photos.length&&input.media.every((m,i)=>hash(m.image)===c.photos[i].digest)&&
@@ -214,6 +284,11 @@ export async function printCollection(input:StudioExportInput,c:Commission,plan:
     const [x,y,w,h]=box(f),title=sentence(record.title),body=sentence(record.body);
     const focus=job?.focus??.5;
     const tag=async(left=0,top=56)=>label(p,role,i,palette,stock,arch,left,top);
+    if(record.composition&&role!=="social"){
+      await photo(p,negative);
+      await directedPlate(p,role,plan,i,f,input,seal,palette,job);
+      pages.push(await p.jpeg());continue;
+    }
     if(role==="opening"){
       await photo(p,negative);
       const small=title.toLowerCase()===input.name.toLowerCase()?body:title;
@@ -411,7 +486,7 @@ export async function printCollection(input:StudioExportInput,c:Commission,plan:
       const bio=plan.social.bio.replace(/^(?:[^.!?]*\b(?:in|from) [\p{Lu}][\p{L} -]+[.!?]\s+)(?=.{10})/u,"");
       social=await socialArt(input,{...plan.social,bio},negative);
       p.layers.push({input:social.page,left:0,top:0});
-      await tag(0,24);
+      if(!record.composition)await tag(0,24);
       social.page=await p.jpeg();
       pages.push(social.page);continue;
     }else if(role==="showcase"){

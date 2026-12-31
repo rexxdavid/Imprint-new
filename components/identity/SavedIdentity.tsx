@@ -109,7 +109,7 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
         <div className={ui.proof}>
           <div key={panel} className={css.art} data-panel={panel}
             style={image&&(panel==="review"||panel==="logos")?{backgroundColor:palette?.paper??logo?.paper}:undefined}>
-            {panel==="colour"&&colours.length?colours.map(c=><div key={c.role} style={{backgroundColor:c.hex,flexGrow:c.usage_proportion_pct||1}}/>):
+            {panel==="colour"&&colours.length?colours.map(c=><div key={c.role} style={{backgroundColor:c.hex,flexGrow:c.usage_proportion_pct??1}}/>):
               panel==="type"&&headline&&reading?<div className={css.type} data-testid="saved-type-preview">
                 <div style={{fontWeight:headline.weight,fontFamily:'"'+headline.family+'",serif'}}>{name||headline.family}</div>
                 <p style={{fontWeight:reading.weight,fontFamily:'"'+reading.family+'",sans-serif'}}>{view.brand.positioning||reading.family}</p>
@@ -118,10 +118,11 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
                 {icon&&<img src={icon} alt={(name||"Your brand")+" mark"} style={{maxWidth:"25%",padding:"2%"}}/>}</>:<span>{name||"Your original logo"}</span>}
           </div>
           {panel==="review"&&colours.length>0&&<div className={css.strip}>{colours.map(c=>
-            <i key={c.role} title={c.name+" · "+c.hex} style={{backgroundColor:c.hex,flexGrow:c.usage_proportion_pct||1}}/>)}</div>}
+            <i key={c.role} title={c.name+" · "+c.hex} style={{backgroundColor:c.hex,flexGrow:c.usage_proportion_pct??1}}/>)}</div>}
         </div>
         <div className={ui.controls}>
           <h1 tabIndex={-1} ref={heading}>{panel==="review"&&name?"Review "+name:labels[panel]}</h1>
+          {icon&&(panel==="logos"||panel==="review")&&logo?.markUse&&<p className={ui.description}>{logo.markUse}</p>}
           {image&&(panel==="logos"||panel==="review")&&logo?.small_size_use==="icon_required"&&
             <p className={ui.description} data-testid="icon-needed">The full logo loses detail at small sizes. Use a separate approved icon at 16 and 32 px.</p>}
           {image&&panel==="logos"&&logo?.small_size_use==="review_icon"&&

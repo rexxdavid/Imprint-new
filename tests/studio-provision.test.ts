@@ -506,7 +506,10 @@ test("Studio · signed delivery review releases one exact local kit, with no ret
   assert.equal((await route("delivery",undefined,true,query.replace(proof.assets[0].id,"x"))).status,404);
   function creativeDecision(proof:Inspection){
     assert.ok(proof.creative);
-    return {pages:proof.creative.pages,applications:proof.creative.applications.map(a=>a.id),
+    assert.ok(proof.creative.moodboard);
+    assert.ok(proof.assets.some(a=>a.role==="reveal"&&a.id===proof.creative!.moodboard!.id));
+    return {moodboard:{id:proof.creative.moodboard.id,continuity:"The curved binding detail carries from the moodboard to the cover and counter."},
+      pages:proof.creative.pages,applications:proof.creative.applications.map(a=>a.id),
       recognition:"A thread traces the same curve across the pieces.",craft:true,pacing:true,colour:true,verdict:"approve",
       social:{kind:"omitted",reason:"The scope covers the physical store only."}};
   }

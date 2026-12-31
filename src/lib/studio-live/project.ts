@@ -9,7 +9,7 @@ import {buildStudioHandoffV1, validateStudioHandoffV1} from "../identity-engine/
 import type {IdentityState} from "../identity-engine/types";
 import type {Asset, StudioLock, StudioState} from "./studio-flow";
 import {revealedPdf} from "./studio-flow";
-import type {Screen,MobileSpread,CoreLead,CoreOption,CoreDesign} from "./contract";
+import {validCoreDesign,type Screen,type MobileSpread,type CoreLead,type CoreOption,type CoreDesign} from "./contract";
 import type {CaseDirection} from "./studio-director";
 import {checkedFacts,draftStory} from "./story";
 import {assertStudioMaster} from "./master";
@@ -106,6 +106,10 @@ export function approvedProject(state:IdentityState, sessionId:string, shared?:S
   // pass its own proof checks, independently of the freshly built one.
   if(state.production_handoff && "brand_dna" in state.production_handoff &&
       (!validateStudioHandoffV1(state.production_handoff as typeof approval).ok ||
+       (state.registration?.studioStyleVersion===1&&
+         ((state.production_handoff as typeof approval).markUse!==approval.markUse||
+          digestOf((state.production_handoff as typeof approval).typography.roles)!==digestOf(approval.typography.roles)||
+          digestOf((state.production_handoff as typeof approval).colour.roles)!==digestOf(approval.colour.roles)))||
        digestOf(state.production_handoff.logo_variants)!==digestOf(approval.logo_variants)))throw Error("approval_changed");
   const culture=namingCulture?{namingCulture}:{};
   const primary=approval.logo_variants.find(v=>v.kind==="full_colour");
@@ -156,13 +160,18 @@ export function approvedProject(state:IdentityState, sessionId:string, shared?:S
   const {devices,rationale}=language.supporting_graphic_devices;
   const core=[...devices,rationale,language.photography_imagery_direction,...language.brand_specific_visual_rules]
     .filter(Boolean).join(" · ") || language.treatment;
-  const colours=colour.roles.map(({role,name,hex})=>({role,name,hex}));
-  const fonts=typography.roles.map(({role,family})=>({role,family}));
+  const colours=colour.roles.map(({role,name,hex,proportion})=>({role,name,hex,...(proportion===undefined?{}:{proportion})}));
+  const fonts=typography.roles.map(({role,family,weight})=>({role,family,...(weight===undefined?{}:{weight})}));
   // Server-only design vocabulary. Keep the original entries for older, already issued studies.
   const coreOptions:CoreOption[]=[];
   if(colours.length)coreOptions.push({id:"colour",title:"Colour",detail:"Let "+colours.slice(0,3).map(c=>c.name).join(", ")+" make the first impression."});
   if(language.photography_imagery_direction?.trim())coreOptions.push({id:"imagery",title:"Imagery",detail:language.photography_imagery_direction});
-  if(devices.length)coreOptions.push({id:"graphics",title:devices.length>1?"The graphic set":"The graphic detail",detail:devices.join(" · ")});
+  const precise=state.registration?.studioStyleVersion===1;
+  const allowedDevices=[...new Set(precise?[...devices,...language.permitted_decorative_elements]:devices)]
+    .filter(device=>device.trim()&&!language.prohibited_decorative_elements.some(rule=>rule.trim().toLowerCase()===device.trim().toLowerCase()));
+  if(allowedDevices.length)coreOptions.push({id:"graphics",title:allowedDevices.length>1?"The graphic set":"The graphic detail",
+    detail:allowedDevices.join(" · "),...(precise?{devices:allowedDevices}:{})});
+  coreOptions.push({id:"none",title:"No supporting graphics",detail:"Use the approved identity on its own. Let the subject, scale and crop carry recognition."});
   if(fonts.length)coreOptions.push({id:"type",title:"Type",detail:"Let the shapes and rhythm of "+fonts[0].family+" carry the idea."});
   const review=state.registration?{storyDraft:draftStory(facts??{audience:dna.audience})}:{};
   // Keep raw research and source URLs on the server. The scene engine
@@ -178,17 +187,18 @@ export function approvedProject(state:IdentityState, sessionId:string, shared?:S
     unverifiedResearch:researchContext(shared.research),
     nameDirection:state.name_profile?.d06_visual_metaphors.value.slice(0,3)}:undefined;
   const designEvidence=selectedDesign(state);
-  return {lock,...production,name:dna.approved_name,...(designEvidence?{designEvidence}:{}),...(shared?{shared,planning:planningContext(state,shared)}:{}),...culture,...review,...(coreOptions.length?{coreOptions}:{}),svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({
+  return {lock,...production,...(approval.markUse?{markUse:approval.markUse}:{}),...(precise&&approval.small_size_use?{smallSizeUse:approval.small_size_use}:{}),name:dna.approved_name,...(designEvidence?{designEvidence}:{}),...(shared?{shared,planning:planningContext(state,shared)}:{}),...culture,...review,...(coreOptions.length?{coreOptions}:{}),svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({
     ...culture,decision,colours,fonts,composition:language.composition_layout_principles,avoid:language.prohibited_decorative_elements,
-    treatment:language.treatment,patterns:language.shapes_patterns_textures
+    treatment:language.treatment,patterns:language.shapes_patterns_textures,
+    ...(approval.markUse?{protectedMarkUse:approval.markUse}:{}),
+    ...(precise?{artDirection:{permittedDevices:allowedDevices,imagery:language.photography_imagery_direction,
+      rhythm:language.visual_rhythm_hierarchy,density:language.whitespace_visual_density,rules:language.brand_specific_visual_rules}}:{})
   })};
 }
 export type Project=ReturnType<typeof approvedProject>;
 export function coreForRun(p:Project,lead?:CoreLead,design?:CoreDesign){
   if(design){
-    if(lead||!design.idea?.trim()||design.idea.length>240||!Array.isArray(design.elements)||
-       !design.elements.length||design.elements.length>3||new Set(design.elements).size!==design.elements.length||
-       design.elements.some(id=>!p.coreOptions?.some(o=>o.id===id)))throw Error("invalid_core_design");
+    if(lead||!validCoreDesign(design,p.coreOptions??[]))throw Error("invalid_core_design");
     return design.idea;
   }
   // Preserve outstanding approvals and exports that predate automatic direction.
@@ -197,7 +207,15 @@ export function coreForRun(p:Project,lead?:CoreLead,design?:CoreDesign){
   if(!selected)throw Error("unknown_core_lead");
   return selected.title+" · "+selected.detail;
 }
+// Publish only the approved device rules and the measured small-size use.
+// The art director's references and private working instructions stay out.
+export function guideRules(project:Project,design?:CoreDesign){
+  if(!project.smallSizeUse)return;
+  if(design&&!validCoreDesign(design,project.coreOptions??[]))throw Error("invalid_core_design");
+  return {smallSizeUse:project.smallSizeUse,...(project.markUse?{markUse:project.markUse}:{}),graphics:design?.graphics??[]};
+}
 export type RunData={
+  corrections?:import("./case-correction").CopyCorrection[];
   photography?:import("./photography").Photography;
   features?:{photos:Asset[];inspection?:Asset};
   deliveryApproval?:{version:string;[key:string]:unknown};deliveryIssues?:string[];
@@ -252,7 +270,7 @@ export function projectScreen(p:Project,r:Run):Screen {
         (!page.companion||approvedImages.has(page.companion))&&
         (!("image" in page)||!page.image||approvedImages.has(page.image)))
         ?files.spreads:undefined;
-    screen.delivery={spreads,pages:files.pages.map(x=>x.digest),guide:files.guide.digest,kit:files.kit.digest,
+    screen.delivery={spreads,guideRules:guideRules(p,r.payload.developedCore),pages:files.pages.map(x=>x.digest),guide:files.guide.digest,kit:files.kit.digest,
       pdf:pdf.asset.digest,story:pdf.story};
     // Reveal only the count, and only for a manifest bound to this approval.
     const approval=r.payload.deliveryApproval,paths=approval?.promised;

@@ -1,3 +1,5 @@
+import {correctCopy} from "./case-correction";
+import {createHash} from "node:crypto";
 import {json} from "../http";
 import {sql,transaction} from "../db";
 import {createIdentityStore} from "../identity-engine/store";
@@ -39,7 +41,7 @@ export async function reviewDelivery(id:string,request:Request,body:Record<strin
   const blocked=(issues:string[])=>json({status:"blocked",version,assets:[],paths:[],facts:[],fonts:[],
     range:shared.range??{heroes:[],proposals:[]},issues},409);
   if(request.method==="POST"&&body?.version!==version)return blocked(["The delivery has changed. Refresh before reviewing."]);
-  if(request.method==="POST"&&approved)return json({status:"approved"});
+  if(request.method==="POST"&&approved)return body?.action==="correct_copy"?blocked(["An issued book cannot be revised here."]):json({status:"approved"});
   const asset=query.get("asset");
   if(asset&&query.get("version")!==version)return blocked(["Refresh this proof."]);
   const read=async(ref:Asset)=>{
@@ -59,12 +61,32 @@ export async function reviewDelivery(id:string,request:Request,body:Record<strin
   const {proof}=inspection;
   if(request.method==="GET")return json({...proof,status:approved?"approved":proof.issues.length?"blocked":"pending"});
   if(request.method!=="POST"||!body)return json({error:"invalid_decision"},400);
-  const result=finalizeDelivery(project,data,proof,body,actor);
-  if(!result.data)return blocked(result.problems);
+  const correcting=body.action==="correct_copy";
+  if(correcting&&s.stage==="revealed")return blocked(["An issued book cannot be revised here."]);
+  const prepare=async()=>{
+    const edited=await correctCopy(project,data,proof,body,actor,{read,async save(kind,bytes){
+      const hash=createHash("sha256").update(bytes).digest("hex");
+      await sql("insert into imprint_studio_blobs(session_id,identity_digest,digest,kind,body) values($1,$2,$3,$4,$5) on conflict do nothing",
+        [id,digest,hash,kind,Buffer.from(bytes)]);
+      return {id:hash,digest:hash};
+    }});
+    // Never carry a verdict onto a reprint. Review every page and the archive
+    // in the transaction, preserving outstanding holds on other surfaces.
+    const checked=await inspectDelivery(project,edited,read);
+    const issues=checked.proof.issues;
+    const state=issues.length?{...edited.state!,failure:{resume:"verifying" as const,reason:"delivery_hold"}}:edited.state!;
+    return {data:{...edited,deliveryIssues:issues,state}};
+  };
+  const result=correcting?await prepare().catch((e:unknown)=>{
+    if(e instanceof Error&&/^(invalid_copy_correction|invalid_design_notes|unexpected_page_change|stale_copy_correction)$/.test(e.message))
+      return {problems:["Check the current wording and change only one field on one page."]};
+    throw e;
+  }):finalizeDelivery(project,data,proof,body,actor);
+  if("problems" in result&&result.problems)return blocked(result.problems);
   const written=await sql(`update imprint_studio_runs set payload=$3::jsonb,revision=revision+1,stopped=false
     where session_id=$1 and identity_digest=$2 and revision=$4 and worker_id is null returning revision`,
     [id,digest,JSON.stringify(result.data),run.revision]);
   if(written.length!==1)throw Error("delivery_changed");
   await recordStep(sql,id,state.registration!.brief!,state.revision,{edition:digest,stage:result.data.state.stage,revision:run.revision+1});
-  return json({status:"approved"});
+  return json({status:correcting?"corrected":"approved"});
 }

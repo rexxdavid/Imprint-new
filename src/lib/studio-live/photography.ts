@@ -96,8 +96,11 @@ export function photoBinding(b:StudioBrief,s:StudioState,edit:Pick<CaseDirection
     const existing=s.plan.media[shot.index]?.existing;
     check(!existing||existing.digest===s.applications[shot.application]?.asset.digest,"unapproved_existing_photo");
   }
-  return digestOf({version:1,lock:b.lock,approved:s.approvalRevision,board:board.asset,logo:b.logo,
+  return digestOf({version:1,lock:b.lock,approved:s.approvalRevision,board:board.asset,...(board.direction?{boardDirection:board.direction}:{}),logo:b.logo,
     references:b.references??[],applications:s.applications,core:b.core,context:b.approvedContext,identity:b.identity,
+    // Older receipts only bound the customer-facing sentence. New rules may
+    // change a use or forbid a motif without changing that sentence.
+    ...(b.developedCore?.graphics!==undefined||b.developedCore?.elements.includes("none")?{coreRules:b.developedCore}:{}),
     evidence:b.photoEvidence,plan:s.plan,applicationOrder:edit.applicationOrder,mediaOrder:edit.mediaOrder,shoot:edit.shoot,
     ...(edit.storyboard?{storyboard:edit.storyboard}:{}),
     ...(edit.storyboard?.design&&b.designEvidence?{designEvidence:b.designEvidence}:{}),

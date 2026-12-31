@@ -1,8 +1,9 @@
+import {currentDesign,copyFields} from "./case-correction";
 import {createHash} from "node:crypto";
 import {digestOf} from "../identity-engine/digest";
 import type {RunData,Project} from "./project";
 import type {Asset} from "./studio-flow";
-import {coreForRun} from "./project";
+import {coreForRun,guideRules} from "./project";
 import {readStudioKit,inspectKit,checkStudioExport} from "./studio-export";
 import {deliveryCopyIssue,unsafeStudioEdition} from "./publication";
 import {readProofText} from "./proof-inspection";
@@ -38,7 +39,7 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
   if(selection&&!edition.editorial)throw Error("invalid_photo_selection");
   const published=selection??edition.mediaOrder;
   const adaptive=manifest.publication===2;
-  if(digestOf(manifest.design??null)!==digestOf(edition.storyboard?.design??null))
+  if(digestOf(manifest.design??null)!==digestOf(currentDesign(data)??null))
     throw Error("invalid_case_manuscript");
   const publication=manifest.publication===1||adaptive&&manifest.casePhotos===true;
   const features=data.features?.photos??[];
@@ -126,6 +127,7 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
   const imageHash=(stem:string,digest:string)=>[".jpg",".png"].some(ext=>sameBytes(stem+ext,digest));
   if(manifest.story!==s.pdf.story||manifest.core!==coreForRun(p,data.coreLead,data.developedCore)||
      manifest.namingCulture!==p.namingCulture||!exact(manifest.colours,p.colours)||
+     !exact(manifest.guideRules??null,guideRules(p,data.developedCore)??null)||
      !exact(manifest.direction,{title:board.title,story:board.story})||
      !imageHash("Direction/Moodboard",board.asset.digest)||!imageHash("Identity/Logo",data.logo.digest)||
      !exact(manifest.fonts,p.fonts)||manifest.name!==p.name||
@@ -239,13 +241,22 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
     if(a.path.startsWith("Production/"))continue;
     const bytes=inventory.get(a.id)!,key=hash(bytes);
     if(!readings.has(key))readings.set(key,await recognize(bytes));
-    check(a.path,readings.get(key)!);
+    const observed=readings.get(key)!;
+    const edit=data.corrections?.at(-1);
+    if(edit&&a.path==="Pages/"+n(edit.page)+".jpg"&&key===edit.result){
+      const words=(v:string)=>v.normalize("NFC").replace(/\s+/gu," ").trim();
+      // An absent or partial reading cannot retire a previously reported
+      // problem. Require a positive match on the exact replacement page.
+      if(words(observed).includes(words(edit.after))&&!copyConflicts(observed,{range,facts}))
+        for(const held of issues)if(held.startsWith(a.path+" · "))issues.delete(held);
+    }
+    check(a.path,observed);
   }
   add("Case study.pdf",pdf,"pdf","reference");
   add("Brand guide.pdf",guide,"pdf","reference");
   add("Brand kit.zip",kit,"kit","reference");
   const proof:Inspection={assets,version:deliveryVersion(p,data),paths:[...archive.keys()],issues:[...issues],
-    facts,range,fonts:p.fonts.map(f=>f.role+" · "+f.family)};
+    facts,range,fonts:p.fonts.map(f=>f.role+" · "+f.family+(f.weight===undefined?"":" "+f.weight))};
   if(adaptive){
     // The reviewer sees the actual reading order. Locate each full
     // application by its immutable source even when the sequence changes.
@@ -259,7 +270,12 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
       if(!source||index<0)throw Error("invalid_case_application");
       return {id:ids[index],title:app.title,social:manifest.caseDirection.social.includes(i)};
     }).sort((a,b)=>ids.indexOf(a.id)-ids.indexOf(b.id));
+    const selected=assets.find(a=>a.role==="reveal"&&a.kind==="image");
+    if(!selected)throw Error("missing_selected_board");
     proof.creative={pages:ids,applications,core:manifest.core,
+      moodboard:{id:selected.id,title:board.title,story:board.story},
+      ...(manifest.design?{copyFields:copyFields(manifest.design)}:{}),
+      ...(data.corrections?.length?{changedPages:[...new Set(data.corrections.map(e=>e.page+1))]}:{}),
       colours:p.colours.map(c=>c.name+" "+c.hex.toUpperCase())};
   }
   return {proof};
