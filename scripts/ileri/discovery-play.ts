@@ -247,6 +247,26 @@ export async function play(capture:(label:string)=>Promise<void>){
   await press(/^Saved \(1\)/,id("naming-review"));
   await shot("name-saved");
   checkNameLayout();
+  const review=await wait(id("naming-review"));
+  const allNames=Array.from(review.querySelectorAll("button")).find(b=>b.textContent?.trim()==="All names");
+  const more=await wait(id("naming-more")),refine=await wait(id("naming-refine"));
+  if(!allNames||allNames.parentElement!==review.lastElementChild||
+     ![more,refine].every(b=>b.compareDocumentPosition(allNames)&Node.DOCUMENT_POSITION_FOLLOWING))
+    throw Error("All names must follow the shortlist suggestions");
+  if(document.documentElement.clientWidth){
+    const bar=allNames.parentElement!.getBoundingClientRect();
+    const back=allNames.getBoundingClientRect();
+    if(back.height!==46||(window.innerWidth<=760&&Math.abs(back.width-bar.width)>1))
+      throw Error("All names must use the demo's secondary button size");
+    // Saved and All names share a button with a background transition.
+    await until(()=>getComputedStyle(allNames).backgroundColor==="rgb(239, 239, 230)","All names to settle on the demo colour");
+    const paragraph=more.closest("section")!.querySelector("p")!.getBoundingClientRect();
+    const actions=[more,refine].map(b=>b.getBoundingClientRect());
+    if(Math.abs(bar.bottom-window.innerHeight)>1||actions.some(r=>r.bottom>bar.top)||
+       Math.abs(actions[0].top-paragraph.bottom-16)>1)throw Error("Shortlist footer spacing or overlap: "+JSON.stringify({bar,actions,paragraph}));
+  }
+  await press(/^All names$/,id("naming-review"));
+  await press(/^Saved \(1\)/,id("naming-review"));
   await click(id("naming-idea-0"));
   await wait(id("naming-choose-0"));
   await shot("name-detail");

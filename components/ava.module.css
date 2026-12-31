@@ -425,6 +425,8 @@
 .preparation .actions { align-items: center; }
 
 .closing { width: min(100%, 690px); margin-inline: auto; padding: clamp(36px, 8svh, 96px) 0 50px; }
+/* The shortlist footer already includes the bottom safe area. */
+.page[data-stage="naming"]:has([data-shortlist]) { padding-bottom: 0; }
 .page[data-stage="naming"] .sessionBar {
   height: var(--imprint-nav-height);
   padding-block: env(safe-area-inset-top, 0px) 0;

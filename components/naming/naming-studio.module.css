@@ -610,6 +610,13 @@
 .studio .nav .export{order:2}
 .studio[data-client] .wrap {width:min(90%,1120px);overflow:visible}
 .studio[data-client] .wrap:has(.namestart){padding-bottom:0}
+.studio[data-client] .wrap:has(>[data-shortlist]){
+  display:flex;flex-direction:column;padding-bottom:0;
+  width:min(90vw,1120px);max-width:100%;
+  min-height:calc(100dvh - var(--nav-row) - var(--nav-top));
+}
+.reading[data-shortlist]{display:flex;flex-direction:column;flex:1}
+.reading[data-shortlist]>.link{align-self:flex-start}
 .studio .brief.namestart,.selectedName {
   display:grid;
   grid-template-columns:repeat(2,minmax(0,1fr));
@@ -669,6 +676,15 @@
 .selectedName .eyekey{margin:16px 0 9px}
 .studio .reading .notes{margin:6px 0}
 .studio .reading .notes summary{font-size:14px;min-height:42px;padding-block:9px}
+@media(min-width:761px) and (max-height:870px){
+  .studio[data-client] .wrap:has(>[data-shortlist]){padding-top:12px}
+  .shortlistHead h1{margin:0 0 8px}
+  .shortlistHead{padding-bottom:16px}
+  .reading[data-shortlist] .nameShelf{padding-top:12px}
+  .reading[data-shortlist] .under{margin-bottom:12px}
+  .reading[data-shortlist] .sampleSide .text{margin-top:4px}
+  .studio .reading[data-shortlist] .notes{margin:0}
+}
 .finish .seal{grid-area:1/1/4/2;width:100%}
 .finish .verdict{grid-area:1/2}
 .finish .nextLogo{grid-area:2/2}
@@ -757,6 +773,13 @@
 .studio[data-client] .nbar{min-height:85px}
 .studio[data-client] .nbar .primary,.studio[data-client] .sheetDone .primary{padding:0 24px;min-height:54px;gap:22px;font-weight:625;font-size:16px;letter-spacing:-.018em}
 .studio[data-client] .nbar>.pill:not(.primary),.studio[data-client] .minor {font-size:16px;border:0;min-height:46px;padding:0 18px;font-weight:560;background:#efefe6;border-radius:38px}
+.studio[data-client] .reading[data-shortlist]>.nbar{
+  margin-top:auto;min-height:80px;padding:0 0 env(safe-area-inset-bottom,0px);
+}
+.studio[data-client] .reading[data-shortlist] .nbar>.pill:not(.primary){
+  gap:22px;letter-spacing:-.018em;
+}
+.reading[data-shortlist] .nbar>.pill:not(.primary) svg{width:17px;height:17px;stroke-width:1.65}
 .studio[data-client] .storyHead{background:transparent;box-shadow:none;border:0;margin:0;padding-inline:0;padding-top:0}
 .studio[data-client] .reading .storyHead:not(.wordsOnly){min-height:0}
 .studio[data-client] .reading .subjectArt svg{max-height:none}
@@ -808,7 +831,10 @@
 .editSheet .proposal{border-block:1px solid var(--line);padding-block:13px;margin-bottom:10px}
 .editSheet .proposal .minor{margin:12px 16px 0 0}
 @media(min-width:1500px){
- .studio[data-client] .wrap,.studio[data-client][data-standalone] .briefWrap{width:min(90%,1250px)}
+ .studio[data-client] .wrap,.studio[data-client][data-standalone] .briefWrap,.studio[data-client] .wrap:has(>[data-shortlist]){width:min(90%,1250px)}
+}
+@media(min-width:761px) and (max-height:800px){
+ .studio[data-client] .reading[data-shortlist]>.nbar{min-height:72px}
 }
 @media(min-width:761px) and (max-height:760px){
  .studio[data-client][data-standalone]{--nav-row:calc(64px + env(safe-area-inset-top,0px))}
@@ -821,7 +847,9 @@
 @media(max-width:760px){
  .studio[data-client][data-standalone]{--nav-row:calc(62px + env(safe-area-inset-top,0px))}
  .studio[data-client] .nbar{min-height:72px}
- .studio[data-client] .nbar>.pill:not(.primary){min-height:50px;background:var(--lime)}
+ .studio[data-client] .wrap:has(>[data-shortlist]){width:min(88.8vw,520px)}
+ .studio[data-client] .reading[data-shortlist]>.nbar{padding:10px 0 max(10px,env(safe-area-inset-bottom,0px))}
+ .studio[data-client] :not([data-shortlist])>.nbar>.pill:not(.primary){min-height:50px;background:var(--lime)}
  .studio[data-client] .nbar>.pill:not(.primary):has(+.primary:not(.desktopChoose)){display:none}
  .studio[data-client] .nbar>.primary{min-height:50px;padding-inline:15px;gap:12px;font-size:15px}
  .studio[data-client] .prefrow small{font-size:13px}

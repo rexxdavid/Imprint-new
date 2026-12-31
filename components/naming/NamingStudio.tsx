@@ -125,7 +125,7 @@ function usableDirection(view:NamingView,round:NamingRound){
   return view.direction;
 }
 
-function Round({r,direction,busy,send,locked,readOnly=false,onChoose,onReplay,replaying,otherNames}:{otherNames?:ReactNode;replaying:boolean;onReplay?:()=>void;r:NamingRound;direction?:string;busy:boolean;send:Send;locked:boolean;readOnly?:boolean;onChoose:(i:number)=>void}) {
+function Round({r,direction,busy,send,locked,readOnly=false,onChoose,onReplay,replaying,otherNames,children}:{children?:ReactNode;otherNames?:ReactNode;replaying:boolean;onReplay?:()=>void;r:NamingRound;direction?:string;busy:boolean;send:Send;locked:boolean;readOnly?:boolean;onChoose:(i:number)=>void}) {
   const [group,setGroup]=useState(0);
   const [onlySaved,setOnlySaved]=useState(false);
   const [expanded,setExpanded]=useState<number[]>([]);
@@ -167,7 +167,7 @@ function Round({r,direction,busy,send,locked,readOnly=false,onChoose,onReplay,re
     </p>)}
     {otherNames}
   </details>;
-  if(!readOnly&&viewing===null)return <div hidden={replaying} className={s.reading} data-testid="naming-review">
+  if(!readOnly&&viewing===null)return <><div hidden={replaying} className={s.reading} data-shortlist={onlySaved||undefined} data-testid="naming-review">
     {onlySaved?<div className={s.storyHead+" "+s.shortlistHead}>
       <h1 ref={heading} tabIndex={-1}>Your shortlist</h1>
       <p>Which name sounds right when you tell a friend?</p>
@@ -218,15 +218,16 @@ function Round({r,direction,busy,send,locked,readOnly=false,onChoose,onReplay,re
         data-testid="naming-replay-reveal" onClick={onReplay}><Icon d={loop}/>Replay reveal</button>}
     </div>
     {notes}
+    {onlySaved&&children}
     <div className={s.nbar}>
       <button type="button" className={s.pill} onClick={()=>go(group,!onlySaved)}>
-        <Icon d={onlySaved?left:book}/>{onlySaved?"All names":"Saved ("+r.saved.length+")"}
+        <Icon d={onlySaved?"m14 6-6 6 6 6":book}/>{onlySaved?"All names":"Saved ("+r.saved.length+")"}
       </button>
       {idea&&<button type="button" className={s.primary+" "+s.pill+" "+s.desktopChoose} disabled={!locked&&busy}
         onClick={()=>locked?open(focus):onChoose(focus)}>{locked?"Read story":<>Choose <bdi lang={r.mode==="cultural"?culturalLang(r.language):undefined}>{idea.name}</bdi></>} <Icon d={right}/></button>}
     </div>
-  </div>;
-  return <div data-testid="naming-review">
+  </div>{!onlySaved&&children}</>;
+  return <><div data-testid="naming-review">
     {!readOnly&&viewing!==null&&<div className={s.selectedName}>
       <div><NamePlate round={r} index={viewing} direction={direction}/>
         <div className={s.cap}><small>Name {number(viewing)} of {total}</small>
@@ -348,7 +349,7 @@ function Round({r,direction,busy,send,locked,readOnly=false,onChoose,onReplay,re
       <button type="button" id={"naming-choose-"+viewing} className={s.pill+" "+s.primary} disabled={busy}
         data-testid={"naming-choose-"+viewing} onClick={()=>onChoose(viewing)}>Choose <bdi>{r.ideas[viewing].name}</bdi> <Icon d={right}/></button>
     </div>}
-  </div>;
+  </div>{children}</>;
 }
 
 const namingStyles=["Elegant","Minimalist","Artistic","Cultural","Playful","Bold","Contemporary","Institutional","Luxurious","Friendly","Expressive","Futuristic","Classic"];
@@ -1174,18 +1175,19 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
               {replaying&&<ResearchReplay title={words(active.mode,active.language)} onSkip={()=>{setReplayRun(null);top()}}/>}
               <Round otherNames={otherNames} direction={usableDirection(view,active)} replaying={replaying} onReplay={transferRun&&!locked&&!paused?()=>{setReplayRun(transferRun);top()}:undefined}
                 key={active.mode+"-"+historyIndex+"-"+active.run} r={active} readOnly={readOnly} send={action=>void load(action)}
-                busy={busy} locked={locked||!!old} onChoose={index=>setPending({run:active.run,index,name:active.ideas[index].name})}/>
-              {browse&&<button type="button" className={s.link} onClick={()=>{
-                setBrowse(false);setIntent(undefined);setHistoryIndex(-1);top();
-              }}>{pick?"View finalist":"Back to research"}</button>}
-              {generation&&!old&&!replaying&&<section className={s.followup}>
-                <div className={s.over}>Still looking?</div>
-                <p>Explore fresh names with the same brief, or use your ratings to refine the direction.</p>
-                <div className={s.cluster}>
-                  <button className={s.pill+" "+s.primary} disabled={busy} data-testid="naming-more" onClick={()=>{setIntent("more");top()}}>Explore more</button>
-                  <button className={s.pill} disabled={busy} data-testid="naming-refine" onClick={()=>{setIntent("refine");top()}}>Refine direction</button>
-                </div>
-              </section>}
+                busy={busy} locked={locked||!!old} onChoose={index=>setPending({run:active.run,index,name:active.ideas[index].name})}>
+                {browse&&<button type="button" className={s.link} onClick={()=>{
+                  setBrowse(false);setIntent(undefined);setHistoryIndex(-1);top();
+                }}>{pick?"View finalist":"Back to research"}</button>}
+                {generation&&!old&&!replaying&&<section className={s.followup}>
+                  <div className={s.over}>Still looking?</div>
+                  <p>Explore fresh names with the same brief, or use your ratings to refine the direction.</p>
+                  <div className={s.cluster}>
+                    <button className={s.pill+" "+s.primary} disabled={busy} data-testid="naming-more" onClick={()=>{setIntent("more");top()}}>Explore more</button>
+                    <button className={s.pill} disabled={busy} data-testid="naming-refine" onClick={()=>{setIntent("refine");top()}}>Refine direction</button>
+                  </div>
+                </section>}
+              </Round>
             </>:generation?<>
               {(intent||other)&&<button type="button" className={s.link} disabled={busy}
                 onClick={()=>select(intent?mode:alternative)}>← Back to names</button>}
