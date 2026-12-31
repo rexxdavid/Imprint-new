@@ -1231,19 +1231,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
         {showCountdown && <small data-testid="ava-voice-seconds">{secondsLeft}s left</small>}
       </div>
   );
-  if(logo&&closing&&session)return <main><ClientLogo token={token} back={()=>setLogo(false)}/></main>;
-  return (
-    <main className={styles.page} data-testid="ava-consultation"
-      data-writing={writing || undefined} data-recap={reviewing&&!closing&&!completed||undefined}
-      data-stage={naming && closing ? "naming" : closing ? "complete" : privacy ? "privacy" : editing || preparing || completed || reviewing ? "review" : "interview"}
-      data-hands-free={String(handsFree)} data-mode={session?.mode} data-revision={session?.revision}>
-      <div className={`${styles.bar} ${styles.sessionBar}`} data-testid="ava-header">
-        <div className="imprint-brand-lockup"><ImprintMark decorative /><span className="wordmark">imprint.</span></div>
-        {(showTalk||reviewing&&!closing&&!completed) && <div className={styles.interviewTrail} aria-label="Your progress">
-          <span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d="m4 13 5 5L20 6"/></svg>Your brand</span>
-          <i/><span aria-current="step">Meet Ava</span><i/><span>Directions</span>
-        </div>}
-        <div className={styles.actions}>
+  const sessionActions=<>
           {session?.semantic && !privacy && (
             <button data-testid="ava-privacy" onClick={() => { stop(); setPanel("privacy"); }}>
               Privacy
@@ -1254,10 +1242,24 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
               <path d="M8 3H3v14h5M8 10h10m-4-4 4 4-4 4"/>
             </svg>
           </button>
-        </div>
-      </div>
-      {closing && session && naming && namingEntry(session.memory)!=="closed" ?
-        <NamingStudio endpoint="/api/sessions/current/ava/naming" token={token} onLogo={()=>setLogo(true)} onClose={()=>setNaming(false)} /> :
+  </>;
+  const inNaming=!!(closing && session && naming && namingEntry(session.memory)!=="closed");
+  if(logo&&closing&&session)return <main><ClientLogo token={token} back={()=>setLogo(false)}/></main>;
+  return (
+    <main className={styles.page} data-testid="ava-consultation"
+      data-writing={writing || undefined} data-recap={reviewing&&!closing&&!completed||undefined}
+      data-stage={naming && closing ? "naming" : closing ? "complete" : privacy ? "privacy" : editing || preparing || completed || reviewing ? "review" : "interview"}
+      data-hands-free={String(handsFree)} data-mode={session?.mode} data-revision={session?.revision}>
+      {!inNaming&&<div className={`${styles.bar} ${styles.sessionBar}`} data-testid="ava-header">
+        <div className="imprint-brand-lockup"><ImprintMark decorative /><span className="wordmark">imprint.</span></div>
+        {(showTalk||reviewing&&!closing&&!completed) && <div className={styles.interviewTrail} aria-label="Your progress">
+          <span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d="m4 13 5 5L20 6"/></svg>Your brand</span>
+          <i/><span aria-current="step">Meet Ava</span><i/><span>Directions</span>
+        </div>}
+        <div className={styles.actions}>{sessionActions}</div>
+      </div>}
+      {inNaming ?
+        <NamingStudio standalone sessionActions={sessionActions} endpoint="/api/sessions/current/ava/naming" token={token} onLogo={()=>setLogo(true)} onClose={()=>setNaming(false)} /> :
       closing && session ? <ClosingPage token={token} session={session} unsentText={text} interrupted={!!voiceProblem} unheard={!!recognitionFailed}
         extra={extra} changeExtra={setExtra} savingExtra={operation==="topup"}
         saveExtra={answers=>void sync({action:"topup",answers,confirm:true},session.revision)}

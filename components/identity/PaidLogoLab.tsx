@@ -901,7 +901,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       busy={busy} start={start} progress={progress} saved={archive.list} restore={restore}
       warning={archive.listError||archive.failure||error} reload={reload}/>}
   </div>;
-  const clientHeader=client&&<LogoHeader stage="logos" markLabel={brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={wantsMark||eligible} back={back} disabled={pendingChange}
+  const clientHeader=client&&<LogoHeader stage="logos" markLabel={brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={wantsMark||!!archive.record?.core} back={back} disabled={pendingChange}
     onMark={eligible&&!locked?openMark:undefined} onType={eligible&&!locked?showTypography:undefined}/>;
   const lab=<div className={s.lab+(client?" "+s.client:"")} data-testid="paid-logo-lab">
     <div className={s.wrap} tabIndex={-1} ref={top}>

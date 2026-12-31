@@ -161,6 +161,10 @@ export function projectScreen(p:Project,r:Run):Screen {
         ?files.spreads:undefined;
     screen.delivery={spreads,pages:files.pages.map(x=>x.digest),guide:files.guide.digest,kit:files.kit.digest,
       pdf:pdf.asset.digest,story:pdf.story};
+    // Reveal only the count, and only for a manifest bound to this approval.
+    const approval=r.payload.deliveryApproval,paths=approval?.promised;
+    if(Array.isArray(paths)&&paths.length&&approval?.manifestDigest===digestOf(paths))
+      screen.delivery.kitFileCount=paths.length;
   }
   return screen;
 }

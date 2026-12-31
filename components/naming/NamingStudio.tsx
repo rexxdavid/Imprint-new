@@ -29,6 +29,7 @@ import s from "./naming-studio.module.css";
 type Props = { endpoint:string; onClose:()=>void; initial?:NamingView;startingView?:NamingView;previewResult?:NamingView; token?:string; readOnly?:boolean;
   onLogo?:()=>void;
   standalone?:boolean;
+  sessionActions?:ReactNode;
   adminLogoBriefHref?:`/logo#project=${string}`;
 };
 type Send = (action:NamingAction)=>void;
@@ -900,7 +901,7 @@ const messages:Record<string,string>={
   interview_changed:"The interview changed. Close the studio and reopen it to see the current details."
 };
 
-function Studio({endpoint,onClose,initial,startingView,previewResult,token,readOnly=false,adminLogoBriefHref,onLogo,standalone}:Props) {
+function Studio({endpoint,onClose,initial,startingView,previewResult,token,readOnly=false,adminLogoBriefHref,onLogo,standalone,sessionActions}:Props) {
   const studio=useRef<HTMLElement>(null);
   const dialog=useRef<HTMLDialogElement>(null);
   const [view,setView]=useState<NamingView|undefined>(initial??startingView);
@@ -1084,7 +1085,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   return <section ref={studio} style={{"--art":art} as CSSProperties} aria-label="IMPRINT naming"
     data-testid="naming-studio" data-client={!readOnly||undefined} data-standalone={ownHeader||undefined} className={s.studio}>
     <ResearchTransfer research={researching||replaying} run={replaying?undefined:transferRun} paused={paused} step={view?.progress?.step}/>
-    <nav className={s.nav} data-testid="naming-nav" aria-label="Naming">
+    <nav className={s.nav} data-session={sessionActions?true:undefined} data-testid="naming-nav" aria-label="Naming">
       {ownHeader&&<div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>}
       {ownHeader&&!readOnly&&<div className={s.trail}>
         <span><Icon d={tick}/>Directions</span><i/><strong aria-current="step">Naming</strong><i/><span>Logo</span>
@@ -1097,6 +1098,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
         className={s.export} aria-label="Export review" onClick={()=>download(view,readOnly)}>
         <Icon d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/><span>Export<span className={s.wideText}> review</span></span>
       </button>}
+      {sessionActions}
     </nav>
     {opening.pending?opening.show&&<SectionTransition to="naming" onComplete={()=>{opening.complete();top()}}/>:
     <div className={s.wrap+(briefing?" "+s.briefWrap:complete?" "+s.winnerWrap:"")}>

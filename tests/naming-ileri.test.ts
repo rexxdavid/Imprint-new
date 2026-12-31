@@ -78,3 +78,13 @@ test("A failed start can reload the exact tab draft without reusing approval, co
   assert.ok(keepDraft(view,undefined,storage));
   assert.equal(readDraft(view,storage),undefined);
 });
+
+test("Icon-only Export review keeps a 44px touch target in embedded and standalone Naming", async ()=>{
+  const {readFile}=await import("node:fs/promises");
+  const css=await readFile("components/naming/naming-studio.module.css","utf8");
+  // The visible label disappears at 760px. A standalone-only minimum does
+  // not protect the button inside the founder's Ava consultation.
+  const rule=css.match(/\.studio \.nav button\.export\s*\{([^}]*)\}/)?.[1]??"";
+  assert.match(rule,/min-width:\s*44px/);
+  assert.match(rule,/min-height:\s*44px/);
+});

@@ -54,8 +54,14 @@ test("Plural and store wording never turn a concept into a current offer",()=>{
 
 test("QA-22 • planned Calabar stockists are not a current point of sale",()=>{
   const {proof}=approval();
-  proof.facts.push("launch · Port Harcourt","Future reach · We plan to add stockists in Calabar after the trial.");
-  assert.ok(copyConflicts("Available in Calabar",proof));
-  assert.equal(copyConflicts("Available in Port Harcourt",proof),undefined);
-  assert.equal(copyConflicts("We plan to add Calabar later.",proof),undefined);
+  const future="We plan to add stockists in Calabar after the trial.";
+  proof.facts.push("launch · Port Harcourt","Future reach · "+future);
+  for(const line of [future,"We plan to add stockists in Calabar later.","We plan to add Calabar later.",
+    "Available in Port Harcourt. "+future,"Our first stockists are in Port Harcourt, and we plan to add stockists in Calabar."])
+    assert.equal(copyConflicts(line,proof),undefined,line);
+  for(const line of ["Available in Calabar","Stockists in Calabar","Our first stockists are in Calabar.",
+    future+" Available in Calabar.","Now in Calabar. "+future,
+    "We plan to add stockists in Calabar, but our stockists in Calabar already sell it.",
+    "We plan to add stockists in Port Harcourt and have stockists in Calabar."])
+    assert.match(copyConflicts(line,proof)??"",/current market/,line);
 });

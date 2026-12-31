@@ -489,7 +489,7 @@ test("Studio · signed delivery review releases one exact local kit, with no ret
   t.diagnostic(JSON.stringify({archiveFiles:proof.paths.length,previewed:proof.assets.length,fonts:proof.fonts}));
   assert.equal((await route("delivery",undefined,true,query.replace(proof.version,"expired"))).status,409);
   assert.equal((await route("delivery",undefined,true,query.replace(proof.assets[0].id,"x"))).status,404);
-  const signOff={reviewer:"Reviewer",version:proof.version,promised:proof.paths,facts:true,clean:true,master:true,
+  const signOff={reviewer:"Reviewer",version:proof.version,promised:[...proof.paths].reverse(),facts:true,clean:true,master:true,
     typography:true,concepts:true,scenes:proof.assets.filter(a=>a.kind==="image").map(({id})=>({id,lead:hero,shown:[hero]}))};
   const wrongList={...signOff,promised:Array.from({length:51},(_,i)=>"promised-file-"+i)};
   assert.equal((await route("delivery",wrongList)).status,409);
@@ -498,6 +498,8 @@ test("Studio · signed delivery review releases one exact local kit, with no ret
   for(const response of responses)assert.deepEqual(await response.json(),{status:"approved"});
   const client=await (await studio()).json();
   assert.equal(client.delivery.kit,built.files!.kit.digest);
+  assert.equal(client.delivery.kitFileCount,proof.paths.length);
+  assert.ok(!proof.paths.some(path=>JSON.stringify(client).includes(path)),"private kit paths leaked");
   assert.equal(client.revision,13);
   assert.equal((await readSharedBrief(sql,sessionId))?.studio?.revision,13);
   assert.equal(client.remainingCalls,0);

@@ -187,6 +187,13 @@ test("selected board and approved set drive research, story and checked delivery
   assert.equal(screen().stage,"revealed");
   assert.equal(screen().delivery?.story,narrative);
   const delivery=screen().delivery!;
+  assert.equal(delivery.kitFileCount,proof.paths.length);
+  const receipt=data.deliveryApproval!;
+  data.deliveryApproval={version:receipt.version};
+  assert.equal(screen().delivery?.kitFileCount,undefined,"no guess for older receipts");
+  data.deliveryApproval={...receipt,promised:proof.paths.slice(1)};
+  assert.equal(screen().delivery?.kitFileCount,undefined,"no count for a changed file list");
+  data.deliveryApproval=receipt;
   assert.equal(delivery.spreads!.length,delivery.pages.length);
   const pictures=screen().applications;
   assert.deepEqual(delivery.spreads!.filter(p=>p.kind==="application").map(p=>"image" in p?p.image:null),

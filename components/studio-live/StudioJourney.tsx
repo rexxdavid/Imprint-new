@@ -64,7 +64,9 @@ export function StudioEntry({token,name,proof,surface,identityRevision,className
     return ()=>{ctl.abort();request.current?.abort();request.current=null;};
   },[token,name,proof,surface,identityRevision,attempt,autoOpen]);
   if(!available||!matchesEntry(available,expected)){
-    const refresh=()=>setAttempt(a=>a+1);
+    // Retire the old submission in the click render. An immediate miss can
+    // otherwise batch both effect updates and leave its queued receipt mounted.
+    const refresh=()=>{setLoaded(false);setAttempt(a=>a+1);};
     if(loaded&&unavailable)return <>{unavailable(refresh)}</>;
     return pending?<div role="status" className="studio-availability">
     <p>{loaded?pending:"Checking your saved identity…"}</p>
@@ -127,7 +129,7 @@ function LayoutSketch({s,item,logo,photo,index}:{s:Screen;item:Picture;logo?:str
 }
 
 type RenderArt=(key:string,alt:string,style?:string)=>ReactNode;
-function ReadingView({spread,s,selected,art,logo}:{spread:MobileSpread;s:Screen;selected:Picture;art:RenderArt;logo?:string}){
+function ReadingView({spread,s,selected,art,logo,storyArt}:{spread:MobileSpread;s:Screen;selected:Picture;art:RenderArt;logo?:string;storyArt:string}){
   const heading=(title:string)=><h1 style={{fontFamily:family(s.fonts[0]?.family)}}>{title}</h1>;
   const mark=logo&&<img className="readLogo" src={logo} alt={s.name}/>;
   switch(spread.kind){
@@ -135,7 +137,7 @@ function ReadingView({spread,s,selected,art,logo}:{spread:MobileSpread;s:Screen;
       return <>{art(spread.image,spread.title)}<div>{spread.kind==="cover"&&mark}
         {heading(spread.title)}<p>{spread.copy}</p></div></>;
     case "story":
-      return <>{art(selected.image,selected.title)}<div>{heading("The story of "+s.name)}<p>{spread.copy}</p></div></>;
+      return <>{art(storyArt,selected.title)}<div>{heading(selected.opening||"The story of "+s.name)}<p>{spread.copy}</p></div></>;
     case "board":return art(selected.image,selected.title,"complete");
     case "logo":return <div className="markOnly">{mark}</div>;
     case "colour":return <section>{s.colours.slice(spread.start,spread.start+6).map(c=>
@@ -300,7 +302,8 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     return ()=>{clearTimeout(timer);ctl.abort();};
   },[s.stage,s.revision,s.buildPhase,token,accept,busy,error,refresh,motion]);
   const cover=files?.spreads?.find(spread=>spread.kind==="cover");
-  const storyImage=page==="story"&&cover?.kind==="cover"?cover.image:undefined;
+  const showingStory=page==="story"||page==="case"&&compact&&spread?.kind==="story";
+  const storyImage=showingStory&&cover?.kind==="cover"?cover.image:undefined;
   const coreImage=page==="board"?s.boards[0]?.openingImage:undefined;
   const detailImage=coreImage&&coreImage!==fallback?coreImage:board?.image;
   const needed=[s.logo,storyImage,coreImage,...s.boards.map(b=>b.image),...s.applications.map(a=>a.image),
@@ -503,6 +506,8 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         s.applications.length!==3||s.applications.some(a=>!images[a.image]))}</>:<>{prev("All three",()=>setPage("set"))}
       {next(focus===2?"Review set":"Next design",()=>chooseItem(focus===2?0:focus+2))}</>;
   }else if(files&&selected){
+    // Keep the approved hero with the story. The complete moodboard has its own page.
+    const storyArt=storyImage&&images[storyImage]?storyImage:selected.image;
     nav=<Tabs labels={["Case study","Your story","Guide","Files"]} index={pages.indexOf(page)} choose={n=>setPage(pages[n])}/>;
     if(page==="case"){
       const last=slide===files.pages.length-1;
@@ -511,14 +516,14 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         {art(pageKey,"Case study · Page "+(slide+1),"fullpage")}
         {spread&&<><article className="mobileView" data-kind={spread.kind} key={pageKey}
           style={{backgroundColor:canvasColour,color:contrastingInk(canvasColour)}}>
-          <ReadingView spread={spread} s={s} selected={selected} art={art} logo={logo}/>
+          <ReadingView spread={spread} s={s} selected={selected} art={art} logo={logo} storyArt={storyArt}/>
         </article><button className="pdfpage" disabled={!images[pageKey]}
           onClick={()=>{setZoom(pageKey);setDialog("zoom");}}>See PDF page {magnifier}</button></>}
       </div></StudioUnveil>;
       foot=<>{prev(slide?"Previous":"Applications",()=>slide?setSlide(slide-1):setPage("set"))}
         <span className="pageNum" aria-live="polite">{num(slide)} / {num(files.pages.length-1)}</span>{next(last?"Your story":"Next",()=>last?setPage("story"):setSlide(slide+1))}</>;
     }else if(page==="story"){
-      content=<section className="narrative">{art(storyImage&&images[storyImage]?storyImage:selected.image,selected.title)}<article><small>The story of {s.name}</small>
+      content=<section className="narrative">{art(storyArt,selected.title)}<article><small>The story of {s.name}</small>
         <h1>{selected.opening||selected.title}</h1>{files.story.split("\n\n").map((line,i)=><p key={i}>{line}</p>)}</article></section>;
       foot=<>{prev("Case study",()=>setPage("case"))}{next("Brand guide",()=>setPage("guide"))}</>;
     }else if(page==="guide"){
@@ -536,7 +541,8 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       content=<section className="pair"><div className="media">{art(selected.image,selected.title)}</div>
         <div className="words"><small>{s.name} / {selected.title}</small><h1>Your brand files.</h1><p>Check the artwork and dimensions before printing.</p><div className="downloads">
         {([["Case study",files.pdf,"pdf"],["Brand guide",files.guide,"pdf"],["Brand kit",files.kit,"zip"]] as const).map(([title,key,ext])=>
-          <button key={key} disabled={downloadStatus==="Preparing your download…"} onClick={()=>void download(key,title+"."+ext)}>{ext==="zip"?"Complete brand kit":title}<small>{ext.toUpperCase()} ↓</small></button>)}
+          <button key={key} disabled={downloadStatus==="Preparing your download…"} onClick={()=>void download(key,title+"."+ext)}>{ext==="zip"?"Complete brand kit":title}
+            <small>{ext==="zip"&&files.kitFileCount?files.kitFileCount+" files · ":null}{ext.toUpperCase()} ↓</small></button>)}
         </div><small role="status">{downloadStatus}</small></div></section>;
       foot=<>{prev("Guide",()=>setPage("guide"))}{next("Done",()=>{if(!controller.current)close(s,true);})}</>;
     }

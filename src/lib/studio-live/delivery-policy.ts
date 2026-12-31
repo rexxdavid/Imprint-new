@@ -72,8 +72,11 @@ export function copyConflicts(text:string,proof:Pick<Inspection,"range"|"facts">
   for(const fact of proof.facts.filter(line=>line.startsWith("Future reach · "))){
     const future=" "+normal(fact)+" ";
     const launch=" "+normal(proof.facts.filter(line=>line.startsWith("launch · ")).join(" "))+" ";
-    const claims=text.matchAll(/\b(?:available (?:now )?in|(?:launch|opening|open|launching|on sale|now selling) in|stockists? in|now in)\s+([\p{L}\p{M}’-]+)/giu);
+    const claims=text.matchAll(/\b(?:available (?:now )?in|(?:launch|opening|open|launching|on sale|now selling) in|stockists?(?: are| is)? in|now in)\s+([\p{L}\p{M}’-]+)/giu);
     for(const match of claims){
+      // A plan applies only to the stockists immediately following it. Check
+      // every later claim in the same sentence independently.
+      if(/^stockists? in\b/i.test(match[0])&&/\b(?:plan(?:ning)?|intend)\s+to\s+add\s+$/i.test(text.slice(0,match.index)))continue;
       const word=" "+normal(match[1])+" ";
       if(future.includes(word)&&!launch.includes(word)&&![" the "," our "," a "].includes(word))
         return "a planned location is presented as a current market";
@@ -98,7 +101,9 @@ export function finalizeDelivery(project:Project,data:RunData,proof:Inspection,b
     !(s.stage==="revealed"||s.stage==="failed"&&s.failure?.resume==="verifying"))
     return {problems:["Open the current delivery before signing."]};
   if(problems.length)return {problems};
-  const {reviewer,scenes,promised}=body as DeliveryReview;
+  const {reviewer,scenes}=body as DeliveryReview;
+  // Retain the verified ZIP order even if the reviewer checked the same list in another order.
+  const promised=[...proof.paths];
   const receipt={version:proof.version,actor,reviewer,scenes:scenes.map(({id,shown,lead})=>({id,shown,lead})),promised,
     facts:true,clean:true,master:true,typography:true,concepts:true,
     checkedAt:new Date().toISOString(),manifestDigest:digestOf(proof.paths)};

@@ -115,6 +115,8 @@ export default function WordmarkComparison({name,study,book,record,choice,stageI
   const concept=study.directions[index];
   const versions=book[index]??[];
   const sketch=versions[version];
+  const practical=[sketch?.development?.feature,concept.strategy?.why,concept.rationale,concept.process?.application]
+    .find(line=>line?.trim()&&line.trim()!==concept.idea.trim());
   const blocked=!!sketch&&!selectableSketch(sketch);
   const draft=record?.drafts?.[index];
   const ink=useRef<HTMLDialogElement>(null);
@@ -213,8 +215,7 @@ export default function WordmarkComparison({name,study,book,record,choice,stageI
           </div>}
         {!blind&&<>
           <p data-testid="paid-story">{concept.idea}</p>
-          <p className={spread.practical}>{sketch?.development?.feature||concept.strategy?.why||
-            (concept.rationale!==concept.idea?concept.rationale:concept.process?.application)}</p>
+          {practical&&<p className={spread.practical}>{practical}</p>}
         </>}
         {(blocked||rejectedOnly)&&<p className={s.warning} role="status">
           {rejectedOnly?"This direction has pencil sketches only. Choose a finished logo to continue.":

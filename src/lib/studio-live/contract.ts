@@ -25,7 +25,7 @@ export type Screen = {
   remainingCalls?:number; restored?:boolean; topUp?:number;
   campaign?:string; campaigns?:{id:string;title:string}[];
   buildPhase?:"research"|"assembly";
-  delivery?:{pages:string[]; spreads?:MobileSpread[]; guide:string; kit:string; pdf:string; story:string};
+  delivery?:{pages:string[]; spreads?:MobileSpread[]; guide:string; kit:string; kitFileCount?:number; pdf:string; story:string};
 };
 export type NoteEvent={type:"keep_note";applicationId:string;image:string;note:string};
 export type Choice = (StudioClientEvent & {story?:string}) | NoteEvent | {type:"start"} | {type:"retry"};

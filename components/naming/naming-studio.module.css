@@ -63,8 +63,6 @@
   .studio[data-standalone] .nav{gap:9px}
   .nav :global(.imprint-brand-lockup .wordmark){font-size:23px;letter-spacing:-1.6px}
   .nav :global(.imprint-brand-lockup){gap:5px}
-  .studio[data-standalone] .nav .export{min-width:40px}
-  .studio[data-standalone] .nav .export span{display:none}
 }
 .hero{display:grid;grid-template-columns:1fr minmax(188px,29%);gap:10px 5%;align-items:center;padding:clamp(18px,3.4vw,45px) 0 clamp(28px,4vw,54px)}
 .picture{position:relative;aspect-ratio:285/264;align-self:center;justify-self:center;width:100%;max-width:300px;grid-area:1/2/4/3}
@@ -703,6 +701,7 @@
   .editSheet .fields{grid-template-columns:1fr}
   .storyHead:not(.shortlistHead):not(.wordsOnly){min-height:0}
   .studio .nameShelf .inspect{font-size:clamp(25px,7.2vw,34px);padding-left:5px}
+  .studio .nav button.export{min-width:44px;min-height:44px}
   .studio .nav button.export span{display:none}
   .finish .seal{order:-1}
   .finish .nextLogo{width:100%;margin:8px auto 0}
@@ -835,7 +834,7 @@
  .studio[data-client] .verdict .success svg{width:20px;height:20px}
  .studio .editSheet>.row,.studio .editSheet .sheetBody,.studio .editSheet .sheetDone{padding-inline:22px}
  .studio .editSheet>.row{padding-top:18px}
- .studio .editSheet>.row h2{font-size:30px}
+ .studio .editSheet>.row h2{font-size:32px}
  .studio .editSheet .sheetDone{padding-block:13px max(15px,env(safe-area-inset-bottom))}
  .studio[data-client] .sheetDone .primary{min-height:47px;padding-inline:17px;font-size:15px;white-space:normal;gap:7px}
  .studio .editSheet .field textarea{font-size:16px}
@@ -857,3 +856,14 @@
 .studio .editSheet .searchPreview p{font-size:15px;color:var(--sub);margin:2px 0 8px}
 .studio .editSheet .searchPreview strong{font-weight:595}
 .studio[data-client] .reading[hidden]{display:none}
+
+/* One navigation row for the embedded interview and Naming. */
+.studio[data-standalone] .nav[data-session] {gap:clamp(8px,1.4vw,22px)}
+.studio .nav[data-session] button {min-height:44px;min-width:44px;padding-inline:0;justify-content:center}
+@media(max-width:1120px){.nav[data-session] .trail{display:none}}
+@media(max-width:590px){
+  .studio[data-standalone] .nav[data-session]{padding-inline:3vw;gap:5px}
+  .nav[data-session] :global(.imprint-brand-lockup .wordmark){font-size:23px}
+  .nav[data-session] [data-testid="ava-exit"] svg{display:none}
+}
+@media(max-width:370px){.nav[data-session] :global(.imprint-brand-lockup .wordmark){display:none}}
