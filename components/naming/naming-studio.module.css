@@ -196,6 +196,7 @@
 .foot{border-top:1px solid var(--line);padding:15px 0 max(22px,env(safe-area-inset-bottom));gap:12px;flex-wrap:wrap;width:min(90%,1050px);margin:auto}
 .permission{padding:8px 0 0}
 .direction,.recap,.followup,.issue,.error,.costs{margin:16px 0}
+.followup>p+.cluster{margin-top:16px}
 .issue,.error{padding:14px 16px;background:#f7e7cf;color:#6b3315}
 .error{background:#f6e1d9;color:#752b1c}
 .chips{display:flex;flex-wrap:wrap;gap:7px}
