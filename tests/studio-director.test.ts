@@ -3,14 +3,21 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { openStudio, advanceStudio, type Asset } from "../src/lib/studio-live/studio-flow";
-import { createStudioDirector, type StudioBrief, type DirectorConfig } from "../src/lib/studio-live/studio-director";
+import { approvedStory, createStudioDirector, type StudioBrief, type DirectorConfig } from "../src/lib/studio-live/studio-director";
 import {inspectDelivery} from "../src/lib/studio-live/inspect-delivery";
 import {deliveryVersion,finalizeDelivery} from "../src/lib/studio-live/delivery-policy";
 import type {SharedBrief} from "../src/lib/shared-brief-store";
 import {produce,type JobIO} from "../src/lib/studio-live/jobs";
 import {projectScreen,visibleAsset,type RunData} from "../src/lib/studio-live/project";
 import {checkedShoot} from "../src/lib/studio-live/photography";
+import {bookDirection} from "../src/lib/studio-live/case-direction";
+import type {CaseStoryboard} from "../src/lib/studio-live/case-storyboard";
 import {independentPrintReview,requestReshoot,requestRetouch,verifyEditorialReceipt} from "../src/lib/studio-live/editorial-job";
+
+test("Missing founder evidence cannot publish a generic substitute or the editor's proposal",()=>{
+  assert.throws(()=>approvedStory("{}","Copy the model made up."),/missing_approved_story/);
+  assert.equal(approvedStory('{"audience":"Local choirs."}',"Invent something."),"Local choirs.");
+});
 
 const config: DirectorConfig={enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test-model",
   imageModel:"gpt-image-2.6-flare",quality:"high"};
@@ -26,6 +33,14 @@ const research=(cited=true)=>({status:"completed",output:[
 const plan={concepts:[1,2,3].map(n=>({title:"Study "+n,purpose:"Purpose "+n,scene:"Moment "+n})),
   media:[{medium:"3D illustration",purpose:"Explain how parts fit"}]};
 const narrative="On the way home, a visitor spots a familiar face at the counter. That small welcome makes the trip worth taking.";
+function storyboard(visuals:number[]):CaseStoryboard{
+  const beat=(asset:"application"|"visual",index:number)=>({asset,index,source:index%2,
+    job:"Carry the welcome into "+asset+" "+index,change:"Widen the view for recognition",transition:"Cut to the encounter",
+    focusX:42,focusY:51,contrast:57,weight:70,core:index===1,anchor:asset==="application"?40+index*15:index*10});
+  return {experience:2,phase:"after",premise:"First visit to the counter",recognition:"Recognise the arched canopy",
+    ending:"Return to the visitor",socialDecision:"No profile in the approved set",pace:63,intimacy:77,
+    beats:[...[0,1,2].map(i=>beat("application",i)),...visuals.map(i=>beat("visual",i))]};
+}
 async function fixture(developedCore?:unknown) {
   const files=new Map<string,Uint8Array>();
   const calls:{url:string;body:Record<string,unknown>}[]=[];
@@ -43,7 +58,8 @@ async function fixture(developedCore?:unknown) {
       if (body.tools) return Response.json(research());
       if (body.input) return Response.json({status:"completed",output:[
         {type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify(
-          body.text?.format?.name==="studio_case_story"?edit:developedCore?{...plan,developedCore}:plan)}]}]});
+          body.text?.format?.name==="studio_case_story"?{...edit,storyboard:storyboard(edit.mediaOrder)}:
+            developedCore?{...plan,developedCore}:plan)}]}]});
       return Response.json({data:[{b64_json:(await image(calls.length)).toString("base64")}]});
     }
   };
@@ -91,7 +107,7 @@ async function editorialFixture(){
     shots:[2,1,2,0,1].map((application,i)=>({role:i===0?"cover":i===1?"detail":"application",
       application,lead:"Coffee",shown:["Coffee"],purpose:"Our coffee "+i,composition:"Roasted beans, shot "+i,
       lettering:["Coffee"],benchmark:i%2}))};
-  const decision={story:narrative,applicationOrder:[2,0,1],editorial};
+  const decision={story:narrative,applicationOrder:[2,0,1],editorial,storyboard:storyboard([0,1])};
   const assessment=()=>({frames:editorial.shots.map((_,index)=>({index,lead:"Coffee",shown:["Coffee"],identity:true,
     packaging:true,lettering:true,colour:true,camera:true,realism:true,composition:true,claims:true,correction:""}))});
   const storyGrade={distinct:true,frames:[0,1].map(index=>({index,photographic:true,fitsOccasion:true,
@@ -131,13 +147,70 @@ test("The case editor links the shoot to real source slots, preserves the offer 
   await assert.rejects(step(data),/missing_editorial_benchmarks/);
   assert.ok(reserved.every(s=>s==="case:search"||s==="case:edit"));
 });
+test("The case director places actual artwork, validates references and keeps the storyboard private",async()=>{
+  const {decision,step,data,project,calls,reserved}=await editorialFixture();
+  const planned=await step(data);
+  assert.deepEqual(reserved,["case:search","case:edit"]);
+  assert.match(JSON.stringify(calls.at(-1)!.body),/storyboard/);
+  const d=bookDirection(project,planned);
+  assert.deepEqual(d.connections,[2]);
+  assert.deepEqual(d.frames.map(f=>f.related),[0,2,0,1,2]);
+  assert.deepEqual(d.anchor,[0,10,70,40,55]);
+  assert.deepEqual([d.pace,d.intimacy,d.frames[2].weight],[63,77,70]);
+  assert.doesNotMatch(JSON.stringify(d),/arched canopy|visitor|counter|source|recognition/);
+  const tampered=structuredClone(planned);
+  tampered.edition!.storyboard!.beats[0].anchor=12;
+  await assert.rejects(step(tampered),/stale_photography/);
+  for(const patch of [{source:12},{focusX:-1},{weight:91.7},{job:"Use name@example.com"},
+    {index:1},{job:decision.storyboard.beats[2].job}]){
+    decision.storyboard=storyboard([0,1]);
+    Object.assign(decision.storyboard.beats[0],patch);
+    await assert.rejects(step(data),/invalid_case_storyboard/);
+  }
+  decision.storyboard=storyboard([0]);
+  await assert.rejects(step(data),/invalid_case_storyboard/);
+  decision.storyboard={...storyboard([0,1]),experience:3};
+  await assert.rejects(step(data),/invalid_case_storyboard/);
+  assert.ok(reserved.every(s=>s==="case:search"||s==="case:edit"));
+});
+test("Existing photography follows approved audience evidence without a new plan or a brand-name lookup",async()=>{
+  const {data,project,reserved,editorial}=await editorialFixture();
+  const board=data.state!.boards[0];
+  const order=[2,0,1];
+  const previous:RunData={...data,edition:{research:board.asset,
+    approvalRevision:data.state!.approvalRevision!,boardDigest:board.asset.digest,
+    story:narrative,applicationOrder:order,mediaOrder:editorial.shots.map((_,i)=>i),
+    editorial:{...editorial,shots:editorial.shots.map((s,i)=>({...s,role:i===0?"cover":i===1?"detail":"application"}))}},
+    reviewedStory:"I grew up nearby. Riders find a route on the folded map before the ferry arrives.",
+    features:{photos:[board.asset,data.logo!]}};
+  project.shared.naming!.selection.push(2);
+  project.shared.provenance!.push({field:"audience",turn:3,status:"confirmed",
+    original:"Riders on the ferry",value:"Riders on the ferry"});
+  const apps=data.state!.applications!.map((a,i)=>({...a,title:["Folded map","Station clock","Ticket"][i]}));
+  previous.state={...previous.state!,applications:apps};
+  const a=bookDirection(project,previous);
+  assert.equal(a.frames.at(-1)?.related,1);
+  assert.deepEqual(a,bookDirection({...project,name:"Different name"},previous));
+  assert.equal(a.anchor,undefined);
+  project.shared.naming!.selection.pop();
+  assert.equal(bookDirection(project,previous).frames.at(-1)?.related,-1);
+  editorial.benchmarks[0].lesson="Order the sharp close-up to isolate the material.";
+  assert.notEqual(a.frames[0].contrast,bookDirection(project,previous).frames[0].contrast);
+  assert.deepEqual(reserved,[]);
+});
 test("Approved proposal artwork stays original even if the editor suggests a reconstruction",async()=>{
-  const {data,applications,reserved,step}=await editorialFixture();
+  const {data,applications,reserved,step,project}=await editorialFixture();
   applications[2].purpose="Coffee with a proposed Cold Brew concept.";
   const choice=await step(data);
   assert.equal(choice.edition?.editorial,undefined);
   assert.deepEqual(choice.edition?.mediaOrder,[]);
   assert.deepEqual(choice.edition?.applicationOrder,[2,0,1]);
+  const direction=bookDirection(project,choice);
+  assert.deepEqual(direction.frames,[]);
+  assert.deepEqual(direction.applications?.map(a=>a.anchor),[70,40,55]);
+  assert.deepEqual(direction.applications?.map(a=>a.related),[0,1,2]);
+  assert.equal(choice.edition?.storyboard?.beats.length,3);
+  await assert.rejects(step({...choice,edition:{...choice.edition!,binding:undefined}}),/stale_case_direction/);
   assert.deepEqual(reserved,["case:search","case:edit"]);
 });
 test("Five directed photographs and a bound visual decision precede the real case PDF and kit",async()=>{
@@ -224,8 +297,8 @@ test("Five directed photographs and a bound visual decision precede the real cas
   const revisedPdf=await step(successful);
   assert.equal(revisedPdf.state?.stage,"verifying");
   assert.equal(reserved.length,revisionCalls);
-  assert.deepEqual(revisedPdf.files!.spreads!.filter(s=>s.kind==="application").map(s=>"image" in s?s.image:null),
-    fresh.media!.slice(2).map(ref=>ref.digest));
+  assert.deepEqual(revisedPdf.files!.spreads!.flatMap(s=>s.kind==="application"&&s.full?[s.image]:[]).sort(),
+    fresh.media!.slice(2).map(ref=>ref.digest).sort());
   const inspected=await step(newExposure);
   assert.equal(reserved.at(-1),"case:retouch-review");
   assert.ok(inspected.photography?.retouch);
@@ -249,7 +322,7 @@ test("Five directed photographs and a bound visual decision precede the real cas
 });
 
 test("A seven-photo publication binds both story views and all three applications before private review",async()=>{
-  const {step,data,project,io,reserved}=await editorialFixture();
+  const {step,data,project,io,reserved,calls}=await editorialFixture();
   let current=await step(data);
   for(let i=0;i<6;i++)current=await step(current);
   const products=current.media!,start=reserved.length;
@@ -257,6 +330,11 @@ test("A seven-photo publication binds both story views and all three application
   const first=await storyStep(current);
   await assert.rejects(step(first),/unverified_story_shoot/);
   const checked=await storyStep(await storyStep(first));
+  const [portrait,gesture,inspection]=calls.slice(-3);
+  assert.match(String(portrait.body.prompt),/after.*experience/);
+  assert.match(String(gesture.body.prompt),/Coffee/);
+  for(const {body} of [portrait,gesture,inspection])
+    assert.doesNotMatch(JSON.stringify(body),/arched canopy|Only the founder|Jos later|black coffee|ceramic cup/);
   assert.equal(checked.files,undefined);
   assert.deepEqual(checked.media,products);
   const photos=checked.features!.photos;
@@ -265,10 +343,14 @@ test("A seven-photo publication binds both story views and all three application
   const done=await step(checked);
   assert.deepEqual(reserved.slice(start),["case:story:0","case:story:1","case:story-review"]);
   const pages=done.files!.spreads!;
-  assert.ok(pages.every(page=>page.publication));
+  assert.ok(pages.every((page,i)=>page.publication&&page.edition===2&&page.page===done.files!.pages[i].digest));
   assert.ok(pages.some(page=>page.kind==="story"&&page.image===photos[0].digest));
   assert.ok(pages.some(page=>page.kind==="feature"&&page.image===photos[1].digest));
-  assert.deepEqual(pages.flatMap(page=>page.kind==="application"?[page.image]:[]),products.slice(2).map(a=>a.digest));
+  assert.deepEqual(pages.flatMap(page=>page.kind==="application"&&page.full?[page.image]:[]).sort(),products.slice(2).map(a=>a.digest).sort());
+  for(const spreads of [pages.map((p,i)=>i?p:{...p,title:"Mismatched"}),[...pages].reverse()]){
+    await assert.rejects(inspectDelivery(project,{...done,files:{...done.files!,spreads}},io.read,async()=>""),
+      /invalid_mobile_edition/);
+  }
   const {proof}=await inspectDelivery(project,done,io.read,async()=>"");
   assert.equal(proof.assets.filter(a=>a.photo?.editorial).length,10);
   assert.equal(proof.assets.filter(a=>a.path.startsWith("Visuals/")).length,7);
@@ -383,7 +465,11 @@ test("A legacy repair reads complete existing artwork offline and replans only m
   const offline=(d:RunData)=>produce(project,d,"Retail identity in West Africa",{...config,enabled:false},io);
   await assert.rejects(offline(old),/incomplete_photo_receipt/);
   const art=applications[2].asset;
-  const repaired=await offline({...old,state:{...state,plan:{...plan,media:[{...plan.media[0],existing:art}]}}});
+  const existing={...old,state:{...state,plan:{...plan,media:[{...plan.media[0],existing:art}]}}};
+  // A historical placeholder cannot substitute for the actual approved master.
+  await assert.rejects(offline(existing),/studio_logo_mismatch/);
+  const logo=await io.save("logo",await sharp(Buffer.from(project.svg)).png().toBuffer());
+  const repaired=await offline({...existing,logo});
   assert.deepEqual(repaired.media,[art]);
   assert.equal(repaired.state?.stage,"verifying");
   assert.deepEqual(reserved,[]);
@@ -578,10 +664,18 @@ test("selected board and approved set drive research, story and checked delivery
   assert.deepEqual(proof.issues,[]);
   assert.equal(proof.version,deliveryVersion(p,JSON.parse(JSON.stringify(data))));
   assert.notEqual(proof.version,deliveryVersion({...p,productionCount:51},data));
-  const decision={...{facts:true,clean:true,master:true,typography:true,concepts:true},version:proof.version,reviewer:"Test reviewer",
+  assert.ok(proof.creative);
+  assert.deepEqual(proof.creative.pages,proof.assets.filter(a=>a.path.startsWith("Pages/")).sort((a,b)=>a.path.localeCompare(b.path)).map(a=>a.id));
+  assert.deepEqual(proof.creative.applications.map(a=>a.title).sort(),data.state!.applications!.map(a=>a.title).sort());
+  const creative={pages:proof.creative.pages,applications:proof.creative.applications.map(a=>a.id),
+    recognition:"The arch repeats at each point of sale.",craft:true,pacing:true,colour:true,verdict:"approve",
+    social:{kind:"omitted",reason:"This edition covers visits to the counter."}};
+  const decision={creative,...{facts:true,clean:true,master:true,typography:true,concepts:true},version:proof.version,reviewer:"Test reviewer",
     checkedAssets:proof.assets.map(a=>a.id),
     scenes:proof.assets.filter(a=>a.kind==="image").map(a=>({id:a.id,shown:["Coffee"],lead:"Coffee"})),promised:proof.paths};
   const release=(body:unknown)=>finalizeDelivery(p,data,proof,body,"local-reviewer");
+  assert.ok(release({...decision,creative:undefined}).problems?.length);
+  assert.ok(finalizeDelivery(p,data,{...proof,creative:undefined},decision,"local-reviewer").problems?.length);
   assert.ok(release({...decision,promised:decision.promised.slice(1)}).problems?.length);
   assert.ok(release({...decision,scenes:decision.scenes.slice(1)}).problems?.length);
   const leak=await inspectDelivery(p,data,io.read,async()=>"Use the attached reference image");
@@ -598,6 +692,8 @@ test("selected board and approved set drive research, story and checked delivery
   const delivery=screen().delivery!;
   assert.equal(delivery.kitFileCount,proof.paths.length);
   const receipt=data.deliveryApproval!;
+  assert.deepEqual(receipt.creative,creative);
+  assert.ok(!JSON.stringify(screen()).includes(creative.recognition));
   assert.deepEqual(receipt.checkedAssets,decision.checkedAssets);
   data.deliveryApproval={version:receipt.version};
   assert.equal(screen().delivery?.kitFileCount,undefined,"no guess for older receipts");
@@ -606,8 +702,10 @@ test("selected board and approved set drive research, story and checked delivery
   data.deliveryApproval=receipt;
   assert.equal(delivery.spreads!.length,delivery.pages.length);
   const pictures=screen().applications;
-  assert.deepEqual(delivery.spreads!.filter(p=>p.kind==="application").map(p=>"image" in p?p.image:null),
-    [pictures[2].image,pictures[0].image,pictures[1].image]);
+  assert.ok(delivery.spreads!.every(p=>p.edition===2));
+  assert.deepEqual(delivery.spreads!.flatMap(p=>p.kind==="application"&&p.full?[p.image]:[]).sort(),
+    pictures.map(p=>p.image).sort());
+  assert(!Buffer.from(await io.read(data.files!.kit)).includes("arched canopy"));
   // Neither private research nor an unrecognised image can become visible via page metadata.
   const privateImage=data.edition!.research.digest;
   data.files!.spreads![0]={kind:"cover",image:privateImage,title:"Cover",copy:"Test"};

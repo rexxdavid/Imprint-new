@@ -6,15 +6,24 @@ import {privateStudioCopy} from "./publication";
 import type {Editorial} from "./editorial";
 import type {StudioBrief} from "./studio-director";
 import type {Moodboard} from "./studio-flow";
+import type {CaseStoryboard} from "./case-storyboard";
 
 function check(ok:unknown):asserts ok{if(!ok)throw Error("invalid_story_shoot");}
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
 
-export function storyContext(b:StudioBrief,selected:Moodboard,plan:Editorial){
+export function storyContext(b:StudioBrief,selected:Moodboard,plan:Editorial,storyboard?:CaseStoryboard){
   const facts=b.photoEvidence?.facts.filter(s=>/^(?:offer|audience|launch) · /.test(s))??[];
   const heroes=b.photoEvidence?.range.heroes??[];
   check(heroes.length&&facts.length);
-  const context={facts,heroes,occasion:selected.story,feeling:selected.feeling,
+  // Restrict the camera to a confirmed lead, the selected audience and the
+  // editor's bounded choices. No free-form storyboard notes or founder text.
+  let experience:{lead:string;phase:CaseStoryboard["phase"];pace:number;intimacy:number}|undefined;
+  if(storyboard){
+    const shot=plan.shots.find(s=>s.role==="application"&&s.application===storyboard.experience);
+    check(shot&&heroes.includes(shot.lead)&&["before","during","after"].includes(storyboard.phase));
+    experience={lead:shot.lead,phase:storyboard.phase,pace:storyboard.pace,intimacy:storyboard.intimacy};
+  }
+  const context={facts,heroes,occasion:selected.story,feeling:selected.feeling,...(experience?{experience}:{}),
     palette:plan.palette.match(/#[\da-f]{6}\b/gi)??[],
     principles:plan.benchmarks.map(x=>x.lesson)};
   check(!privateStudioCopy(context));
@@ -23,6 +32,18 @@ export function storyContext(b:StudioBrief,selected:Moodboard,plan:Editorial){
 
 export function commissionedScene(context:ReturnType<typeof storyContext>,index:0|1){
   check(index===0||index===1);
+  if(context.experience){
+    const {phase}=context.experience;
+    const situation=[
+      "Use the selected audience, ordinary occasion and launch setting to identify a specific everyday action associated with the confirmed offer.",
+      "Interpret pace from 0 contemplative to 100 urgent and intimacy from 0 environmental to 100 personal. Let these guide movement and distance. Keep all reference text off camera.",
+      "Use only the offer identified by experience.lead. Keep its commercial packaging out of frame."
+    ].join(" ");
+    return (index===0
+      ?"A candid environmental portrait of one fictional adult "+phase+" the customer experience. Pick a real place, an unposed action and a characteristic detail that could only belong to this situation. "
+      :"Show the physical instant of use in close-up. Find one unmistakable gesture or sensory detail, distinct from the portrait in scale and viewpoint. Show a trace of the benefit without displaying merchandise. ")+situation;
+  }
+  // Exact request reproduction for old journals without a storyboard.
   const audience=context.facts.find(s=>s.startsWith("audience · "))??"";
   const offers=context.heroes.join(" ");
   // An occasion can be outside the point of sale. The second exposure

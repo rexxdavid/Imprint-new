@@ -161,7 +161,14 @@ async function trial(key:"ileri"|"dawnfold"){
         const [context,...art]=body.input[0].content;
         assert.deepEqual(art.map(sent),references);
         assert.deepEqual(JSON.parse(context.text).confirmedHeroes,heroes);
-        const edit={story,applicationOrder:[0,1,2],mediaOrder:[0,1],shoot};
+        const beat=(asset:string,index:number,job:string)=>({asset,index,job,source:index%2,
+          change:"Separate label and setting",transition:"Move to the customer view",core:index===0,
+          anchor:asset==="application"?40+index*20:index*20,focusX:50,focusY:50,weight:74,contrast:45});
+        const storyboard={experience:0,phase:"before",premise:"Compare the two confirmed products",recognition:core,
+          ending:"Return to the pair",socialDecision:"No approved social artwork",pace:40,intimacy:65,
+          beats:[...apps.map((a,i)=>beat("application",i,a.title)),
+            ...media.map((m,i)=>beat("visual",i,m.purpose))]};
+        const edit={story,applicationOrder:[0,1,2],mediaOrder:[0,1],shoot,storyboard};
         return Response.json({status:"completed",output:[message(JSON.stringify(edit))]});
       }
       const image=await backdrop(approved[images.length],coffee,images.length);
@@ -217,15 +224,17 @@ async function trial(key:"ileri"|"dawnfold"){
   const {proof}=await inspectDelivery(p,data,read);
   assert.deepEqual(proof.issues,[]);
   const archive=readStudioKit(kit,svg);
-  assert.equal(pages.length,11);assert.equal(archive.guidePages.length,6);
-  assert.equal(archive.files.size,76);
+  assert.equal(archive.input.publication,2);
+  assert.deepEqual(archive.pages.map(hash),pages.map(hash));
+  assert.equal(archive.guidePages.length,6);
+  assert.equal(archive.files.size,65+pages.length);
   assert.equal([...archive.files.keys()].filter(path=>path.startsWith("Production/")).length,51);
   assert.equal(hash(archive.input.board.image),board.asset.digest);
   assert.deepEqual(archive.input.applications.map(a=>hash(a.image)),references.slice(2));
   assert.equal(hash(archive.input.logo),logo.digest);
   const photos=await Promise.all(data.media!.map(read));
   const review=proof.assets.filter(a=>a.photo).map(({path,photo})=>({path,...photo}));
-  assert.equal(review.length,3);
+  assert.equal(review.length,photos.length*2);
   const shots=[];
   for(const [index,image] of photos.entries()){
     const visual="Visuals/0"+(index+1)+".png";
@@ -234,7 +243,10 @@ async function trial(key:"ileri"|"dawnfold"){
     assert.equal(rule.original,false);
     assert.equal(rule.lead,heroes[index]);
     assert.equal(hash(archive.files.get(rule.application)!),apps[index].asset.digest);
-    if(index===0)assert.deepEqual(review.find(a=>a.path==="Pages/01.jpg"),{...rule,path:"Pages/01.jpg"});
+    const position=files.spreads!.findIndex(s=>s.full&&"image" in s&&s.image===hash(image));
+    assert.ok(position>=0);
+    const path="Pages/"+String(position+1).padStart(2,"0")+".jpg";
+    assert.deepEqual(review.find(a=>a.path===path),{...rule,path});
     const {width,height}=await sharp(image).metadata();
     assert.equal(width,1800);assert.equal(height,1200);
     const damage=await sharp(replies[index]).extract({left:768,top:512,width:1,height:1}).removeAlpha().raw().toBuffer();

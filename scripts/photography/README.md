@@ -45,7 +45,16 @@ In the production worker, set `IMPRINT_STUDIO_STORY_PHOTOS=1` only when the gran
 
 ### Owner review of a held shoot
 
-For the two local test handoffs, run `node --import tsx scripts/photography/book-proof.ts ileri` or replace `ileri` with `dawnfold`. This is a read-only review of a held, independently inspected second edition. It verifies the original artwork, provider receipts, shot order, story requests, rendered pages and archive before writing a new private `v2/owner-proof.pdf`. The separate JSON summary reports outstanding checks. The command cannot request images, complete an interrupted evaluation, change a journal, replace a PDF or grant customer access. A proof can show a disputed photograph for owner review. It is never a delivery file.
+The offline owner review reuses the two local test handoffs and the photographs from their held second editions. Run from the repository root with Node 24.
+
+```sh
+node --import tsx scripts/photography/book-proof.ts ileri
+node --import tsx scripts/photography/book-proof.ts dawnfold
+```
+
+Each command opens the original journal read-only and checks the signed artwork, research, application order, photograph receipts and story requests. These historical commissions predate the new storyboard. The worker derives composition priorities from the selected board, story, audience, benchmark lessons and shot directions already on file. It uses the same adaptive planner and PDF renderer as new Studio books. It verifies the archive by recomposing the pages, checks each application's photograph by digest independently of page order and matches the reading view to each PDF page.
+
+The proof is written once to `../work/engine-live/<brand>/v3/owner-proof.pdf`, preserving earlier editions. The separate JSON summary reports outstanding checks. This command has no provider access and cannot change the journal, replace a PDF, finish a missing inspection or approve delivery. A proof can show a disputed photograph for owner review. The original hold stays in force.
 
 ### Customer delivery checks
 

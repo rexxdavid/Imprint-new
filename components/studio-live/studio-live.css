@@ -283,6 +283,9 @@ dialog.imprintStudio[open]{position:fixed;inset:0;max-height:none;max-width:none
   .imprintStudio .mobileView[data-publication] .readSwatch{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap}
   .imprintStudio .mobileView[data-publication] .readSwatch h1{font-size:clamp(23px,7cqw,36px)}
   .imprintStudio .mobileView[data-publication][data-kind=logo] .art+.markOnly .readLogo{min-height:0;max-height:38cqw}
+  .imprintStudio .mobileView[data-edition="2"]>div{gap:3.5cqw;padding:6cqw 6.5cqw 7cqw}
+  .imprintStudio .mobileView[data-edition="2"] h1{white-space:pre-line}
+  .imprintStudio .mobileView[data-edition="2"] p{font-size:clamp(16px,4.8cqw,21px);text-wrap:pretty}
   .imprintStudio .readSwatch{gap:2cqw;padding-block:5cqw}
   .imprintStudio .pdfpage{display:flex;margin:9px auto 0;font-size:14px}
   .imprintStudio .pdfpage .zoom{position:static;box-shadow:none;width:20px;height:20px}

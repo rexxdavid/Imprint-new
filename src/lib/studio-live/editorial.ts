@@ -4,6 +4,7 @@ import {copyConflicts,mentionsOffer} from "./delivery-policy";
 import {privateStudioCopy} from "./publication";
 import type {PhotoEvidence} from "./photography";
 import type {StudioState} from "./studio-flow";
+import {storyboardSchema} from "./case-storyboard";
 
 export const editorialVersion="studio-editorial-v1";
 const frames=["cover","detail","application","application","application"] as const;
@@ -21,7 +22,7 @@ const str={type:"string"},int={type:"integer"},list=(items:object)=>({type:"arra
 const strict=(properties:Record<string,object>)=>({type:"object",additionalProperties:false,required:Object.keys(properties),properties});
 const photo=strict({role:{...str,enum:["cover","detail","application"]},application:int,
   lead:str,shown:list(str),purpose:str,composition:str,lettering:list(str),benchmark:int});
-export const editorialSchema=strict({story:str,applicationOrder:list(int),
+export const editorialSchema=strict({storyboard:storyboardSchema,story:str,applicationOrder:list(int),
   editorial:{anyOf:[{type:"null"},strict({lighting:str,palette:str,setting:str,lens:str,
     benchmarks:list(strict({source:int,lesson:str,avoid:str})),shots:list(photo)})]}});
 export const assessmentSchema=strict({frames:list(strict({index:int,shown:list(str),lead:str,correction:str,

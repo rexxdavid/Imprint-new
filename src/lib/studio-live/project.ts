@@ -163,8 +163,11 @@ export function projectScreen(p:Project,r:Run):Screen {
     const allowed=(r.payload.media??[]).filter((_,i)=>!choice||choice.includes(i));
     const approvedImages=new Set([...screen.applications.map(a=>a.image),...allowed.map(m=>m.digest),
       ...(r.payload.features?.inspection?r.payload.features.photos.map(a=>a.digest):[])]);
+    const adaptive=files.spreads?.some(page=>page.edition===2);
     const spreads=files.spreads?.length===files.pages.length &&
-      files.spreads.every(page=>!("image" in page)||!page.image||approvedImages.has(page.image))
+      files.spreads.every((page,i)=>(!adaptive||page.edition===2&&page.publication&&page.page===files.pages[i].digest)&&
+        (!page.companion||approvedImages.has(page.companion))&&
+        (!("image" in page)||!page.image||approvedImages.has(page.image)))
         ?files.spreads:undefined;
     screen.delivery={spreads,pages:files.pages.map(x=>x.digest),guide:files.guide.digest,kit:files.kit.digest,
       pdf:pdf.asset.digest,story:pdf.story};
@@ -182,7 +185,9 @@ export function visibleAsset(screen:Screen,id:string) {
     return {mime:"image/png",name:"artwork.png"};
   const files=screen.delivery;
   if(screen.stage!=="revealed"||!files)return;
-  if(files.spreads?.some(page=>"image" in page&&page.image===id))return {mime:"image/png",name:"visual.png"};
+  // V2 zoom and reading both use the approved composite. Its source hashes
+  // are inspection evidence, not new standalone image download permissions.
+  if(files.spreads?.some(page=>page.edition!==2&&"image" in page&&page.image===id))return {mime:"image/png",name:"visual.png"};
   if(files.pages.includes(id))return {mime:"image/jpeg",name:"page.jpg"};
   if(files.pdf===id)return {mime:"application/pdf",name:"Case-study.pdf"};
   if(files.guide===id)return {mime:"application/pdf",name:"Brand-guide.pdf"};

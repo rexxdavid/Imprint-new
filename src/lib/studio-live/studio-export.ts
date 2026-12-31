@@ -7,8 +7,9 @@ import type {MobileSpread} from "./contract";
 import sharp, { type OverlayOptions } from "sharp";
 import { caseZip } from "../identity-engine/logo-case-zip";
 import {renderProduction,verifyProduction} from "./production-artwork";
-import {readKitArchive,layoutNote} from "./studio-kit";
-import { privateStudioCopy } from "./publication";
+import {readKitArchive,layoutNote,editionProof,distinctPhotographs} from "./studio-kit";
+import {validateDirection,type CaseDirection} from "./case-sequence";
+import {deliveryCopyIssue,privateStudioCopy} from "./publication";
 import { assertStudioMaster } from "./master";
 
 type Bytes = Uint8Array;
@@ -29,8 +30,10 @@ export type StudioExportInput = {
   media: readonly (Image & {purpose:string})[];
   /** Cover, material detail and one photo per application in editorial order. */
   casePhotos?:true;
-  /** Stored only on editions with the photo-led narrative renderer. */
-  publication?:1;
+  /** Keep earlier approved books reproducible with their original renderer. */
+  publication?:1|2;
+  /** Only the public choices required to recompose an adaptive publication. */
+  direction?:CaseDirection;
 };
 
 const W=1800,H=1200;
@@ -287,19 +290,20 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
   const valid=(v:string,n:number)=>typeof v==="string"&&!!compact(v)&&v.length<=n;
   check(valid(name,150)&&valid(story,5000)&&valid(core,1400)&&valid(board.title,100)&&valid(board.story,500));
   check(applications.length===3&&applications.every(a=>valid(a.title,100)&&valid(a.purpose,500)));
-  check(input.publication===undefined||input.publication===1&&input.casePhotos===true);
-  check(input.casePhotos===undefined||input.casePhotos===true&&(media.length===5||input.publication===1&&media.length===7));
-  if(input.publication){
-    const hashes=media.map(m=>createHash("sha256").update(m.image).digest("hex"));
-    check(new Set(hashes).size===hashes.length&&![...applications,board].some(a=>
-      hashes.includes(createHash("sha256").update(a.image).digest("hex"))),"studio_photographs_required");
-  }
+  const adaptive=input.publication===2;
+  check(adaptive||input.publication===undefined||input.publication===1&&input.casePhotos===true);
+  check(adaptive||input.direction===undefined);
+  check(input.casePhotos===undefined||input.casePhotos===true&&(adaptive?media.length>=5:
+    media.length===5||input.publication===1&&media.length===7));
+  if(input.publication&&input.casePhotos)check(distinctPhotographs(input),"studio_photographs_required");
   check(media.every(a=>valid(a.purpose,500))&&colours.length&&fonts.length);
   check(colours.every(c=>/^#[\da-f]{6}$/i.test(c.hex)&&valid(c.name,150)&&valid(c.role,150)));
   check(fonts.every(f=>valid(f.family,150)&&valid(f.role,150)));
   // Recheck the complete input, including generated captions and optional
   // visuals, before rendering or packaging any part of a delivery.
-  check(!privateStudioCopy([name,story,core,input.namingCulture,colours,fonts,board,applications,media]),"unsafe_studio_copy");
+  const copy=[name,story,core,input.namingCulture,colours,fonts,board,applications,media,input.direction];
+  check(!(adaptive?deliveryCopyIssue(copy):privateStudioCopy(copy)),"unsafe_studio_copy");
+  if(adaptive)input={...input,direction:validateDirection(input)};
   // Only archive the worker's static vector proof. Do not parse it as a scene
   // or embed it in the markup passed to the text renderer.
   assertStudioMaster(svg);
@@ -315,6 +319,9 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
     files.push({name:path+(meta.format==="jpeg"?".jpg":".png"),data});
     return files.at(-1)!.name;
   }
+  // Never lay out a new case study around a replacement raster. Legacy
+  // editions retain their previous check during independent inspection.
+  if(adaptive)await compareLogo(logo,svg);
   const production=await renderProduction(input);
   files.push(...production);
   await include("Identity/Logo",logo);
@@ -332,16 +339,19 @@ export async function buildStudioExport(input:StudioExportInput): Promise<{pdf:B
   const {pages,guidePages,spreads}=await renderPages(input,palette,type);
   const pdf=await checked(pages);
   const guide=await checked(guidePages);
-  files.push({name:"Case study.pdf",data:pdf},{name:"Brand guide.pdf",data:guide},
-    {name:"Identity/Identity.json",data:JSON.stringify({name,story,core,colours,fonts,...(input.namingCulture?{namingCulture:input.namingCulture}:{}),
-      ...(production.length?{productionCount:production.length}:{}),
-      direction:{title:board.title,story:board.story},
-      applications:views,
-      layoutNote,
-      casePhotos:input.casePhotos,
-      publication:input.publication,
-      visuals:media.map(({purpose})=>({purpose}))},null,2)});
-  for(const [i,data] of pages.entries())files.push({name:"Pages/"+number(i+1)+".jpg",data});
+  const manifest={name,story,core,
+    colours:adaptive?colours.map(({name,role,hex})=>({name,role,hex})):colours,
+    fonts:adaptive?fonts.map(({family,role})=>({family,role})):fonts,
+    ...(input.namingCulture?{namingCulture:input.namingCulture}:{}),
+    ...(production.length?{productionCount:production.length}:{}),
+    direction:{title:board.title,story:board.story},
+    applications:views,layoutNote,
+    casePhotos:input.casePhotos,publication:input.publication,caseDirection:input.direction,
+    visuals:media.map(({purpose})=>({purpose}))};
+  files.push({name:"Case study.pdf",data:pdf},{name:"Brand guide.pdf",data:guide});
+  const previews=pages.map((data,i)=>({name:"Pages/"+number(i+1)+".jpg",data}));
+  const edition=adaptive?editionProof(manifest,pages.length,[...files,...previews].map(f=>[f.name,f.data] as const)):undefined;
+  files.push({name:"Identity/Identity.json",data:JSON.stringify({...manifest,edition},null,2)},...previews);
   const kit=new Uint8Array(await caseZip(files).arrayBuffer());
   return {pdf,guide,kit,pages,spreads};
 }
@@ -464,8 +474,9 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
     }
   }
   if(input.publication){
-    const {renderCaseBook}=await import("./case-book");
+    const {renderCaseBook}=input.publication===2?await import("./case-book"):await import("./case-legacy");
     const book=await renderCaseBook(input,{paper,ink,ground},bg=>new Spread(bg,type,true),passages);
+    check(book.pages.length&&book.pages.length===book.spreads.length,"studio_render_mismatch");
     pages.push(...book.pages);
     spreads.push(...book.spreads);
   }else{
@@ -547,7 +558,8 @@ export async function inspectKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark
   // Independently render from the archived inputs. This catches stale artwork,
   // relabelled specimens and substituted guide pages even with recomputed CRCs.
   const rendered=await renderPages(input,palette,type);
-  check(archive.pages.every((page,i)=>page.equals(rendered.pages[i]))&&
+  check(archive.pages.length===rendered.pages.length&&guidePages.length===rendered.guidePages.length&&
+    archive.pages.every((page,i)=>page.equals(rendered.pages[i]))&&
     guidePages.every((page,i)=>page.equals(rendered.guidePages[i])),"studio_render_mismatch");
   return {files,guidePages,fontProof:rendered.fontProof,spreads:rendered.spreads};
 }

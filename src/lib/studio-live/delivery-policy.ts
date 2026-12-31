@@ -1,6 +1,6 @@
 import {advanceStudio} from "./studio-flow";
 import {validProductRange,type ProductRange} from "../product-range";
-import {deliveryCopyIssue} from "./publication";
+import {deliveryCopyIssue,privateStudioText} from "./publication";
 import {digestOf} from "../identity-engine/digest";
 import type {RunData,Project} from "./project";
 import {briefPointer} from "../shared-brief-store";
@@ -9,28 +9,70 @@ export type InspectionAsset={id:string;path:string;kind:"image"|"pdf"|"kit";role
   photo?:{application:string;lead:string;original:boolean;
     editorial?:{slot:"cover"|"detail"|"application";shown:readonly string[]}}};
 export type Scene={id:string;shown:string[];lead:string|null};
+// Private review evidence. Each ID names a rendered page in this edition,
+// never a source photograph or a shot number.
+export type CreativeInspection={
+  pages:string[]; colours:string[]; core:string;
+  applications:{id:string;title:string;social:boolean}[];
+};
+export type CreativeReview={
+  pages:string[]; applications:string[]; recognition:string;
+  colour:true; craft:true; pacing:true; verdict:"approve";
+  social:{kind:"omitted";reason:string}|
+    {kind:"included";flat:true;profile:string;posts:{page:string;job:string}[]};
+};
 export type DeliveryReview={
   version:string;reviewer:string;promised:string[];scenes:Scene[];checkedAssets:string[];
   facts:true;clean:true;master:true;typography:true;concepts:true;
+  creative?:CreativeReview;
 };
 export type Inspection={assets:InspectionAsset[];issues:string[];version:string;paths:string[];
-  fonts:string[];facts:string[];range:ProductRange};
+  fonts:string[];facts:string[];range:ProductRange;creative?:CreativeInspection};
 
+const adaptive=(d:RunData)=>d.files?.spreads?.some(s=>s.edition===2)??false;
 // Exclude lifecycle fields. Releasing a verified edition changes its stage,
 // but never its approved source, artwork, ordering, captions or byte digests.
 export function deliveryVersion(p:Project,d:RunData){
   const s=d.state;
-  return digestOf({policy:2,productionCount:p.productionCount,planning:p.planning,lock:p.lock,source:p.shared&&briefPointer(p.shared),name:p.name,
+  return digestOf({policy:adaptive(d)?3:2,productionCount:p.productionCount,planning:p.planning,lock:p.lock,source:p.shared&&briefPointer(p.shared),name:p.name,
     svg:p.svg,mark:p.mark,fonts:p.fonts,colours:p.colours,core:p.core,story:d.reviewedStory,
     developedCore:d.developedCore,coreLead:d.coreLead,boards:s?.boards,chosen:s?.selectedBoardId,plan:s?.plan,applications:s?.applications,
     approval:s?.approvalRevision,pdf:s?.pdf,files:d.files,media:d.media,edition:d.edition,logo:d.logo,opening:d.openingArt,
     photography:d.photography,...(d.features?{features:d.features}:{})});
 }
 
+function creativeIssues(proof:CreativeInspection,c?:CreativeReview):string[]{
+  const shape=(v:unknown,keys:string[])=>!!v&&typeof v==="object"&&!Array.isArray(v)&&
+    Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+  const observation=(s:unknown)=>typeof s==="string"&&s.length<=320&&!privateStudioText(s)&&
+    /\p{L}/u.test(s)&&!/^(?:yes|no|true|false|pass|approve[d]?|ok|on)$/i.test(normal(s));
+  const same=(values:unknown,expected:string[])=>Array.isArray(values)&&values.length===expected.length&&
+    expected.every((id,i)=>values[i]===id);
+  if(!c||!shape(c,["pages","applications","recognition","colour","craft","pacing","verdict","social"])||
+     !same(c.pages,proof.pages)||!same(c.applications,proof.applications.map(a=>a.id)))
+    return ["Review the full sequence and every application in this edition."];
+  const issues:string[]=[];
+  if(c.verdict!=="approve"||c.craft!==true||c.pacing!==true||c.colour!==true||!observation(c.recognition))
+    issues.push("Record how the work is recognisable without the logo. Check craft, pacing and colour before giving an editorial verdict.");
+  const social=c.social,required=proof.applications.filter(a=>a.social);
+  if(social?.kind==="omitted"){
+    if(required.length||!shape(social,["kind","reason"])||!observation(social.reason))
+      issues.push("Review the approved social work or explain why this edition has none.");
+  }else if(social?.kind!=="included"||!shape(social,["kind","flat","profile","posts"])||
+    social.flat!==true||!proof.pages.includes(social.profile)||!Array.isArray(social.posts)||social.posts.length!==3||
+    !Array.from(social.posts).every(p=>shape(p,["page","job"])&&proof.pages.includes(p.page)&&observation(p.job))||
+    new Set(social.posts.map(p=>normal(p.job))).size!==3||
+    required.some(a=>a.id!==social.profile&&!social.posts.some(p=>p.page===a.id))){
+    issues.push("Identify one flat profile and exactly three distinct posts on the actual pages. Check that no devices or frames appear.");
+  }
+  return issues;
+}
+
 export function reviewIssues(proof:Inspection,raw:unknown):string[]{
   const errors=new Set(proof.issues);
   const decision=raw as DeliveryReview;
   if(!decision||decision.version!==proof.version)return ["The files have changed. Open the current version."];
+  if(proof.creative)for(const issue of creativeIssues(proof.creative,decision.creative))errors.add(issue);
   if(![decision.facts,decision.clean,decision.master,decision.typography,decision.concepts].every(x=>x===true)||
      typeof decision.reviewer!=="string"||!decision.reviewer.trim()||decision.reviewer.length>100||
      deliveryCopyIssue(decision.reviewer))errors.add("Complete the reviewer and visual checks.");
@@ -123,16 +165,17 @@ export function copyConflicts(text:string,proof:Pick<Inspection,"range"|"facts">
 export function finalizeDelivery(project:Project,data:RunData,proof:Inspection,body:unknown,actor:string){
   const s=data.state;
   const problems=reviewIssues(proof,body);
-  if(!s?.pdf||!data.files||proof.version!==deliveryVersion(project,data)||!actor||
+  if(!s?.pdf||!data.files||adaptive(data)!==!!proof.creative||proof.version!==deliveryVersion(project,data)||!actor||
     !(s.stage==="revealed"||s.stage==="failed"&&s.failure?.resume==="verifying"))
     return {problems:["Open the current delivery before signing."]};
   if(problems.length)return {problems};
-  const {reviewer,scenes}=body as DeliveryReview;
+  const {reviewer,scenes,creative}=body as DeliveryReview;
   // Retain the verified ZIP order even if the reviewer checked the same list in another order.
   const promised=[...proof.paths];
   const receipt={version:proof.version,actor,reviewer,scenes:scenes.map(({id,shown,lead})=>({id,shown,lead})),promised,
     checkedAssets:proof.assets.map(({id})=>id),
     facts:true,clean:true,master:true,typography:true,concepts:true,
+    ...(proof.creative?{creative:structuredClone(creative)}:{}),
     checkedAt:new Date().toISOString(),manifestDigest:digestOf(proof.paths)};
   const verifying=s.stage==="revealed"?s:advanceStudio(s,project.lock,s.revision,{type:"retry"});
   const released=s.stage==="revealed"?s:advanceStudio(verifying,project.lock,verifying.revision,

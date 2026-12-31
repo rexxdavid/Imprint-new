@@ -504,11 +504,20 @@ test("Studio · signed delivery review releases one exact local kit, with no ret
   t.diagnostic(JSON.stringify({archiveFiles:proof.paths.length,previewed:proof.assets.length,fonts:proof.fonts}));
   assert.equal((await route("delivery",undefined,true,query.replace(proof.version,"expired"))).status,409);
   assert.equal((await route("delivery",undefined,true,query.replace(proof.assets[0].id,"x"))).status,404);
-  const signOff={reviewer:"Reviewer",version:proof.version,promised:[...proof.paths].reverse(),facts:true,clean:true,master:true,
+  function creativeDecision(proof:Inspection){
+    assert.ok(proof.creative);
+    return {pages:proof.creative.pages,applications:proof.creative.applications.map(a=>a.id),
+      recognition:"A thread traces the same curve across the pieces.",craft:true,pacing:true,colour:true,verdict:"approve",
+      social:{kind:"omitted",reason:"The scope covers the physical store only."}};
+  }
+  const signOff={creative:creativeDecision(proof),reviewer:"Reviewer",version:proof.version,promised:[...proof.paths].reverse(),facts:true,clean:true,master:true,
     checkedAssets:proof.assets.map(a=>a.id),
     typography:true,concepts:true,scenes:proof.assets.filter(a=>a.kind==="image").map(({id})=>({id,lead:hero,shown:[hero]}))};
   const wrongList={...signOff,promised:Array.from({length:51},(_,i)=>"promised-file-"+i)};
   assert.equal((await route("delivery",wrongList)).status,409);
+  const unsigned=await route("delivery",{...signOff,creative:undefined});
+  assert.equal(unsigned.status,409);
+  assert.match((await unsigned.json()).issues.join(" "),/full sequence/);
   const uncheckedKit={...signOff,checkedAssets:proof.assets.filter(a=>a.kind!=="kit").map(a=>a.id)};
   const blocked=await route("delivery",uncheckedKit);
   assert.equal(blocked.status,409);
@@ -519,6 +528,7 @@ test("Studio · signed delivery review releases one exact local kit, with no ret
   const client=await (await studio()).json();
   assert.equal(client.delivery.kit,built.files!.kit.digest);
   assert.equal(client.delivery.kitFileCount,proof.paths.length);
+  assert.ok(!JSON.stringify(client).includes(signOff.creative.recognition));
   assert.ok(!proof.paths.some(path=>JSON.stringify(client).includes(path)),"private kit paths leaked");
   assert.equal(client.revision,13);
   assert.equal((await readSharedBrief(sql,sessionId))?.studio?.revision,13);
@@ -562,7 +572,7 @@ test("Studio · signed delivery review releases one exact local kit, with no ret
     const proof=await (await review()).json() as Inspection&{status:string};
     assert.equal(proof.status,"pending",JSON.stringify(proof.issues));
     assert.ok(!JSON.stringify(proof).includes(copy.campaign_brief));
-    const approval={...signOff,version:proof.version,promised:proof.paths,checkedAssets:proof.assets.map(a=>a.id),
+    const approval={...signOff,creative:creativeDecision(proof),version:proof.version,promised:proof.paths,checkedAssets:proof.assets.map(a=>a.id),
       scenes:proof.assets.filter(a=>a.kind==="image").map(({id})=>({id,lead:hero,shown:[hero]}))};
     const changeBrief=(text:string)=>sql("update imprint_studio_runs set campaign_brief=$3 where session_id=$1 and identity_digest=$2",[...ids,text]);
     await changeBrief("A different collection.");

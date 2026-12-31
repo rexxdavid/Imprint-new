@@ -2,6 +2,7 @@ import {digestOf} from "../identity-engine/digest";
 import {selectedRange} from "../product-range";
 import {coreForRun,type Project,type RunData} from "./project";
 import {assess,editorialVersion,validateEditorial} from "./editorial";
+import {readStoryboard} from "./case-storyboard";
 import {checkFrames,photoBinding,sourceOf,type PriorPhotoReview} from "./photography";
 import type {createStudioDirector,StudioBrief} from "./studio-director";
 import {advanceStudio,type Asset} from "./studio-flow";
@@ -25,12 +26,14 @@ async function readPlan(p:Project,data:RunData,verified:Verified){
     photoEvidence:evidence,references:p.mark&&data.mark?[data.mark]:[]};
   requireValue(photoBinding(brief,s,e)===e.binding,"stale_photography");
   const record=JSON.parse(Buffer.from(await verified(e.research)).toString("utf8"));
-  const {editorial,applicationOrder,mediaOrder,story}=e;
+  const {editorial,applicationOrder,mediaOrder,story,storyboard}=e;
   requireValue(record.version===editorialVersion&&record.scope==="case"&&record.binding===e.binding&&
     record.approvalRevision===s.approvalRevision&&digestOf(record.lock)===digestOf(p.lock)&&
-    digestOf(record.result)===digestOf({editorial,applicationOrder,mediaOrder,story})&&
+    digestOf(record.result)===digestOf({editorial,applicationOrder,mediaOrder,story,...(storyboard?{storyboard}:{})})&&
     Array.isArray(record.research?.sources)&&record.research.sources.length>=2);
   const count=record.research.sources.length+(record.research.adjacent?.length??0);
+  if(storyboard)requireValue(digestOf(readStoryboard(storyboard,applicationOrder,
+    mediaOrder.filter(i=>editorial.shots[i].role!=="application"),count))===digestOf(storyboard));
   requireValue(digestOf(validateEditorial(editorial,s,applicationOrder,evidence,count))===digestOf(editorial));
   checkFrames(s,e,photos,media);
   return {s,e,photos,media,editorial,evidence,brief};

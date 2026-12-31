@@ -1,12 +1,13 @@
 // Private, local print inspection only. This process has no provider, worker,
 // journal writer, delivery state, approval token or customer-facing endpoint.
 import assert from "node:assert/strict";
-import {lstat,open} from "node:fs/promises";
+import {lstat,mkdir,open} from "node:fs/promises";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {pathToFileURL} from "node:url";
 import sharp from "sharp";
 import {canonicalJson,digestOf} from "../../src/lib/identity-engine/digest";
+import {bookDirection} from "../../src/lib/studio-live/case-direction";
 import {photoEvidence,verifyEditorialReceipt} from "../../src/lib/studio-live/editorial-job";
 import type {JobIO} from "../../src/lib/studio-live/jobs";
 import type {RunData} from "../../src/lib/studio-live/project";
@@ -202,7 +203,8 @@ export async function proofInputs(db:DatabaseSync,{project,data:initial,topic}:S
     const image=changed?await photo(prefix+":reshoot",ref):before;
     visuals.push({image,purpose:edition.editorial.shots[index].purpose});
   }
-  const context=storyContext({...project,logo,publicTopic:topic,photoEvidence:photoEvidence(project)},board,edition.editorial);
+  const context=storyContext({...project,logo,publicTopic:topic,photoEvidence:photoEvidence(project)},
+    board,edition.editorial,edition.storyboard);
   const {images,audit}=await checkScenes(ledger,context,edition.binding,await read(board.asset),features);
   for(const [i,image] of images.entries())visuals.push({image,purpose:i===0?board.title:board.story});
 
@@ -214,7 +216,7 @@ export async function proofInputs(db:DatabaseSync,{project,data:initial,topic}:S
   const {name,core,namingCulture,svg,productionCount,colours,fonts}=project;
   const input={name,core,namingCulture,svg,productionCount,colours,fonts,story:reviewedStory,logo:await read(logo),
     board:{title:board.title,story:board.story,image:await read(board.asset)},applications,media:visuals,
-    casePhotos:true as const,publication:1 as const};
+    casePhotos:true as const,publication:2 as const,direction:bookDirection(project,data)};
   return {input,summary:{binding,job:digestOf(data),edition:edition.binding,printReview:shoot.inspection.digest,
     storyReview:audit,photos:visuals.map(v=>sha(v.image)),order:edition.applicationOrder,
     flags:shoot.corrections.map(f=>f.index),hold:state.failure.reason}};
@@ -222,12 +224,16 @@ export async function proofInputs(db:DatabaseSync,{project,data:initial,topic}:S
 
 async function run(key:Brand){
   process.umask(0o077);
-  const root="../work/engine-live",folder=join(root,key),out=join(folder,"v2"),file=join(folder,"run.sqlite");
-  for(const path of [root,folder,out,file]){
+  const root="../work/engine-live",folder=join(root,key),out=join(folder,"v3"),file=join(folder,"run.sqlite");
+  for(const path of [root,folder,file]){
     const info=await lstat(path);
     assert((path===file?info.isFile():info.isDirectory())&&info.uid===process.getuid?.()&&!(info.mode&0o077),
       "studio_private_location_required");
   }
+  await mkdir(out,{mode:0o700}).catch(e=>{if(e.code!=="EEXIST")throw e;});
+  const directory=await lstat(out);
+  assert(directory.isDirectory()&&directory.uid===process.getuid?.()&&!(directory.mode&0o077),
+    "studio_private_location_required");
   const initial=await approved(key);
   const options={open:true,readOnly:true};
   const db=new DatabaseSync(file,options);
@@ -238,8 +244,12 @@ async function run(key:Brand){
     assert(await checkStudioExport(pdf,pages));
     const verified=await inspectKit(kit,pdf,guide,input.svg,undefined,pages,input.fonts,input.name,input.productionCount);
     same(verified.spreads,spreads);
-    same(spreads.flatMap(s=>s.kind==="application"?[s.image]:[]),summary.photos.slice(2,5));
-    assert(spreads.every(s=>s.publication)&&summary.photos.every(hash=>spreads.some(s=>"image" in s&&s.image===hash)));
+    // A visual can now appear beside its story or at the point of use.
+    // Bind each complete view to its source, independently of page order.
+    const uses=spreads.flatMap(s=>s.kind==="application"&&s.full?[s.image]:[]);
+    same(uses.sort(),summary.photos.slice(2,2+input.applications.length).sort());
+    assert(spreads.every((s,i)=>s.publication&&s.edition===2&&s.page===sha(pages[i]))&&
+      summary.photos.every(hash=>spreads.some(s=>("image" in s&&s.image===hash)||s.companion===hash)));
     const path=join(out,"owner-proof.pdf");
     const target=await open(path,"wx+",0o600);
     try{

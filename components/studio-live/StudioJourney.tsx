@@ -5,8 +5,8 @@ import {journeyTabs} from "../journey-tabs";
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {createPortal} from "react-dom";
 import {StudioCountdown,StudioOpening,StudioResearch,StudioUnveil,type StudioStage} from "../motion/StudioMotion";
-import {processing,publicationReading,type Screen,type Choice,type MobileSpread,type Picture} from "../../src/lib/studio-live/contract";
-import {families} from "../../src/lib/studio-live/case-sequence";
+import {processing,publicationReading,pageTranscript,type Screen,type Choice,type MobileSpread,type Picture} from "../../src/lib/studio-live/contract";
+import {families} from "../../src/lib/studio-live/sequence-legacy";
 import "../identity/specimen-fonts";
 import {matchesEntry,type Entry,type ApprovedScreen} from "../../src/lib/studio-live/entry";
 import {privateStudioText} from "../../src/lib/studio-live/publication";
@@ -142,6 +142,36 @@ function LayoutSketch({s,item,logo,photo,index}:{s:Screen;item:Picture;logo?:str
 }
 
 type RenderArt=(key:string,alt:string,style?:string)=>ReactNode;
+function readingInk(ground:string,colours:Screen["colours"]){
+  const luminance=(hex:string)=>[1,3,5].reduce((sum,index,i)=>{
+    const c=parseInt(hex.slice(index,index+2),16)/255;
+    return sum+[.2126,.7152,.0722][i]*(c<=.04045?c/12.92:((c+.055)/1.055)**2.4);
+  },0);
+  const bg=luminance(ground)+.05;
+  let ink=bg>.229?"#000":"#fff",best=4.5;
+  for(const {hex} of colours){
+    const fg=luminance(hex)+.05;
+    const contrast=Math.max(fg/bg,bg/fg);
+    if(contrast>=best){best=contrast;ink=hex;}
+  }
+  return ink;
+}
+
+function Transcript({spread,s,ground}:{spread:MobileSpread;s:Screen;ground:string}){
+  const words=pageTranscript(spread);
+  if(!words)return null;
+  const display=s.fonts.find(f=>/^(display|heading|headline|title)$/i.test(f.role))??s.fonts[0];
+  const body=s.fonts.find(f=>/^body$/i.test(f.role))??s.fonts.at(-1);
+  return <article className="mobileView" data-kind={spread.kind} data-publication data-edition="2"
+    style={{backgroundColor:ground,color:readingInk(ground,s.colours),fontFamily:family(body?.family)}}>
+    <div dir="auto">
+      {words.title&&<h1 style={{fontFamily:family(display?.family)}}>{words.title}</h1>}
+      {words.body&&<p>{words.body}</p>}
+      {words.caption&&<small>{words.caption}</small>}
+    </div>
+  </article>;
+}
+
 function PublicationReading({spread,s,art,logo}:{spread:MobileSpread;s:Screen;art:RenderArt;logo?:string}){
   if(spread.kind==="board")return null;
   const display=s.fonts.find(f=>/^(display|heading|headline|title)$/i.test(f.role))??s.fonts[0];
@@ -267,9 +297,9 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const reading=files?.spreads?.[slide];
   const published=files?.spreads?.[0]?.publication===true;
   const readingBook=published&&page==="case";
-  const spread=reading?.publication?publicationReading(reading,s,unavailable):
+  const spread=reading?.publication||reading?.edition===2?publicationReading(reading,s,unavailable,files?.pages[slide]):
     compact&&reading&&"image" in reading&&reading.image&&fallback===reading.image?undefined:reading;
-  const readingImage=compact&&spread&&"image" in spread?spread.image:undefined;
+  const readingImage=compact&&spread&&spread.edition!==2&&"image" in spread?spread.image:undefined;
   const accept=useCallback((next:Screen)=>{
     if(next.name!==initial.name||(s.logo&&next.logo!==s.logo)||next.campaign!==initial.campaign||next.version!==initial.version||next.proof!==initial.proof||next.revision<s.revision)throw Error("changed");
     setScreen(next);
@@ -350,7 +380,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   },[s.stage,s.revision,s.buildPhase,token,accept,busy,error,refresh,motion]);
   const cover=files?.spreads?.find(spread=>spread.kind==="cover");
   const showingStory=page==="story"||page==="case"&&compact&&spread?.kind==="story"&&!published;
-  const storyImage=showingStory&&cover?.kind==="cover"&&(!published||publicationReading(cover,s,unavailable))?cover.image:undefined;
+  const storyImage=showingStory&&cover?.kind==="cover"&&cover.edition!==2&&(!published||publicationReading(cover,s,unavailable))?cover.image:undefined;
   const coreImage=page==="board"?s.boards[0]?.openingImage:undefined;
   const detailImage=coreImage&&coreImage!==fallback?coreImage:board?.image;
   // The publication already contains the final photographs. Do not fetch
@@ -483,7 +513,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       title={beats[beat][0]} status={beats[beat][1]}/>;
     foot=<>{replaying?prev("Skip",()=>setReplaying(false)):prev("Identity",back)}{next("Next",advanceBeat)}</>;
   }else if(wait||files&&page==="case"&&(
-    !images[files.pages[slide]]||compact&&spread&&(
+    !images[files.pages[slide]]||compact&&spread&&spread.edition!==2&&(
       !!readingImage&&!images[readingImage]||
       !spread.publication&&(spread.kind==="story"||spread.kind==="board"||spread.kind==="core"&&!spread.image)&&!images[selected!.image]||
       (spread.kind==="cover"||spread.kind==="logo"||!spread.publication&&spread.kind==="type")&&!!s.logo&&!logo
@@ -573,9 +603,9 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       const pageKey=files.pages[slide];
       const ground=spread?.publication&&"ground" in spread&&spread.ground&&/^#[0-9a-f]{6}$/i.test(spread.ground)?
         spread.ground:canvasColour;
-      content=<StudioUnveil><div className="caseWrap" data-reflow={!!spread}>
+      content=<StudioUnveil><div className="caseWrap" data-reflow={!!spread&&spread.edition!==2}>
         {art(pageKey,"Case study · Page "+(slide+1),"fullpage")}
-        {spread&&<><article className="mobileView" data-kind={spread.kind} data-publication={spread.publication} key={pageKey}
+        {spread?.edition===2?<Transcript spread={spread} s={s} ground={ground}/>:spread&&<><article className="mobileView" data-kind={spread.kind} data-publication={spread.publication} key={pageKey}
           style={{backgroundColor:ground,color:contrastingInk(ground),
             fontFamily:spread.publication?family(s.fonts.find(f=>/^body$/i.test(f.role))?.family):undefined}}>
           <ReadingView spread={spread} s={s} selected={selected} art={art} logo={logo} storyArt={storyArt}/>

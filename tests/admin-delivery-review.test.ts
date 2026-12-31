@@ -64,3 +64,67 @@ test("Missing checks, unchecked PDF/ZIP, missing promises, unseen leads and prop
   missing.set("promised","logo.svg");
   assert.ok(reviewIssues(proof,deliveryDecision(proof,missing)).some(issue=>issue.includes("archive")));
 });
+
+function book(social=false):Inspection{
+  return {...proof,version:"book",creative:{pages:["cover","reveal","reference"],colours:["Ink #201B17"],
+    core:"The daily ritual",applications:[{id:"reveal",title:"Care pair",social:false},
+      {id:"reference",title:social?"Social campaign":"Shop sign",social}]}};
+}
+function signed(social=false){
+  const form=checked();
+  form.set("recognition","The outline of a cupped hand frames each photograph.");
+  for(const field of ["colour","craft","pacing","application-0","application-1"])form.set(field,"on");
+  form.set("verdict","approve");
+  form.set("social",social?"included":"omitted");
+  if(social){
+    form.set("social-flat","on");
+    form.set("social-profile","reference");
+    ["Introduce the maker","Show the routine","Announce the launch"].forEach((job,i)=>{
+      form.set("social-page-"+i,"reference");
+      form.set("social-job-"+i,job);
+    });
+  }else form.set("social-reason","This is a retail signage commission.");
+  return form;
+}
+test("Technical checks alone cannot release an adaptive book, and a creative decision cannot bypass them",()=>{
+  const p=book();
+  const decision=deliveryDecision(p,signed());
+  assert.deepEqual(reviewIssues(p,decision),[]);
+  assert.equal(deliveryDecision(proof,checked()).creative,undefined);
+  assert.ok(reviewIssues(p,{...decision,creative:undefined}).length);
+  for(const name of ["master","typography","clean","facts","concepts"])
+    assert.ok(reviewIssues(p,{...decision,[name]:false}).length);
+  for(const field of ["recognition","craft","pacing","colour","verdict","application-0","application-1","social","social-reason"]){
+    const form=signed();
+    form.delete(field);
+    assert.throws(()=>deliveryDecision(p,form),field);
+  }
+  const hold=signed();
+  hold.set("verdict","hold");
+  assert.throws(()=>deliveryDecision(p,hold));
+  const c=decision.creative!;
+  for(const change of [{verdict:"hold"},{craft:false},{pacing:"yes"},{colour:false},{recognition:"ok"},
+    {recognition:""},{social:{kind:"omitted",reason:" "}}, {applications:["reveal"]},
+    {pages:[...c.pages].reverse()},{pages:["cover","reveal","old"]},{applications:[...c.applications].reverse()}])
+    assert.ok(reviewIssues(p,{...decision,creative:{...c,...change}}).length,JSON.stringify(change));
+});
+test("A social application needs a flat profile and exactly three distinct post purposes tied to reviewed pages",()=>{
+  const p=book(true);
+  assert.throws(()=>deliveryDecision(p,signed()));
+  assert.ok(reviewIssues(p,deliveryDecision(book(),signed())).length);
+  const decision=deliveryDecision(p,signed(true));
+  assert.deepEqual(reviewIssues(p,decision),[],"a single spread can present the four pieces together");
+  const c=decision.creative!;
+  assert.equal(c.social.kind,"included");
+  const posts=c.social.posts;
+  for(const field of ["social-profile","social-flat","social-page-1","social-job-2"]){
+    const form=signed(true);
+    form.delete(field);
+    assert.throws(()=>deliveryDecision(p,form),field);
+  }
+  for(const change of [{flat:false},{profile:"unknown"},{posts:posts.slice(1)},{posts:[...posts,posts[0]]},
+    {posts:[...posts.slice(1),null]},{posts:[...posts.slice(1),{...posts[0],page:"unknown"}]},
+    {posts:[...posts.slice(1),{...posts[0],job:"Show the ROUTINE!"}]},
+    {profile:"cover",posts:posts.map(post=>({...post,page:"reveal"}))}])
+    assert.ok(reviewIssues(p,{...decision,creative:{...c,social:{...c.social,...change}}}).length,JSON.stringify(change));
+});

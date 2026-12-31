@@ -6,6 +6,8 @@ import {createHash} from "node:crypto";
 import {approvedStory, createStudioDirector, type DirectorIO, type DirectorConfig} from "./studio-director";
 import {inspectDelivery} from "./inspect-delivery";
 import {buildStudioExport} from "./studio-export";
+import {bookDirection} from "./case-direction";
+import {readStoryboard} from "./case-storyboard";
 import {coreForRun} from "./project";
 import {checkFrames,checkedShoot,photoBinding,RejectedPhoto,sourceOf,type Photography} from "./photography";
 import {verifyPhoto} from "./photo-plate";
@@ -78,6 +80,7 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
       const prior=data.edition;
       if(prior&&(prior.boardDigest!==board.asset.digest||prior.approvalRevision!==state.approvalRevision))
         throw Error("stale_case_direction");
+      if(prior?.storyboard&&!prior.binding)throw Error("stale_case_direction");
       // Before the photography pass, the case editor and renderer could be
       // interrupted between jobs. Reuse complete local sets, and only plan
       // missing work again when generation is enabled and authorized.
@@ -103,6 +106,11 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
         if(photoBinding(brief,state,edition)!==edition.binding)throw Error("stale_photography");
         const receipt=JSON.parse(Buffer.from(await verified(edition.research)).toString("utf8"));
         if(receipt.binding!==edition.binding)throw Error("stale_photo_receipt");
+        if(edition.storyboard){
+          const count=receipt.research?.sources?.length+(receipt.research?.adjacent?.length??0);
+          const chosen=readStoryboard(receipt.result?.storyboard,edition.applicationOrder,edition.mediaOrder,count);
+          if(digestOf(chosen)!==digestOf(edition.storyboard))throw Error("stale_case_direction");
+        }
         const shoot=checkedShoot(edition.shoot,edition.mediaOrder,state.plan.media,brief.photoEvidence);
         if(shoot&&(!brief.photoEvidence||digestOf(shoot)!==digestOf(edition.shoot)))throw Error("unapproved_shoot");
       }
@@ -173,7 +181,7 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
       if(mark)await verified(mark);
       const out=await buildStudioExport({name,story:storyText,core,namingCulture:project.namingCulture,logo:await verified(logo),svg,mark:project.mark,productionCount:project.productionCount,colours,fonts,
         board:{title:board.title,story:board.story,image:await verified(board.asset)},applications,media,
-        ...(edition.editorial?{casePhotos:true as const,publication:1 as const}:{})});
+        publication:2,direction:bookDirection(project,data),...(edition.editorial?{casePhotos:true as const}:{})});
       const pages:Asset[]=[];
       const save=async(kind:"guide"|"kit"|"pdf"|"page",bytes:Uint8Array)=>{
         const digest=createHash("sha256").update(bytes).digest("hex");

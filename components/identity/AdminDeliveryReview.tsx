@@ -1,11 +1,13 @@
 "use client";
 
 import {useEffect,useState} from "react";
-import type {Inspection,InspectionAsset} from "../../src/lib/studio-live/delivery-policy";
+import type {CreativeInspection,Inspection,InspectionAsset} from "../../src/lib/studio-live/delivery-policy";
 import {deliveryDecision} from "./deliveryDecision";
 import s from "./admin-identity.module.css";
 
 type Delivery=Inspection&{status:"pending"|"approved"|"blocked"};
+const preview=(endpoint:string,version:string,asset:string)=>
+  endpoint+(endpoint.includes("?")?"&":"?")+new URLSearchParams({version,asset});
 
 function Artifact({asset,proof,endpoint,index}:{asset:InspectionAsset;proof:Inspection;endpoint:string;index:number}){
   const [loaded,setLoaded]=useState(false);
@@ -13,7 +15,7 @@ function Artifact({asset,proof,endpoint,index}:{asset:InspectionAsset;proof:Insp
   const [shown,setShown]=useState<string[]>([]);
   const [lead,setLead]=useState("");
   const {heroes,proposals}=proof.range;
-  const url=endpoint+(endpoint.includes("?")?"&":"?")+new URLSearchParams({version:proof.version,asset:asset.id});
+  const url=preview(endpoint,proof.version,asset.id);
   function toggle(name:string,checked:boolean){
     setShown(previous=>checked?[...previous,name]:previous.filter(item=>item!==name));
     if(!checked&&lead===name)setLead("");
@@ -51,8 +53,70 @@ function Artifact({asset,proof,endpoint,index}:{asset:InspectionAsset;proof:Insp
   </fieldset>;
 }
 
+function EditorialReview({book,endpoint,version,verdict,onVerdict}:{
+  book:CreativeInspection;endpoint:string;version:string;verdict:string;onVerdict:(v:string)=>void;
+}){
+  const [social,setSocial]=useState("");
+  const pageChoice=(name:string)=><select name={name} required defaultValue="">
+    <option value="">Choose a page</option>
+    {book.pages.map((id,i)=><option key={id} value={id}>Page {i+1}</option>)}
+  </select>;
+  return <fieldset style={{minWidth:0}}>
+    <legend>Editorial review</legend>
+    <div className={s.form}>
+      <p>Read the whole case study in order. Open any page for a closer look. These notes stay private.</p>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(84px,1fr))",gap:6}}>
+        {book.pages.map((id,i)=>{
+          const url=preview(endpoint,version,id);
+          return <a key={id} href={url} target="_blank" rel="noopener noreferrer">
+            <img loading="lazy" src={url} alt="" style={{display:"block",width:"100%"}}/>Page {i+1}
+          </a>;
+        })}
+      </div>
+      <p>Central idea · {book.core}</p>
+      <label>Cover the name and logo. Which details still identify this brand across the applications?
+        <textarea required name="recognition" rows={3} maxLength={320}/>
+      </label>
+      <label><input type="checkbox" name="craft" required/>The artwork and writing express this brand’s idea in an original way across the book.</label>
+      <label><input type="checkbox" name="pacing" required/>I checked the sequence, changes of scale, moments of pause and ending. Every spread earns its place.</label>
+      <label><input type="checkbox" name="colour" required/>The printed and digital colours match the approved palette · {book.colours.join(" · ")}</label>
+      <p>Check that each complete design is legible, matches the approved artwork and serves a distinct purpose in context.</p>
+      {book.applications.map((app,i)=><label key={app.id}>
+        <input type="checkbox" name={"application-"+i} required/>Page {book.pages.indexOf(app.id)+1} · {app.title}
+      </label>)}
+      <label>Social applications
+        <select required name="social" value={social} onChange={e=>setSocial(e.target.value)}>
+          <option value="">Choose the scope</option>
+          <option value="included">This edition includes social work</option>
+          {!book.applications.some(a=>a.social)&&<option value="omitted">Outside this edition’s scope</option>}
+        </select>
+      </label>
+      {social==="omitted"&&<label>Why is social work outside this edition’s scope?
+        <input name="social-reason" required maxLength={320}/>
+      </label>}
+      {social==="included"&&<>
+        <label>Flat profile{pageChoice("social-profile")}</label>
+        {[0,1,2].map(i=><div key={i}>
+          <label>Post {i+1}{pageChoice("social-page-"+i)}</label>
+          <label>What does this post do?<input required name={"social-job-"+i} maxLength={320}/></label>
+        </div>)}
+        <label><input type="checkbox" name="social-flat" required/>I see exactly one flat profile and three individually designed flat posts, free of devices and mockup frames.</label>
+      </>}
+      <label>Editorial verdict
+        <select required name="verdict" value={verdict} onChange={e=>onVerdict(e.target.value)}>
+          <option value="">Choose a verdict</option>
+          <option value="hold">Keep on hold for revisions</option>
+          <option value="approve">Approve the creative work</option>
+        </select>
+      </label>
+      {verdict==="hold"&&<p role="status">This edition remains on hold. No approval will be sent.</p>}
+    </div>
+  </fieldset>;
+}
+
 function DecisionForm({proof,endpoint}:{proof:Delivery;endpoint:string}){
   const [pending,setPending]=useState(false);
+  const [verdict,setVerdict]=useState("");
   const [issues,setIssues]=useState(proof.issues);
   const [approved,setApproved]=useState(proof.status==="approved");
   async function sign(form:HTMLFormElement){
@@ -97,7 +161,9 @@ function DecisionForm({proof,endpoint}:{proof:Delivery;endpoint:string}){
         <label><input type="checkbox" name="master" required/>Every logo matches the approved master, including accents, fine details and spacing.</label>
         <label><input type="checkbox" name="typography" required/>The type and weights match the approved specimens.</label>
         <label><input type="checkbox" name="concepts" required/>Any extensions are clearly labelled proposals. Their category, price level, materials and story fit, with no invented claims or availability.</label>
-        <button type="submit" disabled={pending||proof.status==="blocked"||!proof.assets.length}>
+        {proof.creative&&<EditorialReview book={proof.creative} endpoint={endpoint} version={proof.version}
+          verdict={verdict} onVerdict={setVerdict}/>}
+        <button type="submit" disabled={pending||proof.status==="blocked"||!proof.assets.length||!!proof.creative&&verdict!=="approve"}>
           {pending?"Checking this version…":"Approve this delivery"}
         </button>
       </form>

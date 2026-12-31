@@ -80,7 +80,7 @@ export function checkedShoot(value:unknown,order:number[],media:readonly Visual[
 
 // Bind all downstream work to the approved revision including a changed
 // application, even when an editor happens to choose the same lead again.
-export function photoBinding(b:StudioBrief,s:StudioState,edit:Pick<CaseDirection,"mediaOrder"|"applicationOrder"|"shoot"|"editorial">){
+export function photoBinding(b:StudioBrief,s:StudioState,edit:Pick<CaseDirection,"mediaOrder"|"applicationOrder"|"shoot"|"editorial"|"storyboard">){
   const board=s.boards.find(x=>x.id===s.selectedBoardId);
   const same=(x:{lock:StudioState["lock"];boardId:string;boardDigest:string})=>
     digestOf(b.lock)===digestOf(x.lock)&&x.boardId===board?.id&&x.boardDigest===board?.asset.digest;
@@ -99,6 +99,7 @@ export function photoBinding(b:StudioBrief,s:StudioState,edit:Pick<CaseDirection
   return digestOf({version:1,lock:b.lock,approved:s.approvalRevision,board:board.asset,logo:b.logo,
     references:b.references??[],applications:s.applications,core:b.core,context:b.approvedContext,identity:b.identity,
     evidence:b.photoEvidence,plan:s.plan,applicationOrder:edit.applicationOrder,mediaOrder:edit.mediaOrder,shoot:edit.shoot,
+    ...(edit.storyboard?{storyboard:edit.storyboard}:{}),
     ...(edit.editorial?{editorial:edit.editorial,planning:b.planning}:{})});
 }
 export function sourceOf(s:StudioState,edition:CaseDirection,index:number):Asset|undefined{

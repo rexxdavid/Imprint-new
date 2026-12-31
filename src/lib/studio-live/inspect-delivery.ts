@@ -37,11 +37,20 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
   const selection=data.photography?.selection;
   if(selection&&!edition.editorial)throw Error("invalid_photo_selection");
   const published=selection??edition.mediaOrder;
-  const publication=manifest.publication===1;
+  const adaptive=manifest.publication===2;
+  const publication=manifest.publication===1||adaptive&&manifest.casePhotos===true;
   const features=data.features?.photos??[];
   if(manifest.casePhotos!==(edition.editorial&&!selection?true:undefined)||
     (data.features||data.photography?.reshoot)&&!publication||
-    publication&&(!edition.editorial||selection))throw Error("invalid_photo_edition");
+    publication&&!edition.editorial||(publication||adaptive)&&selection)throw Error("invalid_photo_edition");
+  if(adaptive){
+    // The mobile transcript must match the independent render, including
+    // its exact location in this edition. This also protects books made
+    // entirely from approved artwork, without a photographic receipt.
+    if(digestOf(files.spreads)!==digestOf(spreads)||spreads.length!==pages.length||
+       spreads.some((page,i)=>!page.publication||page.edition!==2||page.page!==files.pages[i].digest))
+      throw Error("invalid_mobile_edition");
+  }else if(files.spreads.some(s=>s.edition===2))throw Error("invalid_mobile_edition");
   if(edition.editorial){
     if(!edition.binding||edition.shoot||edition.editorial.shots.length!==5||
        digestOf(edition.mediaOrder)!==digestOf([0,1,2,3,4])||digestOf(files.spreads)!==digestOf(spreads))
@@ -64,11 +73,33 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
           await verified(asset);
           const index=published.length+i,visual=archive.get("Visuals/"+n(index)+".png");
           if(!visual||hash(visual)!==asset.digest||manifest.visuals[index].purpose!==(i===0?board.title:board.story)||
-             !spreads.some(page=>page.kind===(i===0?"story":"feature")&&page.image===asset.digest))
+             !spreads.some(page=>(page.kind===(i===0?"story":"feature")&&page.image===asset.digest&&(!adaptive||page.full))||
+               (adaptive&&i===1&&page.kind==="application"&&page.full&&page.companion===asset.digest)))
             throw Error("invalid_story_photo");
         }
       }
     }
+  }
+  if(adaptive){
+    if(!edition.editorial){
+      // An approved proof reused in the media plan earns one complete
+      // placement. Do not require it to be presented twice.
+      const applications=s.applications.map(a=>a.asset.digest);
+      const approved=new Set([...applications,...(data.media??[]).map(a=>a.digest)]);
+      const full=new Set<string>(),uses=new Set<string>();
+      for(const page of spreads){
+        const image="image" in page?page.image:undefined;
+        if((image&&!approved.has(image))||(page.full&&!image))throw Error("invalid_publication_images");
+        if(page.full&&image){
+          full.add(image);
+          if(page.kind==="application")uses.add(image);
+        }
+      }
+      if(approved.size!==full.size||applications.some(id=>!uses.has(id)))throw Error("invalid_publication_images");
+    }
+    const {bookDirection}=await import("./case-direction");
+    if(!manifest.caseDirection||digestOf(manifest.caseDirection)!==digestOf(bookDirection(p,data)))
+      throw Error("invalid_case_direction");
   }
   // A later worker without OCR cannot clear a previously recorded conflict.
   // A newly assembled file set starts with a fresh issue list.
@@ -125,7 +156,12 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
       if(!original)await verifyPhoto(archive.get(source)!,archive.get(visual)!,recognize);
       const rule={application:source,lead:shot.lead,original};
       reviewPhotos.set(visual,rule);
-      if(i===0)reviewPhotos.set("Pages/01.jpg",rule);
+      if(adaptive){
+        for(const [j,page] of spreads.entries()){
+          if(page.full&&"image" in page&&page.image===data.media[i].digest)
+            reviewPhotos.set("Pages/"+n(j)+".jpg",rule);
+        }
+      }else if(i===0)reviewPhotos.set("Pages/01.jpg",rule);
     }
     if(edition.editorial){
       // Story, type and colour sections can span many pages. Use the verified
@@ -133,17 +169,19 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
       // A publication can repeat crops on supporting pages. Only the cover,
       // first core photograph and three applications are full views.
       const views=spreads.flatMap((page,index)=>"image" in page&&page.image&&
-        (publication?["cover","core","application"].includes(page.kind):!selection||page.kind!=="application")?
+        (publication?(!adaptive||page.full)&&["cover","core","application"].includes(page.kind):!selection||page.kind!=="application")?
         [{path:"Pages/"+n(index)+".jpg",kind:page.kind,digest:page.image}]:[]);
       if(views.length!==published.length)throw Error("invalid_editorial_pages");
       for(const [i,index] of published.entries()){
         const shot=edition.editorial.shots[index];
         const position=edition.applicationOrder.indexOf(shot.application);
         const source=manifest.applications[position]?.inUse,visual="Visuals/"+n(i)+".png";
-        const page=views[i];
+        // An adaptive sequence can interleave the complete photographs
+        // in any order, without associating a page with a different proof.
+        const page=adaptive?views.find(v=>v.digest===data.media![index].digest):views[i];
         const kind=selection?(i===0?"cover":i===1?"core":"media"):(shot.role==="detail"?"core":shot.role);
         if(!source||!archive.has(source)||!sameBytes(visual,data.media[index].digest)||
-           (index>=2&&position!==index-2)||page.digest!==data.media[index].digest||
+           (index>=2&&position!==index-2)||!page||page.digest!==data.media[index].digest||
            page.kind!==kind)throw Error("invalid_editorial_source");
         const rule={application:source,lead:shot.lead,original:false,editorial:{slot:shot.role,shown:shot.shown}};
         reviewPhotos.set(visual,rule);
@@ -166,7 +204,10 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
     else if(value&&typeof value==="object")for(const v of Object.values(value))examine(path,v);
   };
   examine("Customer copy",manifest);
-  examine("Reading view",files.spreads.map(s=>Object.fromEntries(Object.entries(s).filter(([key])=>key!=="image"))));
+  // Image and page hashes can contain long sequences of digits. Scan the
+  // actual reading copy, never those byte-level identifiers.
+  examine("Reading view",files.spreads.map(s=>Object.fromEntries(
+    Object.entries(s).filter(([key])=>!["image","companion","page"].includes(key)))));
   for(const [path,bytes] of archive){
     // inspectKit has verified every Production/ name and byte against the
     // approved artwork. A hex ink followed by a size can resemble a phone number.
@@ -202,6 +243,22 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
   add("Brand kit.zip",kit,"kit","reference");
   const proof:Inspection={assets,version:deliveryVersion(p,data),paths:[...archive.keys()],issues:[...issues],
     facts,range,fonts:p.fonts.map(f=>f.role+" · "+f.family)};
+  if(adaptive){
+    // The reviewer sees the actual reading order. Locate each full
+    // application by its immutable source even when the sequence changes.
+    const ids=files.pages.map(({digest},i)=>digestOf({path:"Pages/"+n(i)+".jpg",hash:digest}));
+    if(!ids.every(id=>assets.some(a=>a.id===id&&a.kind==="image")))throw Error("invalid_case_pages");
+    const applications=edition.applicationOrder.map((original,i)=>{
+      const app=s.applications![original];
+      const shot=edition.editorial?.shots.findIndex(x=>x.role==="application"&&x.application===original);
+      const source=shot===undefined?app.asset.digest:data.media![shot]?.digest;
+      const index=spreads.findIndex(page=>page.kind==="application"&&page.full&&page.image===source);
+      if(!source||index<0)throw Error("invalid_case_application");
+      return {id:ids[index],title:app.title,social:manifest.caseDirection.social.includes(i)};
+    }).sort((a,b)=>ids.indexOf(a.id)-ids.indexOf(b.id));
+    proof.creative={pages:ids,applications,core:manifest.core,
+      colours:p.colours.map(c=>c.name+" "+c.hex.toUpperCase())};
+  }
   return {proof};
 }
 
