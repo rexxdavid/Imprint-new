@@ -22,6 +22,16 @@ const replies={6:'Adults aged 25 to 40 buying candles for their homes.',8:'Teste
   // No provider calls or cross-origin resources are needed by the written fixture.
   await context.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
   await page.goto(base+link.path,{waitUntil:'networkidle'});
+  assert.equal(await page.title(),'IMPRINT — Your Brand Studio');
+  for(const [rel,file] of [['icon','favicon.ico'],['icon','icon.svg'],['apple-touch-icon','apple-icon.png']]){
+    const href=await page.locator(`link[rel="${rel}"][href^="/${file}"]`).getAttribute('href');
+    const url=new URL(href,base);
+    assert.equal(url.origin,base);
+    const icon=await context.request.get(url.href,{maxRedirects:0});
+    assert.equal(icon.status(),200);
+    assert.deepEqual(await icon.body(),readFileSync('app/'+file));
+  }
+  report.checks.push('The client tab title and all three IMPRINT icon files match the release');
   // E398 presentation step does not create or consume an interview.
   await page.getByRole('button',{name:/^Start using IMPRINT/}).click();
   await page.getByPlaceholder('Your name',{exact:true}).fill('E377 Browser Synthetic');
