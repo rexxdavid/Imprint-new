@@ -8,6 +8,28 @@
 const {readFileSync}=require("node:fs");
 const {join,isAbsolute}=require("node:path");
 
+// On dark swatches, sparse OCR sometimes reads the C of a hex triplet
+// as a euro sign. Never guess a replacement. Isolate the same token and
+// require a confident second reading that agrees on every other glyph.
+async function recheckSwatch({text,blocks},recognize){
+  const matches=[...text.matchAll(/^#[a-f\d€]{6}$/gim)].filter(([s])=>s.split("€").length===2);
+  if(matches.length!==1)return text;
+  const [match]=matches,token=match[0];
+  const lines=blocks.flatMap(b=>b.paragraphs).flatMap(p=>p.lines).filter(l=>l.text.trim()===token);
+  if(lines.length!==1||lines[0].words.length!==1)return text;
+  const [word]=lines[0].words;
+  if(word.text!==token||!(word.confidence<60)||!word.bbox)return text;
+  const {x0,y0,x1,y1}=word.bbox,pad=Math.round((y1-y0)*.4);
+  if(pad<1||x0<pad||y0<pad||x1<=x0)return text;
+  try{
+    const result=await recognize({left:x0-pad,top:y0-pad,width:x1-x0+pad*2,height:y1-y0+pad*2});
+    const reading=result.text.trim();
+    if(result.confidence>=85&&reading===token.replace("€","C"))
+      return text.slice(0,match.index)+reading+text.slice(match.index+token.length);
+  }catch{/* Keep the possible price on a failed second reading. */}
+  return text;
+}
+
 // Sparse OCR can split a decorative wordmark into two uncertain amounts.
 // Re-read only an isolated ambiguous line. Retain the original evidence
 // unless the word itself reads clearly as letters in the second pass.
@@ -51,13 +73,15 @@ async function read(){
   try{
     await worker.setParameters({tessedit_pageseg_mode:PSM.SPARSE_TEXT});
     const {data}=await worker.recognize(image,{},{blocks:true});
-    process.stdout.write(await recheckCents(data,async rectangle=>{
+    const recognize=async rectangle=>{
       await worker.setParameters({tessedit_pageseg_mode:PSM.SINGLE_WORD});
       return (await worker.recognize(image,{rectangle})).data;
-    }));
+    };
+    const text=await recheckSwatch(data,recognize);
+    process.stdout.write(await recheckCents({...data,text},recognize));
   }finally{
     await worker.terminate();
   }
 }
 if(require.main===module)read().catch(()=>{process.exitCode=1;});
-module.exports={recheckCents};
+module.exports={recheckCents,recheckSwatch};

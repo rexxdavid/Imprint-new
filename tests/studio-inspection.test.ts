@@ -158,3 +158,27 @@ test("installed worker OCR reads a mismatched sign and sales text from real proo
     assert.match((await inspectProof(brand,mini,await picture("Net weight 80 g"))).reviewConflict??"",/amount/);
   });
 
+
+test("A suspected colour code needs a matching second reading and never clears a neighbouring price",async()=>{
+  const {recheckSwatch}=createRequire(import.meta.url)("../scripts/local-proof-ocr.cjs");
+  const token="#1C1€1C",text="Ink\n\n"+token+"\n\nDelivery €12";
+  const scan=(value=text,confidence=42)=>{
+    const word={text:token,confidence,bbox:{x0:669,y0:1074,x1:781,y1:1095}};
+    return {text:value,blocks:[{paragraphs:[{lines:[{text:token,words:[word]}]}]}]};
+  };
+  const agree=async(rect:unknown)=>{
+    assert.deepEqual(rect,{left:661,top:1066,width:128,height:37});
+    return {text:"#1C1C1C\n",confidence:89};
+  };
+  assert.equal(await recheckSwatch(scan(),agree),"Ink\n\n#1C1C1C\n\nDelivery €12");
+  for(const result of [{text:"#1C1C1C",confidence:84},{text:"#1C1C2C",confidence:99},
+    {text:"€12",confidence:100},{text:token,confidence:98}]){
+    assert.equal(await recheckSwatch(scan(),async()=>result),text);
+  }
+  assert.equal(await recheckSwatch(scan(),async()=>{throw Error("offline");}),text);
+  for(const sample of [scan(text,88),scan("€12"),scan("Price "+token),scan(token+"\n"+token)]){
+    let calls=0;
+    assert.equal(await recheckSwatch(sample,async()=>{calls++;return {text:"#1C1C1C",confidence:96};}),sample.text);
+    assert.equal(calls,0);
+  }
+});
