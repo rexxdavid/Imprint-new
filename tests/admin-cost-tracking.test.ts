@@ -59,6 +59,28 @@ test("Voice modalities have separate rates and image count is never charged on t
  assert.equal(estimateUsage({...event,units:{images:1}},rules).usd,null);
 });
 
+test("Dated OpenAI snapshots use the base model price unless an exact snapshot rate exists",()=>{
+  const base=[{provider:"openai",model:"gpt-4.1",unit:"inputTokens" as const,variant:"",per:1000000,usd:2},
+    {provider:"openai",model:"gpt-4.1",unit:"outputTokens" as const,variant:"",per:1000000,usd:8}];
+  const snapshot={provider:"openai",model:"gpt-4.1-2025-04-14",units:{inputTokens:1000,outputTokens:100},usageKnown:true,imageSize:""};
+  assert.equal(estimateUsage(snapshot,base).usd,.0028);
+  assert.equal(estimateUsage({...snapshot,model:"gpt-5.4-2026-01-15"},[...base,
+    {provider:"openai",model:"gpt-5.4",unit:"inputTokens" as const,variant:"",per:1000000,usd:2.5},
+    {provider:"openai",model:"gpt-5.4",unit:"outputTokens" as const,variant:"",per:1000000,usd:15}]).usd,.004);
+  assert.equal(estimateUsage(snapshot,[...base,
+    {provider:"openai",model:"gpt-4.1-2025-04-14",unit:"inputTokens" as const,variant:"",per:1000000,usd:4},
+    {provider:"openai",model:"gpt-4.1-2025-04-14",unit:"outputTokens" as const,variant:"",per:1000000,usd:16}]).usd,.0056);
+  assert.equal(estimateUsage({...snapshot,model:"gpt-unknown-2025-04-14"},base).usd,null);
+});
+
+test("A later successful local step does not hide a failed generation call",()=>{
+  const failed:UsageEvent={id:"gen",sessionId:"s",runId:"r",brandName:"Folio",engine:"logo",step:"research",provider:"openai",model:"gpt-4.1",status:"failed",startedAt:"2027-01-01T12:00:00.000Z",endedAt:"2027-01-01T12:00:01.000Z",durationMs:1000,attempt:1,units:{},usageKnown:false,imageSize:"",errorCode:"http_502"};
+  const later:UsageEvent={...failed,id:"local",step:"publication_checks",provider:"local",model:"publication",status:"succeeded",startedAt:"2027-01-01T12:01:00.000Z",endedAt:"2027-01-01T12:01:01.000Z",usageKnown:true,errorCode:null};
+  const groups=summarizeUsage([failed,later],[]);
+  assert.equal(groups.sessions[0].status,"failed");assert.equal(groups.runs[0].status,"failed");
+  assert.equal(groups.steps.find(row=>row.key==="logo · research")?.failures,1);
+});
+
 test("A successful retry updates run status while failed attempts remain counted",()=>{
  const base:UsageEvent={id:"old",sessionId:"s",runId:"r",brandName:"Folio",engine:"studio",step:"copy",provider:"openai",model:"gpt-4.1",status:"failed",startedAt:"2027-01-01T12:00:00.000Z",endedAt:"2027-01-01T12:00:01.000Z",durationMs:1000,attempt:1,units:{},usageKnown:false,imageSize:"",errorCode:"http_429"};
  const next:UsageEvent={...base,id:"new",attempt:2,status:"succeeded",startedAt:"2027-01-01T12:01:00.000Z",endedAt:"2027-01-01T12:01:01.000Z",errorCode:null};

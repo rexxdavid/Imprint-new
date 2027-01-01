@@ -12,7 +12,7 @@ test("Currency review preserves decimal values and blocks ambiguous public units
     assert.equal(publicPrice(raw),price);
     assert.ok(validPublicTerm("price",raw));
     const r=await createResearch().market({subcategory:"Bags",market:"Accra",job:"Carry books",price});
-    assert.ok(r.queries.some(q=>q.query.includes(price)));
+    assert.ok(r.queries.every(q=>!q.query.includes(price)));
   }
   for(const raw of ["$25","¥2500","€12.50.60","USD 7.2.example","AED 12345678","R$ 85,50 email me"])
     assert.ok(!validPublicTerm("price",raw),raw);

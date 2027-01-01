@@ -37,7 +37,7 @@ test("Only public research terms are sent. Market sources and analogue queries u
   const cross=result.queries.filter(x=>x.purpose==="analogue");
   assert.equal(cross.length,2);
   assert.notEqual(cross[0].query,cross[1].query);
-  assert.ok(cross.every(x=>x.query.includes("affordable quick comfort")&&x.query.includes("brand identity case study")&&!x.query.includes("snacks")));
+  assert.ok(cross.every(x=>x.query.includes("quick comfort")&&x.query.includes("brand identity case study")&&!x.query.includes("snacks")&&!x.query.includes("affordable")));
   assert.deepEqual(result.competitors,["Rivermill","Riverfold"]);
   assert.deepEqual(result.crowded,["riv…"]);
   assert.equal(result.references.length,3);
@@ -68,7 +68,7 @@ test("Category-only research uses the approved category without guessing place, 
   assert.equal(local.queries[1].purpose,"market");
   assert.equal(local.queries[1].query,"packaged snacks Port Harcourt products companies");
   const withJob=await createResearch({search:none}).market({...categoryOnly,job:"quick comfort",price:"affordable"});
-  assert.equal(withJob.queries[1].query,"packaged snacks affordable quick comfort products companies");
+  assert.equal(withJob.queries[1].query,"packaged snacks quick comfort products companies");
 });
 
 test("No market replaces the local check with a metered, uncached exact-name search. Language does not pick a country",async()=>{
@@ -117,7 +117,7 @@ test("Coffee comparison queries stay in brand-adjacent sectors instead of logist
   });
   const cross=result.queries.filter(x=>x.purpose==="analogue");
   assert.equal(cross.length,2);
-  assert.ok(cross.every(x=>x.query.includes("premium Make coffee between shifts")));
+  assert.ok(cross.every(x=>x.query.includes("Make coffee between shifts")&&!x.query.includes("premium")));
   assert.ok(cross.every(x=>!/\b(?:logistics|apparel)\b/i.test(x.query)));
   assert.ok(cross.some(x=>/\b(?:hospitality|retail|travel)\b/i.test(x.query)));
 });
@@ -377,7 +377,8 @@ test("RDAP follows a pinned IANA service only. Invalid 404, wrong domain, and re
   });
   assert.equal((await provider("mist.com",signal)).status,"taken");
   assert.equal((await provider("mist.ng",signal)).status,"not_found");
-  for(const domain of ["mist.com.ng","mist.co","myst.com","wrong.com","https://sample.example","one.ng/foo.com"])
+  assert.equal((await provider("mist.com.ng",signal)).status,"not_found");
+  for(const domain of ["mist.co","myst.com","wrong.com","https://sample.example","one.ng/foo.com"])
     assert.equal((await provider(domain,signal)).status,"unknown");
   assert.equal(requests.length,6);
   assert.ok(requests.every(r=>!r.includes("unverified")&&!r.includes("/foo")));

@@ -50,6 +50,17 @@ export function omittedNamingDetail(raw:string,key?:string) {
 export function publicTerm(key:string,raw:string) {
   return key==="price" ? publicPrice(raw) : cleanTerm(raw);
 }
+const priceCurrencies="NGN|USD|GBP|EUR|CAD|AUD|NZD|JPY|CNY|INR|GHS|KES|ZAR|XOF|XAF|AED|SAR|CHF|naira|dollars?|pounds?|euros?";
+const priceAmount=String.raw`\d[\d,]*(?:\.\d+)?(?:\s*[kmb])?`;
+// Pricing stays in the brief. Outbound Firecrawl queries keep product and
+// market terms only.
+export function withoutPublicPrices(query:string){
+  return query.normalize("NFKC")
+    .replace(new RegExp(String.raw`\b(?:${priceCurrencies})\s*${priceAmount}(?:\s*(?:to|-|–)\s*(?:(?:${priceCurrencies})\s*)?${priceAmount})?`,"giu")," ")
+    .replace(new RegExp(String.raw`${priceAmount}\s*(?:${priceCurrencies})\b`,"giu")," ")
+    .replace(/[₦$€£]\s*\d[\d,.]*/gu," ")
+    .replace(/\s+/gu," ").trim();
+}
 export function validPublicTerm(key:string,raw:string) {
   const s=publicTerm(key,raw);
   return s.length<=(key==="price"?60:90) && !restrictedUse(raw) &&
