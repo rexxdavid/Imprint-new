@@ -74,8 +74,10 @@ async function check(browser,width,height,reducedMotion){
     assert.equal(await signature(),first);
     async function finalist(project,index,key,missing=false){
       const view=previewView(project,"finalist");
+      const round=view.rounds[view.finalist.mode];
+      assert.ok(round.ideas[index],`Missing ${project} finalist ${index} in ${round.ideas.length} ideas`);
       view.finalist.index=index;
-      const round=view.rounds[view.finalist.mode], name=round.ideas[index].name;
+      const name=round.ideas[index].name;
       if(missing)round.plan.illustration={...round.plan.illustration,plan:null,fallback:true};
       await show({key,initial:view});
       await names.locator("h1 bdi").filter({hasText:name}).waitFor({state:"attached"});
@@ -85,9 +87,12 @@ async function check(browser,width,height,reducedMotion){
       if(!missing)return signature();
     }
     assert.equal(await finalist("coffee",6,"coffee"),first);
-    assert.equal(await finalist("coffee",17,"new-winner"),first);
+    // The current preview has two groups of five. Exercise the last idea too.
+    const last=result.rounds.open.ideas.length-1;
+    assert.ok(last>6,"The second winner must differ from the first");
+    assert.equal(await finalist("coffee",last,"new-winner"),first);
     assert.notEqual(await finalist("bakery",3,"another-project"),first);
-    await finalist("yoruba",11,"no-plan",true);
+    await finalist("yoruba",8,"no-plan",true);
     const fallback=previewView("coffee","review");
     fallback.rounds.open.plan.illustration=null;
     await show({key:"no-scene",initial:fallback});

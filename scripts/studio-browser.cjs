@@ -100,6 +100,9 @@ async function exercise(browser,width,height,reducedMotion){
       if(get&&(path==="/favicon.ico"||path==="/icon.svg"))return route.fulfill({status:204});
       if(get&&path==="/api/identity/logo/client")return route.fulfill({status:409,json:{error:"existing_identity"}});
       if(get&&path==="/api/identity/workspace")return route.fulfill({json:{...identity,brand:{...identity.brand,approved_name:name}}});
+      if(get&&path==="/api/studio/status"&&!url.search)return route.fulfill({json:{steps:[
+        {key:"access",label:"Studio access",status:"complete",owner:"IMPRINT",detail:"Payment is confirmed and Studio is ready."}
+      ]}});
       assert.equal(path,"/api/studio","Unexpected route");
       if(get&&url.searchParams.has("asset")){
         const key=url.searchParams.get("asset");
@@ -185,7 +188,10 @@ async function exercise(browser,width,height,reducedMotion){
     await page.getByTestId("saved-identity").getByRole("heading",{name:"Review "+name}).waitFor();
     await entry.waitFor();
     assert.deepEqual(posts,[]);
-    await entry.click();
+    // The approved identity opens Core automatically. Its entry button is
+    // behind the modal and is used to resume only after closing the journey.
+    await studio.waitFor();
+    assert.equal(await studio.getAttribute("aria-label"),"Core elements");
     if(reducedMotion==="no-preference")await page.getByTestId("transition-core-elements").waitFor();
     await wait(".coreStart");
     await fit("Core introduction");
@@ -227,10 +233,18 @@ async function exercise(browser,width,height,reducedMotion){
     await studio.locator("nav button").nth(1).click();
     await wait(".composition img");
     assert.equal(await studio.locator(".explain h1").innerText(),boards[1].title);
+    const second=await studio.locator(".composition img").getAttribute("src");
+    assert.notEqual(second,detail);
+    await click("Core element");
+    await wait(".element img");
+    assert.equal(await studio.locator(".element img").getAttribute("src"),second,"A direction without a close-up must show its own board");
+    await click("Close ×");
+    await studio.locator("nav button").first().click();
     await click("Core element");
     await wait(".element img");
     assert.equal(await studio.locator(".element img").getAttribute("src"),detail,"The Core close-up must survive tab changes");
     await click("Close ×");
+    await studio.locator("nav button").nth(1).click();
     assert.deepEqual(posts,expected.slice(0,1),"Previewing a board cannot select it");
     await click("Use this moodboard");
     await opening("brand-applications","bag",[143,109,126,98]);
