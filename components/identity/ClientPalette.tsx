@@ -9,7 +9,6 @@ import {wcagForPair} from "../../src/lib/identity-engine/colour-math";
 import {ApplicationPreview} from "./IdentityApplication";
 import {IdentitySpread,numberLabel} from "./IdentitySpread";
 import spread from "./identity-spread.module.css";
-import SectionTransition from "./SectionTransition";
 import {NextArrow} from "./LogoIntroduction";
 import s from "./client-palette.module.css";
 import ui from "./identity-specimen.module.css";
@@ -93,7 +92,6 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
   const [preview,setPreview]=useState<string>();
   const heading=useRef<HTMLHeadingElement>(null);
   const [swatch,setSwatch]=useState<string>();
-  const [replaying,setReplaying]=useState(false);
   useEffect(()=>{
     window.scrollTo(0,0);
     if(!type||!choice)return;
@@ -135,7 +133,6 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
   const applied=sample.id===saved?.id;
   const custom=saved?.custom&&options.some(p=>p.id===saved.custom?.base)?saved.custom:undefined;
   const base=options.find(p=>p.id===(sample.custom?.base??sample.id))??options[0];
-  if(replaying)return <SectionTransition to="colour" name={brief.name} display={type.display} weight={type.weight} colours={sample.roles.map(r=>r.hex)} onComplete={()=>setReplaying(false)}/>;
   const index=choices.findIndex(p=>p.id===(sample.custom?.base??sample.id));
   const [canvas,ink]=sample.roles;
   const contrast=wcagForPair(ink.hex,canvas.hex);
@@ -144,7 +141,6 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
     options:choices.map(p=>({title:p.title})),
     disabled:saving||!!failure,choose:i=>{setPreview(choices[i].id);setSwatch(undefined)}
   }} actions={<>
-    <button type="button" disabled={saving||!!failure} onClick={()=>setReplaying(true)}>Replay opening</button>
     {applied?<button type="button" data-testid="continue-logo-colour" disabled={saving||!!failure}
       onClick={onContinue}>Apply colours to your logo <NextArrow/></button>:
       <button type="button" data-testid="apply-palette" disabled={saving||!!failure||!!sample.conflict}

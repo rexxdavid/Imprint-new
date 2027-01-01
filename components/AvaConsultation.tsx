@@ -66,7 +66,29 @@ export function AvaWelcome({ intake, resume, busy, notice, onStart, sample, cont
   resume: boolean; busy: boolean; notice: string; onStart: () => void;
 }) {
   const level = useRef(0);
-  return <main className={styles.page} data-stage="welcome" data-testid="ava-welcome">
+  const page = useRef<HTMLElement>(null);
+  // A phone keyboard can shrink the visual viewport without changing dvh.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const fit = () => {
+      const root = page.current;
+      if (!root) return;
+      if (viewport.scale !== 1 || viewport.height >= window.innerHeight - 1) {
+        root.style.removeProperty("--welcome-height");
+        return;
+      }
+      root.style.setProperty("--welcome-height", viewport.height + "px");
+      const field = document.activeElement;
+      if (field instanceof HTMLInputElement && root.contains(field)) {
+        field.scrollIntoView({ block: "nearest" });
+      }
+    };
+    fit();
+    viewport.addEventListener("resize", fit);
+    return () => viewport.removeEventListener("resize", fit);
+  }, []);
+  return <main ref={page} className={styles.page} data-stage="welcome" data-testid="ava-welcome">
     <div className={`${styles.bar} ${styles.sessionBar}`}>
       <div className="imprint-brand-lockup"><ImprintMark decorative /><span className="wordmark">imprint.</span></div>
       <span className={styles.duration} data-testid="ava-time-hint">
@@ -76,7 +98,7 @@ export function AvaWelcome({ intake, resume, busy, notice, onStart, sample, cont
       </span>
     </div>
     <div className={styles.layout}>
-      <div className={styles.presence} data-state="idle">
+      <div className={styles.presence} data-state="idle" data-testid="ava-presence">
         <div className={styles.arrival+" "+styles.arriving} aria-hidden="true">
           <div className={styles.deskshadow}/>
           <div className={styles.folio}><div className={styles.lip}/><div className={styles.cover}><strong>i.</strong><i/></div></div>
@@ -86,13 +108,14 @@ export function AvaWelcome({ intake, resume, busy, notice, onStart, sample, cont
             <span key={i} style={{height:height+"%",animationDelay:(i*.08)+"s"}}/>)}</div>
         </div>
       </div>
-      <section className={styles.welcome} aria-labelledby="ava-title">
+      <form className={styles.welcome} aria-labelledby="ava-title" method="post"
+        onSubmit={event => { event.preventDefault(); if (!busy) onStart(); }}>
         <h1 id="ava-title">{resume ? "Welcome back." : "Hi, I’m Ava."}</h1>
         {!resume && <p className={styles.avaRole}>Your AI brand strategist</p>}
-        <p>{resume ? "Pick up where you left off with Ava. If you’ve finished, you can review your transcript and fill in any remaining details." :
-          "One sentence is enough to start. You can bring a name, a logo or just an idea. I’ll help you tell its story."}</p>
-        <form className={styles.contactForm} method="post" onSubmit={event => { event.preventDefault(); if (!busy) onStart(); }}>
-          {!resume && <>
+        <div className={styles.welcomeDetails} data-testid="ava-welcome-details">
+          <p>{resume ? "Pick up where you left off with Ava. If you’ve finished, you can review your transcript and fill in any remaining details." :
+            "One sentence is enough to start. You can bring a name, a logo or just an idea. I’ll help you tell its story."}</p>
+          {!resume && <div className={styles.contactForm}>
             <div className={styles.contactFields}>
               <label>Your name
                 <input data-testid="ava-name" type="text" autoComplete={sample ? "off" : "name"} maxLength={200}
@@ -107,20 +130,20 @@ export function AvaWelcome({ intake, resume, busy, notice, onStart, sample, cont
             </div>
             <small id="ava-contact-note">{sample ? "Optional preview fields. These details stay on this screen." :
               "Both are optional. IMPRINT saves them for your consultant. Ava won’t see them."}</small>
-          </>}
-          <button type="submit" data-testid="ava-start" disabled={busy}>
-            {busy ? "Opening…" : resume ? "Resume with Ava" : "Start with Ava"} <span aria-hidden="true">→</span>
-          </button>
-        </form>
-        {switchStart && <button className="client-resume-link" type="button" disabled={busy} onClick={switchStart}>
-          {resume ? "Start a new interview" : "Return to your saved interview"} →
-        </button>}
-        {resumePrevious && <button className="client-resume-link" type="button" disabled={busy} onClick={resumePrevious}>
+          </div>}
+          {switchStart && <button className="client-resume-link" type="button" disabled={busy} onClick={switchStart}>
+            {resume ? "Start a new interview" : "Return to your saved interview"} →
+          </button>}
+          {notice && <div className={styles.notice} role="status">{notice}</div>}
+        </div>
+        <button className={styles.welcomeStart} type="submit" data-testid="ava-start" disabled={busy}>
+          {busy ? "Opening…" : resume ? "Resume with Ava" : "Start with Ava"} <span aria-hidden="true">→</span>
+        </button>
+        {resumePrevious && <button className={`${styles.previous} client-resume-link`} type="button" disabled={busy} onClick={resumePrevious}>
           Resume your earlier interview →
         </button>}
         <p className={styles.boundary}>We can take up to 2 extra minutes if needed. Finish anytime. Return in this browser to review saved answers.</p>
-        {notice && <div className={styles.notice} role="status">{notice}</div>}
-      </section>
+      </form>
     </div>
   </main>;
 }

@@ -84,7 +84,9 @@ function fresh(mode='write') { return { id: 'e398-synthetic', phase:'status', mo
     await reduced.close();
 
     const skipped=await context();page=await skipped.newPage();await page.goto(base,{waitUntil:'domcontentloaded'});
-    await page.getByRole('button',{name:/Skip introduction/}).focus();await page.keyboard.press('Escape');
+    await page.locator('.imOrbit canvas[width]').waitFor();
+    assert.equal(await page.locator('#introRoot .introHead button, .imprint-intro-veil button').count(), 0);
+    await page.keyboard.press('Escape');
     await page.getByRole('button',{name:/^Start using IMPRINT/}).waitFor();
     assert.equal(await page.locator('.imprint-intro-veil').count(),0);
     check('Keyboard Escape skips the intro and moves focus to Start using IMPRINT');await skipped.close();

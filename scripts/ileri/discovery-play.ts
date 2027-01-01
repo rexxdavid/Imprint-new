@@ -312,8 +312,8 @@ export async function play(capture:(label:string)=>Promise<void>){
     await click(id("naming-consent"));
     if(!more)await shot("name-review");
     await click(id("naming-start"));
-    await wait(id("naming-pause-motion"));
     const research=await wait(id("naming-research"));
+    if(query(id("naming-pause-motion")))throw Error("Unexpected motion control");
     const update=await wait('[data-research-status]');
     const fingerprint=await wait(id("naming-fingerprint"));
     // Check both the illustrated and word-only rounds, including reduced motion.

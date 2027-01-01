@@ -238,16 +238,11 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const [focus,setFocus]=useState(0),[slide,setSlide]=useState(0);
   const [layout,setLayout]=useState(false);
   // Only a new board receipt opens the preview. Resuming ready artwork
-  // goes straight to the boards. Replaying never repeats a provider request.
+  // goes straight to the boards.
   const [preview,setPreview]=useState(false);
   const [beat,setBeat]=useState(0);
-  const [replaying,setReplaying]=useState(false);
-  const research=(s.stage==="research"||s.stage==="boards"&&preview&&replaying&&beat<3)&&!motion;
-  const advanceBeat=useCallback(()=>{
-    if(beat<2)setBeat(beat+1);
-    else if(replaying)setReplaying(false);
-    else setBeat(3);
-  },[beat,replaying]);
+  const research=(s.stage==="research"||s.stage==="boards"&&preview&&beat<3)&&!motion;
+  const advanceBeat=useCallback(()=>setBeat(i=>Math.min(i+1,3)),[]);
   useEffect(()=>{
     if(!research||beat>=3||window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)return;
     const id=window.setTimeout(advanceBeat,4100);
@@ -324,8 +319,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         const opening=next.boards.length===3&&!next.selected;
         setPreview(opening);
         // A quick response should not cut the three research beats short.
-        // The user can skip to the opening as soon as it is ready.
-        setReplaying(opening&&s.stage==="research"&&!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+        if(s.stage!=="research"||window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)setBeat(3);
       }
     }else if(next.stage==="research")setBeat(0);
     else if(next.stage==="ready")setMotion("core-elements");
@@ -368,7 +362,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   },[dialog]);
   useLayoutEffect(()=>{
     if(!motion&&canvas.current){canvas.current.scrollTop=0;canvas.current.focus({preventScroll:true});}
-  },[page,slide,tab,focus,motion,s.stage,countdown,preview,replaying]);
+  },[page,slide,tab,focus,motion,s.stage,countdown,preview,research]);
   // The animation can finish without authorising a paid job.
   useEffect(()=>{
     // Let the opening finish before polling. A quick export must still show
@@ -529,7 +523,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     ];
     content=<StudioResearch entrance="core" brandName={s.name} direction={num(beat)+" of 03"}
       title={beats[beat][0]} status={beats[beat][1]}/>;
-    foot=<>{replaying?prev("Skip",()=>setReplaying(false)):prev("Identity",back)}{next("Next",advanceBeat)}</>;
+    foot=<>{s.stage==="research"&&prev("Identity",back)}{next("Next",advanceBeat)}</>;
   }else if(wait||files&&page==="case"&&(
     !images[files.pages[slide]]||compact&&spread&&!isComposedEdition(spread)&&(
       !!readingImage&&!images[readingImage]||
@@ -590,8 +584,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         <h1>{board.opening||board.copy.split(/(?<=[.!?])\s/)[0]||board.title}</h1>
         <p className="coreIdea">{s.core}</p></div>
     </section>;
-    foot=<><button className="under" onClick={()=>{setBeat(0);setReplaying(true);}}>Replay</button>
-      {next("See three moodboards",()=>setPreview(false),!images[detailImage])}</>;
+    foot=next("See three moodboards",()=>setPreview(false),!images[detailImage]);
   }
   else if(page==="board"&&board){
     nav=<Tabs numbered labels={s.boards.map(b=>b.title)} index={tab} choose={setTab}/>;

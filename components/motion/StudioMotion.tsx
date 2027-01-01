@@ -144,7 +144,7 @@ function OpeningFrame({ stage, brandName, logoUrl, colours, onComplete }: Studio
   const finish = useMotionEnd(STAGE_MS, onComplete);
   useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
   return <section className={s.paired} data-testid={"transition-" + stage} data-identity="true"
-    onKeyDown={event => { if (event.key === "Escape") finish(); }}>
+    onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); finish(); } }}>
     <svg viewBox="0 0 480 260" className={s.art} aria-hidden="true" focusable="false">
       {stage === "review" && <ReviewArt paper={motionPaper(colours)} />}
       {stage === "core-elements" && <CoreArt paper={motionPaper(colours)} />}
@@ -154,11 +154,6 @@ function OpeningFrame({ stage, brandName, logoUrl, colours, onComplete }: Studio
     <div className={s.copy}>
       <p role="status" aria-atomic="true"><bdi>{brandName}</bdi></p>
       <h1 ref={heading} tabIndex={-1}>{titles[stage]}</h1>
-      <button type="button" onClick={finish}>Skip
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-          <path d="M2 10h15m-6-6 6 6-6 6" />
-        </svg>
-      </button>
     </div>
   </section>;
 }

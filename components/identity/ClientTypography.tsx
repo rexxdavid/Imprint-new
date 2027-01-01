@@ -8,7 +8,6 @@ import {researchTypography,type TypeResearch} from "./type-research";
 import {ApplicationPreview} from "./IdentityApplication";
 import {IdentitySpread,numberLabel} from "./IdentitySpread";
 import spread from "./identity-spread.module.css";
-import LogoTypeTransition from "./LogoTypeTransition";
 import {NextArrow} from "./LogoIntroduction";
 import "./specimen-fonts";
 import s from "./client-typography.module.css";
@@ -32,7 +31,6 @@ export default function ClientTypography({record,choice,change,saving,failure,on
   const [editing,setEditing]=useState(false);
   const [preview,setPreview]=useState<TypeResearch["options"][number]>();
   const [comparing,setComparing]=useState(!!returnToReview);
-  const [replaying,setReplaying]=useState(false);
   const heading=useRef<HTMLHeadingElement>(null);
   const text=useRef<HTMLInputElement>(null);
   useEffect(()=>{
@@ -46,7 +44,7 @@ export default function ClientTypography({record,choice,change,saving,failure,on
     });
     return ()=>{controller.abort();cancelAnimationFrame(frame);};
   },[record.id,choice.index,choice.version,retry]);
-  useEffect(()=>{if(result)heading.current?.focus({preventScroll:true});},[result,comparing,replaying,saving]);
+  useEffect(()=>{if(result)heading.current?.focus({preventScroll:true});},[result,comparing,saving]);
   useEffect(()=>{if(editing)text.current?.select();},[editing]);
 
   const saved=sameChoice(record.typography?.logo,choice)?record.typography:undefined;
@@ -57,7 +55,6 @@ export default function ClientTypography({record,choice,change,saving,failure,on
   if(!result&&!error)return <ImprintResearchStage context="typography" caption="Identity System / Typography"
     title={"Finding type for "+brief.name}
     detail="Matching your logo and brief to headline shapes, small text and the letters in your name."/>;
-  if(replaying)return <LogoTypeTransition name={brief.name} onComplete={()=>setReplaying(false)}/>;
   const retryButton=<button type="button" className={s.retry} disabled={saving||!!failure}
     onClick={()=>{setPreview(undefined);setResult(null);setError(false);tryAgain(n=>n+1);}}>Check fonts again</button>;
   if(!result||!sample)return <section className={ui.stage}>
@@ -89,8 +86,7 @@ export default function ClientTypography({record,choice,change,saving,failure,on
     choose:i=>setPreview(options[i])
   }} actions={receipt?<><button type="button" onClick={()=>setComparing(true)}>See all {options.length===3?"three":"options"}</button>
     <button type="button" data-testid="continue-colour" onClick={onContinue}>Continue to Colour <NextArrow/></button></>:<>
-    {returnToReview&&sample!==active?<button type="button" data-testid="type-return-review" onClick={returnToReview}>Back to review</button>:
-      <button type="button" onClick={()=>setReplaying(true)}>Replay opening</button>}
+    {returnToReview&&sample!==active&&<button type="button" data-testid="type-return-review" onClick={returnToReview}>Back to review</button>}
     <button type="button" data-testid="apply-type" disabled={saving||!!failure||blocked&&sample!==active}
       onClick={()=>{if(returnToReview&&sample===active)return returnToReview();setComparing(false);save(sample)}}>{returnToReview&&sample===active?"Keep my type":"Choose type "+numberLabel(index)} <NextArrow/></button></>}>
     <div className={spread.left}>

@@ -1124,7 +1124,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       'Morrow', 'Tidewheel', 'Harbour Oats', 'microphone resume ' + randomUUID(),
       'microphone ' + randomUUID(), 'microphone resume once ' + randomUUID(), 'microphone stream ' + randomUUID(), 'Ferry Corner');
     await page.goto(handsURL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: /Skip introduction/ }).click();
+    await page.locator('.imOrbit canvas[width]').waitFor();
+    assert.equal(await page.locator('#introRoot .introHead button, .imprint-intro-veil button').count(), 0);
+    await page.keyboard.press('Escape');
     await page.getByTestId('intro-start').click();
     await freshIntake();
     check('Skipping the opening leaves one visible Start action and no microphone request',

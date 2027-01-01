@@ -138,7 +138,7 @@ function Journey(props:Props){
   };
   if(step==="colour")return <>{header}<ClientPalette record={record} saving={saving} failure={failure}
     line={line} onReady={setReady} onSelect={choosePalette} onContinue={()=>go("to-logo-colour")}/></>;
-  if(onLogoColour&&palette)return <>{header}<ClientLogoColour key={palette.at} onCustom={protectedColour?undefined:choosePalette} replay={()=>go("to-logo-colour")} record={record} choice={choice}
+  if(onLogoColour&&palette)return <>{header}<ClientLogoColour key={palette.at} onCustom={protectedColour?undefined:choosePalette} record={record} choice={choice}
     saving={saving} failure={failure} onReady={setReady} onSelect={option=>{
       if(saving||failure)return;
       void change({logoColour:{...option,logo:choice,mark:record.core?.mark,markAt:record.core?.at,
