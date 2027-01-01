@@ -1,0 +1,104 @@
+import {before} from "node:test";
+import {mockProviderSettings} from "./provider-fixture";
+before(async()=>{process.env.OPENAI_API_KEY="fixture-openai";process.env.FIRECRAWL_API_KEY="fixture-firecrawl";await mockProviderSettings("openai",false);});
+import test from "node:test";
+import assert from "node:assert/strict";
+import {advance,chosen,createDirections,directions,expired,researchMarket,strategyReady,submitted,topic,viewStudy,type Study} from "../src/lib/strategy";
+
+const base:Study={interview:12,epoch:2,revision:0,status:"ready",scope:"Toy libraries Lagos"};
+const consent={interview:12,revision:0,action:"research",scope:base.scope,consent:true};
+const rows=[1,2,3].map(n=>({title:"Approach "+n,idea:"Priority "+n,example:"When the rain starts "+n,difference:"Different tradeoff "+n}));
+const message=(text:string)=>({type:"message",role:"assistant",content:[{type:"output_text",text}]});
+const result=(v:unknown)=>({status:"completed",output:[message(JSON.stringify({directions:v}))]});
+
+test("Only explicit current approval starts a study and retries cannot spend twice",()=>{
+  assert.throws(()=>submitted({...consent,consent:false},base));
+  assert.throws(()=>submitted({...consent,interview:13},base));
+  assert.throws(()=>submitted({...consent,scope:"user@example.com"},base));
+  assert.equal(topic("coffee   Lagos"),"coffee Lagos");
+  const run=submitted(consent,base);
+  assert.throws(()=>submitted({...consent,revision:1},run));
+  assert.throws(()=>submitted({...consent,revision:1},{...run,status:"failed"}));
+  assert.ok(expired(run,run.expires!+1));
+  assert.equal(advance(run,1,{action:"skip"},run.expires!+1).status,"skipped");
+  assert.equal(advance(base,0,{action:"skip"}).run,undefined);
+});
+test("Only saved choices count, and a new interview revision or consent invalidates them",()=>{
+  const review:Study={...base,revision:3,status:"review",directions:directions(result(rows))};
+  assert.equal(chosen(review),undefined);
+  assert.throws(()=>advance(review,3,{action:"choose",index:3}));
+  assert.throws(()=>advance(review,2,{action:"choose",index:1}));
+  const pick=submitted({...consent,revision:3,action:"choose",index:1,directions:[]},review);
+  assert.equal(chosen(pick),"Approach 2 · Priority 2 · Different tradeoff 2");
+  assert.equal(strategyReady(pick,{interview:13,epoch:2}),false);
+  assert.equal(strategyReady(pick,{interview:12,epoch:3}),false);
+  assert.equal(JSON.stringify(viewStudy(pick,["private note"])).includes("private note"),false);
+});
+test("Duplicate, incomplete and unsafe directions are rejected",()=>{
+  assert.throws(()=>directions(result(rows.slice(1))));
+  assert.throws(()=>directions(result([rows[0],rows[0],rows[2]])));
+  assert.throws(()=>directions(result([{...rows[0],example:"www.example.com"},...rows.slice(1)])));
+});
+test("Research sees only the public topic, private synthesis has no web tool, and independent citations are required",async()=>{
+  const cfg={apiKey:"test-only", model:"test"};
+  let count=0,queries=0;
+  const send:typeof fetch=async(url,init)=>{
+    const body=JSON.parse(String(init?.body));count++;
+    if(String(url)==="https://api.firecrawl.dev/v2/search"){
+      assert.equal(body.query,base.scope);queries++;
+      return Response.json({success:true,data:{web:["www.example.com",queries===1?"example.com":"other.org"].map(host=>({url:"https://"+host,title:host,description:"A public category observation."}))}});
+    }
+    assert.equal(String(url),"https://api.openai.com/v1/responses");
+    assert.equal(body.tools,undefined);assert.equal(body.model,"gpt-5.4");
+    const input=JSON.parse(body.input);
+    if(input.sources)return Response.json({status:"completed",output:[message(JSON.stringify({findings:input.sources.map((source:{id:number})=>({source:source.id,observed:"An observed shelf detail.",interpretation:"A possible design inference.",decision:"Test the contrast.",avoid:"Do not copy lettering."}))}))]});
+    assert.deepEqual(input.reviewedNotes,["private note"]);
+    return Response.json(result(rows));
+  };
+  await assert.rejects(()=>researchMarket(cfg,base.scope,send));
+  const findings=await researchMarket(cfg,base.scope,send);
+  assert.deepEqual(await createDirections(cfg,{...base,status:"creating",findings},["private note"],send),rows);
+  assert.equal(count,4);
+});
+
+import {answerDirections,blocked} from "../src/lib/strategy";
+import {refinedBrief} from "../src/lib/ava-refinement";
+import {namingInputs} from "../src/lib/naming-state";
+import {fromReport} from "../src/lib/naming-engine/brief";
+import {fixture,founders} from "./naming-fixtures";
+
+test("Interview-only choices use approved notes without authorizing market search or accepting browser copy", t=>{
+  const network=t.mock.method(globalThis,"fetch",()=>{throw Error("Unexpected network call");});
+  for(const founder of founders){
+    const {memory,choices}=fixture(founder);
+    const proposals=refinedBrief(memory)!.directions;
+    const {refs}=namingInputs(memory);
+    const answers=answerDirections(proposals,refs);
+    assert.equal(answers?.length,3);
+    assert.equal(answerDirections(proposals.slice(1),refs),undefined);
+    assert.equal(answerDirections(proposals,[]),undefined);
+    assert.equal(answerDirections(proposals.map(p=>({...p,title:"Duplicate"})),refs),undefined);
+    assert.equal(answerDirections(proposals.map(p=>({...p,idea:"Contact me@example.com"})),refs),undefined);
+    const input={action:"answers",revision:0,interview:12,directions:rows};
+    assert.throws(()=>submitted(input,base));
+    const study=submitted(input,base,answers);
+    assert.equal(study.status,"review");
+    assert.equal(study.run,undefined);
+    assert.equal(study.scope,"");
+    assert.equal(study.consentAt,undefined);
+    assert.deepEqual(study.directions,answers);
+    assert.ok(blocked(study));
+    assert.throws(()=>submitted({...consent,revision:1},study));
+    assert.throws(()=>submitted({...input,revision:1},study,answers));
+    for(let i=0;i<3;i++){
+      const selected=submitted({...input,revision:1,action:"choose",index:i},study);
+      const direction=chosen(selected)!;
+      assert.equal(blocked(selected),false);
+      assert.ok(direction.startsWith(proposals[i].title+" · "+proposals[i].idea));
+      const brief=fromReport({memory},{...choices,direction},base.interview);
+      assert.equal(brief.direction,direction);
+      assert.equal(JSON.stringify(brief.publicScope).includes(direction),false);
+    }
+  }
+  assert.equal(network.mock.callCount(),0);
+});

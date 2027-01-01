@@ -1,3 +1,6 @@
+import {privateAvaText} from "./ava-privacy";
+import {currentExcerpt,launchExcerpt,uncertainValue,vagueAnswer} from "./ava-current";
+import {restrictedUse} from "./ava-publication";
 import type { AvaMemory, AvaTurn } from "./ava-supervisor";
 import { exampleClaim, exampleEcho, namingDetailsOpen } from "./ava-examples";
 import { FIELD_LABELS } from "./questions";
@@ -19,27 +22,67 @@ const correction = /\b(?:actually not|i meant|correction|instead of|no longer|ch
 const label=(key:string)=>FIELD_LABELS[key] || key;
 const slug=(s:string)=>s.replace(/(?:[.?!,]|\s)+$/g,"").trim();
 const quote=(s:Source)=>"“"+slug(s.quote)+"”";
-const specific=(s:string)=>/[\p{L}\p{N}]/u.test(s) && s.length>=3 && !noAnswer.test(normal(s)) && !hold.test(normal(s));
+const character=(field:string)=>["personality","feeling","values"].includes(field);
+const specific=(field:string,s:string)=>{
+  const words=normal(s);
+  if (!/[\p{L}\p{N}]/u.test(s) || hold.test(words) ||
+     (noAnswer.test(words) && !(field==="launch" && words==="nice")))return false;
+  if (field==="launch" || character(field)) {
+    if (privateAvaText(s) || uncertainValue(s) || /\bconfidential\b/i.test(s) ||
+        /^(?:skip|not answered|not applicable|unanswered|unspecified|pass|none|tba|pending|later|test|n a|no comment|dont know|i dont know|not decided|not now|no answer|not saying|rather not say|any|dunno|never mind)$/.test(words))return false;
+    return /\p{L}/u.test(s);
+  }
+  return s.length>=3;
+};
 const scoreReason = ["No usable detail yet","", "A starting point to check", "A stated plan we can design for", "A decision backed by the interview"];
+const priceChoice=/^(?:budget|affordable|mid range|midrange|premium|luxury|high end|low cost|expensive)$/;
+const channelChoice=/^(?:instagram|whatsapp|website|market stall|retail|online|offline|shop|store|app|phone|delivery|facebook|tiktok|telegram)$/;
+
+// Treat the two parts of a buying question independently. A legacy assessment
+// may have copied the entire answer into both rows. Keep a narrower excerpt
+// when present but never use one ambiguous sentence to fill both decisions.
+export function usableBuyingDetail(field:string,value:string,m:AvaMemory,turn?:number) {
+  if(field!=="price"&&field!=="channels")return true;
+  const words=normal(value);
+  if(uncertainValue(value)||privateAvaText(value)||restrictedUse(value)||
+     /\b(?:no|not|never|dont|doesnt|cannot|wont|unanswered|unspecified)\b/.test(words)||
+     /^(?:none(?: yet| so far)?|nothing yet|not yet|n a|skip|still deciding|tba)$/.test(words))return false;
+  if(turn===undefined)return true;
+  const other=m.coverage.find(r=>r.field===(field==="price"?"channels":"price"));
+  return !other?.evidence.some(e=>{
+    if(e.turn!==turn)return false;
+    const counterpart=normal(e.quote);
+    if(!counterpart)return false;
+    if(words===counterpart)return !(field==="price"?priceChoice:channelChoice).test(words);
+    return (" "+words+" ").includes(" "+counterpart+" ");
+  });
+}
+
 const relevantNote=(field:string,s:string)=>{
   const words=normal(s);
-  if (!specific(s) || correction.test(words) || words.split(" ").length<2 || /[?]/.test(s) ||
+  if (field==="launch")return !!launchExcerpt(s);
+  if (field==="price" && (priceChoice.test(words) || /^(?:[₦£€$₹¥₩₺₱₫฿]|(?:NZ|US|CA|AU|HK|MX|R|C|A|S)\$|[A-Z]{3})\s*\d[\d,.]*$/i.test(s)))return true;
+  if (field==="channels" && channelChoice.test(words))return true;
+  if (!specific(field,s) || correction.test(words) || /[?]/.test(s) ||
       /^(?:not |i (?:think|want) (?:it|that)$|we will see|up to you|you decide|i need help|no plans?|i have no|test |something (?:good|nice|great)|anything (?:good|nice|great))/.test(words)) return false;
+  // Short answers belong to the question they were supplied for.
+  if (character(field) && /^\p{L}[\p{L}\p{M}’'-]*[.!]?$/u.test(s) &&
+      !/^(?:i|we|the|it|something|whatever|anything|not|random|stuff|things|help|nah|yep|hmm|dunno)$/.test(words)) return true;
+  if (words.split(" ").length<2) return false;
   // A field label cannot convert arbitrary text in a form into a business fact.
   if (field==="need") return /\b(?:sub ?standard|bad|poor|expensive|cost|unreliable|slow|late|hard|difficult|trouble|struggle|waiting|wait|quality|lack|pain|problem|tired|inconsistent|need|takes|time|confus\w+|unsafe|limited|cant|cannot|too|delays?|waste|stress\w*|frustrat\w+|access|unavailable|unhappy)\b/i.test(words);
-  if (field==="price") return /[0-9₦£€$]|\b(?:affordable|cheap|price|premium|luxury|budget|expensive)\b/i.test(s);
+  if (field==="price") return /[0-9₦£€$]|\b(?:affordable|cheap|price|premium|luxury|budget|expensive|mid[ -]?range)\b/i.test(s);
   if (field==="channels") return /\b(?:online|market|shop|whatsapp|instagram|social|website|store|order|offline|retail|delivery|phone|app|message)\b/i.test(words);
   if (field==="audience") return /\b(?:people|buyers|customers|teams|workers|who|women|men|parents|families|students|owners|businesses|adults|children|professionals|\w+ers|companies)\b/i.test(words);
   if (field==="offer" || field==="brand") return /\b(?:make|sell|run|book|offer|service|product|provide|build|teach|brand|deliver|design|create|repair|supply|produce|workshop|course|shop|business|company|studio|bakery|class)\w*\b/i.test(words);
   if (field==="difference") return /\b(?:better|only|easier|faster|cheaper|different|unique|because|unlike|without|every|always|within|handmade|personal|fresh|local|custom|quality)\b/i.test(words);
-  if (field==="launch") return /\b(?:in|start|first|from|city|area|country|local|launch|online|region|town|state)\b/i.test(words);
   if (["personality","feeling","values"].includes(field)) return /\b(?:feel|sound|voice|kind|honest\w*|happ\w*|relax\w*|excite\w*|calm\w*|friend\w*|warm\w*|quality|respect\w*|welcome\w*|cares?|cared|trust\w*|safe|love\w*|proud|smile\w*|understood|heard|value\w*|fun\w*|playful|satisf\w*|confiden\w*|happy|think|want|never|always|promise)\b/i.test(words);
   return true;
 };
 
 export function refinedBrief(m:AvaMemory) {
   if (!m.done || !m.turns.length) return null;
-  const hidden=new Set<number>();
+  const hidden=new Set(m.turns.filter(t=>restrictedUse(t.answer)).map(t=>t.id));
   for(const check of m.voiceChecks??[]) {
     hidden.add(check.turn);
     if(check.replyTurn && check.status!=="clarified") hidden.add(check.replyTurn);
@@ -49,12 +92,20 @@ export function refinedBrief(m:AvaMemory) {
   const held=new Set<string>();
   const conflicts=new Set<string>();
   const names=namingDetailsOpen(m.coverage,m.startingFromScratch);
-  const avoid=(t:Pick<AvaTurn,"question"|"answer">,detail:string)=> !specific(detail) ||
+  const avoid=(field:string,t:Pick<AvaTurn,"question"|"answer">,detail:string)=> !specific(field,detail) ||
     exampleEcho(t.question,detail,t.answer) || exampleClaim(t.question,detail) ||
     /(?:https?:\/\/|[\w.+-]+@[\w.-]+|\d{8,})/i.test(detail);
   for(const row of m.coverage) {
     const {field,status}=row;
     if(!Object.hasOwn(FIELD_LABELS,field)) continue;
+    // A new, explicitly reviewed answer supersedes the old field, including
+    // when the replacement withdraws a fact or still needs clarification.
+    if(status!=="declined" && status!=="not_applicable" &&
+       m.topUp?.some(note=>note.field===field && note.reviewed))continue;
+    // A clear replacement for an optional launch question supersedes
+    // earlier tentative evidence, without reviving declined information.
+    if(field==="launch" && ["contradiction","partial","assumption"].includes(status) &&
+      m.topUp?.some(note=>note.field===field && !!launchExcerpt(note.answer) && !avoid(field,note,note.answer)))continue;
     if(status==="contradiction") conflicts.add(field);
     if(["declined","not_applicable","contradiction","research"].includes(status) || (row.area>15&&!names)) {
       held.add(field);continue;
@@ -65,22 +116,48 @@ export function refinedBrief(m:AvaMemory) {
     for(const e of row.evidence) {
       const t=turns.get(e.turn);
       if(!t || t.reviewRequired || hidden.has(e.turn) || !t.answer.includes(e.quote) ||
-        avoid(t,e.quote) || (status==="corrected" && e.turn!==Math.max(...row.evidence.map(x=>x.turn)))) continue;
-      if(!inputs.some(x=>x.field===field&&x.turn===e.turn&&x.quote===e.quote))
-        inputs.push({field,kind,turn:e.turn,quote:e.quote});
+        avoid(field,t,e.quote) || (status==="corrected" && e.turn!==Math.max(...row.evidence.map(x=>x.turn)))) continue;
+      const value=field==="launch"?launchExcerpt(t.answer,e.quote,t):currentExcerpt(field,e.quote,status==="corrected");
+      if (!value || !e.quote.includes(value) || !specific(field,value)) continue;
+      if ((field==="launch" || character(field)) && (privateAvaText(t.answer)||/\b(?:private|confidential)\b/i.test(t.answer)))continue;
+
+      if ((field==="price"||field==="channels") && (privateAvaText(t.answer) || !usableBuyingDetail(field,value,m,e.turn)))continue;
+      const weak=vagueAnswer(field,value);
+      // Unconfirmed buyers, prices and channels stay private until supplied
+      // in the owner-approved naming form. Never turn it into a direction.
+      if ((field==="audience"||field==="price"||field==="channels") && (weak || kind==="Clue")) continue;
+      if(!inputs.some(x=>x.field===field&&x.turn===e.turn&&x.quote===value))
+        inputs.push({field,kind:weak?"Clue":kind,turn:e.turn,quote:value});
     }
   }
   const words=(s:string)=>normal(s).split(" ").filter(w=>w.length>=4 && !/^(?:this|that|from|have|want|their|also|they|with|what|like|will|your|people|customer|customers|brand|business|good|best|would|make|great|better|product|products|something)$/.test(w));
-  const repeats=(s:string)=>inputs.some(x=>normal(s)===normal(x.quote));
+  // Multiple questions can have the same short answer. An explicit
+  // selection can confirm a partial clue or repeat a place from the story.
+  // Keep rejecting duplicate notes and copied open-ended responses.
+  const repeats=(field:string,s:string)=>{
+    const words=normal(s);
+    const short=field==="launch" && !!launchExcerpt(s) ||
+      field==="price" && priceChoice.test(words) ||
+      field==="channels" && (channelChoice.test(words)||words==="online only") ||
+      character(field) && !words.includes(" ");
+    return inputs.some(x=>words===normal(x.quote) && (!short || (x.field===field && x.kind!=="Clue")));
+  };
   const sharesTopic=(s:string)=>words(s).some(w=>inputs.some(x=>words(x.quote).includes(w)));
   for(const [i,item] of (m.topUp??[]).entries()) {
     const {field,answer}=item;
     if(!m.coverage.some(r=>r.field===field) || held.has(field) || !Object.hasOwn(FIELD_LABELS,field) ||
-       avoid(item,answer) || repeats(answer)) continue;
-    if(correction.test(normal(answer))) {conflicts.add(field);held.add(field);continue;}
-    if(!relevantNote(field,answer) && !(["offer","brand"].includes(field) && sharesTopic(answer) &&
+       restrictedUse(answer) || avoid(field,item,answer) || repeats(field,answer)) continue;
+    if(!item.reviewed && field!=="launch" && correction.test(normal(answer))) {conflicts.add(field);held.add(field);continue;}
+    const excerpt=field==="launch"?launchExcerpt(answer):item.reviewed?currentExcerpt(field,answer,true):answer;
+    if(!excerpt || vagueAnswer(field,excerpt) || !specific(field,excerpt) || uncertainValue(excerpt))continue;
+    const detailed=item.reviewed && ["offer","difference"].includes(field) &&
+      normal(excerpt).split(" ").length>=2 && !/[?]/.test(excerpt) &&
+      !/^(?:not |none|no |anything|nothing|something|whatever|i have no |no idea|i need help|no plans?)/i.test(excerpt);
+    if(!detailed && !relevantNote(field,excerpt) && !(["offer","brand"].includes(field) && sharesTopic(answer) &&
        !answer.includes("?") && !/^(?:no|not|maybe|unsure|nothing)\b/.test(normal(answer)))) continue;
-    inputs.push({field,kind:"Note",quote:answer,note:i+1});
+    if (vagueAnswer(field,answer) || !usableBuyingDetail(field,answer,m)) continue;
+    const confirmed=item.reviewed && ["offer","difference","audience"].includes(field);
+    inputs.push({field,kind:confirmed?"Direct":"Note",quote:excerpt,note:i+1});
   }
   const usable=inputs.filter(x=>!held.has(x.field));
   const sources=(...keys:string[])=>usable.filter(x=>keys.includes(x.field)).sort((a,b)=>units[b.kind]-units[a.kind]);
@@ -152,7 +229,13 @@ export function refinedBrief(m:AvaMemory) {
   ].map(([title,...fields])=>({title,sources:sources(...fields)})).filter(x=>x.sources.length);
   const recommendation=directions.find(d=>d.sources.some(s=>s.field==="audience") &&
     d.sources.some(s=>["difference","need"].includes(s.field))) ?? directions[0];
-  return {score,rows,directions,sections,unresolved,recommendation,conflicts:[...conflicts].map(label),
+  const supported=rows.filter(row=>row.value===1);
+  // Concise wording can be precise. Invite a check on terse descriptions
+  // without discounting a clear amount, place, channel or customer group.
+  const check=rows.filter(row=>row.value<1 || row.sources.some(x=>
+    ["need","difference","offer"].includes(x.field)&&normal(x.quote).split(" ").length<=3));
+  const confidence={direct:supported.length,total:rows.length,review:check.map(row=>row.title)};
+  return {score,confidence,rows,directions,sections,unresolved,recommendation,conflicts:[...conflicts].map(label),
     notesUsed:usable.filter(x=>x.note).length,notesTotal:m.topUp?.length??0,
     needsName:!!m.startingFromScratch&&names};
 }

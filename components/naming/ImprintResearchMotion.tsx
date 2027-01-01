@@ -75,55 +75,90 @@ export function ResearchTransfer({research,run,paused,step}:{
       idle();return;
     }
     root.dataset.motion="revealing";
-    const destination=position(target,-10,1.03);
-    const inside=position(target,8,.53);
-    const flight=print.animate([
-      {transform:from.pose,opacity:1,offset:0,easing:"cubic-bezier(.5,0,.18,1)"},
-      {transform:destination,opacity:1,offset:.43,easing:"cubic-bezier(.4,0,.15,1)"},
-      {transform:inside,opacity:0,offset:.73},
-      {transform:inside,opacity:0,offset:1}
-    ],{duration:1680,fill:"forwards"});
-    const settle=()=>{idle();flight.cancel()};
-    flight.onfinish=settle;
-    window.addEventListener("resize",settle,{once:true});
-    reduce.addEventListener("change",settle,{once:true});
-    return ()=>{
-      window.removeEventListener("resize",settle);
+    const words=target.matches("mark");
+    // Mobile toolbars and late font loads can resize the result between the
+    // last checkpoint and the landing. Keep the current animation time.
+    const frames=()=>{
+      const destination=position(target,-10,words ? .62 : 1.03);
+      const inside=position(target,8,words ? .16 : .53);
+      return [
+        {transform:from.pose,opacity:1,offset:0,easing:"cubic-bezier(.5,0,.18,1)"},
+        {transform:destination,opacity:1,offset:.43,easing:"cubic-bezier(.4,0,.15,1)"},
+        {transform:inside,opacity:0,offset:.73},
+        {transform:inside,opacity:0,offset:1}
+      ];
+    };
+    const flight=print.animate(frames(),{duration:1680,fill:"both"});
+    const retarget=()=>{
+      const effect=flight.effect as KeyframeEffect|null;
+      effect?.setKeyframes?.(frames());
+    };
+    const resize=new ResizeObserver(retarget);
+    resize.observe(target);
+    resize.observe(root);
+    const settle=()=>{
+      resize.disconnect();
+      window.removeEventListener("resize",retarget);
       reduce.removeEventListener("change",settle);
       flight.onfinish=null;
-      settle();
+      idle();flight.cancel();
     };
+    flight.onfinish=settle;
+    window.addEventListener("resize",retarget);
+    reduce.addEventListener("change",settle,{once:true});
+    return settle;
   },[research,run,paused,step]);
   return <div hidden ref={node} aria-hidden="true" data-testid="naming-fingerprint" className={styles.flight}>
     <ImprintFingerprint paused={paused}/>
   </div>;
 }
 
+export function ResearchReplay({title,onSkip}:{title:string;onSkip:()=>void}) {
+  return <section className={styles.stage} data-testid="naming-replay">
+    <div aria-hidden="true" className={styles.slot} data-print-slot=""/>
+    <h1 tabIndex={-1}>{title}</h1>
+    <p>From your direction to a name.</p>
+    <div className={styles.caption}>Replay · Saved round</div>
+    <button type="button" className={styles.motionControl} onClick={onSkip}>Skip animation</button>
+  </section>;
+}
+
 type ResearchProps =
-  | {step:number; total?:number; caption?:string; paused?:boolean; shared?:boolean}
+  | {step:number; paused?:boolean; shared?:boolean; children?:ReactNode}
   | {context:string; caption:string; title:string; detail:string; children?:ReactNode};
 
 // Naming supplies real worker checkpoints. A single research request only
 // supplies its subject and actions, so it never displays invented progress.
 export function ImprintResearchStage(props:ResearchProps) {
   const [paused,setPaused]=useState(false);
-  const stage="step" in props
-    ? {...researchStage(props.step),context:"naming",total:props.total??6,shared:props.shared,paused:props.paused}
-    : {...props,index:-1,total:0,shared:false,paused,label:""};
-  return <section className={styles.stage} data-testid={stage.context+"-research"}
-    data-indeterminate={stage.total===0||undefined}>
-    {stage.shared?<div aria-hidden="true" className={styles.slot} data-print-slot=""/>:
-      <ImprintFingerprint paused={stage.paused} testId={stage.context+"-fingerprint"}/>}
-    <div className={styles.caption}>{props.caption ?? "Research · "+stage.label+" / "+String(stage.total).padStart(2,"0")}</div>
-    <h1 tabIndex={-1}>{stage.title}</h1>
-    <p role="status" aria-live="polite">{stage.detail}</p>
-    {"step" in props?<div className={styles.steps} aria-hidden="true">
-      {Array.from({length:stage.total},(_,i)=><i key={i} className={i===stage.index?styles.active:i<stage.index?styles.done:undefined}/>)}
-    </div>:<div className={styles.researchControls}>
-      <button type="button" className={styles.motionControl} data-testid={stage.context+"-pause-motion"}
+  if("step" in props){
+    const stage=researchStage(props.step);
+    // Keep the print and the live region mounted between worker checkpoints.
+    // A checkpoint should never add a visible banner or restart the entrance.
+    return <>
+      <section className={styles.stage} data-testid="naming-research">
+        {props.shared?<div aria-hidden="true" className={styles.slot} data-print-slot=""/>:
+          <ImprintFingerprint paused={props.paused} testId="naming-fingerprint"/>}
+        <div className={styles.researchStatus} data-research-status="">
+          <h1 tabIndex={-1}>Researching names</h1>
+          <p role="status" aria-live="polite" aria-atomic="true">{stage.title}. {stage.detail}</p>
+        </div>
+      </section>
+      {props.children&&<div className={styles.beat+" "+styles.namingActions}>{props.children}</div>}
+    </>;
+  }
+  return <section className={styles.stage} data-testid={props.context+"-research"} data-indeterminate>
+    <ImprintFingerprint paused={paused} testId={props.context+"-fingerprint"}/>
+    <div className={styles.beat}>
+      <div className={styles.caption}>{props.caption}</div>
+      <h1 tabIndex={-1}>{props.title}</h1>
+      <p role="status" aria-live="polite">{props.detail}</p>
+    </div>
+    <div className={styles.researchControls}>
+      <button type="button" className={styles.motionControl} data-testid={props.context+"-pause-motion"}
         onClick={()=>setPaused(value=>!value)}>{paused?"Resume motion":"Pause motion"}</button>
       {props.children}
-    </div>}
+    </div>
   </section>;
 }
 

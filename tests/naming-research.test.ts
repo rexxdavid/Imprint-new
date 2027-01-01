@@ -125,7 +125,7 @@ test("Screen complete words with diacritics, category fit and explicit language.
     assert.equal(screen.meaning,name==="Ami"?"no_obvious_match":"needs_review");
     assert.ok(screen.queries[3].query.includes("Yorùbá Lagos, Nigeria"));
     assert.ok(screen.domains.every(d=>d.status==="unknown"));
-    if(name==="Ṣíbí") assert.deepEqual(screen.domains.map(d=>d.domain),["sibi.com","sibi.ng","sibi.com.ng","sibi.co"]);
+    if(name==="Ṣíbí") assert.deepEqual(screen.domains.map(d=>d.domain),["ṣíbí.com","ṣíbí.ng","ṣíbí.com.ng","ṣíbí.co"]);
   }
   for(const status of ["failed","unavailable"] as const){
     const [x]=await createResearch({search:async()=>({status,results:[]})}).screen(publicScope,["Mist"]);
@@ -418,10 +418,20 @@ test("Firecrawl 429 waits for Retry-After, shares one cooldown across concurrent
   const [a,b]=await Promise.all([search("packaged snacks",signal),search("lagos snacks",signal)]);
   assert.equal(a.status,"completed");
   assert.equal(b.status,"completed");
-  assert.deepEqual(waits,[12_000]);
+  assert.deepEqual(waits,[60_000]);
   assert.ok(calls>=3);
   assert.equal(firecrawlRetryAfterMs(null),61_000);
   assert.equal(firecrawlRetryAfterMs("60"),60_000);
+});
+
+test("Firecrawl Retry-After shorter than 60 seconds still waits a full minute",()=>{
+  assert.equal(firecrawlRetryAfterMs("5"),60_000);
+  assert.equal(firecrawlRetryAfterMs("12"),60_000);
+  assert.equal(firecrawlRetryAfterMs("0.001"),60_000);
+  assert.equal(firecrawlRetryAfterMs("90"),90_000);
+  const now=Date.parse("2027-01-01T00:00:00.000Z");
+  assert.equal(firecrawlRetryAfterMs(new Date(now+5_000).toUTCString(),now),60_000);
+  assert.equal(firecrawlRetryAfterMs(new Date(now+90_000).toUTCString(),now),90_000);
 });
 
 test("Firecrawl 402 fails fast without waiting or retrying remaining queries",async()=>{

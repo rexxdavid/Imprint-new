@@ -4,20 +4,24 @@
 
 import type { OcrSpellingResult } from "./types";
 
-export function normalizeLogoText(value: string): string {
-  return value.normalize("NFC").toLowerCase().trim().replace(/\s+/gu, " ");
+export function normalizeLogoText(value: string, exactCase = false): string {
+  const text = value.normalize("NFC");
+  return (exactCase ? text : text.toLowerCase()).trim().replace(/\s+/gu, " ");
 }
 
 export function checkOcrSpelling(input: {
   approved_name: string;
   detected_text?: string;
   required?: boolean;
+  exactCase?: boolean;
 }): OcrSpellingResult {
   const approved_name = input.approved_name.trim();
   if (!approved_name) throw new Error("approved_name_required");
   const detected_text = (input.detected_text ?? "").trim();
-  const normalized_approved = normalizeLogoText(approved_name);
-  const normalized_detected = normalizeLogoText(detected_text);
+  // Interior capitals often distinguish a deliberate brand spelling.
+  const exactCase = input.exactCase ?? /\p{Ll}\p{Lu}/u.test(approved_name.normalize("NFC"));
+  const normalized_approved = normalizeLogoText(approved_name, exactCase);
+  const normalized_detected = normalizeLogoText(detected_text, exactCase);
   if (!detected_text) {
     const required = input.required !== false;
     return {

@@ -1,5 +1,6 @@
 "use client";
 
+import {StudioEntry} from "../studio-live/StudioJourney";
 import LogoLab from "./LogoLab";
 import { useState } from "react";
 import type { CustomerWorkspaceView } from "../../src/lib/identity-engine/identity-view";
@@ -179,6 +180,8 @@ export default function IdentityWorkspace({ view, token, onView }: Props) {
         <button className={s.primary} data-testid="identity-approve-logo" disabled={busy || !view.approvals.can_approve_logo} onClick={() => void approve("logo_direction")}>Approve logo direction</button>
         <button data-testid="identity-approve-system" disabled={busy || !view.approvals.can_approve_system} onClick={() => void approve("identity_system")}>Approve identity system</button>
       </div>
+      {view.approvals.identity_system && view.approvals.logo_direction && view.brand.approved_name && !busy &&
+        <StudioEntry name={view.brand.approved_name} token={token} className={s.primary}/>}
       <div className={s.refine}>
         <h3>Scoped refinement · {view.refinement.used} / {view.refinement.max}</h3>
         <p className={s.note}>Each request names the engine, the element, what must change, and what must stay intact. The session cap is ${view.refinement.cap_usd.toFixed(0)}. Remaining budget ${view.refinement.remaining_usd.toFixed(2)}.</p>

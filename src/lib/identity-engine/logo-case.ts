@@ -1,3 +1,4 @@
+import {matchesType,matchesColours} from "./protected-style";
 import { logoFormLabel, techniques } from "./logo-strategy";
 import type { Exploration } from "./logo-exploration";
 import type { LogoBrief, LogoProject, SketchConcept, SecondaryMark, SymbolInput, SymbolStudy } from "./logo-contract";
@@ -26,7 +27,7 @@ export type LogoColourPreference = LogoColourOption & {logo:Choice; paletteAt:st
 // Browser study metadata only. No value here grants delivery or Studio access.
 export type ProductionProof={
   engine:"logo-production/1"; logo:Choice; colourAt:string; paletteAt:string; typeAt:string;
-  markAt?:string; mark?:number; digest:string; checkedAt:string; delivery:"locked";
+  markAt?:string; mark?:number; digest:string; masterDigest?:string; checkedAt:string; delivery:"locked";
   iconFrom:"logo"|"mark"; smallWarning:boolean; fileCount:number; comparisons:{id:string;score:number}[];
 };
 export type ReviewPreference = {productionDigest?:string;logo:Choice; typeAt:string; paletteAt:string; logoColourAt?:string; at:string};
@@ -163,8 +164,8 @@ export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:st
     if(parent&&!sameChoice(parent,next.core))throw Error("This mark belongs to another sketch version.");
   }
   const rules=current.source?.styleEvidence;
-  if((patch.typography||patch.production) && rules && rules.typeLock!=="open")throw Error("The existing typography is protected.");
-  if((patch.palette || patch.logoColour || patch.production) && rules && rules.colourLock!=="open")throw Error("The existing colours are protected.");
+  if((patch.typography||patch.production||patch.review) && !matchesType(rules,next.typography))throw Error("The existing typography is protected.");
+  if((patch.palette||patch.logoColour||patch.production||patch.review) && !matchesColours(rules,next.palette?.roles))throw Error("The existing colours are protected.");
   if(next.typography && !sameChoice(next.choice,next.typography.logo)){
     if(patch.typography)throw Error("Choose typography for the selected sketch.");
     delete next.typography;

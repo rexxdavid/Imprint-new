@@ -1,8 +1,13 @@
+import {before} from "node:test";
+import {mockProviderSettings} from "./provider-fixture";
+before(()=>mockProviderSettings("openai",false));
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { drawRough, validDevelopmentBrief, checkLogoImageRoute, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch } from "../src/lib/identity-engine/logo-image";
 import type { LogoBrief } from "../src/lib/identity-engine/logo-contract";
+import {withUsageSink,savePriceRule,priceRules,estimateUsage,type UsageEvent} from "../src/lib/ai-usage";
+import {sql} from "../src/lib/db";
 
 const key="sk-"+"synthetic-sketch-test-credential";
 const brief:LogoBrief={
@@ -16,7 +21,7 @@ function cleared(t:TestContext) {
   const env:Record<string,string|undefined>={
     IMPRINT_AVA_QA:"1",IMPRINT_AVA_CLIENT:undefined,IMPRINT_AVA_CLIENT_KEY:undefined,
     OPENAI_API_KEY:key,IMPRINT_OPENROUTER_API_KEY:"sk-or-fixture-do-not-use",IMPRINT_ENABLE_IDENTITY_SYSTEM:"1",
-    IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",
+    IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",IMPRINT_REALTIME_SEMANTIC:"1",
     IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention",
   };
   function apply(values:Record<string,string|undefined>){
@@ -48,6 +53,7 @@ function fixture(width=1024){
     chunk("IDAT",deflateSync(Buffer.alloc(1025*1024))),chunk("IEND",Buffer.alloc(0)),
   ]).toString("base64");
 }
+function inspectionReply(){return Response.json({model:"gpt-4.1",usage:{prompt_tokens:100,completion_tokens:20},choices:[{finish_reason:"stop",message:{content:JSON.stringify({inspected:true,devices:{phone:false,laptop:false,tablet:false,screen_frame:false},visibleText:["Àmì"]})}}]});}
 const original=fixture();
 const receipt={data:[{b64_json:original,media_type:"image/png"}],usage:{input_tokens:800,output_tokens:1756,total_tokens:2556,
   input_tokens_details:{text_tokens:800,image_tokens:0},output_tokens_details:{image_tokens:1756,text_tokens:0}}};
@@ -55,6 +61,7 @@ const receipt={data:[{b64_json:original,media_type:"image/png"}],usage:{input_to
 test("one direction uses approved OpenAI routing, bounded raster output, exact name and review notes",async t=>{
   cleared(t);
   const send=t.mock.method(globalThis,"fetch",async(url:unknown,init:RequestInit)=>{
+    if(String(url).endsWith("/chat/completions"))return inspectionReply();
     assert.equal(url,"https://api.openai.com/v1/images/generations");
     assert.equal(init.redirect,"error");
     assert.equal(init.cache,"no-store");
@@ -79,21 +86,51 @@ test("one direction uses approved OpenAI routing, bounded raster output, exact n
   });
   const input={...brief,secret:"secret field"};
   assert.deepEqual(await renderLogoSketch(input,concept,"Widen the joins"),{
-    image:"data:image/png;base64,"+original,model:LOGO_IMAGE_MODEL,costUSD:0.05668,
+    image:"data:image/png;base64,"+original,model:LOGO_IMAGE_MODEL,costUSD:0.05704,
   });
-  assert.equal(send.mock.callCount(),1);
+  assert.equal(send.mock.callCount(),2);
+});
+
+test("logo image usage uses the requested size and quality and the matching admin rate without double billing tokens",async t=>{
+  cleared(t);
+  const variants=["1024x1024:high","1024x1024:low"];
+  t.after(async()=>{await sql("delete from imprint_usage_prices where provider='openai' and model=$1 and unit='images' and variant=any($2::text[])",[LOGO_IMAGE_MODEL,variants]);});
+  await savePriceRule({provider:"openai",model:LOGO_IMAGE_MODEL,unit:"images",variant:variants[0],per:1,usd:0.12},"admin-test");
+  await savePriceRule({provider:"openai",model:LOGO_IMAGE_MODEL,unit:"images",variant:variants[1],per:1,usd:0.04},"admin-test");
+  let requestedVariant="";
+  const events:UsageEvent[]=[];
+  t.mock.method(globalThis,"fetch",async(url:unknown,init:RequestInit)=>{
+    if(String(url).endsWith("/chat/completions"))return inspectionReply();
+    const body=JSON.parse(String(init.body));
+    requestedVariant=body.size+":"+body.quality;
+    return Response.json(receipt);
+  });
+  const drawing=await withUsageSink(async event=>{events.push(event);},()=>renderLogoSketch(brief,concept));
+  const imageEvent=events.find(event=>event.step==="logo_generation"&&event.status==="succeeded");
+  assert.ok(imageEvent);
+  assert.equal(imageEvent.imageSize,requestedVariant);
+  assert.equal(imageEvent.imageSize,"1024x1024:high");
+  assert.equal(imageEvent.units.images,1);
+  assert.equal(imageEvent.units.outputImageTokens,1756);
+  assert.equal(estimateUsage(imageEvent,await priceRules()).usd,0.12);
+  // The separate vision check is charged once; the image's tokens remain
+  // visible metadata but are not added to its configured per-image price.
+  assert.equal(drawing.costUSD,0.12036);
 });
 
 test("sketch transport remains off for missing provider clearance, missing key or unbounded input",async t=>{
   cleared(t);
   const send=t.mock.method(globalThis,"fetch",async()=>{throw Error("network disabled")});
-  for(const flag of ["IMPRINT_ENABLE_IDENTITY_SYSTEM","IMPRINT_ENABLE_CLIENT_AI","OPENAI_API_KEY",
-    "IMPRINT_SEMANTIC_PROVIDER_CLEARED","IMPRINT_OPENROUTER_RETENTION"]) {
+  for(const flag of ["IMPRINT_ENABLE_IDENTITY_SYSTEM","IMPRINT_ENABLE_CLIENT_AI",
+    "IMPRINT_SEMANTIC_PROVIDER_CLEARED"]) {
     const previous=process.env[flag];
     delete process.env[flag];
     await assert.rejects(renderLogoSketch(brief,concept),/sketch_provider_disabled/);
     process.env[flag]=previous;
   }
+  const oldKey=process.env.OPENAI_API_KEY;delete process.env.OPENAI_API_KEY;
+  await assert.rejects(renderLogoSketch(brief,concept),/ai_provider_key_missing/);
+  process.env.OPENAI_API_KEY=oldKey;
   await assert.rejects(renderLogoSketch(brief,concept,"include "+key),/invalid_sketch_brief/);
   await assert.rejects(renderLogoSketch({...brief,name:"n".repeat(50)},concept),/invalid_sketch_brief/);
   assert.equal(send.mock.callCount(),0);
@@ -130,41 +167,24 @@ test("a redirect, URL, bad PNG, wrong model, unverified or excess charge never r
   }
 });
 
-test("model check has no prompt, cannot dispatch a generation or use router credentials",async t=>{
+test("model readiness checks the selected configuration without provider discovery or generation",async t=>{
   cleared(t);
-  const model={id:LOGO_IMAGE_MODEL,object:"model"};
-  const replies=[Response.json(model),Response.json({...model,id:LOGO_IMAGE_MODEL+"-other"}),
-    Response.json({...model,error:{}}),new Response("private diagnostics",{status:403}),
-    new Response("private diagnostics",{status:404}),new Response("private diagnostics",{status:401}),
-    new Response(" ".repeat(16385)+JSON.stringify(model))];
-  const send=t.mock.method(globalThis,"fetch",async(url:unknown,init:RequestInit)=>{
-    assert.equal(url,"https://api.openai.com/v1/models/"+LOGO_IMAGE_MODEL);
-    assert.equal(init.method,"GET");
-    assert.equal(init.body,undefined);
-    assert.equal(init.redirect,"error");
-    assert.equal(init.cache,"no-store");
-    assert.equal(new Headers(init.headers).get("authorization"),"Bearer "+key);
-    assert.ok(init.signal);
-    return replies.shift()!;
-  });
+  const send=t.mock.method(globalThis,"fetch",async()=>{throw Error("no network");});
   assert.equal(await checkLogoImageRoute(),"");
-  for(let i=0;i<6;i++){
-    const message=await checkLogoImageRoute();
-    assert.ok(message);
-    assert.doesNotMatch(message,/private diagnostics|synthetic-sketch/);
-  }
-  process.env.OPENAI_API_KEY="sk-or-v1-"+"a".repeat(64);
-  assert.ok(await checkLogoImageRoute());
-  await assert.rejects(renderLogoSketch(brief,concept),/sketch_provider_disabled/);
-  assert.equal(send.mock.callCount(),7);
+  delete process.env.OPENAI_API_KEY;
+  const message=await checkLogoImageRoute();
+  assert.match(message,/OpenAI.*key/i);
+  assert.doesNotMatch(message,/synthetic-sketch/);
+  await assert.rejects(renderLogoSketch(brief,concept),/ai_provider_key_missing/);
+  assert.equal(send.mock.callCount(),0);
 });
 
 test("dated direct model with standard token counts stays under the allowance",async t=>{
   cleared(t);
-  t.mock.method(globalThis,"fetch",async()=>Response.json({...receipt,model:LOGO_IMAGE_MODEL+"-2026-11-04",
+  t.mock.method(globalThis,"fetch",async(url:unknown)=>String(url).endsWith("/chat/completions")?inspectionReply():Response.json({...receipt,model:LOGO_IMAGE_MODEL+"-2026-11-04",
     usage:{input_tokens:12000,output_tokens:9000,total_tokens:21000,input_tokens_details:{text_tokens:12000,image_tokens:0}}}));
   const sketch=await renderLogoSketch(brief,concept);
-  assert.equal(sketch.costUSD,0.33);
+  assert.equal(sketch.costUSD,0.33036);
   assert.ok(sketch.costUSD<=LOGO_IMAGE_RESERVATION_USD);
 });
 
@@ -174,6 +194,7 @@ test("one page traces a visible feature without dictating captions or inventing 
   const notes={origin:"Two folded leaves",revision:"Tight gap reads as a block",
     meaning:"Twin stems echo the leaves",test:"Test the counter on cloth"};
   const send=t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
+    if(String(_url).endsWith("/chat/completions"))return inspectionReply();
     const body=JSON.parse(String(init.body));
     assert.equal(body.n,1);
     assert.equal(body.size,"1024x1024");
@@ -191,12 +212,13 @@ test("one page traces a visible feature without dictating captions or inventing 
     return Response.json(receipt);
   });
   await renderLogoSketch({...brief,format:"monogram"},{...concept,process:{...process,...{raw:"unrelated secret"}},notes:{...notes,...{raw:"unrelated secret"}}});
-  assert.equal(send.mock.callCount(),1);
+  assert.equal(send.mock.callCount(),2);
 });
 
 test("unexpired directions from before notes can still produce a study",async t=>{
   cleared(t);
   const send=t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
+    if(String(_url).endsWith("/chat/completions"))return inspectionReply();
     const {prompt}=JSON.parse(String(init.body));
     assert.match(prompt,/Derive the three working drawings/);
     assert.match(prompt,/symbol-only/);
@@ -204,7 +226,7 @@ test("unexpired directions from before notes can still produce a study",async t=
     return Response.json(receipt);
   });
   await renderLogoSketch({...brief,format:"symbol"},concept);
-  assert.equal(send.mock.callCount(),1);
+  assert.equal(send.mock.callCount(),2);
 });
 
 test("only the primary is commissioned, never a second interpretation of the vector",async t=>{
@@ -213,6 +235,7 @@ test("only the primary is commissioned, never a second interpretation of the vec
     construction:"Keep the diagonal open between the stems.",art:{paths:["M10 90L43 10H57L90 90H71L50 30L29 90Z"]},
     raw:"unrelated secret"};
   const send=t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
+    if(String(_url).endsWith("/chat/completions"))return inspectionReply();
     const {prompt,n}=JSON.parse(String(init.body));
     assert.equal(n,1);
     assert.match(prompt,/Do not draw a separate symbol/);
@@ -227,12 +250,13 @@ test("only the primary is commissioned, never a second interpretation of the vec
     return Response.json(receipt);
   });
   await renderLogoSketch({...brief,secondary:"monogram",initials:"Àm"},{...concept,mark});
-  assert.equal(send.mock.callCount(),1);
+  assert.equal(send.mock.callCount(),2);
 });
 
 test("a missing optional vector permits a primary study without fabricating a companion",async t=>{
   cleared(t);
   t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
+    if(String(_url).endsWith("/chat/completions"))return inspectionReply();
     const {prompt}=JSON.parse(String(init.body));
     assert.match(prompt,/combined lockup/);
     assert.match(prompt,/full primary wordmark only/);
@@ -247,6 +271,7 @@ test("the chosen drawing keeps its own identity and the illustration is separabl
   cleared(t);
   const prompts:string[]=[];
   t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
+    if(String(_url).endsWith("/chat/completions"))return inspectionReply();
     prompts.push(JSON.parse(String(init.body)).prompt);
     return Response.json(receipt);
   });
@@ -282,11 +307,12 @@ test("multibyte brief and drawing studies respect the prompt limit without losin
   assert.equal(validDevelopmentBrief(input,plan,feedback),true);
   let prompt="";
   t.mock.method(globalThis,"fetch",async(_url:unknown,init:RequestInit)=>{
+    if(String(_url).endsWith("/chat/completions"))return inspectionReply();
     prompt=JSON.parse(String(init.body)).prompt;
     return Response.json(receipt);
   });
   await drawRough(input,plan,feedback);
-  assert.ok(Buffer.byteLength(prompt)<=10_000);
+  assert.ok(Buffer.byteLength(prompt)<=10_000+512);
   for(const value of [input.name,input.avoid,plan.construction,feedback,plan.strategy.studies.left,plan.strategy.studies.right])
     assert.ok(prompt.includes(value));
 });

@@ -1,5 +1,9 @@
+import {currentExcerpt} from "../ava-current";
+import {restrictedUse} from "../ava-publication";
+import {privateAvaText} from "../ava-privacy";
 import type { AvaMemory } from "../ava-supervisor";
-import type { NamingState } from "../naming-state";
+import { namingInputs, type NamingState } from "../naming-state";
+import { refinedBrief, usableBuyingDetail } from "../ava-refinement";
 import { namingEntry } from "../naming-access";
 import { digestOf, versionRef } from "./digest";
 import { normalizeIntakeLocks } from "./assets";
@@ -7,6 +11,8 @@ import { buildNameIntelligenceProfile } from "./name-intelligence";
 import { buildVisualLanguageProfile } from "./visual-language";
 import {
   CONTEXT_VERSION,
+  type BuyingDecisions,
+  type PrivateReviewEvidence,
   type DnaSnapshot,
   type IntakeAssetInput,
   type InterpretedNameFields,
@@ -20,17 +26,49 @@ function tagged<T>(value: T, provenance: Tagged<T>["provenance"] = "supplied"): 
   return { value, provenance };
 }
 
-function coverageQuote(memory: AvaMemory | undefined, field: string): string {
-  const row = memory?.coverage.find((item) => item.field === field);
-  return row?.evidence.map((item) => item.quote).filter(Boolean).join(" ").trim() ?? "";
+function publishable(value?:string) {
+  return value && !restrictedUse(value) && !privateAvaText(value) ? value : "";
+}
+
+// A historical answer can be private even when a short extracted quote looks
+// innocent. Recheck the source turn and never fall back to a superseded claim.
+export function coverageQuote(memory: AvaMemory | undefined, field: string): string {
+  if(memory?.topUp?.some(note=>note.field===field && note.reviewed)){
+    const current=refinedBrief(memory)?.sections.flatMap(section=>section.sources)
+      .find(item=>item.field===field && item.note!==undefined);
+    return publishable(current?.quote);
+  }
+  const row = memory?.coverage.find(item=>item.field===field);
+  if (!memory || !row || !["confirmed","corrected","planned","founder_note"].includes(row.status)) return "";
+  const corrected=row.status==="corrected";
+  const evidence=corrected?row.evidence.reduce<typeof row.evidence>((latest,item)=>
+    !latest.length || item.turn>=latest[0].turn ? [item] : latest,[]):row.evidence;
+  const quotes=evidence.flatMap(item=>{
+    const source=memory?.turns?.find(t=>t.id===item.turn);
+    if(source && (source.reviewRequired || !publishable(source.answer)))return [];
+    if(!source && memory?.turns?.length && row.status!=="founder_note")return [];
+    const excerpt=currentExcerpt(field,publishable(item.quote),corrected);
+    if(!excerpt || !publishable(excerpt) || !usableBuyingDetail(field,excerpt,memory,item.turn))return [];
+    return [excerpt];
+  });
+  return publishable(quotes.join(" ").trim());
+}
+
+function safeSnapshot(dna:DnaSnapshot):DnaSnapshot {
+  const fields=Object.entries(dna).flatMap(([field,value])=>{
+    if(typeof value==="string" && value && !publishable(value))return [];
+    if(Array.isArray(value))return [[field,value.filter(item=>typeof item==="string" && publishable(item))]];
+    return [[field,value]];
+  });
+  return Object.fromEntries(fields);
 }
 
 export function dnaFromMemory(memory?: AvaMemory, supplied?: DnaSnapshot): DnaSnapshot {
-  if (supplied) return supplied;
+  if (supplied) return safeSnapshot(supplied);
   if (!memory) return {};
   const personality = [coverageQuote(memory, "personality"), coverageQuote(memory, "feeling")].filter(Boolean);
   return {
-    brand: coverageQuote(memory, "brand") || memory.materials?.business,
+    brand: coverageQuote(memory, "brand") || publishable(memory.materials?.business) || undefined,
     audience: coverageQuote(memory, "audience"),
     positioning: coverageQuote(memory, "difference") || coverageQuote(memory, "offer"),
     personality,
@@ -53,9 +91,9 @@ export function resolveApprovedName(input: {
   if (naming?.finalist) {
     const round = naming.rounds[naming.finalist.mode];
     const idea = round?.ideas[naming.finalist.index];
-    if (idea?.name?.trim()) return { name: idea.name.normalize("NFC").trim(), source: "naming_finalist" };
+    if (idea?.name?.trim() && publishable(idea.name)) return { name: idea.name.normalize("NFC").trim(), source: "naming_finalist" };
   }
-  if (input.admin_entered && input.supplied_name?.trim()) {
+  if (input.admin_entered && input.supplied_name?.trim() && publishable(input.supplied_name)) {
     return { name: input.supplied_name.normalize("NFC").trim(), source: "admin_entered" };
   }
   const materials = input.memory?.materials;
@@ -66,12 +104,12 @@ export function resolveApprovedName(input: {
     || (nameAsset?.note && nameAsset.note.trim().split(/\s+/).length <= 6 ? nameAsset.note.trim() : "")
     || materials?.business?.trim()
     || "";
-  if (keptName && keptValue) return { name: keptValue.normalize("NFC").trim(), source: "kept_existing_name" };
+  if (keptName && publishable(keptValue)) return { name: keptValue.normalize("NFC").trim(), source: "kept_existing_name" };
   const brand = input.supplied_name?.trim() || materials?.business?.trim() || coverageQuote(input.memory, "brand") || "";
-  if (input.memory && namingEntry(input.memory) === "closed" && brand && !naming?.finalist) {
+  if (input.memory && namingEntry(input.memory) === "closed" && publishable(brand) && !naming?.finalist) {
     return { name: brand.normalize("NFC").trim(), source: "kept_existing_name" };
   }
-  if (input.supplied_name?.trim() && !naming?.finalist) {
+  if (input.supplied_name?.trim() && publishable(input.supplied_name) && !naming?.finalist) {
     return { name: input.supplied_name.normalize("NFC").trim(), source: "kept_existing_name" };
   }
   return null;
@@ -80,15 +118,38 @@ export function resolveApprovedName(input: {
 export function intakeFromMemory(memory?: AvaMemory, extra: IntakeAssetInput[] = []): IntakeAssetInput[] {
   const materials = memory?.materials;
   const fromMaterials: IntakeAssetInput[] = [
-    ...(materials?.assets ?? []).map((asset) => ({ kind: asset.kind, note: asset.note, disposition: asset.disposition })),
+    ...(materials?.assets ?? []).map((asset) => ({ kind: asset.kind, note: publishable(asset.note) || undefined, disposition: asset.disposition })),
     ...(materials?.uploads ?? []).map((asset) => ({
-      kind: asset.kind, note: asset.note, disposition: asset.disposition, mime: asset.type,
+      kind: asset.kind, note: publishable(asset.note) || undefined, disposition: asset.disposition, mime: asset.type,
     })),
   ];
   return [...fromMaterials, ...extra];
 }
 
-export function buildSharedIdentityContext(input: {
+// Reuse Naming’s vetted excerpts and exact selection, not public search
+// terms, a provider proposal, or an answer the owner deselected.
+export function privateReviewEvidence(inputs:ReturnType<typeof namingInputs>, selected?:readonly string[]):PrivateReviewEvidence {
+  const buying:BuyingDecisions={};
+  const result:PrivateReviewEvidence={buying};
+  for(const field of ["price","channels","launch","personality","feeling","values"] as const) {
+    const i=inputs.fields.indexOf(field);
+    if(i<0 || (selected && !selected.includes(inputs.evidence[i])))continue;
+    const [,kind,...parts]=inputs.evidence[i].split(" · ");
+    const value=publishable(parts.join(" · "));
+    const ref=inputs.refs[i];
+    if(!value || !ref || !["Note","Plan","Direct"].includes(kind))continue;
+    const source=tagged(value);
+    source.evidence=[kind==="Note"?"Founder note "+ref.note:kind+" · Answer "+ref.turn];
+    if(field==="launch")result.launch=source;
+    else if(field==="price"||field==="channels")buying[field]=source;
+    // Other character evidence is already represented in the approved DNA.
+    // Supplemental notes remain private and never become a verified trait.
+    else if(kind==="Note")(result.character_notes??={})[field]=source;
+  }
+  return result;
+}
+
+export function buildSharedIdentityContext(input: PrivateReviewEvidence & {
   session_id: string;
   memory?: AvaMemory;
   naming?: NamingState | null;
@@ -132,7 +193,16 @@ export function buildSharedIdentityContext(input: {
   const visualDiscoveryRef = versionRef("visual-discovery", 1, { pending: true });
   const researchRef = versionRef("research", 1, { pending: true });
 
+  const selected=input.naming?.finalist ? input.naming.rounds[input.naming.finalist.mode]?.evidence??[] : undefined;
+  const {buying,launch,character_notes}=input.memory?.done
+    ? privateReviewEvidence(namingInputs(input.memory),selected) : input;
   const missing: SharedIdentityContext["missing_information"] = [];
+  if(buying) {
+    const decisions={...buying,launch};
+    for(const field of ["price","channels","launch"] as const) {
+      if(!decisions[field])missing.push({field,blocking:false,reason:"not_answered"});
+    }
+  }
   if (!resolved) missing.push({ field: "approved_name", blocking: true });
   if (!dna.audience) missing.push({ field: "audience", blocking: false });
   if (!dna.industry) missing.push({ field: "industry", blocking: false });
@@ -154,7 +224,10 @@ export function buildSharedIdentityContext(input: {
     emotional_objectives: tagged(dna.emotional_objectives ?? []),
     founder_story: dna.founder_story ? tagged(dna.founder_story) : undefined,
     industry: tagged(dna.industry ?? ""),
-    business_model: dna.business_model ? tagged(dna.business_model) : undefined,
+    business_model: dna.business_model && (!buying || buying.channels) ? tagged(dna.business_model) : undefined,
+    ...(buying?{buying}:{}),
+    ...(launch?{launch}:{}),
+    ...(character_notes?{character_notes}:{}),
     applications: dna.applications ?? [],
     previous_feedback: input.previous?.previous_feedback ?? [],
     approved_decisions: input.previous?.approved_decisions ?? [],

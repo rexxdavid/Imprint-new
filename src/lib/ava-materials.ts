@@ -1,3 +1,5 @@
+import { privateAvaText } from "./ava-privacy";
+import { dottedTradingName } from "./asset-intent";
 import type { AvaUsage } from "./ava-supervisor";
 
 // E445. URLs are stored as inert text. Uploads alone never request a review.
@@ -34,15 +36,20 @@ function fields(value: unknown, allowed: string[]): Fields {
 
 const unsafeText = /[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]|(?:https?|ftp|data|file|javascript):|www\.|[a-z0-9_-]+\.(?:png|jpe?g|pdf|gif|webp|svg|[a-z]{2,24})\b|[a-z0-9+/=_-]{100}|sk-(?:or-v1|proj)-|(?:ignore|disregard|override).{0,40}(?:prompt|instructions?|rules?|above|previous)|(?:system|assistant|developer)\s*:|<\s*\/?\s*(?:script|system|assistant|developer)\b/i;
 export function safeMaterialText(value: string) {
-  return typeof value === "string" && value.trim().length > 0 && !unsafeText.test(value);
+  return typeof value === "string" && value.trim().length > 0 && !unsafeText.test(value) && !privateAvaText(value);
 }
 function note(value: unknown, limit = 300, required = false) {
-  if (typeof value !== "string" || value.length > limit || (required && !value.trim()) || unsafeText.test(value)) throw new MaterialError();
+  if (typeof value !== "string" || value.length > limit || (required && !value.trim())) throw new MaterialError();
+  if (privateAvaText(value)) throw new MaterialError("private_answer");
+  if (unsafeText.test(value)) throw new MaterialError();
   return value.trim();
 }
 function reference(value: unknown) {
   if (typeof value !== "string" || !value || value.length > 300 || !/^https:\/\//i.test(value) ||
       /[\s\\?#@]/.test(value) || !URL.canParse(value)) throw new MaterialError();
+  let decoded:string;
+  try { decoded=decodeURIComponent(value); } catch { throw new MaterialError(); }
+  if (privateAvaText(decoded)) throw new MaterialError("private_answer");
   const url = new URL(value);
   if (url.protocol !== "https:" || url.port || url.username || url.password ||
       !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(url.hostname) ||
@@ -53,7 +60,9 @@ function asset(value: unknown): Asset {
   const item = fields(value, ["kind", "note", "disposition"]);
   const disposition = item.disposition === undefined ? "undecided" : item.disposition;
   if (typeof item.kind !== "string" || !kinds.has(item.kind) || !dispositions.some(d => d === disposition)) throw new MaterialError();
-  return { kind: item.kind, note: note(item.note, 300, true), disposition: disposition as AvaDisposition };
+  if (typeof item.note==="string" && item.note.length<=300 && privateAvaText(item.note)) throw new MaterialError("private_answer");
+  const literal=item.kind==="name"&&disposition==="keep"&&dottedTradingName(item.note)&&item.note.length<=48;
+  return { kind: item.kind, note: literal ? (item.note as string).trim() : note(item.note, 300, true), disposition: disposition as AvaDisposition };
 }
 
 // Explicit allowlist. Never spread an upload or a reference into a model prompt.
@@ -190,7 +199,10 @@ export async function parseMaterialFile(form: FormData) {
   const raw = form.get("note");
   try { description = asset({ kind: form.get("kind"), note: typeof raw === "string" ? raw.replace(/\r\n/g, "\n") : raw,
     disposition: form.get("disposition") ?? undefined }); }
-  catch { throw new MaterialError("invalid_material"); }
+  catch (error) {
+    if (error instanceof MaterialError && error.code==="private_answer") throw error;
+    throw new MaterialError("invalid_material");
+  }
   const bytes = Buffer.from(await file.arrayBuffer());
   const ext = materialExtension(file.type);
   if (!ext || !validMaterialBytes(file.type, bytes)) throw new MaterialError("invalid_material");

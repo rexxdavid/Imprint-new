@@ -1,3 +1,5 @@
+import {unsafePublicContact} from "./ava-privacy";
+import {cleanTerm, launchMarket, validPublicTerm, unfinished} from "./naming-terms";
 import type { NamingScope } from "./naming-types";
 
 // Fill the naming brief from saved interview analysis only. Never call a
@@ -12,6 +14,7 @@ export type NamingFillSource = {
   fields:string[];
   include:number[];
   proposals?:NamingFillProposal[];
+  market?:{place:string;turn:number;value:string};
 };
 
 const LIMITS: Record<FillField, number> = {
@@ -21,7 +24,6 @@ const LIMITS: Record<FillField, number> = {
 };
 const PUBLIC = new Set<FillField>(["subcategory","market","job","price"]);
 const categories = /\b(?:food delivery|coffee tables?|instant coffee|coffee shop|coffee|bakery|bread|architecture|bookkeeping|fintech|cosmetics|skincare|plantain chips|haircare|fashion|clothing|photography|software|real estate|furniture|perfume|restaurant|hotel|cleaning|jewellery|consulting)\b/i;
-const places = /\b(?:Lagos|Abuja|Ibadan|Ilorin|Kano|Port Harcourt|London|Bristol|Accra|Nairobi|Toronto|Nigeria|Ghana|UK|Kenya|Canada)\b/i;
 const prices = /\b(?:mid range|mid-range|affordable|budget|premium|luxury|low cost)\b/i;
 const blankPref = /^(?:unknown|tbd|not sure|any|not applicable|unsure|none|any language|no preference)$/i;
 
@@ -32,16 +34,17 @@ const excerpt = (line:string) => {
 const clip = (text:string, max:number) => {
   const value = text.replace(/\s+/gu, " ").trim();
   if (value.length <= max) return value;
-  const cut = value.slice(0, max);
-  const at = Math.max(cut.lastIndexOf(" "), cut.lastIndexOf(","), cut.lastIndexOf("·"));
-  return (at >= Math.floor(max * 0.55) ? cut.slice(0, at) : cut).replace(/[ ,;:.-]+$/u, "").trim();
+  // Offer a complete sentence or an independent clause only. Never cut
+  // at a character boundary, even when the last token looks complete.
+  const first=value.split(/[.!?;·]\s+|\s+(?:and|but)\s+(?=(?:the|they|it|we|our|a|an|customers?)\b)/i)[0].trim();
+  return first.length<=max && !unfinished(first) ? first : "";
 };
 const safePrivate = (text:string) =>
   !!text && !/[<>@]|https?:|www\.|[\p{Cc}\p{Cf}]|(?:\d[ ()+.-]*){7}|\b(?:password|api key|system prompt|bearer|ignore instructions|secret)\b/iu.test(text);
 const safePublic = (text:string) =>
   safePrivate(text) && /^[\p{L}\p{M}\p{N} &’',-]+$/u.test(text) && /\p{L}/u.test(text) &&
   !blankPref.test(text) &&
-  !/\b(?:sk-or|email|phone|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/i.test(text);
+  !unsafePublicContact(text) && !/\b(?:sk-or|email|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/i.test(text);
 const publicPhrase = (text:string, max:number) => {
   if (!safePrivate(text)) return "";
   const cleaned = clip(text.normalize("NFC").replace(/[^\p{L}\p{M}\p{N} &’',-]+/gu, " ").replace(/\s+/gu, " "), max);
@@ -96,7 +99,7 @@ export function suggestNamingField(field:FillField, source:NamingFillSource): st
   if (!rows.length) return "";
   const proposals = supportedProposals(source, rows);
   const offer = quotes(rows, "offer", "brand");
-  const launch = quotes(rows, "launch", "reach");
+  const launch = quotes(rows, "launch");
   const audience = quotes(rows, "audience");
   const need = quotes(rows, "need");
   const price = quotes(rows, "price");
@@ -105,37 +108,47 @@ export function suggestNamingField(field:FillField, source:NamingFillSource): st
   const difference = quotes(rows, "difference");
   const limits = quotes(rows, "limits");
   const naming = quotes(rows, "naming", "ideas", "style", "admired");
-  const all = rows.map(row => row.text);
   const max = LIMITS[field];
   const take = (value:string) => PUBLIC.has(field) ? publicPhrase(value, max) : privatePhrase(value, max);
 
   if (field === "subcategory") {
-    return take(firstMatch(offer, categories) || offer[0] || fromProposal(proposals, ["offer","brand"], max, true));
+    const subject=offer.map(line=>line.split(/\s+(?:where|that|which|who)\s+/i)[0])
+      .find(line=>line.length<=max && !unfinished(line));
+    return take(firstMatch(offer,categories) || subject || fromProposal(proposals,["offer","brand"],max,true));
   }
   if (field === "market") {
-    return take(firstMatch(launch, places) || firstMatch(all, places) || launch[0] || "");
+    if(source.market && launch.length===1 && source.market.value.normalize("NFC").trim()===launch[0])
+      return launchMarket(source.market.place);
+    return launchMarket(launch[0] ?? "");
   }
   if (field === "job") {
-    return take(need[0] || fromProposal(proposals, ["need"], max, true));
+    const phrase=take(need[0] || fromProposal(proposals, ["need"], max, true));
+    return unfinished(phrase) ? "" : phrase;
   }
   if (field === "price") {
-    return take(firstMatch(price, prices) || price[0] || "");
+    const value=cleanTerm(price[0]??"").replace(/^we charge\s+/i,"");
+    // Preserve an ambiguous price in the owner's private form. Public
+    // validation still requires them to specify the currency before search.
+    const check=value.replace(/^[$¥](?=\s*\d)/u,"currency ");
+    return safePrivate(value)&&value.length<=max&&validPublicTerm("price",check) ? value : take(firstMatch(price,prices));
   }
   if (field === "audience") {
     return take(audience[0] || fromProposal(proposals, ["audience"], max, false));
   }
   if (field === "channels") {
-    return take(channels[0] || fromProposal(proposals, ["channels"], max, false));
+    return take(channels[0] || "");
   }
   if (field === "character") {
     return take(character[0] || fromProposal(proposals, ["personality","feeling","values"], max, false));
   }
   if (field === "businessModel") {
-    if (offer[0] && channels[0]) return take(offer[0] + " · " + channels[0]);
+    if (offer[0] && channels[0]) return take(offer[0] + " · " + channels[0]) || take(offer[0]) || take(offer[1]||"");
     return take(offer[0] || difference[0] || fromProposal(proposals, ["offer","channels","brand"], max, false));
   }
   if (field === "avoid") {
-    return take(limits[0] || "");
+    const line=take(limits[0] || "");
+    return line.split(/,\s*/).map(item=>item.length>64 ?
+      item.replace(/^avoid\s+/i,"").split(/\s+(?:and|or)\s+/i).join(", ") : item).join(", ");
   }
   if (field === "notes") {
     return take(naming[0] || "");
@@ -154,7 +167,7 @@ export function fillMissingNamingFields(
   const filled:FillField[] = [];
   for (const field of fields) {
     const current = field === "notes" ? nextNotes : String(next[field] ?? "");
-    if (current.trim()) continue;
+    if (current.trim() || (field==="price"&&scope.priceUnset)) continue;
     const suggestion = suggestNamingField(field, source);
     if (!suggestion) continue;
     if (field === "notes") nextNotes = suggestion;

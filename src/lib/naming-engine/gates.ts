@@ -269,7 +269,11 @@ export function gateNames(names:string[],opts:GateOptions):GateResult[] {
     if(isRoutineCaption(name))fail("routine_caption");
     if(isAbstractMashup(name))fail("abstract_mashup");
     if(studies.has(item.key)||appearedInExperiments(item.key))fail("research_reuse");
-    if(avoids.some(word=>(" "+words(name)+" ").includes(" "+word+" ")||item.key===identity(word)))fail("owner_exclusion");
+    // Preserve case boundaries before folding accents. "HarborFern" has
+    // two words, while "Harborage" remains an unrelated complete token.
+    const separated=words(name.replace(/([\p{Ll}\p{N}])(\p{Lu})|(\p{Lu})(\p{Lu}\p{Ll})/gu,"$1$3 $2$4"));
+    if(avoids.some(word=>[words(name),separated].some(candidate=>(" "+candidate+" ").includes(" "+word+" "))||
+      item.key===identity(word)))fail("owner_exclusion");
     if(opts.marksRequired&&!opts.language?.trim())fail("unconfirmed_language");
     if(opts.marksRequired&&!/\p{M}/u.test(name.normalize("NFD")))fail("missing_marks");
     if(opts.lockedSpellings?.some(term=>changedMarks(name,term)))fail("changed_spelling");

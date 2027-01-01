@@ -9,12 +9,12 @@ import { colourSchemaComplete } from "./colour-engine";
 import { requireIdentitySystem } from "./flag";
 import { lookupCatalogueFont } from "./font-catalogue";
 import { auditNameInfluence, emptyInfluenceTrace } from "./influence";
-import { commercialFontsNeedClearance, typographySchemaComplete } from "./typography-engine";
+import { typographySchemaComplete } from "./typography-engine";
 import { recordFontLicence, validateSvg } from "./validators";
 import { validateProductionSvg, verifyMonochromeVariants } from "./production-validator";
 import { evaluateRenderProofs } from "./render-proofs";
 import { validateVisualLanguageProfile } from "./visual-language";
-import { hasAdminException, hasCustomerApproval } from "./approvals";
+import { hasAdminException, hasCustomerApproval, unclearedFamilies } from "./approvals";
 import {
   GATE4_VERSION,
   type ApprovalLedger,
@@ -49,6 +49,7 @@ export interface Gate4Input {
   profile: NameIntelligenceProfile;
   reconstruction?: ReconstructionResult;
   production_logos?: ProductionLogoAsset[];
+  paper?: string;
   typography?: TypographyEngineContract;
   colour?: ColourArchitectureContract;
   visual_language?: IdentityVisualLanguageProfile;
@@ -132,8 +133,11 @@ export function gate4TechnicalWithoutApprovals(input: Gate4Input): SupervisorGat
   const influenceAudits = traces.map((trace) => auditNameInfluence(input.profile, trace));
   const influenceOk = missingEngines.length === 0 && influenceAudits.every((audit) => audit.status === "pass");
 
-  const svgReports = logos.map((logo) => validateSvg(logo.svg, "production"));
-  const productionReports = logos.map((logo) => validateProductionSvg(logo.svg));
+  // A separate symbol does not inherit the primary lettering's allowance.
+  const spelling = (logo: ProductionLogoAsset) => logo.svg === input.reconstruction?.svg
+    ? input.context.approved_name.value : undefined;
+  const svgReports = logos.map((logo) => validateSvg(logo.svg, "production", spelling(logo)));
+  const productionReports = logos.map((logo) => validateProductionSvg(logo.svg, spelling(logo)));
   const liveText = logos.some((logo) => /<\s*text[\s>]/i.test(logo.svg));
   const embedded = logos.some((logo) => /<\s*image[\s>]/i.test(logo.svg));
   const hygieneOk = logos.length > 0 && svgReports.every((report) => report.status === "pass")
@@ -154,14 +158,13 @@ export function gate4TechnicalWithoutApprovals(input: Gate4Input): SupervisorGat
 
   const licenceOk = !!input.typography && input.typography.roles.every((role) => {
     const listed = lookupCatalogueFont(role.face.family);
-    if (listed?.commercial || role.face.availability === "commercial_licence_required") {
-      return hasAdminException(input.approvals, "commercial_font_licence", { family: role.face.family })
-        || hasAdminException(input.approvals, "commercial_font_licence");
+    if (listed?.commercial || role.face.availability === "commercial_licence_required" ||
+        role.face.commercial_clearance_required || role.face.licence.type === "commercial") {
+      return hasAdminException(input.approvals, "commercial_font_licence", { family: role.face.family });
     }
     return recordFontLicence(role.face.licence).passed;
   });
-  const commercialHandled = !input.typography || !commercialFontsNeedClearance(input.typography)
-    || hasAdminException(input.approvals, "commercial_font_licence");
+  const commercialHandled = !input.typography || !unclearedFamilies(input.typography, input.approvals).length;
   const silent = input.typography?.rendered_verification.filter((row) => row.silent_substitution || !row.rendered_matches) ?? [{ role: "missing" }];
   const antiHabitOk = !!input.typography && !input.typography.anti_habit.flagged && !!input.colour && !input.colour.anti_habit.flagged;
 
@@ -185,7 +188,7 @@ export function gate4TechnicalWithoutApprovals(input: Gate4Input): SupervisorGat
 
   const proofSuites = logos.map((logo) => {
     try {
-      return evaluateRenderProofs(logo.svg);
+      return evaluateRenderProofs(logo.svg, input.paper, "strict", spelling(logo));
     } catch {
       return null;
     }
@@ -195,7 +198,7 @@ export function gate4TechnicalWithoutApprovals(input: Gate4Input): SupervisorGat
     .every((proof) => proof.verdict !== "fail"));
   const monoDerived = logos.every((logo) => {
     try {
-      return verifyMonochromeVariants(logo.svg).status === "pass";
+      return verifyMonochromeVariants(logo.svg, spelling(logo)).status === "pass";
     } catch {
       return false;
     }

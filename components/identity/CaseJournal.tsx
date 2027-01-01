@@ -105,7 +105,7 @@ export function CaseJournal({record,change,disabled}:{record:CaseRecord;change:C
           <label className={s.field}>{artwork?"Original approved master":"Application proof · optional"}
             <input type="file" name="original" data-testid="journal-file" required={artwork} disabled={blocked} accept=".svg,.pdf,.png,.jpg,.jpeg"/>
           </label>
-          <p className={s.note}>Plain SVG, PDF, PNG or JPEG up to 8 MB. Files stay in this browser and are included in the private case download.</p>
+          <p className={s.note}>Plain SVG, PDF, PNG or JPEG up to 8 MB. {record.clientStudy?"Files save to your project":"Files stay in this browser"} and are included in the private case download.</p>
         </>}
         {artwork && <label className={s.inline}>
           <input type="checkbox" name="confirmed" data-testid="journal-confirm" required disabled={blocked}/>

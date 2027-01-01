@@ -8,7 +8,7 @@ import { planPart9Discovery, recordPart9Answer } from "../src/lib/identity-engin
 import { freshIdentityState } from "../src/lib/identity-engine/store";
 import { RESEARCH_DOSSIER_VERSION } from "../src/lib/identity-engine/types";
 import { blank, changeNaming, fresh, namingInputs, type NamingState } from "../src/lib/naming-state";
-import { fixture } from "./naming-fixtures";
+import { add, fixture } from "./naming-fixtures";
 
 type Records = Parameters<typeof projectLogoBrief>[1];
 const id = "07fae7f9-9f59-4d26-ba77-0573d878d984";
@@ -57,6 +57,37 @@ test("admin brief uses the current finalist, approved Ava evidence and public ca
   assert.equal(projectLogoBrief(id,data).publicTopic,"");
   assert.equal(projectLogoBrief(id,data).brief.use,"");
   assert.doesNotMatch(JSON.stringify(projectLogoBrief(id,data)),/0800|private\.invalid/i);
+});
+
+test("a name spoken to Ava requires separate approval bound to this revision and consent",()=>{
+  const data=project(),memory=data.interview.memory;
+  const {turn}=add(memory,"naming","confirmed","We are keeping the name Harbour Oats.");
+  memory.spellings=[{turn,kind:"brand",heard:"Harbour Oats",value:"Harbour Oats"}];
+  const state=fresh();
+  data.naming=state;
+  const read=()=>projectLogoBrief(id,data,true);
+  assert.throws(read,code("name_required"));
+  state.keptName={approval:true,name:"Harbour Oats",epoch:1,interview:4};
+  const prior=structuredClone(memory);
+  assert.equal(read().brief.name,"Harbour Oats");
+  assert.equal(read().nameSource,"kept");
+  assert.deepEqual(memory,prior);
+  assert.deepEqual(state.costs,[]);
+  for(const change of [{approval:false},{interview:3},{epoch:2},{name:"Harbor Oats"}]){
+    data.naming={...state,keptName:{...state.keptName,...change} as typeof state.keptName};
+    assert.throws(read,code("name_required"));
+  }
+  data.naming=state;
+  memory.spellings=[];
+  for(const name of ["","Keep our name","https://example.org","secret","a".repeat(49)]){
+    state.keptName.name=name;
+    assert.throws(read,code("name_required"));
+  }
+  state.keptName.name="Harbour Oats";
+  memory.materials={stage:"established",business:"Coffee",references:[],keep:"",change:"",uploads:[],
+    assets:[{kind:"name",note:"Old spelling",disposition:"replace"}]};
+  // A current explicit keep decision supersedes an older materials preference.
+  assert.equal(read().brief.name,"Harbour Oats");
 });
 
 test("a kept name only uses verified direct answers and never invents logo uses", () => {
@@ -215,4 +246,27 @@ test("rejects changed grants, unfinished or busy projects, invalid selections an
   reject("existing_identity",d=>{ d.identity.assets.push({kind:"logo_master",status:"approved",asset_id:"a",
     preserved:true,digest:"f",version:1}); });
   await assert.rejects(loadLogoProject("invalid id"),code("project_unavailable"));
+});
+
+test("refining, replacing, deciding and starting new remain distinct through the brief revision",()=>{
+  const inputs=["none","refine","replace","undecided"] as const;
+  const results=inputs.map(disposition=>{
+    const data=project();
+    data.interview.memory.materials={stage:"established",business:"Coffee",keep:"",change:"",references:[],uploads:[],
+      assets:disposition==="none"?[]:[{kind:"logo",disposition,note:"A square cup stamp Keep original proportions"}]};
+    return projectLogoBrief(id,data,true);
+  });
+  assert.equal(new Set(results.map(p=>p.sourceRevision)).size,4);
+  assert.ok(results[1].brief.research.includes("Keep original proportions"));
+  assert.ok(!results[2].brief.research.includes("original proportions"));
+  assert.deepEqual(results[3].scope?.resolve,["logo"]);
+});
+test("a literal name survives the full logo input without accepting a generic keep command",()=>{
+  for(const name of ["Keep Going","Afro.Co","Map  A","Keep my name"]){
+    const d=project();d.naming=null;
+    d.interview.memory.materials={stage:"established",business:"Coffee",keep:"",change:"",references:[],uploads:[],
+      assets:[{kind:"name",disposition:"keep",note:name}]};
+    if(name==="Keep my name")assert.throws(()=>projectLogoBrief(id,d,true),code("name_required"));
+    else assert.equal(projectLogoBrief(id,d,true).brief.name,name);
+  }
 });

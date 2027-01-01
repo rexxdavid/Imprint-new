@@ -17,7 +17,7 @@ type Props={
   change:Change;saving:boolean;failure:string;onContinue:()=>void;onBusyChange:(busy:boolean)=>void;
   Exports:ComponentType<{mark:MarkVersion;name:string;rules?:string}>;
 };
-type Preview={input:SymbolInput;preview:string;ready:boolean};
+type Preview={providerLabel?:string;providerScope?:string;input:SymbolInput;preview:string;ready:boolean};
 const src=(art:MarkVersion["art"],ink="#20241d")=>"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(markSvg(art,ink));
 async function post<T>(token:string,body:object,signal?:AbortSignal):Promise<T>{
   const reply=await fetch("/api/identity/logo/client",{method:"POST",credentials:"same-origin",
@@ -96,7 +96,7 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
     lock.current=true;onBusyChange(true);setBusy(true);setError("");window.scrollTo(0,0);
     try{
       if(!await change({},"Symbol research requested",concept.title+" · "+focus))return;
-      const {study:result}=await post<{study:SymbolStudy}>(token,{...request,wordmark:preview.input.wordmark,action:"symbol",
+      const {study:result}=await post<{study:SymbolStudy}>(token,{...request,wordmark:preview.input.wordmark,action:"symbol",providerScope:preview.providerScope,
         requestId:crypto.randomUUID(),confirmed:true,preview:preview.preview,focus:focus.trim()});
       if(!result?.directions?.length)throw Error("No usable symbol came back. No automatic retry was made.");
       const study={...result,at:new Date().toISOString(),input:preview.input,focus:focus.trim(),logo:choice};
@@ -151,7 +151,7 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
             <label className={s.focus}>What should we explore or avoid? <span>Optional</span>
               <textarea value={focus} maxLength={300} rows={3} onChange={e=>setFocus(e.target.value)}
                 placeholder="A ritual, a detail customers notice, or something to change…"/></label>
-            <p className={s.note}>Public search uses “{preview.input.topic}”. OpenAI via OpenRouter receives your brief, Brand DNA, logo notes{preview.input.wordmark.optics?", local artwork measurements":""} and feedback. The original drawing stays on this device. Each study costs up to $0.16 from the shared budget.</p>
+            <p className={s.note}>Firecrawl searches the public terms “{preview.input.topic}”. {preview.providerLabel??"The selected provider"} receives your brief, Brand DNA, logo notes{preview.input.wordmark.optics?", local artwork measurements":""} and feedback. The original drawing stays on this device. Each study costs up to $0.16 from the shared budget.</p>
             {!preview.ready&&<p role="status">New research is unavailable. Your current choices are safe.</p>}
             <button type="button" className={ui.next} data-testid="research-symbol" disabled={disabled||!preview.ready}
               onClick={()=>void research()}>Research my symbol <NextArrow/></button>

@@ -1,3 +1,5 @@
+import {advanceIdentity} from "../shared-brief-store";
+import {sha256Hex} from "./digest";
 import { IDENTITY_SCHEMA_VERSION, type IdentityState } from "./types";
 
 export type IdentityDb = {
@@ -53,15 +55,70 @@ function assertIdentityKey(key: string): void {
   if (!key.startsWith(IDENTITY_KEY_PREFIX) || key.length > 160) throw new IdentityStoreError("invalid_identity_key", 400);
 }
 
+// Keep long vector paths byte-for-byte without increasing the size of any
+// identity row. This reference exists in storage only, never in the client API.
+type MasterRef = {hash:string; parts:number};
+type StoredIdentity = IdentityState & {artworkRef?:MasterRef;iconRef?:MasterRef};
+const partSize=36_000;
+const maxParts=40;
+const partName=(hash:string)=>"svg-"+hash.slice(0,36);
+
+// Only compact metadata if the state is still over budget with the master
+// stored separately. A larger drawing must not change the approved palette.
+export function needsMetadataCompaction(state:IdentityState):boolean {
+  if(payloadBytes(state)<=IDENTITY_ROW_BUDGET)return false;
+  if(state.approved_icon?.svg)state={...state,approved_icon:{...state.approved_icon,svg:""},
+    iconRef:{hash:"0".repeat(64),parts:maxParts}} as StoredIdentity;
+  if(!state.reconstruction?.svg)return payloadBytes(state)>IDENTITY_ROW_BUDGET;
+  return payloadBytes({...state,reconstruction:{...state.reconstruction,svg:""},
+    artworkRef:{hash:"0".repeat(64),parts:maxParts}})>IDENTITY_ROW_BUDGET;
+}
+
 export function createIdentityStore(sessionId: string, db: IdentityDb) {
   if (!sessionId.trim() || sessionId.length > 160) throw new IdentityStoreError("invalid_session", 400);
 
+  async function saveArtwork(svg:string):Promise<MasterRef>{
+    const hash=sha256Hex(svg), bytes=Buffer.from(svg,"utf8");
+    const parts=Math.ceil(bytes.length/partSize);
+    if(!parts||parts>maxParts)throw new IdentityStoreError("row_budget_exceeded",413);
+    for(let i=0;i<parts;i++){
+      const data=bytes.subarray(i*partSize,(i+1)*partSize).toString("base64");
+      const saved=await putSnapshot(partName(hash),i+1,{data});
+      if(!saved.inserted&&(await getSnapshot<{data:string}>(partName(hash),i+1))?.data!==data)
+        throw new IdentityStoreError("master_conflict");
+    }
+    return {hash,parts};
+  }
+  async function loadArtwork({hash,parts}:MasterRef){
+    if(!/^[a-f0-9]{64}$/.test(hash)||!Number.isSafeInteger(parts)||parts<1||parts>maxParts)
+      throw new IdentityStoreError("invalid_master_ref");
+    const buffers:Buffer[]=[];
+    for(let i=1;i<=parts;i++){
+      const chunk=await getSnapshot<{data:string}>(partName(hash),i);
+      if(typeof chunk?.data!=="string")throw new IdentityStoreError("master_part_missing");
+      buffers.push(Buffer.from(chunk.data,"base64"));
+    }
+    const svg=Buffer.concat(buffers).toString("utf8");
+    if(sha256Hex(svg)!==hash)throw new IdentityStoreError("master_changed");
+    return svg;
+  }
+
   async function readState(lock = false): Promise<IdentityState> {
-    const [row] = await db.sql<{ payload: IdentityState }>(
+    const [row] = await db.sql<{ payload: StoredIdentity }>(
       "select payload from discovery_assessment_groups where session_id=$1 and evidence_key=$2 and group_no=$3" + (lock ? " for update" : ""),
       [sessionId, IDENTITY_STATE_KEY, IDENTITY_STATE_GROUP],
     );
-    return row?.payload ?? freshIdentityState();
+    if(!row?.payload)return freshIdentityState();
+    const {artworkRef,iconRef,...state}=row.payload;
+    if(iconRef){
+      if(!state.approved_icon||state.approved_icon.svg!=="")throw new IdentityStoreError("conflicting_master");
+      state.approved_icon={...state.approved_icon,svg:await loadArtwork(iconRef)};
+    }
+    if(artworkRef){
+      if(!state.reconstruction||state.reconstruction.svg!=="")throw new IdentityStoreError("conflicting_master");
+      state.reconstruction={...state.reconstruction,svg:await loadArtwork(artworkRef)};
+    }
+    return state;
   }
 
   async function writeState(expectedRevision: number, next: IdentityState): Promise<IdentityState> {
@@ -69,12 +126,22 @@ export function createIdentityStore(sessionId: string, db: IdentityDb) {
       const current = await readState(true);
       if (current.revision !== expectedRevision) throw new IdentityStoreError("stale_revision", 409);
       const stored: IdentityState = { ...next, schema: IDENTITY_SCHEMA_VERSION, revision: current.revision + 1 };
-      assertBudget(stored);
+      let row:StoredIdentity=stored;
+      if(stored.reconstruction?.svg&&payloadBytes(stored)>IDENTITY_ROW_BUDGET){
+        const artworkRef=await saveArtwork(stored.reconstruction.svg);
+        row={...stored,reconstruction:{...stored.reconstruction,svg:""},artworkRef};
+      }
+      if(stored.approved_icon?.svg&&payloadBytes(row)>IDENTITY_ROW_BUDGET){
+        const iconRef=await saveArtwork(stored.approved_icon.svg);
+        row={...row,approved_icon:{...stored.approved_icon,svg:""},iconRef};
+      }
+      assertBudget(row);
+      await advanceIdentity(db.sql,sessionId,stored,current);
       await db.sql(
         `insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload)
          values($1,$2,$3,$4::jsonb) on conflict(session_id,evidence_key,group_no)
          do update set payload=excluded.payload`,
-        [sessionId, IDENTITY_STATE_KEY, IDENTITY_STATE_GROUP, JSON.stringify(stored)],
+        [sessionId, IDENTITY_STATE_KEY, IDENTITY_STATE_GROUP, JSON.stringify(row)],
       );
       return stored;
     });
@@ -82,6 +149,10 @@ export function createIdentityStore(sessionId: string, db: IdentityDb) {
 
   async function putSnapshot(kind: string, version: number, payload: unknown): Promise<{ key: string; inserted: boolean }> {
     const key = snapshotKey(kind, version);
+    if(kind==="recon"&&payloadBytes(payload)>IDENTITY_ROW_BUDGET){
+      const svg=(payload as {svg?:unknown})?.svg;
+      if(typeof svg==="string"&&svg)payload={...payload as object,svg:"",artworkRef:await saveArtwork(svg)};
+    }
     assertBudget(payload);
     const rows = await db.sql<{ evidence_key: string }>(
       `insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload)
@@ -99,6 +170,10 @@ export function createIdentityStore(sessionId: string, db: IdentityDb) {
       "select payload from discovery_assessment_groups where session_id=$1 and evidence_key=$2 and group_no=$3 and octet_length(payload::text)<=$4",
       [sessionId, key, IDENTITY_LEDGER_GROUP, IDENTITY_ROW_BUDGET],
     );
+    if(kind==="recon"&&row?.payload&&typeof row.payload==="object"&&"artworkRef" in row.payload){
+      const {artworkRef,...rest}=row.payload;
+      return {...rest,svg:await loadArtwork(artworkRef as MasterRef)} as T;
+    }
     return row?.payload ?? null;
   }
 

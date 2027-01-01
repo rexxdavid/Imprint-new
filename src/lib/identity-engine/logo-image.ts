@@ -1,6 +1,12 @@
+import sharp from "sharp";
+import {inspectPixels} from "./logo-vision";
+import {resolveAIProvider,providerImageRequest,providerFailureMessage,type AISelection} from "../ai-provider";
+import {usageFetch,estimateUsageCost,providerUsage} from "../ai-usage";
+import {DEVICE_FREE_ARTWORK_INSTRUCTION,artworkInspectionBrief,artworkInspectionSchema,assertArtworkInspection} from "../artwork-guards";
 // Server-only transport for one commissioned, original sketch. The caller
 // authorises the owner, checks the live-sketch gate and reserves the complete
 // amount durably before entering here. Never issue a retry from this adapter.
+import { logoFeeling } from "./logo-intent";
 import { crc32, inflateSync } from "node:zlib";
 import { approvedClientRuntime, approvedQaRuntime } from "../ava-runtime";
 import type { LogoBrief, SketchConcept as Concept } from "./logo-contract";
@@ -9,6 +15,7 @@ export const LOGO_IMAGE_MODEL = "gpt-image-2.6-flare";
 export const ADMIN_SUNBURST = "gpt-image-2.6-sunburst";
 export type DrawingModel=typeof LOGO_IMAGE_MODEL|typeof ADMIN_SUNBURST;
 export const LOGO_IMAGE_RESERVATION_USD = 0.35;
+export const LOGO_SKETCH_RESERVATION_USD = LOGO_IMAGE_RESERVATION_USD+0.10;
 const endpoint = "https://api.openai.com/v1/images/generations";
 const dimension = 1024;
 const maxPromptBytes = 10_000;
@@ -43,42 +50,16 @@ function requireValid(value: unknown, code: string): asserts value {
 function directImageKey() {
   if (typeof window!=="undefined" || !(approvedClientRuntime() || approvedQaRuntime()) ||
     process.env.IMPRINT_ENABLE_IDENTITY_SYSTEM!=="1" || process.env.IMPRINT_ENABLE_CLIENT_AI!=="1" ||
-    process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED!=="1" ||
-    process.env.IMPRINT_OPENROUTER_RETENTION!=="approved_safety_retention")return "";
-  const key=process.env.OPENAI_API_KEY?.trim()??"";
-  return /^sk-(?!or-)[A-Za-z0-9_-]{20,}$/.test(key) ? key : "";
+    process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED!=="1")return "";
+  return process.env.OPENAI_API_KEY?.trim()||process.env.IMPRINT_AVA_CLIENT_KEY?.trim()||process.env.IMPRINT_OPENROUTER_API_KEY?.trim()||"";
 }
 
-// Authenticated metadata only. Never spend research credit when the server
-// has no direct OpenAI credential or cannot see the selected image model.
+// Validate the active configuration without a billable call or silent route
+// discovery. Access errors from the chosen provider remain explicit.
 export async function checkLogoImageRoute(selected:DrawingModel=LOGO_IMAGE_MODEL):Promise<string> {
   if(selected!==LOGO_IMAGE_MODEL && selected!==ADMIN_SUNBURST)return "Unsupported drawing model.";
-  const key=directImageKey();
-  if(!key)return "A direct OpenAI key is unavailable on this server. No paid request was sent.";
-  const failed="Could not verify direct OpenAI image access. No paid request was sent.";
-  try {
-    const reply=await fetch("https://api.openai.com/v1/models/"+selected,{
-      method:"GET",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(8000),
-      headers:{authorization:"Bearer "+key,accept:"application/json"},
-    });
-    if(reply.status!==200 || reply.redirected || !reply.body || Number(reply.headers.get("content-length"))>16_384){
-      void reply.body?.cancel().catch(()=>{});
-      if(reply.status===401)return "OpenAI did not accept the server key. No paid request was sent.";
-      if(reply.status===403 || reply.status===404)return "OpenAI did not confirm access to "+selected+" (HTTP "+reply.status+"). No paid request was sent.";
-      return failed;
-    }
-    const reader=reply.body.getReader();
-    const bytes=new Uint8Array(16_384);
-    let used=0;
-    for(;;){
-      const part=await reader.read();
-      if(part.done) break;
-      if(used+part.value.byteLength>bytes.length){void reader.cancel().catch(()=>{});return failed;}
-      bytes.set(part.value,used);used+=part.value.byteLength;
-    }
-    const model=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(0,used)));
-    return !model?.error && model?.object==="model" && model?.id===selected ? "" : failed;
-  } catch { return failed; }
+  if(!directImageKey())return "Image generation is unavailable in this runtime. No paid request was sent.";
+  try{await resolveAIProvider("image");return "";}catch(error){return providerFailureMessage(error);}
 }
 
 function tokens(n:unknown):n is number {
@@ -87,7 +68,7 @@ function tokens(n:unknown):n is number {
 
 // Direct Images returns token counts, not an invoice. Use the standard
 // uncached price even if the account qualifies for a lower rate.
-function estimate(usage:ImageReply["usage"],editing:boolean) {
+function validateImageUsage(usage:ImageReply["usage"],editing:boolean) {
   const missing="unverified_sketch_cost";
   const input=usage?.input_tokens,output=usage?.output_tokens,details=usage?.input_tokens_details;
   requireValid(tokens(input) && input>0 && tokens(output) && output>0 && usage?.total_tokens===input+output,missing);
@@ -100,8 +81,7 @@ function estimate(usage:ImageReply["usage"],editing:boolean) {
       out.text_tokens+out.image_tokens===output,missing);
   }
   requireValid(input<=12_000 && output<=9_000,"invalid_sketch_usage");
-  // Charge all reported output at the image rate for the local budget.
-  return (5*textIn+8*imageIn+30*output)/1_000_000;
+  // Validation is separate from the editable price-table estimate.
 }
 
 function excerpt(value: string, limit: number) {
@@ -408,6 +388,7 @@ function developmentPrompt(b:LogoBrief,c:Concept,feedback:string,key:string,revi
     "No headings, labels, numbering, notes, arrows, scenery, decoration, mockups, watermarks or frames. No borrowed logos, generic category icons or imitation of a named designer.",
     "Form: "+s.form+". "+construction[s.form],
     letteringDirection(b,presentation,s.form),
+    logoFeeling(b),
     edit ? "Resolve the selected design only. Retain the distinctive gesture. Refine line endings, even out accidental tangencies and keep important openings legible at small size."
       : approach+" Both must be complete primary logos. Keep the idea recognisable without its story. Reject interchangeable clip art and literal instruction icons.",
     s.technique==="dynamic"?"Resolve one memorable static master per design with a stable identifying part.":treatments[s.technique],
@@ -464,41 +445,33 @@ export async function renderLogoSketch(brief:LogoBrief, concept:Concept, feedbac
   requireValid(key,"sketch_provider_disabled");
   const prompt=validatedPrompt(brief,concept,feedback,key,planner);
   requireValid(selected===LOGO_IMAGE_MODEL || ((planner==="PD04" || planner==="PD05") && selected===ADMIN_SUNBURST),"invalid_sketch_brief");
-  return requestImage(key,prompt,undefined,selected);
+  const drawing=await requestImage(key,prompt,undefined,selected);
+  const pixels=await sharp(Buffer.from(drawing.image.split(",")[1],"base64"),{limitInputPixels:1024*1024}).flatten({background:"#fff"}).resize(768,768,{fit:"inside"}).jpeg({quality:78}).toBuffer();
+  const inspected=await inspectPixels(artworkInspectionBrief+" Report schema: "+JSON.stringify(artworkInspectionSchema),{brand:brief.name},["data:image/jpeg;base64,"+pixels.toString("base64")],AbortSignal.timeout(36000));
+  assertArtworkInspection(inspected.value,(brief.avoid??"").split(/[,;\n]/).map(s=>s.trim()).filter(Boolean));
+  requireValid(Number.isFinite(inspected.costUSD)&&inspected.costUSD>=0&&inspected.costUSD<=0.1,"sketch_spend_limit");
+  return {...drawing,costUSD:Number((drawing.costUSD+inspected.costUSD).toFixed(9))};
 }
 
 // One image per separately authorised stage. Only the selected 512px crop
 // enters the edit. Never resolve an external URL or carry stored edit state.
 // https://developers.openai.com/api/reference/resources/images/methods/edit
-async function requestImage(key:string,prompt:string,crop?:string,selected:DrawingModel=LOGO_IMAGE_MODEL):Promise<{image:string;model:string;costUSD:number}> {
-  const signal = AbortSignal.timeout(98_000);
-  let reply: ImageReply;
-  try {
-    const response = await fetch(crop?"https://api.openai.com/v1/images/edits":endpoint,{
-      method:"POST",cache:"no-store",redirect:"error",signal,
-      headers:{authorization:"Bearer "+key,"content-type":"application/json"},
-      body:JSON.stringify({
-        model:selected,prompt,n:1,size:"1024x1024",quality:"high",
-        output_format:"png",background:"opaque",stream:false,
-        ...(crop ? {images:[{image_url:crop}],store:false} : {}),
-      }),
-    });
-    reply = await readReply(response);
-  } catch (e) {
-    if (signal.aborted) throw new Error("sketch_provider_timeout");
-    if (e instanceof Error && /^(sketch_provider_[1-5]\d\d|invalid_sketch_response)$/.test(e.message)) throw e;
-    throw new Error("sketch_provider_unavailable");
-  }
-  const model=reply?.model;
-  requireValid(reply && !reply.error && (model===undefined || model===selected ||
-    (typeof model==="string" && model.startsWith(selected+"-") &&
-      /^\d{4}-\d{2}-\d{2}$/.test(model.slice(selected.length+1)))) &&
-    (reply.provider===undefined || String(reply.provider).toLowerCase()==="openai") &&
-    (reply.size===undefined || reply.size==="1024x1024") &&
-    (reply.output_format===undefined || reply.output_format==="png"),"invalid_sketch_response");
-  const costUSD=estimate(reply.usage,!!crop);
-  requireValid(costUSD <= LOGO_IMAGE_RESERVATION_USD,"sketch_spend_limit");
-  requireValid(Array.isArray(reply.data) && reply.data.length===1 &&
-    (reply.data[0]?.media_type===undefined || reply.data[0]?.media_type==="image/png"),"invalid_sketch_response");
-  return {image:checkedPng(reply.data[0]?.b64_json),model:selected,costUSD};
+async function requestImage(_key:string,prompt:string,crop?:string,_selected:DrawingModel=LOGO_IMAGE_MODEL):Promise<{image:string;model:string;costUSD:number}> {
+  const configured=await resolveAIProvider("image");
+  const selected:AISelection=_selected===ADMIN_SUNBURST?{...configured,model:(configured.provider==="openrouter"?"openai/":"")+ADMIN_SUNBURST}:configured;
+  const signal=AbortSignal.timeout(98_000);
+  const size="1024x1024",quality="high",imageSize=size+":"+quality;
+  const {url,init}=providerImageRequest(selected,{prompt:prompt+"\n"+DEVICE_FREE_ARTWORK_INSTRUCTION,size,quality,images:crop?[crop]:undefined});
+  let reply:ImageReply;
+  try{reply=await readReply(await usageFetch({engine:"logo",step:crop?"logo_refinement":"logo_generation",provider:selected.provider,model:selected.model,units:{images:1},imageSize})(url,{...init,signal}));}
+  catch(e){if(signal.aborted)throw Error("sketch_provider_timeout");if(e instanceof Error&&/^(sketch_provider_[1-5]\d\d|invalid_sketch_response)$/.test(e.message))throw e;throw Error("sketch_provider_unavailable");}
+  requireValid(reply&&!reply.error&&(reply.model===undefined||reply.model===selected.model||typeof reply.model==="string"&&reply.model.startsWith(selected.model+"-"))&&
+    (reply.output_format===undefined||reply.output_format==="png")&&(reply.size===undefined||reply.size===size),"invalid_sketch_response");
+  if(selected.provider==="openai")validateImageUsage(reply.usage,!!crop);
+  const measured=providerUsage(reply,selected.model);
+  const costUSD=await estimateUsageCost({provider:selected.provider,model:selected.model,units:{...measured.units,images:1},imageSize,usageKnown:measured.known});
+  requireValid(typeof costUSD==="number"&&Number.isFinite(costUSD)&&costUSD>=0,"unverified_sketch_cost");
+  requireValid(costUSD<=LOGO_IMAGE_RESERVATION_USD,"sketch_spend_limit");
+  requireValid(Array.isArray(reply.data)&&reply.data.length===1&&(reply.data[0]?.media_type===undefined||reply.data[0]?.media_type==="image/png"),"invalid_sketch_response");
+  return {image:checkedPng(reply.data[0]?.b64_json),model:selected.model,costUSD};
 }

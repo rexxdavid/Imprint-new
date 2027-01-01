@@ -1,8 +1,13 @@
+import {usageFetch} from "../ai-usage";
+import {namingPlan} from "./plan";
+import {unsafePublicContact} from "../ava-privacy";
 // Server-side port of palette-and-persona 8ad1fae0, naming-research.ts and
 // ai.server.ts. Only explicitly approved public keywords and candidate names
 // belong here. Never turn the interview, founder story or a supplied URL into
 // a search. Snippets are untrusted observations, never evidence of word origin.
+import {allowedRegistryInput, encodedDomain, marketDomains} from "./domain-market";
 import { AsyncLocalStorage } from "node:async_hooks";
+import {priceCharacters} from "../naming-terms";
 import { createHash } from "node:crypto";
 
 export type ResearchScope = {
@@ -50,9 +55,9 @@ const object = (v:unknown):v is Record<string,unknown> => !!v && typeof v==="obj
 const compact = (s:unknown,n:number) => typeof s==="string" ? s.replace(/[\p{Cc}\p{Cf}<>]/gu," ").replace(/\s+/gu," ").trim().slice(0,n) : "";
 const normal = (s:string) => s.normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
 const phrase = (text:string, term:string) => !!normal(term) && (" "+normal(text)+" ").includes(" "+normal(term)+" ");
-function keyword(s:string,max=90) {
+function keyword(s:string,max=90,amount=false) {
   if (typeof s!=="string" || !s.trim() || s.length>max || !/\p{L}/u.test(s) ||
-      !/^[\p{L}\p{M}\p{N} &,\u2019'\-\/()+]+$/u.test(s) || /(?:\d[ ()-]*){7}|\/\/|\b(?:sk-or|email|phone|password|apikey|token)\b/i.test(s))
+      !/^[\p{L}\p{M}\p{N} &,\u2019'\-\/()+]+$/u.test(amount?priceCharacters(s):s) || unsafePublicContact(s) || /(?:\d[ ()-]*){7}|\/\/|\b(?:sk-or|email|password|apikey|token)\b/i.test(s))
     throw Error("invalid_public_keyword");
   return s.trim().normalize("NFC").replace(/ +/g," ");
 }
@@ -72,7 +77,7 @@ export function publicLanguage(language?:string){
 }
 function scopeFor(s:ResearchScope):ResearchScope {
   const language=publicLanguage(s.language);
-  return {subcategory:keyword(s.subcategory),market:keyword(s.market),job:keyword(s.job),price:keyword(s.price,60),
+  return {subcategory:keyword(s.subcategory),market:keyword(s.market),job:keyword(s.job),price:s.price==="" ? "" : keyword(s.price,60,true),
     ...(s.industry?{industry:keyword(s.industry)}:{}),...(language?{language:keyword(language,48)}:{})};
 }
 // Accept public HTTPS result links for human review only. Never fetch them.
@@ -122,11 +127,12 @@ export const firecrawlEndpoint="https://api.firecrawl.dev/v2/search";
 // same reservation.
 export type FirecrawlAttempt={started:boolean;counted:boolean};
 export const firecrawlAttempt=new AsyncLocalStorage<FirecrawlAttempt>();
+export const researchPurpose=new AsyncLocalStorage<string>();
 export type FirecrawlClock={
   now?:()=>number;
   sleep?:(ms:number,signal:AbortSignal)=>Promise<void>;
 };
-const firecrawlWindowMs=61_000,firecrawlMaxRetryMs=120_000,firecrawlTimeoutMs=20_000;
+const firecrawlWindowMs=61_000,firecrawlMinRetryMs=60_000,firecrawlMaxRetryMs=120_000,firecrawlTimeoutMs=20_000;
 const firecrawlMaxQueryRetries=16,firecrawlMaxConcurrent=2,firecrawlTransientRetries=2;
 function abortError(signal:AbortSignal){
   return signal.reason instanceof Error?signal.reason:Object.assign(new Error("This operation was aborted"),{name:"AbortError"});
@@ -140,19 +146,22 @@ async function defaultSleep(ms:number,signal:AbortSignal){
     signal.addEventListener("abort",onAbort,{once:true});
   });
 }
+function firecrawlWaitMs(requested:number){
+  return Math.min(firecrawlMaxRetryMs,Math.max(firecrawlMinRetryMs,requested));
+}
 export function firecrawlRetryAfterMs(header:string|null,now=Date.now()){
   if(!header)return firecrawlWindowMs;
   const trimmed=header.trim();
   if(/^\d+(?:\.\d+)?$/.test(trimmed)){
     const seconds=Number(trimmed);
     if(!(seconds>0))return firecrawlWindowMs;
-    return Math.min(firecrawlMaxRetryMs,Math.ceil(seconds*1000));
+    return firecrawlWaitMs(Math.ceil(seconds*1000));
   }
   const date=Date.parse(trimmed);
   if(Number.isFinite(date)){
     const wait=date-now;
     if(wait<=0)return firecrawlWindowMs;
-    return Math.min(firecrawlMaxRetryMs,wait);
+    return firecrawlWaitMs(wait);
   }
   return firecrawlWindowMs;
 }
@@ -214,7 +223,7 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
   const run=async(query:string,signal:AbortSignal)=>{
     if(!token)return firecrawlFailure("missing_key","unavailable");
     if(creditsExhausted)return firecrawlFailure("http_402");
-    let rateRetries=0,transientRetries=0,held=false;
+    let rateRetries=0,transientRetries=0,held=false,attempt=0;
     const drop=()=>{if(held){held=false;release();}};
     try{
       for(;;){
@@ -225,15 +234,15 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
         await acquire(signal);
         held=true;
         try {
-          const res=await send(firecrawlEndpoint,{
+          const res=await usageFetch({step:researchPurpose.getStore()??"research-search",provider:"firecrawl",model:"search",units:{searchCredits:1},attempt:++attempt},send)(firecrawlEndpoint,{
             method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
             body:JSON.stringify({query,limit:4,sources:["web"]}),redirect:"error",cache:"no-store",
             signal:AbortSignal.any([signal,AbortSignal.timeout(firecrawlTimeoutMs)]),
           });
           if(res.status===429){
             // Stay on Firecrawl. Wait out this rate-limit window, then retry.
-            // A naming screen needs ~80 searches, so a 10/min plan must be able
-            // to continue across as many windows as the run timeout allows.
+            // All candidates share a finite run budget, and a 10/min plan
+            // may require several windows to complete those checks.
             const wait=firecrawlRetryAfterMs(res.headers.get("retry-after"),now());
             await res.body?.cancel();
             rateRetries++;
@@ -294,20 +303,40 @@ const registry="https://data.iana.org/rdap/dns.json";
 // IANA must advertise this exact HTTPS endpoint. No user-selected hosts or
 // redirects. Missing ccTLD records remain unknown until verified and pinned.
 const pins:Record<string,string[]> = {
-  com:["https://rdap.verisign.com/com/v1/"], ng:["https://rdap.nic.net.ng/"], co:["https://rdap.nic.co/"],
+  com:["https://rdap.verisign.com/com/v1/"],
+  net:["https://rdap.verisign.com/net/v1/"],
+  org:["https://rdap.publicinterestregistry.org/rdap/"],
+  ng:["https://rdap.nic.net.ng/"],
+  ca:["https://rdap.ca.fury.ca/rdap/"],
+  uk:["https://rdap.nominet.uk/uk/"],
+  in:["https://rdap.nixiregistry.in/rdap/"],
+  ke:["https://rdap.kenic.or.ke/"],
+  id:["https://rdap.pandi.id/rdap/"],
+  br:["https://rdap.registro.br/"],
+  sn:["https://rdap.nic.sn/whois43/"],
+  fr:["https://rdap.nic.fr/"],
+  au:["https://rdap.cctld.au/rdap/"],
+  nl:["https://rdap.sidn.nl/"],
+  pl:["https://rdap.dns.pl/"],
+  fi:["https://rdap.fi/rdap/rdap/"],
+  no:["https://rdap.norid.no/"],
+  ar:["https://rdap.nic.ar/"],
+  sg:["https://rdap.sgnic.sg/rdap/"],
+  co:["https://rdap.nic.co/"],
 };
 const unknown=():Registration=>({status:"unknown",url:null});
 export function registryRdap(send:typeof fetch=fetch):Rdap {
   let services:Promise<unknown[]>|undefined,expires=0;
   return async(domain,signal)=>{
-    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:com|ng|com\.ng|co)$/.test(domain))return unknown();
+    if (!allowedRegistryInput(domain))return unknown();
     const tld=domain.split(".").at(-1)!;
+    if(!Object.hasOwn(pins,tld))return unknown();
     try {
       signal.throwIfAborted();
       if(!services || Date.now()>=expires) {
         expires=Date.now()+86400000;
         services=(async()=>{
-          const response=await send(registry,{signal:AbortSignal.any([signal,AbortSignal.timeout(4500)]),redirect:"error",cache:"no-store"});
+          const response=await usageFetch({step:"domain-bootstrap",provider:"iana",model:"rdap",nonBillable:true},send)(registry,{signal:AbortSignal.any([signal,AbortSignal.timeout(4500)]),redirect:"error",cache:"no-store"});
           if(!response.ok){await response.body?.cancel();throw Error("bad_bootstrap");}
           const body=await readJson(response);
           if(!Array.isArray(body.services))throw Error("bad_bootstrap");
@@ -319,7 +348,7 @@ export function registryRdap(send:typeof fetch=fetch):Rdap {
         item[0].includes(tld)&&Array.isArray(item[1])&&item[1].includes(allowed)));
       if(!base)return unknown();
       const url=base+"domain/"+domain;
-      const res=await send(url,{headers:{accept:"application/rdap+json, application/json"},
+      const res=await usageFetch({step:"domain-registration-check",provider:"registry",model:"rdap",nonBillable:true,acceptedStatuses:[404]},send)(url,{headers:{accept:"application/rdap+json, application/json"},
         signal:AbortSignal.any([signal,AbortSignal.timeout(4800)]),redirect:"error",cache:"no-store"});
       if(![200,404].includes(res.status)){await res.body?.cancel();return unknown();}
       const body=await readJson(res);
@@ -365,29 +394,26 @@ function fallbackQueries(scope:ResearchScope):[Purpose,string][] {
     ...extra.map((c):[Purpose,string]=>["analogue",c+" "+price+" brand design cultural reference"]),
     ["analogue",analogueSectors(scope)[0]+" "+job+" brand identity case study"]];
 }
-const nigerianLanguages=["Yoruba","Igbo","Hausa"];
-function marketLanguages(market:string,language?:string) {
-  const confirmed=publicLanguage(language);
-  if(confirmed)return [confirmed];
-  const place=normal(market);
-  if(/\b(?:nigeria|lagos|ibadan|ilorin|abuja|kano|enugu|kaduna|phc|port harcourt)\b/.test(place))
-    return nigerianLanguages;
-  if(/\b(?:ghana|accra|kumasi)\b/.test(place))return ["Akan","Ga"];
-  if(/\b(?:kenya|nairobi)\b/.test(place))return ["Swahili"];
-  return [];
-}
+// A market describes the audience. Only the customer's chosen tradition
+// belongs in cultural research. Creative freedom never selects a language.
 export function culturalQueryPlan(scope:ResearchScope,language=scope.language):[Purpose,string][] {
-  if(!language||(!isPreferenceLanguage(language)&&!publicLanguage(language)))return [];
-  const langs=marketLanguages(scope.market,language);
-  const queries:[Purpose,string][]=langs.slice(0,3).map(lang=>["cultural",lang+" "+scope.market+" naming heritage"]);
-  queries.push(["cultural",scope.market+" cultural design heritage"]);
-  queries.push(["cultural",scope.subcategory+" "+scope.market+" cultural brand names"]);
-  if(!langs.length)queries.push(["cultural",scope.market+" indigenous language expressions"]);
-  return queries;
+  if(!language?.trim())return [];
+  const choice=publicLanguage(language);
+  if(choice){
+    const term=keyword(choice,48);
+    return [["cultural",term+" naming traditions and heritage"],
+      ["cultural",term+" language community sources and pronunciation"],
+      ["cultural",term+" "+scope.subcategory+" naming references"]];
+  }
+  return [["cultural",scope.subcategory+" cultural brand names worldwide"],
+    ["cultural",scope.subcategory+" cultural design heritage"],
+    ["cultural",scope.subcategory+" community naming traditions"],
+    ["cultural",scope.subcategory+" cross-cultural naming case studies"]];
 }
 function culturalFallbacks(scope:ResearchScope):[Purpose,string][] {
-  return [["cultural",scope.market+" design heritage brands"],
-    ["cultural",scope.subcategory+" "+scope.market+" heritage brands"]];
+  const context=publicLanguage(scope.language)??scope.subcategory;
+  return [["cultural",context+" design heritage brands"],
+    ["cultural",context+" contemporary naming traditions"]];
 }
 export function isLowSignalSource(hit:{url:string;title:string;description:string}) {
   const host=hostOf(hit.url),blob=hit.title+" "+hit.description;
@@ -608,7 +634,7 @@ export function createResearch(options:Options={}) {
     if(!options.search||usage.searches>=max)return answer("unavailable",[],stamp(),"search_unavailable");
     usage.searches++;
     try {
-      const raw=await options.search(query,signal);
+      const raw=await researchPurpose.run(purpose,()=>options.search!(query,signal));
       signal.throwIfAborted();
       if(raw.status!=="completed")return answer(raw.status==="unavailable"?"unavailable":"failed",[],stamp(),
         raw.error||(raw.status==="unavailable"?"search_unavailable":"search_failed"));
@@ -622,7 +648,11 @@ export function createResearch(options:Options={}) {
       const completed=answer("completed",results,checkedAt);
       if(!reusable&&!results.length&&raw.zeroResults==="exa_receipt")completed.zeroResults="exa_receipt";
       return completed;
-    }catch{signal.throwIfAborted();return answer("failed",[],stamp(),"search_failed");}
+    }catch(error){
+      signal.throwIfAborted();
+      if(error instanceof Error&&error.message==="spend_limit")throw error;
+      return answer("failed",[],stamp(),"search_failed");
+    }
   }
   async function market(input:ResearchScope){
     const rawLanguage=typeof input.language==="string"?input.language.trim().normalize("NFC"):undefined;
@@ -649,13 +679,14 @@ export function createResearch(options:Options={}) {
     }
     return study;
   }
-  async function domainCheck(domain:string):Promise<DomainCheck>{
+  async function domainCheck(domain:string,failed:boolean):Promise<DomainCheck>{
     signal.throwIfAborted();
     const fallback=()=>({domain,checkedAt:stamp(),...unknown()});
-    if(!options.rdap||usage.domains>=maxDomains||!/^[a-z0-9]{1,63}\./.test(domain))return fallback();
+    const ascii=encodedDomain(domain);
+    if(failed||!options.rdap||usage.domains>=maxDomains||!ascii)return fallback();
     usage.domains++;
     try {
-      const row=await options.rdap(domain,signal);
+      const row=await options.rdap(ascii,signal);
       signal.throwIfAborted();
       return {...row,domain,checkedAt:stamp()};
     }catch{signal.throwIfAborted();return fallback();}
@@ -673,17 +704,18 @@ export function createResearch(options:Options={}) {
     });
     return limited(names,2,async(name):Promise<Screen>=>{
       const quoted='"'+name+'" ';
-      const queries=await limited<[Purpose,string],Query>([
-        ["name-category",quoted+scope.subcategory],["name-market",quoted+scope.market],["name-brand",quoted+"brand company"],
-        ["meaning",quoted+[publicLanguage(scope.language),scope.market,"meaning slang dictionary"].filter(Boolean).join(" ")],
-      ],2,lookup);
+      const terms={
+        "name-category":scope.subcategory,"name-market":scope.market,"name-brand":"brand company",
+        meaning:[publicLanguage(scope.language),scope.market,"meaning slang dictionary"].filter(Boolean).join(" "),
+      };
+      const checks=namingPlan.checks.map((purpose):[Purpose,string]=>[purpose,quoted+terms[purpose]]);
+      const queries=await limited(checks,2,lookup);
       const conflict=checkConflict(scope,name,queries);
-      const meaning=checkMeaning(scope,name,queries[3]);
-      // Only the explicit ASCII-friendly label is checked. Display the actual
-      // queried domain separately so spelling variants are never implied.
-      const key=normal(name).replace(/ /g,"");
-      const domains=await limited(["com","ng","com.ng","co"],2,suffix=>
-        domainCheck(key+"."+suffix));
+      const meaning=checkMeaning(scope,name,queries.find(q=>q.purpose==="meaning")!);
+      // Never imply that an accent-stripped spelling is the same registration.
+      const key=name.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}-]/gu,"");
+      const domains=await limited(marketDomains(scope.market),2,suffix=>
+        domainCheck(key+"."+suffix,combined(queries)==="failed"));
       signal.throwIfAborted();
       return {name,status:combined(queries),conflict,domains,meaning,queries,preliminary:true};
     });

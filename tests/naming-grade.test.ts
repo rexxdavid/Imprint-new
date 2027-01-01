@@ -94,7 +94,7 @@ test("Generator, director and writer prompts keep real-name, screening and story
   assert.match(generated.system,/16–20 total/);
   assert.match(generated.system,/syllable-salad/);
   assert.match(generated.system,/moodboard/);
-  assert.match(generated.system,/Yoruba or Pidgin/);
+  assert.match(generated.system,/Never force local or cultural dictionary words from any language/);
   assert.match(generated.system,/coined or blended/);
   assert.match(generated.system,/routine captions/);
   assert.match(generated.system,/Adjective \+ Noun/);

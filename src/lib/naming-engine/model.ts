@@ -1,19 +1,17 @@
 // Server-only transport. The caller verifies the session, consent and budget,
-// and reserves the full ceiling before each independent job. No automatic retry
-// of the same provider. OpenAI is a backup only after OpenRouter fails closed.
+// and reserves the full ceiling before each independent job. The admin-selected
+// provider is authoritative; failures never trigger another provider.
 import { AsyncLocalStorage } from "node:async_hooks";
+import {namingPlan} from "./plan";
 import type { Model } from "./editor";
-import { AVA_MODEL, MAX_AVA_COST_USD } from "../ava-supervisor";
+import { MAX_AVA_COST_USD } from "../ava-supervisor";
+import {AIProviderError,resolveAIProvider,providerChatBody,type AIRole,type AISelection} from "../ai-provider";
+import {estimateUsageCost,usageFetch} from "../ai-usage";
 import { openRouterProviderPolicy } from "../llm";
 
-const endpoint="https://openrouter.ai/api/v1/chat/completions";
 export const openaiEndpoint="https://api.openai.com/v1/chat/completions";
 const maxBytes=28_000, maxTokens=4096, maxReplyBytes=131_072;
-const maxPrice={prompt:2,completion:10,request:0};
-const maxCost=Math.min(0.10,MAX_AVA_COST_USD);
-// Even at one token per input byte, ($2 × 28,000 + $10 × 4,096) / 1M
-// leaves $0.00304 for the provider's framing within one $0.10 reservation.
-const ceiling=(maxPrice.prompt*maxBytes+maxPrice.completion*maxTokens)/1_000_000;
+const maxCost=Math.min(namingPlan.modelCents/100,MAX_AVA_COST_USD);
 
 type Receipt={inputTokens:number;outputTokens:number;costUSD:number;latencyMs:number};
 export class NamingModelError extends Error {
@@ -41,21 +39,17 @@ function count(value:unknown):value is number {
 function statusCode(status:number){
   return Number.isInteger(status)&&status>=100&&status<=599?String(status):"error";
 }
-function openaiKey(){
-  const key=process.env.OPENAI_API_KEY?.trim()??"";
-  return key&&!/[^\x21-\x7e]/.test(key)?key:"";
+export function openaiNamingModel(){ return "gpt-4.1"; }
+export async function estimateOpenAICost(promptTokens:number,completionTokens:number,model="gpt-4.1"){
+  return estimateUsageCost({provider:"openai",model,units:{inputTokens:promptTokens,outputTokens:completionTokens}});
 }
-export function openaiNamingModel(){
-  const override=process.env.IMPRINT_OPENAI_NAMING_MODEL?.trim();
-  if(override&&/^[A-Za-z0-9._:-]{1,80}$/.test(override)&&!override.includes("/"))return override;
-  return AVA_MODEL.replace(/^openai\//,"");
-}
-export function estimateOpenAICost(promptTokens:number,completionTokens:number){
-  return (maxPrice.prompt*promptTokens+maxPrice.completion*completionTokens)/1_000_000;
-}
-function fallbackStatus(code:string){
-  return code==="naming_unavailable"||code==="provider_timeout"||
-    /^naming_provider_error_(?:402|429|5\d\d)$/.test(code);
+export async function namingModelPrices(selected:AISelection){
+  const [prompt,completion]=await Promise.all([
+    estimateUsageCost({provider:selected.provider,model:selected.model,units:{inputTokens:1_000_000}}),
+    estimateUsageCost({provider:selected.provider,model:selected.model,units:{outputTokens:1_000_000}}),
+  ]);
+  check(prompt!==null&&completion!==null&&prompt>0&&completion>0,"model_price_unavailable");
+  return {prompt,completion,request:0};
 }
 
 // Never return or log provider diagnostics, raw rejected content or keys.
@@ -82,22 +76,22 @@ async function completion(res:Response,prefix:"naming_provider_error"|"naming_op
 }
 
 function readResult(reply:Completion,opts:{
-  key:string;started:number;signal:AbortSignal;timeout:AbortSignal;expectModel:string;openai:boolean;
+  key:string;started:number;signal:AbortSignal;timeout:AbortSignal;expectModel:string;openai:boolean;prices:{prompt:number;completion:number};outputLimit:number;
 }):{value:unknown;costUSD:number;usage:Receipt}{
   const inputTokens=reply?.usage?.prompt_tokens,outputTokens=reply?.usage?.completion_tokens;
   const reported=reply?.usage?.cost;
   const costUSD=opts.openai
     ?(typeof reported==="number"&&Number.isFinite(reported)&&reported>=0?reported:
-      count(inputTokens)&&count(outputTokens)?estimateOpenAICost(inputTokens,outputTokens):NaN)
+      count(inputTokens)&&count(outputTokens)?(opts.prices.prompt*inputTokens+opts.prices.completion*outputTokens)/1_000_000:NaN)
     :reported;
   const modelOk=opts.openai
     ?typeof reply?.model==="string"&&(reply.model===opts.expectModel||reply.model.startsWith(opts.expectModel+"-"))
-    :reply?.model===AVA_MODEL && (reply.provider===undefined||reply.provider==="OpenAI");
+    :reply?.model===opts.expectModel&&(reply.provider===undefined||!opts.expectModel.startsWith("openai/")||reply.provider==="OpenAI");
   check(modelOk,"provider_mismatch");
   check(count(inputTokens)&&count(outputTokens)&&typeof costUSD==="number"&&Number.isFinite(costUSD)&&costUSD>=0,"unverified_usage");
   const usage={inputTokens,outputTokens,costUSD,latencyMs:Math.max(0,Date.now()-opts.started)};
   const reject=(code:string):never=>{throw new NamingModelError(code,usage);};
-  if(!(inputTokens<=maxBytes&&outputTokens<=maxTokens&&costUSD<=maxCost))reject("spend_limit");
+  if(!(inputTokens<=maxBytes&&outputTokens<=opts.outputLimit&&costUSD<=maxCost))reject("spend_limit");
   if(opts.signal.aborted||opts.timeout.aborted)reject("cancelled");
   const first=reply.choices?.[0],content=first?.message?.content;
   if(reply.error||!Array.isArray(reply.choices)||reply.choices.length!==1||first?.finish_reason!=="stop"||
@@ -128,64 +122,54 @@ async function dispatch(opts:{
   }
 }
 
-export function namingModel({key,send=fetch}:{key:string;send?:typeof fetch}):Model {
+const roleMap:Record<JobRole,AIRole>={generator:"naming",director:"critic",writer:"copy",artDirector:"studioPlanner",visualReview:"vision"};
+type JobRole=Parameters<Model>[0]["role"];
+export function namingModel({send=fetch,resolve=resolveAIProvider,prices=namingModelPrices}:{
+  // Accepted for older callers only. Credentials cannot choose a provider.
+  key?:string;send?:typeof fetch;resolve?:(role:AIRole)=>Promise<AISelection>;prices?:typeof namingModelPrices;
+}={}):Model {
   return async(job,signal)=>{
     const started=Date.now();
     let usage:Receipt|undefined;
     const attempt:NamingModelAttempt={started:false};
     const run=async()=>{
-      const backup=openaiKey();
-      const openrouter=typeof key==="string"?key.trim():"";
       check(!signal.aborted,"cancelled");
-      check(typeof window==="undefined"&&ceiling<=maxCost&&
+      check(typeof window==="undefined"&&
         process.env.IMPRINT_ENABLE_CLIENT_AI==="1"&&process.env.IMPRINT_REALTIME_SEMANTIC==="1"&&
-        process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1"&&
-        process.env.IMPRINT_OPENROUTER_MODELS?.trim()===AVA_MODEL&&
-        process.env.IMPRINT_OPENROUTER_RETENTION==="approved_safety_retention"&&
-        ((openrouter.length>0&&!/[^\x21-\x7e]/.test(openrouter))||backup.length>0),"provider_disabled");
-      check(job&&["generator","director","writer","artDirector","visualReview"].includes(job.role)&&typeof job.system==="string"&&job.system.trim(),"invalid_naming_job");
+        process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1","provider_disabled");
+      check(job&&Object.hasOwn(roleMap,job.role)&&typeof job.system==="string"&&job.system.trim(),"invalid_naming_job");
+      const selected=await resolve(roleMap[job.role]);
+      check(selected.key.length>0&&!/[^\x21-\x7e]/.test(selected.key),"ai_provider_key_missing");
+      if(selected.provider==="openrouter")check(process.env.IMPRINT_OPENROUTER_RETENTION==="approved_safety_retention","provider_disabled");
       let data:string;
       try{data=JSON.stringify(job.data);}catch{throw new NamingModelError("invalid_naming_job");}
       check(typeof data==="string"&&Buffer.byteLength(job.system)+Buffer.byteLength(data)<=maxBytes,"invalid_naming_job");
       const messages=[{role:"system",content:job.system},{role:"user",content:data}];
-      check(messages.every(m=>(!openrouter||!m.content.includes(openrouter))&&(!backup||!m.content.includes(backup))&&
+      check(messages.every(m=>!m.content.includes(selected.key)&&
         !/\bsk-(?:or-v1|proj)-[A-Za-z0-9_-]+/i.test(m.content)),"invalid_naming_job");
-      const invokeOpenAI=async()=>{
-        check(backup.length>0,"provider_disabled");
-        const timeout=AbortSignal.timeout(55_000);
-        const model=openaiNamingModel();
-        const body=JSON.stringify({
-          model,messages,max_tokens:maxTokens,response_format:{type:"json_object"},
-        });
-        const reply=await dispatch({url:openaiEndpoint,key:backup,body,send,signal,timeout,prefix:"naming_openai_error"});
-        const result=readResult(reply,{key:backup,started,signal,timeout,expectModel:model,openai:true});
-        usage=result.usage;
-        return {value:result.value,costUSD:result.costUSD};
-      };
-      if(!openrouter)return invokeOpenAI();
-      try{
-        const timeout=AbortSignal.timeout(55_000);
-        const body=JSON.stringify({
-          model:AVA_MODEL,messages,max_tokens:maxTokens,response_format:{type:"json_object"},
-          provider:{...openRouterProviderPolicy(),only:["OpenAI"],allow_fallbacks:false,max_price:maxPrice},
-          prompt_cache_options:{mode:"explicit"},usage:{include:true},
-        });
-        const reply=await dispatch({url:endpoint,key:openrouter,body,send,signal,timeout,prefix:"naming_provider_error"});
-        const result=readResult(reply,{key:openrouter,started,signal,timeout,expectModel:AVA_MODEL,openai:false});
-        usage=result.usage;
-        return {value:result.value,costUSD:result.costUSD};
-      }catch(error){
-        if(error instanceof NamingModelError&&error.usage)usage=error.usage;
-        const code=signal.aborted?"cancelled":error instanceof NamingModelError?error.code:"naming_unavailable";
-        if(backup&&!signal.aborted&&fallbackStatus(code))return invokeOpenAI();
-        throw error instanceof NamingModelError?error:new NamingModelError(code,usage);
-      }
+      const rates=await prices(selected);
+      // Reserve for a conservative input bound and provider framing. A costly
+      // critic may use fewer output tokens while the ten-name run cap stays fixed.
+      const inputBound=Buffer.byteLength(job.system)+Buffer.byteLength(data)+512;
+      const outputLimit=Math.min(maxTokens,Math.floor((maxCost*1_000_000-rates.prompt*inputBound)/rates.completion));
+      check(outputLimit>=512,"spend_limit");
+      const timeout=AbortSignal.timeout(55_000);
+      const body=JSON.stringify(providerChatBody(selected,{
+        messages,max_tokens:outputLimit,response_format:{type:"json_object"},
+        provider:{...openRouterProviderPolicy(),...(selected.model.startsWith("openai/")?{only:["OpenAI"]}:{}),allow_fallbacks:false,max_price:rates},
+        prompt_cache_options:{mode:"explicit"},usage:{include:true},
+      }));
+      const steps:Record<JobRole,string>={generator:"name-generation",director:"critic-pass",writer:"copywriting",artDirector:"art-direction",visualReview:"visual-review"};
+      const measuredSend=usageFetch({step:steps[job.role],provider:selected.provider,model:selected.model},send);
+      const reply=await dispatch({url:selected.baseUrl+"/chat/completions",key:selected.key,body,send:measuredSend,signal,timeout,
+        prefix:selected.provider==="openai"?"naming_openai_error":"naming_provider_error"});
+      const result=readResult(reply,{key:selected.key,started,signal,timeout,expectModel:selected.model,openai:selected.provider==="openai",prices:rates,outputLimit});
+      usage=result.usage;
+      return {value:result.value,costUSD:result.costUSD};
     };
-    try{
-      return await namingModelAttempt.run(attempt,run);
-    } catch(error) {
-      const timeout=error instanceof NamingModelError&&error.code==="provider_timeout";
-      const code=signal.aborted?"cancelled":timeout?"provider_timeout":
+    try{return await namingModelAttempt.run(attempt,run);}
+    catch(error){
+      const code=signal.aborted?"cancelled":error instanceof AIProviderError?error.code:
         error instanceof NamingModelError?error.code:usage?"invalid_naming_result":"naming_unavailable";
       throw new NamingModelError(code,usage??(error instanceof NamingModelError?error.usage:undefined));
     }

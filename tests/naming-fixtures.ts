@@ -107,8 +107,14 @@ export function fixture(f=founders[4]) {
 
 export const approval=(b:NamingBrief):Approval=>({version,revision:b.revision,digest:digest(b),approved:true,model:true,publicSearch:true});
 
-// Twenty unique candidates: five territories of four names, sized to publish
-// two collections of five after gates, screening and director review.
+// The first pool deliberately includes names that must fail gates. The existing
+// refill can supply additional proposals, each subject to all the same checks.
+export const refillSamples=[
+  "Restitch","Hemroom","Bell & Thread","Second Seam","The Repair Desk",
+  "Cuffkeeper","Odd Button","Patch Club","Sleevenote","Mend Round",
+  "Roll Call","Needle House","Loop End","Side Pocket","Darning Hall",
+  "Back in Blue","Schoolyard","Tuckline","Spare Bobbin","The Uniform Key",
+];
 export const namingSamples=[
   "Undated","Nexa","Have You Eaten?","Studio Olne",
   "Lumina","Basket","Banyan","Ticket",

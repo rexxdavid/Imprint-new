@@ -25,22 +25,31 @@ export interface LogoBrief {
 export type LogoStyleEvidence = {
   typeLock:"open"|"keep"|"refine";
   colourLock:"open"|"keep"|"refine";
+  preservedType?:string[];
+  preservedColours?:string[];
   typeSignals:string[];
   colourSignals:string[];
   research:string[];
 };
 
 // Keep the session reference in memory. Persist only the reviewed evidence.
-export type LogoProject = {
+// Private review evidence stays outside the provider prompt, story and client response.
+export type LogoProject = import("./types").PrivateReviewEvidence & {
   sessionId:string;
   sourceRevision:string;
   nameSource:"naming"|"kept";
+  namingCulture?:string;
+  sharedSource?:import("../shared-brief-store").BriefPointer;
   brief:LogoBrief;
   publicTopic:string;
   sources:string[];
   styleEvidence?:LogoStyleEvidence;
+  storyFacts?:import("../studio-live/story").StoryFacts;
   symbolEvidence?:string[];
   designEvidence?:string[];
+  // Kept masters are only attached by the private, non-generating review route.
+  keptMaster?:{fileId:string;ink:string;svg:string;digest:string};
+  scope?:{keepMark?:boolean;decision:"refine"|"replace"|"undecided"|"new";resolve:string[];instruction:string;missingDetail:boolean};
 };
 export type LogoProjectRef = Pick<LogoProject,"sessionId"|"sourceRevision">;
 

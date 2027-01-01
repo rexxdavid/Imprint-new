@@ -2,6 +2,8 @@
 // gates are mandatory: an asset or system with blocking technical defects
 // cannot be approved. Exceptions keep an audit trail of actor, reason and time.
 
+import { lookupCatalogueFont } from "./font-catalogue";
+import { digestOf } from "./digest";
 import { requireIdentitySystem } from "./flag";
 import {
   ADMIN_EXCEPTION_VERSION,
@@ -10,6 +12,8 @@ import {
   type AdminExceptionKind,
   type ApprovalLedger,
   type CustomerApprovalKind,
+  type TypographyEngineContract,
+  type IdentityState,
 } from "./types";
 
 export function emptyApprovalLedger(): ApprovalLedger {
@@ -48,10 +52,11 @@ export function recordCustomerApproval(ledger: ApprovalLedger, input: {
     asset_ids: [...input.asset_ids],
     technical_gate_passed: true as const,
   };
-  return {
-    ...ledger,
-    customer: [...ledger.customer.filter((item) => item.kind !== input.kind), approval],
-  };
+  const previous = ledger.customer.find(item => item.kind === "logo_direction");
+  const changed = input.kind === "logo_direction" && (!previous || previous.ref !== approval.ref ||
+    JSON.stringify([...previous.asset_ids].sort()) !== JSON.stringify([...approval.asset_ids].sort()));
+  const retained = ledger.customer.filter(item => item.kind !== input.kind && !(changed && item.kind === "identity_system"));
+  return { ...ledger, customer: [...retained, approval] };
 }
 
 export function recordAdminException(ledger: ApprovalLedger, input: {
@@ -66,6 +71,7 @@ export function recordAdminException(ledger: ApprovalLedger, input: {
 }): ApprovalLedger {
   requireIdentitySystem(input.env);
   requireActorReason(input.actor, input.reason);
+  if (input.kind === "commercial_font_licence" && !input.family?.trim()) throw new Error("approval_font_family_required");
   const exception: AdminException = {
     schema: ADMIN_EXCEPTION_VERSION,
     id: "exc-" + input.kind + "-" + (ledger.exceptions.length + 1),
@@ -74,7 +80,7 @@ export function recordAdminException(ledger: ApprovalLedger, input: {
     reason: input.reason.trim(),
     at: input.at ?? new Date().toISOString(),
     asset_id: input.asset_id,
-    family: input.family,
+    family: input.family?.trim(),
     approved: input.approved !== false,
   };
   return { ...ledger, exceptions: [...ledger.exceptions, exception] };
@@ -89,12 +95,41 @@ export function hasAdminException(
   kind: AdminExceptionKind,
   match?: { asset_id?: string; family?: string },
 ): boolean {
+  if (kind === "commercial_font_licence") {
+    const family = match?.family?.trim().toLowerCase();
+    if (!family) return false;
+    // An explicit withdrawal supersedes all earlier licences for this family only.
+    return [...(ledger?.exceptions ?? [])].reverse().find(item =>
+      item.kind === kind && item.family?.trim().toLowerCase() === family)?.approved === true;
+  }
   return !!ledger?.exceptions.some((item) => {
     if (!item.approved || item.kind !== kind) return false;
     if (match?.asset_id && item.asset_id && item.asset_id !== match.asset_id) return false;
     if (match?.family && item.family && item.family.toLowerCase() !== match.family.toLowerCase()) return false;
     return true;
   });
+}
+
+export function unclearedFamilies(contract: TypographyEngineContract, ledger?: ApprovalLedger) {
+  const families = contract.roles.filter(({face}) => face.commercial_clearance_required ||
+    face.availability === "commercial_licence_required" || face.licence?.type === "commercial" ||
+    lookupCatalogueFont(face.family)?.commercial).map(({face}) => face.family.trim());
+  return [...new Set(families)].filter(family => !hasAdminException(ledger, "commercial_font_licence", {family}));
+}
+
+// Bind new votes to the actual artwork, registry versions and selected styles.
+// Status transitions from production_ready to approved are deliberately excluded.
+export function approvalReference(state: IdentityState, kind: CustomerApprovalKind) {
+  const assets = state.asset_registry?.assets.filter(asset => asset.kind === "logo_variant" || asset.asset_id === "logo-primary")
+    .map(({asset_id,version,digest}) => ({asset_id,version,digest}));
+  const styles = kind === "identity_system" ? {type: state.typography?.roles, colour: state.colour?.roles,
+    ...(state.registration?.studioStyleVersion?{studioStyleVersion:state.registration.studioStyleVersion}:{})} : undefined;
+  return "identity-v2/" + kind + "/" + digestOf({assets, svg: state.reconstruction?.svg, icon: state.approved_icon, ...(state.registration?.markUse?{markUse:state.registration.markUse}:{}), paper:state.registration?.paper, styles});
+}
+export function approvalCurrent(state: IdentityState, kind: CustomerApprovalKind) {
+  const vote = state.approvals?.customer.find(item => item.kind === kind);
+  return !!vote?.technical_gate_passed && ((!state.registration && !vote.ref.startsWith("identity-v2/")) ||
+    vote.ref === approvalReference(state,kind));
 }
 
 export function blockingTechnicalDefects(checks: { id: string; passed: boolean; detail: string }[]): string[] {

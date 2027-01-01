@@ -411,7 +411,18 @@ export interface StaleDecision {
   preserved_asset_ids: string[];
 }
 
-export interface SharedIdentityContext {
+// Optional, private source-labelled inputs for review. Never convert
+// a note, a plan or an unanswered field into a verified selling claim.
+export type BuyingDecisions = Partial<Record<"price"|"channels", Tagged<string>>>;
+
+export interface PrivateReviewEvidence {
+  buying?: BuyingDecisions;
+  launch?: Tagged<string>;
+  character_notes?: Partial<Record<"personality"|"feeling"|"values",Tagged<string>>>;
+}
+
+export interface SharedIdentityContext extends PrivateReviewEvidence {
+  namingCulture?:string;
   schema: typeof CONTEXT_VERSION;
   context: VersionRef;
   session_id: string;
@@ -435,7 +446,7 @@ export interface SharedIdentityContext {
   previous_feedback: { at: string; target: string; feedback: string; decision?: string }[];
   approved_decisions: { stage: string; decision: string; ref: VersionRef }[];
   selected_logo?: VersionRef;
-  missing_information: { field: string; blocking: boolean }[];
+  missing_information: { field: string; blocking: boolean; reason?: "not_answered" }[];
   calibration_refs: VersionRef[];
   upstream: { dna: VersionRef; approved_name: VersionRef; intake: VersionRef };
   stale_decisions: StaleDecision[];
@@ -573,11 +584,20 @@ export interface IdentityState {
   concepts?: LogoConcept[];
   experimentation_log?: ExperimentationLog;
   reconstruction?: ReconstructionResult;
+  /** Separate master. May be used only with matching registry and customer approvals. */
+  approved_icon?: {svg:string;asset_id:string;version:number};
+  registration?: {productionCount?:number;brief?:import("../shared-brief-store").BriefPointer;reviewedBriefDigest?:string;namingCulture?:string;repair?:import("./production-recovery").RecoveryReceipt;storyFacts?:import("../studio-live/story").StoryFacts;originalDigest?:string;at:string;by:string;notes:string;research:string;proof:string;paper:string;sourceRevision:string;
+    reviewRevision:number;selectionDigest:string;lettering:string;fontsChecked:boolean;inspected:boolean;smallSizeProofs?:import("./render-proofs").SmallSizeUse;
+    /** Pre-existing Studio grants and photo receipts must reproduce their original handoff. */
+    studioStyleVersion?:1;markUse?:string};
   typography?: TypographyEngineContract;
   colour?: ColourArchitectureContract;
   calibration_refs?: VersionRef[];
   handoff?: StudioHandoffContract;
-  production_handoff?: import("./studio-handoff").StudioHandoffV1;
+  production_handoff?: Pick<import("./studio-handoff").StudioHandoffV1,
+    "contract_version"|"session_id"|"generated_at"|"identity_system"|"approvals"|"namingCulture"> & {
+      logo_variants?: Pick<import("./studio-handoff").StudioHandoffLogoVariant,"kind"|"asset_id"|"version"|"sha256">[];
+    };
   assets: IdentityAssetRecord[];
   influence_traces: NameInfluenceTrace[];
   cost_ledger: IdentityCostLedger;

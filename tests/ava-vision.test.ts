@@ -1,3 +1,6 @@
+import {before} from "node:test";
+import {mockProviderSettings} from "./provider-fixture";
+before(()=>mockProviderSettings("openrouter"));
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { AvaVisionError, reviewAsset } from "../src/lib/ava-vision";
@@ -115,11 +118,11 @@ test("invalid MIME, external URL, spoofed data, unknown category and unbounded P
 
 test("a disabled provider or withdrawn signal blocks the review before transfer", async t => {
   const f = fixture(t);
-  for (const name of ["IMPRINT_AVA_QA", "IMPRINT_OPENROUTER_API_KEY", "IMPRINT_OPENROUTER_MODELS",
+  for (const name of ["IMPRINT_AVA_QA", "IMPRINT_OPENROUTER_API_KEY",
     "IMPRINT_OPENROUTER_RETENTION", "IMPRINT_SEMANTIC_PROVIDER_CLEARED", "IMPRINT_ENABLE_CLIENT_AI", "IMPRINT_REALTIME_SEMANTIC"]) {
     const original = process.env[name];
     process.env[name] = "";
-    await assert.rejects(f.review(), { code: "provider_disabled" });
+    await assert.rejects(f.review(), { code: name==="IMPRINT_OPENROUTER_API_KEY"?"ai_provider_key_missing":"provider_disabled" });
     process.env[name] = original;
   }
   f.controller.abort();

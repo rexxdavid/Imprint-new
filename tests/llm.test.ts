@@ -1,29 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { extractDetailed, extractWithLlm, parseModelJson } from "../src/lib/llm";
+import { AIProviderError } from "../src/lib/ai-provider";
+import { sql } from "../src/lib/db";
+import { mockProviderSettings } from "./provider-fixture";
 
-const saved = {
-  key: process.env.IMPRINT_LLM_API_KEY,
-  gemini: process.env.IMPRINT_GEMINI_API_KEY,
-  openrouter: process.env.IMPRINT_OPENROUTER_API_KEY,
-  base: process.env.IMPRINT_LLM_BASE_URL,
-  model: process.env.IMPRINT_LLM_MODEL,
-  routerModels: process.env.IMPRINT_OPENROUTER_MODELS,
-};
-
-test.afterEach(() => {
-  for (const [name, value] of [
-    ["IMPRINT_LLM_API_KEY", saved.key],
-    ["IMPRINT_GEMINI_API_KEY", saved.gemini],
-    ["IMPRINT_OPENROUTER_API_KEY", saved.openrouter],
-    ["IMPRINT_LLM_BASE_URL", saved.base],
-    ["IMPRINT_LLM_MODEL", saved.model],
-    ["IMPRINT_OPENROUTER_MODELS", saved.routerModels],
-  ] as const) {
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-  }
-});
+const envNames = ["OPENAI_API_KEY", "IMPRINT_AVA_CLIENT_KEY", "IMPRINT_LLM_API_KEY", "IMPRINT_GEMINI_API_KEY", "IMPRINT_OPENROUTER_API_KEY", "IMPRINT_LLM_BASE_URL", "IMPRINT_LLM_MODEL", "IMPRINT_OPENROUTER_MODELS", "IMPRINT_OPENROUTER_RETENTION", "IMPRINT_SEMANTIC_PROVIDER_CLEARED"] as const;
+const saved = envNames.map(name => process.env[name]);
+test.beforeEach(() => { for (const name of envNames) delete process.env[name]; });
+test.afterEach(() => { envNames.forEach((name, i) => { if (saved[i] === undefined) delete process.env[name]; else process.env[name] = saved[i]; }); });
 
 test("strips json code fences and surrounding prose", () => {
   const fenced = parseModelJson('```json\n{"fields":[{"key":"audience","confidence":0.9,"value":"young professionals"}]}\n```');
@@ -32,112 +17,98 @@ test("strips json code fences and surrounding prose", () => {
   assert.equal((prose as { fields: { key: string }[] }).fields[0].key, "offer");
 });
 
-function fakeFetch(handler: (body: { model?: string }) => { status: number; body: unknown }) {
-  return async (_url: string, init: { body: string }) => {
-    const result = handler(JSON.parse(init.body) as { model?: string });
-    return {
-      ok: result.status >= 200 && result.status < 300,
-      status: result.status,
-      json: async () => result.body,
-      text: async () => (typeof result.body === "string" ? result.body : JSON.stringify(result.body)),
-    };
-  };
-}
-
-test("uses Gemini by default and falls back when the first model errors", async () => {
-  delete process.env.IMPRINT_LLM_BASE_URL;
-  delete process.env.IMPRINT_LLM_MODEL;
-  delete process.env.IMPRINT_GEMINI_API_KEY;
-  delete process.env.IMPRINT_OPENROUTER_API_KEY;
-  process.env.IMPRINT_LLM_API_KEY = "test-key";
+test("OpenAI is the default, even when legacy and alternative provider keys exist", async () => {
+  await mockProviderSettings("openai", false);
+  process.env.OPENAI_API_KEY = "openai-test-key";
+  process.env.IMPRINT_OPENROUTER_API_KEY = "alternative-test-key";
+  process.env.IMPRINT_GEMINI_API_KEY = "legacy-test-key";
+  process.env.IMPRINT_LLM_API_KEY = "legacy-test-key";
   const seen: { url: string; model: string }[] = [];
-  const fetcher = async (url: string, init: { body: string }) => {
-    const body = JSON.parse(init.body) as { model: string; temperature?: number };
-    assert.equal("temperature" in body, false);
+  const coverage = await extractWithLlm("People furnishing a first apartment.", 6, async (url, init) => {
+    const body = JSON.parse(init.body);
     seen.push({ url, model: body.model });
-    if (body.model === "gemini-3.5-flash-lite") {
-      return { ok: false, status: 404, json: async () => ({}), text: async () => "model not found" };
-    }
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        choices: [{ message: { content: '```json\n{"fields":[{"key":"audience","confidence":0.91,"value":"first apartments"}]}\n```' } }],
-      }),
-      text: async () => "",
-    };
-  };
-  const coverage = await extractWithLlm("People furnishing a first apartment.", 6, fetcher);
-  assert.equal(seen[0]?.model, "gemini-3.5-flash-lite");
-  assert.match(seen[0]?.url ?? "", /generativelanguage\.googleapis\.com\/v1beta\/openai\/chat\/completions$/);
-  assert.equal(seen[1]?.model, "gemini-3.1-flash-lite");
+    assert.equal(init.headers.authorization, "Bearer openai-test-key");
+    assert.equal(body.store, false);
+    assert.equal(body.max_tokens, 4096);
+    assert.equal("provider" in body, false);
+    return new Response(JSON.stringify({ choices: [{ message: { content: '```json\n{"fields":[{"key":"audience","confidence":0.91,"value":"first apartments"}]}\n```' } }] }));
+  });
+  assert.deepEqual(seen, [{ url: "https://api.openai.com/v1/chat/completions", model: "gpt-4.1" }]);
   assert.equal(coverage?.audience?.confidence, 0.91);
+  assert.equal(coverage?.audience?.fromQuestion, 6);
 });
 
-test("a custom model is not replaced, and any failure returns no extraction", async () => {
-  delete process.env.IMPRINT_OPENROUTER_API_KEY;
-  delete process.env.IMPRINT_GEMINI_API_KEY;
-  process.env.IMPRINT_LLM_API_KEY = "test-key";
-  process.env.IMPRINT_LLM_MODEL = "gemini-2.5-pro";
+test("the admin-selected model is not replaced on failure, regardless of legacy env mappings", async () => {
+  const settings = await mockProviderSettings("openai", false);
+  settings.models.openai.ava = "gpt-5.4";
+  await sql("update imprint_ai_settings set models=$1::jsonb where id=1", [JSON.stringify(settings.models)]);
+  process.env.OPENAI_API_KEY = "openai-test-key";
+  process.env.IMPRINT_OPENROUTER_API_KEY = "alternative-test-key";
+  process.env.IMPRINT_LLM_MODEL = "legacy-custom-model";
   process.env.IMPRINT_LLM_BASE_URL = "https://example.test/v1";
-  const models: string[] = [];
-  const coverage = await extractWithLlm(
-    "A calm tableware brand.",
-    1,
-    fakeFetch((body) => {
-      models.push(body.model ?? "");
-      return { status: 500, body: "nope" };
-    }),
-  );
-  assert.deepEqual(models, ["gemini-2.5-pro"]);
-  assert.equal(coverage, null);
+  const seen: { url: string; model: string }[] = [];
+  const result = await extractDetailed("A calm tableware brand.", 1, async (url, init) => {
+    const body = JSON.parse(init.body);
+    seen.push({ url, model: body.model });
+    assert.equal(body.max_completion_tokens, 4096);
+    assert.equal("temperature" in body, false);
+    return new Response("selected model unavailable", { status: 500 });
+  });
+  assert.deepEqual(seen, [{ url: "https://api.openai.com/v1/chat/completions", model: "gpt-5.4" }]);
+  assert.equal(result.coverage, null);
+  assert.match(result.error, /openai gpt-5\.4: HTTP 500/);
 });
 
-test("OpenRouter takes precedence and falls back only within the gateway", async () => {
-  delete process.env.IMPRINT_LLM_BASE_URL;
-  delete process.env.IMPRINT_LLM_MODEL;
-  delete process.env.IMPRINT_GEMINI_API_KEY;
-  process.env.IMPRINT_LLM_API_KEY = "gemini-key";
+test("an explicit OpenRouter selection uses its configured model and privacy policy", async () => {
+  await mockProviderSettings("openrouter");
+  process.env.OPENAI_API_KEY = "available-but-unselected";
   process.env.IMPRINT_OPENROUTER_API_KEY = "or-key";
-  process.env.IMPRINT_OPENROUTER_MODELS = "openai/gpt-6.2-sol,google/gemini-3.8-flash";
-  const seen: { url: string; model: string; referer?: string; title?: string }[] = [];
+  process.env.IMPRINT_OPENROUTER_MODELS = "ignored-primary,ignored-secondary";
+  const seen: { url: string; model: string }[] = [];
   const result = await extractDetailed("A small honey company.", 1, async (url, init) => {
-    const body = JSON.parse(init.body) as { model: string };
-    seen.push({ url, model: body.model, referer: init.headers["HTTP-Referer"], title: init.headers["X-Title"] });
-    if (url.includes("generativelanguage.googleapis.com")) {
-      return { ok: false, status: 400, json: async () => ({}), text: async () => "API_KEY_INVALID" };
-    }
-    const policy = JSON.parse(init.body);
-    assert.deepEqual(policy.provider, { data_collection: "deny", zdr: true });
-    assert.equal(policy.max_tokens, 4096);
+    const body = JSON.parse(init.body);
+    seen.push({ url, model: body.model });
+    assert.deepEqual(body.provider, { data_collection: "deny", zdr: true, allow_fallbacks: false });
+    assert.equal(body.max_tokens, 4096);
     assert.equal(init.headers.authorization, "Bearer or-key");
-    if (body.model === "google/gemini-3.8-flash") {
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ choices: [{ message: { content: '{"fields":[{"key":"brand","confidence":0.9,"value":"honey company"}]}' } }] }),
-        text: async () => "",
-      };
-    }
-    return { ok: false, status: 500, json: async () => ({}), text: async () => "should not be called" };
+    assert.equal(init.headers["HTTP-Referer"], "https://imprint.studio");
+    assert.equal(init.headers["X-Title"], "IMPRINT");
+    return new Response(JSON.stringify({ choices: [{ message: { content: '{"fields":[{"key":"brand","confidence":0.9,"value":"honey company"}]}' } }] }));
   });
   assert.equal(result.provider, "openrouter");
   assert.equal(result.coverage?.brand?.confidence, 0.9);
-  assert.equal(seen.filter((call) => call.url.includes("generativelanguage")).length, 0);
-  assert.deepEqual(seen.map(call => call.model), ["openai/gpt-6.2-sol", "google/gemini-3.8-flash"]);
-  assert.equal(seen.at(-1)?.referer, "https://brand-discovery.apps.grok.bot");
-  assert.equal(seen.at(-1)?.title, "IMPRINT Discovery");
+  assert.deepEqual(seen, [{ url: "https://openrouter.ai/api/v1/chat/completions", model: "openai/gpt-6.2-sol" }]);
 });
 
-test("missing key does not call the provider", async () => {
-  delete process.env.IMPRINT_LLM_API_KEY;
-  delete process.env.IMPRINT_GEMINI_API_KEY;
-  delete process.env.IMPRINT_OPENROUTER_API_KEY;
-  let called = false;
-  const coverage = await extractWithLlm("Hello", 1, async () => {
-    called = true;
-    return { ok: true, status: 200, json: async () => ({}), text: async () => "" };
+test("a selected OpenRouter failure does not call another model or OpenAI", async () => {
+  await mockProviderSettings("openrouter");
+  process.env.OPENAI_API_KEY = "available-but-unselected";
+  process.env.IMPRINT_OPENROUTER_API_KEY = "or-key";
+  process.env.IMPRINT_OPENROUTER_MODELS = "ignored-primary,ignored-secondary";
+  const seen: { url: string; model: string }[] = [];
+  const result = await extractDetailed("A small honey company.", 1, async (url, init) => {
+    const body = JSON.parse(init.body);
+    seen.push({ url, model: body.model });
+    assert.equal(body.provider.allow_fallbacks, false);
+    return new Response("model not found", { status: 404 });
   });
-  assert.equal(called, false);
-  assert.equal(coverage, null);
+  assert.deepEqual(seen, [{ url: "https://openrouter.ai/api/v1/chat/completions", model: "openai/gpt-6.2-sol" }]);
+  assert.equal(result.coverage, null);
+  assert.match(result.error, /openrouter openai\/gpt-6\.2-sol: HTTP 404 model not found/);
 });
+
+for (const provider of ["openai", "openrouter"] as const) {
+  test(`a missing selected ${provider} key is a named error and never uses another key`, async () => {
+    await mockProviderSettings(provider, false);
+    if (provider === "openai") process.env.IMPRINT_OPENROUTER_API_KEY = "available-but-unselected";
+    else process.env.OPENAI_API_KEY = "available-but-unselected";
+    process.env.IMPRINT_GEMINI_API_KEY = "legacy-key";
+    process.env.IMPRINT_LLM_API_KEY = "legacy-key";
+    let called = false;
+    await assert.rejects(extractWithLlm("Hello", 1, async () => {
+      called = true;
+      return new Response("{}");
+    }), error => error instanceof AIProviderError && error.code === "ai_provider_key_missing" && error.provider === provider);
+    assert.equal(called, false);
+  });
+}

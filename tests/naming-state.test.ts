@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {namingProviders} from "../src/lib/naming-engine/providers";
 import { initialMemory, type AvaMemory } from "../src/lib/ava-supervisor";
 import { approved, fromReport } from "../src/lib/naming-engine/brief";
 import { blank, changeNaming, fresh, namingInputs, project, NAMING_LEASE_MS, type NamingState } from "../src/lib/naming-state";
@@ -16,7 +17,7 @@ function discovery():AvaMemory {
 }
 const inputs=namingInputs(discovery());
 const start:Extract<NamingAction,{action:"start"}>={
-  action:"start",mode:"open",approval:true,consent:true,language:"",
+  action:"start",grant:namingProviders().grant,mode:"open",approval:true,consent:true,language:"",
   include:["brand","offer","audience"].map(field=>inputs.fields.indexOf(field)),
   scope:{...blank(),subcategory:"Bakery",market:"Bristol",job:"Quick breakfast",price:"Budget",
     businessModel:"Walk up sales at a pier kiosk",channels:"Pier kiosk",character:"Friendly"},
@@ -68,7 +69,7 @@ test("Approval binds the selected evidence, public keywords, supplemental detail
   const brief=fromReport({memory:m},work.choices,12);
   approved(brief,work.receipt);
   assert.deepEqual(m,before);
-  assert.equal(work.grant,"naming-openrouter-exa-rdap-v1");
+  assert.equal(work.grant,namingProviders().grant);
   assert.equal(work.interview,12);
   assert.equal(work.epoch,3);
   assert.equal(work.lease.until,work.at+NAMING_LEASE_MS);
@@ -248,4 +249,68 @@ test("Refine uses private feedback. Explore more retains the exact approved dire
   assert.equal(s.previous[0],current);
   assert.deepEqual(s.previous[0].saved,[0]);
   assert.deepEqual(s.costs,costs);
+});
+
+test("withdrawing interview evidence invalidates paraphrased directions and old feedback",()=>{
+  const m=discovery(),s=fresh(),d="The morning market in the west inspired the ferry bakery";
+  const all={...start,include:inputs.evidence.map((_,i)=>i)};
+  changeNaming(s,all,m,1,1,true,d);
+  assert.equal(s.pending?.choices.direction,d);
+  changeNaming(s,{action:"cancel"},m,1,1,true);
+  changeNaming(s,start,m,1,1,true,d);
+  assert.equal(s.pending?.choices.direction,undefined);
+  const signed=fromReport({memory:m},s.pending!.choices,1);
+  approved(signed,s.pending!.receipt);
+  assert.equal(signed.direction,undefined);
+  changeNaming(s,{action:"cancel"},m,1,1,true);
+  changeNaming(s,{...all,preferences:{...start.preferences!,notes:"Do not use my family history."}},m,1,1,true,d);
+  assert.equal(s.pending?.choices.direction,undefined);
+  assert.equal(s.pending?.choices.notes,undefined);
+});
+
+test("named withdrawals never rely on a family keyword, and still-selected facts stop before reservation",()=>{
+  const m=discovery();
+  add(m,"origin","confirmed","My aunt opened the workshop at Copper Pier.");
+  const input=namingInputs(m),all=input.fields.map((_,i)=>i);
+  assert.ok(input.fields.includes("origin"));
+  const include=all.filter(i=>input.fields[i]!=="origin");
+  for(const notes of ["Do not use Copper Pier.","Do not mention Copper Pier.","Don't mention my aunt.",
+    "Drop the name Copper Pier.","Forget the workshop at Copper Pier.","Keep Copper Pier private.",
+    "Keep it short and do not use Copper Pier.","Exclude CÓPPER PIER."]){
+    const state=fresh();
+    const request={...start,include,preferences:{...start.preferences!,notes}};
+    assert.throws(()=>apply(state,{...request,include:all},m),/privacy_conflict/);
+    assert.deepEqual(state,fresh());
+    changeNaming(state,request,m,3,12,true,"A relative started this near the wharf");
+    const body=fromReport({memory:m},state.pending!.choices,12);
+    approved(body,state.pending!.receipt);
+    assert.equal(body.direction,undefined);
+    assert.equal(body.notes,undefined);
+    assert.doesNotMatch(JSON.stringify(body),/Copper Pier|aunt|wharf/iu);
+  }
+});
+
+test("privacy checks include public terms, supplemental copy and the avoid box, while ordinary style instructions remain usable",()=>{
+  const note="Do not use Copper Pier.";
+  for(const key of ["market","job","businessModel","avoid","channels"] as const){
+    const s=fresh();
+    assert.throws(()=>apply(s,{...start,scope:{...start.scope,[key]:"CÓPPER Pier"},
+      preferences:{...start.preferences!,notes:note}}),/privacy_conflict/);
+    assert.deepEqual(s,fresh());
+  }
+  for(const notes of ["Please avoid puns.","Do not use puns.","Drop the hyphens.","Keep it short and warm.","Don't use long names or acronyms."]){
+    const s=fresh();
+    apply(s,{...start,preferences:{...start.preferences!,notes}});
+    assert.equal(s.pending?.choices.notes,notes);
+  }
+});
+
+
+test("cultural naming accepts a customer's choice across scripts without substituting the market language",()=>{
+  for(const language of ["Māori","Te Reo Māori","日本語","Gàidhlig","Sámi","العربية","हिन्दी","한국어","Quechua","Diné Bizaad","ʻŌlelo Hawaiʻi"]) {
+    const s=fresh();
+    apply(s,{...start,mode:"cultural",language});
+    assert.equal(s.pending?.brief.language,language);
+    assert.equal(s.pending?.choices.language?.value,language);
+  }
 });

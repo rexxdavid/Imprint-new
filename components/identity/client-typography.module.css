@@ -1,36 +1,21 @@
-.tools{display:flex;align-items:center;justify-content:space-between;gap:6px 12px}
-.tools span,.roles span,.roles dt{color:var(--muted);font-size:14px;line-height:1.4}
-.tools button,.retry,.jump{
-  flex:none;display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0;border:0;
+.retry{
+  display:inline-flex;align-items:center;min-height:44px;padding:0;border:0;
   background:none;color:var(--ink);font-size:14px;font-weight:560;
 }
-.tools svg{width:16px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7}
-.tools button:hover,.retry,.jump,.licence{text-decoration:underline;text-underline-offset:4px}
-.tools+input[type=text]{margin:0 0 14px;background:var(--paper);font-size:16px}
-.roles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 22px}
-.roles h2{font-size:15px;line-height:1.4;font-weight:630;letter-spacing:-.01em}
-.roles span{display:block}
-.roles>div:last-child{grid-column:1/-1}
-.roles dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:3px 0 0}
-.roles dd{margin:3px 0 0;font-synthesis:none;font-size:16px;line-height:1.35}
-.roles dl>div:nth-child(2) dd{font-size:13px}
-.roles dl>div:last-child dd{font-size:15px}
-.headline{font-size:clamp(21px,1.9vw,26px);letter-spacing:-.03em;line-height:1.15}
+.retry,.licence{text-decoration:underline;text-underline-offset:4px}
+.headline{width:100%;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:#fff;}
 .research{margin-top:12px;font-size:14px;line-height:1.45}
-.research summary{cursor:pointer;font-weight:570;padding:10px 0}
+.research summary{min-height:44px;cursor:pointer;font-weight:570;padding:10px 0}
 .research p+p{margin-top:10px}
 .research ul{padding-left:18px;margin-bottom:0}
 .licence{display:inline-flex;align-items:center;min-height:44px;margin-top:12px;color:var(--muted)}
-.actions{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline}
-.jump{display:none}
+.roleSamples{display:grid;gap:4px}
+.roleSamples div{display:grid;grid-template-columns:1fr 2fr;gap:8px}
+.roleSamples dd{margin:0;font-synthesis:none}
 @media(max-width:760px){
-  .roles{gap:10px}
-  .roles :is(h2,span,dt),.tools span{font-size:13px}
-  .roles dd{font-size:15px}
-  .roles dl>div:last-child dd{font-size:14px}
-  .jump{display:inline-flex}
-}
-@media(max-width:370px){
-  .roles dl{grid-template-columns:1fr;gap:3px}
-  .roles dl>div{display:grid;grid-template-columns:95px 1fr;align-items:baseline}
+  .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;order:0}
+  .pair.pair>div{align-items:flex-start;flex-direction:column;gap:4px;justify-content:start}
+  .pair.pair strong{font-size:15px;line-height:1.2}
+  .pair.pair small{font-size:13px}
+  .pair.pair b{font-size:36px;line-height:1.1}
 }

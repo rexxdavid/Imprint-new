@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {add,approval,fixture,founders,generatorBuckets,namingSamples} from "./naming-fixtures";
+import {add,approval,fixture,founders,generatorBuckets,namingSamples,refillSamples} from "./naming-fixtures";
 import {digest,fromReport} from "../src/lib/naming-engine/brief";
 import {createBudget} from "../src/lib/naming-engine/budget";
 import {runNaming,type RunContext} from "../src/lib/naming-engine/run";
@@ -25,6 +25,7 @@ function replay(i=0) {
     cache:{get:async()=>null,set:async()=>{}}
   };
   const ctx:RunContext={
+    refill:true,
     run:"isolated",ledger,signal:new AbortController().signal,
     read:async()=>({report,choices,receipt,revision:1}),reserve:async()=>true,
     search:async q=>{
@@ -41,7 +42,7 @@ function replay(i=0) {
       jobs.push(job);
       if(job.role==="generator")return {costUSD:.02,value:{
         opening:"Look for a buying ritual.",analogues:[{source:2,interpretation:"A moment of relief."},{source:3,interpretation:"A practical gesture."}],
-        buckets:generatorBuckets(samples)}};
+        buckets:generatorBuckets(jobs.filter(j=>j.role==="generator").length===1?samples:refillSamples)}};
       const rows=(job.data as {names:{name:string}[]}).names;
       if(job.role==="director"){
         assert.doesNotMatch(JSON.stringify(job),/GENERATOR_PRIVATE_HOOK|interpretation|t27/);
@@ -66,10 +67,10 @@ for(const [i,f] of founders.slice(0,4).entries())test("Zero follow-up control re
   assert.equal(shown.length,10);
   assert.equal(jobs[0].role,"generator");
   assert.equal(jobs[1].role,"director");
-  assert.ok(jobs.slice(2).every(j=>j.role==="writer"));
-  assert.ok(jobs.length>=4);
+  assert.deepEqual(jobs.map(j=>j.role),["generator","director","writer","writer"]);
+  assert.equal(new Set(shown.map(c=>c.name)).size,10);
   assert.deepEqual((jobs[0].data as {traps:{id:string}[]}).traps.map(t=>t.id),[f.lab]);
-  assert.ok(out.stats.screened>8&&out.stats.screened<=20);
+  assert.ok(out.stats.screened>=10&&out.stats.screened<=40);
   assert.equal(out.stats.searches,4+out.stats.screened*4);
   assert.equal(out.stats.domains,out.stats.screened*4);
   assert.equal(queries.filter(q=>q.includes("brand identity case study")).length,2);
@@ -219,7 +220,7 @@ function quotedName(query:string){
   const match=query.match(/^"([^"]+)"/);
   return match?.[1]??"";
 }
-test("Batch screening continues through the same generated pool only when the first 12 yield fewer than five survivors",async()=>{
+test("Rejected candidates exhaust the shared search cap honestly; sufficient runs publish ten",async()=>{
   const screened:string[]=[];
   const short=replay();
   short.ctx.search=async q=>{
@@ -242,18 +243,21 @@ test("Batch screening continues through the same generated pool only when the fi
   const held=await runNaming(short.ctx);
   assert.ok(screened.length>8, "expected remaining eligible names to be screened");
   assert.ok(short.queries.filter(q=>q.startsWith('"')).length>32);
-  assert.equal(held.status,"ready");
-  assert.ok(held.collections.flat().some(card=>screened.indexOf(card.name)>=12));
-
+  assert.equal(held.status,"held");
+  if(held.status!=="held")return;
+  assert.ok(held.partial.length>0);
+  assert.ok(held.partial.every(row=>!screened.slice(0,8).includes(row.name)));
+  assert.ok(held.stats.searches<=56);
+  assert.ok(!short.events.some(e=>e.stage==="published"));
   const enough=replay();
   const enoughOut=await runNaming(enough.ctx);
   assert.equal(enoughOut.status,"ready");
-  assert.ok(enoughOut.stats.screened>8&&enoughOut.stats.screened<=20);
+  assert.ok(enoughOut.stats.screened>=10&&enoughOut.stats.screened<=40);
   assert.equal(enoughOut.stats.searches,4+enoughOut.stats.screened*4);
   assert.equal(enoughOut.stats.domains,enoughOut.stats.screened*4);
 });
 
-test("A naming run screens every eligible generated name and records reservation totals without a $2.16 ceiling",async()=>{
+test("Conservative unreleased reservations can still deliver ten names below the $2.16 allowance",async()=>{
   const budget=createBudget(async()=>{throw Error("unexpected transport")});
   const live=replay();
   live.ctx.reserve=budget.reserve;
@@ -268,11 +272,12 @@ test("A naming run screens every eligible generated name and records reservation
     }
     return {status:"completed",results:[{title:"Amber Field",url:"https://example.com/evidence-"+live.queries.length,description:"A sourcing example."}]};
   };
-  const result=await runNaming(live.ctx);
-  assert.ok(result.stats.screened>8&&result.stats.screened<=20);
-  assert.equal(screened.length,result.stats.screened);
-  assert.equal(budget.usage.reservedCents,result.stats.calls*10+result.stats.searches*3);
-  assert.ok(["ready","held"].includes(result.status));
+  const saved=await runNaming(live.ctx);
+  assert.equal(saved.status,"ready");
+  assert.equal(saved.collections.flat().length,10);
+  assert.ok(screened.length>0);
+  assert.ok(budget.usage.reservedCents<=216);
+  assert.ok(live.events.some(e=>e.stage==="published"));
 
   const lumel=replay();
   const lumelNames=["Lumel","Porcelain Fold","Satin Current","Quiet Margin","Ease Note",
@@ -318,11 +323,12 @@ test("A confirmed language travels with the read-only history check and with pub
   assert.deepEqual(seen,["Yorùbá","Yorùbá"]);
 });
 
-test("A naming run asks for a 16–20 name pool and publishes at most two collections of five",async()=>{
+test("Each pool is capped at twenty proposals and publication requires two reviewed collections",async()=>{
   const oversized=replay();
   const model=oversized.ctx.model;
   oversized.ctx.model=async(job,signal)=>{
-    if(job.role!=="generator")return model(job,signal);
+    if(job.role!=="generator"||oversized.events.some(e=>e.stage==="pool"))return model(job,signal);
+    oversized.jobs.push(job);
     const names=[...namingSamples,"Sailboat","Flock","Roundhouse","Bonsai","Tinsel"];
     return {costUSD:.02,value:{
       opening:"Look for a buying ritual.",analogues:[{source:2,interpretation:"A moment of relief."},{source:3,interpretation:"A practical gesture."}],
@@ -331,7 +337,7 @@ test("A naming run asks for a 16–20 name pool and publishes at most two collec
   };
   const oversizedOut=await runNaming(oversized.ctx);
   assert.equal(oversizedOut.status,"ready");
-  assert.ok(oversizedOut.stats.screened>8&&oversizedOut.stats.screened<=20);
+  assert.ok(oversizedOut.stats.screened>=10&&oversizedOut.stats.screened<=40);
   const oversizedPool=oversized.events.find(e=>e.stage==="pool")?.payload as {candidates:{name:string}[]};
   assert.equal(oversizedPool.candidates.length,20);
 
@@ -353,7 +359,7 @@ test("A naming run asks for a 16–20 name pool and publishes at most two collec
   assert.doesNotMatch(String(capped.jobs[0].system),/25–30 total/);
   assert.match(String(capped.jobs[0].system),/syllable-salad/);
   assert.match(String(capped.jobs[0].system),/moodboard/);
-  assert.match(String(capped.jobs[0].system),/Yoruba or Pidgin/);
+  assert.match(String(capped.jobs[0].system),/Never force local or cultural dictionary words from any language/);
   assert.match(String(capped.jobs[0].system),/coined or blended/);
   assert.doesNotMatch(String(capped.jobs[0].system),/everyday idioms/);
 });
@@ -376,7 +382,7 @@ test("Passing names with mean 5 and above fill collections from the highest crit
   };
   const out=await runNaming(ranked.ctx);
   assert.equal(out.status,"ready");
-  const critic=(ranked.events.find(e=>e.stage==="critic")!.payload as {scored:{name:string;mean:number;pass:boolean;scores:number[]}[]}).scored;
+  const critic=ranked.events.filter(e=>e.stage==="critic").flatMap(e=>(e.payload as {scored:{name:string;mean:number;pass:boolean;scores:number[]}[]}).scored);
   const failed=critic.filter(row=>!row.pass);
   assert.ok(failed.length>=1);
   assert.ok(failed.every(row=>row.mean<5));
@@ -396,4 +402,33 @@ test("Passing names with mean 5 and above fill collections from the highest crit
   const strongFit=passing.find(row=>row.scores[0]>=6);
   if(weakFit&&strongFit)assert.ok(shown.findIndex(card=>card.name===strongFit.name)<shown.findIndex(card=>card.name===weakFit.name)||
     !shown.some(card=>card.name===weakFit.name));
+});
+
+test("Nine passing names cannot trigger writing or publication and a full first pool needs no refill",async()=>{
+  for(const rejectOne of [true,false]){
+    const {ctx,events,jobs}=replay();
+    ctx.ledger.available=async names=>names.map((_,i)=>i<10);
+    const model=ctx.model;
+    ctx.model=async(job,signal)=>{
+      const answer=await model(job,signal);
+      if(job.role==="generator")return {...answer,value:{...answer.value as object,buckets:generatorBuckets(refillSamples)}};
+      if(job.role==="director"&&!rejectOne){
+        const rows=(answer.value as {reviews:{scores:number[]}[]}).reviews;
+        rows[0].scores=[8,8,8,8,8];
+      }
+      return answer;
+    };
+    const out=await runNaming(ctx);
+    if(rejectOne){
+      assert.equal(out.status,"held");
+      assert.equal(out.reason,"insufficient_survivors");
+      assert.equal(jobs.filter(j=>j.role==="generator").length,2);
+      assert.ok(!jobs.some(j=>j.role==="writer"));
+      assert.ok(!events.some(e=>e.stage==="published"));
+    }else{
+      assert.equal(out.status,"ready");
+      assert.equal(out.collections.flat().length,10);
+      assert.equal(jobs.filter(j=>j.role==="generator").length,1);
+    }
+  }
 });

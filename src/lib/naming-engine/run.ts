@@ -1,3 +1,4 @@
+import {namingPlan} from "./plan";
 import {approved,fromReport,requireValue,type Approval,type Choices} from "./brief";
 import type {AvaReport} from "../ava-report";
 import {editorialVersion,generator,director,writer,grade,pool,cards,collectionSize,runNameTarget,compareScores,allowsEmptyCoinage,namingLanguage,type Model,type Job,type Score} from "./editor";
@@ -6,6 +7,7 @@ import {lessonsFor} from "./techniques";
 import {createResearch,studyVerified,type Screen,type Search,type Rdap} from "./research";
 import type {Ledger} from "./ledger";
 import { NamingModelError } from "./model";
+import type {NamingRecoveryCandidate} from "../naming-types";
 
 const stopCodes=new Set([
   "cancelled","provider_timeout","provider_disabled","provider_mismatch","unverified_usage","spend_limit",
@@ -14,6 +16,7 @@ const stopCodes=new Set([
   "missing_critique","repeated_story","invalid_output","invalid_list","territories","analogues",
   "bucket_size","pool_size","incomplete_critique","unrecognised_name","invalid_rubric","missing_spoken_test",
   "incomplete_cards","unexpected_story","unverified_claim","generation_failed","naming_transport_failed",
+  "model_price_unavailable","firecrawl_key_missing","ai_provider_key_missing","ai_provider_unavailable","ai_settings_unavailable",
 ]);
 export function safeStopCode(error:unknown){
   const code=error instanceof NamingModelError?error.code:error instanceof Error?error.message:"";
@@ -30,11 +33,11 @@ export type RunContext={
   // The caller reserves before each provider operation. A separate adapter
   // may also check funding for its billed search requests.
   reserve:(kind:"model"|"search"|"domain",units:number)=>Promise<boolean>;
+  screenCapacity?:(extraModels?:number)=>number;
   refill?:boolean;
 };
-// Run-level screening, search and reservation ceilings are lifted for now so a
-// round can screen every generated candidate and finish director scoring and
-// writing. Actual modelUSD and searchUSD receipts are still recorded.
+// A pool can contain more candidates than the approved run can pay to check.
+// Never claim a name, or publish a collection, without all required checks.
 export const caps={refills:1,screenBatch:32,shown:runNameTarget,collection:collectionSize};
 export function screening(row:Screen) {
   if(row.conflict==="same_category"||row.meaning==="harmful")return "reject";
@@ -44,9 +47,17 @@ export function screening(row:Screen) {
   // with their evidence. Domain checks stay independent and never reject a name.
   return "editor";
 }
+import {namingInputs} from "../naming-state";
+import {withholdStrategy} from "../ava-publication";
 export async function runNaming(ctx:RunContext) {
   const {run,ledger,signal}=ctx;
   const source=await ctx.read();
+  // Reject stale queued approvals created before the selection boundary.
+  if(source.choices.direction){
+    const inputs=namingInputs(source.report.memory);
+    requireValue(!withholdStrategy(inputs.refs.length,source.choices.include.length,source.choices.notes)&&
+      inputs.refs.every(r=>source.choices.include.some(c=>c.field===r.field&&c.turn===r.turn&&c.note===r.note)),"brief_changed");
+  }
   const brief=fromReport(source.report,source.choices,source.revision);
   approved(brief,source.receipt);
   const signed=source.receipt.digest;
@@ -67,22 +78,32 @@ export async function runNaming(ctx:RunContext) {
     signal.throwIfAborted();
   };
   const ask=async(job:Job)=>{
-    await permit("model",10);
-    await event("reserved",{role:job.role,call:++calls,maximumCents:10});
+    await permit("model",namingPlan.modelCents);
+    await event("reserved",{role:job.role,call:++calls,maximumCents:namingPlan.modelCents});
     const result=await ctx.model(job,signal);
-    requireValue(Number.isFinite(result.costUSD)&&result.costUSD>=0&&result.costUSD<=.10,"invalid_cost");
+    requireValue(Number.isFinite(result.costUSD)&&result.costUSD>=0&&result.costUSD<=namingPlan.modelCents/100,"invalid_cost");
     paid+=result.costUSD;
     await event("receipt",{role:job.role,call:calls,costUSD:result.costUSD});
     await current();
     return result.value;
   };
-  const research=createResearch({cache:ledger.cache,signal,
+  const research=createResearch({cache:ledger.cache,signal,maxSearches:namingPlan.maxSearches,
     search:async(q,s)=>{await permit("search",1);return ctx.search(q,s)},
     rdap:async(q,s)=>{await permit("domain",1);return ctx.rdap(q,s)}});
   const stats=()=>({calls,paid,screened,...research.usage});
+  const candidates=new Map<string,{screen?:Screen;score?:Score}>();
+  const partial=():NamingRecoveryCandidate[]=>[...candidates].sort(([,a],[,b])=>
+    a.score&&b.score?compareScores(a.score,b.score):a.score?-1:b.score?1:a.screen?-1:b.screen?1:0)
+    .slice(0,caps.shown).map(([name,value])=>({name,
+      stage:value.score?"reviewed":value.screen&&screening(value.screen)==="editor"?"critic_pending":"research_pending",
+      checksCompleted:value.screen?.queries.filter(q=>q.status==="completed").length??0,
+      checksRequired:namingPlan.checks.length,
+      ...(value.score?{critic:{mean:value.score.mean,scores:[...value.score.scores]}}:{})}));
   const stop=async(reason:string)=>{
-    await event("held",{reason,...stats()});
-    return {status:"held" as const,reason,collections:[],stats:stats()};
+    // Stale publication claims cannot be offered as available alternatives.
+    const saved=reason==="history_changed"?[]:partial();
+    await event("held",{reason,partial:saved,...stats()});
+    return {status:"held" as const,reason,collections:[],partial:saved,stats:stats()};
   };
   try {
     const scope=brief.publicScope;
@@ -95,6 +116,8 @@ export async function runNaming(ctx:RunContext) {
     const seen:string[]=[...(brief.prior??[])],finished:{screen:Screen;score:Score}[]=[];
     const named=ownerRivals(brief.hard.filter(s=>s.field==="competitors").map(s=>s.quote));
     for(let round=0;round<=(ctx.refill?caps.refills:0);round++){
+      if(namingPlan.maxSearches-research.usage.searches<namingPlan.checks.length)return stop("search_budget_exhausted");
+      if(ctx.screenCapacity&&ctx.screenCapacity(1)<1)return stop("spend_limit");
       const batch=pool(await ask(generator(brief,market,lessons,seen)),brief,market);
       await event("pool",{round,...batch});
       const names=batch.candidates.map(c=>c.name);
@@ -111,32 +134,47 @@ export async function runNaming(ctx:RunContext) {
       await event("gates",{round,decisions:gates});
       const queue=eligible.filter(r=>!r.reasons.length).map(r=>r.name);
       if(!queue.length)continue;
-      const survivors:Screen[]=[];
+      for(const name of queue)candidates.set(name,{});
       let offset=0,incomplete=false;
       while(offset<queue.length){
-        const take=Math.min(caps.screenBatch,queue.length-offset);
+        // Screen enough to make a useful critic decision, not the entire pool.
+        // The remaining query allowance belongs to the run, not each candidate.
+        const queryCapacity=Math.floor((namingPlan.maxSearches-research.usage.searches)/namingPlan.checks.length);
+        const take=Math.min(caps.shown-finished.length+2,caps.screenBatch,queue.length-offset,
+          ctx.screenCapacity?.()??caps.screenBatch,queryCapacity);
+        if(!take)break;
         const shortlist=queue.slice(offset,offset+take);
         const checks=await research.screen(scope,shortlist);
         offset+=shortlist.length;
         screened+=checks.length;
         await current();
         await event("preliminary",{round,checks:checks.map(row=>({row,disposition:screening(row)}))});
-        survivors.push(...checks.filter(row=>screening(row)==="editor"));
+        for(const row of checks){
+          if(screening(row)==="reject")candidates.delete(row.name);
+          else candidates.set(row.name,{screen:row});
+        }
+        const survivors=checks.filter(row=>screening(row)==="editor");
+        if(survivors.length){
+          const scored=grade(await ask(director(brief,market,survivors)),survivors);
+          await event("critic",{round,scored});
+          for(const score of scored){
+            if(score.pass){
+              const screen=survivors.find(r=>r.name===score.name)!;
+              finished.push({score,screen});candidates.set(score.name,{score,screen});
+            }else candidates.delete(score.name);
+          }
+        }
         if(checks.some(c=>c.status!=="completed")){incomplete=true;break;}
+        if(finished.length>=caps.shown)break;
       }
       if(!offset)break;
-      if(survivors.length){
-        const scored=grade(await ask(director(brief,market,survivors)),survivors);
-        await event("critic",{round,scored});
-        for(const score of scored)if(score.pass)finished.push({score,screen:survivors.find(r=>r.name===score.name)!});
-      }
       if(finished.length>=caps.shown||incomplete)break;
     }
-    if(finished.length<caps.collection)return stop("insufficient_survivors");
+    if(finished.length<caps.shown)return stop("insufficient_survivors");
     // Brand-fit ranking so Collection 1 holds names that already belong to
     // this offer. Mean remains the overall pass floor, with a category-fit floor.
     finished.sort((a,b)=>compareScores(a.score,b.score));
-    const selected=finished.slice(0,Math.min(caps.shown,Math.floor(finished.length/caps.collection)*caps.collection));
+    const selected=finished.slice(0,caps.shown);
     const collections:(ReturnType<typeof cards>[number]&{critic:Score})[][]=[];
     for(let i=0;i<selected.length;i+=caps.collection){
       const picks=selected.slice(i,i+caps.collection);
@@ -149,6 +187,7 @@ export async function runNaming(ctx:RunContext) {
       }));
     }
     const shown=collections.flat();
+    requireValue(new Set(shown.map(x=>identity(x.name))).size===caps.shown,"incomplete_collection");
     requireValue(new Set(shown.map(x=>identity(x.story))).size===shown.length,"repeated_story");
     await current();
     await event("stories",{collections,stats:stats()});
@@ -158,6 +197,10 @@ export async function runNaming(ctx:RunContext) {
   }catch(error){
     // No raw response body, provider error string, credentials or transcript.
     await event("stopped",{aborted:signal.aborted,error:safeStopCode(error),...stats()}).catch(()=>{});
+    if(!signal.aborted&&safeStopCode(error)==="spend_limit"&&candidates.size){
+      await current();
+      return stop("spend_limit");
+    }
     throw error;
   }
 }

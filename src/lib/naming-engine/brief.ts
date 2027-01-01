@@ -1,3 +1,5 @@
+import {unsafePublicContact} from "../ava-privacy";
+import {publicTerm, validBuyer, validPublicTerm} from "../naming-terms";
 import {createHash} from "node:crypto";
 import {refinedBrief} from "../ava-refinement";
 import type {AvaReport} from "../ava-report";
@@ -14,6 +16,7 @@ type AvaSpelling=NonNullable<AvaReport["memory"]["spellings"]>[number];
 // accepts a language row when supplied by a newer spelling review.
 type Spelling=Pick<AvaSpelling,"heard"|"turn"|"value"> & {kind?:AvaSpelling["kind"]|"language"};
 type Guidance={
+  direction?:string;
   supplement?:{audience:string;channels:string;character:string};
   // Private refinement data belongs to a single generator request. Never
   // use it in a public query, external domain lookup, blind test or story.
@@ -22,9 +25,10 @@ type Guidance={
 export type Choices=Guidance & {
   // Compact public keywords are reviewed separately. They are routing
   // instructions, never upgrades to the underlying evidence.
-  subcategory:string;businessModel:string;market:string;job:string;price:string;
+  subcategory:string;businessModel:string;market:string;job:string;price:string;priceUnset?:boolean;
   target:"business"|"product"|"service"|"collection"; balance:"regional"|"balanced"|"global";
   aesthetics:string[]; freedom:"close"|"inspired"|"surprise";
+  spellings?:string[];
   language?:{status:"owner_confirmed";value:string;marksRequired:boolean;spellings:string[]};
   avoid:string[]; include:SourcePointer[];
 };
@@ -44,7 +48,7 @@ export function field(v:unknown,n=140):string{
 function keyword(v:unknown,n=90) {
   const s=field(v,n);
   requireValue(/^[\p{L}\p{M}\p{N} &’',-]+$/u.test(s)&&/\p{L}/u.test(s)&&
-    !/(?:\d[ ,-]*){7}|\b(?:sk-or|email|phone|password|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/iu.test(s)&&
+    !unsafePublicContact(s) && !/(?:\d[ ,-]*){7}|\b(?:sk-or|email|password|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/iu.test(s)&&
     !/^(?:unknown|tbd|not sure|any|not applicable|unsure|none|any language|no preference)$/i.test(s),"public_keywords_required");
   return s;
 }
@@ -76,7 +80,7 @@ function guidance(c:Choices,selected:Evidence[]):Guidance{
         return "";
       }
       const t=privateText(v,140);
-      requireValue(/\p{L}/u.test(t)&&!/^(?:n a|tbd|none|unknown|not sure|no idea|skip|unsure)$/iu.test(normalize(t)),"incomplete_dna");
+      requireValue(/\p{L}/u.test(t)&&!/^(?:n a|tbd|none|unknown|not sure|no idea|skip|unsure|not answered|unanswered|undecided)$/iu.test(normalize(t)),"incomplete_dna");
       return t;
     };
     extra.supplement={audience:entry(value.audience,has("audience")),
@@ -86,6 +90,9 @@ function guidance(c:Choices,selected:Evidence[]):Guidance{
     requireValue(has("audience")&&has("channels")&&has("feeling","personality","values")&&
       has("need","difference")&&has("launch","reach")&&has("price"),"incomplete_dna");
   }
+  // Bound the full, owner-selected premise, example and trade-off. This
+  // guidance is excluded from publicScope, the blind critic and story.
+  if(c.direction!==undefined)extra.direction=privateText(c.direction,920);
   if(c.notes!==undefined&&c.notes!=="")extra.notes=privateText(c.notes,220);
   if(c.feedback!==undefined){
     requireValue(Array.isArray(c.feedback)&&c.feedback.length<=20,"invalid_choices");
@@ -130,6 +137,9 @@ export function fromRefinement(d:AvaRefinement,c:Choices,revision:number,spellin
     return evidence;
   });
   requireValue(new Set(selected.map(s=>JSON.stringify(s))).size===selected.length,"duplicate_detail");
+  requireValue(!selected.some(s=>s.field==="audience" &&
+    (s.kind==="Clue" || s.kind==="Note" || !validBuyer(s.quote))),"incomplete_dna");
+  if(c.supplement?.audience)requireValue(validBuyer(c.supplement.audience),"incomplete_dna");
   const hard=selected.filter(s=>s.kind==="Direct");
   const soft=selected.filter(s=>s.kind!=="Direct");
   // A plan can provide direction even for a prelaunch brand. Approval never
@@ -143,10 +153,17 @@ export function fromRefinement(d:AvaRefinement,c:Choices,revision:number,spellin
   const lang=c.language;
   requireValue(!lang||lang.status==="owner_confirmed"&&typeof lang.marksRequired==="boolean","confirm_language");
   requireValue(lang||!styles.includes("Cultural")&&!selected.some(s=>s.field==="roots"),"confirm_language");
-  const publicScope:ResearchScope={subcategory:keyword(c.subcategory),market:keyword(c.market),job:keyword(c.job),price:keyword(c.price,60)};
+  const term=(key:"subcategory"|"market"|"job"|"price")=>{
+    const raw=field(c[key],key==="price"?60:90);
+    requireValue(validPublicTerm(key,raw),"public_keywords_required");
+    return key==="price" ? publicTerm(key,raw) : keyword(publicTerm(key,raw));
+  };
+  const omitPrice=c.priceUnset===true;
+  requireValue(!omitPrice || (c.price==="" && !selected.some(s=>s.field==="price")),"invalid_price");
+  const publicScope:ResearchScope={subcategory:term("subcategory"),market:term("market"),job:term("job"),price:omitPrice?"":term("price")};
   if(lang)publicScope.language=keyword(lang.value,48);
   const brief:NamingBrief={version,revision,publicScope,businessModel:field(c.businessModel,120),target:c.target,balance:c.balance,
-    freedom:c.freedom,aesthetics:styles,hard,soft,avoid:shortList(c.avoid,20),lockedSpellings:lang?shortList(lang.spellings,10):[],
+    freedom:c.freedom,aesthetics:styles,hard,soft,avoid:shortList(c.avoid,20),lockedSpellings:lang?shortList(lang.spellings,10):shortList(c.spellings??[],10),
     marksRequired:lang?.marksRequired??false,...extra};
   return brief;
 }

@@ -1,6 +1,6 @@
 .ring {animation-name:register}
 .seal {animation-name:punctuate}
-.check {stroke-dasharray:1;animation-name:draw}
+.check {stroke-dasharray:1;opacity:0;animation-name:draw}
 .guides {animation-name:rule}
 .cap {animation-name:cap}
 .lower {animation-name:lower}
@@ -16,9 +16,10 @@
   65%,100% {transform:translate(149px,65px) scale(.19)}
 }
 @keyframes draw {
-  0%,6% {stroke-dashoffset:1}
-  22%,30% {stroke-dashoffset:0;opacity:1}
-  38%,100% {opacity:0}
+  0%,8% {stroke-dashoffset:1;opacity:0}
+  10% {stroke-dashoffset:1;opacity:1}
+  23%,29% {stroke-dashoffset:0;opacity:1}
+  36%,100% {stroke-dashoffset:0;opacity:0}
 }
 @keyframes rule {
   0%,29% {opacity:0;transform:scaleX(.15)}

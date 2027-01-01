@@ -1,3 +1,5 @@
+import {mockProviderSettings} from "./provider-fixture";
+import {runtimeAvaConsentScopes} from "../src/lib/ava-provider-consent";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { approvedClientRuntime, avaProviderKey } from "../src/lib/ava-runtime";
@@ -13,7 +15,7 @@ const approved = {
 
 test("E439 namespace and policy are sufficient without reconfiguring text", () => {
   assert.ok(qaEnabled(approved));
-  for (const key of Object.keys(approved).filter(k=>k!=="NODE_ENV")) {
+  for (const key of Object.keys(approved).filter(k=>!["NODE_ENV","IMPRINT_OPENROUTER_RETENTION","IMPRINT_OPENROUTER_MODELS"].includes(k))) {
     assert.equal(qaEnabled({...approved, [key]: undefined}),false,key);
   }
   assert.equal(qaEnabled({...approved, IMPRINT_AVA_QA:"0"}),false);
@@ -72,12 +74,12 @@ test("dedicated client route needs explicit server clearance and the two live bi
   assert.ok(approvedClientRuntime({...live,IMPRINT_AVA_CLIENT_CAP_USD:"unlimited"}));
   assert.equal(qaEnabled(live),false);
   assert.equal(approvedClientRuntime(approved),false);
-  for (const k of Object.keys(live).filter(k=>k!=="IMPRINT_ENABLE_FOLLOWUP")) {
+  for (const k of Object.keys(live).filter(k=>!["IMPRINT_ENABLE_FOLLOWUP","IMPRINT_OPENROUTER_RETENTION","IMPRINT_OPENROUTER_MODELS","IMPRINT_AVA_CLIENT_KEY"].includes(k))) {
     assert.equal(approvedClientRuntime({...live,[k]:undefined}),false,k);
   }
   for (const extra of [{IMPRINT_AVA_QA:"1"},{IMPRINT_ACCEPTANCE_SYNTHETIC:"1"},{GITHUB_ACTIONS:"true"},
-    {IMPRINT_ENABLE_FOLLOWUP:"1"},{IMPRINT_AVA_CLIENT_CAP_USD:"11"},{IMPRINT_OPENROUTER_API_KEY:"shared"},
-    {IMPRINT_DATABASE_URL:db},{IMPRINT_DATABASE_URL_UNPOOLED:db},{IMPRINT_AVA_CLIENT_KEY:"e441-fixture-only"}]) {
+    {IMPRINT_ENABLE_FOLLOWUP:"1"},{IMPRINT_AVA_CLIENT_CAP_USD:"11"},
+    {IMPRINT_DATABASE_URL:db},{IMPRINT_DATABASE_URL_UNPOOLED:db}]) {
     assert.equal(avaProviderKey("text",{...live,...extra}),"");
   }
   for (const bad of [db,liveDb+"?host=other",liveDb+"#x",liveDb.replace("5432","5555"),liveDb+"/x"]) {
@@ -185,6 +187,7 @@ test("public Ava creates one private resume credential, spends nothing before co
     process.env = {...live, IMPRINT_AVA_CLIENT:"0"};
     assert.equal((await post(start)).status,503);
     process.env = {...live, IMPRINT_AVA_CLIENT_VOICE:"1"};
+    await mockProviderSettings("openrouter");
     assert.equal((await post({...start,linkCode:"ava1"+"e".repeat(32)})).status,400);
     assert.equal((await post({...start,email:"bad"})).status,400);
     assert.equal(calls.length,0);
@@ -207,7 +210,7 @@ test("public Ava creates one private resume credential, spends nothing before co
       assert.equal((await post(action==="answer" ? {...body,text:"Example"} : body,token)).status,403);
     }
     assert.deepEqual(calls,["https://openrouter.ai/api/v1/key"]);
-    const grant=await post({action:"consent",revision:0,semantic:true,audio:false},token);
+    const grant=await post({action:"consent",revision:0,semantic:true,audio:false,providerScope:(await runtimeAvaConsentScopes()).providerScope},token);
     assert.equal(grant.status,200);
     const {state}=await grant.json();
     assert.equal(state.liveInterview,true);

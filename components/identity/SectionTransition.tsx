@@ -115,7 +115,8 @@ function Logo() {
 
 type Preview={display?:string;weight?:number;colours?:string[]};
 function Colour({colours}:Preview) {
-  const swatches=colours??["#22241e","#376758","#eba78a","#f2eace","var(--highlight)"];
+  // The demonstration fan is decorative until a palette is saved. Never persist these swatches.
+  const swatches=colours?.slice(0,4)??["#301F18","#F9F4F1","#E5A77B","#463511"];
   return <>
     {swatches.map((fill,i)=>
       <g key={i} className={s.swatch} style={{"--angle":(i-(swatches.length-1)/2)*(swatches.length<4?44:32)+"deg"} as CSSProperties}>
@@ -156,7 +157,7 @@ function Review({display,weight,colours}:Preview) {
 }
 
 export default function SectionTransition({to,name,onComplete,display,weight,colours}:Completion & Preview & {to:Destination;name?:string}) {
-  const safe=colours?.filter(hex=>/^#[0-9a-f]{6}$/i.test(hex)).slice(0,4);
+  const safe=colours?.filter(hex=>/^#[0-9a-f]{6}$/i.test(hex)).slice(0,5);
   const stages = {
     naming:{title:"Let’s find a name.", caption:"From your Brand DNA", Art:Naming},
     logo:{title:"Next, your logo.", caption:name?<bdi>{name}</bdi>:"Identity System", Art:Logo},

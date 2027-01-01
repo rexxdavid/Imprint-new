@@ -2,7 +2,7 @@
 // Asset Registry in versioned identity:v1 JSONB. Full payloads live in
 // insert-only snapshots. Optimistic concurrency and the 50 KB row budget apply.
 
-import { IDENTITY_ROW_BUDGET, IdentityStoreError, type createIdentityStore } from "./store";
+import { needsMetadataCompaction, type createIdentityStore } from "./store";
 import type {
   ApprovalLedger,
   AssetRegistry,
@@ -13,10 +13,6 @@ import type {
 } from "./types";
 
 type Store = ReturnType<typeof createIdentityStore>;
-
-function bytes(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), "utf8");
-}
 
 function compactRegistry(registry: AssetRegistry): AssetRegistry {
   return {
@@ -73,17 +69,15 @@ export async function persistPhase5Records(input: {
     stale_decisions: input.state.stale_decisions,
   };
 
-  if (bytes(next) > IDENTITY_ROW_BUDGET) {
+  if (needsMetadataCompaction(next)) {
     const compact: IdentityState = {
       ...next,
-      reconstruction: next.reconstruction ? { ...next.reconstruction, svg: "" } : undefined,
       experimentation_log: next.experimentation_log
         ? { ...next.experimentation_log, explorations: next.experimentation_log.explorations.slice(0, 6) }
         : undefined,
       colour: next.colour ? { ...next.colour, contrast_matrix: next.colour.contrast_matrix.slice(0, 8) } : undefined,
       asset_registry: next.asset_registry ? compactRegistry(next.asset_registry) : undefined,
     };
-    if (bytes(compact) > IDENTITY_ROW_BUDGET) throw new IdentityStoreError("row_budget_exceeded", 413);
     return input.store.writeState(input.expectedRevision, compact);
   }
   return input.store.writeState(input.expectedRevision, next);

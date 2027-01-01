@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {namingSearch} from "../src/lib/naming-api";
+import {checkNamingResearchBudget,namingSearch} from "../src/lib/naming-api";
 import {createBudget} from "../src/lib/naming-engine/budget";
 import {runNaming,type RunContext} from "../src/lib/naming-engine/run";
 import {firecrawlSearch} from "../src/lib/naming-engine/research";
-import {approval,fixture,founders,generatorBuckets,namingSamples} from "./naming-fixtures";
+import {approval,fixture,founders,generatorBuckets,namingSamples,refillSamples} from "./naming-fixtures";
 import {fromReport} from "../src/lib/naming-engine/brief";
 import {failureLessons} from "../src/lib/naming-engine/techniques";
 import type {Ledger} from "../src/lib/naming-engine/ledger";
@@ -17,7 +17,7 @@ const flags={
   IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention",
 };
 
-test("naming-api uses firecrawlSearch when FIRECRAWL_API_KEY is set and falls back to routerSearch when unset",async t=>{
+test("naming-api uses Firecrawl only and has a clear missing-key error",async t=>{
   const previous=process.env.FIRECRAWL_API_KEY;
   const oldFlags=Object.fromEntries(Object.keys(flags).map(k=>[k,process.env[k]]));
   t.after(()=>{
@@ -46,11 +46,9 @@ test("naming-api uses firecrawlSearch when FIRECRAWL_API_KEY is set and falls ba
   assert.equal(budget.usage.queries,1);
 
   delete process.env.FIRECRAWL_API_KEY;
-  const openrouter=namingSearch(budget,"openrouter-fixture");
-  assert.ok(await budget.reserve("search",1));
-  assert.equal((await openrouter("packaged snacks Lagos competing brands",signal)).status,"completed");
-  assert.equal(urls.at(-1),"https://openrouter.ai/api/v1/chat/completions");
-  assert.equal(budget.usage.queries,2);
+  assert.throws(()=>namingSearch(budget,"openrouter-fixture"),/firecrawl_key_missing/);
+  assert.deepEqual(urls,["https://api.firecrawl.dev/v2/search"]);
+  assert.equal(budget.usage.queries,1);
 });
 
 function openRouterHit(){
@@ -81,11 +79,13 @@ test("Firecrawl 429 stays on Firecrawl and retries after the rate-limit window w
     }
     return openRouterHit();
   });
-  const search=namingSearch(budget,"openrouter-fixture");
+  const waits:number[]=[];
+  const search=namingSearch(budget,"openrouter-fixture",{sleep:async ms=>{waits.push(ms);}});
   assert.ok(await budget.reserve("search",1));
   const started=Date.now();
   const result=await search("packaged snacks Lagos competing brands",signal);
   assert.ok(Date.now()-started<5_000);
+  assert.deepEqual(waits,[60_000]);
   assert.equal(result.status,"completed");
   assert.deepEqual(result.results,[{url:"https://example.com/mill",title:"Mill Park",description:"A Lagos mill."}]);
   assert.deepEqual(urls,["https://api.firecrawl.dev/v2/search","https://api.firecrawl.dev/v2/search"]);
@@ -141,7 +141,17 @@ test("A Firecrawl network failure stays failed and does not fall back to routerS
   assert.equal(budget.usage.searchUSD,0);
 });
 
-test("firecrawlSearch works through runNaming and createBudget without the OpenRouter endpoint check",async()=>{
+test("Ten-name preflight requires the Firecrawl search key",t=>{
+  const previous=process.env.FIRECRAWL_API_KEY;
+  t.after(()=>{if(previous===undefined)delete process.env.FIRECRAWL_API_KEY;else process.env.FIRECRAWL_API_KEY=previous});
+  process.env.FIRECRAWL_API_KEY="fixture-only";
+  assert.doesNotThrow(checkNamingResearchBudget);
+  assert.equal(process.env.FIRECRAWL_API_KEY,"fixture-only");
+  delete process.env.FIRECRAWL_API_KEY;
+  assert.throws(checkNamingResearchBudget,/firecrawl_key_missing/);
+});
+
+test("The metered Firecrawl path reserves writing room and delivers ten names within the cap",async()=>{
   const {report,choices}=fixture(founders[0]);
   const brief=fromReport(report,choices,1);
   const receipt=approval(brief);
@@ -166,16 +176,17 @@ test("firecrawlSearch works through runNaming and createBudget without the OpenR
   };
   const samples=namingSamples;
   const ctx:RunContext={
+    refill:true,
     run:"firecrawl-budget",ledger,signal:new AbortController().signal,
     read:async()=>({report,choices,receipt,revision:1}),
-    reserve:budget.reserve,
+    reserve:budget.reserve,screenCapacity:budget.screenCapacity,
     search:firecrawlSearch("fixture-only",budget.searchSend),
     rdap:async()=>({status:"unknown",url:null}),
     model:async job=>{
       jobs.push(job);
       if(job.role==="generator")return {costUSD:.02,value:{
         opening:"Look for a buying ritual.",analogues:[{source:2,interpretation:"A moment of relief."},{source:3,interpretation:"A practical gesture."}],
-        buckets:generatorBuckets(samples)}};
+        buckets:generatorBuckets(jobs.filter(j=>j.role==="generator").length===1?samples:refillSamples)}};
       const rows=(job.data as {names:{name:string}[]}).names;
       if(job.role==="director")return {costUSD:.01,value:{reviews:rows.map(({name})=>({name,
         scores:[9,8,9,8,8],read:"A light sound",sentence:"I asked for "+name+" today.",
@@ -185,10 +196,13 @@ test("firecrawlSearch works through runNaming and createBudget without the OpenR
         tagline:"Begin here",sentence:"Please bring "+name+".",risk:"Check local meanings."}))}};
     },
   };
-  const out=await runNaming(ctx);
-  assert.equal(out.status,"ready");
+  const result=await runNaming(ctx);
+  assert.equal(result.status,"ready");
+  assert.equal(result.collections.flat().length,10);
+  assert.equal(result.stats.screened,12);
+  assert.equal(budget.usage.reservedCents,196);
   assert.ok(budget.usage.queries>=4);
-  assert.equal(budget.usage.queries,out.stats.searches);
-  assert.equal(budget.usage.unverified,0);
-  assert.ok(jobs.some(j=>j.role==="director"));
+  assert.equal(budget.usage.queries,n);
+  assert.ok(budget.usage.reservedCents<=216);
+  assert.equal(jobs.filter(j=>j.role==="writer").length,2);
 });

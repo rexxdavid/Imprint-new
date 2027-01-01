@@ -4,7 +4,7 @@ import {createResearch,firecrawlSearch,type FirecrawlClock,type ResearchScope} f
 import {director} from "../src/lib/naming-engine/editor";
 import {screening,runNaming,type RunContext} from "../src/lib/naming-engine/run";
 import {fromReport} from "../src/lib/naming-engine/brief";
-import {approval,fixture,generatorBuckets,namingSamples} from "./naming-fixtures";
+import {approval,fixture,generatorBuckets,namingSamples,refillSamples} from "./naming-fixtures";
 import {failureLessons} from "../src/lib/naming-engine/techniques";
 import type {Ledger} from "../src/lib/naming-engine/ledger";
 import type {Job} from "../src/lib/naming-engine/editor";
@@ -142,7 +142,13 @@ test("A naming run sends needs_review and adjacent survivors to the critic with 
   };
   const names=["Headroom","E Kaaro","Count Me In","Stirwell","Before the First Call",
     ...namingSamples.filter(n=>!["Headroom","E Kaaro","Count Me In","Stirwell","Before the First Call","Basket","Ticket","Undated"].includes(n))].slice(0,20);
+  // Pools interleave five creative territories. Put each edge case at the
+  // front of a territory so a bounded first batch still exercises all five.
+  for(const [i,name] of ["Headroom","E Kaaro","Count Me In","Stirwell","Before the First Call"].entries()){
+    const at=names.indexOf(name);[names[i*4],names[at]]=[names[at],names[i*4]];
+  }
   const ctx:RunContext={
+    refill:true,
     run:"relaxed-screening",ledger,signal:new AbortController().signal,
     read:async()=>({report,choices,receipt,revision:1}),
     reserve:async()=>true,
@@ -163,7 +169,7 @@ test("A naming run sends needs_review and adjacent survivors to the critic with 
       jobs.push(job);
       if(job.role==="generator")return {costUSD:.02,value:{
         opening:"Look for a buying ritual.",analogues:[{source:2,interpretation:"A moment of relief."},{source:3,interpretation:"A practical gesture."}],
-        buckets:generatorBuckets(names)}};
+        buckets:generatorBuckets(jobs.filter(j=>j.role==="generator").length===1?names:refillSamples)}};
       const rows=(job.data as {names:{name:string}[]}).names;
       if(job.role==="director")return {costUSD:.01,value:{reviews:rows.map(({name})=>({name,
         scores:[8,8,8,8,8],read:"A light sound",sentence:"I asked for "+name+" today.",

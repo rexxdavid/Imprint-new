@@ -1,0 +1,179 @@
+.paired {
+  --highlight:var(--imprint-lime,#def67e);
+  display:grid;
+  align-content:center;
+  justify-items:center;
+  min-height:calc(100svh - var(--nav-top,0px) - var(--nav-row,var(--imprint-nav-height,68px)));
+  padding:18px 5vw;
+  color:var(--ink,#22241e);
+  background:var(--paper,#fffefa);
+  text-align:center;
+}
+.art {
+  width:min(100%,480px,70svh);
+  display:block;
+  margin-bottom:clamp(12px,3svh,36px);
+}
+.art > *, .art path {
+  transform-box:fill-box;
+  transform-origin:center;
+  animation-duration:var(--sequence);
+  animation-fill-mode:both;
+  animation-timing-function:var(--imprint-phase-curve,cubic-bezier(.35,.03,.15,1));
+}
+.copy {min-width:0;max-width:100%;overflow-wrap:anywhere}
+.copy p {font-size:clamp(14px,1.25vw,17px);color:var(--muted,#606458);margin:0}
+.copy bdi {font-weight:600;color:var(--ink,#22241e)}
+.paired .copy h1 {
+  font:560 clamp(30px,6.8vw,56px)/1.07 var(--imprint-ui,system-ui,-apple-system,sans-serif);
+  letter-spacing:-.056em;
+  margin:10px 0 0;
+  outline:0;
+}
+.paired .copy button {
+  display:inline-flex;
+  gap:8px;
+  align-items:center;
+  justify-content:center;
+  margin-top:clamp(14px,4svh,38px);
+  min-height:44px;
+  padding:8px 14px;
+  background:transparent;
+  color:inherit;
+  border:0;
+  font:550 14px/1.3 var(--imprint-ui,system-ui,-apple-system,sans-serif);
+}
+.copy button:hover {text-decoration:underline;text-underline-offset:4px}
+.copy button:focus-visible {outline:2px solid #637329;outline-offset:2px}
+@media(max-height:480px) and (min-width:560px) {
+  .paired {grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:3vw}
+  .art {margin:0;max-height:54svh}
+  .paired .copy h1 {font-size:clamp(26px,4.4vw,40px)}
+}
+@media(prefers-reduced-motion:reduce) {
+  .paired {display:none}
+  .paired * {animation:none}
+}
+
+/* Share the same 480 × 260 view box, copy and 1.65 s timing as the first stages. */
+.paired{--sequence:1650ms;--highlight:#def67e;--imprint-ui:"Instrument Sans",Arial,sans-serif;grid-template-columns:minmax(0,1fr);align-content:center;justify-items:center;min-height:100%;padding:2cqh 0 1cqh;gap:0}
+.paired .art{width:min(93%,480px,95cqh);height:auto;max-height:none;margin:0 0 min(4cqh,32px);display:block}
+.paired .copy h1{font-family:"Newsreader",Georgia,serif;font-weight:460;letter-spacing:-.045em}
+.paired .copy p{font-family:"Instrument Sans",Arial,sans-serif;line-height:1.35}
+.paired .tile,.paired .tile .shape,.paired .imProof,.paired .loupe,.paired .bag,.paired .bagLogo,.paired .hang{transform-box:fill-box;transform-origin:center;animation:liftCard var(--sequence) cubic-bezier(.35,.03,.15,1) both}
+.paired .tile0{--turn:-8deg;--dy:22px}
+.paired .tile1{--turn:0deg;--dy:-28px}
+.paired .tile2{--turn:8deg;--dy:22px}
+.paired .tile .shape{animation-name:cutShape}
+.paired .tile0 .shape{animation-duration:1.22s}
+.paired .tile1 .shape{animation-duration:1.46s}
+@keyframes liftCard{0%{opacity:.7;transform:translateY(var(--dy)) rotate(var(--turn)) scale(.8)}35%{opacity:1;transform:translateY(-5px) scale(1.02)}60%,100%{transform:none}}
+@keyframes cutShape{0%,10%{transform:rotate(-56deg) scale(.13)}52%{transform:rotate(4deg) scale(1.08)}72%,100%{transform:none}}
+.paired .imProof,.paired .bag{animation-name:stockRise}
+@keyframes stockRise{0%{opacity:0;transform:translateY(34px) scale(.92)}30%,100%{opacity:1;transform:none}}
+.paired .loupe{animation-name:inspectProof}
+@keyframes inspectProof{0%,12%{opacity:0;transform:translate(-180px,50px) scale(.78)}29%{opacity:1;transform:translate(-130px,-5px)}58%,100%{transform:none}}
+.paired .loupe .tick,.paired .bag .grip{stroke-dasharray:1;animation:inkCheck 1.65s ease both}
+@keyframes inkCheck{0%,54%{stroke-dashoffset:1}81%,100%{stroke-dashoffset:0}}
+.paired .bag .grip{animation-duration:.88s}
+.paired .bagLogo{animation-name:printBag}
+@keyframes printBag{0%,19%{opacity:0;transform:scale(.6)}45%{opacity:1;transform:scale(1.04)}61%,100%{transform:none}}
+.paired .hang{animation-name:hangLabel;transform-box:view-box;transform-origin:248px 75px}
+@keyframes hangLabel{0%,22%{opacity:0;transform:rotate(-39deg)}45%{opacity:1;transform:rotate(9deg)}62%{transform:rotate(-4deg)}80%,100%{transform:none}}
+@media(prefers-reduced-motion:reduce){.paired .loupe .tick,.paired .bag .grip{animation:none!important}}
+
+.paired .curtain,.paired .framing,.paired .identityMark{transform-box:view-box;transform-origin:240px 130px;animation:imDrawAside var(--sequence) cubic-bezier(.35,.03,.15,1) both}
+.paired .curtain{animation-name:imDrawAside}
+.paired .framing{animation-name:imCrop}
+.paired .identityMark{animation-name:imSignature}
+@keyframes imDrawAside{
+ 0%{opacity:0;transform:translateY(12px) scale(.94)}
+ 15%,23%{opacity:1;transform:translateX(0) scale(1)}
+ 53%{opacity:1;transform:translateX(calc(var(--out)*175px))}
+ 66%,100%{opacity:0;transform:translateX(calc(var(--out)*250px))}
+}
+@keyframes imCrop{0%,18%{opacity:0;transform:scale(.78)}49%{opacity:1;transform:scale(1.04)}68%,100%{opacity:1;transform:scale(1)}}
+@keyframes imSignature{0%,22%{opacity:0;transform:scale(.76)}60%{opacity:1;transform:scale(1.05)}79%,100%{opacity:1;transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){
+ .paired .curtain{display:none}
+
+ .paired *{animation:none!important}
+}
+@media(max-height:465px) and (min-width:560px){.paired{grid-template-columns:1fr 1fr;align-items:center}.paired .art{margin:0}}
+
+
+.countIn{position:relative;display:grid;place-items:center;isolation:isolate;animation:none;height:100%;min-height:100%}
+.countIn .roundel,.countIn b{position:absolute;display:grid;place-items:center;grid-area:1/1}
+.countIn .roundel{width:min(66cqw,55cqh,310px);aspect-ratio:1;background:var(--lime);border-radius:50%;animation:round 2.25s var(--ease) both}
+.countIn b{font:520 min(44cqw,39cqh,210px)/1 "Newsreader",Georgia,serif;letter-spacing:-.06em;padding:.14em .06em 0 0;animation:tally .75s cubic-bezier(.23,.76,.32,1) both;font-variant-numeric:lining-nums}
+.countIn b:nth-of-type(2){animation-delay:.75s}.countIn b:nth-of-type(3){animation-delay:1.5s}
+@keyframes round{0%{transform:scale(.55)}14%,42%,75%{transform:scale(1)}33%,66%{transform:scale(.9)}91%{transform:scale(1.06)}100%{transform:scale(.93);opacity:0}}
+@keyframes tally{0%{opacity:0;transform:translateY(.12em) scale(.79)}24%,72%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-.09em) scale(1.07)}}
+.unveiled{animation:unroll .73s var(--ease) both}
+@keyframes unroll{0%{clip-path:inset(0 49.9%);transform:scale(.94)}100%{clip-path:inset(0);transform:none}}
+@media(prefers-reduced-motion:reduce){.unveiled{animation:none}}
+
+
+/* The studio viewport centres the active stage between its header and controls. */
+.paired, .processing, .countIn, .unveiled {
+  --lime:#def67e;
+  --ease:cubic-bezier(.22,1,.36,1);
+  box-sizing:border-box;
+  margin:auto;
+  width:100%;
+  min-width:0;
+}
+.paired {animation:none;flex:auto;display:flex;align-items:center;justify-content:center;flex-direction:column;min-height:100%;padding:18px 0}
+.paired .art {flex:none;max-width:100%;max-height:48dvh;overflow:visible}
+.paired .copy {display:flex;align-items:center;flex-direction:column}
+@media(max-height:465px) and (min-width:560px){.paired{flex-direction:row;gap:3vw}.paired .art,.paired .copy{width:46%}}
+.paired button {cursor:pointer}
+.processing, .countIn {
+  color:var(--fg,#20241d);
+  font:450 16px/1.4 "Instrument Sans",Arial,sans-serif;
+  letter-spacing:-.014em;
+}
+.processing {
+  max-width:710px;
+  justify-content:center;min-height:100%;
+  display:flex;
+  align-items:center;
+  flex-direction:column;
+  text-align:center;
+  gap:0;
+  overflow-wrap:anywhere;
+  animation:rise .48s var(--ease) both;
+}
+@keyframes rise {from{opacity:0;transform:translateY(11px)}to{opacity:1;transform:none}}
+.processing > div:first-child {width:min(59vw,260px,33svh);flex:none;margin:0 auto}
+.processing small {order:3;margin-top:20px;font-weight:560;letter-spacing:-.002em;color:var(--sub,#606358);font-size:14px}
+.processing h1 {
+  margin:15px 0 0;
+  font:460 clamp(40px,3.85vw,62px)/1.03 "Newsreader",Georgia,serif;
+  letter-spacing:-.042em;
+  text-wrap:balance;
+}
+.processing p {
+  margin:0;
+  font-size:17px;
+  margin-top:14px;
+  color:var(--sub,#606358);
+  min-height:3em;
+  line-height:1.4;
+  max-width:495px;
+  text-wrap:balance;
+}
+@media(max-width:760px){.processing h1{font-size:clamp(33px,8.4vw,42px)}.processing p{font-size:16px}}
+@media(prefers-reduced-motion:reduce){
+  .processing {animation:none}
+  .countIn {display:none}
+  .countIn * {animation:none!important}
+}
+
+@keyframes enterPage {from{opacity:.4;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.beat {display:flex;flex-direction:column;align-items:center;max-width:100%}
+@media (prefers-reduced-motion:no-preference) {
+  .processing[data-entrance] {animation:enterPage .28s var(--ease) both}
+  .processing[data-entrance] .beat {animation:enterPage .3s var(--ease) both}
+  .processing[data-entrance="core"] .beat {animation-duration:.38s}
+}

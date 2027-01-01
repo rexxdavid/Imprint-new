@@ -56,6 +56,19 @@ test("Unseen businesses compose from their own evidence rather than a closed ico
   assert.notDeepEqual(localIllustration(ferry).plan?.layers, localIllustration(wedding).plan?.layers);
 });
 
+test("Coffee and skincare each supply the four spins, two drawn lines and finishing glint for research",()=>{
+  for (const industry of ["coffee","skincare"] as const) {
+    const art=localIllustration(brief(industry));
+    assert.equal(art.source,"local");
+    const {layers,subject}=art.plan!;
+    assert.equal(subject,industry==="coffee"?"cup":"bottle");
+    assert.deepEqual(layers.map(l=>l.role),["base","subject","detail","accent"]);
+    assert.equal(layers[2].shapes.length,4);
+    assert.ok(layers[3].shapes.some(s=>s.fillToken));
+    assert.equal(layers.flatMap(l=>l.shapes).filter(s=>s.strokeToken&&!s.fillToken).length,2);
+  }
+});
+
 test("Invalid plans, missing evidence and unsafe tokens are rejected",()=>{
   const coffee=brief("coffee");
   const plan=composePlan(coffee)!;

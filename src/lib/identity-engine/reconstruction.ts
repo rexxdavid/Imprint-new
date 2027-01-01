@@ -31,6 +31,7 @@ export interface ReconstructInput {
   source: { kind: "preview_thumbnail" | "original_full_resolution" | "vector_blueprint" };
   detected_text?: string;
   ocr_required?: boolean;
+  exactCase?: boolean;
   style?: "rounded" | "kinetic" | "neutral";
   stacked?: boolean;
   fill?: string;
@@ -55,6 +56,7 @@ export function reconstructLogo(input: ReconstructInput): ReconstructionResult {
   assertReconstructionSource(input.source);
   const ocr = checkOcrSpelling({
     approved_name: input.approved_name,
+    exactCase: input.exactCase,
     detected_text: input.detected_text ?? input.approved_name,
     required: input.ocr_required !== false && input.track !== "B" && input.track !== "C",
   });
@@ -109,7 +111,7 @@ export function inspectTrackC(result: ReconstructionResult, inspection: HumanIns
     track: "C",
     human_inspection_passed: true,
   });
-  assertProductionPromotion({ from: "reviewed", to: production, svg: result.svg });
+  assertProductionPromotion({ from: "reviewed", to: production, svg: result.svg, approvedName: result.spelling });
   return { ...result, status: production, human_inspection: inspection };
 }
 
@@ -124,7 +126,7 @@ export function promoteReconstruction(result: ReconstructionResult, to: Phase3As
   if (result.track === "C" && (next === "production_ready" || next === "approved") && !result.human_inspection?.approved) {
     throw new Error("track_c_requires_human_inspection");
   }
-  assertProductionPromotion({ from: result.status, to: next, svg: result.svg });
+  assertProductionPromotion({ from: result.status, to: next, svg: result.svg, approvedName: result.spelling });
   return { ...result, status: next };
 }
 

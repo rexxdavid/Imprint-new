@@ -65,6 +65,24 @@ export function buildIllustrationBrief(brief:BriefLike): IllustrationBrief | nul
   const text = offerText(brief);
   const objects = OBJECTS.filter(([pattern]) => pattern.test(text)).map(([, name]) => name);
   const offer = brief.scope.subcategory.trim();
+  // A café can be where a bar is sold. It does not make the product a drink.
+  const bar=/\b(?:chocolate[ -]bars?|bars? of (?:dark |milk |white )?chocolate)\b/i;
+  const chocolate=/\bchocolate\b/i;
+  if (chocolate.test(offer) && !/\b(?:cake|cookies?|biscuit|drink|hot|ice cream|milkshake|powder|spread|syrup|truffles?)\b/i.test(offer) &&
+      brief.evidence.some(row=>/^(?:Offer|Business) · /.test(row) && chocolate.test(excerpt(row)) &&
+        (bar.test(excerpt(row)) || bar.test(offer) || bar.test(brief.scope.businessModel))) &&
+      !/\b(?:chocolate|bars?)\b/i.test(brief.scope.avoid) &&
+      !/\b(?:avoid|without|exclude|no|never|not|don['’]t|do not)\b[^.?!]{0,38}\b(?:chocolate|bars?)\b/i.test(haystack(brief))) {
+    objects.unshift("chocolate bar");
+  }
+  // Require a toy rental offer and a direct toy mention. A toy in a
+  // founder’s background, a rail service or a preference is not sufficient.
+  if (/\b(?:toy[ -](?:rentals?|library|subscription|swap)|(?:rent|borrow|swap)(?:ing)? toys)\b/i.test(offer) &&
+      brief.evidence.some(row=>/^(?:Offer|Business) · /.test(row)&&/\btoys?\b/i.test(excerpt(row))) &&
+      !/\b(?:trains?|toys?|railways?)\b/i.test(brief.scope.avoid) &&
+      !/\b(?:avoid|without|exclude|no|never|not|don['’]t|do not)\b[^.?!]{0,45}\b(?:trains?|toys?|railways?)\b/i.test(haystack(brief))) {
+    objects.unshift("toy train");
+  }
   return {
     offer,
     audience: brief.scope.audience.trim(),
@@ -84,6 +102,8 @@ export function buildIllustrationBrief(brief:BriefLike): IllustrationBrief | nul
 }
 
 function paletteFor(brief:IllustrationBrief): PaintToken[] {
+  if (brief.subject==="chocolate bar") return ["cocoa","clay","cream","gold","ink","lime","shadow"];
+  if (brief.subject==="toy train") return ["clay","gold","lime","cream","ink"];
   if (brief.objects.includes("cup")) return ["teal","warm","cocoa","cream","ink"];
   if (brief.objects.includes("loaf") || brief.objects.includes("cake")) return ["forest","gold","clay","cream","ink"];
   if (brief.objects.includes("bottle")) return ["berry","gold","cream","shadow","ink"];
@@ -107,11 +127,66 @@ function subjectLayers(brief:IllustrationBrief, paint:PaintToken[]): PlanLayer[]
   const accent = paint[0], gold = "gold", cream = "cream";
   const wash: PlanLayer = {role:"base", shapes:[ellipse(140,215,88,10,"shadow")]};
   const object = brief.objects[0];
-  if (object==="cup") return [wash, {role:"subject", transform:"rotate(-8 142 132)", shapes:[
-    ellipse(142,132,100,100,accent), curve([188,128,230,132,228,176,188,168],cream,14),
-    ellipse(142,132,73,73,"ink"), ellipse(142,128,73,73,cream), ellipse(142,128,62,62,"cocoa"),
-    curve([100,128,110,54,210,140,144,132],"warm",4),
-  ]}];
+  if (object==="toy train") return [wash,
+    {role:"subject",shapes:[
+      rect(21,113,86,40,accent),rect(16,108,94,11,gold,4),
+      rect(134,79,65,64,accent),rect(125,68,80,14,gold,5),
+      rect(149,92,32,30,cream,6),rect(198,104,56,39,"lime",6),rect(122,140,143,15,gold,4)]},
+    {role:"detail",shapes:[ellipse(40,169,18,18,"ink"),ellipse(87,169,18,18,"ink"),
+      ellipse(163,160,27,27,"ink"),ellipse(226,168,19,19,"ink")]},
+    {role:"accent",shapes:[ellipse(208,35,24,14,cream),ellipse(166,26,9,6,cream)]}];
+  if (object==="chocolate bar") {
+    const tilt="rotate(16 143 132)";
+    const square=(x:number,y:number)=>[
+      rect(x,y,32,34,"cocoa",4),
+      poly([x+2,y+3,x+29,y+3,x+24,y+8,x+8,y+8,x+8,y+25,x+2,y+31],"clay"),
+      poly([x+8,y+25,x+24,y+25,x+24,y+8,x+29,y+3,x+29,y+31,x+2,y+31],"ink")
+    ];
+    return [
+      {role:"base",shapes:[ellipse(137,239,80,7,"shadow")]},
+      {role:"subject",transform:tilt,shapes:[
+        rect(84,28,118,200,"ink",5),
+        ...[89,126,163].flatMap(x=>[33,72].flatMap(y=>square(x,y))),
+        poly([79,107,106,90,127,108,148,95,168,106,204,88,204,228,79,228],cream),
+        poly([79,110,94,118,116,105,142,116,173,106,204,96,204,228,79,228],gold),
+        poly([79,125,111,138,158,117,204,129,204,228,79,228],"lime"),
+        rect(79,220,125,8,"ink",1),line(87,214,196,214,"cocoa",2)
+      ]},
+      {role:"detail",transform:tilt,shapes:[
+        ellipse(141,167,34,37,"cocoa"),
+        curve([141,143,173,149,165,184,141,191],gold,3),
+        curve([141,143,110,151,118,184,141,191],gold,3),
+        curve([141,143,126,155,135,186,141,191],gold,2),
+        curve([141,143,156,155,147,186,141,191],gold,2),
+        line(141,143,145,136,gold,3),
+        ...square(212,155)
+      ]},
+      {role:"accent",shapes:[
+        line(62,67,82,80,"clay",4),line(51,97,75,98,"clay",4),line(83,46,93,63,"clay",4),
+        poly([230,127,233,141,245,144,232,147,228,160,225,148,212,144,226,140],gold)
+      ]}
+    ];
+  }
+  if (object==="cup") {
+    const tilt="rotate(-8 142 132)";
+    return [wash,
+      {role:"subject",transform:tilt,shapes:[
+        ellipse(142,132,100,100,accent), curve([188,128,230,132,228,176,188,168],cream,14),
+        ellipse(142,132,73,73,"ink"), ellipse(142,128,73,73,cream), ellipse(142,128,62,62,"cocoa"),
+        curve([100,128,109,64,187,76,189,118],"warm",4)
+      ]},
+      {role:"detail",transform:tilt,shapes:[
+        // The four leaves of the milk rosetta open as the cup settles.
+        poly([140,131,128,126,120,117,118,106,129,109,137,118],cream),
+        poly([144,131,156,126,164,117,166,106,155,109,147,118],cream),
+        poly([141,154,126,150,115,142,109,129,123,131,135,140],cream),
+        poly([143,154,158,150,169,142,175,129,161,131,149,140],cream)
+      ]},
+      {role:"accent",shapes:[
+        poly([214,39,218,55,233,59,218,63,214,78,210,63,195,59,210,55],"warm")
+      ]}
+    ];
+  }
   if (object==="loaf") return [wash, {role:"subject", transform:"rotate(-16 142 132)", shapes:[
     ellipse(142,148,92,42,"clay"), ellipse(142,128,92,40,gold),
     poly([90,118,108,86,126,118], cream), poly([132,112,150,78,168,112], cream),
@@ -119,9 +194,26 @@ function subjectLayers(brief:IllustrationBrief, paint:PaintToken[]): PlanLayer[]
   if (object==="cake") return [wash, {role:"subject", shapes:[
     rect(72,112,140,90,"clay",12),rect(78,118,128,78,cream,10), rect(78,108,128,22,"berry",8), ellipse(142,108,64,16,gold),
   ]}];
-  if (object==="bottle") return [wash, {role:"subject", transform:"rotate(10 142 132)", shapes:[
-    rect(118,48,48,28, "ink", 10), rect(108,76,68,128, accent, 16), rect(118,118,48,46, cream),
-  ]}];
+  if (object==="bottle") {
+    const tilt="rotate(10 142 132)";
+    return [wash,
+      {role:"subject",transform:tilt,shapes:[
+        rect(130,17,24,45,"ink",12),rect(116,46,52,27,gold,5),
+        rect(123,71,38,16,accent,5),rect(98,80,88,132,accent,21),
+        rect(98,115,88,65,cream),curve([108,105,110,91,123,90],cream,3)
+      ]},
+      {role:"detail",transform:tilt,shapes:[
+        // Four petals open on the paper label as the bottle settles.
+        poly([142,145,135,134,142,124,149,134],accent),
+        poly([144,147,155,140,165,147,155,154],accent),
+        poly([142,149,149,160,142,170,135,160],accent),
+        poly([140,147,129,154,119,147,129,140],accent)
+      ]},
+      {role:"accent",shapes:[
+        poly([206,76,210,92,225,96,210,100,206,115,202,100,187,96,202,92],gold),
+        curve([54,193,62,208,77,209,88,206],accent,3)
+      ]}];
+  }
   if (object==="garment") return [wash, {role:"subject", transform:"rotate(-10 142 132)", shapes:[
     poly([112,48,58,78,78,128,108,112,104,206,180,206,176,112,206,128,226,78,172,48], accent),
     poly([112,48,142,86,172,48], "ink"),
@@ -189,6 +281,8 @@ export function composePlan(brief:BriefLike): IllustrationPlan | null {
 function headline(brief:BriefLike) {
   const text = offerText(brief);
   const market = brief.scope.market.trim() || "your city";
+  if (classifyMotif(brief)==="chocolate bar")
+    return {title:"One square", emphasis:"or two?", scenario:"You break off a square for a friend. Which name would you tell them to look for next time?"};
   if (/\btelescopes?\b/i.test(text))
     return {title:"Clear skies", emphasis:"tonight?", scenario:"A friend wants to see the moon up close. Where would you tell them to rent a telescope?"};
   if (/\bmushrooms?\b/i.test(text))

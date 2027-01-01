@@ -25,7 +25,7 @@ async function admin() {
   assert.ok(s.ok);
   return {cookie:"imprint_admin="+signAdminSession(s.token),token:s.token};
 }
-const action=<T extends Record<string,unknown>>(op:string,body:T)=>({action:op,confirmed:true,enableForTest:true,requestId:randomUUID(),...body});
+const action=<T extends Record<string,unknown>>(op:string,body:T)=>({action:op,providerScope:"ai:openai:r0",confirmed:true,enableForTest:true,requestId:randomUUID(),...body});
 
 test("admin trial requires a live session and a scoped grant, verifies tickets and never reissues uncertain calls",async t=>{
   const prior=process.env.IMPRINT_ADMIN_KEY;
@@ -97,7 +97,10 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal((await handlePaidLogo(req(cookie,preview,"cross-site"),env,api)).status,403);
   assert.equal((await handlePaidLogo(req(cookie,preview),{...env,IMPRINT_ENABLE_ADMIN_LOGO_TEST:"0"},api)).status,403);
   assert.equal(loads,0);
-  const imported=await call(preview);
+  const oldPreview=req(cookie,preview);
+  oldPreview.headers.delete("sec-fetch-site");
+  oldPreview.headers.set("origin",new URL(oldPreview.url).origin);
+  const imported=await handlePaidLogo(oldPreview,env,api);
   assert.equal(imported.status,200);
   assert.match(imported.headers.get("cache-control")??"",/private, no-store/);
   assert.equal((await imported.json()).project.brief.name,"Ẹ̀ko");
@@ -131,6 +134,10 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   const disabled=await handlePaidLogo(new Request(archiveURL,{headers:req(cookie).headers}),
     {...env,IMPRINT_ENABLE_ADMIN_LOGO_TEST:"0"},api);
   assert.equal((await disabled.json()).key,keyData.key);
+  const oldUnlock=new Request(archiveURL,{headers:{cookie,referer:"https://example.invalid/admin"}});
+  assert.equal((await (await handlePaidLogo(oldUnlock,env,api)).json()).key,keyData.key);
+  oldUnlock.headers.set("origin","null");
+  assert.equal((await handlePaidLogo(oldUnlock,env,api)).status,403);
   assert.notEqual(keyData.key,token);
   assert.notEqual(keyData.key,process.env.IMPRINT_ADMIN_KEY);
   assert.equal((await (await unlock((await admin()).cookie)).json()).key,keyData.key);
@@ -156,7 +163,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   imageProblem="";
   const access=await (await call()).json();
   assert.equal(access.studyCents,16);
-  assert.equal(access.studyCents+3*access.sketchCents,121);
+  assert.equal(access.studyCents+3*access.sketchCents,151);
   meterOK=false;
   assert.equal((await call(research)).status,402);
   assert.equal(researchCalls,0);
@@ -195,7 +202,18 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal(images,0);
   assert.equal(await remainingLogoCents(),990);
   imageProblem="";
-  assert.equal((await call(draw)).status,200);
+  const initialDrawing=await call(draw);
+  assert.equal(initialDrawing.status,200);
+  const beforeLookup={checks,images,remaining:await remainingLogoCents()};
+  const recoverFirst={...draw,recoverOnly:true};
+  const recovered=await call(recoverFirst);
+  assert.equal(recovered.status,200);
+  assert.deepEqual(await recovered.json(),await initialDrawing.json());
+  assert.equal((await call(recoverFirst,other.cookie)).status,403);
+  current="d".repeat(64);
+  assert.equal((await (await call(recoverFirst)).json()).error,"stale_project");
+  current=revision;
+  assert.deepEqual({checks,images,remaining:await remainingLogoCents()},beforeLookup);
   meterOK=true;
   assert.equal((await call({...draw,requestId:randomUUID()})).status,409);
   assert.equal(images,1);
@@ -206,25 +224,34 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.deepEqual(drawn,directions.map(d=>d.title));
   assert.equal(researchCalls,1);
   const change=()=>action("refine",{ticket,index:0,feedback:"Close the gap"});
-  assert.equal((await call(change())).status,200);
+  const redraw=change();
+  assert.equal((await call(redraw)).status,200);
+  const afterRedraw=await remainingLogoCents();
+  const replay=await call({...redraw,recoverOnly:true});
+  assert.equal(replay.status,200);
+  assert.equal((await replay.json()).image,"fixture");
+  assert.equal((await call({...redraw,feedback:"Make it wider",recoverOnly:true})).status,409);
+  assert.equal((await call({...change(),recoverOnly:true})).status,409);
+  assert.equal(await remainingLogoCents(),afterRedraw);
+  assert.equal(images,4);
   assert.equal((await call(change())).status,200);
   assert.equal((await call(change())).status,409);
   assert.equal(await remainingLogoCents(),950);
   // A signed single-direction session issued before this release still
   // works until expiry, with the same per-index protection on uncertain cost.
   const legacyTicket=(brief:typeof research.brief,idea:typeof concept)=>{
-    const payload=Buffer.from(JSON.stringify({brief,directions:[idea],run:randomUUID(),expires:Date.now()+60000})).toString("base64url");
+    const payload=Buffer.from(JSON.stringify({providerScope:"ai:openai:r0",brief,directions:[idea],run:randomUUID(),expires:Date.now()+60000})).toString("base64url");
     return payload+"."+createHmac("sha256",token).update("logo-study/v1\0"+payload).digest("base64url");
   };
   const lost=action("draw",{ticket:legacyTicket(research.brief,concept),index:0});
   const error=await call(lost);
   assert.equal(error.status,502);
   assert.doesNotMatch(await error.text(),/sensitive text/);
-  assert.equal(await unsettledLogoCents(),35);
-  assert.equal(await remainingLogoCents(),915);
+  assert.equal(await unsettledLogoCents(),45);
+  assert.equal(await remainingLogoCents(),905);
   assert.equal((await call(lost)).status,409);
   assert.equal(images,6);
-  assert.equal((await (await call()).json()).heldCents,35);
+  assert.equal((await (await call()).json()).heldCents,45);
   const stopped=async(error:StudyError)=>{
     const body={...research,requestId:randomUUID()};
     const result=await handlePaidLogo(req(cookie,body),env,{...api,research:async()=>{throw error;}});
@@ -235,16 +262,16 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   const rejected=new StudyError("logo_concepts_incomplete");
   rejected.verifiedCostUSD=0.068;
   const settled=await stopped(rejected);
-  assert.equal(settled.heldCents,35);
-  assert.equal(settled.remainingCents,908);
+  assert.equal(settled.heldCents,45);
+  assert.equal(settled.remainingCents,898);
   assert.match(settled.message,/0\.0680/);
   const missing=new StudyError("logo_research_cost_unverified");
   missing.stage="concepts";
   const held=await stopped(missing);
-  assert.equal(held.heldCents,51);
-  assert.equal(held.remainingCents,892);
+  assert.equal(held.heldCents,61);
+  assert.equal(held.remainingCents,882);
   assert.match(held.message,/Concept development.*0\.16/);
-  assert.equal((await (await call()).json()).heldCents,51);
+  assert.equal((await (await call()).json()).heldCents,61);
   assert.equal(researchCalls,1);
   assert.equal(images,6);
   const large="書".repeat(300);
@@ -256,13 +283,13 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   const notRenderable=await longStudy.json();
   assert.equal(notRenderable.ticket,undefined);
   assert.match(notRenderable.message,/too long/);
-  assert.equal(notRenderable.remainingCents,890);
+  assert.equal(notRenderable.remainingCents,880);
   const longTicket=legacyTicket(longBrief,longIdea);
   const priorBalance=await remainingLogoCents();
   const tooLong=await call(action("refine",{ticket:longTicket,index:0,feedback:large}));
   assert.equal((await tooLong.json()).error,"invalid_sketch_brief");
   assert.equal(await remainingLogoCents(),priorBalance);
-  assert.equal(await unsettledLogoCents(),51);
+  assert.equal(await unsettledLogoCents(),61);
   assert.equal(images,6);
   // No partial or duplicate set can authorize an image.
   // Preserve the verified research, and never repeat the charge.
@@ -282,22 +309,22 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
     assert.equal(reply.ticket,undefined);
     assert.match(reply.message,/three distinct logos/);
     assert.equal(reply.remainingCents,before-8);
-    assert.equal(reply.heldCents,51);
+    assert.equal(reply.heldCents,61);
     assert.equal((await short()).status,409);
     assert.equal((await call(action("draw",{ticket:reply.ticket,index:0}))).status,403);
     assert.equal(await remainingLogoCents(),before-8);
     assert.equal(images,6);
   }
   // A full test requires enough room for one study and all three sketches.
-  const extra=await reserveLogoCall({run:randomUUID(),requestId:randomUUID(),action:"research",cents:730});
-  assert.equal(await remainingLogoCents(),120);
+  const extra=await reserveLogoCall({run:randomUUID(),requestId:randomUUID(),action:"research",cents:690});
+  assert.equal(await remainingLogoCents(),150);
   const next={...research,brief:{...research.brief,format:"open",secondary:"none"},requestId:randomUUID()};
   assert.equal((await call(next)).status,402);
   assert.equal(researchCalls,1);
-  assert.equal(await settleLogoCall(extra,7.29),121);
+  assert.equal(await settleLogoCall(extra,6.89),151);
   const imageModel="gpt-image-2.6-sunburst";
   assert.equal((await call({...next,imageModel:"unsupported"})).status,400);
-  assert.equal(await remainingLogoCents(),121);
+  assert.equal(await remainingLogoCents(),151);
   const checked:string[]=[];
   const check=async(model?:string)=>{checked.push(String(model));return "";};
   const finalists=directions.map(d=>({...d,mark:undefined,notes:undefined,
@@ -316,7 +343,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
     assert.equal((await call(invalid)).status,400);
   }
   assert.equal(researchCalls,1);
-  assert.equal(await remainingLogoCents(),121);
+  assert.equal(await remainingLogoCents(),151);
   const noTranscript=await handlePaidLogo(req(cookie,{...auto,imageModel,planner:"PD03"}),env,{...api,imageCheck:check,research:async(_b,_topic,mode)=>{
     assert.equal(_topic,"books");
     assert.equal(mode,"experience");

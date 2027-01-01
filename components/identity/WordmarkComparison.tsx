@@ -9,6 +9,10 @@ import {proofSize,sampleSize,reduceInk,similarProofs} from "../../src/lib/identi
 import v from "./logo-visual-review.module.css";
 import {NextArrow} from "./LogoIntroduction";
 import s from "./paid-logo.module.css";
+import {LogoColourArt,separatePart} from "./LogoColourArt";
+import {LogoInUse,applicationLabel} from "./IdentityApplication";
+import {IdentitySpread,PreviewPicks,numberLabel} from "./IdentitySpread";
+import spread from "./identity-spread.module.css";
 
 type Props = {
   name:string; study:Study; book:SketchBook;
@@ -20,6 +24,7 @@ type Props = {
 };
 
 type Mode="original"|"small"|"reverse";
+type Extra="use"|"icon"|"lettering";
 type Report=(index:number,proof:HTMLCanvasElement|null)=>void;
 
 function drawProof(image:HTMLImageElement,crop:LogoCrop,target:HTMLCanvasElement){
@@ -110,6 +115,8 @@ export default function WordmarkComparison({name,study,book,record,choice,stageI
   const concept=study.directions[index];
   const versions=book[index]??[];
   const sketch=versions[version];
+  const practical=[sketch?.development?.feature,concept.strategy?.why,concept.rationale,concept.process?.application]
+    .find(line=>line?.trim()&&line.trim()!==concept.idea.trim());
   const blocked=!!sketch&&!selectableSketch(sketch);
   const draft=record?.drafts?.[index];
   const ink=useRef<HTMLDialogElement>(null);
@@ -123,6 +130,8 @@ export default function WordmarkComparison({name,study,book,record,choice,stageI
   const noun=wantsMark&&!adaptive?"wordmark":"logo";
   const [mode,setMode]=useState<Mode>("original");
   const [blind,setBlind]=useState(false);
+  const [extra,setExtra]=useState<Extra>();
+  const briefDialog=useRef<HTMLDialogElement>(null);
   const proofs=useRef<Array<HTMLCanvasElement|null>>([null,null,null]);
   const [overlap,setOverlap]=useState<[number,number][]>([]);
   const report=useCallback<Report>((i,canvas)=>{
@@ -136,64 +145,78 @@ export default function WordmarkComparison({name,study,book,record,choice,stageI
   const ready=study.directions.filter((_,i)=>book[i]?.some(row=>selectableSketch(row))).length;
   const needsWork=study.directions.some((_,i)=>record?.drafts?.[i]?.chosen==="neither"||
     book[i]?.some(row=>!selectableSketch(row)));
-  return <section className={s.comparison} aria-label={"Compare three "+noun+"s for "+name}>
-    <h1>Choose a {noun}</h1>
-    {needsWork&&stageIndex===undefined&&ready<study.directions.length&&
-      <p className={s.availability} role="status" data-testid="review-count">
-        {ready} of {study.directions.length} directions available to choose. You can still view and download the other sketches.
-      </p>}
-    {adaptive&&<div className={v.controls}>
-      <div className={v.modes} role="group" aria-label="Preview size and contrast">
-        {([["original","As drawn"],["small","64 px"],["reverse","64 px reverse"]] as const).map(([id,label])=>
-          <button key={id} type="button" aria-pressed={mode===id} onClick={()=>setMode(id)}>{label}</button>)}
-      </div>
-      <button type="button" className={s.link} onClick={()=>setBlind(prev=>!prev)}>{blind?"Show stories":"Hide stories"}</button>
-    </div>}
-    <div className={s.faces} role="group" aria-label="Preview a direction">
-      {study.directions.map((direction,i)=>{
-        const revision=versionOf(i),image=book[i]?.[revision];
-        const current=sameChoice(choice,{index:i,version:revision});
-        const pair=record?.drafts?.[i];
-        const issue=image?(!selectableSketch(image)?"Drawing on hold":""):(pair?.chosen==="neither"?"Pencils only":"");
-        return <div key={i} data-testid="paid-direction">
-          <button type="button" className={s.preview} data-testid="paid-choose"
-            aria-pressed={index===i} onClick={()=>preview(i)} disabled={saving}
-            aria-label={"Preview "+title(i)+(image?", version "+(revision+1):"")+(current?", saved":"")+(issue?", "+issue:"")}>
-            <span className={s.surface} data-proof-mode={mode}>
-              {image?<Thumbnail key={revision} sketch={image} label={name+" · "+title(i)}
-                mode={mode} blind={blind} index={i} report={adaptive?report:undefined}/>
-                :pair&&stageIndex!==i?<span>{issue||"Ink pending"}</span>
-                :<span>{stageIndex===i?"Drawing…":stageIndex!==undefined&&stageIndex<i?"Up next":"Concept only"}</span>}
-            </span>
-            <span>{title(i)}{!blind&&direction.strategy&&<small>{logoFormLabel(direction.strategy.form)}</small>}
-              {current&&<small>Saved</small>}{image&&issue&&<small className={s.rework}>{issue}</small>}</span>
-            <span className={s.pick} aria-hidden="true"/>
-          </button>
-        </div>;
-      })}
-    </div>
+  const showArt=!!record&&!!sketch?.development?.master&&!blocked&&!blind;
+  const linked=record?.core&&sameChoice(record.core,{index,version})&&chosen?record.marks[index]?.[record.core.mark]:undefined;
+  const icon=linked?.component?.png??separatePart(sketch?.development,"icon");
+  const lettering=separatePart(sketch?.development,"lettering");
+  const part=showArt&&extra&&(extra==="use"||(extra==="icon"?(icon||linked):lettering))?extra:undefined;
+  return <>
+    <IdentitySpread testId="wordmark-comparison" tabs={{
+      label:"Preview a direction",testId:"paid-choose",active:index,disabled:saving,
+      choose:i=>preview(i),options:study.directions.map((direction,i)=>({
+        title:title(i),detail:title(i)+(sameChoice(choice,{index:i,version:versionOf(i)})?", saved":"")+
+          (!blind&&direction.strategy?", "+logoFormLabel(direction.strategy.form):"")
+      }))
+    }} actions={<>
+      {record&&<button type="button" disabled={blind} onClick={()=>briefDialog.current?.showModal()}>Your brief <NextArrow/></button>}
+        {sketch&&(chosen&&!blocked?<>{openMark&&<button type="button" className={record?.core||!wantsMark?s.link:s.action}
+          disabled={locked} data-testid="open-mark" onClick={openMark}>{record?.core?"Review your mark":wantsMark?"Develop your mark":"Take an icon from this logo"}</button>}
+          <button type="button" className={wantsMark&&!record?.core?s.link:s.action}
+            disabled={locked} data-testid="continue-typography" onClick={showTypography}>Continue to typography <NextArrow/></button>
+        </>:<button type="button" className={s.action} disabled={locked||blocked} data-testid="use-wordmark"
+          onClick={()=>select({index,version})}>{blocked?"Drawing on hold":saving?"Saving…":choice?"Switch "+noun:"Choose "+noun+" "+numberLabel(index)} {!blocked&&<NextArrow/>}</button>)}
+      {!sketch&&<button type="button" disabled>Awaiting artwork</button>}
+    </>}>
+      <div className={spread.left}>
+        {part==="use"&&record&&<LogoInUse brief={record.brief} source={sketch.development!.master}/>}
+        {part==="icon"&&record&&<div className={spread.face}>{icon?<img src={icon} alt={name+" icon"}/>:
+          <LogoColourArt record={record} choice={{index,version}} part="mark" ink="#161714"/>}</div>}
+        {part==="lettering"&&<div className={spread.face}><img src={lettering} alt={name+" lettering"}/></div>}
+        {study.directions.map((_,i)=>{
+          const revision=versionOf(i),image=book[i]?.[revision];
+          const pair=record?.drafts?.[i];
+          return <div className={spread.face+" "+s.surface} key={i} data-testid="paid-direction"
+            data-proof-mode={mode} hidden={i!==index||!!part}>
+            {image?<>{image.development?.master&&mode==="original"&&!blind&&!blocked&&<img src={image.development.master} alt={name+" · "+title(i)}/>}
+              <div hidden={!!image.development?.master&&mode==="original"&&!blind&&!blocked} className={s.thumb}>
+                <Thumbnail key={revision} sketch={image} label={name+" · "+title(i)}
+                  mode={mode} blind={blind} index={i} report={adaptive?report:undefined}/>
+              </div></>:pair&&stageIndex!==i?<span>{pair.chosen==="neither"?"Pencils only":"Ink pending"}</span>
+              :<span>{stageIndex===i?"Drawing…":stageIndex!==undefined&&stageIndex<i?"Up next":"Concept only"}</span>}
+          </div>;
+        })}
+        <PreviewPicks<Mode|Extra> active={part??mode} label="Preview size and contrast"
+          set={value=>{
+            if(value==="use"||value==="icon"||value==="lettering"){setExtra(value);setMode("original");}
+            else {setExtra(undefined);setMode(value);}
+          }}
+          options={[["original","Logo"],
+            ...(showArt&&(icon||linked)?[["icon",linked?.kind==="monogram"?"Monogram":"Icon"]] as const:[]),
+            ...(showArt&&lettering?[["lettering","Lettering"]] as const:[]),
+            ...(showArt&&record?[["use",applicationLabel(record.brief)]] as const:[]),
+            ...(adaptive?[["small","64 px"],["reverse","64 px reverse"]] as const:[])]}/>
     {adaptive&&<div className={v.observations} role="status">
       {mode!=="original"&&<p>Single-colour previews use the original crops. Check the silhouette, spacing and any lettering at this size.</p>}
       {overlap.length>0&&<p>Similar silhouettes at 64 px in {overlap.map(([a,b])=>
         title(a)+" and "+title(b)).join(", ")}. Can you tell them apart?</p>}
     </div>}
-    <div className={s.decision}>
-      <div>
-        <div aria-live="polite">
-          <h2>{title(index)}</h2>
+      </div>
+      <div className={spread.right} aria-live="polite">
+        <div className={spread.kicker}>{name} · {chosen?"Saved":"Logo"} {numberLabel(index)}</div>
+        <h1>{title(index)}.</h1>
+    {needsWork&&stageIndex===undefined&&ready<study.directions.length&&
+      <p className={s.availability} role="status" data-testid="review-count">
+        {ready} of {study.directions.length} directions available to choose. You can still view and download the other sketches.
+      </p>}
           {versions.length>1&&<div className={s.inline} role="group" aria-label="Sketch versions">
             {versions.map((_,i)=><button key={i} type="button" className={s.version}
               aria-pressed={version===i} disabled={saving} onClick={()=>preview(index,i)}>
               {i===0?"Original":"Version "+(i+1)}</button>)}
           </div>}
-          {!blind&&<>
-            <p data-testid="paid-story">{concept.idea}</p>
-            {concept.strategy&&<div className={v.reason}>
-              <p><strong>Why this form</strong> {concept.strategy.why}</p>
-              <p><strong>{sketch?.development?"Visible detail":"Design intent"}</strong> {sketch?.development?.feature??concept.strategy.feature}</p>
-            </div>}
-          </>}
-        </div>
+        {!blind&&<>
+          <p data-testid="paid-story">{concept.idea}</p>
+          {practical&&<p className={spread.practical}>{practical}</p>}
+        </>}
         {(blocked||rejectedOnly)&&<p className={s.warning} role="status">
           {rejectedOnly?"This direction has pencil sketches only. Choose a finished logo to continue.":
             sketch?.development?.fidelity==="rework"?
@@ -203,16 +226,9 @@ export default function WordmarkComparison({name,study,book,record,choice,stageI
         {sketch&&!blocked&&!chosen&&choice&&affected&&<p className={s.warning} data-testid="wordmark-warning" role="status">
           Switching to this {noun} clears the current {affected}. Your previous choices stay in the history.
         </p>}
-      </div>
-      <div className={s.decisionButtons}>
-        {sketch&&(chosen&&!blocked?<>{openMark&&<button type="button" className={record?.core||!wantsMark?s.link:s.action}
-          disabled={locked} data-testid="open-mark" onClick={openMark}>{record?.core?"Review your mark":wantsMark?"Develop your mark":"Take an icon from this logo"}</button>}
-          <button type="button" className={wantsMark&&!record?.core?s.link:s.action}
-            disabled={locked} data-testid="continue-typography" onClick={showTypography}>Continue to typography <NextArrow/></button>
-        </>:<button type="button" className={s.action} disabled={locked||blocked} data-testid="use-wordmark"
-          onClick={()=>select({index,version})}>{blocked?"Drawing on hold":saving?"Saving…":choice?"Switch "+noun:"Use this "+noun} {!blocked&&<NextArrow/>}</button>)}
+        <div className={spread.links}>
         {sketch?.development&&<>
-          <button type="button" className={s.link} data-testid="inspect-ink" onClick={()=>ink.current?.showModal()}>Enlarge logo ↗</button>
+          <button type="button" className={s.link} data-testid="inspect-ink" onClick={()=>ink.current?.showModal()}>View larger ↗</button>
           <dialog className={s.dialog} ref={ink} aria-label={title(index)+" ink drawing"}>
             <div className={s.row}>
               <span className={s.label}>{title(index)} · Ink drawing</span>
@@ -223,10 +239,22 @@ export default function WordmarkComparison({name,study,book,record,choice,stageI
         </>}
         {!chosen&&choice&&<button type="button" className={s.link} disabled={saving}
           onClick={()=>preview(choice.index,choice.version)}>Back to my choice</button>}
+          {adaptive&&<button type="button" onClick={()=>setBlind(prev=>!prev)}>{blind?"Show stories":"Hide stories"}</button>}
+          {!blind&&<button type="button" onClick={()=>document.getElementById("logo-sketch-details")?.scrollIntoView({block:"start"})}>Sketches and files ↓</button>}
+        </div>
+        {!blind&&concept.strategy&&<details className={spread.detail}><summary>About this logo</summary>
+          <p>{concept.strategy.why}</p><p>{concept.strategy.feature}</p></details>}
+        {record&&<dialog className={s.dialog} ref={briefDialog} aria-label="Your brief">
+          <button type="button" onClick={()=>briefDialog.current?.close()}>Close ×</button>
+          <h2>{record.brief.name}</h2><p>{record.brief.business}</p><p>{record.brief.audience}</p><p>{record.brief.personality}</p>
+          <p>{record.brief.use}</p>{record.brief.avoid&&<p>{record.brief.avoid}</p>}
+        </dialog>}
       </div>
-    </div>
+    </IdentitySpread>
+    <div id="logo-sketch-details">
     {study.directions.map((_,i)=><div key={i} hidden={blind||index!==i}>
       {details(i,versionOf(i),()=>setRevisions(current=>({...current,[i]:undefined})))}
     </div>)}
-  </section>;
+    </div>
+  </>;
 }

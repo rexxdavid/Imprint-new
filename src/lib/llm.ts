@@ -1,5 +1,7 @@
 import { type Coverage } from "./adapt";
 import { FIELD_LABELS } from "./questions";
+import {resolveAIProvider,providerChatBody,type AISelection} from "./ai-provider";
+import {usageFetch} from "./ai-usage";
 
 const FIELD_KEYS = Object.keys(FIELD_LABELS);
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai";
@@ -7,9 +9,10 @@ const OPENROUTER_BASE = "https://openrouter.ai/api/v1";
 const REFERER = "https://brand-discovery.apps.grok.bot";
 const APP_TITLE = "IMPRINT Discovery";
 
-export const DEFAULT_LLM_BASE = GEMINI_BASE;
-export const DEFAULT_LLM_MODEL = "gemini-3.5-flash-lite";
-export const FALLBACK_LLM_MODEL = "gemini-3.1-flash-lite";
+export const DEFAULT_LLM_BASE = "https://api.openai.com/v1";
+export const DEFAULT_LLM_MODEL = "gpt-4.1";
+// Kept for old imports; no automatic fallback is dispatched.
+export const FALLBACK_LLM_MODEL = DEFAULT_LLM_MODEL;
 
 type ChatMessage = { role: "system" | "user"; content: string };
 type Fetcher = (input: string, init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal }) => Promise<{
@@ -18,8 +21,8 @@ type Fetcher = (input: string, init: { method: string; headers: Record<string, s
   json: () => Promise<unknown>;
   text: () => Promise<string>;
 }>;
-type ProviderName = "gemini" | "openrouter";
-type Attempt = { provider: ProviderName; base: string; model: string; key: string };
+type ProviderName = "openai" | "openrouter";
+type Attempt = AISelection & {base:string};
 
 export type ExtractionResult = { coverage: Coverage | null; error: string; provider: ProviderName | "rules" };
 
@@ -97,29 +100,9 @@ function explainHttp(status: number, body: string, key: string): string {
   return `HTTP ${status}${detail ? ` ${detail}` : ""}`;
 }
 
-function attempts(): Attempt[] {
-  const gemini = geminiKey();
-  const openrouter = openRouterKey();
-  const baseOverride = process.env.IMPRINT_LLM_BASE_URL?.trim().replace(/\/$/, "") ?? "";
-  const modelOverride = process.env.IMPRINT_LLM_MODEL?.trim() ?? "";
-  const geminiBase = baseOverride || GEMINI_BASE;
-  const geminiModels = modelOverride ? [modelOverride] : [DEFAULT_LLM_MODEL, FALLBACK_LLM_MODEL];
-  const list: Attempt[] = [];
-  // One configured gateway takes precedence; never silently send client evidence to another gateway.
-  if (openrouter) {
-    const configured = process.env.IMPRINT_OPENROUTER_MODELS?.trim() || "openai/gpt-6.2-sol,google/gemini-3.8-flash";
-    const models = [...new Set(configured.split(",").map(model => model.trim()).filter(model => /^[a-z0-9_.-]+\/[a-zA-Z0-9_.:-]+$/.test(model)))].slice(0,2);
-    const safetyRetention = process.env.IMPRINT_OPENROUTER_RETENTION === "approved_safety_retention" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1";
-    for (const model of models) {
-      if (safetyRetention && !model.startsWith("openai/")) continue;
-      list.push({ provider: "openrouter", base: OPENROUTER_BASE, model, key: openrouter });
-    }
-    return list;
-  }
-  if (gemini) {
-    for (const model of geminiModels) list.push({ provider: "gemini", base: geminiBase, model, key: gemini });
-  }
-  return list;
+async function attempts():Promise<Attempt[]> {
+  const selected=await resolveAIProvider("ava");
+  return [{...selected,base:selected.baseUrl}];
 }
 
 // Strict ZDR remains the default. Relaxation requires explicit deployment configuration and clearance.
@@ -127,20 +110,7 @@ export function openRouterProviderPolicy() {
   const approved = process.env.IMPRINT_OPENROUTER_RETENTION === "approved_safety_retention" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1";
   return approved
     ? { data_collection: "deny", zdr: false, only: ["OpenAI"], allow_fallbacks: false }
-    : { data_collection: "deny", zdr: true };
-}
-
-function headersFor(attempt: Attempt): Record<string, string> {
-  const headers: Record<string, string> = {
-    authorization: `Bearer ${attempt.key}`,
-    "content-type": "application/json",
-  };
-  if (attempt.provider === "gemini") headers["x-goog-api-key"] = attempt.key;
-  if (attempt.provider === "openrouter") {
-    headers["HTTP-Referer"] = REFERER;
-    headers["X-Title"] = APP_TITLE;
-  }
-  return headers;
+    : { data_collection: "deny", zdr: true, allow_fallbacks:false };
 }
 
 async function complete(
@@ -152,11 +122,11 @@ async function complete(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeout ?? 8000);
   try {
-    const response = await fetcher(`${attempt.base}/chat/completions`, {
+    const response = await usageFetch({engine:"ava",step:"discovery_assessment",provider:attempt.provider,model:attempt.model},fetcher as typeof fetch)(`${attempt.base}/chat/completions`, {
       method: "POST",
-      headers: headersFor(attempt),
+      headers: attempt.headers,
       signal: controller.signal,
-      body: JSON.stringify({ model: attempt.model, ...(attempt.provider === "openrouter" ? { temperature: 0, max_tokens: options.maxTokens ?? 4096, provider: openRouterProviderPolicy() } : {}), messages }),
+      body: JSON.stringify(providerChatBody(attempt,{ temperature:0,max_tokens:options.maxTokens??4096,provider:openRouterProviderPolicy(),messages })),
     });
     if (response.ok) {
       const payload = await response.json();
@@ -180,7 +150,7 @@ export async function extractDetailed(
   fetcher: Fetcher = fetch as Fetcher,
 ): Promise<ExtractionResult> {
   if (!latest.trim()) return { coverage: null, error: "", provider: "rules" };
-  const list = attempts();
+  const list = await attempts();
   if (list.length === 0) return { coverage: null, error: "", provider: "rules" };
   const messages: ChatMessage[] = [
     {
@@ -244,7 +214,7 @@ export async function assessDiscoveryFollowups(
     ["values","personality","experience","vision"],
     ["namingScope","nameCandidate","nameReferences","heritage","nameStyle","nameRestrictions"]
   ] as const;
-  const list=attempts().slice(0,2);
+  const list=await attempts();
   const diagnostic=(provider:string,stage:string,group:number,started:number)=>console.warn(JSON.stringify({event:"discovery_assessment",provider,stage,group,elapsedMs:Date.now()-started}));
   if(!list.length)return {gaps:null,provider:"unavailable"};
   const deadline=Date.now()+115000;
@@ -313,7 +283,7 @@ export async function assessLiveDecision(
   const clean=(s:string)=>s.slice(0,8000).replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,"[email removed]").replace(/(?:\+?\d[\d ().-]{7,}\d)/g,"[number removed]");
   const messages:ChatMessage[]=[{role:"system",content:LIVE_DECISION_PROMPT},{role:"user",content:JSON.stringify({topics:TOPICS,currentId,nextQuestion:nextQuestion?{...nextQuestion,ask:clean(nextQuestion.ask)}:undefined,asked:asked.map(clean),evidence:evidence.map(({id,questionId,subKey,text,source})=>({id,questionId,subKey,text:clean(text),source}))})}];
   const deadline=Date.now()+6000;
-  for(const attempt of attempts().slice(0,2)){
+  for(const attempt of await attempts()){
     const remaining=deadline-Date.now();
     if(remaining<250) break;
     try{

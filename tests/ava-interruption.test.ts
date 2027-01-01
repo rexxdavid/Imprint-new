@@ -20,7 +20,7 @@ const spoken=pcm(ava,1300).toString("base64");
 
 // An isolated worklet, output clock and NDJSON endpoint. No native microphone,
 // network, audio device, credentials or application storage are used.
-function rig(t:TestContext,clientStream=true) {
+function rig(t:TestContext,clientStream=true,recorded=false) {
   const restore:(()=>void)[]=[];
   function replace(name:string,value:unknown) {
     const original=Object.getOwnPropertyDescriptor(globalThis,name);
@@ -28,6 +28,8 @@ function rig(t:TestContext,clientStream=true) {
     restore.push(()=>{ if (original) Object.defineProperty(globalThis,name,original); else Reflect.deleteProperty(globalThis,name); });
   }
   let acquisitions=0,stops=0,cut=0,now=0,cleaned=false;
+  const recordedBodies:Buffer[]=[],cutoffs:boolean[]=[],hesitations:boolean[]=[];
+  let fireLimit:(()=>void)|undefined;
   const phases:AudioPhase[]=[],errors:string[]=[],revisions:number[]=[],opens:number[]=[],packets:Buffer[][]=[];
   const track=Object.assign(new EventTarget(),{readyState:"live",stop(){stops++;this.readyState="ended";}});
   const mic={getTracks:()=>[track],getAudioTracks:()=>[track]};
@@ -65,7 +67,7 @@ function rig(t:TestContext,clientStream=true) {
   let paced:(()=>void)|undefined;
   replace("performance",{now:()=>wall});
   replace("window",Object.assign(new EventTarget(),{isSecureContext:true,AudioContext:Context,
-    setTimeout(fn:()=>void,ms:number){if(ms===100){paced=fn;return 1;}return 2;},
+    setTimeout(fn:()=>void,ms:number){if(ms===100){paced=fn;return 1;}if(ms===25000)fireLimit=fn;return 2;},
     clearTimeout(id:number){if(id===1)paced=undefined;},
   }));
   replace("document",page);
@@ -79,6 +81,12 @@ function rig(t:TestContext,clientStream=true) {
     if (url==="/api/sessions/current/ava") return Response.json({pcm:spoken,state:{revision:1}});
     assert.equal(url,"/api/sessions/current/ava/audio");
     const headers=new Headers(init.headers),seq=headers.get("x-ava-stream");
+    if(recorded){
+      assert.equal(seq,null);
+      recordedBodies.push(Buffer.from(init.body as Uint8Array));
+      return new Response([{type:"audio",data:spoken},{type:"done",state:{revision:1}}]
+        .map(event=>JSON.stringify(event)+"\n").join(""));
+    }
     if (seq==="open") {
       opens.push(Number(headers.get("x-ava-revision")));
       packets.push([]);
@@ -92,9 +100,10 @@ function rig(t:TestContext,clientStream=true) {
   });
   const app=new AvaAudio<{revision:number;done?:boolean}>({
     onPhase:p=>phases.push(p),onLevel(){},onError:e=>errors.push(e),
+    onCutoff:streamed=>cutoffs.push(streamed),onHesitation:value=>hesitations.push(value),
     onEvent:event=>{if(event.type==="done") revisions.push(event.state.revision);},
   },new ConversationAudio());
-  const pending=app.start({consent:true,revision:0,greeting:true,clientStream,
+  const pending=recorded ? app.start({consent:true,revision:0}) : app.start({consent:true,revision:0,greeting:true,clientStream,
     stream:state=>{const s=state as {revision:number;done?:boolean};return s.done ? null : s.revision;}});
   const stop=()=>{app.cancel();cleaned=true;};
   t.after(()=>{stop();for (const undo of restore) undo();});
@@ -118,6 +127,7 @@ function rig(t:TestContext,clientStream=true) {
     controller.close();
   }
   return {app,pending,feed,emit,saved,reply,stop,page,sources,opens,revisions,packets,errors,phases,
+    recordedBodies,cutoffs,hesitations,fireLimit:()=>fireLimit?.(),
     advance(ms:number){wall+=ms;const send=paced;paced=undefined;send?.();},
     startPlayback(){ now=sources.at(-1)!.at; },
     finishPlayback(){ now=sources.at(-1)!.at+1.3;sources.at(-1)!.node.onended?.(); },
@@ -285,4 +295,81 @@ for(const gain of [1,.125]) test("recorded speech interrupts a synthetic reply a
   assert.equal(r.counts().cut,1);
   assert.deepEqual(r.opens,[1]);
   assert.deepEqual(r.errors,[]);
+});
+
+test("recorded hesitation is reversible and one acknowledged reply keeps both phrases",async t=>{
+  const r=rig(t,false,true);
+  await r.pending;
+  r.feed(silence,450);
+  r.feed(user,800);
+  r.feed(silence,800);
+  assert.equal(r.recordedBodies.length,0);
+  assert.equal(r.hesitations.at(-1),true);
+  r.feed(user,700);
+  assert.equal(r.hesitations.at(-1),false);
+  r.feed(silence,1500);
+  await tick();
+  r.fireLimit(); // A timer already queued before the worklet stopped.
+  r.feed(user,200);
+  await tick();
+  assert.equal(r.recordedBodies.length,1);
+  assert.deepEqual(r.revisions,[1]);
+  assert.deepEqual(r.cutoffs,[]);
+  assert.deepEqual(r.errors,[]);
+  assert.equal(r.counts().stops,1);
+  assert.ok(r.recordedBodies[0].includes(Buffer.concat([pcm(user,800),pcm(silence,800),pcm(user,700)])));
+});
+
+for(const timerFirst of [true,false])test("a recorded cutoff never submits a partial answer, timer first="+timerFirst,async t=>{
+  const r=rig(t,false,true);
+  await r.pending;
+  r.feed(silence,500);
+  r.feed(user,24490);
+  if(timerFirst)r.fireLimit();
+  r.feed(user,10);
+  r.fireLimit();
+  r.feed(silence,1300);
+  await tick();
+  assert.deepEqual(r.cutoffs,[false]);
+  assert.equal(r.recordedBodies.length,0);
+  assert.equal(r.counts().stops,1);
+  assert.deepEqual(r.revisions,[]);
+  assert.equal(r.phases.at(-1),"idle");
+});
+
+test("a continuous cutoff closes the microphone and never purchases another window",async t=>{
+  const r=rig(t);
+  await tick();
+  r.startPlayback();
+  r.feed(user,800);
+  await tick();
+  r.feed(user,25000);
+  await tick();
+  r.feed(user,400);
+  assert.deepEqual(r.cutoffs,[true]);
+  assert.equal(r.counts().stops,1);
+  assert.deepEqual(r.opens,[1]);
+  assert.deepEqual(r.revisions,[1]);
+  assert.equal(r.phases.at(-1),"idle");
+});
+
+test("an overlong interruption waits for the prior receipt without dispatching the interrupted answer",async t=>{
+  const r=rig(t);
+  await tick();
+  r.startPlayback();
+  r.feed(user,600);
+  await tick();
+  r.reply();
+  await tick();
+  r.startPlayback();
+  r.feed(user,25200);
+  assert.equal(r.counts().stops,1);
+  assert.deepEqual(r.opens,[1]);
+  assert.deepEqual(r.cutoffs,[]);
+  r.saved(2);
+  await r.pending;
+  assert.deepEqual(r.cutoffs,[true]);
+  assert.deepEqual(r.revisions,[1,2]);
+  assert.deepEqual(r.opens,[1]);
+  assert.equal(r.counts().stops,1);
 });

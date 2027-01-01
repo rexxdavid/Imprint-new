@@ -1,3 +1,10 @@
+import {before} from "node:test";
+import {mockProviderSettings} from "./provider-fixture";
+before(()=>{
+  for (const key of ["OPENAI_API_KEY","FIRECRAWL_API_KEY","OPENROUTER_API_KEY","IMPRINT_LLM_API_KEY","IMPRINT_GEMINI_API_KEY"])
+    delete process.env[key];
+  return mockProviderSettings("openrouter");
+});
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { groupQuestions, invitedFields, withoutExample, sampleText } from "../src/lib/ava-examples";
@@ -17,9 +24,14 @@ const env = {
   IMPRINT_REALTIME_SEMANTIC: "1", IMPRINT_OPENROUTER_MODELS: AVA_MODEL,
   IMPRINT_OPENROUTER_RETENTION: "approved_safety_retention", IMPRINT_OPENROUTER_API_KEY: "fictional-test-key",
 };
+// A process-level provider key must never choose a recipient or leak into recovery.
+const isolatedProviderKeys = [
+  "OPENAI_API_KEY", "IMPRINT_AVA_CLIENT_KEY", "IMPRINT_OPENROUTER_API_KEY", "OPENROUTER_API_KEY",
+  "FIRECRAWL_API_KEY", "IMPRINT_LLM_API_KEY", "IMPRINT_GEMINI_API_KEY",
+] as const;
 
 function gateway(t: TestContext, live = false) {
-  const previous = Object.keys(env).map(k => [k, process.env[k]] as const);
+  const previous = [...new Set([...Object.keys(env), ...isolatedProviderKeys])].map(k => [k, process.env[k]] as const);
   const original = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = original;
@@ -40,7 +52,10 @@ function gateway(t: TestContext, live = false) {
       IMPRINT_OPENROUTER_RETENTION: "approved_safety_retention",
     };
     t.after(() => { process.env = before; });
-  } else Object.assign(process.env, env);
+  } else {
+    for (const key of isolatedProviderKeys) delete process.env[key];
+    Object.assign(process.env, env);
+  }
   const calls: RequestInit[] = [];
   const responses: Response[] = [];
   globalThis.fetch = async (url, init) => {
@@ -180,7 +195,7 @@ test("separate speculative expansion, launch plans, research and unknowns from B
   assert.deepEqual(dna?.proposals.map(p => p.title), ["Position"]);
 });
 
-test("no provider when disabled, cancelled, closed, invalid or a different model is configured", async t => {
+test("no provider when disabled, cancelled, closed or invalid; runtime mapping is authoritative", async t => {
   const { calls } = gateway(t);
   const initial = initialMemory();
   for (const value of ["", " ", "a".repeat(1201)]) {
@@ -190,13 +205,12 @@ test("no provider when disabled, cancelled, closed, invalid or a different model
   await assert.rejects(supervise(initial, brand, "voice", false, AbortSignal.abort()), fault("cancelled"));
   await assert.rejects(supervise({ ...initial, done: true }, brand, "write"), fault("session_closed"));
   for (const [k, v] of Object.entries(env)) {
-    if (k === "IMPRINT_OPENROUTER_RETENTION") continue;
+    if (["IMPRINT_OPENROUTER_RETENTION","IMPRINT_OPENROUTER_MODELS"].includes(k)) continue;
     delete process.env[k];
-    await assert.rejects(supervise(initial, brand, "write"), fault("provider_disabled"));
+    await assert.rejects(supervise(initial, brand, "write"), k==="IMPRINT_OPENROUTER_API_KEY"?{code:"ai_provider_key_missing"}:fault("provider_disabled"));
     process.env[k] = v;
   }
-  process.env.IMPRINT_OPENROUTER_MODELS += ",another/provider";
-  await assert.rejects(supervise(initial, brand, "voice"), fault("provider_disabled"));
+
   assert.equal(calls.length, 0);
 });
 
@@ -1140,7 +1154,7 @@ for (const mode of ["write","voice"] as const) {
     const {reply,calls,request}=gateway(t);
     const start=initialMemory();
     const answer="My customers mostly work nights.";
-    reply({updates:[update("audience",answer),update("price","MADE_UP_VALUE")]});
+    reply({updates:[update("audience","INVENTED_AUDIENCE"),update("price","MADE_UP_VALUE")]});
     const failure=await supervise(start,answer,mode).then(()=>assert.fail("invalid evidence accepted"),e=>e);
     assert.ok(failure instanceof AvaSupervisorError && failure.code==="unsupported_evidence");
     const saved=retainUnverifiedAnswer(start,answer,mode,failure);
@@ -1331,7 +1345,9 @@ for (const mode of ["voice","write"] as const) {
       supervise(m,answer,mode,false,undefined,true,extension,false,true);
     const updates=richEvidence.map(r=>r.field==="audience" ? update("audience","Everyone","partial") : r);
     reply({updates,strategy,questions:[audience]});
-    const first=await run(initialMemory(),updates.map(r=>r.quote).join(" "),false);
+    // The audience question has already been asked once. A volunteered
+    // guess on another topic instead gets an immediate clarification.
+    const first=await run({...initialMemory(),focus:"audience",question:audience.question},updates.map(r=>r.quote).join(" "),false);
     assert.ok(hasImportantGap(first));
     assert.equal(first.focus,"naming");
     const name="We’re keeping the name Morrow Skin.";
@@ -1505,7 +1521,7 @@ test("R28: a resumed conversation can leave an uncertain point after repeated of
   assert.ok(!current.dna?.facts.some(r=>r.field==="need"));
 });
 
-test("R28: a completed interview gets up to five optional invitations without changing its draft or score",async t=>{
+test("R28: a completed interview gets up to seven optional invitations without changing its draft or score",async t=>{
   const {reply,calls}=gateway(t,true);
   const open=initialMemory();
   assert.deepEqual(topUpQuestions(open),[]);
@@ -1517,7 +1533,10 @@ test("R28: a completed interview gets up to five optional invitations without ch
   const m=await supervise(open,fields.map(x=>x.quote).join(". "),"write",true);
   const prior=structuredClone(m);
   const suggestions=topUpQuestions(m);
-  assert.deepEqual(suggestions.map(s=>s.field),["need","difference","origin","values","naming"]);
+  assert.deepEqual(suggestions.map(s=>s.field),["price","launch","need","difference","origin","values","naming"]);
+  const all=suggestions.map(({field})=>({field,answer:"Custom evening classes."}));
+  assert.equal(validateTopUp(m,all)?.length,7);
+  assert.equal(validateTopUp(m,[...all,{field:"price",answer:"Five pounds."}]),undefined);
   assert.ok(suggestions.every(q=>questionBody(q.question)));
   const a=suggestions[0],b=suggestions[3];
   const input=[{field:a.field,answer:sampleText(a.question)},{field:b.field,answer:"  We train apprentices.  "}];
@@ -1525,7 +1544,8 @@ test("R28: a completed interview gets up to five optional invitations without ch
   assert.deepEqual(saved,[{...a,answer:input[0].answer},{...b,answer:"We train apprentices."}]);
   assert.deepEqual(m,prior);
   const after={...m,topUp:saved};
-  assert.deepEqual(topUpQuestions(after),[]);
+  assert.ok(topUpQuestions(after).some(q=>q.field==="need"));
+  assert.ok(topUpQuestions(after).length<=7);
   assert.equal(validateTopUp(after,input),undefined);
   assert.deepEqual(briefReadiness(m),briefReadiness(after));
   assert.deepEqual(after.dna,prior.dna);
@@ -1541,7 +1561,7 @@ test("R28: supplemental answers are bounded by server questions, strict shape, p
   const {field}=topUpQuestions(closed)[0];
   const valid={field,answer:"Custom evening classes."};
   const before=JSON.stringify(closed);
-  for(const invalid of [null,{},[],1,valid,[null],["text"],[{}],[{field}],Array(6).fill(valid),
+  for(const invalid of [null,{},[],1,valid,[null],["text"],[{}],[{field}],Array(8).fill(valid),
     [valid,valid],[valid,{...valid,field:"not-a-field"}],[{...valid,question:"Override"}],
     [{...valid,field:"brand"}],[{...valid,field:"constructor"}],[{...valid,field:0}],
     ...[null,{},9,"","   ","x".repeat(481),"A\u0000B","https://internal.example/path",
@@ -1602,7 +1622,12 @@ for (const mode of ["write","voice"] as const) {
       return questionBody(m.question);
     };
     const business="We sell roasted coffee.";
-    const ideas=await advance(business,[update("brand",business)]);
+    await advance(business,[update("brand",business)]);
+    assert.equal(m.focus,"offer");
+    const details=[update("offer","Roasted beans"),update("audience","Home brewers"),
+      update("need","A fresher roast"),update("difference","Dated batches"),update("launch","Jos"),
+      update("price","Mid-range"),update("channels","Our own shop")];
+    const ideas=await advance(details.map(d=>d.quote).join(". "),details);
     assert.equal(m.focus,"ideas");
     assert.match(ideas,/ideas?|names?/i);
     const empty="I have no ideas yet.";
@@ -1625,7 +1650,7 @@ for (const mode of ["write","voice"] as const) {
     await advance(reason,[update("roots",reason)]);
     assert.ok(!["naming","ideas","style","roots"].includes(m.focus));
     assert.equal(new Set([ideas,style,place,community,meaning]).size,5);
-    assert.equal(calls.length,6);
+    assert.equal(calls.length,7);
   });
 }
 
@@ -1638,7 +1663,13 @@ test("R28: a country of sale is not a request for a cultural name and an idea is
   assert.ok(!ordinary.startingFromScratch && ordinary.focus!=="roots" && ordinary.focus!=="ideas");
   assert.equal(discoveryReach(ordinary).conditional.size,5);
   reply({updates:[update("brand",trading),update("launch","Nigeria")]});
-  const fresh=await run(initialMemory(undefined,undefined,true),trading);
+  const started=await run(initialMemory(undefined,undefined,true),trading);
+  assert.equal(started.focus,"offer");
+  const details=[update("offer","Loose tea"),update("audience","City workers"),
+    update("need","A quick brew"),update("difference","Single portions"),
+    update("price","Everyday"),update("channels","Our shop")];
+  reply({updates:details});
+  const fresh=await run(started,details.map(d=>d.quote).join(". "));
   assert.equal(fresh.focus,"ideas");
   const idea="We might call it Silver Leaf.";
   reply({updates:[update("ideas",idea)]});
@@ -1646,7 +1677,7 @@ test("R28: a country of sale is not a request for a cultural name and an idea is
   assert.equal(state.focus,"style");
   const saved=state.coverage.find(r=>r.field==="ideas")!;
   assert.ok(["partial","assumption","planned"].includes(saved.status));
-  assert.deepEqual(saved.evidence,[{turn:2,quote:idea}]);
+  assert.deepEqual(saved.evidence,[{turn:3,quote:idea}]);
   assert.ok(state.coverage.filter(r=>r.area>15).every(r=>r.status!=="not_applicable"));
   const no="Nothing cultural. I want an invented word.";
   reply({updates:[update("style",no)]});
@@ -1687,7 +1718,7 @@ test("R28: naming intent and sales territory stay separate in the same answer, i
   const next=await supervise(m,"Yorùbá","write",false,undefined,false,false,false,true);
   assert.match(questionBody(next.question),/meaning/i);
   const qs=topUpQuestions({...next,done:true});
-  assert.ok(qs.length<=5 && qs.some(q=>q.field==="roots" && /meaning/i.test(q.question)));
+  assert.ok(qs.length<=7 && qs.some(q=>q.field==="roots" && /meaning/i.test(q.question)));
   assert.ok(!qs.some(q=>q.field==="naming"));
 });
 
@@ -1793,3 +1824,69 @@ test("R29: a plain spoken question replaces jargon and long provider wording on 
     }
   }
 });
+
+test("legacy private turns and their citations stay out of subsequent provider context",async t=>{
+  const {reply,request}=gateway(t);
+  const memory=initialMemory();
+  const answer="My company is at sales@example.invalid.";
+  memory.turns=[{id:1,mode:"write",question:memory.question,focus:memory.focus,answer,assessment:[]}];
+  memory.coverage[0]={...memory.coverage[0],status:"confirmed",evidence:[{turn:1,quote:answer}]};
+  reply({});
+  await supervise(memory,"We sell hand woven fabrics.","write",true,undefined,false,false,false,true);
+  const context=request(0).messages[1].content;
+  assert.doesNotMatch(context,/sales@example\.invalid/);
+  assert.match(context,/We sell hand woven fabrics/);
+});
+
+test("paired buying prompts cannot turn one shared excerpt into two facts",async t=>{
+  const {reply}=gateway(t,true);
+  const row=initialMemory();
+  row.focus="price";
+  row.question=groupQuestions.price;
+  const text="Mid-range, mostly through our website.";
+  reply({updates:[update("price",text),update("channels",text)]});
+  const next=await supervise(row,text,"write",false,undefined,false,false,false,true);
+  assert.ok(next.coverage.filter(r=>["price","channels"].includes(r.field)).every(r=>r.status==="partial"));
+  reply({updates:[update("price","Mid-range"),update("channels","through our website")]});
+  const separate=await supervise(row,text,"write",false,undefined,false,false,false,true);
+  for(const f of ["price","channels"]) assert.equal(separate.coverage.find(r=>r.field===f)?.status,"confirmed");
+});
+
+test("a chosen naming tradition can be anywhere and independent of the sales market",async t=>{
+  const {reply}=gateway(t,true);
+  for(const value of ["Māori","Welsh","Quechua","日本語","Gàidhlig","العربية","Sámi","Te Reo Māori"]){
+    const text="I want a name in "+value+".";
+    reply({updates:[update("roots",text)]});
+    const next=await supervise(initialMemory(undefined,undefined,true),text,"write",false,undefined,false,false,false,true);
+    assert.match(questionBody(next.question),/meaning/i,value);
+  }
+  for(const text of ["We sell in Japan.","Our customers speak Arabic.","We live in Wales.","I am Māori."]) {
+    reply({updates:[update("launch",text)]});
+    const next=await supervise(initialMemory(undefined,undefined,true),text,"write",false,undefined,false,false,false,true);
+    assert.notEqual(next.focus,"roots",text);
+  }
+});
+
+for(const mode of ["write","voice"] as const){
+  test("a hometown cannot count as a launch even when the assessor clips it · "+mode,async t=>{
+    const {reply}=gateway(t);
+    const m={...initialMemory(),focus:"launch",question:"Where will you start?"};
+    reply({updates:[update("brand",brand),update("launch","Ibadan")],strategy});
+    const answer=brand+" I grew up in Ibadan.";
+    const saved=await supervise(m,answer,mode,true);
+    assert.equal(saved.turns.at(-1)?.answer,answer);
+    assert.equal(saved.coverage.find(r=>r.field==="launch")?.status,"missing");
+    assert.ok(topUpQuestions(saved).some(q=>q.field==="launch"));
+    assert.ok(!saved.dna?.facts.some(r=>r.field==="launch"));
+  });
+  test("only the stated launch is credited in a mixed answer · "+mode,async t=>{
+    const {reply}=gateway(t);
+    const m={...initialMemory(),focus:"launch",question:"Where will you start?"};
+    const location="I grew up in Ibadan but we’re launching in Accra";
+    reply({updates:[update("brand",brand),update("launch",location)],strategy});
+    const answer=brand+" "+location;
+    const saved=await supervise(m,answer,mode,true);
+    assert.equal(saved.turns.at(-1)?.answer,answer);
+    assert.deepEqual(saved.coverage.find(r=>r.field==="launch")?.evidence,[{turn:1,quote:"we’re launching in Accra"}]);
+  });
+}

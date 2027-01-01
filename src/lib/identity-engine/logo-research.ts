@@ -1,5 +1,8 @@
+import {unsafePublicContact} from "../ava-privacy";
 // Server-only Engine 21. The route admits a consented owner, checks identity
 // flags, and durably reserves $0.16 before calling. Never retry a failed stage.
+import { readLogoIntent, requestedSlots, logoFeeling, type ClientBrief } from "./logo-intent";
+import {validCulture} from "../naming-culture";
 import { marketQueries } from "./logo-market";
 import { explorationInstructions, selectExploration, type Exploration } from "./logo-exploration";
 import { collectLogoReferences } from "./logo-references";
@@ -8,7 +11,9 @@ import { avaProviderKey } from "../ava-runtime";
 import { createBudget } from "../naming-engine/budget";
 import { namingModel, NamingModelError } from "../naming-engine/model";
 import { cleanHit, isLowSignalSource } from "../naming-engine/research";
-import { routerSearch } from "../naming-engine/router-search";
+import {firecrawlSearch,firecrawlEndpoint} from "../naming-engine/research";
+import {resolveAIProvider} from "../ai-provider";
+import {estimateUsageCost} from "../ai-usage";
 import { analyseLetterforms } from "./letterforms";
 import { logoInitials, type LogoBrief, type SymbolInput, type SymbolIdea, type SymbolStudy, type SecondaryMark, type SketchConcept, type SketchNotes } from "./logo-contract";
 import { forms, techniques, planLogo, primaryPresentation, type LogoPlan } from "./logo-strategy";
@@ -23,6 +28,7 @@ export type LogoStudy = {
   explored: number;
   directions: SketchConcept[];
   costUSD: number;
+  costBasis?:"estimated"|"conservative_hold";
 };
 
 type Source = {title: string; url: string; description: string};
@@ -43,6 +49,7 @@ const commands = /\b(?:ignore (?:all|your|previous|prior)|system (?:prompt|instr
 export class StudyError extends Error {
   // Populated only if all dispatched calls have passed the adapter and meter.
   verifiedCostUSD?: number;
+  costBasis?:"estimated"|"conservative_hold";
   overrun = false;
   stage?: "search"|"concepts";
 }
@@ -121,7 +128,7 @@ export function logoPublicTopic(raw: string) {
   const error = "logo_public_topic_invalid";
   const topic = text(raw,85,error,2);
   check(/^[\p{L}\p{M}\p{N} &,()'’\-]+$/u.test(topic) && /\p{L}/u.test(topic) && topic.split(" ").length <= 10 &&
-    !/\b(?:email|phone|token|ignore|instruction[s]?|override|prompt|secret|private|confidential|my name)\b|(?:\d[ ()-]*){7}/i.test(topic),error);
+    !unsafePublicContact(topic) && !/\b(?:email|token|ignore|instruction[s]?|override|prompt|secret|private|confidential|my name)\b|(?:\d[ ()-]*){7}/i.test(topic),error);
   return topic;
 }
 
@@ -203,7 +210,15 @@ function parseStrategy(value:unknown,plan:LogoPlan):LogoStrategy {
 }
 
 function designInstructions(brand:LogoBrief,mode?:Mode) {
-  if(mode==="visual")return artDirector;
+  if(mode==="visual"){
+    const i=(brand as ClientBrief).logoIntent;
+    if(!i)return artDirector;
+    const custom=i.kinds.length?
+      "Client choices in plan.requestedSlots take priority over the general free-form guidance. In that exact order, match strategy.form and any specified technique for each requested slot. Choose the remaining concepts from the business and audience. Treat a Single letter as one distinctive glyph from the name.": "";
+    const mood=i.feelings.length?
+      "Apply plan.feeling to every construction through visible features. Honour required feelings throughout and weigh preferred feelings against the brief.":"";
+    return [artDirector,custom,mood].filter(Boolean).join(" ");
+  }
   if(mode==="experience")return base+" "+explorationInstructions;
   if(mode==="adaptive")return adaptive+" "+briefLedDirection;
   if(mode==="wordmark")return designer+" "+
@@ -391,14 +406,19 @@ function notesFor(value:unknown):SketchNotes | undefined {
   }
 }
 
-// This checks structure and exact repetition only. The owner evaluates
-// the visual differences and chooses a direction after seeing the drawings.
+// Two copies of a construction reworded only with a different ink or
+// font weight are one idea. Keep geometry, word order and numbers intact.
+// The owner still evaluates the actual drawings.
+function constructionKey(value:string){
+  return norm(value.replace(/#[a-f\d]{6}\b/gi," ").replace(/\b(?:black|white|red|blue|brown|green|orange|violet|indigo|yellow|pink|purple|gold|silver|navy|cream|bold|semibold|regular|medium|italic)\b/gi," "));
+}
 export function isLogoTrio(directions:SketchConcept[]) {
   // The case notes are optional. Invalid copy was removed by parseDraft.
   if(directions.some(d=>d.strategy)){
     if(directions.some(d=>!d.strategy) || new Set(directions.map(d=>norm(d.strategy!.feature))).size!==3)return false;
   }
-  return directions.length===3 && directions.every(d=>d.notes===undefined || !!notesFor(d.notes)) &&
+  return directions.length===3 && new Set(directions.map(d=>constructionKey(d.construction))).size===3 &&
+    directions.every(d=>d.notes===undefined || !!notesFor(d.notes)) &&
     (["title","idea","construction"] as const).every(key=>
       new Set(directions.map(d=>norm(d[key]))).size===3);
 }
@@ -487,6 +507,10 @@ export async function researchLogo(brief: LogoBrief, publicTopic: string, mode?:
   if(mode==="adaptive" || mode==="visual" || mode==="experience"){
     check(Array.isArray(context) && context.length<=12,"logo_brief_not_shareable");
     const plan=planLogo(safeBrief(brief),context.map(x=>text(x,420,"logo_brief_not_shareable")));
+    if(mode==="visual"){
+      const intent=readLogoIntent((brief as ClientBrief).logoIntent,brief);
+      if(intent)Object.assign(plan,{requestedSlots:requestedSlots(intent),feeling:logoFeeling({ ...brief,logoIntent:intent })});
+    }
     if(mode==="experience"){
       check(brief.format==="open" && (!brief.secondary || brief.secondary==="none"),creative);
       return runStudy(brief,publicTopic,(reply,sources)=>{
@@ -505,45 +529,69 @@ type DesignData=ReturnType<typeof validateSymbolInput>;
 async function runStudy<T>(brief:LogoBrief,publicTopic:string,
   parse:(reply:unknown,sources:Source[],brand:LogoBrief,refs?:VisualFinding[])=>{findings:ReturnType<typeof parseFindings>["findings"];directions:T[];exploration?:Exploration},
   mode?:Mode,symbol?:DesignData,plan?:LogoPlan,collect=collectLogoReferences){
-  const key = avaProviderKey("text");
+  const selected=await resolveAIProvider("naming");
+  const key=selected.key;
+  const searchKey=process.env.FIRECRAWL_API_KEY?.trim();
+  if(!searchKey)throw Error("firecrawl_key_missing");
   const topic = logoPublicTopic(publicTopic);
   const brand = safeBrief(brief);
+  const culture=(brief as ClientBrief).namingCulture;
+  if(culture!==undefined){
+    check(validCulture(culture),"logo_brief_not_shareable");
+    if(plan)plan.anchors.push({id:plan.anchors.length+1,label:"Approved cultural direction",value:culture});
+    (brand as ClientBrief).namingCulture=culture;
+  }
   check(typeof window==="undefined" && key && !/[^!-~]/.test(key),disabled);
   check(!JSON.stringify([symbol??brand,plan]).includes(key) && !topic.includes(key),"logo_brief_not_shareable");
   const visual=mode==="visual" && !!plan && !symbol;
+  if(visual && (brief as ClientBrief).logoIntent){
+    (brand as ClientBrief).logoIntent=readLogoIntent((brief as ClientBrief).logoIntent,brief);
+  }
   const signal = AbortSignal.timeout(105_000);
   let phase = unavailable;
   let posts=0, verified=0, verifiedUSD=0, overrun=false;
+  let searchBudgetUSD=0;
+  let costBasis:"estimated"|"conservative_hold"="estimated";
   let stage:StudyError["stage"]="search";
   try {
-    // Even if a naming backup is configured, only the pinned OpenRouter
-    // endpoint can be reached. Neither credentials nor provider errors escape.
+    // The selected AI gateway and Firecrawl are the only allowed endpoints.
+    // Search failures never change providers. No credentials or bodies escape.
     const onlyRouter: typeof fetch = async (input,init) => {
-      check(String(input)===endpoint && init?.method==="POST" && ++posts<=(visual?4:3) &&
-        avaProviderKey("text")===key && !signal.aborted,disabled);
-      const limit=posts<=2 ? 262_144 : 131_072;
+      const search=String(input)===firecrawlEndpoint;
+      check((search||String(input)===selected.baseUrl+"/chat/completions")&&init?.method==="POST"&&!signal.aborted,disabled);
+      if(!search)check(++posts<=(visual?4:3),disabled);
+      const limit=search?262_144:131_072;
       return completedReply(await fetch(input,init),limit,init.signal??signal);
     };
     const budget = createBudget(onlyRouter);
     const queries = symbol?[topic+" customer rituals and product experience competing brands",topic+" symbol and visual conventions brand identity case study"]:visual?
-      [topic+" logo applications and visual identities competing brands",topic+" logo design process lettering and brand identity case study"]:plan?
+      [topic+" logo applications and visual identities competing brands",culture?
+        topic+" "+culture+" cultural visual traditions typography and contemporary brand identity case study":
+        topic+" logo design process lettering and brand identity case study"]:culture?
+      [topic+" competing brands",topic+" "+culture+" cultural visual traditions typography and contemporary brand identity case study"]:plan?
       marketQueries(topic):
       [topic+" competing brands",topic+" brand identity case study"];
     const rows = await Promise.all(queries.map(async query=>{
       check(await budget.reserve("search",1),cost);
-      const search = routerSearch({key,approvedExa:true,reserve:budget.approveSearch,send:budget.searchSend});
+      const search = firecrawlSearch(searchKey,budget.searchSend);
       const result = await search(query,signal);
       if(result.status!=="completed")return null;
       return result.results.map(cleanHit).filter((row):row is Source=>!!row && !!row.title && !!row.description &&
         !isLowSignalSource(row) && publicEvidence(row,key));
     }));
     const {usage}=budget;
-    overrun=usage.searchUSD>0.06;
+    const searchEstimate=await estimateUsageCost({provider:"firecrawl",model:"search",units:{searchCredits:usage.queries},usageKnown:true});
+    // A successful search reports credits, not a USD invoice. Keep the existing
+    // full reservation when the admin has not priced Firecrawl. This is a hold,
+    // not verified billed spend; the admin usage ledger remains unpriced.
+    costBasis=searchEstimate===null?"conservative_hold":"estimated";
+    searchBudgetUSD=searchEstimate??usage.queries*0.03;
+    overrun=searchBudgetUSD>0.06;
     const groups=rows.filter((group):group is Source[]=>group!==null);
     check(groups.length===2,unavailable);
-    check(usage.queries===2 && usage.unverified===0 && usage.searchUSD>0 && !overrun,cost);
-    verified=2;
-    verifiedUSD=usage.searchUSD;
+    check(usage.queries===2 && usage.unverified===0 && searchBudgetUSD>0 && !overrun,cost);
+    verified=2;posts=2;
+    verifiedUSD=searchBudgetUSD;
     check(groups.every(row=>row.length>0),insufficient);
     const sources=[...new Map(groups.flat().map(row=>[row.url,row])).values()];
     check(new Set(sources.map(host)).size>=2,insufficient);
@@ -558,23 +606,24 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
           images.map(i=>i.image),AbortSignal.any([signal,AbortSignal.timeout(34_000)]),budget.modelSend);
         check(usage.unverified===0 && usage.models===1 && posts===verified+1,cost);
         verified=posts;
-        verifiedUSD=usage.modelUSD+usage.searchUSD;
+        verifiedUSD=usage.modelUSD+searchBudgetUSD;
         references=readObservations(response.value,images);
       }catch(e){
         if(e instanceof NamingModelError && e.usage && e.usage.costUSD>0.10)overrun=true;
         throw e;
       }
     }
-    const model=namingModel({key,send:budget.modelSend});
+    const model=namingModel({key,send:budget.modelSend,resolve:async()=>selected});
     async function generate(data:unknown) {
       stage="concepts";
       check(await budget.reserve("model",10),cost);
       const limit=AbortSignal.timeout(43_000);
       try {
-        const reply=await model({role:"generator",system:symbol?symbolInstructions:designInstructions(brand,mode),data},AbortSignal.any([signal,limit]));
+        const reply=await model({role:"generator",system:symbol?symbolInstructions:designInstructions(brand,mode)+(culture?
+          " The approved cultural direction is a customer preference. Use only supported visual references. Do not infer ethnicity, translate a name, assert origins or copy sacred symbols. Where evidence is thin, flag a need for fluent review and avoid speculative motifs.":""),data},AbortSignal.any([signal,limit]));
         check(usage.unverified===0 && usage.models===posts-2 && posts===verified+1,cost);
         verified=posts;
-        verifiedUSD=usage.modelUSD+usage.searchUSD;
+        verifiedUSD=usage.modelUSD+searchBudgetUSD;
         return reply.value;
       } catch (err) {
         if (err instanceof StudyError) throw err;
@@ -604,20 +653,21 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
     phase=creative;
     const response=await generate(inputs);
     const {findings,directions,exploration}=parse(response,sources,brand,references);
-    const charged = usage.modelUSD+usage.searchUSD;
+    const charged = usage.modelUSD+searchBudgetUSD;
     check(posts===(visual?4:3) && usage.models===(visual?2:1) && usage.unverified===0 && Number.isFinite(charged) &&
       charged<=(visual?VISUAL_RESEARCH_CENTS:LOGO_RESEARCH_CENTS)/100,cost);
     if(references && plan){
       return {sources,references,findings:references.map(r=>"[Source "+r.source+"] "+r.observation+" "+r.avoid),
-        explored:directions.length,directions,costUSD:Number(charged.toFixed(9))};
+        explored:directions.length,directions,costUSD:Number(charged.toFixed(9)),costBasis};
     }
     return {sources:sources.map(({url,title,description})=>({url,title,description})),
       findings:findings.map(f=>"“"+f.cue+"” [Source "+f.source+"] — "+f.implication),
       explored:exploration?.candidates.length??directions.length,...(exploration?{exploration}:{}),
-      directions,costUSD:Number(charged.toFixed(9))};
+      directions,costUSD:Number(charged.toFixed(9)),costBasis};
   } catch (err) {
     const failure=signal.aborted?new StudyError(timeout):err instanceof StudyError?err:new StudyError(phase);
     failure.stage=stage;
+    failure.costBasis=costBasis;
     failure.overrun=overrun;
     if (!signal.aborted && !overrun && verified===posts && posts>=2 &&
         [insufficient,creative,visualFailure].includes(failure.message) &&

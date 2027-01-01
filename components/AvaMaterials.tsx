@@ -1,9 +1,13 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { createContext, useContext, useRef, useState } from "react";
 import type { AvaDNA } from "../src/lib/ava-supervisor";
 import type { AvaMaterialContext, AvaMaterials } from "../src/lib/ava-materials";
 import styles from "./ava.module.css";
+import { editorDraft, referenceLink, type IntakeDraft } from "./client-intake";
+
+export const IntakeContext = createContext<IntakeDraft | undefined>(undefined);
+export const useIntakeDraft = () => useContext(IntakeContext);
 
 const kinds = {
   logo: "Logo", name: "Name", colours: "Colours", typography: "Typography", packaging: "Packaging",
@@ -15,17 +19,6 @@ type Asset = AvaMaterialContext["assets"][number];
 type Decision = NonNullable<AvaDNA["assetDecisions"]>[number];
 type Draft = Asset & { id: number; file?: File };
 export type Upload = Asset & { file: File };
-
-function referenceLink(text: string) {
-  try {
-    const url = new URL(text);
-    const host = url.hostname;
-    if (text.length > 300 || text.includes("@") || !/^https:\/\//i.test(text) || /[?#\\\s]/.test(text) || /[:@]/.test(text.split("/")[2]) ||
-        url.username || url.password || url.port || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(host) ||
-        /(?:^|\.)(?:localhost|local|internal|lan|home|corp|\d+)$/i.test(host)) return null;
-    return text;
-  } catch { return null; }
-}
 
 function AssetNote({ item, decision }: { item: Asset & { type?: string }; decision?: Decision }) {
   const { kind, disposition, note } = decision ?? item;
@@ -47,13 +40,14 @@ function AssetNote({ item, decision }: { item: Asset & { type?: string }; decisi
 }
 
 type ReviewProps = {
+  providerLabel?:string;
   preparing?: boolean;
   disabled?: boolean;
   receipts?: { mode: string; outcome: string }[];
   onReview?: (index: number) => void;
 };
 
-function FileReview({ item, index, more, question, preparing, disabled, receipts, onReview }: ReviewProps & {
+function FileReview({ item, index, more, question, preparing, disabled, receipts, onReview,providerLabel }: ReviewProps & {
   item: AvaMaterials["uploads"][number]; index: number; more: boolean; question?: string | null;
 }) {
   const [consent, setConsent] = useState(false);
@@ -76,7 +70,7 @@ function FileReview({ item, index, more, question, preparing, disabled, receipts
       <label>
         <input type="checkbox" data-testid={`ava-review-consent-${index}`} checked={consent} disabled={disabled}
           onChange={event => setConsent(event.target.checked)} />
-        I agree to send this file to OpenAI through OpenRouter for visual review. Providers may retain data for safety.
+        I agree to send this file to {providerLabel||"the selected AI provider"} for visual review. Providers may retain data for safety.
       </label>
       <div className={styles.actions}>
         <button type="button" disabled={disabled || !consent} data-testid={`ava-review-file-${index}`}
@@ -126,12 +120,15 @@ type Props = {
 };
 
 export function MaterialsEditor({ initial, busy, cancel, save }: Props) {
+  const intake = useIntakeDraft();
+  // Only seed a new editor. Saved server state always wins on restore or partial upload.
+  const [seed] = useState(() => editorDraft(initial ? {} : intake ?? {}));
   const [stage, setStage] = useState<AvaMaterialContext["stage"] | "">(initial?.stage ?? "");
   const [business, setBusiness] = useState(initial?.business ?? "");
   const [keep, setKeep] = useState(initial?.keep ?? "");
   const [change, setChange] = useState(initial?.change ?? "");
-  const [refs, setRefs] = useState(initial?.references ?? []);
-  const [assets, setAssets] = useState<Draft[]>((initial?.assets ?? []).map((item, id) => ({ ...item, id })));
+  const [refs, setRefs] = useState(initial?.references ?? seed.references);
+  const [assets, setAssets] = useState<Draft[]>((initial?.assets ?? seed.rows).map((item, id) => ({ ...item, id })));
   const ids = useRef(assets.length);
   const [message, setMessage] = useState("");
   const attached = initial?.uploads ?? [];
@@ -172,8 +169,8 @@ export function MaterialsEditor({ initial, busy, cancel, save }: Props) {
   return (
     <form className={styles.materials} autoComplete="off" onSubmit={event => { event.preventDefault(); void submit(); }}>
       <div className={styles.overline}>Optional · Brand discovery</div>
-      <h1>Existing brand &amp; references</h1>
-      <p>Give me a little context before we talk. I’ll use your descriptions. IMPRINT saves links without visiting them or sending them to Ava. Files are sent to OpenAI through OpenRouter only when you separately authorise a visual review.</p>
+      <h1>{intake && !initial ? "A little about your business" : "Existing brand & references"}</h1>
+      <p>Give me a little context before we talk. I’ll use your descriptions. IMPRINT saves links without visiting them or sending them to Ava. Files are sent to the provider named in the review permission only when you separately authorise a visual review.</p>
       <fieldset disabled={busy}>
         <label>Brand stage
           <select required data-testid="ava-stage" value={stage} onChange={event => setStage(event.target.value as typeof stage)}>
@@ -253,7 +250,8 @@ export function MaterialsEditor({ initial, busy, cancel, save }: Props) {
               <textarea data-testid={`ava-note-${i}`} maxLength={300} required rows={3} value={item.note}
                 placeholder="Describe the asset and why it matters." onChange={event => patch(item.id, { note: event.target.value })} />
             </label>
-            {attached.length < 3 && <label>Attach a file (optional)
+            {item.file && <p>Selected file · {item.file.name}</p>}
+            {attached.length < 3 && <label>{item.file ? "Choose a replacement file" : "Attach a file (optional)"}
               <input data-testid={`ava-file-${i}`} type="file" accept="image/png,image/jpeg,image/webp,application/pdf"
                 onChange={event => patch(item.id, { file: event.target.files?.[0] })} />
             </label>}

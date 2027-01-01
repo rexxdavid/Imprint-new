@@ -1,5 +1,8 @@
+import {runtimeAvaConsentScopes} from "../src/lib/ava-provider-consent";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { loginAdmin, signAdminSession } from "../src/lib/auth";
+import { proofSvg } from "../src/lib/identity-engine/production-formats";
 import { randomUUID } from "node:crypto";
 import { handleIdentityApi } from "../src/lib/identity-engine/identity-api";
 import { handleClientLogo } from "../src/lib/identity-engine/logo-test-api";
@@ -14,7 +17,7 @@ import { loadLogoProject } from "../src/lib/identity-engine/logo-project";
 import { createIdentityStore, freshIdentityState } from "../src/lib/identity-engine/store";
 import { blank, changeNaming, fresh, namingInputs } from "../src/lib/naming-state";
 import { createLink, createSession, setSemanticConsent } from "../src/lib/sessions";
-import { fixture } from "./naming-fixtures";
+import { add, fixture } from "./naming-fixtures";
 
 const rejected = (code:string) => (error:unknown) => error instanceof LogoError && error.code === code;
 
@@ -51,6 +54,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.ok(session);
   const [{id}] = await sql<{id:string}>("select id from sessions where resume_token_hash=$1",[sha256(session.token)]);
   const {memory} = fixture();
+  memory.coverage.find(r=>r.field==="offer")!.status="confirmed";
   await ensureState(id,memory);
   const naming = fresh();
   naming.rounds.open = {
@@ -70,7 +74,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
 
   await assert.rejects(loadLogoProject(id),rejected("consent_required"));
   await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[id]);
-  await setGrant(id,1,false,true,null,true);
+  await setGrant(id,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
   delete process.env.IMPRINT_AVA_QA;
   await assert.rejects(loadLogoProject(id),rejected("project_unavailable"));
   process.env.IMPRINT_AVA_QA="1";
@@ -103,6 +107,11 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     const headers=new Headers({"sec-fetch-site":site,"content-type":"application/json",cookie});
     if(token)headers.set("authorization","Bearer "+token);
     return new Request(endpoint+query,{headers,...(body?{method:"POST",body:JSON.stringify(body)}:{})});
+  };
+  const oldBrowser=(req:Request,source:"origin"|"referer"="origin")=>{
+    req.headers.delete("sec-fetch-site");
+    req.headers.set(source,source==="origin"?new URL(req.url).origin:new URL("/logo",req.url).href);
+    return req;
   };
   const draws:string[]=[],finishes:string[]=[];
   const references=[{source:1,digest:"a".repeat(64),observation:"Three dark arcs repeat along the pack.",
@@ -155,6 +164,8 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     assert.equal((await handleClientLogo(request(session.token,undefined,"",site),env,api)).status,403);
     assert.equal((await handleClientLogo(request(session.token,undefined,unlock,site),env,api)).status,403);
   }
+  const oldRead=await handleClientLogo(oldBrowser(request(session.token),"referer"),env,api);
+  assert.equal(oldRead.status,200);
   const imported=await call();
   assert.equal(imported.status,200);
   assert.match(imported.headers.get("cache-control")??"",/private, no-store/);
@@ -166,18 +177,48 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.doesNotMatch(JSON.stringify(view),/sessionId|remainingCents|heldCents|admin|example\.invalid|"key"/i);
   const archive=await (await call(undefined,unlock)).json();
   assert.equal(archive.archiveScope,view.archiveScope);
+  const oldUnlock=oldBrowser(request(session.token,undefined,unlock),"referer");
+  assert.deepEqual(await (await handleClientLogo(oldUnlock,env,api)).json(),archive);
+  oldUnlock.headers.set("origin","https://elsewhere.invalid");
+  assert.equal((await handleClientLogo(oldUnlock,env,api)).status,403);
   assert.match(archive.key,/^[a-f0-9]{64}$/);
   const fromCookie=await handleIdentityApi(request("",undefined,unlock,"same-origin","imprint_resume="+session.token),
     ["logo","client"],env);
   assert.deepEqual(await fromCookie.json(),archive);
   assert.notEqual(archive.key,session.token);
+  const retainedLink=await createLink("E441 fictional coffee three");
+  const kept=await createSession({name:"Fictional Kept",email:"kept@example.invalid",mode:"write",linkCode:retainedLink.code});
+  assert.ok(kept);
+  const [{id:keptId}]=await sql<{id:string}>("select id from sessions where resume_token_hash=$1",[sha256(kept.token)]);
+  const keptMemory=structuredClone(memory);
+  keptMemory.range={heroes:["small sachet"],proposals:[]};
+  add(keptMemory,"naming","confirmed","We are keeping the name Harbour Oats.");
+  await ensureState(keptId,keptMemory);
+  await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[keptId]);
+  await setGrant(keptId,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
+  const [{revision}]=await sql<{revision:number}>("select (payload->>'revision')::int as revision from discovery_assessment_groups where session_id=$1 and evidence_key='ava:v1:state'",[keptId]);
+  const confirmName=(name:string,flags:Record<string,string> = env)=>
+    handleIdentityApi(request(kept.token,{action:"keep",name,approval:true,revision}),["confirm-name"],flags);
+  assert.equal((await confirmName("Harbour Oats",{})).status,404);
+  assert.equal((await confirmName("https://example.invalid")).status,400);
+  assert.equal((await confirmName("secret")).status,409);
+  await assert.rejects(loadLogoProject(keptId),rejected("name_required"));
+  const confirmRequest=()=>oldBrowser(request(kept.token,{action:"keep",name:"Harbour Oats",approval:true,revision}));
+  for(const [header,value] of [["origin","null"],["sec-fetch-site","cross-site"],["sec-fetch-site","none"],["content-type","text/plain"]]){
+    const denied=confirmRequest();
+    denied.headers.set(header,value);
+    assert.equal((await handleIdentityApi(denied,["confirm-name"],env)).status,403);
+  }
+  assert.deepEqual(await (await handleIdentityApi(confirmRequest(),["confirm-name"],env)).json(),{confirmed:true});
+  assert.equal((await loadLogoProject(keptId)).brief.name,"Harbour Oats");
+  assert.equal((await confirmName("Other name")).status,409);
   const otherLink=await createLink("E441 fictional coffee two");
   const other=await createSession({name:"Fictional Other",email:"other@example.invalid",mode:"write",linkCode:otherLink.code});
   assert.ok(other);
   const [{id:otherId}]=await sql<{id:string}>("select id from sessions where resume_token_hash=$1",[sha256(other.token)]);
   await ensureState(otherId,memory);
   await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[otherId]);
-  await setGrant(otherId,1,false,true,null,true);
+  await setGrant(otherId,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
   assert.equal((await (await call(undefined,"",other.token)).json()).error,"name_required");
   await sql("insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload) "+
     "values ($1,'naming:v1:studio',3,$2::jsonb)",[otherId,JSON.stringify(naming)]);
@@ -185,7 +226,111 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.match(otherArchive.key,/^[0-9a-f]{64}$/);
   assert.notEqual(archive.key,otherArchive.key);
   assert.notEqual(archive.archiveScope,otherArchive.archiveScope);
-  const body={action:"research",visualConsent:true,confirmed:true,requestId:randomUUID(),brief:updated.brief,
+  // A client can send one selected, private draft without approving it or
+  // opening any paid jobs. The customer endpoint returns only a receipt.
+  const submit=(data?:unknown,token=session.token,site="same-origin")=>
+    handleIdentityApi(request(token,data,"",site),["submission"],env);
+  const viewSubmitted=(cookie="")=>
+    handleIdentityApi(request("",undefined,"","same-origin",cookie),["admin",id,"submission"],env);
+  const admin=await loginAdmin(markers.IMPRINT_ADMIN_KEY!);
+  assert.ok(admin.ok);
+  const adminCookie="imprint_admin="+signAdminSession(admin.token);
+  const triangle="M2 2L17 2L9 16Z";
+  const draft={
+    revision:0,sourceRevision:updated.sourceRevision,proof:"a".repeat(64),
+    logo:proofSvg({width:20,height:20,paths:[triangle.repeat(4001)]},"#3B1713"),
+    mark:proofSvg({width:20,height:20,paths:[triangle]},"#3B1713"),
+    display:"Newsreader",weight:600,body:"DM Sans",paper:"#FFFFFF",
+    colours:[{role:"canvas",name:"Chalk",hex:"#FFFFFF",proportion:75},{role:"ink",name:"Brown",hex:"#3B1713",proportion:25}]
+  };
+  assert.deepEqual(await (await submit()).json(),{revision:0});
+  assert.equal((await submit(draft,"")).status,401);
+  assert.equal((await submit(draft,session.token,"cross-site")).status,403);
+  assert.equal((await submit({...draft,sourceRevision:initial.sourceRevision})).status,409);
+  assert.equal((await submit({...draft,logo:draft.logo.replace("<svg ",'<svg class="changed" ')})).status,400);
+  assert.equal((await submit({...draft,sessionId:otherId})).status,400);
+  assert.equal((await submit(draft,other.token)).status,409);
+  assert.equal((await viewSubmitted()).status,401);
+  // A receipt confirms the upload, even when the unusually dense logo needs review.
+  const blocked={revision:1,proof:draft.proof,proofCheck:{status:"blocked",assets:["logo"],protected:false}};
+  const legacySubmit=()=>oldBrowser(request(session.token,draft),"referer");
+  const wrongSource=legacySubmit();
+  wrongSource.headers.set("origin","https://elsewhere.invalid");
+  assert.equal((await handleIdentityApi(wrongSource,["submission"],env)).status,403);
+  const accepted=await handleIdentityApi(legacySubmit(),["submission"],env);
+  assert.equal(accepted.status,200);
+  const queued=await accepted.json();
+  assert.equal(queued.status,"queued");
+  assert.ok(Date.parse(queued.nextUpdateAt)>Date.parse(queued.submittedAt));
+  assert.deepEqual(queued,{...blocked,status:"queued",submittedAt:queued.submittedAt,nextUpdateAt:queued.nextUpdateAt});
+  assert.deepEqual(await (await submit()).json(),queued);
+  assert.deepEqual(await (await submit(undefined,other.token)).json(),{revision:0});
+  assert.deepEqual(await (await submit(draft)).json(),queued);
+  const decide=(data:unknown,cookie=adminCookie)=>handleIdentityApi(request("",data,"","same-origin",cookie),["admin",id,"submission"],env);
+  const requestChanges={action:"changes",actor:"Reviewer",reviewRevision:1,revision:1,proof:draft.proof,feedback:"Please simplify the paths."};
+  assert.equal((await decide(requestChanges,"")).status,401);
+  assert.equal((await decide({...requestChanges,reviewRevision:2})).status,409);
+  assert.equal((await decide(requestChanges)).status,200);
+  const changes=await (await submit()).json();
+  assert.equal(changes.status,"changes_requested");
+  assert.equal(changes.feedback,requestChanges.feedback);
+  assert.equal((await submit({...draft,revision:1})).status,409);
+  assert.equal((await submit({...draft,revision:1,proof:"c".repeat(64)})).status,409);
+  const inbox=await (await viewSubmitted(adminCookie)).json();
+  assert.equal(inbox.revision,1);
+  assert.equal(inbox.draft.logo,draft.logo);
+  assert.equal(inbox.draft.mark,draft.mark);
+  assert.equal(inbox.draft.name,updated.brief.name);
+  const edit={...draft,revision:1,logo:draft.mark,mark:undefined,proof:"b".repeat(64)};
+  const updatedReview=await (await submit(edit)).json();
+  assert.equal(updatedReview.revision,2);
+  assert.equal(updatedReview.proof,edit.proof);
+  assert.equal(updatedReview.status,"queued");
+  assert.ok(!updatedReview.feedback);
+  assert.deepEqual(await (await submit()).json(),updatedReview);
+  assert.deepEqual(await (await submit(edit)).json(),updatedReview);
+  assert.equal((await decide(requestChanges)).status,409);
+  assert.equal((await (await viewSubmitted(adminCookie)).json()).draft.mark,undefined);
+  const parts=await sql("select evidence_key from discovery_assessment_groups where session_id=$1 and evidence_key like 'identity:v1:client-review:part:2:%'",[id]);
+  assert.equal(parts.length,1);
+  const registrations=await sql("select evidence_key from discovery_assessment_groups where session_id=$1 and evidence_key like 'identity:v1:client-review:registered:%'",[id]);
+  assert.equal(registrations.length,2);
+  const followUp={action:"follow_up",revision:2,proof:edit.proof};
+  assert.equal((await submit(followUp)).status,409);
+  const clock=t.mock.method(Date,"now",()=>Date.parse(updatedReview.nextUpdateAt)+1000);
+  try{
+    const follow=await (await submit(followUp)).json();
+    assert.ok(follow.followUpAt);
+    assert.deepEqual(await (await submit(followUp)).json(),follow);
+    assert.equal((await (await viewSubmitted(adminCookie)).json()).receipt.followUpAt,follow.followUpAt);
+  }finally{clock.mock.restore();}
+  // Exercise the real reviewer routes in a rollback so the provider-isolation
+  // checks below can continue from the existing, unapproved study.
+  const end=new Error("rollback inspection fixture");
+  await assert.rejects(transaction(async()=>{
+    const approval={action:"register",revision:1,reviewRevision:2,proof:edit.proof,actor:"Reviewer",
+      lettering:updated.brief.name,inspected:true,fontsChecked:true,research:"A brief pause at shift change.",
+      notes:"The outline suggests sunrise on a night shift."};
+    assert.equal((await decide({...approval,inspected:false})).status,409);
+    const signed=await decide(approval);
+    assert.equal(signed.status,200,await signed.clone().text());
+    assert.equal((await decide(approval)).status,200);
+    const state=await store.readState();
+    assert.equal(state.revision,2);
+    assert.equal(state.registration?.reviewRevision,2);
+    assert.equal(state.reconstruction?.human_inspection?.approved,true);
+    assert.equal(state.approvals?.customer.length??0,0);
+    const signedReceipt=await (await submit()).json();
+    assert.equal(signedReceipt.status,"approved");
+    assert.equal(signedReceipt.revision,2);
+    assert.doesNotMatch(JSON.stringify(signedReceipt),/Reviewer|sunrise/);
+    assert.equal((await submit({...draft,revision:2})).status,409);
+    throw end;
+  }),err=>err===end);
+  assert.equal((await store.readState()).revision,1);
+  assert.deepEqual(await loadLogoProject(id),updated);
+  assert.equal(network.mock.callCount(),0);
+  const body={providerScope:"ai:openai:r0",action:"research",visualConsent:true,confirmed:true,requestId:randomUUID(),brief:updated.brief,
     publicTopic:"coffee Ilorin",sourceRevision:updated.sourceRevision,designEvidence:view.project.designEvidence};
   assert.ok(body.designEvidence.length);
   for(const visualConsent of [false,undefined]){
@@ -216,7 +361,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.doesNotMatch(await fail.text(),/sensitive detail|remainingCents|heldCents/);
   assert.equal(studies,0);
   assert.equal(await remainingLogoCents(),1000);
-  const result=await call(body);
+  const result=await handleClientLogo(oldBrowser(request(session.token,body)),env,api);
   assert.equal(result.status,200,await result.clone().text());
   const reply=await result.json();
   assert.ok(reply.ticket);
@@ -247,9 +392,34 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     assert.ok([400,403,409].includes(response.status),"wrong stage must fail before dispatch: "+response.status);
   };
   await rejectedStage({...draw,action:"develop",requestId:randomUUID()});
+  const first={...draw,requestId:randomUUID()};
+  const recoverFirst={...first,recoverOnly:true};
+  assert.equal((await call(recoverFirst)).status,409);
+  assert.equal(draws.length,0);
   for(const index of [0,1,2]){
-    const photo=await call({...draw,index,requestId:randomUUID()});
-    const next=await continueDrawing(photo,index);
+    const photo:Response=index===0?await handleClientLogo(request(session.token,first),env,{...api,
+      rough:async(brief,idea)=>{
+        const pending=await call(recoverFirst);
+        assert.equal(pending.status,409);
+        assert.equal((await pending.json()).error,"redraw_pending");
+        return api.rough(brief,idea);
+      }}):await call({...draw,index,requestId:randomUUID()});
+    // Losing the HTTP response cannot authorize a second charge or commission
+    // an ink drawing. A separate confirmed continuation is still required.
+    const recovered:Response=index===0?await call(recoverFirst):photo;
+    if(index===0){
+      assert.equal(recovered.status,200);
+      assert.deepEqual(await recovered.clone().json(),await photo.json());
+      assert.equal((await call(first)).status,409);
+      assert.equal((await call({...recoverFirst,index:1})).status,409);
+      assert.equal((await call({...recoverFirst,requestId:randomUUID()})).status,409);
+      assert.equal((await call({...recoverFirst,confirmed:false})).status,403);
+      assert.equal((await call(recoverFirst,"",other.token)).status,403);
+      assert.equal(await unsettledLogoCents(),0);
+      assert.equal(finishes.length,0);
+      assert.equal(draws.length,1);
+    }
+    const next=await continueDrawing(recovered,index);
     assert.equal(await remainingLogoCents(),991-index*8-4);
     if(index===0){
       assert.equal((await call(next,"",other.token)).status,403);
@@ -391,7 +561,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal((await symbolCall({...symbolBrief,sessionId:otherId})).status,400);
   assert.equal((await symbolCall({...symbolBrief,sourceRevision:initial.sourceRevision})).status,409);
   assert.equal((await handleClientLogo(request(session.token,symbolBrief,"","cross-site"),env,symbolApi)).status,403);
-  const symbol={...symbolBrief,action:"symbol",preview:preview.preview,confirmed:true,requestId:randomUUID(),
+  const symbol={providerScope:"ai:openai:r0",...symbolBrief,action:"symbol",preview:preview.preview,confirmed:true,requestId:randomUUID(),
     focus:"Show the shared break between shifts."};
   const paused={...env,IMPRINT_ENABLE_CLIENT_AI:"0"};
   assert.equal((await (await handleClientLogo(request(session.token,symbolBrief),paused,symbolApi)).json()).ready,false);
@@ -434,14 +604,37 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
     ...api,imageCheck:async()=>{await setSemanticConsent(session.token,false,"ava");return "";},
   });
   assert.equal((await revoked.json()).error,"consent_required");
+  assert.equal((await submit()).status,403);
+  assert.equal((await submit({...edit,revision:2})).status,403);
+  assert.equal((await viewSubmitted(adminCookie)).status,403);
   await assert.rejects(loadLogoProject(id),rejected("consent_required"));
   assert.equal((await call(undefined,unlock)).status,403);
   assert.equal((await call(refine)).status,403);
+  assert.equal((await call(recoverFirst)).status,403);
   assert.equal((await symbolCall(symbolBrief)).status,403);
   assert.equal((await symbolCall(another)).status,403);
   assert.equal(sentSymbols.length,1);
   assert.equal(await remainingLogoCents(),balance);
   assert.equal(await unsettledLogoCents(),0);
   assert.equal(draws.length,3);
+
+  // The second owner withdraws while the simulated provider is working.
+  // The verified cost must settle, without returning the study or its ticket.
+  const second=await loadLogoProject(otherId);
+  const inFlight={...body,requestId:randomUUID(),sourceRevision:second.sourceRevision,
+    brief:{...second.brief,use:"Sachet seal"},designEvidence:undefined};
+  const withdrawnReply=await handleClientLogo(request(other.token,inFlight),env,{
+    ...api,research:async()=>{
+      await setSemanticConsent(other.token,false,"ava");
+      return api.research(updated.brief,"coffee Ilorin","visual");
+    },
+  });
+  assert.equal(withdrawnReply.status,403,await withdrawnReply.clone().text());
+  const blockedReply=await withdrawnReply.json();
+  assert.equal(blockedReply.error,"consent_required");
+  assert.equal(blockedReply.ticket,undefined);
+  assert.equal(blockedReply.study,undefined);
+  assert.equal(await remainingLogoCents(),balance-9);
+  assert.equal(await unsettledLogoCents(),0);
   assert.equal(network.mock.callCount(),0);
 });

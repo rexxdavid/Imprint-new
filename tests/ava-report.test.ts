@@ -85,7 +85,13 @@ test("Readiness uses verified essentials, one identity slot, current status and 
 
 test("Only grounded answers across all nine essentials yield 100",()=>{
   const m=structuredClone(report.memory);
-  m.coverage=["brand","offer","audience","need","difference","launch","price","channels","values"].map(field=>({...m.coverage[0],field}));
+  const grounded=Object.entries({
+    brand:"We roast coffee.",offer:"Fresh beans.",audience:"Independent cafés.",need:"Fresh supplies.",
+    difference:"Delivered on roasting day.",launch:"We’re launching in Accra.",price:"Mid-range.",
+    channels:"Local shops.",values:"We pay growers fairly.",
+  });
+  m.turns=grounded.map(([focus,answer],i)=>({...m.turns[0],id:i+1,focus,answer}));
+  m.coverage=grounded.map(([field,quote],i)=>({...m.coverage[0],field,evidence:[{turn:i+1,quote}]}));
   assert.equal(briefReadiness(m).score,100);
   for(const status of ["partial","assumption","declined","unknown","research","contradiction","missing","founder_note"] as const) {
     m.coverage[1].status=status;
@@ -281,4 +287,13 @@ test("Additional language review cannot exceed five slots or change an old pendi
   const fresh=spellingReview(m);
   assert.equal(fresh.length,5);
   assert.equal(fresh[0].kind,"language");
+});
+
+test("explicit voice naming choices preserve native scripts and multi-word names",()=>{
+  for(const value of ["Māori","Te Reo Māori","日本語","Gàidhlig","العربية","Diné Bizaad","हिन्दी","한국어","Quechua"]){
+    const memory=spokenNaming("I want a name in "+value+".");
+    assert.deepEqual(spellingReview(memory)[0],{kind:"language",turn:1,heard:value});
+  }
+  for(const answer of ["Our customers speak Welsh.","I work in Japan.","We sell in India.","No cultural preference."])
+    assert.ok(!spellingReview(spokenNaming(answer)).some(r=>r.kind==="language"));
 });

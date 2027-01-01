@@ -3,7 +3,7 @@
 
 import { remainingBudget } from "./budget";
 import { identityCheckpointProgress, type IdentityProgress } from "./identity-progress";
-import { hasAdminException, hasCustomerApproval } from "./approvals";
+import { hasAdminException, approvalCurrent, unclearedFamilies } from "./approvals";
 import { validateSvg } from "./validators";
 import type {
   ApprovalLedger,
@@ -38,6 +38,10 @@ export interface GateView {
 
 export interface CustomerWorkspaceView {
   schema: "identity-customer-workspace/v1";
+  originalDownload?:boolean;
+  originalReview?:boolean;
+  confirmName?:boolean;
+  kept?:NonNullable<ReturnType<typeof import("./retained-master").retainedChoices>>&{revision:number};
   enabled: true;
   revision: number;
   progress: IdentityProgress;
@@ -64,6 +68,10 @@ export interface CustomerWorkspaceView {
     production_ready_claimed: boolean;
     svg: string | null;
     svg_renderable: boolean;
+    icon_svg?: string;
+    markUse?:string;
+    small_size_use?: import("./render-proofs").SmallSizeUse;
+    paper?: string;
     reconstruction_track: string | null;
     needs_review: boolean;
   };
@@ -73,6 +81,7 @@ export interface CustomerWorkspaceView {
     roles: {
       role: string;
       family: string;
+      weight?: number;
       licence_type: string;
       licence_verified: boolean;
       availability: string;
@@ -231,8 +240,8 @@ function blockingFromState(state: IdentityState): string[] {
 }
 
 export function customerApprovalGuards(state: IdentityState): CustomerWorkspaceView["approvals"] {
-  const logoApproved = hasCustomerApproval(state.approvals, "logo_direction");
-  const systemApproved = hasCustomerApproval(state.approvals, "identity_system");
+  const logoApproved = approvalCurrent(state, "logo_direction");
+  const systemApproved = logoApproved && approvalCurrent(state, "identity_system");
   const blocking = blockingFromState(state);
   let logo_block_reason: string | null = null;
   if (!state.gate2) logo_block_reason = "gate2_checkpoint_missing";
@@ -280,10 +289,11 @@ export function buildCustomerWorkspaceView(
   const concept = selectedConcept(state);
   const status = logoStatus(state);
   const svg = state.reconstruction?.svg?.trim() ? state.reconstruction.svg : null;
-  const hygiene = svg ? validateSvg(svg, productionReadyClaimed(status) ? "production" : "draft") : null;
+  const hygiene = svg ? validateSvg(svg, productionReadyClaimed(status) ? "production" : "draft", state.context?.approved_name.value) : null;
   const profile = state.name_profile;
   return {
     schema: "identity-customer-workspace/v1",
+    ...(state.registration?.originalDigest?{originalDownload:true}:{}),
     enabled: true,
     revision: state.revision,
     progress: identityCheckpointProgress(state),
@@ -305,7 +315,12 @@ export function buildCustomerWorkspaceView(
     logo: {
       present: !!(svg || concept || state.reconstruction),
       concept_name: concept?.name ?? null,
-      story: concept?.story ?? null,
+      story: state.registration ? null : concept?.story ?? null,
+      paper: state.registration?.paper,
+      small_size_use: state.registration?.smallSizeProofs,
+      ...(state.approved_icon&&state.registration?.markUse?{markUse:state.registration.markUse}:{}),
+      icon_svg: state.approved_icon?.svg && validateSvg(state.approved_icon.svg,"production").status==="pass"
+        ? state.approved_icon.svg : undefined,
       status,
       production_ready_claimed: productionReadyClaimed(status),
       svg,
@@ -319,6 +334,7 @@ export function buildCustomerWorkspaceView(
       roles: (state.typography?.roles ?? []).map((role) => ({
         role: role.role,
         family: role.face.family,
+        weight: role.face.weights_used?.[0],
         licence_type: role.face.licence.type,
         licence_verified: role.face.licence.verified,
         availability: role.face.availability,
@@ -373,11 +389,9 @@ export function buildAdminInspectionView(
   })));
   const registry: AssetRegistry | undefined = state.asset_registry;
   const svg = state.reconstruction?.svg ?? "";
-  const hygiene = svg ? validateSvg(svg, "draft") : null;
+  const hygiene = svg ? validateSvg(svg, "draft", state.context?.approved_name.value) : null;
   const keep = state.context?.asset_locks.find((lock) => lock.asset === "logo");
-  const commercial = [...new Set((state.typography?.roles ?? [])
-    .filter((role) => role.face.commercial_clearance_required || role.face.licence.type === "commercial")
-    .map((role) => role.face.family))];
+  const commercial = state.typography ? unclearedFamilies(state.typography) : [];
   return {
     schema: "identity-admin-inspection/v1",
     enabled: true,

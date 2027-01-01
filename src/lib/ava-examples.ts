@@ -57,6 +57,7 @@ const earlierGroupQuestions = {
   price: "What would buying from you look like, from price to ordering?",
 } as const;
 
+export const quickBuyingQuestion = "Roughly what would people pay and where can they buy?";
 export const paired = { origin:"founder", launch:"reach", price:"channels",
   personality:"feeling", ideas:"admired", style:"roots" } as const;
 
@@ -74,7 +75,7 @@ export function invitedFields(
     if (Object.hasOwn(paired,turn.focus)) {
       const field = turn.focus as keyof typeof paired;
       const body = withoutExample(turn.question);
-      if (body.endsWith(groupQuestions[field]) || body.endsWith(earlierGroupQuestions[field]) ||
+      if ((field==="price" && body.endsWith(quickBuyingQuestion)) || body.endsWith(groupQuestions[field]) || body.endsWith(earlierGroupQuestions[field]) ||
           (field==="ideas" && body.endsWith("What names have caught your eye, including any ideas of your own?")) ||
           (field==="style" && body.endsWith("What style of name would suit your story or background?"))) result.add(paired[field]);
     }
@@ -183,7 +184,8 @@ const earlierPrefixes = [
   "Think of a detail like “A lighter taste.”", "For instance, “Easier to prepare.”",
   "For instance, “It takes too long to make.”", "It could be “Too hard to find nearby.”",
 ];
-const endings = [...contextual.flatMap(([, ,a,b])=>[a,b]), ...Object.values(examples).flatMap(([a,b])=>[a,b]), ...Object.values(combined).flat()];
+const quickBuyingExamples = ["say “mid-range by text”", "maybe “a treat in store”"];
+const endings = [...quickBuyingExamples,...contextual.flatMap(([, ,a,b])=>[a,b]), ...Object.values(examples).flatMap(([a,b])=>[a,b]), ...Object.values(combined).flat()];
 const intro = (q: string) => q.startsWith(greeting) ? greeting : q.startsWith(visual) ? visual : "";
 function split(question: string) {
   const lead = intro(question);
@@ -214,7 +216,7 @@ export function withExample(field: string, question: string, variant=0, maxChars
     /^(?:I may have misunderstood |I want to get this right\.|I may have misheard )/.test(body) ? "clarify" : field;
   const guide = examples[context];
   const match = !group && contextual.find(([kind,pattern])=>kind===context && pattern.test(body));
-  const pair = group ? combined[key] : match ? [match[2],match[3]] : guide;
+  const pair = field==="price" && body===quickBuyingQuestion ? quickBuyingExamples : group ? combined[key] : match ? [match[2],match[3]] : guide;
   const preferred = variant % 2 === 0 ? 0 : 1;
   // The visual introduction is optional. Preserve the actual approved
   // question before falling back to a shorter question in the same scope.
@@ -281,6 +283,45 @@ export function namingDetailsOpen(coverage:AvaCoverage[], startingFromScratch=fa
       coverage.some(row=>row.area>15 && row.evidence.length && !["declined","unknown"].includes(row.status)));
 }
 
+const foldLanguage=(s:string)=>s.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase();
+let languageNames:Set<string>|undefined;
+// Intl supports language names across regions. This is a hint for a bare
+// reply, never an allowlist for a customer's explicit choice.
+export function knownLanguage(label:string) {
+  if (!languageNames) {
+    const names=new Set(["efik","ibibio","ijaw","edo","tiv","pidgin","te reo maori","quechua","nahuatl"]);
+    const labels=new Intl.DisplayNames(["en"],{type:"language",fallback:"none"});
+    const alphabet="abcdefghijklmnopqrstuvwxyz";
+    for (const a of alphabet) for (const b of alphabet) {
+      const name=labels.of(a+b);
+      if (name) names.add(foldLanguage(name));
+    }
+    languageNames=names;
+  }
+  return languageNames.has(foldLanguage(label));
+}
+
+// A direct request can use any script, including a multi-word language
+// absent from the runtime locale data. Preserve the actual transcript span.
+export function languageSpan(answer:string) {
+  const clause=answer.trim().replace(/,\s*(?:um+|uh+),?\s*/gi," ").replace(/[ .!?;。！？]+$/u,"");
+  if (!clause || /\b(?:avoid|no|never|not|without|don['’]?t|instead|skip|private|confidential|unknown|unsure|undecided|any|broad|surprise)\b/i.test(clause)) return;
+  const clean=clause.split(/(?:[.!?;]|\b(?:and|but)\b)\s+(?=(?:I|we)\b)/i).at(-1)!
+    .replace(/^(?:i|we)(?: want| prefer| would like|['’]d like| need)\s+/i,"")
+    .replace(/^(?:it|(?:the |my |our )?(?:brand )?name) (?:to be )?(?=in )/i,"")
+    .replace(/^(?:an? )?(?:(?:brand )?name |word )?(?=in )/i,"")
+    .replace(/ please$/i,"");
+  const explicit=/^in\s+/i.test(clean);
+  const heard=clean.replace(/^(?:in|an?)\s+/i,"").replace(/ (?:name|word|language)(?: (?:that|from|with|meaning|inspired)\b.*)?$/i,"");
+  if (!heard || heard.length>48 || !answer.includes(heard) ||
+      !/^\p{L}[\p{L}\p{M}’'-]*(?: [\p{L}\p{M}’'-]+){0,4}$/u.test(heard)) return;
+  const key=foldLanguage(heard);
+  if (key==="your back") return explicit ? heard : undefined;
+  if (knownLanguage(heard)) return heard;
+  if (!explicit || /^(?:your back\b|a |an |the |my |our |simple |short |plain |one |two |this |that )/i.test(heard)) return;
+  return heard;
+}
+
 // Ask for the spelling of a language the founder meant for the name.
 // A likely recognition error is a reason to ask, never an automatic translation.
 // Only return an exact transcript span. Never derive language from location or identity.
@@ -291,26 +332,12 @@ export function namingLanguage(m:AvaMemory, t:AvaTurn) {
         (["declined","contradiction","not_applicable"].includes(r.status) ||
          r.status==="corrected" && r.evidence.some(e=>e.turn>t.id))) ||
       m.voiceChecks?.some(c=>c.turn===t.id || c.replyTurn===t.id && c.status!=="clarified")) return;
-  const foldLanguage=(s:string)=>s.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase();
-  const names=/^(?:yoruba|igbo|hausa|efik|ibibio|ijaw|edo|tiv|akan|twi|swahili|zulu|xhosa|wolof|english|french|arabic|pidgin)$/;
   const declined=/\b(?:avoid|no|never|not|without|don['’]?t|no longer|instead|skip|rather not|no preference|any language|keep it broad)\b/i;
   if (declined.test(t.answer) || m.turns.some(next=>next.id>t.id &&
     ["roots","style","naming"].includes(next.focus) && declined.test(next.answer))) return;
-  for (const match of t.answer.matchAll(/your back|[\p{L}\p{M}]+/giu)) {
-    const heard=match[0], key=foldLanguage(heard);
-    if (key!=="your back" && !names.test(key)) continue;
-    const index=match.index??0;
-    // Ignore conversational fillers in the framing only. Keep the original span.
-    const before=t.answer.slice(0,index).split(/[.!?;]|\b(?:and|but)\b/i).at(-1)!
-      .replace(/\b(?:um+|uh+)\b|,/gi," ").replace(/\s+/g," ").trimStart();
-    const after=t.answer.slice(index+heard.length);
-    if (!/^(?:(?:I|we)(?: want| prefer| would like|['’]d like) (?:it |(?:the |my |our )?(?:brand )?name )?(?:to be )?)?(?:in |an? )?$/i.test(before)) continue;
-    if (key==="your back") {
-      if (!/\bin $/i.test(before) || !/^[ .!,;?]*$/.test(after)) continue;
-    } else if (!/^(?:(?: (?:name|word|language))?(?: please)?[ .!,;?]*$| (?:name|word) (?:that|from|with)\b)/i.test(after)) continue;
-    if (heard.length>60 || exampleEcho(t.question,heard,t.answer)) continue;
-    if (m.turns.some(x=>x.mode==="write" && ["roots","style","naming","ideas"].includes(x.focus) &&
-         (x.id>t.id || foldLanguage(x.answer).includes(key)))) continue;
-    return heard;
-  }
+  const heard=t.answer.split(/[.!?;。！？]/u).map(languageSpan).find(Boolean);
+  if (!heard || exampleEcho(t.question,heard,t.answer)) return;
+  if (m.turns.some(x=>x.mode==="write" && ["roots","style","naming","ideas"].includes(x.focus) &&
+       (x.id>t.id || foldLanguage(x.answer).includes(foldLanguage(heard))))) return;
+  return heard;
 }

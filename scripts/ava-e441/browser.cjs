@@ -610,6 +610,31 @@ async function checkAdmin(browser, rich, established, assets, reference) {
 
     const ui = id => page.getByTestId('ava-' + id);
     const click = id => ui(id).click();
+    // The demo shows the example as supporting copy beneath the main question.
+    // Check both visible parts and the full accessible prompt against the transcript.
+    const currentPrompt = async () => {
+      const heading=ui('question');
+      const visible=await heading.innerText();
+      const prompt=await heading.getAttribute('aria-label') || visible;
+      if (visible!==prompt) {
+        assert.ok(visible && prompt.includes(visible.replace(/[?？]$/u,'')), 'visible question should match the prompt');
+        const sample=prompt.match(/“([^”]+)”[^“”]*[?？]$/u)?.[1];
+        if(sample) assert.ok((await ui('question-context').innerText()).includes(sample),'show the example under the heading');
+      }
+      return prompt;
+    };
+    const freshIntake = async () => {
+      // Each isolated browser context has its own first-visit animation. Wait
+      // for a settled entry, including when a tab already saw the opening.
+      const start = page.locator('[data-intro-phase="ready"] [data-testid="intro-start"]');
+      await ui('intake').or(start).first().waitFor();
+      if (await start.isVisible()) await start.click();
+      await ui('intake').waitFor();
+      check('A new interview starts with a local brand folder before Ava', await ui('intake').getByRole('heading', { name: 'What do you already have?' }).isVisible()
+        && await ui('intake').locator('.asset').count() === 5 && !await ui('consultation').count() && await noCapture());
+      await ui('intake').getByRole('button', {name:'Start from scratch', exact:true}).click();
+      await ui('start').waitFor();
+    };
     const phase = value => page.locator('[data-testid="ava-sphere"][data-state="' + value + '"]').waitFor();
     const mode = value => page.locator('[data-testid="ava-consultation"][data-mode="' + value + '"]').waitFor();
     const publicScreens = report.publicScreens = [];
@@ -635,12 +660,17 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       const palette = await ui('consultation').evaluate(el => {
         const style = getComputedStyle(el);
         const mode = el.querySelector('[data-testid="ava-status"]');
+        const orb = el.querySelector('[data-testid="ava-sphere"]');
+        const surface = orb && getComputedStyle(orb.parentElement, '::before');
         return [style.colorScheme, style.backgroundColor, style.color, style.backgroundImage,
-          mode && getComputedStyle(mode).backgroundColor, el.scrollWidth <= innerWidth + 2];
+          surface?.backgroundColor, el.scrollWidth <= innerWidth + 2,
+          mode && getComputedStyle(mode).color,
+          mode && orb && mode.getBoundingClientRect().top - orb.getBoundingClientRect().bottom];
       });
       check(name + ' uses IMPRINT white and ink even under OS dark mode',
         palette[0] === 'light' && palette[1] === 'rgb(255, 252, 246)' && palette[2] === 'rgb(32, 36, 29)' &&
-        palette[3] === 'none' && palette[5] && (!selected || palette[4] === 'rgb(222, 246, 126)'));
+        palette[3] === 'none' && palette[5] && (!selected || (palette[4] === 'rgb(222, 246, 126)' &&
+          palette[6] === 'rgb(96, 99, 88)' && palette[7] >= -1)));
     };
     const persisted = text => page.waitForFunction(sentence =>
       document.querySelector('[data-testid="ava-transcript"]')?.textContent.includes(sentence), text);
@@ -649,15 +679,28 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     const openingVeil = page.locator('.imprint-intro-veil');
     await openingVeil.waitFor({ state: 'visible' });
-    check('The first visit shows the original 48 bubbles while Start stays inert',
-      await openingVeil.locator('.intro-bubbles i').count() === 48 &&
-      await ui('start').evaluate(el => !!el.closest('[inert]')) && await noCapture());
+    const enter = page.getByTestId('intro-start');
+    check('The first visit shows Ava and the fingerprint while Start stays inert',
+      await openingVeil.locator('.imOrbit canvas').isVisible() &&
+      await openingVeil.locator('.finger .trace').count() === 9 &&
+      await enter.evaluate(el => !!el.closest('[inert]')) && !await ui('start').count() && await noCapture());
     await page.locator('[data-intro-phase="dissolving"]').waitFor();
     await page.locator('[data-intro-phase="ready"]').waitFor();
-    check('The original intro dissolves without starting an interview or using audio',
+    check('The wordmark docks without starting an interview or using audio',
       !await openingVeil.count() && !await ui('consultation').count() && await noCapture() &&
-      !await ui('start').evaluate(el => !!el.closest('[inert]')) && !report.apiStatuses.length);
-    await ui('start').waitFor();
+      !await enter.evaluate(el => !!el.closest('[inert]')) && !report.apiStatuses.length);
+    await enter.click();
+    const folder = ui('intake');
+    await folder.getByRole('button', {name:'Add Brand name'}).click();
+    await folder.getByPlaceholder('Your brand name').fill('Àmì');
+    await folder.getByRole('button', {name:'Save name'}).click();
+    await folder.getByRole('button', {name:'Review details'}).click();
+    check('The local draft preserves accents without claiming an invitation or starting audio',
+      await folder.getByRole('button', {name:'Edit Brand name'}).innerText().then(text=>text.includes('Àmì'))
+        && !report.apiStatuses.length && await noCapture());
+    await folder.getByRole('button', {name:'Edit Brand name'}).click();
+    await folder.getByRole('button', {name:'Remove', exact:true}).click();
+    await freshIntake();
     check('Welcome sets a five-minute target',
       /About 5 minutes/i.test(await ui('time-hint').innerText()));
     check('Fresh invitations show two optional contact fields and a single Start action',
@@ -773,6 +816,16 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await ui('answer').fill('Unsent draft');
     check('Typing needs no microphone permission and preserves the first question',
       await ui('question').innerText() === originalQuestion && await noCapture());
+    await click('fill');
+    const suggestion=await ui('answer').inputValue();
+    check('Fill with Ava adds an editable example without posting it',
+      !!suggestion && suggestion!=='Unsent draft' && await ui('send').isDisabled() && await noCapture());
+    await click('reword');
+    check('Asking another way keeps the example and the draft',
+      (await ui('question').innerText())!==originalQuestion && await ui('answer').inputValue()===suggestion);
+    await click('reword');
+    await click('undo-fill');
+    check('Undo restores the exact typed draft', await ui('answer').inputValue()==='Unsent draft' && await ui('send').isEnabled());
     step = 'audio consent';
     await click('mode-voice');
     await ui('audio-consent').waitFor();
@@ -879,8 +932,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     check('The typed draft survives a switch to voice without becoming an answer',
       await ui('answer').inputValue() === 'Unsent draft');
     await ui('answer').fill(typed);
-    check('Only typing requires Send answer', await ui('send').isEnabled() &&
-      await ui('send').innerText() === 'Send answer' && !await ui('send-voice').count());
+    check('Only typing requires Continue', await ui('send').isEnabled() &&
+      /^Continue(?:\s*→)?$/.test(await ui('send').innerText()) && !await ui('send-voice').count());
     await click('send');
     await persisted(typed);
     await persisted(speech);
@@ -1072,6 +1125,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       'microphone ' + randomUUID(), 'microphone resume once ' + randomUUID(), 'microphone stream ' + randomUUID(), 'Ferry Corner');
     await page.goto(handsURL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: /Skip introduction/ }).click();
+    await page.getByTestId('intro-start').click();
+    await freshIntake();
     check('Skipping the opening leaves one visible Start action and no microphone request',
       await ui('start').isVisible() && !await page.locator('.imprint-intro-veil').count() && await noCapture());
     await click('start');
@@ -1172,6 +1227,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       if (request.url() === origin + audioPath) continuationUploads++;
     });
     await page.goto(followURL, {waitUntil:'domcontentloaded'});
+    await freshIntake();
     await click('start');
     await ui('semantic-consent').check();
     check('The continuation cannot request paid visual reviews', !await ui('prepare').count());
@@ -1276,6 +1332,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
         if (req.url() === origin + sessionPath && req.postDataJSON().action === 'opening') intros++;
       });
       await page.goto(address,{waitUntil:'domcontentloaded'});
+      await freshIntake();
       await click('start');
       await ui('semantic-consent').check();
       const [grantRequest] = await Promise.all([
@@ -1373,6 +1430,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       else failures++;
     });
     await page.goto(streamURL,{waitUntil:'domcontentloaded'});
+    await freshIntake();
     await click('start');
     await ui('semantic-consent').check();
     const [grant]=await Promise.all([
@@ -1507,6 +1565,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       if (path === sessionPath + '/review') ++established.reviews;
     });
     await page.goto(establishedURL, { waitUntil: 'domcontentloaded' });
+    await freshIntake();
     await click('start');
     await open();
     await ui('semantic-consent').check();
@@ -1652,7 +1711,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       page.waitForRequest(req => req.url() === api && req.method() === 'POST'),
       click('start-conversation'),
     ]);
-    established.question = await ui('question').innerText();
+    established.question = await currentPrompt();
     const started = await snapshot();
     const expires = Date.parse(started.expiresAt);
     const extension = Date.parse(started.hardEndsAt) - expires;
@@ -1672,7 +1731,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await ui('answer').fill(established.answer);
     await click('send');
     await persisted(established.answer);
-    established.followUp = await ui('question').innerText();
+    established.followUp = await currentPrompt();
     check('The original review prompt and customer follow-up both show an example',
       illustrated(established.question) && illustrated(established.followUp) &&
       established.followUp.startsWith('What still slows these commuters down when choosing parts before work, '));
@@ -1717,8 +1776,8 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       field:el.dataset.field, limit:el.maxLength, required:el.required, value:el.value,
       question:el.labels[0].querySelector('span').textContent, example:el.labels[0].querySelector('small')?.textContent,
     })));
-    check('An early finish offers at most five distinct, unanswered topics with examples and no required fields',
-      final.memory.done && gaps.length>0 && gaps.length<=5 && gaps.length===inputs.length &&
+    check('An early finish offers at most seven distinct, unanswered topics with examples and no required fields',
+      final.memory.done && gaps.length>0 && gaps.length<=7 && gaps.length===inputs.length &&
       new Set(gaps.map(g=>g.field)).size===gaps.length && await ui('save-topup').isDisabled() &&
       gaps.every(({field,question},i)=>{
         const control=inputs[i];
@@ -1748,17 +1807,17 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await page.reload({waitUntil:'domcontentloaded'});
     await ui('topup-saved').waitFor();
     const annotated=await snapshot();
-    check('One typed answer survives refresh without reopening the interview or repeating the form',
-      annotated.topUpSaved && !annotated.topUp.length && !await ui('topup').count() &&
+    check('One typed answer survives refresh and missing fields stay editable without reopening the interview',
+      annotated.topUpSaved && annotated.topUp.length>0 && await ui('topup').count()===1 &&
       annotated.memory.done && !await ui('question').count() && !await ui('mic').count() &&
       (await ui('topup-notes').textContent()).includes(additional) &&
       (await ui('transcript').textContent()).includes(established.answer));
-    assert.deepEqual(annotated.memory.topUp,[{field:'need',question:established.extraQuestion,answer:additional}]);
+    assert.deepEqual(annotated.memory.topUp,[{field:'need',question:established.extraQuestion,answer:additional,reviewed:true}]);
     for (const key of ['turns','dna','coverage','usage']) assert.deepEqual(annotated.memory[key],final.memory[key]);
     assert.deepEqual(annotated.receipts,final.receipts);
     const repeat=await page.request.post(api,{headers,data:{...submittedNote,revision:annotated.revision},maxRedirects:0});
     check('A saved note cannot be submitted twice or cause a new inference',
-      repeat.status()===409 && (await repeat.json()).error==='review_unavailable' &&
+      repeat.status()===400 && (await repeat.json()).error==='invalid_topup' &&
       (await snapshot()).revision===annotated.revision && markers()===beforeNotes);
     const [annotatedFile]=await Promise.all([page.waitForEvent('download'),click('download-transcript')]);
     const annotatedText=readFileSync(await annotatedFile.path(),'utf8');
@@ -1794,11 +1853,12 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       if (new URL(response.url()).pathname.startsWith('/api/') && !response.ok()) ++rich.errors;
     });
     await page.goto(richURL, {waitUntil:'domcontentloaded'});
+    await freshIntake();
     await click('start');
     await ui('semantic-consent').check();
     const consentTime = Date.now();
     await click('save-consent');
-    rich.question = await ui('question').innerText();
+    rich.question = await currentPrompt();
     rich.answer = 'Harbour Oats is our breakfast stall in Bristol. We make oat bowls for ferry commuters who miss breakfast before early sailings. A separate fruit pot keeps the oats warm. Each bowl costs four pounds. Customers order at the pier kiosk. Our voice is warm and uncomplicated, like breakfast at home. ' +
       'I worked in a port cafe. I started after seeing drivers leave hungry. The alternative is a vending machine. We serve only this quay. Fresh food matters more than speed. Customers should feel cared for. Our long-term goal is a stall at every local pier. We are keeping the name Harbour Oats.';
     await click('mode-write');
@@ -1858,6 +1918,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     await page.exposeFunction('observeAva',()=>{});
     page.on('pageerror',()=>unexpected++);
     await page.goto(detourURL,{waitUntil:'domcontentloaded'});
+    await freshIntake();
     await click('start');
     const scratch=ui('starting-from-scratch');
     await scratch.waitFor();
@@ -1879,9 +1940,9 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       !scratchStart.memory.turns.length && !scratchStart.receipts.length &&
       scratchStart.memory.coverage.every(c=>!c.evidence.length) && markers().length===beforeNav);
     step='rephrase, change topic and recover after an unrelated answer';
-    const original=await ui('question').innerText();
+    const original=await currentPrompt();
     const submit=async answer=>{
-      await click('mode-write');
+      if(!await ui('answer').isVisible()) await click('mode-write');
       await ui('answer').fill(answer);
       const [response]=await Promise.all([
         page.waitForResponse(r=>r.url()===origin+sessionPath && r.request().method()==='POST' &&
@@ -1890,7 +1951,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
       const {state}=await response.json();
       assert.equal(state.memory.startingFromScratch,true);
       await persisted(answer);
-      assert.equal(await ui('question').innerText(),state.memory.question);
+      assert.equal(await currentPrompt(),state.memory.question);
       return state;
     };
     const simpler=await submit('Can you rephrase the question?');
@@ -1926,7 +1987,7 @@ async function checkAdmin(browser, rich, established, assets, reference) {
     assert.deepEqual(scratchResume.receipts,recoveredAnswer.receipts);
     check('The selected naming path survives four answers and reload without new calls or lost evidence',
       scratchResume.memory.startingFromScratch===true && scratchResume.revision===recoveredAnswer.revision &&
-      scratchResume.expiresAt===scratchStart.expiresAt && await ui('question').innerText()===recoveredAnswer.memory.question &&
+      scratchResume.expiresAt===scratchStart.expiresAt && await currentPrompt()===recoveredAnswer.memory.question &&
       !unexpected && await noCapture() && markers().slice(beforeNav)==='detour\nreturned\n');
     step='finish a fictional bakery and launch naming from the original interview';
     await submit('We run a bakery by the ferry pier. We sell fresh bread each morning.');

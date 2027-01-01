@@ -115,7 +115,24 @@ async function exercise(browser,width){
     assert.ok(Math.abs((await header.boundingBox()).y)<2,"Header moved at "+width+"px");
     await tab.evaluate(()=>scrollTo(0,0));
   };
-  let signedIn=false,images=[],unlocks=0,holdSave;
+  async function checkOptionTabs(options){
+    const count=await options.count();
+    assert.ok(count>=2);
+    assert.ok(await options.evaluateAll((tabs)=>tabs.every(tab=>{
+      const panel=document.getElementById(tab.getAttribute("aria-controls"));
+      const box=tab.getBoundingClientRect(),n=tab.querySelector("small");
+      return tab.getAttribute("role")==="tab"&&panel?.getAttribute("role")==="tabpanel"&&
+        box.width>=44&&box.height>=44&&box.x>=-1&&box.right<=window.innerWidth+1&&
+        (!n||n.getBoundingClientRect().height<=Math.ceil(parseFloat(getComputedStyle(n).lineHeight))+1);
+    })),"Tabs must fit, preserve the two-digit numbers and control a preview");
+    const first=options.first(),last=options.last();
+    await first.press("End");
+    assert.equal(await last.getAttribute("aria-selected"),"true");
+    await last.press("Home");
+    assert.equal(await first.getAttribute("aria-selected"),"true");
+  }
+  let signedIn=false,images=[],saves=0,loads=0,holdSave;
+  const studies=new Map(),studyApi=origin+"/api/identity/logo/studies";
   page.on("pageerror",e=>errors.push(e.message));
   const capture=async stage=>{
     await page.evaluate(()=>document.fonts.ready.then(()=>true));
@@ -129,14 +146,35 @@ async function exercise(browser,width){
   try{
     await page.route("**/*",async route=>{
       const req=route.request(),url=new URL(req.url());
+      if(url.origin===origin&&url.pathname==="/api/identity/submission"&&req.method()==="GET"&&!url.search)
+        return route.fulfill({json:{revision:0}});
+      if(url.origin===origin&&url.pathname==="/api/studio"&&req.method()==="GET"&&!url.search)
+        return route.fulfill({status:404,json:{error:"not_available"}});
       if(req.url()===api&&req.method()==="GET"){
         if(!signedIn)return route.fulfill({status:401,json:{error:"sign_in_required",message:"Open your interview to continue."}});
         return route.fulfill({json:{project,ready:true,message:"",archiveScope}});
       }
       if(signedIn&&req.url()===api+"?archive=unlock"&&req.method()==="GET"){
-        unlocks++;
-        if(holdSave)await holdSave;
         return route.fulfill({json:{archiveScope,key}});
+      }
+      if(signedIn&&url.origin+url.pathname===studyApi){
+        assert.equal(req.headers()["x-imprint-archive"],archiveScope);
+        if(req.method()==="POST"){
+          saves++;
+          if(holdSave)await holdSave;
+          const {record,expected}=req.postDataJSON();
+          const {id,revision,brief:{name}}=record;
+          assert.equal(expected,studies.get(id)?.record.revision??0);
+          const saved={id,revision,name,updated:new Date().toISOString()};
+          studies.set(id,{record,saved});
+          return route.fulfill({json:{archiveScope,saved}});
+        }
+        const id=url.searchParams.get("id");
+        if(id){
+          loads++;
+          return route.fulfill({json:{archiveScope,...studies.get(id)}});
+        }
+        return route.fulfill({json:{archiveScope,list:[...studies.values()].reverse().map(s=>s.saved)}});
       }
       if(signedIn&&req.url()===api&&req.method()==="POST"){
         const request=req.postDataJSON();
@@ -203,6 +241,14 @@ async function exercise(browser,width){
     assert.equal(await find("start").count(),0);
     assert.equal(await appearances("transition-logo"),0);
     await capture("intro");
+    const tabs=page.getByRole("group",{name:"How the IMPRINT example takes shape"});
+    for(const name of ["Sketch","Construction","Mark"]){
+      const button=tabs.getByRole("button",{name,exact:true});
+      const box=await button.boundingBox();
+      assert.ok(box&&box.width>=44&&box.height>=44,name+" target smaller than 44px at "+width+"px");
+    }
+    await tabs.getByRole("button",{name:"Mark",exact:true}).click();
+    assert.equal(await tabs.getByRole("button",{name:"Mark",exact:true}).getAttribute("aria-pressed"),"true");
     const naming=await browser.newPage({viewport:{width,height:width===828?737:width===320?640:width===390?844:900},serviceWorkers:"block"});
     try{
       await naming.route("**/*",route=>{
@@ -293,7 +339,17 @@ async function exercise(browser,width){
     await capture("winner");
     await checkHeader(page,page.getByTestId("naming-nav"));
     const name=page.locator('input[name="name"]'),use=page.locator('input[name="use"]');
-    await advance(page.getByTestId("naming-open-logo"),"transition-logo",use);
+    await advance(page.getByTestId("naming-open-logo"),"transition-logo",page.getByTestId("explore-logo-types"));
+    await capture("brief-start");
+    assert.equal(await find("consent").count(),0);
+    await page.getByTestId("explore-logo-types").click();
+    await page.getByTestId("logo-styles").waitFor();
+    assert.equal(await page.getByRole("group",{name:"Logo types",exact:true}).getByRole("button").count(),9);
+    assert.equal(calls.length,0);
+    await capture("logo-styles");
+    await page.getByRole("button",{name:/Review my choices/}).click();
+    await page.getByRole("dialog",{name:"Before we draw"}).waitFor();
+    await use.waitFor();
     await page.emulateMedia({reducedMotion:"no-preference"});
     await name.waitFor({state:"attached"});
     assert.equal(await name.inputValue(),project.brief.name);
@@ -302,7 +358,7 @@ async function exercise(browser,width){
     assert.equal(await find("consent").isChecked(),false);
     assert.equal(await find("start").isEnabled(),false);
     await capture("brief");
-    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    await checkHeader(page,page.getByTestId("identity-header"));
     const symbol=page.getByTestId("client-mark-symbol");
     assert.match(await symbol.innerText(),/Logo \+ icon/);
     await symbol.click();
@@ -333,7 +389,7 @@ async function exercise(browser,width){
       await page.emulateMedia({reducedMotion:"no-preference"});
     }finally{finishResearch();}
     if(rejected){
-      await find("sketch").nth(1).waitFor();
+      await find("sketch").nth(1).waitFor({state:"attached"});
       await page.getByTestId("rough-rework").waitFor();
       assert.equal(await page.getByTestId("rough-rework-image").getAttribute("src"),images[0].rough);
       assert.equal(await find("choose").count(),3);
@@ -347,7 +403,7 @@ async function exercise(browser,width){
       console.log("Rejected pencil pair retained without authorising ink. Remaining two directions reviewed.");
       return;
     }
-    await find("sketch").nth(2).waitFor();
+    await find("sketch").nth(2).waitFor({state:"attached"});
     assert.equal(await page.getByTestId("logo-research").count(),0);
     await find("saved").first().waitFor();
     assert.deepEqual(calls.map(c=>c.action),["research","draw","develop","draw","develop","draw","develop"]);
@@ -365,9 +421,10 @@ async function exercise(browser,width){
       for(const field of ["enableForTest","project","sessionId","archiveScope","key","styleEvidence"])assert.ok(!(field in c),field);
     }
     for(const id of ["direction","sketch","choose"])assert.equal(await find(id).count(),3);
+    await checkOptionTabs(find("choose"));
     const sheets=[];
     for(const [i,d] of study.directions.entries()){
-      assert.ok((await find("direction").nth(i).innerText()).includes(d.title));
+      assert.ok((await find("choose").nth(i).getAttribute("aria-label")).includes(d.title));
       const sheet=await find("sketch").nth(i).evaluate(async image=>{
         await image.decode();
         return {src:image.src,width:image.naturalWidth,height:image.naturalHeight};
@@ -394,16 +451,21 @@ async function exercise(browser,width){
     await page.getByRole("button",{name:"Hide stories",exact:true}).click();
     assert.equal(await find("story").count(),0);
     await page.getByRole("button",{name:"64 px reverse",exact:true}).click();
-    const proofs=page.getByRole("img",{name:/reduced to 64 pixels/});
-    await proofs.nth(2).waitFor();
+    const proofs=page.locator('canvas[aria-label*="reduced to 64 pixels"]');
+    await proofs.nth(2).waitFor({state:"attached"});
+    for(let i=0;i<3;i++){
+      await find("choose").nth(i).click();
+      await proofs.nth(i).waitFor();
+      assert.equal(await find("choose").nth(i).getAttribute("aria-selected"),"true");
+    }
     assert.equal(await proofs.count(),3);
     assert.ok(await proofs.evaluateAll(canvases=>canvases.every(c=>{
       const rgba=c.getContext("2d").getImageData(0,0,64,64).data;
       return c.width===64 && c.height===64 && rgba.some((v,i)=>i%4===0&&v<145);
     })));
-    await page.getByRole("button",{name:"As drawn",exact:true}).click();
+    await page.getByRole("group",{name:"Preview size and contrast"}).getByRole("button",{name:"Logo",exact:true}).click();
     await page.getByRole("button",{name:"Show stories",exact:true}).click();
-    assert.ok((await find("direction").nth(1).innerText()).toLowerCase().includes(reuse?"combination":width===828?"wordmark":"monogram"));
+    assert.ok((await find("choose").nth(1).getAttribute("aria-label")).toLowerCase().includes(reuse?"combination":width===828?"wordmark":"monogram"));
     assert.equal(await find("mark").count(),0);
     assert.equal(await page.getByTestId("client-mark").count(),0);
     const transition=page.getByTestId("logo-to-type");
@@ -412,13 +474,13 @@ async function exercise(browser,width){
     const selected=page.getByTestId("type-selected");
     const continueType=page.getByTestId("continue-typography");
     await setMotion();
-    // Every encrypted save needs its own unlock before the IndexedDB write.
+    // Each save must receive its server receipt before advancing.
     // A click alone must not send the client to the next stage.
-    const beforePreview=unlocks;
+    const beforePreview=saves;
     await find("choose").nth(1).click();
-    assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
+    assert.equal(await find("choose").nth(1).getAttribute("aria-selected"),"true");
     assert.equal(await transition.count(),0);
-    assert.equal(unlocks,beforePreview);
+    assert.equal(saves,beforePreview);
     assert.equal(await page.getByTestId("critique-rework").count(),0);
     await capture("wordmarks");
     const [sheetFile]=await Promise.all([
@@ -430,13 +492,19 @@ async function exercise(browser,width){
     holdSave=new Promise(resolve=>{releaseSave=resolve});
     try{
       await Promise.all([
-        page.waitForRequest(r=>r.method()==="GET"&&r.url()===api+"?archive=unlock"),
+        page.waitForRequest(r=>r.method()==="POST"&&r.url()===studyApi),
         page.getByTestId("use-wordmark").click(),
       ]);
       assert.equal(await transition.count(),0);
       assert.equal(await typography.count(),0);
       assert.equal(await find("sketch").count(),3);
     }finally{releaseSave();holdSave=undefined;}
+    const receipt=page.getByTestId("logo-confirmed");
+    await receipt.waitFor();
+    assert.match(await receipt.innerText(),/Drawn taut/);
+    assert.equal(await receipt.locator("img").getAttribute("src"),images[1].master);
+    assert.equal(await transition.count(),0);
+    await receipt.getByTestId("logo-confirmed-next").click();
     if(companion!=="none"){
       const studio=page.getByTestId("client-mark");
       await studio.waitFor();
@@ -493,13 +561,15 @@ async function exercise(browser,width){
     await typography.waitFor();
     assert.equal(await appearances("logo-to-type"),Number(!reduced));
     assert.equal(await transition.isVisible(),false);
-    for(const role of ["Primary","Supporting","Additional roles"])
+    for(const role of ["Headlines","Body text"])
       await typography.getByText(role,{exact:true}).first().waitFor();
+    await typography.locator("summary").filter({hasText:"What informed this pairing?"}).click();
+    await typography.getByText("Additional roles",{exact:true}).waitFor();
     await pairs.nth(1).waitFor();
     assert.equal(await pairs.count(),3);
     await page.waitForFunction(()=>document.querySelectorAll('[data-testid="type-choice"]:enabled').length===3);
     assert.equal(await typography.getByText("Drawn taut · v1",{exact:true}).count(),1);
-    assert.ok(await typography.locator("img").getAttribute("src")===sheets[1],"Typography lost the selected sheet.");
+    assert.ok(await typography.locator("img").getAttribute("src")===images[1].master,"Typography lost the selected master.");
     const catalogue=["Atkinson Hyperlegible","Bricolage Grotesque","DM Sans","Figtree","Fraunces",
       "IBM Plex Sans","IBM Plex Serif","Instrument Sans","Inter","Karla","Libre Franklin","Literata",
       "Lora","Manrope","Merriweather","Newsreader","Noto Sans","Noto Serif","Nunito Sans","Outfit",
@@ -514,22 +584,24 @@ async function exercise(browser,width){
     for(const family of ["Nunito Sans","Figtree","Instrument Sans","Playfair Display","Libre Franklin","Source Sans 3"])
       assert.ok(loaded.includes(family),"Missing font "+family);
     assert.equal(await selected.isVisible(),false);
+    await checkOptionTabs(pairs);
     await pairs.nth(1).click();
     assert.equal(await selected.isVisible(),false);
-    await page.getByTestId("apply-type").click();
-    await selected.waitFor();
-    const confirmation=(await selected.innerText()).trim();
-    assert.ok(confirmation.length>0);
-    assert.ok((await typography.innerText()).includes("Each Folio Press edition starts at the bindery."));
-    assert.doesNotMatch(await typography.innerText(),/clipped excer/);
-    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
-    assert.equal(await pairs.nth(1).getAttribute("aria-pressed"),"true");
+    assert.equal(await pairs.nth(1).getAttribute("aria-selected"),"true");
     const roles=await typography.locator("dl dd").evaluateAll(elements=>elements.map(el=>{
       const css=getComputedStyle(el);
       return {family:css.fontFamily.replace(/['"]/g,""),weight:css.fontWeight};
     }));
     assert.equal(roles.length,3);
     assert.deepEqual(roles.map(r=>r.weight),["700","400","400"]);
+    await page.getByTestId("apply-type").click();
+    await selected.waitFor();
+    const confirmation=(await selected.innerText()).trim();
+    assert.ok(confirmation.length>0);
+    assert.ok((await typography.innerText()).includes("Each Folio Press edition starts at the bindery."));
+    assert.doesNotMatch(await typography.innerText(),/clipped excer/);
+    await checkHeader(page,page.getByTestId("identity-header"));
+    assert.equal(await selected.getAttribute("data-choice-index"),"1");
     assert.ok(roles.every(r=>r.family===roles[0].family && confirmation.includes(r.family)));
     await capture("typography");
     const palette=page.getByTestId("client-palette");
@@ -603,7 +675,7 @@ async function exercise(browser,width){
         assert.equal(await save.isEnabled(),false);
         assert.equal(await production.getByTestId("continue-review").count(),0);
         if(!changed){
-          await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+          await checkHeader(page,page.getByTestId("identity-header"));
           await capture("production");
           const inks=production.getByTestId("production-colour");
           for(const which of ["Black","White"]){
@@ -642,22 +714,25 @@ async function exercise(browser,width){
     await advance(page.getByTestId("continue-colour"),"transition-colour",palette);
     assert.equal(await swatches.count(),3);
     assert.equal(await paletteSaved.count(),0);
+    await checkOptionTabs(swatches);
     await swatches.nth(1).click();
     assert.equal(await paletteSaved.isVisible(),false);
     await page.getByTestId("apply-palette").click();
     await paletteSaved.waitFor();
-    assert.equal(await swatches.nth(1).getAttribute("aria-pressed"),"true");
+    assert.equal(await swatches.nth(1).getAttribute("aria-selected"),"true");
     const colourChoice=(await paletteSaved.innerText()).trim();
     const colours=await palette.locator("code").allTextContents();
     assert.ok(colours.length>=2&&colours.every(c=>/^#[a-f0-9]{6}$/i.test(c)));
-    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    await checkHeader(page,page.getByTestId("identity-header"));
     await capture("palette");
     await enterColour();
     assert.equal(await colourSaved.count(),0);
+    await checkOptionTabs(page.getByTestId("logo-colour-choice"));
     await page.getByTestId("logo-colour-choice").nth(1).click();
     const selectedInk=await proofColour.getAttribute("data-ink");
     assert.equal(selectedInk,colours[0]);
     assert.equal(await proofColour.getAttribute("data-paper"),colours[1]);
+    await treatment.getByText("Colour details and downloads",{exact:true}).click();
     const [logoPng]=await Promise.all([page.waitForEvent("download"),page.getByTestId("download-logo-colour").click()]);
     assert.ok(logoPng.suggestedFilename().endsWith(".png"));
     assert.equal(await page.getByTestId("download-mark-colour").count(),Number(companion!=="none"));
@@ -668,13 +743,13 @@ async function exercise(browser,width){
     assert.equal(proofPixel,selectedInk.toLowerCase());
     await page.getByTestId("apply-logo-colour").click();
     await colourSaved.waitFor();
-    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    await checkHeader(page,page.getByTestId("identity-header"));
     await capture("logo-colour");
     await enterProduction();
     await advance(page.getByTestId("continue-review"),"transition-review",review);
     assert.equal(await confirmed.count(),0);
     await checkReview(false);
-    await checkHeader(page,page.locator(".imprint-brand-lockup").locator(".."));
+    await checkHeader(page,page.getByTestId("identity-header"));
     assert.equal(await page.getByTestId("review-logo-colour").getAttribute("data-ink"),selectedInk);
     await capture("identity");
     await page.getByTestId("confirm-study").click();
@@ -690,8 +765,8 @@ async function exercise(browser,width){
     await selected.waitFor();
     assert.equal((await selected.innerText()).trim(),confirmation);
     await page.getByTestId("type-back").click();
-    await find("sketch").nth(2).waitFor();
-    assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
+    await find("sketch").nth(2).waitFor({state:"attached"});
+    assert.equal(await find("choose").nth(1).getAttribute("aria-selected"),"true");
     assert.equal(await typography.isVisible(),false);
     assert.equal(calls.length,7);
     await find("saved").first().waitFor();
@@ -778,15 +853,15 @@ async function exercise(browser,width){
     assert.deepEqual(saved.palette.roles.map(r=>r.hex),colours);
     assert.ok(!zip.includes("fixture-ticket")&&!zip.includes(key)&&!zip.includes(archiveScope));
     assert.doesNotMatch(zip.toString("latin1"),/imprint_admin|requestId|sessionId/);
-    const before=unlocks;
-    assert.ok(before>0);
+    const before=loads;
+    assert.ok(saves>0);
     await page.goto(origin+"/logo");
     await find("open-case").first().click();
     assert.equal(await appearances("transition-logo"),0);
-    await find("sketch").nth(2).waitFor();
-    assert.ok(unlocks>before);
+    await find("sketch").nth(2).waitFor({state:"attached"});
+    assert.ok(loads>before);
     for(let i=0;i<3;i++)assert.ok(await find("sketch").nth(i).getAttribute("src")===sheets[i],"Recovered a different sheet.");
-    assert.equal(await find("choose").nth(1).getAttribute("aria-pressed"),"true");
+    assert.equal(await find("choose").nth(1).getAttribute("aria-selected"),"true");
     assert.equal(await find("sketch").count(),3);
     assert.equal(await typography.isVisible(),false);
     if(companion==="symbol"){
@@ -796,16 +871,16 @@ async function exercise(browser,width){
       assert.equal(symbolCalls.length,reuse?0:1);
       if(reuse)assert.equal(await page.getByTestId("component-original").getAttribute("src"),icon);
       await page.getByTestId("identity-nav-logos").click();
-      await find("sketch").nth(2).waitFor();
+      await find("sketch").nth(2).waitFor({state:"attached"});
     }
     await continueType.click();
     await typography.waitFor();
     await selected.waitFor();
     assert.equal((await selected.innerText()).trim(),confirmation);
-    assert.equal(await pairs.nth(1).getAttribute("aria-pressed"),"true");
+    assert.equal(await selected.getAttribute("data-choice-index"),"1");
     await advance(page.getByTestId("continue-colour"),"transition-colour",palette,true);
     await paletteSaved.waitFor();
-    assert.equal(await swatches.nth(1).getAttribute("aria-pressed"),"true");
+    assert.equal(await swatches.nth(1).getAttribute("aria-selected"),"true");
     assert.equal((await paletteSaved.innerText()).trim(),colourChoice);
     assert.deepEqual(await palette.locator("code").allTextContents(),colours);
     await enterColour(true);
@@ -828,7 +903,7 @@ async function exercise(browser,width){
         await paletteSaved.waitFor();
         await page.waitForFunction(i=>{
           const option=document.querySelectorAll('[data-testid="palette-choice"]')[i];
-          return option?.getAttribute("aria-pressed")==="true"&&!option.disabled;
+          return option?.getAttribute("aria-selected")==="true"&&!option.disabled;
         },index);
       }
       assert.deepEqual(await palette.locator("code").allTextContents(),colours);
@@ -851,9 +926,33 @@ async function exercise(browser,width){
   }finally{await page.close();}
 }
 
+async function signedOutAdmin(browser){
+  const page=await browser.newPage({serviceWorkers:"block"});
+  const requests=[];
+  try{
+    await page.route("**/*",route=>{
+      const url=new URL(route.request().url());
+      if(url.origin!==origin)return route.abort();
+      if(url.pathname.startsWith("/api/admin/")){
+        requests.push(url.pathname);
+        return route.fulfill({status:401,json:{error:"Sign in required."}});
+      }
+      return route.request().method()==="GET"?route.continue():route.abort();
+    });
+    await page.goto(origin+"/admin");
+    // Exercise the hydrated form without submitting any credentials.
+    await page.getByLabel("Studio key").fill("synthetic");
+    await page.locator("form button:enabled").waitFor();
+    assert.deepEqual(requests,[],"Signed-out visitors should not request private workspace data");
+  }finally{await page.close();}
+}
+
 async function run(){
   const browser=await chromium.launch({headless:true});
-  try{for(const width of [390,828,1360,320,375])await exercise(browser,width);}
+  try{
+    await signedOutAdmin(browser);
+    for(const width of [390,828,1360,320,375])await exercise(browser,width);
+  }
   finally{await browser.close();}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

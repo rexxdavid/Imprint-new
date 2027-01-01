@@ -10,6 +10,9 @@ import {ConsolidatedReview,type ReviewSection} from "./ConsolidatedReview";
 import {AdminContinuation} from "./AdminContinuation";
 import { ImprintMark } from "./ImprintMark";
 import { publicClientLink } from "../src/lib/public-client-links";
+import {AdminAISettings} from "./AdminAISettings";
+import {AdminCosts} from "./AdminCosts";
+import {AdminStudioPayment} from "./AdminStudioPayment";
 
 type SessionRow = { ava?:AvaSummary; id:string; name:string; email:string; startedAt:string; updatedAt?:string; completedAt:string|null; phase:string; progress:number; total?:number; linkLabel:string; extractionSource?:string; llmError?:string };
 type Asset = {label:string; exists:boolean; approved:boolean; disposition:string|null; detail:string};
@@ -23,7 +26,7 @@ type Detail = {
 };
 type ClientLink = {code:string;label:string;path?:string;created_at?:string};
 type Diagnostic = {extractionSource:string;llmError:string;name:string};
-type Page = "interviews"|"links"|"system";
+type Page = "interviews"|"links"|"system"|"settings"|"costs";
 type Tab = "overview"|"answers"|"review"|"files"|"followup";
 type IconName = "grid"|"link"|"activity"|"logout"|"arrow"|"search"|"refresh"|"plus"|"check"|"clock"|"file"|"copy"|"download"|"back"|"shield";
 const paths:Record<IconName,ReactNode> = {
@@ -106,8 +109,8 @@ function Metric({label, value, icon, selected, onClick}:{
 }
 function Empty({title,body,icon="file"}:{title:string;body:string;icon?:IconName}){return <div className="studio-empty"><div className="studio-empty-icon"><Icon name={icon}/></div><h3>{title}</h3><p>{body}</p></div>}
 
-export function AdminApp({logoBriefEnabled=false}:{logoBriefEnabled?:boolean}){
-  const [authed,setAuthed]=useState(false),[checking,setChecking]=useState(true),[busy,setBusy]=useState(false);
+export function AdminApp({logoBriefEnabled=false,sessionVerified=false}:{logoBriefEnabled?:boolean;sessionVerified?:boolean}){
+  const [authed,setAuthed]=useState(false),[checking,setChecking]=useState(sessionVerified),[busy,setBusy]=useState(false);
   const [key,setKey]=useState(""),[error,setError]=useState(""),[notice,setNotice]=useState("");
   const [sessions,setSessions]=useState<SessionRow[]>([]),[links,setLinks]=useState<ClientLink[]>([]);
   const [diagnostic,setDiagnostic]=useState<Diagnostic|null>(null),[config,setConfig]=useState<{llm:boolean;adminConfigured:boolean;clientAva?:boolean}|null>(null);
@@ -133,10 +136,11 @@ export function AdminApp({logoBriefEnabled=false}:{logoBriefEnabled?:boolean}){
   }
   function applyData(data:Awaited<ReturnType<typeof loadData>>){setSessions(data.sessions);setLinks(data.links);setDiagnostic(data.diagnostic);setConfig(data.config)}
   useEffect(()=>{
+    if(!sessionVerified)return;
     let active=true;
     loadData().then(data=>{if(active){applyData(data);setAuthed(true)}}).catch(err=>{if(active&&!(err instanceof AdminError&&err.status===401))setError("Unable to open the studio. "+(err instanceof Error?err.message:"Try again."))}).finally(()=>{if(active)setChecking(false)});
     return()=>{active=false};
-  },[]);
+  },[sessionVerified]);
   async function run(action:()=>Promise<void>){if(busy)return;const ticket=++operation.current;setBusy(true);setError("");setNotice("");try{await action()}catch(err){if(operation.current===ticket)handleError(err)}finally{setBusy(false)}}
   async function login(event:FormEvent){event.preventDefault();if(busy||!key.trim())return;setBusy(true);setError("");try{await adminFetch("/api/admin/login","POST",{key});setKey("");const data=await loadData();applyData(data);setAuthed(true)}catch(err){handleError(err,false)}finally{setBusy(false)}}
   function navigate(next:Page){if(busy)return;operation.current++;setPage(next);setAnswerId(null);setDetail(null);setTab("overview");setError("");setNotice("")}
@@ -154,7 +158,7 @@ export function AdminApp({logoBriefEnabled=false}:{logoBriefEnabled?:boolean}){
   const filtered=sessions.filter(s=>(filter==="all"||stateOf(s)===filter)&&[clientName(s),s.name,s.email,s.linkLabel].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
   const banner=error?<div className="studio-banner error" role="alert">{error}</div>:notice?<div className="studio-banner" role="status">{notice}</div>:null;
   if(!authed)return <main className="studio-login"><div className="studio-login-art"><div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div><div className="studio-art-title">Studio<br/>workspace<span>.</span></div><p className="studio-art-caption">Private access / Brand discovery</p></div><div className="studio-login-form-area"><form className="studio-login-form studio-enter" onSubmit={login}><span className="studio-kicker">IMPRINT / Studio access</span><h1>{checking?"Opening studio…":"Sign in"}</h1><p>Access your client interviews and discovery records.</p>{!checking&&<><label>Studio key<input type="password" value={key} onChange={e=>setKey(e.target.value)} autoComplete="current-password" placeholder="Enter your private key" required/></label><button className="primary studio-action" disabled={busy||!key.trim()}>{busy?"Signing in…":"Enter studio"}<Icon name="arrow"/></button></>}{banner}<a className="studio-return" href="/">Return to client discovery</a></form></div></main>;
-  const navItems: {id:Page;label:string;icon:IconName}[]=[{id:"interviews",label:"Interviews",icon:"grid"},{id:"links",label:"Client links",icon:"link"},{id:"system",label:"System",icon:"activity"}];
+  const navItems: {id:Page;label:string;icon:IconName}[]=[{id:"interviews",label:"Interviews",icon:"grid"},{id:"links",label:"Client links",icon:"link"},{id:"costs",label:"Usage & costs",icon:"activity"},{id:"settings",label:"Settings",icon:"shield"},{id:"system",label:"System",icon:"activity"}];
   return <div className="studio-app">
     <aside className="studio-rail">
       <div className="studio-brand"><div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div><small>Studio workspace</small></div>
@@ -233,6 +237,8 @@ export function AdminApp({logoBriefEnabled=false}:{logoBriefEnabled?:boolean}){
       </section>}
       {page==="links"&&<section className="studio-enter" key="links"><div className="studio-heading"><div><span className="studio-kicker">Discovery / Invitations</span><h1>Client links</h1><p>Create a named invitation for one interview. The client can resume from the original browser; sharing the invitation does not grant access to saved answers.</p></div></div><div className="studio-card" style={{marginBottom:16}}><div className="studio-card-head"><h2>Create a link</h2></div><div className="studio-card-body"><form onSubmit={makeLink} className="studio-link-form"><input value={label} onChange={e=>setLabel(e.target.value)} placeholder="Client or project label" aria-label="Client or project label" maxLength={120}/><button className="studio-action primary" disabled={busy}><Icon name="plus"/>Create link</button></form>{copiedUrl&&<div className="studio-answer-extra"><span className="studio-link-url">{copiedUrl}</span><button className="studio-action" type="button" onClick={()=>void copy(copiedUrl,"Link copied.")}><Icon name="copy"/>Copy link</button></div>}</div></div><div className="studio-card"><div className="studio-card-head"><div><h2>Created links</h2><p>{links.length} loaded invitations</p></div></div>{links.length===0?<Empty icon="link" title="No client links yet" body="Create a named invitation above."/>:<div className="studio-card-body studio-list">{links.map(link=><div className="studio-list-row" key={link.code}><div><strong>{link.label||"Untitled link"}</strong><span className="studio-link-url">{linkUrl(link)}</span></div><button className="studio-action" disabled={busy} onClick={()=>void copy(linkUrl(link),"Link copied.")}><Icon name="copy"/>Copy</button></div>)}</div>}</div></section>}
       {page==="system"&&<section className="studio-enter" key="system"><div className="studio-heading"><div><span className="studio-kicker">Workspace / Configuration</span><h1>System status</h1><p>Configuration and the latest recorded extraction. This is not a continuous health monitor.</p></div></div><div className="studio-grid"><div className="studio-card"><div className="studio-card-head"><h2>Configuration</h2></div><div className="studio-card-body studio-list"><div className="studio-list-row"><strong>Admin access</strong><span className="studio-state done">Signed in</span></div><div className="studio-list-row"><strong>AI provider</strong><span className={"studio-state "+(config?.llm?"done":"new")}>{config?.llm?"Configured":"Not configured"}</span></div><div className="studio-list-row"><strong>Environment</strong><small>{config?.clientAva?"Live workspace":"Staging workspace"}</small></div></div></div><div className="studio-card"><div className="studio-card-head"><h2>Latest extraction</h2></div><div className="studio-card-body studio-list"><div className="studio-list-row"><strong>Source</strong><small>{diagnostic?.extractionSource||"None recorded"}</small></div><div className="studio-list-row"><strong>Interview</strong><small>{diagnostic?.name||"—"}</small></div><div className="studio-list-row"><strong>Model error</strong><small>{diagnostic?.llmError||"None recorded"}</small></div></div></div></div></section>}
+      {page==="settings"&&<section className="studio-enter admin-settings"><div className="studio-heading"><h1>Settings</h1></div><AdminAISettings/><AdminStudioPayment/></section>}
+      {page==="costs"&&<AdminCosts/>}
     </div></main>
   </div>
 }

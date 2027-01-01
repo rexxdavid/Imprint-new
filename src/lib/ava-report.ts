@@ -1,3 +1,4 @@
+import { launchExcerpt, reviewLaunch, reviewedDna } from "./ava-current";
 import { briefGroups, refinedBrief } from "./ava-refinement";
 import { invitedFields, namingDetailsOpen } from "./ava-examples";
 import type { AvaCoverage, AvaMemory, AvaTurn } from "./ava-supervisor";
@@ -61,7 +62,7 @@ export function discoveryReach(m: Pick<AvaMemory,"coverage"|"turns"|"voiceChecks
 
 type ScoreRow = Pick<AvaCoverage,"field"|"status"> & { verified?: boolean; evidence?: AvaCoverage["evidence"] };
 type ScoreInput = {
-  turns: (Pick<AvaTurn,"mode"> & Partial<Pick<AvaTurn,"id"|"answer">>)[];
+  turns: (Pick<AvaTurn,"mode"> & Partial<Pick<AvaTurn,"id"|"answer"|"extractions">>)[];
   coverage: ScoreRow[];
 };
 
@@ -70,7 +71,8 @@ type ScoreInput = {
 export function briefReadiness(memory: ScoreInput) {
   const groups = briefGroups;
   const backed = (row: ScoreRow) => row.verified ?? !!row.evidence?.some(e=>
-    typeof e.quote === "string" && e.quote.trim() && memory.turns.some(t=>t.id===e.turn && t.answer?.includes(e.quote)));
+    typeof e.quote === "string" && e.quote.trim() && memory.turns.some(t=>t.id===e.turn && t.answer?.includes(e.quote) &&
+      (row.field!=="launch" || !!launchExcerpt(t.answer,e.quote,t))));
   const conflict = memory.coverage.some(row=>row.status==="contradiction");
   const gaps: string[] = [], plans: string[] = [];
   let confirmed=0;
@@ -131,7 +133,9 @@ export function activity(receipts: AvaReceipt[]) {
 // The TXT export uses the same evidence as the screen. Keep machine receipts
 // in the separate JSON export. No raw audio is stored or offered as playback.
 export function reportText(report: AvaReport) {
-  const { memory:m }=report, summary=avaSummary(m), dna=m.dna;
+  const { memory:m }=report, dna=reviewedDna(m);
+  const coverage=m.coverage.map(row=>reviewLaunch(row,m.turns));
+  const summary=avaSummary({...m,coverage});
   const lines = ["IMPRINT  /  AVA","Brand DNA  ·  "+(m.done?"Draft for consultant review":"Interview in progress"),
     summary.channel+"  ·  "+summary.turns+" answers  ·  "+summary.supported+" of "+summary.applicable+" relevant areas with evidence"];
   const reach=discoveryReach(m);
@@ -161,6 +165,8 @@ export function reportText(report: AvaReport) {
   const refined=refinedBrief(m);
   if(refined) {
     lines.push("", "REFINED BRAND DNA · WORKING DRAFT", "Original "+readiness.score+"/100 · Refined "+refined.score+"/100",
+      "Direct answers · "+refined.confidence.direct+" of "+refined.confidence.total,
+      ...(refined.confidence.review.length?["Check missing or brief answers · "+refined.confidence.review.join(" · ")]:[]),
       "Different measures. For drafting, each direct answer counts 1, each plan 0.75 and a useful clue or follow-up 0.5. One source per decision. Suggestions add nothing.",
       ...refined.rows.map(r=>r.title+" · "+r.value+"/1 · "+r.reason));
     for(const d of refined.directions) lines.push("",d.title,d.idea,"Try it · "+d.test,
@@ -170,9 +176,15 @@ export function reportText(report: AvaReport) {
     lines.push("Suggestions for strategist review. The original draft and transcript remain unchanged.");
   }
   lines.push("", "DISCOVERY EVIDENCE");
-  for (const row of m.coverage) {
-    lines.push(fieldName(row.field)+"  ·  "+(reach.intakeNaming && row.field==="naming"?"New name requested at intake":reach.conditional.has(row.field)?"Only if naming is requested":row.status==="missing" && reach.invited.has(row.field)?"Asked, no recorded detail":readingLabel(row.status)));
-    if (row.status !== "declined") for (const e of row.evidence) {
+  for (const row of coverage) {
+    const quick=m.done && ["price","channels","launch"].includes(row.field) && row.status==="missing";
+    const reviewed=(quick || row.field==="launch") && refined?.sections.some(s=>s.sources.some(x=>x.field===row.field && x.kind==="Note"));
+    const status=reviewed?"Founder note for review":quick?"Not answered":
+      reach.intakeNaming && row.field==="naming"?"New name requested at intake":
+      reach.conditional.has(row.field)?"Only if naming is requested":
+      row.status==="missing" && reach.invited.has(row.field)?"Asked, no recorded detail":readingLabel(row.status);
+    lines.push(fieldName(row.field)+"  ·  "+status);
+    if (!reviewed && row.status !== "declined") for (const e of row.evidence) {
       lines.push(supportedQuote(m,e.turn,e.quote)?"  #"+e.turn+"  “"+e.quote+"”":"  Source needs review");
     }
   }

@@ -58,7 +58,25 @@ function tagsOf(svg: string): string[] {
   return [...svg.matchAll(/<\/?\s*([A-Za-z][\w:-]*)/g)].map((match) => match[1].toLowerCase());
 }
 
-function pathNodeCount(svg: string): number {
+// A plain symbol and an unknown spelling keep the existing 400-command cap.
+// Count only letters from the approved name, not marks, spaces, country,
+// requested naming language, SVG metadata or operator notes. Bound work even
+// for long names. Ideographs have many contours, connected scripts often
+// need extra curved strokes and separate dots or conjuncts.
+const denseScript = /[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const shapedScript = /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Thai}\p{Script=Lao}\p{Script=Tibetan}\p{Script=Ethiopic}]/u;
+
+export function outlineNodeLimit(approvedName = ""): number {
+  let limit = 400;
+  for (const ch of approvedName.normalize("NFC")) {
+    if (!/\p{L}/u.test(ch)) continue;
+    limit += denseScript.test(ch) ? 80 : shapedScript.test(ch) ? 40 : 0;
+    if (limit >= 1024) return 1024;
+  }
+  return limit;
+}
+
+export function pathNodeCount(svg: string): number {
   let nodes = 0;
   for (const match of svg.matchAll(/\sd\s*=\s*["']([^"']+)["']/gi)) {
     nodes += (match[1].match(/[MmLlHhVvCcSsQqTtAaZz]/g) ?? []).length;
@@ -66,7 +84,7 @@ function pathNodeCount(svg: string): number {
   return nodes;
 }
 
-export function validateSvg(svg: string, mode: "draft" | "production" = "draft"): TechnicalValidation {
+export function validateSvg(svg: string, mode: "draft" | "production" = "draft", approvedName?: string): TechnicalValidation {
   const checks: TechnicalCheck[] = [];
   const tags = tagsOf(svg);
   const unsafe = UNSAFE.test(svg) || tags.includes("script");
@@ -94,7 +112,7 @@ export function validateSvg(svg: string, mode: "draft" | "production" = "draft")
   const degenerate = /[Mm]\s*[Mm]|[Ll]\s*[Ll]/.test(pathData);
   checks.push({
     id: "path_node_hygiene",
-    passed: nodes <= 400 && !degenerate,
+    passed: nodes <= outlineNodeLimit(approvedName) && !degenerate,
     detail: "nodes=" + nodes + (degenerate ? ";degenerate" : ""),
   });
   const viewBox = svg.match(/viewBox\s*=\s*["']\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*["']/i);

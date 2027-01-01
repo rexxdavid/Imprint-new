@@ -56,7 +56,7 @@ export function runSupervisorGate2(input: Gate2Input): SupervisorGate2Report {
 
   const unlabelled = input.sketches.filter((sketch) => sketch.status !== "sketch" || sketch.label !== "sketch");
   const ocrFail = input.ocr.filter((item) => item.blocked || !item.matches_name);
-  const svg = input.reconstructed_svg ? validateSvg(input.reconstructed_svg, "production") : { status: "pass" as const, checks: [] };
+  const svg = input.reconstructed_svg ? validateSvg(input.reconstructed_svg, "production", input.context.approved_name.value) : { status: "pass" as const, checks: [] };
   const liveText = input.reconstructed_svg ? /<\s*text[\s>]/i.test(input.reconstructed_svg) : false;
   const embedded = input.reconstructed_svg ? /<\s*image[\s>]/i.test(input.reconstructed_svg) : false;
   const ladderOk = !input.asset_status || PHASE3_STATUS_LADDER.includes(input.asset_status);

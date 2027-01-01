@@ -1,3 +1,4 @@
+import {mockProviderSettings} from "./provider-fixture";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
@@ -161,6 +162,7 @@ test("live starts ignore old session quotas while bursts, single-use invitations
       IMPRINT_ENABLE_FOLLOWUP:"0", IMPRINT_REALTIME_LOCAL:"0", IMPRINT_AVA_CLIENT:"1",
       IMPRINT_AVA_CLIENT_CAP_USD:"10", IMPRINT_AVA_CLIENT_KEY:"sk-or-v1-"+"0".repeat(64),
     };
+    await mockProviderSettings("openrouter");
     assert.equal(await createSession({...start,publicAva:false}),null);
     const first = await createSession(start);
     assert.ok(first?.view?.avaAvailable);

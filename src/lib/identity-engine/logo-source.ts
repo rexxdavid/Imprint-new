@@ -29,18 +29,22 @@ function combine(...parts: unknown[]): string {
 
 export { clean as cleanLogoText };
 
-function keptName(memory: Inputs["memory"]): string {
+export function keptName(memory: Inputs["memory"],confirmed?:string): string {
   if (!memory?.done) return "";
   const m = memory.materials;
-  const assets = [...(m?.assets ?? []), ...(m?.uploads ?? [])].filter(a => a.kind === "name");
+  // Only a current, explicitly approved confirmation reaches this argument.
+  // It supersedes exploration recorded earlier in the interview, while those
+  // source materials remain intact as history.
+  const assets = confirmed ? [{kind:"name",note:confirmed,disposition:"keep"}] :
+    [...(m?.assets ?? []), ...(m?.uploads ?? [])].filter(a => a.kind === "name");
   if (!assets.length || assets.some(a => a.disposition !== "keep")) return "";
-  const names = new Set(assets.map(a => clean(a.note)));
+  const names = new Set(assets.map(a => clean(a.note) ? a.note.trim().normalize("NFC") : ""));
   const [name] = names;
   // Neither a business description nor a generic keep instruction is a name.
-  if (names.size !== 1 || !name || name.split(" ").length > 6 ||
-    /\b(?:keep|unchanged|retain|existing name|same name|as is|our name|my name|preserve|pending name)\b/i.test(name)) return "";
+  if (names.size !== 1 || !name || name.split(/ +/).length > 6 ||
+    /^(?:(?:keep|retain|preserve)(?: (?:the |my |our )?(?:existing |current |same )?(?:brand )?name)?|unchanged|existing name|same name|as is|our name|my name|pending name)[.!]?$/i.test(clean(name))) return "";
   const spelling = memory.spellings?.find(s => s.kind === "brand");
-  return spelling && clean(spelling.value) !== name ? "" : name;
+  return spelling && (!confirmed || spelling.value) && clean(spelling.value) !== clean(name) ? "" : name;
 }
 
 // One session snapshot. A reopened naming decision supersedes its identity cache.
@@ -50,7 +54,7 @@ export function projectLogoSource(sessionId: string, inputs: Inputs): LogoSource
 
 // Server-only provenance for the admin brief. Keep the vector source and its
 // existing fingerprint independent of the extra details and UI labels.
-export function resolveLogoSource(sessionId: string, { naming, identity, memory }: Inputs) {
+export function resolveLogoSource(sessionId: string, { naming, identity, memory }: Inputs,confirmed?:string) {
   const choice = naming?.finalist;
   const round = choice && !naming?.pending && (choice.mode === "open" || choice.mode === "cultural")
     ? naming?.rounds?.[choice.mode] : undefined;
@@ -71,7 +75,7 @@ export function resolveLogoSource(sessionId: string, { naming, identity, memory 
   const cached = matched && (matched.name_source === "kept_existing_name" || matched.name_source === "admin_entered") &&
     !namedAsset && !context?.missing_information.some(x => x.field === "approved_name" && x.blocking) &&
     !state?.stale_decisions.some(s => /name|naming|dna/i.test(s.stage)) ? prior : "";
-  const name = active ? clean(selected?.name) : keptName(memory) || cached;
+  const name = active ? clean(selected?.name) : keptName(memory,confirmed) || (confirmed ? "" : cached);
   const ctx = name && name === prior ? context : undefined;
   const intelligence = ctx ? matched : undefined;
   const discovery = ctx && state?.visual_discovery?.approved_name === name &&

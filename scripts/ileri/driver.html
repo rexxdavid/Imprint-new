@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>IMPRINT · Browser checks</title>
+<style>body{font:16px system-ui;margin:18px;background:#f5f4ed;color:#252720}iframe{transform-origin:top left;border:0;background:white}#shell{display:flex;gap:12px;flex-wrap:wrap}pre{max-width:610px;white-space:pre-wrap}section{overflow:hidden}p{font-size:14px}</style>
+<h2>Ìlérí · Local browser checks</h2><p>Offline responses. Microphone disabled. No external connections.</p>
+<div id="shell"></div>
+<script>
+const params=new URLSearchParams(location.search),token="__TOKEN__";
+const req=(url,opts)=>fetch(url,{...opts,headers:{"x-preview-id":token}}).then(r=>{if(!r.ok)throw Error(r.status+" "+url);return r});
+const reduced=params.get("reduce")==="1";
+if(reduced)document.querySelector("h2").textContent+=" · Reduced motion setting";
+const parts=(params.get('part')||"journey").split(",");
+const widths=(params.get('width')||"1366,390").split(",").map(Number);
+async function task(part,width){
+ const height=width===390?844:800;
+ const box=document.createElement("div"),log=document.createElement("pre"),host=document.createElement("section");
+ const title=document.createElement("b");
+ title.textContent=part+" · "+width+" × "+height;
+ box.append(title,log,host);document.querySelector("#shell").append(box);
+ const run=crypto.randomUUID();
+ const frame=document.createElement("iframe");frame.width=width;frame.height=height;
+ frame.setAttribute("allow","microphone 'none'; camera 'none'");
+ const scale=Math.min(1,600/width);frame.style.transform="scale("+scale+")";host.style.width=width*scale+"px";host.style.height=height*scale+"px";
+ const queue=[];
+ const post=(data)=>req("/save",{method:"POST",body:JSON.stringify({part,width,run,...data})});
+ window.addEventListener("message",async e=>{
+   const m=e.data;
+   if(e.source!==frame.contentWindow||m?.run!==run||m.part!==part)return;
+   if(m.type==="state"){
+     log.textContent=m.m.label+" · "+m.m.overflow+"px excess · "+m.m.animations.length+" animations";
+     if(!reduced)queue.push(post(m));
+   }else if(m.type==="failure"){
+     log.textContent="FAILED "+m.message+"\n"+m.text;await post(m);
+   }else if(m.type==="done"){
+     try{await Promise.all(queue);if(!reduced)await post(m);log.textContent="Completed "+m.count+" checkpoints"}
+     catch(err){log.textContent="Storage error "+err}
+   }
+ });
+ frame.src="/mounted?part="+part+"&run="+run+"&id="+token+(reduced?"#reduce":"");host.append(frame);
+}
+for(const part of parts)for(const width of widths)task(part,width);
+</script></html>

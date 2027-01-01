@@ -5,7 +5,7 @@
 // Track C inspection.
 
 import { sha256Hex } from "./digest";
-import { validateSvg } from "./validators";
+import { validateSvg, outlineNodeLimit, pathNodeCount } from "./validators";
 import type { AdminExceptionKind, AssetRegistryStatus, LogoStatus, Phase3AssetStatus } from "./types";
 
 export const PRODUCTION_VALIDATOR_VERSION = "production-svg-validator/v1" as const;
@@ -78,18 +78,17 @@ function tagsOf(svg: string): string[] {
 
 function numericTokens(svg: string): number[] {
   const values: number[] = [];
-  for (const match of svg.matchAll(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g)) {
-    values.push(Number(match[0]));
+  // A paint such as #1E3962 is a valid colour, not a floating-point
+  // coordinate. Read geometric attributes, excluding titles, IDs and paint.
+  const geometry = /\s(viewBox|d|points|x[12]?|y[12]?|c[xy]|r[xy]?|f[xyr]|width|height|pathLength|transform|gradientTransform|stroke-(?:width|dasharray|dashoffset|miterlimit)|style)\s*=\s*(["'])(.*?)\2/gis;
+  for (const [, attribute, , raw] of svg.matchAll(geometry)) {
+    const value = attribute.toLowerCase() === "style" ? raw.replace(/#[a-f\d]{3,8}\b/gi, "") : raw;
+    if (/NaN|Infinity/i.test(value)) return [NaN];
+    for (const match of value.matchAll(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g)) {
+      values.push(Number(match[0]));
+    }
   }
   return values;
-}
-
-function pathNodeCount(svg: string): number {
-  let nodes = 0;
-  for (const match of svg.matchAll(/\sd\s*=\s*["']([^"']+)["']/gi)) {
-    nodes += (match[1].match(/[MmLlHhVvCcSsQqTtAaZz]/g) ?? []).length;
-  }
-  return nodes;
 }
 
 function fillsOf(svg: string): string[] {
@@ -100,7 +99,20 @@ export function sha256Svg(svg: string): string {
   return sha256Hex(svg);
 }
 
-export function validateProductionSvg(svg: string): ProductionSvgReport {
+// The proof renderer supports opaque solid ink. Reject paint that it cannot
+// measure faithfully instead of silently treating it as solid black.
+export function flatProductionPaint(svg: string): boolean {
+  if (/<\s*(?:linearGradient|radialGradient|mask|filter|pattern|style)\b|\s(?:style|mask|filter)\s*=|url\s*\(/i.test(svg)) return false;
+  for (const [, , raw] of svg.matchAll(/\s(?:opacity|fill-opacity|stroke-opacity)\s*=\s*(["'])(.*?)\1/gis)) {
+    if (!/^(?:1(?:\.0+)?|100(?:\.0+)?%)$/.test(raw.trim())) return false;
+  }
+  for (const [, , raw] of svg.matchAll(/\s(?:fill|stroke)\s*=\s*(["'])(.*?)\1/gis)) {
+    if (!/^(?:#(?:[0-9a-f]{3}|[0-9a-f]{6})|black|white|none)$/i.test(raw.trim())) return false;
+  }
+  return true;
+}
+
+export function validateProductionSvg(svg: string, approvedName?: string): ProductionSvgReport {
   const checks: ProductionCheck[] = [];
   const trimmed = svg.trim();
   checks.push(check("svg_root", /^<svg[\s>]/i.test(trimmed) && /<\/svg>\s*$/i.test(trimmed), trimmed ? "svg_root_present" : "empty_svg"));
@@ -140,17 +152,20 @@ export function validateProductionSvg(svg: string): ProductionSvgReport {
   const allowlistOk = unknown.length === 0 && !forbidden;
   checks.push(check("svg_allowlist_hygiene", allowlistOk, allowlistOk ? "allowlist_ok" : "forbidden_or_unknown:" + [...new Set(unknown)].join(",")));
 
+  if (!flatProductionPaint(svg)) {
+    checks.push(check("flat_opaque_paint", false, "solid_opaque_ink_required"));
+  }
   const nodes = pathNodeCount(svg);
   const pathData = [...svg.matchAll(/\sd\s*=\s*["']([^"']+)["']/gi)].map((match) => match[1]).join(" ");
   const degenerate = /[Mm]\s*[Mm]|[Ll]\s*[Ll]/.test(pathData);
   const hasGeometry = /<(?:path|circle|rect|ellipse|line|polyline|polygon)\b/i.test(svg);
-  const hygieneOk = hasGeometry && nodes <= 400 && !degenerate;
+  const hygieneOk = hasGeometry && nodes <= outlineNodeLimit(approvedName) && !degenerate;
   checks.push(check("path_node_hygiene", hygieneOk, "nodes=" + nodes + (degenerate ? ";degenerate" : "") + (hasGeometry ? "" : ";missing_geometry")));
 
   const localUrlOnly = !URL_FUNC.test(svg) || LOCAL_URL.test(svg);
   checks.push(check("url_references_local_only", localUrlOnly && !URL_FUNC.test(svg), URL_FUNC.test(svg) ? "url_function_present" : "no_url_function"));
 
-  const draft = validateSvg(svg, "production");
+  const draft = validateSvg(svg, "production", approvedName);
   checks.push(check("legacy_production_hygiene", draft.status === "pass", draft.status === "pass" ? "legacy_hygiene_ok" : draft.checks.filter((item) => !item.passed).map((item) => item.id).join(",")));
 
   return {
@@ -180,20 +195,23 @@ export function deriveMonochromeVariant(svg: string, mode: "black_on_white" | "w
   let next = replaceFills(svg, ink);
   next = ensureRootFill(next, ink);
   next = next.replace(/\sstroke\s*=\s*["'][^"']*["']/gi, ` stroke="${ink}"`);
-  if (!/<rect\b[^>]*data-production-background=/i.test(next)) {
-    next = next.replace(
-      /<svg\b([^>]*)>/i,
-      `<svg$1><rect data-production-background="1" x="${viewBox.minX}" y="${viewBox.minY}" width="${viewBox.width}" height="${viewBox.height}" fill="${background}"/>`,
-    );
+  const paper = (fill: string) =>
+    `<rect data-production-background="1" x="${viewBox.minX}" y="${viewBox.minY}" width="${viewBox.width}" height="${viewBox.height}" fill="${fill}"/>`;
+  // Re-proofing a generated mono master must not treat its paper as ink.
+  // Only restore the exact full-viewBox rectangle emitted by this function.
+  if (next.includes(paper(ink))) {
+    next = next.replace(paper(ink), paper(background));
+  } else if (!/<rect\b[^>]*data-production-background=/i.test(next)) {
+    next = next.replace(/<svg\b([^>]*)>/i, `<svg$1>${paper(background)}`);
   }
   return { mode, ink, background, svg: next, sha256: sha256Svg(next) };
 }
 
-export function verifyMonochromeVariants(svg: string): MonochromeVerification {
+export function verifyMonochromeVariants(svg: string, approvedName?: string): MonochromeVerification {
   const black = deriveMonochromeVariant(svg, "black_on_white");
   const white = deriveMonochromeVariant(svg, "white_on_black");
-  const blackReport = validateProductionSvg(black.svg);
-  const whiteReport = validateProductionSvg(white.svg);
+  const blackReport = validateProductionSvg(black.svg, approvedName);
+  const whiteReport = validateProductionSvg(white.svg, approvedName);
   const blackFills = fillsOf(black.svg).map((value) => value.toUpperCase());
   const whiteFills = fillsOf(white.svg).map((value) => value.toUpperCase());
   const blackOk = blackFills.length > 0 && blackFills.every((value) => value === "#000000" || value === "#FFFFFF")
@@ -222,6 +240,7 @@ const BLOCKED_PROMOTION = new Set(["sketch", "reconstructed_draft", "vector_draf
 
 export function canPromoteToProductionReady(input: {
   status: ProductionAssetStatus;
+  approvedName?: string;
   svg?: string;
   raster_only_keep?: boolean;
   track?: "A" | "B" | "C" | "D";
@@ -249,9 +268,9 @@ export function canPromoteToProductionReady(input: {
   }
   if (!input.svg) reasons.push("production_svg_missing");
   else {
-    const report = validateProductionSvg(input.svg);
+    const report = validateProductionSvg(input.svg, input.approvedName);
     if (report.status !== "pass") reasons.push("production_svg_invalid");
-    const mono = verifyMonochromeVariants(input.svg);
+    const mono = verifyMonochromeVariants(input.svg, input.approvedName);
     if (mono.status !== "pass") reasons.push("monochrome_verification_failed");
   }
   return { ok: reasons.length === 0, reasons };
@@ -259,6 +278,7 @@ export function canPromoteToProductionReady(input: {
 
 export function assertProductionPromotion(input: {
   from: ProductionAssetStatus;
+  approvedName?: string;
   to: ProductionAssetStatus;
   svg: string;
 }): void {
@@ -266,8 +286,8 @@ export function assertProductionPromotion(input: {
   if (input.from === "sketch" || input.from === "reconstructed_draft" || input.from === "vector_draft" || input.from === "needs_review") {
     throw new Error("status_blocks_production:" + input.from);
   }
-  const report = validateProductionSvg(input.svg);
+  const report = validateProductionSvg(input.svg, input.approvedName);
   if (report.status !== "pass") throw new Error("production_svg_invalid");
-  const mono = verifyMonochromeVariants(input.svg);
+  const mono = verifyMonochromeVariants(input.svg, input.approvedName);
   if (mono.status !== "pass") throw new Error("monochrome_verification_failed");
 }

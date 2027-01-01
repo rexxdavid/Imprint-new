@@ -6,8 +6,7 @@ export function approvedQaRuntime(env = process.env) {
   if (env.GITHUB_ACTIONS || env.IMPRINT_ACCEPTANCE_SYNTHETIC || env.IMPRINT_REQUIRE_DATABASE !== "1" ||
       env.IMPRINT_ENABLE_FOLLOWUP !== "1" || env.IMPRINT_REALTIME_LOCAL === "1" ||
       env.IMPRINT_SEMANTIC_PROVIDER_CLEARED !== "1" || env.IMPRINT_REALTIME_SEMANTIC !== "1" ||
-      env.IMPRINT_ENABLE_CLIENT_AI !== "1" || env.IMPRINT_OPENROUTER_RETENTION !== "approved_safety_retention" ||
-      env.IMPRINT_OPENROUTER_MODELS !== "openai/gpt-6.2-sol") return false;
+      env.IMPRINT_ENABLE_CLIENT_AI !== "1") return false;
   return [env.DATABASE_URL, env.DATABASE_URL_UNPOOLED].every(value => {
     if (!value || !URL.canParse(value)) return false;
     const url = new URL(value);
@@ -26,10 +25,8 @@ export function approvedClientRuntime(env = process.env) {
       env.GITHUB_ACTIONS || env.IMPRINT_ACCEPTANCE_SYNTHETIC || env.IMPRINT_REQUIRE_DATABASE !== "1" ||
       env.IMPRINT_ENABLE_FOLLOWUP === "1" || env.IMPRINT_ENABLE_CLIENT_AI !== "1" ||
       env.IMPRINT_REALTIME_LOCAL !== "0" || env.IMPRINT_REALTIME_SEMANTIC !== "1" ||
-      env.IMPRINT_SEMANTIC_PROVIDER_CLEARED !== "1" || env.IMPRINT_OPENROUTER_API_KEY ||
-      env.IMPRINT_OPENROUTER_MODELS !== "openai/gpt-6.2-sol" ||
-      env.IMPRINT_OPENROUTER_RETENTION !== "approved_safety_retention" ||
-      !["10","unlimited"].includes(env.IMPRINT_AVA_CLIENT_CAP_USD ?? "") || !/^sk-or-v1-[0-9a-f]{64}$/.test(env.IMPRINT_AVA_CLIENT_KEY ?? "") ||
+      env.IMPRINT_SEMANTIC_PROVIDER_CLEARED !== "1" ||
+      !["10","unlimited"].includes(env.IMPRINT_AVA_CLIENT_CAP_USD ?? "") ||
       (env.IMPRINT_DATABASE_URL && env.IMPRINT_DATABASE_URL !== env.DATABASE_URL) ||
       (env.IMPRINT_DATABASE_URL_UNPOOLED && env.IMPRINT_DATABASE_URL_UNPOOLED !== env.DATABASE_URL_UNPOOLED)) return false;
   return [env.DATABASE_URL, env.DATABASE_URL_UNPOOLED].every(value => {
@@ -40,9 +37,13 @@ export function approvedClientRuntime(env = process.env) {
   });
 }
 
-export function avaProviderKey(route: "text" | "files" | "voice", env = process.env) {
-  if (approvedQaRuntime(env)) return env.IMPRINT_OPENROUTER_API_KEY?.trim() || "";
-  if (!approvedClientRuntime(env) || (route === "voice" && env.IMPRINT_AVA_CLIENT_VOICE !== "1") ||
-      (route === "files" && env.IMPRINT_AVA_CLIENT_FILES !== "1")) return "";
-  return env.IMPRINT_AVA_CLIENT_KEY || "";
+// Readiness only. A credential here never chooses a recipient. Every actual AI
+// transfer must resolve the server-stored active provider through ai-provider.
+export function avaRouteEnabled(route:"text"|"files"|"voice",env=process.env){
+  if(approvedQaRuntime(env))return true;
+  return approvedClientRuntime(env)&&(route!=="voice"||env.IMPRINT_AVA_CLIENT_VOICE==="1")&&
+    (route!=="files"||env.IMPRINT_AVA_CLIENT_FILES==="1");
+}
+export function avaProviderKey(route:"text"|"files"|"voice",env=process.env){
+  return avaRouteEnabled(route,env)?(env.OPENAI_API_KEY?.trim()||env.IMPRINT_AVA_CLIENT_KEY?.trim()||env.IMPRINT_OPENROUTER_API_KEY?.trim()||""):"";
 }

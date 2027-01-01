@@ -50,7 +50,7 @@ function ready(industry:Industry) {
         queries:[query("name-brand",[source("Mention",4)])]}};
   });
   return {status:"ready" as const,collections:[group(0),group(1)],
-    stats:{calls:4,paid:.10,screened:12,domains:48,searches:52,cached:0}};
+    stats:{calls:4,paid:0,screened:10,domains:40,searches:44,cached:0}};
 }
 
 export function previewRound(industry:Industry):NamingRound {

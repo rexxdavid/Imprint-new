@@ -4,6 +4,8 @@ ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json package-lock.json ./
 RUN npm ci --onnxruntime-node-install-cuda=skip
 COPY . .
+RUN ./node_modules/.bin/esbuild scripts/studio-provision.ts --platform=node --target=node22 --bundle --packages=external --format=cjs --outfile=scripts/studio-provision.cjs
+RUN ./node_modules/.bin/esbuild scripts/studio-ocr-check.ts --platform=node --target=node22 --bundle --packages=external --format=cjs --outfile=scripts/studio-ocr-check.cjs
 RUN node scripts/check-runtime-config.mjs && npm run build && npm prune --omit=dev --onnxruntime-node-install-cuda=skip
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
@@ -17,6 +19,8 @@ COPY --from=build --chown=node:node /app/deploy/next-runtime.config.mjs ./next.c
 COPY --from=build --chown=node:node /app/scripts ./scripts
 COPY --from=build --chown=node:node /app/migrations ./migrations
 COPY --from=build --chown=node:node /app/src/lib/database-config.mjs ./src/lib/database-config.mjs
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core tesseract-ocr tesseract-ocr-eng && rm -rf /var/lib/apt/lists/*
 USER node
+RUN node scripts/studio-ocr-check.cjs
 EXPOSE 3000
 CMD ["npm","run","start","--","--hostname","0.0.0.0"]

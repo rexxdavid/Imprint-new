@@ -1,12 +1,24 @@
+import {creativeEvidence,researchContext,directionText} from "../brief-research";
+import {selectedRange} from "../product-range";
+import {generationReady} from "../generation-readiness";
+import {sharedInputs,selectedBrief} from "../shared-brief";
+import {readSharedBrief,briefPointer,BriefChanged,type SharedBrief} from "../shared-brief-store";
+import { restrictedUse, withholdStrategy, privateNamingNote } from "../ava-publication";
+import { checkedFacts } from "../studio-live/story";
+import { dottedTradingName } from "../asset-intent";
+import {selectionFor} from "../strategy-store";
 import { closingMemory } from "../ava-closing-review";
-import { clientProjection, eligible, onlyMaterialFiles, type Identity } from "../ava-gate";
+import {retainedMaster} from "./retained-master";
+import { clientProjection, eligible, onlyMaterialFiles, storedMaterial, type Identity } from "../ava-gate";
 import { readState } from "../ava-store";
 import type { AvaMemory } from "../ava-supervisor";
 import { sql, transaction } from "../db";
 import { sha256 } from "../http";
-import { namingInputs, type NamingState } from "../naming-state";
+import { confirmedExistingName, namingInputs, type NamingState } from "../naming-state";
 import { digestOf } from "./digest";
+import { privateReviewEvidence } from "./context";
 import { FONT_CATALOGUE } from "./font-catalogue";
+import {validCulture} from "../naming-culture";
 import type { LogoProject, LogoStyleEvidence } from "./logo-contract";
 import { ensure, initialBrief, LogoError } from "./logo-engine";
 import { logoPublicTopic } from "./logo-research";
@@ -19,11 +31,14 @@ type Interview = {
 };
 type Owner = Identity & {semantic_consent:boolean;semantic_consent_revision:number};
 type Records = {
+  sharedBrief?:SharedBrief;
   owner:Owner;
   interview:Interview;
-  naming:Pick<NamingState,"rounds"|"finalist"|"pending">|null;
+  naming:Pick<NamingState,"rounds"|"finalist"|"pending"|"keptName"|"sharedSource">|null;
   identity:IdentityState;
   logoApproved:boolean;
+  review?:boolean;
+  direction?:string;
 };
 
 const unavailable = "Choose an available IMPRINT interview.";
@@ -33,7 +48,20 @@ function safe(value:unknown) {
 }
 function excerpts(limit:number,...values:unknown[]) {
   const parts = values.flatMap(v => typeof v === "string" ? v.split(" · ") : []).map(safe).filter(Boolean);
-  return [...new Set(parts)].join(" · ").slice(0,limit).replace(/[\uD800-\uDBFF]$/,"").trim();
+  const lines:string[]=[];
+  const key=(s:string)=>s.toLowerCase().replace(/[.!?]+$/,"").trim();
+  // Keep the complete version of a short form already present in a longer
+  // answer. Never leak a trailing word fragment into an identity brief.
+  const unique=[...new Set(parts)].filter((part,i,list)=>!list.some((other,j)=>
+    (i>j && key(other)===key(part)) || (key(part).length>=24 && key(other).startsWith(key(part)+" "))));
+  for(const part of unique) {
+    if([...lines,part].join(" · ").length<=limit) {lines.push(part);continue}
+    if(!lines.length){
+      const first=part.match(/^.+?[.!?](?:\s|$)/u)?.[0]?.trim();
+      if(first && first.length<=limit)lines.push(first);
+    }
+  }
+  return lines.join(" · ");
 }
 function publicSearch(category:string|undefined,market:string|undefined,name:string) {
   // Never search for a name, an interview quote or a free-form business description.
@@ -110,14 +138,25 @@ function styleEvidence(records:Records,resolved:ReturnType<typeof resolveLogoSou
   const influence=intelligence?.d11_influence?.value;
   const notes=(kind:string)=>intake.filter(a=>a.kind===kind && a.disposition!=="replace").map(a=>a.note);
   const avoid=discovery?.customer_nos??[];
+  // Preserve only complete, explicitly supplied values. Guesses and free-text
+  // impressions are never authority to change a protected family or ink.
+  const exact=(kind:string)=>intake.filter(a=>a.kind===kind&&["keep","refine"].includes(a.disposition??""))
+    .map(a=>a.note.split(" Keep ")[0].trim());
+  const rawType=exact("typography").flatMap(t=>t.split(/[,;+&/]/).map(x=>x.trim()));
+  const preservedType=rawType.map(t=>families.find(f=>f.family.toLowerCase()===t.toLowerCase()&&f.licence.verified&&!f.commercial&&
+    f.weights.includes(400)&&f.weights.includes(700))?.family);
+  const rawColours=exact("colours").flatMap(t=>t.split(/[ ,;]+/));
+  const preservedColours=[...new Set(rawColours.map(t=>t.toUpperCase()))];
   return {typeLock:lock("typography"),colourLock:lock("colours"),
+    ...(preservedType.length>0&&preservedType.length<=2&&preservedType.every(Boolean)?{preservedType:preservedType as string[]}:{}),
+    ...(preservedColours.length>0&&preservedColours.length<=4&&preservedColours.every(c=>/^#[A-F0-9]{6}$/.test(c))?{preservedColours}:{}),
     typeSignals:signals(typeCues,[...type.preferred,...notes("typography"),...(influence?.typography??[])],[...type.avoid,...avoid]),
     colourSignals:signals(colourCues,[...colour.preferred,...notes("colours"),...(influence?.colour??[])],[...colour.avoid,...avoid]),
     research:signals(researchCues,[...source.research.split(" · "),...(research?.whitespace_opportunities??[]),
       ...(influence?.art_direction??[])])};
 }
 
-export function projectLogoBrief(sessionId:string, records:Records, client=false, forSymbol=false):LogoProject {
+export function projectLogoBrief(sessionId:string, records:Records, client=false, forSymbol=false, keptMaster?:LogoProject["keptMaster"]):LogoProject {
   const {owner,interview,naming,identity,logoApproved} = records;
   ensure(owner.id === sessionId && identity.schema === IDENTITY_SCHEMA_VERSION &&
     (!identity.context || identity.context.session_id === sessionId),unavailable,"project_unavailable",404);
@@ -132,27 +171,48 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   const protectedLogo = intake.some(a=>a.kind === "logo" && a.disposition === "keep") ||
     identity.context?.asset_locks.some(a=>a.asset === "logo" && a.disposition === "keep") ||
     identity.visual_discovery?.asset_decisions.some(a=>a.asset === "logo" && a.disposition === "keep");
-  ensure(!protectedLogo,"The existing logo is marked for retention.","logo_kept",409);
-  ensure(!logoApproved && !identity.context?.selected_logo && !identity.reconstruction &&
+  ensure(!keptMaster||protectedLogo,"The protected file was changed.","brief_changed",409);
+  ensure(!protectedLogo||!!keptMaster,"The existing logo is marked for retention.","logo_kept",409);
+  // A previously checked master may have no styles yet. It must match
+  // the upload exactly, without superseding an approved or registered identity.
+  const same=keptMaster&&identity.reconstruction?.svg===keptMaster.svg&&
+    identity.reconstruction.status==="production_ready"&&!identity.registration&&!identity.typography&&!identity.colour;
+  ensure(!logoApproved && (same||(!identity.context?.selected_logo && !identity.reconstruction)) &&
     !identity.approvals?.customer.length && !identity.production_handoff &&
     ![...identity.assets,...(identity.asset_registry?.assets ?? [])].some(a=>
       a.kind.includes("logo") && (a.status === "approved" || a.status === "production_ready")),
     "This project has a protected logo or identity. Use its review process.","existing_identity",409);
 
   const chosen = naming?.finalist;
-  const kept = intake.some(a=>a.kind === "name" && a.disposition === "keep");
+  const confirmed = naming ? confirmedExistingName(naming,memory,owner.semantic_consent_revision,interview.revision) : undefined;
+  const kept = !!confirmed || intake.some(a=>a.kind === "name" && a.disposition === "keep");
   // Do not infer a name from a prior admin entry or an interview sentence.
   const needsName = "Choose a finalist in Naming or confirm an existing name in the interview.";
   ensure(chosen ? !kept : kept,needsName,"name_required",409);
-  const inputs = namingInputs(closingMemory(memory));
+  const shared=records.sharedBrief;
+  const inputs=sharedInputs(shared,memory,owner.semantic_consent_revision,interview.revision);
+  const approved=shared?selectedBrief(shared,sessionId,memory,owner.semantic_consent_revision,interview.revision,naming):undefined;
+  const pointer=shared?briefPointer(shared):undefined;
+  ensure(!naming?.sharedSource||naming.sharedSource===pointer?.source,
+    "Review the updated answers in Naming.","stale_naming",409);
   const evidence = chosen ? memory : confirmedMemory(memory,inputs);
+  const activeRound=chosen?naming?.rounds[chosen.mode]:undefined;
+  const narrowed=!!activeRound&&withholdStrategy(inputs.evidence.length,activeRound.evidence.length,activeRound.preferences?.notes);
+  const guidance=!narrowed&&shared?creativeEvidence(shared):undefined;
+  const selectedDirection=guidance?.direction;
+  const direction=narrowed?undefined:shared?.direction?.selected?directionText(selectedDirection):
+    shared?.direction?shared.direction.choice:records.direction;
   const stale = [...identity.stale_decisions,...(identity.context?.stale_decisions ?? [])];
-  const current = stale.some(s=>/name|naming|dna|discovery|research|context/i.test(s.stage)) ? null :
+  // Separately approved style guidance stays usable unless a strategy or
+  // a private instruction may have contaminated the derived context.
+  const retiredContext=narrowed&&(!!records.direction||privateNamingNote(activeRound?.preferences?.notes??""));
+  const current = retiredContext||stale.some(s=>/name|naming|dna|discovery|research|context/i.test(s.stage)) ? null :
     identity.gate1 && (identity.gate1.technical.status !== "pass" || identity.gate1.supervisor.decision !== "pass")
     ? {...identity,research:undefined} : identity;
-  const resolved=resolveLogoSource(sessionId,{memory:evidence,naming,identity:current});
+  const resolved=resolveLogoSource(sessionId,{memory:evidence,naming,identity:current},confirmed);
   const {source,selected,brief:round,ctx,intelligence,discovery,research}=resolved;
-  ensure(source.lockedName && source.name === safe(source.name) && source.name.length <= 48 &&
+  ensure(source.lockedName && (!confirmed || source.name===confirmed) && (source.name.replace(/ +/g," ")===safe(source.name)||
+      (kept&&dottedTradingName(source.name))) && source.name.length <= 48 &&
     (!chosen || (selected && round?.run && round.evidence?.length)),needsName,"name_required",409);
   ensure(!round || round.evidence.every(line=>inputs.evidence.includes(line)),
     "The interview changed. Review the selected brief in Naming first.","stale_naming",409);
@@ -164,24 +224,83 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   if (discovery) sources.push("Visual Discovery");
   if (research) sources.push("Creative Research");
 
-  brief.business = excerpts(320,source.business);
+  // A single offer line may represent only part of the founder's range.
+  // Give every selected lead priority over the category summary.
+  const leads=selectedRange(shared)?.heroes;
+  const offer=leads?.join(" and ");
+  brief.business = excerpts(320,offer,source.business);
+  ensure(!leads||leads.every(h=>brief.business.toLowerCase().includes(h.toLowerCase())),
+    "Shorten your lead offer names in Closing Review so each fits the brief.","brief_unavailable",409);
   brief.audience = excerpts(320,source.audience);
   brief.personality = excerpts(320,source.personality,...(ctx?.values.value ?? []),...(ctx?.emotional_objectives.value ?? []));
-  brief.positioning = excerpts(320,source.positioning);
+  // A long answer-based strategy can exceed the editable research field.
+  // Keep the approved example and trade-off together even in that case.
+  const longDirection=!!selectedDirection&&!!direction&&direction.length>800;
+  brief.positioning = excerpts(320,longDirection?"Trade-off — "+selectedDirection.difference:"",source.positioning);
+  if(direction){
+    sources.push("Selected discovery direction");
+  }
   brief.meaning = excerpts(320,source.meaning,selected?.why);
   const say = safe(selected?.say);
-  const language = safe(round?.language);
-  brief.research = excerpts(800,language && "Naming language — "+language,
+  ensure(!approved||approved.name===brief.name,"Review your approved name again.","stale_naming",409);
+  const language = safe(approved?.culture??round?.language);
+  if(round?.mode==="cultural")ensure(validCulture(language),"Confirm your naming direction again.","stale_naming",409);
+  const culture=round?.mode==="cultural"?{namingCulture:language}:{};
+  brief.research = excerpts(800,longDirection?[selectedDirection.title,selectedDirection.idea,
+      "Example — "+selectedDirection.example].join(" · "):direction,language && "Naming language — "+language,
     say && "Pronunciation from Naming — "+say,
+    ...(guidance?.observations.flatMap(o=>o.decision?["Design hypothesis — "+o.decision]:[])??[]),
     ...(intelligence?.d06_visual_metaphors.value ?? []),source.research,
+    !narrowed&&researchContext(shared?.research),
     ...(intelligence?.d07_narrative_opportunities.value ?? []),
     ...(intelligence?.d09_unexpected_interpretations.value ?? []));
   brief.avoid = excerpts(320,source.avoid);
   // A sales channel does not establish where the logo will be applied.
   brief.use = excerpts(320,...(ctx?.applications ?? []));
   const publicTopic = publicSearch(round?.scope.subcategory,round?.scope.market,brief.name);
-  const sourceRevision = digestOf({version:"logo-project/v1",sessionId,source:source.fingerprint,
-    consent:interview.consent_revision,interview:interview.revision,nameSource,
+  const logoRows=intake.filter(a=>a.kind==="logo");
+  const resolve=[...new Set(intake.filter(a=>["logo","typography","colours"].includes(a.kind)&&(!a.disposition||a.disposition==="undecided")).map(a=>a.kind))];
+  const refining=logoRows.filter(a=>a.disposition==="refine");
+  const decision=refining.length?"refine":resolve.includes("logo")?"undecided":logoRows.length?"replace":"new";
+  const instructions=[...new Set(refining.map(a=>restrictedUse(a.note)?"":safe(a.note)).filter(v=>v&&!/\b(?:never share|do not (?:share|publish)|personal|do not disclose)\b/i.test(v)))];
+  const instruction=instructions.join(" · ");
+  const missingDetail=!!refining.length&&(!instruction||instruction.length>600||refining.some(a=>!instructions.includes(safe(a.note))||restrictedUse(a.note)));
+  const keepMark=decision==="refine"&&instructions.some(line=>
+    /\b(?:keep|preserve|retain|reuse|maintain)\b[^.!?]{0,55}\b(?:icon|mark|symbol|monogram|emblem)\b|\b(?:icon|mark|symbol|monogram|emblem)\b[^.!?]{0,35}\b(?:unchanged|intact|as is)\b/i.test(line));
+  const scope:LogoProject["scope"]=logoRows.length||resolve.length?{decision,resolve,instruction:missingDetail?"":instruction,missingDetail,...(keepMark?{keepMark:true}:{})}:undefined;
+  if(scope){
+    const cue=decision==="refine"?"Refine the existing logo. Preserve its defining features. "+scope.instruction:
+      decision==="undecided"?"Existing logo. Replacement needs explicit confirmation.":decision==="replace"?"Replace the existing logo.":"";
+    if(cue)brief.research=excerpts(800,cue,brief.research);
+    if(decision==="refine")sources.push("Existing logo and preservation notes");
+    if(resolve.length)sources.push("Decision needed for "+resolve.join(", "));
+  }
+  const styles=styleEvidence(records,resolved);
+  if(selectedDirection){
+    const selectedCues=signals(researchCues,[selectedDirection.idea,selectedDirection.example,selectedDirection.difference],
+      [source.avoid]);
+    styles.research=[...new Set([...styles.research,...selectedCues])];
+  }
+  const locks=styles.typeLock!=="open"||styles.colourLock!=="open";
+  // Stage only the selected, direct business facts. Never substitute a raw
+  // turn or an earlier context when a customer removed an answer in Naming.
+  const fact=(field:string)=>{
+    const i=inputs.fields.indexOf(field);
+    if(i<0||round&&!round.evidence.includes(inputs.evidence[i]))return;
+    const row=memory.coverage.find(r=>r.field===field);
+    const note=inputs.refs[i]?.note;
+    const reviewed=note!==undefined && memory.topUp?.[note-1]?.reviewed;
+    if(!reviewed && (!row||!(row.status==="confirmed"||row.status==="corrected")))return;
+    const [,kind,...parts]=inputs.evidence[i].split(" · ");
+    return kind==="Direct"?parts.join(" · "):undefined;
+  };
+  const storyFacts=checkedFacts({business:fact("brand"),offer:offer||fact("offer"),
+    audience:round?.scope.audience||fact("audience"),difference:fact("difference")});
+  const sourceRevision = digestOf({version:"logo-project/v1",sessionId,source:source.fingerprint,storyFacts,...(pointer?{pointer}:{}),
+    consent:interview.consent_revision,interview:interview.revision,nameSource,...culture,
+    ...(scope?{scopeDecision:scope,originals:logoRows.map(a=>digestOf(a))}:{}),
+    ...(keptMaster?{original:keptMaster.digest}:{}),
+    ...(locks?{protectedStyles:styles}:{}),
     approvedEvidence:round?.evidence,scope:round?.scope,brief,publicTopic,sources});
   // Keep the normal project response and revision stable for existing archives.
   // Only selected Ava evidence is eligible. Never forward raw turns, uploads or contact fields.
@@ -211,9 +330,11 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     add("Cross-industry principles",...(research?.cross_industry_references??[]).map(r=>r.principle_borrowed));
     add("Creative boundaries",source.avoid);
   }
-  return {sessionId,sourceRevision,nameSource,brief,publicTopic,sources,
+  return {sessionId,sourceRevision,nameSource,...culture,brief,publicTopic,sources,storyFacts,...(keptMaster?{keptMaster}:{}),
+    ...(records.review?(approved?.review??privateReviewEvidence(inputs,round?.evidence)):{}),
+    ...(records.review&&pointer?{sharedSource:pointer}:{}),
     ...(client && forSymbol?{symbolEvidence}:{}),
-    ...(client?{styleEvidence:styleEvidence(records,resolved)}:{})};
+    ...(scope?{scope}:{}),...(client?{styleEvidence:styles}:{})};
 }
 
 // Admin lookup accepts an interview ID only after admin authentication.
@@ -231,7 +352,36 @@ export async function loadClientLogoProject(token:string,forSymbol=false):Promis
 
 // The client path always resolves the credential in the locked owner query.
 // Neither a caller-supplied ID nor a second session cookie can select a project.
-async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbol=false):Promise<LogoProject> {
+export async function loadReviewLogoProject(sessionId:string):Promise<LogoProject> {
+  ensure(typeof sessionId==="string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId),
+    unavailable,"project_unavailable",404);
+  return readProject({sessionId},false,true);
+}
+export async function loadKeptProject(token:string){
+  ensure(token,resume,"sign_in_required",401);
+  return readProject({tokenHash:sha256(token)},false,true,true);
+}
+export async function originalFile(sessionId:string,expected:string){
+  return transaction(async()=>{
+    const [owner]=await sql<Owner>("select semantic_consent,semantic_consent_revision from sessions where id=$1 for update",[sessionId]);
+    ensure(owner?.semantic_consent===true,unavailable,"consent_required",403);
+    const [row]=await sql<Interview>(readState+" for update",[sessionId]);
+    ensure(Number.isSafeInteger(row?.consent_revision)&&row?.consent_revision===owner.semantic_consent_revision,unavailable,"consent_required",403);
+    const {bytes,master}=await keptFile(sessionId,row);
+    ensure(master.digest===expected,unavailable,"brief_changed",409);
+    return bytes;
+  });
+}
+async function keptFile(sessionId:string,interview:Interview){
+  const m=interview.memory.materials;
+  const list=m?.uploads.filter(f=>f.kind==="logo"&&f.disposition==="keep");
+  const item=m&&list?.length===1?await storedMaterial(sessionId,m.uploads.indexOf(list[0]),m):null;
+  const bytes=Buffer.from(item?.data??"","base64");
+  const master=item?.mime==="application/pdf"?retainedMaster(bytes,item.id):undefined;
+  ensure(master,"The original artwork needs a vector review.","original_review_required",409);
+  return {bytes,master};
+}
+async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbol=false,review=false,required=false):Promise<LogoProject> {
   const client="tokenHash" in access;
   try {
     return await transaction(async()=>{
@@ -243,9 +393,13 @@ async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbo
         "and not exists(select 1 from answers where session_id=s.id) for update of s",
         [client ? access.tokenHash : access.sessionId]);
       if(client)ensure(owner,resume,"sign_in_required",401);
-      ensure(owner && eligible(owner) && await onlyMaterialFiles(owner.id),unavailable,"project_unavailable",404);
+      ensure(owner && eligible(owner),unavailable,"project_unavailable",404);
+      // Check consent before opening retained resources, prior naming or identity.
+      ensure(owner.semantic_consent===true,unavailable,"consent_required",403);
       const [interview] = await sql<Interview>(readState+" for update",[owner.id]);
-      ensure(interview,"Finish the interview before loading this brief.","brief_unavailable",409);
+      ensure(Number.isSafeInteger(interview?.consent_revision)&&interview?.consent_revision===owner.semantic_consent_revision,
+        "Renew consent in the interview before loading this brief.","consent_required",403);
+      ensure(await onlyMaterialFiles(owner.id),unavailable,"project_unavailable",404);
       const [result] = await sql<Pick<Records,"naming"|"logoApproved">>(
         "select (select payload - 'previous' - 'costs' from discovery_assessment_groups " +
         "where session_id=$1 and evidence_key='naming:v1:studio' and group_no=3) as naming, " +
@@ -259,9 +413,22 @@ async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbo
       if (!identity.research && identity.context?.research?.version) {
         identity.research = await store.getSnapshot<CreativeResearchDossier>("research",identity.context.research.version) ?? undefined;
       }
-      return projectLogoBrief(owner.id,{owner,interview,identity,...result},client,forSymbol);
+      const selection=await selectionFor(owner.id,{interview:interview.revision,epoch:owner.semantic_consent_revision});
+      ensure(!selection||selection.choice||selection.status==="skipped",
+        "Choose or skip a direction with Ava before starting your logo.","brief_unavailable",409);
+      const keep=review&&interview.memory.materials?.uploads.some(f=>f.kind==="logo"&&f.disposition==="keep");
+      ensure(!required||keep,unavailable,"no_kept_file",404);
+      const master=keep?(await keptFile(owner.id,interview)).master:undefined;
+      const sharedBrief=await readSharedBrief(sql,owner.id);
+      const project=projectLogoBrief(owner.id,{owner,interview,identity,...result,sharedBrief,review:review&&!client,direction:selection?.choice},client||review,forSymbol,master);
+      ensure(generationReady(interview.memory,owner.semantic_consent,{route:"identity",approvedName:project.brief.name}),
+        "Confirm your offer, customers, difference and name in Closing Review.","brief_unavailable",409);
+      ensure(!sharedBrief||selectedRange(sharedBrief),
+        "Confirm your lead products or services in Closing Review and include them in Naming.","brief_unavailable",409);
+      return project;
     });
   } catch (error) {
+    if(error instanceof BriefChanged)throw new LogoError("stale_naming","Review the updated answers and confirm your name again.",409);
     if (error instanceof LogoError) throw error;
     throw new LogoError("project_unavailable","Could not read this project. Check the interview and try again.",503);
   }

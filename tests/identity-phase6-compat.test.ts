@@ -21,6 +21,9 @@ test("Ava and Naming customer paths stay unchanged while Phase 6 Identity remain
     assert.doesNotMatch(source, /identity-api|IdentityWorkspace|phase6-persist/);
   }
   const naming = await readFile("components/naming/NamingStudio.tsx", "utf8");
-  assert.match(naming, /Coming soon/);
-  assert.match(naming, /Logo, typography and colour · Coming soon/);
+  assert.doesNotMatch(naming, /Coming soon/i);
+  assert.doesNotMatch(await readFile("components/AvaConsultation.tsx", "utf8"), /Coming soon/i);
+  assert.match(naming, /This preview covers naming only/);
+  assert.match(naming, /This naming review is read-only/);
+  assert.match(naming, /Identity details aren’t shown in this view/);
 });

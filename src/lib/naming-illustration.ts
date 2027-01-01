@@ -112,7 +112,10 @@ export function validatePlan(value:unknown, allowedEvidence:string[], briefText=
   const altText=clean(row.altText, 160);
   if (!subject || !action || !setting || !headline || !customerMoment || !altText) return null;
   const hay = [subject, action, setting, supportingDetail, headline, customerMoment, altText, briefText].join(" ");
-  if (CULTURE.test(hay) && !/\b(?:language|yoruba|cultural)\b/i.test(briefText)) return null;
+  // A language label alone never authorizes unrelated cultural imagery.
+  for(const [term] of hay.normalize("NFD").replace(/\p{M}/gu,"").matchAll(new RegExp(CULTURE.source,"gi"))) {
+    if (!new RegExp("\\b"+term+"\\b","i").test(briefText.normalize("NFD").replace(/\p{M}/gu,""))) return null;
+  }
   if (!Array.isArray(row.paletteTokens) || !row.paletteTokens.length || row.paletteTokens.some(t => !token(t))) return null;
   if (!Array.isArray(row.layers) || row.layers.length<2 || row.layers.length>PLAN_LIMITS.layers) return null;
   const layers: PlanLayer[] = [];

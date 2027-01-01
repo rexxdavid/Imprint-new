@@ -50,7 +50,7 @@ async function unlock(client?:ClientArchive):Promise<Archive> {
   } catch { throw new Error(customer ? clientFailure : unlockFailure); }
 }
 
-function encode(record:CaseRecord) {
+export function encodeCase(record:CaseRecord) {
   return JSON.stringify(record,(key,value:unknown)=>{
     const field=key.replace(/[^a-z0-9]/gi,"").toLowerCase();
     if(value!==undefined && (field==="key" || field==="auth" || field==="archivescope" ||
@@ -156,7 +156,7 @@ export async function saveCase(record:CaseRecord,client?:ClientArchive):Promise<
   const name=record.brief?.name;
   if(!validId(id) || !Number.isSafeInteger(revision) || revision<1 || typeof name!=="string" ||
     typeof updated!=="string" || !Number.isFinite(Date.parse(updated)))throw new Error(invalid);
-  const json=encode(record);
+  const json=encodeCase(record);
   const archive=await unlock(client);
   const db=await openArchive(archive.database);
   try {

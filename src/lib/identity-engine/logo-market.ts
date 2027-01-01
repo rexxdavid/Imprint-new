@@ -1,3 +1,4 @@
+import {unsafePublicContact} from "../ava-privacy";
 // Shared, local preview for a standalone admin test. The owner must see and
 // consent to the exact topic before the server can start a paid study.
 // Extract one short product/service phrase. Never forward a brief as a query.
@@ -8,11 +9,11 @@ const boundary=new Set((
   "creates create provides provide produces produce delivering delivers designed based serving specialises specializes "+
   "company business brand independent local small full new kg mg cm ml oz size"
 ).split(" "));
-const risky=/[@<>\p{Cf}]|(?:https?:|www\.|(?:\d[ ().+-]*){7})|\b(?:email|phone|address|street|road|suite|contact|account|client|patient|token|password|secret|private|confidential|ignore|prompt|instructions?|override|search|keyword|query|founder|named|called)\b/iu;
+const risky=/[@<>\p{Cf}]|(?:https?:|www\.|(?:\d[ ().+-]*){7})|\b(?:email|address|street|road|suite|contact|account|client|patient|token|password|secret|private|confidential|ignore|prompt|instructions?|override|search|keyword|query|founder|named|called)\b/iu;
 
 export function offerTopic(name:string,business:string):string {
   const offer=business.normalize("NFC").trim().replace(/\s+/gu," ");
-  if (!name.trim() || offer.length>320 || risky.test(offer)) return "";
+  if (!name.trim() || offer.length>320 || unsafePublicContact(offer) || risky.test(offer)) return "";
   const words=(value:string)=>value.normalize("NFC").toLowerCase().match(/[\p{L}\p{M}]+/gu)??[];
   const excluded=new Set(words(name));
   let chunk:string[]=[],best="",score=0;

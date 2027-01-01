@@ -1,4 +1,5 @@
 import { clientCode, validClientContact } from "../../../src/lib/ava-gate";
+import {AIProviderError,providerFailureMessage} from "../../../src/lib/ai-provider";
 import { approvedClientRuntime } from "../../../src/lib/ava-runtime";
 import { adminNaming, handleNaming } from "../../../src/lib/naming-api";
 import { handleAva } from "../../../src/lib/ava-api";
@@ -6,7 +7,7 @@ import { handleReview } from "../../../src/lib/ava-review-api";
 import {createContinuation,claimContinuation,getContinuation,answerContinuation,continuationRecord,proposeContinuation,revokeContinuation} from "../../../src/lib/continuation";
 import {allow} from "../../../src/lib/limits";
 import { getFollowupSession, changeFollowupSession } from "../../../src/lib/followup-session";
-import { geminiKey, openRouterKey } from "../../../src/lib/llm";
+import {readAISettings} from "../../../src/lib/ai-settings";
 import { adminSessionValid, loginAdmin, logoutAdmin, openAdminSession, signAdminSession } from "../../../src/lib/auth";
 import { adminCookie, assertSameOrigin, clientToken, clipText, cookie, json, readCookie, readJson, visitorKey } from "../../../src/lib/http";
 import {
@@ -44,6 +45,7 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     return await dispatch(request, path);
   } catch (error) {
     if (error instanceof AvaExclusiveSession) return json({ error: "ava_exclusive" }, 409);
+    if (error instanceof AIProviderError)return json({error:providerFailureMessage(error),code:error.code,provider:error.provider},error.code==="ai_provider_http_error"?502:503);
     throw error;
   }
 }
@@ -193,8 +195,11 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
     if (!(await adminSessionValid(admin))) return json({ error: "Sign in required." }, 401);
     if (request.method === "GET" && key === "admin/diagnostic") return json(await latestExtraction());
     if (request.method === "GET" && key === "admin/config") {
+      const {activeProvider}=await readAISettings();
+      const selectedKey=activeProvider==="openai"?process.env.OPENAI_API_KEY:
+        process.env.IMPRINT_AVA_CLIENT_KEY||process.env.IMPRINT_OPENROUTER_API_KEY;
       return json({
-        llm: approvedClientRuntime() || Boolean(geminiKey() || openRouterKey()),
+        llm: Boolean(selectedKey?.trim()),
         ...(approvedClientRuntime() ? { clientAva: true } : {}),
         adminConfigured: Boolean(process.env.IMPRINT_ADMIN_KEY?.trim()),
       });

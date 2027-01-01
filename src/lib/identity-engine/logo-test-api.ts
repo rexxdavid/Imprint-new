@@ -1,3 +1,8 @@
+import {readAISettings} from "../ai-settings";
+import {avaConsentScopes} from "../ava-provider-consent";
+import {withAISettings,AIProviderError,providerFailureMessage} from "../ai-provider";
+import {withUsageContext} from "../ai-usage";
+import { readLogoIntent, matchesRequestedSlots, type ClientBrief } from "./logo-intent";
 import { offerTopic, marketQueries } from "./logo-market";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -7,21 +12,22 @@ import { bounded, Problem } from "../ava-api";
 import { clientBudget } from "../ava-gate";
 import { approvedClientRuntime, avaProviderKey } from "../ava-runtime";
 import { transaction } from "../db";
-import { clientToken, json, readCookie, safeEqual, sha256 } from "../http";
+import { isSameOriginRequest, clientToken, json, readCookie, safeEqual, sha256 } from "../http";
 import { identitySystemEnabled } from "./flag";
 import { ensure, LogoError, object, readDesignBrief } from "./logo-engine";
 import { finishStudy,studyRoughs,PHASE_CENTS,ReviewError,type Continuation } from "./logo-review";
-import { checkLogoImageRoute, ADMIN_SUNBURST, type DrawingModel, type DrawingPlanner, validDevelopmentBrief, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch, validSketchBrief } from "./logo-image";
+import { checkLogoImageRoute, ADMIN_SUNBURST, type DrawingModel, type DrawingPlanner, validDevelopmentBrief, LOGO_IMAGE_MODEL, LOGO_SKETCH_RESERVATION_USD, renderLogoSketch, validSketchBrief } from "./logo-image";
+import {redrawRecovery} from "./logo-recovery";
 import { haltLogoTest, remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "./logo-meter";
 import { VISUAL_RESEARCH_CENTS, isLogoTrio, LOGO_RESEARCH_CENTS, logoPublicTopic, researchLogo, researchSymbols, validateSymbolInput, secondaryBrief, StudyError, type LogoStudy } from "./logo-research";
 import { loadClientLogoProject, loadLogoProject } from "./logo-project";
-import type { LogoBrief, LogoProjectRef, SymbolInput } from "./logo-contract";
+import type { LogoBrief, LogoProject, LogoProjectRef, SymbolInput } from "./logo-contract";
 import { LIVE_SKETCH_FLAG } from "./sketchbook-adapter";
 
-const studyCents=LOGO_RESEARCH_CENTS, sketchCents=Math.ceil(LOGO_IMAGE_RESERVATION_USD*100);
+const studyCents=LOGO_RESEARCH_CENTS, sketchCents=Math.ceil(LOGO_SKETCH_RESERVATION_USD*100);
 type Env=Record<string,string|undefined>;
 const fullStudy=VISUAL_RESEARCH_CENTS+6*PHASE_CENTS;
-type Ticket={imageModel?:typeof ADMIN_SUNBURST;planner?:DrawingPlanner;visual?:true;next?:(Continuation & {index:number;nonce:string});project?:LogoProjectRef;sourceRevision?:string;expires:number;run:string;brief:LogoBrief;directions:LogoStudy["directions"]};
+type Ticket={providerScope?:string;imageModel?:typeof ADMIN_SUNBURST;planner?:DrawingPlanner;visual?:true;next?:(Continuation & {index:number;nonce:string});project?:LogoProjectRef;sourceRevision?:string;expires:number;run:string;brief:LogoBrief;directions:LogoStudy["directions"]};
 const blocked="Paid logo tests are disabled on this server.";
 const invalidTicket="Reopen the current research result in the same session.";
 
@@ -31,7 +37,7 @@ export function logoTrialEnabled(env:Env) {
   const allowed=(key:string)=>env[key]===undefined || env[key]==="1";
   return identitySystemEnabled(env) && allowed(LIVE_SKETCH_FLAG) && allowed("IMPRINT_ENABLE_ADMIN_LOGO_TEST")
     && env.IMPRINT_ENABLE_CLIENT_AI==="1" && env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1"
-    && env.IMPRINT_REALTIME_SEMANTIC==="1" && env.IMPRINT_OPENROUTER_RETENTION==="approved_safety_retention";
+    && env.IMPRINT_REALTIME_SEMANTIC==="1";
 }
 function liveReady() {
   return approvedClientRuntime() && !!avaProviderKey("text");
@@ -70,7 +76,7 @@ const errors:Record<string,string>={
   invalid_sketch_image:"The image provider did not return a valid full-resolution PNG.",
   invalid_sketch_response:"The image response could not be verified.",
   sketch_spend_limit:"The provider reported a cost above the reservation. Further testing is paused.",
-  invalid_sketch_usage:"OpenAI returned more image tokens than allowed. Testing is paused.",
+  invalid_sketch_usage:"The selected provider returned more image tokens than allowed. Testing is paused.",
   unverified_sketch_cost:"The sketch cost could not be verified. The reservation is being held.",
 };
 
@@ -120,9 +126,10 @@ const resume="Open your saved interview to continue.";
 function clientReply(data:unknown,status=200) {
   return Response.json(data,{status,headers:{"cache-control":"private, no-store",
     "cross-origin-resource-policy":"same-origin","x-content-type-options":"nosniff",
-    "vary":"Cookie, Authorization, Sec-Fetch-Site"}});
+    "vary":"Cookie, Authorization, Sec-Fetch-Site, Origin, Referer"}});
 }
 function clientError(error:unknown) {
+  if(error instanceof AIProviderError)return clientReply({error:error.code,provider:error.provider,message:providerFailureMessage(error)},503);
   if(error instanceof LogoError) {
     const paused=["trial_disabled","meter_unavailable","budget_exhausted","image_access_unavailable"];
     return clientReply({error:error.code,message:paused.includes(error.code)?unavailable:error.message},error.status);
@@ -136,7 +143,7 @@ function clientError(error:unknown) {
 export async function handleClientLogo(request:Request,env:Env,api:Services=services):Promise<Response> {
   if(!identitySystemEnabled(env))return json({error:"Not found."},404);
   try {
-    ensure(request.headers.get("sec-fetch-site")==="same-origin","Open IMPRINT on this site.","same_origin_required",403);
+    ensure(isSameOriginRequest(request),"Open IMPRINT on this site.","same_origin_required",403);
     const query=new URL(request.url).searchParams;
     const unlock=request.method==="GET" && query.toString()==="archive=unlock";
     ensure(unlock || !query.toString(),"Use your current project.","invalid_project");
@@ -154,7 +161,8 @@ export async function handleClientLogo(request:Request,env:Env,api:Services=serv
       }
       const enabled=!!secret && logoTrialEnabled(env) && api.ready();
       const ready=enabled && await remainingLogoCents()>=fullStudy;
-      return clientReply({project:{...project,designEvidence:designEvidence(symbolEvidence)},archiveScope,ready,message:ready?"":enabled?"The shared test allowance is too low for a complete visual study. Your previous sketches are still available.":unavailable});
+      const ai=avaConsentScopes(await readAISettings());
+      return clientReply({providerLabel:ai.providerLabel,providerScope:ai.providerScope,project:{...project,designEvidence:designEvidence(symbolEvidence)},archiveScope,ready,message:ready?"":enabled?"The shared test allowance is too low for a complete visual study. Your previous sketches are still available.":unavailable});
     }
     ensure(secret,unavailable,"trial_disabled",403);
     const session=createHmac("sha256",secret).update("imprint/client-logo/ticket/v1\0"+token).digest("hex");
@@ -174,13 +182,13 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
   if (request.method==="GET" && new URL(request.url).searchParams.get("archive")==="unlock") {
     const secret=configuredAdminKey();
     if (!authorized || !secret) return json({error:"admin_required"},401);
-    if (request.headers.get("sec-fetch-site")!=="same-origin")return json({error:"same_origin_required"},403);
+    if (!isSameOriginRequest(request))return json({error:"same_origin_required"},403);
     // This key is specific to this installation's admin secret and purpose.
     // Rotating that secret also retires access to prior local ciphertext.
     const key=createHmac("sha256",secret).update("imprint/logo-case/archive/aes-gcm/v1\0").digest("hex");
     return Response.json({key},{headers:{
       "cache-control":"private, no-store","cross-origin-resource-policy":"same-origin",
-      "x-content-type-options":"nosniff","vary":"Cookie, Sec-Fetch-Site",
+      "x-content-type-options":"nosniff","vary":"Cookie, Sec-Fetch-Site, Origin, Referer",
     }});
   }
   if (!authorized) return request.method==="GET" ? json({authorized:false,ready:false,
@@ -201,7 +209,9 @@ export async function handlePaidLogo(request:Request,env:Env,api:Services=servic
     const heldCents=await unsettledLogoCents();
     const selected=new URL(request.url).searchParams.get("imageModel")===ADMIN_SUNBURST ? ADMIN_SUNBURST : LOGO_IMAGE_MODEL;
     const message=allowed?await api.imageCheck(selected):blocked;
-    return json({authorized,heldCents,ready:allowed && !message,message,remainingCents,studyCents,sketchCents,model:"OpenAI direct · "+selected});
+    const settings=await readAISettings(),ai=avaConsentScopes(settings);
+    const model=selected===ADMIN_SUNBURST?(ai.provider==="openrouter"?"openai/":"")+selected:settings.models[ai.provider].image;
+    return json({authorized,providerLabel:ai.providerLabel,providerScope:ai.providerScope,heldCents,ready:allowed && !message,message,remainingCents,studyCents,sketchCents,model:ai.providerLabel+" · "+model});
   }
 
   return handleLogoAction(request,env,api,session);
@@ -245,7 +255,7 @@ async function symbolPreview(token:string,session:string,body:Record<string,unkn
 async function handleLogoAction(request:Request,env:Env,api:Services,session:string,token?:string) {
   const client=token!==undefined;
   try {
-    ensure(request.method==="POST" && request.headers.get("sec-fetch-site")==="same-origin" &&
+    ensure(request.method==="POST" && isSameOriginRequest(request) &&
       request.headers.get("content-type")?.split(";")[0].trim()==="application/json","Use the IMPRINT test page.","same_origin_required",403);
     const bytes=await bounded(request,64000);
     let body:Record<string,unknown>;
@@ -267,21 +277,38 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     if(client && action==="symbolBrief"){
       const {input,preview}=await symbolPreview(token,session,body);
       const ready=logoTrialEnabled(env) && api.ready() && await remainingLogoCents()>=studyCents;
-      return clientReply({input,preview,ready});
+      const ai=avaConsentScopes(await readAISettings());
+      return clientReply({input,preview,ready,providerLabel:ai.providerLabel,providerScope:ai.providerScope});
     }
     if(!client && action==="projectBrief"){
       // No provider request, ticket, reservation or write for a project preview.
       ensure(env.IMPRINT_ENABLE_ADMIN_LOGO_TEST!=="0","Project briefs are disabled.","trial_disabled",403);
       const project=await load(projectId(body.sessionId));
       ensure(await adminSessionValid(session),"Please sign in to IMPRINT admin.","admin_required",401);
-      return Response.json({project},{headers:{"cache-control":"private, no-store","vary":"Cookie, Sec-Fetch-Site",
+      return Response.json({project},{headers:{"cache-control":"private, no-store","vary":"Cookie, Sec-Fetch-Site, Origin, Referer",
         "cross-origin-resource-policy":"same-origin","x-content-type-options":"nosniff"}});
     }
     ensure(logoTrialEnabled(env) && api.ready(),blocked,"trial_disabled",403);
+    const providerSettings=await readAISettings(),ai=avaConsentScopes(providerSettings);
+    let ticketProviderScope:string|undefined;
     let project:LogoProjectRef|undefined;
     let sourceRevision:string|undefined;
+    let usageSessionId:string|undefined;
     let name:string;
     let reviewed:string[]=[];
+    let namingCulture:string|undefined;
+    function verifyScope(current:LogoProject){
+      // Pull the direction from the same revision as the approved name.
+      // Discard any free-form override from the browser.
+      namingCulture=current.namingCulture;
+      const scope=current.scope;
+      if(!scope||action!=="research")return;
+      ensure(!scope.missingDetail,"Review the original logo description before starting.","logo_detail_required",409);
+      if(scope.resolve.length)ensure(client&&body.scopeConfirmed===current.sourceRevision,
+        "The founder needs to decide which materials may change.","scope_required",409);
+      if(scope.decision==="refine")ensure(readDesignBrief(body.brief).research===current.brief.research,
+        "Keep the original logo instructions in this brief.","scope_changed",409);
+    }
     async function checkProject() {
       if(token!==undefined){
         if(action==="symbol"){
@@ -290,6 +317,8 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
           return;
         }
         const current=await loadClientLogoProject(token,reviewed.length>0);
+        usageSessionId=current.sessionId;
+        verifyScope(current);
         if(reviewed.length)ensure(JSON.stringify(designEvidence(current.symbolEvidence))===JSON.stringify(reviewed),changed,"stale_project",409);
         ensure(current.sourceRevision===sourceRevision,changed,"stale_project",409);
         ensure(current.brief.name===name,"Change the name in your original project first.","name_locked",409);
@@ -297,6 +326,8 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       }
       if(!project)return;
       const current=await load(project.sessionId);
+      usageSessionId=current.sessionId;
+      verifyScope(current);
       ensure(current.sessionId===project.sessionId && current.sourceRevision===project.sourceRevision,
         "The project changed. Open the latest brief from Admin before continuing.","stale_project",409);
       ensure(current.brief.name===name,"Keep the approved spelling. Change the name in the original project.","name_locked",409);
@@ -310,6 +341,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     if(action==="symbol"){
       ensure(token,"Open your saved interview.","sign_in_required",401);
       const {input,preview,focus}=await symbolPreview(token,session,body);
+      usageSessionId=(await loadClientLogoProject(token,true)).sessionId;
       ensure(body.preview===preview,changed,"stale_project",409);
       name=input.brief.name;
       run=sha256(session+"."+requestId);
@@ -346,7 +378,13 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
         imageModel=ADMIN_SUNBURST;
       }
       const variant=imageModel===ADMIN_SUNBURST ? {imageModel:ADMIN_SUNBURST} as const : {};
-      const drawingBrief={...brief,...companion};
+      const drawingBrief:ClientBrief={...brief,...companion};
+      if(client){
+        try{
+          const intent=readLogoIntent(object(body.brief).logoIntent,drawingBrief);
+          if(intent)drawingBrief.logoIntent=intent;
+        }catch{throw new LogoError("invalid_logo_intent","Choose up to three available logo types and feelings.");}
+      }
       checkPublicText(JSON.stringify(drawingBrief));
       const automatic=body.researchMode==="auto";
       if(automatic){
@@ -361,6 +399,8 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       catch { throw new LogoError("invalid_topic","Use 2–85 characters and up to ten public category and market keywords."); }
       run=sha256(client?session+"."+requestId:requestId);
       execute=async()=>{
+        if(namingCulture)drawingBrief.namingCulture=namingCulture;
+        else delete drawingBrief.namingCulture;
         const result=adaptive ? await api.research(drawingBrief,topic,client?"visual":"experience",reviewed) : await api.research(drawingBrief,topic);
         const study=client ? {...result,directions:result.directions.map(primaryOnly)} : planner ? {...result,planner,...variant,
           ...(automatic?{researchMode:"auto",queries:marketQueries(topic)}:{})} : result;
@@ -372,6 +412,9 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
         if (!isLogoTrio(study.directions) || (client && (!study.references?.length || study.directions.some(d=>!d.strategy?.presentation || !study.references?.some(r=>r.source===d.source))))) {
           return {costUSD:study.costUSD,result:{study,message:errors.logo_concepts_incomplete}};
         }
+        if(client && drawingBrief.logoIntent && !matchesRequestedSlots(drawingBrief.logoIntent,study.directions)){
+          return {costUSD:study.costUSD,result:{study,message:"These proposals missed a requested logo type. No drawings were requested."}};
+        }
         if (!study.directions.every(direction=>visual?validDevelopmentBrief(drawingBrief,direction,""):validSketchBrief(drawingBrief,direction,"",planner))) {
           return {costUSD:study.costUSD,result:{study,message:"One or more drawing instructions were too long or contained private text. No drawings were requested."}};
         }
@@ -381,12 +424,13 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
             exploration.candidates[id-1]?.hook===study.directions[i].strategy?.feature))){
           return {costUSD:study.costUSD,result:{study,message:errors.logo_concepts_incomplete}};
         }
-        const ticket=seal({run,planner,...variant,brief:drawingBrief,...(client?{sourceRevision,visual:true as const}:project?{project}:{}),
+        const ticket=seal({providerScope:ai.providerScope,run,planner,...variant,brief:drawingBrief,...(client?{sourceRevision,visual:true as const}:project?{project}:{}),
           directions:study.directions,expires:Date.now()+7200000},session);
         return {costUSD:study.costUSD,result:{ticket,study}};
       };
     } else {
       const ticket=open(body.ticket,session);
+      ticketProviderScope=ticket.providerScope;
       if(ticket.imageModel!==undefined){
         ensure(!client && !ticket.visual && !ticket.project && (ticket.planner==="PD04" || ticket.planner==="PD05") &&
           ticket.imageModel===ADMIN_SUNBURST,invalidTicket,"invalid_ticket",403);
@@ -445,36 +489,73 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     if(action!=="symbol")await checkProject();
     const isStudy=action==="research" || action==="symbol";
     const cents=visual?(isStudy?VISUAL_RESEARCH_CENTS:PHASE_CENTS):isStudy?studyCents:sketchCents;
+    const id=client?sha256(session+"."+requestId):requestId;
+    // A first drawing may only be recovered from a project-bound ticket.
+    // Check the current consent and revision under the same lock as the read.
+    // Standalone admin sketches retain their original one-use behaviour.
+    const first=action==="draw"&&(client||!!project);
+    const recovery=first||action==="refine"||action==="develop"?redrawRecovery(session,id,body):undefined;
+    ensure(!body.recoverOnly||body.recoverOnly===true&&!!recovery,"Select a saved drawing to recover.","invalid_request");
+    // Draw, development and refinement replies all carry project data.
+    // Re-read the grant and signed revision while the saved reply is read.
+    const prior=recovery?await transaction(async()=>{
+      await checkProject();
+      return recovery.lookup();
+    }):undefined;
+    if(first&&prior)ensure(body.recoverOnly===true,"This drawing was already requested.","duplicate_request",409);
+    // A lookup must never fall through to availability checks or dispatch.
+    ensure(!body.recoverOnly||prior,"No matching drawing was found.","redraw_not_found",409);
+    if(prior)return client?clientReply(prior):json({...prior,remainingCents:await remainingLogoCents(),heldCents:await unsettledLogoCents()});
     const pending=await unsettledLogoCents();
     // The provider check is free and precedes the durable action lock. Check
     // enough headroom for a complete round before initiating research.
     const required=visual?(action==="research"?fullStudy:action==="develop"?cents:2*cents):action==="research"?cents+3*sketchCents:cents;
     ensure(await remainingLogoCents()>=required,"The remaining test allowance is too small for this step.","budget_exhausted",402);
+    ensure((isStudy?body.providerScope:ticketProviderScope)===ai.providerScope,
+      "The AI provider settings changed, or this study has an older permission. Reload the brief and approve the current provider before starting a new study.","provider_consent_required",403);
     const problem=action==="symbol"?"":await api.imageCheck(imageModel);
     ensure(!problem,problem,"image_access_unavailable",503);
-    // Reserve the maximum for both providers before dispatch. Visual
-    // critique uses OpenRouter. Generation and edits go directly to OpenAI.
+    // Reserve the maximum for the chosen provider's drawing and visual review.
+    // One approved provider/model snapshot remains pinned for this operation.
     if (isStudy || visual) ensure(await api.meter(pending+(visual&&!isStudy?10:cents)),"The research balance or key could not be verified. No generation was requested.","meter_unavailable",402);
     ensure((client || await adminSessionValid(session)) && logoTrialEnabled(env) && api.ready(),blocked,"trial_disabled",403);
     // Keep the interview locked from the final consent/revision check until
     // funds are reserved. Never hold the transaction during provider work.
     const reservation=await transaction(async()=>{
       await checkProject();
-      const id=client?sha256(session+"."+requestId):requestId;
-      return reserveLogoCall({requestId:id,run,action,index,cents});
+      ensure(avaConsentScopes(await readAISettings()).providerScope===ai.providerScope,
+        "The AI provider changed. Reload this brief and approve the current provider.","provider_consent_required",403);
+      const hold=await reserveLogoCall({requestId:id,run,action,index,cents});
+      await recovery?.reserve();
+      return hold;
     });
     try {
-      const {costUSD,result}=await execute();
+      const {costUSD,result}=await withAISettings(providerSettings,()=>withUsageContext({engine:"logo",sessionId:usageSessionId,runId:run,brandName:name},execute));
       if (!Number.isFinite(costUSD) || costUSD>cents/100) throw Error("sketch_spend_limit");
-      const remainingCents=await settleLogoCall(reservation,costUSD);
-      if(client)return clientReply(result);
-      return json({...result,remainingCents,heldCents:await unsettledLogoCents()});
+      // Approval can change during a provider call. Recheck under the owner
+      // lock and retain only the financial receipt if access has changed.
+      // No artwork, ticket or reusable reply leaves a withdrawn project.
+      return await transaction(async()=>{
+        try {
+          await checkProject();
+          if(!client&&project)ensure(await adminSessionValid(session),"Please sign in to IMPRINT admin.","admin_required",401);
+        }catch(error){
+          if(!(error instanceof LogoError))throw error;
+          await settleLogoCall(reservation,costUSD);
+          return client?clientError(error):json({error:error.code,message:error.message},error.status);
+        }
+        await recovery?.save(result);
+        const remainingCents=await settleLogoCall(reservation,costUSD);
+        if(client)return clientReply(result);
+        return json({...result,remainingCents,heldCents:await unsettledLogoCents()});
+      });
     } catch (error) {
       const code=error instanceof Error ? error.message : "";
       const studyError=isStudy && error instanceof StudyError ? error : undefined;
       const verified=error instanceof ReviewError?error.settledUSD:studyError?.verifiedCostUSD;
       if (studyError?.overrun || code==="sketch_spend_limit" || code==="invalid_sketch_usage") await haltLogoTest();
       else if (verified!==undefined) await settleLogoCall(reservation,verified);
+      if(error instanceof AIProviderError)return client?clientError(error):json({error:error.code,provider:error.provider,message:providerFailureMessage(error),remainingCents:await remainingLogoCents(),heldCents:await unsettledLogoCents()},503);
       if(client){
         const message=action==="symbol"?"The symbol study couldn’t be completed. Your saved choices are unchanged. No automatic retry was made.":
           code==="logo_visual_evidence_missing"?"The sources didn’t yield a usable visual reference. No sketch was commissioned. Try more specific public design keywords.":
@@ -488,12 +569,12 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       const known=Object.prototype.hasOwnProperty.call(errors,code);
       const stage=studyError?.stage;
       const label=stage==="concepts"?"Concept development":"Public search";
-      let message=known ? errors[code] : status ? "OpenAI declined the image request (HTTP "+status+")."
+      let message=known ? errors[code] : status ? ai.providerLabel+" declined the image request (HTTP "+status+")."
         : "The provider response could not be verified.";
       if (studyError?.overrun) message="Research exceeded its cost limit. Further testing is paused.";
       else if (action==="research") {
         if (stage && code==="logo_research_cost_unverified") message=label+" stopped because the provider cost could not be verified.";
-        message+=verified!==undefined ? " The provider reported $"+verified.toFixed(4)+" for completed research."
+        message+=verified!==undefined ? (studyError?.costBasis==="conservative_hold"?" The completed research retains a conservative $"+verified.toFixed(4)+" allowance, including unpriced search credits.":studyError?.costBasis==="estimated"?" Completed research is estimated at $"+verified.toFixed(4)+".":" The provider reported $"+verified.toFixed(4)+" for completed research.")
           : " $"+(cents/100).toFixed(2)+" is reserved for this attempt.";
       }
       return json({error:known || status ? code : "provider_failed",message,
@@ -501,6 +582,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     }
   } catch (e) {
     if(client)return clientError(e);
+    if(e instanceof AIProviderError)return json({error:e.code,provider:e.provider,message:providerFailureMessage(e)},503);
     if(e instanceof LogoError || e instanceof Problem) return json({error:e.code,message:e instanceof LogoError?e.message:"Check the request size.",
       remainingCents:await remainingLogoCents(),heldCents:await unsettledLogoCents()},e.status);
     return json({error:"trial_unavailable",message:"The test could not be completed safely. Check the budget before starting again."},503);

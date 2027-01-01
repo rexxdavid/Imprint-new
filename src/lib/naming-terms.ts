@@ -1,0 +1,74 @@
+import {unsafePublicContact} from "./ava-privacy";
+import {resolveLaunch, uncertainValue, vagueAnswer} from "./ava-current";
+import {restrictedUse} from "./ava-publication";
+
+export function cleanTerm(value:string) {
+  return value.normalize("NFC").trim().replace(/[.!?]+$/u,"").trim();
+}
+export function unfinished(value:string) {
+  return /\b(?:a|an|the|this|their|our|and|or|but|by|for|from|with|of|into|to|returning|hide|without|on|at)$/i.test(cleanTerm(value)) ||
+    /[,;:…-]$|\.{3}$/.test(value.trim());
+}
+export function publicPrice(value:string) {
+  const text=cleanTerm(value);
+  if (!text || uncertainValue(text) || restrictedUse(text) ||
+      /\b(?:private|confidential|not|later|decide|pending|unspecified|unanswered|undetermined|none|unavailable|prefer|no price|cancelled|withdrawn|unpriced|tba)\b/i.test(text)) return "";
+  // Only the reviewed public keyword is normalized. Retain the source
+  // value and currency in the interview and in the signed customer scope.
+  const codes:Record<string,string>={"₦":"NGN","£":"GBP","€":"EUR","₹":"INR",
+    "R$":"BRL","NZ$":"NZD","US$":"USD","CA$":"CAD","C$":"CAD","AU$":"AUD","A$":"AUD",
+    "HK$":"HKD","S$":"SGD","MX$":"MXN","₩":"KRW","₺":"TRY","₱":"PHP","₫":"VND","฿":"THB"};
+  const term=text.replace(/^we charge\s+/i,"")
+    .replace(/(?:\b(?:NZ|US|CA|AU|HK|MX|R|C|A|S)\$|[₦£€₹₩₺₱₫฿])/gu,
+      (unit,offset)=>offset&&/\p{L}/u.test(text.replace(/^we charge\s+/i,"")[offset-1])?unit:" "+codes[unit]+" ")
+    .replace(/\s+/gu," ").trim();
+  // Require a currency code for ambiguous dollar or yen/yuan prices. Do not infer
+  // nationality from the language, script or founder's location.
+  if(/[¥$]/.test(term))return "";
+  return term.replace(/\d+(?:[.,]\d+)+/g,n=>{
+    if(/^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(n))return n.replace(/,/g,"");
+    if(/^\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(n))return n.replace(/\./g,"").replace(",",".");
+    if(/^\d+[.,]\d{1,2}$/.test(n))return n.replace(",",".");
+    return "!";
+  });
+}
+// Mask only full decimal amounts for character-set validation. Never
+// permit dots in arbitrary public terms, domains or chains of digits.
+export function priceCharacters(s:string) {
+  return s.replace(/(^|[ -])(\d+)\.(\d{1,2})(?=$|[ -])/g,"$1$2$3");
+}
+export function validBuyer(text:string) {
+  return !vagueAnswer("audience",text) && !restrictedUse(text) &&
+    !/\b(?:rather not|prefer not|not (?:the|our|my)|i meant|instead of|never mind)\b/i.test(text);
+}
+export function publicTerm(key:string,raw:string) {
+  return key==="price" ? publicPrice(raw) : cleanTerm(raw);
+}
+export function validPublicTerm(key:string,raw:string) {
+  const s=publicTerm(key,raw);
+  return s.length<=(key==="price"?60:90) && !restrictedUse(raw) &&
+    (key!=="job" || !unfinished(raw)) &&
+    /^[\p{L}\p{M}\p{N} &’',-]+$/u.test(key==="price"?priceCharacters(s):s) && /\p{L}/u.test(s) &&
+    !/^(?:unknown|tbd|not sure|any|not applicable|unsure|none|any language|no preference)$/i.test(s) &&
+    !unsafePublicContact(s) && !/(?:\d[ ,-]*){7}|\b(?:sk-or|email|password|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/iu.test(s);
+}
+
+// Derive only from the selected launch answer. Expansion plans, founder
+// addresses and other mentions of cities are not launch locations.
+export function launchMarket(raw:string) {
+  const place=resolveLaunch(raw)?.place;
+  if (!place) return "";
+  // Internal dots in e.g. St. John's are permitted in the source, but
+  // punctuation is limited in the separately reviewed public keyword.
+  const term=place.replace(/\.(?=\s|\p{L}\b)/gu,"");
+  return validPublicTerm("market",term) ? term : "";
+}
+
+// A private closing note stays out of suggestions. Compare it only against
+// an explicitly entered market, before granting a public search.
+export function matchesLaunchMarket(market:string,suggested:string,notes?:readonly {field:string;answer:string;reviewed?:true}[]) {
+  const correction=notes?.find(n=>n.field==="launch" && n.reviewed);
+  const expected=correction?launchMarket(correction.answer):suggested;
+  const key=(value:string)=>value.normalize("NFC").trim().toLowerCase().replace(/\s+/gu," ");
+  return !expected || key(market)===key(expected);
+}

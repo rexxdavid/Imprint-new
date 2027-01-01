@@ -6,7 +6,7 @@ import {isAbstractMashup,gateNames} from "../src/lib/naming-engine/gates";
 import {createResearch,culturalQueryPlan,isLowSignalSource,type ResearchScope} from "../src/lib/naming-engine/research";
 import {runNaming,type RunContext} from "../src/lib/naming-engine/run";
 import {failureLessons} from "../src/lib/naming-engine/techniques";
-import {approval,fixture,generatorBuckets,namingSamples} from "./naming-fixtures";
+import {approval,fixture,generatorBuckets,namingSamples,refillSamples} from "./naming-fixtures";
 import type {Ledger} from "../src/lib/naming-engine/ledger";
 import type {Job} from "../src/lib/naming-engine/editor";
 import type {MarketStudy,Screen} from "../src/lib/naming-engine/research";
@@ -115,13 +115,16 @@ test("Generator and critic keep Jester, category fit and anti-mashup rules witho
   assert.equal(row.pass,true);
 });
 
-test("Cultural Surprise me builds a Nigeria query plan and verifies sources beyond four searches",async()=>{
+test("Cultural Surprise me keeps research open across regions and verifies sources beyond four searches",async()=>{
   const plan=culturalQueryPlan({...clothing,language:"Surprise me"},"Surprise me");
   assert.ok(plan.length>=4);
   assert.ok(plan.every(([,query])=>!/surprise/i.test(query)));
-  assert.ok(plan.some(([,query])=>/Yoruba/.test(query)));
-  assert.ok(plan.some(([,query])=>/Igbo/.test(query)));
-  assert.ok(plan.some(([,query])=>/Hausa/.test(query)));
+  assert.ok(plan.every(([,query])=>!/Yoruba|Igbo|Hausa|Nigeria|Lagos/i.test(query)));
+  for(const choice of ["Māori","日本語","ʻŌlelo Hawaiʻi","Quechua","Gàidhlig","العربية","Yorùbá","Ainu","Sámi"]) {
+    const queries=culturalQueryPlan({...clothing,market:"Accra",language:choice});
+    assert.ok(queries.length>=3 && queries.every(([,q])=>q.includes(choice) && !/Accra|Akan/.test(q)));
+  }
+  assert.deepEqual(culturalQueryPlan({...clothing,language:""}),[]);
   assert.ok(plan.some(([,query])=>/cultural design heritage|cultural brand names/.test(query)));
 
   const queries:string[]=[];
@@ -162,6 +165,7 @@ test("Cultural Surprise me builds a Nigeria query plan and verifies sources beyo
   };
   const names=namingSamples;
   const ctx:RunContext={
+    refill:true,
     run:"cultural-surprise",ledger,signal:new AbortController().signal,
     read:async()=>({report,choices,receipt,revision:1}),
     reserve:async()=>true,
@@ -178,7 +182,7 @@ test("Cultural Surprise me builds a Nigeria query plan and verifies sources beyo
       jobs.push(job);
       if(job.role==="generator")return {costUSD:.02,value:{
         opening:"Look for a buying ritual.",analogues:[{source:2,interpretation:"A moment of relief."},{source:3,interpretation:"A practical gesture."}],
-        buckets:generatorBuckets(names)}};
+        buckets:generatorBuckets(jobs.filter(j=>j.role==="generator").length===1?names:refillSamples)}};
       const rows=(job.data as {names:{name:string}[]}).names;
       if(job.role==="director")return {costUSD:.01,value:{reviews:rows.map(({name})=>({name,
         scores:[8,8,8,8,8],read:"A light sound",sentence:"I asked for "+name+" today.",
