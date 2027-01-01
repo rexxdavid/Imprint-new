@@ -9,8 +9,8 @@ import {unsafePublicContact} from "../ava-privacy";
 // a search. Snippets are untrusted observations, never evidence of word origin.
 import {allowedRegistryInput, encodedDomain, marketDomains} from "./domain-market";
 import { AsyncLocalStorage } from "node:async_hooks";
-import {priceCharacters,withoutPublicPrices} from "../naming-terms";
-import { createHash } from "node:crypto";
+import {priceCharacters,publicResearchPrice,publicSearchQuery,withoutPublicPrices} from "../naming-terms";
+import { createHash, randomUUID } from "node:crypto";
 
 export type ResearchScope = {
   subcategory: string; market: string; language?: string; job: string; price: string; industry?: string;
@@ -258,9 +258,10 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
     inflight=Math.max(0,inflight-1);
     slotWaiters.shift()?.();
   };
+  const operation=randomUUID().replace(/-/g,"").slice(0,20);
   const run=async(query:string,signal:AbortSignal)=>{
-    query=withoutPublicPrices(query);
-    if(!query)return firecrawlFailure("invalid_query");
+    query=publicSearchQuery(query);
+    if(!query||/"\s*"/.test(query))return firecrawlFailure("invalid_query");
     if(!token)return firecrawlFailure("missing_key","unavailable");
     if(creditsExhausted)return firecrawlFailure("http_402");
     let rateRetries=0,transientRetries=0,held=false,attempt=0;
@@ -274,7 +275,7 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
         await acquire(signal);
         held=true;
         try {
-          const res=await usageFetch({step:researchPurpose.getStore()??"research-search",provider:"firecrawl",model:"search",units:{searchCredits:1},attempt:++attempt},send)(firecrawlEndpoint,{
+          const res=await usageFetch({step:researchPurpose.getStore()??"research-search",provider:"firecrawl",model:"search",units:{searchCredits:1},attempt:++attempt,imageSize:"op."+operation},send)(firecrawlEndpoint,{
             method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
             body:JSON.stringify({query,limit:4,sources:["web"]}),redirect:"error",cache:"no-store",
             signal:AbortSignal.any([signal,AbortSignal.timeout(firecrawlTimeoutMs)]),
@@ -340,7 +341,7 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
     if(ctx?.sessionId&&clientTesting()){
       // The journey log stores the same price-free query that was searched.
       await journal(ctx.sessionId,{kind:"research",engine:ctx.engine,run:ctx.runId,purpose:researchPurpose.getStore()??"public search",
-        query:reportText(withoutPublicPrices(query)),result:result.status,sources:result.results.map(r=>({title:reportText(r.title),url:publicSource(r.url)}))});
+        query:reportText(publicSearchQuery(query)),result:result.status,sources:result.results.map(r=>({title:reportText(r.title),url:publicSource(r.url)}))});
     }
     return result;
   };
@@ -439,15 +440,15 @@ function marketQueries(scope:ResearchScope):[Purpose,string][] {
   // #98 includes the approved price band. Numeric prices are stripped before
   // the query is searched, stored, or written to the journey log.
   return [["category",searchTerms(subcategory,market,"competing brands")],
-    [market?"market":"category",searchTerms(subcategory,market,price,job,"products companies")],
-    ...analogues.map((c):[Purpose,string]=>["analogue",searchTerms(c,price,job,"brand identity case study")])];
+    [market?"market":"category",searchTerms(subcategory,market,publicResearchPrice(price),job,"products companies")],
+    ...analogues.map((c):[Purpose,string]=>["analogue",searchTerms(c,publicResearchPrice(price),job,"brand identity case study")])];
 }
 function fallbackQueries(scope:ResearchScope):[Purpose,string][] {
   const {subcategory,market,job,price}=scope;
   const extra=analogueSectors(scope).slice(2,4);
   return [["category",searchTerms(subcategory,market,"brands")],
     [market?"market":"category",searchTerms(subcategory,market,"companies")],
-    ...extra.map((c):[Purpose,string]=>["analogue",searchTerms(c,price,"brand design cultural reference")]),
+    ...extra.map((c):[Purpose,string]=>["analogue",searchTerms(c,publicResearchPrice(price),"brand design cultural reference")]),
     ["analogue",searchTerms(analogueSectors(scope)[0],job,"brand identity case study")]];
 }
 // A market describes the audience. Only the customer's chosen tradition
@@ -670,11 +671,12 @@ export function createResearch(options:Options={}) {
   async function lookup([purpose,query]:[Purpose,string]):Promise<Query>{
     signal.throwIfAborted();
     // Store and search the same price-free query. The founder range stays in the brief.
-    query=withoutPublicPrices(query);
+    query=publicSearchQuery(query);
     const key=createHash("sha256").update("imprint-public-study-v1\n"+purpose+"\n"+query).digest("hex");
     const reusable=cache&&(purpose==="category"||purpose==="market"||purpose==="analogue"||purpose==="cultural");
     const answer=(status:Status,hits:Hit[]=[],checkedAt=stamp(),error?:string):Query=>({purpose,query,status,checkedAt,
       results:hits.map(r=>({...r,checkedAt})),...(error?{error}:{})});
+    if(!query||/"\s*"/.test(query))return answer("unavailable",[],stamp(),"search_unavailable");
     if(reusable) {
       try {
         const data=await cache.get(key,access(purpose,key));
@@ -769,7 +771,7 @@ export function createResearch(options:Options={}) {
       // Keep all four checks and their cost without claiming local coverage
       // when the founder has only approved a category.
       const checks=namingPlan.checks.map((purpose):[Purpose,string]=>purpose==="name-market"&&!scope.market
-        ?["name-exact",quoted]:[purpose,searchTerms(quoted,terms[purpose])]);
+        ?["name-exact",quoted]:[purpose,quoted+" "+withoutPublicPrices(terms[purpose]??"")]);
       const queries=await limited(checks,2,lookup);
       const conflict=checkConflict(scope,name,queries);
       const meaning=checkMeaning(scope,name,queries.find(q=>q.purpose==="meaning")!);

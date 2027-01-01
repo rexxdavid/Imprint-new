@@ -180,7 +180,7 @@ test("Selected OpenAI uses one reservation and token estimates do not release fu
   const job=namingModel({prices:priceFixture,resolve:providerFixture("openai","gpt-4.1","openai-fixture-key"),send:b.modelSend});
   const result=await job({role:"director",system:"Judge a name.",data:{name:"Test"}},new AbortController().signal);
   assert.deepEqual(result.value,{ok:true});
-  assert.equal(result.costUSD,(2*100+10*50)/1_000_000);
+  assert.equal(result.costUSD,b.usage.modelUSD);
   assert.equal(b.usage.models,1);
   assert.equal(b.usage.modelUSD,(2*100+8*50)/1_000_000);
   assert.equal(b.usage.reservedCents,10);

@@ -6,7 +6,7 @@ import { approved, fromReport } from "../src/lib/naming-engine/brief";
 import {clientTestingEnv} from "./helpers/client-testing";
 import { blank, changeNaming, fresh, namingInputs, project, NAMING_LEASE_MS, type NamingState } from "../src/lib/naming-state";
 import type { NamingAction, NamingMode, NamingRound } from "../src/lib/naming-types";
-import { add } from "./naming-fixtures";
+import { add, fixture, founders } from "./naming-fixtures";
 
 function discovery():AvaMemory {
   const m:AvaMemory={...initialMemory(),startingFromScratch:true,done:true,focus:"",question:""};
@@ -329,6 +329,18 @@ test("privacy checks include public terms, supplemental copy and the avoid box, 
   }
 });
 
+
+test("A country-only launch market can be accepted unchanged and still start naming",()=>{
+  const {memory,report,choices}=fixture({...founders[4],market:"Nigeria"});
+  const view=namingInputs(memory);
+  assert.equal(view.suggested.market,"Nigeria");
+  const s=fresh();
+  apply(s,{...start,include:choices.include.map(item=>typeof item==="number"?item:view.fields.indexOf(item.field)).filter(index=>index>=0),
+    scope:{...start.scope,market:"Nigeria",price:"Budget"}},memory);
+  assert.equal(s.pending?.brief.scope.market,"Nigeria");
+  const brief=fromReport(report,{...choices,market:"Nigeria"},3);
+  assert.equal(brief.publicScope.market,"Nigeria");
+});
 
 test("cultural naming accepts a customer's choice across scripts without substituting the market language",()=>{
   for(const language of ["Māori","Te Reo Māori","日本語","Gàidhlig","Sámi","العربية","हिन्दी","한국어","Quechua","Diné Bizaad","ʻŌlelo Hawaiʻi"]) {

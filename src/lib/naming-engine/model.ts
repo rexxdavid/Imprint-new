@@ -6,7 +6,7 @@ import {namingPlan} from "./plan";
 import type { Model } from "./editor";
 import { MAX_AVA_COST_USD } from "../ava-supervisor";
 import {AIProviderError,resolveAIProvider,providerChatBody,type AIRole,type AISelection} from "../ai-provider";
-import {estimateUsageCost,usageFetch} from "../ai-usage";
+import {estimateUsageCost,providerUsage,usageFetch} from "../ai-usage";
 import { openRouterProviderPolicy } from "../llm";
 
 export const openaiEndpoint="https://api.openai.com/v1/chat/completions";
@@ -40,8 +40,8 @@ function statusCode(status:number){
   return Number.isInteger(status)&&status>=100&&status<=599?String(status):"error";
 }
 export function openaiNamingModel(){ return "gpt-4.1"; }
-export async function estimateOpenAICost(promptTokens:number,completionTokens:number,model="gpt-4.1"){
-  return estimateUsageCost({provider:"openai",model,units:{inputTokens:promptTokens,outputTokens:completionTokens}});
+export async function estimateOpenAICost(promptTokens:number,completionTokens:number,model="gpt-4.1",cachedInputTokens=0){
+  return estimateUsageCost({provider:"openai",model,units:{inputTokens:promptTokens,outputTokens:completionTokens,...(cachedInputTokens?{cachedInputTokens}:{})}});
 }
 export async function namingModelPrices(selected:AISelection){
   const [prompt,completion]=await Promise.all([
@@ -164,6 +164,13 @@ export function namingModel({send=fetch,resolve=resolveAIProvider,prices=namingM
       const reply=await dispatch({url:selected.baseUrl+"/chat/completions",key:selected.key,body,send:measuredSend,signal,timeout,
         prefix:selected.provider==="openai"?"naming_openai_error":"naming_provider_error"});
       const result=readResult(reply,{testing,key:selected.key,started,signal,timeout,expectModel:selected.model,openai:selected.provider==="openai",prices:rates,outputLimit});
+      const reported=reply?.usage?.cost;
+      if(selected.provider==="openai"&&!(typeof reported==="number"&&Number.isFinite(reported)&&reported>=0)){
+        const model=typeof reply.model==="string"?reply.model:selected.model;
+        const measured=providerUsage(reply,model);
+        const shared=await estimateUsageCost({provider:"openai",model,units:measured.units,usageKnown:measured.known});
+        if(shared!==null){result.costUSD=shared;result.usage.costUSD=shared;}
+      }
       usage=result.usage;
       return {value:result.value,costUSD:result.costUSD};
     };

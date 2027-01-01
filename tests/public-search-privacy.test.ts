@@ -21,7 +21,7 @@ test("Outbound Firecrawl queries drop founder price ranges and keep the product 
   assert.equal(withoutPublicPrices("N26 banking"),"N26 banking");
   assert.equal(withoutPublicPrices("boxes 18k to 25k per box wholesale"),"boxes wholesale");
   assert.equal(withoutPublicPrices("boxes 18k-25k per unit"),"boxes");
-  assert.equal(withoutPublicPrices("snack 18k roast"),"snack 18k roast");
+  assert.equal(withoutPublicPrices("snack 18k roast"),"snack roast");
   assert.equal(withoutPublicPrices("3M"),"3M");
   assert.equal(withoutPublicPrices("5K Run"),"5K Run");
   assert.equal(withoutPublicPrices("7-Eleven"),"7-Eleven");
@@ -36,6 +36,10 @@ test("Outbound Firecrawl queries drop founder price ranges and keep the product 
   assert.equal(withoutPublicPrices("budget 14500 to 24000 naira"),"budget");
   assert.equal(withoutPublicPrices("budget 14500 to 24000 per box"),"budget");
   assert.equal(withoutPublicPrices("NGN 2m budget brand"),"budget brand");
+  for(const price of ["N18000","₦18,000","NGN 18000","N500","N500 to N900","18k","18k to 25k","18k–25k","500 per pack","from 1,500 to 2,000","Meals under N500","Order a cake for 18k to 25k","USD 25 to 40","$25–$40","£12.50","EUR 15","BRL 125 to 150","GHS 200","KES 1500"])
+    assert.doesNotMatch(withoutPublicPrices("research "+price+" terms"),/\d/,price);
+  for(const keep of ["Route N7","N1 highway","Vitamin B12","500 ml bottle","24-hour delivery"])
+    assert.equal(withoutPublicPrices(keep),keep);
   const queries:string[]=[];
   const search=firecrawlSearch("fixture-only",async(_url,init)=>{
     queries.push(JSON.parse(String(init?.body)).query);

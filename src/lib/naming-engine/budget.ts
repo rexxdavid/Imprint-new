@@ -57,7 +57,9 @@ export function createBudget(send:typeof fetch=fetch,testing=false){
         const prompt=payload.usage.prompt_tokens,completion=payload.usage.completion_tokens;
         if(kind!=="model"||url!==openaiEndpoint||typeof prompt!=="number"||typeof completion!=="number"||
           !Number.isSafeInteger(prompt)||!Number.isSafeInteger(completion)||prompt<=0||completion<=0)return;
-        const estimate=await estimateOpenAICost(prompt,completion,typeof payload.model==="string"?payload.model:"");
+        const details=payload.usage.prompt_tokens_details;
+        const cached=details&&typeof details==="object"&&typeof (details as {cached_tokens?:unknown}).cached_tokens==="number"?(details as {cached_tokens:number}).cached_tokens:0;
+        const estimate=await estimateOpenAICost(prompt,completion,typeof payload.model==="string"?payload.model:"",cached);
         if(estimate===null)return;
         amount=estimate;
       }

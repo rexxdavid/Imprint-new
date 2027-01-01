@@ -157,6 +157,15 @@ test("Failed logo research then a successful logo research run leaves the sessio
   assert.equal(groups.runs.find(row=>row.key==="run-2")?.status,"succeeded");
 });
 
+test("Independent searches that share a step do not recover one another",()=>{
+  const base:UsageEvent={id:"a",sessionId:"s",runId:"run",brandName:"Folio",engine:"naming",step:"name-category",provider:"firecrawl",model:"search",status:"failed",startedAt:"2027-01-01T12:00:00.000Z",endedAt:"2027-01-01T12:00:01.000Z",durationMs:1000,attempt:1,units:{searchCredits:1},usageKnown:true,imageSize:"op.one",errorCode:"http_503"};
+  const other:UsageEvent={...base,id:"b",status:"succeeded",startedAt:"2027-01-01T12:00:02.000Z",endedAt:"2027-01-01T12:00:03.000Z",imageSize:"op.two",errorCode:null};
+  const third:UsageEvent={...other,id:"c",startedAt:"2027-01-01T12:00:04.000Z",endedAt:"2027-01-01T12:00:05.000Z",imageSize:"op.three"};
+  const run=summarizeUsage([base,other,third],[]).runs[0];
+  assert.notEqual(run.status,"succeeded");
+  assert.equal(run.failures,1);
+});
+
 test("A later successful run does not hide an earlier failed run",()=>{
   const failed:UsageEvent={id:"fail",sessionId:"s",runId:"run-1",brandName:"Folio",engine:"logo",step:"generation",provider:"local",model:"logo-policy",status:"failed",startedAt:"2027-01-01T12:00:00.000Z",endedAt:"2027-01-01T12:00:01.000Z",durationMs:1000,attempt:1,units:{},usageKnown:true,imageSize:"",errorCode:"generation_failed"};
   const later:UsageEvent={...failed,id:"ok",runId:"run-2",status:"succeeded",startedAt:"2027-01-01T12:02:00.000Z",endedAt:"2027-01-01T12:02:01.000Z",errorCode:null};

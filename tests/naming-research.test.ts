@@ -358,6 +358,19 @@ test("Firecrawl port sends the intended v2 web search only, protects credentials
   }
 });
 
+test("Screening keeps the exact candidate name in every outbound query",async()=>{
+  const sent:string[]=[];
+  const engine=createResearch({search:async query=>{sent.push(query);return {status:"completed",results:[]};}});
+  for(const name of ["Try 2","N2020","3M","5K Run","N7 Bikes","N26","7-Eleven","Studio 54","24 Seven","Ìlérí","O'Neil","N1"]){
+    sent.length=0;
+    const [screen]=await engine.screen(publicScope,[name]);
+    assert.ok(sent.length>=1,name);
+    assert.ok(sent.every(query=>query.includes(name)),name+" "+sent.join(" | "));
+    assert.ok(sent.every(query=>!query.includes('""')),name);
+    assert.notEqual(screen.status,"failed");
+  }
+});
+
 test("RDAP follows a pinned IANA service only. Invalid 404, wrong domain, and redirects remain unknown",async()=>{
   const requests:string[]=[];
   const provider=registryRdap(async(url,init)=>{

@@ -210,11 +210,12 @@ function latestBy(events:UsageEvent[],id:(event:UsageEvent)=>string){
 function groupStatus(events:UsageEvent[],kind:"run"|"session"|"group"){
   if(events.some(event=>event.status==="running"))return "running";
   const material=events.filter(event=>!optionalLookup(event));
-  const unrecovered=latestBy(material,event=>event.runId+"\0"+event.step).some(event=>event.status==="failed");
+  const operation=(event:UsageEvent)=>event.imageSize.startsWith("op.")?event.imageSize:event.step;
+  const unrecovered=latestBy(material,event=>event.runId+"\0"+operation(event)).some(event=>event.status==="failed");
   const materialFailures=material.filter(event=>event.status==="failed");
   const optionalFailures=events.some(event=>optionalLookup(event)&&event.status==="failed");
   const warnings=events.some(event=>event.errorCode==="rdap_unconfirmed");
-  const runOk=(runId:string)=>!latestBy(material.filter(event=>event.runId===runId),event=>event.step).some(event=>event.status==="failed");
+  const runOk=(runId:string)=>!latestBy(material.filter(event=>event.runId===runId),event=>operation(event)).some(event=>event.status==="failed");
   if(kind==="session"){
     // Recover by stage (engine), not by the failure's step label. A later
     // successful logo research run must leave the session partial.

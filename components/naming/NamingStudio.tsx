@@ -6,6 +6,7 @@ import {keepDraft,readDraft} from "./draft";
 import {TestingFeedback} from "../TestingFeedback";
 import {namingPlan} from "../../src/lib/naming-engine/plan";
 import {pricePositions,pricePositionHint} from "../../src/lib/price-position";
+import {publicResearchPrice,withoutPublicPrices} from "../../src/lib/naming-terms";
 import {unsafePublicContact} from "../../src/lib/ava-privacy";
 
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -845,7 +846,7 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
         </details>
         <div data-testid="naming-search-preview" className={s.searchPreview}>
           <strong>Public search terms</strong>
-          <p>{terms.map(([k])=>publicTerm(k,submitted[k])).concat(lang).filter(Boolean).join(" · ")}</p>
+          <p>{terms.map(([k])=>k==="price"?publicResearchPrice(publicTerm(k,submitted[k])):withoutPublicPrices(publicTerm(k,submitted[k]))).concat(lang).filter(Boolean).join(" · ")}</p>
           {!submitted.market&&<p>We’ll search without a location filter.</p>}
           {omitPrice&&<p>We’ll leave pricing out of search and design.</p>}
         </div>
