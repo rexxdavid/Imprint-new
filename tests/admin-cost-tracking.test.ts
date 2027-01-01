@@ -79,6 +79,17 @@ test("Budget and recorded cost resolve the same snapshot model and snapshot-spec
   assert.equal(estimateUsage(recorded,rules).usd,.0056);
 });
 
+test("An incomplete snapshot price falls back per unit to the base model rate",()=>{
+  const rules=[
+    {provider:"openai",model:"gpt-4.1",unit:"inputTokens" as const,variant:"",per:1000000,usd:2},
+    {provider:"openai",model:"gpt-4.1",unit:"outputTokens" as const,variant:"",per:1000000,usd:8},
+    {provider:"openai",model:"gpt-4.1-2025-04-14",unit:"inputTokens" as const,variant:"",per:1000000,usd:4},
+  ];
+  const snapshot={provider:"openai",model:"gpt-4.1-2025-04-14",units:{inputTokens:1000,outputTokens:100},usageKnown:true,imageSize:""};
+  assert.equal(estimateUsage(snapshot,rules).usd,.0048);
+  assert.equal(estimateUsage(snapshot,rules).missing.length,0);
+});
+
 test("Dated OpenAI snapshots use the base model price unless an exact snapshot rate exists",()=>{
   const base=[{provider:"openai",model:"gpt-4.1",unit:"inputTokens" as const,variant:"",per:1000000,usd:2},
     {provider:"openai",model:"gpt-4.1",unit:"outputTokens" as const,variant:"",per:1000000,usd:8}];
@@ -126,6 +137,14 @@ test("An incomplete logo research run is failed, and a later successful retry ma
   const later:UsageEvent={...failed,id:"full",runId:"run-2",provider:"firecrawl",model:"search",status:"succeeded",startedAt:"2027-01-01T12:02:00.000Z",endedAt:"2027-01-01T12:02:01.000Z",errorCode:null};
   assert.equal(summarizeUsage([failed],[]).runs[0].status,"failed");
   assert.equal(summarizeUsage([failed,later],[]).sessions[0].status,"partial");
+});
+
+test("A retry that fails once and then succeeds leaves the session partial",()=>{
+  const failed:UsageEvent={id:"fail-once",sessionId:"s",runId:"run-fail",brandName:"Folio",engine:"logo",step:"research-search",provider:"local",model:"logo-policy",status:"failed",startedAt:"2027-01-01T12:00:00.000Z",endedAt:"2027-01-01T12:00:01.000Z",durationMs:1000,attempt:1,units:{},usageKnown:true,imageSize:"",errorCode:"generation_failed"};
+  const succeeded:UsageEvent={...failed,id:"retry-ok",runId:"run-ok",status:"succeeded",startedAt:"2027-01-01T12:03:00.000Z",endedAt:"2027-01-01T12:03:01.000Z",errorCode:null};
+  const session=summarizeUsage([failed,succeeded],[]).sessions[0];
+  assert.equal(session.status,"partial");
+  assert.notEqual(session.status,"failed");
 });
 
 test("Failed logo research then a successful logo research run leaves the session partial",()=>{

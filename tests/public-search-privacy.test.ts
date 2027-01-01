@@ -21,7 +21,21 @@ test("Outbound Firecrawl queries drop founder price ranges and keep the product 
   assert.equal(withoutPublicPrices("N26 banking"),"N26 banking");
   assert.equal(withoutPublicPrices("boxes 18k to 25k per box wholesale"),"boxes wholesale");
   assert.equal(withoutPublicPrices("boxes 18k-25k per unit"),"boxes");
-  assert.equal(withoutPublicPrices("snack 18k roast"),"snack roast");
+  assert.equal(withoutPublicPrices("snack 18k roast"),"snack 18k roast");
+  assert.equal(withoutPublicPrices("3M"),"3M");
+  assert.equal(withoutPublicPrices("5K Run"),"5K Run");
+  assert.equal(withoutPublicPrices("7-Eleven"),"7-Eleven");
+  assert.equal(withoutPublicPrices("N7 Bikes"),"N7 Bikes");
+  assert.equal(withoutPublicPrices("N26"),"N26");
+  assert.equal(withoutPublicPrices("N18,000"),"");
+  assert.equal(withoutPublicPrices("N500 per meal"),"");
+  assert.equal(withoutPublicPrices("18k to 25k per box"),"");
+  assert.equal(withoutPublicPrices("NGN 14500 to NGN 24000"),"");
+  assert.equal(withoutPublicPrices("N14500"),"");
+  assert.equal(withoutPublicPrices("N14.5k"),"");
+  assert.equal(withoutPublicPrices("budget 14500 to 24000 naira"),"budget");
+  assert.equal(withoutPublicPrices("budget 14500 to 24000 per box"),"budget");
+  assert.equal(withoutPublicPrices("NGN 2m budget brand"),"budget brand");
   const queries:string[]=[];
   const search=firecrawlSearch("fixture-only",async(_url,init)=>{
     queries.push(JSON.parse(String(init?.body)).query);

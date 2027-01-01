@@ -57,18 +57,27 @@ const nairaMark=String.raw`(?:₦|\bN)`;
 // Pricing stays in the brief. Outbound Firecrawl queries keep product and
 // market terms only.
 export function withoutPublicPrices(query:string){
-  const range=String.raw`(?:\s*(?:to|-|–)\s*(?:(?:${priceCurrencies}|${nairaMark})\s*)?${priceAmount})`;
-  // Plain N is money only with separators, a k/m suffix, a range, or naira context.
-  // "N7 Bikes" and "N26 banking" stay intact, including the following word.
-  const nairaPrice=String.raw`(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|\d+\s*(?:bn|[kmb])(?![\p{L}\p{M}]))`;
+  const amount=String.raw`\d[\d,]*(?:\.\d+)?`;
+  const separated=String.raw`\d{1,3}(?:,\d{3})+(?:\.\d+)?`;
   const magnitude=String.raw`\d+(?:\.\d+)?\s*(?:bn|[km])(?![\p{L}\p{M}])`;
-  const unitTail=String.raw`(?:\s*per\s+(?:box|unit|pack|item|piece|bag))?`;
+  const unit=String.raw`per\s+\p{L}+`;
+  const rangeJoin=String.raw`\s*(?:to|-|–)\s*`;
   return query.normalize("NFKC")
-    .replace(new RegExp(String.raw`${nairaMark}\s*${priceAmount}${range}${unitTail}`,"giu")," ")
-    .replace(new RegExp(String.raw`${nairaMark}\s*${nairaPrice}${unitTail}`,"giu")," ")
-    .replace(new RegExp(String.raw`\b(?:${priceCurrencies}|naira|₦)\s*${priceAmount}${range}?${unitTail}`,"giu")," ")
-    .replace(new RegExp(String.raw`${priceAmount}(?:\s*(?:to|-|–)\s*${priceAmount})?\s*(?:${priceCurrencies}|naira)\b${unitTail}`,"giu")," ")
-    .replace(new RegExp(String.raw`\b${magnitude}(?:\s*(?:to|-|–)\s*${magnitude})?${unitTail}`,"giu")," ")
+    // k/m amounts with a currency mark first, so "NGN 2m" does not leave a stray suffix.
+    .replace(new RegExp(String.raw`(?:₦|\bNGN|\bN|\b(?:${priceCurrencies}))\s*${magnitude}(?:${rangeJoin}(?:₦|\bNGN|\bN|\b(?:${priceCurrencies}))?\s*${magnitude})?(?:\s*${unit})?`,"giu")," ")
+    .replace(new RegExp(String.raw`${magnitude}(?:${rangeJoin}${magnitude})?\s*(?:${priceCurrencies}|naira)\b(?:\s*${unit})?`,"giu")," ")
+    .replace(new RegExp(String.raw`${magnitude}${rangeJoin}${magnitude}\s*(?:${unit}|each)`,"giu")," ")
+    .replace(new RegExp(String.raw`${magnitude}\s*(?:${unit}|each)`,"giu")," ")
+    // N, NGN or ₦ amounts with separators are money, including a following range.
+    .replace(new RegExp(String.raw`(?:₦|\bN)\s*${separated}(?:${rangeJoin}(?:(?:₦|\bN|NGN)\s*)?(?:${separated}|${amount}))?(?:\s*${unit})?`,"giu")," ")
+    // Plain N plus four or more digits is a price. N7 and N26 stay names.
+    .replace(new RegExp(String.raw`(?:₦|\bN)\s*\d{4,}(?:\.\d+)?(?:${rangeJoin}(?:(?:₦|\bN)\s*)?\d{4,}(?:\.\d+)?)?(?:\s*${unit})?`,"giu")," ")
+    .replace(new RegExp(String.raw`(?:₦|\bNGN|\bN)\s*${amount}(?:${rangeJoin}(?:(?:₦|\bNGN|\bN)\s*)?${amount})?\s*(?:${unit}|each|naira)\b`,"giu")," ")
+    .replace(new RegExp(String.raw`\b(?:${priceCurrencies})\s*${amount}(?:${rangeJoin}(?:(?:${priceCurrencies})\s*)?${amount})?(?:\s*(?:${unit}|each))?`,"giu")," ")
+    .replace(new RegExp(String.raw`${amount}(?:${rangeJoin}${amount})?\s*(?:${priceCurrencies}|naira)\b(?:\s*(?:${unit}|each))?`,"giu")," ")
+    // Bare numeric ranges are prices when followed by per, each, or naira.
+    .replace(new RegExp(String.raw`\b\d{4,}(?:\.\d+)?${rangeJoin}\d{4,}(?:\.\d+)?\s*(?:${unit}|each|naira)\b`,"giu")," ")
+    .replace(/\b\d{5,}(?:\.\d+)?\s*(?:to|-|–)\s*\d{5,}(?:\.\d+)?\b/gu," ")
     .replace(/[₦$€£]\s*\d[\d,.]*/gu," ")
     .replace(/\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b/gu," ")
     .replace(/[₦$€£]/gu," ")
@@ -102,8 +111,16 @@ export function matchesLaunchMarket(market:string,suggested:string,notes?:readon
   if(market==="")return true;
   const correction=notes?.find(n=>n.field==="launch" && n.reviewed);
   const expected=correction?launchMarket(correction.answer):suggested;
-  const key=(value:string)=>value.normalize("NFKC").toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu," ").replace(/\s+/gu," ").trim()
-    .replace(/\s+(?:nigeria|ghana|kenya|south africa|united kingdom|united states|canada|india)$/u,"").trim();
-  return !expected || key(market)===key(expected);
+  const countries=["united kingdom","united states","south africa","nigeria","ghana","kenya","canada","india","uk","usa"];
+  const parts=(value:string)=>{
+    const normalized=value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").replace(/\s+/gu," ").trim();
+    const country=countries.find(name=>normalized===name||normalized.endsWith(" "+name))??"";
+    const city=country?normalized.slice(0,Math.max(0,normalized.length-country.length)).trim():normalized;
+    return {city,country};
+  };
+  if(!expected)return true;
+  const left=parts(market),right=parts(expected);
+  if(!left.city||left.city!==right.city)return false;
+  // Adding a country is a refinement. Naming a different country is a change.
+  return !left.country||!right.country||left.country===right.country;
 }

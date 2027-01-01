@@ -9,7 +9,7 @@ export type UsageUnits={inputTokens?:number;outputTokens?:number;cachedInputToke
 export type UsageContext={sessionId?:string;runId?:string;brandName?:string;engine:UsageEngine};
 export type UsageCall={engine?:UsageEngine;step:string;provider:string;model:string;units?:UsageUnits;imageSize?:string;attempt?:number;nonBillable?:true;acceptedStatuses?:readonly number[]};
 export type UsageEvent={id:string;sessionId:string|null;runId:string;brandName:string;engine:UsageEngine;step:string;provider:string;model:string;
-  status:"running"|"succeeded"|"failed"|"held"|"warning";startedAt:string;endedAt:string|null;durationMs:number;attempt:number;units:UsageUnits;
+  status:"running"|"succeeded"|"failed"|"held";startedAt:string;endedAt:string|null;durationMs:number;attempt:number;units:UsageUnits;
   imageSize:string;usageKnown:boolean;errorCode:string|null};
 export type PriceRule={provider:string;model:string;unit:keyof UsageUnits;variant:string;per:number;usd:number};
 type Sink=(event:UsageEvent)=>Promise<void>;
@@ -51,7 +51,7 @@ export async function beginUsage(meta:UsageCall){
     imageSize:meta.imageSize&&/^[\w:.-]{1,48}$/.test(meta.imageSize)?meta.imageSize:"",usageKnown:false,errorCode:null};
   await write(event);
   let finished=false;
-  return {id:event.id,async finish(result:{status?:"succeeded"|"failed"|"held"|"warning";units?:UsageUnits;usageKnown?:boolean;errorCode?:string;model?:string}={}){
+  return {id:event.id,async finish(result:{status?:"succeeded"|"failed"|"held";units?:UsageUnits;usageKnown?:boolean;errorCode?:string;model?:string}={}){
     if(finished)return;
     const final:UsageEvent={...event,model:result.model&&label(result.model,160)?result.model:event.model,status:result.status??"succeeded",endedAt:new Date().toISOString(),durationMs:Math.max(0,Date.now()-started),
       units:safeUnits(result.units),usageKnown:result.usageKnown??meta.provider==="local",
@@ -147,7 +147,8 @@ const rdapResponses=new WeakMap<Response,UsageEvent>();
 export async function markRdapWarning(response:Response,errorCode="rdap_unconfirmed"){
   const event=rdapResponses.get(response);
   if(!event)return;
-  const warning:UsageEvent={...event,status:"warning",errorCode:/^[a-z][a-z0-9_]{0,79}$/.test(errorCode)?errorCode:"rdap_unconfirmed"};
+  // warning is derived from this error code. The status column stays within the existing check.
+  const warning:UsageEvent={...event,status:"succeeded",errorCode:/^[a-z][a-z0-9_]{0,79}$/.test(errorCode)?errorCode:"rdap_unconfirmed"};
   await write(warning);
   rdapResponses.set(response,warning);
 }
@@ -163,15 +164,18 @@ export function pricedModelId(requested:string,returned:unknown){
 }
 function priceRulesFor(event:Pick<UsageEvent,"provider"|"model">,rules:PriceRule[]){
   const exact=rules.filter(r=>r.provider===event.provider&&r.model===event.model);
-  if(exact.length)return exact;
   const base=baseModelId(event.model);
-  return base===event.model?[]:rules.filter(r=>r.provider===event.provider&&r.model===base);
+  const fallback=base===event.model?[]:rules.filter(r=>r.provider===event.provider&&r.model===base);
+  // Snapshot rates win per unit. A missing snapshot unit falls back to the base model.
+  return {exact,fallback};
 }
 export function estimateUsage(event:Pick<UsageEvent,"provider"|"model"|"units"|"usageKnown"|"imageSize">,rules:PriceRule[]){
   if(!event.usageKnown)return {usd:null,knownUsd:0,missing:["usage"]};
   if(event.provider==="local")return {usd:0,knownUsd:0,missing:[] as string[]};
   const rates=priceRulesFor(event,rules);
-  const findRate=(key:keyof UsageUnits)=>rates.find(r=>r.unit===key&&r.variant===event.imageSize)??rates.find(r=>r.unit===key&&r.variant==="");
+  const findRate=(key:keyof UsageUnits)=>
+    rates.exact.find(r=>r.unit===key&&r.variant===event.imageSize)??rates.exact.find(r=>r.unit===key&&r.variant==="")
+    ??rates.fallback.find(r=>r.unit===key&&r.variant===event.imageSize)??rates.fallback.find(r=>r.unit===key&&r.variant==="");
   // A configured flat per-image/second estimate is an alternative billing
   // basis. Counts remain visible alongside tokens but are never charged twice.
   const flat=event.units.images&&findRate("images")?"images":event.units.audioSeconds&&findRate("audioSeconds")?"audioSeconds":null;
@@ -208,8 +212,8 @@ function groupStatus(events:UsageEvent[],kind:"run"|"session"|"group"){
   const material=events.filter(event=>!optionalLookup(event));
   const unrecovered=latestBy(material,event=>event.runId+"\0"+event.step).some(event=>event.status==="failed");
   const materialFailures=material.filter(event=>event.status==="failed");
-  const optionalFailures=events.some(event=>optionalLookup(event)&&(event.status==="failed"||event.status==="warning"));
-  const warnings=events.some(event=>event.status==="warning");
+  const optionalFailures=events.some(event=>optionalLookup(event)&&event.status==="failed");
+  const warnings=events.some(event=>event.errorCode==="rdap_unconfirmed");
   const runOk=(runId:string)=>!latestBy(material.filter(event=>event.runId===runId),event=>event.step).some(event=>event.status==="failed");
   if(kind==="session"){
     // Recover by stage (engine), not by the failure's step label. A later

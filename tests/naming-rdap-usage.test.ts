@@ -44,13 +44,28 @@ test("Failed free RDAP lookups remain failures and unknown availability, without
   }
 });
 
-test("A bare RDAP 404 is an available domain and a successful lookup",async()=>{
+test("An empty bare RDAP 404 is an available domain and a successful lookup",async()=>{
   const events=new Map<string,UsageEvent>();
-  const lookup=registryRdap(async input=>String(input)===bootstrap?services():new Response("not found",{status:404}));
+  const lookup=registryRdap(async input=>String(input)===bootstrap?services():new Response(null,{status:404}));
   const result=await withUsageSink(async event=>{events.set(event.id,event);},()=>lookup("fictional-test-name.com",signal()));
   assert.equal(result.status,"not_found");
   const last=[...events.values()].at(-1)!;
   assert.equal(last.status,"succeeded");assert.equal(last.usageKnown,true);
+});
+
+test("HTML and non-JSON RDAP 404 bodies stay unconfirmed and are logged as warnings",async()=>{
+  for(const response of [
+    new Response("<html>not found</html>",{status:404,headers:{"content-type":"text/html"}}),
+    new Response("not found",{status:404,headers:{"content-type":"text/plain"}}),
+  ]){
+    const events=new Map<string,UsageEvent>();
+    const lookup=registryRdap(async input=>String(input)===bootstrap?services():response.clone());
+    const result=await withUsageSink(async event=>{events.set(event.id,event);},()=>lookup("fictional-test-name.com",signal()));
+    assert.equal(result.status,"unknown");
+    const last=[...events.values()].at(-1)!;
+    assert.equal(last.status,"succeeded");
+    assert.equal(last.errorCode,"rdap_unconfirmed");
+  }
 });
 
 test("Malformed, oversized, and unreadable RDAP 404 bodies stay unconfirmed and are logged as warnings",async()=>{
@@ -65,7 +80,7 @@ test("Malformed, oversized, and unreadable RDAP 404 bodies stay unconfirmed and 
     const result=await withUsageSink(async event=>{events.set(event.id,event);},()=>lookup("fictional-test-name.com",signal()));
     assert.equal(result.status,"unknown");
     const last=[...events.values()].at(-1)!;
-    assert.equal(last.status,"warning");
+    assert.equal(last.status,"succeeded");
     assert.equal(last.errorCode,"rdap_unconfirmed");
     assert.equal(summarizeUsage([...events.values()],[]).sessions[0]?.status,"warning");
   }

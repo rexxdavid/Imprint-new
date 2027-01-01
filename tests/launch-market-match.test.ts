@@ -8,4 +8,6 @@ test("A market refinement of the same city does not count as a launch market cha
   assert.equal(matchesLaunchMarket("Port  Harcourt.","Port Harcourt"),true);
   assert.equal(matchesLaunchMarket("Lagos","Port Harcourt"),false);
   assert.equal(matchesLaunchMarket("Calabar, Nigeria","Port Harcourt"),false);
+  assert.equal(matchesLaunchMarket("London, Canada","London, United Kingdom"),false);
+  assert.equal(matchesLaunchMarket("London, United Kingdom","London"),true);
 });

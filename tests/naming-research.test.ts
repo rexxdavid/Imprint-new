@@ -377,7 +377,7 @@ test("RDAP follows a pinned IANA service only. Invalid 404, wrong domain, and re
   });
   assert.equal((await provider("mist.com",signal)).status,"taken");
   assert.equal((await provider("mist.ng",signal)).status,"not_found");
-  assert.equal((await provider("mist.com.ng",signal)).status,"not_found");
+  assert.equal((await provider("mist.com.ng",signal)).status,"unknown");
   for(const domain of ["mist.co","myst.com","wrong.com","https://sample.example","one.ng/foo.com"])
     assert.equal((await provider(domain,signal)).status,"unknown");
   assert.equal(requests.length,6);

@@ -125,7 +125,10 @@ async function readRdap404(res:Response):Promise<"available"|"unknown"|"unconfir
     return "unconfirmed";
   }
   const text=Buffer.concat(chunks).toString("utf8").trim();
+  // Only an empty body is a genuine bare 404 from the pinned server.
   if(!text)return "available";
+  const type=res.headers.get("content-type")??"";
+  if(!/\b(?:application\/rdap\+json|application\/json)\b/i.test(type))return "unconfirmed";
   if(text.startsWith("{")||text.startsWith("[")){
     try{
       const body:unknown=JSON.parse(text);
@@ -134,8 +137,7 @@ async function readRdap404(res:Response):Promise<"available"|"unknown"|"unconfir
       return "unconfirmed";
     }catch{return "unconfirmed";}
   }
-  // Plain text such as "not found" is a bare 404 from the pinned server.
-  return "available";
+  return "unconfirmed";
 }
 export async function readJson(res:Response) {
   const reader=res.body?.getReader();
