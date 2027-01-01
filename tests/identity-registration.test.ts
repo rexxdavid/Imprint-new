@@ -59,7 +59,7 @@ function memoryStore():IdentityDb{
   };
 }
 
-test("Font coverage checks the actual name, founder, city and currency with exact selected cuts",async()=>{
+test("Font coverage accepts actual Nigerian copy through approved fallback while retaining selected cuts",async()=>{
   const selection={display:"Lora",weight:700,body:"Atkinson Hyperlegible",bodyWeight:400};
   const original=structuredClone(selection);
   await requireReviewFontCoverage(project,selection);
@@ -68,33 +68,40 @@ test("Font coverage checks the actual name, founder, city and currency with exac
     {...project,brief:{...project.brief,meaning:"Founded by Ṣadé"}},
     {...project,brief:{...project.brief,business:"Daily care in Ọ̀yọ́"}},
     {...project,launch:{value:"Ọ̀yọ́",provenance:"supplied"}},
-    {...project,buying:{price:{value:"₦4,500 per bottle",provenance:"supplied"}}},
+    {...project,buying:{price:{value:"₦18,000 per bottle",provenance:"supplied"}}},
   ];
   for(const source of examples){
-    await assert.rejects(requireReviewFontCoverage(source,selection),error=>{
-      assert.equal((error as Error).message,"font_copy_unsupported");
-      assert.doesNotMatch(String(error),/Ṣọlá|Ṣadé|Ọ̀yọ́|₦4,500/);
-      return true;
-    });
+    await requireReviewFontCoverage(source,selection);
     await requireReviewFontCoverage(source,{display:"Noto Sans",weight:700,body:"Noto Sans",bodyWeight:400});
   }
   assert.deepEqual(selection,original,"Coverage must not replace the selected primary faces");
   const serif={display:"Fraunces",weight:700,body:"Noto Sans",bodyWeight:400};
   await requireReviewFontCoverage({...project,brief:{...project.brief,name:"Ìlérí"}},serif);
-  await assert.rejects(requireReviewFontCoverage({...project,brief:{...project.brief,name:"Ọ́lá"}},serif),
-    /font_copy_unsupported/,"A present glyph with a detached accent is not a supported cluster");
+  await requireReviewFontCoverage({...project,brief:{...project.brief,name:"Ọ́lá"}},serif);
+  await assert.rejects(requireReviewFontCoverage({...project,brief:{...project.brief,name:"Hidden 🪐"}},selection),error=>{
+    assert.equal((error as Error).message,"font_copy_unsupported");
+    assert.doesNotMatch(String(error),/Hidden|🪐/);
+    return true;
+  });
 });
 
 test("Font coverage rejects an unsupported submission before it is queued or spends anything",async t=>{
   const db=memoryStore();
   let requests=0;
   t.mock.method(globalThis,"fetch",async()=>{requests++;throw Error("unexpected network request");});
-  const priced:LogoProject={...project,buying:{price:{value:"₦4,500",provenance:"supplied"}}};
-  await assert.rejects(writeReview(db,priced,{...body,body:"Atkinson Hyperlegible"}),/font_copy_unsupported/);
+  const unsupported:LogoProject={...project,brief:{...project.brief,business:"Hidden 🪐"}};
+  await assert.rejects(writeReview(db,unsupported,{...body,body:"Atkinson Hyperlegible"}),/font_copy_unsupported/);
   const queued=await reviewStatus(db,project.sessionId);
   assert.equal(queued.revision,0);
   assert.equal(queued.status,undefined);
   assert.equal((await createIdentityStore(project.sessionId,db).readState()).revision,0);
+  assert.equal(requests,0);
+  const priced:LogoProject={...project,buying:{price:{value:"₦18,000",provenance:"supplied"}}};
+  await writeReview(db,priced,{...body,body:"Atkinson Hyperlegible"});
+  assert.equal((await reviewStatus(db,project.sessionId)).status,"queued");
+  const accepted=await readReview(db,project.sessionId);
+  assert.ok(accepted.draft,"The supported submission is persisted for review");
+  assert.equal(accepted.draft.body,"Atkinson Hyperlegible");
   assert.equal(requests,0);
 });
 
@@ -105,17 +112,20 @@ test("Font coverage rechecks legacy queued type and current founder copy before 
   // Reproduce that persisted selection, then use the complete current source
   // at the registration boundary, which owns that local review evidence.
   await writeReview(db,project,typed);
-  const priced:LogoProject={...project,buying:{price:{value:"₦4,500",provenance:"supplied"}}};
-  await assert.rejects(registerSubmission(db,priced,decision,env),/font_copy_unsupported/);
+  const unsupported:LogoProject={...project,launch:{value:"Hidden 🪐",provenance:"supplied"}};
+  await assert.rejects(registerSubmission(db,unsupported,decision,env),/font_copy_unsupported/);
   assert.equal((await reviewStatus(db,project.sessionId)).status,"queued");
   assert.equal((await store.readState()).revision,0);
   const draft=reviewSelection(project,typed);
   const registered=prepareRegistration(project,freshIdentityState(),{revision:1,draft},decision,env).next;
   await requireIdentityFontCoverage(registered);
   const founder={...registered,context:{...registered.context!,founder_story:{value:"Ṣadé started in Ọ̀yọ́.",provenance:"supplied" as const}}};
-  await assert.rejects(requireIdentityFontCoverage(founder),/font_copy_unsupported/);
+  await requireIdentityFontCoverage(founder);
   const launch={...registered,context:{...registered.context!,launch:{value:"Ọ̀yọ́",provenance:"supplied" as const}}};
-  await assert.rejects(requireIdentityFontCoverage(launch),/font_copy_unsupported/);
+  await requireIdentityFontCoverage(launch);
+  const priced:LogoProject={...project,buying:{price:{value:"₦18,000",provenance:"supplied"}}};
+  await registerSubmission(db,priced,decision,env);
+  assert.equal((await store.readState()).typography?.roles.find(role=>role.role==="body")?.face.family,"Atkinson Hyperlegible");
   assert.equal(founder.approvals?.customer.length??0,0);
   assert.equal(founder.typography?.roles.find(role=>role.role==="body")?.face.family,"Atkinson Hyperlegible");
 });

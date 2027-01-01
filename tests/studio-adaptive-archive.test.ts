@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {PublicationCopyRejected} from "../src/lib/studio-live/publication";
 import sharp from "sharp";
 import {caseZip} from "../src/lib/identity-engine/logo-case-zip";
 import {editionProof} from "../src/lib/studio-live/studio-kit";
@@ -114,7 +115,14 @@ test("A sixth commissioned view survives archival replay without opening a slot 
   await assert.rejects(buildStudioExport({...f,direction:{...f.direction,pace:101}}),/invalid_case_direction/);
   await assert.rejects(buildStudioExport({...f,direction:Object.assign({},f.direction,{benchmark:"private review"})}),
     /invalid_case_direction/);
-  await assert.rejects(buildStudioExport({...f,story:"Use the attached logo."}),/unsafe_studio_copy/);
+  await assert.rejects(buildStudioExport({...f,story:"Use the attached logo."}),error=>{
+    assert.ok(error instanceof PublicationCopyRejected);
+    assert.equal(error.name,"PublicationCopyRejected");
+    assert.equal(error.code,"publication_copy_rejected");
+    assert.equal(error.message,"publication_copy_rejected");
+    assert.equal(error.returnTo,"planner");
+    return true;
+  });
 });
 
 test("An adaptive page count cannot change the number or content of promised production files",async()=>{

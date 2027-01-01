@@ -10,9 +10,9 @@ import {renderProduction,verifyProduction} from "./production-artwork";
 import {validStyleDetails,validGuideRules,readKitArchive,layoutNote,editionProof,distinctPhotographs,validLayouts,nativePublicationRecord} from "./studio-kit";
 import {validateDirection,type CaseDirection} from "./case-sequence";
 import {readDesignNotes,type DesignNotes} from "./case-notes";
-import {deliveryCopyIssue,privateStudioCopy} from "./publication";
+import {assertPublicCopy,deliveryCopyIssue,privateStudioCopy} from "./publication";
 import { assertStudioMaster } from "./master";
-import {publicationBytes,stripControlledPublicationFallbacks,type RenderedPublication,type PublicationDocument,type PublicationFontAssets} from "./publication-document";
+import {publicationBytes,publicationFallbackLinks,stripControlledPublicationFallbacks,type RenderedPublication,type PublicationDocument,type PublicationFontAssets} from "./publication-document";
 
 type Bytes = Uint8Array;
 type Image = { image: Bytes };
@@ -320,15 +320,15 @@ export async function reprintNativeCopy(kit:Bytes,svg:string,mark:string|undefin
     .equals(publicationBytes(compiled.document)),"native_font_identity_changed");
   const fontAssets=archivedFontAssets(archive.files);
   // The revised line may need its first supported fallback. Approve only the
-  // controlled Noto Sans cut; every existing declared font remains pinned.
-  const document=await approvePublicationFallbacks({...compiled.document,fonts},fontAssets);
+  // controlled matching-class cut; every existing declared font remains pinned.
+  const document=await approvePublicationFallbacks({...compiled.document,fonts},fontAssets,{brandName:input.name,brief:input.story});
   const replay={document,fontAssets};
   const {rendered,spreads}=await buildNativeCase(input,replay);
   check(rendered.pages.length===archive.pages.length,"unexpected_page_change");
   for(const prior of fonts){
     const next=rendered.document.fonts.find(font=>font.id===prior.id);
     check(next&&next.family===prior.family&&next.role===prior.role&&next.weight===prior.weight&&
-      (!prior.fallback||next.fallback===prior.fallback)&&next.sources?.length===prior.sources?.length&&
+      (!prior.fallback||(next.fallback===prior.fallback&&next.fallbackPolicy===prior.fallbackPolicy))&&next.sources?.length===prior.sources?.length&&
       prior.sources?.every((part,i)=>part.digest===next.sources![i].digest&&part.format===next.sources![i].format&&
         part.licence===next.sources![i].licence),"native_font_identity_changed");
   }
@@ -338,14 +338,15 @@ export async function reprintNativeCopy(kit:Bytes,svg:string,mark:string|undefin
   const previousSources=new Set<string>(source.native.sources.map((s:{name:string})=>s.name));
   const nextSources=new Set(native.sources.map(s=>s.name));
   check([...previousSources].every(name=>nextSources.has(name)),"native_source_inventory_changed");
-  const fallbackIds=new Set(rendered.document.fonts.flatMap(font=>font.fallback?[font.fallback]:[]));
+  const fallbackIds=publicationFallbackLinks(rendered.document.fonts);
   const addedFonts=rendered.document.fonts.filter(font=>!fonts.some(prior=>prior.id===font.id));
-  check(addedFonts.every(font=>fallbackIds.has(font.id)&&font.family==="Noto Sans"),"native_font_identity_changed");
-  const addedDigests=new Set(addedFonts.flatMap(font=>(font.sources??[]).map(part=>part.digest)));
+  check(addedFonts.every(font=>fallbackIds.has(font.id)),"native_font_identity_changed");
+  const addedSources=addedFonts.map(font=>({folder:"Fonts/"+font.family.toLowerCase().replaceAll(" ","-")+"/",
+    digests:new Set((font.sources??[]).map(part=>part.digest))}));
   for(const item of rendered.sources)if(!previousSources.has(item.name)){
     const bytes=typeof item.data==="string"?Buffer.from(item.data):buffer(item.data);
-    check(addedFonts.length>0&&item.name.startsWith("Fonts/noto-sans/")&&
-      (item.name==="Fonts/noto-sans/LICENSE.txt"||addedDigests.has(createHash("sha256").update(bytes).digest("hex"))),
+    check(addedSources.some(source=>item.name.startsWith(source.folder)&&
+      (item.name===source.folder+"LICENSE.txt"||source.digests.has(createHash("sha256").update(bytes).digest("hex")))),
       "native_source_inventory_changed");
   }
   files.set("Publication/Document.json",publicationBytes(rendered.document));
@@ -394,7 +395,12 @@ async function assembleEdition(input:StudioExportInput,art?:CommissionArt){
   check(validStyleDetails(fonts,colours)&&validGuideRules(input.guideRules,!!input.mark),"invalid_identity_style");
   // Recheck the complete input, including generated captions and optional
   // visuals, before rendering or packaging any part of a delivery.
-  const copy=[name,story,core,input.namingCulture,colours,fonts,board,applications,media,input.direction,input.design];
+  const copyContext={brandName:name,brief:story};
+  assertPublicCopy(name,{source:"name"},copyContext);
+  assertPublicCopy(story,{source:"story"},copyContext);
+  // Manuscript copy has its own mandatory public boundary below. Private
+  // direction metadata must not reclassify an already accepted public line.
+  const copy=[core,input.namingCulture,colours,fonts,board,applications,media,input.direction];
   check(!(adaptive?deliveryCopyIssue(copy):privateStudioCopy(copy)),"unsafe_studio_copy");
   if(adaptive)input={...input,direction:validateDirection(native?{...input,publication:2}:input)};
   if(input.design!==undefined)input={...input,design:readDesignNotes(input.design,input)};
@@ -736,7 +742,7 @@ export async function inspectKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark
     check(native&&archive.native&&buffer(native.pdf).equals(archive.pdf)&&
       publicationBytes(native.document).equals(files.get("Publication/Document.json")!),"studio_native_mismatch");
     const manifest=JSON.parse(files.get("Identity/Identity.json")!.toString("utf8"));
-    check(JSON.stringify(nativePublicationRecord(native))===JSON.stringify(manifest.native),"studio_native_mismatch");
+    check(JSON.stringify(nativePublicationRecord(native,manifest.native.wordmarks!==undefined))===JSON.stringify(manifest.native),"studio_native_mismatch");
     for(const source of native.sources){
       const bytes=typeof source.data==="string"?Buffer.from(source.data):buffer(source.data);
       check(files.get("Publication/"+source.name)?.equals(bytes),"studio_native_source_mismatch");

@@ -1,8 +1,8 @@
 // Keep the private board, camera notes and critique out of customer copy.
 // Only these bounded design choices can be stored alongside the manuscript.
 import type {StudioExportInput} from "./studio-export";
-import {assertPublicCopy,deliveryCopyIssue} from "./publication";
-import type {PublicationCopyLocation} from "./publication-copy";
+import {assertPublicCopy} from "./publication";
+import type {PublicationCopyLocation,PublicationCopyContext} from "./publication-copy";
 import {publicationLayoutSchema,publicationLayoutBrief,readPublicationLayout,type PublicationLayout} from "./publication-plan";
 const roles=["brief","mark","colour","type","core","use","experience","idea","variation"] as const;
 const edges=["left","right","top","bottom"] as const;
@@ -63,28 +63,28 @@ export const designBrief=[
 function ok(condition:unknown):asserts condition{if(!condition)throw Error("invalid_design_notes");}
 const exact=(value:unknown,keys:string[]):value is Record<string,unknown>=>!!value&&typeof value==="object"&&
   !Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(k=>Object.hasOwn(value,k));
-function copy(t:unknown,n:number,lineBreaks=false,location?:PublicationCopyLocation){
-  if(typeof t==="string")assertPublicCopy(t,location);
+function copy(t:unknown,n:number,lineBreaks=false,location?:PublicationCopyLocation,context:PublicationCopyContext={}){
+  if(typeof t==="string")assertPublicCopy(t,location,context);
   ok(typeof t==="string"&&t.trim().length>0&&t.length<=n);
   // A V2 text layer owns its line breaks. Preserve LF while applying the
   // same control-character and public-copy checks to everything else.
   const checked=lineBreaks?t.replace(/\n/g," "):t;
-  ok(!/[\p{Cc}\p{Cf}<>]|https?:|www\.|[#][a-f\d]{6}/iu.test(checked)&&!deliveryCopyIssue(t));
-  ok(!/\b(?:launch(?:ed|es|ing)?\s+(?:in|at|on|from|across)|future reach|stockists?|expan(?:d|ding|sion)\s+(?:to|in|into)|we (?:will|plan|intend) to|our next market|the approved|the selected|as an ai|moodboard|prompt|our benchmark|AI[- ]generated|rejected|retry|proofing|mock[- ]?up|award[- ]winning|logo option|brand reveal|page \d+|colour palette \d+)\b|^(?:add|show|draw|insert|generate|enlarge|replace|render|place|position|remove|increase|decrease|avoid|ensure|depict|preserve)\s/iu.test(t));
+  ok(!/[\p{Cc}\p{Cf}<>]|https?:|www\.|[#][a-f\d]{6}/iu.test(checked));
+  ok(!/\b(?:launch(?:ed|es|ing)?\s+(?:in|at|on|from|across)|future reach|stockists?|expan(?:d|ding|sion)\s+(?:to|in|into)|we (?:will|plan|intend) to|our next market|the approved|the selected|as an ai|moodboard|our benchmark|AI[- ]generated|rejected|retry|proofing|mock[- ]?up|award[- ]winning|logo option|brand reveal|page \d+|colour palette \d+)\b/iu.test(t));
   return t.trim();
 }
 function pcValue(x:unknown){
   ok(Number.isInteger(x)&&typeof x==="number"&&x>=0&&x<=100);
   return x;
 }
-export function readManuscript(v:unknown,applications:number[]):DesignNotes{
+export function readManuscript(v:unknown,applications:number[],context:PublicationCopyContext={}):DesignNotes{
   const modern=!!v&&typeof v==="object"&&"version" in v&&v.version===2;
   ok(exact(v,["version","headline","close","essays",...(v&&typeof v==="object"&&"art" in v?["art"]:[]),...(modern?["layout"]:[])])&&(v.version===1||modern));
   const layout=modern?readPublicationLayout(v.layout):undefined;
   const publicCopy=(value:unknown,max:number,source:string)=>{
     const page=layout?.pages.findIndex(p=>p.nodes.some(n=>n.type==="text"&&n.source===source))??-1;
     const layer=page>=0?layout!.pages[page].nodes.findIndex(n=>n.type==="text"&&n.source===source):-1;
-    return copy(value,max,modern,{source,...(page>=0?{pageId:`page-${String(page+1).padStart(2,"0")}`,layerId:`layer-${layer+1}`}:{})});
+    return copy(value,max,modern,{source,...(page>=0?{pageId:`page-${String(page+1).padStart(2,"0")}`,layerId:`layer-${layer+1}`}:{})},context);
   };
   const headline=publicCopy(v.headline,65,"headline"),close=publicCopy(v.close,100,"close");
   ok(Array.isArray(v.essays)&&v.essays.length<=14);
@@ -147,7 +147,7 @@ export function readManuscript(v:unknown,applications:number[]):DesignNotes{
 export function readDesignNotes(value:unknown,input:StudioExportInput){
   const apps=input.applications.map((a,i)=>a.layout??i);
   ok((input.publication===2||input.publication===3)&&new Set(apps).size===apps.length);
-  const notes=readManuscript(value,apps);
+  const notes=readManuscript(value,apps,{brandName:input.name,brief:input.story});
   ok(input.publication===3?notes.version===2:notes.version===1);
   if(notes.art?.opening&&input.guideRules&&!input.guideRules.graphics.length)ok(!notes.art.contour.length);
   for(const w of notes.art?.windows??[])ok(input.casePhotos&&w.index<input.media.length);

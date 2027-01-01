@@ -153,17 +153,26 @@ test("Only a version-two layout can enter publication three",async()=>{
 
 test("Native archives disclose actual controlled fallback use and reject missing or corrupt fallback sources",async()=>{
   const input=await service();
+  input.design!.essays[0].title="Ọ́lá learns";
   input.design!.essays[0].body="Neighbours practise Yorùbá together: ṣọ́ọ̀bì. Their handwritten note includes ₦.";
   const out=await buildStudioExport(input),archive=readStudioKit(out.kit,input.svg);
   const primary=archive.native!.fonts.find(font=>font.family==="Atkinson Hyperlegible")!;
   const fallback=archive.native!.fonts.find(font=>font.id===primary.fallback)!;
   assert(fallback&&fallback.family==="Noto Sans"&&fallback.weight===primary.weight);
+  assert.equal(primary.fallbackPolicy,"class-matched-v1");
+  const serifPrimary=archive.native!.fonts.find(font=>font.family==="Fraunces")!;
+  const serifFallback=archive.native!.fonts.find(font=>font.id===serifPrimary.fallback)!;
+  assert(serifFallback&&serifFallback.family==="Noto Serif"&&serifFallback.weight===serifPrimary.weight);
+  assert.equal(serifPrimary.fallbackPolicy,"class-matched-v1");
   const manifest=JSON.parse(archive.files.get(manifestPath)!.toString("utf8"));
   const proof=manifest.native.fonts.find((font:{id:string})=>font.id===fallback.id);
   assert.equal(proof.fallbackFor.font,primary.id);
   assert.deepEqual(proof.fallbackFor.graphemes.map((glyph:{text:string})=>glyph.text),["ṣ","ọ́","ọ̀","₦"]);
   assert(proof.fallbackFor.graphemes.every((glyph:{reason:string})=>glyph.reason==="missing-glyph"));
   assert(manifest.native.fonts.some((font:{id:string;fallbackFor?:unknown})=>font.id===primary.id&&!font.fallbackFor));
+  const serifProof=manifest.native.fonts.find((font:{id:string})=>font.id===serifFallback.id);
+  assert.deepEqual(serifProof.fallbackFor,{font:serifPrimary.id,graphemes:[{text:"Ọ́",reason:"unsupported-shaping"}]});
+  assert([...archive.files.keys()].some(path=>path==="Publication/Fonts/noto-serif/LICENSE.txt"));
   await inspectKit(out.kit,out.pdf,out.guide,input.svg,undefined,out.pages,input.fonts,input.name);
 
   const inventedReceipt=await repack(archive.files,(manifest)=>{
@@ -171,14 +180,34 @@ test("Native archives disclose actual controlled fallback use and reject missing
   });
   assert.equal(safeStudioKit(inventedReceipt,input.svg),false);
   const design=structuredClone(input.design!);design.essays[0].body+=" Come with a friend.";
-  for(const missing of [true,false]){
+  for(const fontProof of [proof,serifProof])for(const missing of [true,false]){
     const damaged=await repack(archive.files,(_manifest,files)=>{
-      const path="Publication/"+proof.files[0].name;
+      const path="Publication/"+fontProof.files[0].name;
       if(missing)files.delete(path);else{const bytes=Buffer.from(files.get(path)!);bytes[0]^=1;files.set(path,bytes);}
     });
     assert.equal(safeStudioKit(damaged,input.svg),false);
     await assert.rejects(reprintNativeCopy(damaged,input.svg,undefined,design),/invalid_studio_kit|publication_/);
   }
+});
+
+test("A first serif fallback correction adds only its pinned family sources and keeps existing cuts",async()=>{
+  const {input,out}=await fixture(),before=readStudioKit(out.kit,input.svg);
+  const design=structuredClone(input.design!);design.essays[0].title="Ọ́lá learns";
+  const corrected=await reprintNativeCopy(out.kit,input.svg,undefined,design),after=readStudioKit(corrected.kit,input.svg);
+  const primary=after.native!.fonts.find(font=>font.family==="Fraunces")!;
+  const fallback=after.native!.fonts.find(font=>font.id===primary.fallback)!;
+  assert.equal(primary.fallbackPolicy,"class-matched-v1");
+  assert.equal(fallback.family,"Noto Serif");assert.equal(fallback.weight,primary.weight);
+  assert.ok(fallback.sources?.every(source=>source.licence==="OFL-1.1"));
+  for(const font of before.native!.fonts)assert.deepEqual(after.native!.fonts.find(next=>next.id===font.id)!.sources,font.sources);
+  for(const [path,bytes] of before.files)if(path.startsWith("Publication/Fonts/"))assert(after.files.get(path)?.equals(bytes),path);
+  const added=[...after.files.keys()].filter(path=>!before.files.has(path));
+  assert.ok(added.length>0&&added.every(path=>path.startsWith("Publication/Fonts/noto-serif/")));
+  const manifest=JSON.parse(after.files.get(manifestPath)!.toString("utf8"));
+  const proof=manifest.native.fonts.find((font:{id:string})=>font.id===fallback.id);
+  assert.deepEqual(proof.fallbackFor,{font:primary.id,graphemes:[{text:"Ọ́",reason:"unsupported-shaping"}]});
+  assert.deepEqual(corrected.pages.flatMap((page,i)=>hash(page)===hash(out.pages[i])?[]:[i]),[1]);
+  await inspectKit(corrected.kit,corrected.pdf,corrected.guide,input.svg,undefined,corrected.pages,input.fonts,input.name);
 });
 
 test("Native corrections retain archived font bytes absent from the catalogue and reject broken pins",async()=>{

@@ -6,6 +6,7 @@ import sharp from "sharp";
 import type {StudioExportInput} from "./studio-export";
 import type {MobileSpread} from "./contract";
 import {readDesignNotes} from "./case-notes";
+import {assertStudioMaster} from "./master";
 import {renderPublication,approvePublicationFallbacks} from "./publication-render";
 import {validatePublication,publicationBytes,publicationText,resourceDigest,stripControlledPublicationFallbacks,
   type PublicationDocument,type PublicationFontAssets,type PublicationNode,type PublicationResource,type PublicationAssets} from "./publication-document";
@@ -34,6 +35,7 @@ export function caseTextSources(input:StudioExportInput){
 
 export async function compileNativeCase(input:StudioExportInput){
   check(input.publication===3);
+  const copyContext={brandName:input.name,brief:input.story};
   const design=readDesignNotes(input.design,input);check(design.version===2&&design.layout&&design.art);
   const copy=caseTextSources({...input,design});
   const resources:PublicationResource[]=[],assets=new Map<string,Uint8Array>();
@@ -46,6 +48,12 @@ export async function compileNativeCase(input:StudioExportInput){
   }
   await image("master","master",input.logo);
   await image("board","board",input.board.image);
+  if(design.layout.pages.some(page=>page.nodes.some(node=>node.type==="image"&&node.source==="mark"))){
+    check(input.mark,"native_approved_mark_missing");assertStudioMaster(input.mark);
+    // This is a deterministic format conversion of the supplied approved SVG,
+    // never a traced, regenerated or inferred secondary mark.
+    await image("mark","mark",await sharp(Buffer.from(input.mark),{limitInputPixels:16777216,failOn:"warning"}).png().toBuffer());
+  }
   for(const [i,a] of input.applications.entries())await image(`application-${a.layout??i}`,"application",a.image);
   for(const [i,m] of input.media.entries())await image(`visual-${i}`,input.casePhotos&&i>=2&&i<5?"application":"visual",m.image);
   const sourceDigest=hash({version:1,name:input.name,story:input.story,core:input.core,fonts:input.fonts,colours:input.colours,
@@ -67,8 +75,10 @@ export async function compileNativeCase(input:StudioExportInput){
       if(n.type==="field")return {id,type:"rect",...box,fill:colour(n.colour)};
       if(n.type==="image"){
         check(assets.has(n.source),"native_image_reference");
-        if(n.source==="master")master=true;
-        return {id,type:"image",...box,asset:n.source,fit:n.fit,focusX:n.focusX/1000,focusY:n.focusY/1000};
+        if(n.source==="master"&&n.wordmarkRole!=="graphic")master=true;
+        return {id,type:"image",...box,asset:n.source,fit:n.fit,focusX:n.focusX/1000,focusY:n.focusY/1000,
+          ...(n.wordmarkRole===undefined||n.wordmarkRole==="none"?{}:{wordmarkRole:n.wordmarkRole}),
+          ...(n.wordmarkRole==="graphic"&&n.opacity!==undefined?{opacity:n.opacity/1000}:{})};
       }
       const text=copy.get(n.source);check(text&&fonts[n.font],"native_text_reference");usedText.add(n.source);
       return {id,type:"text",...box,text,font:fonts[n.font].id,size:n.size*W/1000,lineHeight:n.lineHeight*W/1000,
@@ -91,41 +101,42 @@ export async function compileNativeCase(input:StudioExportInput){
     const roles=["cover","core","application","application","application",...(input.media.length>5?["story","feature"]:[])];
     check(input.media.length===5||input.media.length===7,"native_shoot_inventory");
     roles.forEach((kind,i)=>check(pages.some(p=>p.kind===kind&&p.subject===`visual-${i}`&&p.full),"native_shoot_coverage"));
-    check(pages.every(p=>!p.subject||["master","board"].includes(p.subject)||/^visual-\d+$/.test(p.subject)),"native_primary_photo_required");
+    check(pages.every(p=>!p.subject||["master","mark","board"].includes(p.subject)||/^visual-\d+$/.test(p.subject)),"native_primary_photo_required");
   }else{
     input.media.forEach((_,i)=>check(full.has(`visual-${i}`),"native_visual_coverage"));
     input.applications.forEach((a,i)=>check(pages.some(p=>p.kind==="application"&&p.subject===`application-${a.layout??i}`&&p.full),"native_application_coverage"));
   }
   const document:PublicationDocument={version:1,publication:3,title:input.name,width:W,height:H,sourceDigest,colours,fonts,resources,pages};
-  validatePublication(document,assets);
+  validatePublication(document,assets,copyContext);
   return {document,assets:assets as PublicationAssets};
 }
 
 export async function buildNativeCase(input:StudioExportInput,replay?:{document:PublicationDocument;fontAssets:PublicationFontAssets}){
   const compiled=await compileNativeCase(input);
+  const copyContext={brandName:input.name,brief:input.story};
   let document=compiled.document;
   if(replay){
-    validatePublication(replay.document,compiled.assets);
+    validatePublication(replay.document,compiled.assets,copyContext);
     // An archive pins original approved font bytes. Every other source and
     // placement must recompile identically from the authenticated manuscript.
     const unpinned={...replay.document,fonts:stripControlledPublicationFallbacks(replay.document.fonts)};
     check(publicationBytes(unpinned).equals(publicationBytes(document)),"native_document_changed");
     check(replay.document.fonts.every(f=>f.sources?.length),"native_font_sources_missing");
     document=replay.document;
-  }else document=await approvePublicationFallbacks(document);
-  const rendered=await renderPublication(document,compiled.assets,replay?.fontAssets);
+  }else document=await approvePublicationFallbacks(document,undefined,copyContext);
+  const rendered=await renderPublication(document,compiled.assets,replay?.fontAssets,copyContext);
   document=rendered.document;
   const resources=new Map(document.resources.map(r=>[r.id,r]));
   const spreads=document.pages.map((page,i):MobileSpread=>{
     const text=publicationText(page),title=page.title;
     const copy=title&&text.startsWith(title+"\n\n")?text.slice(title.length+2):text===title?"":text;
     const primary=page.subject?resources.get(page.subject)!:undefined;
-    const evidence=primary&&!['master','board'].includes(primary.kind)?primary:undefined;
+    const evidence=primary&&!['master','mark','board'].includes(primary.kind)?primary:undefined;
     const reading={publication:true as const,edition:3 as const,page:resourceDigest(rendered.pages[i]),ground:page.background,title,copy,
       ...(evidence?{image:evidence.digest,full:page.full}:{} )};
     if(page.kind==="colour"||page.kind==="type")return {...reading,kind:page.kind,start:0};
     if(["cover","application","media","feature"].includes(page.kind)){
-      if(primary?.kind==="master"&&page.kind==="cover")return {...reading,kind:"logo"};
+      if(primary&&(primary.kind==="master"||primary.kind==="mark")&&page.kind==="cover")return {...reading,kind:"logo"};
       check(evidence,"native_primary_image_missing");
       return {...reading,image:evidence.digest,kind:page.kind as "cover"|"application"|"media"|"feature"};
     }

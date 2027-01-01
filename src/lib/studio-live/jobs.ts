@@ -35,7 +35,7 @@ export function publicationRepairHold(project:Project,data:RunData,error:Publica
   const active=state.stage==="failed"?advanceStudio(state,project.lock,state.revision,{type:"retry"}):state;
   const reasons=new Set(["camera or lighting directions","model instructions","schema or field names",
     "generation length instruction","internal production wording","private copy","production instructions",
-    "device frame","missing type specimen"]);
+    "device frame","missing type specimen","unfinished placeholder","AI response preamble","instruction override"]);
   const id=(value:unknown)=>typeof value==="string"&&/^[a-z][a-z0-9-]{0,79}$/i.test(value)?value:undefined;
   const pageId=id(error.location.pageId),layerId=id(error.location.layerId);
   const source=typeof error.location.source==="string"&&
@@ -71,13 +71,16 @@ async function produceCurrent(project:Project,data:RunData,publicTopic:string,co
 }
 
 async function produceStep(project:Project,data:RunData,publicTopic:string,config:DirectorConfig,io:JobIO):Promise<RunData>{
+  // This is approved project context, never a generated essay or art caption.
+  // It stays runtime-only and does not enter the publication document.
+  const copyContext={brandName:project.name,brief:project.story};
   // Read saved manuscript copy before logo rasterization, reads or a possible
   // photograph dispatch. Generic retry must never repeat a known bad edition.
   if(data.edition){
-    assertPublicCopy(data.edition.story,{source:"story"});
-    if(data.edition.storyboard?.design)readManuscript(data.edition.storyboard.design,data.edition.applicationOrder);
+    assertPublicCopy(data.edition.story,{source:"story"},copyContext);
+    if(data.edition.storyboard?.design)readManuscript(data.edition.storyboard.design,data.edition.applicationOrder,copyContext);
   }
-  if(data.reviewedStory!==undefined)assertPublicCopy(data.reviewedStory,{source:"story"});
+  if(data.reviewedStory!==undefined)assertPublicCopy(data.reviewedStory,{source:"story"},copyContext);
   if(unsafeStudioEdition(project,data))throw Error("unsafe_studio_copy");
   if(data.coreApprovalRequired&&data.state&&!coreApproved(project,data))throw Error("core_approval_required");
   const {lock,name,story,svg,fonts,colours}=project;
@@ -98,7 +101,7 @@ async function produceStep(project:Project,data:RunData,publicTopic:string,confi
     ...(project.shared?.naming?.excludedWords?.length?{excludedWords:project.shared.naming.excludedWords}:{}),
     ...(data.coreLead||data.developedCore?{approvedContext:project.core}:{}),
     ...(!state&&project.coreOptions?.length?{availableElements:project.coreOptions}:{}),
-    ...(data.developedCore?{developedCore:data.developedCore}:{}),publicTopic,references:mark?[mark]:[]};
+    ...(data.developedCore?{developedCore:data.developedCore}:{}),...(mark?{approvedMarkAsset:mark}:{}),publicTopic,references:mark?[mark]:[]};
   if(!state){
     if(project.coreOptions?.length&&!data.developedCore){
       const {research,developedCore}=await director.prepareCore(brief);
@@ -175,7 +178,7 @@ async function produceStep(project:Project,data:RunData,publicTopic:string,confi
         if(receipt.binding!==edition.binding)throw Error("stale_photo_receipt");
         if(edition.storyboard){
           const count=receipt.research?.sources?.length+(receipt.research?.adjacent?.length??0);
-          const chosen=readStoryboard(receipt.result?.storyboard,edition.applicationOrder,edition.mediaOrder,count);
+          const chosen=readStoryboard(receipt.result?.storyboard,edition.applicationOrder,edition.mediaOrder,count,copyContext);
           if(digestOf(chosen)!==digestOf(edition.storyboard))throw Error("stale_case_direction");
         }
         const shoot=checkedShoot(edition.shoot,edition.mediaOrder,state.plan.media,brief.photoEvidence);

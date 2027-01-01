@@ -1,6 +1,7 @@
 // Server only. Only the separately validated design manuscript goes to print.
 import {designSchema,readManuscript,type DesignNotes} from "./case-notes";
 import {privateStudioCopy} from "./publication";
+import type {PublicationCopyContext} from "./publication-copy";
 
 type Beat={
   asset:"application"|"visual";index:number;source:number;
@@ -53,7 +54,7 @@ function integer(v:unknown,max:number){
   check(typeof v==="number"&&Number.isSafeInteger(v)&&v>=0&&v<=max);
   return v;
 }
-export function readStoryboard(value:unknown,apps:number[],visuals:number[],sourceCount:number):CaseStoryboard{
+export function readStoryboard(value:unknown,apps:number[],visuals:number[],sourceCount:number,context:PublicationCopyContext={}):CaseStoryboard{
   check(row(value)&&Array.isArray(value.beats)&&Number.isSafeInteger(sourceCount)&&sourceCount>=2);
   const experience=integer(value.experience,apps.length-1),phase=value.phase;
   check(apps.includes(experience)&&(phase==="before"||phase==="during"||phase==="after"));
@@ -72,7 +73,7 @@ export function readStoryboard(value:unknown,apps:number[],visuals:number[],sour
       weight:integer(b.weight,100),contrast:integer(b.contrast,100)};
   });
   check(sources.size>=2&&jobs.size===beats.length&&!jobs.has("")&&!pending.size);
-  return {...(value.design===undefined?{}:{design:readManuscript(value.design,apps),alternative:note(value.alternative)}),
+  return {...(value.design===undefined?{}:{design:readManuscript(value.design,apps,context),alternative:note(value.alternative)}),
     experience,phase,premise:note(value.premise),recognition:note(value.recognition),ending:note(value.ending),
     socialDecision:note(value.socialDecision),pace:integer(value.pace,100),intimacy:integer(value.intimacy,100),beats};
 }

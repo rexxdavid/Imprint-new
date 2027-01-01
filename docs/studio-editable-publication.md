@@ -9,6 +9,11 @@ The native publication path separates the editor's placements from rendering.
 It preserves approved artwork, sets actual text and archives the resulting
 composition for inspection and correction.
 
+Guardrails catch recognizable production errors while leaving expressive
+decisions to the planner and founder. Ambiguous, poetic and imperative brand
+copy is allowed. Graphic uses of the exact master may crop, bleed and overlap;
+they are distinct from the official placements that prove the identity.
+
 This changes case-study production. It does not establish autonomous creative
 quality, replace moodboard approval or guarantee lettering inside AI-generated
 photography.
@@ -18,7 +23,7 @@ photography.
 1. **Plan.** `case-notes.ts` accepts a version-two public manuscript and
    `publication-plan.ts` accepts positioned text, image and colour-field layers.
    Text references validated source tokens; images reference the master,
-   selected board, approved applications or commissioned visuals. The model
+   supplied approved secondary mark, selected board, approved applications or commissioned visuals. The model
    cannot supply file paths, font files or replacement logo geometry. Page kind
    describes its purpose, not a layout template.
 2. **Preflight.** `studio-director.ts` checks reference inventories, master
@@ -50,12 +55,18 @@ photography.
 Fonts require the approved family and numeric weight. Used font bytes and
 licences are pinned in the archive; replay does not replace them with an
 installed namesake. Font selection, registration and approval check exact cuts
-against available real brand, founder, currency and location/launch copy; an
-unsupported new choice returns `font_copy_unsupported` before it is queued.
+against available real brand, founder, currency and location/launch copy,
+including its approved controlled fallback route. Atkinson is not rejected
+merely because Naira or Yorùbá requires that fallback. Text unsupported by both
+faces returns `font_copy_unsupported` before it is queued.
 Missing cuts and text overflow fail instead of substituting or shrinking.
 
 New native editions and local corrections may explicitly provision one approved
-Noto Sans fallback per role at the same numeric weight. Only missing Latin/
+fallback per role at the same numeric weight. An explicit catalogue family
+classification chooses Noto Serif for serif primaries and Noto Sans for sans
+primaries; it does not guess from a role name such as display or body. New links
+record `fallbackPolicy: "class-matched-v1"`. Previously pinned links without
+that marker retain their original Noto Sans route unchanged. Only missing Latin/
 Yorùbá/currency graphemes or detached combining-mark clusters use it; supported
 text stays in the primary face. A scalar reference points to its pinned font
 entry. The archive retains exact bytes/licences, while `fallbackFor` records
@@ -69,12 +80,25 @@ WOFF2 decompression supplies TrueType bytes
 for PDF embedding while retaining the original WOFF2 bytes and digest. PDF text
 is selectable, embedded and Unicode-mapped, including accents.
 
-Master placements use the original approved raster bytes with `contain`.
-Nonuniform distortion and page/ancestor clipping are rejected. At least 95% of
-the master's painted area must remain visible. Later rectangles, paths, text
-and image alpha contribute to coverage; the 0.9 blocking threshold applies
-after compositing, so stacked translucent images cannot evade it. More than
-256 visibility fragments is a hard failure, never a visibility reset.
+The planner chooses a wordmark role for each master or approved secondary-mark
+image. Every case study needs at least one **official primary master**; an
+official secondary mark or graphic-only treatment cannot satisfy that rule.
+
+- **Official:** Master showcase, sign-off, closing or lockup. Original approved
+  bytes use `contain`; page/ancestor clipping is rejected and at least 95% of
+  painted ink must stay visible. Rectangles, paths, text and image alpha count.
+  A cumulative veil of 0.85 or more blocks, including a single alpha-229 PNG.
+  More than 256 visibility fragments fails closed.
+- **Graphic:** The exact master or supplied approved mark may use `contain` or
+  `cover`, crop, bleed, overlap, scale uniformly, have reduced opacity or be
+  partly hidden. Native bounds permit oversized uses up to four page widths.
+  These uses do not claim to be the official logo proof.
+
+Both roles retain exact asset bytes and reject nonuniform transforms. No
+image-model redraw, invented derived mark or replacement geometry is allowed.
+Role and opacity are recorded per page/layer in the manifest. Historical
+omitted roles mean official, without adding fields to an archived document or
+changing its PDF/SVG bytes. Graphic opacity changes the placement, not the asset.
 Full application evidence must remain complete;
 an incidental crop does not satisfy coverage. These structural checks do not
 certify visual prominence or the correctness of marks already painted inside
@@ -82,14 +106,26 @@ a photographic asset. The original SVG remains part of the identity archive.
 
 ## Copy rejection and planner repair
 
-The strict gate rejects camera/lens/lighting directions, model imperatives,
-schema/field names, JSON/braces, generation length instructions and internal
-words such as prompt, brief and placeholder. It checks nested native text,
-titles and manuscript fields before rendering. Ordinary brand communication,
-including “Drop. Dab. Done.”, “A promise, kept daily.” and the approved reference's
-observations about its three words, passes unchanged. Private shot/revision
-instructions retain their own privacy and evidence checks; they are not printed
-copy and do not receive the strict display-text vocabulary filter.
+One phrase classifier checks nested native text, titles and manuscript fields
+before rendering. It recognizes unfinished placeholders, AI-response preambles,
+label/value production directives, instruction overrides, concrete schema
+fragments, explicit copy-writing requests and technical photo-direction
+clusters. Classification handles ordinary punctuation, line breaks and obvious
+quote/bold wrappers without changing the displayed text.
+
+There are no bare bans on brief, prompt, placeholder, layers, camera, lens,
+write or create. “Write your own story.”, “Create a ritual.”, “Prompt delivery”
+and “Use your voice.” pass. Editorial brackets such as “THE EDIT [01]” are
+not unresolved template fields. Complete descriptive copy about light is not
+treated as a camera setup merely because it uses photographic vocabulary.
+
+Runtime context comes from the approved name/category/public story, never
+generated essays or page text. Camera and lighting businesses can describe
+their own products and benefits. Context cannot waive an explicit setup or
+injection instruction. It is not serialized into the publication document.
+Repeated planning, export, archive, review and correction checks use the same
+public-copy decision, rather than falling through to older broad filters.
+Private shot/revision instructions retain their own privacy/evidence checks.
 
 The worker records a private `plannerRepair` hold with the named error, a static
 reason and validated structural coordinates. It preserves the edition, master,
@@ -134,8 +170,10 @@ node --import tsx scripts/studio-publication/replay-reference.ts \
 
 node --import tsx --test \
   tests/studio-publication-copy-gate.test.ts \
+  tests/studio-publication-copy-context.test.ts \
   tests/studio-planner-repair.test.ts \
   tests/studio-publication-native-render.test.ts \
+  tests/studio-publication-wordmark-roles.test.ts \
   tests/studio-publication-reference.test.ts \
   tests/studio-native-publication.test.ts
 
@@ -144,8 +182,9 @@ node --import tsx --test \
   tests/studio-director.test.ts
 ```
 
-These checks cover named copy rejection, planner holds, pinned fallback fonts,
-actual combining-mark attachment, overflow, master clipping/occlusion,
+These checks cover all supplied leak/real-copy examples, trusted context,
+planner holds, class-matched pinned fallback fonts, actual combining-mark
+attachment, overflow, official master protection and expressive graphic uses,
 archive tampering, copy corrections and rejection before photo dispatch. See
 [the harness README](../scripts/studio-publication/README.md) for configuration.
 Compare extracted text and independently render the actual PDF; renderer previews

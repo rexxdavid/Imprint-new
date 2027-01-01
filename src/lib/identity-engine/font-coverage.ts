@@ -1,6 +1,6 @@
 // Server-only preflight for newly selected or approved type. These strings
 // stay local: coverage is not permission to publish private review evidence.
-import {inspectPublicationFontText} from "../studio-live/publication-render";
+import {inspectApprovedPublicationFontText} from "../studio-live/publication-render";
 import type {PublicationFont} from "../studio-live/publication-document";
 import type {LogoProject} from "./logo-contract";
 import type {ReviewSelection} from "./review-submission";
@@ -32,7 +32,11 @@ async function requireCoverage(cuts:readonly Cut[],copy:readonly (string|undefin
     if(seen.has(key))continue;
     seen.add(key);
     try{
-      const result=await inspectPublicationFontText({id:"selection",...cut},text);
+      // A primary face need not contain every Nigerian/Yorùbá character when
+      // the one approved, matching-class fallback resolves that whole cluster.
+      // Use the renderer's exact local bytes and attachment checks, not a second
+      // language allowlist or an arbitrary browser/system fallback.
+      const result=await inspectApprovedPublicationFontText({id:"selection",...cut},text);
       if(result.unsupported.length)throw Error("unsupported_copy");
     }catch{
       // Missing local cuts, unsupported glyphs and broken shaping all fail

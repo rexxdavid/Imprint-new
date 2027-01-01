@@ -1,6 +1,7 @@
 import {advanceStudio} from "./studio-flow";
 import {validProductRange,type ProductRange} from "../product-range";
 import {deliveryCopyIssue,privateStudioText} from "./publication";
+import type {PublicationCopyContext} from "./publication-copy";
 import {digestOf} from "../identity-engine/digest";
 import type {RunData,Project} from "./project";
 import {briefPointer} from "../shared-brief-store";
@@ -146,8 +147,8 @@ export function mentionsOffer(text:string,name:string){
 }
 // In "11¢ 2 left" the cent sign closes the first amount.
 const amounts=(s:string)=>s.match(/[\d.,]*\d¢|\p{Sc}\s*[\d.,]*\d/gu)?.map(v=>v.replace(/\s+/g,""))??[];
-export function copyConflicts(text:string,proof:Pick<Inspection,"range"|"facts">){
-  const issue=deliveryCopyIssue(text);
+export function copyConflicts(text:string,proof:Pick<Inspection,"range"|"facts">,context?:PublicationCopyContext){
+  const issue=deliveryCopyIssue(text,context!==undefined,context);
   if(issue)return issue;
   const source=proof.facts.join(" ");
   if(/\bamber\b.{0,32}\bglass\b/i.test(source) && /\bfrosted white\b|\b(?:clear|white|frosted) (?:glass|bottles?|jars?)\b/i.test(text))

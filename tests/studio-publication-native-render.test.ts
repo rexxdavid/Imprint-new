@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import {PDFDocument,PDFHexString,PDFName,PDFArray,PDFDict,PDFRawStream,decodePDFRawStream} from "pdf-lib";
-import {renderPublication,publicationTextMeasurer,approvePublicationFallbacks,inspectPublicationFontText} from "../src/lib/studio-live/publication-render";
+import {renderPublication,publicationTextMeasurer,approvePublicationFallbacks,inspectPublicationFontText,inspectApprovedPublicationFontText} from "../src/lib/studio-live/publication-render";
 import {resourceDigest,stripControlledPublicationFallbacks,type PublicationDocument,type PublicationNode,type PublicationText} from "../src/lib/studio-live/publication-document";
 import {FONT_CATALOGUE,lookupCatalogueFont} from "../src/lib/identity-engine/font-catalogue";
+import {approvedFontFallbackFamily} from "../src/lib/identity-engine/font-fallback";
 
 async function fixture(){
   // A small, asymmetric alpha image verifies original-byte and aspect handling;
@@ -137,8 +138,10 @@ test("A pinned matching-weight fallback paints only unsupported graphemes and re
   const approved=await approvePublicationFallbacks(document);
   assert.deepEqual(stripControlledPublicationFallbacks(approved.fonts),document.fonts);
   assert.deepEqual(approved.fonts.slice(2).map(f=>[f.id,f.family,f.weight,f.sources!.length]),[
-    ["display-fallback","Noto Sans",700,3],["body-fallback","Noto Sans",400,3],
+    ["display-fallback","Noto Serif",700,3],["body-fallback","Noto Sans",400,3],
   ]);
+  assert.equal(approved.fonts[0].fallbackPolicy,"class-matched-v1");
+  assert.equal(approved.fonts[1].fallbackPolicy,"class-matched-v1");
   const result=await renderPublication(approved,assets);
   const svg=result.sources.find(file=>file.name.endsWith(".svg"))!.data as string;
   assert.match(svg,/<tspan font-family="display-[a-f\d]+"[^>]*>Ìlérí — <\/tspan>/);
@@ -192,10 +195,12 @@ test("Coverage tests actual combining attachment without replacing valid primary
 
 test("Controlled fallback uses the exact installed cut at every approved primary weight",async()=>{
   const weights=[...new Set(FONT_CATALOGUE.filter(f=>!f.commercial&&f.licence.verified).flatMap(f=>f.weights))].sort((a,b)=>a-b);
-  const approved=lookupCatalogueFont("Noto Sans")!;
-  for(const weight of weights){
-    assert.ok(approved.weights.includes(weight));
-    assert.deepEqual((await inspectPublicationFontText({id:"fallback",family:"Noto Sans",weight,role:"body fallback"},"₦18,000 Ìlérí Yorùbá ṣ ọ ọ́ ẹ̀")).unsupported,[]);
+  for(const family of ["Noto Sans","Noto Serif"]){
+    const approved=lookupCatalogueFont(family)!;
+    for(const weight of weights){
+      assert.ok(approved.weights.includes(weight));
+      assert.deepEqual((await inspectPublicationFontText({id:"fallback",family,weight,role:"body fallback"},"₦18,000 Ìlérí Yorùbá ṣ ọ ọ́ ẹ̀")).unsupported,[]);
+    }
   }
   const {document,assets}=await fixture();
   document.fonts[0]={id:"display",family:"Bricolage Grotesque",weight:800,role:"display"};
@@ -205,6 +210,46 @@ test("Controlled fallback uses the exact installed cut at every approved primary
   assert.equal(result.fonts.find(f=>f.id==="display-fallback")!.weight,800);
   assert.equal(result.fonts.find(f=>f.id==="display")!.weight,800);
   assert.match(result.sources.find(f=>f.name.endsWith(".svg"))!.data as string,/font-family="display-fallback-[^"]+" font-weight="800"/);
+});
+
+test("Fallback classification and approval use the same pinned coverage as publication",async()=>{
+  for(const font of FONT_CATALOGUE.filter(f=>!f.commercial))assert.ok(["Noto Sans","Noto Serif"].includes(approvedFontFallbackFamily(font.family)));
+  for(const family of ["Fraunces","Lora","Newsreader","Playfair Display","Literata"])
+    assert.equal(approvedFontFallbackFamily(family),"Noto Serif",family);
+  for(const family of ["Atkinson Hyperlegible","Bricolage Grotesque","Recursive","Space Grotesk"])
+    assert.equal(approvedFontFallbackFamily(family),"Noto Sans",family);
+  const {document,assets}=await fixture(),text="₦18,000 Ìlérí Yorùbá ṣ ọ ọ́ ẹ̀";
+  for(const node of document.pages[0].nodes)if(node.type==="text"){node.text=text;node.size=24;node.lineHeight=30;}
+  const approved=await approvePublicationFallbacks(document),result=await renderPublication(approved,assets);
+  for(const primary of document.fonts){
+    const inspected=await inspectApprovedPublicationFontText(primary,text);
+    assert.deepEqual(inspected.unsupported,[]);
+    const fallback=result.document.fonts.find(font=>font.id===primary.id+"-fallback")!;
+    assert.deepEqual(inspected.fallback,fallback);
+    assert.equal(result.fonts.find(font=>font.id===fallback.id)!.fallbackFor!.font,primary.id);
+  }
+  const unsupported=await inspectApprovedPublicationFontText(document.fonts[1],"Hidden 🪐");
+  assert.deepEqual(unsupported.unsupported,[{text:"🪐",reason:"missing-glyph"}]);
+});
+
+test("Pinned legacy sans fallbacks replay without being silently upgraded to a serif",async()=>{
+  const {document,assets}=await fixture();
+  (document.pages[0].nodes[1] as PublicationText).text="Ìlérí ọ́";
+  const sans=await inspectApprovedPublicationFontText({id:"display",family:"Atkinson Hyperlegible",weight:700,role:"display"},"ọ́");
+  assert.ok(sans.fallback);
+  document.fonts[0].fallback=sans.fallback.id;
+  document.fonts.push(sans.fallback);
+  const old=await renderPublication(document,assets);
+  const pins=new Map(old.sources.filter(f=>/\.(woff2|ttf|otf)$/.test(f.name)).map(f=>[resourceDigest(f.data as Uint8Array),f.data as Uint8Array]));
+  const unchanged=await approvePublicationFallbacks(old.document,pins);
+  assert.deepEqual(unchanged,old.document);
+  const replay=await renderPublication(unchanged,assets,pins);
+  assert.deepEqual(replay.pdf,old.pdf);assert.deepEqual(replay.sources,old.sources);
+  assert.equal(replay.document.fonts[0].fallbackPolicy,undefined);
+  assert.equal(replay.document.fonts.at(-1)!.family,"Noto Sans");
+  const invalid=structuredClone(old.document);invalid.fonts[0].fallbackPolicy="class-matched-v1";
+  await assert.rejects(renderPublication(invalid,assets,pins),/publication_fallback_invalid/,
+    "A new class-matched serif role cannot claim the historical Sans fallback");
 });
 
 test("Master containment is enforced through page, clipping and rotation ancestors",async()=>{

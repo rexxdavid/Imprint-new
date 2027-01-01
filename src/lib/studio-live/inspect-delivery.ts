@@ -45,7 +45,7 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
   const published=selection??edition.mediaOrder;
   const adaptive=manifest.publication===2||manifest.publication===3;
   if(manifest.publication===3&&!native)throw Error("invalid_native_edition");
-  if(digestOf(manifest.design??null)!==digestOf(currentDesign(data)??null))
+  if(digestOf(manifest.design??null)!==digestOf(currentDesign(data,{brandName:stored.input.name,brief:stored.input.story})??null))
     throw Error("invalid_case_manuscript");
   const publication=manifest.publication===1||adaptive&&manifest.casePhotos===true;
   const features=data.features?.photos??[];
@@ -200,9 +200,10 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
       }
     }
   }
-  const check=(path:string,text:string)=>{
+  const copyContext={brandName:stored.input.name,brief:stored.input.story};
+  const check=(path:string,text:string,publicCopy=false)=>{
     assertVisibleArtworkText(text,p.shared?.naming?.excludedWords);
-    const issue=copyConflicts(text,{range,facts});
+    const issue=copyConflicts(text,{range,facts},publicCopy?copyContext:undefined);
     if(issue)issues.add(path+" · "+issue);
   };
   for(const concept of range.proposals){
@@ -211,17 +212,18 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
       if(issue)issues.add(concept.name+" · "+issue);
     }
   }
-  const examine=(path:string,value:unknown)=>{
-    if(typeof value==="string")check(path,value);
-    else if(value&&typeof value==="object")for(const v of Object.values(value))examine(path,v);
+  const examine=(path:string,value:unknown,publicCopy=false)=>{
+    if(typeof value==="string")check(path,value,publicCopy);
+    else if(value&&typeof value==="object")for(const v of Object.values(value))examine(path,v,publicCopy);
   };
   // Native source filenames include font byte digests. Their exact inventory
   // is validated separately; they are not copy printed for the customer.
-  examine("Customer copy",manifest.publication===3?{...manifest,native:undefined}:manifest);
+  examine("Customer copy",{...manifest,name:undefined,story:undefined,design:undefined,native:undefined});
+  examine("Customer copy",[manifest.name,manifest.story,manifest.design],true);
   // Image and page hashes can contain long sequences of digits. Scan the
   // actual reading copy, never those byte-level identifiers.
   examine("Reading view",files.spreads.map(s=>Object.fromEntries(
-    Object.entries(s).filter(([key])=>!["image","companion","page"].includes(key)))));
+    Object.entries(s).filter(([key])=>!["image","companion","page"].includes(key)))),true);
   for(const [path,bytes] of archive){
     // readKitArchive derives and checks the entire exact filename inventory,
     // including Production/ and native sources, before this loop. Structural
@@ -263,10 +265,10 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
       const words=(v:string)=>v.normalize("NFC").replace(/\s+/gu," ").trim();
       // An absent or partial reading cannot retire a previously reported
       // problem. Require a positive match on the exact replacement page.
-      if(words(observed).includes(words(edit.after))&&!copyConflicts(observed,{range,facts}))
+      if(words(observed).includes(words(edit.after))&&!copyConflicts(observed,{range,facts},copyContext))
         for(const held of issues)if(held.startsWith(a.path+" · "))issues.delete(held);
     }
-    check(a.path,observed);
+    check(a.path,observed,true);
   }
   add("Case study.pdf",pdf,"pdf","reference");
   add("Brand guide.pdf",guide,"pdf","reference");

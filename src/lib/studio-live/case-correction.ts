@@ -7,6 +7,7 @@ import type {Asset} from "./studio-flow";
 import {copyConflicts,deliveryVersion,type Inspection} from "./delivery-policy";
 import {buildStudioExport,readStudioKit,reprintNativeCopy} from "./studio-export";
 import {readManuscript,type DesignNotes} from "./case-notes";
+import type {PublicationCopyContext} from "./publication-copy";
 
 const hash=(a:Uint8Array)=>createHash("sha256").update(a).digest("hex");
 type Edit={key:string;before:string;after:string};
@@ -39,7 +40,7 @@ function apply(design:DesignNotes,edit:Edit){
     else essay.details[Number(j)]=after;
   }
 }
-export function currentDesign(data:RunData){
+export function currentDesign(data:RunData,context:PublicationCopyContext={}){
   const original=data.edition?.storyboard?.design;
   if(!data.corrections?.length)return original;
   if(!original||!data.files)throw Error("missing_original");
@@ -51,7 +52,7 @@ export function currentDesign(data:RunData){
        next.some((v,j)=>v!==(page===j?result:previous[j])))throw Error("unexpected_page_change");
     apply(design,edit);
   }
-  return readManuscript(design,data.edition!.applicationOrder);
+  return readManuscript(design,data.edition!.applicationOrder,context);
 }
 
 type Store={read:(ref:Asset)=>Promise<Uint8Array>;
@@ -67,14 +68,15 @@ export async function correctCopy(p:Project,data:RunData,proof:Inspection,
     !proof.creative||!data.edition)throw Error("stale_copy_correction");
   const {key,before,after}=body;
   if(typeof key!=="string"||typeof before!=="string"||typeof after!=="string"||after.length>350||
-    copyConflicts(after,proof))throw Error("invalid_copy_correction");
+    copyConflicts(after,proof,{brandName:p.name,brief:p.story}))throw Error("invalid_copy_correction");
   const kit=await store.read(files.kit);
   if(hash(kit)!==files.kit.digest)throw Error("changed_asset");
   const {input}=readStudioKit(kit,p.svg,p.mark);
-  if(!input.design||digestOf(input.design)!==digestOf(currentDesign(data)))throw Error("invalid_case_manuscript");
+  const copyContext={brandName:input.name,brief:input.story};
+  if(!input.design||digestOf(input.design)!==digestOf(currentDesign(data,copyContext)))throw Error("invalid_case_manuscript");
   const layout=input.design.version===2?digestOf(input.design.layout):undefined;
   apply(input.design,{key,before,after});
-  input.design=readManuscript(input.design,data.edition.applicationOrder);
+  input.design=readManuscript(input.design,data.edition.applicationOrder,copyContext);
   if(layout&&digestOf(input.design.layout)!==layout)throw Error("unexpected_layout_change");
   const result=input.publication===3?await reprintNativeCopy(kit,p.svg,p.mark,input.design):await buildStudioExport(input);
   const previous=files.pages.map(a=>a.digest);

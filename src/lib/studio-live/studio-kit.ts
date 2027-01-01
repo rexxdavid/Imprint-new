@@ -3,13 +3,13 @@ import {productionPaths} from "./production-artwork";
 import {crc32} from "../identity-engine/logo-case-zip";
 import {validCulture} from "../naming-culture";
 import {assertStudioMaster} from "./master";
-import {deliveryCopyIssue,privateStudioCopy,validMarkUse} from "./publication";
+import {assertPublicCopy,deliveryCopyIssue,privateStudioCopy,validMarkUse} from "./publication";
 import type {StudioExportInput} from "./studio-export";
 import {caseLength} from "./sequence-legacy";
 import {validateDirection} from "./case-sequence";
 import {readDesignNotes} from "./case-notes";
-import {publicationBytes,publicationDigest,publicationFallbackLinks,validatePublication,
-  type PublicationDocument,type PublicationFontProof,type RenderedPublication} from "./publication-document";
+import {publicationBytes,publicationDigest,publicationFallbackLinks,publicationWordmarkPlacements,validatePublication,
+  type PublicationDocument,type PublicationFontProof,type PublicationWordmarkPlacement,type RenderedPublication} from "./publication-document";
 
 const number=(n:number)=>String(n).padStart(2,"0");
 const decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
@@ -64,19 +64,22 @@ export type NativePublicationRecord={
   version:1;document:number[];
   sources:{name:string;digest:number[]}[];
   fonts:(Omit<PublicationFontProof,"files">&{files:{name:string;digest:number[]}[]})[];
+  /** New editions record every role; older archives retain implicit official roles. */
+  wordmarks?:PublicationWordmarkPlacement[];
 };
 const hashBytes=(bytes:Uint8Array|string)=>Array.from(createHash("sha256").update(bytes).digest());
 const hashArray=(value:unknown):value is number[]=>Array.isArray(value)&&value.length===32&&
   value.every(n=>Number.isInteger(n)&&n>=0&&n<=255);
 const sameHash=(bytes:Uint8Array|string,expected:number[])=>hashBytes(bytes).every((n,i)=>n===expected[i]);
 const sourcePath=(name:string)=>name.length<220&&/^(?:Pages\/\d{2}-[a-z][a-z0-9-]{0,79}\.svg|Fonts\/[a-z0-9-]+\/(?:[a-z0-9-]+-\d{3,4}-[a-f0-9]{16}\.(?:woff2|ttf|otf)|LICENSE\.txt))$/.test(name);
-export function nativePublicationRecord(rendered:RenderedPublication):NativePublicationRecord{
+export function nativePublicationRecord(rendered:RenderedPublication,recordWordmarks=true):NativePublicationRecord{
   check(rendered.digest===publicationDigest(rendered.document));
   return {version:1,document:hashBytes(publicationBytes(rendered.document)),
     sources:rendered.sources.map(({name,data})=>({name,digest:hashBytes(data)})),
     fonts:rendered.fonts.map(({id,family,weight,embedded,files,fallbackFor})=>({id,family,weight,embedded,
       ...(fallbackFor?{fallbackFor}:{}),
-      files:files.map(({name,digest})=>({name,digest:Array.from(Buffer.from(digest,"hex"))}))}))};
+      files:files.map(({name,digest})=>({name,digest:Array.from(Buffer.from(digest,"hex"))}))})),
+    ...(recordWordmarks?{wordmarks:publicationWordmarkPlacements(rendered.document)}:{})};
 }
 function validFallbackProof(value:PublicationFontProof["fallbackFor"]){
   return value===undefined||!!value&&keys(value,["font","graphemes"])&&text(value.font,80)&&
@@ -88,7 +91,11 @@ function validFallbackProof(value:PublicationFontProof["fallbackFor"]){
 }
 function validNativeRecord(record:NativePublicationRecord|undefined){
   // At most 32 pages and 16 declared cuts with eight portions plus a licence.
-  return !!record&&keys(record,["version","document","sources","fonts"])&&record.version===1&&hashArray(record.document)&&
+  return !!record&&keys(record,["version","document","sources","fonts",...(record.wordmarks===undefined?[]:["wordmarks"])])&&record.version===1&&hashArray(record.document)&&
+    (record.wordmarks===undefined||Array.isArray(record.wordmarks)&&record.wordmarks.length>0&&record.wordmarks.length<=2000&&
+      record.wordmarks.every(mark=>mark&&keys(mark,["page","layer","asset","role","opacity"])&&text(mark.page,80)&&
+        text(mark.layer,80)&&text(mark.asset,80)&&(mark.role==="official"||mark.role==="graphic")&&
+        typeof mark.opacity==="number"&&Number.isFinite(mark.opacity)&&mark.opacity>=0&&mark.opacity<=1))&&
     Array.isArray(record.sources)&&record.sources.length>0&&record.sources.length<=176&&
     record.sources.every(s=>s&&keys(s,["name","digest"])&&typeof s.name==="string"&&sourcePath(s.name)&&hashArray(s.digest))&&
     new Set(record.sources.map(s=>s.name)).size===record.sources.length&&
@@ -179,8 +186,12 @@ function parseManifest(bytes:Buffer){
     const {edition}=m;
     check(edition&&keys(edition,["count","digest"])&&Number.isSafeInteger(edition.count)&&edition.count>0&&
       Array.isArray(edition.digest)&&edition.digest.length===32&&
-       edition.digest.every(n=>Number.isInteger(n)&&n>=0&&n<=255)&&!deliveryCopyIssue(m.publication===3?{...m,native:undefined}:m));
+       edition.digest.every(n=>Number.isInteger(n)&&n>=0&&n<=255)&&
+       !deliveryCopyIssue({...m,name:undefined,story:undefined,design:undefined,native:undefined}));
   }
+  const context={brandName:m.name,brief:m.story};
+  assertPublicCopy(m.name,{source:"name"},context);
+  assertPublicCopy(m.story,{source:"story"},context);
   if(m.publication===3)check(m.design?.version===2&&validNativeRecord(m.native));
   return m;
 }
@@ -229,7 +240,7 @@ export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,p
   let native:PublicationDocument|undefined;
   if(m.publication===3){
     const record=m.native!,bytes=file("Publication/Document.json");
-    native=validatePublication(JSON.parse(decoder.decode(bytes)));
+    native=validatePublication(JSON.parse(decoder.decode(bytes)),undefined,{brandName:m.name,brief:m.story});
     check(publicationBytes(native).equals(bytes)&&sameHash(bytes,record.document)&&native.pages.length===count);
     const pageNames=native.pages.map((p,i)=>"Pages/"+number(i+1)+"-"+p.id+".svg");
     check(pageNames.every((name,i)=>record.sources[i]?.name===name)&&
@@ -240,14 +251,18 @@ export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,p
     check(native.fonts.every(f=>f.sources?.length)&&pinned.size===new Set(fontFiles.map(f=>Buffer.from(f.digest).toString("hex"))).size&&
       fontFiles.every(f=>pinned.has(Buffer.from(f.digest).toString("hex"))));
     const used=new Map<string,Set<string>>(),graphemes=new Intl.Segmenter("und",{granularity:"grapheme"});
+    let explicitWordmarkUse=false;
     const visit=(nodes:PublicationDocument["pages"][number]["nodes"])=>{for(const node of nodes){
       if(node.type==="text"){
         const values=used.get(node.font)??new Set<string>();
         for(const item of graphemes.segment(node.text.normalize("NFC")))values.add(item.segment);
         used.set(node.font,values);
       }else if(node.type==="group")visit(node.children);
+      else if(node.type==="image"&&(node.wordmarkRole!==undefined||node.opacity!==undefined))explicitWordmarkUse=true;
     }};
     for(const page of native.pages)visit(page.nodes);
+    check(record.wordmarks===undefined?!explicitWordmarkUse&&!native.resources.some(r=>r.kind==="mark"):
+      JSON.stringify(record.wordmarks)===JSON.stringify(publicationWordmarkPlacements(native)));
     const links=publicationFallbackLinks(native.fonts),embedded=new Set(record.fonts.map(f=>f.id));
     // A text role can paint entirely in its approved fallback, or in both
     // cuts. Receipts describe actual ink; unused declared fonts stay archived.

@@ -8,15 +8,16 @@ import fontkit,{type Font as EmbeddingFont} from "@pdf-lib/fontkit";
 import {
   PDFDocument,PDFHexString,PDFName,type PDFPage,type PDFFont,type PDFImage,
   beginText,endText,setFontAndSize,setTextMatrix,showText,
-  pushGraphicsState,popGraphicsState,concatTransformationMatrix,
+  pushGraphicsState,popGraphicsState,concatTransformationMatrix,setGraphicsState,
   rectangle,clip,endPath,fill,setFillingRgbColor,drawObject,
   moveTo,lineTo,appendBezierCurve,closePath,PDFOperator,PDFOperatorNames,endMarkedContent,
 } from "pdf-lib";
 import sharp from "sharp";
 import {lookupCatalogueFont} from "../identity-engine/font-catalogue";
 import {localFace} from "./studio-type";
+import type {PublicationCopyContext} from "./publication-copy";
 import {
-  validatePublication,publicationDigest,resourceDigest,controlledPublicationFallback,publicationFallbackLinks,
+  validatePublication,publicationDigest,resourceDigest,controlledPublicationFallback,publicationFallbackLinks,publicationWordmarkRole,
   type PublicationDocument,type PublicationAssets,type RenderedPublication,
   type PublicationFont,type PublicationFontProof,type PublicationText,
   type PublicationNode,type PublicationBox,type PublicationResource,type PublicationFile,
@@ -37,7 +38,7 @@ type ShapedLine={text:string;segments:Segment[];advance:number;left:number;right
 type TextLine=ShapedLine&{x:number;baseline:number};
 type TextLayout={lines:TextLine[];scale:number};
 type ClipRegion={matrix:Matrix;box:PublicationBox};
-type ImageVisibility={opaque:boolean;bounds?:PublicationBox;coverage?:string;blocking?:string};
+type ImageVisibility={opaque:boolean;minimumAlpha:number;bounds?:PublicationBox;coverage?:string;blocking?:string};
 type Paint={polygon:Point[];opaque:boolean;required:boolean;master:boolean;evidence:string;blocker:string};
 const identity:Matrix=[1,0,0,1,0,0];
 const subsets=["latin","latin-ext","vietnamese"] as const;
@@ -46,7 +47,7 @@ const graphemes=new Intl.Segmenter("und",{granularity:"grapheme"});
 // only their lossless sfnt transport is supplied to the PDF font embedder.
 const {decompress}=require("wawoff2") as {decompress(input:Uint8Array):Promise<Uint8Array>};
 const epsilon=1e-5;
-const minimumMasterVisibility=.95,blockingAlpha=.9,visibilityResolution=1024;
+const minimumMasterVisibility=.95,blockingAlpha=.85,visibilityResolution=1024;
 const buffer=(bytes:Uint8Array)=>Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
 const xml=(s:string)=>s.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")
   .replaceAll('"',"&quot;").replaceAll("'","&apos;");
@@ -176,12 +177,14 @@ async function checkEvidenceVisibility(document:PublicationDocument,images:Map<s
         blocker=paths.join("");
       }else if(node.type==="image"){
         const resource=resources.get(node.asset)!,visibility=images.get(node.asset)!;
-        master=resource.kind==="master";required=master||!!(page.full&&page.subject===node.asset&&node.fit==="contain");
+        const role=publicationWordmarkRole(node,resource),opacity=node.opacity??1;
+        master=role==="official";required=master||!role&&!!(page.full&&page.subject===node.asset&&node.fit==="contain");
         check(!required||visibility.bounds,"publication_evidence_invisible");
         if(!visibility.bounds)continue;
-        box=imageBox(node,resource);opaque=visibility.opaque;
+        box=imageBox(node,resource);opaque=visibility.minimumAlpha*opacity>=blockingAlpha;
         evidence=visibility.coverage?image(box,visibility.coverage):rect(box);
-        blocker=opaque?rect(box):visibility.blocking?image(box,visibility.blocking):"";
+        blocker=opaque?rect(box):visibility.coverage?image(box,visibility.coverage):rect(box);
+        if(opacity!==1)blocker=`<g opacity="${number(opacity)}">${blocker}</g>`;
         localClips.push(corners(node).map(p=>transform(matrix,p)));
         if(!opaque){
           const bounds=visibility.bounds;
@@ -329,9 +332,26 @@ export async function inspectPublicationFontText(choice:PublicationFont,text:str
   return inspectFontText(await loadFont(choice,fontAssets),text);
 }
 
+async function resolveFontText(font:LoadedFont,text:string,candidate:PublicationFont,fontAssets?:PublicationFontAssets){
+  const primaryUnsupported=inspectFontText(font,text).unsupported;
+  if(!primaryUnsupported.some(issue=>controlledFallbackGrapheme(issue.text)))return {unsupported:primaryUnsupported,primaryUnsupported};
+  const fallback=await loadFont(candidate,fontAssets);
+  const unsupported=primaryUnsupported.filter(issue=>!controlledFallbackGrapheme(issue.text)||!primaryPart(fallback,issue.text).part);
+  return {unsupported,primaryUnsupported,fallback};
+}
+
+/** Approval and publication share the same byte validation and cluster checks. */
+export async function inspectApprovedPublicationFontText(choice:PublicationFont,text:string,fontAssets?:PublicationFontAssets){
+  check(typeof text==="string"&&text.length<=120000,"publication_text_limit");
+  const primary=await loadFont(choice,fontAssets),candidate=controlledPublicationFallback(choice);
+  const result=await resolveFontText(primary,text,candidate,fontAssets);
+  return {unsupported:result.unsupported,primaryUnsupported:result.primaryUnsupported,
+    ...(result.fallback?{fallback:{...candidate,sources:result.fallback.parts.map(part=>part.source)}}:{})};
+}
+
 /** Explicit provisioning for new editions/corrections; ordinary replay never calls this. */
-export async function approvePublicationFallbacks(raw:PublicationDocument,fontAssets?:PublicationFontAssets):Promise<PublicationDocument>{
-  validatePublication(raw);
+export async function approvePublicationFallbacks(raw:PublicationDocument,fontAssets?:PublicationFontAssets,copyContext?:PublicationCopyContext):Promise<PublicationDocument>{
+  validatePublication(raw,undefined,copyContext);
   const document=structuredClone(raw),copy=new Map<string,string[]>();
   const visit=(nodes:PublicationNode[])=>{for(const node of nodes){
     if(node.type==="group")visit(node.children);
@@ -341,19 +361,18 @@ export async function approvePublicationFallbacks(raw:PublicationDocument,fontAs
   const byId=new Map(document.fonts.map(font=>[font.id,font]));
   for(const [id,values] of copy){
     const primary=byId.get(id)!;
-    const issues=inspectFontText(await loadFont(primary,fontAssets),values.join("\n")).unsupported;
-    if(!issues.length)continue;
-    check(issues.every(issue=>controlledFallbackGrapheme(issue.text)),"publication_missing_glyph");
     const candidate=primary.fallback?byId.get(primary.fallback)!:controlledPublicationFallback(primary);
+    const result=await resolveFontText(await loadFont(primary,fontAssets),values.join("\n"),candidate,fontAssets);
+    check(!result.unsupported.length,"publication_missing_glyph");
+    if(!result.fallback)continue;
     check(primary.fallback||!byId.has(candidate.id),"publication_fallback_invalid");
-    const fallback=await loadFont(candidate,fontAssets);
-    check(issues.every(issue=>!!primaryPart(fallback,issue.text).part),"publication_missing_glyph");
     if(!primary.fallback){
-      candidate.sources=fallback.parts.map(part=>part.source);
-      primary.fallback=candidate.id;document.fonts.push(candidate);byId.set(candidate.id,candidate);
+      candidate.sources=result.fallback.parts.map(part=>part.source);
+      primary.fallback=candidate.id;primary.fallbackPolicy="class-matched-v1";
+      document.fonts.push(candidate);byId.set(candidate.id,candidate);
     }
   }
-  return validatePublication(document);
+  return validatePublication(document,undefined,copyContext);
 }
 
 function connectFallbacks(fonts:Map<string,LoadedFont>){
@@ -483,9 +502,9 @@ function fontCss(parts:FontPart[],weight:number){
 }
 
 /** Render approved artwork with native, embedded Unicode text and editable SVG. */
-export async function renderPublication(raw:PublicationDocument,assets:PublicationAssets,fontAssets?:PublicationFontAssets):Promise<RenderedPublication>{
-  validatePublication(raw,assets);
-  const document=validatePublication(normalize(raw),assets);
+export async function renderPublication(raw:PublicationDocument,assets:PublicationAssets,fontAssets?:PublicationFontAssets,copyContext?:PublicationCopyContext):Promise<RenderedPublication>{
+  validatePublication(raw,assets,copyContext);
+  const document=validatePublication(normalize(raw),assets,copyContext);
   check([...assets.values()].reduce((n,v)=>n+v.byteLength,0)<=256*1024*1024,"publication_asset_limit");
   const resources=new Map(document.resources.map(r=>[r.id,r]));
   const imageVisibility=new Map<string,ImageVisibility>();
@@ -499,7 +518,7 @@ export async function renderPublication(raw:PublicationDocument,assets:Publicati
       meta.format===(resource.mime==="image/png"?"png":"jpeg")&&(!meta.pages||meta.pages===1)&&
       (!meta.orientation||meta.orientation===1),"publication_image_mismatch");
     const decoded=await source.raw().toBuffer({resolveWithObject:true});
-    let opaque=true,bounds:PublicationBox|undefined={x:0,y:0,width:resource.width,height:resource.height};
+    let opaque=true,minimumAlpha=1,bounds:PublicationBox|undefined={x:0,y:0,width:resource.width,height:resource.height};
     let coverage:string|undefined,blocking:string|undefined;
     if(meta.hasAlpha){
       let minX=resource.width,minY=resource.height,maxX=-1,maxY=-1;
@@ -509,6 +528,7 @@ export async function renderPublication(raw:PublicationDocument,assets:Publicati
       for(let y=0;y<resource.height;y++)for(let x=0;x<resource.width;x++){
         const i=y*resource.width+x,value=decoded.data[i*channels+channels-1],blocks=value/255>=blockingAlpha;
         alpha[i*2]=255;alpha[i*2+1]=value;
+        minimumAlpha=Math.min(minimumAlpha,value/255);
         if(value!==255)fullAlpha=false;
         if(!blocks)opaque=false;
         if(value){minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);}
@@ -520,7 +540,7 @@ export async function renderPublication(raw:PublicationDocument,assets:Publicati
       // one composite, not discarded before their cumulative opacity is known.
       if(!opaque)blocking=coverage;
     }
-    imageVisibility.set(resource.id,{opaque,bounds,coverage,blocking});
+    imageVisibility.set(resource.id,{opaque,minimumAlpha,bounds,coverage,blocking});
   }
   const fonts=new Map<string,LoadedFont>();
   for(const choice of document.fonts){
@@ -551,7 +571,7 @@ export async function renderPublication(raw:PublicationDocument,assets:Publicati
             fallbackUses.set(id,use);
           }
         }
-      }else if(node.type==="image"&&resources.get(node.asset)!.kind==="master"){
+      }else if(node.type==="image"&&publicationWordmarkRole(node,resources.get(node.asset)!)==="official"){
         const points=corners(imageBox(node,resources.get(node.asset)!)).map(p=>transform(matrix,p));
         check(regions.every(region=>contained(points,region)),"publication_master_clipped");
       }
@@ -593,6 +613,7 @@ export async function renderPublication(raw:PublicationDocument,assets:Publicati
     const bg=`<rect width="${document.width}" height="${document.height}" fill="${sourcePage.background}"/>`;
     const defs:string[]=[],native:string[]=[bg],outline:string[]=[bg];
     const pageParts=new Set<FontPart>();
+    const opacityNames=new Map<number,PDFName>();
     let clipIndex=0;
     const addClip=(box:PublicationBox)=>{
       const id="clip-"+clipIndex++;
@@ -619,10 +640,21 @@ export async function renderPublication(raw:PublicationDocument,assets:Publicati
         native.push(item);outline.push(item);
       }else if(node.type==="image"){
         page.pushOperators(pushGraphicsState());const clipId=addClip(node);
+        if(node.opacity!==undefined&&node.opacity!==1){
+          let opacityName=opacityNames.get(node.opacity);
+          if(!opacityName){
+            opacityName=PDFName.of("GS"+opacityNames.size);
+            page.node.setExtGState(opacityName,pdf.context.register(pdf.context.obj({Type:"ExtGState",ca:node.opacity,CA:node.opacity})));
+            opacityNames.set(node.opacity,opacityName);
+          }
+          page.pushOperators(setGraphicsState(opacityName));
+        }
         const box=imageBox(node,resources.get(node.asset)!);
         page.pushOperators(concatTransformationMatrix(box.width,0,0,-box.height,box.x,box.y+box.height),drawObject(imageNames.get(node.asset)!),popGraphicsState());
         const uri=`data:${resources.get(node.asset)!.mime};base64,${buffer(assets.get(node.asset)!).toString("base64")}`;
-        const item=`<g clip-path="url(#${clipId})"><image id="${node.id}" data-asset="${node.asset}" x="${number(box.x)}" y="${number(box.y)}" width="${number(box.width)}" height="${number(box.height)}" preserveAspectRatio="none" xlink:href="${uri}"/></g>`;
+        const role=node.wordmarkRole===undefined?"":` data-wordmark-role="${node.wordmarkRole}"`;
+        const opacity=node.opacity===undefined?"":` opacity="${number(node.opacity)}"`;
+        const item=`<g clip-path="url(#${clipId})"${opacity}><image id="${node.id}" data-asset="${node.asset}"${role} x="${number(box.x)}" y="${number(box.y)}" width="${number(box.width)}" height="${number(box.height)}" preserveAspectRatio="none" xlink:href="${uri}"/></g>`;
         native.push(item);outline.push(item);
       }else{
         const layout=layouts.get(sourcePage.id+":"+node.id)!;

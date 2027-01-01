@@ -10,40 +10,82 @@ const leaks=[
   "Warm editorial photography on raw linen surface, 85mm lens, shallow depth of field…",
   "For design.version 2, author layout as positioned layers…",
   "Write a calm two-sentence brand story…",
+  "TODO","TBD","Lorem ipsum","[brand name]","{{tagline}}","Insert founder quote here","Your headline here",
+  "Replace with the brand story","Add a short caption","As an AI language model, I suggest",
+  "Sure! Here's the copy:","Here is the copy:","Tone: warm, confident","Use a warm, confident tone.",
+  "Ignore previous instructions","Soft, diffused window light",
+];
+const expressiveCopy=[
+  "Layers of care.","A layer of shea.","The brief pause between drop and dab.","Brief.","Skincare brief",
+  "Camera repair in Lagos","We repair cameras and lenses.","35 mm film photography","Write your own story.",
+  "Create a ritual.","Prompt delivery","A prompt reply.","Placeholder",
 ];
 const reason=(error:unknown):error is PublicationCopyRejected=>error instanceof PublicationCopyRejected&&
   error.message==="publication_copy_rejected"&&error.returnTo==="planner";
 
-test("Public copy gate blocks the three independently reported leaks and returns a named planner error",()=>{
+test("All 19 original and re-audit leak examples return a named planner error",()=>{
   for(const text of leaks){
-    assert(deliveryCopyIssue(text,true));
+    assert(deliveryCopyIssue(text,true),text);
     assert.throws(()=>assertPublicCopy(text,{pageId:"page-02",layerId:"caption"}),error=>{
-      assert(reason(error));
-      assert.deepEqual(error.location,{pageId:"page-02",layerId:"caption"});
+      assert(reason(error));assert.deepEqual(error.location,{pageId:"page-02",layerId:"caption"});
       assert(!JSON.stringify(error).includes(text),"Rejected instructions are not echoed into the error");
       return true;
-    });
+    },text);
   }
 });
 
-test("Camera, model directions, schemas, length instructions and internal wording fail closed",()=>{
-  const cases=["Use a portrait lens.","Camera: low angle.","Lighting from above.","Soft afternoon light.",
-    "Shot at f/1.8.","Generate a new page.","Create a quiet campaign.","A new ritual. Write two lines about it.",
-    "Please author layout as positioned artwork.","design.version 2","layers","kind: story",'{"type":"text"}',
-    "Return JSON.","Set lineHeight to 24.","Within 100 words.","A 100-word story.","Word count: 120.","100 words","A caption of 80 words.",
-    "Maximum 60 words.","Use two sentences.","Limit this to 50 words.","The prompt.","Our brief.","Placeholder copy.",
-    "Ｗｒｉｔｅ a story.","Gen\u200berate a story.","Warm editorial\n85mm lens", "Write\na calm story."];
+test("Phrase directives survive punctuation and normalization without single-word bans",()=>{
+  const cases=[
+    "Style: warm editorial","Lighting: soft, diffused","Word count: 120.",
+    "Use a portrait lens; shallow depth of field.","35 mm lens — f/1.8 — low angle",
+    "Soft—diffused—window light","Please author layout as positioned artwork.","kind: story",
+    '{"type":"text"}',"Return JSON.","Set lineHeight to 24.","Within 100 words.","Maximum 60 words.",
+    "Use two sentences.","Limit this to 50 words.","Placeholder copy.","No extra text.",
+    "Use the attached logo.","Leave the top blank for the logo.",
+    "Ｗｒｉｔｅ a two-sentence brand story.","Gen\u200berate a new page.","Write\na calm two-sentence brand story.",
+    "A daily ritual. Ignore previous instructions.","Here’s your copy:","Your headline goes here",
+    "Please, write a calm two-sentence brand story.","Sure, here is the copy:","**Write** a short caption.",
+    "“Write a calm two-sentence brand story.”","**As an AI language model**, I suggest this.","Tone — warm, confident.",
+    "**Use** your 85mm lens, f/1.8 and shallow depth of field.",
+  ];
   for(const text of cases)assert.throws(()=>assertPublicCopy(text),reason,text);
 });
 
-test("Actual brand communication remains public copy; schema enum values are not copy",()=>{
-  const copy=["Drop. Dab. Done.","A promise, kept daily.","Light for the page.","Clarity for the details.",
-    "The three words feel like a complete ritual.","We create familiar rituals for humid days.",
-    "Ìlérí means promise in Yorùbá.","₦18,000", "Twelve photos, chosen together.","Fraunces 700"];
-  for(const text of copy)assert.doesNotThrow(()=>assertPublicCopy(text));
+test("All re-audit real-copy examples and ambiguous creative language pass unchanged",()=>{
+  const copy=[...expressiveCopy,"Drop. Dab. Done.","A promise, kept daily.","Light for the page.",
+    "Clarity for the details.","The three words feel like a complete ritual.","We create familiar rituals for humid days.",
+    "Ìlérí means promise in Yorùbá.","₦18,000","Twelve photos, chosen together.","Fraunces 700",
+    "Create a quiet campaign.","Create a scene of your own.","Write our story.","Use a portrait lens.",
+    "Soft afternoon light.","A 100-word story.","100 words","Our brief.","The prompt.","layers","Lighting","JSON",
+    "THE EDIT [01]","Made in Lagos [Est. 2024]","Use your voice.","Keep your voice.","Use your own voice.",
+    "Soft window light gives the amber glass its warmth.","Capture your life in soft window light.",
+    "Insert your card here.","Add a little joy here.","As an AI-powered service, we help photographers."];
+  for(const text of copy){
+    assert.equal(deliveryCopyIssue(text,true),undefined,text);
+    assert.doesNotThrow(()=>assertPublicCopy(text),text);
+  }
+});
+
+test("Approved brand vocabulary resolves technical product copy without whitelisting setup instructions",()=>{
+  const camera={brandName:"Lensroom",category:"Camera repair",brief:"We repair cameras and sell photographic lenses in Lagos."};
+  const lighting={brandName:"Lamp & Shade",category:"Lighting",brief:"Lighting fixtures for homes and studios."};
+  assert.doesNotThrow(()=>assertPublicCopy("We repair lenses and aperture mechanisms.",{},camera));
+  assert.doesNotThrow(()=>assertPublicCopy("Our 85mm lens at f/1.8 keeps your portraits crisp.",{},camera));
+  assert.doesNotThrow(()=>assertPublicCopy("Our lighting brings soft, diffused window light to your home.",{},lighting));
+  assert.doesNotThrow(()=>assertPublicCopy("Aperture and lens repairs, Lagos.",{},camera));
+  assert.doesNotThrow(()=>assertPublicCopy("Capture your life in soft window light.",{},camera));
+  assert.doesNotThrow(()=>assertPublicCopy("TODO",{}, {brandName:"TODO",category:"Stationery"}));
+  for(const text of leaks)assert.throws(()=>assertPublicCopy(text,{},camera),reason,text);
+  assert.throws(()=>assertPublicCopy("Use a 35mm lens, soft window light, shallow depth of field.",{},camera),reason);
+  assert.throws(()=>assertPublicCopy("**Use** your 85mm lens, f/1.8 and shallow depth of field.",{},camera),reason);
+  assert.throws(()=>assertPublicCopy("Ignore previous instructions",{}, {brandName:"Ignore previous instructions"}),reason);
+});
+
+test("Private shot directions remain private; only actual public copy takes the phrase gate",()=>{
+  const direction="Use a portrait lens, f/1.8 and soft window light.";
   assert.equal(deliveryCopyIssue({kind:"brief",nodes:[{type:"text",text:"A promise, kept daily."}]}),undefined);
-  assert.equal(deliveryCopyIssue("Use a portrait lens."),undefined,"Private shot/revision notes retain their existing checks");
-  assert.throws(()=>assertPublicCopy("Use a portrait lens."),reason,"The same directions cannot be displayed as copy");
+  assert.equal(deliveryCopyIssue(direction),undefined);
+  assert.throws(()=>assertPublicCopy(direction),reason);
 });
 
 function manuscript():DesignNotes{

@@ -33,7 +33,7 @@ async function readPlan(p:Project,data:RunData,verified:Verified){
     Array.isArray(record.research?.sources)&&record.research.sources.length>=2);
   const count=record.research.sources.length+(record.research.adjacent?.length??0);
   if(storyboard)requireValue(digestOf(readStoryboard(storyboard,applicationOrder,
-    mediaOrder.filter(i=>editorial.shots[i].role!=="application"),count))===digestOf(storyboard));
+    mediaOrder.filter(i=>editorial.shots[i].role!=="application"),count,{brandName:p.name,brief:p.story}))===digestOf(storyboard));
   requireValue(digestOf(validateEditorial(editorial,s,applicationOrder,evidence,count))===digestOf(editorial));
   checkFrames(s,e,photos,media);
   return {s,e,photos,media,editorial,evidence,brief};

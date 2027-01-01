@@ -280,7 +280,8 @@ test("The live case planner accepts free page layers and rejects nonexistent con
 test("The live case planner rejects a missing master before issuing a photographic commission",async()=>{
   const {step,data,reserved,calls,pages}=await publicationEditorialFixture();
   for(const page of pages)page.nodes=page.nodes.filter(node=>node.type!=="image"||node.source!=="master");
-  await assert.rejects(step(data),/native_master_missing/);
+  // The shared layout preflight now requires an official primary master before assembly validation.
+  await assert.rejects(step(data),/invalid_publication_layout/);
   assert.deepEqual(reserved,["case:search","case:edit"]);
   assert.equal(calls.length,2);
   assert(calls[0].body.tools);
@@ -839,8 +840,10 @@ test("selected board and approved set drive research, story and checked delivery
   assert.deepEqual(reserved.slice(-2),["case:search","case:edit"]);
   assert.doesNotMatch(JSON.stringify(calls.at(-2)!.body),/Private|base64/);
   const input=JSON.stringify(calls.at(-1)!.body.input);
-  for(const ref of [data.logo!,board.asset,...data.state!.applications!.map(a=>a.asset)])
+  for(const ref of [data.logo!,board.asset,...data.state!.applications!.map(a=>a.asset),data.mark!])
     assert.ok(input.includes(Buffer.from(await io.read(ref)).toString("base64")));
+  assert.match(input,/approvedDerivedMark/);
+  assert.match(String(calls.at(-1)!.body.instructions),/Its source token is mark/);
   assert.equal(visibleAsset(screen(),data.edition!.research.digest),undefined);
   const before=calls.length;
   await step();
