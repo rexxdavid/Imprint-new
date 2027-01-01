@@ -58,7 +58,8 @@ export const designBrief=[
   "Consider different treatments of the central idea before choosing. Use the actual supplied name, visible letterforms, approved designEvidence when available, typography and colour roles. Inspect the pixels. Explain a decision, the constraint behind it and where the audience sees the result. Never invent a name origin, sketch, type derivation, physical finish, claims, awards or customer results.",
   "Write essays in the strongest reading order for this brand. Give each a distinct short title and one or two precise sentences in a studio voice. No launch or expansion plans, slogans about timelessness, founder quotations, production instructions, comparisons to reference brands, placeholder captions or generic headings. Set headline and close as a pair that only this identity could own.",
   "Include one brief about the business and human need, mark about how the master is made, colour about the exact palette and its use, type about actual families in use, core about a recognisable graphic behaviour. Include exactly one use per original application index with an observation that can be checked against that example. Other indices must be -1. Optional idea, variation and experience must earn their space. Give one or two details per subject when useful, in order. For type, write one per family in display then body order. No price, URLs, research or private copy.",
-  "Art.subject names the offer in a few words. Art.specimen contains a display line and a short practical line from the approved brand vocabulary. Never draw a replacement logo."
+  "Art.subject names the offer in a few words. Art.specimen contains a display line and a short practical line from the approved brand vocabulary. Never draw a replacement logo.",
+  "Prices in the supplied brief inform positioning only. Never put a price or currency amount in any case-study headline, paragraph, caption, detail, specimen, closing line or text layer. Express the value without displaying the amount."
 ].join(" ");
 function ok(condition:unknown):asserts condition{if(!condition)throw Error("invalid_design_notes");}
 const exact=(value:unknown,keys:string[]):value is Record<string,unknown>=>!!value&&typeof value==="object"&&
@@ -69,7 +70,7 @@ function copy(t:unknown,n:number,lineBreaks=false,location?:PublicationCopyLocat
   // A V2 text layer owns its line breaks. Preserve LF while applying the
   // same control-character and public-copy checks to everything else.
   const checked=lineBreaks?t.replace(/\n/g," "):t;
-  ok(!/[\p{Cc}\p{Cf}<>]|https?:|www\.|[#][a-f\d]{6}/iu.test(checked));
+  ok(!/[\p{Cc}\p{Cf}]|https?:|www\.|[#][a-f\d]{6}/iu.test(checked));
   ok(!/\b(?:launch(?:ed|es|ing)?\s+(?:in|at|on|from|across)|future reach|stockists?|expan(?:d|ding|sion)\s+(?:to|in|into)|we (?:will|plan|intend) to|our next market|the approved|the selected|as an ai|moodboard|our benchmark|AI[- ]generated|rejected|retry|proofing|mock[- ]?up|award[- ]winning|logo option|brand reveal|page \d+|colour palette \d+)\b/iu.test(t));
   return t.trim();
 }
@@ -78,6 +79,7 @@ function pcValue(x:unknown){
   return x;
 }
 export function readManuscript(v:unknown,applications:number[],context:PublicationCopyContext={}):DesignNotes{
+  context={...context,purpose:"case-study"};
   const modern=!!v&&typeof v==="object"&&"version" in v&&v.version===2;
   ok(exact(v,["version","headline","close","essays",...(v&&typeof v==="object"&&"art" in v?["art"]:[]),...(modern?["layout"]:[])])&&(v.version===1||modern));
   const layout=modern?readPublicationLayout(v.layout):undefined;

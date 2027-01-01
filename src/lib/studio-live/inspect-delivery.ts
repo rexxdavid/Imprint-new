@@ -201,9 +201,11 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
     }
   }
   const copyContext={brandName:stored.input.name,brief:stored.input.story};
+  const caseContext={...copyContext,purpose:"case-study" as const};
   const check=(path:string,text:string,publicCopy=false)=>{
     assertVisibleArtworkText(text,p.shared?.naming?.excludedWords);
-    const issue=copyConflicts(text,{range,facts},publicCopy?copyContext:undefined);
+    const casePage=path==="Customer copy"||path==="Reading view"||path.startsWith("Pages/");
+    const issue=copyConflicts(text,{range,facts},publicCopy?(casePage?caseContext:copyContext):undefined);
     if(issue)issues.add(path+" · "+issue);
   };
   for(const concept of range.proposals){
@@ -265,7 +267,7 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
       const words=(v:string)=>v.normalize("NFC").replace(/\s+/gu," ").trim();
       // An absent or partial reading cannot retire a previously reported
       // problem. Require a positive match on the exact replacement page.
-      if(words(observed).includes(words(edit.after))&&!copyConflicts(observed,{range,facts},copyContext))
+      if(words(observed).includes(words(edit.after))&&!copyConflicts(observed,{range,facts},caseContext))
         for(const held of issues)if(held.startsWith(a.path+" · "))issues.delete(held);
     }
     check(a.path,observed,true);

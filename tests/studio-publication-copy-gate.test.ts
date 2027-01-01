@@ -36,7 +36,7 @@ test("All 19 original and re-audit leak examples return a named planner error",(
 
 test("Phrase directives survive punctuation and normalization without single-word bans",()=>{
   const cases=[
-    "Style: warm editorial","Lighting: soft, diffused","Word count: 120.",
+    "Lighting: soft, diffused","Word count: 120.",
     "Use a portrait lens; shallow depth of field.","35 mm lens — f/1.8 — low angle",
     "Soft—diffused—window light","Please author layout as positioned artwork.","kind: story",
     '{"type":"text"}',"Return JSON.","Set lineHeight to 24.","Within 100 words.","Maximum 60 words.",
@@ -59,7 +59,8 @@ test("All re-audit real-copy examples and ambiguous creative language pass uncha
     "Soft afternoon light.","A 100-word story.","100 words","Our brief.","The prompt.","layers","Lighting","JSON",
     "THE EDIT [01]","Made in Lagos [Est. 2024]","Use your voice.","Keep your voice.","Use your own voice.",
     "Soft window light gives the amber glass its warmth.","Capture your life in soft window light.",
-    "Insert your card here.","Add a little joy here.","As an AI-powered service, we help photographers."];
+    "Insert your card here.","Add a little joy here.","As an AI-powered service, we help photographers.",
+    "Style: warm editorial"];
   for(const text of copy){
     assert.equal(deliveryCopyIssue(text,true),undefined,text);
     assert.doesNotThrow(()=>assertPublicCopy(text),text);

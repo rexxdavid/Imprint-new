@@ -321,7 +321,7 @@ export async function reprintNativeCopy(kit:Bytes,svg:string,mark:string|undefin
   const fontAssets=archivedFontAssets(archive.files);
   // The revised line may need its first supported fallback. Approve only the
   // controlled matching-class cut; every existing declared font remains pinned.
-  const document=await approvePublicationFallbacks({...compiled.document,fonts},fontAssets,{brandName:input.name,brief:input.story});
+  const document=await approvePublicationFallbacks({...compiled.document,fonts},fontAssets,{brandName:input.name,brief:input.story,purpose:"case-study"});
   const replay={document,fontAssets};
   const {rendered,spreads}=await buildNativeCase(input,replay);
   check(rendered.pages.length===archive.pages.length,"unexpected_page_change");
@@ -395,7 +395,7 @@ async function assembleEdition(input:StudioExportInput,art?:CommissionArt){
   check(validStyleDetails(fonts,colours)&&validGuideRules(input.guideRules,!!input.mark),"invalid_identity_style");
   // Recheck the complete input, including generated captions and optional
   // visuals, before rendering or packaging any part of a delivery.
-  const copyContext={brandName:name,brief:story};
+  const copyContext={brandName:name,brief:story,purpose:"case-study" as const};
   assertPublicCopy(name,{source:"name"},copyContext);
   assertPublicCopy(story,{source:"story"},copyContext);
   // Manuscript copy has its own mandatory public boundary below. Private
@@ -437,6 +437,12 @@ async function assembleEdition(input:StudioExportInput,art?:CommissionArt){
     views.push({title:a.title,purpose:a.purpose,inUse,layoutSketch,...(input.design===undefined?{}:{layout:a.layout})});
   }
   const {pages,guidePages,spreads,social,native:publication}=await renderPages(input,palette,type,art);
+  // The guide is a separate deliverable. Recheck only case-study reading copy,
+  // including legacy captions, before any finished files can be returned.
+  for(const [i,spread] of spreads.entries())for(const field of ["title","copy","caption"]){
+    const value=(spread as unknown as Record<string,unknown>)[field];
+    if(typeof value==="string")assertPublicCopy(value,{pageId:`page-${number(i+1)}`,layerId:field},copyContext);
+  }
   const pdf=publication?buffer(publication.pdf):await checked(pages);
   const guide=await checked(guidePages);
   if(publication){

@@ -3,7 +3,7 @@
 // The caller authorizes the current project revision, reserves the full operation
 // (including up to two searches) durably, and records each immutable asset it saves.
 import {validCoreDesign,type CoreDesign,type CoreLead,type CoreOption} from "./contract";
-import {privateStudioText,privateStudioCopy,privateStudioBrief,deliveryCopyIssue} from "./publication";
+import {privateStudioText,privateStudioCopy,privateStudioBrief,deliveryCopyIssue,assertPublicCopy} from "./publication";
 import {unsafePublicContact} from "../ava-privacy";
 import { createHash } from "node:crypto";
 import {canonicalJson} from "../identity-engine/digest";
@@ -1117,6 +1117,7 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
           if(!editorial)storyboard.beats=storyboard.beats.filter(b=>b.asset==="application");
           const choice={story:approvedStory(b.story,edit.story),applicationOrder,storyboard,
             mediaOrder:editorial?editorial.shots.map((_,i)=>i):[],...(editorial?{editorial}:{})};
+          assertPublicCopy(choice.story,{source:"story"},{brandName:b.name,brief:b.story,purpose:"case-study"});
           photoBinding(b,s,choice);
           return choice;
         });
@@ -1162,6 +1163,7 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
         const storyboard=readStoryboard(edit.storyboard,applicationOrder,mediaOrder,sources.length,{brandName:b.name,brief:b.story});
         protect(storyboard,mediaOrder.length);
         const choice={story:approvedStory(b.story,edit.story),applicationOrder,mediaOrder,storyboard,...(shoot?{shoot}:{})};
+        assertPublicCopy(choice.story,{source:"story"},{brandName:b.name,brief:b.story,purpose:"case-study"});
         photoBinding(b,s,choice);
         return choice;
       });

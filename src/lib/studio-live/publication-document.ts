@@ -74,7 +74,7 @@ const finite=(n:unknown):n is number=>typeof n==="number"&&Number.isFinite(n);
 const integer=(n:unknown,min:number,max:number):n is number=>finite(n)&&Number.isInteger(n)&&n>=min&&n<=max;
 function words(value:unknown,max:number,empty=false):value is string{
   return typeof value==="string"&&(empty||!!value.trim())&&value.length<=max&&
-    !/[<>\x00-\x08\x0b\x0c\x0e-\x1f\u007f]/u.test(value)&&!privateStudioText(value);
+    !/[\x00-\x08\x0b\x0c\x0e-\x1f\u007f]/u.test(value)&&!privateStudioText(value);
 }
 function box(v:Record<string,unknown>,width:number,height:number){
   check(["x","y","width","height"].every(k=>finite(v[k]))&&
@@ -150,7 +150,9 @@ export function publicationText(page:PublicationPage){
 export function validatePublication(raw:unknown,assets?:PublicationAssets,context?:PublicationCopyContext):PublicationDocument{
   // Imported copy is not evidence of an approved brand name. Callers supply
   // trusted context explicitly; a generated title cannot whitelist itself.
-  const copyContext=context??{};
+  // Native editions default to case studies. Other renderer uses require a
+  // trusted runtime purpose; imported JSON cannot grant itself an exemption.
+  const copyContext:PublicationCopyContext={...context,purpose:context?.purpose??"case-study"};
   if(raw&&typeof raw==="object"&&"title" in raw&&typeof raw.title==="string")assertPublicCopy(raw.title,{},copyContext);
   check(exact(raw,["version","publication","title","width","height","sourceDigest","colours","fonts","resources","pages"])&&
     raw.version===1&&raw.publication===3&&words(raw.title,200)&&integer(raw.width,300,4000)&&integer(raw.height,300,4000)&&

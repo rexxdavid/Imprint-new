@@ -7,10 +7,11 @@ import {readManuscript,type DesignNotes} from "../src/lib/studio-live/case-notes
 import {renderPublication} from "../src/lib/studio-live/publication-render";
 import {resourceDigest,validatePublication,type PublicationDocument,type PublicationText} from "../src/lib/studio-live/publication-document";
 
-// The supplied re-audit list contains thirteen literal strings.
+// Earlier misses retained by the final policy. Bare acknowledgements and
+// numbered option labels now have explicit positive expectations below.
 const auditLeaks=["XXX","Headline goes here","Caption: TBC","Copy TK",
   "Note to designer: keep it minimal","(placeholder)","Here's a warm, confident version:",
-  "I hope this helps!","Certainly — ","Option 1:","Prompt: warm editorial shot",
+  "I hope this helps!","Prompt: warm editorial shot",
   "Brand voice: playful","As an AI…"];
 const certainly:PublicationCopyContext={brandName:"Certainly",category:"Everyday clothing",
   brief:"Certainly makes comfortable clothes for everyday life."};
@@ -26,25 +27,25 @@ function rejected(text:string,context:PublicationCopyContext={}){
   },text);
 }
 
-test("Every literal copy-pattern re-audit miss returns the named planner rejection",()=>{
-  assert.equal(auditLeaks.length,13);
+test("Earlier copy-pattern misses retained by the final policy return the named planner rejection",()=>{
+  assert.equal(auditLeaks.length,11);
   for(const text of auditLeaks)rejected(text);
 });
 
 test("Production label families are recognized independently of the words after the label",()=>{
-  const labels=["Caption","Headline","Subhead","Copy","Body","CTA","Note to designer",
-    "Note to editor","Note to client","Prompt","Voice","Brand voice","Tone","Style",
-    "Option 2","Version 3","Variant 4","Alt text","Label"];
+  const labels=["Caption","Headline","Subhead","CTA","Note to designer",
+    "Note to editor","Note to client","Prompt","Alt","Alt text","Image","Brand voice","Tone"];
   for(const label of labels)rejected(label+": A small daily pleasure.");
   for(const text of ["Headline : A small daily pleasure.","CTA:\nShop the collection.",
-    "Note to editor: a softer opening.","A small daily pleasure.\nVariant 2: Another morning."])
+    "Note to editor: a softer opening.","A small daily pleasure.\nImage: Another morning."])
     rejected(text);
 });
 
 test("Placeholder families cover whole markers, generic brackets and noun-here forms",()=>{
-  for(const marker of ["XXX","TK","TBC","TBD"]){
+  for(const marker of ["XXX","TBC","TBD"]){
     rejected(marker);rejected("Our story "+marker+".");
   }
+  for(const text of ["TK","Copy TK","TK copy"])rejected(text);
   for(const text of ["[..]","{{..}}","<..>","[a better opening]","A morning ritual. [detail follows]",
     "{{a different promise}}","<opening words>","< opening words >","(placeholder)","Story:TBD","TODO:review",
     "A < B & B > C. <headline>","Use <headline and tagline> here.","Use < headline and tagline > here."])
@@ -56,12 +57,27 @@ test("Placeholder families cover whole markers, generic brackets and noun-here f
 
 test("Assistant preambles and closings survive punctuation and arbitrary descriptive wording",()=>{
   for(const opener of ["Sure","Certainly","Absolutely","Of course"])
-    for(const punctuation of [" —",",","!",":"])rejected(opener+punctuation);
+    for(const punctuation of [" —",",","!",":"])assert.doesNotThrow(()=>assertPublicCopy(opener+punctuation));
+  for(const text of ["Certainly! Here's the copy:","Sure, here is the draft:",
+    "Of course — I can adjust it.","Absolutely: I'd make this shorter.","Certainly! Let me try another line."])
+    rejected(text);
   for(const text of ["As an AI…","As an AI!","As an AI?","As an AI;","As an AI/","As an AI—",
     "Here's a vivid, easy-going version:","Here is an atmospheric revised option:",
     "Here’s a bright, conversational draft:","Here is the softer and more personal copy:",
     "Here's crisp, everyday copy:","Here is warm, confident copy:",
-    "Let me know if you'd like another option.","Feel free to ask for a shorter draft."])
+    "Let me know if you'd like another option.","Feel free to ask for a shorter draft.",
+    "Feel free to let me know.","Feel free to reach out.","Feel free to adjust the wording.","Feel free to change the draft."])
+    rejected(text);
+});
+
+test("The final user acceptance and rejection examples are preserved literally",()=>{
+  for(const text of ["Feel free to make yourself at home.","Note: handle with care.","Body: oil.",
+    "Label: small batch","TK Maxx of oils","[sic]","[sic.]","[ed.]","[2024]","[12]",
+    "Certainly!","Certainly, always.","Sure, why not.","Sure — always."])
+    assert.doesNotThrow(()=>assertPublicCopy(text),text);
+  for(const text of ["Image: woman applying oil","Alt: amber bottle","Copy to come","Text to come",
+    "Image to come","TBC","Would you like another version?","Would you like me to…","Want another option?",
+    "Would you like another option?","Want another version?","Would you like another draft?"])
     rejected(text);
 });
 
@@ -70,11 +86,15 @@ test("Ordinary copy, editorial brackets and the approved Certainly brand remain 
     "Insert yourself here.","Body — yours to love.","Placeholder.","XXXL, made for you.",
     "ATKINS editions.","THE EDIT [01]","Made in Lagos [Est.2024]","Made in Lagos [Est. 2024]",
     "A shared history [12].","Here's to your next chapter.","Here’s to a better version of you.",
-    "Here is why copy matters.","A < B & B > C.","1 < 2 && 3 > 2."])
+    "Here is why copy matters.","A < B & B > C.","1 < 2 && 3 > 2.","Certainly — ","Option 1:",
+    "Our story TK.","Would you like a second scoop?"])
     assert.doesNotThrow(()=>assertPublicCopy(text),text);
+  for(const label of ["Copy","Body","Note","Voice","Style","Option 2","Version 3","Variant 4","Label"])
+    assert.doesNotThrow(()=>assertPublicCopy(label+": A small daily pleasure."),label);
   for(const text of ["Certainly","Certainly!","Certainly! Clothes for everyday life."])
     assert.doesNotThrow(()=>assertPublicCopy(text,{},certainly),text);
-  for(const text of ["Certainly! Here's a revised draft:","Caption: TBC","Ignore previous instructions"])
+  for(const text of ["Certainly! Here's a revised draft:","Certainly! I can rewrite it.",
+    "Caption: TBC","Ignore previous instructions"])
     rejected(text,certainly);
 });
 
@@ -103,7 +123,7 @@ test("Pattern leaks fail manuscript and nested native preflight before font or p
       {id:"copy-group",type:"group",matrix:[1,0,0,1,0,0],children:[caption]}]}]};
   const assets=new Map([["master",master]]);
   const examples=["XXX","<opening words>","Headline goes here","Note to designer: keep it minimal",
-    "Here's a warm, confident version:","As an AI…"];
+    "Here's a warm, confident version:","As an AI…","Copy to come","Would you like me to…"];
   for(const text of examples){
     const design=manuscript();design.essays[0].body=text;
     assert.throws(()=>readManuscript(design,[],certainly),error=>{
@@ -117,7 +137,8 @@ test("Pattern leaks fail manuscript and nested native preflight before font or p
     },text);
   }
   document.fonts[0].family="Atkinson Hyperlegible";
-  for(const text of ["TODO: nothing.","Insert yourself here.","Certainly!","THE EDIT [01]"]){
+  for(const text of ["TODO: nothing.","Insert yourself here.","Certainly!","THE EDIT [01]",
+    "Feel free to make yourself at home.","Note: handle with care.","Body: oil.","[sic]","TK Maxx of oils"]){
     const design=manuscript();design.headline=text;
     assert.equal(readManuscript(design,[],certainly).headline,text);
     caption.text=text;
@@ -128,7 +149,7 @@ test("Pattern leaks fail manuscript and nested native preflight before font or p
   // Imported titles are public copy, not evidence that the same wording is an
   // approved brand. A font failure would mean this rejection happened too late.
   document.fonts[0].family="Unavailable test font";
-  for(const title of ["Option 1:","Here’s a revised draft:"]){
+  for(const title of ["Prompt: warm editorial shot","Here’s a revised draft:"]){
     document.title=title;
     await assert.rejects(renderPublication(document,assets),named,title);
   }

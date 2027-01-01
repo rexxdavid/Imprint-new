@@ -35,7 +35,7 @@ export function publicationRepairHold(project:Project,data:RunData,error:Publica
   const active=state.stage==="failed"?advanceStudio(state,project.lock,state.revision,{type:"retry"}):state;
   const reasons=new Set(["camera or lighting directions","model instructions","schema or field names",
     "generation length instruction","internal production wording","private copy","production instructions",
-    "device frame","missing type specimen","unfinished placeholder","AI response preamble","instruction override"]);
+    "device frame","missing type specimen","unfinished placeholder","AI response preamble","instruction override","case study price"]);
   const id=(value:unknown)=>typeof value==="string"&&/^[a-z][a-z0-9-]{0,79}$/i.test(value)?value:undefined;
   const pageId=id(error.location.pageId),layerId=id(error.location.layerId);
   const source=typeof error.location.source==="string"&&
@@ -73,7 +73,7 @@ async function produceCurrent(project:Project,data:RunData,publicTopic:string,co
 async function produceStep(project:Project,data:RunData,publicTopic:string,config:DirectorConfig,io:JobIO):Promise<RunData>{
   // This is approved project context, never a generated essay or art caption.
   // It stays runtime-only and does not enter the publication document.
-  const copyContext={brandName:project.name,brief:project.story};
+  const copyContext={brandName:project.name,brief:project.story,purpose:"case-study" as const};
   // Read saved manuscript copy before logo rasterization, reads or a possible
   // photograph dispatch. Generic retry must never repeat a known bad edition.
   if(data.edition){

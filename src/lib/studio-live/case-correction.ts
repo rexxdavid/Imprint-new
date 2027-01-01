@@ -8,6 +8,7 @@ import {copyConflicts,deliveryVersion,type Inspection} from "./delivery-policy";
 import {buildStudioExport,readStudioKit,reprintNativeCopy} from "./studio-export";
 import {readManuscript,type DesignNotes} from "./case-notes";
 import type {PublicationCopyContext} from "./publication-copy";
+import {assertPublicCopy} from "./publication";
 
 const hash=(a:Uint8Array)=>createHash("sha256").update(a).digest("hex");
 type Edit={key:string;before:string;after:string};
@@ -67,12 +68,14 @@ export async function correctCopy(p:Project,data:RunData,proof:Inspection,
     data.deliveryApproval||proof.version!==deliveryVersion(p,data)||body.version!==proof.version||
     !proof.creative||!data.edition)throw Error("stale_copy_correction");
   const {key,before,after}=body;
-  if(typeof key!=="string"||typeof before!=="string"||typeof after!=="string"||after.length>350||
-    copyConflicts(after,proof,{brandName:p.name,brief:p.story}))throw Error("invalid_copy_correction");
+  if(typeof key!=="string"||typeof before!=="string"||typeof after!=="string"||after.length>350)throw Error("invalid_copy_correction");
+  const correctionContext={brandName:p.name,brief:p.story,purpose:"case-study" as const};
+  assertPublicCopy(after,{},correctionContext);
+  if(copyConflicts(after,proof,correctionContext))throw Error("invalid_copy_correction");
   const kit=await store.read(files.kit);
   if(hash(kit)!==files.kit.digest)throw Error("changed_asset");
   const {input}=readStudioKit(kit,p.svg,p.mark);
-  const copyContext={brandName:input.name,brief:input.story};
+  const copyContext={brandName:input.name,brief:input.story,purpose:"case-study" as const};
   if(!input.design||digestOf(input.design)!==digestOf(currentDesign(data,copyContext)))throw Error("invalid_case_manuscript");
   const layout=input.design.version===2?digestOf(input.design.layout):undefined;
   apply(input.design,{key,before,after});

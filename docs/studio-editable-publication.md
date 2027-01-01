@@ -114,19 +114,29 @@ clusters. Classification handles ordinary punctuation, line breaks and obvious
 quote/bold wrappers without changing the displayed text.
 
 Production labels are recognized at the start of a line, followed by a colon;
-the wording after Caption, Headline, Copy, Body, CTA, Note, Prompt, Voice or a
-numbered Option/Version/Variant does not need to match a canned example. Whole
-unfinished markers, generic template wrappers and noun-here slots are checked
-separately. Numbered editorial references, dated stamps and the approved brand
-name remain usable. Paired comparisons such as “A < B & B > C.” use operators,
-not template slots; a genuine slot elsewhere in the same line still rejects.
+the final allow-leaning set is Caption, Headline, Subhead, CTA, Prompt, Alt,
+Alt text, Image, Brand voice, Tone and Note to designer/editor/client. Ordinary
+Note, Body, Label, Copy, Voice, Style and numbered option labels remain usable.
+Whole unfinished markers, generic template wrappers and noun-here slots are
+checked separately. TK only rejects alone or beside Copy; “TK Maxx of oils”
+remains usable. “Copy/Text/Image to come” is unfinished. Editorial brackets
+such as [sic], [sic.], [ed.], years/numbers, dated stamps and the approved brand
+name remain usable. Literal “<3”, “A < B” and “B > A” pass native validation:
+SVG escapes XML entities and PDF encodes native glyph text. Paired comparisons
+such as “A < B & B > C.” use operators, not template slots; a genuine slot
+such as <tagline> or <insert …> elsewhere in the same line still rejects.
 TODO/TBD checks recognize unfinished tasks/fields while
 allowing wordplay such as “TODO: nothing.” and “Less TODO. More done.”.
 
 Assistant framing uses punctuation and grammatical patterns: acknowledgements,
 “As an AI” preambles, offered versions/drafts/copy with arbitrary descriptors,
-and assistant-style closings. “Certainly!” can be the approved brand name;
-“Certainly! Here's a revised draft:” still contains a production introduction.
+and assistant-style closings. Bare “Certainly!”, “Certainly, always.” and
+“Sure — always.” pass without requiring a brand-name exception. Acknowledgements
+reject only when followed by here is/here's, I can, I'd or let me. “Certainly!
+Here's a revised draft:” still contains a production introduction. “Feel free
+to make yourself at home.” passes; only let me know/reach out/ask/adjust/change
+continuations reject. Offers of another version/option/draft and “Would you
+like me to…” reject as assistant follow-ups.
 “Insert yourself here.” and “Here's to a better version of you.” remain copy.
 
 There are no bare bans on brief, prompt, placeholder, layers, camera, lens,
@@ -144,6 +154,19 @@ caller-supplied context, validation uses no approved-name exception.
 Repeated planning, export, archive, review and correction checks use the same
 public-copy decision, rather than falling through to older broad filters.
 Private shot/revision instructions retain their own privacy/evidence checks.
+
+Case studies never display prices or currency amounts. Planner instructions
+reserve pricing for positioning in the brief; manuscript, nested native text,
+case reading views, archives and corrections enforce the same publication
+boundary. A price returns `PublicationCopyRejected` with the static reason
+`case study price` and the existing planner repair hold. The brief is preserved.
+Native publication defaults to the case-study purpose; only trusted runtime
+callers can choose `brand-guidelines` or `font-proof`, and an imported JSON
+field cannot exempt itself. The case manuscript always forces case-study
+purpose. Currency glyphs, fallback coverage and other deliverables retain
+their existing support. Ordinary quantities, years and bare currency symbols
+are not currency amounts. This final pass closes copy-gate iteration; no
+creative direction or typography is constrained beyond these stated checks.
 
 The worker records a private `plannerRepair` hold with the named error, a static
 reason and validated structural coordinates. It preserves the edition, master,
@@ -190,6 +213,8 @@ node --import tsx --test \
   tests/studio-publication-copy-gate.test.ts \
   tests/studio-publication-copy-patterns.test.ts \
   tests/studio-publication-copy-context.test.ts \
+  tests/studio-publication-literal-text.test.ts \
+  tests/studio-case-price-policy.test.ts \
   tests/studio-planner-repair.test.ts \
   tests/studio-publication-native-render.test.ts \
   tests/studio-publication-wordmark-roles.test.ts \

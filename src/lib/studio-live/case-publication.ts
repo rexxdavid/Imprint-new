@@ -35,7 +35,7 @@ export function caseTextSources(input:StudioExportInput){
 
 export async function compileNativeCase(input:StudioExportInput){
   check(input.publication===3);
-  const copyContext={brandName:input.name,brief:input.story};
+  const copyContext={brandName:input.name,brief:input.story,purpose:"case-study" as const};
   const design=readDesignNotes(input.design,input);check(design.version===2&&design.layout&&design.art);
   const copy=caseTextSources({...input,design});
   const resources:PublicationResource[]=[],assets=new Map<string,Uint8Array>();
@@ -113,7 +113,7 @@ export async function compileNativeCase(input:StudioExportInput){
 
 export async function buildNativeCase(input:StudioExportInput,replay?:{document:PublicationDocument;fontAssets:PublicationFontAssets}){
   const compiled=await compileNativeCase(input);
-  const copyContext={brandName:input.name,brief:input.story};
+  const copyContext={brandName:input.name,brief:input.story,purpose:"case-study" as const};
   let document=compiled.document;
   if(replay){
     validatePublication(replay.document,compiled.assets,copyContext);

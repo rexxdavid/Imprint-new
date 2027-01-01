@@ -132,17 +132,18 @@ test("Missing cuts, unsupported characters, overflows and changed assets fail wi
 
 test("A pinned matching-weight fallback paints only unsupported graphemes and records actual use",async()=>{
   const {document,assets}=await fixture();
+  const proof={purpose:"font-proof"} as const;
   (document.pages[0].nodes[1] as PublicationText).text="Ìlérí — ọ́ ẹ̀ ṣ";
   (document.pages[0].nodes[2] as PublicationText).text="Price ₦2,500 — ṣọ ọ́ ẹ̀. Done.";
-  await assert.rejects(renderPublication(document,assets),/publication_unsupported_shaping/);
-  const approved=await approvePublicationFallbacks(document);
+  await assert.rejects(renderPublication(document,assets,undefined,proof),/publication_unsupported_shaping/);
+  const approved=await approvePublicationFallbacks(document,undefined,proof);
   assert.deepEqual(stripControlledPublicationFallbacks(approved.fonts),document.fonts);
   assert.deepEqual(approved.fonts.slice(2).map(f=>[f.id,f.family,f.weight,f.sources!.length]),[
     ["display-fallback","Noto Serif",700,3],["body-fallback","Noto Sans",400,3],
   ]);
   assert.equal(approved.fonts[0].fallbackPolicy,"class-matched-v1");
   assert.equal(approved.fonts[1].fallbackPolicy,"class-matched-v1");
-  const result=await renderPublication(approved,assets);
+  const result=await renderPublication(approved,assets,undefined,proof);
   const svg=result.sources.find(file=>file.name.endsWith(".svg"))!.data as string;
   assert.match(svg,/<tspan font-family="display-[a-f\d]+"[^>]*>Ìlérí — <\/tspan>/);
   assert.match(svg,/<tspan font-family="body-[a-f\d]+"[^>]*>Price <\/tspan>/);
@@ -163,12 +164,12 @@ test("A pinned matching-weight fallback paints only unsupported graphemes and re
   const spans=[...content(doc).matchAll(/\/ActualText <([A-Fa-f\d]+)>/g)].map(match=>PDFHexString.of(match[1]).decodeText());
   assert.deepEqual(spans,["Ìlérí — ọ́ ẹ̀ ṣ","Price ₦2,500 — ṣọ ọ́ ẹ̀. Done."]);
   const pins=new Map(result.sources.filter(f=>/\.(woff2|ttf|otf)$/.test(f.name)).map(f=>[resourceDigest(f.data as Uint8Array),f.data as Uint8Array]));
-  const replay=await renderPublication(result.document,assets,pins);
+  const replay=await renderPublication(result.document,assets,pins,proof);
   assert.deepEqual(replay.pdf,result.pdf);assert.deepEqual(replay.sources,result.sources);assert.deepEqual(replay.fonts,result.fonts);
   const unused=structuredClone(result.document);
   (unused.pages[0].nodes[1] as PublicationText).text="Ìlérí — Yorùbá";
   (unused.pages[0].nodes[2] as PublicationText).text="Drop. Dab. Done.";
-  const noUse=await renderPublication(unused,assets,pins);
+  const noUse=await renderPublication(unused,assets,pins,proof);
   assert.ok(noUse.document.fonts.some(f=>f.id==="body-fallback"),"Explicit approval remains pinned");
   assert.ok(noUse.fonts.every(f=>!f.fallbackFor),"An approved but unused fallback is not reported as used");
   assert.ok(noUse.fonts.every(f=>!f.id.endsWith("-fallback")));
@@ -219,8 +220,9 @@ test("Fallback classification and approval use the same pinned coverage as publi
   for(const family of ["Atkinson Hyperlegible","Bricolage Grotesque","Recursive","Space Grotesk"])
     assert.equal(approvedFontFallbackFamily(family),"Noto Sans",family);
   const {document,assets}=await fixture(),text="₦18,000 Ìlérí Yorùbá ṣ ọ ọ́ ẹ̀";
+  const proof={purpose:"font-proof"} as const;
   for(const node of document.pages[0].nodes)if(node.type==="text"){node.text=text;node.size=24;node.lineHeight=30;}
-  const approved=await approvePublicationFallbacks(document),result=await renderPublication(approved,assets);
+  const approved=await approvePublicationFallbacks(document,undefined,proof),result=await renderPublication(approved,assets,undefined,proof);
   for(const primary of document.fonts){
     const inspected=await inspectApprovedPublicationFontText(primary,text);
     assert.deepEqual(inspected.unsupported,[]);

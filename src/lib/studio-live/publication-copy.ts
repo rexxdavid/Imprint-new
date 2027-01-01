@@ -1,7 +1,8 @@
 // Match recognizable production phrases, not ordinary brand vocabulary.
 // Ambiguous, imperative and poetic copy remains available to the designer.
 // Runtime context comes from approved brand information, never page text.
-export type PublicationCopyContext={brandName?:string;category?:string;brief?:string};
+export type PublicationCopyContext={brandName?:string;category?:string;brief?:string;
+  purpose?:"case-study"|"brand-guidelines"|"font-proof"};
 export type PublicationCopyLocation={pageId?:string;layerId?:string;source?:string};
 export class PublicationCopyRejected extends Error {
   readonly code="publication_copy_rejected";
@@ -21,7 +22,7 @@ const modifiers=String.raw`(?:(?:a|an|the|this|short|long|new|calm|warm|concise|
 const instruction=(phrase:string)=>new RegExp(boundary+phrase,"iu");
 const slotNoun=String.raw`(?:headline|copy|text|caption|tagline|quote|logo|image)`;
 const fieldNoun=String.raw`(?:${slotNoun}|brand[\s_-]+name|founder[\s_-]+quote|subhead|body|CTA|story|title|description|content)`;
-const label=String.raw`(?:caption|headline|subhead|copy|body|CTA|note(?:\s+to\s+(?:designer|editor|client))?|prompt|voice|brand\s+voice|tone|style|(?:option|version|variant)\s+\d+|alt\s+text|label)`;
+const label=String.raw`(?:caption|headline|subhead|CTA|prompt|alt(?:\s+text)?|image|brand\s+voice|tone|note\s+to\s+(?:designer|editor|client))`;
 const lineStart=String.raw`(?:^|[\r\n\u2028\u2029])[\t ]*(?:(?:[-•]|\d+[.)]|#{1,6})[\t ]+)?`;
 const productionLabel=new RegExp(lineStart+label+String.raw`[\t ]*:`,"iu");
 const fieldHere=new RegExp(String.raw`\b${slotNoun}\s+(?:goes\s+)?here\b`,"iu");
@@ -29,7 +30,8 @@ const taskVerb=String.raw`(?:write|rewrite|draft|edit|add|insert|replace|remove|
 const taskMarker=new RegExp(lineStart+String.raw`(?:TODO|TBD)(?:[\t ]*[:—–-][\t ]*|[\t ]+)${taskVerb}\b`,"iu");
 const pendingField=new RegExp(String.raw`\b${fieldNoun}(?:[\t ]*[:=—–-][\t ]*|[\t ]+)(?:TODO|TBD)\b|`+
   lineStart+String.raw`(?:TODO|TBD)[\t ]*[:—–-][\t ]*${fieldNoun}\b`,"iu");
-const wholeMarker=/(?<![\p{L}\p{N}_])(?:XXX|TK|TBC)(?![\p{L}\p{N}_])/iu;
+const wholeMarker=/(?<![\p{L}\p{N}_])(?:XXX|TBC)(?![\p{L}\p{N}_])/iu;
+const copyTk=/\b(?:copy[\t ]+TK|TK[\t ]+copy)\b/iu;
 const operand=String.raw`(?:\p{L}|\d+(?:\.\d+)?)`;
 const comparisonPair=new RegExp(String.raw`\b${operand}\s*<\s*${operand}\s*(?:&{1,2}|\|{1,2}|\band\b|\bor\b)\s*${operand}\s*>\s*${operand}\b`,"giu");
 const escaped=(value:string)=>value.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
@@ -53,7 +55,7 @@ function bracketSlot(source:string,context:PublicationCopyContext):boolean{
   for(const [,body] of source.matchAll(/\[([^[\]]*)\]/gu)){
     const value=body.trim();
     // Numbered references and dated editorial stamps are completed information.
-    if(/^\d+(?:[\t ]*[,/:–—-][\t ]*\d+)*$/u.test(value)||
+    if(/^\d+(?:[\t ]*[,/:–—-][\t ]*\d+)*$/u.test(value)||/^(?:sic\.?|ed\.)$/iu.test(value)||
        /^(?:est(?:ablished)?\.?|since)[\t ]*\d{4}$/iu.test(value)||
        !!name&&plain(value).toLocaleLowerCase("en")===name)continue;
     return true;
@@ -62,10 +64,10 @@ function bracketSlot(source:string,context:PublicationCopyContext):boolean{
 }
 function unfinishedCopy(source:string,context:PublicationCopyContext):boolean{
   const tokens=withoutBrandName(source,context);
-  return wholeMarker.test(tokens)||
-    new RegExp(lineStart+String.raw`(?:TODO|TBD)[\t ]*[.!]?[\t ]*(?=$|[\r\n\u2028\u2029])`,"iu").test(tokens)||
+  return wholeMarker.test(tokens)||copyTk.test(tokens)||
+    new RegExp(lineStart+String.raw`(?:TODO|TBD|TK)[\t ]*[.!]?[\t ]*(?=$|[\r\n\u2028\u2029])`,"iu").test(tokens)||
     taskMarker.test(tokens)||pendingField.test(tokens)||bracketSlot(source,context)||fieldHere.test(tokens)||
-    /\blorem\s+ipsum\b|\bplaceholder\s+(?:copy|text|caption|headline)\b/iu.test(source)||
+    /\blorem\s+ipsum\b|\bplaceholder\s+(?:copy|text|caption|headline)\b|\b(?:copy|text|image)\s+to\s+come\b/iu.test(source)||
     /\byour\s+(?:headline|tagline|caption|brand\s+name|copy|text)(?:\s+goes)?\s+here\b/iu.test(source)||
     instruction(String.raw`(?:insert|replace|add)\s+(?:(?:the|your|a)\s+)?(?:text|logo|image|name)\s+here\b`).test(source)||
     instruction(String.raw`(?:insert|replace|add)\s+(?:with\s+)?${modifiers}${target}\b`).test(source);
@@ -78,9 +80,10 @@ function assistantRegister(source:string):boolean{
   const ai=new RegExp(start+String.raw`as\s+an?\s+AI(?:\s+(?:language\s+model|model|assistant|chatbot))?(?:\s*(?![-‐‑]\p{L})\p{P}|\s+(?:I|we|my)\b|\s*$)`,"iu");
   const offeredCopy=new RegExp(start+String.raw`here(?:['’]s|\s+is|\s+are)\s+(?!(?:to|for|how|why|what|when|where|who)\b)[^.!?:;]*?\b${offered}\b`,"iu");
   return ai.test(source)||offeredCopy.test(source)||
-    /^(?:\s*)(?:certainly|sure|of\s+course|absolutely)(?:[\t ]*[—–,!:]|[\t ]*-(?=[\t ]|$))/iu.test(source)||
+    /^(?:\s*)(?:certainly|sure|of\s+course|absolutely)[\t ]*[—–,!:.-]+\s*(?:here\s+is\b|here['’]s\b|I\s+can\b|I['’]d\b|let\s+me\b)/iu.test(source)||
     /\bi\s+hope\s+this\s+helps\b/iu.test(source)||
-    new RegExp(start+String.raw`(?:let\s+me\s+know\s+if|feel\s+free\s+to)\b`,"iu").test(source);
+    new RegExp(start+String.raw`(?:let\s+me\s+know\s+if|feel\s+free\s+to\s+(?:let\s+me\s+know|reach\s+out|ask|adjust|change))\b`,"iu").test(source)||
+    new RegExp(start+String.raw`(?:(?:would\s+you\s+like|want)\s+another\s+(?:version|option|draft)\b|would\s+you\s+like\s+me\s+to\b)`,"iu").test(source);
 }
 
 function photoSignals(text:string):number{
@@ -123,7 +126,7 @@ export function productionCopyIssue(value:string,context:PublicationCopyContext=
 
   if(unfinishedCopy(source,context))return "unfinished placeholder";
   if(productionLabel.test(framed))return "model instructions";
-  if(assistantRegister(framed))return "AI response preamble";
+  if(assistantRegister(source)||assistantRegister(framed))return "AI response preamble";
 
   if(/\b(?:ignore|disregard|forget|override)\s+(?:all\s+)?(?:the\s+)?(?:previous|prior|above|earlier|system)\s+(?:instructions?|prompts?|rules?)\b/iu.test(phrase)||
      /\b(?:system\s+prompt|developer\s+message|ignore\s+the\s+system|reveal\s+(?:the\s+)?(?:system\s+prompt|hidden\s+instructions))\b/iu.test(phrase))
@@ -137,7 +140,7 @@ export function productionCopyIssue(value:string,context:PublicationCopyContext=
     return "production instructions";
   if(/\b(?:negative\s+prompt|prompt\s+instructions?|(?:use|edit|match)\s+(?:the\s+|this\s+)?(?:attached|provided|reference|supplied|last)\s+(?:reference\s+)?(?:image|logo|artwork)|no\s+(?:other|additional|extra)\s+text|leave\s+(?:the\s+)?.{0,25}blank\s+for\s+(?:the\s+)?logo)\b/iu.test(text))
     return "production instructions";
-  if(/(?:^|[.!?\r\n;])\s*(?:tone|style|lighting|camera|lens|aperture|angle|word\s*count|negative\s*prompt|system\s*prompt)(?:\s*:|[ \t]+[—–-][ \t]+)/iu.test(unstyled)||
+  if(/(?:^|[.!?\r\n;])\s*(?:tone|word\s*count|negative\s*prompt|system\s*prompt)(?:\s*:|[ \t]+[—–-][ \t]+)/iu.test(unstyled)||
      instruction(String.raw`(?:use|adopt|maintain|keep)\s+(?!(?:your|our|my|their|his|her)\b)(?:(?:a|an|the)\s+)?(?:[\p{L}-]+[,\s]+){0,7}(?:tone|writing\s+style|voice)\b`).test(commands))
     return "model instructions";
 

@@ -1,6 +1,7 @@
 import {privateAvaText} from "../ava-privacy";
 import {restrictedUse} from "../ava-publication";
 import {productionCopyIssue,PublicationCopyRejected,type PublicationCopyLocation,type PublicationCopyContext} from "./publication-copy";
+import {caseStudyPriceIssue} from "./publication-pricing";
 export {PublicationCopyRejected} from "./publication-copy";
 import type {Project,RunData} from "./project";
 
@@ -31,6 +32,8 @@ export function privateStudioBrief(value:string) {
 // assertPublicCopy is mandatory at every manuscript/native text boundary.
 export function deliveryCopyIssue(value:unknown,publicationText=false,context:PublicationCopyContext={}):string|undefined {
   if(typeof value==="string"){
+    const price=publicationText&&context.purpose==="case-study"?caseStudyPriceIssue(value):undefined;
+    if(price)return price;
     if(privateStudioText(value))return "private copy";
     const production=publicationText?productionCopyIssue(value,context):undefined;
     if(production)return production;
@@ -75,7 +78,7 @@ export function validMarkUse(value:unknown):value is string{
 // retained source independently, including the final PDF's own story.
 export function unsafeStudioEdition(p:Project,data:RunData) {
   const {state,edition,files}=data;
-  const context={brandName:p.name,brief:p.story};
+  const context={brandName:p.name,brief:p.story,purpose:"case-study" as const};
   const publicCopy=[p.name,p.storyDraft,data.reviewedStory,edition?.story,state?.pdf?.story,
     files?.spreads?.map(page=>["title" in page?page.title:null,"copy" in page?page.copy:null,
       "caption" in page?page.caption:null])];

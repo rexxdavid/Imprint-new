@@ -189,7 +189,7 @@ function parseManifest(bytes:Buffer){
        edition.digest.every(n=>Number.isInteger(n)&&n>=0&&n<=255)&&
        !deliveryCopyIssue({...m,name:undefined,story:undefined,design:undefined,native:undefined}));
   }
-  const context={brandName:m.name,brief:m.story};
+  const context={brandName:m.name,brief:m.story,purpose:"case-study" as const};
   assertPublicCopy(m.name,{source:"name"},context);
   assertPublicCopy(m.story,{source:"story"},context);
   if(m.publication===3)check(m.design?.version===2&&validNativeRecord(m.native));
@@ -240,7 +240,7 @@ export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,p
   let native:PublicationDocument|undefined;
   if(m.publication===3){
     const record=m.native!,bytes=file("Publication/Document.json");
-    native=validatePublication(JSON.parse(decoder.decode(bytes)),undefined,{brandName:m.name,brief:m.story});
+    native=validatePublication(JSON.parse(decoder.decode(bytes)),undefined,{brandName:m.name,brief:m.story,purpose:"case-study"});
     check(publicationBytes(native).equals(bytes)&&sameHash(bytes,record.document)&&native.pages.length===count);
     const pageNames=native.pages.map((p,i)=>"Pages/"+number(i+1)+"-"+p.id+".svg");
     check(pageNames.every((name,i)=>record.sources[i]?.name===name)&&

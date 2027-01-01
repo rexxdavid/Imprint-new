@@ -1,6 +1,6 @@
 import {createHash} from "node:crypto";
 import sharp,{type OverlayOptions} from "sharp";
-import {deliveryCopyIssue} from "./publication";
+import {deliveryCopyIssue,assertPublicCopy} from "./publication";
 import type {StudioExportInput} from "./studio-export";
 import {editorialType,outlinedText,type EditorialType} from "./studio-type";
 
@@ -18,7 +18,7 @@ function requireArt(ok:unknown):asserts ok{if(!ok)throw Error("invalid_social_ar
 
 function checkedCopy(input:StudioExportInput,copy:SocialCopy){
   const clean=(s:string,n:number)=>typeof s==="string"&&s.trim()===s&&s.length>0&&s.length<=n&&
-    !/[\p{Cc}\p{Cf}<>]|\b(?:followers?|views|reviews|engagement|stockists?|launching|discounts?|promo code|sold out)\b|\d+\s*(?:%|[km]?\s*likes?\b)/iu.test(s);
+    !/[\p{Cc}\p{Cf}]|\b(?:followers?|views|reviews|engagement|stockists?|launching|discounts?|promo code|sold out)\b|\d+\s*(?:%|[km]?\s*likes?\b)/iu.test(s);
   requireArt(copy&&clean(copy.bio,75)&&!deliveryCopyIssue(copy)&&Array.isArray(copy.posts)&&copy.posts.length===3);
   const shots=new Set<string>(),jobs=new Set<string>();
   for(const p of copy.posts){
@@ -28,6 +28,10 @@ function checkedCopy(input:StudioExportInput,copy:SocialCopy){
     jobs.add(p.headline.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu,""));
   }
   requireArt(shots.size===3&&jobs.size===3&&!jobs.has(""));
+  const context={brandName:input.name,brief:input.story,purpose:"case-study" as const};
+  assertPublicCopy(copy.bio,{source:"social-bio"},context);
+  for(const [index,post] of copy.posts.entries())for(const field of ["headline","line"] as const)
+    assertPublicCopy(post[field],{source:`social-${index}-${field}`},context);
 }
 
 const light=(hex:string)=>[1,3,5].reduce((v,k,i)=>{
