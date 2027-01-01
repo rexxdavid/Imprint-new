@@ -32,6 +32,7 @@ import {createIdentityStore,IDENTITY_ROW_BUDGET,freshIdentityState,type Identity
 import {GATE4_VERSION,type IdentityState} from "../src/lib/identity-engine/types";
 import {developTypographySystem} from "../src/lib/identity-engine/typography-engine";
 import {provisionStudio} from "../src/lib/studio-live/provision";
+import {checkedArtwork} from "./helpers/artwork-inspection";
 
 const env:NodeJS.ProcessEnv={NODE_ENV:"production", IMPRINT_AVA_QA:"1",
   IMPRINT_ENABLE_IDENTITY_SYSTEM:"1",IMPRINT_STUDIO_ENABLED:"1",IMPRINT_REQUIRE_DATABASE:"1"};
@@ -490,6 +491,7 @@ test("Studio · signed delivery review releases one exact local kit, with no ret
   await sql(`insert into imprint_studio_runs(session_id,identity_digest,public_topic,remaining_calls,expires_at,revision)
     values($1,$2,$3,0,now()+interval '1 hour',12)`,[...pair,publicTopic]);
   const storage=(pair:string[]):JobIO=>({
+    ...checkedArtwork,
     async save(kind,bytes){
       const digest=hash(bytes);
       await sql("insert into imprint_studio_blobs(session_id,identity_digest,digest,kind,body) values($1,$2,$3,$4,$5) on conflict do nothing",
