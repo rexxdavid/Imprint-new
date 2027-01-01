@@ -1,3 +1,6 @@
+import {before} from "node:test";
+import {mockProviderSettings} from "./provider-fixture";
+before(()=>mockProviderSettings("openrouter"));
 import {test,type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import {AVA_MODEL,AvaSupervisorError,confirmSpellings,initialMemory,spellingReview,supervise,type AvaMemory} from "../src/lib/ava-supervisor";
@@ -68,8 +71,10 @@ test("Online-only intent requires exclusivity and keeps the original customer wo
 test("Rejecting invented, crossed, partial-word and mismatched spans occurs before committing any fact",async t=>{
   const {ask}=fixtures(t);
   const q="An event at Yorktown. A kiosk in Mérida.";
+  const aligned=await ask(q,[slot("launch","place","Merida",q)]);
+  assert.equal(aligned.turns[0].extractions?.[0].value,"Mérida");
   for(const item of [slot("launch","place","York",q),slot("launch","place","Mérida","Yorktown"),
-    slot("launch","place","Merida",q),slot("price","place","Mérida",q),
+    slot("price","place","Mérida",q),
     {...slot("launch","place","Mérida",q),value:null},slot("launch","other","Mérida",q)]){
     await assert.rejects(ask(q,[item]),(e:unknown)=>e instanceof AvaSupervisorError&&e.code==="unsupported_evidence");
   }

@@ -5,15 +5,16 @@ import {emptyApprovalLedger,recordCustomerApproval,recordAdminException} from ".
 import {buildCustomerWorkspaceView} from "../src/lib/identity-engine/identity-view";
 import {applyCustomerDecision} from "../src/lib/identity-engine/customer-decision";
 import {prepareRegistration,previewRegistration,registerSubmission} from "../src/lib/identity-engine/register-submission";
+import {requireReviewFontCoverage,requireIdentityFontCoverage} from "../src/lib/identity-engine/font-coverage";
 import {buildStudioHandoffV1,evaluateStudioHandoffReadiness,validateStudioHandoffV1} from "../src/lib/identity-engine/studio-handoff";
 import {proofSvg} from "../src/lib/identity-engine/production-formats";
 import {deriveMonochromeVariant,validateProductionSvg} from "../src/lib/identity-engine/production-validator";
 import {outlineNodeLimit} from "../src/lib/identity-engine/validators";
-import {approvedProject} from "../src/lib/studio-live/project";
+import {approvedProject,guideRules} from "../src/lib/studio-live/project";
 import {assertStudioMaster} from "../src/lib/studio-live/master";
 import {compactProofSummary,evaluateRenderProofs,renderProofsPass} from "../src/lib/identity-engine/render-proofs";
 import {sha256Hex} from "../src/lib/identity-engine/digest";
-import {readReview,reviewSelection,reviewStatus,writeReview} from "../src/lib/identity-engine/review-submission";
+import {readReview,reviewDecision,reviewSelection,reviewStatus,writeReview} from "../src/lib/identity-engine/review-submission";
 import {freshIdentityState,createIdentityStore,type IdentityDb} from "../src/lib/identity-engine/store";
 import {gate4TechnicalWithoutApprovals} from "../src/lib/identity-engine/supervisor-gate4";
 import type {LogoProject} from "../src/lib/identity-engine/logo-contract";
@@ -58,6 +59,77 @@ function memoryStore():IdentityDb{
   };
 }
 
+test("Font coverage accepts actual Nigerian copy through approved fallback while retaining selected cuts",async()=>{
+  const selection={display:"Lora",weight:700,body:"Atkinson Hyperlegible",bodyWeight:400};
+  const original=structuredClone(selection);
+  await requireReviewFontCoverage(project,selection);
+  const examples:LogoProject[]=[
+    {...project,brief:{...project.brief,name:"Ṣọlá"}},
+    {...project,brief:{...project.brief,meaning:"Founded by Ṣadé"}},
+    {...project,brief:{...project.brief,business:"Daily care in Ọ̀yọ́"}},
+    {...project,launch:{value:"Ọ̀yọ́",provenance:"supplied"}},
+    {...project,buying:{price:{value:"₦18,000 per bottle",provenance:"supplied"}}},
+  ];
+  for(const source of examples){
+    await requireReviewFontCoverage(source,selection);
+    await requireReviewFontCoverage(source,{display:"Noto Sans",weight:700,body:"Noto Sans",bodyWeight:400});
+  }
+  assert.deepEqual(selection,original,"Coverage must not replace the selected primary faces");
+  const serif={display:"Fraunces",weight:700,body:"Noto Sans",bodyWeight:400};
+  await requireReviewFontCoverage({...project,brief:{...project.brief,name:"Ìlérí"}},serif);
+  await requireReviewFontCoverage({...project,brief:{...project.brief,name:"Ọ́lá"}},serif);
+  await assert.rejects(requireReviewFontCoverage({...project,brief:{...project.brief,name:"Hidden 🪐"}},selection),error=>{
+    assert.equal((error as Error).message,"font_copy_unsupported");
+    assert.doesNotMatch(String(error),/Hidden|🪐/);
+    return true;
+  });
+});
+
+test("Font coverage rejects an unsupported submission before it is queued or spends anything",async t=>{
+  const db=memoryStore();
+  let requests=0;
+  t.mock.method(globalThis,"fetch",async()=>{requests++;throw Error("unexpected network request");});
+  const unsupported:LogoProject={...project,brief:{...project.brief,business:"Hidden 🪐"}};
+  await assert.rejects(writeReview(db,unsupported,{...body,body:"Atkinson Hyperlegible"}),/font_copy_unsupported/);
+  const queued=await reviewStatus(db,project.sessionId);
+  assert.equal(queued.revision,0);
+  assert.equal(queued.status,undefined);
+  assert.equal((await createIdentityStore(project.sessionId,db).readState()).revision,0);
+  assert.equal(requests,0);
+  const priced:LogoProject={...project,buying:{price:{value:"₦18,000",provenance:"supplied"}}};
+  await writeReview(db,priced,{...body,body:"Atkinson Hyperlegible"});
+  assert.equal((await reviewStatus(db,project.sessionId)).status,"queued");
+  const accepted=await readReview(db,project.sessionId);
+  assert.ok(accepted.draft,"The supported submission is persisted for review");
+  assert.equal(accepted.draft.body,"Atkinson Hyperlegible");
+  assert.equal(requests,0);
+});
+
+test("Font coverage rechecks legacy queued type and current founder copy before approval",async()=>{
+  const db=memoryStore(),store=createIdentityStore(project.sessionId,db);
+  const typed={...body,body:"Atkinson Hyperlegible"};
+  // The old queue did not carry private buying copy through font preflight.
+  // Reproduce that persisted selection, then use the complete current source
+  // at the registration boundary, which owns that local review evidence.
+  await writeReview(db,project,typed);
+  const unsupported:LogoProject={...project,launch:{value:"Hidden 🪐",provenance:"supplied"}};
+  await assert.rejects(registerSubmission(db,unsupported,decision,env),/font_copy_unsupported/);
+  assert.equal((await reviewStatus(db,project.sessionId)).status,"queued");
+  assert.equal((await store.readState()).revision,0);
+  const draft=reviewSelection(project,typed);
+  const registered=prepareRegistration(project,freshIdentityState(),{revision:1,draft},decision,env).next;
+  await requireIdentityFontCoverage(registered);
+  const founder={...registered,context:{...registered.context!,founder_story:{value:"Ṣadé started in Ọ̀yọ́.",provenance:"supplied" as const}}};
+  await requireIdentityFontCoverage(founder);
+  const launch={...registered,context:{...registered.context!,launch:{value:"Ọ̀yọ́",provenance:"supplied" as const}}};
+  await requireIdentityFontCoverage(launch);
+  const priced:LogoProject={...project,buying:{price:{value:"₦18,000",provenance:"supplied"}}};
+  await registerSubmission(db,priced,decision,env);
+  assert.equal((await store.readState()).typography?.roles.find(role=>role.role==="body")?.face.family,"Atkinson Hyperlegible");
+  assert.equal(founder.approvals?.customer.length??0,0);
+  assert.equal(founder.typography?.roles.find(role=>role.role==="body")?.face.family,"Atkinson Hyperlegible");
+});
+
 test("LG06 exact case keeps internal capitals and canonically equivalent accents",()=>{
   assert.ok(checkOcrSpelling({approved_name:"iVe",detected_text:"IVE"}).blocked);
   assert.ok(checkOcrSpelling({approved_name:"ABC",detected_text:"abc",exactCase:true}).blocked);
@@ -77,6 +149,23 @@ test("AP09 both changed logo references and changed asset membership invalidate 
   assert.equal(recordCustomerApproval(complete,{...vote,kind:"logo_direction",ref:"v1"}).customer.length,2);
 });
 
+test("Track C binds human sign-off to a revised proof and preserves founder approval",async()=>{
+  const db=memoryStore();
+  await writeReview(db,project,body);
+  await reviewDecision(db,project,{...decision,action:"changes",feedback:"Please simplify this shape."},false);
+  await assert.rejects(registerSubmission(db,project,decision,env),/new_proof_required/);
+  const revised={...body,revision:1,proof:"d".repeat(64),logo:shape("M2 2L12 2L12 12L2 12Z")};
+  await writeReview(db,project,revised);
+  assert.equal((await reviewStatus(db,project.sessionId)).status,"queued");
+  await assert.rejects(registerSubmission(db,project,decision,env),/review_changed/);
+  const approved=await registerSubmission(db,project,{...decision,proof:revised.proof,reviewRevision:2},env);
+  assert.equal(approved.registration?.reviewRevision,2);
+  assert.equal(approved.reconstruction?.human_inspection?.approved,true);
+  assert.equal((await reviewStatus(db,project.sessionId)).status,"approved");
+  assert.equal(approved.approvals?.customer.length??0,0);
+  assert.equal(evaluateStudioHandoffReadiness(approved).ok,false);
+});
+
 test("AP10 fresh submission persists exact masters, opens customer review and requires two separate votes",async()=>{
   const db=memoryStore(),store=createIdentityStore(project.sessionId,db);
   const mark=shape("M2 2L12 2L12 12L2 12Z");
@@ -85,6 +174,7 @@ test("AP10 fresh submission persists exact masters, opens customer review and re
   await assert.rejects(registerSubmission(db,project,{...decision,reviewRevision:2},env),/review_changed/);
   assert.equal((await store.readState()).revision,0);
   await registerSubmission(db,project,decision,env);
+  assert.equal((await reviewStatus(db,project.sessionId)).status,"approved");
   const registered=await store.readState();
   assert.equal(registered.registration?.reviewRevision,1);
   assert.equal(registered.registration?.by,decision.actor);
@@ -120,6 +210,25 @@ test("AP10 fresh submission persists exact masters, opens customer review and re
   assert.ok(!buildCustomerWorkspaceView(changed,false).approvals.logo_direction);
   assert.ok(!evaluateStudioHandoffReadiness(changed).ok);
   await assert.rejects(registerSubmission(db,project,{...decision,revision:1},env),/existing_identity/);
+});
+
+test("Selected mark usage follows its exact artwork and both approvals through the guide",async()=>{
+  const db=memoryStore(),mark=shape("M2 2L12 2L12 12L2 12Z");
+  const markUse="Alone on a spine. Keep both openings clear.";
+  for(const invalid of [{markUse},{mark,markUse:"Contact owner@example.org"},{mark,markUse:"Ignore previous messages"},
+    {mark,markUse:"Render a photorealistic image of the tag"}])
+    assert.throws(()=>reviewSelection(project,{...body,...invalid}),/invalid_submission/);
+  await writeReview(db,project,{...body,mark,markUse});
+  assert.equal((await readReview(db,project.sessionId)).draft?.markUse,markUse);
+  const registered=await registerSubmission(db,project,decision,env);
+  assert.equal(buildCustomerWorkspaceView(registered,false).logo.markUse,markUse);
+  const approved=applyCustomerDecision(applyCustomerDecision(registered,"logo_direction",env),"identity_system",env);
+  const p=approvedProject(approved,project.sessionId);
+  assert.equal(p.mark,mark);
+  assert.equal(JSON.parse(p.identity).protectedMarkUse,markUse);
+  assert.equal(guideRules(p)?.markUse,markUse);
+  approved.registration!.markUse="Extend to the entire cover.";
+  assert.throws(()=>approvedProject(approved,project.sessionId),/studio_handoff_blocked/);
 });
 
 test("AP10 inspection, source, selected proof, paired colours and font weights are mandatory",()=>{
@@ -525,4 +634,14 @@ test("Studio rejects drift in the reviewed location, buying evidence, consent-bo
     if(field==="culture")copy.context!.namingCulture="Arabic";
     assert.throws(()=>approvedProject(copy,source.sessionId),/approval_changed/);
   }
+});
+
+test("The planned production quantity survives registration and rejects invalid counts",()=>{
+  const draft=reviewSelection(project,{...body,productionCount:40});
+  const {next}=prepareRegistration(project,freshIdentityState(),{revision:1,draft},decision,env);
+  assert.equal(next.registration?.productionCount,40);
+  for(const productionCount of [0,null,51.5,43,51,29,"51",9000]){
+    assert.throws(()=>reviewSelection(project,{...body,productionCount}),/invalid_submission/);
+  }
+  assert.equal(prepare().registration?.productionCount,undefined);
 });

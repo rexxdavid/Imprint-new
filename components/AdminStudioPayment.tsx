@@ -1,0 +1,9 @@
+"use client";
+import {useState,type FormEvent} from "react";
+export function AdminStudioPayment(){
+ const [sessionId,setSession]=useState(""),[reference,setReference]=useState(""),[confirmed,setConfirmed]=useState(false),[message,setMessage]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+ async function submit(e:FormEvent){e.preventDefault();setBusy(true);setError("");setMessage("");try{const r=await fetch("/api/admin/studio-payment",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:JSON.stringify({sessionId,reference,confirmed})});const data=await r.json();if(!r.ok)throw Error(data.error);setMessage("Payment confirmed for this session. Studio will check the remaining identity approvals automatically.");setConfirmed(false);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ return <section className="studio-card"><div className="studio-card-head"><h2>Studio payment confirmation</h2></div><p>Verify an existing payment receipt before granting Studio access. This does not charge the founder or issue a refund.</p><form className="studio-toolbar" onSubmit={submit}>
+ <label>Session ID<input required value={sessionId} onChange={e=>{setSession(e.target.value);setConfirmed(false);}}/></label><label>Verified receipt reference<input required minLength={3} value={reference} onChange={e=>{setReference(e.target.value);setConfirmed(false);}}/></label>
+ <label><input type="checkbox" required checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I have verified that this payment is confirmed for this session.</label><button className="studio-action" disabled={busy||!confirmed}>Confirm payment</button></form>{message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}</section>;
+}

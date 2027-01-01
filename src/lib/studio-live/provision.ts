@@ -10,7 +10,10 @@ import {IDENTITY_SCHEMA_VERSION} from "../identity-engine/types";
 import {createHash} from "node:crypto";
 import {editionDigest,validCampaignId} from "./campaign";
 import {studioBrief} from "../shared-brief-store";
+import {restoreDispatch} from "./allowance";
+import {habitFields} from "./board-presentation";
 import {approvedProject} from "./project";
+import {hasConfirmedStudioPayment} from "../studio-payment";
 
 // Limit a pilot to one day and at most twenty individual provider dispatches.
 // This is a call limit, not a price estimate or a periodic credit refill.
@@ -37,6 +40,27 @@ function category(value:unknown, name:string):string {
     "unsafe_topic");
   return value;
 }
+
+// Freeze only content-free comparisons at grant time, so a later release cannot
+// change an in-flight campaign or an identical request on retry. Never copy a
+// whole board, a previous snapshot or arbitrary keys from the saved payload.
+const historySnapshot=`(
+  select case when count(*)=0 then '{}'::jsonb else jsonb_build_object('boardHistory',jsonb_agg(recent.habits)) end
+  from (
+    select jsonb_build_object(${habitFields.map(k=>`'${k}',h.value->'${k}'`).join(",")}) as habits
+    from imprint_studio_runs r
+    cross join lateral jsonb_array_elements(case when jsonb_typeof(r.payload#>'{state,boards}')='array'
+      then r.payload#>'{state,boards}' else '[]'::jsonb end) b
+    cross join lateral (select b.value#>'{boardCampaign,habits}' as value) h
+    where r.session_id=$1 and (r.identity_digest=$2 or r.parent_digest=$2)
+      and not r.stopped and r.worker_id is null and r.payload#>>'{state,stage}'='revealed'
+      and r.payload->'files' is not null and r.payload#>>'{deliveryApproval,checkedAt}' is not null
+      and b.value->>'id'=r.payload#>>'{state,selectedBoardId}'
+      and ${habitFields.map(k=>`(h.value->'${k}')::text ~ '^"[0-9a-f]{64}"$'`).join(" and ")}
+    order by r.payload#>>'{deliveryApproval,checkedAt}' desc,r.identity_digest
+    limit 6
+  ) recent
+)`;
 
 export async function provisionStudio(db:IdentityDb, mode:string, raw:unknown, env=process.env) {
   requireGrant(typeof window==="undefined" && identitySystemEnabled(env) &&
@@ -69,6 +93,7 @@ export async function provisionStudio(db:IdentityDb, mode:string, raw:unknown, e
     const [owner]=await db.sql<{id:string}>(
       "select id from sessions where id=$1 and semantic_consent is true for update",[sessionId]);
     requireGrant(owner?.id===sessionId, "unavailable");
+    if(mode==="grant"||mode==="campaign")requireGrant(await hasConfirmedStudioPayment(sessionId,db.sql),"payment_required");
     const state=await createIdentityStore(sessionId,db).readState(true);
     requireGrant(state.schema===IDENTITY_SCHEMA_VERSION && !state.context?.stale_decisions.length,
       "stale_identity");
@@ -107,13 +132,10 @@ export async function provisionStudio(db:IdentityDb, mode:string, raw:unknown, e
         return {...pins,reconciled:requestDigest,digest:entry.output_digest};
       }
       requireGrant(!entry.output_digest&&confirmedNoOutput===true,"unverified_dispatch");
-      // Keep the original debit and trace. A subsequent retry still needs
-      // an explicit client action, a live grant and a positive balance.
-      const closed=await db.sql(
-        "update imprint_studio_dispatch set operation='closed-unfulfilled:'||operation "+
-        "where session_id=$1 and identity_digest=$2 and revision=$3 and operation like 'pending:%' "+
-        "and split_part(operation,':',2)=$4 returning revision",[...pair,revision,requestDigest]);
-      requireGrant(closed.length===1,"unverified_dispatch");
+      // Operator has confirmed the unresolved attempt produced no output.
+      // Restore once under the same locks and retain the provider trace.
+      requireGrant(await restoreDispatch(db.sql,pair,entry.revision,entry.request_digest,"unfulfilled"),
+        "unverified_dispatch");
       return {...pins,closed:requestDigest};
     }
     const topic=category(publicTopic,project.name);
@@ -132,8 +154,8 @@ export async function provisionStudio(db:IdentityDb, mode:string, raw:unknown, e
       requireGrant(safe(title,80)&&safe(brief,400),"invalid_campaign");
       const inserted=await db.sql(
         `insert into imprint_studio_runs
-          (session_id,identity_digest,public_topic,remaining_calls,expires_at,parent_digest,campaign_id,campaign_title,campaign_brief)
-         select session_id,$3,$4,$5,$6::timestamptz,identity_digest,$7,$8,$9
+          (session_id,identity_digest,public_topic,remaining_calls,expires_at,parent_digest,campaign_id,campaign_title,campaign_brief,payload)
+         select session_id,$3,$4,$5,$6::timestamptz,identity_digest,$7,$8,$9,${historySnapshot}
          from imprint_studio_runs where session_id=$1 and identity_digest=$2 and parent_digest is null
            and payload#>>'{state,stage}'='revealed' and payload->'files' is not null and not stopped and worker_id is null
            and $6::timestamptz>clock_timestamp() and $6::timestamptz<=clock_timestamp()+interval '24 hours'

@@ -586,8 +586,10 @@ export interface IdentityState {
   reconstruction?: ReconstructionResult;
   /** Separate master. May be used only with matching registry and customer approvals. */
   approved_icon?: {svg:string;asset_id:string;version:number};
-  registration?: {brief?:import("../shared-brief-store").BriefPointer;reviewedBriefDigest?:string;namingCulture?:string;repair?:import("./production-recovery").RecoveryReceipt;storyFacts?:import("../studio-live/story").StoryFacts;originalDigest?:string;at:string;by:string;notes:string;research:string;proof:string;paper:string;sourceRevision:string;
-    reviewRevision:number;selectionDigest:string;lettering:string;fontsChecked:boolean;inspected:boolean;smallSizeProofs?:import("./render-proofs").SmallSizeUse};
+  registration?: {productionCount?:number;brief?:import("../shared-brief-store").BriefPointer;reviewedBriefDigest?:string;namingCulture?:string;repair?:import("./production-recovery").RecoveryReceipt;storyFacts?:import("../studio-live/story").StoryFacts;originalDigest?:string;at:string;by:string;notes:string;research:string;proof:string;paper:string;sourceRevision:string;
+    reviewRevision:number;selectionDigest:string;lettering:string;fontsChecked:boolean;inspected:boolean;smallSizeProofs?:import("./render-proofs").SmallSizeUse;
+    /** Pre-existing Studio grants and photo receipts must reproduce their original handoff. */
+    studioStyleVersion?:1;markUse?:string};
   typography?: TypographyEngineContract;
   colour?: ColourArchitectureContract;
   calibration_refs?: VersionRef[];

@@ -1,3 +1,4 @@
+import {runtimeAvaConsentScopes} from "../src/lib/ava-provider-consent";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loginAdmin, signAdminSession } from "../src/lib/auth";
@@ -53,6 +54,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.ok(session);
   const [{id}] = await sql<{id:string}>("select id from sessions where resume_token_hash=$1",[sha256(session.token)]);
   const {memory} = fixture();
+  memory.coverage.find(r=>r.field==="offer")!.status="confirmed";
   await ensureState(id,memory);
   const naming = fresh();
   naming.rounds.open = {
@@ -72,7 +74,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
 
   await assert.rejects(loadLogoProject(id),rejected("consent_required"));
   await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[id]);
-  await setGrant(id,1,false,true,null,true);
+  await setGrant(id,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
   delete process.env.IMPRINT_AVA_QA;
   await assert.rejects(loadLogoProject(id),rejected("project_unavailable"));
   process.env.IMPRINT_AVA_QA="1";
@@ -189,10 +191,11 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.ok(kept);
   const [{id:keptId}]=await sql<{id:string}>("select id from sessions where resume_token_hash=$1",[sha256(kept.token)]);
   const keptMemory=structuredClone(memory);
+  keptMemory.range={heroes:["small sachet"],proposals:[]};
   add(keptMemory,"naming","confirmed","We are keeping the name Harbour Oats.");
   await ensureState(keptId,keptMemory);
   await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[keptId]);
-  await setGrant(keptId,1,false,true,null,true);
+  await setGrant(keptId,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
   const [{revision}]=await sql<{revision:number}>("select (payload->>'revision')::int as revision from discovery_assessment_groups where session_id=$1 and evidence_key='ava:v1:state'",[keptId]);
   const confirmName=(name:string,flags:Record<string,string> = env)=>
     handleIdentityApi(request(kept.token,{action:"keep",name,approval:true,revision}),["confirm-name"],flags);
@@ -215,7 +218,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   const [{id:otherId}]=await sql<{id:string}>("select id from sessions where resume_token_hash=$1",[sha256(other.token)]);
   await ensureState(otherId,memory);
   await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[otherId]);
-  await setGrant(otherId,1,false,true,null,true);
+  await setGrant(otherId,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
   assert.equal((await (await call(undefined,"",other.token)).json()).error,"name_required");
   await sql("insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload) "+
     "values ($1,'naming:v1:studio',3,$2::jsonb)",[otherId,JSON.stringify(naming)]);
@@ -256,25 +259,78 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal((await handleIdentityApi(wrongSource,["submission"],env)).status,403);
   const accepted=await handleIdentityApi(legacySubmit(),["submission"],env);
   assert.equal(accepted.status,200);
-  assert.deepEqual(await accepted.json(),blocked);
-  assert.deepEqual(await (await submit()).json(),blocked);
+  const queued=await accepted.json();
+  assert.equal(queued.status,"queued");
+  assert.ok(Date.parse(queued.nextUpdateAt)>Date.parse(queued.submittedAt));
+  assert.deepEqual(queued,{...blocked,status:"queued",submittedAt:queued.submittedAt,nextUpdateAt:queued.nextUpdateAt});
+  assert.deepEqual(await (await submit()).json(),queued);
   assert.deepEqual(await (await submit(undefined,other.token)).json(),{revision:0});
-  assert.equal((await submit(draft)).status,409);
+  assert.deepEqual(await (await submit(draft)).json(),queued);
+  const decide=(data:unknown,cookie=adminCookie)=>handleIdentityApi(request("",data,"","same-origin",cookie),["admin",id,"submission"],env);
+  const requestChanges={action:"changes",actor:"Reviewer",reviewRevision:1,revision:1,proof:draft.proof,feedback:"Please simplify the paths."};
+  assert.equal((await decide(requestChanges,"")).status,401);
+  assert.equal((await decide({...requestChanges,reviewRevision:2})).status,409);
+  assert.equal((await decide(requestChanges)).status,200);
+  const changes=await (await submit()).json();
+  assert.equal(changes.status,"changes_requested");
+  assert.equal(changes.feedback,requestChanges.feedback);
+  assert.equal((await submit({...draft,revision:1})).status,409);
+  assert.equal((await submit({...draft,revision:1,proof:"c".repeat(64)})).status,409);
   const inbox=await (await viewSubmitted(adminCookie)).json();
   assert.equal(inbox.revision,1);
   assert.equal(inbox.draft.logo,draft.logo);
   assert.equal(inbox.draft.mark,draft.mark);
   assert.equal(inbox.draft.name,updated.brief.name);
   const edit={...draft,revision:1,logo:draft.mark,mark:undefined,proof:"b".repeat(64)};
-  assert.deepEqual(await (await submit(edit)).json(),{revision:2,proof:edit.proof});
-  assert.deepEqual(await (await submit()).json(),{revision:2,proof:edit.proof});
+  const updatedReview=await (await submit(edit)).json();
+  assert.equal(updatedReview.revision,2);
+  assert.equal(updatedReview.proof,edit.proof);
+  assert.equal(updatedReview.status,"queued");
+  assert.ok(!updatedReview.feedback);
+  assert.deepEqual(await (await submit()).json(),updatedReview);
+  assert.deepEqual(await (await submit(edit)).json(),updatedReview);
+  assert.equal((await decide(requestChanges)).status,409);
   assert.equal((await (await viewSubmitted(adminCookie)).json()).draft.mark,undefined);
-  const parts=await sql("select evidence_key from discovery_assessment_groups where session_id=$1 and evidence_key like 'identity:v1:client-review:part:%'",[id]);
+  const parts=await sql("select evidence_key from discovery_assessment_groups where session_id=$1 and evidence_key like 'identity:v1:client-review:part:2:%'",[id]);
   assert.equal(parts.length,1);
+  const registrations=await sql("select evidence_key from discovery_assessment_groups where session_id=$1 and evidence_key like 'identity:v1:client-review:registered:%'",[id]);
+  assert.equal(registrations.length,2);
+  const followUp={action:"follow_up",revision:2,proof:edit.proof};
+  assert.equal((await submit(followUp)).status,409);
+  const clock=t.mock.method(Date,"now",()=>Date.parse(updatedReview.nextUpdateAt)+1000);
+  try{
+    const follow=await (await submit(followUp)).json();
+    assert.ok(follow.followUpAt);
+    assert.deepEqual(await (await submit(followUp)).json(),follow);
+    assert.equal((await (await viewSubmitted(adminCookie)).json()).receipt.followUpAt,follow.followUpAt);
+  }finally{clock.mock.restore();}
+  // Exercise the real reviewer routes in a rollback so the provider-isolation
+  // checks below can continue from the existing, unapproved study.
+  const end=new Error("rollback inspection fixture");
+  await assert.rejects(transaction(async()=>{
+    const approval={action:"register",revision:1,reviewRevision:2,proof:edit.proof,actor:"Reviewer",
+      lettering:updated.brief.name,inspected:true,fontsChecked:true,research:"A brief pause at shift change.",
+      notes:"The outline suggests sunrise on a night shift."};
+    assert.equal((await decide({...approval,inspected:false})).status,409);
+    const signed=await decide(approval);
+    assert.equal(signed.status,200,await signed.clone().text());
+    assert.equal((await decide(approval)).status,200);
+    const state=await store.readState();
+    assert.equal(state.revision,2);
+    assert.equal(state.registration?.reviewRevision,2);
+    assert.equal(state.reconstruction?.human_inspection?.approved,true);
+    assert.equal(state.approvals?.customer.length??0,0);
+    const signedReceipt=await (await submit()).json();
+    assert.equal(signedReceipt.status,"approved");
+    assert.equal(signedReceipt.revision,2);
+    assert.doesNotMatch(JSON.stringify(signedReceipt),/Reviewer|sunrise/);
+    assert.equal((await submit({...draft,revision:2})).status,409);
+    throw end;
+  }),err=>err===end);
   assert.equal((await store.readState()).revision,1);
   assert.deepEqual(await loadLogoProject(id),updated);
   assert.equal(network.mock.callCount(),0);
-  const body={action:"research",visualConsent:true,confirmed:true,requestId:randomUUID(),brief:updated.brief,
+  const body={providerScope:"ai:openai:r0",action:"research",visualConsent:true,confirmed:true,requestId:randomUUID(),brief:updated.brief,
     publicTopic:"coffee Ilorin",sourceRevision:updated.sourceRevision,designEvidence:view.project.designEvidence};
   assert.ok(body.designEvidence.length);
   for(const visualConsent of [false,undefined]){
@@ -505,7 +561,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal((await symbolCall({...symbolBrief,sessionId:otherId})).status,400);
   assert.equal((await symbolCall({...symbolBrief,sourceRevision:initial.sourceRevision})).status,409);
   assert.equal((await handleClientLogo(request(session.token,symbolBrief,"","cross-site"),env,symbolApi)).status,403);
-  const symbol={...symbolBrief,action:"symbol",preview:preview.preview,confirmed:true,requestId:randomUUID(),
+  const symbol={providerScope:"ai:openai:r0",...symbolBrief,action:"symbol",preview:preview.preview,confirmed:true,requestId:randomUUID(),
     focus:"Show the shared break between shifts."};
   const paused={...env,IMPRINT_ENABLE_CLIENT_AI:"0"};
   assert.equal((await (await handleClientLogo(request(session.token,symbolBrief),paused,symbolApi)).json()).ready,false);

@@ -15,10 +15,13 @@ function Shape({shape}:{shape:PlanShape}) {
   return <path {...(shape.strokeToken&&!shape.fillToken?{"data-trace":"",pathLength:1}:{})} d={shapePath(shape)} {...common}/>;
 }
 
-export default function IllustrationCanvas({plan, className}:{plan:IllustrationPlan; className?:string}) {
+export default function IllustrationCanvas({plan, className, reveal=false}:{plan:IllustrationPlan; className?:string; reveal?:boolean}) {
   return <svg data-illustration="scene" className={className} aria-hidden="true" focusable="false" viewBox="0 0 285 264" fill="none">
-    {plan.layers.map((layer,i)=><g key={i} data-layer={layer.role}><g transform={layer.transform}>
-      {layer.shapes.map((shape,j)=><Shape key={j} shape={shape}/>)}
-    </g></g>)}
+    <g data-reveal-subject={reveal?plan.subject:undefined}>
+      {plan.layers.map((layer,i)=><g key={i} data-layer={layer.role}><g transform={layer.transform}>
+        {layer.shapes.map((shape,j)=>reveal&&layer.role==="detail"?
+          <g key={j} data-petal=""><Shape shape={shape}/></g>:<Shape key={j} shape={shape}/>)}
+      </g></g>)}
+    </g>
   </svg>;
 }

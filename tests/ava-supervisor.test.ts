@@ -1,3 +1,10 @@
+import {before} from "node:test";
+import {mockProviderSettings} from "./provider-fixture";
+before(()=>{
+  for (const key of ["OPENAI_API_KEY","FIRECRAWL_API_KEY","OPENROUTER_API_KEY","IMPRINT_LLM_API_KEY","IMPRINT_GEMINI_API_KEY"])
+    delete process.env[key];
+  return mockProviderSettings("openrouter");
+});
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { groupQuestions, invitedFields, withoutExample, sampleText } from "../src/lib/ava-examples";
@@ -17,9 +24,14 @@ const env = {
   IMPRINT_REALTIME_SEMANTIC: "1", IMPRINT_OPENROUTER_MODELS: AVA_MODEL,
   IMPRINT_OPENROUTER_RETENTION: "approved_safety_retention", IMPRINT_OPENROUTER_API_KEY: "fictional-test-key",
 };
+// A process-level provider key must never choose a recipient or leak into recovery.
+const isolatedProviderKeys = [
+  "OPENAI_API_KEY", "IMPRINT_AVA_CLIENT_KEY", "IMPRINT_OPENROUTER_API_KEY", "OPENROUTER_API_KEY",
+  "FIRECRAWL_API_KEY", "IMPRINT_LLM_API_KEY", "IMPRINT_GEMINI_API_KEY",
+] as const;
 
 function gateway(t: TestContext, live = false) {
-  const previous = Object.keys(env).map(k => [k, process.env[k]] as const);
+  const previous = [...new Set([...Object.keys(env), ...isolatedProviderKeys])].map(k => [k, process.env[k]] as const);
   const original = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = original;
@@ -40,7 +52,10 @@ function gateway(t: TestContext, live = false) {
       IMPRINT_OPENROUTER_RETENTION: "approved_safety_retention",
     };
     t.after(() => { process.env = before; });
-  } else Object.assign(process.env, env);
+  } else {
+    for (const key of isolatedProviderKeys) delete process.env[key];
+    Object.assign(process.env, env);
+  }
   const calls: RequestInit[] = [];
   const responses: Response[] = [];
   globalThis.fetch = async (url, init) => {
@@ -180,7 +195,7 @@ test("separate speculative expansion, launch plans, research and unknowns from B
   assert.deepEqual(dna?.proposals.map(p => p.title), ["Position"]);
 });
 
-test("no provider when disabled, cancelled, closed, invalid or a different model is configured", async t => {
+test("no provider when disabled, cancelled, closed or invalid; runtime mapping is authoritative", async t => {
   const { calls } = gateway(t);
   const initial = initialMemory();
   for (const value of ["", " ", "a".repeat(1201)]) {
@@ -190,13 +205,12 @@ test("no provider when disabled, cancelled, closed, invalid or a different model
   await assert.rejects(supervise(initial, brand, "voice", false, AbortSignal.abort()), fault("cancelled"));
   await assert.rejects(supervise({ ...initial, done: true }, brand, "write"), fault("session_closed"));
   for (const [k, v] of Object.entries(env)) {
-    if (k === "IMPRINT_OPENROUTER_RETENTION") continue;
+    if (["IMPRINT_OPENROUTER_RETENTION","IMPRINT_OPENROUTER_MODELS"].includes(k)) continue;
     delete process.env[k];
-    await assert.rejects(supervise(initial, brand, "write"), fault("provider_disabled"));
+    await assert.rejects(supervise(initial, brand, "write"), k==="IMPRINT_OPENROUTER_API_KEY"?{code:"ai_provider_key_missing"}:fault("provider_disabled"));
     process.env[k] = v;
   }
-  process.env.IMPRINT_OPENROUTER_MODELS += ",another/provider";
-  await assert.rejects(supervise(initial, brand, "voice"), fault("provider_disabled"));
+
   assert.equal(calls.length, 0);
 });
 
@@ -1140,7 +1154,7 @@ for (const mode of ["write","voice"] as const) {
     const {reply,calls,request}=gateway(t);
     const start=initialMemory();
     const answer="My customers mostly work nights.";
-    reply({updates:[update("audience",answer),update("price","MADE_UP_VALUE")]});
+    reply({updates:[update("audience","INVENTED_AUDIENCE"),update("price","MADE_UP_VALUE")]});
     const failure=await supervise(start,answer,mode).then(()=>assert.fail("invalid evidence accepted"),e=>e);
     assert.ok(failure instanceof AvaSupervisorError && failure.code==="unsupported_evidence");
     const saved=retainUnverifiedAnswer(start,answer,mode,failure);
@@ -1530,7 +1544,8 @@ test("R28: a completed interview gets up to seven optional invitations without c
   assert.deepEqual(saved,[{...a,answer:input[0].answer},{...b,answer:"We train apprentices."}]);
   assert.deepEqual(m,prior);
   const after={...m,topUp:saved};
-  assert.deepEqual(topUpQuestions(after),[]);
+  assert.ok(topUpQuestions(after).some(q=>q.field==="need"));
+  assert.ok(topUpQuestions(after).length<=7);
   assert.equal(validateTopUp(after,input),undefined);
   assert.deepEqual(briefReadiness(m),briefReadiness(after));
   assert.deepEqual(after.dna,prior.dna);

@@ -68,15 +68,15 @@ export async function withdraw(session:string, memory:AvaMemory) {
     where session_id=$1 and ${receiptKey} and payload->>'outcome'='reserved'`,[session]);
 }
 
-export function setGrant(session:string,revision:number|null,audio:boolean,semantic:boolean,scope:string|null,prepare:boolean) {
+export function setGrant(session:string,revision:number|null,audio:boolean,semantic:boolean,scope:string|null,prepare:boolean,providerScope?:string) {
   return sql(`update discovery_assessment_groups set payload=payload || jsonb_build_object(
     ${increment},'consent_revision',$2::int,'audio',$3::boolean,
     'mode',case when $3 then payload->>'mode' else 'write' end,'lease',null,'lease_until',null,
     'expires_at',case when $2::integer is null or $6::boolean then (payload->>'expires_at')::timestamptz
       else coalesce((payload->>'expires_at')::timestamptz,clock_timestamp()+interval '5 minutes') end,
     'audit',(payload->'audit') || jsonb_build_array(jsonb_build_object(
-      'time',now(),'semantic',$4::boolean,'audio',$3::boolean,'audioScope',$5::text)))
-    where ${whereState}`,[session,revision,audio,semantic,scope,prepare]);
+      'time',now(),'semantic',$4::boolean,'audio',$3::boolean,'audioScope',$5::text,'providerScope',$7::text)))
+    where ${whereState}`,[session,revision,audio,semantic,scope,prepare,providerScope??null]);
 }
 
 export function beginClock(session:string) {

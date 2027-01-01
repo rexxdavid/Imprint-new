@@ -120,3 +120,25 @@ export function currentCulture(m:AvaMemory):string|undefined{
   if(turn?.mode==="voice")return m.spellings?.find(s=>s.kind==="language"&&s.turn===item.turn&&s.heard===item.value)?.value??"";
   return item.value;
 }
+
+// Match only whole tokens. Their offsets always refer to the original string.
+// Currency symbols, signs, and separators within a number are significant.
+function tokens(text:string){
+  return Array.from(text.matchAll(/\p{N}+(?:[.,]\p{N}+)*|[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*|\p{Sc}|[%+]|[-–—−](?=\s*[\p{Sc}\p{N}])/gu),match=>({
+    key:match[0].normalize("NFD").replace(/\p{M}/gu,"").replace(/’/g,"'").replace(/[–—−]/g,"-").toLowerCase(),
+    start:match.index!,end:match.index!+match[0].length,
+  }));
+}
+export function originalSpan(answer:string,proposed:string){
+  if(!proposed.trim() || proposed.length>MAX_SPAN)return;
+  const hay=tokens(answer),needle=tokens(proposed);
+  if(!needle.length)return;
+  const matches=hay.filter((_,i)=>needle.every((part,j)=>part.key===hay[i+j]?.key));
+  if(matches.length!==1)return;
+  const first=matches[0],last=hay[hay.indexOf(first)+needle.length-1];
+  // Keep surrounding punctuation if it too is verbatim.
+  const start=first.start-needle[0].start;
+  const quote=start>=0&&answer.startsWith(proposed,start) ? proposed : answer.slice(first.start,last.end);
+  if(quote.length<=MAX_SPAN)return quote;
+}
+const MAX_SPAN=180;

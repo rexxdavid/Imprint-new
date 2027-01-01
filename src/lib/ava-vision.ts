@@ -1,4 +1,6 @@
-import { avaProviderKey, approvedClientRuntime } from "./ava-runtime";
+import {resolveAIProvider,providerChatBody,type AISelection} from "./ai-provider";
+import {usageFetch,estimateUsage,priceRules,providerUsage} from "./ai-usage";
+import { avaRouteEnabled, approvedClientRuntime } from "./ava-runtime";
 import { isMaterialKind, MAX_MATERIAL_BYTES, safeMaterialText, validMaterialBytes } from "./ava-materials";
 import type { AvaUsage } from "./ava-supervisor";
 
@@ -45,7 +47,7 @@ function shortPdf(bytes: Buffer) {
     !/\/(?:Prev|XRefStm|XRef|Filespec|EmbeddedFiles|GoToE|ImportData)\b/i.test(text);
 }
 
-function requestBody({ mime, base64, kind }: Input) {
+function requestBody({ mime, base64, kind }: Input,selected:AISelection) {
   if (!isMaterialKind(kind) || typeof base64 !== "string" || !base64 ||
       base64.length > 4 * Math.ceil(MAX_MATERIAL_BYTES / 3)) throw new AvaVisionError("invalid_material");
   const bytes = Buffer.from(base64, "base64");
@@ -56,8 +58,8 @@ function requestBody({ mime, base64, kind }: Input) {
   const part = pdf
     ? { type: "file", file: { filename: "reference.pdf", file_data: url } }
     : { type: "image_url", image_url: { url, detail: "high" } };
-  return JSON.stringify({
-    model: MODEL, max_tokens: MAX_OUTPUT, response_format: { type: "json_object" },
+  return JSON.stringify(providerChatBody(selected,{
+    model: selected.model, max_tokens: MAX_OUTPUT, response_format: { type: "json_object" },
     messages: [
       { role: "system", content: instructions },
       { role: "user", content: [{ type: "text", text: (approvedClientRuntime() ? "Reference category: " : "Fictional reference category: ") + kind }, part] },
@@ -68,7 +70,7 @@ function requestBody({ mime, base64, kind }: Input) {
     provider: { only: ["OpenAI"], allow_fallbacks: false, data_collection: "deny", zdr: false,
       max_price: { prompt: 2, completion: 10, request: 0 } },
     prompt_cache_options: { mode: "explicit" }, usage: { include: true },
-  });
+  }));
 }
 
 const unsafe = /[\r\n<>@]|(?:api key|password|credential|phone number|email address|home address|bank account|medical history|religion)|\d{7,}/i;
@@ -122,33 +124,34 @@ const count = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) &
 // review consent and the spend reservation. An upload alone never calls this.
 export async function reviewAsset(input: Input): Promise<Review> {
   const env = process.env;
-  const key = avaProviderKey("files");
-  if (typeof window !== "undefined" || !key ||
-      env.IMPRINT_OPENROUTER_MODELS?.trim() !== MODEL || env.IMPRINT_OPENROUTER_RETENTION !== "approved_safety_retention" ||
+  if (typeof window !== "undefined" || !avaRouteEnabled("files") ||
       env.IMPRINT_SEMANTIC_PROVIDER_CLEARED !== "1" || env.IMPRINT_REALTIME_SEMANTIC !== "1" ||
       env.IMPRINT_ENABLE_CLIENT_AI !== "1") throw new AvaVisionError("provider_disabled");
   if (input.signal.aborted) throw new AvaVisionError("cancelled");
-  const body = requestBody(input);
+  const selected=await resolveAIProvider("vision");const key=selected.key;
+  if(selected.provider==="openrouter"&&env.IMPRINT_OPENROUTER_RETENTION!=="approved_safety_retention")throw new AvaVisionError("provider_disabled");
+  const body = requestBody(input,selected);
   const timeout = AbortSignal.timeout(30_000);
   const signal = AbortSignal.any([input.signal, timeout]);
   const start = Date.now();
   let usage: AvaUsage | null = null;
   try {
-    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    const response = await usageFetch({engine:"ava",step:"reference_review",provider:selected.provider,model:selected.model})(selected.baseUrl+"/chat/completions", {
       method: "POST", redirect: "error", cache: "no-store", signal, body,
-      headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+      headers:selected.headers,
     });
     if (!response.ok) throw new AvaVisionError("provider_http_" + response.status);
     const result = await readResult(response);
-    const cost = result?.usage?.cost;
+    const measured=providerUsage(result);
+    const cost=selected.provider==="openrouter"?result?.usage?.cost:estimateUsage({provider:selected.provider,model:selected.model,units:measured.units,usageKnown:measured.known,imageSize:""},await priceRules()).usd;
     usage = {
-      provider: "openrouter", model: result?.model === MODEL ? MODEL : "",
+      provider:selected.provider,model:selected.model,
       latencyMs: Math.max(0, Date.now() - start),
       inputTokens: count(result?.usage?.prompt_tokens), outputTokens: count(result?.usage?.completion_tokens),
       costUSD: typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null,
     };
     signal.throwIfAborted();
-    if (!usage.model || result.provider !== "OpenAI") throw new AvaVisionError("provider_mismatch");
+    if (result.model!==selected.model && !(typeof result.model==="string"&&result.model.startsWith(selected.model+"-")&&/^\d{4}-\d{2}-\d{2}$/.test(result.model.slice(selected.model.length+1))) || (selected.provider==="openrouter"&&result.provider!=="OpenAI")) throw new AvaVisionError("provider_mismatch");
     if (usage.costUSD === null || !usage.inputTokens || !usage.outputTokens) throw new AvaVisionError("unverified_usage");
     if (usage.costUSD > MAX_VISION_COST_USD || usage.inputTokens > MAX_INPUT || usage.outputTokens > MAX_OUTPUT) {
       throw new AvaVisionError("spend_limit");

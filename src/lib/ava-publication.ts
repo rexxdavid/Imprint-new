@@ -2,8 +2,21 @@
 // before extracting anything that might become public-facing copy.
 export function restrictedUse(answer:string):boolean {
   const instruction=/\b(?:do not|don['’]?t|never|please (?:do )?not|not to|must not|cannot|can['’]?t)\s+(?:ever\s+)?(?:publish|share|repeat|disclose|mention|quote|tell anyone|make (?:it|this|that) public|(?:include|display|use|print) (?:my|our|this|that|it|what I|the story|these details|anything I))\b/i;
-  const confidence=/\b(?:keep (?:it|that|this|my .{1,35}?) (?:private|confidential|between us)|off the record|not for (?:publication|sharing|public use)|for your eyes only|strictly confidential|just between us|this is (?:private|confidential))\b/i;
+  const confidence=/\b(?:keep (?:it|that|this|(?:my|our|the) [^.!?;\n]{1,64}?) (?:private|confidential|between us)|off the record|not for (?:publication|sharing|public use)|for your eyes only|strictly confidential|just between us|this is (?:private|confidential))\b/i;
   return instruction.test(answer)||confidence.test(answer);
+}
+
+// A founder can withdraw a detail while answering an unrelated question.
+// Route explicit subjects locally, using the current field only for an
+// unspecified boundary such as “Keep this private”.
+export function restrictedFields(answer:string,focus:string) {
+  const fields:string[]=[];
+  const instruction=answer.split(/[.!?;\n]/).filter(restrictedUse).join(" ");
+  if(/\b(?:audience|buyers?|customers?|clients?|purchasers?)\b/i.test(instruction))fields.push("audience");
+  if(/\b(?:price|prices|pricing)\b/i.test(instruction))fields.push("price");
+  if(/\b(?:location|city|launch market|first market)\b/i.test(instruction))fields.push("launch");
+  if(/\b(?:distribution|stockists?|sales channels?|outlets?)\b/i.test(instruction))fields.push("channels");
+  return fields.length ? fields : [focus];
 }
 
 // A direction may paraphrase any approved answer, so a narrower approval

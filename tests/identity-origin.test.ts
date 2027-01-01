@@ -1,3 +1,4 @@
+import {runtimeAvaConsentScopes} from "../src/lib/ava-provider-consent";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ensureState, setGrant } from "../src/lib/ava-store";
@@ -57,7 +58,7 @@ test("legacy strategy reads and submissions still require a signed-in, consented
   await ensureState(id,fixture().memory);
   assert.notEqual((await call(req({referer,authorization}))).status,200);
   await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[id]);
-  await setGrant(id,1,false,true,null,true);
+  await setGrant(id,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
   const response = await call(req({referer,authorization}));
   assert.equal(response.status,200);
   const view = await response.json();

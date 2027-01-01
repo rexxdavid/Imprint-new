@@ -97,7 +97,7 @@ test("the last 90 seconds protect both buying decisions, never presuming two ans
   assert.equal(paceInterview(slow,15000).done,true);
 });
 
-test("pricing never preempts clarification, repeats a skipped pair or reopens a saved review",()=>{
+test("pricing never preempts clarification and only unresolved questions reopen",()=>{
   const m=established();
   m.voiceChecks=[{turn:5,kinds:["vision"],status:"pending",question:"Did I hear that right?"}];
   assert.equal(paceInterview(m,110000).focus,"origin");
@@ -112,5 +112,7 @@ test("pricing never preempts clarification, repeats a skipped pair or reopens a 
   assert.deepEqual(available.slice(0,2).map(q=>q.field),["price","channels"]);
   const saved=validateTopUp(old,[{field:"channels",answer:"WhatsApp, Retail"}]);
   assert.equal(saved?.length,1);
-  assert.deepEqual(topUpQuestions({...old,topUp:saved}),[]);
+  const pending=topUpQuestions({...old,topUp:saved}).map(q=>q.field);
+  assert.ok(pending.includes("price"));
+  assert.ok(!pending.includes("channels"));
 });

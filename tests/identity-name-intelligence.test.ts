@@ -56,7 +56,9 @@ test("Name Intelligence Profile covers 12 dimensions with provenance tags", () =
   });
   assert.equal(profile.name.provenance, "supplied");
   assert.equal(profile.d05_letterform_opportunities.provenance, "verified");
-  assert.equal(profile.d04_pronunciation_rhythm_sound.provenance, "verified");
+  assert.equal(profile.d04_pronunciation_rhythm_sound.provenance, "interpreted");
+  assert.equal(profile.d04_pronunciation_rhythm_sound.confidence, "low");
+  assert.ok(profile.gaps.some(gap=>gap.field==="d04_pronunciation_rhythm_sound"));
   assert.equal(profile.d01_literal_and_implied_meaning.provenance, "interpreted");
   assert.equal(profile.d10_literal_traps_to_avoid.value[0].trap, "sunrise");
   assert.equal(profile.conceptual_territories[0].territory, "belonging");

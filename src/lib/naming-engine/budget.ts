@@ -1,7 +1,7 @@
 import { estimateOpenAICost, namingModelAttempt, openaiEndpoint } from "./model";
 import { firecrawlAttempt, firecrawlEndpoint, readJson } from "./research";
 import { type RunContext } from "./run";
-import { runNameTarget } from "./editor";
+import {namingPlan,namingEstimate} from "./plan";
 
 type Charge="model"|"search";
 export type BudgetUsage=Readonly<{
@@ -13,12 +13,11 @@ const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&
 
 // Hold the quoted maximum until an actual USD receipt settles a request.
 // Fixed-point units round charges upward. A missing or estimated receipt keeps
-// its entire hold, including any attempt that needed a model fallback.
-export const namingBudgetCents=216;
-const searchCents=3,modelCents=10,microsPerCent=10_000;
+// its entire hold. A model error never authorizes another provider.
+export const {budgetCents:namingBudgetCents,searchCents,modelCents}=namingPlan;
+const microsPerCent=10_000;
 export function canFundUnpricedSearches() {
-  // Four uncached checks are required per displayed name, even with no rejects.
-  return runNameTarget*4*searchCents<=namingBudgetCents;
+  return namingEstimate().fits;
 }
 export function createBudget(send:typeof fetch=fetch){
   const available={model:0,search:0};
@@ -39,7 +38,7 @@ export function createBudget(send:typeof fetch=fetch){
     return true;
   };
   const approveSearch=async(maximumUSD:number)=>{
-    if(overrun||pending===0||maximumUSD!==.03)return false;
+    if(overrun||pending===0||maximumUSD!==searchCents/100)return false;
     pending--;available.search++;
     return true;
   };
@@ -58,7 +57,9 @@ export function createBudget(send:typeof fetch=fetch){
         const prompt=payload.usage.prompt_tokens,completion=payload.usage.completion_tokens;
         if(kind!=="model"||url!==openaiEndpoint||typeof prompt!=="number"||typeof completion!=="number"||
           !Number.isSafeInteger(prompt)||!Number.isSafeInteger(completion)||prompt<=0||completion<=0)return;
-        amount=estimateOpenAICost(prompt,completion);
+        const estimate=await estimateOpenAICost(prompt,completion,typeof payload.model==="string"?payload.model:"");
+        if(estimate===null)return;
+        amount=estimate;
       }
       if(kind==="search"&&amount===0)return;
       // The provider's search total already includes model and tool costs.
@@ -96,7 +97,8 @@ export function createBudget(send:typeof fetch=fetch){
           if(scope)scope.started=true;
         }
       }else if(modelRetry){
-        // The original provider may still bill a failed or timed-out call.
+        // Defensive only: a repeated attempt needs its own reservation. The
+        // Naming model transport does not retry or switch providers.
         if(!hold(modelCents))throw Error("spend_limit");
         totals.unverified++;
       }else{
@@ -134,5 +136,12 @@ export function createBudget(send:typeof fetch=fetch){
     get searchUSD(){return totals.searchUSD},
     get unverified(){return totals.unverified},
   });
-  return {reserve,approveSearch,searchSend:wrap("search"),modelSend:wrap("model"),usage};
+  // Keep enough for the independent critic and both writers. Recalculate
+  // after market research and each receipt instead of screening the entire pool.
+  function screenCapacity(extraModels=0){
+    const jobs=extraModels+1+Math.ceil(namingPlan.target/namingPlan.collectionSize);
+    const available=namingBudgetCents-usage.reservedCents-jobs*modelCents;
+    return Math.max(0,Math.floor(available/namingEstimate(1).requiredCents));
+  }
+  return {reserve,approveSearch,searchSend:wrap("search"),modelSend:wrap("model"),usage,screenCapacity};
 }

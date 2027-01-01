@@ -167,11 +167,26 @@ function subjectLayers(brief:IllustrationBrief, paint:PaintToken[]): PlanLayer[]
       ]}
     ];
   }
-  if (object==="cup") return [wash, {role:"subject", transform:"rotate(-8 142 132)", shapes:[
-    ellipse(142,132,100,100,accent), curve([188,128,230,132,228,176,188,168],cream,14),
-    ellipse(142,132,73,73,"ink"), ellipse(142,128,73,73,cream), ellipse(142,128,62,62,"cocoa"),
-    curve([100,128,110,54,210,140,144,132],"warm",4),
-  ]}];
+  if (object==="cup") {
+    const tilt="rotate(-8 142 132)";
+    return [wash,
+      {role:"subject",transform:tilt,shapes:[
+        ellipse(142,132,100,100,accent), curve([188,128,230,132,228,176,188,168],cream,14),
+        ellipse(142,132,73,73,"ink"), ellipse(142,128,73,73,cream), ellipse(142,128,62,62,"cocoa"),
+        curve([100,128,109,64,187,76,189,118],"warm",4)
+      ]},
+      {role:"detail",transform:tilt,shapes:[
+        // The four leaves of the milk rosetta open as the cup settles.
+        poly([140,131,128,126,120,117,118,106,129,109,137,118],cream),
+        poly([144,131,156,126,164,117,166,106,155,109,147,118],cream),
+        poly([141,154,126,150,115,142,109,129,123,131,135,140],cream),
+        poly([143,154,158,150,169,142,175,129,161,131,149,140],cream)
+      ]},
+      {role:"accent",shapes:[
+        poly([214,39,218,55,233,59,218,63,214,78,210,63,195,59,210,55],"warm")
+      ]}
+    ];
+  }
   if (object==="loaf") return [wash, {role:"subject", transform:"rotate(-16 142 132)", shapes:[
     ellipse(142,148,92,42,"clay"), ellipse(142,128,92,40,gold),
     poly([90,118,108,86,126,118], cream), poly([132,112,150,78,168,112], cream),
@@ -179,9 +194,26 @@ function subjectLayers(brief:IllustrationBrief, paint:PaintToken[]): PlanLayer[]
   if (object==="cake") return [wash, {role:"subject", shapes:[
     rect(72,112,140,90,"clay",12),rect(78,118,128,78,cream,10), rect(78,108,128,22,"berry",8), ellipse(142,108,64,16,gold),
   ]}];
-  if (object==="bottle") return [wash, {role:"subject", transform:"rotate(10 142 132)", shapes:[
-    rect(118,48,48,28, "ink", 10), rect(108,76,68,128, accent, 16), rect(118,118,48,46, cream),
-  ]}];
+  if (object==="bottle") {
+    const tilt="rotate(10 142 132)";
+    return [wash,
+      {role:"subject",transform:tilt,shapes:[
+        rect(130,17,24,45,"ink",12),rect(116,46,52,27,gold,5),
+        rect(123,71,38,16,accent,5),rect(98,80,88,132,accent,21),
+        rect(98,115,88,65,cream),curve([108,105,110,91,123,90],cream,3)
+      ]},
+      {role:"detail",transform:tilt,shapes:[
+        // Four petals open on the paper label as the bottle settles.
+        poly([142,145,135,134,142,124,149,134],accent),
+        poly([144,147,155,140,165,147,155,154],accent),
+        poly([142,149,149,160,142,170,135,160],accent),
+        poly([140,147,129,154,119,147,129,140],accent)
+      ]},
+      {role:"accent",shapes:[
+        poly([206,76,210,92,225,96,210,100,206,115,202,100,187,96,202,92],gold),
+        curve([54,193,62,208,77,209,88,206],accent,3)
+      ]}];
+  }
   if (object==="garment") return [wash, {role:"subject", transform:"rotate(-10 142 132)", shapes:[
     poly([112,48,58,78,78,128,108,112,104,206,180,206,176,112,206,128,226,78,172,48], accent),
     poly([112,48,142,86,172,48], "ink"),

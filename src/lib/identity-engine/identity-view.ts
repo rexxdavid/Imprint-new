@@ -69,6 +69,7 @@ export interface CustomerWorkspaceView {
     svg: string | null;
     svg_renderable: boolean;
     icon_svg?: string;
+    markUse?:string;
     small_size_use?: import("./render-proofs").SmallSizeUse;
     paper?: string;
     reconstruction_track: string | null;
@@ -317,6 +318,7 @@ export function buildCustomerWorkspaceView(
       story: state.registration ? null : concept?.story ?? null,
       paper: state.registration?.paper,
       small_size_use: state.registration?.smallSizeProofs,
+      ...(state.approved_icon&&state.registration?.markUse?{markUse:state.registration.markUse}:{}),
       icon_svg: state.approved_icon?.svg && validateSvg(state.approved_icon.svg,"production").status==="pass"
         ? state.approved_icon.svg : undefined,
       status,

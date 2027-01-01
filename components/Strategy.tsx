@@ -1,5 +1,7 @@
 "use client";
 
+import {journeyTabs} from "./journey-tabs";
+
 import {useCallback,useEffect,useRef,useState,type ReactNode} from "react";
 import {publicQuery} from "../src/lib/strategy-topic";
 import {safeNote,type Answers} from "../src/lib/strategy-questions";
@@ -115,6 +117,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
       if(r.status===400){
         const {error:reason}=await r.json();
         if(c.signal.aborted)return;
+        if(reason==="launch_market_changed"){setNotice("Use the launch market you confirmed, or correct it in Closing Review before searching.");return;}
         if(reason==="private_topic"){setNotice("This search may contain a name or private detail. Use only a general service and location.");return;}
         if(reason==="invalid_notes"){setNotice("Check that each answer adds a different detail. Leave out names, links and private information.");return;}
       }
@@ -262,16 +265,16 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
       <div className={s.trail}><span><Tick/> Your brand</span><i/><span><Tick/> Meet Ava</span><i/><strong aria-current="step">Directions</strong></div>
       <button type="button" onClick={leave}><Arrow back/>Back</button>
     </div>
-    {stage==="review"&&!intro&&<div className={s.tabs} role="tablist" aria-label="Three directions">
-      {view.directions.map((d,i)=><button key={i} role="tab" id={"direction-"+i} type="button" aria-label={"0"+(i+1)+" "+d.title} aria-controls="direction-story"
+    {stage==="review"&&!intro&&<div className={s.tabs} data-journey-tabs="choices" role="tablist" aria-label="Three directions">
+      {journeyTabs(view.directions,{numbered:true}).map(({number,label,props},i)=><button key={i} role="tab" id={"direction-"+i} type="button" {...props} aria-controls="direction-story"
         ref={node=>{tabs.current[i]=node;}} disabled={blocked} aria-selected={i===index} tabIndex={index===i?0:-1}
         onClick={()=>tryTab(i)} onKeyDown={event=>{
           const n=({ArrowLeft:(i+2)%3,ArrowRight:(i+1)%3,Home:0,End:2} as Record<string,number>)[event.key];
           if(n!==undefined){event.preventDefault();tryTab(n);}
-        }}><small>0{i+1}</small><span>{d.title}</span></button>)}
+        }}><small>{number}</small><span>{label}</span></button>)}
     </div>}
     <div ref={pane} tabIndex={-1} className={s.pane}>
-      {work?<div className={s.work}><StudioResearch brandName={stage==="research"?"Market research":"Your directions"} title={stage==="research"?"Reviewing your answers":"Finding your direction"}
+      {work?<div className={s.work}><StudioResearch entrance="foundation" brandName={stage==="research"?"Market research":"Your directions"} title={stage==="research"?"Reviewing your answers":"Finding your direction"}
         status={stage==="research"?"What else can your customers choose today?":"Turning your answers into three ways to present your brand."}/></div>:
       intro?<div className={s.bridge}>
         <div className={s.fan}>{view.directions.map((_,i)=><div key={i} data-card={i}>{illustration(i)}</div>)}</div>

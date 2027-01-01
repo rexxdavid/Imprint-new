@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {namingProviders} from "../src/lib/naming-engine/providers";
 import { initialMemory, type AvaMemory } from "../src/lib/ava-supervisor";
 import { approved, fromReport } from "../src/lib/naming-engine/brief";
 import { blank, changeNaming, fresh, namingInputs, project, NAMING_LEASE_MS, type NamingState } from "../src/lib/naming-state";
@@ -16,7 +17,7 @@ function discovery():AvaMemory {
 }
 const inputs=namingInputs(discovery());
 const start:Extract<NamingAction,{action:"start"}>={
-  action:"start",mode:"open",approval:true,consent:true,language:"",
+  action:"start",grant:namingProviders().grant,mode:"open",approval:true,consent:true,language:"",
   include:["brand","offer","audience"].map(field=>inputs.fields.indexOf(field)),
   scope:{...blank(),subcategory:"Bakery",market:"Bristol",job:"Quick breakfast",price:"Budget",
     businessModel:"Walk up sales at a pier kiosk",channels:"Pier kiosk",character:"Friendly"},
@@ -68,7 +69,7 @@ test("Approval binds the selected evidence, public keywords, supplemental detail
   const brief=fromReport({memory:m},work.choices,12);
   approved(brief,work.receipt);
   assert.deepEqual(m,before);
-  assert.equal(work.grant,"naming-openrouter-exa-rdap-v1");
+  assert.equal(work.grant,namingProviders().grant);
   assert.equal(work.interview,12);
   assert.equal(work.epoch,3);
   assert.equal(work.lease.until,work.at+NAMING_LEASE_MS);

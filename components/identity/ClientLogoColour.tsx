@@ -153,7 +153,7 @@ export default function ClientLogoColour({record,choice,saving,failure,onSelect,
             unavailable?<p role="alert">Check the saved artwork before applying colour. Your original is unchanged.</p>:
             saving?"Saving your logo colours…":!rendered?"Preparing the preview…":
             proof?"This monochrome preview is for download. Your palette stays the same.":
-            applied?<span data-testid="logo-colour-selected">Logo colours saved in this browser.</span>:
+            applied?<span data-testid="logo-colour-selected">Logo colours saved to your project.</span>:
             saved&&record.review?"Changing the logo colours will reopen your identity review.":
             mark?"The logo and "+markName.toLowerCase()+" will use the same ink. Both originals stay saved.":
             "Your original drawing stays saved."}

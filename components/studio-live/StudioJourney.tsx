@@ -1,10 +1,15 @@
 "use client";
 
+import {journeyTabs} from "../journey-tabs";
+import {StudioProgressStatus} from "../StudioProgressStatus";
+
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {createPortal} from "react-dom";
 import {StudioCountdown,StudioOpening,StudioResearch,StudioUnveil,type StudioStage} from "../motion/StudioMotion";
-import {processing,type Screen,type Choice,type MobileSpread,type Picture} from "../../src/lib/studio-live/contract";
-import {matchesEntry,type Entry,type ApprovedScreen} from "../../src/lib/studio-live/entry";
+import {processing,publicationReading,pageTranscript,isComposedEdition,type Screen,type Choice,type MobileSpread,type Picture} from "../../src/lib/studio-live/contract";
+import {families} from "../../src/lib/studio-live/sequence-legacy";
+import "../identity/specimen-fonts";
+import {matchesEntry,operationRecovery,type Entry,type ApprovedScreen} from "../../src/lib/studio-live/entry";
 import {privateStudioText} from "../../src/lib/studio-live/publication";
 import {storyIssue,storyLimit,storyText} from "../../src/lib/studio-live/story";
 import {projectOpening} from "../motion/project-motion";
@@ -13,13 +18,21 @@ import "./studio-live.css";
 const num=(i:number)=>String(i+1).padStart(2,"0");
 function Arrow(){return <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17M13 5l7 7-7 7"/></svg>;}
 const endpoint="/api/studio";
+class StudioRequestError extends Error {}
 function headers(token?:string){return new Headers(token?{Authorization:"Bearer "+token}:{});}
 async function status(token?:string,signal?:AbortSignal,current?:Screen,event?:Choice,campaign=current?.campaign){
   const h=headers(token);
   if(event)h.set("Content-Type","application/json");
   const response=await fetch(endpoint+(campaign?"?campaign="+encodeURIComponent(campaign):""),{signal,method:event?"POST":"GET",headers:h,cache:"no-store",redirect:"error",
     credentials:"same-origin",body:event?JSON.stringify({revision:current?.revision,version:current?.version,event}):undefined});
-  if(!response.ok)throw Error("unavailable");
+  if(!response.ok){
+    const problem=await response.json().catch(()=>null);
+    if(response.status===402&&problem?.error==="payment_required")throw new StudioRequestError("Studio opens after your payment is confirmed. Your approved identity is saved.");
+    if(/^ai_provider_|^ai_settings_/.test(problem?.error??"")&&typeof problem?.message==="string")throw new StudioRequestError(problem.message);
+    if(response.status===409&&!event&& !campaign&&problem?.error==="studio_setup_pending")
+      throw Error("setup_pending");
+    throw Error("unavailable");
+  }
   const screen=await response.json() as ApprovedScreen;
   if(screen.campaign!==campaign)throw Error("wrong_edition");
   if(screen.stage==="revealed"&&(!screen.delivery?.pages.length||!screen.selected||
@@ -32,28 +45,43 @@ async function asset(key:string,token?:string,signal?:AbortSignal,campaign?:stri
   if(!response.ok)throw Error("missing_asset");
   return URL.createObjectURL(await response.blob());
 }
-type LinkProps=Entry & {token?:string;className?:string;pending?:string;unavailable?:(refresh:()=>void)=>ReactNode};
-export function StudioEntry({token,name,proof,surface,identityRevision,className,pending,unavailable}:LinkProps){
+type LinkProps=Entry & {autoOpen?:boolean;token?:string;className?:string;pending?:string;unavailable?:(refresh:()=>void)=>ReactNode};
+export function StudioEntry({token,name,proof,surface,identityRevision,className,pending,unavailable,autoOpen}:LinkProps){
   const [attempt,setAttempt]=useState(0),[loaded,setLoaded]=useState(false);
   const expected={name,proof,surface,identityRevision};
   const [available,setAvailable]=useState<ApprovedScreen>();
   const [edition,setEdition]=useState("");
   const [open,setOpen]=useState(false),[checking,setChecking]=useState(false),[issue,setIssue]=useState(false);
+  const [availabilityIssue,setAvailabilityIssue]=useState("");
   const request=useRef<AbortController|null>(null);
   useEffect(()=>{
     const ctl=new AbortController();
-    setEdition("");setAvailable(undefined);setLoaded(false);setOpen(false);setChecking(false);setIssue(false);
-    void status(token,ctl.signal).then(s=>{
-      if(!ctl.signal.aborted&&matchesEntry(s,expected))setAvailable(s);
-    }).catch(()=>{/* Keep the review available. */}).finally(()=>{if(!ctl.signal.aborted)setLoaded(true);});
+    setEdition("");setAvailable(undefined);setLoaded(false);setOpen(false);setChecking(false);setIssue(false);setAvailabilityIssue("");
+    void status(token,ctl.signal).catch(async error=>{
+      if(ctl.signal.aborted||error.message!=="setup_pending"||identityRevision===undefined)throw error;
+      const h=headers(token);
+      h.set("Content-Type","application/json");
+      const result=await fetch(endpoint,{method:"POST",headers:h,signal:ctl.signal,cache:"no-store",
+        credentials:"same-origin",redirect:"error",body:JSON.stringify({action:"setup",identityRevision})});
+      if(!result.ok)throw Error("setup_pending");
+      return await result.json() as ApprovedScreen;
+    }).then(s=>{
+      if(!ctl.signal.aborted&&matchesEntry(s,expected)){
+        setAvailable(s);
+        if(autoOpen&&s.stage==="ready")setOpen(true);
+      }
+    }).catch(error=>{if(!ctl.signal.aborted&&error instanceof StudioRequestError)setAvailabilityIssue(error.message);})
+      .finally(()=>{if(!ctl.signal.aborted)setLoaded(true);});
     return ()=>{ctl.abort();request.current?.abort();request.current=null;};
-  },[token,name,proof,surface,identityRevision,attempt]);
+  },[token,name,proof,surface,identityRevision,attempt,autoOpen]);
   if(!available||!matchesEntry(available,expected)){
-    const refresh=()=>setAttempt(a=>a+1);
-    if(loaded&&unavailable)return <>{unavailable(refresh)}</>;
-    return pending?<div role="status" className="studio-availability">
-    <p>{loaded?pending:"Checking your saved identity…"}</p>
-    {loaded&&<button type="button" onClick={refresh}>Check again</button>}</div>:null;
+    // Retire the old submission in the click render. An immediate miss can
+    // otherwise batch both effect updates and leave its queued receipt mounted.
+    const refresh=()=>{setLoaded(false);setAttempt(a=>a+1);};
+    if(loaded&&unavailable)return <>{availabilityIssue&&<p role="status">{availabilityIssue}</p>}{unavailable(refresh)}<StudioProgressStatus token={token} revision={identityRevision}/></>;
+    return <>{(pending||availabilityIssue)&&<div role="status" className="studio-availability">
+    <p>{availabilityIssue||(loaded?pending:"Checking your saved identity…")}</p>
+    {loaded&&<button type="button" onClick={refresh}>Check again</button>}</div>}<StudioProgressStatus token={token} revision={identityRevision}/></>;
   }
   async function resume(){
     if(!available||request.current)return;
@@ -76,6 +104,7 @@ export function StudioEntry({token,name,proof,surface,identityRevision,className
     <button type="button" className={className} data-testid="open-studio" disabled={checking}
     onClick={()=>void resume()}>{checking?"Checking your work…":edition?"Open campaign":available.campaign?"Open original edition":available.stage==="ready"?"Continue to Core elements":"Open your brand"}</button>
     {issue&&<p role="alert">We couldn’t verify this identity. Refresh your saved work and try again.</p>}
+    <StudioProgressStatus token={token} revision={available.revision}/>
     {open&&createPortal(<StudioJourney initial={available} token={token} close={s=>{setAvailable(s);setOpen(false);}}/>,document.body)}</>;
 }
 
@@ -84,8 +113,17 @@ type Motion=StudioStage|null;
 function resting(s:Screen):Panel{
   return s.stage==="revealed"?"case":s.stage==="review"?"set":"board";
 }
-function Tabs({labels,index,choose}:{labels:string[];index:number;choose:(n:number)=>void}){
-  return <>{labels.map((label,i)=><button key={i} aria-pressed={index===i} onClick={()=>choose(i)}>{label}</button>)}</>;
+function Tabs({labels,index,choose,numbered}:{labels:string[];numbered?:boolean;index:number;choose:(n:number)=>void}){
+  return <>{journeyTabs(labels,{numbered}).map(({number,label,props},i)=><button key={i} type="button" {...props}
+    aria-pressed={index===i} onClick={()=>choose(i)}
+    onKeyDown={e=>{
+      const k=e.key;
+      if(e.ctrlKey||e.altKey||e.metaKey||!["ArrowLeft","ArrowRight","Home","End"].includes(k))return;
+      e.preventDefault();e.stopPropagation();
+      const n=labels.length,next=k==="Home"?0:k==="End"?n-1:(i+(k==="ArrowRight"?1:n-1))%n;
+      const buttons=e.currentTarget.parentElement!.querySelectorAll("button");
+      choose(next);buttons[next]?.focus({preventScroll:true});
+    }}><span>{number&&number+" "}{label}</span></button>)}</>;
 }
 
 function brightness(hex:string){
@@ -106,28 +144,88 @@ function LayoutSketch({s,item,logo,photo,index}:{s:Screen;item:Picture;logo?:str
     <span className="sketchSheet" data-layout={index} style={{background,color:ink}}>
       {logo&&<img className="sketchLogo" alt={s.name} src={logo}/>}
       <img className="sketchPhoto" alt={item.title} src={photo}/>
-      <strong style={{fontFamily:family(s.fonts[0]?.family),fontSize:item.title.length>70?"2.55cqw":item.title.length>38?"3.4cqw":undefined}}>{item.title}</strong>
+      <strong style={{fontFamily:family(s.fonts[0]?.family),fontWeight:s.fonts[0]?.weight,fontSize:item.title.length>70?"2.55cqw":item.title.length>38?"3.4cqw":undefined}}>{item.title}</strong>
     </span>
   </span>;
 }
 
 type RenderArt=(key:string,alt:string,style?:string)=>ReactNode;
-function ReadingView({spread,s,selected,art,logo}:{spread:MobileSpread;s:Screen;selected:Picture;art:RenderArt;logo?:string}){
-  const heading=(title:string)=><h1 style={{fontFamily:family(s.fonts[0]?.family)}}>{title}</h1>;
+function readingInk(ground:string,colours:Screen["colours"]){
+  const luminance=(hex:string)=>[1,3,5].reduce((sum,index,i)=>{
+    const c=parseInt(hex.slice(index,index+2),16)/255;
+    return sum+[.2126,.7152,.0722][i]*(c<=.04045?c/12.92:((c+.055)/1.055)**2.4);
+  },0);
+  const bg=luminance(ground)+.05;
+  let ink=bg>.229?"#000":"#fff",best=4.5;
+  for(const {hex} of colours){
+    const fg=luminance(hex)+.05;
+    const contrast=Math.max(fg/bg,bg/fg);
+    if(contrast>=best){best=contrast;ink=hex;}
+  }
+  return ink;
+}
+
+function Transcript({spread,s,ground}:{spread:MobileSpread;s:Screen;ground:string}){
+  const words=pageTranscript(spread);
+  if(!words)return null;
+  const display=s.fonts.find(f=>/^(display|heading|headline|title)$/i.test(f.role))??s.fonts[0];
+  const body=s.fonts.find(f=>/^body$/i.test(f.role))??s.fonts.at(-1);
+  return <article className="mobileView" data-kind={spread.kind} data-publication data-edition={spread.edition}
+    style={{backgroundColor:ground,color:readingInk(ground,s.colours),fontFamily:family(body?.family),fontWeight:body?.weight}}>
+    <div dir="auto">
+      {words.title&&<h1 style={{fontFamily:family(display?.family),fontWeight:display?.weight}}>{words.title}</h1>}
+      {words.body&&<p>{words.body}</p>}
+      {words.caption&&<small style={{fontWeight:body?.weight}}>{words.caption}</small>}
+    </div>
+  </article>;
+}
+
+function PublicationReading({spread,s,art,logo}:{spread:MobileSpread;s:Screen;art:RenderArt;logo?:string}){
+  if(spread.kind==="board")return null;
+  const display=s.fonts.find(f=>/^(display|heading|headline|title)$/i.test(f.role))??s.fonts[0];
+  const title="title" in spread?spread.title:undefined;
+  const copy=spread.kind==="story"&&title&&spread.copy.startsWith(title)?
+    spread.copy.slice(title.length).trim():"copy" in spread?spread.copy:undefined;
+  const photo=spread.image&&art(spread.image,title||copy||s.name);
+  const mark=logo&&<img className="readLogo" src={logo} alt={s.name}/>;
+  const heading=(text:string)=><h1 style={{fontFamily:family(display?.family),fontWeight:display?.weight}}>{text}</h1>;
+  if(spread.kind==="logo")return <>{photo}<div className="markOnly">{mark}</div></>;
+  const cover=spread.kind==="cover";
+  return <>
+    {photo}
+    {(cover||title||copy)&&<div>
+      {cover&&mark}
+      {title&&(!cover||title!==s.name)&&heading(title)}
+      {copy&&<p>{copy}</p>}
+      {spread.kind==="core"&&spread.caption&&spread.caption!==copy&&<small>{spread.caption}</small>}
+    </div>}
+    {spread.kind==="colour"&&<section>{s.colours.slice(spread.start,spread.start+6).map(c=>
+      <div className="readSwatch" key={c.name} style={{background:c.hex,color:contrastingInk(c.hex)}}>
+        {heading(c.name)}<p>{c.hex.toUpperCase()}</p></div>)}</section>}
+    {spread.kind==="type"&&<div>{families(s.fonts).slice(spread.start,spread.start+4).map(f=>
+      <section key={f.family}>
+        <h1 style={{fontFamily:family(f.family),fontWeight:display?.family===f.family?(display.weight??700):(s.fonts.find(item=>item.family===f.family)?.weight??400)}}>{f.family}</h1>
+        <small>{f.roles.join(" · ")}</small>
+      </section>)}</div>}
+  </>;
+}
+function ReadingView({spread,s,selected,art,logo,storyArt}:{spread:MobileSpread;s:Screen;selected:Picture;art:RenderArt;logo?:string;storyArt:string}){
+  if(spread.publication)return <PublicationReading spread={spread} s={s} art={art} logo={logo}/>;
+  const heading=(title:string)=><h1 style={{fontFamily:family(s.fonts[0]?.family),fontWeight:s.fonts[0]?.weight}}>{title}</h1>;
   const mark=logo&&<img className="readLogo" src={logo} alt={s.name}/>;
   switch(spread.kind){
-    case "cover":case "application":case "media":
+    case "cover":case "application":case "media":case "feature":
       return <>{art(spread.image,spread.title)}<div>{spread.kind==="cover"&&mark}
         {heading(spread.title)}<p>{spread.copy}</p></div></>;
     case "story":
-      return <>{art(selected.image,selected.title)}<div>{heading("The story of "+s.name)}<p>{spread.copy}</p></div></>;
+      return <>{art(storyArt,selected.title)}<div>{heading(selected.opening||"The story of "+s.name)}<p>{spread.copy}</p></div></>;
     case "board":return art(selected.image,selected.title,"complete");
     case "logo":return <div className="markOnly">{mark}</div>;
     case "colour":return <section>{s.colours.slice(spread.start,spread.start+6).map(c=>
       <div className="readSwatch" key={c.role} style={{background:c.hex,color:contrastingInk(c.hex)}}>
         {heading(c.name)}<p>{c.hex}</p></div>)}</section>;
     case "type":return <div>{mark}{s.fonts.slice(spread.start,spread.start+4).map(f=>
-      <section key={f.role}><small>{f.role}</small><h1 style={{fontFamily:family(f.family)}}>{f.family}</h1></section>)}</div>;
+      <section key={f.role}><small>{f.role}</small><h1 style={{fontFamily:family(f.family),fontWeight:f.weight}}>{f.family}</h1></section>)}</div>;
     case "core":return <>{art(spread.image??selected.image,spread.caption??selected.title)}
       <div>{heading("Core elements")}<p>{spread.copy}</p>{spread.caption&&<small>{spread.caption}</small>}</div></>;
   }
@@ -136,7 +234,7 @@ function ReadingView({spread,s,selected,art,logo}:{spread:MobileSpread;s:Screen;
 export function StudioJourney({initial,token,close}:{initial:Screen;token?:string;close:(s:Screen,completed?:boolean)=>void}){
   const [s,setScreen]=useState(initial),[page,setPage]=useState<Panel>(resting(initial));
   const [motion,setMotion]=useState<Motion>(projectOpening(initial));
-  const [tab,setTab]=useState(Math.max(0,s.boards.findIndex(b=>b.id===s.selected)));
+  const [tab,setTab]=useState(Math.max(0,s.boards.findIndex(b=>b.id===(s.selected??s.heldBoard))));
   const [focus,setFocus]=useState(0),[slide,setSlide]=useState(0);
   const [layout,setLayout]=useState(false);
   // Only a new board receipt opens the preview. Resuming ready artwork
@@ -196,6 +294,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const pending=s.applications.filter(a=>drafts[a.image]?.trim()||s.notes?.[a.image]);
   const [compact,setCompact]=useState(()=>typeof window!=="undefined"&&!!window.matchMedia?.("(max-width:760px)").matches);
   const [fallback,setFallback]=useState<string>();
+  const [unavailable,setUnavailable]=useState<ReadonlySet<string>>(()=>new Set());
   useEffect(()=>{
     const viewport=window.matchMedia?.("(max-width:760px)");
     const resize=()=>setCompact(viewport?.matches??false);
@@ -204,8 +303,11 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     return ()=>viewport?.removeEventListener?.("change",resize);
   },[]);
   const reading=files?.spreads?.[slide];
-  const readingImage=compact&&reading&&"image" in reading?reading.image:undefined;
-  const spread=readingImage&&fallback===readingImage?undefined:reading;
+  const published=files?.spreads?.[0]?.publication===true;
+  const readingBook=published&&page==="case";
+  const spread=reading?.publication||isComposedEdition(reading)?publicationReading(reading,s,unavailable,files?.pages[slide]):
+    compact&&reading&&"image" in reading&&reading.image&&fallback===reading.image?undefined:reading;
+  const readingImage=compact&&spread&&!isComposedEdition(spread)&&"image" in spread?spread.image:undefined;
   const accept=useCallback((next:Screen)=>{
     if(next.name!==initial.name||(s.logo&&next.logo!==s.logo)||next.campaign!==initial.campaign||next.version!==initial.version||next.proof!==initial.proof||next.revision<s.revision)throw Error("changed");
     setScreen(next);
@@ -250,7 +352,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         // A status refresh never repeats a chargeable request.
         if(!event)setRefresh(n=>n+1);
       }
-    }catch{if(!ctl.signal.aborted){setMotion(null);setError("We couldn’t confirm the latest step. Check the saved version before trying again.");}}
+    }catch(error){if(!ctl.signal.aborted){setMotion(null);setError(error instanceof StudioRequestError?error.message:"We couldn’t confirm the latest step. Check the saved version before trying again.");}}
     finally{if(!ctl.signal.aborted){controller.current=null;setSending(null);}}
   },[accept,s,token,item]);
   useEffect(()=>{
@@ -285,11 +387,18 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     return ()=>{clearTimeout(timer);ctl.abort();};
   },[s.stage,s.revision,s.buildPhase,token,accept,busy,error,refresh,motion]);
   const cover=files?.spreads?.find(spread=>spread.kind==="cover");
-  const storyImage=page==="story"&&cover?.kind==="cover"?cover.image:undefined;
-  const coreImage=page==="board"?s.boards[0]?.openingImage:undefined;
+  const showingStory=page==="story"||page==="case"&&compact&&spread?.kind==="story"&&!published;
+  const storyImage=showingStory&&cover?.kind==="cover"&&!isComposedEdition(cover)&&(!published||publicationReading(cover,s,unavailable))?cover.image:undefined;
+  const coreImage=page==="board"?board?.openingImage:undefined;
   const detailImage=coreImage&&coreImage!==fallback?coreImage:board?.image;
-  const needed=[s.logo,storyImage,coreImage,...s.boards.map(b=>b.image),...s.applications.map(a=>a.image),
-    files?.pages[slide],files?.pages[slide+1],spread&&readingImage].filter((x):x is string=>!!x).join(",");
+  // The publication already contains the final photographs. Do not fetch
+  // the illustrated proofs just to read it or let a missing proof block it.
+  const bookAssets=readingBook||published&&page==="story";
+  const needed=(bookAssets?
+    [s.logo&&!unavailable.has(s.logo)?s.logo:undefined,storyImage,readingBook?files.pages[slide]:files.pages[0],
+      readingBook&&files.pages[slide+1],readingBook&&readingImage]:
+    [s.logo,storyImage,coreImage,...s.boards.map(b=>b.image),...s.applications.map(a=>a.image),
+      files?.pages[slide],files?.pages[slide+1],readingImage]).filter((x):x is string=>!!x).join(",");
   useEffect(()=>{
     const ctl=new AbortController();
     for(const key of new Set(needed.split(",").filter(Boolean))){
@@ -301,6 +410,11 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         urls.current.set(key,url);setImages(old=>({...old,[key]:url}));
       }).catch(()=>{
         if(ctl.signal.aborted)return;
+        if(bookAssets&&(key===storyImage||key===readingImage||key===s.logo)){
+          if(key===s.logo)setMotion(null);
+          setUnavailable(old=>new Set(old).add(key));
+          return;
+        }
         // An optional mobile illustration must never hide a verified PDF.
         if((key===storyImage||key===coreImage)&&!s.applications.some(a=>a.image===key)&&!s.boards.some(b=>b.image===key)&&key!==s.logo){
           if(key===coreImage)setFallback(key);
@@ -312,7 +426,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       });
     }
     return ()=>ctl.abort();
-  },[token,needed,refresh,readingImage,storyImage,coreImage,s.applications,s.boards,s.logo]);
+  },[token,needed,refresh,readingImage,storyImage,coreImage,s.applications,s.boards,s.logo,bookAssets]);
   async function download(key:string,name:string){
     if(fileRequest.current)return;
     const ctl=fileRequest.current=new AbortController();
@@ -366,6 +480,9 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     setDialog(null);
   }
   const select=()=>void act({type:"select",boardId:board.id},"brand-applications");
+  const balance=s.remainingCalls===undefined?null:
+    <p role="status">{s.topUp?`Your reviewer added ${s.topUp}. `:null}{s.remainingCalls} generation {s.remainingCalls===1?"call":"calls"} remaining.</p>;
+  const topUp=s.topUp?balance:null;
   let content:ReactNode,nav:ReactNode,foot:ReactNode;
   if(error){
     content=<section className="middle"><h1>Let’s pick this back up.</h1><p role="alert">{error}</p></section>;
@@ -375,17 +492,33 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       <StudioOpening stage={motion} brandName={s.name} colours={s.colours} logoUrl={logo}
         onComplete={()=>setMotion(null)}/>;
   }else if(!busy&&(s.stage==="paused"||s.stage==="failed"||s.stage==="ready"&&s.exhausted)){
-    if(s.pendingReceipt){
+    if(s.operationIssue){
+      const recovery=operationRecovery(s);
+      content=<section className="middle"><h1>This step is paused.</h1><p role="alert">{s.operationIssue.message}</p></section>;
+      foot=<>{prev("Identity",back)}{next(recovery.label,()=>void act(recovery.event))}</>;
+    }else if(s.repairHold){
+      const text=s.repairHold==="studio_device_detected"?"A device or screen frame appeared in the artwork.":
+        s.repairHold==="studio_avoid_word_detected"?"The artwork contains a word from your avoid list.":
+        "We couldn’t complete the text or visual check on the artwork.";
+      content=<section className="middle"><h1>This artwork needs a check.</h1><p role="status">{text} Your approved work is saved. This version is held for repair and cannot be published.</p></section>;
+      foot=<>{prev("Identity",back)}{next("Retry the held step",()=>void act({type:"retry"}))}</>;
+    }else if(s.deliveryReview){
+      content=<section className="middle"><h1>{s.deliveryReview==="blocked"?"Your files need a correction.":"Your files are ready for review."}</h1>
+        <p>Your approved work is saved. Your reviewer will check the complete kit before you can download it.</p></section>;
+      foot=<>{prev("Identity",back)}{next("Check review status",()=>void act())}</>;
+    }else if(s.pendingReceipt){
       content=<section className="middle"><h1>We’re checking the last request.</h1><p>The receipt is still pending. Your work is saved and we won’t repeat the request. Please contact your reviewer if this continues.</p></section>;
       foot=<>{prev("Identity",back)}{next("Check saved version",()=>void act())}</>;
     }else if(s.repairOnly){
       content=<section className="middle"><h1>Rebuild your files.</h1><p>We’ll use the approved artwork you already have. No new generation is needed.</p></section>;
       foot=<>{prev("Identity",back)}{next("Rebuild approved files",()=>void act({type:"retry"}))}</>;
     }else if(s.exhausted){
-      content=<section className="middle"><h1>Your work is saved.</h1><p>The generation allowance has been used. Contact your reviewer to continue.</p></section>;
+      content=<section className="middle"><h1>Your work is saved.</h1><p>Ask your reviewer for a top-up on this project, then check the saved version.</p>{balance}</section>;
       foot=<>{prev("Identity",back)}{next("Check saved version",()=>void act())}</>;
     }else{
-    content=<section className="middle"><h1>We paused here.</h1><p>Your approved work is saved. Retrying can use more of the project’s generation allowance.</p></section>;
+    content=<section className="middle"><h1>We paused here.</h1>
+      <p>{s.restored?"The last request produced no usable result. We restored one call and kept your approved work.":"Your approved work is saved."} Retrying can use more of the project’s generation allowance.</p>
+      {balance}</section>;
     foot=<>{prev("Identity",back)}{next("Retry this step",()=>void act({type:"retry"}))}</>;
     }
   }else if(research&&beat<3&&!busy){
@@ -394,14 +527,14 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       ["What will people remember?",s.namingCulture?"How might the "+s.namingCulture+" direction come through in the artwork?":"We’re looking at how similar brands make one detail their own."],
       ["Does it work small?","Cover the name. Could someone still recognise "+s.name+" on a smaller surface?"],
     ];
-    content=<StudioResearch brandName={s.name} direction={num(beat)+" of 03"}
+    content=<StudioResearch entrance="core" brandName={s.name} direction={num(beat)+" of 03"}
       title={beats[beat][0]} status={beats[beat][1]}/>;
     foot=<>{replaying?prev("Skip",()=>setReplaying(false)):prev("Identity",back)}{next("Next",advanceBeat)}</>;
   }else if(wait||files&&page==="case"&&(
-    !images[files.pages[slide]]||compact&&spread&&(
+    !images[files.pages[slide]]||compact&&spread&&!isComposedEdition(spread)&&(
       !!readingImage&&!images[readingImage]||
-      (spread.kind==="story"||spread.kind==="board"||spread.kind==="core"&&!spread.image)&&!images[selected!.image]||
-      (spread.kind==="cover"||spread.kind==="logo"||spread.kind==="type")&&!!s.logo&&!logo
+      !spread.publication&&(spread.kind==="story"||spread.kind==="board"||spread.kind==="core"&&!spread.image)&&!images[selected!.image]||
+      (spread.kind==="cover"||spread.kind==="logo"||!spread.publication&&spread.kind==="type")&&!!s.logo&&!logo
     ))){
     const studying=s.stage==="building"&&s.buildPhase==="research";
     const title=busy&&sending!=="start"?"Saving your choice.":studying?"Studying your moodboard.":
@@ -420,19 +553,39 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   else if(s.stage==="ready"){
     content=<section className="pair coreIntro coreStart">
       <div className="coreSignature" style={{background:canvasColour,color:contrastingInk(canvasColour)}}>
-        {logo?<img src={logo} alt={s.name}/>:<strong style={{fontFamily:family(s.fonts[0]?.family)}}>{s.name}</strong>}
+        {logo?<img src={logo} alt={s.name}/>:<strong style={{fontFamily:family(s.fonts[0]?.family),fontWeight:s.fonts[0]?.weight}}>{s.name}</strong>}
         <div aria-hidden="true">{s.colours.slice(0,6).map((c,i)=><i key={i} style={{backgroundColor:c.hex}}/>)}</div>
       </div>
       <div className="words"><small><bdi>{s.name}</bdi> · Core elements</small>
         <h1>What makes it yours?</h1>
-        <p>We’ll look at your story and your identity, then show you what will make <bdi>{s.name}</bdi> recognisable, even without the logo.</p>
+        <p>We’ll look at your story and your identity, then show you what will make <bdi>{s.name}</bdi> recognisable, even without the logo.</p>{topUp}
       </div>
     </section>;
     foot=<>{prev("Identity",back)}{next("Develop core elements",()=>void act({type:"start"}),!!s.exhausted)}</>;
   }
+  else if(s.stage==="core"){
+    const none=s.coreElements?.includes("none");
+    content=<section className="pair coreIntro coreStart">
+      <div className="coreSignature" style={{background:canvasColour,color:contrastingInk(canvasColour)}}>
+        {logo?<img src={logo} alt={s.name}/>:<strong>{s.name}</strong>}
+        <div aria-hidden="true">{s.colours.slice(0,6).map((c,i)=><i key={i} style={{backgroundColor:c.hex}}/>)}</div>
+      </div>
+      <div className="words"><small><bdi>{s.name}</bdi> · Core elements</small>
+        <h1>{none?"The identity is enough.":"What holds it together."}</h1>
+        <p className="coreIdea">{s.core}</p>
+        <p>{none?"This direction uses no supporting graphics. Approve it to carry your logo, colour, typography and imagery into the moodboards.":
+          "Review this direction before we make the moodboards. Supporting graphics are optional."}</p>
+      </div>
+    </section>;
+    foot=<>{!none&&s.coreApproval?.canChooseNone?<button className="under" onClick={()=>void act({type:"approve_core",choice:"none"})}>
+      Approve no supporting graphics</button>:prev("Identity",back)}
+      {next(none?"Approve without supporting graphics":"Approve core elements",()=>void act({type:"approve_core",choice:"proposed"}),!!s.exhausted)}</>;
+  }
   else if(page==="board"&&board&&preview){
     content=<section className="pair coreIntro">
-      <div className="coreDetail">{pic(detailImage,"A detail from the "+s.name+" story")}</div>
+      <div className="coreDetail" data-full-board={detailImage===board.image||undefined}>
+        {pic(detailImage,detailImage===board.image?board.title+" moodboard":"A detail from the "+s.name+" story")}
+      </div>
       <div className="words"><small><bdi>{s.name}</bdi> · Core elements</small>
         <h1>{board.opening||board.copy.split(/(?<=[.!?])\s/)[0]||board.title}</h1>
         <p className="coreIdea">{s.core}</p></div>
@@ -441,21 +594,24 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       {next("See three moodboards",()=>setPreview(false),!images[detailImage])}</>;
   }
   else if(page==="board"&&board){
-    nav=<Tabs labels={s.boards.map((b,i)=>num(i)+"  "+b.title)} index={tab} choose={setTab}/>;
+    nav=<Tabs numbered labels={s.boards.map(b=>b.title)} index={tab} choose={setTab}/>;
     content=<section className="choice" key={tab}>{art(board.image,board.title,"composition")}
-      <div className="explain"><h1>{board.title}</h1><p>{board.copy}{board.feeling&&<> {board.feeling}</>}</p>{s.exhausted&&<p role="status">Your allowance is used up. Contact your reviewer before choosing another board.</p>}</div></section>;
+      <div className="explain"><h1>{board.title}</h1>{s.heldBoard===board.id?
+        <p role="status">We couldn’t verify this moodboard against your brief. Choose another direction or check this one again.</p>:
+        <p>{board.copy}{board.feeling&&<> {board.feeling}</>}</p>}{topUp}{s.exhausted&&<p role="status">0 calls left. Ask your reviewer for a top-up before choosing another board.
+        {" "}<button className="under" onClick={()=>void act()}>Check balance</button></p>}</div></section>;
     foot=<><button className="under" onClick={()=>setDialog("element")}>Core element</button>
-      {next(board.id===s.selected?"Continue":"Use this moodboard",()=>board.id===s.selected?setPage("set"):
+      {next(board.id===s.selected?"Continue":s.heldBoard===board.id?"Check again":"Use this moodboard",()=>board.id===s.selected?setPage("set"):
         selected?setDialog("replace"):select(),!images[board.image]||!!((pending.length||s.exhausted)&&board.id!==s.selected))}</>;
   }else if((page==="set"||page==="item")&&item){
     const all=page==="set";
-    const modes=<div className="seg" role="group" aria-label="Application view">
+    const modes=<div className="seg" data-journey-tabs="preview" role="group" aria-label="Application view">
       <Tabs labels={["In use","Layout sketches"]} index={Number(layout)} choose={n=>setLayout(n===1)}/></div>;
     const reviewChanges=()=>{setFocus(s.applications.indexOf(pending[0]));setPage("item");setDialog("change");};
     const noteBadge=(a:Picture)=>!files&&drafts[a.image]?.trim()&&<small className="pending">{s.notes?.[a.image]===drafts[a.image]?"Change noted":"Unsaved note"}</small>;
     nav=<Tabs labels={["All three",...s.applications.map(a=>a.title)]} index={all?0:focus+1} choose={chooseItem}/>;
     content=all?<section className="group"><div className="groupHead"><h1>Three designs for {s.name}.</h1>{modes}</div>
-      {s.exhausted&&!files&&<p role="status">You can save notes. Contact your reviewer for more generation allowance before continuing.</p>}
+      {topUp}{s.exhausted&&!files&&<p role="status">0 calls left. You can save notes. Ask your reviewer for a top-up to continue.</p>}
       <div className="cards">{s.applications.map((a,i)=><button className="card" key={a.id} onClick={()=>chooseItem(i+1)}>
         <div className="proof">{layout?sketch(a,i):pic(a.image,a.title)}</div><div className="cardtitle"><h2>{a.title}</h2><Arrow/></div>
         <p>{a.copy}</p>{noteBadge(a)}</button>)}</div></section>:
@@ -478,40 +634,50 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         s.applications.length!==3||s.applications.some(a=>!images[a.image]))}</>:<>{prev("All three",()=>setPage("set"))}
       {next(focus===2?"Review set":"Next design",()=>chooseItem(focus===2?0:focus+2))}</>;
   }else if(files&&selected){
+    // When the optional hero is unavailable, the verified photographic
+    // cover page is still a faithful view of this edition.
+    const storyArt=storyImage&&images[storyImage]?storyImage:published?files.pages[0]:selected.image;
     nav=<Tabs labels={["Case study","Your story","Guide","Files"]} index={pages.indexOf(page)} choose={n=>setPage(pages[n])}/>;
     if(page==="case"){
       const last=slide===files.pages.length-1;
       const pageKey=files.pages[slide];
-      content=<StudioUnveil><div className="caseWrap" data-reflow={!!spread}>
+      const ground=spread?.publication&&"ground" in spread&&spread.ground&&/^#[0-9a-f]{6}$/i.test(spread.ground)?
+        spread.ground:canvasColour;
+      content=<StudioUnveil><div className="caseWrap" data-reflow={!!spread&&!isComposedEdition(spread)}>
         {art(pageKey,"Case study · Page "+(slide+1),"fullpage")}
-        {spread&&<><article className="mobileView" data-kind={spread.kind} key={pageKey}
-          style={{backgroundColor:canvasColour,color:contrastingInk(canvasColour)}}>
-          <ReadingView spread={spread} s={s} selected={selected} art={art} logo={logo}/>
+        {isComposedEdition(spread)?<Transcript spread={spread} s={s} ground={ground}/>:spread&&<><article className="mobileView" data-kind={spread.kind} data-publication={spread.publication} key={pageKey}
+          style={{backgroundColor:ground,color:contrastingInk(ground),
+            fontFamily:spread.publication?family(s.fonts.find(f=>/^body$/i.test(f.role))?.family):undefined,
+            fontWeight:spread.publication?s.fonts.find(f=>/^body$/i.test(f.role))?.weight:undefined}}>
+          <ReadingView spread={spread} s={s} selected={selected} art={art} logo={logo} storyArt={storyArt}/>
         </article><button className="pdfpage" disabled={!images[pageKey]}
           onClick={()=>{setZoom(pageKey);setDialog("zoom");}}>See PDF page {magnifier}</button></>}
       </div></StudioUnveil>;
       foot=<>{prev(slide?"Previous":"Applications",()=>slide?setSlide(slide-1):setPage("set"))}
         <span className="pageNum" aria-live="polite">{num(slide)} / {num(files.pages.length-1)}</span>{next(last?"Your story":"Next",()=>last?setPage("story"):setSlide(slide+1))}</>;
     }else if(page==="story"){
-      content=<section className="narrative">{art(storyImage&&images[storyImage]?storyImage:selected.image,selected.title)}<article><small>The story of {s.name}</small>
+      content=<section className="narrative">{art(storyArt,selected.title)}<article><small>The story of {s.name}</small>
         <h1>{selected.opening||selected.title}</h1>{files.story.split("\n\n").map((line,i)=><p key={i}>{line}</p>)}</article></section>;
       foot=<>{prev("Case study",()=>setPage("case"))}{next("Brand guide",()=>setPage("guide"))}</>;
     }else if(page==="guide"){
       content=<section className="guide"><div className="guidePic" style={{backgroundColor:canvasColour}}>{s.logo&&pic(s.logo,s.name)}</div><div>
-        <div className="rule"><small>01 / Logo</small><p>Use the full mark where people meet <bdi>{s.name}</bdi> for the first time. Leave space around it and keep its proportions.</p></div>
+        <div className="rule"><small>01 / Logo</small><p>Use the full mark where people meet <bdi>{s.name}</bdi> for the first time. Leave space around it and keep its proportions.</p>
+          {files.guideRules?.markUse&&<p>{files.guideRules.markUse}</p>}</div>
         <div className="rule"><small>02 / Colour</small><div className="palette">{s.colours.map((c,i)=>
-          <div key={i}><i style={{background:c.hex}}/><span>{c.name}</span><small>{c.hex}</small></div>)}</div></div>
+          <div key={i}><i style={{background:c.hex}}/><span>{c.name}</span><small>{c.hex}{c.proportion!==undefined&&<> · {c.proportion}%</>}</small></div>)}</div></div>
         <div className="rule"><small>03 / Typography</small>{s.fonts.map((f,i)=>{
           const Sample=i===0?"h2":"p";
-          return <Sample key={i} style={{fontFamily:family(f.family)}}>{f.family} · {f.role}</Sample>;
+          return <Sample key={i} style={{fontFamily:family(f.family),fontWeight:f.weight}}>{f.family} · {f.role}{f.weight&&<> {f.weight}</>}</Sample>;
         })}</div>
-        <div className="rule"><small>04 / Core elements</small><p>{s.core}</p>{s.namingCulture&&<p>Cultural direction · <bdi>{s.namingCulture}</bdi></p>}</div></div></section>;
+        <div className="rule"><small>04 / Core elements</small><p>{s.core}</p>
+          {files.guideRules?.graphics.map(g=><p key={g.device}><strong>{g.device}</strong> · {g.role} {g.variation} {g.limit}</p>)}{s.namingCulture&&<p>Cultural direction · <bdi>{s.namingCulture}</bdi></p>}</div></div></section>;
       foot=<>{prev("Your story",()=>setPage("story"))}{next("Get the files",()=>setPage("files"))}</>;
     }else{
       content=<section className="pair"><div className="media">{art(selected.image,selected.title)}</div>
         <div className="words"><small>{s.name} / {selected.title}</small><h1>Your brand files.</h1><p>Check the artwork and dimensions before printing.</p><div className="downloads">
         {([["Case study",files.pdf,"pdf"],["Brand guide",files.guide,"pdf"],["Brand kit",files.kit,"zip"]] as const).map(([title,key,ext])=>
-          <button key={key} disabled={downloadStatus==="Preparing your download…"} onClick={()=>void download(key,title+"."+ext)}>{ext==="zip"?"Complete brand kit":title}<small>{ext.toUpperCase()} ↓</small></button>)}
+          <button key={key} disabled={downloadStatus==="Preparing your download…"} onClick={()=>void download(key,title+"."+ext)}>{ext==="zip"?"Complete brand kit":title}
+            <small>{ext==="zip"&&files.kitFileCount?files.kitFileCount+" files · ":null}{ext.toUpperCase()} ↓</small></button>)}
         </div><small role="status">{downloadStatus}</small></div></section>;
       foot=<>{prev("Guide",()=>setPage("guide"))}{next("Done",()=>{if(!controller.current)close(s,true);})}</>;
     }
@@ -524,8 +690,10 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     }}>
     <header><div className="brand"><b>i.</b>imprint.</div><div className="studioLabel">{stage}</div>
       <div className="studioFlag"><small title={s.name}><bdi>{s.name}</bdi></small>
-        <button onClick={back} disabled={busy}>Back</button></div></header>
-    <nav aria-label={stage}>{nav}</nav><main tabIndex={-1} className="studioCanvas" data-research={motion?undefined:research?"core":wait?"applications":undefined} ref={canvas}
+        <button type="button" onClick={back} disabled={busy}><svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M20 12H4m6-6-6 6 6 6"/></svg>Back</button></div></header>
+    <nav data-journey-tabs="sections" aria-label={stage}>{nav}</nav><main tabIndex={-1} className="studioCanvas" data-research={motion?undefined:research?"core":wait?"applications":undefined} ref={canvas}
       onTouchStart={e=>{swipe.current=e.touches.length===1?{x:e.touches[0].clientX,y:e.touches[0].clientY}:null;}}
       onTouchCancel={()=>{swipe.current=null;}}
       onTouchEnd={e=>{
@@ -533,7 +701,10 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         if(!p||e.touches.length||!e.changedTouches.length)return;
         const dx=e.changedTouches[0].clientX-p.x,dy=e.changedTouches[0].clientY-p.y;
         if(Math.abs(dx)>52&&Math.abs(dy)<35)move(dx<0?1:-1);
-      }}>{content}</main><footer>{foot}</footer>
+      }}>
+        {nav&&<small className="studioContext" aria-hidden="true">{stage}</small>}
+        {content}
+    </main><footer>{foot}</footer>
     <dialog className={dialog==="zoom"||dialog==="sketch"?"big":""} ref={ref} onCancel={()=>setDialog(null)} aria-label="Details">
       <div className="xrow"><button onClick={()=>setDialog(null)}>Close ×</button></div>
       {dialog==="element"?<div className="element">

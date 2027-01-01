@@ -1,3 +1,4 @@
+import {validMarkUse} from "../studio-live/publication";
 import {reviewedBriefDigest} from "./reviewed-brief";
 // Phase 7 Studio handoff manifest. Generation is refused unless Gate 4,
 // customer final approval, production validation and licence clearance pass.
@@ -58,16 +59,17 @@ export interface StudioHandoffV1 {
     | { status: "pass" | "warning"; asset_id: string; version: number; sha256: string; raster_sha256: string };
   small_icon_32px?: StudioHandoffV1["small_icon_16px"];
   small_size_use?: SmallSizeUse;
+  markUse?:string;
   typography: {
     families: string[];
-    roles: { role: string; family: string; licence: string; availability: string; commercial_clearance_required: boolean }[];
+    roles: { role: string; family: string; weight?:number; licence: string; availability: string; commercial_clearance_required: boolean }[];
     licences: string[];
     commercial_licence_clearance: boolean;
     silent_font_swaps: false;
     calibration_verification: string;
   };
   colour: {
-    roles: { role: string; name: string; hex: string; rgb: [number, number, number]; cmyk_approx: [number, number, number, number] }[];
+    roles: { role: string; name: string; hex: string; proportion?:number; rgb: [number, number, number]; cmyk_approx: [number, number, number, number] }[];
     cmyk_disclaimer: string;
     pantone: { status: string; fabricated: false };
     wcag_matrix: { a: string; b: string; ratio: number }[];
@@ -130,6 +132,7 @@ export function evaluateStudioHandoffReadiness(state: IdentityState): HandoffRea
 
   const registry = state.asset_registry;
   const icon=state.approved_icon;
+  if(state.registration?.markUse!==undefined&&(!icon||!validMarkUse(state.registration.markUse)))blockers.push("invalid_mark_use");
   if(icon){
     const record=registry?.assets.find(v=>v.asset_id===icon.asset_id);
     if(!state.reconstruction || icon.asset_id!=="logo-icon" || !record ||
@@ -248,6 +251,17 @@ export function buildStudioHandoffV1(state: IdentityState, at = new Date().toISO
   // Existing Studio grants bind the full handoff digest. Do not rewrite
   // legacy approvals with proof fields that were not present when issued.
   const include32 = !!state.registration?.smallSizeProofs;
+  const precise = registration?.studioStyleVersion === 1;
+  if(precise){
+    // Registration inspects exactly one cut per role. Re-read the signed
+    // payloads before projecting any style values into a new Studio grant.
+    for(const asset of ["typography","colour"] as const){
+      const record=state.asset_registry?.assets.find(item=>item.asset_id===asset);
+      if(!record||record.status!=="approved"||record.digest!==digestOf(state[asset]!.roles))
+        throw Error("approval_changed");
+    }
+    if(typography.roles.some(role=>role.face.weights_used.length!==1))throw Error("approval_changed");
+  }
   const approvedName = context.approved_name.value;
   if (svg) {
     const black = deriveMonochromeVariant(svg, "black_on_white");
@@ -307,12 +321,14 @@ export function buildStudioHandoffV1(state: IdentityState, at = new Date().toISO
     },
     logo_variants: variants,
     small_icon_16px: smallIconProof(variants),
+    ...(registration?.markUse?{markUse:registration.markUse}:{}),
     ...(include32 ? {small_icon_32px: smallIconProof(variants,"px32"), small_size_use:smallSizeUse(variants)} : {}),
     typography: {
       families: [...new Set(typography.roles.map((role) => role.face.family))],
       roles: typography.roles.map((role) => ({
         role: role.role,
         family: role.face.family,
+        ...(precise?{weight:role.face.weights_used[0]}:{}),
         licence: role.face.licence.type,
         availability: role.face.availability,
         commercial_clearance_required: role.face.commercial_clearance_required,
@@ -327,6 +343,7 @@ export function buildStudioHandoffV1(state: IdentityState, at = new Date().toISO
         role: role.role,
         name: role.name,
         hex: role.hex,
+        ...(precise?{proportion:role.usage_proportion_pct}:{}),
         rgb: role.rgb,
         cmyk_approx: role.cmyk_approx,
       })),
@@ -393,6 +410,13 @@ export function validateStudioHandoffV1(manifest: StudioHandoffV1): { ok: boolea
   if (manifest.approvals.technical_gate4 !== "pass") errors.push("technical_gate4");
   if (manifest.visual_language.supporting_graphic_devices.optional !== true) errors.push("supporting_graphics_must_be_optional");
   if (manifest.typography.silent_font_swaps !== false) errors.push("silent_font_swaps");
+  const styles=manifest.typography.roles, inks=manifest.colour.roles;
+  if(styles.some(f=>f.weight!==undefined)||inks.some(c=>c.proportion!==undefined)){
+    if(!styles.length||styles.some(({weight})=>typeof weight!=="number"||!Number.isInteger(weight)||weight<100||weight>1000))
+      errors.push("invalid_approved_weight");
+    if(inks.some(({proportion})=>typeof proportion!=="number"||!Number.isInteger(proportion)||proportion<0||proportion>100)||
+       inks.reduce((sum,c)=>sum+c.proportion!,0)!==100)errors.push("invalid_palette_proportions");
+  }
   if (!manifest.colour.cmyk_disclaimer.includes("approximate")) errors.push("cmyk_disclaimer");
   if (manifest.colour.pantone.fabricated !== false) errors.push("fabricated_pantone");
   if (!manifest.logo_variants.length) errors.push("logo_variants");
@@ -406,6 +430,7 @@ export function validateStudioHandoffV1(manifest: StudioHandoffV1): { ok: boolea
     } catch { errors.push("small_icon_proof_mismatch"); }
   }
   const icons = manifest.logo_variants.filter(v => v.kind === "icon_mark");
+  if(manifest.markUse!==undefined&&(!icons.length||!validMarkUse(manifest.markUse)))errors.push("invalid_mark_use");
   if (icons.length > 1 || icons.some(icon => icon.status !== "approved" || !icon.sha256 ||
     icon.svg_validation?.status !== "pass" || manifest.logo_variants.some(v =>
       v.kind !== "icon_mark" && (v.asset_id === icon.asset_id || v.sha256 === icon.sha256)))) {

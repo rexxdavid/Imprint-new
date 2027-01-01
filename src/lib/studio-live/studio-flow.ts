@@ -6,6 +6,10 @@ export type StudioLock = Readonly<{
   projectId: string; sessionId: string; identityDigest: string; coreDigest: string;
 }>;
 export type Moodboard = Readonly<{
+  /** Private direction for the accepted composition. Never sent to the reading UI. */
+  direction?: string;
+  /** Private marker for new integrated campaigns. Old signed decisions remain readable. */
+  boardCampaign?:{social:boolean;habits:import("./board-presentation").BoardHabits;overlaps?:string[]};
   opening?: string; feeling?:string;
   id: string; title: string; story: string; asset: Asset; lock: StudioLock;
   /** Fingerprint of the decoded RGB proof, independent of PNG encoding. */
@@ -31,6 +35,7 @@ export type StudioClientEvent =
   | { type: "request_change"; applicationId: string; note: string }
   | { type: "approve"; inspected?: true };
 export type StudioEvent = StudioClientEvent
+  | { type: "review_board" }
   | { type: "plan"; plan: MediaPlan }
   | { type: "applications"; applications: readonly Application[] }
   | { type: "revise"; application: Application }
@@ -45,6 +50,7 @@ export type StudioState = Readonly<{
   stage: "boards" | WorkStage | "review" | "changes" | "revealed" | "failed";
   boards: readonly Moodboard[];
   selectedBoardId?: string;
+  heldBoardId?:string;
   plan?: MediaPlan;
   applications?: readonly Application[];
   changes: readonly Readonly<{ applicationId: string; note: string }>[];
@@ -126,8 +132,11 @@ export function advanceStudio(
       check(boards.some(b => b.id === event.boardId), "unknown_board");
       check(state.selectedBoardId !== event.boardId, "already_selected");
       // A different board invalidates the treatment and all downstream work.
-      return next({stage: "planning", selectedBoardId: event.boardId, plan: undefined,
+      return next({stage: "planning", heldBoardId:undefined, selectedBoardId: event.boardId, plan: undefined,
         applications: undefined, changes: [], approvalRevision: undefined, pdf: undefined});
+    case "review_board":
+      check(stage==="planning"&&state.selectedBoardId&&boards.some(b=>b.id===state.selectedBoardId&&b.boardCampaign),"selection_required");
+      return next({stage:"boards",heldBoardId:state.selectedBoardId,selectedBoardId:undefined,plan:undefined});
     case "plan":
       check(stage === "planning", "selection_required");
       source(event.plan);

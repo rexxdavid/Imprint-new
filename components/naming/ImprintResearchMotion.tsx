@@ -88,7 +88,7 @@ export function ResearchTransfer({research,run,paused,step}:{
         {transform:inside,opacity:0,offset:1}
       ];
     };
-    const flight=print.animate(frames(),{duration:1680,fill:"forwards"});
+    const flight=print.animate(frames(),{duration:1680,fill:"both"});
     const retarget=()=>{
       const effect=flight.effect as KeyframeEffect|null;
       effect?.setKeyframes?.(frames());
@@ -124,30 +124,41 @@ export function ResearchReplay({title,onSkip}:{title:string;onSkip:()=>void}) {
 }
 
 type ResearchProps =
-  | {step:number; total?:number; caption?:string; paused?:boolean; shared?:boolean}
+  | {step:number; paused?:boolean; shared?:boolean; children?:ReactNode}
   | {context:string; caption:string; title:string; detail:string; children?:ReactNode};
 
 // Naming supplies real worker checkpoints. A single research request only
 // supplies its subject and actions, so it never displays invented progress.
 export function ImprintResearchStage(props:ResearchProps) {
   const [paused,setPaused]=useState(false);
-  const stage="step" in props
-    ? {...researchStage(props.step),context:"naming",total:props.total??6,shared:props.shared,paused:props.paused}
-    : {...props,index:-1,total:0,shared:false,paused,label:""};
-  return <section className={styles.stage} data-testid={stage.context+"-research"}
-    data-indeterminate={stage.total===0||undefined}>
-    {stage.shared?<div aria-hidden="true" className={styles.slot} data-print-slot=""/>:
-      <ImprintFingerprint paused={stage.paused} testId={stage.context+"-fingerprint"}/>}
-    <div className={styles.caption}>{props.caption ?? "Research · "+stage.label+" / "+String(stage.total).padStart(2,"0")}</div>
-    <h1 tabIndex={-1}>{stage.title}</h1>
-    <p role="status" aria-live="polite">{stage.detail}</p>
-    {"step" in props?<div className={styles.steps} aria-hidden="true">
-      {Array.from({length:stage.total},(_,i)=><i key={i} className={i===stage.index?styles.active:i<stage.index?styles.done:undefined}/>)}
-    </div>:<div className={styles.researchControls}>
-      <button type="button" className={styles.motionControl} data-testid={stage.context+"-pause-motion"}
+  if("step" in props){
+    const stage=researchStage(props.step);
+    // Keep the print and the live region mounted between worker checkpoints.
+    // A checkpoint should never add a visible banner or restart the entrance.
+    return <>
+      <section className={styles.stage} data-testid="naming-research">
+        {props.shared?<div aria-hidden="true" className={styles.slot} data-print-slot=""/>:
+          <ImprintFingerprint paused={props.paused} testId="naming-fingerprint"/>}
+        <div className={styles.researchStatus} data-research-status="">
+          <h1 tabIndex={-1}>Researching names</h1>
+          <p role="status" aria-live="polite" aria-atomic="true">{stage.title}. {stage.detail}</p>
+        </div>
+      </section>
+      {props.children&&<div className={styles.beat+" "+styles.namingActions}>{props.children}</div>}
+    </>;
+  }
+  return <section className={styles.stage} data-testid={props.context+"-research"} data-indeterminate>
+    <ImprintFingerprint paused={paused} testId={props.context+"-fingerprint"}/>
+    <div className={styles.beat}>
+      <div className={styles.caption}>{props.caption}</div>
+      <h1 tabIndex={-1}>{props.title}</h1>
+      <p role="status" aria-live="polite">{props.detail}</p>
+    </div>
+    <div className={styles.researchControls}>
+      <button type="button" className={styles.motionControl} data-testid={props.context+"-pause-motion"}
         onClick={()=>setPaused(value=>!value)}>{paused?"Resume motion":"Pause motion"}</button>
       {props.children}
-    </div>}
+    </div>
   </section>;
 }
 

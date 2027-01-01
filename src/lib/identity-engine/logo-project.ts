@@ -1,3 +1,6 @@
+import {creativeEvidence,researchContext,directionText} from "../brief-research";
+import {selectedRange} from "../product-range";
+import {generationReady} from "../generation-readiness";
 import {sharedInputs,selectedBrief} from "../shared-brief";
 import {readSharedBrief,briefPointer,BriefChanged,type SharedBrief} from "../shared-brief-store";
 import { restrictedUse, withholdStrategy, privateNamingNote } from "../ava-publication";
@@ -195,7 +198,10 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   const evidence = chosen ? memory : confirmedMemory(memory,inputs);
   const activeRound=chosen?naming?.rounds[chosen.mode]:undefined;
   const narrowed=!!activeRound&&withholdStrategy(inputs.evidence.length,activeRound.evidence.length,activeRound.preferences?.notes);
-  const direction=narrowed?undefined:shared?.direction?shared.direction.choice:records.direction;
+  const guidance=!narrowed&&shared?creativeEvidence(shared):undefined;
+  const selectedDirection=guidance?.direction;
+  const direction=narrowed?undefined:shared?.direction?.selected?directionText(selectedDirection):
+    shared?.direction?shared.direction.choice:records.direction;
   const stale = [...identity.stale_decisions,...(identity.context?.stale_decisions ?? [])];
   // Separately approved style guidance stays usable unless a strategy or
   // a private instruction may have contaminated the derived context.
@@ -218,10 +224,19 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   if (discovery) sources.push("Visual Discovery");
   if (research) sources.push("Creative Research");
 
-  brief.business = excerpts(320,source.business);
+  // A single offer line may represent only part of the founder's range.
+  // Give every selected lead priority over the category summary.
+  const leads=selectedRange(shared)?.heroes;
+  const offer=leads?.join(" and ");
+  brief.business = excerpts(320,offer,source.business);
+  ensure(!leads||leads.every(h=>brief.business.toLowerCase().includes(h.toLowerCase())),
+    "Shorten your lead offer names in Closing Review so each fits the brief.","brief_unavailable",409);
   brief.audience = excerpts(320,source.audience);
   brief.personality = excerpts(320,source.personality,...(ctx?.values.value ?? []),...(ctx?.emotional_objectives.value ?? []));
-  brief.positioning = excerpts(320,source.positioning);
+  // A long answer-based strategy can exceed the editable research field.
+  // Keep the approved example and trade-off together even in that case.
+  const longDirection=!!selectedDirection&&!!direction&&direction.length>800;
+  brief.positioning = excerpts(320,longDirection?"Trade-off — "+selectedDirection.difference:"",source.positioning);
   if(direction){
     sources.push("Selected discovery direction");
   }
@@ -231,9 +246,12 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   const language = safe(approved?.culture??round?.language);
   if(round?.mode==="cultural")ensure(validCulture(language),"Confirm your naming direction again.","stale_naming",409);
   const culture=round?.mode==="cultural"?{namingCulture:language}:{};
-  brief.research = excerpts(800,direction,language && "Naming language — "+language,
+  brief.research = excerpts(800,longDirection?[selectedDirection.title,selectedDirection.idea,
+      "Example — "+selectedDirection.example].join(" · "):direction,language && "Naming language — "+language,
     say && "Pronunciation from Naming — "+say,
+    ...(guidance?.observations.flatMap(o=>o.decision?["Design hypothesis — "+o.decision]:[])??[]),
     ...(intelligence?.d06_visual_metaphors.value ?? []),source.research,
+    !narrowed&&researchContext(shared?.research),
     ...(intelligence?.d07_narrative_opportunities.value ?? []),
     ...(intelligence?.d09_unexpected_interpretations.value ?? []));
   brief.avoid = excerpts(320,source.avoid);
@@ -258,6 +276,11 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     if(resolve.length)sources.push("Decision needed for "+resolve.join(", "));
   }
   const styles=styleEvidence(records,resolved);
+  if(selectedDirection){
+    const selectedCues=signals(researchCues,[selectedDirection.idea,selectedDirection.example,selectedDirection.difference],
+      [source.avoid]);
+    styles.research=[...new Set([...styles.research,...selectedCues])];
+  }
   const locks=styles.typeLock!=="open"||styles.colourLock!=="open";
   // Stage only the selected, direct business facts. Never substitute a raw
   // turn or an earlier context when a customer removed an answer in Naming.
@@ -265,11 +288,13 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     const i=inputs.fields.indexOf(field);
     if(i<0||round&&!round.evidence.includes(inputs.evidence[i]))return;
     const row=memory.coverage.find(r=>r.field===field);
-    if(!row||!(row.status==="confirmed"||row.status==="corrected"))return;
+    const note=inputs.refs[i]?.note;
+    const reviewed=note!==undefined && memory.topUp?.[note-1]?.reviewed;
+    if(!reviewed && (!row||!(row.status==="confirmed"||row.status==="corrected")))return;
     const [,kind,...parts]=inputs.evidence[i].split(" · ");
     return kind==="Direct"?parts.join(" · "):undefined;
   };
-  const storyFacts=checkedFacts({business:fact("brand"),offer:fact("offer"),
+  const storyFacts=checkedFacts({business:fact("brand"),offer:offer||fact("offer"),
     audience:round?.scope.audience||fact("audience"),difference:fact("difference")});
   const sourceRevision = digestOf({version:"logo-project/v1",sessionId,source:source.fingerprint,storyFacts,...(pointer?{pointer}:{}),
     consent:interview.consent_revision,interview:interview.revision,nameSource,...culture,
@@ -395,7 +420,12 @@ async function readProject(access:{sessionId:string}|{tokenHash:string},forSymbo
       ensure(!required||keep,unavailable,"no_kept_file",404);
       const master=keep?(await keptFile(owner.id,interview)).master:undefined;
       const sharedBrief=await readSharedBrief(sql,owner.id);
-      return projectLogoBrief(owner.id,{owner,interview,identity,...result,sharedBrief,review:review&&!client,direction:selection?.choice},client||review,forSymbol,master);
+      const project=projectLogoBrief(owner.id,{owner,interview,identity,...result,sharedBrief,review:review&&!client,direction:selection?.choice},client||review,forSymbol,master);
+      ensure(generationReady(interview.memory,owner.semantic_consent,{route:"identity",approvedName:project.brief.name}),
+        "Confirm your offer, customers, difference and name in Closing Review.","brief_unavailable",409);
+      ensure(!sharedBrief||selectedRange(sharedBrief),
+        "Confirm your lead products or services in Closing Review and include them in Naming.","brief_unavailable",409);
+      return project;
     });
   } catch (error) {
     if(error instanceof BriefChanged)throw new LogoError("stale_naming","Review the updated answers and confirm your name again.",409);

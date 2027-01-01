@@ -32,8 +32,11 @@ export { clean as cleanLogoText };
 export function keptName(memory: Inputs["memory"],confirmed?:string): string {
   if (!memory?.done) return "";
   const m = memory.materials;
-  const assets = [...(m?.assets ?? []), ...(m?.uploads ?? [])].filter(a => a.kind === "name");
-  if (confirmed && !assets.length) assets.push({kind:"name",note:confirmed,disposition:"keep"});
+  // Only a current, explicitly approved confirmation reaches this argument.
+  // It supersedes exploration recorded earlier in the interview, while those
+  // source materials remain intact as history.
+  const assets = confirmed ? [{kind:"name",note:confirmed,disposition:"keep"}] :
+    [...(m?.assets ?? []), ...(m?.uploads ?? [])].filter(a => a.kind === "name");
   if (!assets.length || assets.some(a => a.disposition !== "keep")) return "";
   const names = new Set(assets.map(a => clean(a.note) ? a.note.trim().normalize("NFC") : ""));
   const [name] = names;

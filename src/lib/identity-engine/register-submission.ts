@@ -2,13 +2,14 @@
 // The client supplies neither approval records nor the technical gate results.
 import {reviewedBriefDigest} from "./reviewed-brief";
 import type {LogoProject} from "./logo-contract";
-import {readReview,reviewSelection} from "./review-submission";
+import {readReview,reviewSelection,reviewDecision,reviewStatus} from "./review-submission";
 import {reviewProduction} from "./production-recovery";
 import {createIdentityStore,IdentityStoreError,type IdentityDb} from "./store";
 import {digestOf,versionRef} from "./digest";
 import {buildSharedIdentityContext} from "./context";
 import {logoColourOptions} from "./logo-colour";
 import {lookupCatalogueFont} from "./font-catalogue";
+import {requireReviewFontCoverage} from "./font-coverage";
 import {validateSvg} from "./validators";
 import {validateProductionSvg} from "./production-validator";
 import {compactProofSummary,evaluateRenderProofs,renderProofsPass,smallSizeGuidance} from "./render-proofs";
@@ -112,9 +113,9 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   const culture=project.namingCulture?{namingCulture:project.namingCulture}:{};
   const privateFields=project.buying?project:base;
   const briefLock=reviewedBriefDigest({...privateFields,namingCulture:project.namingCulture},draft.sourceRevision);
-  const receipt={at,by,notes,research,...(project.sharedSource?{brief:project.sharedSource}:{}),reviewedBriefDigest:briefLock,...culture,...(repair?{repair:repair.receipt}:{}),...(project.storyFacts?{storyFacts:project.storyFacts}:{}),...(original?{originalDigest:original.digest}:{}),proof:draft.proof,paper,sourceRevision:draft.sourceRevision,
+  const receipt={at,by,notes,research,...(draft.productionCount===undefined?{}:{productionCount:draft.productionCount}),...(project.sharedSource?{brief:project.sharedSource}:{}),reviewedBriefDigest:briefLock,...culture,...(repair?{repair:repair.receipt}:{}),...(project.storyFacts?{storyFacts:project.storyFacts}:{}),...(original?{originalDigest:original.digest}:{}),proof:draft.proof,paper,sourceRevision:draft.sourceRevision,
     reviewRevision:selection.revision,selectionDigest:digestOf(draft),lettering:ocr.detected_text,
-    fontsChecked:true,inspected:true,smallSizeProofs};
+    fontsChecked:true,inspected:true,smallSizeProofs,studioStyleVersion:1 as const,...(draft.markUse?{markUse:draft.markUse}:{})};
   // A previously prepared context may predate the latest closing review.
   // Replace its private snapshot as a unit, including fields since deselected.
   const refreshed=state.context&&project.buying?{
@@ -185,7 +186,14 @@ export async function registerSubmission(db:IdentityDb,project:LogoProject,decis
   const store=createIdentityStore(project.sessionId,db);
   const state=await store.readState(true);
   const selection=await readReview(db,project.sessionId);
+  if((await reviewStatus(db,project.sessionId)).status==="changes_requested")
+    throw new IdentityStoreError("new_proof_required");
   const {next,receipt}=prepareRegistration(project,state,selection,decision,env);
+  // Recheck legacy queued submissions too; a human specimen attestation is
+  // not proof that the exact files cover all reviewed copy.
+  await requireReviewFontCoverage(project,selection.draft!,next.context);
   requireReview((await store.putSnapshot("registration",selection.revision,receipt)).inserted,"already_registered");
-  return store.writeState(state.revision,next);
+  const stored=await store.writeState(state.revision,next);
+  await reviewDecision(db,project,decision,true);
+  return stored;
 }

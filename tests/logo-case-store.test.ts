@@ -4,58 +4,10 @@ import {crc32} from "node:zlib";
 import type { CaseRecord } from "../src/lib/identity-engine/logo-case";
 import { caseZip, listCases, loadCase, saveCase } from "../src/lib/identity-engine/logo-case-store";
 
-type Row={id:string;revision:number;iv:Uint8Array;encrypted:ArrayBuffer};
-type RequestStub={result?:unknown;onsuccess?:()=>void};
+import {mockIndexedDB} from "./logo-indexeddb-fixture";
 
-// A tiny asynchronous storage double. The app still uses real Web Crypto.
-// The browser test exercises native IndexedDB transactions.
 function fixture(t:TestContext) {
-  const empty=()=>({index:new Map<string,Row>(),records:new Map<string,Row>()});
-  const rows=empty();
-  const databases=new Map([["imprint-logo-cases-v1",rows]]);
-  const database=(rows:ReturnType<typeof empty>)=>({
-    close(){},
-    transaction(){
-      const tx={
-        onabort:undefined as undefined|(()=>void),
-        oncomplete:undefined as undefined|(()=>void),
-        aborted:false,
-        abort(){this.aborted=true;this.onabort?.();},
-        objectStore(name:keyof typeof rows){
-          const table=rows[name];
-          function read(value:()=>unknown) {
-            const req:RequestStub={};
-            queueMicrotask(()=>{
-              req.result=structuredClone(value());
-              req.onsuccess?.();
-              if(!tx.aborted)tx.oncomplete?.();
-            });
-            return req;
-          }
-          return {
-            get:(id:string)=>read(()=>table.get(id)),
-            getAll:()=>read(()=>[...table.values()]),
-            add:(row:Row)=>{assert.ok(!table.has(row.id));table.set(row.id,structuredClone(row));},
-            put:(row:Row)=>table.set(row.id,structuredClone(row)),
-          };
-        },
-      };
-      return tx;
-    },
-  });
-  const original=Object.getOwnPropertyDescriptor(globalThis,"indexedDB");
-  Object.defineProperty(globalThis,"indexedDB",{configurable:true,value:{
-    open(name:string){
-      if(!databases.has(name))databases.set(name,empty());
-      const req:RequestStub={result:database(databases.get(name)!)};
-      queueMicrotask(()=>req.onsuccess?.());
-      return req;
-    },
-  }});
-  t.after(()=>{
-    if(original)Object.defineProperty(globalThis,"indexedDB",original);
-    else Reflect.deleteProperty(globalThis,"indexedDB");
-  });
+  const {rows,databases}=mockIndexedDB(t);
   const access={key:"af".repeat(32),allowed:true,client:false,archiveScope:undefined as string|undefined,token:""};
   const send=t.mock.method(globalThis,"fetch",async(url:string,init:RequestInit)=>{
     assert.equal(url,access.client?"/api/identity/logo/client?archive=unlock":"/api/identity/logo/test?archive=unlock");

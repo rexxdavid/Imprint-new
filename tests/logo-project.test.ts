@@ -86,7 +86,8 @@ test("a name spoken to Ava requires separate approval bound to this revision and
   state.keptName.name="Harbour Oats";
   memory.materials={stage:"established",business:"Coffee",references:[],keep:"",change:"",uploads:[],
     assets:[{kind:"name",note:"Old spelling",disposition:"replace"}]};
-  assert.throws(read,code("name_required"));
+  // A current explicit keep decision supersedes an older materials preference.
+  assert.equal(read().brief.name,"Harbour Oats");
 });
 
 test("a kept name only uses verified direct answers and never invents logo uses", () => {

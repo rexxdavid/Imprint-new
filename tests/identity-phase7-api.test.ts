@@ -1,3 +1,4 @@
+import {runtimeAvaConsentScopes} from "../src/lib/ava-provider-consent";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -12,7 +13,7 @@ import { seedPhase7Session } from "./identity-phase7-helpers";
 async function grantConsent(sessionId: string) {
   await sql("update sessions set semantic_consent=true, semantic_consent_revision=1 where id=$1", [sessionId]);
   await ensureState(sessionId, initialMemory());
-  await setGrant(sessionId, 1, false, true, null, true);
+  await setGrant(sessionId, 1, false, true, null,true,(await runtimeAvaConsentScopes()).providerScope);
 }
 
 const origin = "https://imprint-test.invalid";

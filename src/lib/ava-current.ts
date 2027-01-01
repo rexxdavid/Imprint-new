@@ -1,5 +1,6 @@
 import {privateAvaText} from "./ava-privacy";
 import {restrictedUse} from "./ava-publication";
+import type {ExtractionIntent} from "./ava-extraction";
 import type {AvaCoverage,AvaMemory,AvaTurn} from "./ava-supervisor";
 
 // Keep transcripts verbatim. Only a positive, contiguous excerpt can replace
@@ -24,7 +25,7 @@ const background=/\b(?:grew up|grow(?:ing)? up|brought up|born|raised|childhood|
 const launchAction=/^(?:(?:we|i)(?:['’](?:re|m|ll)| (?:intend to|plan to|will|are|am))? )?(?:be |planning to )?(?:launch|start|sell|open|begin|operate|operating|launching|starting|selling|opening|beginning|work)(?: first)? (?:out of|out in|in|from) /i;
 const businessBase=/^(?:(?:we(?:['’]re| are) )?based in |(?:the |our )?(?:business|shop|company|store|pre-?orders?) (?:is(?: based)?|opens?|starts?|launch(?:es)?) (?:in|from) )/i;
 const firstMarket=/^(?:(?:our|the) (?:first |launch )?(?:market|location|city|launch) is (?:in )?|first stop is )/i;
-const firstLocal=/^(?:the|our) first (?:shop|store|stall|office|branch|pop[- ]?up|outlet|restaurant|location|orders?|customers?) (?:is|are|will be|opens?|starts?) in /i;
+const firstLocal=/^(?:(?:the|our) )?first (?:shop|store|stall|office|branch|pop[- ]?up|outlet|restaurant|location|orders?|customers?|stockists?|retailers?) (?:(?:is|are|will be|opens?|starts?) )?in /i;
 const statedOnline=/^(?:(?:we|i)(?:['’](?:re|m|ll)| (?:are|am|will))? )?(?:be )?(?:(?:launching|starting|opening|launch|start|open) )?(online[ -]only|only online)[.!]?$/i;
 const stated=(s:string)=>launchAction.test(s)||businessBase.test(s)||firstMarket.test(s)||firstLocal.test(s)||statedOnline.test(s);
 const correctionCue=/^(?:(?:actually|sorry|correction)[,:]?\s+)?(?:i |we )(?:meant|mean)\s+|^(?:actually|correction)[,:]?\s+|^sorry,? it(?: is|['’]s) /i;
@@ -34,6 +35,73 @@ const unrelated=/^(?:bold|warm|honest|honesty|calm|playful|premium|budget|mid[- 
 export function launchCorrection(answer:string) {
   return correctionCue.test(answer.trim()) || /(?:,\s*|\s+)(?:instead of |rather than )/i.test(answer) ||
     (/,\s*not /i.test(answer) && !/\b(?:first|now),\s*not /i.test(answer));
+}
+
+// A proposed span can be verbatim yet belong to the wrong time. Only
+// recover two separate facts when the founder explicitly states both
+// roles and the current location is a single, unambiguous place.
+const expansionCue=/\b(?:expand(?:ing)? (?:to|into)|(?:plan(?:ning)? to|intend to|will|hope to|want to|['’]ll) add|(?:second|next|future|later) (?:market|location|city|branch|phase)|eventually)\b/i;
+const futureAction=/^(?:(?:we|i) )?(?:plan(?:ning)? to|will|intend to|hope to|want to) (?:add|expand (?:to|into)) /i;
+// A short, ordered answer can leave out the verb altogether. A pair
+// without a place cue only supplies new facts in a launch question.
+function orderedMarkets(text:string){
+  const parts=text.split(/(?<=[.!;])\s+|(?<!^At launch),\s+|\s+and\s+|\s*[—–]\s*/i);
+  if(parts.length!==2)return;
+  const proper=(name:string)=>standalonePlace(name)&&!unrelated.test(name)&&
+    /^\p{Lu}[\p{L}\p{M}'’.-]*(?: (?:\p{Lu}[\p{L}\p{M}'’.-]*|de|da|la|del|of)){0,5}$/u.test(name);
+  for(const [first,future] of [parts,[parts[1],parts[0]]]){
+    const initial=first.replace(/[.!;]+$/u,"");
+    const explicit=stated(initial);
+    if(!explicit&&!/^(?:at launch,? |first in )| (?:at launch|first|now)$/i.test(initial))continue;
+    const place=launchPlace(initial.replace(/^at launch,? | at launch$/ig,""));
+    const next=future.replace(/[.!;]+$/u,"");
+    if(!/^(?:then |later )| (?:next|later|next year|next month)$/i.test(next))continue;
+    const target=next.replace(/^(?:then |later )?(?:(?:we )?(?:will )?(?:expand (?:to|into)|add|in) )?/i,"")
+      .replace(/ (?:is |comes |will be )?(?:next|later|next year|next month)$/i,"");
+    if(proper(place)&&proper(target)&&place!==target)return {place,first,future,explicit};
+  }
+}
+
+function explicitLaunchPlan(answer:string) {
+  if(!/\b(?:first|now|launch|later|then|next)\b/i.test(answer)&&!expansionCue.test(answer))return;
+  if(/[?？]|\b(?:private|confidential|refuse|skip|not|never|instead|rather than|withdraw|ignore|correction|actually|cancel|no longer|if|unless)\b/iu.test(answer) ||
+     restrictedUse(answer) || privateAvaText(answer))return;
+  const text=answer.trim();
+  const ordered=orderedMarkets(text);
+  if(ordered)return ordered;
+  if(!expansionCue.test(text))return;
+  const separator=/(?:(?<=[.!;])\s+|\s*(?:…|[—–]|\.{3})\s*|(?:,\s*|\s+)(?:but |and )?)(?=(?:(?:we|i) )?(?:plan(?:ning)? to|will|intend to|hope to|want to) (?:add|expand)\b)/i.exec(text);
+  if(!separator)return;
+  const first=text.slice(0,separator.index),future=text.slice(separator.index+separator[0].length);
+  if(/[.!;]\s/.test(first) || /[.!;]\s/.test(future) || !futureAction.test(future))return;
+  // “We plan to add hand balm” is a range idea, not a new market.
+  const target=future.replace(futureAction,"").split(/\s+(?:after|before|later|next|once|in the|when)\b/i)[0].replace(endPunctuation,"");
+  if(!/\b(?:expand (?:to|into)|(?:stockists?|shops?|stores?|distributors?|retailers?|outlets?|branches) in) \S/i.test(future) &&
+     (!/^\p{Lu}/u.test(target) || !standalonePlace(target) || unrelated.test(target)))return;
+  if(!firstLocal.test(first) && !firstMarket.test(first) && !launchAction.test(first))return;
+  if(uncertainValue(first) || expansionCue.test(first) || first.length>180 || future.length>180)return;
+  const place=launchPlace(first.replace(/[.!;]+$/u,"").trim());
+  if(!standalonePlace(place) || unrelated.test(place) || /[,;]|\b(?:and|or|then|at|in|during|from|after|on|later|near|before)\b/i.test(place))return;
+  return {place,first,future,explicit:true};
+}
+
+type MarketUpdate={field:string;status:Exclude<AvaCoverage["status"],"missing"|"not_applicable"|"founder_note">;
+  quote:string;intent?:ExtractionIntent;value?:string};
+export function reconcileLaunch(answer:string,updates:MarketUpdate[],focus:string):MarketUpdate[]{
+  const plan=explicitLaunchPlan(answer);
+  if(!plan||(!plan.explicit&&focus!=="launch"))return updates;
+  const next=updates.filter(u=>u.field!=="launch"&&u.field!=="reach");
+  for(const field of ["launch","reach"]){
+    const prior=updates.find(u=>u.field===field);
+    if(prior && !["confirmed","planned","corrected"].includes(prior.status)){
+      next.push(prior);
+      continue;
+    }
+    if(field==="launch")next.push({field,status:prior?.status==="corrected"?"corrected":"confirmed",
+      intent:"place",quote:plan.first,value:plan.place});
+    else next.push({field,status:prior?.status==="corrected"?"corrected":"planned",quote:plan.future,intent:"other",value:""});
+  }
+  return next;
 }
 
 // In mixed replies, a clipped quote must actually belong to the launch.
@@ -63,6 +131,12 @@ export function resolveLaunch(answer:string,quote=answer) {
   const text=answer.trim();
   if (!quote.trim() || !text.includes(quote.trim()) || privateAvaText(text) ||
       restrictedUse(text) || /\b(?:private|confidential)\b/i.test(text))return;
+  const plan=explicitLaunchPlan(text);
+  if(plan){
+    if(!quote.includes(plan.place))return;
+    const excerpt=quote===text&&launchFocus(text)!==text?quote:plan.place;
+    return {excerpt,place:plan.place};
+  }
   let excerpt=locationClause(text,quote.trim());
   if(!excerpt || /[?？]/u.test(excerpt))return;
   // Look at the full correction even if the assessor only returned one
@@ -77,7 +151,8 @@ export function resolveLaunch(answer:string,quote=answer) {
     excerpt=current.length<excerpt.length ? current : excerpt;
   } else if (parent && !background.test(parent) && parent!==excerpt &&
       (unresolvedLaunch(parent) || /\b(?:instead of|rather than)\b/i.test(parent))) return;
-  if (unresolvedLaunch(excerpt))return;
+  if (unresolvedLaunch(excerpt) || expansionCue.test(launchFocus(excerpt)) ||
+      (parent && expansionCue.test(parent.slice(0,parent.indexOf(excerpt.replace(endPunctuation,""))))))return;
   const value=excerpt.replace(endPunctuation,"").trim();
   const place=launchPlace(value);
   if (!place || unrelated.test(place) || /(?:\b(?:later|next|eventually|then|instead|except|maybe|rather than)\b|[,;]$)/i.test(place))return;
@@ -94,11 +169,14 @@ export function resolveLaunch(answer:string,quote=answer) {
 // selective quotation. These are evidence guards, not a world place database.
 export function launchSpanOK(answer:string,quote:string,value:string,intent:"place"|"online_only"){
   if(!value||!answer.includes(quote)||!quote.includes(value)||privateAvaText(answer)||restrictedUse(answer))return false;
+  const plan=explicitLaunchPlan(answer);
+  if(plan)return intent==="place" && value===plan.place && quote.includes(plan.place);
   const at=answer.indexOf(quote)+quote.indexOf(value);
   const split=/(?:[.!?;]\s+|\s*[—–]\s*|\s+(?:but|while|although|however|whereas|yet|so|(?:even )?though)\s+|,\s+(?=(?:we|i|my|our|the|now|and|though|even|but|first|not)\b))/i;
   const before=answer.slice(0,at).split(split).at(-1)??"";
   const after=answer.slice(at+value.length).split(split)[0];
-  if (background.test(before) || /\b(?:grew up|born|raised|childhood|home ?town|birthplace|suppliers?|school|parents?)\b/i.test(after) ||
+  if (expansionCue.test(before) || /^\s+(?:is|will be|as) (?:the |our )?(?:second|future|next|later)\b/i.test(after) ||
+      background.test(before) || /\b(?:grew up|born|raised|childhood|home ?town|birthplace|suppliers?|school|parents?)\b/i.test(after) ||
       uncertainValue(before+value) || /\b(?:not|no|never|nor|except|instead of|rather than|later|eventually)\s+(?:in |from )?$/i.test(before) ||
       /^\s+(?:or\b|later\b|eventually\b|is (?:only |not |our next |where I )|isn['’]t\b)/i.test(after) ||
       /\bor\s*$/i.test(before) || /[?？]/u.test(quote))return false;
@@ -211,6 +289,8 @@ export function standalonePlace(value:string) {
 export function vagueAnswer(field:string,text:string) {
   const s=text.trim().replace(/[.!?]+$/,"").toLowerCase();
   if(!s) return true;
+  if (["audience","price","channels","brand","offer","need","difference"].includes(field) &&
+      /^(?:none(?: yet| so far)?|not yet|nothing yet|no (?:buyers|customers|clients|sales|orders|outlets|channels)(?: yet| so far)?)$/.test(s))return true;
   if (field==="audience") return uncertainValue(s) ||
       /^(?:any(?:one|body)|everyone|everybody|people|all|all ages|(?:the )?general public|the public|any customer|any customers|all people|some people|customers|everyone else)(?: really| out there| in general)?$/.test(s);
   if (field==="price") return uncertainValue(s);

@@ -1,3 +1,6 @@
+import {before} from "node:test";
+import {mockProviderSettings} from "./provider-fixture";
+before(async()=>{process.env.IMPRINT_OPENROUTER_API_KEY="fixture-router";process.env.FIRECRAWL_API_KEY="fixture-firecrawl";await mockProviderSettings("openrouter");});
 import test from "node:test";
 import assert from "node:assert/strict";
 import {AVA_MODEL,initialMemory,ordinarySpeech,supervise,type AvaMemory} from "../src/lib/ava-supervisor";
@@ -21,11 +24,11 @@ const rows=["Start with the buyer","Show the process","Tell the story"].map((tit
   title,idea:"Inspect seam "+i,example:"Repair an old tent "+i,difference:"Test approach "+i,
 }));
 const base:Study={interview:8,epoch:2,revision:1,status:"review",scope:"Tent repair Leeds",directions:rows};
-const search=(hosts:string[]):typeof fetch=>async()=>Response.json({
-  status:"completed",output:[{type:"web_search_call",status:"completed"},
-    {type:"message",content:[{type:"output_text",text:"Repair shops offer evening collections.",
-      annotations:hosts.map(host=>({type:"url_citation",url:"https://"+host+"/notes"}))}]}],
-});
+const search=(hosts:string[]):typeof fetch=>async(url,init)=>{
+ if(String(url)==="https://api.firecrawl.dev/v2/search")return Response.json({success:true,data:{web:hosts.map(host=>({url:"https://"+host+"/notes",title:host,description:"Repair shops offer evening collections."}))}});
+ const input=JSON.parse(JSON.parse(String(init?.body)).input);
+ return Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify({findings:input.sources.map((s:{id:number})=>({source:s.id,observed:"Evening collections are listed.",interpretation:"The timing may help workers.",decision:"Test an evening collection sign.",avoid:"Do not copy the reference mark."}))})}]}]});
+};
 
 test("AV01 and AV09 keep non-answers local while preserving a substantive mixed greeting",async t=>{
   const original=process.env;
@@ -117,7 +120,7 @@ test("DS06 related subdomains count once including country-code suffixes",async(
 
 test("DS07 market synthesis cannot add free service or an unsupported deadline",async()=>{
   const facts=["Offer · Direct · Repairs always take three days."];
-  const findings=await researchMarket(cfg,base.scope,search(["one.invalid","two.invalid"]));
+  const findings=await researchMarket(cfg,base.scope,search(["one.example.com","two.example.org"]));
   for(const idea of ["Promise a free repair within an hour.","Repair in one hour.","Offer a free check."]){
     const directions=[{...rows[0],idea},...rows.slice(1)];
     await assert.rejects(()=>createDirections(cfg,{...base,status:"creating",findings},facts,async()=>

@@ -11,10 +11,10 @@ export function strategyEnabled(){
 export function strategyConfig(){
   const {IMPRINT_STRATEGY_ENABLED,IMPRINT_STRATEGY_OPENAI_KEY:apiKey,IMPRINT_STRATEGY_MODEL:model,
     IMPRINT_STRATEGY_SESSION_ID:id}=process.env;
-  if(IMPRINT_STRATEGY_ENABLED!=="1"||!apiKey||!model||!id||
-    !strategyEnabled()||!/^sk-(?!or-)[\w-]{20,}$/.test(apiKey)||
-    !/^[\w.-]{1,100}$/.test(model))return;
-  return {apiKey,model,id};
+  if(IMPRINT_STRATEGY_ENABLED!=="1"||!id||!strategyEnabled())return;
+  // Legacy per-session grant controls authorisation only. Runtime provider
+  // settings control the actual credential and model at dispatch.
+  return {apiKey:"",model:"runtime-selected",id};
 }
 // Every caller holds the session lock. One pilot grant per session. Neither
 // updating Ava answers nor withdrawing/regranting consent buys a second study.

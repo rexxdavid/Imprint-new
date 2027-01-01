@@ -1,3 +1,7 @@
+import {runtimeAvaConsentScopes} from "./ava-provider-consent";
+import {resolveAIProvider,AIProviderError} from "./ai-provider";
+import {withUsageContext} from "./ai-usage";
+import {currentOffers, rangeMatchesOffers} from "./product-range";
 import { privateAvaText } from "./ava-privacy";
 import {strategyEnabled} from "./strategy-store";
 import * as store from "./ava-store";
@@ -11,9 +15,9 @@ import { allow } from "./limits";
 import { setSemanticConsent } from "./sessions";
 import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
 import { clientBudget, clientProjection, clientStream, AVA_CLIENT_STREAM_SCOPE, AVA_AUDIO_SCOPE, AVA_STREAM_SCOPE, streamExercise, audioGranted, avaJobs as jobs, eligible, materialName, onlyMaterialFiles, qaEnabled, type Identity } from "./ava-gate";
-import { paceInterview, topUpQuestions, validateTopUp, spellingReview, initialMemory, supervise, retainUnverifiedAnswer, spokenChoices, ordinarySpeech, acceptSpoken, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
+import { paceInterview, topUpQuestions, spellingReview, initialMemory, supervise, retainUnverifiedAnswer, spokenChoices, ordinarySpeech, acceptSpoken, AvaSupervisorError, AVA_MODEL, MAX_AVA_ANSWER, type AvaMemory, type AvaMode } from "./ava-supervisor";
 import { realtimeOpening, realtimeTurn, closeConversation } from "./ava-realtime";
-import { closingMemory, savePendingSpellings } from "./ava-closing-review";
+import { closingMemory, closingReadiness, closingCorrections, saveClosingAnswers, savePendingSpellings } from "./ava-closing-review";
 import { readSpellingHeader } from "./ava-spelling";
 
 // Locks are only held for local checks and receipts. Never hold a connection across inference.
@@ -23,7 +27,7 @@ type Row = {
   attempts: number; voice_attempts: number; lease: string | null; busy: boolean;
   spoken: Record<string, string>; expires_at: Date | null; audit: unknown;
 };
-type Snapshot = { owner: Owner; row: Row };
+type Snapshot = { owner: Owner; row: Row; ai?:Awaited<ReturnType<typeof runtimeAvaConsentScopes>> };
 type Body = Record<string, unknown>;
 export class Problem extends Error {
   constructor(readonly code: string, readonly status = 409) { super(code); }
@@ -32,14 +36,12 @@ export const bad = (code: string, status = 409): never => { throw new Problem(co
 const day = 86400000;
 export const cleared = () => process.env.IMPRINT_ENABLE_CLIENT_AI === "1" &&
   process.env.IMPRINT_REALTIME_SEMANTIC === "1" && process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED === "1" &&
-  process.env.IMPRINT_OPENROUTER_MODELS?.trim() === AVA_MODEL &&
-  process.env.IMPRINT_OPENROUTER_RETENTION === "approved_safety_retention" &&
   Boolean(avaProviderKey("text"));
 const voiceAvailable = () => (qaEnabled() || approvedClientRuntime()) && cleared() && Boolean(avaProviderKey("voice"));
-export const consented = ({owner,row}: Snapshot) => owner.semantic_consent &&
-  owner.semantic_consent_revision === row.consent_revision;
-const scopeOf = (s:Snapshot) => clientStream(s.owner) ? AVA_CLIENT_STREAM_SCOPE :
-  streamExercise(s.owner) ? AVA_STREAM_SCOPE : AVA_AUDIO_SCOPE;
+export const consented = ({owner,row,ai}: Snapshot) => owner.semantic_consent &&
+  owner.semantic_consent_revision === row.consent_revision && !!ai && Array.isArray(row.audit) && row.audit.at(-1)?.providerScope===ai.providerScope;
+const scopeOf = (s:Snapshot) => clientStream(s.owner) ? s.ai?.clientStreamScope :
+  streamExercise(s.owner) ? s.ai?.streamScope : s.ai?.audioScope;
 const streams = (owner:Owner) => streamExercise(owner) || clientStream(owner);
 const voiceConsented = (s: Snapshot) => consented(s) && audioGranted(s.row.audio, s.row.audit,scopeOf(s));
 // A follow-up exercise cannot buy the prior greeting again. Bound any
@@ -70,7 +72,8 @@ export async function snapshot(token: string, lock = false, create = false): Pro
   if (!owner || !eligible(owner) || !await onlyMaterialFiles(owner.id)) return bad("unavailable",404);
   if (create) await store.ensureState(owner.id,initialMemory());
   const [row] = await sql<Row>(store.readState + (lock ? " for update" : ""),[owner.id]);
-  return { owner, row: row ?? { revision:0, consent_revision:null, mode:"write", audio:false, memory:initialMemory(),
+  const ai=await runtimeAvaConsentScopes();
+  return { owner, ai, row: row ?? { revision:0, consent_revision:null, mode:"write", audio:false, memory:initialMemory(),
     attempts:0, voice_attempts:0, lease:null, busy:false, spoken:{}, expires_at:null, audit:[] } };
 }
 
@@ -89,10 +92,12 @@ export async function state(s: Snapshot) {
   const {owner,row} = s;
   const semantic = consented(s);
   const receipts = await store.receiptsFor(owner.id);
-  return { ...(semantic&&row.memory.done&&row.memory.turns.length&&!row.busy&&!row.lease&&strategyEnabled()?{strategyAvailable:true}:{}),revision:row.revision, liveInterview:owner.live_ava===true, mode:effectiveMode(s), voiceCheck:micCheck(s), streamExercise:streams(owner), followUpCheck:followUpCheck(s), checkSlots:remainingSlots(s),
+  return { aiProvider:s.ai?.provider,aiProviderLabel:s.ai?.providerLabel,aiModels:s.ai?.models,providerScope:s.ai?.providerScope,audioScope:scopeOf(s),reviewScope:s.ai?.reviewScope,...(semantic&&row.memory.done&&row.memory.turns.length&&!row.busy&&!row.lease&&strategyEnabled()?{strategyAvailable:true}:{}),revision:row.revision, liveInterview:owner.live_ava===true, mode:effectiveMode(s), voiceCheck:micCheck(s), streamExercise:streams(owner), followUpCheck:followUpCheck(s), checkSlots:remainingSlots(s),
     semantic, audio:voiceConsented(s), voiceAvailable:voiceAvailable(), busy:row.busy,
     memory:semantic && !row.busy && !row.lease ? closingMemory(row.memory) : row.memory,
     topUp:semantic && !row.busy && !row.lease ? topUpQuestions(row.memory) : [],
+    ...(semantic && row.memory.done && !row.busy && !row.lease
+      ? {closing:closingReadiness(row.memory),corrections:closingCorrections(row.memory)} : {}),
     topUpSaved:!!row.memory.topUp?.length,
     spoken:row.spoken, expiresAt:row.expires_at, hardEndsAt:row.expires_at ? new Date(hardDeadline(row)) : null, receipts };
 }
@@ -101,20 +106,34 @@ const reviewClosed=(s:Snapshot)=>s.row.memory.done || (micCheck(s) && s.row.atte
 
 async function preferences(token: string, body: Body) {
   return transaction(async () => {
-    const s = await snapshot(token,true,body.action!=="spellings" && body.action!=="topup");
+    const s = await snapshot(token,true,body.action!=="spellings" && body.action!=="topup" && body.action!=="range");
     const {owner,row} = s;
     if (body.revision !== row.revision) return bad("stale_revision");
     if (body.action === "topup") {
-      // A closed, consented interview can receive one optional supplement.
-      // Derive its prompts from the locked revision. Never re-open the voice
-      // lease, call a model, replace the original answers or grant evidence.
+      // A written correction uses the same lease and consent checks on every
+      // revision, without reopening the voice clock or making a provider call.
       if (!consented(s)) return bad("consent_required",403);
-      if (row.busy || row.lease || !row.memory.done || row.memory.topUp?.length)
-        return bad("review_unavailable");
-      const topUp = validateTopUp(row.memory,body.answers);
-      if (!topUp?.length || Object.keys(body).some(k=>!["action","revision","answers"].includes(k)))
-        return bad("invalid_topup",400);
-      await store.replaceIntake(owner.id,{...row.memory,topUp});
+      if (row.busy || row.lease || !row.memory.done) return bad("review_unavailable");
+      if (Object.keys(body).some(k=>!["action","revision","answers","confirm"].includes(k)) ||
+          body.confirm!==undefined && body.confirm!==true) return bad("invalid_topup",400);
+      const topUp = saveClosingAnswers(row.memory,body.answers,body.confirm===true);
+      if (!topUp?.length) return bad("invalid_topup",400);
+      const next={...row.memory,topUp};
+      // An offer correction always requires a fresh explicit selection.
+      if(next.range && topUp.find(n=>n.field==="offer")?.answer!==row.memory.topUp?.find(n=>n.field==="offer")?.answer)
+        delete next.range;
+      await store.replaceIntake(owner.id,next);
+      await sql("update sessions set updated_at=now() where id=$1",[owner.id]);
+    } else if (body.action==="range") {
+      if (!consented(s)) return bad("consent_required",403);
+      if (row.busy || row.lease || !row.memory.done || !row.memory.turns.length) return bad("review_unavailable");
+      if (body.confirm!==true || Object.keys(body).some(k=>!["action","revision","confirm","range"].includes(k)))
+        return bad("invalid_range",400);
+      const next={...row.memory};
+      if (body.range===null && next.range) delete next.range;
+      else if (rangeMatchesOffers(body.range,currentOffers(row.memory))) next.range=body.range;
+      else return bad("invalid_range",400);
+      await store.replaceIntake(owner.id,next);
       await sql("update sessions set updated_at=now() where id=$1",[owner.id]);
     } else if (body.action === "spellings") {
       if (!consented(s)) return bad("consent_required",403);
@@ -141,6 +160,8 @@ async function preferences(token: string, body: Body) {
           row.memory.done || row.memory.turns.length || row.memory.materials || row.lease))
         return bad("intake_closed");
       if (prepare && micCheck(s)) return bad("materials_closed");
+      if (semantic && body.providerScope!==s.ai?.providerScope) return bad("provider_consent_required",403);
+      if (semantic) await resolveAIProvider("ava");
       if (audio && body.audioScope !== scopeOf(s)) return bad("audio_consent_required",403);
       if ((semantic && !cleared() && !consented(s)) || (audio && !voiceAvailable())) return bad("provider_disabled",403);
       // Use the existing epoch and invalidation path, including on withdrawal.
@@ -152,7 +173,7 @@ async function preferences(token: string, body: Body) {
         await store.endReceipt(owner.id,row.lease,"cancelled");
       }
       await store.setGrant(owner.id,semantic ? current.owner.semantic_consent_revision : null,
-        audio,semantic,audio ? scopeOf(s) : null,prepare);
+        audio,semantic,audio ? scopeOf(s)??null : null,prepare,s.ai?.providerScope);
       if (scratch) await store.replaceIntake(owner.id,initialMemory(undefined,undefined,true));
     } else {
       if (row.busy) return bad("busy");
@@ -261,6 +282,7 @@ function sanitized(error:unknown): Problem {
   if (error instanceof Problem) return error;
   if (error instanceof MaterialError) return new Problem(error.code,error.status);
   if (error instanceof AvaSupervisorError) return new Problem(error.code,502);
+  if(error instanceof AIProviderError)return new Problem(error.code,error.code==="ai_provider_key_missing"?503:502);
   if (error instanceof Error && /^(realtime_[a-z_]+|invalid_realtime_event)$/.test(error.message)) return new Problem(error.message,502);
   return new Problem("consultation_unavailable",503);
 }
@@ -443,8 +465,8 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
       if (body.action === "materials") {
         return json({ state: await saveMaterials(token, visitor, body.revision, body.context) });
       }
-      if (bytes.length > 8192 && body.action!=="topup") return bad("too_large",413);
-      if (body.action==="topup" || body.action==="spellings" || body.action==="mode" || body.action==="consent" || body.action==="begin") {
+      if (bytes.length > 8192 && body.action!=="topup" && body.action!=="range") return bad("too_large",413);
+      if (body.action==="topup" || body.action==="range" || body.action==="spellings" || body.action==="mode" || body.action==="consent" || body.action==="begin") {
         return json({state:await preferences(token,body)});
       }
       if (body.action === "opening") {
@@ -465,7 +487,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           };
           await gate();
           closeConversation(a.session);
-          const result = await realtimeOpening(script,signal,gate,{session:a.session,revision:a.revision,streaming});
+          const result = await withUsageContext({engine:"ava",sessionId:a.session,runId:a.id},()=>realtimeOpening(script,signal,gate,{session:a.session,revision:a.revision,streaming}));
           usage.push(result.usage);
           await gate();
           if (!result.usage.matchedScript || !result.pcm) return bad("speech_drift",502);
@@ -509,8 +531,8 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           await recheck(a);
           try {
             const now = Date.now();
-            next = await supervise(memory,answer,voice?"voice":"write",finish || now >= hardEnd,signal,
-              now >= softEnd - wrapWindow,now >= softEnd,direct,true);
+            next = await withUsageContext({engine:"ava",sessionId:a.session,runId:a.id},()=>supervise(memory,answer,voice?"voice":"write",finish || now >= hardEnd,signal,
+              now >= softEnd - wrapWindow,now >= softEnd,direct,true));
           } catch (error) {
             if (!(error instanceof AvaSupervisorError)) throw error;
             // Keep the client's own words independently from the model's claims.
@@ -543,7 +565,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
             feeds.set(a.session,feed);
             send({type:"ready"});
           }
-          const result = await realtimeTurn({audio:feed ? feed.read() : audio!,signal,recognitionTerms,endAfterReply:lastVoiceSlot,
+          const result = await withUsageContext({engine:"ava",sessionId:a.session,runId:a.id},()=>realtimeTurn({audio:feed ? feed.read() : audio!,signal,recognitionTerms,endAfterReply:lastVoiceSlot,
             previousQuestion:streaming ? memory.question : undefined,
             binding: {session:a.session,revision:a.revision,streaming},
             onDetection:feed ? state=>{
@@ -571,7 +593,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
             },
             onAudio: data => send({type:"audio",data}),
             onText: delta => send({type:"text",delta}),
-          });
+          }));
           if (privateAvaText(result.reply)) return bad("realtime_unapproved_line",502);
           reply = result.reply;
           usage.push(result.usage);

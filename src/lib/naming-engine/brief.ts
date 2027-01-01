@@ -90,7 +90,9 @@ function guidance(c:Choices,selected:Evidence[]):Guidance{
     requireValue(has("audience")&&has("channels")&&has("feeling","personality","values")&&
       has("need","difference")&&has("launch","reach")&&has("price"),"incomplete_dna");
   }
-  if(c.direction!==undefined)extra.direction=privateText(c.direction,440);
+  // Bound the full, owner-selected premise, example and trade-off. This
+  // guidance is excluded from publicScope, the blind critic and story.
+  if(c.direction!==undefined)extra.direction=privateText(c.direction,920);
   if(c.notes!==undefined&&c.notes!=="")extra.notes=privateText(c.notes,220);
   if(c.feedback!==undefined){
     requireValue(Array.isArray(c.feedback)&&c.feedback.length<=20,"invalid_choices");

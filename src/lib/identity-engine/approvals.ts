@@ -122,8 +122,9 @@ export function unclearedFamilies(contract: TypographyEngineContract, ledger?: A
 export function approvalReference(state: IdentityState, kind: CustomerApprovalKind) {
   const assets = state.asset_registry?.assets.filter(asset => asset.kind === "logo_variant" || asset.asset_id === "logo-primary")
     .map(({asset_id,version,digest}) => ({asset_id,version,digest}));
-  const styles = kind === "identity_system" ? {type: state.typography?.roles, colour: state.colour?.roles} : undefined;
-  return "identity-v2/" + kind + "/" + digestOf({assets, svg: state.reconstruction?.svg, icon: state.approved_icon, paper:state.registration?.paper, styles});
+  const styles = kind === "identity_system" ? {type: state.typography?.roles, colour: state.colour?.roles,
+    ...(state.registration?.studioStyleVersion?{studioStyleVersion:state.registration.studioStyleVersion}:{})} : undefined;
+  return "identity-v2/" + kind + "/" + digestOf({assets, svg: state.reconstruction?.svg, icon: state.approved_icon, ...(state.registration?.markUse?{markUse:state.registration.markUse}:{}), paper:state.registration?.paper, styles});
 }
 export function approvalCurrent(state: IdentityState, kind: CustomerApprovalKind) {
   const vote = state.approvals?.customer.find(item => item.kind === kind);

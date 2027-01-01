@@ -1,3 +1,5 @@
+import {usageFetch} from "../ai-usage";
+import {namingPlan} from "./plan";
 import {unsafePublicContact} from "../ava-privacy";
 // Server-side port of palette-and-persona 8ad1fae0, naming-research.ts and
 // ai.server.ts. Only explicitly approved public keywords and candidate names
@@ -125,11 +127,12 @@ export const firecrawlEndpoint="https://api.firecrawl.dev/v2/search";
 // same reservation.
 export type FirecrawlAttempt={started:boolean;counted:boolean};
 export const firecrawlAttempt=new AsyncLocalStorage<FirecrawlAttempt>();
+export const researchPurpose=new AsyncLocalStorage<string>();
 export type FirecrawlClock={
   now?:()=>number;
   sleep?:(ms:number,signal:AbortSignal)=>Promise<void>;
 };
-const firecrawlWindowMs=61_000,firecrawlMaxRetryMs=120_000,firecrawlTimeoutMs=20_000;
+const firecrawlWindowMs=61_000,firecrawlMinRetryMs=60_000,firecrawlMaxRetryMs=120_000,firecrawlTimeoutMs=20_000;
 const firecrawlMaxQueryRetries=16,firecrawlMaxConcurrent=2,firecrawlTransientRetries=2;
 function abortError(signal:AbortSignal){
   return signal.reason instanceof Error?signal.reason:Object.assign(new Error("This operation was aborted"),{name:"AbortError"});
@@ -143,19 +146,22 @@ async function defaultSleep(ms:number,signal:AbortSignal){
     signal.addEventListener("abort",onAbort,{once:true});
   });
 }
+function firecrawlWaitMs(requested:number){
+  return Math.min(firecrawlMaxRetryMs,Math.max(firecrawlMinRetryMs,requested));
+}
 export function firecrawlRetryAfterMs(header:string|null,now=Date.now()){
   if(!header)return firecrawlWindowMs;
   const trimmed=header.trim();
   if(/^\d+(?:\.\d+)?$/.test(trimmed)){
     const seconds=Number(trimmed);
     if(!(seconds>0))return firecrawlWindowMs;
-    return Math.min(firecrawlMaxRetryMs,Math.ceil(seconds*1000));
+    return firecrawlWaitMs(Math.ceil(seconds*1000));
   }
   const date=Date.parse(trimmed);
   if(Number.isFinite(date)){
     const wait=date-now;
     if(wait<=0)return firecrawlWindowMs;
-    return Math.min(firecrawlMaxRetryMs,wait);
+    return firecrawlWaitMs(wait);
   }
   return firecrawlWindowMs;
 }
@@ -217,7 +223,7 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
   const run=async(query:string,signal:AbortSignal)=>{
     if(!token)return firecrawlFailure("missing_key","unavailable");
     if(creditsExhausted)return firecrawlFailure("http_402");
-    let rateRetries=0,transientRetries=0,held=false;
+    let rateRetries=0,transientRetries=0,held=false,attempt=0;
     const drop=()=>{if(held){held=false;release();}};
     try{
       for(;;){
@@ -228,15 +234,15 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
         await acquire(signal);
         held=true;
         try {
-          const res=await send(firecrawlEndpoint,{
+          const res=await usageFetch({step:researchPurpose.getStore()??"research-search",provider:"firecrawl",model:"search",units:{searchCredits:1},attempt:++attempt},send)(firecrawlEndpoint,{
             method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
             body:JSON.stringify({query,limit:4,sources:["web"]}),redirect:"error",cache:"no-store",
             signal:AbortSignal.any([signal,AbortSignal.timeout(firecrawlTimeoutMs)]),
           });
           if(res.status===429){
             // Stay on Firecrawl. Wait out this rate-limit window, then retry.
-            // A naming screen needs ~80 searches, so a 10/min plan must be able
-            // to continue across as many windows as the run timeout allows.
+            // All candidates share a finite run budget, and a 10/min plan
+            // may require several windows to complete those checks.
             const wait=firecrawlRetryAfterMs(res.headers.get("retry-after"),now());
             await res.body?.cancel();
             rateRetries++;
@@ -330,7 +336,7 @@ export function registryRdap(send:typeof fetch=fetch):Rdap {
       if(!services || Date.now()>=expires) {
         expires=Date.now()+86400000;
         services=(async()=>{
-          const response=await send(registry,{signal:AbortSignal.any([signal,AbortSignal.timeout(4500)]),redirect:"error",cache:"no-store"});
+          const response=await usageFetch({step:"domain-bootstrap",provider:"iana",model:"rdap",nonBillable:true},send)(registry,{signal:AbortSignal.any([signal,AbortSignal.timeout(4500)]),redirect:"error",cache:"no-store"});
           if(!response.ok){await response.body?.cancel();throw Error("bad_bootstrap");}
           const body=await readJson(response);
           if(!Array.isArray(body.services))throw Error("bad_bootstrap");
@@ -342,7 +348,7 @@ export function registryRdap(send:typeof fetch=fetch):Rdap {
         item[0].includes(tld)&&Array.isArray(item[1])&&item[1].includes(allowed)));
       if(!base)return unknown();
       const url=base+"domain/"+domain;
-      const res=await send(url,{headers:{accept:"application/rdap+json, application/json"},
+      const res=await usageFetch({step:"domain-registration-check",provider:"registry",model:"rdap",nonBillable:true,acceptedStatuses:[404]},send)(url,{headers:{accept:"application/rdap+json, application/json"},
         signal:AbortSignal.any([signal,AbortSignal.timeout(4800)]),redirect:"error",cache:"no-store"});
       if(![200,404].includes(res.status)){await res.body?.cancel();return unknown();}
       const body=await readJson(res);
@@ -628,7 +634,7 @@ export function createResearch(options:Options={}) {
     if(!options.search||usage.searches>=max)return answer("unavailable",[],stamp(),"search_unavailable");
     usage.searches++;
     try {
-      const raw=await options.search(query,signal);
+      const raw=await researchPurpose.run(purpose,()=>options.search!(query,signal));
       signal.throwIfAborted();
       if(raw.status!=="completed")return answer(raw.status==="unavailable"?"unavailable":"failed",[],stamp(),
         raw.error||(raw.status==="unavailable"?"search_unavailable":"search_failed"));
@@ -698,12 +704,14 @@ export function createResearch(options:Options={}) {
     });
     return limited(names,2,async(name):Promise<Screen>=>{
       const quoted='"'+name+'" ';
-      const queries=await limited<[Purpose,string],Query>([
-        ["name-category",quoted+scope.subcategory],["name-market",quoted+scope.market],["name-brand",quoted+"brand company"],
-        ["meaning",quoted+[publicLanguage(scope.language),scope.market,"meaning slang dictionary"].filter(Boolean).join(" ")],
-      ],2,lookup);
+      const terms={
+        "name-category":scope.subcategory,"name-market":scope.market,"name-brand":"brand company",
+        meaning:[publicLanguage(scope.language),scope.market,"meaning slang dictionary"].filter(Boolean).join(" "),
+      };
+      const checks=namingPlan.checks.map((purpose):[Purpose,string]=>[purpose,quoted+terms[purpose]]);
+      const queries=await limited(checks,2,lookup);
       const conflict=checkConflict(scope,name,queries);
-      const meaning=checkMeaning(scope,name,queries[3]);
+      const meaning=checkMeaning(scope,name,queries.find(q=>q.purpose==="meaning")!);
       // Never imply that an accent-stripped spelling is the same registration.
       const key=name.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}-]/gu,"");
       const domains=await limited(marketDomains(scope.market),2,suffix=>

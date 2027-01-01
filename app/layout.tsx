@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./demo-fonts.css";
 import "./globals.css";
+import "./journey-tabs.css";
 
 export const metadata: Metadata = {
   title: "IMPRINT · Brand discovery",

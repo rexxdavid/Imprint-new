@@ -1,0 +1,55 @@
+/* Shared by the founder-facing switchers. Scope the style to tab controls.
+   Choice chips, the saved-name toggle and primary actions keep their meaning. */
+:root body [data-journey-tabs]>button:is([aria-pressed],[aria-selected],[data-testid^="identity-nav-"]){
+  display:inline-flex;align-items:center;justify-content:center;
+  min-height:44px;box-sizing:border-box;padding:0 17px;gap:7px;
+  font:560 15px/1.18 "Instrument Sans",Arial,sans-serif;letter-spacing:-.014em;
+  color:#44483e;background:transparent;border:1px solid #deded4;border-radius:32px;
+  text-decoration:none;box-shadow:none;text-align:center;-webkit-tap-highlight-color:transparent;
+}
+:root body [data-journey-tabs]>button:is([aria-current="step"],[aria-pressed=true],[aria-selected=true]){
+  background:#20241d;border-color:#20241d;color:#fffcf6;opacity:1;
+}
+:root body [data-journey-tabs]>button:is([aria-current="step"],[aria-pressed=true],[aria-selected=true]) small{color:#def67e}
+:root body [data-journey-tabs]>button:is([aria-pressed=false],[aria-selected=false]):enabled:hover{background:#eeeee6;color:#20241d}
+:root body [data-journey-tabs]>button:focus-visible{outline:2px solid #637329;outline-offset:2px}
+:root body [data-journey-tabs="sections"]:not(:empty){
+  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
+  align-items:stretch;gap:8px;padding:12px max(20px,calc((100% - 1000px)/2));
+}
+:root body [data-journey-tabs="sections"]>button[aria-pressed]{
+  height:48px;min-width:0;padding-inline:10px;white-space:normal;
+}
+:root body [data-journey-tabs="sections"]>button>span{
+  min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  text-wrap:balance;overflow-wrap:anywhere;
+}
+:root body [data-journey-tabs="preview"]{
+  display:flex;justify-content:center;flex-wrap:wrap;gap:6px;background:transparent;padding:0;
+}
+@media(max-width:1130px){
+  :root body [data-journey-tabs]>button:is([aria-pressed],[aria-selected],[data-testid^="identity-nav-"]){
+    gap:5px;padding-inline:10px;font-size:14px;
+  }
+}
+:root body [data-journey-tabs] [data-tab-short]{display:none}
+@media(max-width:760px){
+  :root body [data-journey-tabs] [data-tab-full]{display:none}
+  :root body [data-journey-tabs] [data-tab-short]{display:inline}
+  :root body [data-journey-tabs="sections"]:not(:empty){padding:8px max(8px,calc((100vw - 540px)/2));gap:4px}
+  :root body [data-journey-tabs]>button:is([aria-pressed],[aria-selected],[data-testid^="identity-nav-"]){
+    min-width:44px;padding-inline:6px;gap:4px;font-size:14px;
+  }
+  :root body [data-journey-tabs="preview"]>button[aria-pressed]{padding-inline:12px}
+  :root body [data-journey-tabs="sections"]>button[aria-pressed]{height:46px;padding-inline:5px}
+  :root body [data-journey-tabs]:has(button:nth-of-type(5))>button[data-testid^="identity-nav-"]{font-size:13px;padding-inline:7px}
+}
+@media(max-width:375px){
+  :root body [data-journey-tabs]>button:is([aria-pressed],[aria-selected],[data-testid^="identity-nav-"]){font-size:13px;padding-inline:4px}
+}
+@media(max-width:350px){
+  :root body [data-journey-tabs="sections"]>button[aria-pressed]{padding-inline:2px;letter-spacing:-.025em}
+}
+@media(forced-colors:active){
+  :root body [data-journey-tabs]>button:is([aria-current="step"],[aria-pressed=true],[aria-selected=true]){outline:3px solid Highlight;outline-offset:-4px}
+}

@@ -1,5 +1,7 @@
 "use client";
 
+import {journeyTabs} from "../journey-tabs";
+
 import {useEffect,useRef,useState} from "react";
 import {currentProduction,type CaseRecord,type Choice,type ProductionProof} from "../../src/lib/identity-engine/logo-case";
 import {prepareProduction,type ProductionPreview} from "./prepareProduction";
@@ -111,9 +113,9 @@ function Production({record,choice,saving,failure,onSelect,onContinue,onReady}:P
         onClick={()=>onSelect(preview.proof)}>{saving?"Saving…":"Save visual check"} <NextArrow/></button>}
   </>}>
     <div className={spread.left} ref={art} data-ready={painted===frame}>
-      {preview.designs.length>1&&<div className={s.tabs} role="group" aria-label="Artwork">
-        {preview.designs.map((d,i)=><button type="button" key={d.id} aria-pressed={item===i}
-          data-testid="production-design" onClick={()=>{if(item!==i){setPainted("");setItem(i);}}}>{d.title}</button>)}
+      {preview.designs.length>1&&<div data-journey-tabs="preview" className={s.tabs} role="group" aria-label="Artwork">
+        {journeyTabs(preview.designs).map(({label,props},i)=><button type="button" {...props} key={preview.designs[i].id} aria-pressed={item===i}
+          data-testid="production-design" onClick={()=>{if(item!==i){setPainted("");setItem(i);}}}>{label}</button>)}
       </div>}
       <div key={"art"+frame} className={s.surface} data-compare={view==="Compare"} data-transparent={transparent}
         style={{backgroundColor:colour.paper}}>
@@ -150,7 +152,7 @@ function Production({record,choice,saving,failure,onSelect,onContinue,onReady}:P
           <i aria-hidden="true" style={{backgroundColor:c.paper,color:c.ink}}/>{c.title}</button>)}
       </div>
       {preview.smallWarning&&<div className={s.warning}>Fine details may disappear at 16 px. Check the smallest version before you continue.</div>}
-      {applied?<p role="status" data-testid="production-selected">Visual check saved in this browser.</p>:
+      {applied?<p role="status" data-testid="production-selected">Visual check saved to your project.</p>:
         <label className={s.check}>
           <input data-testid="production-check" type="checkbox" checked={checked} disabled={!ready}
             onChange={e=>setChecked(e.target.checked)}/>

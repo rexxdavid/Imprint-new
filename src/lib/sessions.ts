@@ -757,8 +757,9 @@ async function assessOriginalInterview(token:string,questionId:number,subKey:str
  const evidence=interviewEvidence(answers,history);
  const {liveDecisionGap}=await import("./interview-intelligence");
  const nextQuestion=deriveFor(row,answers).prompt;
- const result=await assessLiveDecision(evidence,currentId,[...answers.map(a=>a.presentedAsk),...history.map(f=>f.prompt)],undefined,decision=>
-   (decision as {gap:unknown}).gap===null||!!liveDecisionGap(decision,evidence,current,history,currentId),nextQuestion);
+ const {withUsageContext}=await import("./ai-usage");
+ const result=await withUsageContext({engine:"ava",sessionId:row.id},()=>assessLiveDecision(evidence,currentId,[...answers.map(a=>a.presentedAsk),...history.map(f=>f.prompt)],undefined,decision=>
+   (decision as {gap:unknown}).gap===null||!!liveDecisionGap(decision,evidence,current,history,currentId),nextQuestion));
  if(result.decision===null)return;
  const fresh=await loadRow(token);
  if(!fresh||!semanticAllowed(fresh)||fresh.semantic_consent_revision!==row.semantic_consent_revision||evidenceHash(await loadAnswers(fresh.id),asJson<Followup[]>(fresh.followups,[]))!==hash)return;

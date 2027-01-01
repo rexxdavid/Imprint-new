@@ -68,7 +68,8 @@ export async function changeFollowupSession(token:string,body:Record<string,unkn
   expected++;
  }
  const evidence=withTurns(c,turns);
- const result=await assessDiscoveryFollowups(evidence,undefined,assessmentCheckpoint(c.id,'client-consented',c.hash,evidence));
+ const {withUsageContext}=await import("./ai-usage");
+ const result=await withUsageContext({engine:"ava",sessionId:c.id},()=>assessDiscoveryFollowups(evidence,undefined,assessmentCheckpoint(c.id,'client-consented',c.hash,evidence)));
  const assessment=result.gaps??[];
  const state=!result.gaps?"assessment_unavailable":nextFollowup(assessment,turns).next?"active":"review";
  const fresh=await context(token);if(!fresh||fresh.hash!==c.hash)return null;

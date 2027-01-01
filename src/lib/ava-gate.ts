@@ -1,3 +1,5 @@
+import {resolveAIProvider} from "./ai-provider";
+import {namingPlan} from "./naming-engine/plan";
 import * as store from "./ava-store";
 import { reportText, type AvaReport } from "./ava-report";
 import { approvedQaRuntime, approvedClientRuntime, avaProviderKey } from "./ava-runtime";
@@ -157,8 +159,13 @@ export function withinClientLimit(data: unknown, required: number) {
 // installed during rollout, account for all concurrent reservations.
 export async function clientBudget(extra = 0) {
   if (qaEnabled()) return true;
-  const key = avaProviderKey("text");
-  if (!key || !approvedClientRuntime()) return false;
+  if(!approvedClientRuntime())return false;
+  const selected=await resolveAIProvider("ava");
+  const key=selected.key;
+  // Direct OpenAI has no equivalent per-key prepaid balance endpoint. Existing
+  // durable action reservations remain authoritative; a provider refusal is
+  // surfaced as a failure, never retried through another gateway.
+  if(selected.provider==="openai")return true;
   try {
     const response = await fetch("https://openrouter.ai/api/v1/key", {
       headers: { Authorization: "Bearer " + key }, redirect: "error", cache: "no-store",
@@ -167,7 +174,7 @@ export async function clientBudget(extra = 0) {
     if (!response.ok) return false;
     const { data } = await response.json();
     const [row] = await sql<{ cents: number }>(`select coalesce(sum(case
-      when evidence_key='naming:v1:studio' then 216
+      when evidence_key='naming:v1:studio' then ${namingPlan.budgetCents}
       when payload->>'mode'='opening' then 6 when payload->>'mode'='voice' then 16 else 10 end),0)::int as cents
       from discovery_assessment_groups where
       (evidence_key like 'ava:v1:receipt:%' and group_no=2 and payload->>'outcome'='reserved') or

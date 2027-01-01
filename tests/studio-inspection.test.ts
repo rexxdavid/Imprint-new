@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import {existsSync} from "node:fs";
 import test from "node:test";
+import {createRequire} from "node:module";
 import sharp from "sharp";
-import {inspectProof,revisedDescription,checkArtworkPalette} from "../src/lib/studio-live/proof-inspection";
+import {inspectProof,revisedDescription,checkArtworkPalette,hasProofReader,readProofText} from "../src/lib/studio-live/proof-inspection";
 import {approvedStory} from "../src/lib/studio-live/studio-director";
 import {readChoice} from "../src/lib/studio-live/contract";
 import {advanceStudio,type StudioState} from "../src/lib/studio-live/studio-flow";
@@ -98,11 +98,87 @@ test("a broad extra ink in a restricted two-colour direction cannot reach select
   assert.doesNotThrow(()=>checkArtworkPalette(image,brand));
 });
 
+test("An ambiguous cent suffix requires a clearer isolated reading before replacing it",async()=>{
+  const {recheckCents}=createRequire(import.meta.url)("../scripts/local-proof-ocr.cjs");
+  const text="BODY OIL\n\n11¢ 2:\n\nSHEA-BAOBAB BALM";
+  const line={text:"11¢ 2:\n\n",words:[
+    {text:"11¢",confidence:62,bbox:{x0:573,y0:817,x1:649,y1:890}},{text:"2:",confidence:54}]};
+  const original={text,blocks:[{paragraphs:[{lines:[line]}]}]};
+  const letters=async()=>({text:"ler\n",confidence:75});
+  assert.equal(await recheckCents(original,letters),text.replace("11¢","ler"));
+  for(const second of [{text:"11¢",confidence:99},{text:"11",confidence:97},{text:"oil",confidence:60},
+    {text:"",confidence:99},{text:"$12",confidence:85}])
+    assert.equal(await recheckCents(original,async()=>second),text);
+  assert.equal(await recheckCents(original,async()=>{throw Error("read failed");}),text);
+  for(const price of ["11¢","11¢ 2: remaining","₦19,000","11¢ 2:\n\n11¢"])
+    assert.equal(await recheckCents({...original,text:price},letters),price);
+  line.words[0].confidence=90;
+  assert.equal(await recheckCents(original,letters),text);
+});
+
+test("A split accent and detached colon can trigger a crop, never erase an actual price",async()=>{
+  const {recheckCents}=createRequire(import.meta.url)("../scripts/local-proof-ocr.cjs");
+  // Sparse text output on the smaller label in the Ìlérí case-study cover.
+  const text="BODY OIL\n\n11¢ 2 :\n\nSHEA-BAOBAB BALM";
+  const words=[
+    {text:"11¢",confidence:0,bbox:{x0:745,y0:573,x1:795,y1:622}},
+    {text:"2",confidence:27,bbox:{x0:819,y0:586,x1:831,y1:596}},
+    {text:":",confidence:43,bbox:{x0:916,y0:593,x1:918,y1:614}},
+  ];
+  const scan=(tokens=words)=>({text,blocks:[{paragraphs:[{lines:[{text:"11¢ 2 :\n",words:tokens}]}]}]});
+  const letters=async(rectangle:unknown)=>{
+    assert.deepEqual(rectangle,{left:721,top:544,width:98,height:107});
+    return {text:"ler",confidence:76};
+  };
+  assert.equal(await recheckCents(scan(),letters),text.replace("11¢","ler"));
+  for(const result of [{text:"11¢",confidence:98},{text:"11",confidence:91},{text:"ler",confidence:69}]){
+    assert.equal(await recheckCents(scan(),async()=>result),text);
+  }
+  for(const change of [
+    (copy:typeof words)=>{copy[0].confidence=80;},
+    (copy:typeof words)=>{copy[1].bbox.y1=622;},
+    (copy:typeof words)=>{copy[2].bbox.x0=835;},
+    (copy:typeof words)=>{copy[2].text="left";},
+  ]){
+    const copy=structuredClone(words);
+    change(copy);
+    let attempts=0;
+    assert.equal(await recheckCents(scan(copy),async()=>{attempts++;return {text:"ler",confidence:76};}),text);
+    assert.equal(attempts,0);
+  }
+});
+
 test("installed worker OCR reads a mismatched sign and sales text from real proof pixels",
-  {skip:!existsSync("/usr/bin/tesseract")},async()=>{
+  {skip:!hasProofReader()},async()=>{
     const picture=(text:string)=>sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1024"><rect width="100%" height="100%" fill="white"/><text x="100" y="350" font-family="sans-serif" font-size="105" fill="black">'+text+'</text></svg>')).png().toBuffer();
     assert.ok((await inspectProof(brand,sign,await picture("Old Wave"))).reviewConflict);
     assert.ok((await inspectProof(library,reminder,await picture("Buy a train today"))).reviewConflict);
     assert.ok(!(await inspectProof(brand,sign,await picture("Tide Works"))).reviewConflict);
+    assert.match(await readProofText(await picture("Tide Works")),/Tide Works/);
+    assert.match((await inspectProof(brand,mini,await picture("Net weight 80 g"))).reviewConflict??"",/amount/);
   });
 
+
+test("A suspected colour code needs a matching second reading and never clears a neighbouring price",async()=>{
+  const {recheckSwatch}=createRequire(import.meta.url)("../scripts/local-proof-ocr.cjs");
+  const token="#1C1€1C",text="Ink\n\n"+token+"\n\nDelivery €12";
+  const scan=(value=text,confidence=42)=>{
+    const word={text:token,confidence,bbox:{x0:669,y0:1074,x1:781,y1:1095}};
+    return {text:value,blocks:[{paragraphs:[{lines:[{text:token,words:[word]}]}]}]};
+  };
+  const agree=async(rect:unknown)=>{
+    assert.deepEqual(rect,{left:661,top:1066,width:128,height:37});
+    return {text:"#1C1C1C\n",confidence:89};
+  };
+  assert.equal(await recheckSwatch(scan(),agree),"Ink\n\n#1C1C1C\n\nDelivery €12");
+  for(const result of [{text:"#1C1C1C",confidence:84},{text:"#1C1C2C",confidence:99},
+    {text:"€12",confidence:100},{text:token,confidence:98}]){
+    assert.equal(await recheckSwatch(scan(),async()=>result),text);
+  }
+  assert.equal(await recheckSwatch(scan(),async()=>{throw Error("offline");}),text);
+  for(const sample of [scan(text,88),scan("€12"),scan("Price "+token),scan(token+"\n"+token)]){
+    let calls=0;
+    assert.equal(await recheckSwatch(sample,async()=>{calls++;return {text:"#1C1C1C",confidence:96};}),sample.text);
+    assert.equal(calls,0);
+  }
+});

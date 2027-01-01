@@ -12,7 +12,8 @@ import type {LogoProject} from "../src/lib/identity-engine/logo-contract";
 import {reviewSelection} from "../src/lib/identity-engine/review-submission";
 import {prepareRegistration} from "../src/lib/identity-engine/register-submission";
 import {proofSvg} from "../src/lib/identity-engine/production-formats";
-import {fixture,founders} from "./naming-fixtures";
+import {fixture,founders,add} from "./naming-fixtures";
+import {ArtworkRepairHold,assertVisibleArtworkText} from "../src/lib/artwork-guards";
 
 const id="shared-journey",epoch=2,interview=3;
 // Model JSONB round trips and both optimistic write conditions. Count attempted
@@ -22,24 +23,20 @@ function database(){
   const db={rows,writes:0,grant:epoch as number|undefined};
   const sql:BriefSql=async<T>(q:string,args:unknown[]=[]):Promise<T[]>=>{
     const session=String(args[0]);
-    if(q.includes("from sessions")){
+    if(q.startsWith("select semantic_consent_revision")){
       assert.match(q,/semantic_consent is true/);
       return db.grant===undefined?[]:[{epoch:db.grant}] as T[];
     }
     assert.equal(args[1],briefKey);
     const row=rows.get(session);
     if(q.startsWith("select payload")){
-      assert.match(q,/group_no=3/);
+      assert.match(q,/imprint_brief_versions.*order by revision desc/);
       return row?[{payload:structuredClone(row)}] as T[]:[];
     }
     db.writes++;
-    if(q.startsWith("insert")){
-      assert.match(q,/on conflict.*do nothing returning 1/);
-      if(row)return [];
-    }else{
-      assert.match(q,/^update .*group_no=3.*'revision'.*\$4 returning 1/);
-      if(!row||row.revision!==args[3])return [];
-    }
+    assert.match(q,/^insert into imprint_brief_versions/);
+    assert.match(q,/on conflict.*do nothing returning 1/);
+    if((row?.revision??0)!==args[3]||db.grant!==args[4])return [];
     rows.set(session,JSON.parse(String(args[2])));
     return [{}] as T[];
   };
@@ -119,6 +116,106 @@ test("Direction and Naming cannot turn invented or duplicate evidence into custo
   assert.equal(db.writes,4);
 });
 
+test("Studio inherits only the selected Naming exclusions and honours older signed scopes",async()=>{
+  const {sql,db,memory,names}=await setup();
+  const round=names.rounds.cultural!;
+  names.rounds.open={...round,mode:"open",language:"",scope:{...round.scope,avoid:"Discarded"}};
+  round.scope.avoid="Glow, E\u0301clat";
+  const approved=await saveName(sql,id,memory,epoch,interview,names);
+  assert.deepEqual(approved.naming?.excludedWords,["Glow","Éclat"]);
+  assert.doesNotMatch(JSON.stringify(approved.naming?.search),/Glow|Discarded/);
+  const state=register(approved);
+  await advanceIdentity(sql,id,state,freshIdentityState());
+  assert.deepEqual((await studioBrief(sql,id,state))?.naming?.excludedWords,["Glow","Éclat"]);
+  const legacy=structuredClone(approved);
+  delete legacy.naming!.excludedWords;
+  db.rows.set(id,legacy);
+  const before=db.writes;
+  assert.equal(selectedBrief(legacy,id,memory,epoch,interview,names).excludedWords,undefined);
+  assert.deepEqual(briefPointer(await saveName(sql,id,memory,epoch,interview,names)),briefPointer(legacy));
+  assert.equal(db.writes,before);
+  round.scope.avoid="Shimmer";
+  assert.throws(()=>selectedBrief(legacy,id,memory,epoch,interview,names),BriefChanged);
+  assert.deepEqual((await saveName(sql,id,memory,epoch,interview,names)).naming?.excludedWords,["Shimmer"]);
+});
+
+test("Withheld evidence, private Naming instructions and contact details cannot become copy constraints",async()=>{
+  const {sql,memory,names}=await setup();
+  const round=names.rounds.cultural!;
+  for(const value of ["Keep this private, Willow","founder@example.com","Call 08032169999"]){
+    round.scope.avoid=value;
+    assert.equal((await saveName(sql,id,memory,epoch,interview,names)).naming?.excludedWords,undefined);
+  }
+  round.scope.avoid="Willow";
+  round.preferences={styles:[],freedom:"close",target:"business",notes:"Do not mention Willow"};
+  assert.equal((await saveName(sql,id,memory,epoch,interview,names)).naming?.excludedWords,undefined);
+  delete round.preferences;
+  round.evidence=round.evidence.slice(1);
+  assert.equal((await saveName(sql,id,memory,epoch,interview,names)).naming?.excludedWords,undefined);
+});
+
+function retainedNameFixture(value="Words to avoid: Glow, E\u0301clat"){
+  const {sql,db}=database(),{memory}=fixture();
+  memory.startingFromScratch=false;
+  add(memory,"naming","confirmed","We are keeping our existing name.");
+  const source=add(memory,"limits","confirmed",value);
+  const names=fresh();names.keptName={name:"Ìlérí",approval:true,epoch,interview};
+  return {sql,db,memory,names,source};
+}
+
+test("A kept name carries its current explicit public word exclusions into Studio",async()=>{
+  const {sql,memory,names}=retainedNameFixture();
+  const approved=await saveName(sql,id,memory,epoch,interview,names);
+  assert.equal(approved.naming?.route,"kept");
+  assert.deepEqual(approved.naming?.excludedWords,["Glow","Éclat"]);
+  assert.equal(approved.naming?.search,undefined,"A kept name does not acquire public research from the word list");
+  const state=register(approved);
+  await advanceIdentity(sql,id,state,freshIdentityState());
+  const delivered=await studioBrief(sql,id,state);
+  assert.deepEqual(delivered?.naming?.excludedWords,["Glow","Éclat"]);
+  assert.throws(()=>assertVisibleArtworkText("Glow",delivered?.naming?.excludedWords),
+    error=>error instanceof ArtworkRepairHold&&error.code==="studio_avoid_word_detected");
+});
+
+test("Retained-name exclusions never infer decorative bans or carry private, uncertain or unreviewed material",async()=>{
+  for(const value of ["No circles or abstract figures.","Glow is a possible visual reference.",
+    "Words to avoid: Glow. Keep this private.","Words to avoid: founder@example.invalid",
+    "Words to avoid: Glow, 08032169999"]){
+    const {sql,memory,names}=retainedNameFixture(value);
+    assert.equal((await saveName(sql,id,memory,epoch,interview,names)).naming?.excludedWords,undefined,value);
+  }
+  for(const status of ["partial","planned","assumption","declined","contradiction","not_applicable"] as const){
+    const {sql,memory,names}=retainedNameFixture();memory.coverage.find(row=>row.field==="limits")!.status=status;
+    assert.equal((await saveName(sql,id,memory,epoch,interview,names)).naming?.excludedWords,undefined,status);
+  }
+  for(const change of [
+    (memory:ReturnType<typeof fixture>["memory"])=>{memory.turns.at(-1)!.reviewRequired=true;},
+    (memory:ReturnType<typeof fixture>["memory"])=>{memory.turns.at(-1)!.answer+=" Keep this private.";},
+    (memory:ReturnType<typeof fixture>["memory"])=>{memory.coverage.find(row=>row.field==="limits")!.evidence[0].quote="Words to avoid: Invented";},
+    (memory:ReturnType<typeof fixture>["memory"])=>{memory.topUp=[{field:"limits",question:"Any words to leave out?",answer:"Words to avoid: New"}];},
+    (memory:ReturnType<typeof fixture>["memory"])=>{memory.turns.push({id:memory.turns.length+1,focus:"limits",mode:"write",question:"Keep these limits?",answer:"I have withdrawn that list.",assessment:[]});},
+  ]){
+    const {sql,memory,names}=retainedNameFixture();change(memory);
+    assert.equal((await saveName(sql,id,memory,epoch,interview,names)).naming?.excludedWords,undefined);
+  }
+});
+
+test("A reviewed or corrected retained-name word list supersedes the prior list without editing old approvals",async()=>{
+  const {sql,db,memory,names}=retainedNameFixture();
+  memory.topUp=[{field:"limits",question:"Any words to leave out?",answer:"Words to avoid: Shimmer, Radiance",reviewed:true}];
+  const approved=await saveName(sql,id,memory,epoch,interview,names);
+  assert.deepEqual(approved.naming?.excludedWords,["Shimmer","Radiance"]);
+  const legacy=structuredClone(approved);delete legacy.naming!.excludedWords;db.rows.set(id,legacy);
+  const writes=db.writes;
+  assert.equal(selectedBrief(legacy,id,memory,epoch,interview,names).excludedWords,undefined);
+  assert.deepEqual(briefPointer(await saveName(sql,id,memory,epoch,interview,names)),briefPointer(legacy));
+  assert.equal(db.writes,writes);
+
+  const corrected=retainedNameFixture();
+  add(corrected.memory,"limits","corrected","Avoid the words: Glow and Shimmer");
+  assert.deepEqual((await saveName(corrected.sql,id,corrected.memory,epoch,interview,corrected.names)).naming?.excludedWords,["Glow","Shimmer"]);
+});
+
 // Use the production registration path so receipt and context are independent
 // consumers of the locked name, culture and reviewed evidence.
 function register(b:SharedBrief){
@@ -174,6 +271,8 @@ test("Identity and Studio pin the same source, check consent on each read and in
   await advanceIdentity(sql,id,next,state);
   assert.equal((await studioBrief(sql,id,next))?.studio,undefined);
   await assert.rejects(advanceIdentity(sql,id,next,state),BriefChanged);
+  await assert.rejects(saveFoundation(sql,id,memory,epoch+1,interview+1),BriefChanged);
+  db.grant=epoch+1;
   const reset=await saveFoundation(sql,id,memory,epoch+1,interview+1);
   assert.equal(reset.identity,undefined);
   assert.equal(reset.naming,undefined);

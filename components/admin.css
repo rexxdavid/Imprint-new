@@ -256,3 +256,20 @@
  .studio-app .studio-brief button.brief-key{font-size:12px;gap:7px}
 }
 @media(prefers-reduced-motion:reduce){.studio-app *,.studio-login *{animation:none!important;transition:none!important}}
+.admin-costs .studio-toolbar{display:flex;align-items:end;flex-wrap:wrap;gap:12px;padding:16px 0}
+.admin-costs label{display:grid;gap:5px;font-size:13px}
+.admin-costs input,.admin-costs select{min-width:100px;max-width:240px;padding:9px;border:1px solid #d5d5d5;border-radius:6px;background:white;color:#191919}
+.admin-costs .studio-table-wrap{overflow:auto}
+.admin-costs td small,.admin-costs th small{display:block;font-weight:400;font-size:11px;max-width:220px;overflow-wrap:anywhere}
+.admin-costs .studio-card{margin:16px 0;padding:16px}
+.admin-costs details summary{cursor:pointer;font-weight:600}
+.admin-costs .studio-table th button{font:inherit;color:inherit;background:transparent;border:0;cursor:pointer;text-align:left}
+.admin-settings .studio-panel,.admin-settings .studio-card{padding:24px;margin:20px 0;background:var(--s-white);border:1px solid var(--s-border);border-radius:12px}
+.admin-settings p{margin:12px 0}
+.admin-settings label{display:grid;gap:6px;margin:14px 0;max-width:600px}
+.admin-settings input,.admin-settings select{padding:10px;border:1px solid var(--s-border);border-radius:7px;background:white;color:var(--s-ink);width:100%}
+.admin-settings input[type=checkbox]{width:auto;justify-self:start}
+.admin-settings details{padding:16px 0;border-top:1px solid var(--s-border)}
+.admin-settings summary{cursor:pointer;font-weight:600}
+.admin-settings table{border-collapse:collapse;width:100%;font-size:12px}
+.admin-settings th,.admin-settings td{padding:10px;text-align:left;overflow-wrap:anywhere}

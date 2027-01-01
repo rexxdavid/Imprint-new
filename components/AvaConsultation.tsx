@@ -4,6 +4,8 @@ import {AvaAnswerReview, QuickChoices} from "./AvaAnswerReview";
 import { privateAvaText } from "../src/lib/ava-privacy";
 import { resolveLaunch, reviewedDna, reviewLaunch } from "../src/lib/ava-current";
 
+import {ClosingRange} from "./ClosingRange";
+import {currentOffers,rangeMatchesOffers,type ProductRange} from "../src/lib/product-range";
 import {Strategy} from "./Strategy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AvaMemory, AvaMode } from "../src/lib/ava-supervisor";
@@ -19,6 +21,7 @@ import { refinedBrief } from "../src/lib/ava-refinement";
 import { discoveryReach } from "../src/lib/ava-report";
 import { spellingHeader } from "../src/lib/ava-spelling";
 import { ImprintMark } from "./ImprintMark";
+import { HeaderActions } from "./HeaderActions";
 import { AvaAudio, ConversationAudio, AUDIO_LIMIT_SECONDS, type AudioPhase } from "./ava-audio";
 import type { IntakeDraft } from "./client-intake";
 import { answerGuide, unchangedExample } from "./ava-answer-guide";
@@ -123,6 +126,7 @@ export function AvaWelcome({ intake, resume, busy, notice, onStart, sample, cont
 }
 
 type Session = {
+  aiProvider?:"openai"|"openrouter"; aiProviderLabel?:string; aiModels?:{ava:string;realtime:string;transcription:string}; providerScope?:string; audioScope?:string; reviewScope?:string;
   revision: number;
   mode: AvaMode;
   semantic: boolean;
@@ -140,19 +144,22 @@ type Session = {
   memory: AvaMemory;
   topUp?: {field:string; question:string}[];
   topUpSaved?: boolean;
+  closing?: {missing:string[];before:{count:number;total:number;percent:number};after:{count:number;total:number;percent:number}};
+  corrections?: {field:string;question:string;missing:boolean;label:string}[];
   spoken: Record<string, string>;
   receipts: { mode: string; outcome: string }[];
 };
 type ExtraAnswer = {field:string; answer:string};
-type ExtraDraft = { values:Record<string,string>; status:"editing"|"skipped"|"submitted"|"invalid" };
+type ExtraDraft = { values:Record<string,string>; status:"editing"|"skipped"|"submitted"|"invalid"|"saved"; edit?:string };
 type Intent =
-  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-azure-mai-v2" | "openrouter-azure-mai-continuous-client-v2" | "openrouter-azure-mai-continuous-qa-v2"; prepare?: true; startingFromScratch?: true }
+  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?:string;providerScope?:string; prepare?: true; startingFromScratch?: true }
   | { action: "begin" }
   | { action: "spellings"; values: string[] }
-  | { action: "topup"; answers: ExtraAnswer[] }
+  | { action: "range"; range: ProductRange|null; confirm:true }
+  | { action: "topup"; answers: ExtraAnswer[]; confirm:true }
   | { action: "mode"; mode: AvaMode }
   | { action: "materials"; context: AvaMaterialContext; uploads: Upload[] }
-  | { action: "review"; index: number; reviewConsent: "openrouter-file-v1" }
+  | { action: "review"; index: number; reviewConsent:string }
   | { action: "answer" | "finish"; text: string; id: string };
 type Panel = "privacy" | "voice" | "review" | "materials" | null;
 const phaseLabels = { idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking" };
@@ -226,7 +233,7 @@ function Transcript({ session, expanded }: { session: Session; expanded: boolean
   return (
     <details className={styles.transcript} data-testid="ava-transcript" open={expanded}>
       <summary>Transcript <span>{turns.length} {turns.length === 1 ? "answer" : "answers"}</span></summary>
-      {!session.memory.done && session.memory.materials && <SavedMaterials value={session.memory.materials} />}
+      {!session.memory.done && session.memory.materials && <SavedMaterials providerLabel={session.aiProviderLabel} value={session.memory.materials} />}
       <ol>
         {turns.map((turn, i) => (
           <li key={turn.id}>
@@ -255,7 +262,7 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
   const heading=useRef<HTMLHeadingElement>(null);
   const saved=session.topUpSaved || !!session.memory.topUp?.length;
   useEffect(()=>{
-    if (saved && draft.status==="submitted") heading.current?.focus();
+    if (saved && draft.status==="saved") heading.current?.focus();
   },[saved,draft.status]);
   if (!session.memory.done) return null;
   const launchNote=session.memory.topUp?.find(item=>item.field==="launch");
@@ -263,60 +270,67 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
   const unanswered=session.memory.coverage.filter(row=>{
     if (!["price","channels","launch"].includes(row.field)) return false;
     const note=session.memory.topUp?.find(item=>item.field===row.field);
-    if (row.field==="launch" && note && !resolveLaunch(note.answer)) return true;
+    if(session.topUp?.some(q=>q.field===row.field))return true;
+    if (row.field==="launch" && note && !resolveLaunch(note.answer)?.place) return true;
     return !note && reviewLaunch(row,session.memory.turns).status==="missing";
   });
   const omitted=unanswered.length>0 && <small>Not answered · {unanswered.map(row=>FIELD_LABELS[row.field]).join(" · ")}</small>;
-  // A different tab may have saved first. Keep unsent differences available
-  // to copy, outside the canonical transcript, even after a failed restore.
-  const unsent=Object.entries(draft.values).filter(([field,value])=>value.trim() &&
-    !session.memory.topUp?.some(row=>row.field===field && row.answer===value.trim().normalize("NFC")));
-  if (saved) return (
+  const corrections=session.corrections??[];
+  const previous=session.memory.topUp??[];
+  const edit=corrections.find(q=>q.field===draft.edit);
+  const questions=edit?[edit]:[...corrections.filter(q=>q.missing),...(session.topUp??[])].slice(0,7);
+  const savedSummary=saved && (
     <section className={styles.nameCheck} data-testid="ava-topup-saved" role="status">
-      <h2 tabIndex={-1} ref={heading}>{unsent.length ? "Other answers were already saved" : "Additional answers saved"}</h2>
-      <p>Your strategist can review these notes alongside the original interview. They’re included in your transcript.</p>
-      {savedPlace && <p>Launch location · <bdi>{savedPlace}</bdi>. Select the note in Naming to suggest this market.</p>}
+      <h2 tabIndex={-1} ref={heading}>Additional answers saved</h2>
+      <p>Your latest notes are in your transcript. You can add details or correct an answer below.</p>
+      {savedPlace && <p>Launch location · <bdi>{savedPlace}</bdi></p>}
       {omitted}
-      {unsent.length>0 && <div>
-        <h3>Unsaved edits</h3>
-        <p>Copy these before leaving. They aren’t in your transcript.</p>
-        {unsent.map(([field,value])=><p key={field}><b>{FIELD_LABELS[field]}</b> · {value}</p>)}
-      </div>}
     </section>
   );
-  const questions=session.topUp?.slice(0,7);
-  if (!questions?.length) return null;
+  const editable=corrections.filter(q=>!q.missing);
+  const controls=editable.length>0 && !edit && (
+    <details className={styles.savedDraft}>
+      <summary>Correct a saved answer</summary>
+      <div className={styles.tools}>
+        {editable.map(q=><button type="button" key={q.field} disabled={waiting} onClick={()=>
+          change({...draft,status:"editing",edit:q.field})}>{q.label}</button>)}
+      </div>
+    </details>
+  );
+  if (!questions.length) return <>{savedSummary}{controls}</>;
   if (draft.status==="skipped") return (
-    <section className={styles.nameCheck}>
+    <>{savedSummary}{controls}<section className={styles.nameCheck}>
       <p>Your interview is saved as it is.</p>
       {omitted}
       <button type="button" data-testid="ava-reopen-topup" onClick={()=>change({...draft,status:"editing"})}>Add details</button>
-    </section>
+    </section></>
   );
   const answers=questions.map(({field})=>({field,answer:(draft.values[field] ?? "").trim().normalize("NFC")}))
     .filter(row=>row.answer.length>0);
   return (
-    <form className={styles.nameCheck} data-testid="ava-topup" aria-labelledby="ava-topup-title" aria-busy={saving}
+    <>{savedSummary}{controls}<form className={styles.nameCheck} data-testid="ava-topup" aria-labelledby="ava-topup-title" aria-busy={saving}
       onSubmit={event=>{
         event.preventDefault();
         if (waiting || !answers.length) return;
-        if (answers.some(row=>privateAvaText(row.answer))) return change({...draft,status:"invalid"});
+        const safe=answers.filter(row=>!privateAvaText(row.answer));
+        if (!safe.length) return change({...draft,status:"invalid"});
         change({...draft,status:"submitted"});
-        save(answers);
+        save(safe);
       }}>
       <div className={styles.tools}>
-        <span className={styles.overline}>{questions.length} optional {questions.length===1?"question":"questions"}</span>
+        <span className={styles.overline}>{edit?"Written correction":questions.length+(questions.length===1?" question":" questions")}</span>
         <button type="button" data-testid="ava-skip-topup" disabled={waiting}
-          onClick={()=>change({...draft,status:"skipped"})}>Leave as is</button>
+          onClick={()=>change({...draft,edit:undefined,status:edit?"editing":"skipped"})}>{edit?"Back to questions":"Leave as is"}</button>
       </div>
-      <h2 id="ava-topup-title">Fill in the gaps</h2>
-      <p>Answer any that feel useful. You can save these notes once for your strategist to review. Your original interview stays as it is.</p>
+      <h2 id="ava-topup-title">{edit?"Correct your answer":"Fill in the gaps"}</h2>
+      <p>Confirm the details you want in your brief. You can return to change them. Your original interview stays as it is.</p>
       <div className={styles.materials}>
         {questions.map(({field,question},i)=>{
           const example=sampleText(question);
           const id="ava-topup-"+i;
+          const prior=previous.find(note=>note.field===field)?.answer;
           const value=draft.values[field] ?? "";
-          const update=(text:string)=>change({values:{...draft.values,[field]:text},status:"editing"});
+          const update=(text:string)=>change({...draft,values:{...draft.values,[field]:text},status:"editing"});
           const quick=field==="price" || field==="channels" || field==="launch";
           const launch=field==="launch" && value.trim()?resolveLaunch(value):undefined;
           const background=field==="launch" && !!value.trim() && !launch;
@@ -326,6 +340,7 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
               <span id={id+"-question"}>{i+1}. {withoutExample(question)}</span>
               {field!=="launch" && example && <small>For example, “{example}”</small>}
             </label>
+            {prior && <small>Last saved · {prior}</small>}
             {quick && <QuickChoices field={field} id={id} value={value} change={update} waiting={waiting}/>}
             {field==="launch"
               ? <input id={id} data-testid="ava-topup-answer" data-field={field} type="text" maxLength={480}
@@ -354,9 +369,9 @@ function AdditionalAnswers({ session, draft, change, save, waiting, saving }: {
         We couldn’t confirm the save. Your answers are still here. Check your connection and try again.
       </p>}
       <button type="submit" className={styles.primary} data-testid="ava-save-topup" disabled={waiting || !answers.length}>
-        {saving ? "Saving…" : "Save additional answers"}
+        {saving ? "Saving…" : "Confirm and save answers"}
       </button>
-    </form>
+    </form></>
   );
 }
 
@@ -388,7 +403,7 @@ function ConfirmExistingName({token,session,open}:{token:string;session:Session;
     finally{setBusy(false)}
   }
   return <>
-    <button id="ava-next-title" type="button" data-testid="ava-keep-name" onClick={()=>dialog.current?.showModal()}>Confirm my existing name →</button>
+    <button type="button" data-testid="ava-keep-name" onClick={()=>dialog.current?.showModal()}>Keep my existing name →</button>
     <dialog className={styles.confirmBrand} ref={dialog} aria-labelledby="confirm-brand-title"
       onCancel={event=>{event.stopPropagation();if(busy)event.preventDefault()}}>
       <form className={styles.contactForm} onSubmit={event=>{event.preventDefault();void confirm()}}>
@@ -413,10 +428,10 @@ function ConfirmExistingName({token,session,open}:{token:string;session:Session;
   </>;
 }
 
-function ClosingPage({ token, session, unsentText, interrupted, unheard, save, waiting, extra, changeExtra, saveExtra, savingExtra, onOpenNaming, onOpenLogo }: {
+function ClosingPage({ token, session, unsentText, interrupted, unheard, save, waiting, extra, changeExtra, saveExtra, savingExtra, saveRange, onOpenNaming, onOpenLogo }: {
   token: string; session: Session; unsentText: string; interrupted: boolean; unheard: boolean; save: (values: string[]) => void; waiting: boolean;
   extra: ExtraDraft; changeExtra: (value:ExtraDraft)=>void; saveExtra:(answers:ExtraAnswer[])=>void; savingExtra:boolean;
-  onOpenNaming:()=>void; onOpenLogo:()=>void;
+  saveRange:(range:ProductRange|null)=>void; onOpenNaming:()=>void; onOpenLogo:()=>void;
 }) {
   const { spellings = [] } = session.memory;
   const entry=namingEntry(session.memory);
@@ -427,7 +442,21 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
   const values = pending.map((_,i) => (draft[i] ?? "").trim().normalize("NFC"));
   const heading = useRef<HTMLHeadingElement>(null);
   const [failed, setFailed] = useState(false);
-  const { turns, done, dna, question } = session.memory;
+  const { turns, done, dna, question, range } = session.memory;
+  const offers=done?currentOffers(session.memory):[];
+  const rangeReady=rangeMatchesOffers(range,offers);
+  const editOffer=session.corrections?.some(q=>q.field==="offer");
+  const canConfirm=offers.length>0||editOffer||session.topUp?.some(q=>q.field==="offer");
+  function reviewLeadOffers(){
+    if(!offers.length)changeExtra({...extra,status:"editing",edit:editOffer?"offer":undefined});
+    requestAnimationFrame(()=>{
+      const editor=document.getElementById("ava-lead-offers");
+      if(offers.length&&editor instanceof HTMLDetailsElement)editor.open=true;
+      const input=offers.length?editor?.querySelector("input"):document.querySelector<HTMLElement>('[data-field="offer"]');
+      input?.focus();
+      input?.scrollIntoView({block:"center"});
+    });
+  }
   const last = session.spoken[String(turns.length)];
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -477,14 +506,26 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
           <div className={styles.composer}><textarea aria-label="Unsent draft" readOnly rows={3} value={unsentText}/></div>
         </div>}
         <p>{done && session.topUp?.length && !session.topUpSaved && !session.memory.topUp?.length && extra.status!=="skipped"
-          ? session.memory.pacing ? "You can add optional details in writing below, at your own pace."
-            : "Your conversation is saved. A few optional questions below can help your strategist fill in missing details."
+          ? session.memory.pacing ? "You can add details in writing below, at your own pace."
+            : "Your conversation is saved. Fill in any missing details below at your own pace."
           : "You’ve put the idea behind your brand into words. Keep a copy of the conversation and come back to it as your brand takes shape."}</p>
         {review&&<div className={styles.notice} data-testid="ava-evidence-review">
+          {session.closing && <>
+            <strong>Interview coverage · {session.closing.before.count}/{session.closing.before.total} ({session.closing.before.percent}%)</strong>
+            <p>After Closing Review · {session.closing.after.count}/{session.closing.after.total} ({session.closing.after.percent}%)</p>
+            {!!session.closing.missing.length && <p data-testid="ava-required-details">Still needed before generation · {session.closing.missing.map(f=>FIELD_LABELS[f]).join(" · ")}</p>}
+          </>}
+          {!rangeReady&&done&&<div data-testid="ava-required-offers">
+            <p>{offers.length?"Confirm which products or services should lead before starting new naming or design work.":
+              "A confirmed offer is needed before starting new naming or design work. You can still review saved work."}</p>
+            {canConfirm&&<button type="button" disabled={waiting||savingExtra} onClick={reviewLeadOffers}>
+              {offers.length?"Choose lead offers":"Review my offer"}
+            </button>}
+          </div>}
           <strong>Brief coverage · {review.score}%</strong>
           <p>{review.confidence.direct} of {review.confidence.total} decisions have direct answers. Coverage alone cannot confirm accuracy.</p>
           {!!review.confidence.review.length&&<p>Check these details before you approve your brief · {review.confidence.review.join(" · ")}</p>}
-          {review.unresolved.includes(FIELD_LABELS.audience)&&<p>Your customers are unconfirmed. You can enter them when you review the naming brief.</p>}
+          {review.unresolved.includes(FIELD_LABELS.audience)&&<p>Your intended customers still need confirmation in Closing Review.</p>}
           {session.topUp?.length&&!session.topUpSaved?<p>Return to this saved conversation to add written details below.</p>:null}
         </div>}
         {unheard && <p role="alert" className={styles.notice}>I couldn’t transcribe your last answer. Only earlier answers are in this transcript.</p>}
@@ -501,6 +542,7 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
       </div>
       <AdditionalAnswers session={session} draft={extra} change={changeExtra} save={saveExtra}
         waiting={waiting} saving={savingExtra} />
+      {done && <ClosingRange offers={offers} saved={range} ready={rangeReady} waiting={waiting} save={saveRange}/>}
       {pending.length > 0 ? (
         <form className={styles.nameCheck} data-testid="ava-name-check" aria-labelledby="ava-name-title"
           onSubmit={event => { event.preventDefault(); if (!waiting) { setAttempted(true); save(values); } }}>
@@ -541,6 +583,7 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
       {done && <Strategy next={entry} key={session.revision} enabled={session.strategyAvailable} token={token} interview={session.revision}
         waiting={waiting||savingExtra} unfinished={pending.length>0||!!(session.topUp?.length&&!session.topUpSaved&&!session.memory.topUp?.length&&extra.status!=="skipped")}>
       <section className={styles.nextPhase} aria-labelledby="ava-next-title">
+        {!rangeReady&&<p>For new work, return to Closing Review to confirm {offers.length?"your lead offers":"what you offer and which products or services should lead"}. You can still open a saved brief or identity.</p>}
         {entry==="requested" ? <>
           <h2 id="ava-next-title">Find a name that feels like you.</h2>
           <p>Choose a language or cultural tradition, or leave it open. You’ll check your Brand DNA and approve the search before IMPRINT explores names in groups of five.</p>
@@ -554,7 +597,6 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
               onClick={onOpenNaming}>Continue to naming →</button>
           </>}
           <LogoAccess token={token} disabled={waiting||savingExtra} open={onOpenLogo}
-            missingName={canConfirmExistingName(session.memory)?<ConfirmExistingName token={token} session={session} open={onOpenLogo}/>:undefined}
             fallback={<>
           <span className={styles.overline}>Visual identity</span>
           <h2 id="ava-next-title">Logo, typography and colour</h2>
@@ -563,6 +605,9 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
         </>}
         {entry==="requested"&&<LogoAccess token={token} disabled={waiting||savingExtra} open={onOpenLogo}/>}
       </section></Strategy>}
+      {done&&canConfirmExistingName(session.memory)&&<section className={styles.nextPhase}>
+        <ConfirmExistingName token={token} session={session} open={onOpenLogo}/>
+      </section>}
     </section>
   );
 }
@@ -637,7 +682,8 @@ function Consent({ session, voice, disabled, save, close }: {
     save({
       action: "consent", semantic, audio: semantic && audio,
       ...(offerNaming && semantic && needsName ? {startingFromScratch:true as const} : {}),
-      audioScope: semantic && audio ? (session.streamExercise ? (session.voiceCheck ? "openrouter-azure-mai-continuous-qa-v2" : "openrouter-azure-mai-continuous-client-v2") : "openrouter-azure-mai-v2") : undefined,
+      providerScope:session.providerScope,
+      audioScope: semantic && audio ? session.audioScope : undefined,
       prepare: prepare || (session.semantic && !session.expiresAt) ? true : undefined,
     }, prepare);
   }
@@ -646,14 +692,14 @@ function Consent({ session, voice, disabled, save, close }: {
   if (voice && session.semantic && !session.audio) return (
     <section className={styles.permission} aria-labelledby="voice-title">
       <h1 id="voice-title">Speak with Ava</h1>
-      <p id="voice-terms">{session.streamExercise && <>Your microphone stays on while Ava speaks. You can interrupt her. Your device listens for speech and briefly holds the start of your answer. When it detects speech, it streams your answer, including interruptions, pauses and possible background voices or speaker audio. Use headphones and a quiet room. </>}Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
+      <p id="voice-terms">{session.streamExercise && <>Your microphone stays on while Ava speaks. You can interrupt her. Your device listens for speech and briefly holds the start of your answer. When it detects speech, it streams your answer, including interruptions, pauses and possible background voices or speaker audio. Use headphones and a quiet room. </>}Enabling voice sends your audio to {session.aiProviderLabel} using {session.aiModels?.realtime} for voice replies and {session.aiModels?.transcription} for transcription. Providers may retain data for safety.</p>
       <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} {session.streamExercise ? (session.voiceCheck ? "Start once for a greeting and two listening windows. Pause or type to stop the microphone." : "Take your time before answering. Speak in short turns and pause for two seconds when you’re done. Pause, type or leave to stop your microphone.") : "Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers."} Each spoken answer has a {AUDIO_LIMIT_SECONDS}-second limit. For a longer answer, switch to text.</p>
       <small>Turn voice off anytime in Privacy. You can always use text.</small>
-      <div className={styles.choices}>
+      <footer className={styles.voiceFooter} data-testid="ava-voice-footer">
         <button className={styles.primary} data-testid="ava-audio-consent" aria-describedby="voice-terms"
           disabled={disabled || !allowVoice} onClick={() => submit(true)}>{session.streamExercise ? "Enable continuous voice" : "Enable voice"}</button>
         <button disabled={disabled} onClick={close}>Cancel</button>
-      </div>
+      </footer>
     </section>
   );
   return (
@@ -663,7 +709,7 @@ function Consent({ session, voice, disabled, save, close }: {
         <details>
           <summary>Privacy details</summary>
           <p>You can skip any topic. Leave out personal details, confidential information and client files. Exact retention terms are still under review.</p>
-          <p>Voice is optional and needs separate permission. Audio goes through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. You can withdraw permission in Privacy for future turns.</p>
+          <p>Voice is optional and needs separate permission. Audio goes to {session.aiProviderLabel} using {session.aiModels?.realtime} for voice replies and {session.aiModels?.transcription} for transcription. You can withdraw permission in Privacy for future turns.</p>
         </details>
       </div>
       <p id="privacy-terms">IMPRINT saves transcripts and analysis. Providers may retain data for safety.</p>
@@ -679,7 +725,7 @@ function Consent({ session, voice, disabled, save, close }: {
       <label>
         <input type="checkbox" data-testid="ava-semantic-consent" aria-describedby="privacy-terms"
           checked={semantic} disabled={disabled} onChange={event => setSemantic(event.target.checked)} />
-        <span>I agree to send answers and brand notes to OpenAI via OpenRouter for analysis and follow-ups.</span>
+        <span>I agree to send answers and brand notes to {session.aiProviderLabel} using {session.aiModels?.ava} for analysis and follow-ups.</span>
       </label>
       {session.audio && semantic && (
         <button data-testid="ava-revoke-voice" disabled={disabled} onClick={() => submit(false)}>Turn off voice</button>
@@ -824,13 +870,26 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       }
       if (!next.semantic || next.mode === "voice") setTyping(false);
       if (!next.semantic || !next.memory.done) setExtra({values:{},status:"editing"});
-      else if (failure==="invalid_topup") setExtra(prev=>({...prev,status:"invalid"}));
+      else if (intent?.action==="topup" || !intent) setExtra(prev=>{
+        if(prev.status!=="submitted")return prev;
+        // A restore is read-only. Discard a draft only after its exact value
+        // appears in the saved revision, including after a lost acknowledgement.
+        const values=Object.fromEntries(Object.entries(prev.values).filter(([field,value])=>value.trim() &&
+          !next.memory.topUp?.some(n=>n.field===field && n.answer===value.trim().normalize("NFC"))));
+        if(!Object.keys(values).length)return {values,status:"saved"};
+        const edit=prev.edit && values[prev.edit]?prev.edit:undefined;
+        return {values,edit,status:failure==="invalid_topup"||!failure?"invalid":"submitted"};
+      });
       setNow(Date.now());
       setSession(next);
       retryIndex.current = 0;
       setOffline(null);
       if (failure && !next.memory.done) {
-        if (intent?.action === "review") {
+        if (/^ai_provider_|^ai_settings_|^provider_http_/.test(failure)) {
+          setNotice((next.aiProviderLabel||"The selected AI provider")+(failure==="ai_provider_key_missing"?" is selected, but its server key is missing. Ask the administrator to configure it or change the provider.":" could not complete the request. No alternative provider was used. Your answers are saved."));
+        } else if(failure==="provider_consent_required") {
+          setNotice("The AI provider settings changed. Review the updated provider and renew permission before continuing.");
+        } else if (intent?.action === "review") {
           setNotice("Your file is saved. I couldn’t confirm the visual review. We can continue with your notes alone.");
         } else if (intent?.action === "materials") {
           const guidance: Record<string, string> = {
@@ -1160,8 +1219,9 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
     (lastAudio.outcome === "realtime_no_speech" || lastAudio.outcome.startsWith("realtime_transcription"));
   const voiceProblem = !activeAudio && !offline && lastAudio?.mode === "voice" &&
     (lastAudio.outcome === "audio_interrupted" || lastAudio.outcome === "speech_drift");
-  const closing = !!session?.semantic && !privacy && !offline && !session.busy && !activeAudio && !continuing &&
+  const readyForClosing = !!session?.semantic && !offline && !session.busy && !activeAudio && !continuing &&
     turns > 0 && (completed || (session.voiceCheck && (qaEnded || capped)));
+  const closing = readyForClosing && !privacy;
   const secondsLeft = Math.max(0, Math.ceil((recordUntil - now) / 1000));
   const atCutoff=voiceCutoff && !waiting && !activeAudio && !privacy && !completed && !reviewing &&
     session?.semantic && turns===voiceCutoff.count && session.memory.question===voiceCutoff.question;
@@ -1181,39 +1241,53 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
         {showCountdown && <small data-testid="ava-voice-seconds">{secondsLeft}s left</small>}
       </div>
   );
+  const sessionActions=<>
+          {session?.semantic && !privacy && (
+            <button data-testid="ava-privacy" onClick={() => { stop(); setPanel("privacy"); }}>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>
+              Privacy
+            </button>
+          )}
+          <button data-testid="ava-exit" onClick={() => { stop(false); onExit(); }}>
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M8 3H3v14h5M8 10h10m-4-4 4 4-4 4"/>
+            </svg>
+            Exit
+          </button>
+  </>;
+  // Cancelling Privacy should return to the same shortlist or story. Drop the
+  // old view on consent changes and reload from the authorised session.
+  const keepNaming=!!(readyForClosing && session && naming && namingEntry(session.memory)!=="closed" &&
+    (!privacy || (panel==="privacy" && operation!=="consent")));
+  const inNaming=keepNaming && !privacy;
+  const stageTitle=panel==="voice"?"Speak with Ava":privacy?"Privacy":closing?"Brand DNA":editing||preparing?"Your brand":"Meet Ava";
   if(logo&&closing&&session)return <main><ClientLogo token={token} back={()=>setLogo(false)}/></main>;
   return (
     <main className={styles.page} data-testid="ava-consultation"
       data-writing={writing || undefined} data-recap={reviewing&&!closing&&!completed||undefined}
       data-stage={naming && closing ? "naming" : closing ? "complete" : privacy ? "privacy" : editing || preparing || completed || reviewing ? "review" : "interview"}
       data-hands-free={String(handsFree)} data-mode={session?.mode} data-revision={session?.revision}>
-      <div className={`${styles.bar} ${styles.sessionBar}`} data-testid="ava-header">
+      {!inNaming&&<div className={`${styles.bar} ${styles.sessionBar}`} data-testid="ava-header">
         <div className="imprint-brand-lockup"><ImprintMark decorative /><span className="wordmark">imprint.</span></div>
-        {(showTalk||reviewing&&!closing&&!completed) && <div className={styles.interviewTrail} aria-label="Your progress">
+        {(showTalk||reviewing&&!closing&&!completed) ? <div className={styles.interviewTrail} aria-label="Your progress">
           <span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d="m4 13 5 5L20 6"/></svg>Your brand</span>
           <i/><span aria-current="step">Meet Ava</span><i/><span>Directions</span>
-        </div>}
-        <div className={styles.actions}>
-          {session?.semantic && !privacy && (
-            <button data-testid="ava-privacy" onClick={() => { stop(); setPanel("privacy"); }}>
-              Privacy
-            </button>
-          )}
-          <button data-testid="ava-exit" onClick={() => { stop(false); onExit(); }}>Exit
-            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M8 3H3v14h5M8 10h10m-4-4 4 4-4 4"/>
-            </svg>
-          </button>
-        </div>
-      </div>
-      {closing && session && naming && namingEntry(session.memory)!=="closed" ?
-        <NamingStudio endpoint="/api/sessions/current/ava/naming" token={token} onLogo={()=>setLogo(true)} onClose={()=>setNaming(false)} /> :
-      closing && session ? <ClosingPage token={token} session={session} unsentText={text} interrupted={!!voiceProblem} unheard={!!recognitionFailed}
+        </div> : <span className={styles.sessionTitle} aria-current="step">
+          {stageTitle}
+        </span>}
+        <div className={styles.sessionTools}><HeaderActions stage={stageTitle}>{sessionActions}</HeaderActions></div>
+      </div>}
+      {keepNaming && <NamingStudio key={session?.revision} standalone suspended={!inNaming} sessionActions={sessionActions}
+        endpoint="/api/sessions/current/ava/naming" token={token} onLogo={()=>setLogo(true)} onClose={()=>setNaming(false)} />}
+      {inNaming ? null : closing && session ? <ClosingPage token={token} session={session} unsentText={text} interrupted={!!voiceProblem} unheard={!!recognitionFailed}
         extra={extra} changeExtra={setExtra} savingExtra={operation==="topup"}
-        saveExtra={answers=>void sync({action:"topup",answers},session.revision)}
+        saveExtra={answers=>void sync({action:"topup",answers,confirm:true},session.revision)}
+        saveRange={range=>void sync({action:"range",range,confirm:true},session.revision)}
         waiting={waiting} save={values => void sync({action:"spellings", values},session.revision)}
         onOpenLogo={()=>setLogo(true)} onOpenNaming={()=>setNaming(true)} /> :
-      <div className={styles.layout} data-files={editing||preparing?"yes":"no"}>
+      <div className={styles.layout} data-files={editing||preparing?"yes":"no"}
+        {...(panel==="voice" && session?.semantic && !session.audio
+          ? {tabIndex:0,role:"region","aria-labelledby":"voice-title"} : {})}>
         {!reviewing&&<div className={styles.presence} data-state={phase}>
           <div className={styles.orbit}><AvaSphere phase={phase} level={level} /></div>
           <div className={styles.identity}>
@@ -1277,9 +1351,9 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
               <p>{session.memory.materials.uploads.length
                 ? "Choose each file you’d like Ava to review. You can also begin with your notes alone. Nothing is sent for visual review without your permission."
                 : "Check your notes before we start. You can still add a file or reference."}</p>
-              <SavedMaterials key={session.revision} value={session.memory.materials} preparing
+              <SavedMaterials providerLabel={session.aiProviderLabel} key={session.revision} value={session.memory.materials} preparing
                 disabled={!canStart} receipts={session.receipts}
-                onReview={index => void sync({ action: "review", index, reviewConsent: "openrouter-file-v1" }, session.revision)} />
+                onReview={index => void sync({ action: "review", index, reviewConsent:session.reviewScope??"" }, session.revision)} />
               {operation === "review" && <p role="status">Ava is reviewing your selected file…</p>}
               {left <= 60000 && <p role="status" className={styles.notice}>
                 {expired ? "This session has ended. Your materials are saved." : "Less than a minute remains in this session."}
@@ -1447,7 +1521,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                               <input type="checkbox" data-testid="ava-spelling-optin"
                                 checked={shareSpellings} disabled={!validSpelling || !canStart}
                                 onChange={event => setShareSpellings(event.target.checked)} />
-                              Send these spellings to Microsoft through OpenRouter with each voice answer, to help transcribe names.
+                              Send these spellings to {session.aiProviderLabel} with each voice answer, to help transcribe names.
                             </label>
                           </div>
                         </details>
@@ -1461,7 +1535,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                         Existing brand &amp; references
                         <span>{session.memory.materials ? "Edit" : "Optional"} ↗</span>
                       </button>
-                      {session.memory.materials && <SavedMaterials value={session.memory.materials} />}
+                      {session.memory.materials && <SavedMaterials providerLabel={session.aiProviderLabel} value={session.memory.materials} />}
                     </>
                   )}
                   {turns > 0 && !session.voiceCheck && !writing && (

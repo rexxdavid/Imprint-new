@@ -1,3 +1,4 @@
+import {runtimeAvaConsentScopes} from "../src/lib/ava-provider-consent";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ensureState, setGrant } from "../src/lib/ava-store";
@@ -97,7 +98,7 @@ test("signed logo route enforces consent, saves an approval, and restores its ex
   assert.equal((await logo("")).status, 401);
   assert.equal((await logo(token)).status, 403);
   await sql("update sessions set semantic_consent=true, semantic_consent_revision=1 where id=$1", [id]);
-  await setGrant(id, 1, false, true, null, true);
+  await setGrant(id, 1, false, true, null,true,(await runtimeAvaConsentScopes()).providerScope);
   const initial = await read(token, 0);
   const sourceRevision = initial.sourceRevision;
   assert.match(sourceRevision, /^[a-f0-9]{64}$/);

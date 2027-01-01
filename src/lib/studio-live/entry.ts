@@ -1,4 +1,10 @@
-import type {Screen} from "./contract";
+import type {Screen,Choice} from "./contract";
+
+/** Selects the click action only; reading a paused screen never dispatches work. */
+export function operationRecovery(screen:Pick<Screen,"stage"|"operationIssue"|"pendingReceipt"|"exhausted"|"repairOnly">):{label:string;event?:Choice}{
+  return screen.stage==="paused"&&screen.operationIssue&&!screen.pendingReceipt&&!screen.exhausted&&!screen.repairOnly?
+    {label:"Retry this step",event:{type:"retry"}}:{label:"Check saved version"};
+}
 
 // A browser proof identifies an entire local study, including its timestamps.
 // Compare the actual primary artwork and choices separately. A match is only

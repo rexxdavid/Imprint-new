@@ -1,5 +1,7 @@
 "use client";
 
+import {journeyTabs} from "../journey-tabs";
+
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { TransitionFrame } from "../identity/SectionTransition";
 import s from "./studio-ink.module.css";
@@ -83,6 +85,9 @@ export function selectedMotion(source:Source|undefined,record:CaseRecord,choice:
     .filter(hex=>/^#[0-9a-f]{6}$/i.test(hex)&&hex.toLowerCase()!==paper.toLowerCase())
     .map(hex=>hex.toUpperCase()))).slice(0,3);
   if(!inks.length)return;
+  // Two landings are part of the reveal. Split a single approved foreground
+  // across the original mask instead of inventing an extra brand colour.
+  if(inks.length===1)inks.push(inks[0]);
   const {image,width,height}=source,choiceInColour=currentLogoColour(record);
   return {image,width,height,paper,ink,drops:impacts(source,inks,paper),
     treatment:choiceInColour&&{ink:choiceInColour.ink,paper:choiceInColour.paper}};
@@ -228,6 +233,8 @@ export function StudioInkOpening({stage,brandName,approved,pending,onComplete}: 
 type HeaderStep = "logos" | "mark" | "type" | "colour" | "production" | "review" | "core-elements";
 type HeaderProps = {
   stage?: HeaderStep;
+  saved?: boolean;
+  transitioning?: boolean;
   back?: () => void;
   disabled?: boolean;
   toLogos?: boolean;
@@ -243,7 +250,7 @@ type HeaderProps = {
 };
 
 export function StudioIdentityHeader({
-  stage, back, disabled=false, destination, toLogos, onLogos, onType, onMark,
+  stage, back, saved=false, transitioning=false, disabled=false, destination, toLogos, onLogos, onType, onMark,
   onColour, onProduction, onReview, markLabel="Mark", includeMark=!!onMark,
 }: HeaderProps) {
   const [testId,label] = destination ? {
@@ -258,23 +265,32 @@ export function StudioIdentityHeader({
   // Keep optional live branches discoverable when they can actually be used.
   if (stage !== "core-elements") {
     if (includeMark || stage === "mark") steps.splice(1,0,["mark",markLabel,onMark]);
-    if (onProduction || stage === "production" || stage === "review") steps.push(["production","Proof",onProduction]);
+    if (!saved && (onProduction || stage === "production" || stage === "review")) steps.push(["production","Proof",onProduction]);
     if (onReview || stage === "review") steps.push(["review","Review",onReview]);
   }
   const index = steps.findIndex(([step]) => stage === step);
-  return <header data-testid="identity-header" className={s.header}>
+  const switchable=saved||!transitioning&&steps.some(([step,,visit])=>step!==stage&&!!visit);
+  const labels=journeyTabs(steps.map(([,title])=>title));
+  const nav=useRef<HTMLElement>(null);
+  useLayoutEffect(()=>{
+    const rail=nav.current;
+    const active=rail?.querySelector<HTMLElement>("[aria-current]");
+    if(rail&&active&&rail.scrollWidth>rail.clientWidth)
+      rail.scrollLeft=active.offsetLeft-(rail.clientWidth-active.offsetWidth)/2;
+  },[stage,switchable,steps.length]);
+  return <header data-testid="identity-header" className={s.header} data-switchable={stage&&switchable||undefined}>
     <span className={s.brand}><b aria-hidden="true">i.</b>imprint.</span>
     {stage && <>
-      <nav className={s.trail} aria-label="Identity system">
+      <nav ref={nav} data-journey-tabs={switchable?"steps":undefined} className={s.trail} aria-label="Identity system">
         {steps.map(([step,title,visit],i) => <Fragment key={step}>
           {i > 0 && <i aria-hidden="true"/>}
-          <button type="button" onClick={visit} disabled={disabled || !visit || i === index}
+          <button type="button" {...(switchable?labels[i].props:{})} onClick={visit} disabled={disabled || !visit || i === index}
             data-testid={"identity-nav-" + step} data-past={i < index || undefined}
             aria-current={i === index ? "step" : undefined}>
             {i < index && <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
               <path d="m4 13 5 5L20 6"/>
             </svg>}
-            {title}
+            {switchable?labels[i].label:title}
           </button>
         </Fragment>)}
       </nav>
@@ -284,7 +300,12 @@ export function StudioIdentityHeader({
       className={s.back} disabled={disabled}>
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m6-6-6 6 6 6"/></svg>
       Back
-    </button> : <a href="/" className={s.back} aria-disabled={disabled}
-      onClick={event => { if (disabled) event.preventDefault(); }}>Brand discovery ↗</a>}
+    </button> : <a href="/" className={s.back} aria-label="Brand discovery" title="Brand discovery"
+      aria-disabled={disabled} onClick={event => { if (disabled) event.preventDefault(); }}>
+      <span>Brand discovery ↗</span>
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="m3 10 9-7 9 7v10H15v-7H9v7H3Z"/>
+      </svg>
+    </a>}
   </header>;
 }

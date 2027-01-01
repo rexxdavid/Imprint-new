@@ -91,8 +91,14 @@ test("One developed idea can use one, two or three approved elements across tabs
   const state=openStudio(lock,boards);
   for(const n of [1,2,3]){
     const developedCore={elements:options.slice(0,n).map(o=>o.id),idea:"The orange wrapper echoes the first light of morning."};
-    const saved={...run,payload:structuredClone({developedCore,state})};
-    const screen=projectScreen(project,saved);
+    const pending={...run,payload:structuredClone({developedCore,state})};
+    const screen=projectScreen(project,pending);
+    assert.equal(screen.stage,"core");
+    assert.equal(screen.coreApproval?.approved,false);
+    assert.throws(()=>apply({...context,run:pending},{type:"select",boardId:"2"}),{status:409});
+    const approved=apply({...context,run:pending},{type:"approve_core",choice:"proposed"});
+    const saved={...pending,payload:approved};
+    assert.equal(projectScreen(project,saved).coreApproval?.approved,true);
     assert.equal(screen.core,developedCore.idea);
     assert.deepEqual(screen.coreElements,developedCore.elements);
     assert.equal(screen.boards[0].opening,"A square for you");
@@ -103,6 +109,7 @@ test("One developed idea can use one, two or three approved elements across tabs
     const planned=apply({...context,run:saved},choice.event);
     assert.equal(planned.state?.stage,"planning");
     assert.deepEqual(planned.developedCore,developedCore);
+    assert.equal(planned.coreApproval,approved.coreApproval);
     const next=projectScreen(project,{...saved,payload:planned});
     assert.equal(next.selected,"2");
     assert.equal(next.core,screen.core);

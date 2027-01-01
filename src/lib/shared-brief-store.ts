@@ -1,3 +1,6 @@
+import type {Dossier} from "./brief-research";
+import type {Direction} from "./strategy";
+import type {ProductRange} from "./product-range";
 // Private, server-side checkpoint. All authors use their existing transaction
 // and session lock. Neither a client payload nor a provider can set this row.
 import {digestOf} from "./identity-engine/digest";
@@ -11,15 +14,20 @@ export type Foundation=Pick<Inputs,"evidence"|"fields"|"refs"|"language"|"unansw
   market?:NonNullable<Inputs["fill"]["market"]>;
 };
 export type NameDecision={
+  strategyApproved?:true;
   name:string; route:"open"|"cultural"|"kept"; culture:string|null;
   selection:number[]; review:PrivateReviewEvidence;
   search?:{market:string;price:string|null;category:string;job:string};
+  excludedWords?:string[];
   scopeDigest?:string;
 };
 export type BriefPointer={source:string;epoch:number;interview:number};
 export type SharedBrief={
   version:1;sessionId:string;revision:number;epoch:number;interview:number;
-  foundation:Foundation;direction?:{revision:number;status:string;choice?:string};
+  provenance?:{field:string;turn?:number;note?:number;original:string;value:string;status:string}[];
+  range?:ProductRange;
+  research?:Dossier[];
+  foundation:Foundation;direction?:{revision:number;status:string;choice?:string;selected?:Direction};
   naming?:NameDecision;
   identity?:{revision:number;context:string;receipt:string;stage:string};
   studio?:{revision:number;edition:string;stage:string};
@@ -31,11 +39,12 @@ export class BriefChanged extends Error {
 export function sameBrief(ok:unknown):asserts ok {if(!ok)throw new BriefChanged();}
 export function briefPointer(b:SharedBrief):BriefPointer{
   const {sessionId,epoch,interview,foundation,direction,naming}=b;
-  return {epoch,interview,source:digestOf({sessionId,epoch,interview,foundation,direction,naming})};
+  return {epoch,interview,source:digestOf({sessionId,epoch,interview,foundation,direction,naming,
+    ...(b.range?{range:b.range}:{}),...(b.research?{research:b.research}:{}),...(b.provenance?{provenance:b.provenance}:{})})};
 }
-// No DDL or new retention policy. The existing session FK covers erasure.
+// Session deletion removes every version. All client reads are routed through authenticated session handlers.
 export async function readSharedBrief(sql:BriefSql,id:string,lock=false){
-  const [row]=await sql<{payload:SharedBrief}>("select payload from discovery_assessment_groups where session_id=$1 and evidence_key=$2 and group_no=3"+(lock?" for update":""),[id,briefKey]);
+  const [row]=await sql<{payload:SharedBrief}>("select payload from imprint_brief_versions where session_id=$1 and project_key=$2 order by revision desc limit 1"+(lock?" for update":""),[id,briefKey]);
   const b:SharedBrief|undefined=row?.payload;
   if(b)sameBrief(b.sessionId===id&&b.version===1&&Number.isSafeInteger(b.revision)&&b.revision>0&&b.foundation);
   return b;
@@ -46,11 +55,14 @@ export async function commitBrief(sql:BriefSql,next:SharedBrief){
   const stored={...next,revision:revision+1};
   const body=JSON.stringify(stored);
   sameBrief(Buffer.byteLength(body)<48_000);
-  const rows=revision===0?await sql(
-    "insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload) values($1,$2,3,$3::jsonb) on conflict(session_id,evidence_key,group_no) do nothing returning 1",
-    [sessionId,briefKey,body]):await sql(
-    "update discovery_assessment_groups set payload=$3::jsonb where session_id=$1 and evidence_key=$2 and group_no=3 and (payload->>'revision')::int=$4 returning 1",
-    [sessionId,briefKey,body,revision]);
+  // Never update a historical row. Two writers using the same parent
+  // revision race for the same primary key, only one can succeed.
+  const rows=await sql(`insert into imprint_brief_versions(session_id,project_key,payload,revision,epoch,interview)
+    select $1,$2,$3::jsonb,$4::int+1,$5,$6
+    where coalesce((select max(revision) from imprint_brief_versions where session_id=$1 and project_key=$2),0)=$4
+    and exists (select 1 from sessions where id=$1 and semantic_consent and semantic_consent_revision=$5)
+    on conflict (session_id,project_key,revision) do nothing returning 1`,
+    [sessionId,briefKey,body,revision,next.epoch,next.interview]);
   sameBrief(rows.length===1);
   return stored;
 }

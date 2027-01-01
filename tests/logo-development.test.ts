@@ -1,3 +1,6 @@
+import {before} from "node:test";
+import {mockProviderSettings} from "./provider-fixture";
+before(()=>mockProviderSettings("openai",false));
 import sharp from "sharp";
 import { clientSheetCopy } from "../src/lib/identity-engine/logo-development-sheet";
 import { studyRoughs, finishStudy } from "../src/lib/identity-engine/logo-review";
@@ -156,7 +159,7 @@ test("image-edit usage must include the input pixels and stay within its own all
 
 test("two independent visual reviews use actual pencil and ink pixels and catch a flipped feature",async t=>{
   cleared(t);
-  const model="openai/gpt-6.2-sol";
+  const model="gpt-4.1";
   const before=process.env.IMPRINT_OPENROUTER_MODELS;
   const rt=process.env.IMPRINT_REALTIME_SEMANTIC;
   t.after(()=>{
@@ -177,33 +180,33 @@ test("two independent visual reviews use actual pencil and ink pixels and catch 
       assert.equal(body.images.length,1);
       return Response.json(edited);
     }
-    assert.equal(url,"https://openrouter.ai/api/v1/chat/completions");
+    assert.equal(url,"https://api.openai.com/v1/chat/completions");
     const visual=body.messages[1].content;
     assert.equal(visual.length,calls.length===4||calls.length===8?4:3);
     assert.ok(visual.slice(1).every((x:{image_url:{url:string}})=>x.image_url.url.startsWith("data:image/jpeg;base64,")));
     assert.ok(!JSON.stringify(visual[0]).includes(concept.idea));
-    assert.equal(body.provider.allow_fallbacks,false);
+    assert.equal(body.provider,undefined);
     const value=calls.length===8?{creative:"rework",fidelity:"pass",critique:"This feels like software.",feature:"A single cut opens at the base."}:
       calls.length===6?{chosen:"neither",observation:"Both are generic instructions for opening a lid.",revision:"Explore the silhouette of the join."}:
       calls.length===2?{chosen:"right",observation:"The right study is more open.",revision:"Widen the opening."}:
       {creative:"pass",fidelity:"rework",critique:"The post changed sides.",feature:"The closing stroke is now on the other side."};
-    return Response.json({model,provider:"OpenAI",usage:{prompt_tokens:1100,completion_tokens:152,cost:.007},
-      choices:[{finish_reason:"stop",message:{content:JSON.stringify(value)}}]});
+    return Response.json({model,provider:"OpenAI",usage:{prompt_tokens:1100,completion_tokens:152},
+      choices:[{finish_reason:"stop",message:{content:JSON.stringify({...value,artworkInspection:{inspected:true,devices:{phone:false,laptop:false,tablet:false,screen_frame:false},visibleText:[]}})}}]});
   });
   const clean={...brief,research:""};
   const draft=await studyRoughs(clean,concept,"");
   assert.equal(draft.chosen,"right");
-  assert.equal(draft.costUSD,.06368);
+  assert.equal(draft.costUSD,.060096);
   assert.ok(draft.sample.length<30000);
   const finished=await finishStudy(clean,concept,{sample:draft.sample,feedback:"",revision:draft.revision});
   assert.equal(finished.verdict,"rework");
-  assert.equal(finished.costUSD,.06458);
+  assert.equal(finished.costUSD,.060996);
   assert.equal(calls.length,4);
   const rejected=await studyRoughs(clean,concept,"");
   assert.equal(rejected.chosen,"neither");
   assert.equal(rejected.sample,"");
   assert.ok(rejected.rough.endsWith(rough));
-  assert.equal(rejected.costUSD,.06368);
+  assert.equal(rejected.costUSD,.060096);
   assert.equal(calls.length,6);
   assert.equal(calls.filter(url=>url.endsWith("edits")).length,1);
   const other=await finishStudy(clean,concept,{sample:draft.sample,feedback:"",revision:draft.revision});

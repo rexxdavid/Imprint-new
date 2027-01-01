@@ -63,3 +63,12 @@ export function launchMarket(raw:string) {
   const term=place.replace(/\.(?=\s|\p{L}\b)/gu,"");
   return validPublicTerm("market",term) ? term : "";
 }
+
+// A private closing note stays out of suggestions. Compare it only against
+// an explicitly entered market, before granting a public search.
+export function matchesLaunchMarket(market:string,suggested:string,notes?:readonly {field:string;answer:string;reviewed?:true}[]) {
+  const correction=notes?.find(n=>n.field==="launch" && n.reviewed);
+  const expected=correction?launchMarket(correction.answer):suggested;
+  const key=(value:string)=>value.normalize("NFC").trim().toLowerCase().replace(/\s+/gu," ");
+  return !expected || key(market)===key(expected);
+}

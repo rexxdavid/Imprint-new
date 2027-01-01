@@ -23,7 +23,8 @@
 }
 .frame button.primary:hover:enabled,.frame .onward button:hover:enabled {background:#cfea60;text-decoration:none}
 .top,.tabs,.actions {flex:none;display:flex;align-items:center}
-.top {justify-content:space-between;gap:12px;padding:env(safe-area-inset-top) var(--pad) 0;min-height:calc(68px + env(safe-area-inset-top));border-bottom:1px solid var(--line)}
+.top {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px;padding:env(safe-area-inset-top) var(--pad) 0;min-height:calc(68px + env(safe-area-inset-top));border-bottom:1px solid var(--line)}
+.top>button {justify-self:end}
 .mark,.trail,.trail span {display:flex;align-items:center;gap:9px}
 .mark {font-size:34px;line-height:1;letter-spacing:-.082em;font-weight:710}
 .trail {font-size:14px;color:var(--sub)}
@@ -48,7 +49,7 @@
 .sphere:before {content:"";position:absolute;inset:13%;border-radius:50%;background:var(--lemon);box-shadow:inset -4px -9px 25px #99b4472b}
 .sphere canvas {display:block;position:absolute;inset:0;width:100%;height:100%}
 .toggle,.field {display:flex;gap:9px;margin-top:16px;font-weight:570}
-.toggle {align-items:center;cursor:pointer}
+.toggle {align-items:center;cursor:pointer;min-height:44px}
 .toggle input {accent-color:var(--ink);width:18px;height:18px;margin:0}
 .field {flex-direction:column}
 .field input {border:1px solid var(--line);background:transparent;padding:12px;color:var(--ink);width:100%;border-radius:12px;font:400 16px/1.25 "Instrument Sans",Arial,sans-serif}
@@ -128,9 +129,9 @@
 }
 @media(max-width:760px) {
   .frame {--pad:clamp(16px,5.6vw,32px)}
-  .top {min-height:calc(62px + env(safe-area-inset-top))}
+  .top {min-height:calc(62px + env(safe-area-inset-top));grid-template-columns:minmax(0,1fr) auto}
   .trail {display:none}
-  .mark {font-size:28px;gap:7px}
+  .mark {font-size:clamp(20px,6vw,26px);gap:6px}
   .tabs {padding:9px 12px;gap:4px}
   .frame .tabs button {padding:0 10px;min-height:44px;font-size:14px}
   .pane,.tabs+.pane {padding-block:24px}

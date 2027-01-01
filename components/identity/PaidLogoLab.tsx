@@ -3,6 +3,7 @@
 import {offerTopic,marketQueries} from "../../src/lib/identity-engine/logo-market";
 import {logoColourPng} from "./LogoColourArt";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {revealLogoValidation} from "../../src/lib/logo-form-validation";
 import { ImprintMark } from "../ImprintMark";
 import { ImprintResearchStage } from "../naming/ImprintResearchMotion";
 import type { LogoBrief, LogoProject, SketchConcept as Concept } from "../../src/lib/identity-engine/logo-contract";
@@ -29,7 +30,7 @@ import WordmarkComparison from "./WordmarkComparison";
 
 const sunburstModel="gpt-image-2.6-sunburst";
 type Access = {
-  authorized:boolean; ready:boolean; message:string; model:string;
+  authorized:boolean; ready:boolean; message:string; model:string;providerLabel?:string;providerScope?:string;
   heldCents?:number; remainingCents:number; studyCents:number; sketchCents:number;
 };
 type Research = { ticket?:string; message?:string; study:Study; remainingCents?:number };
@@ -421,7 +422,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
         </dl>}
         <p className={s.note}>These are the planning notes. Check that the drawing makes sense with the handwriting covered.</p>
       </details>}
-      {price && sketch && <p className={s.note}>{sketch.model} · {cost(sketch.costUSD)} estimated from OpenAI usage</p>}
+      {price && sketch && <p className={s.note}>{sketch.model} · {cost(sketch.costUSD)} estimated from recorded usage</p>}
       {record && !record.clientStudy && record.brief.secondary && record.brief.secondary!=="none" && sketch &&
         <LogoMark view={view} setView={setView} record={record} change={change} index={index} version={version} disabled={locked}/>}
       {!sketch&&!draft ? (canDraw && !queued && !active && <button type="button" className={s.primary} data-testid="paid-draw"
@@ -452,6 +453,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
 }
 
 export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;back?:()=>void;reload?:()=>void}) {
+  const [validationError,setValidationError]=useState("");
   const archive=useLogoCases(client);
   const [briefPage,setBriefPage]=useState<import("./ClientLogoBrief").BriefPage>("brief");
   const [packing,setPacking]=useState(false);
@@ -543,7 +545,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       if (controller.signal.aborted) return;
       if (info.authorized && info.ready && (![info.remainingCents,info.sketchCents,info.studyCents].every(n=>Number.isSafeInteger(n)&&n>=0)
           || !info.sketchCents || !info.studyCents)) throw new Error("The cost estimate is unavailable. Check again before starting.");
-      setAccess(info);
+      setAccess(previous=>{if(previous?.providerScope!==info.providerScope)setConsent(false);return info;});
       if (!info.authorized || !info.ready) setConsent(false);
     } catch (e) {
       if (!controller.signal.aborted) { setAccess(null);setConsent(false);setAccessError(messageFor(e)); }
@@ -700,7 +702,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       if(!await archive.begin(brief,topic,client?.project??project))throw Error("Couldn’t save this brief. No paid request was sent.");
       if(stop.current){await archive.change({},"Stopped before research");return;}
       setStage({index:-1,phase:"research"});focus(status);
-      const fresh=await request<Research>({action:"research",brief,publicTopic:topic,
+      const fresh=await request<Research>({action:"research",brief,publicTopic:topic,providerScope:client?.providerScope??access?.providerScope,
         ...(automatic?{researchMode:"auto"}:{}),
         ...(useSunburst?{imageModel:sunburstModel}:{}),
         ...(client?{visualConsent:true,...(scopeConfirmed?{scopeConfirmed:client.project.sourceRevision}:{}),sourceRevision:client.project.sourceRevision,designEvidence:client.project.designEvidence}:project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})},undefined,client);
@@ -843,6 +845,10 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     {stopping?"Stopping after this request…":"Stop after this request"}
   </button>;
   const stale=!!client&&!!archive.record&&archive.record.source?.sourceRevision!==client.project.sourceRevision;
+  const saveTime=archive.savedAt&&<time dateTime={archive.savedAt} data-testid="paid-saved">
+    Last saved {new Date(archive.savedAt).toLocaleString()}</time>;
+  const retrySave=client&&archive.failure&&<button className={s.link} type="button"
+    disabled={archive.saving||busy||stale} onClick={()=>void archive.retry()}>Retry save</button>;
   const progress=<div className={s.status} tabIndex={-1} ref={status}>
     {researching?<ImprintResearchStage context="logo" caption="Logo research"
       title={"Exploring ideas for "+brief.name}
@@ -855,7 +861,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       </div>}
     </div>}
     {client&&archive.listError&&<p role="alert" className={s.warn}>{archive.listError}</p>}
-    {archive.failure && <p role="alert" className={s.warn}>Changes aren’t saved. {archive.failure} {study?"Download the ZIP before leaving.":""}</p>}
+    {archive.failure && <p role="alert" className={s.warn}>Changes aren’t saved. {archive.failure} {study?"Download the ZIP before leaving.":""} {retrySave}</p>}
     {recoveryWarning&&<p className={s.warn} role="status">{recoveryWarning}</p>}
     {recovery&&recovery.caseId===archive.record?.id&&!busy&&!stale&&<div className={s.row}>
       {recovery.ready&&<p className={s.note}>Logo {serial(recovery.index+1)} · Your original pencil studies are saved. Developing the selected rough starts one paid ink request and review.</p>}
@@ -887,6 +893,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
           <LogoTypeTransition name={archive.record.brief.name} onComplete={()=>setScreen("type")}/></>
         :<StudyJourney studioToken={client.token} onMark={openMark} record={archive.record} choice={choice} change={archive.change}
           project={client.project} back={returnToLogos} saving={archive.saving} failure={archive.failure} />}
+      <div role="status" className={s.note}>{saveTime} {retrySave}</div>
     </div>;
   }
   if(client&&!study)return <div className={clientStyle.page} ref={top} tabIndex={-1} data-testid="client-logo">
@@ -896,7 +903,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       busy={busy} start={start} progress={progress} saved={archive.list} restore={restore}
       warning={archive.listError||archive.failure||error} reload={reload}/>}
   </div>;
-  const clientHeader=client&&<LogoHeader stage="logos" markLabel={brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={wantsMark||eligible} back={back} disabled={pendingChange}
+  const clientHeader=client&&<LogoHeader stage="logos" markLabel={brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={wantsMark||!!archive.record?.core} back={back} disabled={pendingChange}
     onMark={eligible&&!locked?openMark:undefined} onType={eligible&&!locked?showTypography:undefined}/>;
   const lab=<div className={s.lab+(client?" "+s.client:"")} data-testid="paid-logo-lab">
     <div className={s.wrap} tabIndex={-1} ref={top}>
@@ -947,7 +954,9 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
             </>}
           </div>}
         </div>
-        <form className={s.form} onSubmit={start}>
+        <form className={s.form} onSubmit={start} aria-describedby={validationError?"logo-validation-error":undefined}
+          onInputCapture={()=>setValidationError("")} onInvalidCapture={event=>{event.preventDefault();setValidationError(revealLogoValidation(event.currentTarget));}}>
+          {validationError&&<p id="logo-validation-error" role="alert">{validationError}</p>}
           <fieldset className={s.fields} disabled={busy||needsProject||historical}>
             {historical && <p className={s.note}>Saved project brief. For a new test, open the current project in Admin.</p>}
             <span className={s.label}>01 / The brief</span>
@@ -1020,7 +1029,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
               <label className={s.check}>
                 <input type="checkbox" data-testid="paid-consent" checked={consent} disabled={!canStart}
                   required onChange={e=>setConsent(e.target.checked)}/>
-                <span>I’ve reviewed the spelling and brief. Enable paid AI for this admin test only. Share the brief with OpenAI via OpenRouter for research, public keywords with Exa and drawing instructions directly with OpenAI for sketches.</span>
+                <span>I’ve reviewed the spelling and brief. Enable paid AI for this admin test only. Share the reviewed brief and drawings with {access?.providerLabel??"the selected provider"} for planning, drawing and critique, and public search keywords with Firecrawl.</span>
               </label>
               <p className={s.note}>Studies save automatically in this browser, encrypted for admin access. Download a private ZIP before changing devices, clearing site data or rotating the admin key.</p>
               <button className={s.primary} type="submit" data-testid="paid-start" disabled={!consent||!canStart}>
@@ -1079,8 +1088,8 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
         {client&&<div className={s.files}>
           {archive.record&&<div>
             <div role="status">{archive.failure?"Save interrupted":archive.saving?"Saving…":
-              <strong data-testid="paid-saved">Saved in this browser</strong>}</div>
-            <p className={s.note}>The private ZIP includes the brief, original artwork and decisions. Download it before clearing your browser.</p>
+              saveTime}</div>
+            <p className={s.note}>The private ZIP includes the brief, original artwork and decisions.</p>
             {!result?.ticket&&hasTrio&&<p className={s.note}>Only the original session can request new logo drawings.</p>}
           </div>}
           <div className={s.inline}>
@@ -1128,13 +1137,13 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
             <div className={s.summary}>
               <div className={s.row}><span>Research</span><strong>{cost(study.costUSD)}</strong></div>
               <div className={s.row}><span>Estimated total</span><strong>{completedCost}</strong></div>
-              <p className={s.note}>Research uses the reported cost. Drawing estimates use OpenAI’s token counts at standard rates. The budget rounds each step up to the next cent and excludes pending holds.</p>
+              <p className={s.note}>Costs use recorded usage and the admin price table. Unpriced search credits retain their full reserved allowance. These estimates are not provider invoices. The budget rounds each step up to the next cent.</p>
             </div>
           </div>}
         </div>
         <div className={s.reset}>
           {resetting ? <>
-            <p>{archive.failure?"Some changes haven’t saved. Download your ZIP first.":"This closes the view. The saved study stays on this browser."} {historical?"Reopen the brief from Admin.":client?"You’ll return to your current project.":"The brief stays."} {!client&&"The budget won’t reset."}</p>
+            <p>{archive.failure?"Some changes haven’t saved. Download your ZIP first.":client?"This study stays in your project.":"This closes the view. The saved study stays on this browser."} {historical?"Reopen the brief from Admin.":client?"You’ll return to your current project.":"The brief stays."} {!client&&"The budget won’t reset."}</p>
             <div className={s.inline}>
               <button type="button" className={s.secondary} onClick={reset} disabled={busy||archive.saving||packing}>{client?"Close study":"Clear results"}</button>
               <button type="button" className={s.link} onClick={()=>setResetting(false)}>Cancel</button>

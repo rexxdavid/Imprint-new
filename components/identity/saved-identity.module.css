@@ -3,7 +3,7 @@
 .art{display:flex;align-items:stretch;background:#fff;min-height:260px;height:min(54svh,44vw);overflow:hidden;animation:show .4s cubic-bezier(.22,1,.36,1) both}
 .art img{display:block;width:100%;height:100%;object-fit:contain;padding:12%}
 .art span,.type{margin:auto;text-align:center;padding:7%;font:400 clamp(33px,4vw,64px)/1.08 Newsreader,Georgia,serif}
-.type div+div{font-size:clamp(16px,1.4vw,22px);line-height:1.45;max-width:36ch;margin:18px auto 0}
+
 .strip{display:flex;height:clamp(24px,5vh,50px);margin-top:10px}
 .list{margin:24px 0 10px}
 .list div{display:flex;gap:16px;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line)}
@@ -12,3 +12,25 @@
 @keyframes show{from{opacity:0;transform:translateY(8px)}}
 @media(max-width:760px){.art{height:31svh;min-height:168px}.saved h1{font-size:clamp(35px,9vw,46px)}}
 @media(prefers-reduced-motion:reduce){.art{animation:none}}
+
+/* The full-screen Studio dialog completely covers the saved identity. */
+:global(body:has(dialog.imprintStudio[open])) .saved,
+:global(body:has(dialog.imprintStudio[open])) .saved .art {animation:none}
+.saved .type{width:100%;font-synthesis:none;letter-spacing:-.025em;font-size:clamp(54px,7vw,102px)}
+.saved .type p{max-width:34ch;margin:16px auto 0;letter-spacing:normal;font-size:clamp(17px,1.55vw,24px);line-height:1.36;text-wrap:balance}
+.saved .art[data-panel=type]{height:auto;min-height:min(54svh,44vw);border-radius:8px}
+.list .typeRole{align-items:center;gap:10px}
+.typeRole dt{display:flex;align-items:center;gap:12px}
+.typeRole b{font-size:32px;line-height:1.15;color:var(--ink);letter-spacing:-.04em;font-synthesis:none}
+.typeRole small{font-weight:500;color:var(--muted);white-space:nowrap}
+@media(max-width:760px){
+  .saved[data-view=type]{align-content:start;padding-top:16px}
+  .saved .art[data-panel=type]{min-height:clamp(202px,30svh,288px)}
+  .saved .type{padding:24px 16px;font-size:clamp(54px,15vw,72px)}
+  .saved .type p{margin-top:10px;max-width:27ch}
+  .saved[data-view=type] .list{margin:0}
+  .list .typeRole{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 8px;position:relative;padding:11px 0 11px 62px}
+  .typeRole b{position:absolute;left:0;top:50%;transform:translateY(-50%);font-size:36px}
+  .typeRole dt{font-size:13px;grid-column:1/-1}
+  .typeRole dd{text-align:left;grid-column:1/-1;font-size:17px}
+}

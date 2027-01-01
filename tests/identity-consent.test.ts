@@ -1,3 +1,4 @@
+import {runtimeAvaConsentScopes} from "../src/lib/ava-provider-consent";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -55,7 +56,7 @@ test("Identity credentials never substitute for a matching current session and A
   await denied("never consented");
   await sql("update sessions set semantic_consent=true, semantic_consent_revision=1 where id=$1", [id]);
   await denied("grant missing");
-  await setGrant(id, 1, false, true, null, true);
+  await setGrant(id, 1, false, true, null,true,(await runtimeAvaConsentScopes()).providerScope);
   for (const path of ["workspace", "handoff", base, base + "/handoff", base + "/submission"]) {
     assert.equal((await call(path)).status, 200, path);
   }
@@ -71,7 +72,7 @@ test("Identity credentials never substitute for a matching current session and A
   await denied("withdrawn");
   await sql("update sessions set semantic_consent=true, semantic_consent_revision=3 where id=$1", [id]);
   await denied("previous grant");
-  await setGrant(id, 3, false, true, null, true);
+  await setGrant(id, 3, false, true, null,true,(await runtimeAvaConsentScopes()).providerScope);
   assert.equal((await call("workspace")).status, 200);
   await withdraw(id, initialMemory());
   await denied("interview grant withdrawn");
