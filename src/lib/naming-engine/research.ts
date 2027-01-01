@@ -258,8 +258,8 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
     inflight=Math.max(0,inflight-1);
     slotWaiters.shift()?.();
   };
-  const operation=randomUUID().replace(/-/g,"").slice(0,20);
   const run=async(query:string,signal:AbortSignal)=>{
+    const operation=randomUUID().replace(/-/g,"").slice(0,20);
     query=publicSearchQuery(query);
     if(!query||/"\s*"/.test(query))return firecrawlFailure("invalid_query");
     if(!token)return firecrawlFailure("missing_key","unavailable");
@@ -275,7 +275,7 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
         await acquire(signal);
         held=true;
         try {
-          const res=await usageFetch({step:researchPurpose.getStore()??"research-search",provider:"firecrawl",model:"search",units:{searchCredits:1},attempt:++attempt,imageSize:"op."+operation},send)(firecrawlEndpoint,{
+          const res=await usageFetch({step:researchPurpose.getStore()??"research-search",provider:"firecrawl",model:"search",units:{searchCredits:1},attempt:++attempt,operation},send)(firecrawlEndpoint,{
             method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
             body:JSON.stringify({query,limit:4,sources:["web"]}),redirect:"error",cache:"no-store",
             signal:AbortSignal.any([signal,AbortSignal.timeout(firecrawlTimeoutMs)]),

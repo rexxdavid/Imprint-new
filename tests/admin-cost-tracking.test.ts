@@ -158,9 +158,9 @@ test("Failed logo research then a successful logo research run leaves the sessio
 });
 
 test("Independent searches that share a step do not recover one another",()=>{
-  const base:UsageEvent={id:"a",sessionId:"s",runId:"run",brandName:"Folio",engine:"naming",step:"name-category",provider:"firecrawl",model:"search",status:"failed",startedAt:"2027-01-01T12:00:00.000Z",endedAt:"2027-01-01T12:00:01.000Z",durationMs:1000,attempt:1,units:{searchCredits:1},usageKnown:true,imageSize:"op.one",errorCode:"http_503"};
-  const other:UsageEvent={...base,id:"b",status:"succeeded",startedAt:"2027-01-01T12:00:02.000Z",endedAt:"2027-01-01T12:00:03.000Z",imageSize:"op.two",errorCode:null};
-  const third:UsageEvent={...other,id:"c",startedAt:"2027-01-01T12:00:04.000Z",endedAt:"2027-01-01T12:00:05.000Z",imageSize:"op.three"};
+  const base:UsageEvent={id:"a",sessionId:"s",runId:"run",brandName:"Folio",engine:"naming",step:"name-category",provider:"firecrawl",model:"search",status:"failed",startedAt:"2027-01-01T12:00:00.000Z",endedAt:"2027-01-01T12:00:01.000Z",durationMs:1000,attempt:1,units:{searchCredits:1},usageKnown:true,imageSize:"",operation:"aaaaaaaaaaaaaaaa",errorCode:"http_503"};
+  const other:UsageEvent={...base,id:"b",status:"succeeded",startedAt:"2027-01-01T12:00:02.000Z",endedAt:"2027-01-01T12:00:03.000Z",operation:"bbbbbbbbbbbbbbbb",errorCode:null};
+  const third:UsageEvent={...other,id:"c",startedAt:"2027-01-01T12:00:04.000Z",endedAt:"2027-01-01T12:00:05.000Z",operation:"cccccccccccccccc"};
   const run=summarizeUsage([base,other,third],[]).runs[0];
   assert.notEqual(run.status,"succeeded");
   assert.equal(run.failures,1);

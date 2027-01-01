@@ -76,8 +76,8 @@ export function withoutPublicPrices(query:string){
     .replace(new RegExp(String.raw`\b(?:${priceCurrencies})\s*${amount}(?:${rangeJoin}(?:(?:${priceCurrencies})\s*)?${amount})?(?:\s*(?:${unit}|each))?`,"giu")," ")
     .replace(new RegExp(String.raw`\b${amount}${rangeJoin}${amount}\s*(?:${priceCurrencies}|naira)\b`,"giu")," ")
     .replace(new RegExp(String.raw`${amount}(?:${rangeJoin}${amount})?\s*(?:${priceCurrencies}|naira)\b(?:\s*(?:${unit}|each))?`,"giu")," ")
+    .replace(new RegExp(String.raw`\b(?:under|from|for|at)\s+(?:₦|\$|£|€|\bN|NGN|USD|GBP|EUR)?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:bn|[km]))?(?:${rangeJoin}(?:₦|\$|£|€|\bN|NGN|USD|GBP|EUR)?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:bn|[km]))?)?(?:\s*${unit})?`,"giu")," ")
     .replace(new RegExp(String.raw`(?:₦|\bN)\s*\d{3,}(?:\.\d+)?(?:${rangeJoin}(?:(?:₦|\bN)\s*)?\d{3,}(?:\.\d+)?)?`,"giu")," ")
-    .replace(new RegExp(String.raw`\b(?:under|from|for)\s+(?:₦|\bN|NGN)?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:bn|[km]))?(?:${rangeJoin}\d[\d,]*(?:\.\d+)?(?:\s*(?:bn|[km]))?)?`,"giu")," ")
     .replace(new RegExp(String.raw`\b\d{4,}(?:\.\d+)?${rangeJoin}\d{4,}(?:\.\d+)?\s*(?:${unit}|each|naira)\b`,"giu")," ")
     .replace(new RegExp(String.raw`\b\d[\d,]*(?:\.\d+)?\s*(?:${unit}|each)\b`,"giu")," ")
     .replace(new RegExp(String.raw`\b${magnitude}${rangeJoin}${magnitude}\b`,"giu")," ")
@@ -88,6 +88,8 @@ export function withoutPublicPrices(query:string){
     .replace(/[₦$€£]\s*\d[\d,.]*/gu," ")
     .replace(/\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b/gu," ")
     .replace(/[₦$€£]/gu," ")
+    .replace(/\b(?:under|from|for|to)\b(?=\s*$)/giu," ")
+    .replace(/\bper\s+\p{L}+\b/giu," ")
     .replace(/\s+/gu," ").trim();
 }
 export function validPublicTerm(key:string,raw:string) {
@@ -121,34 +123,25 @@ export function matchesLaunchMarket(market:string,suggested:string,notes?:readon
   if(!expected)return true;
   return sameLaunchMarket(market,expected);
 }
-const countryNames=["nigeria","ghana","canada","south africa","united kingdom","united states","kenya","india","ireland","france","germany","brazil","australia","japan","china","mexico","egypt","morocco","ethiopia","tanzania","uganda","rwanda","senegal","cameroon","italy","spain","portugal","netherlands","belgium","sweden","norway","denmark","finland","poland","turkey","saudi arabia","united arab emirates","pakistan","bangladesh","indonesia","malaysia","singapore","philippines","new zealand","argentina","chile","colombia","peru"];
-const countryAlias:Record<string,string>={uk:"united kingdom","u k":"united kingdom",usa:"united states","u s a":"united states","u s":"united states"};
+const marketAlias:Record<string,string>={uk:"united kingdom","u k":"united kingdom",usa:"united states",us:"united states","u s":"united states","u s a":"united states",uae:"united arab emirates"};
 function marketText(value:string){
   return value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").replace(/\s+/gu," ").trim();
 }
-function canonicalCountry(value:string){
+function marketPart(value:string){
   const text=marketText(value);
-  return countryAlias[text]??(countryNames.includes(text)?text:"");
+  return marketAlias[text]??text;
 }
-function splitMarket(value:string){
-  const text=marketText(value);
-  const whole=canonicalCountry(text);
-  if(whole)return {place:"",country:whole};
-  const country=countryNames.concat(Object.keys(countryAlias)).sort((a,b)=>b.length-a.length)
-    .find(name=>text.endsWith(" "+name));
-  if(!country)return {place:text,country:""};
-  return {place:text.slice(0,text.length-country.length).trim(),country:canonicalCountry(country)};
+function marketParts(value:string){
+  return value.split(",").map(marketPart).filter(Boolean);
 }
 export function sameLaunchMarket(market:string,expected:string){
-  const left=marketText(market),right=marketText(expected);
-  if(left===right)return true;
-  const a=splitMarket(market),b=splitMarket(expected);
-  if(a.country&&b.country&&a.country!==b.country)return false;
-  if(!a.place&&!b.place)return !!a.country&&a.country===b.country;
-  if(a.place&&b.place&&a.place===b.place)return !a.country||!b.country||a.country===b.country;
-  // A country-only answer may be refined to a place in that same country.
-  if(!a.place&&a.country&&b.country===a.country)return true;
-  if(!b.place&&b.country&&a.country===b.country)return true;
+  const left=marketPart(market),right=marketPart(expected);
+  if(left&&left===right)return true;
+  const a=marketParts(market),b=marketParts(expected);
+  if(!a.length||!b.length)return false;
+  if(a.length>1&&b.length>1)return a[0]===b[0]&&a[a.length-1]===b[b.length-1];
+  if(a.length===1&&b.length>1)return a[0]===b[0]||a[0]===b[b.length-1];
+  if(b.length===1&&a.length>1)return b[0]===a[0]||b[0]===a[a.length-1];
   return false;
 }
 export function publicResearchPrice(price:string){

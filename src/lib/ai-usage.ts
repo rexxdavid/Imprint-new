@@ -7,10 +7,10 @@ import {sql,transaction} from "./db";
 export type UsageEngine="ava"|"naming"|"logo"|"core"|"studio"|"foundation";
 export type UsageUnits={inputTokens?:number;outputTokens?:number;cachedInputTokens?:number;inputAudioTokens?:number;outputAudioTokens?:number;inputImageTokens?:number;outputImageTokens?:number;cachedAudioTokens?:number;cachedImageTokens?:number;images?:number;searchCredits?:number;audioSeconds?:number};
 export type UsageContext={sessionId?:string;runId?:string;brandName?:string;engine:UsageEngine};
-export type UsageCall={engine?:UsageEngine;step:string;provider:string;model:string;units?:UsageUnits;imageSize?:string;attempt?:number;nonBillable?:true;acceptedStatuses?:readonly number[]};
+export type UsageCall={engine?:UsageEngine;step:string;provider:string;model:string;units?:UsageUnits;imageSize?:string;operation?:string;attempt?:number;nonBillable?:true;acceptedStatuses?:readonly number[]};
 export type UsageEvent={id:string;sessionId:string|null;runId:string;brandName:string;engine:UsageEngine;step:string;provider:string;model:string;
   status:"running"|"succeeded"|"failed"|"held";startedAt:string;endedAt:string|null;durationMs:number;attempt:number;units:UsageUnits;
-  imageSize:string;usageKnown:boolean;errorCode:string|null};
+  imageSize:string;usageKnown:boolean;errorCode:string|null;operation?:string};
 export type PriceRule={provider:string;model:string;unit:keyof UsageUnits;variant:string;per:number;usd:number};
 type Sink=(event:UsageEvent)=>Promise<void>;
 const contextStore=new AsyncLocalStorage<UsageContext>();
@@ -37,7 +37,7 @@ async function persist(e:UsageEvent){
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17)
     on conflict(id) do update set status=excluded.status,ended_at=excluded.ended_at,duration_ms=excluded.duration_ms,
       units=excluded.units,usage_known=excluded.usage_known,error_code=excluded.error_code,model=excluded.model`,
-    [e.id,e.sessionId,e.runId,e.brandName,e.engine,e.step,e.provider,e.model,e.status,e.startedAt,e.endedAt,e.durationMs,e.attempt,JSON.stringify(e.units),e.imageSize,e.usageKnown,e.errorCode]);
+    [e.id,e.sessionId,e.runId,e.brandName,e.engine,e.step,e.provider,e.model,e.status,e.startedAt,e.endedAt,e.durationMs,e.attempt,JSON.stringify(e.operation?{...e.units,operation:e.operation}:e.units),e.imageSize,e.usageKnown,e.errorCode]);
 }
 async function write(e:UsageEvent){try{await(sinkStore.getStore()??persist)(e);}catch{throw Error("usage_log_unavailable");}}
 export async function beginUsage(meta:UsageCall){
@@ -48,7 +48,8 @@ export async function beginUsage(meta:UsageCall){
   const event:UsageEvent={id:randomUUID(),sessionId:context?.sessionId??null,runId:context?.runId??randomUUID(),
     brandName:context?.brandName&&label(context.brandName,160)?context.brandName:"",engine,step:meta.step,provider:meta.provider,model:meta.model,
     status:"running",startedAt:new Date(started).toISOString(),endedAt:null,durationMs:0,attempt:meta.attempt??1,units:{},
-    imageSize:meta.imageSize&&/^[\w:.-]{1,48}$/.test(meta.imageSize)?meta.imageSize:"",usageKnown:false,errorCode:null};
+    imageSize:meta.imageSize&&/^[\w:.-]{1,48}$/.test(meta.imageSize)&&!meta.imageSize.startsWith("op.")?meta.imageSize:"",usageKnown:false,errorCode:null,
+    ...(meta.operation&&/^[a-f0-9]{8,32}$/.test(meta.operation)?{operation:meta.operation}:{})};
   await write(event);
   let finished=false;
   return {id:event.id,async finish(result:{status?:"succeeded"|"failed"|"held";units?:UsageUnits;usageKnown?:boolean;errorCode?:string;model?:string}={}){
@@ -210,7 +211,7 @@ function latestBy(events:UsageEvent[],id:(event:UsageEvent)=>string){
 function groupStatus(events:UsageEvent[],kind:"run"|"session"|"group"){
   if(events.some(event=>event.status==="running"))return "running";
   const material=events.filter(event=>!optionalLookup(event));
-  const operation=(event:UsageEvent)=>event.imageSize.startsWith("op.")?event.imageSize:event.step;
+  const operation=(event:UsageEvent)=>event.operation||event.step;
   const unrecovered=latestBy(material,event=>event.runId+"\0"+operation(event)).some(event=>event.status==="failed");
   const materialFailures=material.filter(event=>event.status==="failed");
   const optionalFailures=events.some(event=>optionalLookup(event)&&event.status==="failed");
@@ -301,7 +302,12 @@ export async function listUsageEvents(filters:{sessionId?:string;from?:string;to
       and ($3::timestamptz is null or started_at<$3) and ($4::text is null or resolved_brand ilike $4 escape '\\')
       and ($5::text is null or engine=$5) order by started_at desc,id limit $6`,
     [filters.sessionId??null,filters.from??null,filters.to??null,filters.brand?"%"+filters.brand.replace(/[\\%_]/g,"\\$&")+"%":null,filters.engine??null,filters.limit===undefined?null:Math.min(50000,Math.max(1,filters.limit))]);
-  return rows.map(r=>({...r,startedAt:new Date(r.startedAt).toISOString(),endedAt:r.endedAt?new Date(r.endedAt).toISOString():null}));
+  return rows.map(r=>{
+    const raw=r.units as UsageUnits&{operation?:unknown};
+    const operation=typeof raw?.operation==="string"&&/^[a-f0-9]{8,32}$/.test(raw.operation)?raw.operation:undefined;
+    const units={...raw};delete (units as {operation?:unknown}).operation;
+    return {...r,units,startedAt:new Date(r.startedAt).toISOString(),endedAt:r.endedAt?new Date(r.endedAt).toISOString():null,...(operation?{operation}:{})};
+  });
 }
 export async function includeUnrecordedSessions(totals:UsageTotal[],filters:{sessionId?:string;from?:string;to?:string;brand?:string;engine?:string}):Promise<UsageTotal[]>{
   // Include founders who have not made a call yet, without importing interview
