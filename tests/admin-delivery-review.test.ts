@@ -140,3 +140,34 @@ test("A directed publication requires a separate observation against the exact a
   p.creative!.moodboard.id="another";
   assert.ok(reviewIssues(p,review).length);
 });
+
+test("A native edition reviews its actual social pieces without imposing a profile or triptych",()=>{
+  const native=book(true);native.creative!.publication=3;
+  const form=signed(true);
+  form.set("social-count","2");
+  form.set("social-profile","");
+  form.set("social-page-0","cover");
+  form.set("social-page-1","reference");
+  form.delete("social-page-2");form.delete("social-job-2");
+  const decision=deliveryDecision(native,form),creative=decision.creative!;
+  assert.equal(creative.social.kind,"included");
+  assert.equal(creative.social.profile,"");
+  assert.equal(creative.social.posts.length,2);
+  assert.deepEqual(reviewIssues(native,decision),[]);
+  assert.throws(()=>deliveryDecision(book(true),form),"Earlier editions retain their profile and three-post contract");
+  assert(reviewIssues(book(true),decision).length>0);
+
+  for(const count of ["","0","25","1.5"]){
+    form.set("social-count",count);
+    assert.throws(()=>deliveryDecision(native,form));
+  }
+  form.set("social-count","2");
+  for(const change of [
+    {profile:"unknown"},
+    {posts:[{page:"cover",job:"Introduce the maker"},{page:"unknown",job:"Show the routine"}]},
+    {posts:[{page:"cover",job:"Introduce the maker"},{page:"reveal",job:"Show the routine"}]},
+    {posts:[{page:"reference",job:"Show the routine"},{page:"cover",job:"Show the ROUTINE!"}]}
+  ])assert(reviewIssues(native,{...decision,creative:{...creative,social:{...creative.social,...change}}}).length>0);
+  assert.throws(()=>deliveryDecision(native,signed()),"Required approved social work cannot be omitted");
+  assert(reviewIssues(native,{...decision,creative:{...creative,social:{kind:"omitted",reason:"Leave it out"}}}).length>0);
+});

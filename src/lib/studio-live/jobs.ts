@@ -1,6 +1,6 @@
 import sharp from "sharp";
 import {boardContext} from "./board-strategy";
-import {unsafeStudioEdition} from "./publication";
+import {assertPublicCopy,PublicationCopyRejected,unsafeStudioEdition} from "./publication";
 import {storyIssue} from "./story";
 import {advanceStudio, openStudio, type Asset} from "./studio-flow";
 import {createHash} from "node:crypto";
@@ -9,6 +9,7 @@ import {inspectDelivery} from "./inspect-delivery";
 import {buildStudioExport} from "./studio-export";
 import {bookDirection} from "./case-direction";
 import {readStoryboard} from "./case-storyboard";
+import {readManuscript} from "./case-notes";
 import {coreForRun,coreApproved,guideRules} from "./project";
 import {checkFrames,checkedShoot,photoBinding,RejectedPhoto,sourceOf,type Photography} from "./photography";
 import {verifyPhoto} from "./photo-plate";
@@ -17,11 +18,35 @@ import {editorialStep,photoEvidence,verifyEditorialReceipt} from "./editorial-jo
 import {verifyStoryShoot} from "./story-shoot";
 import type {Project, RunData} from "./project";
 import {ArtworkRepairHold} from "../artwork-guards";
-import {withUsageContext,withUsageSink,recordUsageStep} from "../ai-usage";
+import {withUsageContext,withUsageSink,recordUsageStep,recordUsageHold} from "../ai-usage";
 
 export type JobIO=Omit<DirectorIO,"save">&{
   save(kind:"logo"|"research"|"board"|"application"|"pdf"|"page"|"guide"|"kit",bytes:Uint8Array,requestDigest?:string):Promise<Asset>;
 };
+
+// A rejected caption belongs back with the planner. Keep only structural
+// coordinates and a static reason, never the offending text or provider reply.
+export function publicationRepairHold(project:Project,data:RunData,error:PublicationCopyRejected):RunData{
+  const state=data.state;
+  const resume=state?.stage==="failed"?state.failure?.resume:state?.stage;
+  if(!state||!resume||!["planning","applications","building","verifying"].includes(resume))throw error;
+  // An existing photographic review hold may be undergoing a private reshoot
+  // check. Preserve its underlying stage without dispatching that retry.
+  const active=state.stage==="failed"?advanceStudio(state,project.lock,state.revision,{type:"retry"}):state;
+  const reasons=new Set(["camera or lighting directions","model instructions","schema or field names",
+    "generation length instruction","internal production wording","private copy","production instructions",
+    "device frame","missing type specimen","unfinished placeholder","AI response preamble","instruction override","case study price"]);
+  const id=(value:unknown)=>typeof value==="string"&&/^[a-z][a-z0-9-]{0,79}$/i.test(value)?value:undefined;
+  const pageId=id(error.location.pageId),layerId=id(error.location.layerId);
+  const source=typeof error.location.source==="string"&&
+    /^(?:headline|close|story|subject|specimen-\d{1,2}|essay-\d{1,2}-(?:title|body|detail-\d{1,2}))$/.test(error.location.source)
+    ?error.location.source:undefined;
+  return {...data,plannerRepair:{code:"publication_copy_rejected",returnTo:"planner",
+    reason:reasons.has(error.reason)?error.reason:"public copy requires planning",
+    ...(pageId?{pageId}:{}),...(layerId?{layerId}:{}),...(source?{source}:{})},
+    state:advanceStudio(active,project.lock,active.revision,{type:"fail",reason:"publication_copy_rejected"})};
+}
+
 // A job only computes one transition. Its output is installed with a compare-and-swap.
 // Validate against the same master again at reservation, commit and download.
 export async function produce(project:Project,data:RunData,publicTopic:string,config:DirectorConfig,io:JobIO):Promise<RunData>{
@@ -30,6 +55,32 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
   return io.usageSink?withUsageSink(io.usageSink,run):run();
 }
 async function produceCurrent(project:Project,data:RunData,publicTopic:string,config:DirectorConfig,io:JobIO):Promise<RunData>{
+  if(data.plannerRepair){
+    if(data.state?.stage==="failed"&&data.state.failure?.reason==="publication_copy_rejected")return data;
+    throw Error("planner_repair_required");
+  }
+  try{return await produceStep(project,data,publicTopic,config,io);}
+  catch(error){
+    if(error instanceof PublicationCopyRejected){
+      const held=publicationRepairHold(project,data,error);
+      await recordUsageHold({engine:"studio",step:"publication_copy_rejected",provider:"local",model:"publication"});
+      return held;
+    }
+    throw error;
+  }
+}
+
+async function produceStep(project:Project,data:RunData,publicTopic:string,config:DirectorConfig,io:JobIO):Promise<RunData>{
+  // This is approved project context, never a generated essay or art caption.
+  // It stays runtime-only and does not enter the publication document.
+  const copyContext={brandName:project.name,brief:project.story,purpose:"case-study" as const};
+  // Read saved manuscript copy before logo rasterization, reads or a possible
+  // photograph dispatch. Generic retry must never repeat a known bad edition.
+  if(data.edition){
+    assertPublicCopy(data.edition.story,{source:"story"},copyContext);
+    if(data.edition.storyboard?.design)readManuscript(data.edition.storyboard.design,data.edition.applicationOrder,copyContext);
+  }
+  if(data.reviewedStory!==undefined)assertPublicCopy(data.reviewedStory,{source:"story"},copyContext);
   if(unsafeStudioEdition(project,data))throw Error("unsafe_studio_copy");
   if(data.coreApprovalRequired&&data.state&&!coreApproved(project,data))throw Error("core_approval_required");
   const {lock,name,story,svg,fonts,colours}=project;
@@ -50,7 +101,7 @@ async function produceCurrent(project:Project,data:RunData,publicTopic:string,co
     ...(project.shared?.naming?.excludedWords?.length?{excludedWords:project.shared.naming.excludedWords}:{}),
     ...(data.coreLead||data.developedCore?{approvedContext:project.core}:{}),
     ...(!state&&project.coreOptions?.length?{availableElements:project.coreOptions}:{}),
-    ...(data.developedCore?{developedCore:data.developedCore}:{}),publicTopic,references:mark?[mark]:[]};
+    ...(data.developedCore?{developedCore:data.developedCore}:{}),...(mark?{approvedMarkAsset:mark}:{}),publicTopic,references:mark?[mark]:[]};
   if(!state){
     if(project.coreOptions?.length&&!data.developedCore){
       const {research,developedCore}=await director.prepareCore(brief);
@@ -127,7 +178,7 @@ async function produceCurrent(project:Project,data:RunData,publicTopic:string,co
         if(receipt.binding!==edition.binding)throw Error("stale_photo_receipt");
         if(edition.storyboard){
           const count=receipt.research?.sources?.length+(receipt.research?.adjacent?.length??0);
-          const chosen=readStoryboard(receipt.result?.storyboard,edition.applicationOrder,edition.mediaOrder,count);
+          const chosen=readStoryboard(receipt.result?.storyboard,edition.applicationOrder,edition.mediaOrder,count,copyContext);
           if(digestOf(chosen)!==digestOf(edition.storyboard))throw Error("stale_case_direction");
         }
         const shoot=checkedShoot(edition.shoot,edition.mediaOrder,state.plan.media,brief.photoEvidence);
@@ -202,7 +253,8 @@ async function produceCurrent(project:Project,data:RunData,publicTopic:string,co
       const approvedBoard=await verified(board.asset);
       const out=await recordUsageStep({engine:"studio",step:"publication_render",provider:"local",model:"publication"},()=>buildStudioExport({name,story:storyText,core,guideRules:guideRules(project,data.developedCore),namingCulture:project.namingCulture,logo:master,svg,mark:project.mark,productionCount:project.productionCount,colours,fonts,
         board:{title:board.title,story:board.story,image:approvedBoard},applications,media,
-        publication:2,design:edition.storyboard?.design,direction:bookDirection(project,data),...(edition.editorial?{casePhotos:true as const}:{})}));
+        publication:edition.storyboard?.design?.version===2?3:2,design:edition.storyboard?.design,
+        direction:bookDirection(project,data),...(edition.editorial?{casePhotos:true as const}:{})}));
       const pages:Asset[]=[];
       const save=async(kind:"guide"|"kit"|"pdf"|"page",bytes:Uint8Array)=>{
         const digest=createHash("sha256").update(bytes).digest("hex");
@@ -225,7 +277,7 @@ async function produceCurrent(project:Project,data:RunData,publicTopic:string,co
         return {...data,deliveryIssues:proof.issues,state:step({type:"fail",
           reason:proof.issues.length?"delivery_hold":"delivery_review"})};
       }catch(error){
-        if(error instanceof ArtworkRepairHold)throw error;
+        if(error instanceof ArtworkRepairHold||error instanceof PublicationCopyRejected)throw error;
         // A damaged export can be assembled again from the approved inputs.
         return {...data,deliveryIssues:["Rebuild the damaged files."],state:step({type:"pdf_checked",
           pages:0,digest:state.pdf.asset.digest,verified:false})};

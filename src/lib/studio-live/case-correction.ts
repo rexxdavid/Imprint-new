@@ -5,8 +5,10 @@ import {digestOf} from "../identity-engine/digest";
 import type {Project,RunData} from "./project";
 import type {Asset} from "./studio-flow";
 import {copyConflicts,deliveryVersion,type Inspection} from "./delivery-policy";
-import {buildStudioExport,readStudioKit} from "./studio-export";
+import {buildStudioExport,readStudioKit,reprintNativeCopy} from "./studio-export";
 import {readManuscript,type DesignNotes} from "./case-notes";
+import type {PublicationCopyContext} from "./publication-copy";
+import {assertPublicCopy} from "./publication";
 
 const hash=(a:Uint8Array)=>createHash("sha256").update(a).digest("hex");
 type Edit={key:string;before:string;after:string};
@@ -16,10 +18,14 @@ export type CopyCorrection=Edit&{
 export function copyFields(design:DesignNotes){
   const artwork=design.art?[{key:"subject",text:design.art.subject},
     ...design.art.specimen.map((text,i)=>({key:"specimen."+i,text}))]:[];
-  return [{key:"headline",text:design.headline},...artwork,...design.essays.flatMap((e,i)=>[
+  const fields=[{key:"headline",text:design.headline},...artwork,...design.essays.flatMap((e,i)=>[
     {key:i+".title",text:e.title},{key:i+".body",text:e.body},
     ...e.details.map((text,j)=>({key:i+".detail."+j,text}))
   ]),{key:"close",text:design.close}];
+  if(design.version!==2)return fields;
+  const shown=new Set(design.layout?.pages.flatMap(page=>page.nodes.flatMap(node=>node.type==="text"?[node.source]:[])));
+  const source=(key:string)=>/^\d+\./.test(key)?"essay-"+key.replaceAll(".","-"):key.replaceAll(".","-");
+  return fields.filter(field=>shown.has(source(field.key)));
 }
 function apply(design:DesignNotes,edit:Edit){
   const {key,before,after}=edit;
@@ -35,7 +41,7 @@ function apply(design:DesignNotes,edit:Edit){
     else essay.details[Number(j)]=after;
   }
 }
-export function currentDesign(data:RunData){
+export function currentDesign(data:RunData,context:PublicationCopyContext={}){
   const original=data.edition?.storyboard?.design;
   if(!data.corrections?.length)return original;
   if(!original||!data.files)throw Error("missing_original");
@@ -47,7 +53,7 @@ export function currentDesign(data:RunData){
        next.some((v,j)=>v!==(page===j?result:previous[j])))throw Error("unexpected_page_change");
     apply(design,edit);
   }
-  return readManuscript(design,data.edition!.applicationOrder);
+  return readManuscript(design,data.edition!.applicationOrder,context);
 }
 
 type Store={read:(ref:Asset)=>Promise<Uint8Array>;
@@ -62,15 +68,20 @@ export async function correctCopy(p:Project,data:RunData,proof:Inspection,
     data.deliveryApproval||proof.version!==deliveryVersion(p,data)||body.version!==proof.version||
     !proof.creative||!data.edition)throw Error("stale_copy_correction");
   const {key,before,after}=body;
-  if(typeof key!=="string"||typeof before!=="string"||typeof after!=="string"||after.length>350||
-    copyConflicts(after,proof))throw Error("invalid_copy_correction");
+  if(typeof key!=="string"||typeof before!=="string"||typeof after!=="string"||after.length>350)throw Error("invalid_copy_correction");
+  const correctionContext={brandName:p.name,brief:p.story,purpose:"case-study" as const};
+  assertPublicCopy(after,{},correctionContext);
+  if(copyConflicts(after,proof,correctionContext))throw Error("invalid_copy_correction");
   const kit=await store.read(files.kit);
   if(hash(kit)!==files.kit.digest)throw Error("changed_asset");
   const {input}=readStudioKit(kit,p.svg,p.mark);
-  if(!input.design||digestOf(input.design)!==digestOf(currentDesign(data)))throw Error("invalid_case_manuscript");
+  const copyContext={brandName:input.name,brief:input.story,purpose:"case-study" as const};
+  if(!input.design||digestOf(input.design)!==digestOf(currentDesign(data,copyContext)))throw Error("invalid_case_manuscript");
+  const layout=input.design.version===2?digestOf(input.design.layout):undefined;
   apply(input.design,{key,before,after});
-  input.design=readManuscript(input.design,data.edition.applicationOrder);
-  const result=await buildStudioExport(input);
+  input.design=readManuscript(input.design,data.edition.applicationOrder,copyContext);
+  if(layout&&digestOf(input.design.layout)!==layout)throw Error("unexpected_layout_change");
+  const result=input.publication===3?await reprintNativeCopy(kit,p.svg,p.mark,input.design):await buildStudioExport(input);
   const previous=files.pages.map(a=>a.digest);
   const changed=result.pages.flatMap((b,i)=>hash(b)===previous[i]?[]:[i]);
   if(result.pages.length!==previous.length||changed.length!==1||hash(result.guide)!==files.guide.digest)

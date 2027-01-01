@@ -19,10 +19,10 @@ import {campaignProject,editionDigest,validCampaignId} from "./campaign";
 import {processing,readChoice,type Choice} from "./contract";
 import {advanceStudio,type Asset} from "./studio-flow";
 import {deliveryVersion} from "./delivery-policy";
-import {privateStudioText,unsafeStudioEdition} from "./publication";
+import {privateStudioText,PublicationCopyRejected,unsafeStudioEdition} from "./publication";
 import {storyIssue,storyText} from "./story";
 import {safeStudioKit} from "./studio-export";
-import {produce,type JobIO} from "./jobs";
+import {produce,publicationRepairHold,type JobIO} from "./jobs";
 import type {DirectorConfig} from "./studio-director";
 
 type Schedule=(work:()=>Promise<void>)=>void;
@@ -52,6 +52,7 @@ class Denied extends Error{constructor(readonly status:number,readonly code="una
 // An approved edition can be assembled again solely from its recorded inputs.
 // A missing plan, unapproved revision, or missing media must never reopen generation.
 export function localAssembly(data:RunData){
+  if(data.plannerRepair)return false;
   const {state,edition,media}=data;
   if(data.features&&(!data.features.inspection||data.features.photos.length!==2))return false;
   if(edition?.editorial&&(!data.photography?.inspection||data.photography.corrections?.length||data.photography.selection||media?.length!==5))return false;
@@ -245,12 +246,27 @@ async function perform(initial:Context,tokenHash:string,cfg:DirectorConfig){
           JSON.stringify({code:error.code,at:new Date().toISOString()})]);
       return;
     }
+    if(error instanceof PublicationCopyRejected){
+      // Retain a named repair request even if it is raised outside produce's
+      // normal transition. The same lock/revision guards still own the write.
+      try{
+        await transaction(async()=>{
+          await assertJob(ctx,await resolve(tokenHash,false,ctx.run.campaign_id??undefined));
+          const held=publicationRepairHold(ctx.project,ctx.run.payload,error);
+          await withUsageContext({sessionId:ctx.project.lock.sessionId,runId:ctx.project.lock.identityDigest,brandName:ctx.project.name,engine:"studio"},
+            ()=>recordUsageHold({step:"publication_copy_rejected",provider:"local",model:"publication"}));
+          await persist(ctx,held,null);
+        });
+        return;
+      }catch{/* A superseded worker may not overwrite the current run. */}
+    }
     await sql("update imprint_studio_runs set stopped=true,worker_id=null,lease_until=null,revision=revision+1 "+
       "where "+where+" and worker_id=$3 and revision=$4",[...pair(ctx.project),ctx.run.worker_id,ctx.run.revision]);
   }
 }
 export function apply(ctx:Context,event:Choice):RunData{
   const {run,project}=ctx,data=run.payload;
+  if(data.plannerRepair||data.state?.failure?.reason==="publication_copy_rejected")throw new Denied(409);
   if(data.state?.stage==="failed"&&data.state.failure?.reason==="photo_review_required")throw new Denied(409);
   if(data.state?.stage==="failed"&&data.state.failure?.resume==="verifying"&&data.state.pdf)throw new Denied(409);
   if(!run.repairOnly&&project.shared&&!selectedRange(project.shared))throw new Denied(409);

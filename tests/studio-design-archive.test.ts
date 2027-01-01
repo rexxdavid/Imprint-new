@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {PublicationCopyRejected} from "../src/lib/studio-live/publication";
 import {createHash} from "node:crypto";
 import sharp from "sharp";
 import {caseZip} from "../src/lib/identity-engine/logo-case-zip";
@@ -91,7 +92,14 @@ test("A design book replays its own approved copy, artwork order and page hashes
 test("Unapproved notes, missing artwork associations and legacy settings fail before rendering",async()=>{
   const {f,design}=await workshop();
   await assert.rejects(buildStudioExport({...f,publication:undefined}),/invalid_studio_export/);
-  await assert.rejects(buildStudioExport({...f,design:{...design,close:"Use the attached logo."}}),/unsafe_studio_copy/);
+  await assert.rejects(buildStudioExport({...f,design:{...design,close:"Use the attached logo."}}),error=>{
+    assert.ok(error instanceof PublicationCopyRejected);
+    assert.equal(error.name,"PublicationCopyRejected");
+    assert.equal(error.code,"publication_copy_rejected");
+    assert.equal(error.message,"publication_copy_rejected");
+    assert.equal(error.returnTo,"planner");
+    return true;
+  });
   await assert.rejects(buildStudioExport({...f,design:{...design,close:"We are launching in Jos."}}),/invalid_design_notes/);
   await assert.rejects(buildStudioExport({...f,applications:f.applications.map(a=>({...a,layout:0}))}),/invalid_layout/);
   await assert.rejects(buildStudioExport({...f,design:{...design,essays:design.essays.slice(0,-1)}}));

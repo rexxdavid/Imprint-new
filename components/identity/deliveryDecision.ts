@@ -8,13 +8,18 @@ function creativeDecision(proof:CreativeInspection,form:FormData):CreativeReview
     throw Error("Complete the editorial review before approving this edition.");
   let social:CreativeReview["social"];
   if(value("social")==="included"){
+    const native=proof.publication===3;
+    const count=native?Number(value("social-count")):3;
+    if(!Number.isInteger(count)||count<1||count>24)
+      throw Error("Choose how many independent social pieces appear in this edition.");
     const profile=value("social-profile");
-    const posts=[0,1,2].map(i=>({page:value("social-page-"+i),job:value("social-job-"+i)}));
-    const ids=[profile,...posts.map(p=>p.page)];
+    const posts=Array.from({length:count},(_,i)=>({page:value("social-page-"+i),job:value("social-job-"+i)}));
+    const ids=[...(native&&!profile?[]:[profile]),...posts.map(p=>p.page)];
     if(value("social-flat")!=="on"||ids.some(id=>!proof.pages.includes(id))||
       proof.applications.some(a=>a.social&&!ids.includes(a.id))||posts.some(p=>!p.job)||
-      new Set(posts.map(p=>p.job.normalize("NFC").toLowerCase())).size!==3)
-      throw Error("Identify the flat profile and three different posts on the pages you inspected.");
+      new Set(posts.map(p=>p.job.normalize("NFC").toLowerCase())).size!==count)
+      throw Error(native?"Identify each social piece and its distinct purpose on the pages you inspected. Include a profile only if one appears.":
+        "Identify the flat profile and three different posts on the pages you inspected.");
     social={kind:"included",flat:true,profile,posts};
   }else{
     const reason=value("social-reason");

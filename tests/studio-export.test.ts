@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {PublicationCopyRejected} from "../src/lib/studio-live/publication";
 import sharp from "sharp";
 import {buildStudioExport,checkStudioExport,checkStudioKit,safeStudioKit,typeSpecimen,type StudioExportInput} from "../src/lib/studio-live/studio-export";
 
@@ -118,7 +119,18 @@ test("Studio rejects contacts in any source before rendering the PDF or writing 
       {applications:f.applications.map((a,i)=>i===2?{...a,purpose:text}:a)},
       {fonts:[{family:"Newsreader",role:text}]},{colours:[{name:text,role:"Ink",hex:"#123456"}]},
       {media:[{image:f.board.image,purpose:text}]}]){
-      await assert.rejects(()=>buildStudioExport({...f,...fields}),/unsafe_studio_copy/);
+      const source="name" in fields?"name":"story" in fields?"story":undefined;
+      if(source)await assert.rejects(()=>buildStudioExport({...f,...fields}),error=>{
+        assert.ok(error instanceof PublicationCopyRejected);
+        assert.equal(error.name,"PublicationCopyRejected");
+        assert.equal(error.code,"publication_copy_rejected");
+        assert.equal(error.message,"publication_copy_rejected");
+        assert.equal(error.reason,"private copy");
+        assert.equal(error.returnTo,"planner");
+        assert.deepEqual(error.location,{source});
+        return true;
+      });
+      else await assert.rejects(()=>buildStudioExport({...f,...fields}),/unsafe_studio_copy/);
     }
   }
 });

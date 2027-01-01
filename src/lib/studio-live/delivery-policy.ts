@@ -1,9 +1,11 @@
 import {advanceStudio} from "./studio-flow";
 import {validProductRange,type ProductRange} from "../product-range";
 import {deliveryCopyIssue,privateStudioText} from "./publication";
+import type {PublicationCopyContext} from "./publication-copy";
 import {digestOf} from "../identity-engine/digest";
 import type {RunData,Project} from "./project";
 import {briefPointer} from "../shared-brief-store";
+import {isComposedEdition} from "./contract";
 
 export type InspectionAsset={id:string;path:string;kind:"image"|"pdf"|"kit";role:"cover"|"reveal"|"scene"|"reference";
   photo?:{application:string;lead:string;original:boolean;
@@ -12,6 +14,8 @@ export type Scene={id:string;shown:string[];lead:string|null};
 // Private review evidence. Each ID names a rendered page in this edition,
 // never a source photograph or a shot number.
 export type CreativeInspection={
+  /** Set by the inspected manifest, never by the review submission. */
+  publication?:3;
   moodboard?:{id:string;title:string;story:string};
   copyFields?:{key:string;text:string}[];
   changedPages?:number[];
@@ -33,12 +37,12 @@ export type DeliveryReview={
 export type Inspection={assets:InspectionAsset[];issues:string[];version:string;paths:string[];
   fonts:string[];facts:string[];range:ProductRange;creative?:CreativeInspection};
 
-const adaptive=(d:RunData)=>d.files?.spreads?.some(s=>s.edition===2)??false;
+const adaptive=(d:RunData)=>d.files?.spreads?.some(isComposedEdition)??false;
 // Exclude lifecycle fields. Releasing a verified edition changes its stage,
 // but never its approved source, artwork, ordering, captions or byte digests.
 export function deliveryVersion(p:Project,d:RunData){
   const s=d.state;
-  return digestOf({policy:adaptive(d)?3:2,...(d.corrections?.length?{corrections:d.corrections}:{}),productionCount:p.productionCount,planning:p.planning,lock:p.lock,source:p.shared&&briefPointer(p.shared),name:p.name,
+  return digestOf({policy:d.files?.spreads?.some(s=>s.edition===3)?4:adaptive(d)?3:2,...(d.corrections?.length?{corrections:d.corrections}:{}),productionCount:p.productionCount,planning:p.planning,lock:p.lock,source:p.shared&&briefPointer(p.shared),name:p.name,
     svg:p.svg,mark:p.mark,fonts:p.fonts,colours:p.colours,core:p.core,story:d.reviewedStory,
     developedCore:d.developedCore,coreLead:d.coreLead,boards:s?.boards,chosen:s?.selectedBoardId,plan:s?.plan,applications:s?.applications,
     approval:s?.approvalRevision,pdf:s?.pdf,files:d.files,media:d.media,edition:d.edition,logo:d.logo,opening:d.openingArt,
@@ -62,15 +66,19 @@ function creativeIssues(proof:CreativeInspection,c?:CreativeReview):string[]{
   if(c.verdict!=="approve"||c.craft!==true||c.pacing!==true||c.colour!==true||!observation(c.recognition))
     issues.push("Record how the work is recognisable without the logo. Check craft, pacing and colour before giving an editorial verdict.");
   const social=c.social,required=proof.applications.filter(a=>a.social);
+  const native=proof.publication===3;
   if(social?.kind==="omitted"){
     if(required.length||!shape(social,["kind","reason"])||!observation(social.reason))
       issues.push("Review the approved social work or explain why this edition has none.");
   }else if(social?.kind!=="included"||!shape(social,["kind","flat","profile","posts"])||
-    social.flat!==true||!proof.pages.includes(social.profile)||!Array.isArray(social.posts)||social.posts.length!==3||
+    social.flat!==true||!(native&&social.profile===""||proof.pages.includes(social.profile))||!Array.isArray(social.posts)||
+    (native?social.posts.length<1||social.posts.length>24:social.posts.length!==3)||
     !Array.from(social.posts).every(p=>shape(p,["page","job"])&&proof.pages.includes(p.page)&&observation(p.job))||
-    new Set(social.posts.map(p=>normal(p.job))).size!==3||
+    new Set(social.posts.map(p=>normal(p.job))).size!==social.posts.length||
     required.some(a=>a.id!==social.profile&&!social.posts.some(p=>p.page===a.id))){
-    issues.push("Identify one flat profile and exactly three distinct posts on the actual pages. Check that no devices or frames appear.");
+    issues.push(native?
+      "Identify the independent social pieces on the reviewed pages and give each a distinct purpose. Include a profile only if one appears; cover every approved social application and check that no devices or frames appear.":
+      "Identify one flat profile and exactly three distinct posts on the actual pages. Check that no devices or frames appear.");
   }
   return issues;
 }
@@ -139,8 +147,8 @@ export function mentionsOffer(text:string,name:string){
 }
 // In "11¢ 2 left" the cent sign closes the first amount.
 const amounts=(s:string)=>s.match(/[\d.,]*\d¢|\p{Sc}\s*[\d.,]*\d/gu)?.map(v=>v.replace(/\s+/g,""))??[];
-export function copyConflicts(text:string,proof:Pick<Inspection,"range"|"facts">){
-  const issue=deliveryCopyIssue(text);
+export function copyConflicts(text:string,proof:Pick<Inspection,"range"|"facts">,context?:PublicationCopyContext){
+  const issue=deliveryCopyIssue(text,context!==undefined,context);
   if(issue)return issue;
   const source=proof.facts.join(" ");
   if(/\bamber\b.{0,32}\bglass\b/i.test(source) && /\bfrosted white\b|\b(?:clear|white|frosted) (?:glass|bottles?|jars?)\b/i.test(text))

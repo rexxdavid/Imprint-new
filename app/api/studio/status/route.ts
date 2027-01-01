@@ -24,7 +24,7 @@ export async function GET(request:Request){
    if(row){
     const approved=!!row.payload.deliveryApproval&&row.payload.deliveryApproval.version===deliveryVersion(project,row.payload);
     run={stage:row.payload.state?.stage,files:!!row.payload.files,approved,active:row.active,stopped:row.stopped,
-      held:!!row.payload.repairHold||!!row.payload.operationIssue,readable:approved&&deliveryReadable(row)};
+      held:!!row.payload.repairHold||!!row.payload.operationIssue||!!row.payload.plannerRepair,readable:approved&&deliveryReadable(row)};
    }
   }catch{/* An unregistered identity still receives its genuine pending statuses. */}
   return json({steps:studioOperatorSteps(state,paid,run)});

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import sharp from "sharp";
 import {buildStudioExport,checkStudioExport,inspectKit,readStudioKit,type StudioExportInput} from "../src/lib/studio-live/studio-export";
-import {designSchema,readManuscript,type Composition,type DesignNotes} from "../src/lib/studio-live/case-notes";
+import {legacyDesignSchema,readManuscript,type Composition,type DesignNotes} from "../src/lib/studio-live/case-notes";
 import {pageTranscript,publicationReading} from "../src/lib/studio-live/contract";
 
 const hash=(bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex");
@@ -38,8 +38,8 @@ async function fixture(photos=false){
   return {f,design};
 }
 
-test("The director must supply a whole composition for each essay, opening and closing",()=>{
-  const schema=designSchema.properties as {essays:{items:{required:string[]}};art:{required:string[]}};
+test("Archived version-one direction retains complete compositions for each essay, opening and closing",()=>{
+  const schema=legacyDesignSchema.properties as {essays:{items:{required:string[]}};art:{required:string[]}};
   assert.ok(schema.essays.items.required.includes("composition"));
   assert.ok(["opening","closing"].every(k=>schema.art.required.includes(k)));
   const d=notes(),read=()=>readManuscript(d,[2,0,1]);

@@ -67,3 +67,15 @@ test("The social plate rejects repeated work, private data, false analytics and 
   input.media[3].image=input.media[2].image;
   await assert.rejects(socialArt(input,copy,backdrop),/invalid_social_art/);
 });
+
+test("Literal angles survive legacy social rendering while slots and prices return the planner hold",async()=>{
+  const {input,copy,backdrop}=await example();
+  copy.bio="Walks <3";copy.posts[0].headline="A < B";copy.posts[0].line="B > A";
+  const rendered=await socialArt(input,copy,backdrop);
+  assert.equal(rendered.posts.length,3);assert.ok(rendered.page.length>0);
+  const unavailable={...input,fonts:[{family:"Missing face",role:"display"}]};
+  for(const text of ["<tagline>","₦18,000","$25","£40","from ₦…"]){
+    const bad=structuredClone(copy);bad.posts[0].line=text;
+    await assert.rejects(socialArt(unavailable,bad,backdrop),/publication_copy_rejected/,text);
+  }
+});

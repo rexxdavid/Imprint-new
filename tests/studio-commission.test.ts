@@ -115,7 +115,6 @@ test("Duplicate scenes, social repeats, private direction and offer drift fail b
     p=>p.pages[8].body="We are launching in October.",
     p=>p.pages[7].body="Available now in Jos.",
     p=>p.pages[0].body="Find our stockists tomorrow.",
-    p=>p.pages[1].body="Generate a photorealistic image of paper.",
     p=>p.pages[4].scene="Contact someone@example.invalid",
     p=>p.pages[1].handoff="https://example.invalid/hidden",
     p=>p.world="Call 08012345678 for the address."
@@ -124,6 +123,20 @@ test("Duplicate scenes, social repeats, private direction and offer drift fail b
     const p=sequence();edit(p);
     assert.throws(()=>checkSequence(p,c.roles,c.photos.length,c.brief),invalid,String(edit));
   }
+});
+
+test("Legacy public copy permits literal angles and returns a planner hold for slots and case-study prices",()=>{
+  const c=fixture();
+  const plan=sequence();plan.pages[0].title="<3";plan.pages[0].body="A < B";plan.social.posts[0].line="B > A";
+  const read=checkSequence(plan,c.roles,c.photos.length,c.brief);
+  assert.equal(read.pages[0].title,"<3");assert.equal(read.pages[0].body,"A < B");
+  assert.equal(read.social.posts[0].line,"B > A");
+  for(const text of ["<tagline>","Generate a photorealistic image of paper.","₦18,000","$25","£40","from ₦…"]){
+    const bad=sequence();bad.pages[0].body=text;
+    assert.throws(()=>checkSequence(bad,c.roles,c.photos.length,c.brief),/publication_copy_rejected/,text);
+  }
+  const privatePlan=sequence();privatePlan.pages[0].scene="<insert scene>";
+  assert.throws(()=>checkSequence(privatePlan,c.roles,c.photos.length,c.brief),invalid);
 });
 
 test("Revisions, models, identity, photograph order and application sources bind each edition",()=>{
