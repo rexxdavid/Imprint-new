@@ -173,7 +173,8 @@ export function approvedProject(state:IdentityState, sessionId:string, shared?:S
     detail:allowedDevices.join(" · "),...(precise?{devices:allowedDevices}:{})});
   coreOptions.push({id:"none",title:"No supporting graphics",detail:"Use the approved identity on its own. Let the subject, scale and crop carry recognition."});
   if(fonts.length)coreOptions.push({id:"type",title:"Type",detail:"Let the shapes and rhythm of "+fonts[0].family+" carry the idea."});
-  const review=state.registration?{storyDraft:draftStory(facts??{audience:dna.audience})}:{};
+  const review:{storyDraft?:string;boardPaper?:string}=state.registration?{storyDraft:draftStory(facts??{audience:dna.audience}),
+    boardPaper:state.registration.paper}:{};
   // Keep raw research and source URLs on the server. The scene engine
   // gets only the current, selected facts and public findings.
   const selected=shared?.naming?.selection??[];

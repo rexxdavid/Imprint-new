@@ -115,6 +115,44 @@ test("Direction and Naming cannot turn invented or duplicate evidence into custo
   assert.equal(db.writes,4);
 });
 
+test("Studio inherits only the selected Naming exclusions and honours older signed scopes",async()=>{
+  const {sql,db,memory,names}=await setup();
+  const round=names.rounds.cultural!;
+  names.rounds.open={...round,mode:"open",language:"",scope:{...round.scope,avoid:"Discarded"}};
+  round.scope.avoid="Glow, E\u0301clat";
+  const approved=await saveName(sql,id,memory,epoch,interview,names);
+  assert.deepEqual(approved.naming?.excludedWords,["Glow","Éclat"]);
+  assert.doesNotMatch(JSON.stringify(approved.naming?.search),/Glow|Discarded/);
+  const state=register(approved);
+  await advanceIdentity(sql,id,state,freshIdentityState());
+  assert.deepEqual((await studioBrief(sql,id,state))?.naming?.excludedWords,["Glow","Éclat"]);
+  const legacy=structuredClone(approved);
+  delete legacy.naming!.excludedWords;
+  db.rows.set(id,legacy);
+  const before=db.writes;
+  assert.equal(selectedBrief(legacy,id,memory,epoch,interview,names).excludedWords,undefined);
+  assert.deepEqual(briefPointer(await saveName(sql,id,memory,epoch,interview,names)),briefPointer(legacy));
+  assert.equal(db.writes,before);
+  round.scope.avoid="Shimmer";
+  assert.throws(()=>selectedBrief(legacy,id,memory,epoch,interview,names),BriefChanged);
+  assert.deepEqual((await saveName(sql,id,memory,epoch,interview,names)).naming?.excludedWords,["Shimmer"]);
+});
+
+test("Withheld evidence, private Naming instructions and contact details cannot become copy constraints",async()=>{
+  const {sql,memory,names}=await setup();
+  const round=names.rounds.cultural!;
+  for(const value of ["Keep this private, Willow","founder@example.com","Call 08032169999"]){
+    round.scope.avoid=value;
+    assert.equal((await saveName(sql,id,memory,epoch,interview,names)).naming?.excludedWords,undefined);
+  }
+  round.scope.avoid="Willow";
+  round.preferences={styles:[],freedom:"close",target:"business",notes:"Do not mention Willow"};
+  assert.equal((await saveName(sql,id,memory,epoch,interview,names)).naming?.excludedWords,undefined);
+  delete round.preferences;
+  round.evidence=round.evidence.slice(1);
+  assert.equal((await saveName(sql,id,memory,epoch,interview,names)).naming?.excludedWords,undefined);
+});
+
 // Use the production registration path so receipt and context are independent
 // consumers of the locked name, culture and reviewed evidence.
 function register(b:SharedBrief){

@@ -5,10 +5,10 @@ import type {AvaMemory} from "./ava-supervisor";
 import {closingMemory} from "./ava-closing-review";
 import {namingInputs,confirmedExistingName,type NamingState} from "./naming-state";
 import {chosen,selectedStrategy,type Study} from "./strategy";
-import {withholdStrategy} from "./ava-publication";
+import {privateNamingNote,withholdStrategy} from "./ava-publication";
 import {privateAvaText} from "./ava-privacy";
 import {validCulture} from "./naming-culture";
-import {publicTerm} from "./naming-terms";
+import {publicTerm,validPublicTerm} from "./naming-terms";
 import {digestOf} from "./identity-engine/digest";
 import {privateReviewEvidence} from "./identity-engine/context";
 import {keptName} from "./identity-engine/logo-source";
@@ -40,11 +40,29 @@ function decision(m:AvaMemory,s:Names|null,inputs:Inputs,epoch:number,interview:
   sameBrief(mode===pick?.mode&&(mode!=="cultural"||validCulture(language)));
   // Price not set overrides previously selected evidence for this handover.
   if(scope.priceUnset&&review.buying)delete review.buying.price;
+  const shareable=!withholdStrategy(inputs.evidence.length,selection.length,round.preferences?.notes);
+  // The selected round owns the reviewed list. Never infer it from notes,
+  // discarded rounds or a withdrawn answer, or include it in public search.
+  const avoid=scope.avoid;
+  const excludedWords=shareable&&avoid&&!privateNamingNote(avoid)&&!privateAvaText(avoid)&&
+      !/\b(?:private|confidential|withdrawn)\b/i.test(avoid)
+    ?avoid.split(",").map(s=>s.trim().normalize("NFC")).filter(s=>s.length<=64&&validPublicTerm("avoid",s)):[];
   return {name,route:mode,selection,review,culture:mode==="cultural"?language:null,
-    ...(hasStrategy&&!withholdStrategy(inputs.evidence.length,selection.length,round.preferences?.notes)?{strategyApproved:true as const}:{}),
+    ...(excludedWords.length?{excludedWords}:{}),
+    ...(hasStrategy&&shareable?{strategyApproved:true as const}:{}),
     scopeDigest:digestOf({scope,run:round.run,preferences:round.preferences,selected:round.ideas[pick.index]}),
     search:{market:scope.market,price:scope.priceUnset?null:publicTerm("price",scope.price),
       category:scope.subcategory,job:scope.job}};
+}
+
+// Earlier signed decisions bound the entire scope by digest only. Compare
+// those records in their original format without rewriting their grants.
+function sameDecision(saved?:NameDecision,next?:NameDecision){
+  if(saved?.scopeDigest&&!saved.excludedWords&&next?.excludedWords){
+    const {excludedWords,...legacy}=next;
+    return digestOf(saved)===digestOf(legacy);
+  }
+  return digestOf(saved??null)===digestOf(next??null);
 }
 
 export async function saveFoundation(sql:BriefSql,id:string,m:AvaMemory,epoch:number,interview:number){
@@ -101,7 +119,7 @@ export async function saveName(sql:BriefSql,id:string,m:AvaMemory,epoch:number,i
   const inputs=sharedInputs(b,m,epoch,interview);
   const naming=decision(m,s,inputs,epoch,interview,!!b.direction?.selected);
   sameBrief(!s?.finalist&&!s?.keptName||!!naming);
-  if(digestOf(b.naming??null)===digestOf(naming??null))return b;
+  if(sameDecision(b.naming,naming))return b;
   const {identity,studio,...base}=b;
   // Reopening one mode after exploring another must not apply the most
   // recent search or a failed attempt to the selected name.
@@ -116,7 +134,7 @@ export async function saveName(sql:BriefSql,id:string,m:AvaMemory,epoch:number,i
 }
 export function selectedBrief(b:SharedBrief,id:string,m:AvaMemory,epoch:number,interview:number,s:Names|null){
   const inputs=sharedInputs(b,m,epoch,interview);
-  sameBrief(b.sessionId===id&&b.naming&&digestOf(b.naming)===digestOf(decision(m,s,inputs,epoch,interview,!!b.direction?.selected)));
+  sameBrief(b.sessionId===id&&b.naming&&sameDecision(b.naming,decision(m,s,inputs,epoch,interview,!!b.direction?.selected)));
   return b.naming;
 }
 

@@ -18,6 +18,7 @@ export type NameDecision={
   name:string; route:"open"|"cultural"|"kept"; culture:string|null;
   selection:number[]; review:PrivateReviewEvidence;
   search?:{market:string;price:string|null;category:string;job:string};
+  excludedWords?:string[];
   scopeDigest?:string;
 };
 export type BriefPointer={source:string;epoch:number;interview:number};

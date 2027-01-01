@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import {boardContext} from "./board-strategy";
 import {unsafeStudioEdition} from "./publication";
 import {storyIssue} from "./story";
 import {advanceStudio, openStudio, type Asset} from "./studio-flow";
@@ -35,6 +36,9 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
   const mark=project.mark?(data.mark??await artwork(project.mark)):undefined;
   const director=createStudioDirector(config,io);
   const brief={lock,logo,name,story,core,identity,designEvidence:project.designEvidence,planning:project.planning,photoEvidence:photoEvidence(project),
+    ...(!state&&project.boardPaper?{boardPaper:project.boardPaper}:{}),
+    ...(!state&&project.shared?{boardContext:boardContext(project.shared)}:{}),
+    ...(project.shared?.naming?.excludedWords?.length?{excludedWords:project.shared.naming.excludedWords}:{}),
     ...(data.coreLead||data.developedCore?{approvedContext:project.core}:{}),
     ...(!state&&!data.coreLead&&project.coreOptions?.length?{availableElements:project.coreOptions}:{}),
     ...(data.developedCore?{developedCore:data.developedCore}:{}),publicTopic,references:mark?[mark]:[]};

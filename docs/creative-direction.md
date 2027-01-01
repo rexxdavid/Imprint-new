@@ -2,15 +2,30 @@
 
 ## How Studio builds the three moodboards
 
-The director receives one approved identity and three different ways to tell its story. Each direction quotes a phrase from the approved brief or a selected example in the private planning record. It describes a customer encounter, the light, the composition and a detail a customer could recognise with the mark covered. The artist receives the scene and visual decisions. The source excerpt, channel rationale, other routes and research dossier stay out of the artist’s instructions.
+Studio starts with one approved identity. The server reads the current offer, audience, difference, selected public origin and confirmed channels. It ranks possible encounters using evidence such as a customer constraint, a material, movement or a relationship. A shared source counts once before the planner considers another interpretation of the same fact. Each direction needs a traceable phrase, a customer encounter, light, composition and a detail someone could recognise with the mark covered. Withheld answers, unselected rounds and earlier boards cannot supply a direction.
+
+The local planner uses explicit rules and English language cues. It has no text model and performs no web research. In configured Studio runs the research and text stages receive the ranked directions for refinement. Both paths validate the plan against its sources. The photographer receives the approved visual inputs and one scene at a time. The other options, channel rationale, private notes and research dossier stay with Studio.
 
 A moment records a subject, a customer need and a visible use of the recurring detail. A single photograph can serve several moments. A bakery can show the same check on a bag closure and an awning. A clothing collection might carry recognition through fit, a seam and a label without any extra ornament. A service can show the work, the setting and a result. The planner sets the scale and reading order for each direction.
 
 When social serves the audience, plan three distinct posts with their own copy, purpose and image. Otherwise leave that set empty. Use real headlines and practical copy to demonstrate the typography. Protect the confirmed offers. A clearly labelled proposal can appear in supporting text. Only established offers belong in the shoot.
 
-Before the first image request, the director validates all three plans and their prompt sizes. Repeated compositions, recycled sets of subjects, incomplete social sets and unsupported source phrases stop the run. The first board has the full canvas. The opening screen fits it to the available space and still reads separately saved opening artwork from earlier projects.
+Before the first image request, Studio checks all three plans, prompt sizes, font cuts, glyphs, logo contrast and copy fit. Repeated compositions, recycled sets of subjects, incomplete social sets and unsupported source phrases stop the run. Excluded terms from a shareable, reviewed naming round stay out of public board copy. Earlier signed decisions that contain only a digest remain readable.
+
+With a structured identity, Studio commissions photography and sets the artwork itself. It measures the logo, type, copy and palette, compares horizontal and vertical groupings around the intact photograph, and uses the approved background behind a reverse mark. Where social is called for it builds three individual pieces and a flat profile from the same campaign. It checks for duplicate photo pixels before adding the master and checks the finished boards again. The first board has the full canvas. The opening screen still reads separately saved opening artwork from earlier projects. Legacy identities without structured font and colour roles retain their earlier rendering path.
 
 Review the rendered work at full size. Check which details survive when the name is covered, the actual master lettering, colour chips, typography, the products or service and each planned use. Confirm a flat profile and three finished pieces whenever social was planned. Passing a plan and the local image checks alone cannot establish that every requested element appears in the pixels.
+
+### Replaying a saved identity locally
+
+The two private trials require their verified kit, logo, verification record and saved mobile and desktop type approvals in the adjacent work directory. Run the following from the repository root, substituting `dawnfold` for the second trial.
+
+```sh
+node --import tsx scripts/photography/board-proof.ts ileri plan
+node --import tsx scripts/photography/board-proof.ts ileri proof
+```
+
+The first command writes a master and three requests keyed by the prompt and master digest. An image renderer must supply a matching 1536 × 1024 PNG for each request alongside its text file. The second command derives the same requests again, verifies the saved inputs and produces three boards and a private manifest. Neither command contacts a provider. The manifest records the source and output bytes for replay. It cannot prove that a renderer followed the prompt or that text inside a photographed object matches the master. Inspect that lettering, product construction and continuity before accepting a direction.
 
 ## What the selected board controls
 
