@@ -97,7 +97,7 @@ async function exercise(browser,width,height,reducedMotion){
     try{
       assert.equal(url.origin,origin,"Non-loopback request blocked");
       if(get&&(path==="/logo"||path==="/fonts/News.ttf"||path==="/fonts/Instrument.ttf"||path.startsWith("/_next/static/")))return route.continue();
-      if(get&&(path==="/favicon.ico"||path==="/icon.svg"))return route.fulfill({status:204});
+      if(get&&["/favicon.ico","/icon.svg","/apple-icon.png"].includes(path))return route.continue();
       if(get&&path==="/api/identity/logo/client")return route.fulfill({status:409,json:{error:"existing_identity"}});
       if(get&&path==="/api/identity/workspace")return route.fulfill({json:{...identity,brand:{...identity.brand,approved_name:name}}});
       if(get&&path==="/api/studio/status"&&!url.search)return route.fulfill({json:{steps:[
