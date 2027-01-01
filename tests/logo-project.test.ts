@@ -34,6 +34,21 @@ function project():Records {
 }
 const code = (expected:string) => (e:unknown) => e instanceof LogoError && e.code===expected;
 
+test("an omitted market stays out of public searches and never turns an approved price into a location",()=>{
+  const data=project();
+  const scope=data.naming!.rounds.open!.scope;
+  scope.market="";
+  scope.price="Premium";
+  const result=projectLogoBrief(id,data,true,true);
+  assert.equal(result.publicTopic,"Instant coffee");
+  assert.ok(result.symbolEvidence?.includes("Price — Premium"));
+  assert.ok(!result.symbolEvidence?.some(line=>line.startsWith("Market — ")));
+  scope.market="Private client";
+  assert.equal(projectLogoBrief(id,data).publicTopic,"");
+  scope.market="Ilorin";
+  assert.equal(projectLogoBrief(id,data).publicTopic,"Instant coffee Ilorin");
+});
+
 test("admin brief uses the current finalist, approved Ava evidence and public category only", () => {
   const data = project();
   const result = projectLogoBrief(id,data);

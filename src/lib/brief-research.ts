@@ -35,7 +35,7 @@ export function foundationDossier(study:Study):Dossier|undefined{
   }).filter(s=>s.url&&s.title);
   // Legacy citations with no usable offsets support one pooled summary only.
   const summary=!sources.some(s=>s.finding)?safe(study.findings?.summary??"",360):"";
-  return {stage:"foundation",provider:"OpenAI / "+study.model,scope:study.scope,at,
+  return {stage:"foundation",provider:study.model==="runtime-selected"?"Firecrawl / selected AI provider":"OpenAI / "+study.model,scope:study.scope,at,
     status:sources.length&&(summary||sources.some(s=>s.finding))?"completed":study.status==="failed"?"failed":"unavailable",
     sources,...(summary&&sources.length?{summary}:{}),
     uncertainty:"Observations are attributed only where the citation identifies a row. Interpretations and design decisions are hypotheses for review."};

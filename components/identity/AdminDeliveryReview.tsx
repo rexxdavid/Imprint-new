@@ -5,7 +5,7 @@ import type {CreativeInspection,Inspection,InspectionAsset} from "../../src/lib/
 import {deliveryDecision} from "./deliveryDecision";
 import s from "./admin-identity.module.css";
 
-type Delivery=Inspection&{status:"pending"|"approved"|"blocked"};
+type Delivery=Inspection&{status:"pending"|"approved"|"blocked";testing?:boolean};
 const preview=(endpoint:string,version:string,asset:string)=>
   endpoint+(endpoint.includes("?")?"&":"?")+new URLSearchParams({version,asset});
 
@@ -133,7 +133,7 @@ function EditorialReview({book,endpoint,version,verdict,onVerdict}:{
 }
 
 function DecisionForm({proof,endpoint,reload}:{proof:Delivery;endpoint:string;reload:()=>void}){
-  const fields=proof.creative?.copyFields;
+  const fields=proof.testing?undefined:proof.creative?.copyFields;
   const [current,select]=useState("");
   const selected=fields?.find(f=>f.key===current);
   async function revise(form:HTMLFormElement){
@@ -173,6 +173,7 @@ function DecisionForm({proof,endpoint,reload}:{proof:Delivery;endpoint:string;re
   const {heroes,proposals}=proof.range;
   return <>
     <p>Version · <code style={{overflowWrap:"anywhere"}}>{proof.version}</code></p>
+    {proof.testing&&!approved&&<p role="status">Released for client testing after automated checks. This version has no reviewer sign-off.</p>}
     {approved?<p role="status">This version has passed delivery inspection.</p>:<>
       {fields?.length?<details>
         <summary>Correct one line of case study copy</summary>

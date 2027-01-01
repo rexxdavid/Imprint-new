@@ -1,5 +1,7 @@
 "use client";
 
+import {TestingFeedback} from "../TestingFeedback";
+
 import {useEffect,useRef,useState} from "react";
 import {currentLogoColour,sameChoice,type CaseRecord,type Choice} from "../../src/lib/identity-engine/logo-case";
 import {logoColourOptions,type LogoColourOption} from "../../src/lib/identity-engine/logo-colour";
@@ -13,6 +15,7 @@ import {IdentitySpread,PreviewPicks} from "./IdentitySpread";
 import spread from "./identity-spread.module.css";
 
 type Props={
+  studioToken?:string;
   record:CaseRecord;choice:Choice;saving:boolean;failure:string;
   onCustom?:(palette:PaletteStudy)=>void;onSelect:(value:LogoColourOption)=>void;onContinue:()=>void;onReady:(ready:boolean)=>void;
 };
@@ -21,7 +24,7 @@ const proofs=[
   {id:"white",title:"White",ink:"#FFFFFF",paper:"#000000"},
 ];
 
-export default function ClientLogoColour({record,choice,saving,failure,onSelect,onContinue,onReady,onCustom}:Props){
+export default function ClientLogoColour({studioToken,record,choice,saving,failure,onSelect,onContinue,onReady,onCustom}:Props){
   const {palette,typography,core}=record;
   const linked=core&&sameChoice(core,choice)?core:undefined;
   const mark=linked&&record.marks[linked.index]?.[linked.mark];
@@ -157,6 +160,9 @@ export default function ClientLogoColour({record,choice,saving,failure,onSelect,
             mark?"The logo and "+markName.toLowerCase()+" will use the same ink. Both originals stay saved.":
             "Your original drawing stays saved."}
         </div>
+      {record.clientStudy&&rendered&&<TestingFeedback token={studioToken??""} stage="identity"
+        item={"Logo finish · "+sample.title}
+        version={[record.id,"finish",choice.index,choice.version,sample.ink.slice(1),sample.paper.slice(1)].join("-")}/>}
     </div>
   </IdentitySpread>;
 }

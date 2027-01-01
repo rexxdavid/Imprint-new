@@ -28,6 +28,9 @@ export async function persistPhase7Records(input: {
   validation?: ProductionSvgReport;
   proofs?: RenderProofSuite;
 }): Promise<IdentityState> {
+  // A test handoff must never be compacted into a production record.
+  if (input.handoff && (input.state.registration?.testProof || input.handoff.testProof ||
+      input.handoff.logo_variants.some(v=>v.status==="test_proof"))) throw Error("test_proof_only");
   if (input.validation) {
     const version = await nextSnapshotVersion(input.store, "prodval");
     await input.store.putSnapshot("prodval", version, input.validation);

@@ -41,13 +41,19 @@ export function validBuyer(text:string) {
   return !vagueAnswer("audience",text) && !restrictedUse(text) &&
     !/\b(?:rather not|prefer not|not (?:the|our|my)|i meant|instead of|never mind)\b/i.test(text);
 }
+// Blank and explicit non-answers have no meaning as search words or business facts.
+// Match only the whole answer. For example "No fixed price furniture" stays intact.
+export function omittedNamingDetail(raw:string,key?:string) {
+  if(key==="market"&&/^(?:no (?:fixed )?(?:city|location|market)|no physical location)$/iu.test(cleanTerm(raw)))return true;
+  return /^(?:n\s*[/.]?\s*a|not applicable|not (?:sure|yet|set|decided|known|available|answered)|undecided|none|unknown|unsure|tbd|tba|skip|no idea|no preference|i don['’]?t know|prefer not to (?:say|answer))$/iu.test(cleanTerm(raw));
+}
 export function publicTerm(key:string,raw:string) {
   return key==="price" ? publicPrice(raw) : cleanTerm(raw);
 }
 export function validPublicTerm(key:string,raw:string) {
   const s=publicTerm(key,raw);
   return s.length<=(key==="price"?60:90) && !restrictedUse(raw) &&
-    (key!=="job" || !unfinished(raw)) &&
+    (key!=="job" || !unfinished(raw)) && (key==="avoid"||!omittedNamingDetail(raw,key)) &&
     /^[\p{L}\p{M}\p{N} &’',-]+$/u.test(key==="price"?priceCharacters(s):s) && /\p{L}/u.test(s) &&
     !/^(?:unknown|tbd|not sure|any|not applicable|unsure|none|any language|no preference)$/i.test(s) &&
     !unsafePublicContact(s) && !/(?:\d[ ,-]*){7}|\b(?:sk-or|email|password|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/iu.test(s);
@@ -67,6 +73,9 @@ export function launchMarket(raw:string) {
 // A private closing note stays out of suggestions. Compare it only against
 // an explicitly entered market, before granting a public search.
 export function matchesLaunchMarket(market:string,suggested:string,notes?:readonly {field:string;answer:string;reviewed?:true}[]) {
+  // No geographic filter is a narrower disclosure, never a replacement
+  // for the saved launch answer. Supplied locations still have to match.
+  if(market==="")return true;
   const correction=notes?.find(n=>n.field==="launch" && n.reviewed);
   const expected=correction?launchMarket(correction.answer):suggested;
   const key=(value:string)=>value.normalize("NFC").trim().toLowerCase().replace(/\s+/gu," ");

@@ -4,12 +4,26 @@ before(async()=>{process.env.OPENAI_API_KEY="fixture-openai";process.env.FIRECRA
 import test from "node:test";
 import assert from "node:assert/strict";
 import {advance,chosen,createDirections,directions,expired,researchMarket,strategyReady,submitted,topic,viewStudy,type Study} from "../src/lib/strategy";
+import {publicQuery} from "../src/lib/strategy-topic";
 
 const base:Study={interview:12,epoch:2,revision:0,status:"ready",scope:"Toy libraries Lagos"};
 const consent={interview:12,revision:0,action:"research",scope:base.scope,consent:true};
 const rows=[1,2,3].map(n=>({title:"Approach "+n,idea:"Priority "+n,example:"When the rain starts "+n,difference:"Different tradeoff "+n}));
 const message=(text:string)=>({type:"message",role:"assistant",content:[{type:"output_text",text}]});
 const result=(v:unknown)=>({status:"completed",output:[message(JSON.stringify({directions:v}))]});
+
+test("Brand DNA accepts an omitted location without treating unsafe input as omission",()=>{
+  assert.equal(publicQuery("  Online   tutoring  ",""),"Online tutoring");
+  assert.equal(publicQuery("Body care","Online only"),"Body care Online only");
+  assert.equal(publicQuery("Body care","Port Harcourt"),"Body care Port Harcourt");
+  for(const bad of [" ","--","Undecided","not sure","first last other words city","private","A,B","a@example.org","https://example.org"]){
+    assert.equal(publicQuery("Online tutoring",bad),"");
+  }
+  for(const bad of ["","&","user@example.org","secret","A,B","one two three four five six"]){
+    assert.equal(publicQuery(bad,""),"");
+    assert.equal(publicQuery(bad,"Lagos"),"");
+  }
+});
 
 test("Only explicit current approval starts a study and retries cannot spend twice",()=>{
   assert.throws(()=>submitted({...consent,consent:false},base));
@@ -39,13 +53,13 @@ test("Duplicate, incomplete and unsafe directions are rejected",()=>{
   assert.throws(()=>directions(result([rows[0],rows[0],rows[2]])));
   assert.throws(()=>directions(result([{...rows[0],example:"www.example.com"},...rows.slice(1)])));
 });
-test("Research sees only the public topic, private synthesis has no web tool, and independent citations are required",async()=>{
+for(const scope of [base.scope,"Toy libraries"])test(`Research sees only ${scope}, private synthesis has no web tool, and independent citations are required`,async()=>{
   const cfg={apiKey:"test-only", model:"test"};
   let count=0,queries=0;
   const send:typeof fetch=async(url,init)=>{
     const body=JSON.parse(String(init?.body));count++;
     if(String(url)==="https://api.firecrawl.dev/v2/search"){
-      assert.equal(body.query,base.scope);queries++;
+      assert.equal(body.query,scope);queries++;
       return Response.json({success:true,data:{web:["www.example.com",queries===1?"example.com":"other.org"].map(host=>({url:"https://"+host,title:host,description:"A public category observation."}))}});
     }
     assert.equal(String(url),"https://api.openai.com/v1/responses");
@@ -55,9 +69,9 @@ test("Research sees only the public topic, private synthesis has no web tool, an
     assert.deepEqual(input.reviewedNotes,["private note"]);
     return Response.json(result(rows));
   };
-  await assert.rejects(()=>researchMarket(cfg,base.scope,send));
-  const findings=await researchMarket(cfg,base.scope,send);
-  assert.deepEqual(await createDirections(cfg,{...base,status:"creating",findings},["private note"],send),rows);
+  await assert.rejects(()=>researchMarket(cfg,scope,send));
+  const findings=await researchMarket(cfg,scope,send);
+  assert.deepEqual(await createDirections(cfg,{...base,scope,status:"creating",findings},["private note"],send),rows);
   assert.equal(count,4);
 });
 
@@ -101,4 +115,44 @@ test("Interview-only choices use approved notes without authorizing market searc
     }
   }
   assert.equal(network.mock.callCount(),0);
+});
+
+import {selectedPurpose,selectedStrategy,supportedPromises} from "../src/lib/strategy";
+
+const brandRows=rows.map((r,i)=>({...r,
+  vision:["Every child can discover new ways to play close to home.","Every family has room for play, even in a small flat.","Children can meet new friends through shared games."][i],
+  mission:["We lend toys that children can try at their own pace.","We help parents rotate playthings without filling their homes.","We lend families games they can play together."][i]}));
+test("Researched vision and mission follow the founder’s selection, stay out of production inputs and require valid evidence",async()=>{
+  let calls=0;
+  const send:typeof fetch=async(_url,init)=>{
+    const body=JSON.parse(String(init?.body));calls++;
+    assert.equal(body.tools,undefined);
+    const shape=body.text.format.schema.properties.directions.items;
+    assert.ok(shape.required.includes("vision")&&shape.required.includes("mission"));
+    assert.ok(JSON.parse(body.input).reviewedNotes.includes("Offer · Direct · A toy library"));
+    return Response.json(result(brandRows));
+  };
+  const options=await createDirections({apiKey:"local",model:"fixture",includePurpose:true},
+    {...base,status:"creating",findings:{summary:"Toy lending",sources:[]}},["Offer · Direct · A toy library"],send);
+  assert.deepEqual(options,brandRows);assert.equal(calls,1);
+  const study:Study={...base,status:"review",directions:options};
+  const first=advance(study,0,{action:"choose",index:2});
+  assert.deepEqual(selectedPurpose(first),{vision:brandRows[2].vision,mission:brandRows[2].mission});
+  assert.deepEqual(selectedStrategy(first),rows[2]);
+  const reopened=advance(first,1,{action:"reopen"});
+  assert.equal(selectedPurpose(reopened),undefined);
+  assert.equal(selectedPurpose(advance(reopened,2,{action:"choose",index:1}))?.vision,brandRows[1].vision);
+  assert.equal(selectedPurpose({...first,directions:rows}),undefined);
+  for(const change of [{vision:""},{mission:brandRows[0].vision},{mission:brandRows[1].mission},{mission:"Visit https://foo.com now please"}])
+    assert.throws(()=>directions(result([{...brandRows[0],...change},...brandRows.slice(1)]),true));
+  assert.equal(supportedPromises({...brandRows[0],mission:"We guarantee delivery in 4 hours."},["Offer · Direct · A toy library"]),false);
+});
+test("Only an explicit new request retries a failed public test search",()=>{
+  const old={...submitted(consent,base),status:"failed" as const,findings:{summary:"stale",sources:[]}};
+  const request={...consent,revision:old.revision};
+  assert.throws(()=>submitted({...request,consent:false},old,undefined,true));
+  const next=submitted(request,old,undefined,true);
+  assert.notEqual(next.run,old.run);assert.equal(next.findings,undefined);assert.equal(next.status,"research");
+  assert.throws(()=>submitted(request,next,undefined,true));
+  assert.throws(()=>submitted({...request,revision:next.revision},next,undefined,true));
 });

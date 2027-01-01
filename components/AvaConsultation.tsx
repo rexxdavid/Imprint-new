@@ -1,6 +1,7 @@
 "use client";
 
 import {AvaAnswerReview, QuickChoices} from "./AvaAnswerReview";
+import { TestingFeedback } from "./TestingFeedback";
 import { privateAvaText } from "../src/lib/ava-privacy";
 import { resolveLaunch, reviewedDna, reviewLaunch } from "../src/lib/ava-current";
 
@@ -268,7 +269,7 @@ function Transcript({ session, expanded }: { session: Session; expanded: boolean
         ))}
       </ol>
       {!!session.memory.topUp?.length && <section data-testid="ava-topup-notes">
-        <h3>Additional answers for consultant review</h3>
+        <h3>Additional answers</h3>
         <p>These notes were added after the interview.</p>
         {session.memory.topUp.map(row=><div key={row.field}>
           <b>{row.question}</b><p>{row.answer}</p>
@@ -496,7 +497,7 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
     for (const row of spellings) if (row.value)
       lines.push("Confirmed spelling · Answer " + row.turn, "“" + row.heard + "” → " + row.value, "");
     if (session.memory.topUp?.length) {
-      lines.push("Additional answers for consultant review", "These notes were added after the interview.", "");
+      lines.push("Additional answers", "These notes were added after the interview.", "");
       for (const row of session.memory.topUp) lines.push(row.question, row.answer, "");
     }
     try {
@@ -603,6 +604,7 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
         <BrandDNA memory={session.memory} />
       </details>}
       <Transcript session={session} expanded={false} />
+      {done && <TestingFeedback token={token} stage="ava" item="Brand DNA" version={String(session.revision)}/>}
       {done && <Strategy next={entry} key={session.revision} enabled={session.strategyAvailable} token={token} interview={session.revision}
         waiting={waiting||savingExtra} unfinished={pending.length>0||!!(session.topUp?.length&&!session.topUpSaved&&!session.memory.topUp?.length&&extra.status!=="skipped")}>
       <section className={styles.nextPhase} aria-labelledby="ava-next-title">
@@ -646,9 +648,9 @@ function BrandDNA({ memory }: { memory: AvaMemory }) {
   return (
     <section className={styles.dna} data-testid="ava-dna">
       <h2>Brand DNA</h2>
-      <p>We explored {explored} of {total} discovery areas in the interview. Each quote points to an answer in your transcript. These proposals still need your consultant’s review.</p>
+      <p>We explored {explored} of {total} discovery areas in the interview. Each quote points to an answer in your transcript. Review the proposals and decide what fits your brand.</p>
       {!!conditional.size && <p>We only explore naming preferences if you need a new name.</p>}
-      {!!memory.topUp?.length && <p>Your additional answers are saved separately for your strategist to review.</p>}
+      {!!memory.topUp?.length && <p>We’ve kept your additional answers alongside the original interview.</p>}
       {memory.materials && <SavedMaterials value={memory.materials} dna={dna} />}
       {!!dna.voiceChecks?.length && <details open data-testid="ava-voice-clarifications">
         <summary>Voice clarifications <span>{dna.voiceChecks.length}</span></summary>
@@ -735,7 +737,7 @@ function Consent({ session, voice, disabled, save, close }: {
           <p>Voice is optional and needs separate permission. Audio goes to {session.aiProviderLabel} using {session.aiModels?.realtime} for voice replies and {session.aiModels?.transcription} for transcription. You can withdraw permission in Privacy for future turns.</p>
         </details>
       </div>
-      <p id="privacy-terms">IMPRINT saves transcripts and analysis. Providers may retain data for safety.</p>
+      <p id="privacy-terms">IMPRINT saves your transcript and analysis. During testing, the team can review your work, choices and optional feedback to improve IMPRINT. Providers may retain data for safety.</p>
       {offerNaming ? (
         <label>
           <input type="checkbox" role="switch" data-testid="ava-starting-from-scratch"

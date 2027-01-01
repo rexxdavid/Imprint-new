@@ -10,6 +10,7 @@ import {
   detectCrossBrandDeviceTransfer,
   fixtureForbidsSilentFontSubstitute,
 } from "./calibration-fixtures";
+import { clientTesting } from "../client-testing";
 import { PHASE3_STATUS_LADDER } from "./status-ladder";
 import { validateSvg } from "./validators";
 import {
@@ -34,6 +35,7 @@ export interface Gate2Input {
   sketches: SketchArtifact[];
   log: ExperimentationLog;
   ocr: OcrSpellingResult[];
+  testProofName?: string;
   critiques: BlindCritique[];
   influence: NameInfluenceTrace;
   reconstructed_svg?: string;
@@ -63,7 +65,10 @@ export function runSupervisorGate2(input: Gate2Input): SupervisorGate2Report {
   const skipped = input.asset_status === "production_ready" && input.sketches.some((sketch) => sketch.status === "sketch") && !input.reconstructed_svg;
 
   const technicalChecks = [
-    check("ocr_spelling", ocrFail.length === 0, ocrFail.length ? ocrFail.map((item) => item.reason).join(",") : "ocr_ok"),
+    input.testProofName!==undefined
+      ? check("test_proof_name", clientTesting() && input.ocr.length===0 && input.asset_status==="reconstructed_draft" &&
+          input.testProofName===input.context.approved_name.value, "selected_name_only_no_human_transcription")
+      : check("ocr_spelling", ocrFail.length === 0, ocrFail.length ? ocrFail.map((item) => item.reason).join(",") : "ocr_ok"),
     check("keep_invariants", keep.passed, keep.detail),
     check("sketch_labelling", unlabelled.length === 0, unlabelled.length ? "sketch_label_missing" : "sketches_labelled"),
     check("svg_allowlist_hygiene", svg.status === "pass" && !liveText && !embedded, svg.status === "pass" ? "hygiene_ok" : "svg_hygiene_failed"),

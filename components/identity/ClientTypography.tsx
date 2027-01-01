@@ -1,5 +1,7 @@
 "use client";
 
+import {TestingFeedback} from "../TestingFeedback";
+
 import {useEffect,useRef,useState} from "react";
 import {sameChoice,type CaseRecord,type Choice,type Change} from "../../src/lib/identity-engine/logo-case";
 import {studyFonts} from "../../src/lib/identity-engine/type-specimens";
@@ -16,12 +18,13 @@ import ui from "./identity-specimen.module.css";
 export {SelectedSketch} from "./IdentitySpecimen";
 
 type Props={
+  studioToken?:string;
   onReady:(ready:boolean)=>void;returnToReview?:()=>void;
   record:CaseRecord;choice:Choice;change:Change;saving:boolean;failure:string;onContinue:()=>void;
   line:string;setLine:(line:string)=>void;protectedColour:boolean;
 };
 
-export default function ClientTypography({record,choice,change,saving,failure,onContinue,onReady,line,setLine,protectedColour,returnToReview}:Props){
+export default function ClientTypography({studioToken,record,choice,change,saving,failure,onContinue,onReady,line,setLine,protectedColour,returnToReview}:Props){
   const {brief,study}=record;
   const direction=study!.directions[choice.index];
   const label=direction.title+" · v"+(choice.version+1);
@@ -142,6 +145,9 @@ export default function ClientTypography({record,choice,change,saving,failure,on
           <a className={s.licence} href="/font-licences.txt" target="_blank" rel="noopener noreferrer">Font licences ↗</a>
         </details>
       </>}
+      {record.clientStudy&&<TestingFeedback token={studioToken??""} stage="identity"
+        item={"Typography · "+sample.display+" with "+sample.body}
+        version={[record.id,"type",choice.index,choice.version,index,sample.weight].join("-")}/>}
     </div>
   </IdentitySpread>;
 }

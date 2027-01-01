@@ -6,6 +6,7 @@ import {advanceStudio, openStudio, type Asset} from "./studio-flow";
 import {createHash} from "node:crypto";
 import {approvedStory, createStudioDirector, type DirectorIO, type DirectorConfig} from "./studio-director";
 import {inspectDelivery} from "./inspect-delivery";
+import {finalizeTestingDelivery} from "./delivery-policy";
 import {buildStudioExport} from "./studio-export";
 import {bookDirection} from "./case-direction";
 import {readStoryboard} from "./case-storyboard";
@@ -273,7 +274,9 @@ async function produceStep(project:Project,data:RunData,publicTopic:string,confi
       try{
         const {proof}=await recordUsageStep({engine:"studio",step:"publication_checks",provider:"local",model:"publication"},
           ()=>inspectDelivery(project,data,ref=>io.read(ref),io.readText));
-        // A machine pass alone cannot verify marks, typography, packaging or hero prominence.
+        const released=finalizeTestingDelivery(project,data,proof);
+        if(released)return released;
+        // Standard delivery still requires independent visual review.
         return {...data,deliveryIssues:proof.issues,state:step({type:"fail",
           reason:proof.issues.length?"delivery_hold":"delivery_review"})};
       }catch(error){

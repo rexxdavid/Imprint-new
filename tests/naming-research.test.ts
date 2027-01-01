@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createResearch,firecrawlRetryAfterMs,firecrawlSearch,registryRdap,type Cache,type Search,type ResearchScope,type FirecrawlClock} from "../src/lib/naming-engine/research";
+import {createResearch,firecrawlRetryAfterMs,firecrawlSearch,registryRdap,studyVerified,type Cache,type Search,type ResearchScope,type FirecrawlClock} from "../src/lib/naming-engine/research";
 
 const instant:FirecrawlClock={sleep:async()=>{}};
 
@@ -45,6 +45,65 @@ test("Only public research terms are sent. Market sources and analogue queries u
   await assert.rejects(engine.market({...publicScope,job:"https://client.example/"}));
   await assert.rejects(engine.market({...publicScope,market:"call +234 813 555 1234"}));
   assert.equal(queries.length,4);
+});
+
+const categoryOnly:ResearchScope={subcategory:"packaged snacks",market:"",job:"",price:""};
+
+test("Category-only research uses the approved category without guessing place, price or job, including fallback",async()=>{
+  const engine=createResearch({search:async q=>({status:"completed",results:[
+    site("Rivermill | Packaged snacks","",encodeURIComponent(q))]})});
+  const result=await engine.market(categoryOnly);
+  assert.equal(studyVerified(result),true);
+  assert.deepEqual(result.queries.map(q=>[q.purpose,q.query]),[
+    ["category","packaged snacks competing brands"],["category","packaged snacks products companies"],
+    ["analogue","hospitality brand identity case study"],["analogue","retail brand identity case study"],
+  ]);
+  const fallback=await createResearch({search:none}).market(categoryOnly);
+  assert.equal(studyVerified(fallback),false);
+  assert.deepEqual(fallback.queries.filter(q=>q.purpose==="category").slice(2).map(q=>q.query),
+    ["packaged snacks brands","packaged snacks companies"]);
+  assert.ok(fallback.queries.every(q=>q.purpose!=="market"&&!/  |^ | $|undefined|null/.test(q.query)));
+  assert.equal(new Set(fallback.queries.map(q=>q.query)).size,fallback.queries.length);
+  const local=await createResearch({search:none}).market({...categoryOnly,market:"Port Harcourt"});
+  assert.equal(local.queries[1].purpose,"market");
+  assert.equal(local.queries[1].query,"packaged snacks Port Harcourt products companies");
+  const withJob=await createResearch({search:none}).market({...categoryOnly,job:"quick comfort",price:"affordable"});
+  assert.equal(withJob.queries[1].query,"packaged snacks affordable quick comfort products companies");
+});
+
+test("No market replaces the local check with a metered, uncached exact-name search. Language does not pick a country",async()=>{
+  const scope={...categoryOnly,language:"Yorùbá"};
+  const visited:string[]=[];
+  const engine=createResearch({
+    cache:{get:async k=>{visited.push(k);return null;},set:async k=>{visited.push(k);}},
+    rdap:async()=>({status:"unknown",url:null}),
+    search:async q=>({status:"completed",results:q==='"Cedar"'?[site("Cedar","packaged snacks shop")]:[]}),
+  });
+  const [screen]=await engine.screen(scope,["Cedar"]);
+  assert.deepEqual(screen.queries.map(q=>[q.purpose,q.query]),[
+    ["name-category",'"Cedar" packaged snacks'],["name-exact",'"Cedar"'],["name-brand",'"Cedar" brand company'],
+    ["meaning",'"Cedar" Yorùbá meaning slang dictionary'],
+  ]);
+  assert.equal(screen.conflict,"same_category");
+  assert.deepEqual(visited,[]);
+  assert.deepEqual(engine.usage,{searches:4,domains:4,cached:0});
+  assert.deepEqual(screen.domains.map(d=>d.domain),["cedar.com","cedar.net","cedar.org","cedar.co"]);
+  const [incomplete]=await createResearch({search:async q=>({status:q==='"Cedar"'?"failed":"completed",results:[]})})
+    .screen(categoryOnly,["Cedar"]);
+  assert.equal(incomplete.queries[3].query,'"Cedar" meaning slang dictionary');
+  assert.equal(incomplete.status,"failed");
+  assert.equal(incomplete.conflict,"unknown");
+});
+
+test("Only the exact empty string omits a public qualifier. Invalid scopes fail before research and screening",async()=>{
+  const engine=createResearch({search:none,rdap:async()=>({status:"unknown",url:null})});
+  for(const invalid of [{subcategory:""},{job:" "},{market:" "},{price:" "},{job:undefined},{market:null},
+    {market:"test@example.org"},{job:"https://private.example"}]){
+    const scope={...categoryOnly,...invalid} as ResearchScope;
+    await assert.rejects(engine.market(scope),/invalid_public_keyword/);
+    await assert.rejects(engine.screen(scope,["Cedar"]),/invalid_public_keyword/);
+  }
+  assert.deepEqual(engine.usage,{searches:0,domains:0,cached:0});
 });
 
 test("Coffee comparison queries stay in brand-adjacent sectors instead of logistics or apparel analogues",async()=>{

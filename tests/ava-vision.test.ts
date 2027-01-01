@@ -1,3 +1,4 @@
+import {clientTestingEnv} from "./helpers/client-testing";
 import {before} from "node:test";
 import {mockProviderSettings} from "./provider-fixture";
 before(()=>mockProviderSettings("openrouter"));
@@ -87,6 +88,24 @@ test("each accepted image is sent once, inline, to the pinned QA provider", asyn
     ]);
   }
   assert.equal(f.calls.length, 3);
+});
+
+test("Client testing · a verified reference can cost more than the pilot allowance",async t=>{
+  const f=fixture(t);
+  process.env=clientTestingEnv({IMPRINT_AVA_CLIENT_FILES:"1",IMPRINT_AVA_CLIENT_KEY:key,
+    IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention"});
+  const billed=receipt();
+  billed.usage.cost=0.39;
+  f.respond(billed);
+  assert.equal((await f.review()).usage.costUSD,0.39);
+  f.respond({...billed,usage:{...billed.usage,cost:null}});
+  await assert.rejects(f.review(),{code:"unverified_usage"});
+  f.respond({...billed,usage:{...billed.usage,completion_tokens:901}});
+  await assert.rejects(f.review(),{code:"spend_limit"});
+  process.env.IMPRINT_CLIENT_TESTING="0";
+  f.respond(billed);
+  await assert.rejects(f.review(),{code:"spend_limit"});
+  assert.equal(f.calls.length,4);
 });
 
 test("PDF stays in the native model with no OCR fallback or original filename", async t => {

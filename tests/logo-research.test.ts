@@ -1,3 +1,4 @@
+import {withLogoScope} from "../src/lib/identity-engine/logo-meter";
 import {before} from "node:test";
 import {mockProviderSettings} from "./provider-fixture";
 before(()=>mockProviderSettings("openrouter"));
@@ -692,4 +693,11 @@ test("the phone-repair category survives naming, search and logo research while 
     assert.equal(offerTopic("Fixrelay",term),"");
     assert.throws(()=>logoPublicTopic(term),/logo_public_topic_invalid/);
   }
+});
+
+test("Client logo research records a high verified receipt without changing independent admin limits",async t=>{
+  const calls=setup(t,"over");
+  const result=await withLogoScope(true,()=>researchLogo(brief,topic));
+  assert(result.costUSD>=1);assert.equal(calls.length,3);assert.equal(result.directions.length,3);
+  await assert.rejects(researchLogo(brief,topic),/logo_research_cost_unverified/);
 });

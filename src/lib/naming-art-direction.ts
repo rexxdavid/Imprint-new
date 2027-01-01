@@ -266,7 +266,7 @@ export function composePlan(brief:BriefLike): IllustrationPlan | null {
     evidenceIds: illustration.evidenceIds,
     subject: illustration.subject,
     action: illustration.job || illustration.offer,
-    setting: illustration.market || "the first market",
+    setting: illustration.market || "everyday use",
     supportingDetail: illustration.supportingDetail,
     headline: direction.title+" "+direction.emphasis,
     customerMoment: direction.scenario,
@@ -280,7 +280,7 @@ export function composePlan(brief:BriefLike): IllustrationPlan | null {
 
 function headline(brief:BriefLike) {
   const text = offerText(brief);
-  const market = brief.scope.market.trim() || "your city";
+  const market = brief.scope.market.trim();
   if (classifyMotif(brief)==="chocolate bar")
     return {title:"One square", emphasis:"or two?", scenario:"You break off a square for a friend. Which name would you tell them to look for next time?"};
   if (/\btelescopes?\b/i.test(text))
@@ -307,7 +307,7 @@ function headline(brief:BriefLike) {
     return {title:"Who closes", emphasis:"the books?", scenario:"A shop owner asks who you trust with the day’s figures."};
   const offer=brief.scope.subcategory.trim().toLocaleLowerCase("en");
   return {title:"Who would you", emphasis:"recommend?", scenario:offer
-    ? "A friend in "+market+" asks about "+offer+". Which name would you send them?"
+    ? "A friend"+(market?" in "+market:"")+" asks about "+offer+". Which name would you send them?"
     : "A friend needs a recommendation. Which name comes to mind first?"};
 }
 

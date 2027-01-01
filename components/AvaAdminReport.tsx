@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AvaCoverage, AvaEvidence } from "../src/lib/ava-supervisor";
 import { activity, discoveryReach, avaSummary, briefReadiness, fieldName, money, readingLabel, supportedQuote, type AvaReport } from "../src/lib/ava-report";
 import NamingStudio from "./naming/NamingStudio";
+import AdminJourney from "./AdminJourney";
 import AdminIdentityInspection from "./identity/AdminIdentityInspection";
 import { refinedBrief } from "../src/lib/ava-refinement";
 import s from "./ava-report.module.css";
@@ -110,6 +111,7 @@ export function AvaAdminReport({sessionId,logoBriefEnabled=false,report,name,con
       {contact && <p style={{overflowWrap:"anywhere"}}>{contact}</p>}
       <p>{started} &nbsp; · &nbsp; {summary.channel} &nbsp; · &nbsp; {summary.turns} {summary.turns===1?"answer":"answers"}</p>
     </div><strong className={s.draft}>{m.done?"Draft ready":summary.turns?"In progress":"Preparing"}</strong></div>
+    {sessionId&&<AdminJourney key={sessionId} sessionId={sessionId}/>}
     <nav aria-label="Report sections" className={s.nav}>{pages.map(p=><button key={p} type="button" aria-pressed={p===page}
       onClick={()=>navigate(p)}>{p}</button>)}</nav>
 

@@ -1,4 +1,5 @@
 import test from "node:test";
+import {clientTestingEnv} from "./helpers/client-testing";
 import assert from "node:assert/strict";
 import {studioOperatorSteps} from "../src/lib/studio-operator-status";
 import type {IdentityState} from "../src/lib/identity-engine/types";
@@ -35,4 +36,23 @@ test("Founder progress reads only its authenticated session, before payment, wit
  const response=await GET(new Request(url+"?session=other-status",{headers:{authorization:"Bearer own-token"}}));assert.equal(response.status,200);
  const body=await response.json();assert.equal(body.steps.length,4);assert.match(body.steps[2].detail,/not been confirmed/);
  assert.doesNotMatch(JSON.stringify(body),/Private founder|other-receipt|other-status|own-token/);
+});
+
+test("The client test profile describes automated checks without paid access or a human sign-off",async t=>{
+ await resetLocalDbForTests();
+ await sql("insert into sessions(id,resume_token_hash,semantic_consent) values('test-status',$1,true)",[sha256("test-token")]);
+ const saved=process.env;t.after(()=>{process.env=saved;});
+ process.env=clientTestingEnv();
+ const url="https://imprint.studio/api/studio/status";
+ assert.equal((await GET(new Request(url))).status,401);
+ const response=await GET(new Request(url,{headers:{authorization:"Bearer test-token"}}));
+ assert.equal(response.status,200);
+ assert.doesNotMatch(JSON.stringify(await response.json()),/paid|payment|reviewer|test-token/i);
+ const run={stage:"revealed",files:true,approved:false,tested:true,active:false,readable:true};
+ const view=studioOperatorSteps({} as IdentityState,false,run);
+ assert.equal(view[2].status,"complete");assert.equal(view[3].status,"complete");
+ assert.match(view[3].detail,/automated checks/);
+ assert.equal(studioOperatorSteps({} as IdentityState,false,{...run,readable:false})[3].status,"waiting");
+ process.env.IMPRINT_CLIENT_TESTING="0";
+ assert.equal(studioOperatorSteps({} as IdentityState,false,run)[3].status,"waiting");
 });

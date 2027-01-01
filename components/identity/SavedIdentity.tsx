@@ -1,5 +1,7 @@
 "use client";
 
+import {TestingFeedback} from "../TestingFeedback";
+
 import {useEffect,useRef,useState} from "react";
 import "./specimen-fonts";
 import type {CustomerWorkspaceView as View} from "../../src/lib/identity-engine/identity-view";
@@ -81,8 +83,12 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
         link.href=URL.createObjectURL(blob);link.download="Original-logo.pdf";link.click();
         setTimeout(()=>URL.revokeObjectURL(link.href),30000);
       }else{
-        if((await response.json()).revision!==kept!.revision+1)throw Error();
-        if(!ctl.signal.aborted)setSent(true);
+        const result=await response.json();
+        if(result.revision!==kept!.revision+1)throw Error();
+        if(!ctl.signal.aborted){
+          if(result.status==="test_proof"||result.status==="test_blocked")reload();
+          else setSent(true);
+        }
       }
     }catch{if(!ctl.signal.aborted)setFailure(true);}
     finally{if(!ctl.signal.aborted){setBusy(false);request.current=null;}}
@@ -128,10 +134,13 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
           {image&&panel==="logos"&&logo?.small_size_use==="review_icon"&&
             <p className={ui.description} data-testid="icon-review">Check the separate mark at 16 and 32 px before using it as a site icon.</p>}
           {panel==="review"?<>
-            <p className={ui.description}>{fromStudy&&!image?"There’s no signed artwork to approve yet. You can return to your study to check your selection.":
+            <p className={ui.description}>{view.testProof?
+              (locked?"You approved this test proof for Studio.":
+              (view.testProof.adjusted?"We made a technical adjustment to the file. ":"")+"Test proof · Check the spelling, accents, type and colours before approving."):
+              fromStudy&&!image?"There’s no signed artwork to approve yet. You can return to your study to check your selection.":
               fromStudy?"This is the version saved to your project. Check it against the study you chose on this device.":locked?"Your approved logo, type and colours stay together as you move into Core elements.":
               "Your original artwork stays in place. Open each part to review what’s been saved."}</p>
-            {!locked&&(fromStudy||kept)&&<TrackCStatus key={String(sent)} token={token}/>}
+            {!view.testProof&&!locked&&(fromStudy||kept)&&<TrackCStatus key={String(sent)} token={token}/>}
             <div className={ui.choices}>
               {([["logos",icon?"Logo and mark":"Logo",image?(logo?.concept_name||name||"Saved logo"):"Awaiting artwork",!!image],
                 ["type","Typography",[...new Set(fonts.map(f=>f.family))].join(" and ")||(kept?"Choose your type":"Awaiting type"),!!kept||!!fonts.length],
@@ -139,6 +148,7 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
                 .map(([target,label,detail,ready])=><button type="button" key={target} className={ui.choice} disabled={!ready||busy} onClick={open(target)}>
                   <span><small>{label}</small>{detail}</span>{ready&&<NextArrow/>}</button>)}
             </div>
+            {view.testProof&&<TestingFeedback token={token} stage="identity" item="Full identity" version={view.testProof.proof}/>}
             {fromStudy&&back&&<button className={s.minor} type="button" disabled={busy} onClick={back}>Back to my study</button>}
             {locked&&view.originalDownload&&<button type="button" className={s.minor} disabled={busy} onClick={()=>void keptRequest(true)}>Download original logo PDF</button>}
             {failure?<div role="alert">We couldn’t verify that change. Check the saved version before trying again.{again}</div>:
@@ -147,13 +157,14 @@ export default function SavedIdentity({token,back,fromStudy}:{token:string;back?
               view.originalReview?<div role="status">We need to verify your original vector or protected styles before continuing. Please contact the studio. Your artwork is unchanged.{again}</div>:
               kept?sent?<div role="status">Your choices are saved.{again}</div>:
               <>
-                <p className={ui.description}>{kept.revision?"A draft is already in review. You can replace its styles or check the saved identity.":"Your original logo stays unchanged. Choose type and colours, then send them for review at no charge."}</p>
+                <p className={ui.description}>{kept.testing?"Choose type and colours for your original logo.":kept.revision?"A draft is already in review. You can replace its styles or check the saved identity.":"Your original logo stays unchanged. Choose type and colours, then send them for review at no charge."}</p>
                 <button type="button" data-testid="kept-submit" className={ui.next} disabled={busy||!selected||!palette} onClick={()=>void keptRequest()}>
-                  {busy?"Saving…":kept.revision?"Replace review draft":"Send styles for review"}<NextArrow/></button>
+                  {busy?"Saving…":kept.testing?"Check artwork":kept.revision?"Replace review draft":"Send styles for review"}<NextArrow/></button>
                 {kept.revision>0&&again}
               </>:
               locked&&canReview&&name?<StudioEntry key={view.revision} token={token} identityRevision={view.revision} name={name} className={ui.next}
-                autoOpen pending="Your identity is approved. Studio setup is still pending. Check again or contact your reviewer through your project invitation."/>:
+                autoOpen pending={view.testProof?"Studio couldn’t open this test proof. Check the saved identity and try again.":
+                  "Your identity is approved. Studio setup is still pending. Check again or contact your reviewer through your project invitation."}/>:
               canReview&&!approvals?.logo_direction&&approvals?.can_approve_logo?
                 <button className={ui.next} onClick={()=>void approve("logo_direction")}>Approve logo direction<NextArrow/></button>:
               canReview&&approvals?.logo_direction&&approvals.can_approve_system&&fonts.length&&colours.length?

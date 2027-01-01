@@ -1,3 +1,4 @@
+import {testingLogo} from "./logo-meter";
 // Attach bounded, normalised pixels to exactly one existing, metered OpenAI
 // request. Public sites and the browser never supply provider URLs or credentials.
 import { namingModel } from "../naming-engine/model";
@@ -20,7 +21,7 @@ export async function inspectPixels(system:string,data:unknown,images:string[],s
     const body=JSON.parse(init.body);
     const user=body.messages[1];
     if(user.role!=="user" || typeof user.content!=="string" || body.tools)throw Error("invalid_visual_input");
-    // The normal input checks, provider policy, price cap, response bounds and
+    // The normal input checks, provider policy, response bounds and
     // receipt parser still apply. Never give the model a remote image URL.
     user.content=[{type:"text",text:user.content},...images.map(url=>({type:"image_url",image_url:{url}}))];
     if(body.max_completion_tokens!==undefined)body.max_completion_tokens=1500;else body.max_tokens=1500;
@@ -29,6 +30,6 @@ export async function inspectPixels(system:string,data:unknown,images:string[],s
     if(response.redirected)throw Error("invalid_visual_response");
     return response;
   };
-  const model=namingModel({key,send:attach,resolve:async()=>selected});
+  const model=namingModel({key,testing:testingLogo(),send:attach,resolve:async()=>selected});
   return model({role:"visualReview",system,data},signal);
 }

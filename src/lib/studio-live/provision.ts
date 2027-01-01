@@ -1,3 +1,4 @@
+import {clientTesting} from "../client-testing";
 import {privateStudioText} from "./publication";
 import {unsafePublicContact} from "../ava-privacy";
 // Operations only. Do not import this module in any client or HTTP handler.
@@ -76,14 +77,19 @@ export async function provisionStudio(db:IdentityDb, mode:string, raw:unknown, e
     requireGrant(validCampaignId(campaignId),"invalid_campaign");
     pinned.push("campaignId");
   }
+  const testing=clientTesting(env);
   const fields=mode==="inspect" ? ["sessionId"] : mode==="pending"?pinned:
     mode==="reconcile"?[...pinned,"revision","requestDigest"]:
     campaign?[...pinned,"publicTopic","calls","expiresAt","title","brief"]:
     mode==="close-unfulfilled"?[...pinned,"revision","requestDigest","confirmedNoOutput"]:
     ["sessionId","identityDigest","masterDigest","publicTopic","calls","expiresAt"];
-  requireGrant(Object.keys(raw).length===fields.length && fields.every(key=>Object.hasOwn(raw,key)),
-    "invalid_request");
-  const {sessionId,identityDigest,masterDigest,publicTopic,calls,expiresAt}=raw as Record<string,unknown>;
+  const exact=(keys:string[])=>Object.keys(raw).length===keys.length&&keys.every(key=>Object.hasOwn(raw,key));
+  requireGrant(exact(fields)||(testing&&exact(fields.filter(k=>k!=="calls"&&k!=="expiresAt"))),"invalid_request");
+  const input=raw as Record<string,unknown>;
+  const {sessionId,identityDigest,masterDigest,publicTopic}=input;
+  // Legacy operators may still supply grant limits. During testing the
+  // client needs neither, and no paid balance or grant is issued.
+  const calls=testing?0:input.calls,expiresAt=testing?null:input.expiresAt;
   requireGrant(typeof sessionId==="string" && /^[a-zA-Z0-9_-]{1,128}$/.test(sessionId),
     "invalid_session");
 
@@ -93,7 +99,7 @@ export async function provisionStudio(db:IdentityDb, mode:string, raw:unknown, e
     const [owner]=await db.sql<{id:string}>(
       "select id from sessions where id=$1 and semantic_consent is true for update",[sessionId]);
     requireGrant(owner?.id===sessionId, "unavailable");
-    if(mode==="grant"||mode==="campaign")requireGrant(await hasConfirmedStudioPayment(sessionId,db.sql),"payment_required");
+    if(!testing&&(mode==="grant"||mode==="campaign"))requireGrant(await hasConfirmedStudioPayment(sessionId,db.sql),"payment_required");
     const state=await createIdentityStore(sessionId,db).readState(true);
     requireGrant(state.schema===IDENTITY_SCHEMA_VERSION && !state.context?.stale_decisions.length,
       "stale_identity");
@@ -139,12 +145,15 @@ export async function provisionStudio(db:IdentityDb, mode:string, raw:unknown, e
       return {...pins,closed:requestDigest};
     }
     const topic=category(publicTopic,project.name);
-    requireGrant(typeof calls==="number" && Number.isSafeInteger(calls) &&
-      calls>0 && calls<=MAX_CALLS, "invalid_calls");
-    const now=Date.now();
-    requireGrant(typeof expiresAt==="string" &&
-      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(expiresAt) &&
-      Date.parse(expiresAt)>now && Date.parse(expiresAt)<=now+DAY_MS, "invalid_expiry");
+    if(!testing){
+      requireGrant(typeof calls==="number" && Number.isSafeInteger(calls) &&
+        calls>0 && calls<=MAX_CALLS, "invalid_calls");
+      const now=Date.now();
+      requireGrant(typeof expiresAt==="string" &&
+        /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(expiresAt) &&
+        Date.parse(expiresAt)>now && Date.parse(expiresAt)<=now+DAY_MS, "invalid_expiry");
+    }
+    const allowance=testing?{unlimited:true}:{calls,expiresAt};
 
     if(campaign){
       const {title,brief}=raw as Record<string,unknown>;
@@ -155,14 +164,14 @@ export async function provisionStudio(db:IdentityDb, mode:string, raw:unknown, e
       const inserted=await db.sql(
         `insert into imprint_studio_runs
           (session_id,identity_digest,public_topic,remaining_calls,expires_at,parent_digest,campaign_id,campaign_title,campaign_brief,payload)
-         select session_id,$3,$4,$5,$6::timestamptz,identity_digest,$7,$8,$9,${historySnapshot}
+         select session_id,$3,$4,$5,coalesce($6::timestamptz,now()),identity_digest,$7,$8,$9,${historySnapshot}
          from imprint_studio_runs where session_id=$1 and identity_digest=$2 and parent_digest is null
            and payload#>>'{state,stage}'='revealed' and payload->'files' is not null and not stopped and worker_id is null
-           and $6::timestamptz>clock_timestamp() and $6::timestamptz<=clock_timestamp()+interval '24 hours'
+           and ($6::timestamptz is null or ($6::timestamptz>clock_timestamp() and $6::timestamptz<=clock_timestamp()+interval '24 hours'))
          on conflict do nothing returning revision`,
         [sessionId,pins.identityDigest,digest,topic,calls,expiresAt,id,title,brief]);
       requireGrant(inserted.length===1,"not_created");
-      return {...pins,campaignId:id,version:digest,calls,expiresAt};
+      return {...pins,campaignId:id,version:digest,...allowance};
     }
 
     // The browser-only production proof cannot grant access. Never set
@@ -170,12 +179,12 @@ export async function provisionStudio(db:IdentityDb, mode:string, raw:unknown, e
     const inserted=await db.sql(
       `insert into imprint_studio_runs
         (session_id,identity_digest,public_topic,remaining_calls,expires_at)
-       select $1,$2,$3,$4,$5::timestamptz
-       where $5::timestamptz>clock_timestamp()
-         and $5::timestamptz<=clock_timestamp()+interval '24 hours'
+       select $1,$2,$3,$4,coalesce($5::timestamptz,now())
+       where $5::timestamptz is null or ($5::timestamptz>clock_timestamp()
+         and $5::timestamptz<=clock_timestamp()+interval '24 hours')
        on conflict (session_id,identity_digest) do nothing returning revision`,
       [sessionId,pins.identityDigest,topic,calls,expiresAt]);
     requireGrant(inserted.length===1, "not_created");
-    return {...pins,calls,expiresAt};
+    return {...pins,...allowance};
   });
 }

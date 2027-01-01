@@ -2,6 +2,7 @@
 // and creative excellence stay separate. Technical invariants override any
 // LLM or creative opinion. A technical pass never upgrades a creative verdict.
 
+import { clientTesting } from "../client-testing";
 import { keepLogoMustNotRedraw } from "./assets";
 import { detectCrossBrandDeviceTransfer, fixtureForbidsSilentFontSubstitute } from "./calibration-fixtures";
 import { findFabricatedPantone } from "./colour-math";
@@ -45,6 +46,7 @@ export interface ProductionLogoAsset {
 }
 
 export interface Gate4Input {
+  testProof?: boolean;
   context: SharedIdentityContext;
   profile: NameIntelligenceProfile;
   reconstruction?: ReconstructionResult;
@@ -144,6 +146,9 @@ export function gate4TechnicalWithoutApprovals(input: Gate4Input): SupervisorGat
     && productionReports.every((report) => report.status === "pass") && !liveText && !embedded;
   const tracksCovered = (["A", "B", "C", "D"] as ReconstructionTrack[]).every((track) => logos.some((logo) => logo.track === track))
     || logos.length > 0;
+  const testProof = input.testProof === true && clientTesting();
+  const draftOnly = logos.length > 0 && logos.every(logo =>
+    logo.track === "C" && logo.status === "reconstructed_draft" && !logo.human_inspection);
   const productionReady = logos.length > 0 && logos.every((logo) => logo.status === "production_ready" || logo.status === "approved");
 
   const keepLock = input.context.asset_locks.find((lock) => lock.asset === "logo" && lock.disposition === "keep");
@@ -214,6 +219,7 @@ export function gate4TechnicalWithoutApprovals(input: Gate4Input): SupervisorGat
     check("no_live_text_in_production", !liveText && logos.length > 0, liveText ? "live_text_forbidden" : "no_live_text"),
     check("no_embedded_image", !embedded && logos.length > 0, embedded ? "embedded_image" : "no_embedded_image"),
     check("keep_invariants", keep.passed && rasterCleared, !keep.passed ? keep.detail : rasterCleared ? "keep_ok" : "raster_only_keep_requires_admin"),
+    testProof ? check("test_proof_draft", draftOnly, "client_testing_only_no_human_inspection") :
     check("track_c_human_inspection", trackCOk, trackCOk ? "track_c_cleared_or_absent" : "track_c_requires_human_inspection"),
     check("font_licence_recorded", licenceOk && commercialHandled, licenceOk && commercialHandled ? "licences_recorded" : "licence_or_commercial_clearance_missing"),
     check("rendered_font_verification", silent.length === 0, silent.length ? "rendered_font_mismatch" : "rendered_fonts_match"),
@@ -225,6 +231,7 @@ export function gate4TechnicalWithoutApprovals(input: Gate4Input): SupervisorGat
     check("version_reference_match", versionOk, versionOk ? "version_refs_match" : "stale_or_mismatched_refs"),
     check("small_size_render_proof", smallSizeOk, smallSizeOk ? "viewbox_and_hygiene_ok" : "small_size_proof_failed"),
     check("monochrome_render_proof", monoOk, monoOk ? "mono_ok" : "mono_proof_failed"),
+    testProof ? check("test_proof_only", draftOnly, "not_production_ready") :
     check("production_status", productionReady, productionReady ? "logo_reviewed_or_ready" : "logo_not_ready"),
   ];
   return { status: checks.every((item) => item.passed) ? "pass" : "fail", checks };

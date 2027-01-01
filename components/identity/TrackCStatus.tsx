@@ -51,6 +51,9 @@ export function TrackCStatus({token,proof}:{token:string;proof?:string}){
   if(failed)return <div role="status">We couldn’t check the review. <button type="button" onClick={()=>setAttempt(n=>n+1)}>Try again</button></div>;
   if(!receipt?.revision)return null;
   if(receipt.superseded||proof&&receipt.proof!==proof)return <p role="status">Your project changed. Check the latest study before continuing.</p>;
+  if(receipt.status==="test_proof")return <p role="status">Your test proof is ready to check.</p>;
+  if(receipt.status==="test_blocked")return <p role="status">The artwork failed the file checks. Check the original or choose a different version.</p>;
+  if(receipt.testing&&receipt.status==="queued")return <p role="status">Open your study to check this selection.</p>;
   return <div role="status" className={ui.description} data-testid="track-c-status">
     <p>Track C · Version {receipt.revision}</p>
     {receipt.status==="changes_requested"?<>

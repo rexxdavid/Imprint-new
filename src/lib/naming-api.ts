@@ -1,3 +1,5 @@
+import {journal} from "./journey-log";
+import {clientTesting} from "./client-testing";
 import {withUsageContext,recordUsageHold} from "./ai-usage";
 import {rangeMatchesOffers} from "./product-range";
 import {generationReady} from "./generation-readiness";
@@ -58,11 +60,18 @@ const read=async(id:string,lock=false)=>{
 
 // All writes take snapshot's sessions lock before accessing this independent
 // checkpoint. FK cascade covers erasure. Never mutate the Ava transcript.
-async function persist(id:string,state:NamingState){
+async function persist(id:string,state:NamingState,action="checkpoint"){
   state.revision++;
   await sql(`insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload)
     values($1,$2,3,$3::jsonb) on conflict(session_id,evidence_key,group_no)
     do update set payload=excluded.payload`,[id,key,JSON.stringify(state)]);
+  if(clientTesting()){
+    const pick=state.finalist;
+    await journal(id,{kind:"names",revision:state.revision,action:state.issue||action,
+      selection:pick?state.rounds[pick.mode]?.ideas[pick.index]?.name:state.keptName?.name,
+      rounds:Object.values(state.rounds).flatMap(r=>r?[{run:r.run,mode:r.mode,names:r.ideas.map(i=>i.name),
+        saved:r.saved.map(i=>r.ideas[i]?.name),rejected:(r.rejected??[]).map(i=>r.ideas[i]?.name),scores:r.ratings,reasons:r.reasons}]:[])});
+  }
 }
 
 async function open(token:string) {
@@ -113,10 +122,10 @@ export async function saveExistingName(token:string,body:Record<string,unknown>)
   state.keptName={name:body.name,approval:true,interview,epoch};
   const name=confirmedExistingName(state,s.row.memory,epoch,interview);
   requireNaming(name,"invalid_name");
-  requireNaming(await allow("naming:changes:"+s.owner.id,640,perDay),"spend_limit",429);
+  requireNaming(clientTesting()||await allow("naming:changes:"+s.owner.id,640,perDay),"spend_limit",429);
   const approved=await saveName(sql,s.owner.id,s.row.memory,epoch,interview,state);
   state.sharedSource=briefPointer(approved).source;
-  await persist(s.owner.id,state);
+  await persist(s.owner.id,state,"kept");
   avaJobs.get(s.owner.id)?.abort();
   return name;
 }
@@ -181,20 +190,20 @@ async function startStep(token:string,body:Body|null,visitor:Visitor){
     }
     changeNaming(state,body,s.row.memory,s.owner.semantic_consent_revision,s.row.revision,canGenerate,direction);
     if(body.action!=="start"){
-      requireNaming(await allow("naming:changes:"+id,640,perDay),"spend_limit",429);
+      requireNaming(clientTesting()||await allow("naming:changes:"+id,640,perDay),"spend_limit",429);
       if(body.action==="confirm"||body.action==="reopen"){
         const b=await saveName(sql,id,s.row.memory,s.owner.semantic_consent_revision,s.row.revision,state);
         if(b.naming)state.sharedSource=briefPointer(b).source;
         else delete state.sharedSource;
       }
       await recordChanges(id,body,state,prior);
-      await persist(id,state);
+      await persist(id,state,body.action);
       if(body.action==="cancel")avaJobs.get(id)?.abort();
       return {response:json(view())};
     }
     await saveFoundation(sql,id,s.row.memory,s.owner.semantic_consent_revision,s.row.revision);
     requireNaming(s.owner.live_ava||(await allow("naming:qa:"+visitor.id,6,perDay)&&await allow("naming:qa",12,perDay)),"spend_limit",429);
-    await persist(id,state);
+    await persist(id,state,"started");
     return {response:json(view()),job:{id,work:state.pending!}};
   });
 }
@@ -258,7 +267,8 @@ async function performWork(token:string,id:string,job:Work) {
     signal.throwIfAborted();
     return fetch(input,init);
   };
-  const budget=createBudget(dispatch);
+  const testing=clientTesting();
+  const budget=createBudget(dispatch,testing);
   const active=async()=>{
     signal.throwIfAborted();
     const a=await open(token);
@@ -289,11 +299,11 @@ async function performWork(token:string,id:string,job:Work) {
     // without pulling the entire transcript and story archive per lookup.
     let checking:Promise<typeof saved>|undefined;
     let illustration:ApprovedIllustration|undefined;
-    const result=await runNaming({run,signal,refill:true,
+    const result=await runNaming({run,signal,testing,refill:true,
       read:()=>checking??=check().then(()=>saved).finally(()=>{checking=undefined}),
       reserve:budget.reserve,screenCapacity:budget.screenCapacity,
       model:withScene(job.brief,async(task,signal)=>{
-        const model=namingModel({send:budget.modelSend});
+        const model=namingModel({send:budget.modelSend,testing});
         // Only public findings reach the generator. Never make them part
         // of a search, a founder quote or the independent scoring prompt.
         return task.role==="generator"&&saved.research&&task.data&&typeof task.data==="object"
@@ -312,7 +322,7 @@ async function performWork(token:string,id:string,job:Work) {
           await transaction(async()=>{
             const {state,work}=await active();
             if(stage==="research"&&market)await saveNamingResearch(sql,id,work.epoch,work.interview,
-              namingDossier(market,work.brief.scope.market,"Firecrawl"));
+              namingDossier(market,work.brief.scope.market||work.brief.scope.subcategory,"Firecrawl"));
             work.step=Math.max(work.step,steps[stage]);
             Object.assign(state.costs[state.costs.length-1],budget.usage);
             // Progress updates do not make a pending Stop button stale.
@@ -331,14 +341,14 @@ async function performWork(token:string,id:string,job:Work) {
             if(!await ledger.publish(r,names,language))return false;
             const current=state.rounds[round.mode];
             if(current)state.previous.push(current);
-            const dossier=namingDossier(market,work.brief.scope.market,"Firecrawl",pool.analogues);
+            const dossier=namingDossier(market,work.brief.scope.market||work.brief.scope.subcategory,"Firecrawl",pool.analogues);
             (state.studies??=[]).push({run:round.run,dossier});
             state.rounds[round.mode]=round;
             Object.assign(state.costs[state.costs.length-1],budget.usage,{status:"complete"});
             delete state.pending;
             delete state.issue;delete state.recovery;
             signal.throwIfAborted();
-            await persist(id,state);
+            await persist(id,state,"generated");
             return true;
           });
         }

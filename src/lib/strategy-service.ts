@@ -7,18 +7,17 @@ import {sharedInputs} from "./shared-brief";
 import {readSharedBrief} from "./shared-brief-store";
 import {refinedBrief} from "./ava-refinement";
 import {readStrategy,saveStrategy,strategyConfig,strategyEnabled} from "./strategy-store";
-import {canBuildFromAnswers,answerDirections,ensure,expired,createDirections,researchMarket,strategyReady,submitted,topic,viewStudy,type Study} from "./strategy";
+import {selectedPurpose,canBuildFromAnswers,answerDirections,ensure,expired,createDirections,researchMarket,strategyReady,submitted,topic,viewStudy,type Study} from "./strategy";
 import {collectNotes,compareFromNotes,interviewQuestions,marketQuestions} from "./strategy-questions";
 import {matchesLaunchMarket} from "./naming-terms";
 import {hasProtectedTerm,publicQuery} from "./strategy-topic";
 
 // Caller holds one transaction. No network request runs inside it.
 async function read(token:string) {
-  const grant=strategyConfig();
   const s=await snapshot(token,true);
   ensure(consented(s)&&s.row.memory.done&&s.row.memory.turns.length&&!s.row.lease&&!s.row.busy);
   const id=s.owner.id;
-  const cfg=grant?.id===id?grant:undefined;
+  const cfg=strategyConfig(id);
   const source={interview:s.row.revision,epoch:s.owner.semantic_consent_revision};
   const saved=await readStrategy(id);
   if(saved&&!strategyReady(saved,source))return;
@@ -103,13 +102,17 @@ export async function handleStrategy(req:Request,schedule:(work:()=>Promise<void
       const present=(state:Study)=>{
         const facts=[...evidence,...(state.notes??[])];
         const ready=canBuildFromAnswers(state);
-        return {...viewStudy(state,facts),canResearch:!!cfg,
+        return {...viewStudy(state,facts),canResearch:!!cfg,includePurpose:!!cfg?.includePurpose,
+          canRetryResearch:!!cfg?.includePurpose&&(state.status==="failed"||expired(state)),
           canReopen:state.status==="selected"&&(study.status==="review"||ctx.canReopen),
           ...(ready?{questions,category:suggested.subcategory,market:suggested.market,
             canUseAnswers:!!answers||!!questions?.length||!!compareFromNotes(evidence)}:{}),
           // Supply the current interview notes, never the private market summary.
           ...(state.status==="review"||state.status==="selected"?{facts}:{})};
       };
+      if(get&&new URL(req.url).searchParams.get("view")==="purpose"){
+        return {view:{purpose:selectedPurpose(study)??null}};
+      }
       if(get)return {view:present(study)};
       ensure(input.interview===study.interview&&input.revision===study.revision);
       if(input.action==="reopen")ensure(ctx.canReopen);
@@ -132,7 +135,7 @@ export async function handleStrategy(req:Request,schedule:(work:()=>Promise<void
           const query=publicQuery(input.category,input.market);
           if(!query||query!==input.scope||hasProtectedTerm(query,memory))throw Error("private_topic");
         }
-        next=submitted(input,study,answers);
+        next=submitted(input,study,answers,!!cfg?.includePurpose);
         if(next.status==="research"){
           ensure(cfg);
           next.model=cfg.model;

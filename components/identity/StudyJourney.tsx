@@ -1,5 +1,7 @@
 "use client";
 
+import {TestingFeedback} from "../TestingFeedback";
+
 import {useEffect,useRef,useState} from "react";
 import {originalType,originalPalette,matchesType,matchesColours} from "../../src/lib/identity-engine/protected-style";
 import {currentLogoColour,currentProduction,sameChoice,type CaseRecord,type Choice,type Change} from "../../src/lib/identity-engine/logo-case";
@@ -116,7 +118,7 @@ function Journey(props:Props){
     return <>{header}<section className={ui.stage} role="status">
       <h1>{stale?"This brief has changed.":"Your "+asset+" is protected."}</h1>
       <p>{stale?"This sketch belongs to an earlier brief. Return to your logos to review the saved study.":
-        "We need a reviewer to verify the original "+asset+" before continuing. Please share the exact font family or original swatches with your reviewer."}</p>
+        "We couldn’t verify your original "+asset+". Check the exact font family or original colour values in your brief. We’ll keep your original intact."}</p>
       <button onClick={back}>Return to your saved logos</button>
     </section></>;
   }
@@ -136,9 +138,9 @@ function Journey(props:Props){
     void change({palette:{...value,logo:choice,typeAt:type.at,at:new Date().toISOString()}},
       "Colour palette selected",value.title);
   };
-  if(step==="colour")return <>{header}<ClientPalette record={record} saving={saving} failure={failure}
+  if(step==="colour")return <>{header}<ClientPalette studioToken={props.studioToken} record={record} saving={saving} failure={failure}
     line={line} onReady={setReady} onSelect={choosePalette} onContinue={()=>go("to-logo-colour")}/></>;
-  if(onLogoColour&&palette)return <>{header}<ClientLogoColour key={palette.at} onCustom={protectedColour?undefined:choosePalette} record={record} choice={choice}
+  if(onLogoColour&&palette)return <>{header}<ClientLogoColour key={palette.at} studioToken={props.studioToken} onCustom={protectedColour?undefined:choosePalette} record={record} choice={choice}
     saving={saving} failure={failure} onReady={setReady} onSelect={option=>{
       if(saving||failure)return;
       void change({logoColour:{...option,logo:choice,mark:record.core?.mark,markAt:record.core?.at,
@@ -212,9 +214,11 @@ function StudyReview({studioToken,project,openSaved,record,choice,saving,failure
         </div>
         <button type="button" onClick={toLogoColour} disabled={saving||!!failure}>Change finish <NextArrow/></button>
         <div className={spread.note} role="status" aria-atomic="true">
-          {failure||(saving?"Saving…":approved?"Your identity choices are saved.":"Approval saves your choices to your project. You can then send them for review.")}
+          {failure||(saving?"Saving…":approved?"Your identity choices are saved.":"Approve these choices to save them and check your artwork.")}
         </div>
       </>}
+      {record.clientStudy&&<TestingFeedback token={studioToken??""} stage="identity"
+        item="Full identity" version={proof.digest}/>}
     </div>
   </IdentitySpread>;
 }
