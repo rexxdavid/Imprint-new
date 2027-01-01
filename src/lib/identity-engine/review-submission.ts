@@ -8,6 +8,7 @@ import {matchesType,matchesColours} from "./protected-style";
 import type {LogoProject} from "./logo-contract";
 import {proofSvg} from "./production-formats";
 import {lookupCatalogueFont} from "./font-catalogue";
+import {requireReviewFontCoverage} from "./font-coverage";
 import {sha256Hex} from "./digest";
 import {customerProofCheck,reviewProduction,type ProofCheck} from "./production-recovery";
 import {IDENTITY_LEDGER_GROUP,IdentityStoreError,type IdentityDb} from "./store";
@@ -57,7 +58,7 @@ function colour(input:unknown,index:number){
     typeof proportion==="number"&&Number.isInteger(proportion)&&proportion>=0&&proportion<=100);
   return {role,name,hex:code,proportion};
 }
-type Project=Pick<LogoProject,"sourceRevision"|"sessionId"|"brief"|"styleEvidence"|"scope"|"keptMaster">;
+type Project=Pick<LogoProject,"sourceRevision"|"sessionId"|"brief"|"styleEvidence"|"scope"|"keptMaster"|"buying"|"launch"|"storyFacts"|"namingCulture">;
 export function reviewSelection(project:Project,body:Record<string,unknown>){
   const {proof,sourceRevision,paper}=body;
   if(project.scope?.keepMark&&!body.mark)throw new IdentityStoreError("original_mark_required");
@@ -143,6 +144,7 @@ export async function writeReview(db:IdentityDb,project:Project,body:Record<stri
     const original=(await readReview(db,sessionId)).draft;
     if(original?.mark&&original.mark!==selection.mark)throw new IdentityStoreError("original_mark_changed");
   }
+  await requireReviewFontCoverage(project,selection);
   const bytes=Buffer.from(json);
   const parts=Math.ceil(bytes.length/block);
   if(parts>maxBlocks)throw new IdentityStoreError("submission_too_large",413);

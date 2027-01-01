@@ -1,6 +1,6 @@
 import sharp from "sharp";
 import {boardContext} from "./board-strategy";
-import {unsafeStudioEdition} from "./publication";
+import {assertPublicCopy,PublicationCopyRejected,unsafeStudioEdition} from "./publication";
 import {storyIssue} from "./story";
 import {advanceStudio, openStudio, type Asset} from "./studio-flow";
 import {createHash} from "node:crypto";
@@ -9,6 +9,7 @@ import {inspectDelivery} from "./inspect-delivery";
 import {buildStudioExport} from "./studio-export";
 import {bookDirection} from "./case-direction";
 import {readStoryboard} from "./case-storyboard";
+import {readManuscript} from "./case-notes";
 import {coreForRun,coreApproved,guideRules} from "./project";
 import {checkFrames,checkedShoot,photoBinding,RejectedPhoto,sourceOf,type Photography} from "./photography";
 import {verifyPhoto} from "./photo-plate";
@@ -17,11 +18,35 @@ import {editorialStep,photoEvidence,verifyEditorialReceipt} from "./editorial-jo
 import {verifyStoryShoot} from "./story-shoot";
 import type {Project, RunData} from "./project";
 import {ArtworkRepairHold} from "../artwork-guards";
-import {withUsageContext,withUsageSink,recordUsageStep} from "../ai-usage";
+import {withUsageContext,withUsageSink,recordUsageStep,recordUsageHold} from "../ai-usage";
 
 export type JobIO=Omit<DirectorIO,"save">&{
   save(kind:"logo"|"research"|"board"|"application"|"pdf"|"page"|"guide"|"kit",bytes:Uint8Array,requestDigest?:string):Promise<Asset>;
 };
+
+// A rejected caption belongs back with the planner. Keep only structural
+// coordinates and a static reason, never the offending text or provider reply.
+export function publicationRepairHold(project:Project,data:RunData,error:PublicationCopyRejected):RunData{
+  const state=data.state;
+  const resume=state?.stage==="failed"?state.failure?.resume:state?.stage;
+  if(!state||!resume||!["planning","applications","building","verifying"].includes(resume))throw error;
+  // An existing photographic review hold may be undergoing a private reshoot
+  // check. Preserve its underlying stage without dispatching that retry.
+  const active=state.stage==="failed"?advanceStudio(state,project.lock,state.revision,{type:"retry"}):state;
+  const reasons=new Set(["camera or lighting directions","model instructions","schema or field names",
+    "generation length instruction","internal production wording","private copy","production instructions",
+    "device frame","missing type specimen"]);
+  const id=(value:unknown)=>typeof value==="string"&&/^[a-z][a-z0-9-]{0,79}$/i.test(value)?value:undefined;
+  const pageId=id(error.location.pageId),layerId=id(error.location.layerId);
+  const source=typeof error.location.source==="string"&&
+    /^(?:headline|close|story|subject|specimen-\d{1,2}|essay-\d{1,2}-(?:title|body|detail-\d{1,2}))$/.test(error.location.source)
+    ?error.location.source:undefined;
+  return {...data,plannerRepair:{code:"publication_copy_rejected",returnTo:"planner",
+    reason:reasons.has(error.reason)?error.reason:"public copy requires planning",
+    ...(pageId?{pageId}:{}),...(layerId?{layerId}:{}),...(source?{source}:{})},
+    state:advanceStudio(active,project.lock,active.revision,{type:"fail",reason:"publication_copy_rejected"})};
+}
+
 // A job only computes one transition. Its output is installed with a compare-and-swap.
 // Validate against the same master again at reservation, commit and download.
 export async function produce(project:Project,data:RunData,publicTopic:string,config:DirectorConfig,io:JobIO):Promise<RunData>{
@@ -30,6 +55,29 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
   return io.usageSink?withUsageSink(io.usageSink,run):run();
 }
 async function produceCurrent(project:Project,data:RunData,publicTopic:string,config:DirectorConfig,io:JobIO):Promise<RunData>{
+  if(data.plannerRepair){
+    if(data.state?.stage==="failed"&&data.state.failure?.reason==="publication_copy_rejected")return data;
+    throw Error("planner_repair_required");
+  }
+  try{return await produceStep(project,data,publicTopic,config,io);}
+  catch(error){
+    if(error instanceof PublicationCopyRejected){
+      const held=publicationRepairHold(project,data,error);
+      await recordUsageHold({engine:"studio",step:"publication_copy_rejected",provider:"local",model:"publication"});
+      return held;
+    }
+    throw error;
+  }
+}
+
+async function produceStep(project:Project,data:RunData,publicTopic:string,config:DirectorConfig,io:JobIO):Promise<RunData>{
+  // Read saved manuscript copy before logo rasterization, reads or a possible
+  // photograph dispatch. Generic retry must never repeat a known bad edition.
+  if(data.edition){
+    assertPublicCopy(data.edition.story,{source:"story"});
+    if(data.edition.storyboard?.design)readManuscript(data.edition.storyboard.design,data.edition.applicationOrder);
+  }
+  if(data.reviewedStory!==undefined)assertPublicCopy(data.reviewedStory,{source:"story"});
   if(unsafeStudioEdition(project,data))throw Error("unsafe_studio_copy");
   if(data.coreApprovalRequired&&data.state&&!coreApproved(project,data))throw Error("core_approval_required");
   const {lock,name,story,svg,fonts,colours}=project;
@@ -226,7 +274,7 @@ async function produceCurrent(project:Project,data:RunData,publicTopic:string,co
         return {...data,deliveryIssues:proof.issues,state:step({type:"fail",
           reason:proof.issues.length?"delivery_hold":"delivery_review"})};
       }catch(error){
-        if(error instanceof ArtworkRepairHold)throw error;
+        if(error instanceof ArtworkRepairHold||error instanceof PublicationCopyRejected)throw error;
         // A damaged export can be assembled again from the approved inputs.
         return {...data,deliveryIssues:["Rebuild the damaged files."],state:step({type:"pdf_checked",
           pages:0,digest:state.pdf.asset.digest,verified:false})};

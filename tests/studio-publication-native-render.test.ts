@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import {PDFDocument,PDFName,PDFArray,PDFDict,PDFRawStream,decodePDFRawStream} from "pdf-lib";
-import {renderPublication,publicationTextMeasurer} from "../src/lib/studio-live/publication-render";
-import {resourceDigest,type PublicationDocument,type PublicationNode,type PublicationText} from "../src/lib/studio-live/publication-document";
+import {PDFDocument,PDFHexString,PDFName,PDFArray,PDFDict,PDFRawStream,decodePDFRawStream} from "pdf-lib";
+import {renderPublication,publicationTextMeasurer,approvePublicationFallbacks,inspectPublicationFontText} from "../src/lib/studio-live/publication-render";
+import {resourceDigest,stripControlledPublicationFallbacks,type PublicationDocument,type PublicationNode,type PublicationText} from "../src/lib/studio-live/publication-document";
+import {FONT_CATALOGUE,lookupCatalogueFont} from "../src/lib/identity-engine/font-catalogue";
 
 async function fixture(){
   // A small, asymmetric alpha image verifies original-byte and aspect handling;
@@ -88,10 +89,10 @@ test("PDF contains selectable diacritics in embedded approved weights, with no H
   assert.deepEqual(result.fonts.map(f=>[f.family,f.weight,f.embedded]),[["Fraunces",700,true],["Atkinson Hyperlegible",400,true]]);
   (document.pages[0].nodes[1] as PublicationText).text="Ìlérí — Yorùbá".normalize("NFD");
   assert.deepEqual(result.pdf,(await renderPublication(document,assets)).pdf,"Canonical accent normalization is reproducible");
-  (document.pages[0].nodes[1] as PublicationText).text="Ìlérí ẹ́ ṣ";
+  (document.pages[0].nodes[1] as PublicationText).text="Ìlérí ẹ ṣ";
   const extended=await renderPublication(document,assets);
   const accented=await nativeText(extended.pdf);
-  assert.equal(accented.text,"Ìlérí ẹ́ ṣDrop. Dab. Done.");
+  assert.equal(accented.text,"Ìlérí ẹ ṣDrop. Dab. Done.");
   assert.equal(extended.fonts[0].files.length,3,"Base, extended and combining-mark portions retain exact glyphs");
   assert.match(content(accented.doc),/\/ActualText <FEFF/i,"Unicode spans preserve spaces around combining glyphs");
 });
@@ -128,6 +129,84 @@ test("Missing cuts, unsupported characters, overflows and changed assets fail wi
   await assert.rejects(renderPublication(missing,assets),/publication_missing_approved_font/);
 });
 
+test("A pinned matching-weight fallback paints only unsupported graphemes and records actual use",async()=>{
+  const {document,assets}=await fixture();
+  (document.pages[0].nodes[1] as PublicationText).text="Ìlérí — ọ́ ẹ̀ ṣ";
+  (document.pages[0].nodes[2] as PublicationText).text="Price ₦2,500 — ṣọ ọ́ ẹ̀. Done.";
+  await assert.rejects(renderPublication(document,assets),/publication_unsupported_shaping/);
+  const approved=await approvePublicationFallbacks(document);
+  assert.deepEqual(stripControlledPublicationFallbacks(approved.fonts),document.fonts);
+  assert.deepEqual(approved.fonts.slice(2).map(f=>[f.id,f.family,f.weight,f.sources!.length]),[
+    ["display-fallback","Noto Sans",700,3],["body-fallback","Noto Sans",400,3],
+  ]);
+  const result=await renderPublication(approved,assets);
+  const svg=result.sources.find(file=>file.name.endsWith(".svg"))!.data as string;
+  assert.match(svg,/<tspan font-family="display-[a-f\d]+"[^>]*>Ìlérí — <\/tspan>/);
+  assert.match(svg,/<tspan font-family="body-[a-f\d]+"[^>]*>Price <\/tspan>/);
+  assert.match(svg,/<tspan font-family="body-[a-f\d]+"[^>]*>\. Done\.<\/tspan>/);
+  assert.match(svg,/<tspan font-family="display-fallback-[a-f\d]+" font-weight="700"[^>]*>ọ́<\/tspan>/);
+  assert.match(svg,/<tspan font-family="body-fallback-[a-f\d]+" font-weight="400"[^>]*>₦<\/tspan>/);
+  const display=result.fonts.find(f=>f.id==="display-fallback")!,body=result.fonts.find(f=>f.id==="body-fallback")!;
+  assert.deepEqual(display.fallbackFor,{font:"display",graphemes:[
+    {text:"ọ́",reason:"unsupported-shaping"},{text:"ẹ̀",reason:"unsupported-shaping"},
+  ]});
+  assert.deepEqual(body.fallbackFor,{font:"body",graphemes:[
+    {text:"₦",reason:"missing-glyph"},{text:"ṣ",reason:"missing-glyph"},{text:"ọ",reason:"missing-glyph"},
+    {text:"ọ́",reason:"missing-glyph"},{text:"ẹ̀",reason:"missing-glyph"},
+  ]});
+  assert.ok(result.fonts.find(f=>f.id==="display")?.embedded);
+  assert.ok(result.fonts.find(f=>f.id==="body")?.embedded);
+  const doc=await PDFDocument.load(result.pdf,{updateMetadata:false});
+  const spans=[...content(doc).matchAll(/\/ActualText <([A-Fa-f\d]+)>/g)].map(match=>PDFHexString.of(match[1]).decodeText());
+  assert.deepEqual(spans,["Ìlérí — ọ́ ẹ̀ ṣ","Price ₦2,500 — ṣọ ọ́ ẹ̀. Done."]);
+  const pins=new Map(result.sources.filter(f=>/\.(woff2|ttf|otf)$/.test(f.name)).map(f=>[resourceDigest(f.data as Uint8Array),f.data as Uint8Array]));
+  const replay=await renderPublication(result.document,assets,pins);
+  assert.deepEqual(replay.pdf,result.pdf);assert.deepEqual(replay.sources,result.sources);assert.deepEqual(replay.fonts,result.fonts);
+  const unused=structuredClone(result.document);
+  (unused.pages[0].nodes[1] as PublicationText).text="Ìlérí — Yorùbá";
+  (unused.pages[0].nodes[2] as PublicationText).text="Drop. Dab. Done.";
+  const noUse=await renderPublication(unused,assets,pins);
+  assert.ok(noUse.document.fonts.some(f=>f.id==="body-fallback"),"Explicit approval remains pinned");
+  assert.ok(noUse.fonts.every(f=>!f.fallbackFor),"An approved but unused fallback is not reported as used");
+  assert.ok(noUse.fonts.every(f=>!f.id.endsWith("-fallback")));
+});
+
+test("Coverage tests actual combining attachment without replacing valid primary clusters",async()=>{
+  const choice={id:"display",family:"Fraunces",weight:700,role:"display"};
+  assert.deepEqual((await inspectPublicationFontText(choice,"Ìlérí À é ṣ ọ ọ́ ẹ̀")).unsupported,[
+    {text:"ọ́",reason:"unsupported-shaping"},{text:"ẹ̀",reason:"unsupported-shaping"},
+  ]);
+  assert.deepEqual((await inspectPublicationFontText({...choice,family:"Noto Sans"},"₦ ṣ ọ ọ́ ẹ̀")).unsupported,[]);
+  const {document,assets}=await fixture();
+  const noNeed=await approvePublicationFallbacks(document);
+  assert.deepEqual(noNeed,document,"Supported original copy provisions nothing");
+  (document.pages[0].nodes[2] as PublicationText).text="₦";
+  const approved=await approvePublicationFallbacks(document);
+  const bad=structuredClone(approved);bad.fonts.at(-1)!.weight=700;
+  await assert.rejects(renderPublication(bad,assets),/publication_fallback_invalid/);
+  const direct=structuredClone(approved);(direct.pages[0].nodes[2] as PublicationText).font="body-fallback";
+  await assert.rejects(renderPublication(direct,assets),/invalid_publication_document/);
+  const outside=structuredClone(document);(outside.pages[0].nodes[2] as PublicationText).text="😀";
+  await assert.rejects(approvePublicationFallbacks(outside),/publication_missing_glyph/);
+});
+
+test("Controlled fallback uses the exact installed cut at every approved primary weight",async()=>{
+  const weights=[...new Set(FONT_CATALOGUE.filter(f=>!f.commercial&&f.licence.verified).flatMap(f=>f.weights))].sort((a,b)=>a-b);
+  const approved=lookupCatalogueFont("Noto Sans")!;
+  for(const weight of weights){
+    assert.ok(approved.weights.includes(weight));
+    assert.deepEqual((await inspectPublicationFontText({id:"fallback",family:"Noto Sans",weight,role:"body fallback"},"₦18,000 Ìlérí Yorùbá ṣ ọ ọ́ ẹ̀")).unsupported,[]);
+  }
+  const {document,assets}=await fixture();
+  document.fonts[0]={id:"display",family:"Bricolage Grotesque",weight:800,role:"display"};
+  (document.pages[0].nodes[1] as PublicationText).text="Everyday ṣ.";
+  const result=await renderPublication(await approvePublicationFallbacks(document),assets);
+  assert.equal(result.document.fonts.find(f=>f.id==="display-fallback")!.weight,800);
+  assert.equal(result.fonts.find(f=>f.id==="display-fallback")!.weight,800);
+  assert.equal(result.fonts.find(f=>f.id==="display")!.weight,800);
+  assert.match(result.sources.find(f=>f.name.endsWith(".svg"))!.data as string,/font-family="display-fallback-[^"]+" font-weight="800"/);
+});
+
 test("Master containment is enforced through page, clipping and rotation ancestors",async()=>{
   const {document,assets}=await fixture();
   const mark=structuredClone(document.pages[0].nodes[0]);
@@ -137,9 +216,9 @@ test("Master containment is enforced through page, clipping and rotation ancesto
   await assert.rejects(renderPublication(variant({...mark,x:-30}),assets),/publication_master_clipped/);
   await assert.rejects(renderPublication(variant({id:"crop",type:"group",matrix:[1,0,0,1,0,0],
     clip:{x:20,y:20,width:40,height:80},children:[mark]}),assets),/publication_master_clipped/);
-  const rotated:PublicationNode={id:"turn",type:"group",matrix:[0,1,-1,0,300,0],children:[mark]};
+  const rotated:PublicationNode={id:"turn",type:"group",matrix:[0,1,-1,0,600,0],children:[mark]};
   const result=await renderPublication(variant(rotated),assets);
-  assert.match(result.sources.find(file=>file.name.endsWith(".svg"))!.data as string,/transform="matrix\(0 1 -1 0 300 0\)"/);
+  assert.match(result.sources.find(file=>file.name.endsWith(".svg"))!.data as string,/transform="matrix\(0 1 -1 0 600 0\)"/);
 });
 
 test("Existing vector details remain native and malformed path commands are rejected",async()=>{
@@ -189,4 +268,42 @@ test("Required master and full-subject evidence cannot be painted over by opaque
   const invisible=await sharp({create:{width:160,height:60,channels:4,background:{r:0,g:0,b:0,alpha:0}}}).png().toBuffer();
   const empty=structuredClone(document);empty.resources[0].digest=resourceDigest(invisible);
   await assert.rejects(renderPublication(empty,new Map([["master",invisible]])),/publication_evidence_invisible/);
+});
+
+test("A master must keep 95% of actual ink through near-total, path and near-opaque image occlusion",async()=>{
+  const {document,assets}=await fixture();
+  const field:PublicationNode={id:"field",type:"rect",x:20,y:20,width:196,height:80,fill:"#FFF3E2"};
+  const sliver=structuredClone(document);sliver.pages[0].nodes.push(field);
+  await assert.rejects(renderPublication(sliver,assets),/publication_evidence_occluded/,"Leaving 2% does not preserve a master");
+  const path=structuredClone(document);path.pages[0].nodes.push({id:"path-cover",type:"path",fill:"#FFF3E2",d:"M 0 0 L 600 0 L 600 400 L 0 400 Z"});
+  await assert.rejects(renderPublication(path,assets),/publication_evidence_occluded/,"Native filled paths occlude");
+  const pixels=Buffer.alloc(600*400*4,254);
+  const nearOpaque=await sharp(pixels,{raw:{width:600,height:400,channels:4}}).png().toBuffer();
+  const image=structuredClone(document);
+  image.resources.push({id:"near-opaque",kind:"visual",mime:"image/png",width:600,height:400,digest:resourceDigest(nearOpaque)});
+  image.pages[0].nodes.push({id:"image-cover",type:"image",asset:"near-opaque",x:0,y:0,width:600,height:400,fit:"contain",focusX:.5,focusY:.5});
+  await assert.rejects(renderPublication(image,new Map([...assets,["near-opaque",nearOpaque]])),/publication_evidence_occluded/,"99.6%-opaque imagery blocks the master");
+  const small=structuredClone(document);small.pages[0].nodes.push({...field,width:4});
+  await renderPublication(small,assets);
+  const tooMuch=structuredClone(document);tooMuch.pages[0].nodes.push({...field,width:12});
+  await assert.rejects(renderPublication(tooMuch,assets),/publication_evidence_occluded/,"Coverage uses a fixed 95% minimum");
+});
+
+test("Fragmented occlusion fails closed instead of restoring a fully visible master",async()=>{
+  const {document,assets}=await fixture();
+  for(let i=1;i<=10;i++)document.pages[0].nodes.push({id:`vertical-${i}`,type:"rect",x:20+i*17,y:22.5,width:.1,height:75,fill:"#FFF3E2"});
+  for(let i=1;i<=25;i++)document.pages[0].nodes.push({id:`horizontal-${i}`,type:"rect",x:20,y:22.5+i*2.7,width:200,height:.1,fill:"#FFF3E2"});
+  await assert.rejects(renderPublication(document,assets),/publication_visibility_complexity/);
+});
+
+test("Stacked below-threshold alpha is checked after composition",async()=>{
+  const {document,assets}=await fixture();
+  const overlay=await sharp({create:{width:600,height:400,channels:4,background:{r:20,g:30,b:40,alpha:.8}}}).png().toBuffer();
+  document.resources.push({id:"translucent-overlay",kind:"visual",mime:"image/png",width:600,height:400,digest:resourceDigest(overlay)});
+  const node:PublicationNode={id:"overlay-one",type:"image",asset:"translucent-overlay",x:0,y:0,width:600,height:400,fit:"contain",focusX:.5,focusY:.5};
+  document.pages[0].nodes.push(node);
+  const images=new Map([...assets,["translucent-overlay",overlay]]);
+  await renderPublication(document,images);
+  for(let i=2;i<=4;i++)document.pages[0].nodes.push({...node,id:`overlay-${i}`});
+  await assert.rejects(renderPublication(document,images),/publication_evidence_occluded/,"Four .8 layers combine to .9984 opacity");
 });

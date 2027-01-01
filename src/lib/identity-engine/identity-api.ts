@@ -13,6 +13,7 @@ import { LogoError, object } from "./logo-engine";
 import { BriefChanged, studioBrief as checkIdentityBrief } from "../shared-brief-store";
 import { previewRegistration, registerSubmission } from "./register-submission";
 import { applyCustomerDecision } from "./customer-decision";
+import { requireIdentityFontCoverage } from "./font-coverage";
 import {retainedChoices,retainedDraft} from "./retained-master";
 import { loadClientLogoProject, loadReviewLogoProject,loadKeptProject,originalFile } from "./logo-project";
 import { maxSubmissionBytes, readReview, reviewStatus, writeReview, reviewDecision, followUpReview } from "./review-submission";
@@ -266,6 +267,7 @@ export async function handleIdentityApi(
         const state = await store.readState();
         requireRevision(body, state);
         const next=applyCustomerDecision(state,kind,env);
+        if(kind==="identity_system")await requireIdentityFontCoverage(state);
         const stored = await persistPhase6Records({
           store,
           expectedRevision: state.revision,

@@ -5,7 +5,7 @@ import type {RunData,Project} from "./project";
 import type {Asset} from "./studio-flow";
 import {coreForRun,guideRules} from "./project";
 import {readStudioKit,inspectKit,checkStudioExport} from "./studio-export";
-import {deliveryCopyIssue,unsafeStudioEdition} from "./publication";
+import {unsafeStudioEdition} from "./publication";
 import {readProofText} from "./proof-inspection";
 import {copyConflicts,deliveryVersion,type Inspection,type InspectionAsset} from "./delivery-policy";
 import {rangeMatchesOffers} from "../product-range";
@@ -223,9 +223,10 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
   examine("Reading view",files.spreads.map(s=>Object.fromEntries(
     Object.entries(s).filter(([key])=>!["image","companion","page"].includes(key)))));
   for(const [path,bytes] of archive){
-    // inspectKit has verified every Production/ name and byte against the
-    // approved artwork. A hex ink followed by a size can resemble a phone number.
-    if(!path.startsWith("Production/")&&!(native&&path.startsWith("Publication/"))&&deliveryCopyIssue(path))issues.add("Unsafe archive filename.");
+    // readKitArchive derives and checks the entire exact filename inventory,
+    // including Production/ and native sources, before this loop. Structural
+    // names such as Identity/Identity.json are not displayed copy. Classify
+    // their validated contents above; unknown/traversal paths already fail.
     if(path.startsWith("Production/")&&path.endsWith(".pdf"))add(path,bytes,"pdf","reference");
     if(!/\.(png|jpg|webp)$/i.test(path))continue;
     const role=path==="Pages/01.jpg"?"cover":path.startsWith("Direction/Moodboard.")?"reveal":

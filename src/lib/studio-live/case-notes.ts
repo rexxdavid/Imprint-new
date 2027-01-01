@@ -1,7 +1,8 @@
 // Keep the private board, camera notes and critique out of customer copy.
 // Only these bounded design choices can be stored alongside the manuscript.
 import type {StudioExportInput} from "./studio-export";
-import {deliveryCopyIssue} from "./publication";
+import {assertPublicCopy,deliveryCopyIssue} from "./publication";
+import type {PublicationCopyLocation} from "./publication-copy";
 import {publicationLayoutSchema,publicationLayoutBrief,readPublicationLayout,type PublicationLayout} from "./publication-plan";
 const roles=["brief","mark","colour","type","core","use","experience","idea","variation"] as const;
 const edges=["left","right","top","bottom"] as const;
@@ -62,7 +63,8 @@ export const designBrief=[
 function ok(condition:unknown):asserts condition{if(!condition)throw Error("invalid_design_notes");}
 const exact=(value:unknown,keys:string[]):value is Record<string,unknown>=>!!value&&typeof value==="object"&&
   !Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(k=>Object.hasOwn(value,k));
-function copy(t:unknown,n:number,lineBreaks=false){
+function copy(t:unknown,n:number,lineBreaks=false,location?:PublicationCopyLocation){
+  if(typeof t==="string")assertPublicCopy(t,location);
   ok(typeof t==="string"&&t.trim().length>0&&t.length<=n);
   // A V2 text layer owns its line breaks. Preserve LF while applying the
   // same control-character and public-copy checks to everything else.
@@ -78,14 +80,20 @@ function pcValue(x:unknown){
 export function readManuscript(v:unknown,applications:number[]):DesignNotes{
   const modern=!!v&&typeof v==="object"&&"version" in v&&v.version===2;
   ok(exact(v,["version","headline","close","essays",...(v&&typeof v==="object"&&"art" in v?["art"]:[]),...(modern?["layout"]:[])])&&(v.version===1||modern));
-  const headline=copy(v.headline,65,modern),close=copy(v.close,100,modern);
+  const layout=modern?readPublicationLayout(v.layout):undefined;
+  const publicCopy=(value:unknown,max:number,source:string)=>{
+    const page=layout?.pages.findIndex(p=>p.nodes.some(n=>n.type==="text"&&n.source===source))??-1;
+    const layer=page>=0?layout!.pages[page].nodes.findIndex(n=>n.type==="text"&&n.source===source):-1;
+    return copy(value,max,modern,{source,...(page>=0?{pageId:`page-${String(page+1).padStart(2,"0")}`,layerId:`layer-${layer+1}`}:{})});
+  };
+  const headline=publicCopy(v.headline,65,"headline"),close=publicCopy(v.close,100,"close");
   ok(Array.isArray(v.essays)&&v.essays.length<=14);
   const required=new Set(["brief","mark","type","colour","core",...applications.map(i=>"use"+i)]);
   const seen=new Set<string>();
   // Pre-direction archives omit every composition. Reject partially lost
   // instructions instead of silently reverting one spread to the old layout.
   const directed=!modern&&!!v.art&&typeof v.art==="object"&&("opening" in v.art||"closing" in v.art);
-  const essays=v.essays.map((item):Essay=>{
+  const essays=v.essays.map((item,i):Essay=>{
     ok(exact(item,["kind","title","body","details","index",...(directed?["composition"]:[])])&&roles.some(k=>k===item.kind));
     const kind=item.kind as Essay["kind"],index=item.index;
     ok(typeof index==="number"&&Number.isInteger(index)&&(kind==="use"?applications.includes(index):index===-1));
@@ -93,12 +101,12 @@ export function readManuscript(v:unknown,applications:number[]):DesignNotes{
     ok(!seen.has(key)||kind==="variation");
     required.delete(key);seen.add(key);
     ok(Array.isArray(item.details)&&item.details.length<=3);
-    return {kind,index,title:copy(item.title,60,modern),body:copy(item.body,350,modern),details:item.details.map(s=>copy(s,155,modern)),
+    return {kind,index,title:publicCopy(item.title,60,`essay-${i}-title`),body:publicCopy(item.body,350,`essay-${i}-body`),details:item.details.map((s,j)=>publicCopy(s,155,`essay-${i}-detail-${j}`)),
       ...(directed?{composition:readComposition(item.composition)}:{})};
   });
   ok(!required.size&&new Set(essays.map(e=>e.title.toLowerCase())).size===essays.length);
   const result:DesignNotes={version:modern?2:1,headline,close,essays};
-  if(modern)result.layout=readPublicationLayout(v.layout);
+  if(layout)result.layout=layout;
   if("art" in v){
     const a=v.art;
     const framed=!!a&&typeof a==="object"&&"windows" in a;
@@ -106,7 +114,7 @@ export function readManuscript(v:unknown,applications:number[]):DesignNotes{
        a.specimen.length<=3&&Array.isArray(a.lenses)&&a.lenses.length<=essays.find(e=>e.kind==="mark")!.details.length&&
        Array.isArray(a.contour)&&(!a.contour.length||a.contour.length>=4&&a.contour.length<=9));
     if(modern)ok(!a.lenses.length&&!a.contour.length&&!framed);
-    result.art={subject:copy(a.subject,46,modern),specimen:a.specimen.map(s=>copy(s,60,modern)),
+    result.art={subject:publicCopy(a.subject,46,"subject"),specimen:a.specimen.map((s,i)=>publicCopy(s,60,`specimen-${i}`)),
       lenses:a.lenses.map(r=>{
         ok(exact(r,["x","y","span"]));
         const span=pcValue(r.span);ok(span>=5);

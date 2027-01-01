@@ -8,7 +8,8 @@ import type {StudioExportInput} from "./studio-export";
 import {caseLength} from "./sequence-legacy";
 import {validateDirection} from "./case-sequence";
 import {readDesignNotes} from "./case-notes";
-import {publicationBytes,publicationDigest,validatePublication,type PublicationDocument,type RenderedPublication} from "./publication-document";
+import {publicationBytes,publicationDigest,publicationFallbackLinks,validatePublication,
+  type PublicationDocument,type PublicationFontProof,type RenderedPublication} from "./publication-document";
 
 const number=(n:number)=>String(n).padStart(2,"0");
 const decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
@@ -62,7 +63,7 @@ type Manifest=Pick<StudioExportInput,"name"|"story"|"core"|"fonts"|"colours"|"gu
 export type NativePublicationRecord={
   version:1;document:number[];
   sources:{name:string;digest:number[]}[];
-  fonts:{id:string;family:string;weight:number;embedded:true;files:{name:string;digest:number[]}[]}[];
+  fonts:(Omit<PublicationFontProof,"files">&{files:{name:string;digest:number[]}[]})[];
 };
 const hashBytes=(bytes:Uint8Array|string)=>Array.from(createHash("sha256").update(bytes).digest());
 const hashArray=(value:unknown):value is number[]=>Array.isArray(value)&&value.length===32&&
@@ -73,15 +74,26 @@ export function nativePublicationRecord(rendered:RenderedPublication):NativePubl
   check(rendered.digest===publicationDigest(rendered.document));
   return {version:1,document:hashBytes(publicationBytes(rendered.document)),
     sources:rendered.sources.map(({name,data})=>({name,digest:hashBytes(data)})),
-    fonts:rendered.fonts.map(({id,family,weight,embedded,files})=>({id,family,weight,embedded,
+    fonts:rendered.fonts.map(({id,family,weight,embedded,files,fallbackFor})=>({id,family,weight,embedded,
+      ...(fallbackFor?{fallbackFor}:{}),
       files:files.map(({name,digest})=>({name,digest:Array.from(Buffer.from(digest,"hex"))}))}))};
 }
+function validFallbackProof(value:PublicationFontProof["fallbackFor"]){
+  return value===undefined||!!value&&keys(value,["font","graphemes"])&&text(value.font,80)&&
+    Array.isArray(value.graphemes)&&value.graphemes.length>0&&value.graphemes.length<=8192&&
+    value.graphemes.every(g=>g&&keys(g,["text","reason"])&&text(g.text,200)&&
+      (g.text==="₦"||/^[\p{Script=Latin}\p{Mark}]+$/u.test(g.text))&&
+      (g.reason==="missing-glyph"||g.reason==="unsupported-shaping"))&&
+    new Set(value.graphemes.map(g=>g.text)).size===value.graphemes.length;
+}
 function validNativeRecord(record:NativePublicationRecord|undefined){
+  // At most 32 pages and 16 declared cuts with eight portions plus a licence.
   return !!record&&keys(record,["version","document","sources","fonts"])&&record.version===1&&hashArray(record.document)&&
-    Array.isArray(record.sources)&&record.sources.length>0&&record.sources.length<=128&&
+    Array.isArray(record.sources)&&record.sources.length>0&&record.sources.length<=176&&
     record.sources.every(s=>s&&keys(s,["name","digest"])&&typeof s.name==="string"&&sourcePath(s.name)&&hashArray(s.digest))&&
     new Set(record.sources.map(s=>s.name)).size===record.sources.length&&
-    Array.isArray(record.fonts)&&record.fonts.length<=8&&record.fonts.every(f=>f&&keys(f,["id","family","weight","embedded","files"])&&
+    Array.isArray(record.fonts)&&record.fonts.length<=16&&record.fonts.every(f=>f&&keys(f,["id","family","weight","embedded","files",
+      ...(f.fallbackFor===undefined?[]:["fallbackFor"])])&&validFallbackProof(f.fallbackFor)&&
       text(f.id,80)&&text(f.family,150)&&Number.isInteger(f.weight)&&f.weight>=100&&f.weight<=1000&&f.embedded===true&&
       Array.isArray(f.files)&&f.files.length>0&&f.files.length<=8&&f.files.every(s=>s&&keys(s,["name","digest"])&&
         typeof s.name==="string"&&sourcePath(s.name)&&/\.(?:woff2|ttf|otf)$/.test(s.name)&&hashArray(s.digest)))&&
@@ -227,15 +239,28 @@ export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,p
     const pinned=new Set(native.fonts.flatMap(f=>(f.sources??[]).map(s=>s.digest)));
     check(native.fonts.every(f=>f.sources?.length)&&pinned.size===new Set(fontFiles.map(f=>Buffer.from(f.digest).toString("hex"))).size&&
       fontFiles.every(f=>pinned.has(Buffer.from(f.digest).toString("hex"))));
-    const used=new Set<string>();
+    const used=new Map<string,Set<string>>(),graphemes=new Intl.Segmenter("und",{granularity:"grapheme"});
     const visit=(nodes:PublicationDocument["pages"][number]["nodes"])=>{for(const node of nodes){
-      if(node.type==="text")used.add(node.font);else if(node.type==="group")visit(node.children);
+      if(node.type==="text"){
+        const values=used.get(node.font)??new Set<string>();
+        for(const item of graphemes.segment(node.text.normalize("NFC")))values.add(item.segment);
+        used.set(node.font,values);
+      }else if(node.type==="group")visit(node.children);
     }};
     for(const page of native.pages)visit(page.nodes);
-    check(used.size===record.fonts.length&&record.fonts.every(f=>used.has(f.id)&&
-      native!.fonts.some(font=>font.id===f.id&&font.family===f.family&&font.weight===f.weight)&&
-      f.files.every(part=>record.sources.some(source=>source.name===part.name&&
-        source.digest.every((n,i)=>n===part.digest[i])))));
+    const links=publicationFallbackLinks(native.fonts),embedded=new Set(record.fonts.map(f=>f.id));
+    // A text role can paint entirely in its approved fallback, or in both
+    // cuts. Receipts describe actual ink; unused declared fonts stay archived.
+    check([...used.keys()].every(id=>embedded.has(id)||!!native!.fonts.find(f=>f.id===id&&f.fallback&&embedded.has(f.fallback))));
+    check(record.fonts.every(f=>{
+      const font=native!.fonts.find(font=>font.id===f.id),primary=links.get(f.id);
+      return font&&font.family===f.family&&font.weight===f.weight&&
+        (primary?f.fallbackFor?.font===primary&&used.has(primary)&&
+          f.fallbackFor.graphemes.every(g=>used.get(primary)!.has(g.text)):
+          used.has(f.id)&&f.fallbackFor===undefined)&&
+        f.files.every(part=>font.sources!.some(source=>source.digest===Buffer.from(part.digest).toString("hex"))&&
+          record.sources.some(source=>source.name===part.name&&source.digest.every((n,i)=>n===part.digest[i])));
+    }));
   }
   // Derive every path independently of the received file listing.
   const plan=productionPaths({svg,mark,colours:m.colours,productionCount:m.productionCount});

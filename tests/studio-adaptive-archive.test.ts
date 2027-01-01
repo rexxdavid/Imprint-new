@@ -69,6 +69,10 @@ test("An adaptive service book needs no extra photographs and binds its variable
   assert(!Buffer.from(out.kit).includes("Calibration reference E405"));
   const inspect=(kit:Uint8Array)=>inspectKit(kit,out.pdf,out.guide,f.svg,f.mark,out.pages,f.fonts,f.name);
   assert.deepEqual((await inspect(out.kit)).spreads,out.spreads);
+  // Fixed .json filenames are structural metadata, while any unrecognised
+  // name or path traversal is still rejected by the exact archive inventory.
+  assert.equal(safeStudioKit(await pack(new Map(read.files).set("Write a prompt.json",Buffer.from("{}"))),f.svg),false);
+  await assert.rejects(pack(new Map(read.files).set("../Identity.json",Buffer.from("{}"))),/safe file and folder names/);
   const wrongLogo=await sharp(f.logo).negate().png().toBuffer();
   await assert.rejects(buildStudioExport({...f,logo:wrongLogo}),/studio_logo_mismatch/);
   const manifest=(value:unknown)=>pack(new Map(read.files).set(path,Buffer.from(JSON.stringify(value,null,2))));

@@ -151,6 +151,36 @@ test("Only a version-two layout can enter publication three",async()=>{
   await assert.rejects(buildStudioExport({...input,publication:undefined}),/invalid_studio_export|invalid_publication_version/);
 });
 
+test("Native archives disclose actual controlled fallback use and reject missing or corrupt fallback sources",async()=>{
+  const input=await service();
+  input.design!.essays[0].body="Neighbours practise Yorùbá together: ṣọ́ọ̀bì. Their handwritten note includes ₦.";
+  const out=await buildStudioExport(input),archive=readStudioKit(out.kit,input.svg);
+  const primary=archive.native!.fonts.find(font=>font.family==="Atkinson Hyperlegible")!;
+  const fallback=archive.native!.fonts.find(font=>font.id===primary.fallback)!;
+  assert(fallback&&fallback.family==="Noto Sans"&&fallback.weight===primary.weight);
+  const manifest=JSON.parse(archive.files.get(manifestPath)!.toString("utf8"));
+  const proof=manifest.native.fonts.find((font:{id:string})=>font.id===fallback.id);
+  assert.equal(proof.fallbackFor.font,primary.id);
+  assert.deepEqual(proof.fallbackFor.graphemes.map((glyph:{text:string})=>glyph.text),["ṣ","ọ́","ọ̀","₦"]);
+  assert(proof.fallbackFor.graphemes.every((glyph:{reason:string})=>glyph.reason==="missing-glyph"));
+  assert(manifest.native.fonts.some((font:{id:string;fallbackFor?:unknown})=>font.id===primary.id&&!font.fallbackFor));
+  await inspectKit(out.kit,out.pdf,out.guide,input.svg,undefined,out.pages,input.fonts,input.name);
+
+  const inventedReceipt=await repack(archive.files,(manifest)=>{
+    manifest.native.fonts.find((font:{id:string})=>font.id===fallback.id).fallbackFor.graphemes[0].text="ø";
+  });
+  assert.equal(safeStudioKit(inventedReceipt,input.svg),false);
+  const design=structuredClone(input.design!);design.essays[0].body+=" Come with a friend.";
+  for(const missing of [true,false]){
+    const damaged=await repack(archive.files,(_manifest,files)=>{
+      const path="Publication/"+proof.files[0].name;
+      if(missing)files.delete(path);else{const bytes=Buffer.from(files.get(path)!);bytes[0]^=1;files.set(path,bytes);}
+    });
+    assert.equal(safeStudioKit(damaged,input.svg),false);
+    await assert.rejects(reprintNativeCopy(damaged,input.svg,undefined,design),/invalid_studio_kit|publication_/);
+  }
+});
+
 test("Native corrections retain archived font bytes absent from the catalogue and reject broken pins",async()=>{
   const {input,out}=await fixture(),original=readStudioKit(out.kit,input.svg);
   const document=structuredClone(original.native!),fontAssets=new Map<string,Uint8Array>();
@@ -221,6 +251,36 @@ test("Native corrections retain archived font bytes absent from the catalogue an
     });
     await assert.rejects(reprintNativeCopy(damaged,input.svg,undefined,design),/invalid_studio_kit|publication_/);
   }
+
+  // A new accent in a corrected line can provision the one controlled
+  // fallback. It cannot replace the edition's archived primary cuts or lift
+  // the review hold, and every unrelated page remains byte-identical.
+  const freshProof={...proof,version:deliveryVersion(project,corrected),
+    creative:{...proof.creative!,pages:corrected.files!.pages.map(page=>page.digest)}};
+  const glyphPatch={version:freshProof.version,key:"0.body",before:after.input.design!.essays[0].body,
+    after:"Neighbours practise Yorùbá together: ṣọ́ọ̀bì."};
+  const glyphCorrection=await correctCopy(project,corrected,freshProof,glyphPatch,"editor",{read,save});
+  const withGlyphs=readStudioKit(await read(glyphCorrection.files!.kit),input.svg);
+  assert.equal(withGlyphs.native!.fonts.length,after.native!.fonts.length+1);
+  for(const font of after.native!.fonts){
+    const revised=withGlyphs.native!.fonts.find(candidate=>candidate.id===font.id)!;
+    assert.deepEqual(revised.sources,font.sources);
+    assert.equal(revised.family,font.family);assert.equal(revised.weight,font.weight);
+  }
+  for(const [path,bytes] of after.files)if(path.startsWith("Publication/Fonts/")||path==="Brand guide.pdf"||path.includes(" Layout sketch"))
+    assert(withGlyphs.files.get(path)?.equals(bytes),path);
+  assert.deepEqual(glyphCorrection.files!.pages.flatMap((page,i)=>page.digest===corrected.files!.pages[i].digest?[]:[i]),[1]);
+  assert.equal(glyphCorrection.state?.failure?.reason,"delivery_review");
+  assert.equal(glyphCorrection.deliveryApproval,undefined);
+  await assert.rejects(correctCopy(project,glyphCorrection,freshProof,glyphPatch,"editor",{read,save}),/stale_copy_correction/);
+  await inspectKit(await read(glyphCorrection.files!.kit),await read(glyphCorrection.state!.pdf!.asset),out.guide,input.svg,
+    undefined,await Promise.all(glyphCorrection.files!.pages.map(read)),input.fonts,input.name);
+  const nextCopy=structuredClone(withGlyphs.input.design!);nextCopy.essays[0].body+=" Bring a friend.";
+  const again=await reprintNativeCopy(await read(glyphCorrection.files!.kit),input.svg,undefined,nextCopy);
+  const afterAgain=readStudioKit(again.kit,input.svg);
+  assert.deepEqual(afterAgain.native!.fonts,withGlyphs.native!.fonts);
+  for(const [path,bytes] of withGlyphs.files)if(path.startsWith("Publication/Fonts/"))
+    assert(afterAgain.files.get(path)?.equals(bytes),path);
 });
 
 test("A worker uses its persisted model layout for native files and holds the exact edition for visual review",async()=>{
@@ -292,7 +352,7 @@ test("A worker uses its persisted model layout for native files and holds the ex
   const version=deliveryVersion(project,built),saved=files.size;
   const held=await produce(project,structuredClone(built),"Community workshop print design",offline,io);
   assert.equal(held.state?.stage,"failed");
-  assert.equal(held.state?.failure?.reason,"delivery_review");
+  assert.equal(held.state?.failure?.reason,"delivery_review",JSON.stringify(held.deliveryIssues));
   assert.equal(held.state?.failure?.resume,"verifying");
   assert.equal(held.deliveryApproval,undefined);
   assert.deepEqual(held.deliveryIssues,[]);

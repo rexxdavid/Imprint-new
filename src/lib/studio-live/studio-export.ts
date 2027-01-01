@@ -12,7 +12,7 @@ import {validateDirection,type CaseDirection} from "./case-sequence";
 import {readDesignNotes,type DesignNotes} from "./case-notes";
 import {deliveryCopyIssue,privateStudioCopy} from "./publication";
 import { assertStudioMaster } from "./master";
-import {publicationBytes,type RenderedPublication,type PublicationDocument,type PublicationFontAssets} from "./publication-document";
+import {publicationBytes,stripControlledPublicationFallbacks,type RenderedPublication,type PublicationDocument,type PublicationFontAssets} from "./publication-document";
 
 type Bytes = Uint8Array;
 type Image = { image: Bytes };
@@ -313,22 +313,45 @@ export async function reprintNativeCopy(kit:Bytes,svg:string,mark:string|undefin
   const archive=readStudioKit(kit,svg,mark),input={...archive.input,design};
   check(input.publication===3&&archive.native&&design.version===2,"invalid_publication_version");
   const {compileNativeCase,buildNativeCase}=await import("./case-publication");
+  const {approvePublicationFallbacks}=await import("./publication-render");
   const compiled=await compileNativeCase(input);
   const fonts=archive.native.fonts;
-  check(publicationBytes({...compiled.document,fonts:fonts.map(({sources,...font})=>font)})
+  check(publicationBytes({...compiled.document,fonts:stripControlledPublicationFallbacks(fonts)})
     .equals(publicationBytes(compiled.document)),"native_font_identity_changed");
-  const replay={document:{...compiled.document,fonts},fontAssets:archivedFontAssets(archive.files)};
+  const fontAssets=archivedFontAssets(archive.files);
+  // The revised line may need its first supported fallback. Approve only the
+  // controlled Noto Sans cut; every existing declared font remains pinned.
+  const document=await approvePublicationFallbacks({...compiled.document,fonts},fontAssets);
+  const replay={document,fontAssets};
   const {rendered,spreads}=await buildNativeCase(input,replay);
   check(rendered.pages.length===archive.pages.length,"unexpected_page_change");
+  for(const prior of fonts){
+    const next=rendered.document.fonts.find(font=>font.id===prior.id);
+    check(next&&next.family===prior.family&&next.role===prior.role&&next.weight===prior.weight&&
+      (!prior.fallback||next.fallback===prior.fallback)&&next.sources?.length===prior.sources?.length&&
+      prior.sources?.every((part,i)=>part.digest===next.sources![i].digest&&part.format===next.sources![i].format&&
+        part.licence===next.sources![i].licence),"native_font_identity_changed");
+  }
   const files=new Map(archive.files);
   const {edition,...source}=JSON.parse(files.get("Identity/Identity.json")!.toString("utf8"));
   const native=nativePublicationRecord(rendered);
-  check(JSON.stringify(native.sources.map(s=>s.name))===JSON.stringify(source.native.sources.map((s:{name:string})=>s.name)),
-    "native_source_inventory_changed");
+  const previousSources=new Set<string>(source.native.sources.map((s:{name:string})=>s.name));
+  const nextSources=new Set(native.sources.map(s=>s.name));
+  check([...previousSources].every(name=>nextSources.has(name)),"native_source_inventory_changed");
+  const fallbackIds=new Set(rendered.document.fonts.flatMap(font=>font.fallback?[font.fallback]:[]));
+  const addedFonts=rendered.document.fonts.filter(font=>!fonts.some(prior=>prior.id===font.id));
+  check(addedFonts.every(font=>fallbackIds.has(font.id)&&font.family==="Noto Sans"),"native_font_identity_changed");
+  const addedDigests=new Set(addedFonts.flatMap(font=>(font.sources??[]).map(part=>part.digest)));
+  for(const item of rendered.sources)if(!previousSources.has(item.name)){
+    const bytes=typeof item.data==="string"?Buffer.from(item.data):buffer(item.data);
+    check(addedFonts.length>0&&item.name.startsWith("Fonts/noto-sans/")&&
+      (item.name==="Fonts/noto-sans/LICENSE.txt"||addedDigests.has(createHash("sha256").update(bytes).digest("hex"))),
+      "native_source_inventory_changed");
+  }
   files.set("Publication/Document.json",publicationBytes(rendered.document));
   for(const item of rendered.sources){
     const path="Publication/"+item.name,bytes=typeof item.data==="string"?Buffer.from(item.data):buffer(item.data);
-    if(item.name.startsWith("Fonts/"))check(files.get(path)?.equals(bytes),"native_font_bytes_changed");
+    if(item.name.startsWith("Fonts/")&&files.has(path))check(files.get(path)!.equals(bytes),"native_font_bytes_changed");
     files.set(path,bytes);
   }
   const pdf=buffer(rendered.pdf);

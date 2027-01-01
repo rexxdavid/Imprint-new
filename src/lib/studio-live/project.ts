@@ -223,6 +223,9 @@ export type RunData={
   operationIssue?:{code:string;message:string};
   /** Private snapshot from completed editions. Never a source of creative content. */
   boardHistory?:readonly BoardHabits[];
+  /** Private planner request. It never contains rejected copy or clears on retry. */
+  plannerRepair?:{code:"publication_copy_rejected";returnTo:"planner";reason:string;
+    pageId?:string;layerId?:string;source?:string};
   corrections?:import("./case-correction").CopyCorrection[];
   photography?:import("./photography").Photography;
   features?:{photos:Asset[];inspection?:Asset};
@@ -264,6 +267,7 @@ export function projectScreen(p:Project,r:Run):Screen {
   if(state?.stage==="failed"&&state.failure?.resume==="verifying"&&state.pdf)
     screen.deliveryReview=state.failure.reason==="delivery_hold"?"blocked":"pending";
   if(state?.stage==="failed"&&state.failure?.reason==="photo_review_required")screen.deliveryReview="blocked";
+  if(r.payload.plannerRepair)screen.deliveryReview="blocked";
   if(r.campaign_id)screen.campaign=r.campaign_id;
   if(r.campaigns?.length)screen.campaigns=r.campaigns;
   if(r.repairOnly)screen.repairOnly=true;

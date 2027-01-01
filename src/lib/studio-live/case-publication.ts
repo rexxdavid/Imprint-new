@@ -6,8 +6,8 @@ import sharp from "sharp";
 import type {StudioExportInput} from "./studio-export";
 import type {MobileSpread} from "./contract";
 import {readDesignNotes} from "./case-notes";
-import {renderPublication} from "./publication-render";
-import {validatePublication,publicationBytes,publicationText,resourceDigest,
+import {renderPublication,approvePublicationFallbacks} from "./publication-render";
+import {validatePublication,publicationBytes,publicationText,resourceDigest,stripControlledPublicationFallbacks,
   type PublicationDocument,type PublicationFontAssets,type PublicationNode,type PublicationResource,type PublicationAssets} from "./publication-document";
 
 const W=1800,H=1200;
@@ -108,11 +108,11 @@ export async function buildNativeCase(input:StudioExportInput,replay?:{document:
     validatePublication(replay.document,compiled.assets);
     // An archive pins original approved font bytes. Every other source and
     // placement must recompile identically from the authenticated manuscript.
-    const unpinned={...replay.document,fonts:replay.document.fonts.map(({sources,...font})=>font)};
+    const unpinned={...replay.document,fonts:stripControlledPublicationFallbacks(replay.document.fonts)};
     check(publicationBytes(unpinned).equals(publicationBytes(document)),"native_document_changed");
     check(replay.document.fonts.every(f=>f.sources?.length),"native_font_sources_missing");
     document=replay.document;
-  }
+  }else document=await approvePublicationFallbacks(document);
   const rendered=await renderPublication(document,compiled.assets,replay?.fontAssets);
   document=rendered.document;
   const resources=new Map(document.resources.map(r=>[r.id,r]));

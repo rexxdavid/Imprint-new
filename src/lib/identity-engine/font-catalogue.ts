@@ -287,7 +287,9 @@ export const FONT_CATALOGUE: CatalogueFont[] = [
   openFont({
     family: "Noto Sans",
     foundry: "Google",
-    weights: [400, 500, 700],
+    // Installed OFL normal cuts cover every approved primary numeric weight;
+    // controlled publication fallbacks never approximate or synthesize a cut.
+    weights: [200, 300, 400, 500, 600, 700, 800, 900],
     contrast: "low",
     terminals: "mixed",
     personality: ["neutral", "multilingual"],

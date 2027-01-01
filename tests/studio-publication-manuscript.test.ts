@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readManuscript,type DesignNotes} from "../src/lib/studio-live/case-notes";
+import {PublicationCopyRejected} from "../src/lib/studio-live/publication";
 
 function manuscript():DesignNotes{
   return {version:2,headline:"Drop.\nDab. Done.",close:"Care, carried on.",
@@ -17,9 +18,11 @@ test("Native manuscripts preserve intended line breaks without accepting hidden 
   const source=manuscript(),read=readManuscript(source,[]);
   assert.equal(read.headline,source.headline);
   assert.deepEqual(read.art?.specimen,source.art?.specimen);
-  for(const invalid of ["Drop.\u200e Dab.","Drop.\tDab.","Drop.\rDab.","Ask\nname@example.com", "Render a\nphotorealistic image of body care"]){
+  for(const invalid of ["Drop.\u200e Dab.","Drop.\tDab.","Drop.\rDab."]){
     assert.throws(()=>readManuscript({...source,headline:invalid},[]),/invalid_design_notes/);
   }
+  for(const invalid of ["Ask\nname@example.com","Render a\nphotorealistic image of body care"])
+    assert.throws(()=>readManuscript({...source,headline:invalid},[]),PublicationCopyRejected);
 });
 
 test("Legacy manuscript control-character handling stays unchanged",()=>{

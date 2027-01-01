@@ -16,11 +16,11 @@ import sharp from "sharp";
 import {lookupCatalogueFont} from "../identity-engine/font-catalogue";
 import {localFace} from "./studio-type";
 import {
-  validatePublication,publicationDigest,resourceDigest,
+  validatePublication,publicationDigest,resourceDigest,controlledPublicationFallback,publicationFallbackLinks,
   type PublicationDocument,type PublicationAssets,type RenderedPublication,
   type PublicationFont,type PublicationFontProof,type PublicationText,
   type PublicationNode,type PublicationBox,type PublicationResource,type PublicationFile,
-  type PublicationFontAssets,type PublicationFontSource,
+  type PublicationFontAssets,type PublicationFontSource,type PublicationFallbackGlyph,
 } from "./publication-document";
 
 type Matrix=[number,number,number,number,number,number];
@@ -30,14 +30,15 @@ type FontPart={
   encoder:EmbeddingFont;source:PublicationFontSource;
   pdf?:PDFFont;pdfKey?:PDFName;used:boolean;
 };
-type LoadedFont={choice:PublicationFont;slug:string;parts:FontPart[]};
-type Segment={part:FontPart;text:string;run:GlyphRun;x:number};
+type LoadedFont={choice:PublicationFont;slug:string;parts:FontPart[];fallback?:LoadedFont;
+  coverage:Map<string,{part?:FontPart;reason?:PublicationFallbackGlyph["reason"]}>};
+type Segment={part:FontPart;text:string;run:GlyphRun;x:number;unitScale:number;fallbackUses:PublicationFallbackGlyph[]};
 type ShapedLine={text:string;segments:Segment[];advance:number;left:number;right:number;top:number;bottom:number};
 type TextLine=ShapedLine&{x:number;baseline:number};
 type TextLayout={lines:TextLine[];scale:number};
 type ClipRegion={matrix:Matrix;box:PublicationBox};
-type ImageVisibility={opaque:boolean;bounds?:PublicationBox};
-type Paint={polygon:Point[];opaque:boolean;required:boolean};
+type ImageVisibility={opaque:boolean;bounds?:PublicationBox;coverage?:string;blocking?:string};
+type Paint={polygon:Point[];opaque:boolean;required:boolean;master:boolean;evidence:string;blocker:string};
 const identity:Matrix=[1,0,0,1,0,0];
 const subsets=["latin","latin-ext","vietnamese"] as const;
 const graphemes=new Intl.Segmenter("und",{granularity:"grapheme"});
@@ -45,6 +46,7 @@ const graphemes=new Intl.Segmenter("und",{granularity:"grapheme"});
 // only their lossless sfnt transport is supplied to the PDF font embedder.
 const {decompress}=require("wawoff2") as {decompress(input:Uint8Array):Promise<Uint8Array>};
 const epsilon=1e-5;
+const minimumMasterVisibility=.95,blockingAlpha=.9,visibilityResolution=1024;
 const buffer=(bytes:Uint8Array)=>Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
 const xml=(s:string)=>s.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")
   .replaceAll('"',"&quot;").replaceAll("'","&apos;");
@@ -120,14 +122,29 @@ function polygonsOverlap(a:Point[],b:Point[]){
   return aa.x0<bb.x1&&bb.x0<aa.x1&&aa.y0<bb.y1&&bb.y0<aa.y1;
 }
 
-// This rejects zero-visible evidence, not artistic overlap. Only actually
-// opaque fields/images remove coverage; native text and translucent imagery
-// may overlap a photo without pretending to replace the required evidence.
-function checkEvidenceVisibility(document:PublicationDocument,images:Map<string,ImageVisibility>){
+// A master must retain 95% of its painted ink, rather than an arbitrary sliver
+// of its transparent bounding box. Photographs may keep intentional overlays.
+// Exact convex subtraction bounds the cheap geometry check; bounded alpha
+// masks account for nonrectangular paths, glyphs and nearly opaque pixels.
+async function checkEvidenceVisibility(document:PublicationDocument,images:Map<string,ImageVisibility>,layouts:Map<string,TextLayout>){
   const resources=new Map(document.resources.map(resource=>[resource.id,resource]));
   const pageClip=corners({x:0,y:0,width:document.width,height:document.height});
   for(const page of document.pages){
     const paints:Paint[]=[];
+    let clipIndex=0;
+    const wrap=(content:string,matrix:Matrix,clips:Point[][])=>{
+      if(!content)return "";
+      let body=`<g transform="matrix(${matrix.map(number).join(" ")})">${content}</g>`;
+      const defs:string[]=[];
+      for(const polygon of clips){
+        const id="visibility-"+clipIndex++;
+        defs.push(`<clipPath id="${id}"><polygon points="${polygon.map(p=>number(p.x)+","+number(p.y)).join(" ")}"/></clipPath>`);
+        body=`<g clip-path="url(#${id})">${body}</g>`;
+      }
+      return "<defs>"+defs.join("")+"</defs>"+body;
+    };
+    const rect=(box:PublicationBox)=>`<rect x="${number(box.x)}" y="${number(box.y)}" width="${number(box.width)}" height="${number(box.height)}" fill="white"/>`;
+    const image=(box:PublicationBox,uri:string)=>`<image x="${number(box.x)}" y="${number(box.y)}" width="${number(box.width)}" height="${number(box.height)}" preserveAspectRatio="none" href="${uri}"/>`;
     const visit=(nodes:PublicationNode[],matrix:Matrix,clips:Point[][])=>{for(const node of nodes){
       if(node.type==="group"){
         const transformMatrix=multiply(matrix,node.matrix);
@@ -135,26 +152,48 @@ function checkEvidenceVisibility(document:PublicationDocument,images:Map<string,
           [...clips,corners(node.clip).map(p=>transform(transformMatrix,p))]:clips);
         continue;
       }
-      if(node.type!=="rect"&&node.type!=="image")continue;
-      let box:PublicationBox=node,opaque=true,required=false;
+      let box:PublicationBox,opaque=true,required=false,master=false,evidence="",blocker="";
       const localClips=[...clips];
-      if(node.type==="image"){
+      if(node.type==="rect"){box=node;evidence=blocker=rect(box);}
+      else if(node.type==="path"){
+        const parsed=pathData(node.d);
+        const xs=parsed.points.map(p=>p.x),ys=parsed.points.map(p=>p.y);
+        box={x:Math.min(...xs),y:Math.min(...ys),width:Math.max(...xs)-Math.min(...xs),height:Math.max(...ys)-Math.min(...ys)};
+        opaque=false;blocker=`<path d="${xml(node.d)}" fill="white"/>`;
+      }else if(node.type==="text"){
+        box=node;opaque=false;
+        const layout=layouts.get(page.id+":"+node.id)!;
+        const paths:string[]=[];
+        for(const line of layout.lines)for(const segment of line.segments){
+          let x=segment.x,y=0;
+          for(const [i,glyph] of segment.run.glyphs.entries()){
+            const pos=segment.run.positions[i],scale=layout.scale*segment.unitScale;
+            const gx=line.x+(x+pos.xOffset*segment.unitScale)*layout.scale,gy=line.baseline-(y+pos.yOffset*segment.unitScale)*layout.scale;
+            const d=glyph.path.toSVG();if(d)paths.push(`<path d="${d}" transform="translate(${number(gx)} ${number(gy)}) scale(${number(scale)} ${number(-scale)})" fill="white"/>`);
+            x+=pos.xAdvance*segment.unitScale;y+=pos.yAdvance*segment.unitScale;
+          }
+        }
+        blocker=paths.join("");
+      }else if(node.type==="image"){
         const resource=resources.get(node.asset)!,visibility=images.get(node.asset)!;
-        required=resource.kind==="master"||!!(page.full&&page.subject===node.asset&&node.fit==="contain");
+        master=resource.kind==="master";required=master||!!(page.full&&page.subject===node.asset&&node.fit==="contain");
         check(!required||visibility.bounds,"publication_evidence_invisible");
         if(!visibility.bounds)continue;
         box=imageBox(node,resource);opaque=visibility.opaque;
+        evidence=visibility.coverage?image(box,visibility.coverage):rect(box);
+        blocker=opaque?rect(box):visibility.blocking?image(box,visibility.blocking):"";
         localClips.push(corners(node).map(p=>transform(matrix,p)));
         if(!opaque){
           const bounds=visibility.bounds;
           box={x:box.x+bounds.x/resource.width*box.width,y:box.y+bounds.y/resource.height*box.height,
             width:bounds.width/resource.width*box.width,height:bounds.height/resource.height*box.height};
         }
-      }
+      }else continue;
       let polygon=corners(box).map(p=>transform(matrix,p));
       for(const mask of localClips)polygon=intersectPolygon(polygon,mask);
       check(!required||polygon.length>0,"publication_evidence_invisible");
-      if(polygon.length)paints.push({polygon,opaque,required});
+      if(polygon.length)paints.push({polygon,opaque,required,master,
+        evidence:required?wrap(evidence,matrix,localClips):"",blocker:wrap(blocker,matrix,localClips)});
     }};
     visit(page.nodes,identity,[pageClip]);
     for(let i=0;i<paints.length;i++){
@@ -164,11 +203,23 @@ function checkEvidenceVisibility(document:PublicationDocument,images:Map<string,
         const paint=paints[j];
         if(!paint.opaque)continue;
         visible=visible.flatMap(piece=>polygonsOverlap(piece,paint.polygon)?subtractPolygon(piece,paint.polygon):[piece]);
-        // Keep fragmented union coverage bounded and conservative; subsequent
-        // whole-covering layers must still be checked after the reset.
-        if(visible.length>256)visible=[paints[i].polygon];
+        check(visible.length<=256,"publication_visibility_complexity");
       }
       check(visible.length>0,"publication_evidence_occluded");
+      const target=paints[i],later=paints.slice(i+1).filter(paint=>paint.blocker&&polygonsOverlap(target.polygon,paint.polygon));
+      if(!later.length)continue;
+      const xs=target.polygon.map(p=>p.x),ys=target.polygon.map(p=>p.y);
+      const box={x:Math.min(...xs),y:Math.min(...ys),width:Math.max(...xs)-Math.min(...xs),height:Math.max(...ys)-Math.min(...ys)};
+      const size=Math.max(box.width,box.height),width=Math.max(8,Math.round(box.width/size*visibilityResolution)),height=Math.max(8,Math.round(box.height/size*visibilityResolution));
+      const mask=async(body:string)=>sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${[box.x,box.y,box.width,box.height].map(number).join(" ")}">${body}</svg>`),{limitInputPixels:visibilityResolution**2,failOn:"warning"})
+        .ensureAlpha().extractChannel("alpha").raw().toBuffer();
+      const [ink,cover]=await Promise.all([mask(target.evidence),mask(later.map(paint=>paint.blocker).join(""))]);
+      let total=0,remaining=0;
+      // The blocking threshold applies after source-over composition. Several
+      // individually translucent layers can together hide the original ink.
+      for(let n=0;n<ink.length;n++){total+=ink[n];if(cover[n]/255<blockingAlpha)remaining+=ink[n];}
+      check(total>epsilon,"publication_evidence_invisible");
+      check(target.master?remaining/total+1e-4>=minimumMasterVisibility:remaining>epsilon,"publication_evidence_occluded");
     }
   }
 }
@@ -222,13 +273,99 @@ async function loadFont(choice:PublicationFont,fontAssets?:PublicationFontAssets
       name:`Fonts/${slug}/${slug}-${choice.weight}-${source.digest.slice(0,16)}.${suffix}`,
       bytes,embeddingBytes,face,transportFace,encoder,source,used:false});
   }
-  return {choice,slug,parts};
+  return {choice,slug,parts,coverage:new Map()};
+}
+
+/** This bounded fallback is for Latin names, Yorùbá marks and Nigerian currency. */
+export const controlledFallbackGrapheme=(text:string)=>text==="₦"||/^[\p{Script=Latin}\p{Mark}]+$/u.test(text);
+
+function primaryPart(font:LoadedFont,text:string):{part?:FontPart;reason?:PublicationFallbackGlyph["reason"]}{
+  const cached=font.coverage.get(text);if(cached)return cached;
+  let covered=false;
+  for(const part of font.parts){
+    if(!Array.from(text).every(c=>part.face.hasGlyphForCodePoint(c.codePointAt(0)!)))continue;
+    covered=true;
+    const run=part.face.layout(text);
+    if(run.glyphs.some(g=>g.id===0))continue;
+    // A combining mark can exist in a font yet be painted after its base when
+    // the shaping tables do not attach it. Measure the actual glyph run: a
+    // zero-advance mark wholly outside the base's ink is not valid attachment.
+    // No inferred centering, changed outlines or xOffset==0 heuristic is used.
+    let detached=false;
+    if(controlledFallbackGrapheme(text)&&/\p{Mark}/u.test(text.normalize("NFD"))){
+      let x=0,baseLeft=Infinity,baseRight=-Infinity;
+      const marks:{left:number;right:number}[]=[];
+      for(const [i,glyph] of run.glyphs.entries()){
+        const position=run.positions[i],left=x+position.xOffset+glyph.bbox.minX,right=x+position.xOffset+glyph.bbox.maxX;
+        if(glyph.path.commands.length){
+          if(Math.abs(position.xAdvance)<epsilon&&
+            (!glyph.codePoints.length||glyph.codePoints.every(cp=>/\p{Mark}/u.test(String.fromCodePoint(cp)))))marks.push({left,right});
+          else if(position.xAdvance>epsilon){baseLeft=Math.min(baseLeft,left);baseRight=Math.max(baseRight,right);}
+        }
+        x+=position.xAdvance;
+      }
+      detached=Number.isFinite(baseLeft)&&marks.some(mark=>mark.left>=baseRight-epsilon||mark.right<=baseLeft+epsilon);
+    }
+    if(!detached){const result={part};font.coverage.set(text,result);return result;}
+  }
+  const result={reason:covered?"unsupported-shaping" as const:"missing-glyph" as const};
+  font.coverage.set(text,result);return result;
+}
+
+function inspectFontText(font:LoadedFont,text:string){
+  const unsupported:PublicationFallbackGlyph[]=[],seen=new Set<string>();
+  for(const item of graphemes.segment(text.normalize("NFC"))){
+    if(/[\r\n\t]/.test(item.segment)||seen.has(item.segment))continue;
+    seen.add(item.segment);
+    const result=primaryPart(font,item.segment);
+    if(!result.part)unsupported.push({text:item.segment,reason:result.reason!});
+  }
+  return {unsupported};
+}
+
+/** Exact local-cut coverage for approval, including actual mark attachment. */
+export async function inspectPublicationFontText(choice:PublicationFont,text:string,fontAssets?:PublicationFontAssets){
+  check(typeof text==="string"&&text.length<=120000,"publication_text_limit");
+  return inspectFontText(await loadFont(choice,fontAssets),text);
+}
+
+/** Explicit provisioning for new editions/corrections; ordinary replay never calls this. */
+export async function approvePublicationFallbacks(raw:PublicationDocument,fontAssets?:PublicationFontAssets):Promise<PublicationDocument>{
+  validatePublication(raw);
+  const document=structuredClone(raw),copy=new Map<string,string[]>();
+  const visit=(nodes:PublicationNode[])=>{for(const node of nodes){
+    if(node.type==="group")visit(node.children);
+    else if(node.type==="text"){const values=copy.get(node.font)??[];values.push(node.text);copy.set(node.font,values);}
+  }};
+  for(const page of document.pages)visit(page.nodes);
+  const byId=new Map(document.fonts.map(font=>[font.id,font]));
+  for(const [id,values] of copy){
+    const primary=byId.get(id)!;
+    const issues=inspectFontText(await loadFont(primary,fontAssets),values.join("\n")).unsupported;
+    if(!issues.length)continue;
+    check(issues.every(issue=>controlledFallbackGrapheme(issue.text)),"publication_missing_glyph");
+    const candidate=primary.fallback?byId.get(primary.fallback)!:controlledPublicationFallback(primary);
+    check(primary.fallback||!byId.has(candidate.id),"publication_fallback_invalid");
+    const fallback=await loadFont(candidate,fontAssets);
+    check(issues.every(issue=>!!primaryPart(fallback,issue.text).part),"publication_missing_glyph");
+    if(!primary.fallback){
+      candidate.sources=fallback.parts.map(part=>part.source);
+      primary.fallback=candidate.id;document.fonts.push(candidate);byId.set(candidate.id,candidate);
+    }
+  }
+  return validatePublication(document);
+}
+
+function connectFallbacks(fonts:Map<string,LoadedFont>){
+  publicationFallbackLinks([...fonts.values()].map(font=>font.choice));
+  for(const font of fonts.values())if(font.choice.fallback)font.fallback=fonts.get(font.choice.fallback);
 }
 
 /** Actual ink/advance metrics for importing existing, baseline-positioned work. */
 export async function publicationTextMeasurer(choices:PublicationFont[],fontAssets?:PublicationFontAssets){
   const fonts=new Map<string,LoadedFont>();
   for(const choice of choices)fonts.set(choice.id,await loadFont(choice,fontAssets));
+  connectFallbacks(fonts);
   return (id:string,text:string,size:number)=>{
     const font=fonts.get(id);check(font&&Number.isFinite(size)&&size>0,"publication_font_mismatch");
     const shaped=shape(font,text.normalize("NFC"));
@@ -239,13 +376,20 @@ export async function publicationTextMeasurer(choices:PublicationFont[],fontAsse
 }
 
 function shape(font:LoadedFont,text:string):ShapedLine{
-  const runs:{part:FontPart;text:string}[]=[];
+  const runs:{part:FontPart;text:string;fallbackUses:PublicationFallbackGlyph[]}[]=[];
   for(const item of graphemes.segment(text)){
-    const part=font.parts.find(p=>Array.from(item.segment).every(c=>p.face.hasGlyphForCodePoint(c.codePointAt(0)!)));
-    check(part,"publication_missing_glyph");
+    const primary=primaryPart(font,item.segment);
+    let part=primary.part;
+    if(!part){
+      check(font.fallback&&controlledFallbackGrapheme(item.segment),
+        primary.reason==="unsupported-shaping"?"publication_unsupported_shaping":"publication_missing_glyph");
+      part=primaryPart(font.fallback,item.segment).part;
+      check(part,"publication_missing_glyph");
+    }
+    const fallbackUses=primary.part?[]:[{text:item.segment,reason:primary.reason!}];
     const previous=runs.at(-1);
-    if(previous?.part===part)previous.text+=item.segment;
-    else runs.push({part,text:item.segment});
+    if(previous?.part===part){previous.text+=item.segment;previous.fallbackUses.push(...fallbackUses);}
+    else runs.push({part,text:item.segment,fallbackUses});
   }
   let x=0,left=0,right=0,top=0,bottom=0;
   const segments:Segment[]=[];
@@ -259,18 +403,19 @@ function shape(font:LoadedFont,text:string):ShapedLine{
       run.glyphs.every((g,i)=>g.id!==0&&g.id===encodedRun.glyphs[i].id&&g.id===transportRun.glyphs[i].id&&
         g.advanceWidth===transportRun.glyphs[i].advanceWidth&&g.path.toSVG()===transportRun.glyphs[i].path.toSVG())&&
       JSON.stringify(run.positions)===JSON.stringify(transportRun.positions),"publication_font_shaping_mismatch");
-    segments.push({...item,run,x});
+    const unitScale=font.parts[0].face.unitsPerEm/item.part.face.unitsPerEm;
+    segments.push({...item,run,x,unitScale});
     let y=0;
     for(const [i,glyph] of run.glyphs.entries()){
       const pos=run.positions[i];
       check([pos.xAdvance,pos.yAdvance,pos.xOffset,pos.yOffset].every(Number.isFinite),"publication_font_shaping_mismatch");
       if(glyph.path.commands.length){
-        left=Math.min(left,x+pos.xOffset+glyph.bbox.minX);
-        right=Math.max(right,x+pos.xOffset+glyph.bbox.maxX);
-        top=Math.max(top,y+pos.yOffset+glyph.bbox.maxY);
-        bottom=Math.min(bottom,y+pos.yOffset+glyph.bbox.minY);
+        left=Math.min(left,x+(pos.xOffset+glyph.bbox.minX)*unitScale);
+        right=Math.max(right,x+(pos.xOffset+glyph.bbox.maxX)*unitScale);
+        top=Math.max(top,y+(pos.yOffset+glyph.bbox.maxY)*unitScale);
+        bottom=Math.min(bottom,y+(pos.yOffset+glyph.bbox.minY)*unitScale);
       }
-      x+=pos.xAdvance;y+=pos.yAdvance;
+      x+=pos.xAdvance*unitScale;y+=pos.yAdvance*unitScale;
     }
   }
   return {text,segments,advance:x,left,right:Math.max(right,x),top,bottom};
@@ -355,25 +500,37 @@ export async function renderPublication(raw:PublicationDocument,assets:Publicati
       (!meta.orientation||meta.orientation===1),"publication_image_mismatch");
     const decoded=await source.raw().toBuffer({resolveWithObject:true});
     let opaque=true,bounds:PublicationBox|undefined={x:0,y:0,width:resource.width,height:resource.height};
+    let coverage:string|undefined,blocking:string|undefined;
     if(meta.hasAlpha){
       let minX=resource.width,minY=resource.height,maxX=-1,maxY=-1;
       const channels=decoded.info.channels;
+      const alpha=Buffer.alloc(resource.width*resource.height*2);
+      let fullAlpha=true;
       for(let y=0;y<resource.height;y++)for(let x=0;x<resource.width;x++){
-        const alpha=decoded.data[(y*resource.width+x)*channels+channels-1];
-        if(alpha!==255)opaque=false;
-        if(alpha){minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);}
+        const i=y*resource.width+x,value=decoded.data[i*channels+channels-1],blocks=value/255>=blockingAlpha;
+        alpha[i*2]=255;alpha[i*2+1]=value;
+        if(value!==255)fullAlpha=false;
+        if(!blocks)opaque=false;
+        if(value){minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);}
       }
       bounds=maxX<0?undefined:{x:minX,y:minY,width:maxX-minX+1,height:maxY-minY+1};
+      const uri=async(pixels:Buffer)=>"data:image/png;base64,"+(await sharp(pixels,{raw:{width:resource.width,height:resource.height,channels:2}}).png().toBuffer()).toString("base64");
+      if(!fullAlpha&&bounds)coverage=await uri(alpha);
+      // Preserve below-threshold alpha too: stacked layers must be tested as
+      // one composite, not discarded before their cumulative opacity is known.
+      if(!opaque)blocking=coverage;
     }
-    imageVisibility.set(resource.id,{opaque,bounds});
+    imageVisibility.set(resource.id,{opaque,bounds,coverage,blocking});
   }
   const fonts=new Map<string,LoadedFont>();
   for(const choice of document.fonts){
     const loaded=await loadFont(choice,fontAssets);fonts.set(choice.id,loaded);
     choice.sources=loaded.parts.map(part=>part.source);
   }
+  connectFallbacks(fonts);
   const digest=publicationDigest(document);
   const layouts=new Map<string,TextLayout>();
+  const fallbackUses=new Map<string,{font:string;graphemes:PublicationFallbackGlyph[]}>();
   let textCount=0;
   for(const page of document.pages){
     const visit=(nodes:PublicationNode[],matrix:Matrix,regions:ClipRegion[])=>{for(const node of nodes){
@@ -385,7 +542,15 @@ export async function renderPublication(raw:PublicationDocument,assets:Publicati
         check(textCount<=120000,"publication_text_limit");
         const layout=layoutText(node,fonts.get(node.font)!);
         layouts.set(page.id+":"+node.id,layout);
-        for(const line of layout.lines)for(const segment of line.segments)segment.part.used=true;
+        for(const line of layout.lines)for(const segment of line.segments){
+          segment.part.used=true;
+          if(segment.fallbackUses.length){
+            const id=fonts.get(node.font)!.choice.fallback!;
+            const use=fallbackUses.get(id)??{font:node.font,graphemes:[]};
+            for(const glyph of segment.fallbackUses)if(!use.graphemes.some(g=>g.text===glyph.text&&g.reason===glyph.reason))use.graphemes.push(glyph);
+            fallbackUses.set(id,use);
+          }
+        }
       }else if(node.type==="image"&&resources.get(node.asset)!.kind==="master"){
         const points=corners(imageBox(node,resources.get(node.asset)!)).map(p=>transform(matrix,p));
         check(regions.every(region=>contained(points,region)),"publication_master_clipped");
@@ -393,7 +558,7 @@ export async function renderPublication(raw:PublicationDocument,assets:Publicati
     }};
     visit(page.nodes,identity,[{matrix:identity,box:{x:0,y:0,width:document.width,height:document.height}}]);
   }
-  checkEvidenceVisibility(document,imageVisibility);
+  await checkEvidenceVisibility(document,imageVisibility,layouts);
 
   const pdf=await PDFDocument.create({updateMetadata:false});
   pdf.registerFontkit(fontkit);
@@ -479,7 +644,8 @@ export async function renderPublication(raw:PublicationDocument,assets:Publicati
   for(const font of fonts.values()){
     const used=font.parts.filter(part=>part.used);
     if(used.length)proofs.push({id:font.choice.id,family:font.choice.family,weight:font.choice.weight,embedded:true,
-      files:used.map(part=>({name:part.name,digest:resourceDigest(part.bytes)}))});
+      files:used.map(part=>({name:part.name,digest:resourceDigest(part.bytes)})),
+      ...(fallbackUses.has(font.choice.id)?{fallbackFor:fallbackUses.get(font.choice.id)!}:{})});
     // Keep every pinned source for replay, including unused character portions.
     for(const part of font.parts)if(!sources.some(file=>file.name===part.name))sources.push({name:part.name,data:part.bytes});
     licences.add(font.slug);
@@ -493,10 +659,10 @@ export async function renderPublication(raw:PublicationDocument,assets:Publicati
 
 // A deliberately small parser for the contract's existing M/L/C/Z vector art.
 // It validates command arity instead of handing malformed input to a drawing API.
-function pathOperators(d:string):PDFOperator[]{
+function pathData(d:string):{operators:PDFOperator[];points:Point[]}{
   const tokens=d.match(/[MLCZmlcz]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?/g)??[];
   check(tokens.join("")===d.replace(/[\s,]+/g,"")&&/^[Mm]$/.test(tokens[0]??""),"publication_invalid_path");
-  const ops:PDFOperator[]=[];
+  const ops:PDFOperator[]=[],points:Point[]=[];
   let i=0,cmd="",x=0,y=0,sx=0,sy=0;
   while(i<tokens.length){
     if(/^[MLCZmlcz]$/.test(tokens[i]))cmd=tokens[i++];
@@ -507,14 +673,16 @@ function pathOperators(d:string):PDFOperator[]{
     const values=tokens.slice(i,i+count).map(Number);
     check(values.length===count&&values.every(Number.isFinite),"publication_invalid_path");i+=count;
     for(let n=0;n<count;n+=2)if(relative){values[n]+=x;values[n+1]+=y;}
+    for(let n=0;n<count;n+=2)points.push({x:values[n],y:values[n+1]});
     if(upper==="M"){
       ops.push(moveTo(values[0],values[1]));sx=values[0];sy=values[1];cmd=relative?"l":"L";
     }else if(upper==="L")ops.push(lineTo(values[0],values[1]));
     else ops.push(appendBezierCurve(...values as [number,number,number,number,number,number]));
     x=values[count-2];y=values[count-1];
   }
-  return ops;
+  return {operators:ops,points};
 }
+const pathOperators=(d:string)=>pathData(d).operators;
 
 function paintText(page:PDFPage,node:PublicationText,layout:TextLayout,native:string[],outline:string[],parts:Set<FontPart>){
   page.pushOperators(setFillingRgbColor(...colour(node.fill)),beginText());
@@ -526,7 +694,7 @@ function paintText(page:PDFPage,node:PublicationText,layout:TextLayout,native:st
     page.pushOperators(PDFOperator.of(PDFOperatorNames.BeginMarkedContentSequence,
       [PDFName.of("Span"),`<< /ActualText ${PDFHexString.fromText(line.text)} >>`]));
     for(const segment of line.segments){
-      const {part,run}=segment;parts.add(part);
+      const {part,run,unitScale}=segment;parts.add(part);
       const encoded=part.pdf!.encodeText(segment.text).asString();
       check(encoded.length===run.glyphs.length*4,"publication_font_shaping_mismatch");
       page.pushOperators(setFontAndSize(part.pdfKey!,node.size));
@@ -535,11 +703,11 @@ function paintText(page:PDFPage,node:PublicationText,layout:TextLayout,native:st
       let x=segment.x,y=0;
       for(const [i,glyph] of run.glyphs.entries()){
         const pos=run.positions[i];
-        const gx=line.x+(x+pos.xOffset)*layout.scale,gy=line.baseline-(y+pos.yOffset)*layout.scale;
+        const gx=line.x+(x+pos.xOffset*unitScale)*layout.scale,gy=line.baseline-(y+pos.yOffset*unitScale)*layout.scale;
         page.pushOperators(setTextMatrix(1,0,0,-1,gx,gy),showText(PDFHexString.of(encoded.slice(i*4,i*4+4))));
         const path=glyph.path.toSVG();
-        if(path)outline.push(`<path transform="translate(${number(gx)} ${number(gy)}) scale(${number(layout.scale)} ${number(-layout.scale)})" d="${path}"/>`);
-        x+=pos.xAdvance;y+=pos.yAdvance;
+        if(path)outline.push(`<path transform="translate(${number(gx)} ${number(gy)}) scale(${number(layout.scale*unitScale)} ${number(-layout.scale*unitScale)})" d="${path}"/>`);
+        x+=pos.xAdvance*unitScale;y+=pos.yAdvance*unitScale;
       }
     }
     page.pushOperators(endMarkedContent());

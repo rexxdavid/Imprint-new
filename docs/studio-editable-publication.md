@@ -24,7 +24,10 @@ photography.
 2. **Preflight.** `studio-director.ts` checks reference inventories, master
    placement, required essay coverage and complete application/photo views
    before an optional photographic commission. The layout still determines
-   hierarchy, pacing and whether technical labels earn space.
+   hierarchy, pacing and whether technical labels earn space. Every public
+   manuscript field and native text layer also passes the local copy gate;
+   rejected directions return `publication_copy_rejected` with structural
+   page/layer/source references instead of entering a PDF.
 3. **Compile.** `case-publication.ts` resolves tokens into one canonical
    `PublicationDocument` for publication version three, binding approved inputs
    and image bytes. The
@@ -46,17 +49,58 @@ photography.
 
 Fonts require the approved family and numeric weight. Used font bytes and
 licences are pinned in the archive; replay does not replace them with an
-installed namesake. Missing cuts, unsupported glyphs and text overflow fail
-instead of shrinking or falling back. WOFF2 decompression supplies TrueType bytes
+installed namesake. Font selection, registration and approval check exact cuts
+against available real brand, founder, currency and location/launch copy; an
+unsupported new choice returns `font_copy_unsupported` before it is queued.
+Missing cuts and text overflow fail instead of substituting or shrinking.
+
+New native editions and local corrections may explicitly provision one approved
+Noto Sans fallback per role at the same numeric weight. Only missing Latin/
+Yorùbá/currency graphemes or detached combining-mark clusters use it; supported
+text stays in the primary face. A scalar reference points to its pinned font
+entry. The archive retains exact bytes/licences, while `fallbackFor` records
+the actual graphemes and reason (`missing-glyph` or `unsupported-shaping`).
+Merely approved, unused fallbacks do not claim painted text in the manifest.
+Replay never provisions new metadata, uses OS fonts or silently repairs missing
+font files. A correction may add only a newly needed controlled fallback while
+preserving every existing font pin and byte.
+
+WOFF2 decompression supplies TrueType bytes
 for PDF embedding while retaining the original WOFF2 bytes and digest. PDF text
 is selectable, embedded and Unicode-mapped, including accents.
 
 Master placements use the original approved raster bytes with `contain`.
-Nonuniform distortion, page/ancestor clipping and complete occlusion by later
-opaque layers are rejected. Full application evidence must remain complete;
+Nonuniform distortion and page/ancestor clipping are rejected. At least 95% of
+the master's painted area must remain visible. Later rectangles, paths, text
+and image alpha contribute to coverage; the 0.9 blocking threshold applies
+after compositing, so stacked translucent images cannot evade it. More than
+256 visibility fragments is a hard failure, never a visibility reset.
+Full application evidence must remain complete;
 an incidental crop does not satisfy coverage. These structural checks do not
 certify visual prominence or the correctness of marks already painted inside
 a photographic asset. The original SVG remains part of the identity archive.
+
+## Copy rejection and planner repair
+
+The strict gate rejects camera/lens/lighting directions, model imperatives,
+schema/field names, JSON/braces, generation length instructions and internal
+words such as prompt, brief and placeholder. It checks nested native text,
+titles and manuscript fields before rendering. Ordinary brand communication,
+including “Drop. Dab. Done.”, “A promise, kept daily.” and the approved reference's
+observations about its three words, passes unchanged. Private shot/revision
+instructions retain their own privacy and evidence checks; they are not printed
+copy and do not receive the strict display-text vocabulary filter.
+
+The worker records a private `plannerRepair` hold with the named error, a static
+reason and validated structural coordinates. It preserves the edition, master,
+images and existing receipts, including a photograph-repair hold. Rejected text
+is not echoed into that request or the founder screen. Ordinary retry/local
+assembly is blocked while the request is unresolved. This is an explicit repair
+hold for the planner; it is not an automatic rewrite, paid retry or newly added
+repair API. A corrected manuscript must be validated through the private
+planning workflow before publishing can resume. No files are released by the
+hold. Exact archive names remain independently allowlisted; filenames such as
+`Identity/Identity.json` are structural metadata, not display copy.
 
 ## Social and corrections
 
@@ -89,6 +133,8 @@ node --import tsx scripts/studio-publication/replay-reference.ts \
   --outdir /absolute/path/new-proof-directory --contact-sheet
 
 node --import tsx --test \
+  tests/studio-publication-copy-gate.test.ts \
+  tests/studio-planner-repair.test.ts \
   tests/studio-publication-native-render.test.ts \
   tests/studio-publication-reference.test.ts \
   tests/studio-native-publication.test.ts
@@ -98,7 +144,8 @@ node --import tsx --test \
   tests/studio-director.test.ts
 ```
 
-These checks cover pinned fonts, accents, overflow, master clipping/occlusion,
+These checks cover named copy rejection, planner holds, pinned fallback fonts,
+actual combining-mark attachment, overflow, master clipping/occlusion,
 archive tampering, copy corrections and rejection before photo dispatch. See
 [the harness README](../scripts/studio-publication/README.md) for configuration.
 Compare extracted text and independently render the actual PDF; renderer previews

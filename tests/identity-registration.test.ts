@@ -5,6 +5,7 @@ import {emptyApprovalLedger,recordCustomerApproval,recordAdminException} from ".
 import {buildCustomerWorkspaceView} from "../src/lib/identity-engine/identity-view";
 import {applyCustomerDecision} from "../src/lib/identity-engine/customer-decision";
 import {prepareRegistration,previewRegistration,registerSubmission} from "../src/lib/identity-engine/register-submission";
+import {requireReviewFontCoverage,requireIdentityFontCoverage} from "../src/lib/identity-engine/font-coverage";
 import {buildStudioHandoffV1,evaluateStudioHandoffReadiness,validateStudioHandoffV1} from "../src/lib/identity-engine/studio-handoff";
 import {proofSvg} from "../src/lib/identity-engine/production-formats";
 import {deriveMonochromeVariant,validateProductionSvg} from "../src/lib/identity-engine/production-validator";
@@ -57,6 +58,67 @@ function memoryStore():IdentityDb{
     }
   };
 }
+
+test("Font coverage checks the actual name, founder, city and currency with exact selected cuts",async()=>{
+  const selection={display:"Lora",weight:700,body:"Atkinson Hyperlegible",bodyWeight:400};
+  const original=structuredClone(selection);
+  await requireReviewFontCoverage(project,selection);
+  const examples:LogoProject[]=[
+    {...project,brief:{...project.brief,name:"Ṣọlá"}},
+    {...project,brief:{...project.brief,meaning:"Founded by Ṣadé"}},
+    {...project,brief:{...project.brief,business:"Daily care in Ọ̀yọ́"}},
+    {...project,launch:{value:"Ọ̀yọ́",provenance:"supplied"}},
+    {...project,buying:{price:{value:"₦4,500 per bottle",provenance:"supplied"}}},
+  ];
+  for(const source of examples){
+    await assert.rejects(requireReviewFontCoverage(source,selection),error=>{
+      assert.equal((error as Error).message,"font_copy_unsupported");
+      assert.doesNotMatch(String(error),/Ṣọlá|Ṣadé|Ọ̀yọ́|₦4,500/);
+      return true;
+    });
+    await requireReviewFontCoverage(source,{display:"Noto Sans",weight:700,body:"Noto Sans",bodyWeight:400});
+  }
+  assert.deepEqual(selection,original,"Coverage must not replace the selected primary faces");
+  const serif={display:"Fraunces",weight:700,body:"Noto Sans",bodyWeight:400};
+  await requireReviewFontCoverage({...project,brief:{...project.brief,name:"Ìlérí"}},serif);
+  await assert.rejects(requireReviewFontCoverage({...project,brief:{...project.brief,name:"Ọ́lá"}},serif),
+    /font_copy_unsupported/,"A present glyph with a detached accent is not a supported cluster");
+});
+
+test("Font coverage rejects an unsupported submission before it is queued or spends anything",async t=>{
+  const db=memoryStore();
+  let requests=0;
+  t.mock.method(globalThis,"fetch",async()=>{requests++;throw Error("unexpected network request");});
+  const priced:LogoProject={...project,buying:{price:{value:"₦4,500",provenance:"supplied"}}};
+  await assert.rejects(writeReview(db,priced,{...body,body:"Atkinson Hyperlegible"}),/font_copy_unsupported/);
+  const queued=await reviewStatus(db,project.sessionId);
+  assert.equal(queued.revision,0);
+  assert.equal(queued.status,undefined);
+  assert.equal((await createIdentityStore(project.sessionId,db).readState()).revision,0);
+  assert.equal(requests,0);
+});
+
+test("Font coverage rechecks legacy queued type and current founder copy before approval",async()=>{
+  const db=memoryStore(),store=createIdentityStore(project.sessionId,db);
+  const typed={...body,body:"Atkinson Hyperlegible"};
+  // The old queue did not carry private buying copy through font preflight.
+  // Reproduce that persisted selection, then use the complete current source
+  // at the registration boundary, which owns that local review evidence.
+  await writeReview(db,project,typed);
+  const priced:LogoProject={...project,buying:{price:{value:"₦4,500",provenance:"supplied"}}};
+  await assert.rejects(registerSubmission(db,priced,decision,env),/font_copy_unsupported/);
+  assert.equal((await reviewStatus(db,project.sessionId)).status,"queued");
+  assert.equal((await store.readState()).revision,0);
+  const draft=reviewSelection(project,typed);
+  const registered=prepareRegistration(project,freshIdentityState(),{revision:1,draft},decision,env).next;
+  await requireIdentityFontCoverage(registered);
+  const founder={...registered,context:{...registered.context!,founder_story:{value:"Ṣadé started in Ọ̀yọ́.",provenance:"supplied" as const}}};
+  await assert.rejects(requireIdentityFontCoverage(founder),/font_copy_unsupported/);
+  const launch={...registered,context:{...registered.context!,launch:{value:"Ọ̀yọ́",provenance:"supplied" as const}}};
+  await assert.rejects(requireIdentityFontCoverage(launch),/font_copy_unsupported/);
+  assert.equal(founder.approvals?.customer.length??0,0);
+  assert.equal(founder.typography?.roles.find(role=>role.role==="body")?.face.family,"Atkinson Hyperlegible");
+});
 
 test("LG06 exact case keeps internal capitals and canonically equivalent accents",()=>{
   assert.ok(checkOcrSpelling({approved_name:"iVe",detected_text:"IVE"}).blocked);

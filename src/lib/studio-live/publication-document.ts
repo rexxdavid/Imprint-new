@@ -2,11 +2,12 @@
 // URLs or filesystem paths belong in this document. Bytes are supplied by the
 // worker from its existing immutable assets, never fetched by the renderer.
 import {createHash} from "node:crypto";
-import {deliveryCopyIssue,privateStudioText} from "./publication";
+import {assertPublicCopy,deliveryCopyIssue,privateStudioText} from "./publication";
 
 export type PublicationBox={x:number;y:number;width:number;height:number};
 export type PublicationFontSource={digest:string;format:"truetype"|"opentype"|"woff2";licence:"OFL-1.1"|"Apache-2.0"};
-export type PublicationFont={id:string;family:string;weight:number;role:string;sources?:PublicationFontSource[]};
+export type PublicationFont={id:string;family:string;weight:number;role:string;sources?:PublicationFontSource[];fallback?:string};
+export type PublicationFallbackGlyph={text:string;reason:"missing-glyph"|"unsupported-shaping"};
 export type PublicationResource={
   id:string;kind:"master"|"application"|"visual"|"board"|"graphic";
   digest:string;mime:"image/png"|"image/jpeg";width:number;height:number;
@@ -46,6 +47,8 @@ export type PublicationFile={name:string;data:Uint8Array|string};
 export type PublicationFontProof={
   id:string;family:string;weight:number;embedded:true;
   files:{name:string;digest:string}[];
+  /** Present only when this explicitly approved fallback actually paints text. */
+  fallbackFor?:{font:string;graphemes:PublicationFallbackGlyph[]};
 };
 export type RenderedPublication={
   document:PublicationDocument;digest:string;pdf:Uint8Array;pages:Uint8Array[];
@@ -82,6 +85,29 @@ export const publicationBytes=(document:PublicationDocument)=>Buffer.from(JSON.s
 export const publicationDigest=(document:PublicationDocument)=>createHash("sha256").update(publicationBytes(document)).digest("hex");
 export const resourceDigest=(bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex");
 
+/** One explicit, matching-weight fallback per primary; never an OS font stack. */
+export function controlledPublicationFallback(primary:PublicationFont):PublicationFont{
+  return {id:primary.id+"-fallback",family:"Noto Sans",weight:primary.weight,role:primary.role+" fallback"};
+}
+export function publicationFallbackLinks(fonts:PublicationFont[]){
+  const byId=new Map(fonts.map(font=>[font.id,font])),links=new Map<string,string>();
+  check(byId.size===fonts.length,"publication_fallback_invalid");
+  for(const primary of fonts){
+    if(primary.fallback===undefined)continue;
+    const fallback=byId.get(primary.fallback),expected=controlledPublicationFallback(primary);
+    check(fallback&&fallback.id===expected.id&&fallback.family===expected.family&&fallback.weight===expected.weight&&
+      fallback.role===expected.role&&fallback.sources?.length&&!fallback.fallback&&!links.has(fallback.id),"publication_fallback_invalid");
+    links.set(fallback.id,primary.id);
+  }
+  check(fonts.length-links.size<=8,"publication_fallback_invalid");
+  return links;
+}
+/** Compiler equivalence may remove only this controlled metadata and exact pins. */
+export function stripControlledPublicationFallbacks(fonts:PublicationFont[]):PublicationFont[]{
+  const links=publicationFallbackLinks(fonts);
+  return fonts.filter(font=>!links.has(font.id)).map(({sources:_,fallback:__,...primary})=>primary);
+}
+
 export function publicationText(page:PublicationPage){
   const values:string[]=[];
   const visit=(nodes:PublicationNode[])=>{for(const node of nodes){
@@ -93,6 +119,7 @@ export function publicationText(page:PublicationPage){
 }
 
 export function validatePublication(raw:unknown,assets?:PublicationAssets):PublicationDocument{
+  if(raw&&typeof raw==="object"&&"title" in raw&&typeof raw.title==="string")assertPublicCopy(raw.title);
   check(exact(raw,["version","publication","title","width","height","sourceDigest","colours","fonts","resources","pages"])&&
     raw.version===1&&raw.publication===3&&words(raw.title,200)&&integer(raw.width,300,4000)&&integer(raw.height,300,4000)&&
     typeof raw.sourceDigest==="string"&&digest.test(raw.sourceDigest));
@@ -101,17 +128,19 @@ export function validatePublication(raw:unknown,assets?:PublicationAssets):Publi
     raw.colours.every(c=>typeof c==="string"&&hex.test(c))&&new Set(raw.colours.map(c=>c.toLowerCase())).size===raw.colours.length);
   const colours=new Set(raw.colours.map(c=>c.toLowerCase()));
   const colour=(s:unknown)=>typeof s==="string"&&colours.has(s.toLowerCase());
-  check(Array.isArray(raw.fonts)&&raw.fonts.length>0&&raw.fonts.length<=8);
+  check(Array.isArray(raw.fonts)&&raw.fonts.length>0&&raw.fonts.length<=16);
   const fontIds=new Set<string>();
   for(const f of raw.fonts){
-    check(exact(f,["id","family","weight","role",...(f&&typeof f==="object"&&"sources" in f?["sources"]:[])])&&typeof f.id==="string"&&identifier.test(f.id)&&!fontIds.has(f.id)&&
+    check(exact(f,["id","family","weight","role",...(f&&typeof f==="object"&&"sources" in f?["sources"]:[]),...(f&&typeof f==="object"&&"fallback" in f?["fallback"]:[])])&&typeof f.id==="string"&&identifier.test(f.id)&&!fontIds.has(f.id)&&
       words(f.family,150)&&words(f.role,80)&&integer(f.weight,100,1000));
+    if(f.fallback!==undefined)check(typeof f.fallback==="string"&&identifier.test(f.fallback),"publication_fallback_invalid");
     if(f.sources!==undefined)check(Array.isArray(f.sources)&&f.sources.length>0&&f.sources.length<=8&&f.sources.every(s=>
       exact(s,["digest","format","licence"])&&typeof s.digest==="string"&&digest.test(s.digest)&&
       ["truetype","opentype","woff2"].includes(s.format as string)&&["OFL-1.1","Apache-2.0"].includes(s.licence as string))&&
       new Set(f.sources.map(s=>(s as PublicationFontSource).digest)).size===f.sources.length);
     fontIds.add(f.id);
   }
+  const fallbackLinks=publicationFallbackLinks(raw.fonts as PublicationFont[]);
   check(Array.isArray(raw.resources)&&raw.resources.length>0&&raw.resources.length<=64);
   const resources=new Map<string,PublicationResource>();
   for(const r of raw.resources){
@@ -127,6 +156,8 @@ export function validatePublication(raw:unknown,assets?:PublicationAssets):Publi
   check(Array.isArray(raw.pages)&&raw.pages.length>0&&raw.pages.length<=32);
   const pageIds=new Set<string>();let count=0;
   for(const p of raw.pages){
+    if(p&&typeof p==="object"&&typeof p.title==="string")
+      assertPublicCopy(p.title,{...(typeof p.id==="string"&&identifier.test(p.id)?{pageId:p.id}:{})});
     check(exact(p,["id","kind","title","background","nodes",...("subject" in p?["subject"]:[]),...("full" in p?["full"]:[])])&&
       typeof p.id==="string"&&identifier.test(p.id)&&!pageIds.has(p.id)&&kinds.includes(p.kind as string)&&
       words(p.title,150,true)&&colour(p.background)&&Array.isArray(p.nodes)&&p.nodes.length>0);
@@ -168,8 +199,9 @@ export function validatePublication(raw:unknown,assets?:PublicationAssets):Publi
           if(v.fit==="contain"&&depth===0&&(v.x as number)>=0&&(v.y as number)>=0&&
             (v.x as number)+(v.width as number)<=width&&(v.y as number)+(v.height as number)<=height)complete.add(v.asset);
         }else if(v.type==="text"){
+          if(typeof v.text==="string")assertPublicCopy(v.text,{pageId:p.id as string,layerId:v.id as string});
           check(exact(v,["id","type","x","y","width","height","text","font","size","lineHeight","fill","align"])&&
-            words(v.text,6000)&&typeof v.font==="string"&&fontIds.has(v.font)&&colour(v.fill)&&
+            words(v.text,6000)&&typeof v.font==="string"&&fontIds.has(v.font)&&!fallbackLinks.has(v.font)&&colour(v.fill)&&
             finite(v.size)&&v.size>=8&&v.size<=600&&finite(v.lineHeight)&&v.lineHeight>=v.size*.75&&v.lineHeight<=v.size*4&&
             ["left","center","right"].includes(v.align as string));
         }else check(false);

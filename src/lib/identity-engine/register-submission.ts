@@ -9,6 +9,7 @@ import {digestOf,versionRef} from "./digest";
 import {buildSharedIdentityContext} from "./context";
 import {logoColourOptions} from "./logo-colour";
 import {lookupCatalogueFont} from "./font-catalogue";
+import {requireReviewFontCoverage} from "./font-coverage";
 import {validateSvg} from "./validators";
 import {validateProductionSvg} from "./production-validator";
 import {compactProofSummary,evaluateRenderProofs,renderProofsPass,smallSizeGuidance} from "./render-proofs";
@@ -188,6 +189,9 @@ export async function registerSubmission(db:IdentityDb,project:LogoProject,decis
   if((await reviewStatus(db,project.sessionId)).status==="changes_requested")
     throw new IdentityStoreError("new_proof_required");
   const {next,receipt}=prepareRegistration(project,state,selection,decision,env);
+  // Recheck legacy queued submissions too; a human specimen attestation is
+  // not proof that the exact files cover all reviewed copy.
+  await requireReviewFontCoverage(project,selection.draft!,next.context);
   requireReview((await store.putSnapshot("registration",selection.revision,receipt)).inserted,"already_registered");
   const stored=await store.writeState(state.revision,next);
   await reviewDecision(db,project,decision,true);

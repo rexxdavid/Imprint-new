@@ -1,5 +1,7 @@
 import {privateAvaText} from "../ava-privacy";
 import {restrictedUse} from "../ava-publication";
+import {productionCopyIssue,PublicationCopyRejected,type PublicationCopyLocation} from "./publication-copy";
+export {PublicationCopyRejected} from "./publication-copy";
 import type {Project,RunData} from "./project";
 
 // One publication policy for the editor, worker, archive and saved editions.
@@ -24,11 +26,14 @@ export function privateStudioBrief(value:string) {
   return privateStudioCopy(fields);
 }
 
-// Generated captions and OCR results are customer copy. Never run this
-// classifier on creative instructions, internal notes or research queries.
-export function deliveryCopyIssue(value:unknown):string|undefined {
+// Legacy callers also inspect mixed review metadata, including private camera
+// notes. Strict instruction vocabulary is opt-in for actual publication text;
+// assertPublicCopy is mandatory at every manuscript/native text boundary.
+export function deliveryCopyIssue(value:unknown,publicationText=false):string|undefined {
   if(typeof value==="string"){
     if(privateStudioText(value))return "private copy";
+    const production=publicationText?productionCopyIssue(value):undefined;
+    if(production)return production;
     const source=value.normalize("NFKC").replace(/\p{Cf}/gu,"");
     // Check imperatives at a caption or sentence boundary. A founder can
     // still describe what the pictures show, or tell buyers to show a receipt.
@@ -41,10 +46,18 @@ export function deliveryCopyIssue(value:unknown):string|undefined {
   }
   if(value&&typeof value==="object"&&!ArrayBuffer.isView(value)){
     for(const child of Object.values(value)){
-      const issue=deliveryCopyIssue(child);
+      const issue=deliveryCopyIssue(child,publicationText);
       if(issue)return issue;
     }
   }
+}
+
+// Every displayed text layer passes here, including imported native documents
+// and text introduced by a correction. Location is structural metadata only;
+// never echo rejected wording into a founder-facing error or repair receipt.
+export function assertPublicCopy(value:string,location:PublicationCopyLocation={}){
+  const issue=deliveryCopyIssue(value,true);
+  if(issue)throw new PublicationCopyRejected(issue,location);
 }
 
 // An approved icon can carry a short placement rule into the public guide.
