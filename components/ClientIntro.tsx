@@ -4,17 +4,16 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { INTRO_RIDGES, INTRO_SEEN_KEY, nextIntroPhase, type IntroPhase } from "../src/lib/client-intro";
 import { playOpening } from "./client-opening";
 
-type IntroProps = { invitation?: boolean } & (
+type IntroProps = { invitation?: boolean; restoring?: boolean; publicEntry?: boolean } & (
   | { onStart: () => void; children?: never }
   | { children: React.ReactElement; onStart?: never }
 );
 
 /** The landing button only reveals the existing intake. Session creation remains in Interview. */
-export function ClientIntro({ onStart, invitation = false, children }: IntroProps) {
+export function ClientIntro({ onStart, invitation = false, children, restoring = false, publicEntry = false }: IntroProps) {
   const root = useRef<HTMLElement>(null);
   const landing = useRef<HTMLDivElement>(null);
   const start = useRef<HTMLButtonElement>(null);
-  const replay = useRef(false);
   const [entered, setEntered] = useState(false);
   const [phase, setPhase] = useState<IntroPhase>("intro");
   const playing = phase !== "ready";
@@ -25,19 +24,19 @@ export function ClientIntro({ onStart, invitation = false, children }: IntroProp
   }, []);
 
   useEffect(() => {
-    if (entered) {
-      landing.current?.querySelector<HTMLElement>("input:enabled, button:enabled")?.focus({ preventScroll: true });
-      return;
-    }
-    if (!playing) {
-      start.current?.focus({ preventScroll: true });
-      return;
-    }
-    if (!root.current) return;
+    if (playing || restoring) return;
+    if (entered) landing.current?.querySelector<HTMLElement>("input:enabled, button:enabled")?.focus({ preventScroll: true });
+    else start.current?.focus({ preventScroll: true });
+  }, [entered, playing, restoring]);
+
+  // A resume lookup can settle mid-animation. Keep this effect independent
+  // of its result so the opening continues from the frame already on screen.
+  useEffect(() => {
+    if (!playing || !root.current) return;
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
     let seen = false;
-    try { seen = sessionStorage.getItem(INTRO_SEEN_KEY) === "1"; } catch { /* Continue without storage. */ }
-    if (!replay.current && (preference.matches || seen)) {
+    try { seen = !publicEntry && sessionStorage.getItem(INTRO_SEEN_KEY) === "1"; } catch { /* Continue without storage. */ }
+    if (preference.matches || seen) {
       if (seen && embedded) setEntered(true);
       finish();
       return;
@@ -50,24 +49,19 @@ export function ClientIntro({ onStart, invitation = false, children }: IntroProp
     window.addEventListener("keydown", key);
     const stop = playOpening(root.current, preference.matches,
       () => setPhase(current => nextIntroPhase(current, "hold-finished")), finish);
-    if (replay.current) root.current.querySelector<HTMLButtonElement>(".imSkip")?.focus({ preventScroll: true });
     return () => {
       stop();
       preference.removeEventListener("change", changed);
       window.removeEventListener("keydown", key);
     };
-  }, [playing, entered, embedded, finish]);
+  }, [playing, embedded, finish, publicEntry]);
 
-  if (entered && children) return <div ref={landing}>{children}</div>;
+  if (entered && children && !restoring) return <div ref={landing}>{children}</div>;
   return (
     <main ref={root} id="introRoot" className="imprint-entry" data-intro-phase={phase}
       aria-label={invitation ? "Your invitation to IMPRINT" : "Welcome to IMPRINT"}>
       <div className="introHead" inert={phase !== "ready"}>
         <div className="brand"><b aria-hidden="true">i.</b>imprint.</div>
-        <button type="button" onClick={() => { replay.current = true; root.current?.scrollTo(0, 0); setPhase("intro"); }}>
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M4 10a8.3 8.3 0 1 1 1 7M4 4v6h6"/></svg>
-          Replay intro
-        </button>
       </div>
       <div className="introMain" inert={phase !== "ready"}>
         <div className="introFolio" aria-hidden="true">
@@ -77,7 +71,7 @@ export function ClientIntro({ onStart, invitation = false, children }: IntroProp
         </div>
         <h1>Let’s talk about<br/>your brand.</h1>
         <p>Bring what you have, even if it’s just an idea. Ava will help you build from there.</p>
-        <button ref={start} type="button" data-testid="intro-start" className="primary"
+        <button ref={start} type="button" disabled={restoring} data-testid="intro-start" className="primary"
           onClick={children ? () => setEntered(true) : onStart}>
           Start using IMPRINT
           <svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7"><path d="M4 12h16M13 5l7 7-7 7"/></svg>
@@ -95,10 +89,6 @@ export function ClientIntro({ onStart, invitation = false, children }: IntroProp
           </div>
         </div>
         <div className="brand imLock" aria-hidden="true"><b>i.</b><span className="imType"><span>imprint.</span></span></div>
-        <button className="imSkip" type="button" aria-label="Skip introduction" onClick={finish}>
-          Skip intro
-          <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12.8" opacity=".16"/><circle cx="14" cy="14" r="12.8" pathLength="100" strokeLinecap="round"/><path d="M9 14H19M15 10L19 14L15 18" strokeLinecap="round" strokeLinejoin="round"/></svg>
-        </button>
       </section>}
     </main>
   );

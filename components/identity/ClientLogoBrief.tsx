@@ -4,7 +4,6 @@ import {logoKinds,logoFeelings,selectableKinds,type LogoIntent,type ClientBrief}
 import {useEffect,useRef,useState,type FormEvent,type ReactNode} from "react";
 import {logoInitials,type LogoBrief,type LogoProject} from "../../src/lib/identity-engine/logo-contract";
 import {NextArrow} from "./LogoIntroduction";
-import SectionTransition from "./SectionTransition";
 import {BriefArtwork} from "./IdentityApplication";
 import {IdentitySpread,Preference} from "./IdentitySpread";
 import ui from "./identity-spread.module.css";
@@ -176,7 +175,6 @@ function BriefSheet({brief,notes,save,close}:{brief:ClientBrief;notes:boolean;sa
 
 export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,confirm,canStart,busy,start,progress,
   saved,restore,warning,reload,page,onPage}:Props){
-  const [replaying,setReplaying]=useState(false);
   const [validationError,setValidationError]=useState("");
   const [local,setLocal]=useState<BriefPage>("brief");
   const [sheet,setSheet]=useState<"facts"|"notes"|"feeling">();
@@ -207,15 +205,12 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
       {rows>1?<textarea {...props} rows={rows}/>:<input {...props} pattern={optional?undefined:".*\\S.*"}/>}
     </label>
   };
-  if(replaying)return <SectionTransition to="logo" name={brief.name} onComplete={()=>setReplaying(false)}/>;
   if(step==="brief")return <IdentitySpread testId="logo-brief-start" actions={<>
-    <button type="button" className={s.replay} disabled={busy} onClick={()=>setReplaying(true)}>Replay opening</button>
     <button type="button" data-testid="explore-logo-types" disabled={busy} onClick={()=>show("styles")}>Explore logo types <NextArrow/></button>
   </>}>
     <div className={ui.left}><BriefArtwork brief={brief}/>
       <div className={s.briefCaption}>
         <button type="button" onClick={()=>setSheet("facts")}>✓ {brief.name} <NextArrow/></button>
-        <button type="button" disabled={busy} onClick={()=>setReplaying(true)}>Replay</button>
       </div></div>
     <div className={ui.right}>
       <div className={ui.kicker}>Your name is set</div>

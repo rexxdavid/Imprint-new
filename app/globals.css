@@ -242,7 +242,7 @@ html:has(.interview-shell){scroll-behavior:auto;overflow-anchor:none}
 @media (max-width:740px) {
   :root { --imprint-client-nav-height: calc(64px + env(safe-area-inset-top, 0px)); }
 }
-body:has(> .client-header), .imprint-entry, .client-restoring {
+body:has(> .client-header), .imprint-entry {
   --ink: var(--imprint-ink);
   --paper: var(--imprint-paper);
   --panel: var(--imprint-paper);

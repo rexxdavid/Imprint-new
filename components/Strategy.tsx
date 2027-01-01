@@ -276,7 +276,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
     <div ref={pane} tabIndex={-1} className={s.pane}>
       {work?<div className={s.work}><StudioResearch entrance="foundation" brandName={stage==="research"?"Market research":"Your directions"} title={stage==="research"?"Reviewing your answers":"Finding your direction"}
         status={stage==="research"?"What else can your customers choose today?":"Turning your answers into three ways to present your brand."}/></div>:
-      intro?<div className={s.bridge}>
+      intro?<div className={s.bridge} data-phase="intro">
         <div className={s.fan}>{view.directions.map((_,i)=><div key={i} data-card={i}>{illustration(i)}</div>)}</div>
         <h1>Three ways to tell your story.</h1>
       </div>:
@@ -326,9 +326,8 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
         </div>
       </section>}
     </div>
-    {!work&&<div className={s.actions} data-phase={intro?"intro":stage}>
-      {intro?<button type="button" onClick={()=>setPlayed(true)}>Skip <Arrow/></button>:
-        asking?<><button type="button" disabled={blocked} onClick={()=>step?changeStep(step-1):endQuestions()}><Arrow back/>Back</button>
+    {!work&&!intro&&<div className={s.actions} data-phase={stage}>
+      {asking?<><button type="button" disabled={blocked} onClick={()=>step?changeStep(step-1):endQuestions()}><Arrow back/>Back</button>
           {clarifying&&<button type="button" disabled={blocked||!view.canResearch} onClick={()=>advance(true)}>Leave open</button>}
           <button type="button" className={s.primary} disabled={blocked||!responseNotes[q.field]||invalid||untouched||(last&&!validAnswers)||(clarifying&&!view.canResearch)}
             onClick={()=>advance()}>{last?"See directions":"Next question"} <Arrow/></button></>:

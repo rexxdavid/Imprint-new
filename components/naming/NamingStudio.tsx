@@ -24,7 +24,7 @@ import {savedResearchPlan,isLocalToyTrain} from "./saved-research";
 import type { IllustrationPlan } from "../../src/lib/naming-illustration";
 import IllustrationCanvas from "./IllustrationCanvas";
 import artStyles from "./naming-art.module.css";
-import { ImprintResearchStage, ResearchReplay, ResearchTransfer } from "./ImprintResearchMotion";
+import { ImprintResearchStage, ResearchTransfer } from "./ImprintResearchMotion";
 import { ImprintMark } from "../ImprintMark";
 import IdentityComingSoonGate from "../identity/IdentityComingSoonGate";
 import SectionTransition, {useSectionOpening} from "../identity/SectionTransition";
@@ -128,7 +128,7 @@ function usableDirection(view:NamingView,round:NamingRound){
   return view.direction;
 }
 
-function Round({r,direction,busy,send,locked,readOnly=false,onChoose,onReplay,replaying,otherNames,children}:{children?:ReactNode;otherNames?:ReactNode;replaying:boolean;onReplay?:()=>void;r:NamingRound;direction?:string;busy:boolean;send:Send;locked:boolean;readOnly?:boolean;onChoose:(i:number)=>void}) {
+function Round({r,direction,busy,send,locked,readOnly=false,onChoose,otherNames,children}:{children?:ReactNode;otherNames?:ReactNode;r:NamingRound;direction?:string;busy:boolean;send:Send;locked:boolean;readOnly?:boolean;onChoose:(i:number)=>void}) {
   const [group,setGroup]=useState(0);
   const [onlySaved,setOnlySaved]=useState(false);
   const [expanded,setExpanded]=useState<number[]>([]);
@@ -170,7 +170,7 @@ function Round({r,direction,busy,send,locked,readOnly=false,onChoose,onReplay,re
     </p>)}
     {otherNames}
   </details>;
-  if(!readOnly&&viewing===null)return <><div hidden={replaying} className={s.reading} data-shortlist={onlySaved||undefined} data-testid="naming-review">
+  if(!readOnly&&viewing===null)return <><div className={s.reading} data-shortlist={onlySaved||undefined} data-testid="naming-review">
     {onlySaved?<div className={s.storyHead+" "+s.shortlistHead}>
       <h1 ref={heading} tabIndex={-1}>Your shortlist</h1>
       <p>Which name sounds right when you tell a friend?</p>
@@ -217,8 +217,6 @@ function Round({r,direction,busy,send,locked,readOnly=false,onChoose,onReplay,re
       </div>}
     </div>
     <div className={s.playLine}><small>Check spelling, trademarks and availability before launch.</small>
-      {!onlySaved&&onReplay&&<button type="button" className={s.text} disabled={busy}
-        data-testid="naming-replay-reveal" onClick={onReplay}><Icon d={loop}/>Replay reveal</button>}
     </div>
     {notes}
     {onlySaved&&children}
@@ -405,7 +403,6 @@ const keyword=(s:string)=>safeText(s)&&/^[\p{L}\p{M}\p{N} &’',-]+$/u.test(s)&&
   !/^(?:unknown|tbd|not sure|any|not applicable|unsure|none|any language|no preference)$/i.test(s)&&
   !unsafePublicContact(s) && !/\b(?:sk-or|email|apikey|token|bearer|ignore|instructions?|override|prompt|secret)\b/i.test(s);
 
-const loop="M4 11a8 8 0 1 1 2 7M4 4v7h7";
 const check="M9 5H5v16h14V5h-4M9 3h6v4H9zM8 14l3 3 5-6";
 const tune="M4 7h9m4 0h3M4 17h3m4 0h9M13 4v6h4V4zM7 14v6h4v-6z";
 const pen="M14 5l5 5m-15 10l5-1L21 7l-5-5L5 14z";
@@ -607,7 +604,6 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
     .map(i=>view.evidence[i].split(" · ").slice(2).join(" · ")).join(" · ");
   const hasMoreEvidence=view.evidence.some(text=>!business(text));
   const [sheet,setSheet]=useState<Sheet|null>(null);
-  const [replay,setReplay]=useState(false);
   const panel=useRef<HTMLDialogElement>(null);
   const title=useId();
   useEffect(()=>{
@@ -647,7 +643,6 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
     wordDraft.current=null;setSheet(null);
   };
   const rows:[Sheet,string][]=[["facts",check],["preferences",tune],["words",pen]];
-  if(replay)return <SectionTransition to="naming" onComplete={()=>setReplay(false)}/>;
   return <section className={s.brief+" "+s.namestart} data-testid="naming-brief">
     <div className={s.leftArt}>
       <NamePlate brief={brief} direction={selectedDirection}/>
@@ -655,7 +650,6 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
         <button type="button" className={s.text} onClick={()=>setSheet(selectedDirection?"direction":"facts")}>
           <Icon d={tick}/><span>{directionTitle||"What you told Ava"}</span><Icon d={right}/>
         </button>
-        <button type="button" className={s.mobileReplay} onClick={()=>setReplay(true)}><Icon d={loop}/>Replay</button>
       </div>
     </div>
     <div className={s.briefcopy}>
@@ -673,7 +667,6 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
       </div>
     </div>
     <div className={s.nbar}>
-      <button type="button" className={s.replay} onClick={()=>setReplay(true)}><Icon d={loop}/>Replay opening</button>
       <button type="button" className={s.primary+" "+s.pill} disabled={busy} onClick={()=>openSheet(issue??"review")}
         data-testid="naming-review-brief">{issue?"Complete brief":"Review naming brief"} <Icon d={right}/></button>
     </div>
@@ -940,8 +933,6 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   const [historyIndex,setHistoryIndex]=useState(-1);
   const [records,setRecords]=useState(false);
   const [pending,setPending]=useState<{run:string;index:number;name:string}|null>(null);
-  const [paused,setPaused]=useState(false);
-  const [replayRun,setReplayRun]=useState<string|null>(null);
 
   const top=()=>requestAnimationFrame(()=>{
     studio.current?.scrollIntoView({block:"start"});
@@ -958,7 +949,6 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
     if(current.current || (action&&readOnly)) return;
     if(initial) {
       if(action?.action==="start"&&previewResult&&view){
-        setPaused(false);
         setView({...view,progress:{mode:action.mode,step:0,total:6,busy:true,evidence:view.evidence,language:action.language}});
         top();
         return;
@@ -972,7 +962,6 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
     }
     // Leave the editable brief mounted until the server accepts a new run.
     // A refused start must never discard the founder’s unsaved choices.
-    if(action?.action==="start")setPaused(false);
     const controller=new AbortController();
     current.current=controller;
     const signal=controller.signal;
@@ -1017,14 +1006,14 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   // The isolated fixture route can replay one continuous job. No live view
   // supplies these props. Production advancement comes only from the server.
   useEffect(()=>{
-    if(!initial||!previewResult||!view?.progress||paused||readOnly)return;
+    if(!initial||!previewResult||!view?.progress||readOnly)return;
     const progress=view.progress;
     const timer=window.setTimeout(()=>{
       if(progress.step+1>=progress.total){setMode(previewResult.rounds.open?"open":"cultural");setView(previewResult);top()}
       else setView({...view,progress:{...progress,step:progress.step+1}});
     },1500);
     return ()=>window.clearTimeout(timer);
-  },[initial,previewResult,view,paused,readOnly]);
+  },[initial,previewResult,view,readOnly]);
   useEffect(()=>{
     if(suspended||!view?.progress||busy||readOnly||initial||error)return;
     const timer=window.setTimeout(()=>void load(undefined,true),2000);
@@ -1060,15 +1049,6 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   const transferRun=researching&&view?.progress?view.rounds[view.progress.mode]?.run:
     !error&&!view?.issue&&!view?.progress&&!browse&&!old&&!complete?active?.run:undefined;
   const locked=readOnly||!!pick||!!view?.progress;
-  // Replay only the saved round in memory. Keep its focused name, collection
-  // and shortlist mounted, with no new research or generation request.
-  const replaying=!!replayRun&&replayRun===transferRun&&!researching&&!locked&&!busy;
-  useEffect(()=>{
-    if(!replayRun)return;
-    if(!replaying){setReplayRun(null);return}
-    const timer=window.setTimeout(()=>{setReplayRun(null);top()},1750);
-    return ()=>window.clearTimeout(timer);
-  },[replayRun,replaying]);
   const generation=!!view&&!locked&&!view.conflicts.length&&(initial?!Object.keys(view.rounds).length:view.canGenerate);
   const briefing=generation&&!active&&!researching&&!complete;
   const firstBrief=briefing&&!!view&&!Object.keys(view.rounds).length&&!view.history?.length;
@@ -1109,7 +1089,7 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
   </button>;
   return <section ref={studio} hidden={suspended} style={{"--art":art} as CSSProperties} aria-label="IMPRINT naming"
     data-testid="naming-studio" data-client={!readOnly||undefined} data-standalone={ownHeader||undefined} className={s.studio}>
-    <ResearchTransfer research={researching||replaying} run={replaying?undefined:transferRun} paused={paused} step={view?.progress?.step}/>
+    <ResearchTransfer research={researching} run={transferRun} step={view?.progress?.step}/>
     {!suspended&&<nav className={s.nav} data-session={sessionActions?true:undefined} data-testid="naming-nav" aria-label="Naming">
       {ownHeader&&<div className="imprint-brand-lockup"><ImprintMark decorative/><span className="wordmark">imprint.</span></div>}
       {ownHeader&&!readOnly&&<div className={s.trail}>
@@ -1187,9 +1167,8 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
           </div>}
           <p className={s.beforeLaunch}>Check spelling, trademarks and availability before launch.</p>
         </section>:researching?
-          <ImprintResearchStage shared step={view.progress?.step??0} paused={paused}>
+          <ImprintResearchStage shared step={view.progress?.step??0}>
             <div className={s.cluster} style={{justifyContent:"center"}}>
-              <button className={s.plain} data-testid="naming-pause-motion" onClick={()=>setPaused(v=>!v)}>{paused?"Resume motion":"Pause motion"}</button>
               <button className={s.link} disabled={busy&&!view.progress} data-testid="naming-cancel" onClick={()=>previewResult?onClose():void load({action:"cancel"})}>Stop this research</button>
             </div>
             {!busy&&Object.keys(view.rounds).length>0&&<button className={s.link} onClick={()=>{setBrowse(true);setMode(view.rounds.open?"open":"cultural")}}>View completed names</button>}
@@ -1203,14 +1182,13 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
                 onClick={()=>{setMode(old.mode);void load({action:"restore",index:historyIndex})}}>Make this round current</button>}
             </div>}
             {active&&(!intent||!generation)?<>
-              {replaying&&<ResearchReplay title={words(active.mode,active.language)} onSkip={()=>{setReplayRun(null);top()}}/>}
-              <Round otherNames={otherNames} direction={usableDirection(view,active)} replaying={replaying} onReplay={transferRun&&!locked&&!paused?()=>{setReplayRun(transferRun);top()}:undefined}
+              <Round otherNames={otherNames} direction={usableDirection(view,active)}
                 key={active.mode+"-"+historyIndex+"-"+active.run} r={active} readOnly={readOnly} send={action=>void load(action)}
                 busy={busy} locked={locked||!!old} onChoose={index=>setPending({run:active.run,index,name:active.ideas[index].name})}>
                 {browse&&<button type="button" className={s.link} onClick={()=>{
                   setBrowse(false);setIntent(undefined);setHistoryIndex(-1);top();
                 }}>{pick?"View finalist":"Back to research"}</button>}
-                {generation&&!old&&!replaying&&<section className={s.followup}>
+                {generation&&!old&&<section className={s.followup}>
                   <div className={s.over}>Still looking?</div>
                   <p>Explore fresh names with the same brief, or use your ratings to refine the direction.</p>
                   <div className={s.cluster}>

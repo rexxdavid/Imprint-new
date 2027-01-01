@@ -30,6 +30,8 @@ async function check(browser,width,height,reducedMotion){
     initial.progress.step=initial.progress.total-1;
     await show({key:"research",initial,result});
     await page.getByTestId("naming-research").waitFor({state:"attached"});
+    assert.equal(await page.getByTestId("naming-pause-motion").count(),0);
+    assert.equal(await page.getByTestId("naming-cancel").isVisible(),true,"Founders can still stop research");
     await scene.waitFor({state:"attached"});
     const studio=page.getByTestId("naming-studio");
     if(reducedMotion!=="reduce"){
@@ -43,15 +45,7 @@ async function check(browser,width,height,reducedMotion){
     const first=await signature();
     assert.ok(first.length>100);
     assert.equal(await page.locator('[data-testid="naming-review"] [data-print-target]').count(),1);
-    const replay=page.getByTestId("naming-replay-reveal");
-    if(reducedMotion==="reduce")assert.equal(await replay.isVisible(),false);
-    else{
-      await replay.click();
-      await page.getByTestId("naming-replay").waitFor();
-      await page.locator('[data-testid="naming-studio"][data-motion="revealing"]').waitFor();
-      await page.locator('[data-testid="naming-studio"][data-motion="idle"]').waitFor();
-      assert.equal(await signature(),first);
-    }
+    assert.equal(await studio.getByRole("button",{name:/replay|skip animation|pause motion/i}).count(),0);
     const names=page.getByTestId("naming-complete");
     // A visible result can still be covered or inherit pointer-events:none.
     // Use real clicks to go from the list to a different name and approve it.

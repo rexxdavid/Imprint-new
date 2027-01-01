@@ -198,19 +198,21 @@ async function exercise(browser,width,height,reducedMotion){
     assert.equal(await studio.locator("nav button").count(),0,"No manual Core picker");
     assert.deepEqual(posts,[],"Viewing the approved identity must not start generation");
     await click("Develop core elements",studio.locator("footer"));
-    if(reducedMotion==="no-preference")await click("Skip",studio.locator("footer"));
+    if(reducedMotion==="no-preference"){
+      for(let i=0;i<3;i++){
+        await studio.getByText("0"+(i+1)+" of 03",{exact:true}).waitFor();
+        assert.equal(await studio.getByRole("button",{name:"Skip"}).count(),0);
+        await click("Next",studio.locator("footer"));
+      }
+    }
     await wait(".coreIntro img");
     assert.equal(await studio.locator(".coreIntro h1").innerText(),boardsHere[0].opening);
     assert.equal(await studio.locator(".coreIdea").innerText(),screen.core);
     const detail=await studio.locator(".coreIntro img").getAttribute("src");
     await fit("Three boards ready");
-    await click("Replay");
-    for(let i=0;i<3;i++){
-      await studio.getByText("0"+(i+1)+" of 03",{exact:true}).waitFor();
-      await click("Next",studio.locator("footer"));
-    }
+    assert.equal(await studio.getByRole("button",{name:"Replay"}).count(),0);
     await click("See three moodboards");
-    assert.deepEqual(posts,expected.slice(0,1),"Replay cannot restart research or select artwork");
+    assert.deepEqual(posts,expected.slice(0,1),"The opening cannot restart research or select artwork");
     await wait(".composition img");
     await fit("Moodboards");
     assert.equal(await studio.locator("header .brand").textContent(),"i.imprint.");
