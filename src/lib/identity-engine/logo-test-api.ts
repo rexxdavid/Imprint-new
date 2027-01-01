@@ -555,7 +555,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       // Provider calls can return 200 and still fail cost or result checks.
       // Record that failed step so the run is not left as succeeded.
       try{await withUsageContext({engine:"logo",sessionId:usageSessionId,runId:run,brandName:name},()=>
-        recordUsageFailure({step:"generation",provider:"local",model:"logo-policy",errorCode:code}));}catch{/* keep the generation error */}
+        recordUsageFailure({step:action==="research"?"research-search":action==="refine"?"logo_refinement":"logo_generation",provider:"local",model:"logo-policy",errorCode:code}));}catch{/* keep the generation error */}
       const studyError=isStudy && error instanceof StudyError ? error : undefined;
       const verified=error instanceof ReviewError?error.settledUSD:studyError?.verifiedCostUSD;
       if (studyError?.overrun || code==="sketch_spend_limit" || code==="invalid_sketch_usage") await haltLogoTest();

@@ -360,7 +360,7 @@ async function performWork(token:string,id:string,job:Work) {
   }
   if(!delivered){
     if(["generation_failed","research_budget_unverified","naming_transport_failed"].includes(issue))
-      await recordUsageFailure({step:"generation",provider:"local",model:"naming-policy",errorCode:issue});
+      await recordUsageFailure({step:"name-generation",provider:"local",model:"naming-policy",errorCode:issue});
     else await recordUsageHold({step:issue,provider:"local",model:"naming-policy"});
     await transaction(async()=>{
     // Never recreate a session or publish after cancellation. Reconcile

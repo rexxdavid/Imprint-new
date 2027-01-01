@@ -93,7 +93,7 @@ test("A failed generation after a successful provider call marks the run failed"
   const events:UsageEvent[]=[];
   await withUsageSink(async event=>{events.push(structuredClone(event));},()=>withUsageContext({sessionId:"s",runId:"r",brandName:"Folio",engine:"logo"},async()=>{
     await usageFetch({step:"research",provider:"openai",model:"gpt-4.1"},async()=>Response.json({usage:{prompt_tokens:10,completion_tokens:4}}))("https://example.invalid");
-    await recordUsageFailure({step:"generation",provider:"local",model:"logo-policy",errorCode:"logo_research_cost_unverified"});
+    await recordUsageFailure({step:"research-search",provider:"local",model:"logo-policy",errorCode:"logo_research_cost_unverified"});
   }));
   const done=events.filter(event=>event.status!=="running");
   assert.equal(done.at(-1)?.status,"failed");
@@ -101,6 +101,16 @@ test("A failed generation after a successful provider call marks the run failed"
   const groups=summarizeUsage(done,[]);
   assert.equal(groups.runs[0].status,"failed");
   assert.equal(groups.sessions[0].status,"failed");
+});
+
+test("Failed logo research then a successful logo research run leaves the session partial",()=>{
+  const failed:UsageEvent={id:"fail",sessionId:"s",runId:"run-1",brandName:"Folio",engine:"logo",step:"research-search",provider:"local",model:"logo-policy",status:"failed",startedAt:"2027-01-01T12:00:00.000Z",endedAt:"2027-01-01T12:00:01.000Z",durationMs:1000,attempt:1,units:{},usageKnown:true,imageSize:"",errorCode:"logo_research_cost_unverified"};
+  const later:UsageEvent={...failed,id:"ok",runId:"run-2",provider:"firecrawl",model:"search",status:"succeeded",startedAt:"2027-01-01T12:02:00.000Z",endedAt:"2027-01-01T12:02:01.000Z",errorCode:null};
+  assert.equal(summarizeUsage([failed],[]).sessions[0].status,"failed");
+  const groups=summarizeUsage([failed,later],[]);
+  assert.equal(groups.sessions[0].status,"partial");
+  assert.equal(groups.runs.find(row=>row.key==="run-1")?.status,"failed");
+  assert.equal(groups.runs.find(row=>row.key==="run-2")?.status,"succeeded");
 });
 
 test("A later successful run does not hide an earlier failed run",()=>{

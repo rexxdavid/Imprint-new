@@ -1,4 +1,4 @@
-import {usageFetch} from "../ai-usage";
+import {markRdapWarning,usageFetch} from "../ai-usage";
 import {namingPlan} from "./plan";
 import {unsafePublicContact} from "../ava-privacy";
 // Server-side port of palette-and-persona 8ad1fae0, naming-research.ts and
@@ -100,6 +100,38 @@ function cleanHits(raw:unknown[]):Hit[] {
     if(hit) results.set(hit.url,hit);
   }
   return [...results.values()];
+}
+async function readRdap404(res:Response):Promise<"available"|"unknown"|"unconfirmed">{
+  const limit=262144,declared=Number(res.headers.get("content-length"));
+  if(Number.isFinite(declared)&&declared>limit){await res.body?.cancel();return "unconfirmed";}
+  const reader=res.body?.getReader();
+  if(!reader)return "available";
+  const chunks:Uint8Array[]=[];
+  let size=0;
+  try{
+    while(true){
+      const part=await reader.read();
+      if(part.done)break;
+      size+=part.value.length;
+      if(size>limit){await reader.cancel();return "unconfirmed";}
+      chunks.push(part.value);
+    }
+  }catch{
+    await reader.cancel().catch(()=>{});
+    return "unconfirmed";
+  }
+  const text=Buffer.concat(chunks).toString("utf8").trim();
+  if(!text)return "available";
+  if(text.startsWith("{")||text.startsWith("[")){
+    try{
+      const body:unknown=JSON.parse(text);
+      if(object(body)&&body.errorCode===404)return "available";
+      if(object(body))return "unknown";
+      return "unconfirmed";
+    }catch{return "unconfirmed";}
+  }
+  // Plain text such as "not found" is a bare 404 from the pinned server.
+  return "available";
 }
 export async function readJson(res:Response) {
   const reader=res.body?.getReader();
@@ -354,12 +386,12 @@ export function registryRdap(send:typeof fetch=fetch):Rdap {
         signal:AbortSignal.any([signal,AbortSignal.timeout(4800)]),redirect:"error",cache:"no-store"});
       if(![200,404].includes(res.status)){await res.body?.cancel();return unknown();}
       if(res.status===404){
-        // A JSON body is a genuine not-found only when it carries errorCode 404.
-        // A bare 404 from the pinned RDAP server is also a not-found. The lookup
-        // itself is logged as a success either way.
-        let payload:Record<string,unknown>|undefined;
-        try{payload=await readJson(res);}catch{payload=undefined;}
-        if(!payload||payload.errorCode===404)return {status:"not_found",url};
+        // Available only for JSON errorCode 404, or a genuinely bare 404 from
+        // the pinned RDAP server. Malformed, oversized, or unreadable bodies
+        // stay unconfirmed and are logged as a warning.
+        const verdict=await readRdap404(res);
+        if(verdict==="available")return {status:"not_found",url};
+        if(verdict==="unconfirmed")await markRdapWarning(res);
         return unknown();
       }
       const body=await readJson(res);

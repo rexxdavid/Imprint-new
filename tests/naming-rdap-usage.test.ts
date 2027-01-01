@@ -53,6 +53,24 @@ test("A bare RDAP 404 is an available domain and a successful lookup",async()=>{
   assert.equal(last.status,"succeeded");assert.equal(last.usageKnown,true);
 });
 
+test("Malformed, oversized, and unreadable RDAP 404 bodies stay unconfirmed and are logged as warnings",async()=>{
+  const cases:Array<()=>Response>=[
+    ()=>new Response("{not-json",{status:404}),
+    ()=>new Response("x".repeat(270000),{status:404,headers:{"content-length":"270000"}}),
+    ()=>new Response(new ReadableStream({start(controller){controller.error(Error("read failed"));}}),{status:404}),
+  ];
+  for(const response of cases){
+    const events=new Map<string,UsageEvent>();
+    const lookup=registryRdap(async input=>String(input)===bootstrap?services():response());
+    const result=await withUsageSink(async event=>{events.set(event.id,event);},()=>lookup("fictional-test-name.com",signal()));
+    assert.equal(result.status,"unknown");
+    const last=[...events.values()].at(-1)!;
+    assert.equal(last.status,"warning");
+    assert.equal(last.errorCode,"rdap_unconfirmed");
+    assert.equal(summarizeUsage([...events.values()],[]).sessions[0]?.status,"warning");
+  }
+});
+
 test("A JSON RDAP 404 without errorCode 404 stays unknown and the lookup is still logged as successful",async()=>{
   const events=new Map<string,UsageEvent>();
   const lookup=registryRdap(async input=>String(input)===bootstrap?services():Response.json({title:"missing"},{status:404}));

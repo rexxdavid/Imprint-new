@@ -9,7 +9,7 @@ export type UsageUnits={inputTokens?:number;outputTokens?:number;cachedInputToke
 export type UsageContext={sessionId?:string;runId?:string;brandName?:string;engine:UsageEngine};
 export type UsageCall={engine?:UsageEngine;step:string;provider:string;model:string;units?:UsageUnits;imageSize?:string;attempt?:number;nonBillable?:true;acceptedStatuses?:readonly number[]};
 export type UsageEvent={id:string;sessionId:string|null;runId:string;brandName:string;engine:UsageEngine;step:string;provider:string;model:string;
-  status:"running"|"succeeded"|"failed"|"held";startedAt:string;endedAt:string|null;durationMs:number;attempt:number;units:UsageUnits;
+  status:"running"|"succeeded"|"failed"|"held"|"warning";startedAt:string;endedAt:string|null;durationMs:number;attempt:number;units:UsageUnits;
   imageSize:string;usageKnown:boolean;errorCode:string|null};
 export type PriceRule={provider:string;model:string;unit:keyof UsageUnits;variant:string;per:number;usd:number};
 type Sink=(event:UsageEvent)=>Promise<void>;
@@ -50,12 +50,12 @@ export async function beginUsage(meta:UsageCall){
     imageSize:meta.imageSize&&/^[\w:.-]{1,48}$/.test(meta.imageSize)?meta.imageSize:"",usageKnown:false,errorCode:null};
   await write(event);
   let finished=false;
-  return {id:event.id,async finish(result:{status?:"succeeded"|"failed"|"held";units?:UsageUnits;usageKnown?:boolean;errorCode?:string}={}){
+  return {id:event.id,async finish(result:{status?:"succeeded"|"failed"|"held"|"warning";units?:UsageUnits;usageKnown?:boolean;errorCode?:string}={}){
     if(finished)return;
     const final:UsageEvent={...event,status:result.status??"succeeded",endedAt:new Date().toISOString(),durationMs:Math.max(0,Date.now()-started),
       units:safeUnits(result.units),usageKnown:result.usageKnown??meta.provider==="local",
       errorCode:result.errorCode&&/^[a-z][a-z0-9_]{0,79}$/.test(result.errorCode)?result.errorCode:null};
-    await write(final);finished=true;
+    await write(final);finished=true;return final;
   }};
 }
 export function providerUsage(raw:unknown,model=""):{units:UsageUnits;known:boolean}{
@@ -114,8 +114,9 @@ export function usageFetch(meta:UsageCall,send:typeof fetch=fetch):typeof fetch{
     const failedEnvelope=failedAIEnvelope(returned,meta.provider);
     const succeeded=response.ok&&!failedEnvelope||!!meta.acceptedStatuses?.includes(response.status);
     if(freeRdap){
-      await call.finish({status:succeeded?"succeeded":"failed",units:{},usageKnown:true,
+      const recorded=await call.finish({status:succeeded?"succeeded":"failed",units:{},usageKnown:true,
         ...(!succeeded?{errorCode:"http_"+response.status}:{})});
+      if(recorded)rdapResponses.set(response,recorded);
       return response;
     }
     if(response.ok&&!measured.known&&meta.provider==="firecrawl"){
@@ -139,6 +140,14 @@ export async function recordUsageFailure(meta:UsageCall&{errorCode?:string}){
   const call=await beginUsage(meta);
   const code=meta.errorCode&&/^[a-z][a-z0-9_]{0,79}$/.test(meta.errorCode)?meta.errorCode:"generation_failed";
   await call.finish({status:"failed",errorCode:code,usageKnown:true});
+}
+const rdapResponses=new WeakMap<Response,UsageEvent>();
+export async function markRdapWarning(response:Response,errorCode="rdap_unconfirmed"){
+  const event=rdapResponses.get(response);
+  if(!event)return;
+  const warning:UsageEvent={...event,status:"warning",errorCode:/^[a-z][a-z0-9_]{0,79}$/.test(errorCode)?errorCode:"rdap_unconfirmed"};
+  await write(warning);
+  rdapResponses.set(response,warning);
 }
 export function baseModelId(model:string){
   return model.replace(/-\d{4}-\d{2}-\d{2}$/,"");
@@ -190,20 +199,24 @@ function groupStatus(events:UsageEvent[],kind:"run"|"session"|"group"){
   const material=events.filter(event=>!optionalLookup(event));
   const unrecovered=latestBy(material,event=>event.runId+"\0"+event.step).some(event=>event.status==="failed");
   const materialFailures=material.filter(event=>event.status==="failed");
-  const optionalFailures=events.some(event=>optionalLookup(event)&&event.status==="failed");
+  const optionalFailures=events.some(event=>optionalLookup(event)&&(event.status==="failed"||event.status==="warning"));
+  const warnings=events.some(event=>event.status==="warning");
+  const runOk=(runId:string)=>!latestBy(material.filter(event=>event.runId===runId),event=>event.step).some(event=>event.status==="failed");
   if(kind==="session"){
+    // Recover by stage (engine), not by the failure's step label. A later
+    // successful logo research run must leave the session partial.
     const recoveredLater=unrecovered&&materialFailures.every(failed=>material.some(event=>
-      event.step===failed.step&&event.status==="succeeded"&&event.runId!==failed.runId&&event.startedAt>failed.startedAt));
+      event.engine===failed.engine&&event.status==="succeeded"&&event.runId!==failed.runId&&event.startedAt>failed.startedAt&&runOk(event.runId)));
     if(unrecovered&&!recoveredLater)return "failed";
     // A later successful run must not hide an earlier failed run.
     if(materialFailures.length)return "partial";
-    if(optionalFailures)return "warning";
+    if(optionalFailures||warnings)return "warning";
   }else if(kind==="group"){
     if(materialFailures.length)return unrecovered&&!material.some(event=>event.status==="succeeded")?"failed":"partial";
-    if(optionalFailures)return "warning";
+    if(optionalFailures||warnings)return "warning";
   }else{
     if(unrecovered)return "failed";
-    if(optionalFailures&&!materialFailures.length)return "warning";
+    if((optionalFailures||warnings)&&!materialFailures.length)return "warning";
   }
   const latest=latestBy(events,()=> "group")[0];
   return latest?.status??"succeeded";
