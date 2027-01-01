@@ -346,7 +346,7 @@ function validate(parsed: unknown, latest?: AvaTurn, direct=false): Assessment {
     }
     accepted.set(item.field,update);
   }
-  if (!accepted.size && rejectedFields.length)
+  if (!accepted.size && rejectedFields.length && !latest)
     throw new AvaSupervisorError("unsupported_evidence",null,rejectedFields[0]);
   // Never persist arbitrary extra provider properties as diagnostics.
   return {updates:[...accepted.values()],questions:data.questions,strategy:data.strategy,

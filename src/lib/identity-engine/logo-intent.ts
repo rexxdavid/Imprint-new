@@ -46,10 +46,8 @@ export function requestedSlots(i:LogoIntent){
   });
 }
 export function matchesRequestedSlots(i:LogoIntent,ideas:readonly {strategy?:LogoStrategy}[]) {
-  return ideas.length===3 && requestedSlots(i).every(({form,technique},index)=>{
-    const s=ideas[index]?.strategy;
-    return s?.form===form&&(!technique||s.technique===technique);
-  });
+  const slots=requestedSlots(i);
+  return ideas.length>=1 && slots.every(({form,technique})=>ideas.some(idea=>idea.strategy?.form===form&&(!technique||idea.strategy.technique===technique)));
 }
 export function logoFeeling(b:ClientBrief){
   const i=b.logoIntent;

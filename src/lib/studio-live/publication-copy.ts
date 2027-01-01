@@ -22,7 +22,7 @@ const modifiers=String.raw`(?:(?:a|an|the|this|short|long|new|calm|warm|concise|
 const instruction=(phrase:string)=>new RegExp(boundary+phrase,"iu");
 const slotNoun=String.raw`(?:headline|copy|text|caption|tagline|quote|logo|image)`;
 const fieldNoun=String.raw`(?:${slotNoun}|brand[\s_-]+name|founder[\s_-]+quote|subhead|body|CTA|story|title|description|content)`;
-const label=String.raw`(?:caption|headline|subhead|CTA|prompt|alt(?:\s+text)?|image|brand\s+voice|tone|note\s+to\s+(?:designer|editor|client))`;
+const label=String.raw`(?:prompt|alt(?:\s+text)?|brand\s+voice|tone|note\s+to\s+(?:designer|editor|client))`;
 const lineStart=String.raw`(?:^|[\r\n\u2028\u2029])[\t ]*(?:(?:[-•]|\d+[.)]|#{1,6})[\t ]+)?`;
 const productionLabel=new RegExp(lineStart+label+String.raw`[\t ]*:`,"iu");
 const fieldHere=new RegExp(String.raw`\b${slotNoun}\s+(?:goes\s+)?here\b`,"iu");

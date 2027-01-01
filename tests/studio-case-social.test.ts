@@ -58,7 +58,8 @@ test("One flat profile and three independently usable social artworks appear tog
 test("The social plate rejects repeated work, private data, false analytics and missing typography",async()=>{
   const {input,copy,backdrop}=await example();
   const [a,b,c]=copy.posts;
-  for(const posts of [[a,b],[a,b,c,a],[a,b,{...c,source:a.source}],[a,b,{...c,source:9}],
+  assert.equal((await socialArt(input,{...copy,posts:[a,b]},backdrop)).posts.length,2);
+  for(const posts of [[a,b,c,a,b],[a,b,{...c,source:a.source}],[a,b,{...c,source:9}],
     [a,b,{...c,headline:"FIRST LIGHT!"}],[a,b,{...c,line:"20K likes"}],[a,b,{...c,line:"hello@example.org"}]]){
     await assert.rejects(socialArt(input,{...copy,posts},backdrop),/invalid_social_art/);
   }

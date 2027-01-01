@@ -19,7 +19,7 @@ function requireArt(ok:unknown):asserts ok{if(!ok)throw Error("invalid_social_ar
 function checkedCopy(input:StudioExportInput,copy:SocialCopy){
   const clean=(s:string,n:number)=>typeof s==="string"&&s.trim()===s&&s.length>0&&s.length<=n&&
     !/[\p{Cc}\p{Cf}]|\b(?:followers?|views|reviews|engagement|stockists?|launching|discounts?|promo code|sold out)\b|\d+\s*(?:%|[km]?\s*likes?\b)/iu.test(s);
-  requireArt(copy&&clean(copy.bio,75)&&!deliveryCopyIssue(copy)&&Array.isArray(copy.posts)&&copy.posts.length===3);
+  requireArt(copy&&clean(copy.bio,75)&&!deliveryCopyIssue(copy)&&Array.isArray(copy.posts)&&copy.posts.length>=1&&copy.posts.length<=4);
   const shots=new Set<string>(),jobs=new Set<string>();
   for(const p of copy.posts){
     requireArt(p&&clean(p.headline,35)&&(p.line===""||clean(p.line,55))&&Number.isInteger(p.source)&&
@@ -27,7 +27,7 @@ function checkedCopy(input:StudioExportInput,copy:SocialCopy){
     shots.add(createHash("sha256").update(input.media[p.source].image).digest("hex"));
     jobs.add(p.headline.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu,""));
   }
-  requireArt(shots.size===3&&jobs.size===3&&!jobs.has(""));
+  requireArt(shots.size===copy.posts.length&&jobs.size===copy.posts.length&&!jobs.has(""));
   const context={brandName:input.name,brief:input.story,purpose:"case-study" as const};
   assertPublicCopy(copy.bio,{source:"social-bio"},context);
   for(const [index,post] of copy.posts.entries())for(const field of ["headline","line"] as const)

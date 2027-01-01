@@ -20,6 +20,7 @@ import { logoInitials, type LogoBrief, type SymbolInput, type SymbolIdea, type S
 import { forms, techniques, planLogo, primaryPresentation, type LogoPlan } from "./logo-strategy";
 import type { LogoStrategy } from "./logo-contract";
 import { parseMarkArt } from "./mark-art";
+import {nearestChoice,noteRepair,trimText} from "../repair-log";
 
 export type LogoStudy = {
   exploration?: Exploration;
@@ -177,7 +178,7 @@ const artDirector=[
   "Compare plausible forms from plan.available for each idea. No type quota. Let custom lettering alone carry a strong name. Consider an identifiable subject, a character with a distinctive role and expression, an abstract spatial relationship, a badge for a real seal or a compact sign for actual shorthand. Use plan.possibleLetters for initials. Techniques are optional treatments. Use direct for restraint. For dynamic settle on one recognisable static master.",
   "Form and presentation are separate. Wordmark uses name. Combination uses lockup. For pictorial, mascot, abstract, emblem and letter-based signs default to lockup. Design the exact name and device together with shared proportions, a deliberate gap and related contours. The name must have its own authored character. Use symbol only when plan.symbolOnly, when the entire name is already the initials of a lettermark or monogram, or when plan.hardestUse explicitly calls for the device alone or confirms the name is already displayed alongside. For that last exception quote the supporting phrase verbatim in standaloneUse. Small size alone is insufficient. A companion request never means omit the name. Where an image could double as the icon, leave a clean channel between it and the letters. No extra icon on the page.",
   "Use one integer strategy.basis from plan.anchors for the central brand fact and one numeric source from references. In insight explain what you saw and how it changes your approach. Keep reference names out of the artwork. Describe one precise construction, then specify TWO different physical ways to solve its most important problem. Explore gesture, expression, letter structure or figure and ground. Resizing, perspective, colour or a font swap are insufficient. These are drawing proposals. Do not invent prior sketches, annotations or critique.",
-  'Return {"concepts":[{"title":"short name","source":1,"strategy":{"form":"exact form","presentation":"name or lockup or symbol","standaloneUse":"verbatim phrase only if needed, otherwise omit","technique":"exact technique","basis":1,"why":"why this form beats another for this customer and use, under 28 words","feature":"one distinct visible feature and location","insight":"one concrete contrast with the cited visual, under 30 words","studies":{"left":"first construction, under 16 words","right":"alternative construction of the same idea, under 16 words"}},"idea":"two plain sentences","rationale":"one specific audience benefit","construction":"Under 50 words. Give a skilled artist precise direction on silhouette, relationship, spacing, lettering when present and intended character."}]}. Exactly three concise objects. No other keys.'
+  'Return {"concepts":[{"title":"short name","source":1,"strategy":{"form":"one value from plan.available","presentation":"name or lockup or symbol","standaloneUse":"verbatim phrase only if needed, otherwise omit","technique":"one value from plan.techniques","basis":1,"why":"why this form beats another for this customer and use, under 28 words","feature":"one distinct visible feature and location","insight":"one concrete contrast with the cited visual, under 30 words","studies":{"left":"first construction, under 16 words","right":"alternative construction of the same idea, under 16 words"}},"idea":"two plain sentences","rationale":"one specific audience benefit","construction":"Under 50 words. Give a skilled artist precise direction on silhouette, relationship, spacing, lettering when present and intended character."}]}. Exactly three concise objects. strategy.form must be one of plan.available and strategy.technique must be one of plan.techniques. No other keys.'
 ].join(" ");
 
 // Strategies are made in the existing single metered design pass. Keep the
@@ -199,15 +200,27 @@ const adaptive=base+" "+[
   'Return {"findings":[{"source":1,"cue":"exact phrase","implication":"design consequence"}],"concepts":[{"title":"title","source":1,"strategy":{"form":"one exact plan.available value","technique":"one exact plan.techniques value","basis":1,"why":"one sentence under 30 words","feature":"one visible detail under 18 words"},"idea":"story","rationale":"why this matters","construction":"precise drawing instructions","process":{"source":"draw","extraction":"isolate","application":"apply"},"notes":{"origin":"...","revision":"...","meaning":"..."}}]}. Exactly three concepts. Keep the entire JSON under 2800 tokens.',
 ].join(" ");
 
+function softText(value:unknown,max:number,min:number){
+  if(typeof value!=="string")return "";
+  const clean=trimText(value,max);
+  if(clean.length<min&&/\p{L}/u.test(clean))noteRepair("logo-text","Accepted short text");
+  if(typeof value==="string"&&value.trim().length>max)noteRepair("logo-text","Trimmed long text");
+  if(!clean||!/\p{L}/u.test(clean)||privateData.test(clean)||commands.test(clean)||/[\p{Cf}\p{Cs}\u0000<>]/u.test(clean))return "";
+  return clean;
+}
 function parseStrategy(value:unknown,plan:LogoPlan):LogoStrategy {
   const v=object(value,creative);
-  const form=text(v.form,48,creative).toLowerCase().replace(/[ _]+/g,"-") as LogoStrategy["form"];
-  const technique=text(v.technique,48,creative).toLowerCase().replace(/[ _]+/g,"-") as LogoStrategy["technique"];
-  check(plan.available.includes(form) && plan.techniques.includes(technique),creative);
-  const anchor=plan.anchors[lookup(v.basis,plan.anchors.length,creative)-1];
-  const why=text(v.why,300,creative,12),feature=text(v.feature,200,creative,5);
-  check(norm(why)!==norm(feature) && /\p{L}/u.test(feature),creative);
-  return {form,technique,why,feature,basis:anchor.label+" — "+anchor.value};
+  const formPick=nearestChoice(v.form,plan.available,plan.available.includes("wordmark")?"wordmark":plan.available[0]);
+  const techniqueFallback=(plan.techniques.includes("direct")?"direct":plan.techniques[0]) as LogoStrategy["technique"];
+  const techniquePick=nearestChoice(v.technique,plan.techniques as LogoStrategy["technique"][],techniqueFallback);
+  if(formPick.repaired)noteRepair("logo-form","Mapped form to "+formPick.value);
+  if(techniquePick.repaired)noteRepair("logo-technique","Mapped technique to "+techniquePick.value);
+  const basisNumber=typeof v.basis==="number"&&Number.isFinite(v.basis)?Math.min(plan.anchors.length,Math.max(1,Math.round(v.basis))):1;
+  if(basisNumber!==v.basis)noteRepair("logo-basis","Used the nearest brand fact");
+  const anchor=plan.anchors[basisNumber-1]??plan.anchors[0];
+  const why=softText(v.why,300,4)||"This form fits the customer and the place it will be used.";
+  const feature=softText(v.feature,200,2)||"A clear visible feature";
+  return {form:formPick.value,technique:techniquePick.value,why,feature,basis:anchor.label+" — "+anchor.value};
 }
 
 function designInstructions(brand:LogoBrief,mode?:Mode) {
@@ -271,20 +284,30 @@ function studyPair(value:unknown):LogoStrategy["studies"] {
 
 export function designFromObservations(reply:unknown,plan:LogoPlan,references:VisualFinding[]):SketchConcept[]{
   const ideas=object(reply,creative).concepts;
-  check(Array.isArray(ideas)&&ideas.length===3,creative);
-  return ideas.map(item=>{
-    const v=object(item,creative);
-    const ref=references.find(r=>r.source===v.source);
-    check(ref,creative);
-    const raw=object(v.strategy,creative);
-    const strategy=parseStrategy(raw,plan);
-    Object.assign(strategy,primaryPresentation(plan,strategy.form,raw.presentation,raw.standaloneUse));
-    const studies=studyPair(raw.studies);
-    if(studies)strategy.studies=studies;
-    strategy.insight=text(raw.insight,330,creative,10);
-    return {source:ref.source,strategy,title:text(v.title,100,creative,2),idea:text(v.idea,550,creative,12),
-      rationale:text(v.rationale,450,creative,12),construction:text(v.construction,560,creative,24)};
-  });
+  check(Array.isArray(ideas)&&ideas.length>0,creative);
+  const kept:SketchConcept[]=[];
+  for(const item of ideas.slice(0,3)){
+    try{
+      const v=object(item,creative);
+      const ref=references.find(r=>r.source===v.source)??references[0];
+      check(ref,creative);
+      const raw=v.strategy&&typeof v.strategy==="object"?v.strategy as Record<string,unknown>:{};
+      const strategy=parseStrategy(raw,plan);
+      Object.assign(strategy,primaryPresentation(plan,strategy.form,raw.presentation,raw.standaloneUse));
+      const studies=studyPair(raw.studies);
+      if(studies)strategy.studies=studies;
+      strategy.insight=softText(raw.insight,330,4)||"The cited image changes the visible approach.";
+      const title=softText(v.title,100,1),idea=softText(v.idea,550,4),rationale=softText(v.rationale,450,4),construction=softText(v.construction,560,8);
+      check(title&&idea&&rationale&&construction,creative);
+      kept.push({source:ref.source,strategy,title,idea,rationale,construction});
+    }catch(error){
+      if(!(error instanceof StudyError))throw error;
+      noteRepair("logo-concept","Dropped one unusable concept and kept the rest");
+    }
+  }
+  check(kept.length>0,creative);
+  if(kept.length<3)noteRepair("logo-concept","Kept "+kept.length+" usable concepts");
+  return kept;
 }
 
 // Only safe, editable and independently usable geometry is a companion.
@@ -349,8 +372,8 @@ function parseDraft(value: unknown, sources: Source[], brand:LogoBrief,plan?:Log
   // Never trim an oversized pool into an arbitrary set of three.
   const directions: SketchConcept[]=[];
   const seen=new Set<string>();
-  if (Array.isArray(result.concepts) && result.concepts.length<=3) {
-    for (const item of result.concepts) {
+  if (Array.isArray(result.concepts) && result.concepts.length>0) {
+    for (const item of result.concepts.slice(0,3)) {
       try {
         const v=object(item,creative);
         const source=lookup(v.source,sources.length,creative);
@@ -416,12 +439,12 @@ function constructionKey(value:string){
 export function isLogoTrio(directions:SketchConcept[]) {
   // The case notes are optional. Invalid copy was removed by parseDraft.
   if(directions.some(d=>d.strategy)){
-    if(directions.some(d=>!d.strategy) || new Set(directions.map(d=>norm(d.strategy!.feature))).size!==3)return false;
+    if(directions.some(d=>!d.strategy) || new Set(directions.map(d=>norm(d.strategy!.feature))).size!==directions.length)return false;
   }
-  return directions.length===3 && new Set(directions.map(d=>constructionKey(d.construction))).size===3 &&
-    directions.every(d=>d.notes===undefined || !!notesFor(d.notes)) &&
+  return directions.length>=1 && directions.length<=3 &&
+    new Set(directions.map(d=>constructionKey(d.construction))).size===directions.length &&
     (["title","idea","construction"] as const).every(key=>
-      new Set(directions.map(d=>norm(d[key]))).size===3);
+      new Set(directions.map(d=>norm(d[key]))).size===directions.length);
 }
 
 const symbolInstructions=base+" "+[
@@ -438,18 +461,20 @@ const symbolInstructions=base+" "+[
 
 function parseSymbols(value:unknown,sources:Source[],facts:string[]){
   const {result,findings,cited}=parseFindings(value,sources);
-  check(Array.isArray(result.concepts) && result.concepts.length<=3,creative);
+  check(Array.isArray(result.concepts) && result.concepts.length>0,creative);
   const directions:SymbolIdea[]=[];
-  for(const candidate of result.concepts){
+  for(const candidate of result.concepts.slice(0,3)){
     try{
       const v=object(candidate,creative);
-      check(Array.isArray(v.facts) && v.facts.length===2,creative);
-      const anchors=v.facts.map(n=>facts[lookup(n,facts.length,creative)-1]);
-      check(anchors[0]!==anchors[1],creative);
-      const source=lookup(v.source,sources.length,creative);
-      check(cited.has(source),creative);
-      const title=text(v.title,100,creative,2),story=text(v.story,560,creative,20);
-      const construction=text(v.construction,480,creative,15),distinction=text(v.distinction,450,creative,12);
+      const factIds=Array.isArray(v.facts)?v.facts:[1,2];
+      const anchors=factIds.slice(0,3).map(n=>facts[Math.min(facts.length,Math.max(1,Number(n)||1))-1]).filter(Boolean);
+      if(anchors.length<1)continue;
+      if(anchors.length===1)anchors.push(facts.find(fact=>fact!==anchors[0])??anchors[0]);
+      const source=Math.min(sources.length,Math.max(1,Number(v.source)||1));
+      if(!cited.has(source) && cited.size)continue;
+      const title=softText(v.title,100,1),story=softText(v.story,560,4);
+      const construction=softText(v.construction,480,4),distinction=softText(v.distinction,450,4);
+      check(title&&story&&construction&&distinction,creative);
       const art=parseMarkArt(v.art);
       const key=(a:SymbolIdea["art"])=>[...a.paths].sort().join("|");
       if(directions.some(d=>norm(d.title)===norm(title)||norm(d.story)===norm(story)||
@@ -561,7 +586,7 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
     const onlyRouter: typeof fetch = async (input,init) => {
       const search=String(input)===firecrawlEndpoint;
       check((search||String(input)===selected.baseUrl+"/chat/completions")&&init?.method==="POST"&&!signal.aborted,disabled);
-      if(!search)check(++posts<=(visual?4:3),disabled);
+      if(!search)check(++posts<=(visual?5:4),disabled);
       const limit=search?262_144:131_072;
       return completedReply(await fetch(input,init),limit,init.signal??signal);
     };
@@ -621,7 +646,7 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
       check(await budget.reserve("model",10),cost);
       const limit=AbortSignal.timeout(43_000);
       try {
-        const reply=await model({role:"generator",system:symbol?symbolInstructions:designInstructions(brand,mode)+(culture?
+        const reply=await model({role:"generator",system:(symbol?symbolInstructions:designInstructions(brand,mode))+(plan?` Allowed strategy.form values: ${plan.available.join(", ")}. Allowed strategy.technique values: ${plan.techniques.join(", ")}.`:"")+(culture?
           " The approved cultural direction is a customer preference. Use only supported visual references. Do not infer ethnicity, translate a name, assert origins or copy sacred symbols. Where evidence is thin, flag a need for fluent review and avoid speculative motifs.":""),data},AbortSignal.any([signal,limit]));
         check(usage.unverified===0 && usage.models===posts-2 && posts===verified+1,cost);
         verified=posts;
@@ -653,10 +678,21 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
       }
     }
     phase=creative;
-    const response=await generate(inputs);
-    const {findings,directions,exploration}=parse(response,sources,brand,references);
+    let response=await generate(inputs);
+    let parsed:{findings:ReturnType<typeof parseFindings>["findings"];directions:T[];exploration?:Exploration};
+    try{parsed=parse(response,sources,brand,references);}
+    catch(error){
+      if(!(error instanceof StudyError)||error.message!==creative)throw error;
+      parsed={findings:[],directions:[]};
+    }
+    if(!parsed.directions.length&&!parsed.exploration?.issue){
+      noteRepair("logo-concepts","Asked once more after no usable concept");
+      response=await generate({...(inputs as object),correction:"Return usable concepts. Use one allowed form and technique. Keep each text field meaningful."});
+      parsed=parse(response,sources,brand,references);
+    }
+    const {findings,directions,exploration}=parsed;
     const charged = usage.modelUSD+searchBudgetUSD;
-    check(posts===(visual?4:3) && usage.models===(visual?2:1) && usage.unverified===0 && Number.isFinite(charged) &&
+    check(posts>=(visual?4:3) && posts<=(visual?5:4) && usage.models===posts-2 && usage.unverified===0 && Number.isFinite(charged) &&
       (testing||charged<=(visual?VISUAL_RESEARCH_CENTS:LOGO_RESEARCH_CENTS)/100),cost);
     if(references && plan){
       return {sources,references,findings:references.map(r=>"[Source "+r.source+"] "+r.observation+" "+r.avoid),

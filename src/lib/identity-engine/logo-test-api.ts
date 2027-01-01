@@ -2,7 +2,8 @@ import {clientTesting} from "../client-testing";
 import {readAISettings} from "../ai-settings";
 import {avaConsentScopes} from "../ava-provider-consent";
 import {withAISettings,AIProviderError,providerFailureMessage} from "../ai-provider";
-import {recordUsageFailure,withUsageContext,type UsageOperation} from "../ai-usage";
+import {recordUsageFailure,recordUsageWarning,withUsageContext,type UsageOperation} from "../ai-usage";
+import {takeRepairs} from "../repair-log";
 import {withoutPublicPrices} from "../naming-terms";
 import { readLogoIntent, matchesRequestedSlots, type ClientBrief } from "./logo-intent";
 import { offerTopic, marketQueries } from "./logo-market";
@@ -455,7 +456,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
         (compact || id<ticket.directions.length),"Choose one of the researched ideas.");
       index=id;
       const feedback=action==="refine" && typeof body.feedback==="string" ? body.feedback.trim() : "";
-      ensure(action!=="refine" || (feedback.length>=4 && feedback.length<=300),"Describe one change in 4–300 characters.");
+      ensure(action!=="refine" || (feedback.length>=2 && feedback.length<=600),"Describe one change.");
       checkPublicText(feedback);
       // Also isolate primary redraws made with an unexpired pre-change ticket.
       const original=ticket.directions[compact?0:id];
@@ -548,12 +549,13 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       const {costUSD,result}=await withAISettings(providerSettings,()=>withUsageContext(usage,async()=>{
         const outcome=await withLogoScope(testing,execute);
         const study=outcome.result.study as {directions?:unknown[]}|undefined;
-        const incomplete=action==="research"&&(typeof outcome.result.message==="string"||!Array.isArray(study?.directions)||study.directions.length<3);
+        const incomplete=action==="research"&&(typeof outcome.result.message==="string"||!Array.isArray(study?.directions)||study.directions.length<1);
         const missingFinal=(action==="draw"||action==="refine"||action==="develop")
           && typeof outcome.result.image!=="string"
           && outcome.result.chosen!=="neither"
           && typeof outcome.result.rough!=="string";
         if(incomplete||missingFinal)await recordUsageFailure({step:action==="research"?"research-search":action==="refine"?"logo_refinement":"logo_generation",provider:"local",model:"logo-policy",errorCode:incomplete?"logo_concepts_incomplete":"logo_output_incomplete"});
+        for(const repair of takeRepairs())await recordUsageWarning({step:repair.step,provider:"local",model:"logo-repair",errorCode:"repaired_output"});
         return outcome;
       }));
       if (!Number.isFinite(costUSD) || costUSD<0 || !testing&&costUSD>cents/100) throw Error("sketch_spend_limit");

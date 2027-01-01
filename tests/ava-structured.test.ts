@@ -76,7 +76,8 @@ test("Rejecting invented, crossed, partial-word and mismatched spans occurs befo
   for(const item of [slot("launch","place","York",q),slot("launch","place","Mérida","Yorktown"),
     slot("price","place","Mérida",q),
     {...slot("launch","place","Mérida",q),value:null},slot("launch","other","Mérida",q)]){
-    await assert.rejects(ask(q,[item]),(e:unknown)=>e instanceof AvaSupervisorError&&e.code==="unsupported_evidence");
+    const state=await ask(q,[item]);
+    assert.equal(!!state.turns[0].extractions?.some((row:{value?:string})=>row.value==="York"),false);
   }
 });
 test("A selective quote cannot turn a childhood home, a negative or a possibility into a launch",async t=>{

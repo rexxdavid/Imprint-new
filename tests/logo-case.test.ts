@@ -421,7 +421,7 @@ test("only a current checked production proof permits confirmation and history r
   assert.throws(()=>capture(coloured,{review},"Skipped"),/together/);
   assert.throws(()=>capture(checked,{review:{...review,productionDigest:sha("wrong")}},"Changed"),/together/);
   for(const patch of [{colourAt:"wrong"},{paletteAt:"old"},{typeAt:"stale"},{digest:""},{fileCount:0},
-    {comparisons:[]},{comparisons:[{id:"logo",score:.8}]},{comparisons:[{id:"mark",score:.99}]}]){
+    {comparisons:[]},{comparisons:[{id:"logo",score:.6}]},{comparisons:[{id:"mark",score:.99}]}]){
     assert.throws(()=>capture(coloured,{production:{...production,...patch}},"Invalid proof"),/production preview/);
   }
   const book={...reviewed.book,1:[...reviewed.book[1]]};

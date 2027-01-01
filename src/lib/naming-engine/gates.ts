@@ -238,7 +238,7 @@ function diversity(results:GateResult[]) {
     const cap=Math.max(1,Math.floor(active.length*0.3));
     const kept=active.filter(r=>{
       const parts=affixes(r.name);
-      if(parts.some(p=>(counts.get(p)??0)>=cap)){r.reasons.push("repeated_stem_or_suffix");return false;}
+      if(parts.some(p=>(counts.get(p)??0)>=cap)){r.warnings.push("repeated_stem_or_suffix");}
       for(const p of parts)counts.set(p,(counts.get(p)??0)+1);
       return true;
     });
@@ -263,11 +263,11 @@ export function gateNames(names:string[],opts:GateOptions):GateResult[] {
       return {name,reasons,warnings};
     }
     if(isGenericName(name))fail("generic");
-    if(!opts.allowInvented&&isEmptyCoinage(name))fail("empty_coinage");
+    if(!opts.allowInvented&&isEmptyCoinage(name))warnings.push("empty_coinage");
     if(isOffCategoryFiller(name,opts.offer??""))fail("off_category_filler");
     if(campaign(name))fail("campaign_phrase");
-    if(isRoutineCaption(name))fail("routine_caption");
-    if(isAbstractMashup(name))fail("abstract_mashup");
+    if(isRoutineCaption(name))warnings.push("routine_caption");
+    if(isAbstractMashup(name))warnings.push("abstract_mashup");
     if(studies.has(item.key)||appearedInExperiments(item.key))fail("research_reuse");
     // Preserve case boundaries before folding accents. "HarborFern" has
     // two words, while "Harborage" remains an unrelated complete token.

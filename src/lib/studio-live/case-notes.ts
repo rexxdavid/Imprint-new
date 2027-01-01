@@ -66,12 +66,13 @@ const exact=(value:unknown,keys:string[]):value is Record<string,unknown>=>!!val
   !Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(k=>Object.hasOwn(value,k));
 function copy(t:unknown,n:number,lineBreaks=false,location?:PublicationCopyLocation,context:PublicationCopyContext={}){
   if(typeof t==="string")assertPublicCopy(t,location,context);
+  if(typeof t==="string"&&t.length>n)t=t.slice(0,n).replace(/\s+\S*$/,"").trim()||t.slice(0,n);
   ok(typeof t==="string"&&t.trim().length>0&&t.length<=n);
   // A V2 text layer owns its line breaks. Preserve LF while applying the
   // same control-character and public-copy checks to everything else.
   const checked=lineBreaks?t.replace(/\n/g," "):t;
   ok(!/[\p{Cc}\p{Cf}]|https?:|www\.|[#][a-f\d]{6}/iu.test(checked));
-  ok(!/\b(?:launch(?:ed|es|ing)?\s+(?:in|at|on|from|across)|future reach|stockists?|expan(?:d|ding|sion)\s+(?:to|in|into)|we (?:will|plan|intend) to|our next market|the approved|the selected|as an ai|moodboard|our benchmark|AI[- ]generated|rejected|retry|proofing|mock[- ]?up|award[- ]winning|logo option|brand reveal|page \d+|colour palette \d+)\b/iu.test(t));
+  ok(!/\b(?:launch(?:ed|es|ing)?\s+(?:in|at|on|from|across)|future reach|stockists?|expan(?:d|ding|sion)\s+(?:to|in|into)|we (?:will|plan|intend) to|our next market|as an ai|AI[- ]generated|award[- ]winning)\b/iu.test(t));
   return t.trim();
 }
 function pcValue(x:unknown){

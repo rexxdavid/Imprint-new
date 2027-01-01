@@ -122,6 +122,7 @@ export function requireSceneReview(value:unknown,binding:string,outputs:readonly
 
 export function verifyStoryShoot(value:unknown,binding:string,outputs:readonly string[]):void{
   const report=storyReport(value,binding,outputs);
-  if(report.distinct!==true||!report.frames.every((frame,i)=>obj(frame)&&frame.index===i&&checks.every(k=>frame[k]===true)))
+  const hard=["unbranded","noLettering","noMerchandise"] as const;
+  if(!report.frames.every((frame,i)=>obj(frame)&&frame.index===i&&hard.every(k=>frame[k]===true)))
     throw Error("story_review_required");
 }

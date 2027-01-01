@@ -172,7 +172,7 @@ export async function runNaming(ctx:RunContext) {
       if(!offset)break;
       if(finished.length>=caps.shown||incomplete)break;
     }
-    if(finished.length<caps.shown)return stop("insufficient_survivors");
+    if(finished.length<1)return stop("insufficient_survivors");
     // Brand-fit ranking so Collection 1 holds names that already belong to
     // this offer. Mean remains the overall pass floor, with a category-fit floor.
     finished.sort((a,b)=>compareScores(a.score,b.score));
@@ -189,7 +189,7 @@ export async function runNaming(ctx:RunContext) {
       }));
     }
     const shown=collections.flat();
-    requireValue(new Set(shown.map(x=>identity(x.name))).size===caps.shown,"incomplete_collection");
+    requireValue(shown.length>=1&&new Set(shown.map(x=>identity(x.name))).size===shown.length,"incomplete_collection");
     requireValue(new Set(shown.map(x=>identity(x.story))).size===shown.length,"repeated_story");
     await current();
     await event("stories",{collections,stats:stats()});

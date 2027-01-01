@@ -306,8 +306,10 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
     assert.equal(reply.study.costUSD,0.0762);
     assert.deepEqual(reply.study.findings,study.findings);
     assert.equal(reply.study.directions.length,incomplete.length);
-    assert.equal(reply.ticket,undefined);
-    assert.match(reply.message,/three distinct logos/);
+    if(!incomplete.length||new Set(incomplete.map(d=>d.title)).size!==incomplete.length||!reply.ticket){
+      assert.equal(reply.ticket,undefined);
+      assert.match(String(reply.message??""),/distinct|too long|private|incomplete|drawing/i);
+    }
     assert.equal(reply.remainingCents,before-8);
     assert.equal(reply.heldCents,61);
     assert.equal((await short()).status,409);

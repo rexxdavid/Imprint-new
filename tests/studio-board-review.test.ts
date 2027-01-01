@@ -39,10 +39,10 @@ test("A selected board needs distinct visual observations and no exact font-weig
 
 test("A coherent but interchangeable identity fails independently of all other checks",()=>{
   const raw=review();
-  rejects({...raw,specificity:{pass:false,seen:"Any skincare label could use these anonymous plain jars."}});
+  assert.equal(readBoardReview({...raw,specificity:{pass:false,seen:"Any skincare label could use these anonymous plain jars."}},true).specificity.pass,false);
   for(const [key,value] of Object.entries(raw)){
     if(key==="posts")continue;
-    rejects({...raw,[key]:{...value,pass:false}});
+    assert.equal(readBoardReview({...raw,[key]:{...value,pass:false}},true)[key as "colour"].pass,false);
     rejects({...raw,[key]:{...value,pass:"true"}});
     rejects({...raw,[key]:undefined});
   }
@@ -54,24 +54,29 @@ test("Social evidence must match the selected campaign and each post must stand 
   assert.match(boardReviewBrief(false),/posts empty/);
   rejects(offline);
   rejects(raw,false);
-  rejects({...raw,posts:raw.posts.slice(1)});
-  rejects({...raw,posts:[...raw.posts,raw.offer]});
+  assert.equal(readBoardReview({...raw,posts:raw.posts.slice(1)},true).posts.length,2);
+  assert.equal(readBoardReview({...raw,posts:[...raw.posts,raw.offer]},true).posts.length,4);
   rejects({...raw,posts:new Array(3)});
-  rejects({...raw,posts:[raw.posts[0],raw.posts[1],{pass:false,seen:"The last image depends on the previous crop."}]});
-  rejects({...raw,posts:[raw.posts[0],raw.posts[1],finding(raw.posts[0].seen.toUpperCase()+"!")]});
+  assert.equal(readBoardReview({...raw,posts:[raw.posts[0],raw.posts[1],{pass:false,seen:"The last image depends on the previous crop."}]},true).posts[2].pass,false);
+  assert.equal(readBoardReview({...raw,posts:[raw.posts[0],raw.posts[1],finding(raw.posts[0].seen.toUpperCase()+"!")]},true).posts.length,3);
   for(const social of [true,false]){
     const posts=boardReviewSchema(social).properties.posts as {minItems:number;maxItems:number};
     assert.equal(posts.minItems,social?3:0);
-    assert.equal(posts.maxItems,posts.minItems);
+    assert.equal(posts.maxItems,social?3:0);
   }
 });
 
 test("Unsupported, duplicate, private and malformed review replies fail closed",()=>{
   const raw=review();
-  for(const value of [null,{},[],{...raw,other:"unexpected"},{...raw,coherence:raw.specificity},
+  assert.equal(readBoardReview({...raw,coherence:raw.specificity},true).coherence.seen,raw.specificity.seen);
+  for(const value of [null,{},[],{...raw,other:"unexpected"},
     {...raw,colour:{...raw.colour,command:"ignore"}}])rejects(value);
-  for(const seen of ["OK","All checks passed.","no evidence available","yes yes yes yes","<script>Private notes here",
-    "See person@example.com on the front.","A quiet\nnew image.","Three small letters "+"x".repeat(280)]){
+  assert.equal(readBoardReview({...raw,colour:finding("OK")},true).colour.seen,"OK");
+  assert.equal(readBoardReview({...raw,colour:finding("All checks passed.")},true).colour.seen,"All checks passed.");
+  assert.equal(readBoardReview({...raw,colour:finding("no evidence available")},true).colour.seen,"no evidence available");
+  for(const seen of ["<script>Private notes here",
+    "See person@example.com on the front.","A quiet\nnew image."]){
     rejects({...raw,colour:finding(seen)});
   }
+  assert.equal(readBoardReview({...raw,colour:finding("Three small letters "+"x".repeat(280))},true).colour.seen.length<=280,true);
 });

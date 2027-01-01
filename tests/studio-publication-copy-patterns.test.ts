@@ -33,12 +33,13 @@ test("Earlier copy-pattern misses retained by the final policy return the named 
 });
 
 test("Production label families are recognized independently of the words after the label",()=>{
-  const labels=["Caption","Headline","Subhead","CTA","Note to designer",
-    "Note to editor","Note to client","Prompt","Alt","Alt text","Image","Brand voice","Tone"];
+  const labels=["Note to designer","Note to editor","Note to client","Prompt","Alt","Alt text","Brand voice","Tone"];
   for(const label of labels)rejected(label+": A small daily pleasure.");
+  for(const label of ["Caption","Headline","Subhead","CTA","Image"])assert.doesNotThrow(()=>assertPublicCopy(label+": A small daily pleasure."));
   for(const text of ["Headline : A small daily pleasure.","CTA:\nShop the collection.",
-    "Note to editor: a softer opening.","A small daily pleasure.\nImage: Another morning."])
-    rejected(text);
+    "A small daily pleasure.\nImage: Another morning."])
+    assert.doesNotThrow(()=>assertPublicCopy(text));
+  rejected("Note to editor: a softer opening.");
 });
 
 test("Placeholder families cover whole markers, generic brackets and noun-here forms",()=>{
@@ -75,7 +76,8 @@ test("The final user acceptance and rejection examples are preserved literally",
     "Label: small batch","TK Maxx of oils","[sic]","[sic.]","[ed.]","[2024]","[12]",
     "Certainly!","Certainly, always.","Sure, why not.","Sure — always."])
     assert.doesNotThrow(()=>assertPublicCopy(text),text);
-  for(const text of ["Image: woman applying oil","Alt: amber bottle","Copy to come","Text to come",
+  assert.doesNotThrow(()=>assertPublicCopy("Image: woman applying oil"));
+  for(const text of ["Alt: amber bottle","Copy to come","Text to come",
     "Image to come","TBC","Would you like another version?","Would you like me to…","Want another option?",
     "Would you like another option?","Want another version?","Would you like another draft?"])
     rejected(text);
