@@ -11,12 +11,13 @@ import { bounded, Problem } from "../ava-api";
 import { stateKey } from "../ava-store";
 import { LogoError, object } from "./logo-engine";
 import { BriefChanged, studioBrief as checkIdentityBrief } from "../shared-brief-store";
-import { previewRegistration, registerSubmission } from "./register-submission";
+import { clientTesting } from "../client-testing";
+import { previewRegistration, registerSubmission, submitSelection } from "./register-submission";
 import { applyCustomerDecision } from "./customer-decision";
 import { requireIdentityFontCoverage } from "./font-coverage";
 import {retainedChoices,retainedDraft} from "./retained-master";
 import { loadClientLogoProject, loadReviewLogoProject,loadKeptProject,originalFile } from "./logo-project";
-import { maxSubmissionBytes, readReview, reviewStatus, writeReview, reviewDecision, followUpReview } from "./review-submission";
+import { maxSubmissionBytes, readReview, reviewStatus, reviewDecision, followUpReview } from "./review-submission";
 import { adminSessionValid, openAdminSession } from "../auth";
 import { sql, transaction } from "../db";
 import { assertSameOrigin, isSameOriginRequest, clientToken, json, readCookie, readJson, sha256 } from "../http";
@@ -168,6 +169,10 @@ export async function handleIdentityApi(
             const current=await reviewStatus(db,sessionId,registered.sourceRevision);
             if(current.revision!==registered.reviewRevision || current.proof!==registered.proof)
               throw new IdentityStoreError("review_changed");
+            if(registered.testProof){
+              if(!clientTesting()||current.status!=="test_proof")throw new IdentityStoreError("invalid_test_proof");
+              return json({...current,testing:true});
+            }
             return json({...current,status:"approved"});
           }
         }
@@ -177,7 +182,8 @@ export async function handleIdentityApi(
           throw error;
         });
         if(body?.action==="follow_up")return json(await followUpReview(db,project,body));
-        return json(body?await writeReview(db,project,body):await reviewStatus(db,sessionId,project.sourceRevision));
+        const result=body?await submitSelection(db,project,body,env):await reviewStatus(db,sessionId,project.sourceRevision);
+        return json(clientTesting()?{...result,testing:true}:result);
       });
     }
     if (key === "logo/client") return await handleClientLogo(request,env);
@@ -216,7 +222,7 @@ export async function handleIdentityApi(
         const project=await loadKeptProject(token);
         const draft=retainedDraft(project,body);
         if(!draft)throw new IdentityStoreError("choices_changed");
-        return json(await writeReview({sql,transaction},project,draft));
+        return json(await submitSelection({sql,transaction},project,draft,env));
       });
     }
     if(key==="kept/original"&&request.method==="GET"){
@@ -242,7 +248,7 @@ export async function handleIdentityApi(
             const project=await loadKeptProject(token);
             const choices=retainedChoices(project);
             if(choices&&choices.types.length&&choices.colours.length&&project.keptMaster){
-              view.kept={...choices,revision:(await reviewStatus({sql,transaction},sessionId)).revision};
+              view.kept={...choices,...(clientTesting()?{testing:true as const}:{}),revision:(await reviewStatus({sql,transaction},sessionId)).revision};
               view.brand.approved_name=project.brief.name;
               view.logo={...view.logo,present:true,svg:project.keptMaster.svg,svg_renderable:true,paper:choices.colours[0].paper};
             }else view.originalReview=true;
@@ -423,7 +429,7 @@ export async function handleIdentityApi(
 
         if (action === "track-c" && request.method === "POST") {
           requireRevision(body, state);
-          if (!state.reconstruction || state.reconstruction.track !== "C") {
+          if (state.registration?.testProof || !state.reconstruction || state.reconstruction.track !== "C") {
             return json({ error: "track_c_inspection_not_required" }, 409);
           }
           const actor = typeof body?.actor === "string" ? body.actor.trim() : "";

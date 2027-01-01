@@ -11,7 +11,7 @@ import s from "./client-logo.module.css";
 import {revealLogoValidation} from "../../src/lib/logo-form-validation";
 
 export type ClientAccess={
-  providerLabel?:string;providerScope?:string;
+  testing?:boolean;providerLabel?:string;providerScope?:string;
   token:string; project:Omit<LogoProject,"sessionId">; archiveScope:string; ready:boolean; message:string;
 };
 type Fields=Exclude<keyof LogoBrief,"preference"|"format"|"secondary"|"initials">;
@@ -310,7 +310,7 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
         {brief.secondary==="monogram"?<p className={s.hint}>Choose a logo first. You can develop a monogram from its lettering when the name is present.</p>
           :brief.secondary&&brief.secondary!=="none"&&<p className={s.hint}>Choose a logo first. You can take a downloadable icon directly from its artwork for free, or request separate symbol research.</p>}
         {incompatible&&<p role="alert">Your current initials no longer match a selected logo type. Adjust the letters or deselect that type.</p>}
-        {ready&&<p className={s.hint}>This study uses up to $2.96 from the shared generation budget. An independent AI review checks the pencil sketches before inking and the finished logo before selection. You’ll see any direction that needs more work.</p>}
+        {ready&&<p className={s.hint}>{!client.testing&&"This study uses up to $2.96 from the shared generation budget. "}An independent AI review checks the pencil sketches before inking and the finished logo before selection. You’ll see any direction that needs more work.</p>}
         {ready?<><label className={s.consent}>
           <input data-testid="paid-consent" type="checkbox" required checked={consent} disabled={!canStart||incompatible} onChange={e=>confirm(e.target.checked)}/>
           <span>I agree to share the reviewed brief, Brand DNA, visual references and drawings with {client.providerLabel??"the provider shown in this project"} for planning, drawing and critique. IMPRINT will use Firecrawl for the public search keywords shown above and visit public image sources anonymously.</span>

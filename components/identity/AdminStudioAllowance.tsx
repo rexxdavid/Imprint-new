@@ -27,7 +27,7 @@ function Edition({run,url,refresh}:{run:AllowanceRun;url:string;refresh:()=>void
     }finally{setBusy(false);}
   }
   return <div className={s.section}>
-    <h4>{run.title??"Main edition"} · {run.balance} generation calls left</h4>
+    <h4>{run.title??"Main edition"} · {run.unlimited?"Client testing · No call limit":run.balance+" generation calls left"}</h4>
     {run.latest&&<p role="status">{run.latest.kind==="topup"?"Top-up":"Restored allowance"} · +{run.latest.amount} · Balance after adjustment {run.latest.balance}</p>}
     {!!run.stages.length&&<details><summary>Provider spend by stage</summary>
       {run.stages.map(item=><p key={item.stage}>{item.stage} · {item.attempts} attempts
@@ -66,9 +66,9 @@ export default function AdminStudioAllowance({sessionId}:{sessionId:string}){
   },[url,check]);
   if(!failed&&!runs.length)return null;
   return <section className={s.section}>
-    <h3>Studio allowance</h3>
+    <h3>{runs.some(run=>run.unlimited)?"Studio usage":"Studio allowance"}</h3>
     {failed&&<p role="alert">The Studio balance could not be confirmed.</p>}
     {runs.map(run=><Edition key={run.version} run={run} url={url} refresh={refresh}/>)}
-    <button type="button" onClick={refresh}>Check balance</button>
+    <button type="button" onClick={refresh}>{runs.some(run=>run.unlimited)?"Refresh usage":"Check balance"}</button>
   </section>;
 }

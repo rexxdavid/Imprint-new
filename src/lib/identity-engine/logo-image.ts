@@ -1,3 +1,4 @@
+import {testingLogo} from "./logo-meter";
 import sharp from "sharp";
 import {inspectPixels} from "./logo-vision";
 import {resolveAIProvider,providerImageRequest,providerFailureMessage,type AISelection} from "../ai-provider";
@@ -449,7 +450,7 @@ export async function renderLogoSketch(brief:LogoBrief, concept:Concept, feedbac
   const pixels=await sharp(Buffer.from(drawing.image.split(",")[1],"base64"),{limitInputPixels:1024*1024}).flatten({background:"#fff"}).resize(768,768,{fit:"inside"}).jpeg({quality:78}).toBuffer();
   const inspected=await inspectPixels(artworkInspectionBrief+" Report schema: "+JSON.stringify(artworkInspectionSchema),{brand:brief.name},["data:image/jpeg;base64,"+pixels.toString("base64")],AbortSignal.timeout(36000));
   assertArtworkInspection(inspected.value,(brief.avoid??"").split(/[,;\n]/).map(s=>s.trim()).filter(Boolean));
-  requireValid(Number.isFinite(inspected.costUSD)&&inspected.costUSD>=0&&inspected.costUSD<=0.1,"sketch_spend_limit");
+  requireValid(Number.isFinite(inspected.costUSD)&&inspected.costUSD>=0&&(testingLogo()||inspected.costUSD<=0.1),"sketch_spend_limit");
   return {...drawing,costUSD:Number((drawing.costUSD+inspected.costUSD).toFixed(9))};
 }
 
@@ -471,7 +472,7 @@ async function requestImage(_key:string,prompt:string,crop?:string,_selected:Dra
   const measured=providerUsage(reply,selected.model);
   const costUSD=await estimateUsageCost({provider:selected.provider,model:selected.model,units:{...measured.units,images:1},imageSize,usageKnown:measured.known});
   requireValid(typeof costUSD==="number"&&Number.isFinite(costUSD)&&costUSD>=0,"unverified_sketch_cost");
-  requireValid(costUSD<=LOGO_IMAGE_RESERVATION_USD,"sketch_spend_limit");
+  requireValid(testingLogo()||costUSD<=LOGO_IMAGE_RESERVATION_USD,"sketch_spend_limit");
   requireValid(Array.isArray(reply.data)&&reply.data.length===1&&(reply.data[0]?.media_type===undefined||reply.data[0]?.media_type==="image/png"),"invalid_sketch_response");
   return {image:checkedPng(reply.data[0]?.b64_json),model:selected.model,costUSD};
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import {AvaAnswerReview, QuickChoices} from "./AvaAnswerReview";
+import { TestingFeedback } from "./TestingFeedback";
 import { privateAvaText } from "../src/lib/ava-privacy";
 import { resolveLaunch, reviewedDna, reviewLaunch } from "../src/lib/ava-current";
 
@@ -603,6 +604,7 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
         <BrandDNA memory={session.memory} />
       </details>}
       <Transcript session={session} expanded={false} />
+      {done && <TestingFeedback token={token} stage="ava" item="Brand DNA" version={String(session.revision)}/>}
       {done && <Strategy next={entry} key={session.revision} enabled={session.strategyAvailable} token={token} interview={session.revision}
         waiting={waiting||savingExtra} unfinished={pending.length>0||!!(session.topUp?.length&&!session.topUpSaved&&!session.memory.topUp?.length&&extra.status!=="skipped")}>
       <section className={styles.nextPhase} aria-labelledby="ava-next-title">
@@ -735,7 +737,7 @@ function Consent({ session, voice, disabled, save, close }: {
           <p>Voice is optional and needs separate permission. Audio goes to {session.aiProviderLabel} using {session.aiModels?.realtime} for voice replies and {session.aiModels?.transcription} for transcription. You can withdraw permission in Privacy for future turns.</p>
         </details>
       </div>
-      <p id="privacy-terms">IMPRINT saves transcripts and analysis. Providers may retain data for safety.</p>
+      <p id="privacy-terms">IMPRINT saves your transcript and analysis. During testing, the team can review your work, choices and optional feedback to improve IMPRINT. Providers may retain data for safety.</p>
       {offerNaming ? (
         <label>
           <input type="checkbox" role="switch" data-testid="ava-starting-from-scratch"

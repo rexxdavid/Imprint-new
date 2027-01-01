@@ -1,3 +1,4 @@
+import {clientTesting} from "../client-testing";
 import {readAISettings} from "../ai-settings";
 import {avaConsentScopes} from "../ava-provider-consent";
 import {withAISettings,AIProviderError,providerFailureMessage} from "../ai-provider";
@@ -18,7 +19,7 @@ import { ensure, LogoError, object, readDesignBrief } from "./logo-engine";
 import { finishStudy,studyRoughs,PHASE_CENTS,ReviewError,type Continuation } from "./logo-review";
 import { checkLogoImageRoute, ADMIN_SUNBURST, type DrawingModel, type DrawingPlanner, validDevelopmentBrief, LOGO_IMAGE_MODEL, LOGO_SKETCH_RESERVATION_USD, renderLogoSketch, validSketchBrief } from "./logo-image";
 import {redrawRecovery} from "./logo-recovery";
-import { haltLogoTest, remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "./logo-meter";
+import { withLogoScope, haltLogoTest, remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "./logo-meter";
 import { VISUAL_RESEARCH_CENTS, isLogoTrio, LOGO_RESEARCH_CENTS, logoPublicTopic, researchLogo, researchSymbols, validateSymbolInput, secondaryBrief, StudyError, type LogoStudy } from "./logo-research";
 import { loadClientLogoProject, loadLogoProject } from "./logo-project";
 import type { LogoBrief, LogoProject, LogoProjectRef, SymbolInput } from "./logo-contract";
@@ -160,9 +161,9 @@ export async function handleClientLogo(request:Request,env:Env,api:Services=serv
         return clientReply({archiveScope,key});
       }
       const enabled=!!secret && logoTrialEnabled(env) && api.ready();
-      const ready=enabled && await remainingLogoCents()>=fullStudy;
+      const ready=enabled && (clientTesting(env)||await remainingLogoCents()>=fullStudy);
       const ai=avaConsentScopes(await readAISettings());
-      return clientReply({providerLabel:ai.providerLabel,providerScope:ai.providerScope,project:{...project,designEvidence:designEvidence(symbolEvidence)},archiveScope,ready,message:ready?"":enabled?"The shared test allowance is too low for a complete visual study. Your previous sketches are still available.":unavailable});
+      return clientReply({testing:clientTesting(env),providerLabel:ai.providerLabel,providerScope:ai.providerScope,project:{...project,designEvidence:designEvidence(symbolEvidence)},archiveScope,ready,message:ready?"":enabled?"The shared test allowance is too low for a complete visual study. Your previous sketches are still available.":unavailable});
     }
     ensure(secret,unavailable,"trial_disabled",403);
     const session=createHmac("sha256",secret).update("imprint/client-logo/ticket/v1\0"+token).digest("hex");
@@ -254,6 +255,7 @@ async function symbolPreview(token:string,session:string,body:Record<string,unkn
 // No client can opt into the admin mode through request parameters.
 async function handleLogoAction(request:Request,env:Env,api:Services,session:string,token?:string) {
   const client=token!==undefined;
+  const testing=client&&clientTesting(env);
   try {
     ensure(request.method==="POST" && isSameOriginRequest(request) &&
       request.headers.get("content-type")?.split(";")[0].trim()==="application/json","Use the IMPRINT test page.","same_origin_required",403);
@@ -276,7 +278,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     }
     if(client && action==="symbolBrief"){
       const {input,preview}=await symbolPreview(token,session,body);
-      const ready=logoTrialEnabled(env) && api.ready() && await remainingLogoCents()>=studyCents;
+      const ready=logoTrialEnabled(env) && api.ready() && (testing||await remainingLogoCents()>=studyCents);
       const ai=avaConsentScopes(await readAISettings());
       return clientReply({input,preview,ready,providerLabel:ai.providerLabel,providerScope:ai.providerScope});
     }
@@ -510,7 +512,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     // The provider check is free and precedes the durable action lock. Check
     // enough headroom for a complete round before initiating research.
     const required=visual?(action==="research"?fullStudy:action==="develop"?cents:2*cents):action==="research"?cents+3*sketchCents:cents;
-    ensure(await remainingLogoCents()>=required,"The remaining test allowance is too small for this step.","budget_exhausted",402);
+    ensure(testing||await remainingLogoCents()>=required,"The remaining test allowance is too small for this step.","budget_exhausted",402);
     ensure((isStudy?body.providerScope:ticketProviderScope)===ai.providerScope,
       "The AI provider settings changed, or this study has an older permission. Reload the brief and approve the current provider before starting a new study.","provider_consent_required",403);
     const problem=action==="symbol"?"":await api.imageCheck(imageModel);
@@ -525,13 +527,13 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       await checkProject();
       ensure(avaConsentScopes(await readAISettings()).providerScope===ai.providerScope,
         "The AI provider changed. Reload this brief and approve the current provider.","provider_consent_required",403);
-      const hold=await reserveLogoCall({requestId:id,run,action,index,cents});
+      const hold=await reserveLogoCall({requestId:id,run,action,index,cents},testing);
       await recovery?.reserve();
       return hold;
     });
     try {
-      const {costUSD,result}=await withAISettings(providerSettings,()=>withUsageContext({engine:"logo",sessionId:usageSessionId,runId:run,brandName:name},execute));
-      if (!Number.isFinite(costUSD) || costUSD>cents/100) throw Error("sketch_spend_limit");
+      const {costUSD,result}=await withAISettings(providerSettings,()=>withUsageContext({engine:"logo",sessionId:usageSessionId,runId:run,brandName:name},()=>withLogoScope(testing,execute)));
+      if (!Number.isFinite(costUSD) || costUSD<0 || !testing&&costUSD>cents/100) throw Error("sketch_spend_limit");
       // Approval can change during a provider call. Recheck under the owner
       // lock and retain only the financial receipt if access has changed.
       // No artwork, ticket or reusable reply leaves a withdrawn project.
@@ -553,7 +555,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       const code=error instanceof Error ? error.message : "";
       const studyError=isStudy && error instanceof StudyError ? error : undefined;
       const verified=error instanceof ReviewError?error.settledUSD:studyError?.verifiedCostUSD;
-      if (studyError?.overrun || code==="sketch_spend_limit" || code==="invalid_sketch_usage") await haltLogoTest();
+      if (!testing&&(studyError?.overrun || code==="sketch_spend_limit" || code==="invalid_sketch_usage")) await haltLogoTest();
       else if (verified!==undefined) await settleLogoCall(reservation,verified);
       if(error instanceof AIProviderError)return client?clientError(error):json({error:error.code,provider:error.provider,message:providerFailureMessage(error),remainingCents:await remainingLogoCents(),heldCents:await unsettledLogoCents()},503);
       if(client){

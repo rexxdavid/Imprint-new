@@ -1,5 +1,7 @@
+import {journal} from "../journey-log";
 import {selectedRange} from "../product-range";
-import {restoreDispatch} from "./allowance";
+import {clientTesting} from "../client-testing";
+import {dispatchStageSql,restoreDispatch} from "./allowance";
 import {ensureStudioAccess} from "./access";
 import {createHash,randomUUID} from "node:crypto";
 import {sql, transaction} from "../db";
@@ -8,7 +10,7 @@ import {approvedClientRuntime,approvedQaRuntime} from "../ava-runtime";
 import {identitySystemEnabled} from "../identity-engine/flag";
 import {createIdentityStore} from "../identity-engine/store";
 import {advanceStudio as recordStudioStep,studioBrief,type BriefPointer} from "../shared-brief-store";
-import {approvedProject,projectScreen,visibleAsset,coreApproved,coreToReview,type Project,type Run,type RunData} from "./project";
+import {approvedProject,canRecheckDelivery,projectScreen,visibleAsset,coreApproved,coreToReview,type Project,type Run,type RunData} from "./project";
 import {digestOf} from "../identity-engine/digest";
 import {ArtworkRepairHold} from "../artwork-guards";
 import {hasConfirmedStudioPayment} from "../studio-payment";
@@ -18,7 +20,7 @@ import {withUsageContext,recordUsageHold} from "../ai-usage";
 import {campaignProject,editionDigest,validCampaignId} from "./campaign";
 import {processing,readChoice,type Choice} from "./contract";
 import {advanceStudio,type Asset} from "./studio-flow";
-import {deliveryVersion} from "./delivery-policy";
+import {deliveryVersion,isTestingDelivery} from "./delivery-policy";
 import {privateStudioText,PublicationCopyRejected,unsafeStudioEdition} from "./publication";
 import {storyIssue,storyText} from "./story";
 import {safeStudioKit} from "./studio-export";
@@ -67,7 +69,8 @@ export function localAssembly(data:RunData){
 async function resolve(tokenHash:string,reading=false,campaign?:string,setupRevision?:number):Promise<Context>{
   const [owner]=await sql<{id:string}>("select id from sessions where resume_token_hash=$1 and semantic_consent is true for update",[tokenHash]);
   if(!owner)throw new Denied(401);
-  if(!await hasConfirmedStudioPayment(owner.id,sql))throw new Denied(402,"payment_required");
+  const testing=clientTesting();
+  if(!testing&&!await hasConfirmedStudioPayment(owner.id,sql))throw new Denied(402,"payment_required");
   const store=createIdentityStore(owner.id,{sql,transaction});
   const state=await store.readState(true);
   if(state.registration?.brief&&!state.research&&state.context?.research?.version)
@@ -82,20 +85,25 @@ async function resolve(tokenHash:string,reading=false,campaign?:string,setupRevi
   const edition=editionDigest(parent,campaign);
   type Listed={id:string;title:string;expiredRun?:Pick<Run,"payload"|"stopped"|"worker_id">};
   const [run]=await sql<Run&{active:boolean;parent_digest:string|null;campaign_title:string;campaign_brief:string;editions?:Listed[]}>(
-    "select payload,revision,proof_digest,worker_id,stopped,public_topic,remaining_calls,expires_at>now() as active,"+
+    "select payload,revision,proof_digest,worker_id,stopped,public_topic,remaining_calls,($3::boolean or expires_at>now()) as active,"+
     " parent_digest,campaign_id,campaign_title,campaign_brief,"+
     " (select jsonb_build_object('kind',kind,'amount',amount,'balance',balance,'revision',a.revision)"+
     " from imprint_studio_adjustments a where a.session_id=u.session_id and a.identity_digest=u.identity_digest"+
     " order by a.created_at desc limit 1) as adjustment,"+
     " (select jsonb_agg(jsonb_build_object('id',c.campaign_id,'title',c.campaign_title,"+
-    " 'expiredRun',case when c.expires_at<=now() then jsonb_build_object('payload',c.payload,"+
+    " 'expiredRun',case when not $3 and c.expires_at<=now() then jsonb_build_object('payload',c.payload,"+
     " 'stopped',c.stopped,'worker_id',c.worker_id) end) order by c.campaign_id)"+
     " from imprint_studio_runs c where c.session_id=u.session_id and c.parent_digest=coalesce(u.parent_digest,u.identity_digest)"+
-    " and (c.expires_at>now() or c.payload#>>'{state,stage}' in ('revealed','failed','building','verifying'))) as editions,"+
+    " and ($3 or c.payload#>>'{deliveryApproval,mode}' is distinct from 'client-testing')"+
+    " and ($3 or c.expires_at>now() or c.payload#>>'{state,stage}' in ('revealed','failed','building','verifying'))) as editions,"+
     " (worker_id is not null and lease_until<now()) as expired from imprint_studio_runs u where "+where+
-    " for update of u",[owner.id,edition]);
+    " for update of u",[owner.id,edition,testing]);
   if(!run&&!campaign&&reading)throw new Denied(425);
   if(!run||(run.campaign_id??undefined)!==campaign||(campaign&&run.parent_digest!==parent))throw new Denied(404);
+  if(!testing&&isTestingDelivery(run.payload))throw new Denied(409);
+  // No quota messages or action blocks during testing. Existing paid balances
+  // stay intact, and worker leases and pending receipts remain authoritative.
+  if(testing){delete run.remaining_calls;delete run.adjustment;}
   // Apply the same read and recovery conditions as opening the edition.
   // Never include stored payloads or worker details in the client response.
   if(run.editions){
@@ -142,7 +150,7 @@ function jobStore(ctx:Context,tokenHash:string):JobIO{
     read:(asset:Asset)=>readBytes(p,asset.digest),
     async attempt(operation){
       const [row]=await sql<{count:number}>("select count(*)::int as count from imprint_studio_dispatch where "+where+
-        " and regexp_replace(operation,'^(closed-(invalid|unfulfilled):)?pending:[0-9a-f]{64}:','')=$3",[...pair(p),operation]);
+        " and "+dispatchStageSql+"=$3",[...pair(p),operation]);
       return Math.max(1,row?.count??1);
     },
     receipts:{
@@ -197,13 +205,14 @@ function jobStore(ctx:Context,tokenHash:string):JobIO{
       if(r.repairOnly||p.shared&&!selectedRange(p.shared))return false;
       return transaction(async()=>{
         await assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
-        const rows=await sql("update imprint_studio_runs set remaining_calls=remaining_calls-1,lease_until="+lease+
-          " where "+where+" and remaining_calls>0 and not stopped returning revision",pair(p));
+        const testing=clientTesting();
+        const rows=await sql("update imprint_studio_runs set remaining_calls=remaining_calls-case when $3::boolean then 0 else 1 end,lease_until="+lease+
+          " where "+where+" and ($3 or remaining_calls>0) and not stopped returning revision",[...pair(p),testing]);
         if(!rows.length)return false;
-        // Unknown outcomes remain reserved. Only an invalid reply or an
-        // operator-confirmed absence of output can restore this call.
+        // A test request still needs the same dispatch, cost and receipt trail.
+        const stage=testing?"client-testing:"+operation:operation;
         await sql("insert into imprint_studio_dispatch(session_id,identity_digest,revision,operation) values($1,$2,$3,$4)",
-          [...pair(p),r.revision,requestDigest?"pending:"+requestDigest+":"+operation:operation]);
+          [...pair(p),r.revision,requestDigest?"pending:"+requestDigest+":"+stage:stage]);
         return true;
       });
     }
@@ -268,7 +277,8 @@ export function apply(ctx:Context,event:Choice):RunData{
   const {run,project}=ctx,data=run.payload;
   if(data.plannerRepair||data.state?.failure?.reason==="publication_copy_rejected")throw new Denied(409);
   if(data.state?.stage==="failed"&&data.state.failure?.reason==="photo_review_required")throw new Denied(409);
-  if(data.state?.stage==="failed"&&data.state.failure?.resume==="verifying"&&data.state.pdf)throw new Denied(409);
+  if(data.state?.stage==="failed"&&data.state.failure?.resume==="verifying"&&data.state.pdf&&
+    (event.type!=="retry"||!canRecheckDelivery(run)||!localAssembly(data)))throw new Denied(409);
   if(!run.repairOnly&&project.shared&&!selectedRange(project.shared))throw new Denied(409);
   if(run.pendingReceipt||run.repairOnly&&event.type!=="retry")throw new Denied(409);
   if(!run.repairOnly&&run.remaining_calls===0&&event.type!=="keep_note")throw new Denied(409);
@@ -337,6 +347,8 @@ export async function handleStudio(request:Request,schedule:Schedule){
         if(!info)throw new Denied(404);
         const bytes=await readBytes(project,id);
         if(info.mime==="application/zip"&&!safeStudioKit(bytes,project.svg,project.mark,project.productionCount))throw new Denied(409);
+        if(clientTesting()&&!info.mime.startsWith("image/"))await journal(project.lock.sessionId,{kind:"studio",
+          edition:project.lock.identityDigest,revision:ctx.run.revision,action:"File served",subject:info.name},undefined,ctx.brief?.epoch);
         return new Response(new Uint8Array(bytes),{headers:{"content-type":info.mime,
           "cache-control":"private, no-store","x-content-type-options":"nosniff",
           "content-disposition":(info.mime.startsWith("image/")?"inline":"attachment")+'; filename="'+info.name+'"'}});
@@ -369,7 +381,17 @@ export async function handleStudio(request:Request,schedule:Schedule){
         next.files=undefined;
       }
       const local=input.event.type==="keep_note"||input.event.type==="approve_core"&&!!next.state;
-      return persist(current,next,local?null:randomUUID());
+      const saved=await persist(current,next,local?null:randomUUID());
+      if(clientTesting()){
+        const event=input.event;
+        const subject=event.type==="approve_core"?event.choice:event.type==="select"?
+          current.run.payload.state?.boards.find(b=>b.id===event.boardId)?.title??event.boardId:
+          "applicationId" in event?current.run.payload.state?.applications?.find(a=>a.id===event.applicationId)?.title??event.applicationId:undefined;
+        await journal(current.project.lock.sessionId,{kind:"studio",edition:input.version,revision:saved.run.revision,
+          action:event.type,subject,note:"note" in event?event.note:event.type==="approve"?next.reviewedStory:undefined,
+          outputs:event.type==="approve"?next.state?.applications?.map(a=>a.title+" · "+a.asset.digest):undefined},undefined,current.brief?.epoch);
+      }
+      return saved;
     });
     if(ctx.run.worker_id){
       const offline:DirectorConfig={enabled:false,apiKey:"",textModel:"",imageModel:"",quality:"high"};

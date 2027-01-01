@@ -1,5 +1,7 @@
 "use client";
 
+import {TestingFeedback} from "../TestingFeedback";
+
 import {useEffect,useRef,useState} from "react";
 import {originalType,originalPalette,matchesType,matchesColours} from "../../src/lib/identity-engine/protected-style";
 import {currentLogoColour,currentProduction,sameChoice,type CaseRecord,type Choice,type Change} from "../../src/lib/identity-engine/logo-case";
@@ -136,9 +138,9 @@ function Journey(props:Props){
     void change({palette:{...value,logo:choice,typeAt:type.at,at:new Date().toISOString()}},
       "Colour palette selected",value.title);
   };
-  if(step==="colour")return <>{header}<ClientPalette record={record} saving={saving} failure={failure}
+  if(step==="colour")return <>{header}<ClientPalette studioToken={props.studioToken} record={record} saving={saving} failure={failure}
     line={line} onReady={setReady} onSelect={choosePalette} onContinue={()=>go("to-logo-colour")}/></>;
-  if(onLogoColour&&palette)return <>{header}<ClientLogoColour key={palette.at} onCustom={protectedColour?undefined:choosePalette} record={record} choice={choice}
+  if(onLogoColour&&palette)return <>{header}<ClientLogoColour key={palette.at} studioToken={props.studioToken} onCustom={protectedColour?undefined:choosePalette} record={record} choice={choice}
     saving={saving} failure={failure} onReady={setReady} onSelect={option=>{
       if(saving||failure)return;
       void change({logoColour:{...option,logo:choice,mark:record.core?.mark,markAt:record.core?.at,
@@ -215,6 +217,8 @@ function StudyReview({studioToken,project,openSaved,record,choice,saving,failure
           {failure||(saving?"Saving…":approved?"Your identity choices are saved.":"Approval saves your choices to your project. You can then send them for review.")}
         </div>
       </>}
+      {record.clientStudy&&<TestingFeedback token={studioToken??""} stage="identity"
+        item="Full identity" version={proof.digest}/>}
     </div>
   </IdentitySpread>;
 }

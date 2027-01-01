@@ -124,7 +124,7 @@ export function approvalReference(state: IdentityState, kind: CustomerApprovalKi
     .map(({asset_id,version,digest}) => ({asset_id,version,digest}));
   const styles = kind === "identity_system" ? {type: state.typography?.roles, colour: state.colour?.roles,
     ...(state.registration?.studioStyleVersion?{studioStyleVersion:state.registration.studioStyleVersion}:{})} : undefined;
-  return "identity-v2/" + kind + "/" + digestOf({assets, svg: state.reconstruction?.svg, icon: state.approved_icon, ...(state.registration?.markUse?{markUse:state.registration.markUse}:{}), paper:state.registration?.paper, styles});
+  return "identity-v2/" + kind + "/" + digestOf({...(state.registration?.testProof?{testProof:true}:{}),assets, svg: state.reconstruction?.svg, icon: state.approved_icon, ...(state.registration?.markUse?{markUse:state.registration.markUse}:{}), paper:state.registration?.paper, styles});
 }
 export function approvalCurrent(state: IdentityState, kind: CustomerApprovalKind) {
   const vote = state.approvals?.customer.find(item => item.kind === kind);

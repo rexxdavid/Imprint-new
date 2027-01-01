@@ -19,6 +19,7 @@ type Status="checking"|"ready"|"previous"|"replace"|"sending"|"sent"|"usage"|"co
 // Reading submission status never renders or uploads the local artwork.
 // A review request is separate from identity approval and from Studio access.
 export default function StudySubmission({keepMark,token,sourceRevision,record,choice,proof,openSaved,refresh}:Props){
+  const [testing,setTesting]=useState(false);
   const [original,setOriginal]=useState("");
   const [proofCheck,setProofCheck]=useState<ProofCheck>();
   const [status,setStatus]=useState<Status>("checking");
@@ -31,8 +32,9 @@ export default function StudySubmission({keepMark,token,sourceRevision,record,ch
       if(ctl.signal.aborted)return;
       if(!result){setStatus("conflict");return;}
       revision.current=result.revision;
+      setTesting(!!result.testing);
       setProofCheck(result.proof===proof?result.proofCheck:undefined);
-      setStatus(result.proof===proof?"sent":result.revision?"previous":"ready");
+      setStatus(result.proof===proof?(result.testing&&result.status==="queued"?"ready":"sent"):result.revision?"previous":"ready");
     }).catch(()=>{if(!ctl.signal.aborted)setStatus("unknown");});
     return ()=>{ctl.abort();current.current=null;};
   },[token,sourceRevision,proof]);
@@ -63,6 +65,7 @@ export default function StudySubmission({keepMark,token,sourceRevision,record,ch
       dispatched=true;
       const result=await request(token,ctl.signal,body);
       if(ctl.signal.aborted)return;
+      if(result?.status==="test_proof"&&result.proof===proof&&result.revision>=revision.current){openSaved();return;}
       if(!result||result.proof!==proof||result.revision<=revision.current){setStatus("conflict");return;}
       setProofCheck(result.proofCheck);
       setStatus("sent");
@@ -75,11 +78,16 @@ export default function StudySubmission({keepMark,token,sourceRevision,record,ch
   return <section className={s.submission} aria-label="Project review">
     <div role="status" aria-live="polite">
       {status==="checking"&&<p>Checking your project…</p>}
-      {status==="previous"&&<p>A different draft is already in review. Keep it there or replace it with this selection.</p>}
-      {status==="replace"&&<p>This will replace the draft currently in review. Your saved identity will stay unchanged.</p>}
-      {canSend&&<p>Only your selected logo{record.core?(keepMark?", mark":", mark and its usage rules"):""}, type and colours will go to your project for review. There’s no charge.</p>}
-      {busy&&<p>Checking your artwork and sending it for review…</p>}
-      {status==="sent"&&<p data-testid="submission-sent">{proofCheck?.status==="blocked"?
+      {testing&&status==="previous"&&<p>A different draft is saved. You can replace it with this selection.</p>}
+      {testing&&canSend&&<p>Check your selected logo, type and colours before going to Studio.</p>}
+      {testing&&busy&&<p>Checking your artwork…</p>}
+      {testing&&status==="sent"&&<p data-testid="submission-sent">{proofCheck?.status==="blocked"?
+        "The artwork failed the file checks. Check the original or choose a different version.":"Your test proof is ready. Open your saved identity to check the artwork."}</p>}
+      {!testing&&status==="previous"&&<p>A different draft is already in review. Keep it there or replace it with this selection.</p>}
+      {!testing&&status==="replace"&&<p>This will replace the draft currently in review. Your saved identity will stay unchanged.</p>}
+      {!testing&&canSend&&<p>Only your selected logo{record.core?(keepMark?", mark":", mark and its usage rules"):""}, type and colours will go to your project for review. There’s no charge.</p>}
+      {!testing&&busy&&<p>Checking your artwork and sending it for review…</p>}
+      {!testing&&status==="sent"&&<p data-testid="submission-sent">{proofCheck?.status==="blocked"?
         (proofCheck.protected?"Your original stays locked. The reviewer needs to verify the production file before you can approve it.":
         "Your proof is saved. It needs another version to pass the production checks. Review the artwork or choose a different version and send it for review."):
         proofCheck?.status==="adjusted"?"A technical adjustment is ready for review. Your original proof is saved. You’ll see the reviewed version before you approve it.":
@@ -89,7 +97,7 @@ export default function StudySubmission({keepMark,token,sourceRevision,record,ch
       {status==="usage"&&<p>Review your mark usage rules. Keep them under 500 characters and remove private details or image prompts before submitting.</p>}
       {status==="changed"&&<p>We couldn’t match this artwork to your preview. Check your logo files again before sending.</p>}
     </div>
-    {status==="sent"&&<TrackCStatus token={token} proof={proof}/>}
+    {!testing&&status==="sent"&&<TrackCStatus token={token} proof={proof}/>}
     {canSend&&keepMark&&<label>Supply the original icon as an outlined IMPRINT SVG. This file stays fixed through review and replaces any proposed icon.
       <input type="file" accept=".svg" onChange={e=>{
         setOriginal("");
@@ -98,7 +106,7 @@ export default function StudySubmission({keepMark,token,sourceRevision,record,ch
       }}/>
     </label>}
     {canSend&&<button disabled={!!keepMark&&!original} className={ui.next} type="button" data-testid="send-for-review" onClick={()=>void send()}>
-      {status==="replace"?"Replace and send for review":"Send for review"}<NextArrow/></button>}
+      {testing?"Check artwork":status==="replace"?"Replace and send for review":"Send for review"}<NextArrow/></button>}
     {status==="previous"&&<button className={ui.next} type="button" onClick={()=>setStatus("replace")}>Replace review draft</button>}
     <div className={s.reviewLinks}>
       {status==="replace"&&<button type="button" onClick={()=>setStatus("previous")}>Cancel</button>}

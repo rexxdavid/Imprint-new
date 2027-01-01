@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {namingProviders} from "../src/lib/naming-engine/providers";
 import { initialMemory, type AvaMemory } from "../src/lib/ava-supervisor";
 import { approved, fromReport } from "../src/lib/naming-engine/brief";
+import {clientTestingEnv} from "./helpers/client-testing";
 import { blank, changeNaming, fresh, namingInputs, project, NAMING_LEASE_MS, type NamingState } from "../src/lib/naming-state";
 import type { NamingAction, NamingMode, NamingRound } from "../src/lib/naming-types";
 import { add } from "./naming-fixtures";
@@ -220,6 +221,29 @@ test("Invalid indices, ratings, reasons and incomplete collections fail atomical
   assert.deepEqual(s,before);
   s.rounds.open.ideas.pop();
   assert.throws(()=>apply(s,confirm),/invalid_review/);
+});
+
+test("Client testing · opening a fourteenth naming round preserves all results and sends only recent names",t=>{
+  const saved=process.env;
+  process.env=clientTestingEnv();
+  t.after(()=>{process.env=saved;});
+  const s=fresh();
+  s.rounds.open=round("open","Current");
+  s.previous=Array.from({length:12},(_,i)=>round("open","Earlier"+String.fromCharCode(65+i)));
+  const history=structuredClone(s.previous);
+  for(const intent of ["more","refine"]){
+    apply(s,{...start,intent});
+    const next=s.pending!;
+    assert.equal(next.choices.prior?.length,120);
+    assert.equal(next.choices.prior?.[0],"Current0");
+    assert.equal(next.choices.prior?.[10],"EarlierL0");
+    assert.equal(next.choices.prior?.includes("EarlierA0"),false);
+    approved(fromReport({memory:discovery()},next.choices,12),next.receipt);
+    assert.deepEqual(s.previous,history);
+    apply(s,{action:"cancel"});
+  }
+  process.env.IMPRINT_CLIENT_TESTING="0";
+  assert.throws(()=>apply(s,{...start,intent:"more"}),/brief_required/);
 });
 
 test("Refine uses private feedback. Explore more retains the exact approved direction and excludes prior names",()=>{

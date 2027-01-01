@@ -1,4 +1,6 @@
-import {usageFetch} from "../ai-usage";
+import {clientTesting} from "../client-testing";
+import {journal,publicSource,reportText} from "../journey-log";
+import {currentUsageContext,usageFetch} from "../ai-usage";
 import {namingPlan} from "./plan";
 import {unsafePublicContact} from "../ava-privacy";
 // Server-side port of palette-and-persona 8ad1fae0, naming-research.ts and
@@ -294,8 +296,14 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
     }
   };
   return async(query,signal)=>{
-    if(firecrawlAttempt.getStore())return run(query,signal);
-    return firecrawlAttempt.run({started:false,counted:false},()=>run(query,signal));
+    const result=await (firecrawlAttempt.getStore()?run(query,signal):
+      firecrawlAttempt.run({started:false,counted:false},()=>run(query,signal)));
+    const ctx=currentUsageContext();
+    if(ctx?.sessionId&&clientTesting()){
+      await journal(ctx.sessionId,{kind:"research",engine:ctx.engine,run:ctx.runId,purpose:researchPurpose.getStore()??"public search",
+        query:reportText(query),result:result.status,sources:result.results.map(r=>({title:reportText(r.title),url:publicSource(r.url)}))});
+    }
+    return result;
   };
 }
 

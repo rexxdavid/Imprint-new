@@ -7,7 +7,7 @@ import {advanceStudio as recordStep,studioBrief} from "../shared-brief-store";
 import {approvedProject,type RunData} from "./project";
 import type {Asset} from "./studio-flow";
 import {deliveryPreview,inspectDelivery} from "./inspect-delivery";
-import {finalizeDelivery,deliveryVersion} from "./delivery-policy";
+import {finalizeDelivery,deliveryVersion,isTestingDelivery} from "./delivery-policy";
 import {campaignProject,editionDigest,validCampaignId} from "./campaign";
 
 // Admin authentication, same-origin checks and a consented, locked founder
@@ -37,7 +37,9 @@ export async function reviewDelivery(id:string,request:Request,body:Record<strin
   if(s.stage!=="revealed" && !(s.stage==="failed"&&s.failure?.resume==="verifying"))return json({status:"empty"});
   const project=campaign?campaignProject(p,digest,run):p;
   const version=deliveryVersion(project,data);
-  const approved=data.deliveryApproval?.version===version&&s.stage==="revealed";
+  const released=data.deliveryApproval?.version===version&&s.stage==="revealed";
+  const testing=released&&isTestingDelivery(data);
+  const approved=released&&!testing;
   const blocked=(issues:string[])=>json({status:"blocked",version,assets:[],paths:[],facts:[],fonts:[],
     range:shared.range??{heroes:[],proposals:[]},issues},409);
   if(request.method==="POST"&&body?.version!==version)return blocked(["The delivery has changed. Refresh before reviewing."]);
@@ -59,7 +61,7 @@ export async function reviewDelivery(id:string,request:Request,body:Record<strin
   const inspection=await inspectDelivery(project,data,read,request.method==="GET"?async()=>"":undefined).catch(()=>undefined);
   if(!inspection)return blocked(["A file failed verification. Rebuild from the approved assets."]);
   const {proof}=inspection;
-  if(request.method==="GET")return json({...proof,status:approved?"approved":proof.issues.length?"blocked":"pending"});
+  if(request.method==="GET")return json({...proof,...(testing?{testing:true}:{}),status:approved?"approved":proof.issues.length?"blocked":"pending"});
   if(request.method!=="POST"||!body)return json({error:"invalid_decision"},400);
   const correcting=body.action==="correct_copy";
   if(correcting&&s.stage==="revealed")return blocked(["An issued book cannot be revised here."]);

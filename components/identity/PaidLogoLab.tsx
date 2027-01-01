@@ -140,8 +140,8 @@ async function request<T>(payload?:Record<string,unknown>, signal?:AbortSignal, 
   if (!response.ok || !data || data.error) {
     const message = typeof data?.message === "string" && data.message ? data.message :
       response.status === 401 ? (client?"Reopen your interview to continue.":"Sign in as an administrator, then check access again.") :
-      response.status === 429 ? "The test limit has been reached. Check your remaining budget." :
-      "The service couldn’t complete this request. Check access and budget before trying again.";
+      response.status === 429 ? "Please wait a moment before trying again." :
+      "The service couldn’t complete this request. Your saved work is still available.";
     throw new RequestError(message,response.status,data?.remainingCents,data?.heldCents);
   }
   return data as T;
@@ -288,7 +288,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
   frame:(index:number,version:number,crop:LogoCrop|null)=>void;
   record:CaseRecord|null; change:Change; locked:boolean;
   name:string; index:number; concept:Concept; versions:Sketch[]; canPay:boolean;
-  refinements:number; price:string; active:boolean; canDraw:boolean; queued:boolean;
+  refinements:number|"unlimited"; price:string; active:boolean; canDraw:boolean; queued:boolean;
   choice:Choice|null; choose:(choice:Choice|null)=>void;
   draw:(index:number,feedback?:string)=>Promise<boolean>;
 }) {
@@ -442,7 +442,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
             <textarea rows={4} value={feedback} maxLength={300} minLength={4} required disabled={active}
               placeholder="Keep the angled join. Open up the space around it." onChange={e=>setFeedback(e.target.value)}/>
           </label>
-          <p className={s.note}>{visual?"Your feedback starts two new pencil sketches and an independent review. Only a successful sketch proceeds to ink. This uses up to $0.90 from the shared generation budget. The original work stays in your study.":"This sends the original concept and your feedback to the image model for a fresh drawing. The previous image stays here."} {refinements} of 2 refinements left.</p>
+          <p className={s.note}>{visual?"Your feedback starts two new pencil sketches and an independent review. Only a successful sketch proceeds to ink. The original work stays in your study.":"This sends the original concept and your feedback to the image model for a fresh drawing. The previous image stays here."}{refinements!=="unlimited"&&<> {refinements} of 2 refinements left.</>}</p>
           <div className={s.inline}>
             <button type="submit" className={s.primary} data-testid="paid-submit-refine" disabled={!canPay||feedback.trim().length<4}>Redraw{price && " · up to "+price}</button>
             <button type="button" className={s.link} disabled={active} onClick={()=>setEditing(false)}>Cancel</button>
@@ -523,7 +523,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   // version following two rejected roughs can be the very first saved ink.
   const visualAttempts=[...versions.flat(),...Object.values(archive.record?.drafts??{}),
     ...(archive.record?.roughHistory??[])];
-  const refinements=Math.max(0,2-(client&&study?.references?.length
+  const refinements=client?.testing?"unlimited":Math.max(0,2-(client&&study?.references?.length
     ? visualAttempts.filter(row=>!!row.feedback).length
     : versions.reduce((n,rows)=>n+Math.max(0,rows.length-1),0)));
   const costs=study ? [study.costUSD,...versions.flat().map(v=>v.costUSD)] : [];
@@ -864,9 +864,9 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     {archive.failure && <p role="alert" className={s.warn}>Changes aren’t saved. {archive.failure} {study?"Download the ZIP before leaving.":""} {retrySave}</p>}
     {recoveryWarning&&<p className={s.warn} role="status">{recoveryWarning}</p>}
     {recovery&&recovery.caseId===archive.record?.id&&!busy&&!stale&&<div className={s.row}>
-      {recovery.ready&&<p className={s.note}>Logo {serial(recovery.index+1)} · Your original pencil studies are saved. Developing the selected rough starts one paid ink request and review.</p>}
+      {recovery.ready&&<p className={s.note}>Logo {serial(recovery.index+1)} · Your original pencil studies are saved. Developing the selected rough starts inking and review.</p>}
       <button className={s.secondary} type="button" data-testid="recover-redraw" disabled={archive.saving||!!archive.failure}
-        onClick={()=>void checkRedraw()}>{recovery.ready?"Develop saved rough · up to $0.45":recovery.feedback?"Check original redraw · no charge":"Check original drawing · no charge"}</button>
+        onClick={()=>void checkRedraw()}>{recovery.ready?(client?"Develop saved rough":"Develop saved rough · up to $0.45"):recovery.feedback?"Check original redraw · no charge":"Check original drawing · no charge"}</button>
       <button className={s.link} type="button" onClick={dismissRecovery}>Dismiss recovery</button>
     </div>}
     {error && <p className={s.warn} role="alert">{error} No automatic retry was made.</p>}
@@ -1043,7 +1043,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       </div> : <div data-testid="paid-results">
         {client?<>{progress}
           {stale&&<p className={s.warn} role="alert">Your brief has changed. You can still view and download this earlier study.</p>}
-          {hasTrio?<WordmarkComparison key={archive.record?.id} name={brief.name}
+          {hasTrio?<WordmarkComparison key={archive.record?.id} name={brief.name} token={client.token}
             study={study} book={book} record={archive.record} choice={choice}
             stageIndex={stage?.index} saving={selecting} locked={locked} select={select}
             openMark={openMark} showTypography={showTypography}

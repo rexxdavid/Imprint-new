@@ -61,7 +61,7 @@ export default function ClientLogo({token,back}:Props){
         const {project,ready,message,archiveScope}=payload;
         if(!project?.brief?.name || !Array.isArray(project.sources) || !/^[a-f0-9]{64}$/.test(project.sourceRevision) ||
           !/^[a-f0-9]{64}$/.test(archiveScope)||"sessionId" in project)throw Error();
-        setState({token:credential,project,ready:ready===true,message,archiveScope});
+        setState({token:credential,providerLabel:payload.providerLabel,providerScope:payload.providerScope,testing:payload.testing===true,project,ready:ready===true,message,archiveScope});
       }catch{if(!controller.signal.aborted)setState("retry")}
     })();
     return ()=>controller.abort();

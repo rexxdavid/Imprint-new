@@ -5,6 +5,7 @@ import {refinedBrief} from "../ava-refinement";
 import type {AvaReport} from "../ava-report";
 import type {ResearchScope} from "./research";
 
+export const priorNameContextSize=120;
 export const version="imprint.brand-dna.naming/1" as const;
 export const aesthetics=["Elegant","Minimalist","Artistic","Cultural","Playful","Bold","Contemporary","Institutional","Luxurious","Friendly","Expressive","Futuristic","Classic"];
 export type AvaRefinement=NonNullable<ReturnType<typeof refinedBrief>>;
@@ -99,7 +100,7 @@ function guidance(c:Choices,selected:Evidence[]):Guidance{
     extra.feedback=c.feedback.map(v=>privateText(v,255));
   }
   if(c.prior!==undefined){
-    requireValue(Array.isArray(c.prior)&&c.prior.length<=120,"invalid_choices");
+    requireValue(Array.isArray(c.prior)&&c.prior.length<=priorNameContextSize,"invalid_choices");
     extra.prior=c.prior.map(v=>privateText(v,48));
   }
   return extra;

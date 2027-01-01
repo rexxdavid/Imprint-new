@@ -432,3 +432,19 @@ test("Nine passing names cannot trigger writing or publication and a full first 
     }
   }
 });
+
+test("Testing records full pricing for every naming role and still rejects invalid charges",async()=>{
+  const {ctx,events}=replay();
+  const model=ctx.model;
+  ctx.testing=true;
+  ctx.model=async(j,s)=>({...await model(j,s),costUSD:1.25});
+  const out=await runNaming(ctx);
+  assert.equal(out.status,"ready");
+  assert.equal(out.stats.paid,5);
+  assert.equal(events.filter(e=>e.stage==="receipt").length,4);
+  assert(events.filter(e=>e.stage==="reserved").every(e=>!(e.payload as {maximumCents?:number}).maximumCents));
+  const invalid=replay();
+  invalid.ctx.testing=true;
+  invalid.ctx.model=async()=>({value:{},costUSD:-1});
+  await assert.rejects(runNaming(invalid.ctx),/invalid_cost/);
+});

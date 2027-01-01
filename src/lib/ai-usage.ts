@@ -24,6 +24,7 @@ export function withUsageContext<T>(context:UsageContext,work:()=>Promise<T>):Pr
   requireUsage(engines.includes(context.engine)&&(!context.sessionId||label(context.sessionId))&&(!context.runId||label(context.runId,220)));
   return contextStore.run({...contextStore.getStore(),...context,runId:context.runId??contextStore.getStore()?.runId??randomUUID()},work);
 }
+export function currentUsageContext(){return contextStore.getStore()}
 export function withUsageSink<T>(sink:Sink,work:()=>Promise<T>):Promise<T>{return sinkStore.run(sink,work);}
 function safeUnits(value:UsageUnits={}):UsageUnits{
   const out:UsageUnits={};

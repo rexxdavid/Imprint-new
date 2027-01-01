@@ -1,5 +1,7 @@
 "use client";
 
+import {TestingFeedback} from "../TestingFeedback";
+
 import {useEffect,useMemo,useRef,useState,type ComponentType} from "react";
 import type {LogoProject,SymbolInput,SymbolStudy} from "../../src/lib/identity-engine/logo-contract";
 import {filePart,sameChoice,type CaseRecord,type Change,type Choice,type MarkVersion} from "../../src/lib/identity-engine/logo-case";
@@ -151,7 +153,7 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
             <label className={s.focus}>What should we explore or avoid? <span>Optional</span>
               <textarea value={focus} maxLength={300} rows={3} onChange={e=>setFocus(e.target.value)}
                 placeholder="A ritual, a detail customers notice, or something to change…"/></label>
-            <p className={s.note}>Firecrawl searches the public terms “{preview.input.topic}”. {preview.providerLabel??"The selected provider"} receives your brief, Brand DNA, logo notes{preview.input.wordmark.optics?", local artwork measurements":""} and feedback. The original drawing stays on this device. Each study costs up to $0.16 from the shared budget.</p>
+            <p className={s.note}>Firecrawl searches the public terms “{preview.input.topic}”. {preview.providerLabel??"The selected provider"} receives your brief, Brand DNA, logo notes{preview.input.wordmark.optics?", local artwork measurements":""} and feedback. The original drawing stays on this device.</p>
             {!preview.ready&&<p role="status">New research is unavailable. Your current choices are safe.</p>}
             <button type="button" className={ui.next} data-testid="research-symbol" disabled={disabled||!preview.ready}
               onClick={()=>void research()}>Research my symbol <NextArrow/></button>
@@ -182,6 +184,8 @@ export default function SymbolWorkbench({record,project,token,choice,change,savi
                 <a href={row.url} rel="noopener noreferrer" target="_blank">{row.title}</a>:row.title}</li>)}</ol>
             </details>
             <Evidence input={study.input}/>
+            <TestingFeedback token={token} stage="identity" item={"Symbol · "+idea.title}
+              version={[record.id,"symbol",mark.origin?.study??round,mark.origin?.direction??direction].join("-")}/>
           </>}
           {saved?<p className={ui.status} data-testid="mark-saved" role="status">Saved for Core elements in this study.</p>:<>
             <details className={s.details}><summary>Core elements usage</summary>

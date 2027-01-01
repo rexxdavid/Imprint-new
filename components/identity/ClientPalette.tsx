@@ -1,5 +1,7 @@
 "use client";
 
+import {TestingFeedback} from "../TestingFeedback";
+
 import {useEffect,useRef,useState} from "react";
 import {ImprintResearchStage} from "../naming/ImprintResearchMotion";
 import {sameChoice,type CaseRecord} from "../../src/lib/identity-engine/logo-case";
@@ -14,6 +16,7 @@ import s from "./client-palette.module.css";
 import ui from "./identity-specimen.module.css";
 
 type Props={
+  studioToken?:string;
   onReady:(ready:boolean)=>void;
   record:CaseRecord;onSelect:(palette:PaletteStudy)=>void;line:string;
   saving:boolean;failure:string;onContinue:()=>void;
@@ -82,7 +85,7 @@ export function ColourEditor({record,base,value,busy,apply,close}:{
   </dialog>;
 }
 
-export default function ClientPalette({record,onSelect,saving,failure,onContinue,onReady,line}:Props){
+export default function ClientPalette({studioToken,record,onSelect,saving,failure,onContinue,onReady,line}:Props){
   const {brief,choice,typography:type,palette}=record;
   const saved=palette&&sameChoice(choice,palette.logo)&&palette.typeAt===type?.at?palette:undefined;
   const [options,setOptions]=useState<PaletteStudy[]|null>(()=>saved?paletteStudies(record):null);
@@ -177,6 +180,9 @@ export default function ClientPalette({record,onSelect,saving,failure,onContinue
             saved?<span data-testid="palette-impact">Using this palette replaces {saved.title}.{record.review?" You’ll need to confirm the direction again.":""} Earlier choices stay in your history.</span>:
             null}
         </div>
+      {record.clientStudy&&<TestingFeedback token={studioToken??""} stage="identity"
+        item={"Colour palette · "+sample.title}
+        version={[record.id,"colour",choice.index,choice.version,...sample.roles.map(r=>r.hex.slice(1))].join("-")}/>}
     </div>
   </IdentitySpread>;
 }

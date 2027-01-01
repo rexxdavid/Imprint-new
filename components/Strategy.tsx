@@ -1,5 +1,6 @@
 "use client";
 
+import {TestingFeedback} from "./TestingFeedback";
 import {journeyTabs} from "./journey-tabs";
 
 import {useCallback,useEffect,useRef,useState,type ReactNode} from "react";
@@ -125,7 +126,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
       const response:StrategyView=await r.json();
       if(response.status!=="off"&&response.interview!==interview)throw Error();
       if(c.signal.aborted)return;
-      if(response.status==="ready"){setCategory(response.category??"");setRegion(response.market??"");}
+      if(response.status==="ready"||response.status==="failed"&&response.canRetryResearch){setCategory(response.category??"");setRegion(response.market??"");}
       if(response.status!=="clarify"&&response.status!=="ready")setAnswers({});
       if(response.status!=="off"&&response.facts.length)saved.current=response.facts;
       if(response.status!=="clarify"&&response.status!=="ready"&&response.status!=="failed"){
@@ -175,7 +176,8 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
     <button type="button" disabled={busy} onClick={()=>void load()}>Check progress</button></section>;
   if(!view)return <p role="status">Checking your saved direction…</p>;
   if(view.status==="off"||view.status==="skipped")return <>{children}</>;
-  const research=stage==="ready"&&!!view.canResearch&&market;
+  const retry=stage==="failed"&&view.canRetryResearch;
+  const research=(stage==="ready"||retry)&&!!view.canResearch&&market;
   const clarifying=stage==="clarify";
   const selected=stage==="selected";
   const active=selected?view.index!:index;
@@ -242,6 +244,10 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
     ] as const).map(([label,value])=>value&&<div key={label}>
       <dt>{label}</dt><dd>{value.kind==="Direct"?"":value.kind+" · "}{value.body}</dd></div>)}
     {facts.length<2&&<div><dt>The market</dt><dd>{view.scope}</dd></div>}
+    {item.vision&&item.mission&&<>
+      <div><dt>Vision</dt><dd>{item.vision}</dd></div>
+      <div><dt>Mission</dt><dd>{item.mission}</dd></div>
+    </>}
   </dl>:null);
   const tryTab=(n:number)=>{
     tabs.current[n]?.focus({preventScroll:true});
@@ -281,13 +287,14 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
         <h1>Three ways to tell your story.</h1>
       </div>:
       asking?question:
-      stage==="failed"||clarifying?<div className={s.bridge}><h1>Let’s get back to your direction.</h1>
+      (stage==="failed"&&!retry)||clarifying?<div className={s.bridge}><h1>Let’s get back to your direction.</h1>
         <p>{view.canUseAnswers?"We couldn’t finish the research. We can still explore three directions from your answers, without another search.":"We need a little more to work with. Review your answers with Ava."}</p></div>:
-      stage==="ready"?<section className={s.recap}>
+      stage==="ready"||retry?<section className={s.recap}>
         <div>
           <div className={s.sphere}><AvaSphere phase="idle" level={level}/></div>
-          <h1>{!research&&prompts.length?"A few details will help.":"Thanks, I’ve got it."}</h1>
-          <p>{research?"I’ll compare what similar businesses offer and show you three ways to tell your story.":
+          <h1>{retry?"Let’s try that again.":!research&&prompts.length?"A few details will help.":"Thanks, I’ve got it."}</h1>
+          {retry&&<p>Research didn’t finish. You can start a fresh search or use just your answers.</p>}
+          <p>{research?"I’ll compare what similar businesses offer and show you three directions"+(view.includePurpose?", each with a vision and mission.":"."):
             !view.canUseAnswers?"There isn’t enough detail for three distinct options. Review your answers with Ava.":
             prompts.length?"Tell me a little more so I can compare three directions using just your answers.":
             "I’ll use your answers to show you three ways to tell your story."}</p>
@@ -304,7 +311,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
             {scope?<p className={s.note}>Public search for <strong>“{scope}”</strong></p>:
               <p className={s.note}>Use a general category and a location. Keep company names, partners and private information out of the search.</p>}
             {notice&&<p role="alert">{notice}</p>}
-            <p className={s.note}>Leave out names and private details. Starting research lets OpenAI search the category and market, then use these notes with the findings to develop your three directions.</p>
+            <p className={s.note}>Leave out names and private details. Firecrawl searches the public category and market. The selected AI provider uses your notes and the findings to develop three directions.</p>
           </>}
         </div>
         <div className={s.notes}><h2>What I heard</h2>{notesList}</div>
@@ -319,7 +326,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
         </div>
       </section>:
       <section className={s.option} key={active} role="tabpanel" id="direction-story" aria-labelledby={"direction-"+active}>
-        <div>{picture(active)}<h1>{item.title}</h1><p>{view.sources.length?item.example:item.idea}</p><p className={s.fit}>{item.difference}</p></div>
+        <div>{picture(active)}<h1>{item.title}</h1><p>{view.sources.length?item.example:item.idea}</p><p className={s.fit}>{item.difference}</p><TestingFeedback token={token} stage="strategy" item={item.title} version={interview+"."+view.revision+"."+active}/></div>
         <div className={s.meaning}>
           <div className={s.dnaTitle}><h2>Brand DNA</h2><button type="button" onClick={()=>setSheet("notes")}>What it’s based on <Arrow/></button></div>
           {dna}
@@ -334,7 +341,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
         stage==="ready"||stage==="failed"||clarifying?<><button type="button" disabled={blocked} onClick={leave}>Review my answers</button>
           {(research||view.canUseAnswers)&&<button type="button" className={s.primary} disabled={blocked||(research&&!scope)}
           onClick={()=>research?submit({action:"research",category,market:region,scope,consent:true}):prompts.length?setStartNotes(true):submit({action:"answers",answers:responseNotes})}>
-          {research?"Start research":prompts.length?"Answer with Ava":"Use my answers"} <Arrow/></button>}</>:
+          {research?(retry?"Try research again":"Start research"):prompts.length?"Answer with Ava":"Use my answers"} <Arrow/></button>}</>:
         selected?<><button type="button" onClick={()=>setSheet("dna")}>View Brand DNA</button>
           <div className={s.onward}>{children}</div></>:
         <><button type="button" disabled={blocked} onClick={()=>setSheet("none")}>None feel right</button>

@@ -102,3 +102,43 @@ test("Interview-only choices use approved notes without authorizing market searc
   }
   assert.equal(network.mock.callCount(),0);
 });
+
+import {selectedPurpose,selectedStrategy,supportedPromises} from "../src/lib/strategy";
+
+const brandRows=rows.map((r,i)=>({...r,
+  vision:["Every child can discover new ways to play close to home.","Every family has room for play, even in a small flat.","Children can meet new friends through shared games."][i],
+  mission:["We lend toys that children can try at their own pace.","We help parents rotate playthings without filling their homes.","We lend families games they can play together."][i]}));
+test("Researched vision and mission follow the founder’s selection, stay out of production inputs and require valid evidence",async()=>{
+  let calls=0;
+  const send:typeof fetch=async(_url,init)=>{
+    const body=JSON.parse(String(init?.body));calls++;
+    assert.equal(body.tools,undefined);
+    const shape=body.text.format.schema.properties.directions.items;
+    assert.ok(shape.required.includes("vision")&&shape.required.includes("mission"));
+    assert.ok(JSON.parse(body.input).reviewedNotes.includes("Offer · Direct · A toy library"));
+    return Response.json(result(brandRows));
+  };
+  const options=await createDirections({apiKey:"local",model:"fixture",includePurpose:true},
+    {...base,status:"creating",findings:{summary:"Toy lending",sources:[]}},["Offer · Direct · A toy library"],send);
+  assert.deepEqual(options,brandRows);assert.equal(calls,1);
+  const study:Study={...base,status:"review",directions:options};
+  const first=advance(study,0,{action:"choose",index:2});
+  assert.deepEqual(selectedPurpose(first),{vision:brandRows[2].vision,mission:brandRows[2].mission});
+  assert.deepEqual(selectedStrategy(first),rows[2]);
+  const reopened=advance(first,1,{action:"reopen"});
+  assert.equal(selectedPurpose(reopened),undefined);
+  assert.equal(selectedPurpose(advance(reopened,2,{action:"choose",index:1}))?.vision,brandRows[1].vision);
+  assert.equal(selectedPurpose({...first,directions:rows}),undefined);
+  for(const change of [{vision:""},{mission:brandRows[0].vision},{mission:brandRows[1].mission},{mission:"Visit https://foo.com now please"}])
+    assert.throws(()=>directions(result([{...brandRows[0],...change},...brandRows.slice(1)]),true));
+  assert.equal(supportedPromises({...brandRows[0],mission:"We guarantee delivery in 4 hours."},["Offer · Direct · A toy library"]),false);
+});
+test("Only an explicit new request retries a failed public test search",()=>{
+  const old={...submitted(consent,base),status:"failed" as const,findings:{summary:"stale",sources:[]}};
+  const request={...consent,revision:old.revision};
+  assert.throws(()=>submitted({...request,consent:false},old,undefined,true));
+  const next=submitted(request,old,undefined,true);
+  assert.notEqual(next.run,old.run);assert.equal(next.findings,undefined);assert.equal(next.status,"research");
+  assert.throws(()=>submitted(request,next,undefined,true));
+  assert.throws(()=>submitted({...request,revision:next.revision},next,undefined,true));
+});

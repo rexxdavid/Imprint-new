@@ -1,0 +1,40 @@
+.journey{
+  margin:0 0 20px;
+  padding:clamp(16px,2.25vw,26px);
+  background:#fff;
+  border:1px solid var(--rule);
+  border-radius:20px;
+  overflow-wrap:anywhere;
+}
+.heading,.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.heading{justify-content:space-between;gap:14px}
+.heading h2{font-size:23px;line-height:1.15;letter-spacing:-.04em}
+.heading p{font-size:14px;margin:4px 0 0}
+.journey .primary{background:var(--ink);color:#fff;border-color:transparent}
+.journey .primary:hover{color:var(--ink)}
+.journey button:disabled{opacity:.65;cursor:progress}
+.summary{margin-block:20px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.summary:empty{display:none}
+.summary article{min-width:0}
+.summary article+article{padding-inline-start:20px;border-inline-start:1px solid var(--rule)}
+.summary h3{font-size:18px;letter-spacing:-.02em}
+.lines{margin:8px 0 0;padding:0;list-style:none;font-size:15px;line-height:1.5}
+.lines li{padding-block:7px;white-space:pre-wrap}
+.lines li+li{border-top:1px solid #eeefe9}
+.journey details{border-top:1px solid var(--rule)}
+.journey summary{cursor:pointer;font-size:16px;font-weight:620;padding-block:13px}
+.journey summary:focus-visible{outline:3px solid #587407;outline-offset:3px}
+.journey details .lines{margin:0 0 16px}
+.journey .issue{margin-top:12px;color:#83321d}
+.journey .empty{margin:10px 0}
+.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(236px,100%),1fr));gap:16px}
+.gallery figure{margin:0;min-width:0}
+.gallery img{display:block;width:100%;aspect-ratio:4/3;background:#f6f6f0;border-radius:12px;object-fit:contain}
+.gallery figcaption{font-size:14px;line-height:1.35;margin-top:6px}
+@media(max-width:720px){
+  .summary{grid-template-columns:1fr;gap:14px;margin-block:18px}
+  .summary article+article{border:0;padding:14px 0 0;border-top:1px solid var(--rule)}
+  .actions{width:100%;gap:6px}
+  .journey .actions button{flex:1 0 auto;max-width:100%;font-size:13px;min-height:44px;padding:8px 10px}
+  .lines{font-size:14px}
+}

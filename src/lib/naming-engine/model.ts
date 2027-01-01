@@ -76,7 +76,7 @@ async function completion(res:Response,prefix:"naming_provider_error"|"naming_op
 }
 
 function readResult(reply:Completion,opts:{
-  key:string;started:number;signal:AbortSignal;timeout:AbortSignal;expectModel:string;openai:boolean;prices:{prompt:number;completion:number};outputLimit:number;
+  testing:boolean;key:string;started:number;signal:AbortSignal;timeout:AbortSignal;expectModel:string;openai:boolean;prices:{prompt:number;completion:number};outputLimit:number;
 }):{value:unknown;costUSD:number;usage:Receipt}{
   const inputTokens=reply?.usage?.prompt_tokens,outputTokens=reply?.usage?.completion_tokens;
   const reported=reply?.usage?.cost;
@@ -91,7 +91,7 @@ function readResult(reply:Completion,opts:{
   check(count(inputTokens)&&count(outputTokens)&&typeof costUSD==="number"&&Number.isFinite(costUSD)&&costUSD>=0,"unverified_usage");
   const usage={inputTokens,outputTokens,costUSD,latencyMs:Math.max(0,Date.now()-opts.started)};
   const reject=(code:string):never=>{throw new NamingModelError(code,usage);};
-  if(!(inputTokens<=maxBytes&&outputTokens<=opts.outputLimit&&costUSD<=maxCost))reject("spend_limit");
+  if(!(inputTokens<=maxBytes&&outputTokens<=opts.outputLimit&&(opts.testing||costUSD<=maxCost)))reject("spend_limit");
   if(opts.signal.aborted||opts.timeout.aborted)reject("cancelled");
   const first=reply.choices?.[0],content=first?.message?.content;
   if(reply.error||!Array.isArray(reply.choices)||reply.choices.length!==1||first?.finish_reason!=="stop"||
@@ -124,9 +124,9 @@ async function dispatch(opts:{
 
 const roleMap:Record<JobRole,AIRole>={generator:"naming",director:"critic",writer:"copy",artDirector:"studioPlanner",visualReview:"vision"};
 type JobRole=Parameters<Model>[0]["role"];
-export function namingModel({send=fetch,resolve=resolveAIProvider,prices=namingModelPrices}:{
+export function namingModel({send=fetch,resolve=resolveAIProvider,prices=namingModelPrices,testing=false}:{
   // Accepted for older callers only. Credentials cannot choose a provider.
-  key?:string;send?:typeof fetch;resolve?:(role:AIRole)=>Promise<AISelection>;prices?:typeof namingModelPrices;
+  testing?:boolean;key?:string;send?:typeof fetch;resolve?:(role:AIRole)=>Promise<AISelection>;prices?:typeof namingModelPrices;
 }={}):Model {
   return async(job,signal)=>{
     const started=Date.now();
@@ -151,19 +151,19 @@ export function namingModel({send=fetch,resolve=resolveAIProvider,prices=namingM
       // Reserve for a conservative input bound and provider framing. A costly
       // critic may use fewer output tokens while the ten-name run cap stays fixed.
       const inputBound=Buffer.byteLength(job.system)+Buffer.byteLength(data)+512;
-      const outputLimit=Math.min(maxTokens,Math.floor((maxCost*1_000_000-rates.prompt*inputBound)/rates.completion));
+      const outputLimit=testing?maxTokens:Math.min(maxTokens,Math.floor((maxCost*1_000_000-rates.prompt*inputBound)/rates.completion));
       check(outputLimit>=512,"spend_limit");
       const timeout=AbortSignal.timeout(55_000);
       const body=JSON.stringify(providerChatBody(selected,{
         messages,max_tokens:outputLimit,response_format:{type:"json_object"},
-        provider:{...openRouterProviderPolicy(),...(selected.model.startsWith("openai/")?{only:["OpenAI"]}:{}),allow_fallbacks:false,max_price:rates},
+        provider:{...openRouterProviderPolicy(),...(selected.model.startsWith("openai/")?{only:["OpenAI"]}:{}),allow_fallbacks:false,...(testing?{}:{max_price:rates})},
         prompt_cache_options:{mode:"explicit"},usage:{include:true},
       }));
       const steps:Record<JobRole,string>={generator:"name-generation",director:"critic-pass",writer:"copywriting",artDirector:"art-direction",visualReview:"visual-review"};
       const measuredSend=usageFetch({step:steps[job.role],provider:selected.provider,model:selected.model},send);
       const reply=await dispatch({url:selected.baseUrl+"/chat/completions",key:selected.key,body,send:measuredSend,signal,timeout,
         prefix:selected.provider==="openai"?"naming_openai_error":"naming_provider_error"});
-      const result=readResult(reply,{key:selected.key,started,signal,timeout,expectModel:selected.model,openai:selected.provider==="openai",prices:rates,outputLimit});
+      const result=readResult(reply,{testing,key:selected.key,started,signal,timeout,expectModel:selected.model,openai:selected.provider==="openai",prices:rates,outputLimit});
       usage=result.usage;
       return {value:result.value,costUSD:result.costUSD};
     };
