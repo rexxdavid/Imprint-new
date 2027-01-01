@@ -32,6 +32,7 @@ export function AdminCosts(){
       <label>Engine<select value={filters.engine} onChange={e=>setFilters({...filters,engine:e.target.value})}><option value="">All engines</option>{["ava","naming","logo","core","studio","foundation"].map(e=><option key={e}>{e}</option>)}</select></label>
       <button className="studio-action" disabled={busy}>Apply</button>
       <a className="studio-action" href={"/api/admin/costs"+query+(query?"&":"?")+"format=csv"}>Export CSV</a>
+      <a className="studio-action" href={"/api/admin/costs"+query+(query?"&":"?")+"format=csv&view=steps"}>Export steps CSV</a>
     </form>
     {report&&<>
       <p className="studio-note">{report.recording} Failed requests and retries remain in the totals. Usage status describes recorded calls; delivery approval and job access are checked separately. Duration is elapsed run time; individual steps show active request time.</p>

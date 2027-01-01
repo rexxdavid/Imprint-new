@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {estimateUsage,providerUsage,usageFetch,withUsageContext,withUsageSink,summarizeUsage,usageCsv,type UsageEvent} from "../src/lib/ai-usage";
+import {estimateUsage,providerUsage,usageFetch,withUsageContext,withUsageSink,summarizeUsage,usageCsv,usageStepsCsv,recordUsageFailure,type UsageEvent} from "../src/lib/ai-usage";
 
 test("Every provider attempt records metadata, tokens, duration, failure and retry without interview content",async()=>{
   const events:UsageEvent[]=[];
@@ -47,6 +47,8 @@ test("Session, engine and daily/monthly summaries retain failed and retried call
   assert.deepEqual(result.sessions[0].engines,["naming"]);assert.deepEqual(result.runs[0].engines,["naming"]);
   assert.equal(result.days[0].key,"2027-01-01");assert.equal(result.months[0].key,"2027-01");
   assert.match(usageCsv(events,rules),/estimated_usd/);assert.match(usageCsv(events,rules),/'=Folio/);
+  assert.doesNotMatch(usageCsv(events,rules),/unpriced_calls/);
+  assert.match(usageStepsCsv(events,rules),/unpriced_calls/);
 });
 
 test("Voice modalities have separate rates and image count is never charged on top of token costs",()=>{
@@ -85,6 +87,43 @@ test("A successful retry updates run status while failed attempts remain counted
  const base:UsageEvent={id:"old",sessionId:"s",runId:"r",brandName:"Folio",engine:"studio",step:"copy",provider:"openai",model:"gpt-4.1",status:"failed",startedAt:"2027-01-01T12:00:00.000Z",endedAt:"2027-01-01T12:00:01.000Z",durationMs:1000,attempt:1,units:{},usageKnown:false,imageSize:"",errorCode:"http_429"};
  const next:UsageEvent={...base,id:"new",attempt:2,status:"succeeded",startedAt:"2027-01-01T12:01:00.000Z",endedAt:"2027-01-01T12:01:01.000Z",errorCode:null};
  for(const events of [[base,next],[next,base]]){const run=summarizeUsage(events,[]).runs[0];assert.equal(run.status,"succeeded");assert.equal(run.failures,1);assert.equal(run.retries,1);}
+});
+
+test("A failed generation after a successful provider call marks the run failed",async()=>{
+  const events:UsageEvent[]=[];
+  await withUsageSink(async event=>{events.push(structuredClone(event));},()=>withUsageContext({sessionId:"s",runId:"r",brandName:"Folio",engine:"logo"},async()=>{
+    await usageFetch({step:"research",provider:"openai",model:"gpt-4.1"},async()=>Response.json({usage:{prompt_tokens:10,completion_tokens:4}}))("https://example.invalid");
+    await recordUsageFailure({step:"generation",provider:"local",model:"logo-policy",errorCode:"logo_research_cost_unverified"});
+  }));
+  const done=events.filter(event=>event.status!=="running");
+  assert.equal(done.at(-1)?.status,"failed");
+  assert.equal(done.at(-1)?.errorCode,"logo_research_cost_unverified");
+  const groups=summarizeUsage(done,[]);
+  assert.equal(groups.runs[0].status,"failed");
+  assert.equal(groups.sessions[0].status,"failed");
+});
+
+test("A later successful run does not hide an earlier failed run",()=>{
+  const failed:UsageEvent={id:"fail",sessionId:"s",runId:"run-1",brandName:"Folio",engine:"logo",step:"generation",provider:"local",model:"logo-policy",status:"failed",startedAt:"2027-01-01T12:00:00.000Z",endedAt:"2027-01-01T12:00:01.000Z",durationMs:1000,attempt:1,units:{},usageKnown:true,imageSize:"",errorCode:"generation_failed"};
+  const later:UsageEvent={...failed,id:"ok",runId:"run-2",status:"succeeded",startedAt:"2027-01-01T12:02:00.000Z",endedAt:"2027-01-01T12:02:01.000Z",errorCode:null};
+  const groups=summarizeUsage([failed,later],[]);
+  assert.equal(groups.sessions[0].status,"partial");
+  assert.equal(groups.sessions[0].failures,1);
+  assert.equal(groups.runs.find(row=>row.key==="run-1")?.status,"failed");
+  assert.equal(groups.runs.find(row=>row.key==="run-2")?.status,"succeeded");
+  assert.equal(groups.days[0].failures,1);
+  assert.equal(groups.engines[0].failures,1);
+  assert.equal(groups.months[0].failures,1);
+  assert.notEqual(groups.days[0].status,"succeeded");
+});
+
+test("A single failed registry lookup is a warning, not a failed session",()=>{
+  const ok:UsageEvent={id:"gen",sessionId:"s",runId:"r",brandName:"Folio",engine:"naming",step:"research",provider:"openai",model:"gpt-4.1",status:"succeeded",startedAt:"2027-01-01T12:00:00.000Z",endedAt:"2027-01-01T12:00:01.000Z",durationMs:1000,attempt:1,units:{},usageKnown:true,imageSize:"",errorCode:null};
+  const lookup:UsageEvent={...ok,id:"rdap",step:"domain-registration-check",provider:"registry",model:"rdap",status:"failed",startedAt:"2027-01-01T12:00:02.000Z",endedAt:"2027-01-01T12:00:03.000Z",errorCode:"transport_error"};
+  const groups=summarizeUsage([ok,lookup],[]);
+  assert.equal(groups.sessions[0].status,"warning");
+  assert.equal(groups.runs[0].status,"warning");
+  assert.equal(groups.sessions[0].failures,1);
 });
 
 test("An older pending call keeps every usage group running after a newer call succeeds, independent of event order",()=>{

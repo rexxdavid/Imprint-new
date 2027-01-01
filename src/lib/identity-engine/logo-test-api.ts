@@ -1,7 +1,8 @@
 import {readAISettings} from "../ai-settings";
 import {avaConsentScopes} from "../ava-provider-consent";
 import {withAISettings,AIProviderError,providerFailureMessage} from "../ai-provider";
-import {withUsageContext} from "../ai-usage";
+import {recordUsageFailure,withUsageContext} from "../ai-usage";
+import {withoutPublicPrices} from "../naming-terms";
 import { readLogoIntent, matchesRequestedSlots, type ClientBrief } from "./logo-intent";
 import { offerTopic, marketQueries } from "./logo-market";
 import { readFile } from "node:fs/promises";
@@ -403,7 +404,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
         else delete drawingBrief.namingCulture;
         const result=adaptive ? await api.research(drawingBrief,topic,client?"visual":"experience",reviewed) : await api.research(drawingBrief,topic);
         const study=client ? {...result,directions:result.directions.map(primaryOnly)} : planner ? {...result,planner,...variant,
-          ...(automatic?{researchMode:"auto",queries:marketQueries(topic)}:{})} : result;
+          ...(automatic?{researchMode:"auto",queries:marketQueries(topic).map(query=>withoutPublicPrices(query)).filter(Boolean)}:{})} : result;
         // Check all three prompts before authorizing the first image. A
         // partial set still returns the research and settles its cost once.
         if(planner && result.exploration?.issue){
@@ -551,6 +552,10 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       });
     } catch (error) {
       const code=error instanceof Error ? error.message : "";
+      // Provider calls can return 200 and still fail cost or result checks.
+      // Record that failed step so the run is not left as succeeded.
+      try{await withUsageContext({engine:"logo",sessionId:usageSessionId,runId:run,brandName:name},()=>
+        recordUsageFailure({step:"generation",provider:"local",model:"logo-policy",errorCode:code}));}catch{/* keep the generation error */}
       const studyError=isStudy && error instanceof StudyError ? error : undefined;
       const verified=error instanceof ReviewError?error.settledUSD:studyError?.verifiedCostUSD;
       if (studyError?.overrun || code==="sketch_spend_limit" || code==="invalid_sketch_usage") await haltLogoTest();

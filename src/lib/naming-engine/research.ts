@@ -353,8 +353,15 @@ export function registryRdap(send:typeof fetch=fetch):Rdap {
       const res=await usageFetch({step:"domain-registration-check",provider:"registry",model:"rdap",nonBillable:true,acceptedStatuses:[404]},send)(url,{headers:{accept:"application/rdap+json, application/json"},
         signal:AbortSignal.any([signal,AbortSignal.timeout(4800)]),redirect:"error",cache:"no-store"});
       if(![200,404].includes(res.status)){await res.body?.cancel();return unknown();}
-      // RDAP 404 means the domain is available. The lookup itself succeeded.
-      if(res.status===404){await res.body?.cancel();return {status:"not_found",url};}
+      if(res.status===404){
+        // A JSON body is a genuine not-found only when it carries errorCode 404.
+        // A bare 404 from the pinned RDAP server is also a not-found. The lookup
+        // itself is logged as a success either way.
+        let payload:Record<string,unknown>|undefined;
+        try{payload=await readJson(res);}catch{payload=undefined;}
+        if(!payload||payload.errorCode===404)return {status:"not_found",url};
+        return unknown();
+      }
       const body=await readJson(res);
       if(res.status===200 && body.objectClassName==="domain"&&typeof body.ldhName==="string"&&body.ldhName.toLowerCase()===domain)
         return {status:"taken",url};
@@ -615,6 +622,8 @@ export function createResearch(options:Options={}) {
   const cache=options.cache;
   async function lookup([purpose,query]:[Purpose,string]):Promise<Query>{
     signal.throwIfAborted();
+    // Store and search the same price-free query. The founder range stays in the brief.
+    query=withoutPublicPrices(query);
     const key=createHash("sha256").update("imprint-public-study-v1\n"+purpose+"\n"+query).digest("hex");
     const reusable=cache&&(purpose==="category"||purpose==="market"||purpose==="analogue"||purpose==="cultural");
     const answer=(status:Status,hits:Hit[]=[],checkedAt=stamp(),error?:string):Query=>({purpose,query,status,checkedAt,

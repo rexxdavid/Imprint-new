@@ -135,6 +135,11 @@ export async function recordUsageStep<T>(meta:UsageCall,work:()=>Promise<T>):Pro
   catch(error){await call.finish({status:"failed",errorCode:"step_failed",usageKnown:meta.provider==="local"});throw error;}
 }
 export async function recordUsageHold(meta:UsageCall){const call=await beginUsage(meta);await call.finish({status:"held",errorCode:"repair_hold",usageKnown:true});}
+export async function recordUsageFailure(meta:UsageCall&{errorCode?:string}){
+  const call=await beginUsage(meta);
+  const code=meta.errorCode&&/^[a-z][a-z0-9_]{0,79}$/.test(meta.errorCode)?meta.errorCode:"generation_failed";
+  await call.finish({status:"failed",errorCode:code,usageKnown:true});
+}
 export function baseModelId(model:string){
   return model.replace(/-\d{4}-\d{2}-\d{2}$/,"");
 }
@@ -171,11 +176,42 @@ export function estimateUsage(event:Pick<UsageEvent,"provider"|"model"|"units"|"
   return {usd:missing.length?null:knownUsd,knownUsd,missing};
 }
 export type UsageTotal={key:string;brandName:string;calls:number;failures:number;retries:number;holds:number;durationMs:number;elapsedMs:number;estimatedUsd:number;unpricedCalls:number;providers:string[];engines:string[];status:string;date:string;end:string;noUsage?:boolean};
+const optionalLookup=(event:UsageEvent)=>event.model==="rdap"&&(event.step==="domain-registration-check"||event.step==="domain-bootstrap");
+function latestBy(events:UsageEvent[],id:(event:UsageEvent)=>string){
+  const latest=new Map<string,UsageEvent>();
+  for(const event of events){
+    const key=id(event),previous=latest.get(key);
+    if(!previous||event.startedAt>=previous.startedAt)latest.set(key,event);
+  }
+  return [...latest.values()];
+}
+function groupStatus(events:UsageEvent[],kind:"run"|"session"|"group"){
+  if(events.some(event=>event.status==="running"))return "running";
+  const material=events.filter(event=>!optionalLookup(event));
+  const unrecovered=latestBy(material,event=>event.runId+"\0"+event.step).some(event=>event.status==="failed");
+  const materialFailures=material.filter(event=>event.status==="failed");
+  const optionalFailures=events.some(event=>optionalLookup(event)&&event.status==="failed");
+  if(kind==="session"){
+    const recoveredLater=unrecovered&&materialFailures.every(failed=>material.some(event=>
+      event.step===failed.step&&event.status==="succeeded"&&event.runId!==failed.runId&&event.startedAt>failed.startedAt));
+    if(unrecovered&&!recoveredLater)return "failed";
+    // A later successful run must not hide an earlier failed run.
+    if(materialFailures.length)return "partial";
+    if(optionalFailures)return "warning";
+  }else if(kind==="group"){
+    if(materialFailures.length)return unrecovered&&!material.some(event=>event.status==="succeeded")?"failed":"partial";
+    if(optionalFailures)return "warning";
+  }else{
+    if(unrecovered)return "failed";
+    if(optionalFailures&&!materialFailures.length)return "warning";
+  }
+  const latest=latestBy(events,()=> "group")[0];
+  return latest?.status??"succeeded";
+}
 export function summarizeUsage(events:UsageEvent[],rules:PriceRule[]){
-  const collect=(key:(e:UsageEvent)=>string)=>{
+  const collect=(key:(e:UsageEvent)=>string,kind:"run"|"session"|"group")=>{
     const groups=new Map<string,UsageTotal>();
-    const latest=new Map<string,string>();
-    const running=new Set<string>();
+    const members=new Map<string,UsageEvent[]>();
     for(const event of events){
       const id=key(event),price=estimateUsage(event,rules);
       const row=groups.get(id)??{key:id,brandName:event.brandName,calls:0,failures:0,retries:0,holds:0,durationMs:0,elapsedMs:0,estimatedUsd:0,unpricedCalls:0,providers:[],engines:[],status:"succeeded",date:event.startedAt,end:event.endedAt??event.startedAt};
@@ -183,39 +219,31 @@ export function summarizeUsage(events:UsageEvent[],rules:PriceRule[]){
       row.estimatedUsd=Math.round((row.estimatedUsd+price.knownUsd)*1e10)/1e10;row.unpricedCalls+=Number(price.usd===null);
       if(!row.providers.includes(event.provider))row.providers.push(event.provider);
       if(!row.engines.includes(event.engine)){row.engines.push(event.engine);row.engines.sort();}
-      if(!latest.has(id)||event.startedAt>=latest.get(id)!){row.status=event.status;latest.set(id,event.startedAt);}
-      const stepKey=id+"\0"+event.step,previous=latest.get(stepKey);
-      if(!previous||event.startedAt>=previous)latest.set(stepKey,event.startedAt);
-      if(event.status==="running")running.add(id);
       if(event.startedAt<row.date)row.date=event.startedAt;
       if((event.endedAt??event.startedAt)>row.end)row.end=event.endedAt??event.startedAt;
       row.elapsedMs=Math.max(0,Date.parse(row.end)-Date.parse(row.date));
       if(!row.brandName)row.brandName=event.brandName;
       groups.set(id,row);
+      members.set(id,[...(members.get(id)??[]),event]);
     }
-    return [...groups.values()].map(row=>{
-      if(running.has(row.key))return {...row,status:"running"};
-      const failedStep=[...latest.entries()].some(([entry,started])=>{
-        if(!entry.startsWith(row.key+"\0"))return false;
-        const step=entry.slice(row.key.length+1);
-        return events.some(event=>key(event)===row.key&&event.step===step&&event.startedAt===started&&event.status==="failed");
-      });
-      return failedStep?{...row,status:"failed"}:row;
-    });
+    return [...groups.values()].map(row=>({...row,status:groupStatus(members.get(row.key)??[],kind)}));
   };
-  return {sessions:collect(e=>e.sessionId??"unassigned"),runs:collect(e=>e.runId),engines:collect(e=>e.engine),
-    days:collect(e=>e.startedAt.slice(0,10)),months:collect(e=>e.startedAt.slice(0,7)),
-    steps:collect(e=>e.engine+" · "+e.step)};
+  return {sessions:collect(e=>e.sessionId??"unassigned","session"),runs:collect(e=>e.runId,"run"),engines:collect(e=>e.engine,"group"),
+    days:collect(e=>e.startedAt.slice(0,10),"group"),months:collect(e=>e.startedAt.slice(0,7),"group"),
+    steps:collect(e=>e.engine+" · "+e.step,"group")};
 }
 export function usageCsv(events:UsageEvent[],rules:PriceRule[]){
   const cell=(value:unknown)=>{let s=String(value??"");if(/^[=+@\-\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
   const header=["session_id","run_id","brand","date","engine","step","provider","model","status","attempt","duration_ms",...unitKeys,"image_size","estimated_usd","estimate_status"];
   const rows=events.map(e=>{const price=estimateUsage(e,rules);return[e.sessionId,e.runId,e.brandName,e.startedAt,e.engine,e.step,e.provider,e.model,e.status,e.attempt,e.durationMs,...unitKeys.map(k=>e.units[k]),e.imageSize,price.usd,price.usd===null?"incomplete estimate":"estimate"];});
+  return [header,...rows].map(row=>row.map(cell).join(",")).join("\r\n")+"\r\n";
+}
+export function usageStepsCsv(events:UsageEvent[],rules:PriceRule[]){
+  const cell=(value:unknown)=>{let s=String(value??"");if(/^[=+@\-\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
   const steps=summarizeUsage(events,rules).steps;
-  const stepHeader=["step","calls","failed","estimated_usd","unpriced_calls"];
-  const stepRows=steps.map(row=>[row.key,row.calls,row.failures,row.estimatedUsd,row.unpricedCalls]);
-  return [header,...rows].map(row=>row.map(cell).join(",")).join("\r\n")+"\r\n\r\n"+
-    [stepHeader,...stepRows].map(row=>row.map(cell).join(",")).join("\r\n")+"\r\n";
+  const header=["step","calls","failed","estimated_usd","unpriced_calls"];
+  const rows=steps.map(row=>[row.key,row.calls,row.failures,row.estimatedUsd,row.unpricedCalls]);
+  return [header,...rows].map(row=>row.map(cell).join(",")).join("\r\n")+"\r\n";
 }
 export async function priceRules():Promise<PriceRule[]>{
   const rows=await sql<PriceRule>("select provider,model,unit,variant,per::float8,usd::float8 from imprint_usage_prices order by provider,model,unit,variant");return rows;

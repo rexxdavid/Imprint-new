@@ -46,13 +46,22 @@ export function publicTerm(key:string,raw:string) {
 }
 const priceCurrencies="NGN|USD|GBP|EUR|CAD|AUD|NZD|JPY|CNY|INR|GHS|KES|ZAR|XOF|XAF|AED|SAR|CHF|naira|dollars?|pounds?|euros?";
 const priceAmount=String.raw`\d[\d,]*(?:\.\d+)?(?:\s*[kmb])?`;
+const nairaMark=String.raw`(?:₦|\bN)`;
 // Pricing stays in the brief. Outbound Firecrawl queries keep product and
 // market terms only.
 export function withoutPublicPrices(query:string){
+  const range=String.raw`(?:\s*(?:to|-|–)\s*(?:(?:${priceCurrencies}|${nairaMark})\s*)?${priceAmount})`;
+  // Plain N is Naira only with price shape: a thousands separator, decimal,
+  // k/m/b suffix, or a range. "Route N7" stays a route.
+  const nairaPrice=String.raw`(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|\d+\s*[kmb]|\d{4,})`;
   return query.normalize("NFKC")
-    .replace(new RegExp(String.raw`\b(?:${priceCurrencies})\s*${priceAmount}(?:\s*(?:to|-|–)\s*(?:(?:${priceCurrencies})\s*)?${priceAmount})?`,"giu")," ")
-    .replace(new RegExp(String.raw`${priceAmount}\s*(?:${priceCurrencies})\b`,"giu")," ")
+    .replace(new RegExp(String.raw`${nairaMark}\s*${priceAmount}${range}`,"giu")," ")
+    .replace(new RegExp(String.raw`${nairaMark}\s*${nairaPrice}`,"giu")," ")
+    .replace(new RegExp(String.raw`\b(?:${priceCurrencies})\s*${priceAmount}${range}?`,"giu")," ")
+    .replace(new RegExp(String.raw`${priceAmount}(?:\s*(?:to|-|–)\s*${priceAmount})?\s*(?:${priceCurrencies})\b`,"giu")," ")
     .replace(/[₦$€£]\s*\d[\d,.]*/gu," ")
+    .replace(/\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b/gu," ")
+    .replace(/[₦$€£]/gu," ")
     .replace(/\s+/gu," ").trim();
 }
 export function validPublicTerm(key:string,raw:string) {

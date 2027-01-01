@@ -1,4 +1,4 @@
-import {withUsageContext,recordUsageHold} from "./ai-usage";
+import {withUsageContext,recordUsageFailure,recordUsageHold} from "./ai-usage";
 import {rangeMatchesOffers} from "./product-range";
 import {generationReady} from "./generation-readiness";
 import {directionText,namingDossier,researchContext} from "./brief-research";
@@ -359,7 +359,9 @@ async function performWork(token:string,id:string,job:Work) {
     if(avaJobs.get(id)===controller)avaJobs.delete(id);
   }
   if(!delivered){
-    await recordUsageHold({step:issue,provider:"local",model:"naming-policy"});
+    if(["generation_failed","research_budget_unverified","naming_transport_failed"].includes(issue))
+      await recordUsageFailure({step:"generation",provider:"local",model:"naming-policy",errorCode:issue});
+    else await recordUsageHold({step:issue,provider:"local",model:"naming-policy"});
     await transaction(async()=>{
     // Never recreate a session or publish after cancellation. Reconcile
     // incurred charges against the exact attempt even after withdrawal.

@@ -23,7 +23,8 @@ test("Cost metadata and editable prices are admin-only, audited, filterable and 
  assert.equal((await POST(req("/api/admin/costs","POST",cookie,rate,"cross-site"))).status,403);
  assert.equal((await POST(req("/api/admin/costs","POST",cookie,rate))).status,200);
  const audit=await sql<{actor:string}>("select actor from imprint_usage_price_audit");assert.equal(audit.length,1);assert.match(audit[0].actor,/admin-session:/);
- const csv=await GET(req("/api/admin/costs?format=csv","GET",cookie));assert.equal(csv.status,200);const csvText=await csv.text();assert.match(csvText,/inputTokens/);assert.match(csvText,/unpriced_calls/);assert.ok(Array.isArray(report.steps));
+ const csv=await GET(req("/api/admin/costs?format=csv","GET",cookie));assert.equal(csv.status,200);const csvText=await csv.text();assert.match(csvText,/inputTokens/);assert.doesNotMatch(csvText,/unpriced_calls/);assert.ok(Array.isArray(report.steps));
+ const steps=await GET(req("/api/admin/costs?format=csv&view=steps","GET",cookie));assert.equal(steps.status,200);assert.match(await steps.text(),/unpriced_calls/);
  assert.equal((await paymentGET(req("/api/admin/studio-payment?session=cost-founder"))).status,401);
  assert.equal((await paymentPOST(req("/api/admin/studio-payment","POST",cookie,{sessionId:"cost-founder",reference:"paid-001",confirmed:true},"cross-site"))).status,403);
  assert.equal((await paymentPOST(req("/api/admin/studio-payment","POST",cookie,{sessionId:"cost-founder",reference:"paid-001",confirmed:true}))).status,200);

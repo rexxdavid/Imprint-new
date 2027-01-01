@@ -44,11 +44,20 @@ test("Failed free RDAP lookups remain failures and unknown availability, without
   }
 });
 
-test("An RDAP 404 is an available domain and a successful lookup even without an errorCode body",async()=>{
+test("A bare RDAP 404 is an available domain and a successful lookup",async()=>{
   const events=new Map<string,UsageEvent>();
   const lookup=registryRdap(async input=>String(input)===bootstrap?services():new Response("not found",{status:404}));
   const result=await withUsageSink(async event=>{events.set(event.id,event);},()=>lookup("fictional-test-name.com",signal()));
   assert.equal(result.status,"not_found");
+  const last=[...events.values()].at(-1)!;
+  assert.equal(last.status,"succeeded");assert.equal(last.usageKnown,true);
+});
+
+test("A JSON RDAP 404 without errorCode 404 stays unknown and the lookup is still logged as successful",async()=>{
+  const events=new Map<string,UsageEvent>();
+  const lookup=registryRdap(async input=>String(input)===bootstrap?services():Response.json({title:"missing"},{status:404}));
+  const result=await withUsageSink(async event=>{events.set(event.id,event);},()=>lookup("fictional-test-name.com",signal()));
+  assert.equal(result.status,"unknown");
   const last=[...events.values()].at(-1)!;
   assert.equal(last.status,"succeeded");assert.equal(last.usageKnown,true);
 });
