@@ -38,7 +38,8 @@ test("logo study migrations and founder recovery use isolated Postgres",async t=
   // The isolated PGlite connection has already opened. Mark only these
   // fictional interviews eligible. No outbound requests are allowed.
   process.env={...env,IMPRINT_AVA_QA:"1",IMPRINT_ENABLE_IDENTITY_SYSTEM:"1",IMPRINT_ADMIN_KEY:crypto.randomUUID(),
-    DATABASE_URL:"postgresql://imprint-qa-db/imprint_qa",DATABASE_URL_UNPOOLED:"postgresql://imprint-qa-db/imprint_qa"};
+    GITHUB_ACTIONS:"true",IMPRINT_ACCEPTANCE_SYNTHETIC:"1",IMPRINT_OPENROUTER_API_KEY:"e441-fixture-only",
+    DATABASE_URL:"postgresql://127.0.0.1/ava_qa",DATABASE_URL_UNPOOLED:"postgresql://127.0.0.1/ava_qa"};
   let offline=false,lostReceipt=false;
   const path="/api/identity/logo/studies",url="https://example.invalid"+path;
   t.mock.method(globalThis,"fetch",async (input:string,init:RequestInit)=>{
