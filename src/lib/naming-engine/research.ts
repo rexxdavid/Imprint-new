@@ -132,7 +132,7 @@ export type FirecrawlClock={
   now?:()=>number;
   sleep?:(ms:number,signal:AbortSignal)=>Promise<void>;
 };
-const firecrawlWindowMs=61_000,firecrawlMaxRetryMs=120_000,firecrawlTimeoutMs=20_000;
+const firecrawlWindowMs=61_000,firecrawlMinRetryMs=60_000,firecrawlMaxRetryMs=120_000,firecrawlTimeoutMs=20_000;
 const firecrawlMaxQueryRetries=16,firecrawlMaxConcurrent=2,firecrawlTransientRetries=2;
 function abortError(signal:AbortSignal){
   return signal.reason instanceof Error?signal.reason:Object.assign(new Error("This operation was aborted"),{name:"AbortError"});
@@ -146,19 +146,22 @@ async function defaultSleep(ms:number,signal:AbortSignal){
     signal.addEventListener("abort",onAbort,{once:true});
   });
 }
+function firecrawlWaitMs(requested:number){
+  return Math.min(firecrawlMaxRetryMs,Math.max(firecrawlMinRetryMs,requested));
+}
 export function firecrawlRetryAfterMs(header:string|null,now=Date.now()){
   if(!header)return firecrawlWindowMs;
   const trimmed=header.trim();
   if(/^\d+(?:\.\d+)?$/.test(trimmed)){
     const seconds=Number(trimmed);
     if(!(seconds>0))return firecrawlWindowMs;
-    return Math.min(firecrawlMaxRetryMs,Math.ceil(seconds*1000));
+    return firecrawlWaitMs(Math.ceil(seconds*1000));
   }
   const date=Date.parse(trimmed);
   if(Number.isFinite(date)){
     const wait=date-now;
     if(wait<=0)return firecrawlWindowMs;
-    return Math.min(firecrawlMaxRetryMs,wait);
+    return firecrawlWaitMs(wait);
   }
   return firecrawlWindowMs;
 }

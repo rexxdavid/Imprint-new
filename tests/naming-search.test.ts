@@ -79,11 +79,13 @@ test("Firecrawl 429 stays on Firecrawl and retries after the rate-limit window w
     }
     return openRouterHit();
   });
-  const search=namingSearch(budget,"openrouter-fixture");
+  const waits:number[]=[];
+  const search=namingSearch(budget,"openrouter-fixture",{sleep:async ms=>{waits.push(ms);}});
   assert.ok(await budget.reserve("search",1));
   const started=Date.now();
   const result=await search("packaged snacks Lagos competing brands",signal);
   assert.ok(Date.now()-started<5_000);
+  assert.deepEqual(waits,[60_000]);
   assert.equal(result.status,"completed");
   assert.deepEqual(result.results,[{url:"https://example.com/mill",title:"Mill Park",description:"A Lagos mill."}]);
   assert.deepEqual(urls,["https://api.firecrawl.dev/v2/search","https://api.firecrawl.dev/v2/search"]);

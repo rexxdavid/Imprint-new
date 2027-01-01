@@ -1,6 +1,10 @@
 import {before} from "node:test";
 import {mockProviderSettings} from "./provider-fixture";
-before(()=>mockProviderSettings("openrouter"));
+before(()=>{
+  for (const key of ["OPENAI_API_KEY","FIRECRAWL_API_KEY","OPENROUTER_API_KEY","IMPRINT_LLM_API_KEY","IMPRINT_GEMINI_API_KEY"])
+    delete process.env[key];
+  return mockProviderSettings("openrouter");
+});
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { groupQuestions, invitedFields, withoutExample, sampleText } from "../src/lib/ava-examples";
@@ -20,9 +24,14 @@ const env = {
   IMPRINT_REALTIME_SEMANTIC: "1", IMPRINT_OPENROUTER_MODELS: AVA_MODEL,
   IMPRINT_OPENROUTER_RETENTION: "approved_safety_retention", IMPRINT_OPENROUTER_API_KEY: "fictional-test-key",
 };
+// A process-level provider key must never choose a recipient or leak into recovery.
+const isolatedProviderKeys = [
+  "OPENAI_API_KEY", "IMPRINT_AVA_CLIENT_KEY", "IMPRINT_OPENROUTER_API_KEY", "OPENROUTER_API_KEY",
+  "FIRECRAWL_API_KEY", "IMPRINT_LLM_API_KEY", "IMPRINT_GEMINI_API_KEY",
+] as const;
 
 function gateway(t: TestContext, live = false) {
-  const previous = Object.keys(env).map(k => [k, process.env[k]] as const);
+  const previous = [...new Set([...Object.keys(env), ...isolatedProviderKeys])].map(k => [k, process.env[k]] as const);
   const original = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = original;
@@ -43,7 +52,10 @@ function gateway(t: TestContext, live = false) {
       IMPRINT_OPENROUTER_RETENTION: "approved_safety_retention",
     };
     t.after(() => { process.env = before; });
-  } else Object.assign(process.env, env);
+  } else {
+    for (const key of isolatedProviderKeys) delete process.env[key];
+    Object.assign(process.env, env);
+  }
   const calls: RequestInit[] = [];
   const responses: Response[] = [];
   globalThis.fetch = async (url, init) => {
