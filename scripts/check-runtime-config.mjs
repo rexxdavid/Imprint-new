@@ -8,7 +8,10 @@ const expected=original.replace('import type { NextConfig } from "next";\n\n',''
 assert.notEqual(expected,original,'Expected reviewed TypeScript-only transformation');
 assert.equal(readFileSync(new URL('../deploy/next-runtime.config.mjs',import.meta.url),'utf8'),expected,'Runtime config drift; review the runtime equivalent');
 assert.equal(runtimeConfig.poweredByHeader,false);
-assert.deepEqual(runtimeConfig.serverExternalPackages,['@electric-sql/pglite','pg']);
+assert.deepEqual(runtimeConfig.serverExternalPackages,['@electric-sql/pglite','pg','fontkit']);
+const fontRoutes = runtimeConfig.outputFileTracingIncludes;
+assert.ok(fontRoutes['/api/studio'].length > 0);
+assert.deepEqual(fontRoutes['/api/identity/*'],fontRoutes['/api/studio']);
 const client={resolve:{alias:{existing:'kept'},fallback:{existing:true}}};
 assert.equal(runtimeConfig.webpack(client,{isServer:false}),client);
 assert.equal(client.resolve.alias['onnxruntime-node'],false);
