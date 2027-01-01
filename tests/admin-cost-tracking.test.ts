@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {estimateUsage,providerUsage,usageFetch,withUsageContext,withUsageSink,summarizeUsage,usageCsv,usageStepsCsv,recordUsageFailure,type UsageEvent} from "../src/lib/ai-usage";
+import {estimateUsage,providerUsage,usageFetch,withUsageContext,withUsageSink,summarizeUsage,usageCsv,usageStepsCsv,recordUsageFailure,pricedModelId,type UsageEvent} from "../src/lib/ai-usage";
 
 test("Every provider attempt records metadata, tokens, duration, failure and retry without interview content",async()=>{
   const events:UsageEvent[]=[];
@@ -61,6 +61,24 @@ test("Voice modalities have separate rates and image count is never charged on t
  assert.equal(estimateUsage({...event,units:{images:1}},rules).usd,null);
 });
 
+test("Budget and recorded cost resolve the same snapshot model and snapshot-specific rate",async()=>{
+  const rules=[
+    {provider:"openai",model:"gpt-4.1",unit:"inputTokens" as const,variant:"",per:1000000,usd:2},
+    {provider:"openai",model:"gpt-4.1",unit:"outputTokens" as const,variant:"",per:1000000,usd:8},
+    {provider:"openai",model:"gpt-4.1-2025-04-14",unit:"inputTokens" as const,variant:"",per:1000000,usd:4},
+    {provider:"openai",model:"gpt-4.1-2025-04-14",unit:"outputTokens" as const,variant:"",per:1000000,usd:16},
+  ];
+  const model=pricedModelId("gpt-4.1","gpt-4.1-2025-04-14");
+  assert.equal(model,"gpt-4.1-2025-04-14");
+  const events:UsageEvent[]=[];
+  await withUsageSink(async event=>{events.push(structuredClone(event));},()=>usageFetch({step:"research",provider:"openai",model:"gpt-4.1"},
+    async()=>Response.json({model:"gpt-4.1-2025-04-14",usage:{prompt_tokens:1000,completion_tokens:100}}))("https://example.invalid"));
+  const recorded=events.find(event=>event.status==="succeeded")!;
+  assert.equal(recorded.model,model);
+  assert.equal(estimateUsage(recorded,rules).usd,estimateUsage({provider:"openai",model,units:{inputTokens:1000,outputTokens:100},usageKnown:true,imageSize:""},rules).usd);
+  assert.equal(estimateUsage(recorded,rules).usd,.0056);
+});
+
 test("Dated OpenAI snapshots use the base model price unless an exact snapshot rate exists",()=>{
   const base=[{provider:"openai",model:"gpt-4.1",unit:"inputTokens" as const,variant:"",per:1000000,usd:2},
     {provider:"openai",model:"gpt-4.1",unit:"outputTokens" as const,variant:"",per:1000000,usd:8}];
@@ -101,6 +119,13 @@ test("A failed generation after a successful provider call marks the run failed"
   const groups=summarizeUsage(done,[]);
   assert.equal(groups.runs[0].status,"failed");
   assert.equal(groups.sessions[0].status,"failed");
+});
+
+test("An incomplete logo research run is failed, and a later successful retry makes the session partial",()=>{
+  const failed:UsageEvent={id:"short",sessionId:"s",runId:"run-1",brandName:"Folio",engine:"logo",step:"research-search",provider:"local",model:"logo-policy",status:"failed",startedAt:"2027-01-01T12:00:00.000Z",endedAt:"2027-01-01T12:00:01.000Z",durationMs:1000,attempt:1,units:{},usageKnown:true,imageSize:"",errorCode:"logo_concepts_incomplete"};
+  const later:UsageEvent={...failed,id:"full",runId:"run-2",provider:"firecrawl",model:"search",status:"succeeded",startedAt:"2027-01-01T12:02:00.000Z",endedAt:"2027-01-01T12:02:01.000Z",errorCode:null};
+  assert.equal(summarizeUsage([failed],[]).runs[0].status,"failed");
+  assert.equal(summarizeUsage([failed,later],[]).sessions[0].status,"partial");
 });
 
 test("Failed logo research then a successful logo research run leaves the session partial",()=>{

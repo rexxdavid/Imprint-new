@@ -533,7 +533,15 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       return hold;
     });
     try {
-      const {costUSD,result}=await withAISettings(providerSettings,()=>withUsageContext({engine:"logo",sessionId:usageSessionId,runId:run,brandName:name},()=>withLogoScope(testing,execute)));
+      const {costUSD,result}=await withAISettings(providerSettings,()=>withUsageContext({engine:"logo",sessionId:usageSessionId,runId:run,brandName:name},async()=>{
+        const outcome=await withLogoScope(testing,execute);
+        const study=outcome.result.study as {directions?:unknown[]}|undefined;
+        const incomplete=action==="research"&&(typeof outcome.result.message==="string"||!Array.isArray(study?.directions)||study.directions.length<3);
+        const missingDraw=action==="draw"||action==="refine"?typeof outcome.result.image!=="string":
+          action==="develop"&&(outcome.result.chosen==="neither"||typeof outcome.result.rough!=="string"&&typeof outcome.result.image!=="string");
+        if(incomplete||missingDraw)await recordUsageFailure({step:action==="research"?"research-search":action==="refine"?"logo_refinement":"logo_generation",provider:"local",model:"logo-policy",errorCode:incomplete?"logo_concepts_incomplete":"logo_output_incomplete"});
+        return outcome;
+      }));
       if (!Number.isFinite(costUSD) || costUSD<0 || !testing&&costUSD>cents/100) throw Error("sketch_spend_limit");
       // Approval can change during a provider call. Recheck under the owner
       // lock and retain only the financial receipt if access has changed.

@@ -36,7 +36,7 @@ async function persist(e:UsageEvent){
     (id,session_id,run_id,brand_name,engine,step,provider,model,status,started_at,ended_at,duration_ms,attempt,units,image_size,usage_known,error_code)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17)
     on conflict(id) do update set status=excluded.status,ended_at=excluded.ended_at,duration_ms=excluded.duration_ms,
-      units=excluded.units,usage_known=excluded.usage_known,error_code=excluded.error_code`,
+      units=excluded.units,usage_known=excluded.usage_known,error_code=excluded.error_code,model=excluded.model`,
     [e.id,e.sessionId,e.runId,e.brandName,e.engine,e.step,e.provider,e.model,e.status,e.startedAt,e.endedAt,e.durationMs,e.attempt,JSON.stringify(e.units),e.imageSize,e.usageKnown,e.errorCode]);
 }
 async function write(e:UsageEvent){try{await(sinkStore.getStore()??persist)(e);}catch{throw Error("usage_log_unavailable");}}
@@ -51,9 +51,9 @@ export async function beginUsage(meta:UsageCall){
     imageSize:meta.imageSize&&/^[\w:.-]{1,48}$/.test(meta.imageSize)?meta.imageSize:"",usageKnown:false,errorCode:null};
   await write(event);
   let finished=false;
-  return {id:event.id,async finish(result:{status?:"succeeded"|"failed"|"held"|"warning";units?:UsageUnits;usageKnown?:boolean;errorCode?:string}={}){
+  return {id:event.id,async finish(result:{status?:"succeeded"|"failed"|"held"|"warning";units?:UsageUnits;usageKnown?:boolean;errorCode?:string;model?:string}={}){
     if(finished)return;
-    const final:UsageEvent={...event,status:result.status??"succeeded",endedAt:new Date().toISOString(),durationMs:Math.max(0,Date.now()-started),
+    const final:UsageEvent={...event,model:result.model&&label(result.model,160)?result.model:event.model,status:result.status??"succeeded",endedAt:new Date().toISOString(),durationMs:Math.max(0,Date.now()-started),
       units:safeUnits(result.units),usageKnown:result.usageKnown??meta.provider==="local",
       errorCode:result.errorCode&&/^[a-z][a-z0-9_]{0,79}$/.test(result.errorCode)?result.errorCode:null};
     await write(final);finished=true;return final;
@@ -127,6 +127,7 @@ export function usageFetch(meta:UsageCall,send:typeof fetch=fetch):typeof fetch{
     }
     if(succeeded&&meta.units){measured.units={...safeUnits(meta.units),...measured.units};measured.known=Object.keys(measured.units).length>0;}
     await call.finish({status:response.ok&&!failedEnvelope?"succeeded":"failed",units:measured.units,usageKnown:measured.known,
+      model:pricedModelId(meta.model,returned?.model),
       ...(!response.ok?{errorCode:"http_"+response.status}:failedEnvelope?{errorCode:"provider_error"}:{})});
     return response;
   }) as typeof fetch;
@@ -152,6 +153,13 @@ export async function markRdapWarning(response:Response,errorCode="rdap_unconfir
 }
 export function baseModelId(model:string){
   return model.replace(/-\d{4}-\d{2}-\d{2}$/,"");
+}
+// Budget estimates and recorded costs must price the same model id.
+// A dated snapshot returned by the provider wins when it belongs to the requested model.
+export function pricedModelId(requested:string,returned:unknown){
+  if(typeof returned!=="string"||!returned||returned.length>160)return requested;
+  if(returned===requested||baseModelId(returned)===baseModelId(requested))return returned;
+  return requested;
 }
 function priceRulesFor(event:Pick<UsageEvent,"provider"|"model">,rules:PriceRule[]){
   const exact=rules.filter(r=>r.provider===event.provider&&r.model===event.model);

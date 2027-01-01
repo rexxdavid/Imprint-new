@@ -17,6 +17,11 @@ test("Outbound Firecrawl queries drop founder price ranges and keep the product 
   assert.equal(withoutPublicPrices("N26 banking"),"N26 banking");
   assert.equal(withoutPublicPrices("14.5k naira roast"),"roast");
   assert.equal(withoutPublicPrices("NGN 2m budget brand"),"budget brand");
+  assert.equal(withoutPublicPrices("N7 Bikes"),"N7 Bikes");
+  assert.equal(withoutPublicPrices("N26 banking"),"N26 banking");
+  assert.equal(withoutPublicPrices("boxes 18k to 25k per box wholesale"),"boxes wholesale");
+  assert.equal(withoutPublicPrices("boxes 18k-25k per unit"),"boxes");
+  assert.equal(withoutPublicPrices("snack 18k roast"),"snack roast");
   const queries:string[]=[];
   const search=firecrawlSearch("fixture-only",async(_url,init)=>{
     queries.push(JSON.parse(String(init?.body)).query);

@@ -58,14 +58,17 @@ const nairaMark=String.raw`(?:₦|\bN)`;
 // market terms only.
 export function withoutPublicPrices(query:string){
   const range=String.raw`(?:\s*(?:to|-|–)\s*(?:(?:${priceCurrencies}|${nairaMark})\s*)?${priceAmount})`;
-  // Plain N is Naira only with price shape: a thousands separator, decimal,
-  // k/m/b suffix, or a range. "Route N7" stays a route.
-  const nairaPrice=String.raw`(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|\d+\s*(?:bn|[kmb])(?![\p{L}\p{M}])|\d{4,})`;
+  // Plain N is money only with separators, a k/m suffix, a range, or naira context.
+  // "N7 Bikes" and "N26 banking" stay intact, including the following word.
+  const nairaPrice=String.raw`(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|\d+\s*(?:bn|[kmb])(?![\p{L}\p{M}]))`;
+  const magnitude=String.raw`\d+(?:\.\d+)?\s*(?:bn|[km])(?![\p{L}\p{M}])`;
+  const unitTail=String.raw`(?:\s*per\s+(?:box|unit|pack|item|piece|bag))?`;
   return query.normalize("NFKC")
-    .replace(new RegExp(String.raw`${nairaMark}\s*${priceAmount}${range}`,"giu")," ")
-    .replace(new RegExp(String.raw`${nairaMark}\s*${nairaPrice}`,"giu")," ")
-    .replace(new RegExp(String.raw`\b(?:${priceCurrencies})\s*${priceAmount}${range}?`,"giu")," ")
-    .replace(new RegExp(String.raw`${priceAmount}(?:\s*(?:to|-|–)\s*${priceAmount})?\s*(?:${priceCurrencies})\b`,"giu")," ")
+    .replace(new RegExp(String.raw`${nairaMark}\s*${priceAmount}${range}${unitTail}`,"giu")," ")
+    .replace(new RegExp(String.raw`${nairaMark}\s*${nairaPrice}${unitTail}`,"giu")," ")
+    .replace(new RegExp(String.raw`\b(?:${priceCurrencies}|naira|₦)\s*${priceAmount}${range}?${unitTail}`,"giu")," ")
+    .replace(new RegExp(String.raw`${priceAmount}(?:\s*(?:to|-|–)\s*${priceAmount})?\s*(?:${priceCurrencies}|naira)\b${unitTail}`,"giu")," ")
+    .replace(new RegExp(String.raw`\b${magnitude}(?:\s*(?:to|-|–)\s*${magnitude})?${unitTail}`,"giu")," ")
     .replace(/[₦$€£]\s*\d[\d,.]*/gu," ")
     .replace(/\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b/gu," ")
     .replace(/[₦$€£]/gu," ")
@@ -99,6 +102,8 @@ export function matchesLaunchMarket(market:string,suggested:string,notes?:readon
   if(market==="")return true;
   const correction=notes?.find(n=>n.field==="launch" && n.reviewed);
   const expected=correction?launchMarket(correction.answer):suggested;
-  const key=(value:string)=>value.normalize("NFC").trim().toLowerCase().replace(/\s+/gu," ");
+  const key=(value:string)=>value.normalize("NFKC").toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu," ").replace(/\s+/gu," ").trim()
+    .replace(/\s+(?:nigeria|ghana|kenya|south africa|united kingdom|united states|canada|india)$/u,"").trim();
   return !expected || key(market)===key(expected);
 }
