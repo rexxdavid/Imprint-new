@@ -75,6 +75,17 @@ test("Currency amounts are rejected only in case-study public copy, even when th
     assert.doesNotThrow(()=>assertPublicCopy(text,{},caseContext),text);
 });
 
+test("Case studies reject priced Naira spellings and keep expressive N-labels",()=>{
+  for(const price of ["₦18,000","N18,000","N12k","from N5,000","18k naira","Eighteen thousand naira","Price: 18,000","NGN 18,000","$25"]){
+    assert.equal(deliveryCopyIssue(price,true,caseContext),"case study price",price);
+    assert.throws(()=>assertPublicCopy(price,location,caseContext),rejectedAt(location),price);
+  }
+  for(const text of ["N1 highway","N5","Route N7","Drop N3","150 ml","Est. 2024","No. 5","24/7","Drop 01","3 steps"]){
+    assert.equal(deliveryCopyIssue(text,true,caseContext),undefined,text);
+    assert.doesNotThrow(()=>assertPublicCopy(text,location,caseContext),text);
+  }
+});
+
 test("A priced brief remains intact while manuscript copy is price-free and cannot choose a proof exemption",()=>{
   const original=manuscript(),before=JSON.stringify(original),contextBefore=JSON.stringify(caseContext);
   assert.deepEqual(readManuscript(original,[],caseContext),original);
