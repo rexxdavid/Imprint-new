@@ -43,6 +43,7 @@ export type MobileSpread = {
   | {kind:"board"}
 );
 export type Screen = {
+  testing?:true;
   namingCulture?:string;
   coreElements?:CoreLead[];
   coreApproval?:{approved:boolean;canChooseNone:boolean};

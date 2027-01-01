@@ -1,3 +1,4 @@
+import {omittedNamingDetail} from "./naming-terms";
 import {restrictedUse} from "./ava-publication";
 import type {AvaMemory} from "./ava-supervisor";
 
@@ -12,8 +13,14 @@ export function topic(value:string) {
 }
 
 export function publicQuery(category:string,market:string) {
-  if(!category.trim()||!market.trim()||category.trim().split(/\s+/).length>5||
-    market.trim().split(/\s+/).length>4||/[,]/.test(category+market))return "";
+  // Only the empty field opts out of geography. A malformed location must
+  // never silently broaden a search the founder intended to keep local.
+  if(typeof category!=="string"||typeof market!=="string"||!/\p{L}/u.test(category)||
+    category.trim().split(/\s+/).length>5||/,/.test(category+market))return "";
+  if(omittedNamingDetail(category))return "";
+  if(market==="")return topic(category);
+  if(omittedNamingDetail(market,"market"))return "";
+  if(!/\p{L}/u.test(market)||market.trim().split(/\s+/).length>4)return "";
   return topic(category+" "+market);
 }
 export function hasProtectedTerm(value:string,memory:AvaMemory) {

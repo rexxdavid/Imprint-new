@@ -1,3 +1,4 @@
+import {clientTesting} from "../client-testing";
 import {validMarkUse} from "../studio-live/publication";
 import {reviewedBriefDigest} from "./reviewed-brief";
 // Phase 7 Studio handoff manifest. Generation is refused unless Gate 4,
@@ -32,6 +33,7 @@ export interface StudioHandoffLogoVariant {
 }
 
 export interface StudioHandoffV1 {
+  testProof?: true;
   namingCulture?:string;
   contract_version: typeof STUDIO_HANDOFF_V1;
   session_id: string;
@@ -112,8 +114,50 @@ function gateSummary(state: IdentityState) {
   });
 }
 
+// A tester can approve this exact draft for a test session, without a
+// promotion on the production ladder or an invented Track C attestation.
+export function validTestDraft(state:IdentityState):boolean {
+  const {registration:r,reconstruction:art,context:ctx,name_profile:profile,
+    asset_registry:registry,approved_icon:icon,typography,colour}=state;
+  if(!clientTesting()||r?.testProof!==true||r.inspected!==false||r.fontsChecked!==false||
+    r.lettering!==""||r.studioStyleVersion!==1||!r.selectionDigest||state.production_handoff||
+    !art||art.track!=="C"||art.human_inspection||art.status!=="reconstructed_draft"||
+    !ctx?.selected_logo||!profile||!registry||!typography||!colour||ctx.session_id!==registry.session_id||
+    !art.spelling||art.spelling!==ctx.approved_name.value||profile.name.value!==art.spelling||
+    ctx.name_profile.digest!==profile.profile.digest||r.reviewedBriefDigest!==reviewedBriefDigest(ctx,r.sourceRevision)||
+    ctx.stale_decisions.length||state.stale_decisions.length||
+    ![state.gate2,state.gate3,state.gate4].every(g=>g?.technical.status==="pass"&&
+      g.supervisor.decision==="pass"&&g.technical.checks.every(c=>c.passed))||
+    !state.gate2?.technical.checks.some(c=>c.id==="test_proof_name"&&c.passed)||
+    !state.gate4?.technical.checks.some(c=>c.id==="test_proof_draft"&&c.passed))return false;
+  const selected=ctx.selected_logo;
+  if(selected.id!=="logo-primary"||selected.version!==1||selected.digest!==digestOf({svg:art.svg})||
+    (icon&&(icon.asset_id!=="logo-icon"||icon.version!==1)))return false;
+  const expected=[
+    {id:"logo-primary",kind:"logo_variant",digest:selected.digest},
+    ...(icon?[{id:icon.asset_id,kind:"logo_variant",digest:digestOf({svg:icon.svg})}]:[]),
+    {id:"typography",kind:"typography",digest:digestOf(typography.roles)},
+    {id:"colour",kind:"colour",digest:digestOf(colour.roles)},
+  ];
+  return registry.assets.filter(a=>a.kind==="logo_variant").length===(icon?2:1)&&expected.every(({id,kind,digest})=>{
+    const a=registry.assets.find(item=>item.asset_id===id);
+    return a?.kind===kind&&a.version===1&&a.digest===digest&&a.status==="reconstructed_draft"&&
+      !a.disposition&&a.payload_ref==="identity:v1:client-review:"+r.reviewRevision;
+  });
+}
+
+export function testProofReady(state:IdentityState):boolean {
+  return validTestDraft(state)&&(["logo_direction","identity_system"] as const).every(kind=>{
+    const vote=state.approvals?.customer.find(v=>v.kind===kind);
+    const ids=["logo-primary",...(state.approved_icon?["logo-icon"]:[]),...(kind==="identity_system"?["colour","typography"]:[])];
+    return approvalCurrent(state,kind)&&vote?.actor==="customer"&&ids.every(id=>vote.asset_ids.includes(id));
+  });
+}
+
 export function evaluateStudioHandoffReadiness(state: IdentityState): HandoffReadiness {
   const blockers: string[] = [];
+  const testProof = !!state.registration?.testProof && testProofReady(state);
+  if (state.registration?.testProof && !testProof) blockers.push("invalid_test_proof");
   const approvals = state.approvals;
   const exceptions = approvals?.exceptions ?? [];
   const rasterKeep = state.context?.asset_locks.some((lock) => lock.asset === "logo" && lock.disposition === "keep" && lock.original_ref?.integrity === "raster_only");
@@ -136,7 +180,7 @@ export function evaluateStudioHandoffReadiness(state: IdentityState): HandoffRea
   if(icon){
     const record=registry?.assets.find(v=>v.asset_id===icon.asset_id);
     if(!state.reconstruction || icon.asset_id!=="logo-icon" || !record ||
-      record.kind!=="logo_variant" || record.status!=="approved" || record.version!==icon.version ||
+      record.kind!=="logo_variant" || record.status!==(testProof?"reconstructed_draft":"approved") || record.version!==icon.version ||
       record.digest!==digestOf({svg:icon.svg}) || icon.svg===state.reconstruction.svg ||
       !["logo_direction","identity_system"].every(kind=>approvals?.customer.some(v=>
         v.kind===kind && v.technical_gate_passed && v.asset_ids.includes(icon.asset_id))) ||
@@ -147,12 +191,12 @@ export function evaluateStudioHandoffReadiness(state: IdentityState): HandoffRea
   const required = (registry?.assets ?? []).filter((asset) => asset.kind === "logo_variant" || asset.asset_id === "logo-primary");
   if (!required.length && !state.reconstruction) blockers.push("missing_logo_asset");
   for (const asset of required) {
-    if (BLOCKED_ASSET.has(asset.status)) blockers.push("blocked_asset_status:" + asset.asset_id + ":" + asset.status);
+    if (!testProof && BLOCKED_ASSET.has(asset.status)) blockers.push("blocked_asset_status:" + asset.asset_id + ":" + asset.status);
   }
-  if (state.reconstruction && BLOCKED_ASSET.has(state.reconstruction.status)) {
+  if (!testProof && state.reconstruction && BLOCKED_ASSET.has(state.reconstruction.status)) {
     blockers.push("blocked_reconstruction_status:" + state.reconstruction.status);
   }
-  if (state.reconstruction && state.reconstruction.status !== "production_ready" && state.reconstruction.status !== "approved") {
+  if (!testProof && state.reconstruction && state.reconstruction.status !== "production_ready" && state.reconstruction.status !== "approved") {
     if (!(rasterKeep && rasterException)) blockers.push("logo_not_production_ready");
   }
 
@@ -164,24 +208,29 @@ export function evaluateStudioHandoffReadiness(state: IdentityState): HandoffRea
   }
 
   if (state.reconstruction?.svg && !(rasterKeep && rasterException)) {
-    const promotion = canPromoteToProductionReady({
-      status: state.reconstruction.status === "approved" ? "approved" : "production_ready",
-      svg: state.reconstruction.svg,
-      approvedName: state.context?.approved_name.value,
-      raster_only_keep: !!rasterKeep,
-      track: state.reconstruction.track,
-      track_c_inspected: !!state.reconstruction.human_inspection?.approved,
-      gate4_passed: state.gate4?.technical.status === "pass" && state.gate4.supervisor.decision === "pass",
-      admin_exceptions: exceptions,
-    });
-    if (!promotion.ok) blockers.push(...promotion.reasons);
+    if (testProof) {
+      if (validateProductionSvg(state.reconstruction.svg,state.context?.approved_name.value).status!=="pass")
+        blockers.push("invalid_test_artwork");
+    } else {
+      const promotion = canPromoteToProductionReady({
+        status: state.reconstruction.status === "approved" ? "approved" : "production_ready",
+        svg: state.reconstruction.svg,
+        approvedName: state.context?.approved_name.value,
+        raster_only_keep: !!rasterKeep,
+        track: state.reconstruction.track,
+        track_c_inspected: !!state.reconstruction.human_inspection?.approved,
+        gate4_passed: state.gate4?.technical.status === "pass" && state.gate4.supervisor.decision === "pass",
+        admin_exceptions: exceptions,
+      });
+      if (!promotion.ok) blockers.push(...promotion.reasons);
+    }
     const proofs = evaluateRenderProofs(state.reconstruction.svg,state.registration?.paper,"strict",state.context?.approved_name.value);
     if (!renderProofsPass(proofs)) blockers.push("render_proofs_failed");
   } else if (rasterKeep && !rasterException) {
     blockers.push("raster_only_keep_requires_admin_exception");
   }
 
-  if (state.reconstruction?.track === "C" && !state.reconstruction.human_inspection?.approved && !trackCException) {
+  if (!testProof && state.reconstruction?.track === "C" && !state.reconstruction.human_inspection?.approved && !trackCException) {
     blockers.push("track_c_requires_human_inspection");
   }
 
@@ -246,7 +295,7 @@ export function buildStudioHandoffV1(state: IdentityState, at = new Date().toISO
   const rasterKeep = context.asset_locks.some((lock) => lock.asset === "logo" && lock.disposition === "keep" && lock.original_ref?.integrity === "raster_only");
   const logoAsset = state.asset_registry?.assets.find((asset) => asset.asset_id === "logo-primary");
   const version = logoAsset?.version ?? 1;
-  const status = logoAsset?.status ?? state.reconstruction?.status ?? "production_ready";
+  const status = registration?.testProof ? "test_proof" : logoAsset?.status ?? state.reconstruction?.status ?? "production_ready";
   const variants: StudioHandoffLogoVariant[] = [];
   // Existing Studio grants bind the full handoff digest. Do not rewrite
   // legacy approvals with proof fields that were not present when issued.
@@ -257,7 +306,7 @@ export function buildStudioHandoffV1(state: IdentityState, at = new Date().toISO
     // payloads before projecting any style values into a new Studio grant.
     for(const asset of ["typography","colour"] as const){
       const record=state.asset_registry?.assets.find(item=>item.asset_id===asset);
-      if(!record||record.status!=="approved"||record.digest!==digestOf(state[asset]!.roles))
+      if(!record||record.status!==(registration.testProof?"reconstructed_draft":"approved")||record.digest!==digestOf(state[asset]!.roles))
         throw Error("approval_changed");
     }
     if(typography.roles.some(role=>role.face.weights_used.length!==1))throw Error("approval_changed");
@@ -270,7 +319,7 @@ export function buildStudioHandoffV1(state: IdentityState, at = new Date().toISO
     variants.push(variant({ approvedName, paper: black.background, kind: "mono_black", asset_id: "logo-mono-black", version, status, svg: black.svg }));
     variants.push(variant({ approvedName, paper: white.background, kind: "mono_white", asset_id: "logo-mono-white", version, status, svg: white.svg }));
     // A primary reconstruction or a local study can never supply a standalone master.
-    if(state.approved_icon)variants.push(variant({...state.approved_icon,include32,paper:state.registration?.paper,kind:"icon_mark",status:"approved"}));
+    if(state.approved_icon)variants.push(variant({...state.approved_icon,include32,paper:state.registration?.paper,kind:"icon_mark",status:registration?.testProof?"test_proof":"approved"}));
   } else if (rasterKeep) {
     variants.push({
       kind: "full_colour",
@@ -300,6 +349,7 @@ export function buildStudioHandoffV1(state: IdentityState, at = new Date().toISO
   notes.push("Original approved artwork remains missing_original_artwork until owner records are linked.");
 
   return {
+    ...(registration?.testProof?{testProof:true as const}:{}),
     contract_version: STUDIO_HANDOFF_V1,
     session_id: context.session_id,
     generated_at: at,
@@ -420,6 +470,9 @@ export function validateStudioHandoffV1(manifest: StudioHandoffV1): { ok: boolea
   if (!manifest.colour.cmyk_disclaimer.includes("approximate")) errors.push("cmyk_disclaimer");
   if (manifest.colour.pantone.fabricated !== false) errors.push("fabricated_pantone");
   if (!manifest.logo_variants.length) errors.push("logo_variants");
+  if (manifest.testProof
+      ? !clientTesting() || manifest.logo_variants.some(v=>v.status!=="test_proof")
+      : manifest.logo_variants.some(v=>v.status==="test_proof")) errors.push("invalid_test_proof");
   const rasterException = manifest.audit.admin_exceptions.some(a => a.approved && a.kind === "raster_only_keep_logo");
   if (manifest.logo_variants.filter(v => v.kind === "full_colour").length !== 1 ||
       manifest.logo_variants.some(v => !validVariant(v, rasterException))) errors.push("invalid_logo_proofs");
@@ -431,7 +484,7 @@ export function validateStudioHandoffV1(manifest: StudioHandoffV1): { ok: boolea
   }
   const icons = manifest.logo_variants.filter(v => v.kind === "icon_mark");
   if(manifest.markUse!==undefined&&(!icons.length||!validMarkUse(manifest.markUse)))errors.push("invalid_mark_use");
-  if (icons.length > 1 || icons.some(icon => icon.status !== "approved" || !icon.sha256 ||
+  if (icons.length > 1 || icons.some(icon => icon.status !== (manifest.testProof?"test_proof":"approved") || !icon.sha256 ||
     icon.svg_validation?.status !== "pass" || manifest.logo_variants.some(v =>
       v.kind !== "icon_mark" && (v.asset_id === icon.asset_id || v.sha256 === icon.sha256)))) {
     errors.push("independent_icon_required");

@@ -1,3 +1,4 @@
+import {clientTesting} from "../client-testing";
 import {planningContext} from "./planning-context";
 import {selectedRange} from "../product-range";
 import type {SharedBrief} from "../shared-brief-store";
@@ -5,7 +6,7 @@ import {researchContext} from "../brief-research";
 import {privateAvaText} from "../ava-privacy";
 import {privateNamingNote,restrictedUse} from "../ava-publication";
 import {digestOf,sameRef,sha256Hex} from "../identity-engine/digest";
-import {buildStudioHandoffV1, validateStudioHandoffV1} from "../identity-engine/studio-handoff";
+import {buildStudioHandoffV1, testProofReady, validateStudioHandoffV1} from "../identity-engine/studio-handoff";
 import type {IdentityState} from "../identity-engine/types";
 import type {Asset, StudioLock, StudioState} from "./studio-flow";
 import {revealedPdf} from "./studio-flow";
@@ -52,7 +53,7 @@ function selectedDesign(state:IdentityState):DesignEvidence|undefined {
   }
   // Registration keeps the selected naming brief as the d01 insight. Its
   // separate decision field contains inspector notes and must stay private.
-  if(registration?.inspected&&registration.lettering?.normalize("NFC")===name.normalize("NFC")){
+  if(registration&&((registration.inspected&&registration.lettering?.normalize("NFC")===name.normalize("NFC"))||testProofReady(state))){
     const insights=(state.influence_traces??[]).filter(t=>t.engine==="logo"&&sameRef(t.profile,profile.profile))
       .flatMap(t=>t.used.filter(u=>u.dimension==="d01_literal_and_implied_meaning").map(u=>u.insight));
     const brief=insights.length===1?designLine(insights[0]):undefined;
@@ -119,7 +120,8 @@ export function approvedProject(state:IdentityState, sessionId:string, shared?:S
   if(!validateStudioHandoffV1(approval).ok || !primary || !svg || approval.session_id!==sessionId ||
      registered?.digest!==digestOf({svg}) || registered.version!==primary.version ||
      primary.svg_validation.status!=="pass" || primary.sha256!==sha256Hex(svg) ||
-     primary.asset_id!=="logo-primary" || !["approved","production_ready"].includes(primary.status))
+     primary.asset_id!=="logo-primary" ||
+     !(["approved","production_ready"].includes(primary.status)||(primary.status==="test_proof"&&testProofReady(state))))
     throw Error("approved_master_required");
   assertStudioMaster(svg);
   const icon=approval.logo_variants.find(v=>v.kind==="icon_mark");
@@ -249,12 +251,20 @@ export function coreToReview(project:Pick<Project,"coreOptions">,data:RunData):C
 export type Run={adjustment?:import("./allowance").Adjustment;remaining_calls?:number;repairOnly?:boolean;campaign_id?:string;
   campaigns?:Screen["campaigns"];pendingReceipt?:boolean;revision:number; stopped:boolean; expired:boolean; worker_id:string|null;
   proof_digest:string|null;public_topic:string;payload:RunData};
+// A clean pre-testing review hold can return to the local verifier on
+// the founder's request. A failed check must still be repaired first.
+export function canRecheckDelivery({repairOnly,payload}:Run){
+  const {state,deliveryIssues}=payload;
+  return clientTesting()&&repairOnly&&!!payload.files&&!payload.repairHold&&!payload.plannerRepair&&
+    state?.stage==="failed"&&state.failure?.resume==="verifying"&&state.failure.reason==="delivery_review"&&
+    !!state.pdf&&Array.isArray(deliveryIssues)&&deliveryIssues.length===0;
+}
 export function projectScreen(p:Project,r:Run):Screen {
   const {state,logo,files}=r.payload;
   const {name,colours,fonts,lock}=p;
   const proposed=coreToReview(p,r.payload);
   const core=proposed?.idea??coreForRun(p,r.payload.coreLead,r.payload.developedCore);
-  const screen:Screen={version:lock.identityDigest,revision:r.revision,
+  const screen:Screen={...(clientTesting()?{testing:true as const}:{}),version:lock.identityDigest,revision:r.revision,
     stage:r.stopped||r.expired?"paused":r.worker_id&&!state?"research":
       proposed&&!coreApproved(p,r.payload)&&(!state||state.stage==="boards")?"core":state?.stage??"ready",
     name,core,colours,fonts,...(r.payload.developedCore?{coreElements:r.payload.developedCore.elements}:{}),...(p.namingCulture?{namingCulture:p.namingCulture}:{}),proof:r.proof_digest??undefined,logo:logo?.digest,
@@ -264,7 +274,7 @@ export function projectScreen(p:Project,r:Run):Screen {
   if(proposed){screen.coreElements=proposed.elements;screen.coreApproval={approved:coreApproved(p,r.payload),canChooseNone:!!p.coreOptions?.some(o=>o.id==="none")};}
   if(r.payload.repairHold)screen.repairHold=r.payload.repairHold.code;
   if(r.payload.operationIssue)screen.operationIssue=r.payload.operationIssue;
-  if(state?.stage==="failed"&&state.failure?.resume==="verifying"&&state.pdf)
+  if(state?.stage==="failed"&&state.failure?.resume==="verifying"&&state.pdf&&!canRecheckDelivery(r))
     screen.deliveryReview=state.failure.reason==="delivery_hold"?"blocked":"pending";
   if(state?.stage==="failed"&&state.failure?.reason==="photo_review_required")screen.deliveryReview="blocked";
   if(r.payload.plannerRepair)screen.deliveryReview="blocked";
@@ -304,7 +314,7 @@ export function projectScreen(p:Project,r:Run):Screen {
     screen.delivery={spreads,guideRules:guideRules(p,r.payload.developedCore),pages:files.pages.map(x=>x.digest),guide:files.guide.digest,kit:files.kit.digest,
       pdf:pdf.asset.digest,story:pdf.story};
     // Reveal only the count, and only for a manifest bound to this approval.
-    const approval=r.payload.deliveryApproval,paths=approval?.promised;
+    const approval=r.payload.deliveryApproval,paths=approval?.mode==="client-testing"?approval.verifiedPaths:approval?.promised;
     if(Array.isArray(paths)&&paths.length&&approval?.manifestDigest===digestOf(paths))
       screen.delivery.kitFileCount=paths.length;
   }

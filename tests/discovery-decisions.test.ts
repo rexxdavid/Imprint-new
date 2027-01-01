@@ -103,7 +103,7 @@ test("DS05 restrict the search to a separate reviewed service and market",async(
   assert.equal(hasProtectedTerm("eastdell printworks repair bath",m),true);
   assert.equal(hasProtectedTerm("Instrument repair Bath",m),false);
   assert.equal(publicQuery("Instrument repair","Bath"),"Instrument repair Bath");
-  assert.equal(publicQuery("Instrument repair",""),"");
+  assert.equal(publicQuery("Instrument repair",""),"Instrument repair");
   assert.equal(publicQuery("Repair","x@y.org"),"");
   let calls=0;
   await assert.rejects(()=>researchMarket(cfg,"Docklane Canary Guild repair Bristol",async()=>{calls++;throw Error("unexpected")}));

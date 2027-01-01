@@ -35,19 +35,19 @@ function sources(market:MarketStudy,pool:Pool):NamingSource[] {
   for(const q of market.queries){
     if(q.purpose!=="category"&&q.purpose!=="market")continue;
     const ref=q.results.find(r=>!unique.has(r.url));
-    if(ref)add(ref,q.purpose==="market"?"Local market":"Category research","Checked "+ref.checkedAt.slice(0,10));
+    if(ref)add(ref,q.purpose==="market"?"Market research":"Category research","Checked "+ref.checkedAt.slice(0,10));
   }
   return [...unique.values()];
 }
 
-function idea(card:Card):NamingIdea {
+function idea(card:Card,local:boolean):NamingIdea {
   const {screen,critic,name}=card;
   if(critic.name!==name||!critic.pass||critic.scores.length!==5||screen.name!==name||
     screen.status!=="completed"||!["unrelated","no_obvious_match","adjacent"].includes(screen.conflict)||
     !["no_obvious_match","definition_found","needs_review"].includes(screen.meaning))throw new Error("incomplete_review");
   const links=new Map<string,string>();
   for(const q of screen.queries){
-    const purpose=q.purpose==="meaning"?"Local meaning":q.purpose==="name-market"?"Market":
+    const purpose=q.purpose==="meaning"?(local?"Local meaning":"Meaning"):q.purpose==="name-market"?"Market":q.purpose==="name-exact"?"Exact name":
       q.purpose==="name-category"?"Category":"Brand search";
     for(const result of q.results){
       const hit=cleanHit(result);
@@ -70,7 +70,8 @@ function idea(card:Card):NamingIdea {
       screen.conflict==="unrelated"?"A match appeared in a different field.":"No obvious competing use appeared in the results.",
       screen.meaning==="needs_review"?"A public meaning page needs a human check. Ordinary dictionary or explainer results are not a veto.":
       screen.meaning==="definition_found"?"A possible definition surfaced. Check its meaning in context with a fluent speaker.":
-        "No obvious local meaning surfaced. Check regional expressions with a fluent speaker."],
+        local?"No obvious local meaning surfaced. Check regional expressions with a fluent speaker.":
+        "No obvious meaning surfaced. Check regional use once you know your market."],
     domains,links:[...links].map(([url,title])=>({title,url}))
   };
 }
@@ -88,7 +89,7 @@ export function present(run:string,brief:NamingBrief,result:Ready,market:MarketS
   return {
     ...(brief.protectedSpellings?.length?{protectedSpellings:brief.protectedSpellings}:{}),
     run,mode:brief.mode,scope:brief.scope,preferences:brief.preferences,language:brief.language,evidence:brief.evidence,
-    sources:sources(market,pool),ideas:result.collections.flat().map(idea),
+    sources:sources(market,pool),ideas:result.collections.flat().map(card=>idea(card,!!brief.scope.market&&!/^online(?:[ -]only)?$/i.test(brief.scope.market))),
     plan:{hero,groups:groups.slice(0,result.collections.length),insight:pool.opening,
       crossover:"The following ideas are IMPRINT’s reading of the research. Each story imagines how your brand could use a name.",
       illustration:illustration??local},

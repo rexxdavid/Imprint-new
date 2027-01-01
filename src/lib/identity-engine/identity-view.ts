@@ -38,10 +38,11 @@ export interface GateView {
 
 export interface CustomerWorkspaceView {
   schema: "identity-customer-workspace/v1";
+  testProof?:{adjusted:boolean;proof:string};
   originalDownload?:boolean;
   originalReview?:boolean;
   confirmName?:boolean;
-  kept?:NonNullable<ReturnType<typeof import("./retained-master").retainedChoices>>&{revision:number};
+  kept?:NonNullable<ReturnType<typeof import("./retained-master").retainedChoices>>&{revision:number;testing?:true};
   enabled: true;
   revision: number;
   progress: IdentityProgress;
@@ -293,6 +294,7 @@ export function buildCustomerWorkspaceView(
   const profile = state.name_profile;
   return {
     schema: "identity-customer-workspace/v1",
+    ...(state.registration?.testProof?{testProof:{adjusted:!!state.registration.repair,proof:state.registration.proof}}:{}),
     ...(state.registration?.originalDigest?{originalDownload:true}:{}),
     enabled: true,
     revision: state.revision,

@@ -1,3 +1,4 @@
+import {clientTesting} from "./client-testing";
 import {resolveAIProvider,providerChatBody,AIProviderError,type AIProvider} from "./ai-provider";
 import {usageFetch,estimateUsage,priceRules,providerUsage} from "./ai-usage";
 import {refinedBrief} from "./ava-refinement";
@@ -18,6 +19,9 @@ export const MAX_AVA_TURNS = 18;
 export const MAX_AVA_ANSWER = 1200;
 export const AVA_MODEL = "openai/gpt-6.2-sol";
 export const MAX_AVA_COST_USD = 0.10;
+// A real provider receipt remains mandatory in testing. Exempt only the
+// per-turn price ceiling, including when saving a turn for founder review.
+const overTurnBudget=(usd:number)=>!clientTesting()&&usd>MAX_AVA_COST_USD;
 const core = ["brand", "offer", "audience", "need", "difference", "launch", "price", "channels"];
 const identity = ["personality", "feeling", "values"];
 const MAX_COMPLETION = 2100;
@@ -812,7 +816,7 @@ export function retainUnassessed(memory:AvaMemory,answer:string,spoken:string,fa
   const selected=spokenChoices(memory).find(c=>c.question===spoken);
   if (!selected || failure.code!=="invalid_assessment" || !usage?.formatIssue || failure.validation ||
       !["openai","openrouter"].includes(usage.provider) || !usage.model || usage.costUSD===null ||
-      !Number.isFinite(usage.costUSD) || usage.costUSD<0 || usage.costUSD>MAX_AVA_COST_USD ||
+      !Number.isFinite(usage.costUSD) || usage.costUSD<0 || overTurnBudget(usage.costUSD) ||
       !usage.inputTokens || !usage.outputTokens || usage.outputTokens>MAX_COMPLETION ||
       memory.turns.some(t=>t.reviewRequired) || !ordinarySpeech(memory,answer)) return;
   const turn:AvaTurn={id:memory.turns.length+1,mode:"voice",focus:memory.focus,question:memory.question,
@@ -835,7 +839,7 @@ export function retainUnverifiedAnswer(
       !["voice","write"].includes(mode) || !plain(answer,MAX_AVA_ANSWER) ||
       unsafe(answer) || attachment.test(answer) || answer.includes(key) ||
       !usage || !["openai","openrouter"].includes(usage.provider) || !usage.model ||
-      usage.costUSD === null || !Number.isFinite(usage.costUSD) || usage.costUSD < 0 || usage.costUSD > MAX_AVA_COST_USD ||
+      usage.costUSD === null || !Number.isFinite(usage.costUSD) || usage.costUSD < 0 || overTurnBudget(usage.costUSD) ||
       !usage.inputTokens || !usage.outputTokens || usage.outputTokens > MAX_COMPLETION ||
       !Number.isSafeInteger(usage.inputTokens) || !Number.isSafeInteger(usage.outputTokens) ||
       usage.inputTokens < 0 || usage.outputTokens < 0) return;
@@ -1464,7 +1468,7 @@ export async function supervise(
       throw new AvaSupervisorError("provider_mismatch");
     }
     if (usage.costUSD === null || !usage.inputTokens || !usage.outputTokens) throw new AvaSupervisorError("unverified_usage");
-    if (usage.costUSD > MAX_AVA_COST_USD || usage.outputTokens > MAX_COMPLETION) throw new AvaSupervisorError("spend_limit");
+    if (overTurnBudget(usage.costUSD) || usage.outputTokens > MAX_COMPLETION) throw new AvaSupervisorError("spend_limit");
     const choice = result.choices?.[0];
     const content = choice?.message?.content;
     if (choice?.finish_reason !== "stop" || typeof content !== "string") throw new AvaSupervisorError("incomplete_assessment");

@@ -10,6 +10,7 @@ export function clientLogoAccess(payload:Record<string,unknown>|null|undefined,t
   if(!project?.brief?.name||!Array.isArray(project.sources)||!/^[a-f0-9]{64}$/.test(String(project.sourceRevision))||
     typeof archiveScope!=="string"||!/^[a-f0-9]{64}$/.test(archiveScope)||"sessionId" in project)throw Error("invalid_logo_access");
   return {token,project,ready:payload.ready===true,message:typeof payload.message==="string"?payload.message:"",archiveScope,
+    testing:payload.testing===true,
     ...(typeof payload.providerScope==="string"?{providerScope:payload.providerScope}:{}),
     ...(typeof payload.providerLabel==="string"?{providerLabel:payload.providerLabel}:{})};
 }

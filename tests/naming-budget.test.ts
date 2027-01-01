@@ -200,3 +200,34 @@ test("Unpriced and missing receipts cannot release the allowance for another dis
   assert.equal(await b.reserve("model",10),false);
   await assert.rejects(b.searchSend(url,post),/spend_limit/);
 });
+
+test("Client testing retains higher model receipts, finite dispatch slots and route checks",async t=>{
+  const old=process.env;
+  t.after(()=>{process.env=old;});
+  process.env={...old,IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_REALTIME_SEMANTIC:"1",
+    IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention"};
+  const model="openai/gpt-6.2-sol",resolve=providerFixture("openrouter",model,"mock-only-credential");
+  const prices=async()=>({prompt:10,completion:30,request:0});
+  const budget=createBudget(async(target,init)=>{
+    assert.equal(String(target),url);
+    const sent=JSON.parse(String(init?.body));
+    assert.equal(sent.max_tokens,4096);
+    assert.equal(sent.provider.allow_fallbacks,false);
+    assert.equal(sent.provider.max_price,undefined);
+    return Response.json({model,provider:"OpenAI",usage:{prompt_tokens:1500,completion_tokens:110,cost:2.25},
+      choices:[{finish_reason:"stop",message:{content:'{"names":[]}'}}]});
+  },true);
+  const job={role:"generator" as const,system:"Choose names.",data:"a".repeat(14_000)};
+  const signal=new AbortController().signal;
+  const options={prices,resolve,send:budget.modelSend};
+  await assert.rejects(namingModel(options)(job,signal),/spend_limit/);
+  for(let i=0;i<2;i++){
+    assert(await budget.reserve("model",10));
+    assert.equal((await namingModel({...options,testing:true})(job,signal)).costUSD,2.25);
+  }
+  assert.equal(budget.usage.reservedCents,450);
+  assert.equal(budget.usage.modelUSD,4.5);
+  assert.equal(budget.usage.unverified,0);
+  await assert.rejects(budget.modelSend(url,post),/spend_limit/);
+  await assert.rejects(budget.modelSend("https://example.org/",post),/spend_limit/);
+});

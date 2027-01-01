@@ -4,7 +4,6 @@ import {logoKinds,logoFeelings,selectableKinds,type LogoIntent,type ClientBrief}
 import {useEffect,useRef,useState,type FormEvent,type ReactNode} from "react";
 import {logoInitials,type LogoBrief,type LogoProject} from "../../src/lib/identity-engine/logo-contract";
 import {NextArrow} from "./LogoIntroduction";
-import SectionTransition from "./SectionTransition";
 import {BriefArtwork} from "./IdentityApplication";
 import {IdentitySpread,Preference} from "./IdentitySpread";
 import ui from "./identity-spread.module.css";
@@ -12,7 +11,7 @@ import s from "./client-logo.module.css";
 import {revealLogoValidation} from "../../src/lib/logo-form-validation";
 
 export type ClientAccess={
-  providerLabel?:string;providerScope?:string;
+  testing?:boolean;providerLabel?:string;providerScope?:string;
   token:string; project:Omit<LogoProject,"sessionId">; archiveScope:string; ready:boolean; message:string;
 };
 type Fields=Exclude<keyof LogoBrief,"preference"|"format"|"secondary"|"initials">;
@@ -176,7 +175,6 @@ function BriefSheet({brief,notes,save,close}:{brief:ClientBrief;notes:boolean;sa
 
 export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,confirm,canStart,busy,start,progress,
   saved,restore,warning,reload,page,onPage}:Props){
-  const [replaying,setReplaying]=useState(false);
   const [validationError,setValidationError]=useState("");
   const [local,setLocal]=useState<BriefPage>("brief");
   const [sheet,setSheet]=useState<"facts"|"notes"|"feeling">();
@@ -207,15 +205,12 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
       {rows>1?<textarea {...props} rows={rows}/>:<input {...props} pattern={optional?undefined:".*\\S.*"}/>}
     </label>
   };
-  if(replaying)return <SectionTransition to="logo" name={brief.name} onComplete={()=>setReplaying(false)}/>;
   if(step==="brief")return <IdentitySpread testId="logo-brief-start" actions={<>
-    <button type="button" className={s.replay} disabled={busy} onClick={()=>setReplaying(true)}>Replay opening</button>
     <button type="button" data-testid="explore-logo-types" disabled={busy} onClick={()=>show("styles")}>Explore logo types <NextArrow/></button>
   </>}>
     <div className={ui.left}><BriefArtwork brief={brief}/>
       <div className={s.briefCaption}>
         <button type="button" onClick={()=>setSheet("facts")}>✓ {brief.name} <NextArrow/></button>
-        <button type="button" disabled={busy} onClick={()=>setReplaying(true)}>Replay</button>
       </div></div>
     <div className={ui.right}>
       <div className={ui.kicker}>Your name is set</div>
@@ -296,11 +291,11 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
         <div className={s.pair}>
           {field("use","Where will it appear?","e.g. Packaging, signs")}
           <label className={s.field}>Public search terms
-            <input name="publicTopic" type="text" value={topic} minLength={2} maxLength={85} required placeholder="Category and market"
+            <input name="publicTopic" type="text" value={topic} minLength={2} maxLength={85} required placeholder="Category, e.g. coffee"
               onChange={e=>{setTopic(e.currentTarget.value);confirm(false)}}/>
           </label>
         </div>
-        <p className={s.hint}>Use up to ten public keywords. Leave out names and contact details.</p>
+        <p className={s.hint}>Use up to ten public keywords. Location is optional. Leave out names and contact details.</p>
         <div className={s.options} role="group" aria-label="Additional brand mark">
           <div>Would you like a mark you can use on its own?</div>
           {options.map(([value,title,subtitle])=><button key={value} type="button" data-testid={"client-mark-"+value}
@@ -315,7 +310,7 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
         {brief.secondary==="monogram"?<p className={s.hint}>Choose a logo first. You can develop a monogram from its lettering when the name is present.</p>
           :brief.secondary&&brief.secondary!=="none"&&<p className={s.hint}>Choose a logo first. You can take a downloadable icon directly from its artwork for free, or request separate symbol research.</p>}
         {incompatible&&<p role="alert">Your current initials no longer match a selected logo type. Adjust the letters or deselect that type.</p>}
-        {ready&&<p className={s.hint}>This study uses up to $2.96 from the shared generation budget. An independent AI review checks the pencil sketches before inking and the finished logo before selection. You’ll see any direction that needs more work.</p>}
+        {ready&&<p className={s.hint}>{!client.testing&&"This study uses up to $2.96 from the shared generation budget. "}An independent AI review checks the pencil sketches before inking and the finished logo before selection. You’ll see any direction that needs more work.</p>}
         {ready?<><label className={s.consent}>
           <input data-testid="paid-consent" type="checkbox" required checked={consent} disabled={!canStart||incompatible} onChange={e=>confirm(e.target.checked)}/>
           <span>I agree to share the reviewed brief, Brand DNA, visual references and drawings with {client.providerLabel??"the provider shown in this project"} for planning, drawing and critique. IMPRINT will use Firecrawl for the public search keywords shown above and visit public image sources anonymously.</span>

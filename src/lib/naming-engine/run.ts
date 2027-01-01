@@ -28,6 +28,7 @@ export function safeStopCode(error:unknown){
 // callbacks are mandatory. No credentials or privileged IDs come from a form.
 export type SavedInput={report:Pick<AvaReport,"memory">;choices:Choices;revision:number;receipt:Approval};
 export type RunContext={
+  testing?:boolean;
   run:string;read:()=>Promise<SavedInput>;ledger:Ledger;model:Model;
   search:Search;rdap:Rdap;signal:AbortSignal;
   // The caller reserves before each provider operation. A separate adapter
@@ -79,15 +80,16 @@ export async function runNaming(ctx:RunContext) {
   };
   const ask=async(job:Job)=>{
     await permit("model",namingPlan.modelCents);
-    await event("reserved",{role:job.role,call:++calls,maximumCents:namingPlan.modelCents});
+    await event("reserved",{role:job.role,call:++calls,...(ctx.testing?{clientTesting:true}:{maximumCents:namingPlan.modelCents})});
     const result=await ctx.model(job,signal);
-    requireValue(Number.isFinite(result.costUSD)&&result.costUSD>=0&&result.costUSD<=namingPlan.modelCents/100,"invalid_cost");
+    requireValue(Number.isFinite(result.costUSD)&&result.costUSD>=0&&(ctx.testing||result.costUSD<=namingPlan.modelCents/100),"invalid_cost");
     paid+=result.costUSD;
     await event("receipt",{role:job.role,call:calls,costUSD:result.costUSD});
     await current();
     return result.value;
   };
-  const research=createResearch({cache:ledger.cache,signal,maxSearches:namingPlan.maxSearches,
+  const searchLimit=ctx.testing?Number.MAX_SAFE_INTEGER:namingPlan.maxSearches;
+  const research=createResearch({cache:ledger.cache,signal,maxSearches:searchLimit,
     search:async(q,s)=>{await permit("search",1);return ctx.search(q,s)},
     rdap:async(q,s)=>{await permit("domain",1);return ctx.rdap(q,s)}});
   const stats=()=>({calls,paid,screened,...research.usage});
@@ -116,7 +118,7 @@ export async function runNaming(ctx:RunContext) {
     const seen:string[]=[...(brief.prior??[])],finished:{screen:Screen;score:Score}[]=[];
     const named=ownerRivals(brief.hard.filter(s=>s.field==="competitors").map(s=>s.quote));
     for(let round=0;round<=(ctx.refill?caps.refills:0);round++){
-      if(namingPlan.maxSearches-research.usage.searches<namingPlan.checks.length)return stop("search_budget_exhausted");
+      if(searchLimit-research.usage.searches<namingPlan.checks.length)return stop("search_budget_exhausted");
       if(ctx.screenCapacity&&ctx.screenCapacity(1)<1)return stop("spend_limit");
       const batch=pool(await ask(generator(brief,market,lessons,seen)),brief,market);
       await event("pool",{round,...batch});
@@ -139,7 +141,7 @@ export async function runNaming(ctx:RunContext) {
       while(offset<queue.length){
         // Screen enough to make a useful critic decision, not the entire pool.
         // The remaining query allowance belongs to the run, not each candidate.
-        const queryCapacity=Math.floor((namingPlan.maxSearches-research.usage.searches)/namingPlan.checks.length);
+        const queryCapacity=Math.floor((searchLimit-research.usage.searches)/namingPlan.checks.length);
         const take=Math.min(caps.shown-finished.length+2,caps.screenBatch,queue.length-offset,
           ctx.screenCapacity?.()??caps.screenBatch,queryCapacity);
         if(!take)break;

@@ -1,3 +1,4 @@
+import {withLogoScope} from "../src/lib/identity-engine/logo-meter";
 import {before} from "node:test";
 import {mockProviderSettings} from "./provider-fixture";
 before(()=>mockProviderSettings("openai",false));
@@ -315,4 +316,26 @@ test("multibyte brief and drawing studies respect the prompt limit without losin
   assert.ok(Buffer.byteLength(prompt)<=10_000+512);
   for(const value of [input.name,input.avoid,plan.construction,feedback,plan.strategy.studies.left,plan.strategy.studies.right])
     assert.ok(prompt.includes(value));
+});
+
+test("Client image and visual checks keep the full price and still require valid usage",async t=>{
+  cleared(t);
+  const variant="1024x1024:high";
+  t.after(async()=>{await sql("delete from imprint_usage_prices where provider='openai' and model=$1 and unit='images' and variant=$2",[LOGO_IMAGE_MODEL,variant]);});
+  await savePriceRule({provider:"openai",model:LOGO_IMAGE_MODEL,unit:"images",variant,per:1,usd:0.85},"admin-test");
+  let inspectionCount=0,invalid=false;
+  t.mock.method(globalThis,"fetch",async(url:unknown)=>{
+    if(String(url).endsWith("/chat/completions")){
+      inspectionCount++;
+      const reviewed=await inspectionReply().json();reviewed.usage.cost=.2;
+      return Response.json(reviewed);
+    }
+    return Response.json(invalid?{...receipt,usage:undefined}:receipt);
+  });
+  await assert.rejects(renderLogoSketch(brief,concept),/sketch_spend_limit/);
+  const drawing=await withLogoScope(true,()=>renderLogoSketch(brief,concept));
+  assert.equal(drawing.costUSD,1.05);
+  invalid=true;
+  await assert.rejects(withLogoScope(true,()=>renderLogoSketch(brief,concept)),/unverified_sketch_cost/);
+  assert.equal(inspectionCount,1);
 });

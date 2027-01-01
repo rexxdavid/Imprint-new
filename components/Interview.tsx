@@ -9,6 +9,7 @@ import { IntakeContext } from "./AvaMaterials";
 import type { IntakeDraft } from "./client-intake";
 import { DISCOVERY_ENTRY_LABEL } from "../src/lib/client-intro";
 import "./client-intro.css";
+import { savedToken, checkPublicResume, forgetMissingPublic } from "../src/lib/client-resume";
 import { readClientLocation, saveClientLocation, reviewWasOpen, rememberReviewOpen } from "../src/lib/client-navigation";
 import { FollowupPanel } from "./FollowupPanel";
 import { ColourFields, FontFields, UploadFields } from "./AssetFields";
@@ -71,17 +72,6 @@ const STORE = "imprint-discovery-v146";
 const inviteStore = (code:string) => code ? STORE + ":invite:" + code : STORE;
 const PUBLIC_STORE = STORE + ":public-ava";
 const PUBLIC_LOCATION = "public:ava";
-
-// Only an explicit null from a successful current-session GET proves removal.
-// A different tab may already have saved a newer session during that request.
-function forgetMissingPublic(credential: string) {
-  try {
-    const saved = JSON.parse(localStorage.getItem(PUBLIC_STORE) || "null");
-    if (saved?.token === credential) localStorage.removeItem(PUBLIC_STORE);
-    else if (typeof saved?.token === "string" && !saved.linkCode) return saved.token as string;
-  } catch { /* A blocked store must not trap the participant on Resume. */ }
-  return "";
-}
 
 function bubbles(prompt: { lead?: string; ask?: string; aside?: string; playIntro?: boolean }, withIntro: boolean): string[] {
   return [withIntro && prompt.playIntro ? INTRO : "", prompt.lead ?? "", prompt.ask ?? "", prompt.aside ?? ""].filter((line) => line.trim());
@@ -173,46 +163,60 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 15000);
     setCheckingResume(true);
+    setHomeNote("");
+    setToken("");
+    setPreviousToken("");
     clearIntake();
     setStartingFresh(false);
     setView(null);
     setDiscoveryStarted(false);
     async function restoreLocation() {
-      function savedToken(key: string) {
-        try {
-          const saved = JSON.parse(localStorage.getItem(key) || "null") as { token?: unknown; linkCode?: unknown } | null;
-          if (typeof saved?.token === "string" && (saved.linkCode || "") === linkCode) return saved.token;
-        } catch { /* A screen marker never replaces a valid resume credential. */ }
-        return "";
-      }
-      const matchedToken = savedToken(resumeStore) || (linkCode ? savedToken(STORE) : "");
-      if (!active) return;
-      const previous = publicAva ? savedToken(STORE) : "";
-      setPreviousToken(previous);
-      setToken(matchedToken);
       const current = readClientLocation(locationKey);
-      const legacy = publicAva && !current && previous ? readClientLocation("") : null;
-      const restoringLegacy = legacy?.screen === "session";
-      const location = restoringLegacy ? legacy : current;
-      const credential = restoringLegacy ? previous : matchedToken;
+      const lookup = (credential: string) => api(credential, "/api/sessions/current", "GET", undefined, controller.signal);
+      let location = current;
+      let credential = "";
+      let checkedView: View | undefined;
+      let restoringLegacy = false;
+      if (publicAva) {
+        // A shortcut can survive the end of a tab, or a server-side reset.
+        // Check both scopes independently, even without a navigation marker.
+        const [saved, previous] = await Promise.all([
+          checkPublicResume<View>(PUBLIC_STORE, lookup, controller.signal),
+          checkPublicResume<View>(STORE, lookup, controller.signal),
+        ]);
+        if (!active) return;
+        setToken(saved.token);
+        setPreviousToken(previous.view ? previous.token : "");
+        const legacy = readClientLocation("");
+        if (!previous.token && legacy?.screen === "session") saveClientLocation("", null);
+        restoringLegacy = !current && !!previous.view && legacy?.screen === "session";
+        if (restoringLegacy) location = legacy;
+        else if (!saved.token && !saved.failed && current) {
+          saveClientLocation(locationKey, null);
+          location = null;
+        }
+        const candidate = restoringLegacy ? previous : saved;
+        credential = candidate.token;
+        checkedView = candidate.view;
+        if (saved.failed) setHomeNote("We couldn’t verify your saved interview. Use Resume to try again.");
+        else if (previous.failed) setHomeNote("We couldn’t check your earlier interview. Reload to try again.");
+      } else {
+        credential = savedToken(resumeStore, linkCode) || (linkCode ? savedToken(STORE, linkCode) : "");
+        setToken(credential);
+        setPreviousToken("");
+      }
       if (location) setDiscoveryStarted(true);
       if (location?.screen === "session" && credential) {
         try {
-          const data = await api(credential, "/api/sessions/current", "GET", undefined, controller.signal);
+          const restored = publicAva ? checkedView : (await lookup(credential))?.view;
           if (!active) return;
-          if (publicAva && !restoringLegacy && data?.view === null) {
-            setToken(forgetMissingPublic(credential));
-            setHomeNote("That interview is no longer available. You can start a new one.");
-            saveClientLocation(locationKey, { screen: "discovery" });
-          } else {
-            if (!data?.view || data.view.id !== location.sessionId) throw new Error("Saved session no longer matches this page.");
-            setToken(credential);
-            setView(data.view);
-            setDraft(data.view.brandStatus);
-            // Reload may restore a voice screen, never automatically play or record.
-            setVoiceOn(false);
-            speakAfter.current = false;
-          }
+          if (!restored || restored.id !== location.sessionId) throw new Error("Saved session no longer matches this page.");
+          setToken(credential);
+          setView(restored);
+          setDraft(restored.brandStatus);
+          // Reload may restore a voice screen, never automatically play or record.
+          setVoiceOn(false);
+          speakAfter.current = false;
         } catch {
           if (!active) return;
           setHomeNote("We couldn't restore your saved interview. Use Resume to try again.");
@@ -286,8 +290,11 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
     setBusy(true);
     try {
       const data = await api(credential, "/api/sessions/current", "GET");
-      if (publicAva && !earlier && data?.view === null) {
-        setToken(forgetMissingPublic(credential));
+      if (publicAva && data?.view === null) {
+        if (earlier) {
+          setPreviousToken(forgetMissingPublic(STORE, credential));
+          saveClientLocation("", null);
+        } else setToken(forgetMissingPublic(PUBLIC_STORE, credential));
         setStartingFresh(false);
         setHomeNote("That interview is no longer available. You can start a new one.");
         enterDiscovery();
@@ -489,9 +496,6 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
   const threadRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (threadRef.current) threadRef.current.scrollTop = 0; }, [navigationKey]);
 
-  if (checkingResume) {
-    return <main className="client-restoring" aria-busy="true"><ImprintMark decorative /><p role="status">Loading your page…</p></main>;
-  }
   if (view?.avaAvailable) {
     return <IntakeContext.Provider value={draftOwner && draftOwner === token ? intake : undefined}>
       <AvaConsultation key={token} token={token} onExit={() => {
@@ -517,10 +521,10 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
       notice={homeNote} next={useDraft => { if (!useDraft) setIntake({}); setIntakeReady(true); }}
       resume={publicAva && token ? () => { clearIntake(); setStartingFresh(false); setHomeNote(""); } :
         publicAva && previousToken ? () => void resume(previousToken, true) : undefined} />;
-    return token || discoveryStarted ? entry : <ClientIntro invitation>{entry}</ClientIntro>;
+    return token || discoveryStarted ? entry : <ClientIntro invitation restoring={checkingResume} publicEntry={publicAva}>{entry}</ClientIntro>;
   }
   if (!view && !discoveryStarted) {
-    return <ClientIntro invitation={Boolean(linkCode)} onStart={enterDiscovery} />;
+    return <ClientIntro invitation={Boolean(linkCode)} restoring={checkingResume} onStart={enterDiscovery} />;
   }
 
   return (

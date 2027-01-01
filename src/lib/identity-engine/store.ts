@@ -1,3 +1,5 @@
+import {clientTesting} from "../client-testing";
+import {journal} from "../journey-log";
 import {advanceIdentity} from "../shared-brief-store";
 import {sha256Hex} from "./digest";
 import { IDENTITY_SCHEMA_VERSION, type IdentityState } from "./types";
@@ -143,6 +145,12 @@ export function createIdentityStore(sessionId: string, db: IdentityDb) {
          do update set payload=excluded.payload`,
         [sessionId, IDENTITY_STATE_KEY, IDENTITY_STATE_GROUP, JSON.stringify(row)],
       );
+      if(clientTesting())await journal(sessionId,{kind:"identity",revision:stored.revision,
+        stage:stored.production_handoff?"handoff":stored.registration?"registered":stored.reconstruction?.status??"design",
+        decisions:[...(stored.context?.approved_decisions??[]).map(d=>d.stage+" · "+d.decision),
+          ...(stored.approvals?.customer??[]).map(a=>a.kind+" · founder approved")],
+        palette:(stored.colour?.roles??[]).map(c=>c.name+" "+c.hex),
+        fonts:(stored.typography?.roles??[]).map(r=>r.role+" · "+r.face.family)},undefined,stored.registration?.brief?.epoch);
       return stored;
     });
   }

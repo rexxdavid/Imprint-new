@@ -19,14 +19,14 @@ const microsPerCent=10_000;
 export function canFundUnpricedSearches() {
   return namingEstimate().fits;
 }
-export function createBudget(send:typeof fetch=fetch){
+export function createBudget(send:typeof fetch=fetch,testing=false){
   const available={model:0,search:0};
   const totals={models:0,queries:0,modelUSD:0,searchUSD:0,unverified:0};
   const metadataReads=new Set<string>();
   let pending=0,overrun=false,committed=0;
   function hold(cents:number) {
     const next=committed+cents*microsPerCent;
-    if(next>namingBudgetCents*microsPerCent)return false;
+    if(!testing&&next>namingBudgetCents*microsPerCent)return false;
     committed=next;
     return true;
   }
@@ -63,13 +63,14 @@ export function createBudget(send:typeof fetch=fetch){
       }
       if(kind==="search"&&amount===0)return;
       // The provider's search total already includes model and tool costs.
-      // Count even a reported overrun, then disable further calls.
+      // Standard runs stop on overruns. Testing records the full receipt,
+      // including any amount above the historical per-request estimate.
       const key=kind==="model"?"modelUSD":"searchUSD";
       totals[key]+=amount;
       totals.unverified--;
       const slot=kind==="model"?modelCents:searchCents;
-      if(amount>slot/100){overrun=true;return}
-      if(reported)committed-=slot*microsPerCent-Math.ceil(amount*1_000_000);
+      if(!testing&&amount>slot/100){overrun=true;return}
+      if(reported||testing&&amount>slot/100)committed-=slot*microsPerCent-Math.ceil(amount*1_000_000);
       if(kind==="search"&&typeof payload.id==="string"&&payload.id.length<=128&&/^gen-[a-zA-Z0-9-]+$/.test(payload.id))
         metadataReads.add(metadata+payload.id);
     }catch{/* Keep an unverified attempt. Never retain the provider body or exception. */}
@@ -139,6 +140,7 @@ export function createBudget(send:typeof fetch=fetch){
   // Keep enough for the independent critic and both writers. Recalculate
   // after market research and each receipt instead of screening the entire pool.
   function screenCapacity(extraModels=0){
+    if(testing)return namingPlan.target;
     const jobs=extraModels+1+Math.ceil(namingPlan.target/namingPlan.collectionSize);
     const available=namingBudgetCents-usage.reservedCents-jobs*modelCents;
     return Math.max(0,Math.floor(available/namingEstimate(1).requiredCents));

@@ -96,9 +96,8 @@ async function exercise(browser,width){
     if(!reduced){
       const screen=page.getByTestId(id);
       await screen.waitFor();
-      const action=screen.getByRole("button",{name:"Skip"});
-      assert.ok(await action.isVisible());
-      if(skip)await action.click();
+      assert.equal(await screen.getByRole("button").count(),0);
+      if(skip)await page.keyboard.press("Escape");
     }
     await target.waitFor();
     assert.equal(await appearances(id),before+Number(!reduced),id+" count");
@@ -318,7 +317,8 @@ async function exercise(browser,width){
     if(!reduced){
       const opening=page.getByTestId("transition-naming");
       await opening.waitFor();
-      await opening.getByRole("button",{name:"Skip"}).click();
+      assert.equal(await opening.getByRole("button").count(),0);
+      await page.keyboard.press("Escape");
     }
     await page.getByTestId("naming-brief").waitFor();
     assert.equal(await appearances("transition-naming"),Number(!reduced));
@@ -379,12 +379,9 @@ async function exercise(browser,width){
       await animation.waitFor();
       assert.ok((await page.getByTestId("logo-research").locator("h1").innerText()).includes(project.brief.name));
       await page.getByTestId("logo-stop-research").waitFor();
-      const pause=page.getByTestId("logo-pause-motion");
-      await pause.click();
-      assert.equal(await animation.getAttribute("data-paused"),"true");
-      await pause.click();
+      assert.equal(await page.getByTestId("logo-pause-motion").count(),0);
       await page.emulateMedia({reducedMotion:"reduce"});
-      assert.equal(await pause.isVisible(),false);
+      assert.ok(await animation.locator("path").first().evaluate(node=>getComputedStyle(node).animationName==="none"));
       await capture("research");
       await page.emulateMedia({reducedMotion:"no-preference"});
     }finally{finishResearch();}

@@ -1,10 +1,11 @@
 import {unsafePublicContact} from "../ava-privacy";
-import {publicTerm, validBuyer, validPublicTerm} from "../naming-terms";
+import {omittedNamingDetail, publicTerm, validBuyer, validPublicTerm} from "../naming-terms";
 import {createHash} from "node:crypto";
 import {refinedBrief} from "../ava-refinement";
 import type {AvaReport} from "../ava-report";
 import type {ResearchScope} from "./research";
 
+export const priorNameContextSize=120;
 export const version="imprint.brand-dna.naming/1" as const;
 export const aesthetics=["Elegant","Minimalist","Artistic","Cultural","Playful","Bold","Contemporary","Institutional","Luxurious","Friendly","Expressive","Futuristic","Classic"];
 export type AvaRefinement=NonNullable<ReturnType<typeof refinedBrief>>;
@@ -74,21 +75,19 @@ function guidance(c:Choices,selected:Evidence[]):Guidance{
     const value=c.supplement;
     requireValue(value&&typeof value==="object"&&!Array.isArray(value)&&
       Object.keys(value).every(k=>["audience","channels","character"].includes(k)),"invalid_choices");
-    const entry=(v:unknown,covered:boolean)=>{
+    const entry=(v:unknown,required=false)=>{
       if(v===undefined||typeof v==="string"&&!v.trim()){
-        requireValue(covered,"incomplete_dna");
+        requireValue(!required,"incomplete_dna");
         return "";
       }
       const t=privateText(v,140);
       requireValue(/\p{L}/u.test(t)&&!/^(?:n a|tbd|none|unknown|not sure|no idea|skip|unsure|not answered|unanswered|undecided)$/iu.test(normalize(t)),"incomplete_dna");
       return t;
     };
-    extra.supplement={audience:entry(value.audience,has("audience")),
-      channels:entry(value.channels,has("channels")),
-      character:entry(value.character,has("personality","feeling","values"))};
+    extra.supplement={audience:entry(value.audience,!has("audience")),
+      channels:entry(value.channels),character:entry(value.character)};
   }else{
-    requireValue(has("audience")&&has("channels")&&has("feeling","personality","values")&&
-      has("need","difference")&&has("launch","reach")&&has("price"),"incomplete_dna");
+    requireValue(has("audience")&&has("need","difference"),"incomplete_dna");
   }
   // Bound the full, owner-selected premise, example and trade-off. This
   // guidance is excluded from publicScope, the blind critic and story.
@@ -99,7 +98,7 @@ function guidance(c:Choices,selected:Evidence[]):Guidance{
     extra.feedback=c.feedback.map(v=>privateText(v,255));
   }
   if(c.prior!==undefined){
-    requireValue(Array.isArray(c.prior)&&c.prior.length<=120,"invalid_choices");
+    requireValue(Array.isArray(c.prior)&&c.prior.length<=priorNameContextSize,"invalid_choices");
     extra.prior=c.prior.map(v=>privateText(v,48));
   }
   return extra;
@@ -154,6 +153,7 @@ export function fromRefinement(d:AvaRefinement,c:Choices,revision:number,spellin
   requireValue(!lang||lang.status==="owner_confirmed"&&typeof lang.marksRequired==="boolean","confirm_language");
   requireValue(lang||!styles.includes("Cultural")&&!selected.some(s=>s.field==="roots"),"confirm_language");
   const term=(key:"subcategory"|"market"|"job"|"price")=>{
+    if((key==="job"||key==="market")&&c[key]==="")return "";
     const raw=field(c[key],key==="price"?60:90);
     requireValue(validPublicTerm(key,raw),"public_keywords_required");
     return key==="price" ? publicTerm(key,raw) : keyword(publicTerm(key,raw));
@@ -162,7 +162,9 @@ export function fromRefinement(d:AvaRefinement,c:Choices,revision:number,spellin
   requireValue(!omitPrice || (c.price==="" && !selected.some(s=>s.field==="price")),"invalid_price");
   const publicScope:ResearchScope={subcategory:term("subcategory"),market:term("market"),job:term("job"),price:omitPrice?"":term("price")};
   if(lang)publicScope.language=keyword(lang.value,48);
-  const brief:NamingBrief={version,revision,publicScope,businessModel:field(c.businessModel,120),target:c.target,balance:c.balance,
+  const businessModel=c.businessModel===""?"":field(c.businessModel,120);
+  requireValue(!omittedNamingDetail(businessModel),"incomplete_dna");
+  const brief:NamingBrief={version,revision,publicScope,businessModel,target:c.target,balance:c.balance,
     freedom:c.freedom,aesthetics:styles,hard,soft,avoid:shortList(c.avoid,20),lockedSpellings:lang?shortList(lang.spellings,10):shortList(c.spellings??[],10),
     marksRequired:lang?.marksRequired??false,...extra};
   return brief;

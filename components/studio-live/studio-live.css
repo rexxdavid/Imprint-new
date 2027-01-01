@@ -30,6 +30,7 @@
 .imprintStudio nav{padding:10px var(--pad);gap:6px;border-bottom:1px solid var(--line)}
 .imprintStudio nav:empty,.imprintStudio footer:empty{display:none}
 .imprintStudio footer{padding:10px var(--pad) max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line);min-height:70px;position:relative}
+.imprintStudio footer>.primary:only-child{margin-inline-start:auto}
 .imprintStudio .pageNum{position:absolute;left:50%;transform:translateX(-50%);color:var(--sub);font-size:14px;font-variant-numeric:tabular-nums}
 
 .imprintStudio .studioCanvas{overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;padding:clamp(15px,3.4vh,52px) var(--pad);container-type:size}

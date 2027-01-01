@@ -59,18 +59,15 @@ export function TransitionFrame({testId,title,caption,duration,children,onComple
   useLayoutEffect(() => { if(visible) heading.current?.focus({preventScroll:true}); }, [visible]);
 
   if (!visible) return null;
-  return <section className={s.stage} data-testid={testId} data-identity={testId==="transition-colour"||testId==="transition-logo-colour"||testId==="transition-production"||testId==="transition-review"} style={{"--sequence":duration+"ms"} as CSSProperties}>
+  return <section className={s.stage} data-testid={testId}
+    onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();finish()}}}
+    data-identity={testId==="transition-colour"||testId==="transition-logo-colour"||testId==="transition-production"||testId==="transition-review"} style={{"--sequence":duration+"ms"} as CSSProperties}>
     <svg viewBox="0 0 480 260" className={s.art} aria-hidden="true" focusable="false">
       {children}
     </svg>
     <div className={s.copy}>
       <p role="status" aria-atomic="true">{caption}</p>
       <h1 tabIndex={-1} ref={heading}>{title}</h1>
-      <button type="button" onClick={finish}>Skip
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-          <path d="M2 10h15m-6-6 6 6-6 6" />
-        </svg>
-      </button>
     </div>
   </section>;
 }

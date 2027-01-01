@@ -186,7 +186,7 @@ test("public Ava creates one private resume credential, spends nothing before co
     assert.equal((await post(start)).status,503);
     process.env = {...live, IMPRINT_AVA_CLIENT:"0"};
     assert.equal((await post(start)).status,503);
-    process.env = {...live, IMPRINT_AVA_CLIENT_VOICE:"1"};
+    process.env = {...live, IMPRINT_AVA_CLIENT_VOICE:"1", IMPRINT_CLIENT_TESTING:"0"};
     await mockProviderSettings("openrouter");
     assert.equal((await post({...start,linkCode:"ava1"+"e".repeat(32)})).status,400);
     assert.equal((await post({...start,email:"bad"})).status,400);

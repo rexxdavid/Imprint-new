@@ -65,8 +65,10 @@ function excerpts(limit:number,...values:unknown[]) {
 }
 function publicSearch(category:string|undefined,market:string|undefined,name:string) {
   // Never search for a name, an interview quote or a free-form business description.
-  const topic = [safe(category),safe(market)].filter(Boolean).join(" ");
-  if (!safe(category) || topic.toLowerCase().includes(name.toLowerCase())) return "";
+  const subject=safe(category),place=safe(market);
+  if(!subject||(market!==undefined&&market!==""&&!place))return "";
+  const topic = [subject,place].filter(Boolean).join(" ");
+  if (topic.toLowerCase().includes(name.toLowerCase())) return "";
   try { return logoPublicTopic(topic); } catch { return ""; }
 }
 
@@ -319,7 +321,8 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     add("Customer",source.audience,ctx?.audience.value);
     add("Character",source.personality,...(ctx?.personality.value??[]));
     add("Applications",...(ctx?.applications??[]));
-    add("Market",round?.scope.market,round?.scope.price);
+    if(round?.scope.market)add("Market",round.scope.market,round.scope.price);
+    else if(!round?.scope.priceUnset)add("Price",round?.scope.price);
     add("Customer touchpoints",round?.scope.channels);
     for(const line of round?.evidence??inputs.evidence){
       const [label,kind,...parts]=line.split(" · ");

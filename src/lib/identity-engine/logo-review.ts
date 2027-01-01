@@ -1,3 +1,4 @@
+import {testingLogo} from "./logo-meter";
 import {artworkInspectionBrief,assertArtworkInspection} from "../artwork-guards";
 import { logoFeeling } from "./logo-intent";
 import sharp from "sharp";
@@ -62,13 +63,13 @@ async function half(buf:Buffer,left:number){
 async function review(prompt:string,data:unknown,images:string[],base:number){
   try{
     const reply=await inspectPixels(prompt+" Include an additional artworkInspection field: "+artworkInspectionBrief,data,images,AbortSignal.timeout(36000));
-    if(!Number.isFinite(reply.costUSD)||reply.costUSD>0.1)throw Error("sketch_spend_limit");
+    if(!Number.isFinite(reply.costUSD)||reply.costUSD<0||!testingLogo()&&reply.costUSD>0.1)throw Error("sketch_spend_limit");
     const exclusions=(data as {exclusions?:string}).exclusions??"";
     assertArtworkInspection((reply.value as {artworkInspection?:unknown})?.artworkInspection,exclusions.split(/[,;\n]/).map(s=>s.trim()).filter(Boolean));
     return {value:reply.value as Record<string,unknown>,costUSD:Number((base+reply.costUSD).toFixed(9))};
   }catch(e){
     if(e instanceof NamingModelError && e.usage){
-      if(e.usage.costUSD>0.1)throw Error("sketch_spend_limit");
+      if(!testingLogo()&&e.usage.costUSD>0.1)throw Error("sketch_spend_limit");
       throw new ReviewError(Number((base+e.usage.costUSD).toFixed(9)));
     }
     throw e;

@@ -40,7 +40,7 @@ test("QA-22 | a public Naming form cannot overwrite a launch or closing correcti
   }
 });
 
-test("QA-22 | Foundation checks the saved correction before scheduling public research",async t=>{
+for(const market of ["Lagos",""])test(`QA-22 | Foundation checks the saved correction before scheduling ${market||"category-only"} research`,async t=>{
   await resetLocalDbForTests();
   await sql("select 1");
   const env=process.env;
@@ -51,6 +51,7 @@ test("QA-22 | Foundation checks the saved correction before scheduling public re
   assert.ok(session);
   const [{id}]=await sql<{id:string}>("select id from sessions where resume_token_hash=$1",[sha256(session.token)]);
   const {after}=marketFixture();
+  add(after,"brand","confirmed","Our supplier is Eastdell Printworks.");
   await ensureState(id,after);
   await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[id]);
   await setGrant(id,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
@@ -76,7 +77,19 @@ test("QA-22 | Foundation checks the saved correction before scheduling public re
     assert.equal((await response.json()).error,"launch_market_changed");
     assert.equal(scheduled,0);
   }
-  assert.equal((await submit("Lagos")).status,202);
+  const request={action:"research",interview:view.interview,revision:view.revision,category:"Coffee",market,
+    scope:market?"Coffee "+market:"Coffee",consent:true};
+  const privateTopic=await call({...request,category:"Eastdell Printworks",scope:["Eastdell Printworks",market].filter(Boolean).join(" ")});
+  assert.equal(privateTopic.status,400);
+  assert.equal((await privateTopic.json()).error,"private_topic");
+  assert.equal(scheduled,0);
+  for(const invalid of [{...request,consent:false},{...request,scope:"Coffee Calabar"},{...request,market:undefined}]){
+    assert.ok((await call(invalid)).status>=400);
+    assert.equal(scheduled,0);
+  }
+  const response=await call(request);
+  assert.equal(response.status,202);
+  assert.equal((await response.json()).scope,request.scope);
   assert.equal(scheduled,1);
   assert.equal(network.mock.callCount(),0);
 });

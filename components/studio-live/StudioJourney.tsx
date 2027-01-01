@@ -1,5 +1,7 @@
 "use client";
 
+import {TestingFeedback} from "../TestingFeedback";
+
 import {journeyTabs} from "../journey-tabs";
 import {StudioProgressStatus} from "../StudioProgressStatus";
 
@@ -231,6 +233,21 @@ function ReadingView({spread,s,selected,art,logo,storyArt}:{spread:MobileSpread;
   }
 }
 
+// Read the selected purpose for display only. Never add it to the approved
+// manuscript, artwork, PDF request, case-study prompt or downloadable kit.
+function StoryPurpose({token}:{token?:string}){
+  const [purpose,setPurpose]=useState<{vision:string;mission:string}>();
+  useEffect(()=>{
+    const controller=new AbortController();
+    void fetch("/api/strategy?view=purpose",{headers:headers(token),credentials:"same-origin",redirect:"error",cache:"no-store",signal:controller.signal})
+      .then(async r=>{if(!r.ok)return;const p=(await r.json()).purpose;
+        if(!controller.signal.aborted&&typeof p?.vision==="string"&&typeof p.mission==="string")setPurpose(p);
+      }).catch(()=>{});
+    return ()=>controller.abort();
+  },[token]);
+  return purpose?<><h2>Our vision</h2><p>{purpose.vision}</p><h2>Our mission</h2><p>{purpose.mission}</p></>:null;
+}
+
 export function StudioJourney({initial,token,close}:{initial:Screen;token?:string;close:(s:Screen,completed?:boolean)=>void}){
   const [s,setScreen]=useState(initial),[page,setPage]=useState<Panel>(resting(initial));
   const [motion,setMotion]=useState<Motion>(projectOpening(initial));
@@ -238,16 +255,11 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const [focus,setFocus]=useState(0),[slide,setSlide]=useState(0);
   const [layout,setLayout]=useState(false);
   // Only a new board receipt opens the preview. Resuming ready artwork
-  // goes straight to the boards. Replaying never repeats a provider request.
+  // goes straight to the boards.
   const [preview,setPreview]=useState(false);
   const [beat,setBeat]=useState(0);
-  const [replaying,setReplaying]=useState(false);
-  const research=(s.stage==="research"||s.stage==="boards"&&preview&&replaying&&beat<3)&&!motion;
-  const advanceBeat=useCallback(()=>{
-    if(beat<2)setBeat(beat+1);
-    else if(replaying)setReplaying(false);
-    else setBeat(3);
-  },[beat,replaying]);
+  const research=(s.stage==="research"||s.stage==="boards"&&preview&&beat<3)&&!motion;
+  const advanceBeat=useCallback(()=>setBeat(i=>Math.min(i+1,3)),[]);
   useEffect(()=>{
     if(!research||beat>=3||window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)return;
     const id=window.setTimeout(advanceBeat,4100);
@@ -324,8 +336,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         const opening=next.boards.length===3&&!next.selected;
         setPreview(opening);
         // A quick response should not cut the three research beats short.
-        // The user can skip to the opening as soon as it is ready.
-        setReplaying(opening&&s.stage==="research"&&!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+        if(s.stage!=="research"||window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)setBeat(3);
       }
     }else if(next.stage==="research")setBeat(0);
     else if(next.stage==="ready")setMotion("core-elements");
@@ -368,7 +379,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   },[dialog]);
   useLayoutEffect(()=>{
     if(!motion&&canvas.current){canvas.current.scrollTop=0;canvas.current.focus({preventScroll:true});}
-  },[page,slide,tab,focus,motion,s.stage,countdown,preview,replaying]);
+  },[page,slide,tab,focus,motion,s.stage,countdown,preview,research]);
   // The animation can finish without authorising a paid job.
   useEffect(()=>{
     // Let the opening finish before polling. A quick export must still show
@@ -479,6 +490,8 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     setDrafts(old=>{const next={...old};delete next[item.image];return next;});
     setDialog(null);
   }
+  // Artwork digests identify the exact result across reloads and revisions.
+  const feedback=(item:string,version:string)=><TestingFeedback token={token??""} stage="studio" item={item} version={version}/>;
   const select=()=>void act({type:"select",boardId:board.id},"brand-applications");
   const balance=s.remainingCalls===undefined?null:
     <p role="status">{s.topUp?`Your reviewer added ${s.topUp}. `:null}{s.remainingCalls} generation {s.remainingCalls===1?"call":"calls"} remaining.</p>;
@@ -504,10 +517,10 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       foot=<>{prev("Identity",back)}{next("Retry the held step",()=>void act({type:"retry"}))}</>;
     }else if(s.deliveryReview){
       content=<section className="middle"><h1>{s.deliveryReview==="blocked"?"Your files need a correction.":"Your files are ready for review."}</h1>
-        <p>Your approved work is saved. Your reviewer will check the complete kit before you can download it.</p></section>;
+        <p>Your approved work is saved. {s.testing?"The automated file checks haven’t passed yet. This version can’t be downloaded.":"Your reviewer will check the complete kit before you can download it."}</p></section>;
       foot=<>{prev("Identity",back)}{next("Check review status",()=>void act())}</>;
     }else if(s.pendingReceipt){
-      content=<section className="middle"><h1>We’re checking the last request.</h1><p>The receipt is still pending. Your work is saved and we won’t repeat the request. Please contact your reviewer if this continues.</p></section>;
+      content=<section className="middle"><h1>We’re checking the last request.</h1><p>The receipt is still pending. Your work is saved and we won’t repeat the request. You can return here to check the status.</p></section>;
       foot=<>{prev("Identity",back)}{next("Check saved version",()=>void act())}</>;
     }else if(s.repairOnly){
       content=<section className="middle"><h1>Rebuild your files.</h1><p>We’ll use the approved artwork you already have. No new generation is needed.</p></section>;
@@ -517,7 +530,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       foot=<>{prev("Identity",back)}{next("Check saved version",()=>void act())}</>;
     }else{
     content=<section className="middle"><h1>We paused here.</h1>
-      <p>{s.restored?"The last request produced no usable result. We restored one call and kept your approved work.":"Your approved work is saved."} Retrying can use more of the project’s generation allowance.</p>
+      <p>{s.restored?"The last request produced no usable result. We restored one call and kept your approved work.":"Your approved work is saved."}{s.remainingCalls!==undefined&&" Retrying can use more of the project’s generation allowance."}</p>
       {balance}</section>;
     foot=<>{prev("Identity",back)}{next("Retry this step",()=>void act({type:"retry"}))}</>;
     }
@@ -529,7 +542,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
     ];
     content=<StudioResearch entrance="core" brandName={s.name} direction={num(beat)+" of 03"}
       title={beats[beat][0]} status={beats[beat][1]}/>;
-    foot=<>{replaying?prev("Skip",()=>setReplaying(false)):prev("Identity",back)}{next("Next",advanceBeat)}</>;
+    foot=<>{s.stage==="research"&&prev("Identity",back)}{next("Next",advanceBeat)}</>;
   }else if(wait||files&&page==="case"&&(
     !images[files.pages[slide]]||compact&&spread&&!isComposedEdition(spread)&&(
       !!readingImage&&!images[readingImage]||
@@ -575,6 +588,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         <p className="coreIdea">{s.core}</p>
         <p>{none?"This direction uses no supporting graphics. Approve it to carry your logo, colour, typography and imagery into the moodboards.":
           "Review this direction before we make the moodboards. Supporting graphics are optional."}</p>
+        {feedback("Core elements",s.version+"-core-"+s.revision)}
       </div>
     </section>;
     foot=<>{!none&&s.coreApproval?.canChooseNone?<button className="under" onClick={()=>void act({type:"approve_core",choice:"none"})}>
@@ -590,8 +604,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         <h1>{board.opening||board.copy.split(/(?<=[.!?])\s/)[0]||board.title}</h1>
         <p className="coreIdea">{s.core}</p></div>
     </section>;
-    foot=<><button className="under" onClick={()=>{setBeat(0);setReplaying(true);}}>Replay</button>
-      {next("See three moodboards",()=>setPreview(false),!images[detailImage])}</>;
+    foot=next("See three moodboards",()=>setPreview(false),!images[detailImage]);
   }
   else if(page==="board"&&board){
     nav=<Tabs numbered labels={s.boards.map(b=>b.title)} index={tab} choose={setTab}/>;
@@ -599,7 +612,9 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       <div className="explain"><h1>{board.title}</h1>{s.heldBoard===board.id?
         <p role="status">We couldn’t verify this moodboard against your brief. Choose another direction or check this one again.</p>:
         <p>{board.copy}{board.feeling&&<> {board.feeling}</>}</p>}{topUp}{s.exhausted&&<p role="status">0 calls left. Ask your reviewer for a top-up before choosing another board.
-        {" "}<button className="under" onClick={()=>void act()}>Check balance</button></p>}</div></section>;
+        {" "}<button className="under" onClick={()=>void act()}>Check balance</button></p>}</div>
+      {images[board.image]&&feedback("Moodboard · "+board.title,board.image)}
+    </section>;
     foot=<><button className="under" onClick={()=>setDialog("element")}>Core element</button>
       {next(board.id===s.selected?"Continue":s.heldBoard===board.id?"Check again":"Use this moodboard",()=>board.id===s.selected?setPage("set"):
         selected?setDialog("replace"):select(),!images[board.image]||!!((pending.length||s.exhausted)&&board.id!==s.selected))}</>;
@@ -614,12 +629,16 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       {topUp}{s.exhausted&&!files&&<p role="status">0 calls left. You can save notes. Ask your reviewer for a top-up to continue.</p>}
       <div className="cards">{s.applications.map((a,i)=><button className="card" key={a.id} onClick={()=>chooseItem(i+1)}>
         <div className="proof">{layout?sketch(a,i):pic(a.image,a.title)}</div><div className="cardtitle"><h2>{a.title}</h2><Arrow/></div>
-        <p>{a.copy}</p>{noteBadge(a)}</button>)}</div></section>:
+        <p>{a.copy}</p>{noteBadge(a)}</button>)}</div>
+      {s.applications.every(a=>images[a.image])&&feedback("Brand applications",s.applications.map(a=>a.image.slice(0,32)).join("-"))}
+    </section>:
       <section className="pair" key={focus}><div className="media">{layout?
         <button className="art" disabled={!images[item.image]} aria-label={"Enlarge "+item.title+" layout sketch"}
           onClick={()=>setDialog("sketch")}>{sketch(item,focus)}{magnifier}</button>:art(item.image,item.title)}</div>
         <div className="words"><small>{num(focus)} / {s.name}</small><h1>{item.title}</h1><p>{item.copy}</p>{modes}
-          {!files&&<button className="under" onClick={()=>setDialog("change")}>{note.trim()?"Edit change note":"Request a change"}</button>}{noteBadge(item)}</div></section>;
+          {!files&&<button className="under" onClick={()=>setDialog("change")}>{note.trim()?"Edit change note":"Request a change"}</button>}{noteBadge(item)}
+          {images[item.image]&&feedback("Application · "+item.title,item.image)}
+        </div></section>;
     foot=all?<>{files?prev("Identity",back):prev("Moodboards",()=>{setTab(s.boards.findIndex(b=>b.id===s.selected));setPage("board");})}
       {!files&&pending.length?next("Review changes ("+pending.length+")",reviewChanges):
         !files&&layout?next("Review in use",()=>setLayout(false)):
@@ -652,12 +671,14 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
           <ReadingView spread={spread} s={s} selected={selected} art={art} logo={logo} storyArt={storyArt}/>
         </article><button className="pdfpage" disabled={!images[pageKey]}
           onClick={()=>{setZoom(pageKey);setDialog("zoom");}}>See PDF page {magnifier}</button></>}
+        {images[pageKey]&&feedback("Case study · Page "+(slide+1),pageKey)}
       </div></StudioUnveil>;
       foot=<>{prev(slide?"Previous":"Applications",()=>slide?setSlide(slide-1):setPage("set"))}
         <span className="pageNum" aria-live="polite">{num(slide)} / {num(files.pages.length-1)}</span>{next(last?"Your story":"Next",()=>last?setPage("story"):setSlide(slide+1))}</>;
     }else if(page==="story"){
       content=<section className="narrative">{art(storyArt,selected.title)}<article><small>The story of {s.name}</small>
-        <h1>{selected.opening||selected.title}</h1>{files.story.split("\n\n").map((line,i)=><p key={i}>{line}</p>)}</article></section>;
+        <h1>{selected.opening||selected.title}</h1>{files.story.split("\n\n").map((line,i)=><p key={i}>{line}</p>)}
+        <StoryPurpose token={token}/>{feedback("Brand story",files.pdf+"-story")}</article></section>;
       foot=<>{prev("Case study",()=>setPage("case"))}{next("Brand guide",()=>setPage("guide"))}</>;
     }else if(page==="guide"){
       content=<section className="guide"><div className="guidePic" style={{backgroundColor:canvasColour}}>{s.logo&&pic(s.logo,s.name)}</div><div>
@@ -670,7 +691,8 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
           return <Sample key={i} style={{fontFamily:family(f.family),fontWeight:f.weight}}>{f.family} · {f.role}{f.weight&&<> {f.weight}</>}</Sample>;
         })}</div>
         <div className="rule"><small>04 / Core elements</small><p>{s.core}</p>
-          {files.guideRules?.graphics.map(g=><p key={g.device}><strong>{g.device}</strong> · {g.role} {g.variation} {g.limit}</p>)}{s.namingCulture&&<p>Cultural direction · <bdi>{s.namingCulture}</bdi></p>}</div></div></section>;
+          {files.guideRules?.graphics.map(g=><p key={g.device}><strong>{g.device}</strong> · {g.role} {g.variation} {g.limit}</p>)}{s.namingCulture&&<p>Cultural direction · <bdi>{s.namingCulture}</bdi></p>}</div>
+        {feedback("Brand guide",files.guide)}</div></section>;
       foot=<>{prev("Your story",()=>setPage("story"))}{next("Get the files",()=>setPage("files"))}</>;
     }else{
       content=<section className="pair"><div className="media">{art(selected.image,selected.title)}</div>
@@ -678,14 +700,16 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         {([["Case study",files.pdf,"pdf"],["Brand guide",files.guide,"pdf"],["Brand kit",files.kit,"zip"]] as const).map(([title,key,ext])=>
           <button key={key} disabled={downloadStatus==="Preparing your download…"} onClick={()=>void download(key,title+"."+ext)}>{ext==="zip"?"Complete brand kit":title}
             <small>{ext==="zip"&&files.kitFileCount?files.kitFileCount+" files · ":null}{ext.toUpperCase()} ↓</small></button>)}
-        </div><small role="status">{downloadStatus}</small></div></section>;
+        </div><small role="status">{downloadStatus}</small>
+        <TestingFeedback token={token??""} stage="delivery" item="Complete brand kit" version={files.kit}/>
+        </div></section>;
       foot=<>{prev("Guide",()=>setPage("guide"))}{next("Done",()=>{if(!controller.current)close(s,true);})}</>;
     }
   }
   return <dialog ref={shell} className="imprintStudio" data-step={motion?"signature":countdown?"countdown":page}
     aria-label={stage} onCancel={e=>{e.preventDefault();if(!motion&&!dialog&&!countdown)back();}}
     onKeyDown={e=>{
-      if(e.ctrlKey||e.metaKey||e.altKey||dialog)return;
+      if(e.ctrlKey||e.metaKey||e.altKey||dialog||e.target instanceof HTMLTextAreaElement)return;
       if(e.key==="ArrowLeft"||e.key==="ArrowRight")move(e.key==="ArrowRight"?1:-1);
     }}>
     <header><div className="brand"><b>i.</b>imprint.</div><div className="studioLabel">{stage}</div>
@@ -694,7 +718,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
           stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M20 12H4m6-6-6 6 6 6"/></svg>Back</button></div></header>
     <nav data-journey-tabs="sections" aria-label={stage}>{nav}</nav><main tabIndex={-1} className="studioCanvas" data-research={motion?undefined:research?"core":wait?"applications":undefined} ref={canvas}
-      onTouchStart={e=>{swipe.current=e.touches.length===1?{x:e.touches[0].clientX,y:e.touches[0].clientY}:null;}}
+      onTouchStart={e=>{swipe.current=e.touches.length===1&&!(e.target instanceof HTMLTextAreaElement)?{x:e.touches[0].clientX,y:e.touches[0].clientY}:null;}}
       onTouchCancel={()=>{swipe.current=null;}}
       onTouchEnd={e=>{
         const p=swipe.current;swipe.current=null;

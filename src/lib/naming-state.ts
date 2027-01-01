@@ -10,7 +10,8 @@ import {closingMemory} from "./ava-closing-review";
 import {refinedBrief} from "./ava-refinement";
 import {launchMarket,matchesLaunchMarket} from "./naming-terms";
 import {FIELD_LABELS} from "./questions";
-import {fromReport,digest,version,field,type Approval,type Choices} from "./naming-engine/brief";
+import {clientTesting} from "./client-testing";
+import {fromReport,digest,version,priorNameContextSize,field,type Approval,type Choices} from "./naming-engine/brief";
 import type {NamingAction,NamingBrief,NamingChoice,NamingScope,NamingCost,NamingMode,NamingRound,NamingView,NamingRecovery} from "./naming-types";
 
 export type Work={run:string;brief:NamingBrief;step:number;epoch:number;interview:number;at:number;
@@ -221,7 +222,12 @@ function start(s:NamingState,a:Extract<NamingAction,{action:"start"}>,m:AvaMemor
   }
   // Do not send text from older, wider approvals to a fresh generator.
   const eligible=(old:NamingRound)=>!restricted&&old.evidence.every(line=>evidence.includes(line));
-  const prior=r?[r,...s.previous.filter(x=>x.mode===r.mode)].filter(eligible).flatMap(x=>x.ideas.map(d=>d.name)):[];
+  // Only bound the model context. The full history stays on the server
+  // and the publication ledger still checks every previously claimed name.
+  const testing=clientTesting();
+  const previous=r?s.previous.filter(x=>x.mode===r.mode):[];
+  const names=r?[r,...(testing?previous.reverse():previous)].filter(eligible).flatMap(x=>x.ideas.map(d=>d.name)):[];
+  const prior=testing?names.slice(0,priorNameContextSize):names;
   const feedback=r&&eligible(r)&&a.intent==="refine"?r.ideas.flatMap((d,i)=>{
     const messages=[r.ratings[i]?r.ratings[i]+"/10":"",r.rejected?.includes(i)?"passed over":"",r.reasons?.[i]].filter(Boolean);
     return messages.length?[d.name+" · "+messages.join(" · ")]:[];

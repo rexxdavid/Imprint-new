@@ -1,4 +1,6 @@
-import {usageFetch} from "../ai-usage";
+import {clientTesting} from "../client-testing";
+import {journal,publicSource,reportText} from "../journey-log";
+import {currentUsageContext,usageFetch} from "../ai-usage";
 import {namingPlan} from "./plan";
 import {unsafePublicContact} from "../ava-privacy";
 // Server-side port of palette-and-persona 8ad1fae0, naming-research.ts and
@@ -16,7 +18,7 @@ export type ResearchScope = {
 type Status = "completed" | "failed" | "unavailable";
 type Hit = {url:string; title:string; description:string};
 export type Source = Hit & {checkedAt:string};
-type Purpose = "category"|"market"|"analogue"|"cultural"|"name-category"|"name-market"|"name-brand"|"meaning";
+type Purpose = "category"|"market"|"analogue"|"cultural"|"name-category"|"name-market"|"name-exact"|"name-brand"|"meaning";
 type SearchResult = {status:Status;results:Hit[];zeroResults?:"exa_receipt";error?:string};
 export type Query = {purpose:Purpose; query:string; status:Status; checkedAt:string; results:Source[];zeroResults?:"exa_receipt";error?:string};
 export type MarketStudy = {
@@ -77,9 +79,11 @@ export function publicLanguage(language?:string){
 }
 function scopeFor(s:ResearchScope):ResearchScope {
   const language=publicLanguage(s.language);
-  return {subcategory:keyword(s.subcategory),market:keyword(s.market),job:keyword(s.job),price:s.price==="" ? "" : keyword(s.price,60,true),
+  return {subcategory:keyword(s.subcategory),market:s.market===""?"":keyword(s.market),
+    job:s.job===""?"":keyword(s.job),price:s.price===""?"":keyword(s.price,60,true),
     ...(s.industry?{industry:keyword(s.industry)}:{}),...(language?{language:keyword(language,48)}:{})};
 }
+const searchTerms=(...parts:(string|undefined)[])=>parts.filter(Boolean).join(" ");
 // Accept public HTTPS result links for human review only. Never fetch them.
 export function cleanHit(raw:unknown):Hit|undefined {
   if(!object(raw)||typeof raw.url!=="string"||raw.url.length>620) return;
@@ -296,8 +300,14 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
     }
   };
   return async(query,signal)=>{
-    if(firecrawlAttempt.getStore())return run(query,signal);
-    return firecrawlAttempt.run({started:false,counted:false},()=>run(query,signal));
+    const result=await (firecrawlAttempt.getStore()?run(query,signal):
+      firecrawlAttempt.run({started:false,counted:false},()=>run(query,signal)));
+    const ctx=currentUsageContext();
+    if(ctx?.sessionId&&clientTesting()){
+      await journal(ctx.sessionId,{kind:"research",engine:ctx.engine,run:ctx.runId,purpose:researchPurpose.getStore()??"public search",
+        query:reportText(query),result:result.status,sources:result.results.map(r=>({title:reportText(r.title),url:publicSource(r.url)}))});
+    }
+    return result;
   };
 }
 
@@ -384,17 +394,17 @@ function analogueSectors(scope:ResearchScope) {
 function marketQueries(scope:ResearchScope):[Purpose,string][] {
   const {subcategory,market,job}=scope;
   const analogues=analogueSectors(scope).slice(0,2);
-  return [["category",subcategory+" "+market+" competing brands"],
-    ["market",subcategory+" "+market+" "+job+" products companies"],
-    ...analogues.map((c):[Purpose,string]=>["analogue",c+" "+job+" brand identity case study"])];
+  return [["category",searchTerms(subcategory,market,"competing brands")],
+    [market?"market":"category",searchTerms(subcategory,market,job,"products companies")],
+    ...analogues.map((c):[Purpose,string]=>["analogue",searchTerms(c,job,"brand identity case study")])];
 }
 function fallbackQueries(scope:ResearchScope):[Purpose,string][] {
   const {subcategory,market,job}=scope;
   const extra=analogueSectors(scope).slice(2,4);
-  return [["category",subcategory+" "+market+" brands"],
-    ["market",subcategory+" "+market+" companies"],
-    ...extra.map((c):[Purpose,string]=>["analogue",c+" brand design cultural reference"]),
-    ["analogue",analogueSectors(scope)[0]+" "+job+" brand identity case study"]];
+  return [["category",searchTerms(subcategory,market,"brands")],
+    [market?"market":"category",searchTerms(subcategory,market,"companies")],
+    ...extra.map((c):[Purpose,string]=>["analogue",searchTerms(c,"brand design cultural reference")]),
+    ["analogue",searchTerms(analogueSectors(scope)[0],job,"brand identity case study")]];
 }
 // A market describes the audience. Only the customer's chosen tradition
 // belongs in cultural research. Creative freedom never selects a language.
@@ -705,12 +715,15 @@ export function createResearch(options:Options={}) {
       return n;
     });
     return limited(names,2,async(name):Promise<Screen>=>{
-      const quoted='"'+name+'" ';
+      const quoted='"'+name+'"';
       const terms={
         "name-category":scope.subcategory,"name-market":scope.market,"name-brand":"brand company",
-        meaning:[publicLanguage(scope.language),scope.market,"meaning slang dictionary"].filter(Boolean).join(" "),
+        meaning:searchTerms(publicLanguage(scope.language),scope.market,"meaning slang dictionary"),
       };
-      const checks=namingPlan.checks.map((purpose):[Purpose,string]=>[purpose,quoted+terms[purpose]]);
+      // Keep all four checks and their cost without claiming local coverage
+      // when the founder has only approved a category.
+      const checks=namingPlan.checks.map((purpose):[Purpose,string]=>purpose==="name-market"&&!scope.market
+        ?["name-exact",quoted]:[purpose,searchTerms(quoted,terms[purpose])]);
       const queries=await limited(checks,2,lookup);
       const conflict=checkConflict(scope,name,queries);
       const meaning=checkMeaning(scope,name,queries.find(q=>q.purpose==="meaning")!);
