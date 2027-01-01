@@ -3,8 +3,11 @@
 const units=String.raw`(?:NGN|USD|GBP|EUR|CAD|AUD|NZD|JPY|CNY|INR|GHS|KES|ZAR|XOF|XAF|AED|SAR|CHF|naira|dollars?|pounds?|euros?|cents?|yen|rupees?|cedis?|shillings?|rand)`;
 const amount=new RegExp(String.raw`\p{Sc}\s*\p{Nd}|\p{Nd}\s*\p{Sc}|\b${units}\s*\p{Nd}|\p{Nd}\s*${units}\b`,"iu");
 const pendingAmount=new RegExp(String.raw`\b(?:from|starting\s+at|priced\s+at|only)\s*(?:\p{Sc}|${units})\s*\.{2,}`,"iu");
+const shortAmount=new RegExp(String.raw`\bN\s*\d[\d,.]*(?:[kmb])?\b|\b\d[\d,.]*\s*[kmb]\s*${units}\b|\bprice\s*:\s*\d`,"iu");
+const numberWord=String.raw`(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion)`;
+const writtenAmount=new RegExp(String.raw`\b${numberWord}(?:[\s-]+(?:and[\s-]+)?${numberWord})*[\s-]+${units}\b`,"iu");
 
 export function caseStudyPriceIssue(value:string):string|undefined{
   const text=value.normalize("NFKC").replace(/\p{Cf}/gu,"");
-  if(amount.test(text)||pendingAmount.test(text))return "case study price";
+  if(amount.test(text)||pendingAmount.test(text)||shortAmount.test(text)||writtenAmount.test(text))return "case study price";
 }

@@ -11,7 +11,7 @@ import type {DirectorConfig} from "../src/lib/studio-live/studio-director";
 import type {CaseStoryboard} from "../src/lib/studio-live/case-storyboard";
 import type {Project,RunData} from "../src/lib/studio-live/project";
 
-const prices=["₦18,000","$25","£40","from ₦…"];
+const prices=["₦18,000","$25","£40","from ₦…","N18,000","18k naira","Eighteen thousand naira","Price: 18,000"];
 const location={pageId:"page-02",layerId:"caption"};
 const cleanCopy="A small daily pleasure.";
 const brief="Everyday clothing for neighbours. Positioning: ₦18,000; $25; £40.";
@@ -70,7 +70,7 @@ test("Currency amounts are rejected only in case-study public copy, even when th
     for(const purpose of otherPurposes)
       assert.doesNotThrow(()=>assertPublicCopy(price,location,{...caseContext,purpose}),purpose+": "+price);
   }
-  for(const text of ["Twelve photos, chosen together.","25 ml","Fraunces 700","Made in Lagos in 2024.","₦"])
+  for(const text of ["Twelve photos, chosen together.","25 ml","Fraunces 700","Made in Lagos in 2024.","₦","150 ml","Est. 2024","No. 5","24/7"])
     assert.doesNotThrow(()=>assertPublicCopy(text,{},caseContext),text);
 });
 
@@ -112,7 +112,7 @@ test("Nested native prices fail with planner locations before fonts or providers
 
 test("Explicit guideline and font-proof purposes retain currency amounts in real native text",async()=>{
   const {document,caption,assets}=await nativeFixture();
-  caption.text=prices.join(" · ");caption.size=18;caption.lineHeight=24;
+  caption.text=prices.join(" · ");caption.size=9;caption.lineHeight=14;
   for(const purpose of otherPurposes){
     const rendered=await renderPublication(document,assets,undefined,{...caseContext,purpose});
     assert.ok(rendered.pdf.length>0);
