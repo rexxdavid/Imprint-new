@@ -32,7 +32,9 @@ test("Fill with AI uses selected interview evidence for a premium coffee brief",
   const src=source(memory);
   assert.deepEqual(memory,before);
   assert.match(suggestNamingField("audience",src),/Night workers|staff room/i);
-  assert.match(suggestNamingField("businessModel",src),/coffee|sachet/i);
+  assert.equal(suggestNamingField("businessModel",src),"");
+  assert.equal(suggestNamingField("businessModel",{fields:["offer"],include:[0],
+    evidence:["Offer · Direct · We sell coffee by the carton."]}),"We sell coffee by the carton.");
   assert.match(suggestNamingField("job",src),/expensive|second cup|canteen/i);
   assert.match(suggestNamingField("character",src),/Warm, steady/i);
   assert.match(suggestNamingField("channels",src),/canteen/i);

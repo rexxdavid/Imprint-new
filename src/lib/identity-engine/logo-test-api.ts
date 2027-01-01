@@ -65,7 +65,7 @@ function open(value:unknown,session:string):Ticket {
 
 const errors:Record<string,string>={
   logo_research_unavailable:"Public search did not return two verified responses. No sketch was substituted.",
-  logo_research_insufficient:"The search did not find enough independent sources. Try a more specific public category and market.",
+  logo_research_insufficient:"The search did not find enough independent sources. Try a more specific product or service category.",
   logo_brief_not_shareable:"Remove private details, URLs and contact information before sharing the brief.",
   logo_research_timeout:"Research timed out. No image request was sent.",
   logo_concepts_incomplete:"The designer did not return three distinct logos with complete stories and drawing instructions. No drawings were requested.",
@@ -245,7 +245,7 @@ async function symbolPreview(token:string,session:string,body:Record<string,unkn
     input.wordmark=validateSymbolInput(input,focus).wordmark;
     checkPublicText(JSON.stringify(input));
   }catch{
-    throw new LogoError("invalid_symbol_brief","Check the selected logo and symbol brief. Use public category and market keywords without your brand name or contact details.");
+    throw new LogoError("invalid_symbol_brief","Check the selected logo and symbol brief. Use public category keywords without your brand name or contact details. Location is optional.");
   }
   const preview=sign(JSON.stringify({scope:"symbol/v1",revision:project.sourceRevision,input}),session);
   return {input,preview,focus};
@@ -398,7 +398,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       }
       let topic:string;
       try { topic=logoPublicTopic(typeof body.publicTopic==="string"?body.publicTopic:""); }
-      catch { throw new LogoError("invalid_topic","Use 2–85 characters and up to ten public category and market keywords."); }
+      catch { throw new LogoError("invalid_topic","Use 2–85 characters and up to ten public category keywords. Location is optional."); }
       run=sha256(client?session+"."+requestId:requestId);
       execute=async()=>{
         if(namingCulture)drawingBrief.namingCulture=namingCulture;

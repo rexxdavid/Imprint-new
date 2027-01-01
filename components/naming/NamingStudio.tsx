@@ -11,7 +11,7 @@ import {unsafePublicContact} from "../../src/lib/ava-privacy";
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { NamingAction, NamingMode, NamingPreferences, NamingRound, NamingScope, NamingView } from "../../src/lib/naming-types";
 import {culturalLang} from "../../src/lib/naming-culture";
-import {publicTerm, validBuyer, validPublicTerm} from "../../src/lib/naming-terms";
+import {omittedNamingDetail, publicTerm, validBuyer, validPublicTerm} from "../../src/lib/naming-terms";
 import { fillMissingNamingFields, suggestNamingField, type FillField, type NamingFillSource } from "../../src/lib/naming-fill";
 import {privateNamingNote,namingPrivacyConflicts,withholdStrategy} from "../../src/lib/ava-publication";
 import {DirectionDrawing} from "../DirectionDrawing";
@@ -394,8 +394,8 @@ function Direction({value,change,cultural,busy}:{value:NamingPreferences;change:
 type Intent="more"|"refine";
 const terms=[
   ["subcategory","What do you offer?","Handmade furniture",90],
-  ["market","Where will you launch?","Lagos, Nigeria",90],
-  ["job","What problem do you solve?","Save time on a busy morning",90],
+  ["market","Where should we focus the search?","A city, region or country",90],
+  ["job","What do you help people do?","Save time on a busy morning",90],
   ["price","What’s the price range?","Everyday, affordable",60]
 ] as const;
 const extraFields=[
@@ -494,9 +494,18 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
   const details=extraFields.filter(([key])=>key==="businessModel" || (key==="character"?!selected("personality","feeling","values"):!selected(key)));
   const unset=scope.priceUnset===true;
   const needsBuyer=details.some(([k])=>k==="audience");
-  const invalidTerm=terms.some(([k])=>!!clean(scope[k])&&!validPublicTerm(k,scope[k])) ||
-    (needsBuyer && !!scope.audience && !validBuyer(scope.audience));
-  const missing=[...terms,...details].some(([k])=>!(k==="price"&&unset)&&(!clean(scope[k])||!safeText(scope[k])));
+  const needsPrice=selected("price")&&!unset;
+  const required=(key:string)=>key==="subcategory"||key==="audience"||(key==="price"&&needsPrice);
+  const detail=(key:typeof terms[number][0]|typeof extraFields[number][0])=>{
+    const value=clean(scope[key]);
+    return !more&&!required(key)&&omittedNamingDetail(value,key)?"":value;
+  };
+  const invalidTerm=terms.some(([k])=>!!detail(k)&&!validPublicTerm(k,detail(k))) ||
+    (needsBuyer && !!detail("audience") && !validBuyer(scope.audience));
+  const missing=[...terms,...details].some(([k])=>(required(k)&&!detail(k))||!safeText(scope[k]));
+  // Accepting a blank price with no selected price evidence explicitly
+  // omits it on the reviewed brief. Never silently discard a selected fact.
+  const omitPrice=unset||(!needsPrice&&!detail("price"));
   const toggleUnset=(checked:boolean)=>{
     if(checked) setInclude(include.filter(i=>view.fields[i]!=="price"));
     edit({price:"",priceUnset:checked});
@@ -504,7 +513,8 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
   const privateNote=privateNamingNote(prefs.notes);
   const avoid=scope.avoid.split(",").map(clean).filter(Boolean);
   const reviewed={...scope,avoid:avoid.join(","),marksRequired:cultural&&scope.marksRequired};
-  for(const [k] of [...terms,...extraFields])reviewed[k]=clean(scope[k]);
+  for(const [k] of [...terms,...extraFields])reviewed[k]=detail(k);
+  if(omitPrice)reviewed.priceUnset=true;
   for(const [key] of extraFields)if(!details.some(([k])=>k===key))reviewed[key]="";
   const submitted=more&&prior?prior.scope:reviewed;
   const privacy=namingPrivacyConflicts(prefs.notes,view,include,submitted,lang,protectedSpellings);
@@ -627,7 +637,7 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
   const issue:Sheet|null=privacy.blocked?privacySheet:!hasBusiness||invalidTerm||missing
     ?"facts":!validLang?"preferences":!validAvoid||!safeNotes?"words":null;
   const overview:Record<Sheet,string>={
-    facts:[scope.subcategory,scope.market].filter(Boolean).join(" · ")||"Review your answers",
+    facts:[submitted.subcategory,submitted.market].filter(Boolean).join(" · ")||"Review your answers",
     preferences:[cultural?lang||"Choose a language or tradition":"Open to ideas", ...prefs.styles].join(" · "),
     words:privateNote?"Private note":scope.avoid||prefs.notes||"Optional",
     review:"",direction:"",
@@ -689,7 +699,7 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
         <h2>{more?"Your approved brief":"Your naming brief"}</h2>
         {!more&&<button type="button" className={s.pill+" "+s.lime} data-testid="naming-fill-all" disabled={busy} onClick={()=>applyFill(fillable)}><span className={s.avatar}>i.</span>Fill with Ava</button>}
       </div>
-      {!more&&<p className={s.modeHint}>Use your interview to fill the gaps. You can edit any answer.</p>}
+      {!more&&<p className={s.modeHint}>Leave optional details blank if you’re unsure. Ava can fill in what you’ve already shared.</p>}
       {(fillNote||undo)&&<div className={s.fillNotice}>
         <p role="status" data-testid="naming-fill-status">{fillNote}</p>
         {undo&&<button type="button" className={s.link} data-testid="naming-undo-fill" onClick={()=>revertFill()}>Undo fill</button>}
@@ -709,13 +719,11 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
             <span><strong>{label}{kind&&kind!=="Direct"?" · "+kind:""}</strong>{answer.join(" · ")}{privacy.answers.includes(i)&&<strong> · Deselect to keep private</strong>}</span>
           </label>;
         })}
-        {!more && view.unanswered?.map(key=>!clean(scope[key==="launch"?"market":key]) && !(key==="price" && unset) &&
-          <p key={key}>{key==="price"?"Price position":key==="launch"?"Where it starts":"Where customers buy"} · Not answered</p>)}
         {!hasBusiness&&<p role="status">{view.evidence.some(business)?"Choose a Business or Offer detail to start.":"Add what your business offers to the closing form before starting naming."}</p>}
       </section>
       <div className={s.fields}>
         {terms.map(([key,label,example,max])=><div key={key} className={s.field}>
-          <div className={s.row}><label htmlFor={"naming-"+key}>{label}</label>{!(key==="price"&&unset)&&fillButton(key,!clean(scope[key]))}</div>
+          <div className={s.row}><label htmlFor={"naming-"+key}>{label}{!required(key)&&" (optional)"}</label>{!(key==="price"&&unset)&&fillButton(key,!clean(scope[key]))}</div>
           {key==="price"&&!more&&!unset&&<>
             <small id="naming-price-help">{pricePositionHint}</small>
             <div role="group" className={s.chips} aria-label="Price position" aria-describedby="naming-price-help">
@@ -726,26 +734,28 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
               })}
             </div>
           </>}
-          <input id={"naming-"+key} aria-describedby={key==="price"&&!more&&!unset?"naming-price-help":undefined} type="text" required={!(key==="price"&&unset)} autoComplete="off" readOnly={more} disabled={busy||(key==="price"&&unset)} maxLength={max} value={scope[key]}
-            onChange={e=>edit({[key]:e.target.value})} placeholder={"e.g. "+example} data-testid={"naming-"+key}
-            aria-invalid={privacy.fields.includes(key)||!!clean(scope[key])&&!validPublicTerm(key,scope[key])}/>
+          <input id={"naming-"+key} aria-describedby={key==="price"&&!more&&!unset?"naming-price-help":undefined} type="text" required={required(key)} autoComplete="off" readOnly={more} disabled={busy||(key==="price"&&unset)} maxLength={max} value={scope[key]}
+            onChange={e=>edit({[key]:e.target.value})} placeholder={key==="market"?example:"e.g. "+example} data-testid={"naming-"+key}
+            aria-invalid={privacy.fields.includes(key)||!!detail(key)&&!validPublicTerm(key,detail(key))}/>
           {key==="price"&&<label className={s.tick}><input type="checkbox" data-testid="naming-price-unset"
             checked={unset} disabled={busy||more} onChange={e=>toggleUnset(e.target.checked)}/>
             Price not set. Leave pricing out of research and design.</label>}
-          {key==="market"&&!!clean(scope.market)&&savedLaunch&&clean(scope.market).toLowerCase()!==savedLaunch.toLowerCase()&&
-            <small role="status">Your search market differs from your launch location, <bdi>{savedLaunch}</bdi>. Editing this search leaves your launch answer unchanged.</small>}
+          {key==="market"&&!detail("market")&&!more&&<small>Leave blank to search by category without a location.</small>}
+          {key==="market"&&!!detail("market")&&savedLaunch&&clean(scope.market).toLowerCase()!==savedLaunch.toLowerCase()&&
+            <small role="status">Your launch market is <bdi>{savedLaunch}</bdi>. Use that market, leave this blank or update your answer in Closing Review.</small>}
           {key==="price"&&!unset&&<small>If you enter an amount, include the currency, such as ₹350, €12,50 or AED 45.5.</small>}
           {key==="price"&&!unset&&validPublicTerm("price",scope.price)&&publicTerm("price",scope.price)!==scope.price&&
             <small role="status">Search price · <bdi>{publicTerm("price",scope.price)}</bdi></small>}
-          {!!clean(scope[key])&&!validPublicTerm(key,scope[key])&&<small role="alert">{key==="price"?
+          {!!detail(key)&&!validPublicTerm(key,detail(key))&&<small role="alert">{key==="price"?
             "Choose a position, include a currency code with your amount, or select Price not set. Leave private notes out.":
             "Use a complete phrase of up to "+max+" characters without links or private details."}</small>}
-          {key==="job"&&!clean(scope.job)&&!!fillNote&&<small role="status">Summarise the customer’s problem in up to 90 characters. Ava keeps your full answer in the interview.</small>}
+          {!more&&!!clean(scope[key])&&!detail(key)&&<small role="status">We’ll leave this out.</small>}
         </div>)}
         {details.map(([key,label,example,max])=><div key={key} className={s.field+" "+s.fullField}>
-          <div className={s.row}><label htmlFor={"naming-"+key}>{label}</label>{fillButton(key,!clean(scope[key]))}</div>
-          <input id={"naming-"+key} type="text" required readOnly={more} disabled={busy} autoComplete="off" maxLength={max} value={scope[key]}
+          <div className={s.row}><label htmlFor={"naming-"+key}>{label}{!required(key)&&" (optional)"}</label>{fillButton(key,!clean(scope[key]))}</div>
+          <input id={"naming-"+key} type="text" required={required(key)} readOnly={more} disabled={busy} autoComplete="off" maxLength={max} value={scope[key]}
             placeholder={"e.g. "+example} data-testid={"naming-"+key} onChange={e=>edit({[key]:e.target.value})} aria-invalid={privacy.fields.includes(key)||!safeText(scope[key])||(key==="audience"&&!!scope.audience&&!validBuyer(scope.audience))}/>
+          {!more&&!!clean(scope[key])&&!detail(key)&&<small role="status">We’ll leave this out.</small>}
           {key==="audience"&&<small role="status">Confirm the people you intend to serve. A guess stays in the interview.</small>}
         </div>)}
       </div>
@@ -820,7 +830,7 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
         <dl className={s.summary}>
           {view.direction&&<div><dt>Your direction</dt><dd>{directionTitle||
             "Left out of naming and logo design because it may use excluded answers."}</dd></div>}
-          <div><dt>Your business</dt><dd>{[scope.subcategory,scope.market,unset?"Price not set":scope.price].filter(Boolean).join(" · ")}</dd></div>
+          <div><dt>Your business</dt><dd>{[submitted.subcategory,submitted.market,submitted.price].filter(Boolean).join(" · ")}</dd></div>
           <div><dt>Who it’s for</dt><dd>{selectedAudience||scope.audience}</dd></div>
           <div><dt>Your preferences</dt><dd>{overview.preferences} · {scope.balance[0].toUpperCase()+scope.balance.slice(1)} · {freedomOptions.find(([id])=>id===prefs.freedom)?.[1]}{cultural&&scope.marksRequired?" · Tone marks required":""}</dd></div>
           {!!protectedSpellings.length&&<div><dt>Keep this spelling</dt><dd>{protectedSpellings.join(", ")}</dd></div>}
@@ -829,14 +839,15 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
         </dl>
         <details className={s.included}><summary>Review your details and {include.length} answers</summary>
           {selectedDirection&&<p>{selectedDirection}</p>}
-          {details.filter(([key])=>key!=="audience").map(([key,label])=>
-            <p key={key}><strong>{label}</strong> {scope[key]}</p>)}
+          {details.filter(([key])=>key!=="audience"&&submitted[key]).map(([key,label])=>
+            <p key={key}><strong>{label}</strong> {submitted[key]}</p>)}
           {include.map(i=><p key={i}>{view.evidence[i]}</p>)}
         </details>
         <div data-testid="naming-search-preview" className={s.searchPreview}>
           <strong>Public search terms</strong>
-          <p>{terms.map(([k])=>publicTerm(k,scope[k])).concat(lang).filter(Boolean).join(" · ")}</p>
-          {unset&&<p>Price not set. We’ll leave it out of search and design.</p>}
+          <p>{terms.map(([k])=>publicTerm(k,submitted[k])).concat(lang).filter(Boolean).join(" · ")}</p>
+          {!submitted.market&&<p>We’ll search without a location filter.</p>}
+          {omitPrice&&<p>We’ll leave pricing out of search and design.</p>}
         </div>
       <div className={s.permission}>
         <label className={s.tick}><input type="checkbox" data-testid="naming-approval" checked={approval} disabled={busy}
@@ -859,7 +870,7 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
             <button type="button" className={s.link} onClick={()=>{setFullEvidence(true);openSheet(privacySheet)}}>Review {sheetTitle[privacySheet]}</button>}
         </div>}
         {sheet==="words"&&(!validAvoid||!safeText(clean(prefs.notes)))&&<p role="status">Use up to 20 distinct phrases, separated by commas. Leave out links and private details.</p>}
-        {sheet==="facts"&&issue==="facts"&&!privacy.blocked&&<p role="status">Check all required fields. Use short public search terms without links or private details.</p>}
+        {sheet==="facts"&&issue==="facts"&&!privacy.blocked&&<p role="status">{!clean(scope.subcategory)?"Add a short public description of what you offer.":needsPrice&&!clean(scope.price)?"Confirm your price or select Price not set.":needsBuyer&&!clean(scope.audience)?"Confirm your audience.":"Use short public search terms without links or private details."}</p>}
       </>}
       </div>
       <div className={s.sheetDone}>
@@ -888,7 +899,7 @@ const messages:Record<string,string>={
   providers_changed:"The research or model provider changed. Review the updated providers and give permission again before retrying.",
   insufficient_survivors:"Fewer than "+namingPlan.target+" names passed our checks. We’ve kept your earlier work. You can review the brief before trying a new round.",
   interrupted:"Research stopped before the round was complete. Your interview is saved.",
-  launch_market_changed:"Use the launch market you confirmed, or correct it in Closing Review before searching.",
+  launch_market_changed:"Leave the market blank or use your confirmed launch market. You can update it in Closing Review.",
   resolve_conflicts:"Some interview details contradict each other. Resolve them before starting a naming round.",
   confirm_language:"Confirm the exact language for this name before starting.",
   confirm_spelling:"Return to your interview and check how the language was spelled.",

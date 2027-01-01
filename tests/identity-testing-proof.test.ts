@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {fixture} from "./naming-fixtures";
+import {runtimeAvaConsentScopes} from "../src/lib/ava-provider-consent";
+import {ensureState,setGrant} from "../src/lib/ava-store";
+import {createSession} from "../src/lib/sessions";
+import {blank,changeNaming,fresh,namingInputs} from "../src/lib/naming-state";
+import {saveName} from "../src/lib/shared-brief";
+import {sha256} from "../src/lib/http";
+import {handleIdentityApi} from "../src/lib/identity-engine/identity-api";
+import {loadClientLogoProject} from "../src/lib/identity-engine/logo-project";
 import {clientTestingEnv} from "./helpers/client-testing";
 import {resetLocalDbForTests,sql,transaction} from "../src/lib/db";
 import {briefPointer,commitBrief,studioBrief,type SharedBrief} from "../src/lib/shared-brief-store";
@@ -108,4 +117,72 @@ test("Protected artwork stays blocked, corrected test drafts are shown first and
   assert.notEqual(view.logo.svg,clipped);
   assert.equal((await readReview(db,id)).draft?.logo,clipped);
   assert.equal(view.approvals.logo_direction,false);
+});
+
+for(const route of ["kept","open"] as const)test("Public "+route+" name with no launch market goes through actual identity routes and opens Studio",async t=>{
+  await resetLocalDbForTests();
+  const previous=process.env;
+  t.after(async()=>{process.env=previous;await resetLocalDbForTests();});
+  const fetches=t.mock.method(globalThis,"fetch",async()=>{throw Error("No network in the identity route fixture");});
+  process.env=clientTestingEnv({...env,OPENAI_API_KEY:"synthetic-local-key"});
+  const session=await createSession({publicAva:true,mode:"write",name:"Fictional Tester",email:"test@example.invalid"});
+  assert.ok(session);
+  const [{id:owner}]=await sql<{id:string}>("select id from sessions where resume_token_hash=$1",[sha256(session.token)]);
+  const {memory}=fixture();
+  memory.coverage.find(row=>row.field==="offer")!.status="confirmed";
+  memory.range={heroes:["small sachet"],proposals:[]};
+  const launch=memory.coverage.find(row=>row.field==="launch")!;
+  launch.status="declined";launch.evidence=[];
+  const turn=memory.turns.find(t=>t.focus==="launch")!;
+  turn.answer="I prefer not to give a location.";
+  turn.assessment=[structuredClone(launch)];
+  memory.topUp=[];
+  await ensureState(owner,memory);
+  await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[owner]);
+  await setGrant(owner,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
+  const call=async(path:string,post?:object)=>{
+    const url="https://test.invalid/api/identity/"+path;
+    const response=await handleIdentityApi(new Request(url,{method:post?"POST":"GET",
+      headers:{"sec-fetch-site":"same-origin","content-type":"application/json",authorization:"Bearer "+session.token},
+      body:post?JSON.stringify(post):undefined}),[path],process.env);
+    const result=await response.json();
+    assert.equal(response.status,200,path+": "+result.error);
+    return result;
+  };
+  if(route==="kept"){
+    await call("confirm-name",{action:"keep",revision:1,name:"Daybreak",approval:true});
+  }else{
+    const naming=fresh();
+    naming.rounds.open={mode:"open",language:"",run:"test-selection",scope:{...blank(),subcategory:"Coffee",character:"Friendly"},
+      evidence:namingInputs(memory).evidence,sources:[],plan:{groups:[],insight:"Quiet forms",crossover:"",
+        hero:{subject:"",title:"",emphasis:"",scenario:"",art:"",palette:"clay"}},
+      saved:[],ratings:{},ideas:["Fold","Daybreak","Lamp","Counter","Shift"].map(name=>({
+        name,say:name,meaning:"Morning light",story:"A break between shifts",why:"A pause before work",line:"",quote:"",risk:""}))};
+    changeNaming(naming,{action:"confirm",mode:"open",index:1},memory,1,1,false);
+    await saveName(sql,owner,memory,1,1,naming);
+    await sql("insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload) values($1,'naming:v1:studio',3,$2::jsonb)",
+      [owner,JSON.stringify(naming)]);
+  }
+  const visible=await loadClientLogoProject(session.token);
+  assert.equal(visible.sharedSource,undefined);
+  assert.equal(visible.buying,undefined);
+  if(route==="open")assert.equal(visible.publicTopic,"Coffee");
+  const submission=await call("submission",{...body,sourceRevision:visible.sourceRevision});
+  assert.equal(submission.status,"test_proof");
+  assert.equal(submission.sharedSource,undefined);
+  assert.equal(submission.buying,undefined);
+  const draft=await call("workspace");
+  assert.ok(draft.testProof);
+  const logo=await call("approve",{kind:"logo_direction",revision:draft.revision});
+  await call("approve",{kind:"identity_system",revision:logo.revision});
+  const state=await createIdentityStore(owner,db).readState();
+  const saved=await studioBrief(sql,owner,state);
+  assert.equal(saved?.identity?.stage,"approved");
+  assert.equal(saved?.naming?.route,route);
+  assert.equal(state.context?.launch,undefined);
+  const studio=approvedProject(state,owner,saved);
+  assert.equal(await ensureStudioAccess(sql,studio,state,""),true);
+  const [grant]=await sql<{public_topic:string}>("select public_topic from imprint_studio_runs where session_id=$1",[owner]);
+  assert.equal(grant.public_topic,route==="open"?"Coffee":"small sachet");
+  assert.equal(fetches.mock.callCount(),0);
 });

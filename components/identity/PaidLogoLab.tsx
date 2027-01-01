@@ -852,7 +852,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const progress=<div className={s.status} tabIndex={-1} ref={status}>
     {researching?<ImprintResearchStage context="logo" caption="Logo research"
       title={"Exploring ideas for "+brief.name}
-      detail={client?"We’re studying visual references from your market alongside your brand story to shape three directions.":"We’re looking at your market and the story behind your name to develop three distinct logo ideas."}>
+      detail={client?"We’re studying visual references alongside your brand story to shape three directions.":"We’re looking at your category and the story behind your name to develop three distinct logo ideas."}>
       {stopButton}
     </ImprintResearchStage>:<div role="status" aria-live="polite">
       {stage && "message" in stage && <div className={s.activity}>
@@ -1009,9 +1009,9 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
             </div> : <>
             <label className={s.field}>Public search keywords
               <input name="publicTopic" type="text" value={publicTopic} minLength={2} maxLength={85} required
-                placeholder={linked?"Public category and market":"independent bookbinding London"} onChange={e=>{setTopic(e.target.value);setConsent(false);setError("");}}/>
+                placeholder={linked?"Public category":"independent bookbinding"} onChange={e=>{setTopic(e.target.value);setConsent(false);setError("");}}/>
             </label>
-            <p className={s.note}>Use up to ten public keywords about the category and market. Keep contact details, URLs and confidential material out of all fields.</p>
+            <p className={s.note}>Use up to ten public keywords about the category. Location is optional. Keep contact details, URLs and confidential material out of all fields.</p>
             </>}
             {access?.authorized && canCompareModel && <label className={s.field}>Drawing model · admin test
               <select data-testid="paid-model" value={sunburst?"sunburst":"flare"} disabled={busy||checking}

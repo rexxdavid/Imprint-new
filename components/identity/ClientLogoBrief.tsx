@@ -291,11 +291,11 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
         <div className={s.pair}>
           {field("use","Where will it appear?","e.g. Packaging, signs")}
           <label className={s.field}>Public search terms
-            <input name="publicTopic" type="text" value={topic} minLength={2} maxLength={85} required placeholder="Category and market"
+            <input name="publicTopic" type="text" value={topic} minLength={2} maxLength={85} required placeholder="Category, e.g. coffee"
               onChange={e=>{setTopic(e.currentTarget.value);confirm(false)}}/>
           </label>
         </div>
-        <p className={s.hint}>Use up to ten public keywords. Leave out names and contact details.</p>
+        <p className={s.hint}>Use up to ten public keywords. Location is optional. Leave out names and contact details.</p>
         <div className={s.options} role="group" aria-label="Additional brand mark">
           <div>Would you like a mark you can use on its own?</div>
           {options.map(([value,title,subtitle])=><button key={value} type="button" data-testid={"client-mark-"+value}

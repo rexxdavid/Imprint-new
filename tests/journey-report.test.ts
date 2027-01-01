@@ -57,8 +57,12 @@ test("Private Markdown traces a consented run from interview and search to chose
       {title:"Retail reference",url:"https://example.org/research?utm_source=private",description:"A web result"}]}}));
     await search("body care retail",new AbortController().signal);
   });
-  for(const score of [4,8])await journal(id,{kind:"rating",revision,rating:{stage:"strategy",item:"Quiet mornings",version:"3.0",score,
-    comment:"Keep it simple. ![bad](https://example.com/path?key=private) <script> password=secret"}});
+  // Reverse-sorted request IDs and one transaction exercise ordering even
+  // when two saves share a database clock tick.
+  await transaction(async()=>{
+    for(const score of [4,8])await journal(id,{kind:"rating",revision,rating:{stage:"strategy",item:"Quiet mornings",version:"3.0",score,
+    comment:"Keep it simple. ![bad](https://example.com/path?key=private) <script> password=secret"}},score===4?"z":"a");
+  });
   const path=["admin","sessions",id,"journey"];
   const login=await loginAdmin(process.env.IMPRINT_ADMIN_KEY!);assert.ok(login.ok);
   const headers={cookie:"imprint_admin="+signAdminSession(login.token)};

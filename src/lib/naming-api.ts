@@ -322,7 +322,7 @@ async function performWork(token:string,id:string,job:Work) {
           await transaction(async()=>{
             const {state,work}=await active();
             if(stage==="research"&&market)await saveNamingResearch(sql,id,work.epoch,work.interview,
-              namingDossier(market,work.brief.scope.market,"Firecrawl"));
+              namingDossier(market,work.brief.scope.market||work.brief.scope.subcategory,"Firecrawl"));
             work.step=Math.max(work.step,steps[stage]);
             Object.assign(state.costs[state.costs.length-1],budget.usage);
             // Progress updates do not make a pending Stop button stale.
@@ -341,7 +341,7 @@ async function performWork(token:string,id:string,job:Work) {
             if(!await ledger.publish(r,names,language))return false;
             const current=state.rounds[round.mode];
             if(current)state.previous.push(current);
-            const dossier=namingDossier(market,work.brief.scope.market,"Firecrawl",pool.analogues);
+            const dossier=namingDossier(market,work.brief.scope.market||work.brief.scope.subcategory,"Firecrawl",pool.analogues);
             (state.studies??=[]).push({run:round.run,dossier});
             state.rounds[round.mode]=round;
             Object.assign(state.costs[state.costs.length-1],budget.usage,{status:"complete"});

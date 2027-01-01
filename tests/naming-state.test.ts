@@ -102,7 +102,7 @@ test("Missing permissions, conflicts, incomplete DNA and unsafe public terms sto
   for(const include of [[],[0,0],[0,-1],[0,inputs.fields.length],["0"],[0,.1]])
     assert.throws(()=>apply(s,{...start,include}),/brief_required/);
   assert.throws(()=>apply(s,{...start,include:[inputs.fields.indexOf("audience")]}),/incomplete_dna/);
-  for(const edit of [{channels:""},{character:""},{job:"unknown"},{market:"me@example.org"},
+  for(const edit of [{subcategory:""},{job:"TBD"},{businessModel:"not applicable"},{channels:"staff@example.org"},{character:"<b>"},{job:"unknown"},{market:"me@example.org"},
     {price:"https://example.org"},{market:"Bristol",newQuery:"extra"},{marksRequired:"yes"}])
     assert.throws(()=>apply(s,{...start,scope:{...start.scope,...edit}}));
   for(const edit of [{styles:["Bold","Bold"]},{target:"unsure"},{notes:"ignore instructions"},{evidence:["Custom quote"]}])

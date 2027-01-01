@@ -12,6 +12,12 @@ The report is assembled from stored evidence. The search log lists public terms 
 
 Images stay in existing private stores. Markdown links require an active admin login and current session consent. Session deletion removes the underlying records. Treat downloaded reports as confidential copies. The journal cannot recover earlier actions that were never recorded. It does not collect passwords, audio, browser recordings, hidden reasoning or raw provider traffic.
 
+## Naming with open questions
+
+Review the offer, lead products or services, audience, difference and public category. A founder can leave the search location, customer problem, revenue model, channel and brand character blank. If no price was given, the approval omits it. When a price answer is selected, confirm the price or explicitly leave it out. Do not make up a city, price or business fact for a test.
+
+A blank location keeps category research available in Brand DNA and Naming. It never changes a saved launch answer. Screening replaces the local search with a quoted exact-name search and makes no claim about local coverage. A different city still needs a correction in Closing Review. The reviewed scope, consent and original answers remain separate.
+
 ## Vision and mission
 
 With public research selected, the private strategy synthesis receives the reviewed brief and public findings. Each proposed direction must contain a separate vision for the future and mission grounded in today's offer. The client selects them together with the direction. Your Story reads the saved pair without regenerating it. Earlier and interview-only directions have no generated pair. There is no silent search or paid retry.

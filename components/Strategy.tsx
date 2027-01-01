@@ -4,6 +4,7 @@ import {TestingFeedback} from "./TestingFeedback";
 import {journeyTabs} from "./journey-tabs";
 
 import {useCallback,useEffect,useRef,useState,type ReactNode} from "react";
+import {omittedNamingDetail} from "../src/lib/naming-terms";
 import {publicQuery} from "../src/lib/strategy-topic";
 import {safeNote,type Answers} from "../src/lib/strategy-questions";
 import type {StrategyView} from "../src/lib/strategy";
@@ -88,7 +89,8 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
   const [category,setCategory]=useState(""),[region,setRegion]=useState("");
   const [answers,setAnswers]=useState<Answers>({});
   const [notice,setNotice]=useState("");
-  const scope=publicQuery(category,region);
+  const searchRegion=omittedNamingDetail(region,"market")?"":region.trim();
+  const scope=publicQuery(category,searchRegion);
   const [step,setStep]=useState(0),[reword,setReword]=useState(false);
   const [undo,setUndo]=useState<string>();
   const [startNotes,setStartNotes]=useState(false);
@@ -118,8 +120,8 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
       if(r.status===400){
         const {error:reason}=await r.json();
         if(c.signal.aborted)return;
-        if(reason==="launch_market_changed"){setNotice("Use the launch market you confirmed, or correct it in Closing Review before searching.");return;}
-        if(reason==="private_topic"){setNotice("This search may contain a name or private detail. Use only a general service and location.");return;}
+        if(reason==="launch_market_changed"){setNotice("Leave the location blank or use your confirmed launch market. You can change it in Closing Review.");return;}
+        if(reason==="private_topic"){setNotice("Keep names and private details out of your search. A general product or service is enough.");return;}
         if(reason==="invalid_notes"){setNotice("Check that each answer adds a different detail. Leave out names, links and private information.");return;}
       }
       if(!r.ok)throw Error();
@@ -306,12 +308,12 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
           {research&&<>
             <label className={s.field}>Product or service<input value={category} maxLength={55} autoComplete="off" placeholder="e.g. Tent repair"
               onChange={e=>{setNotice("");setCategory(e.target.value)}} disabled={blocked}/></label>
-            <label className={s.field}>City or region<input value={region} maxLength={35} autoComplete="off" placeholder="e.g. Bristol"
+            <label className={s.field}>City or region (optional)<input value={region} maxLength={35} autoComplete="off" placeholder="Leave blank for a broader search"
               onChange={e=>{setNotice("");setRegion(e.target.value)}} disabled={blocked}/></label>
-            {scope?<p className={s.note}>Public search for <strong>“{scope}”</strong></p>:
-              <p className={s.note}>Use a general category and a location. Keep company names, partners and private information out of the search.</p>}
+            {scope?<p className={s.note}>Public search for <strong>“{scope}”</strong>{!searchRegion&&" without a location filter"}</p>:
+              <p className={s.note}>Enter a general product or service. If you’re online or still deciding where to launch, leave the location blank.</p>}
             {notice&&<p role="alert">{notice}</p>}
-            <p className={s.note}>Leave out names and private details. Firecrawl searches the public category and market. The selected AI provider uses your notes and the findings to develop three directions.</p>
+            <p className={s.note}>Leave out names and private details. Firecrawl searches only the terms shown here. The selected AI provider uses your notes and the findings to develop three directions.</p>
           </>}
         </div>
         <div className={s.notes}><h2>What I heard</h2>{notesList}</div>
@@ -340,7 +342,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
             onClick={()=>advance()}>{last?"See directions":"Next question"} <Arrow/></button></>:
         stage==="ready"||stage==="failed"||clarifying?<><button type="button" disabled={blocked} onClick={leave}>Review my answers</button>
           {(research||view.canUseAnswers)&&<button type="button" className={s.primary} disabled={blocked||(research&&!scope)}
-          onClick={()=>research?submit({action:"research",category,market:region,scope,consent:true}):prompts.length?setStartNotes(true):submit({action:"answers",answers:responseNotes})}>
+          onClick={()=>research?submit({action:"research",category,market:searchRegion,scope,consent:true}):prompts.length?setStartNotes(true):submit({action:"answers",answers:responseNotes})}>
           {research?(retry?"Try research again":"Start research"):prompts.length?"Answer with Ava":"Use my answers"} <Arrow/></button>}</>:
         selected?<><button type="button" onClick={()=>setSheet("dna")}>View Brand DNA</button>
           <div className={s.onward}>{children}</div></>:

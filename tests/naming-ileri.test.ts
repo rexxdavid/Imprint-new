@@ -74,3 +74,33 @@ test("Icon-only Export review keeps a 44px touch target in embedded and standalo
   assert.match(rule,/min-width:\s*44px/);
   assert.match(rule,/min-height:\s*44px/);
 });
+
+test("The Naming form goes directly to review with only a category and the approved essentials",()=>{
+  const host=globalThis as typeof globalThis & {React?:typeof import("react")};
+  const previousReact=host.React,css=require.extensions[".css"];
+  host.React=require("react");
+  require.extensions[".css"]=module=>{module.exports={}};
+  try{
+    const NamingStudio=require("../components/naming/NamingStudio").default;
+    const {createElement}=require("react");
+    const {renderToStaticMarkup}=require("react-dom/server");
+    const view=previewView("coffee","brief");
+    view.evidence=["Offer · Direct · Coffee","Customers · Direct · Early commuters","Difference · Direct · Roasted to order"];
+    view.fields=["offer","audience","difference"];
+    view.suggested.market="";
+    const render=()=>renderToStaticMarkup(createElement(NamingStudio,{endpoint:"/test",startingView:view,onClose:()=>{}}));
+    assert.match(render(),/Review naming brief/);
+    Object.assign(view.suggested,{market:"Undecided",job:"Not applicable",businessModel:"N\/A",price:"TBD"});
+    const open=render();
+    assert.match(open,/Review naming brief/);
+    assert.doesNotMatch(open,/Undecided|Not applicable|N\/A|TBD/);
+    view.suggested.job="private@example.org";
+    assert.match(render(),/Complete brief/);
+    view.suggested.job="";
+    view.suggested.subcategory="";
+    assert.match(render(),/Complete brief/);
+  } finally {
+    if(previousReact)host.React=previousReact;else Reflect.deleteProperty(host,"React");
+    if(css)require.extensions[".css"]=css;else Reflect.deleteProperty(require.extensions,".css");
+  }
+});

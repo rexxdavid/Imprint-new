@@ -17,13 +17,19 @@ export type JourneyEvent=
 // belong here. No provider bodies, cookies, private API headers or binary data.
 export async function journal(id:string,event:JourneyEvent,nonce:string=randomUUID(),epoch?:number){
   if(!clientTesting())return false;
-  const rows=await sql(`insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload)
-    select s.id,$2,4,jsonb_build_object('epoch',s.semantic_consent_revision,'event',$3::jsonb)
+  // Rating writes hold the session lock. Two edits may share the same
+  // timestamp, and the random request ID is not a chronological tie-breaker.
+  const rows=await sql(`insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload,created_at)
+    select s.id,$2,4,jsonb_build_object('epoch',s.semantic_consent_revision,'event',$3::jsonb),
+      case when $5::boolean then greatest(clock_timestamp(),
+        (select max(j.created_at)+interval '1 microsecond' from discovery_assessment_groups j
+         where j.session_id=s.id and j.group_no=4 and j.evidence_key like 'journey:v1:rating:%'))
+      else clock_timestamp() end
     from sessions s join discovery_assessment_groups a on s.id=a.session_id and a.evidence_key='ava:v1:state' and a.group_no=1
     where s.id=$1 and s.semantic_consent and a.payload->'consent_revision'=to_jsonb(s.semantic_consent_revision)
     and ($4::integer is null or s.semantic_consent_revision=$4)
     on conflict(session_id,evidence_key,group_no) do nothing returning 1`,
-    [id,journeyPrefix+event.kind+":"+nonce,JSON.stringify(event),epoch??null]);
+    [id,journeyPrefix+event.kind+":"+nonce,JSON.stringify(event),epoch??null,event.kind==="rating"]);
   return !!rows.length;
 }
 export {reportText,reportUrl as publicSource} from "./report-safe";

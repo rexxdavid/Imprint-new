@@ -18,7 +18,7 @@ import type {NamingView} from "../src/lib/naming-types";
 // Exercise the production queue, consent checks, research adapters, ledger,
 // model validation, editorial gate and final selection on disposable Postgres.
 // Only outbound HTTP is simulated, with no real credential or network path.
-test("Ìlérí · a fresh grant reopens Naming, publishes ten researched candidates and saves a finalist",async t=>{
+for(const minimal of [true,false])test("Ìlérí · "+(minimal?"the essentials-only brief":"the full brief")+" publishes ten researched candidates and saves a finalist",async t=>{
   assert.equal(process.env.NODE_ENV,"production");
   await resetLocalDbForTests();
   await sql("select 1");
@@ -70,8 +70,10 @@ test("Ìlérí · a fresh grant reopens Naming, publishes ten researched candida
   add(memory,"offer","confirmed","We also offer shea-baobab balms.");
   add(memory,"audience","confirmed","Women with dry skin");
   add(memory,"difference","confirmed","We wrap amber apothecary glass in raw linen.");
-  add(memory,"launch","confirmed","We launch in Lagos.");
-  add(memory,"price","confirmed","₦18,000–₦28,000");
+  if(!minimal){
+    add(memory,"launch","confirmed","We launch in Lagos.");
+    add(memory,"price","confirmed","₦18,000–₦28,000");
+  }
   add(memory,"naming","confirmed","Please find a new name with Yorùbá roots.");
   await ensureState(id,memory);
   await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[id]);
@@ -86,7 +88,7 @@ test("Ìlérí · a fresh grant reopens Naming, publishes ten researched candida
   const start={action:"start",approval:true,consent:true,mode:"cultural",language:"Yorùbá",grant:view.providers.grant,
     revision:view.revision,include:view.fields.map((_,i)=>i),
     preferences:{target:"business",styles:["Minimalist"],freedom:"inspired",notes:"Keep the accents"},
-    scope:{...blank(),subcategory:"Skincare",businessModel:"Direct sales",market:"Lagos",price:"Premium",job:"Daily body care",
+    scope:minimal?{...blank(),subcategory:"Skincare",priceUnset:true,avoid:"Glow"}:{...blank(),subcategory:"Skincare",businessModel:"Direct sales",market:"Lagos",price:"Premium",job:"Daily body care",
       channels:"Boutiques",character:"Warm",avoid:"Glow"}};
   delete process.env.FIRECRAWL_API_KEY;
   assert.equal((await request(start)).view.error,"firecrawl_key_missing");
@@ -110,9 +112,17 @@ test("Ìlérí · a fresh grant reopens Naming, publishes ten researched candida
   assert.deepEqual(jobs,["generator","director","writer","writer"]);
   for(const idea of round.ideas){
     assert.ok(idea.say&&idea.why&&idea.quote&&idea.screening?.length);
-    assert.equal(queries.filter(q=>q.startsWith('"'+idea.name+'" ')).length,4);
+    assert.equal(queries.filter(q=>q===JSON.stringify(idea.name)||q.startsWith(JSON.stringify(idea.name)+' ')).length,4);
   }
   assert.ok(!queries.some(q=>/Tola|glass|linen|Glow|@/.test(q)));
+  if(minimal){
+    assert.equal(round.scope.market,"");
+    assert.equal(round.scope.job,"");
+    assert.equal(round.scope.businessModel,"");
+    assert.doesNotMatch(queries.join("\n"),/Lagos|Bristol|TBD|undefined|unknown|not applicable|undecided|  /i);
+    assert.doesNotMatch(JSON.stringify(round.sources),/Local market/);
+    assert.doesNotMatch(JSON.stringify(round.ideas),/No obvious local meaning/);
+  }
   const selected=await request({revision:finished.revision,mode:"cultural",action:"confirm",index:0});
   assert.equal(selected.status,200,selected.view.error);
   assert.deepEqual((await request()).view.finalist,{mode:"cultural",index:0});
@@ -121,6 +131,10 @@ test("Ìlérí · a fresh grant reopens Naming, publishes ten researched candida
   assert.equal(shared?.naming?.name,"Ìlérí");
   assert.equal(shared?.naming?.culture,"Yorùbá");
   assert.equal(shared?.research?.find(d=>d.stage==="naming")?.status,"completed");
+  if(minimal){
+    assert.equal(shared?.research?.find(d=>d.stage==="naming")?.scope,"Skincare");
+    assert.deepEqual(shared?.naming?.search,{category:"Skincare",market:"",job:"",price:null});
+  }
   const identity=await loadClientLogoProject(token);
   for(const hero of memory.range.heroes){
     assert.ok(identity.brief.business.toLowerCase().includes(hero.toLowerCase()),identity.brief.business);

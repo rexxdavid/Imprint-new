@@ -1,5 +1,5 @@
 import {unsafePublicContact} from "./ava-privacy";
-import {cleanTerm, launchMarket, validPublicTerm, unfinished} from "./naming-terms";
+import {cleanTerm, launchMarket, omittedNamingDetail, validPublicTerm, unfinished} from "./naming-terms";
 import type { NamingScope } from "./naming-types";
 
 // Fill the naming brief from saved interview analysis only. Never call a
@@ -105,7 +105,6 @@ export function suggestNamingField(field:FillField, source:NamingFillSource): st
   const price = quotes(rows, "price");
   const channels = quotes(rows, "channels");
   const character = quotes(rows, "personality", "feeling", "values");
-  const difference = quotes(rows, "difference");
   const limits = quotes(rows, "limits");
   const naming = quotes(rows, "naming", "ideas", "style", "admired");
   const max = LIMITS[field];
@@ -142,8 +141,10 @@ export function suggestNamingField(field:FillField, source:NamingFillSource): st
     return take(character[0] || fromProposal(proposals, ["personality","feeling","values"], max, false));
   }
   if (field === "businessModel") {
-    if (offer[0] && channels[0]) return take(offer[0] + " · " + channels[0]) || take(offer[0]) || take(offer[1]||"");
-    return take(offer[0] || difference[0] || fromProposal(proposals, ["offer","channels","brand"], max, false));
+    // A product, distribution channel or differentiator alone is not a revenue model.
+    const explicit=rows.find(({field,text})=>["offer","brand","channels","price"].includes(field) &&
+      !omittedNamingDetail(text) && /\b(?:we (?:sell|charge|earn|bill)|customers pay|subscriptions?|commissions?|membership fees?|paid bookings?|licen[sc]ing fees?|rental fees?)\b/i.test(text));
+    return explicit ? take(explicit.text) : "";
   }
   if (field === "avoid") {
     const line=take(limits[0] || "");

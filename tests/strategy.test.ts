@@ -4,12 +4,26 @@ before(async()=>{process.env.OPENAI_API_KEY="fixture-openai";process.env.FIRECRA
 import test from "node:test";
 import assert from "node:assert/strict";
 import {advance,chosen,createDirections,directions,expired,researchMarket,strategyReady,submitted,topic,viewStudy,type Study} from "../src/lib/strategy";
+import {publicQuery} from "../src/lib/strategy-topic";
 
 const base:Study={interview:12,epoch:2,revision:0,status:"ready",scope:"Toy libraries Lagos"};
 const consent={interview:12,revision:0,action:"research",scope:base.scope,consent:true};
 const rows=[1,2,3].map(n=>({title:"Approach "+n,idea:"Priority "+n,example:"When the rain starts "+n,difference:"Different tradeoff "+n}));
 const message=(text:string)=>({type:"message",role:"assistant",content:[{type:"output_text",text}]});
 const result=(v:unknown)=>({status:"completed",output:[message(JSON.stringify({directions:v}))]});
+
+test("Brand DNA accepts an omitted location without treating unsafe input as omission",()=>{
+  assert.equal(publicQuery("  Online   tutoring  ",""),"Online tutoring");
+  assert.equal(publicQuery("Body care","Online only"),"Body care Online only");
+  assert.equal(publicQuery("Body care","Port Harcourt"),"Body care Port Harcourt");
+  for(const bad of [" ","--","Undecided","not sure","first last other words city","private","A,B","a@example.org","https://example.org"]){
+    assert.equal(publicQuery("Online tutoring",bad),"");
+  }
+  for(const bad of ["","&","user@example.org","secret","A,B","one two three four five six"]){
+    assert.equal(publicQuery(bad,""),"");
+    assert.equal(publicQuery(bad,"Lagos"),"");
+  }
+});
 
 test("Only explicit current approval starts a study and retries cannot spend twice",()=>{
   assert.throws(()=>submitted({...consent,consent:false},base));
@@ -39,13 +53,13 @@ test("Duplicate, incomplete and unsafe directions are rejected",()=>{
   assert.throws(()=>directions(result([rows[0],rows[0],rows[2]])));
   assert.throws(()=>directions(result([{...rows[0],example:"www.example.com"},...rows.slice(1)])));
 });
-test("Research sees only the public topic, private synthesis has no web tool, and independent citations are required",async()=>{
+for(const scope of [base.scope,"Toy libraries"])test(`Research sees only ${scope}, private synthesis has no web tool, and independent citations are required`,async()=>{
   const cfg={apiKey:"test-only", model:"test"};
   let count=0,queries=0;
   const send:typeof fetch=async(url,init)=>{
     const body=JSON.parse(String(init?.body));count++;
     if(String(url)==="https://api.firecrawl.dev/v2/search"){
-      assert.equal(body.query,base.scope);queries++;
+      assert.equal(body.query,scope);queries++;
       return Response.json({success:true,data:{web:["www.example.com",queries===1?"example.com":"other.org"].map(host=>({url:"https://"+host,title:host,description:"A public category observation."}))}});
     }
     assert.equal(String(url),"https://api.openai.com/v1/responses");
@@ -55,9 +69,9 @@ test("Research sees only the public topic, private synthesis has no web tool, an
     assert.deepEqual(input.reviewedNotes,["private note"]);
     return Response.json(result(rows));
   };
-  await assert.rejects(()=>researchMarket(cfg,base.scope,send));
-  const findings=await researchMarket(cfg,base.scope,send);
-  assert.deepEqual(await createDirections(cfg,{...base,status:"creating",findings},["private note"],send),rows);
+  await assert.rejects(()=>researchMarket(cfg,scope,send));
+  const findings=await researchMarket(cfg,scope,send);
+  assert.deepEqual(await createDirections(cfg,{...base,scope,status:"creating",findings},["private note"],send),rows);
   assert.equal(count,4);
 });
 
