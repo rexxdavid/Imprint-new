@@ -9,7 +9,7 @@ import {unsafePublicContact} from "../ava-privacy";
 // a search. Snippets are untrusted observations, never evidence of word origin.
 import {allowedRegistryInput, encodedDomain, marketDomains} from "./domain-market";
 import { AsyncLocalStorage } from "node:async_hooks";
-import {priceCharacters,publicResearchPrice,publicSearchQuery,withoutPublicPrices} from "../naming-terms";
+import {priceCharacters,publicResearchJob,publicResearchPrice,publicSearchQuery,withoutPublicPrices} from "../naming-terms";
 import { createHash, randomUUID } from "node:crypto";
 
 export type ResearchScope = {
@@ -80,10 +80,10 @@ export function publicLanguage(language?:string){
 function scopeFor(s:ResearchScope):ResearchScope {
   const language=publicLanguage(s.language);
   return {subcategory:keyword(s.subcategory),market:s.market===""?"":keyword(s.market),
-    job:s.job===""?"":keyword(s.job),price:s.price===""?"":keyword(s.price,60,true),
+    job:s.job===""?"":publicResearchJob(keyword(s.job)),price:s.price===""?"":keyword(s.price,60,true),
     ...(s.industry?{industry:keyword(s.industry)}:{}),...(language?{language:keyword(language,48)}:{})};
 }
-const searchTerms=(...parts:(string|undefined)[])=>withoutPublicPrices(parts.filter(Boolean).join(" "));
+const searchTerms=(...parts:(string|undefined)[])=>parts.map(part=>withoutPublicPrices(part??"")).filter(Boolean).join(" ");
 // Accept public HTTPS result links for human review only. Never fetch them.
 export function cleanHit(raw:unknown):Hit|undefined {
   if(!object(raw)||typeof raw.url!=="string"||raw.url.length>620) return;
@@ -104,6 +104,15 @@ function cleanHits(raw:unknown[]):Hit[] {
     if(hit) results.set(hit.url,hit);
   }
   return [...results.values()];
+}
+// Use the same response contract in the adapter and the cost ledger.
+// A valid empty result is different from an entirely unusable response.
+export function firecrawlResults(raw:unknown){
+  if(!object(raw)||raw.success!==true)return "invalid_response";
+  const rows=object(raw.data)?raw.data.web:raw.data;
+  if(!Array.isArray(rows))return "invalid_response";
+  const results=cleanHits(rows);
+  return rows.length&&!results.length?"unusable_results":results;
 }
 async function readRdap404(res:Response):Promise<"available"|"unknown"|"unconfirmed">{
   const limit=262144,declared=Number(res.headers.get("content-length"));
@@ -275,7 +284,8 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
         await acquire(signal);
         held=true;
         try {
-          const res=await usageFetch({step:researchPurpose.getStore()??"research-search",provider:"firecrawl",model:"search",units:{searchCredits:1},attempt:++attempt,operation},send)(firecrawlEndpoint,{
+          const res=await usageFetch({step:researchPurpose.getStore()??"research-search",provider:"firecrawl",model:"search",attempt:++attempt,operation},
+            send,raw=>Array.isArray(firecrawlResults(raw)))(firecrawlEndpoint,{
             method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
             body:JSON.stringify({query,limit:4,sources:["web"]}),redirect:"error",cache:"no-store",
             signal:AbortSignal.any([signal,AbortSignal.timeout(firecrawlTimeoutMs)]),
@@ -308,11 +318,8 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
             }
             return firecrawlFailure("http_"+res.status);
           }
-          const data=await readJson(res);
-          const rows=object(data.data)?data.data.web:data.data;
-          if(data.success!==true || !Array.isArray(rows)) return firecrawlFailure("invalid_response");
-          const results=cleanHits(rows);
-          if(rows.length&&!results.length) return firecrawlFailure("unusable_results");
+          const results=firecrawlResults(await readJson(res));
+          if(typeof results==="string")return firecrawlFailure(results);
           return {status:"completed" as const,results};
         } catch(error) {
           if(signal.aborted) {
@@ -589,7 +596,7 @@ function mentionsCategory(context:string,scope:ResearchScope,words:string[]){
   return phrase(cleaned,scope.subcategory)||(words.length>0&&words.every(w=>phrase(cleaned,w)));
 }
 const commercial=/\b(?:brand|brands|company|companies|shop|shops|store|stores|cafe|cafes|restaurant|restaurants|bakery|bakeries|product|products|ltd|limited|llc|inc|official|menu|founded|startup|kiosk|kiosks|outlet|outlets|foods|kitchen|roaster|roasters|sold|selling|sells)\b/i;
-const listicleTitle=/(?:^(?:\d+[\).\s]|top\b|best\b|home\b|official\b)|\b(?:companies|brands|competitors|directory|review|list|guide|ranking|coffee shops|shops in)\b)/i;
+const listicleTitle=/(?:^(?:\d+[.)]|top\b|best\b|home\b|official\b)|\b(?:companies|brands|competitors|directory|review|list|guide|ranking|coffee shops|shops in)\b)/i;
 const giftGoods=/\b(?:mugs?|tumblers?|t-?shirts?|hoodies?|gifts?|souvenirs?)\b/i;
 function hostOf(url:string){
   try{return new URL(url).hostname;}catch{return "";}
@@ -613,18 +620,18 @@ function socialPost(hit:Hit){
     return true;
   return /\b(?:tweet(?:ed)?|instagram post|facebook post|reddit thread|tiktok|youtube video)\b/i.test(blob);
 }
-function brandTitle(hit:Hit,name:string){
-  return phrase(hit.title,name)&&!listicleTitle.test(hit.title)&&!marketplaceGift(hit)&&!socialPost(hit);
-}
 function titleLead(title:string){
   return title.split(/\s*[|:–—]\s*|\s+-\s+/u)[0].trim();
 }
 // same_category needs the candidate as the brand itself, not a loosely similar
 // phrase or a social mention that happens to sit next to a category word.
 function primaryBrandTitle(hit:Hit,name:string){
-  if(!brandTitle(hit,name))return false;
+  if(!phrase(hit.title,name)||marketplaceGift(hit)||socialPost(hit))return false;
   const lead=normal(titleLead(hit.title)),key=normal(name);
   if(!lead||!key)return false;
+  // A number can be part of the actual brand, e.g. "24 Seven Bakery".
+  if(listicleTitle.test(hit.title))return false;
+  if(/^\d+\s/u.test(hit.title)&&!(lead===key||lead.startsWith(key+" ")))return false;
   return lead===key||lead.startsWith(key+" ")||lead.endsWith(" "+key);
 }
 function checkConflict(scope:ResearchScope,name:string,checks:Query[]):Screen["conflict"] {

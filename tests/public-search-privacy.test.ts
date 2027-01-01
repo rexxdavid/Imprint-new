@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {withoutPublicPrices} from "../src/lib/naming-terms";
+import {blank,changeNaming,fresh,namingInputs} from "../src/lib/naming-state";
+import {approved,fromReport} from "../src/lib/naming-engine/brief";
+import {fixture,founders} from "./naming-fixtures";
+import {publicResearchJob,publicResearchPrice,withoutPublicPrices} from "../src/lib/naming-terms";
 import {createResearch,firecrawlSearch} from "../src/lib/naming-engine/research";
 
 test("Outbound Firecrawl queries drop founder price ranges and keep the product terms",async()=>{
@@ -63,4 +66,65 @@ test("Stored research queries keep the sanitized search text",async()=>{
   assert.deepEqual(sent,study.queries.map(item=>item.query));
   assert.equal(withoutPublicPrices("hospitality NGN 14500 to NGN 24000 quick comfort brand identity case study"),
     "hospitality quick comfort brand identity case study");
+});
+
+const privateJobs=[
+  "Get lunch priced 2000 to 3500","Each order costs 5k","Pay 2500 for lunch","Meals under N500",
+  "Order a cake for 18k to 25k","Delivery costs ٢٥٠٠","Pay between 20 and 25","Lunch is priced at 35",
+  "Meals under N50","Delivery 18k-only",
+];
+const productJobs=[
+  "Meals for 4 kids","Order refills for 500 ml bottles","training for 5K Run","Bags for N7 Bikes",
+  "3M and 5K Run","Route N7 snacks","Order 24-hour delivery","Vitamin B12 for children",
+];
+
+test("Price detection distinguishes currency and whole amounts from product and quantity words",()=>{
+  for(const job of privateJobs){
+    assert.doesNotMatch(withoutPublicPrices(job),/\p{N}/u,job);
+    assert.equal(publicResearchJob(job),"",job);
+  }
+  for(const job of productJobs){
+    assert.equal(withoutPublicPrices(job),job);
+    assert.equal(publicResearchJob(job),job);
+  }
+  assert.equal(publicResearchPrice("NGN ٢٥"),"");
+  assert.equal(publicResearchPrice("Affordable"),"Affordable");
+  assert.equal(withoutPublicPrices("500 ml bottle priced 2500 each"),"500 ml bottle");
+  assert.equal(withoutPublicPrices("coffee 25 to 40 dollars"),"coffee");
+  assert.equal(withoutPublicPrices("tea £12.50 to £14.80"),"tea");
+  assert.equal(withoutPublicPrices("snacks N500 per pack"),"snacks");
+});
+
+test("Ava to Firecrawl keeps signed prices private, including fallback queries and price-related job fragments",async()=>{
+  const {memory,report}=fixture({...founders[4],market:"Port Harcourt then Calabar later"});
+  const input=namingInputs(memory);
+  for(const job of [...privateJobs,...productJobs]){
+    const state=fresh();
+    changeNaming(state,{
+      action:"start",mode:"open",approval:true,consent:true,language:"",
+      include:input.fields.map((_,i)=>i),
+      scope:{...blank(),subcategory:"Coffee",market:"Port Harcourt, Nigeria",job,price:"NGN 2500"},
+      preferences:{target:"product",styles:["Minimalist"],freedom:"inspired",notes:""},
+    },memory,1,2,true);
+    const work=state.pending!;
+    const brief=fromReport(report,work.choices,work.interview);
+    approved(brief,work.receipt);
+    assert.equal(brief.publicScope.job,job);
+    assert.equal(brief.publicScope.price,"NGN 2500");
+    const sent:string[]=[];
+    const search=firecrawlSearch("fixture-only",async(_url,init)=>{
+      sent.push(JSON.parse(String(init?.body)).query);
+      return Response.json({success:true,data:{web:[]}});
+    },{sleep:async()=>{}});
+    const study=await createResearch({search}).market(brief.publicScope);
+    assert.deepEqual(sent.slice().sort(),study.queries.map(q=>q.query).sort());
+    assert.ok(sent.length>4,"No fallback for "+job);
+    assert.ok(sent.includes("Coffee Port Harcourt, Nigeria competing brands"));
+    assert.ok(sent.every(q=>!/(?:Calabar|NGN|2500)/u.test(q)));
+    if(privateJobs.includes(job)){
+      assert.doesNotMatch(sent.join(" "),/\p{N}|Meals|Order a cake|Get lunch|Each order|for lunch|Delivery|Pay|priced/iu,job);
+      assert.ok(sent.includes("Coffee Port Harcourt, Nigeria products companies"));
+    }else assert.ok(sent.includes("Coffee Port Harcourt, Nigeria "+job+" products companies"),job);
+    approved(brief,work.receipt);
+  }
 });

@@ -6,7 +6,9 @@ import {sql,transaction} from "./db";
 
 export type UsageEngine="ava"|"naming"|"logo"|"core"|"studio"|"foundation";
 export type UsageUnits={inputTokens?:number;outputTokens?:number;cachedInputTokens?:number;inputAudioTokens?:number;outputAudioTokens?:number;inputImageTokens?:number;outputImageTokens?:number;cachedAudioTokens?:number;cachedImageTokens?:number;images?:number;searchCredits?:number;audioSeconds?:number};
-export type UsageContext={sessionId?:string;runId?:string;brandName?:string;engine:UsageEngine};
+// Each request owns a fresh tracker. Only the opaque operation ID is stored.
+export type UsageOperation={id:string;attempt:number;lastStatus?:UsageEvent["status"]};
+export type UsageContext={sessionId?:string;runId?:string;brandName?:string;engine:UsageEngine;operation?:UsageOperation};
 export type UsageCall={engine?:UsageEngine;step:string;provider:string;model:string;units?:UsageUnits;imageSize?:string;operation?:string;attempt?:number;nonBillable?:true;acceptedStatuses?:readonly number[]};
 export type UsageEvent={id:string;sessionId:string|null;runId:string;brandName:string;engine:UsageEngine;step:string;provider:string;model:string;
   status:"running"|"succeeded"|"failed"|"held";startedAt:string;endedAt:string|null;durationMs:number;attempt:number;units:UsageUnits;
@@ -43,13 +45,16 @@ async function write(e:UsageEvent){try{await(sinkStore.getStore()??persist)(e);}
 export async function beginUsage(meta:UsageCall){
   const context=contextStore.getStore(),engine=meta.engine??context?.engine??"foundation";
   requireUsage(engines.includes(engine)&&label(meta.step,96)&&label(meta.provider,48)&&label(meta.model,160));
-  requireUsage(meta.attempt===undefined||Number.isInteger(meta.attempt)&&meta.attempt>=1&&meta.attempt<=10000);
-  const started=Date.now();
+  // Count the founder's explicit retry once, on its first call. A following
+  // vision review belongs to the same operation but isn't another retry.
+  const attempt=meta.attempt??(context?.operation&&!context.operation.lastStatus?context.operation.attempt:1);
+  requireUsage(Number.isInteger(attempt)&&attempt>=1&&attempt<=10000);
+  const started=Date.now(),operation=meta.operation??context?.operation?.id;
   const event:UsageEvent={id:randomUUID(),sessionId:context?.sessionId??null,runId:context?.runId??randomUUID(),
     brandName:context?.brandName&&label(context.brandName,160)?context.brandName:"",engine,step:meta.step,provider:meta.provider,model:meta.model,
-    status:"running",startedAt:new Date(started).toISOString(),endedAt:null,durationMs:0,attempt:meta.attempt??1,units:{},
+    status:"running",startedAt:new Date(started).toISOString(),endedAt:null,durationMs:0,attempt,units:{},
     imageSize:meta.imageSize&&/^[\w:.-]{1,48}$/.test(meta.imageSize)&&!meta.imageSize.startsWith("op.")?meta.imageSize:"",usageKnown:false,errorCode:null,
-    ...(meta.operation&&/^[a-f0-9]{8,32}$/.test(meta.operation)?{operation:meta.operation}:{})};
+    ...(operation&&/^[a-f0-9]{8,32}$/.test(operation)?{operation}:{})};
   await write(event);
   let finished=false;
   return {id:event.id,async finish(result:{status?:"succeeded"|"failed"|"held";units?:UsageUnits;usageKnown?:boolean;errorCode?:string;model?:string}={}){
@@ -57,7 +62,9 @@ export async function beginUsage(meta:UsageCall){
     const final:UsageEvent={...event,model:result.model&&label(result.model,160)?result.model:event.model,status:result.status??"succeeded",endedAt:new Date().toISOString(),durationMs:Math.max(0,Date.now()-started),
       units:safeUnits(result.units),usageKnown:result.usageKnown??meta.provider==="local",
       errorCode:result.errorCode&&/^[a-z][a-z0-9_]{0,79}$/.test(result.errorCode)?result.errorCode:null};
-    await write(final);finished=true;return final;
+    await write(final);finished=true;
+    if(context?.operation&&context.operation.id===operation)context.operation.lastStatus=final.status;
+    return final;
   }};
 }
 export function providerUsage(raw:unknown,model=""):{units:UsageUnits;known:boolean}{
@@ -93,7 +100,14 @@ function failedAIEnvelope(raw:Record<string,unknown>|undefined,provider:string):
     ["message","code","type"].some(key=>{const value=(error as Record<string,unknown>)[key];return typeof value==="string"&&!!value.trim()||typeof value==="number";});
   return explicitError||raw.object==="response"&&raw.status==="failed";
 }
-export function usageFetch(meta:UsageCall,send:typeof fetch=fetch):typeof fetch{
+export function reportedSearchCredits(raw:unknown){
+  if(!raw||typeof raw!=="object")return;
+  const r=raw as Record<string,unknown>,credits=r.creditsUsed??r.credits_used;
+  return typeof credits==="number"&&Number.isFinite(credits)&&credits>=0&&credits<=1e12?credits:undefined;
+}
+// One standard web search is the fallback estimate only for a successful reply.
+export function firecrawlCredits(raw:unknown){return reportedSearchCredits(raw)??1;}
+export function usageFetch(meta:UsageCall,send:typeof fetch=fetch,acceptReply?:(raw:unknown)=>boolean):typeof fetch{
   // The public registry lookups are genuinely free. Keep their actual provider,
   // timing and failures, without presenting absent billing receipts as a gap.
   // This cannot be used to waive an AI or search provider's missing receipt.
@@ -113,7 +127,9 @@ export function usageFetch(meta:UsageCall,send:typeof fetch=fetch):typeof fetch{
       raw=await response.clone().json().catch(()=>undefined);
     const measured=providerUsage(raw,meta.model);
     const returned=raw&&typeof raw==="object"?raw as Record<string,unknown>:undefined;
-    const failedEnvelope=failedAIEnvelope(returned,meta.provider);
+    const failedEnvelope=failedAIEnvelope(returned,meta.provider)||
+      (meta.provider==="firecrawl"&&returned?.success!==true)||
+      (response.ok&&acceptReply!==undefined&&!acceptReply(raw));
     const succeeded=response.ok&&!failedEnvelope||!!meta.acceptedStatuses?.includes(response.status);
     if(freeRdap){
       const recorded=await call.finish({status:succeeded?"succeeded":"failed",units:{},usageKnown:true,
@@ -121,9 +137,8 @@ export function usageFetch(meta:UsageCall,send:typeof fetch=fetch):typeof fetch{
       if(recorded)rdapResponses.set(response,recorded);
       return response;
     }
-    if(response.ok&&!measured.known&&meta.provider==="firecrawl"){
-      const credits=returned?.creditsUsed??returned?.credits_used;
-      measured.units=safeUnits({searchCredits:typeof credits==="number"?credits:meta.units?.searchCredits});
+    if(meta.provider==="firecrawl"){
+      measured.units=safeUnits({searchCredits:succeeded?firecrawlCredits(raw):reportedSearchCredits(raw)});
       measured.known=Object.keys(measured.units).length>0;
     }
     if(succeeded&&meta.units){measured.units={...safeUnits(meta.units),...measured.units};measured.known=Object.keys(measured.units).length>0;}

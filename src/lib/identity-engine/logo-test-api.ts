@@ -2,7 +2,7 @@ import {clientTesting} from "../client-testing";
 import {readAISettings} from "../ai-settings";
 import {avaConsentScopes} from "../ava-provider-consent";
 import {withAISettings,AIProviderError,providerFailureMessage} from "../ai-provider";
-import {recordUsageFailure,withUsageContext} from "../ai-usage";
+import {recordUsageFailure,withUsageContext,type UsageOperation} from "../ai-usage";
 import {withoutPublicPrices} from "../naming-terms";
 import { readLogoIntent, matchesRequestedSlots, type ClientBrief } from "./logo-intent";
 import { offerTopic, marketQueries } from "./logo-market";
@@ -499,6 +499,11 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     const first=action==="draw"&&(client||!!project);
     const recovery=first||action==="refine"||action==="develop"?redrawRecovery(session,id,body):undefined;
     ensure(!body.recoverOnly||body.recoverOnly===true&&!!recovery,"Select a saved drawing to recover.","invalid_request");
+    const retryOf=body.retryOf;
+    ensure(retryOf===undefined||client&&recovery&&!body.recoverOnly&&typeof retryOf==="string"&&retryOf!==requestId&&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(retryOf),
+      "Select a failed drawing to retry.","invalid_request");
+    const retry=retryOf===undefined?undefined:redrawRecovery(session,sha256(session+"."+retryOf),body);
     // Draw, development and refinement replies all carry project data.
     // Re-read the grant and signed revision while the saved reply is read.
     const prior=recovery?await transaction(async()=>{
@@ -528,12 +533,19 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       await checkProject();
       ensure(avaConsentScopes(await readAISettings()).providerScope===ai.providerScope,
         "The AI provider changed. Reload this brief and approve the current provider.","provider_consent_required",403);
-      const hold=await reserveLogoCall({requestId:id,run,action,index,cents},testing);
+      const hold=await reserveLogoCall({requestId:id,run,action,index,cents},testing,retry?.claimRetry);
       await recovery?.reserve();
       return hold;
     });
+    // The signed study is shared by three drawings. A successful second
+    // direction must never resolve a failed first one. Development already
+    // has a run bound to its signed continuation.
+    const operation:UsageOperation|undefined=isStudy?undefined:{
+      id:sha256(run+"."+action+"."+index).slice(0,24),attempt:reservation.attempt,
+    };
+    const usage={engine:"logo" as const,sessionId:usageSessionId,runId:run,brandName:name,operation};
     try {
-      const {costUSD,result}=await withAISettings(providerSettings,()=>withUsageContext({engine:"logo",sessionId:usageSessionId,runId:run,brandName:name},async()=>{
+      const {costUSD,result}=await withAISettings(providerSettings,()=>withUsageContext(usage,async()=>{
         const outcome=await withLogoScope(testing,execute);
         const study=outcome.result.study as {directions?:unknown[]}|undefined;
         const incomplete=action==="research"&&(typeof outcome.result.message==="string"||!Array.isArray(study?.directions)||study.directions.length<3);
@@ -565,13 +577,27 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     } catch (error) {
       const code=error instanceof Error ? error.message : "";
       // Provider calls can return 200 and still fail cost or result checks.
-      // Record that failed step so the run is not left as succeeded.
-      try{await withUsageContext({engine:"logo",sessionId:usageSessionId,runId:run,brandName:name},()=>
-        recordUsageFailure({step:action==="research"?"research-search":action==="refine"?"logo_refinement":"logo_generation",provider:"local",model:"logo-policy",errorCode:code}));}catch{/* keep the generation error */}
+      // Do not count a recorded HTTP rejection again as a local policy failure.
+      if(operation?.lastStatus!=="failed"){
+        try{
+          const step=action==="research"?"research-search":action==="refine"?"logo_refinement":"logo_generation";
+          await withUsageContext(usage,()=>recordUsageFailure({step,provider:"local",model:"logo-policy",errorCode:code}));
+        }catch{/* keep the generation error */}
+      }
       const studyError=isStudy && error instanceof StudyError ? error : undefined;
       const verified=error instanceof ReviewError?error.settledUSD:studyError?.verifiedCostUSD;
+      // A rejected HTTP request or a settled review failure has a definite
+      // outcome. Never unlock a lost response, timeout or invalid receipt.
+      // A provider refusal without a verified cost retains its original hold.
       if (!testing&&(studyError?.overrun || code==="sketch_spend_limit" || code==="invalid_sketch_usage")) await haltLogoTest();
-      else if (verified!==undefined) await settleLogoCall(reservation,verified);
+      else if(client&&recovery&&(error instanceof ReviewError||/^sketch_provider_(400|401|403|404|413|415|422|429|503)$/.test(code))){
+        await transaction(async()=>{
+          if(verified!==undefined)await settleLogoCall(reservation,verified);
+          await recovery.markFailed(reservation.attempt);
+        });
+        return clientReply({error:"redraw_retry_available",message:action==="develop"?
+          "We couldn’t finish the ink drawing. Your pencil studies are saved.":"This drawing failed. Your earlier work is saved."},502);
+      }else if(verified!==undefined)await settleLogoCall(reservation,verified);
       if(error instanceof AIProviderError)return client?clientError(error):json({error:error.code,provider:error.provider,message:providerFailureMessage(error),remainingCents:await remainingLogoCents(),heldCents:await unsettledLogoCents()},503);
       if(client){
         const message=action==="symbol"?"The symbol study couldn’t be completed. Your saved choices are unchanged. No automatic retry was made.":

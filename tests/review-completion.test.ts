@@ -28,24 +28,26 @@ test("Launch markets match without a country-name list",()=>{
 });
 
 test("Public research queries drop every brief price and keep product terms",async()=>{
-  const dispatched:string[]=[];
+  const invalidKeywords=new Set(["₦18,000","N14.5k","18k–25k","$25–$40","£12.50"]);
   for(const price of prices){
     assert.doesNotMatch(withoutPublicPrices(price),/\d/,price);
     const free=withoutPublicPrices("packaged snacks "+price);
     assert.doesNotMatch(free,/\d/,price);
     assert.doesNotMatch(free,/\b(?:under|for|from|per pack)\b/i,price);
-    try{
-      const sent:string[]=[];
-      await createResearch({search:async query=>{sent.push(query);return {status:"completed",results:[]};}})
-        .market({subcategory:"packaged snacks",market:"Lagos",job:price.includes(" " )?price:"quick comfort",price:/^[A-Za-z0-9₦$£€ ,.'–-]+$/.test(price)?price:"affordable"});
-      dispatched.push(price+" PRICE "+sent.join(" || "));
-      assert.ok(sent.every(query=>!/\d/.test(query)||kept.some(term=>query.includes(term))),price+" "+sent.join(" | "));
-    }catch(error){
-      dispatched.push(price+" REJECTED "+(error instanceof Error?error.message:"invalid"));
+    const sent:string[]=[];
+    const task=createResearch({search:async query=>{sent.push(query);return {status:"completed",results:[]};}})
+      .market({...scope,job:price.includes(" ")?price:"quick comfort",price});
+    if(invalidKeywords.has(price)){
+      await assert.rejects(task,/invalid_public_keyword/,price);
+      assert.deepEqual(sent,[],price);
+      continue;
     }
+    const study=await task;
+    assert.ok(sent.length>0,price);
+    assert.deepEqual(study.queries.map(q=>q.query),sent,price);
+    assert.doesNotMatch(sent.join(" "),/\d|Meals|Order a cake/i,price);
   }
   for(const term of kept)assert.equal(withoutPublicPrices(term),term);
-  console.log(dispatched.join("\n"));
 });
 
 test("Each gated name is screened with four real queries and never falsely cleared",async()=>{
@@ -54,7 +56,7 @@ test("Each gated name is screened with four real queries and never falsely clear
     const sent:string[]=[];
     const [same]=await createResearch({search:async query=>{
       sent.push(query);
-      return {status:"completed",results:query.includes('"'+name+'"')?[{title:"Maker "+name,description:"Maker "+name+" is a packaged snacks shop.",url:"https://sample.example/same"}]:[]};
+      return {status:"completed",results:query.includes('"'+name+'"')?[{title:name,description:name+" is a packaged snacks shop.",url:"https://sample.example/same"}]:[]};
     }}).screen(scope,[name]);
     assert.equal(sent.length,4,name);
     assert.ok(sent.every(query=>query.includes('"'+name+'"')),name+" "+sent.join(" | "));
@@ -63,13 +65,49 @@ test("Each gated name is screened with four real queries and never falsely clear
     const [other]=await createResearch({search:async()=>({status:"completed",results:[{title:"Other Brand packaged snacks",description:"A packaged snacks shop.",url:"https://sample.example/other"}]})}).screen(scope,[name]);
     assert.notEqual(other.conflict,"same_category",name);
     const [failed]=await createResearch({search:async()=>({status:"failed",results:[]})}).screen(scope,[name]);
-    assert.notEqual(failed.conflict,"no_obvious_match",name);
-    assert.ok(failed.status==="failed"||failed.conflict==="unknown",name);
+    assert.equal(failed.conflict,"unknown",name);
+    const [partial]=await createResearch({search:async query=>({status:query.includes("slang")?"failed":"completed",results:[]})}).screen(scope,[name]);
+    assert.equal(partial.conflict,"unknown",name);
   }
   const leaked:string[]=[];
   await createResearch({search:async query=>{leaked.push(query);return {status:"completed",results:[]};}})
     .market({...scope,price:"N2020"});
   assert.ok(leaked.every(query=>!query.includes("N2020")));
+});
+
+test("A numeric brand can lead a title, while a list, social mention or marketplace listing stays inconclusive",async()=>{
+  const check=async(title:string,url="https://sample.example/shop")=>{
+    const [row]=await createResearch({search:async()=>({status:"completed",results:[{
+      title,url,description:"24 Seven is a Bakery in Port Harcourt offering quick breakfast",
+    }]})}).screen({...scope,market:"Port Harcourt",subcategory:"Bakery"},["24 Seven"]);
+    return row.conflict;
+  };
+  assert.equal(await check("24 Seven"),"same_category");
+  assert.equal(await check("24 Seven | Bakery"),"same_category");
+  assert.equal(await check("24 Seven Bakery"),"same_category");
+  assert.notEqual(await check("24 Seven good bakery brands"),"same_category");
+  assert.notEqual(await check("24. Seven bakeries"),"same_category");
+  assert.notEqual(await check("24 Seven","https://www.instagram.com/shop"),"same_category");
+  assert.notEqual(await check("24 Seven","https://www.etsy.com/shop"),"same_category");
+});
+
+test("Search status and metering agree on HTTP 200 errors without inventing a billed credit",async()=>{
+  await resetLocalDbForTests();
+  try{
+    for(const [i,reply] of [{success:false,error:"unavailable"},{success:true,data:{}},
+      {success:true,creditsUsed:3,data:{web:[{title:"bad link",url:"http://localhost"}]}},
+      {success:true,data:{web:[]}}].entries()){
+      const runId="search-envelope-"+i,ok=i===3;
+      const result=await withUsageContext({engine:"naming",runId},()=>
+        firecrawlSearch("fixture-only",async()=>Response.json(reply))("bakery",new AbortController().signal));
+      assert.equal(result.status,ok?"completed":"failed");
+      const events=(await listUsageEvents({})).filter(e=>e.runId===runId);
+      assert.equal(events.length,1);
+      assert.equal(summarizeUsage(events,[]).runs[0].status,ok?"succeeded":"failed");
+      assert.equal(events[0].units.searchCredits,i===2?3:ok?1:undefined);
+      assert.equal(events[0].usageKnown,i>=2);
+    }
+  }finally{await resetLocalDbForTests();}
 });
 
 const matrix:PriceRule[]=[

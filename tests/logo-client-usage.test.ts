@@ -16,7 +16,7 @@ import {createLink,createSession} from "../src/lib/sessions";
 import {fixture} from "./naming-fixtures";
 import {loginAdmin,signAdminSession} from "../src/lib/auth";
 import {GET} from "../app/api/admin/costs/route";
-import {listUsageEvents,recordUsageStep} from "../src/lib/ai-usage";
+import {listUsageEvents,usageFetch} from "../src/lib/ai-usage";
 
 test("Public client logo draw, develop and refine leave a successful admin cost session",async t=>{
   assert.equal(process.env.NODE_ENV,"production");
@@ -61,20 +61,26 @@ test("Public client logo draw, develop and refine leave a successful admin cost 
   const roughReceipt={rough:"fixture",chosen:"left" as const,observation:"The wider gap is visible on the left.",revision:"Widen the central opening a little more.",costUSD:0.04};
   const finalReceipt={image:"fixture",model:"fixture",costUSD:0.04,verdict:"ready" as const,fidelity:"pass" as const,creative:"pass" as const,critique:"The opening is clear.",feature:"A single open gap."};
   const strategy=(feature:string)=>({form:"pictorial" as const,technique:"direct" as const,presentation:"symbol" as const,insight:"Leave the seal open.",why:"A visible reference.",feature});
-  let failRefine=false;
+  let rejectNext=false;
+  async function receipt(step:string,image=true){
+    const model=image?"gpt-image-2.6-flare":"gpt-4.1";
+    const response=await usageFetch({step,provider:"openai",model},async()=>{
+      if(rejectNext){rejectNext=false;return new Response(null,{status:503});}
+      return Response.json({model,usage:image?{output_tokens:1000}:{prompt_tokens:1000,completion_tokens:100}});
+    })("https://example.invalid/provider");
+    if(!response.ok)throw Error("sketch_provider_503");
+    return image?0.03:0.0028;
+  }
   const api={
     ready:()=>true,imageCheck:async()=>"",meter:async()=>true,
-    research:async(brief:LogoBrief)=>recordUsageStep({step:"research-search",provider:"local",model:"logo-fixture"},async()=>{
+    research:async(brief:LogoBrief)=>{
       assert.equal(brief.name,project.brief.name);
-      return {references:[{source:1,digest:"a".repeat(64),observation:"Three dark arcs.",avoid:"Avoid repeated arcs."}],sources:[{title:"Coffee",url:"https://example.org"}],findings:["Roast"],explored:3,costUSD:0.09,
+      return {references:[{source:1,digest:"a".repeat(64),observation:"Three dark arcs.",avoid:"Avoid repeated arcs."}],sources:[{title:"Coffee",url:"https://example.org"}],findings:["Roast"],explored:3,costUSD:await receipt("research-search",false),
         directions:["Dawn","Steam","Shift"].map(title=>({title,source:1,strategy:strategy(title+" silhouette"),idea:"Start with "+title,construction:"Cut the edge for "+title,rationale:"Shows "+title}))};
-    }),
+    },
     draw:async()=>{throw new Error("one-shot path");},
-    rough:async()=>recordUsageStep({step:"logo_generation",provider:"local",model:"logo-fixture"},async()=>{
-      if(failRefine){failRefine=false;throw new Error("provider failed");}
-      return {...roughReceipt,sample};
-    }),
-    finish:async()=>recordUsageStep({step:"logo_generation",provider:"local",model:"logo-fixture"},async()=>finalReceipt),
+    rough:async()=>({...roughReceipt,sample,costUSD:await receipt("logo_generation")}),
+    finish:async()=>({...finalReceipt,costUSD:await receipt("logo_refinement")}),
   };
   const call=(body:unknown)=>handleClientLogo(request(body),env,api);
   const opened=await handleClientLogo(request(),env,api);
@@ -112,10 +118,12 @@ test("Public client logo draw, develop and refine leave a successful admin cost 
   const login=await loginAdmin(process.env.IMPRINT_ADMIN_KEY!);
   assert.ok(login.ok);if(!login.ok)return;
   const cookie="imprint_admin="+encodeURIComponent(signAdminSession(login.token));
-  const report=await (await GET(new Request("https://imprint.studio/api/admin/costs?session="+id,{headers:{cookie,"sec-fetch-site":"same-origin"}}))).json();
+  const costs=async()=> (await GET(new Request("https://imprint.studio/api/admin/costs?session="+id,{headers:{cookie,"sec-fetch-site":"same-origin"}}))).json();
+  const report=await costs();
   const events=await listUsageEvents({sessionId:id});
   assert.equal(events.filter(event=>event.errorCode==="logo_output_incomplete").length,0);
-  assert.ok(report.sessions[0].calls>0);
+  assert.equal(report.sessions[0].calls,9);
+  assert.equal(report.sessions[0].estimatedUsd,0.2428);
   assert.equal(report.sessions[0].failures,0);
   assert.equal(report.sessions[0].status,"succeeded");
   console.log(JSON.stringify({status:report.sessions[0].status,failures:report.sessions[0].failures,calls:report.sessions[0].calls,estimatedUsd:report.sessions[0].estimatedUsd}));
@@ -124,10 +132,40 @@ test("Public client logo draw, develop and refine leave a successful admin cost 
   assert.equal(neither.status,200);
   assert.equal((await neither.json()).chosen,"neither");
   assert.ok([403,409].includes((await call({action:"develop",ticket:studied.ticket,index:0,confirmed:true,requestId:randomUUID()})).status));
-  failRefine=true;
+  rejectNext=true;
   assert.equal((await call({action:"refine",ticket:studied.ticket,index:2,feedback:"Open the gap",confirmed:true,requestId:randomUUID()})).status,502);
   const retried=await call({action:"refine",ticket:studied.ticket,index:2,feedback:"Open the gap",confirmed:true,requestId:randomUUID()});
   assert.equal(retried.status,200,await retried.clone().text());
+  const recovered=await costs();
+  assert.equal(recovered.sessions[0].failures,1,"one rejected image request should be counted once");
+  assert.equal(recovered.sessions[0].status,"partial");
+  assert.ok(recovered.runs.every((r:{status:string})=>r.status==="succeeded"),"the same refinement recovered");
+
+  // A different drawing is independent even when both use the same provider step.
+  const again=await call({providerScope:view.providerScope,action:"research",visualConsent:true,confirmed:true,
+    requestId:randomUUID(),brief:project.brief,publicTopic:"coffee Ilorin",sourceRevision:project.sourceRevision,designEvidence:view.project.designEvidence});
+  const {ticket}=await again.json();
+  rejectNext=true;
+  const firstId=randomUUID();
+  for(const index of [0,1,2]){
+    const res=await call({action:"draw",ticket,index,confirmed:true,requestId:index===0?firstId:randomUUID()});
+    assert.equal(res.status,index===0?502:200,await res.clone().text());
+    if(index){
+      const {continuation}=await res.json();
+      assert.equal((await call({action:"develop",ticket:continuation,index,confirmed:true,requestId:randomUUID()})).status,200);
+    }
+  }
+  const missing=await costs();
+  const failedRuns=missing.runs.filter((r:{status:string})=>r.status==="failed");
+  assert.equal(failedRuns.length,1,"missing direction zero remains failed");
+  assert.equal(failedRuns[0].failures,1);
+  assert.equal(missing.sessions[0].failures,2);
+  const redraw=await call({action:"draw",ticket,index:0,confirmed:true,requestId:randomUUID(),retryOf:firstId});
+  assert.equal(redraw.status,200);
+  const complete=await costs();
+  assert.equal(complete.sessions[0].retries,1);
+  assert.equal(complete.sessions[0].failures,2);
+  assert.ok(complete.runs.every((r:{status:string})=>r.status==="succeeded"));
   const incomplete=await handleClientLogo(request({providerScope:view.providerScope,action:"research",visualConsent:true,confirmed:true,requestId:randomUUID(),brief:project.brief,publicTopic:"coffee Ilorin",sourceRevision:project.sourceRevision,designEvidence:view.project.designEvidence}),env,{...api,research:async()=>({message:"Need another source",costUSD:0.01,findings:[],sources:[],explored:0,directions:[]})});
   assert.ok(incomplete.status>=400||(await incomplete.clone().json()).message);
   const after=await listUsageEvents({sessionId:id});

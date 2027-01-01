@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { drawRough, validDevelopmentBrief, checkLogoImageRoute, LOGO_IMAGE_MODEL, LOGO_IMAGE_RESERVATION_USD, renderLogoSketch } from "../src/lib/identity-engine/logo-image";
 import type { LogoBrief } from "../src/lib/identity-engine/logo-contract";
-import {withUsageSink,savePriceRule,priceRules,estimateUsage,type UsageEvent} from "../src/lib/ai-usage";
+import {withUsageSink,withUsageContext,listUsageEvents,savePriceRule,priceRules,estimateUsage,type UsageEvent} from "../src/lib/ai-usage";
 import {sql} from "../src/lib/db";
 
 const key="sk-"+"synthetic-sketch-test-credential";
@@ -187,6 +187,24 @@ test("dated direct model with standard token counts stays under the allowance",a
   const sketch=await renderLogoSketch(brief,concept);
   assert.equal(sketch.costUSD,0.33036);
   assert.ok(sketch.costUSD<=LOGO_IMAGE_RESERVATION_USD);
+});
+
+test("Logo uses the returned image snapshot rate for the sketch and its spending limit",async t=>{
+  cleared(t);
+  const model=LOGO_IMAGE_MODEL+"-2026-11-04";
+  const rule={provider:"openai",model,unit:"outputImageTokens" as const,variant:"",per:1_000_000};
+  t.after(async()=>{await sql("delete from imprint_usage_prices where model=$1",[model]);});
+  await savePriceRule({...rule,usd:60},"admin-test");
+  t.mock.method(globalThis,"fetch",async()=>Response.json({...receipt,model}));
+  const rough=()=>drawRough(brief,{...concept,strategy:{form:"wordmark",technique:"direct",
+    basis:"Hand-bound volumes",feature:"An inked edge",why:"Echo the pressure of the press."}},"");
+  const drawing=await withUsageContext({engine:"logo",runId:"dated-image"},rough);
+  const [event]=(await listUsageEvents({engine:"logo"})).filter(e=>e.runId==="dated-image");
+  assert.equal(event.model,model);
+  assert.equal(estimateUsage(event,await priceRules()).usd,0.10936);
+  assert.equal(drawing.costUSD,0.10936);
+  await savePriceRule({...rule,usd:200},"admin-test");
+  await assert.rejects(rough(),/sketch_spend_limit/);
 });
 
 test("one page traces a visible feature without dictating captions or inventing a rejection",async t=>{

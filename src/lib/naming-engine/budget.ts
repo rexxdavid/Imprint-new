@@ -1,11 +1,12 @@
-import { estimateOpenAICost, namingModelAttempt, openaiEndpoint } from "./model";
-import { firecrawlAttempt, firecrawlEndpoint, readJson } from "./research";
+import { estimateOpenAIReceipt, namingModelAttempt, openaiEndpoint } from "./model";
+import { firecrawlCredits, reportedSearchCredits } from "../ai-usage";
+import { firecrawlAttempt, firecrawlEndpoint, firecrawlResults, readJson } from "./research";
 import { type RunContext } from "./run";
 import {namingPlan,namingEstimate} from "./plan";
 
 type Charge="model"|"search";
 export type BudgetUsage=Readonly<{
-  reservedCents:number;models:number;queries:number;modelUSD:number;searchUSD:number;unverified:number;
+  reservedCents:number;models:number;queries:number;searchCredits:number;modelUSD:number;searchUSD:number;unverified:number;
 }>;
 const endpoint="https://openrouter.ai/api/v1/chat/completions";
 const metadata="https://openrouter.ai/api/v1/generation?id=";
@@ -21,7 +22,7 @@ export function canFundUnpricedSearches() {
 }
 export function createBudget(send:typeof fetch=fetch,testing=false){
   const available={model:0,search:0};
-  const totals={models:0,queries:0,modelUSD:0,searchUSD:0,unverified:0};
+  const totals={models:0,queries:0,searchCredits:0,modelUSD:0,searchUSD:0,unverified:0};
   const metadataReads=new Set<string>();
   let pending=0,overrun=false,committed=0;
   function hold(cents:number) {
@@ -43,23 +44,38 @@ export function createBudget(send:typeof fetch=fetch,testing=false){
     return true;
   };
   async function receipt(kind:Charge,res:Response,url:string){
-    if(!res.ok||res.redirected||Number(res.headers.get("content-length"))>262144)return;
+    const firecrawl=kind==="search"&&url===firecrawlEndpoint;
+    if((!res.ok&&!firecrawl)||res.redirected||Number(res.headers.get("content-length"))>262144)return;
     // Bound the wait as well as bytes. Cancelling one branch of a cloned,
     // oversized stream may otherwise wait for its still-unread sibling.
     let timer:ReturnType<typeof setTimeout>|undefined;
     try {
       const payload=await Promise.race([readJson(res.clone()),
         new Promise<undefined>(resolve=>{timer=setTimeout(()=>resolve(undefined),3000)})]);
-      if(!payload||!record(payload.usage))return;
+      if(!payload)return;
+      if(firecrawl){
+        // One reservation per logical search. A failed attempt can still
+        // report credits, but never infer a charge for an unusable reply.
+        if(!res.ok||!Array.isArray(firecrawlResults(payload))){
+          totals.searchCredits+=reportedSearchCredits(payload)??0;
+          return;
+        }
+        const scope=firecrawlAttempt.getStore();
+        if(scope?.counted)return;
+        totals.searchCredits+=firecrawlCredits(payload);
+        totals.unverified--;
+        if(scope)scope.counted=true;
+        return;
+      }
+      if(!record(payload.usage))return;
       let amount=typeof payload.usage.cost==="number"?payload.usage.cost:NaN;
       const reported=Number.isFinite(amount)&&amount>=0;
       if(!reported){
         const prompt=payload.usage.prompt_tokens,completion=payload.usage.completion_tokens;
         if(kind!=="model"||url!==openaiEndpoint||typeof prompt!=="number"||typeof completion!=="number"||
           !Number.isSafeInteger(prompt)||!Number.isSafeInteger(completion)||prompt<=0||completion<=0)return;
-        const details=payload.usage.prompt_tokens_details;
-        const cached=details&&typeof details==="object"&&typeof (details as {cached_tokens?:unknown}).cached_tokens==="number"?(details as {cached_tokens:number}).cached_tokens:0;
-        const estimate=await estimateOpenAICost(prompt,completion,typeof payload.model==="string"?payload.model:"",cached);
+        const requested=namingModelAttempt.getStore()?.model??(typeof payload.model==="string"?payload.model:"");
+        const estimate=await estimateOpenAIReceipt({model:payload.model,usage:payload.usage},requested);
         if(estimate===null)return;
         amount=estimate;
       }
@@ -118,23 +134,14 @@ export function createBudget(send:typeof fetch=fetch,testing=false){
     let res:Response;
     try{res=await send(input,{...init,redirect:"error",cache:"no-store"})}
     catch{throw Error("naming_transport_failed")}
-    if(!free){
-      if(firecrawl){
-        // Firecrawl bills outside OpenRouter. A completed HTTP search is a
-        // counted query even when the body has no OpenRouter usage receipt.
-        if(res.ok&&!res.redirected){
-          if(totals.unverified>0)totals.unverified--;
-          const scope=firecrawlAttempt.getStore();
-          if(scope)scope.counted=true;
-        }
-      }else await receipt(kind,res,url);
-    }
+    if(!free)await receipt(kind,res,url);
     return res;
   };
   const usage:BudgetUsage=Object.freeze({
     get reservedCents(){return Math.ceil(committed/microsPerCent)},
     get models(){return totals.models},
     get queries(){return totals.queries},
+    get searchCredits(){return totals.searchCredits},
     get modelUSD(){return totals.modelUSD},
     get searchUSD(){return totals.searchUSD},
     get unverified(){return totals.unverified},

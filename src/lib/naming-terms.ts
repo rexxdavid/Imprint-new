@@ -51,46 +51,50 @@ export function publicTerm(key:string,raw:string) {
   return key==="price" ? publicPrice(raw) : cleanTerm(raw);
 }
 const priceCurrencies="NGN|USD|GBP|EUR|CAD|AUD|NZD|JPY|CNY|INR|GHS|KES|ZAR|XOF|XAF|AED|SAR|CHF|BRL|HKD|SGD|MXN|KRW|TRY|PHP|VND|THB|naira|dollars?|pounds?|euros?";
-// A k/m/b/bn suffix counts only when it is not the start of the next word.
-const priceAmount=String.raw`\d[\d,]*(?:\.\d+)?(?:\s*(?:bn|[kmb])(?![\p{L}\p{M}]))?`;
-const nairaMark=String.raw`(?:₦|\bN)`;
-// Pricing stays in the brief. Outbound Firecrawl queries keep product and
-// market terms only.
+// Match whole amounts before deciding whether a number is money. Consuming
+// just the "m" in "500 ml" or the "k" in "4 kids" corrupts useful search terms.
+const amount=String.raw`\p{Nd}+(?:[.,٫٬]\p{Nd}+|\s\p{Nd}{3})*(?:\s*(?:bn|[kmb]|thousand|million|billion)(?![\p{L}\p{M}]))?`;
+const currency=String.raw`(?:[A-Z]{1,2}\$|\p{Sc}|${priceCurrencies})`;
+const priceToken=new RegExp([
+  String.raw`(?<![\p{L}\p{M}\p{N}])`,
+  String.raw`(?:(?<cue>prices?|priced|costs?|costing|pays?|paid|charges?|charging|under|from|for|at|between)(?:\s+(?:is|of|at|about|around|just|only))?\s+)?`,
+  String.raw`(?:(?<prefix>${currency}|N)\s*)?(?<first>${amount})`,
+  String.raw`(?:\s*(?:to|[-–—]|and)\s*(?:(?<secondPrefix>${currency}|N)\s*)?(?<second>${amount}))?`,
+  String.raw`(?:\s*(?<suffix>${currency}))?(?:\s*(?<rate>per\s+\p{L}+|each))?`,
+  String.raw`(?![\p{L}\p{M}\p{N}])`,
+].join(""),"giu");
+const quantity=/^[\s-]*(?:ml|cl|dl|l|litres?|liters?|mg|kg|g|grams?|oz|lb|cm|mm|km|pcs|pieces?|units?|packs?|bottles?|servings?|people|kids|children|adults|minutes?|hours?|days?|weeks?|months?|years?)\b/iu;
+
+type PriceToken={cue?:string;prefix?:string;first:string;secondPrefix?:string;second?:string;suffix?:string;rate?:string};
+function isPrice({cue,prefix,first,secondPrefix,second,suffix,rate}:PriceToken,next:string){
+  if(suffix||rate||cue&&/^(?:pric|cost|pay|paid|charg)/i.test(cue))return true;
+  // The N in N1 highway, N7 Bikes or N26 isn't an unambiguous currency sign.
+  const money=(mark:string|undefined,value:string)=>mark&&(!/^n$/i.test(mark)||!/^\p{Nd}{1,2}$/u.test(value));
+  if(money(prefix,first)||second&&money(secondPrefix,second))return true;
+  if(quantity.test(next))return false;
+  if(cue&&/^(?:under|between)/i.test(cue))return true;
+  // Don't strip product marks, race distances or short unmarked numbers.
+  // Exact candidate names are separately quoted by publicSearchQuery.
+  const keep=(value:string,mark?:string)=>/^[1-9]M$/.test(value)||
+    /^\d+k$/i.test(value)&&/^\s+run\b/i.test(next)||
+    /^\p{Nd}{1,2}$/u.test(value)&&(!!mark||!cue&&!second||/^[-–]\p{L}/u.test(next));
+  return !(keep(first,prefix)&&(!second||keep(second,secondPrefix)));
+}
 export function withoutPublicPrices(query:string){
-  const amount=String.raw`\d[\d,]*(?:\.\d+)?`;
-  const separated=String.raw`\d{1,3}(?:,\d{3})+(?:\.\d+)?`;
-  const magnitude=String.raw`\d+(?:\.\d+)?\s*(?:bn|[km])(?![\p{L}\p{M}])`;
-  const unit=String.raw`per\s+\p{L}+`;
-  const rangeJoin=String.raw`\s*(?:to|-|–)\s*`;
   return query.normalize("NFKC")
-    // k/m amounts with a currency mark first, so "NGN 2m" does not leave a stray suffix.
-    .replace(new RegExp(String.raw`(?:₦|\bNGN|\bN|\b(?:${priceCurrencies}))\s*${magnitude}(?:${rangeJoin}(?:₦|\bNGN|\bN|\b(?:${priceCurrencies}))?\s*${magnitude})?(?:\s*${unit})?`,"giu")," ")
-    .replace(new RegExp(String.raw`${magnitude}(?:${rangeJoin}${magnitude})?\s*(?:${priceCurrencies}|naira)\b(?:\s*${unit})?`,"giu")," ")
-    .replace(new RegExp(String.raw`${magnitude}${rangeJoin}${magnitude}\s*(?:${unit}|each)`,"giu")," ")
-    .replace(new RegExp(String.raw`${magnitude}\s*(?:${unit}|each)`,"giu")," ")
-    // N, NGN or ₦ amounts with separators are money, including a following range.
-    .replace(new RegExp(String.raw`(?:₦|\bN)\s*${separated}(?:${rangeJoin}(?:(?:₦|\bN|NGN)\s*)?(?:${separated}|${amount}))?(?:\s*${unit})?`,"giu")," ")
-    // Plain N plus four or more digits is a price. N7 and N26 stay names.
-    .replace(new RegExp(String.raw`(?:₦|\bN)\s*\d{4,}(?:\.\d+)?(?:${rangeJoin}(?:(?:₦|\bN)\s*)?\d{4,}(?:\.\d+)?)?(?:\s*${unit})?`,"giu")," ")
-    .replace(new RegExp(String.raw`(?:₦|\bNGN|\bN)\s*${amount}(?:${rangeJoin}(?:(?:₦|\bNGN|\bN)\s*)?${amount})?\s*(?:${unit}|each|naira)\b`,"giu")," ")
-    .replace(new RegExp(String.raw`\b(?:${priceCurrencies})\s*${amount}(?:${rangeJoin}(?:(?:${priceCurrencies})\s*)?${amount})?(?:\s*(?:${unit}|each))?`,"giu")," ")
-    .replace(new RegExp(String.raw`\b${amount}${rangeJoin}${amount}\s*(?:${priceCurrencies}|naira)\b`,"giu")," ")
-    .replace(new RegExp(String.raw`${amount}(?:${rangeJoin}${amount})?\s*(?:${priceCurrencies}|naira)\b(?:\s*(?:${unit}|each))?`,"giu")," ")
-    .replace(new RegExp(String.raw`\b(?:under|from|for|at)\s+(?:₦|\$|£|€|\bN|NGN|USD|GBP|EUR)?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:bn|[km]))?(?:${rangeJoin}(?:₦|\$|£|€|\bN|NGN|USD|GBP|EUR)?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:bn|[km]))?)?(?:\s*${unit})?`,"giu")," ")
-    .replace(new RegExp(String.raw`(?:₦|\bN)\s*\d{3,}(?:\.\d+)?(?:${rangeJoin}(?:(?:₦|\bN)\s*)?\d{3,}(?:\.\d+)?)?`,"giu")," ")
-    .replace(new RegExp(String.raw`\b\d{4,}(?:\.\d+)?${rangeJoin}\d{4,}(?:\.\d+)?\s*(?:${unit}|each|naira)\b`,"giu")," ")
-    .replace(new RegExp(String.raw`\b\d[\d,]*(?:\.\d+)?\s*(?:${unit}|each)\b`,"giu")," ")
-    .replace(new RegExp(String.raw`\b${magnitude}${rangeJoin}${magnitude}\b`,"giu")," ")
-    .replace(new RegExp(String.raw`\b\d{2,}(?:\.\d+)?\s*(?:bn|[km])(?![\p{L}\p{M}])`,"giu")," ")
-    .replace(new RegExp(String.raw`\b\d{4,}(?:\.\d+)?${rangeJoin}\d{4,}(?:\.\d+)?\s*(?:${unit}|each|naira)\b`,"giu")," ")
-    .replace(/\b\d{5,}(?:\.\d+)?\s*(?:to|-|–)\s*\d{5,}(?:\.\d+)?\b/gu," ")
-    .replace(/\b(?:USD|GBP|EUR|BRL|GHS|KES|NGN)\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:to|-|–)\s*\d[\d,]*(?:\.\d+)?)?/giu," ")
-    .replace(/[₦$€£]\s*\d[\d,.]*/gu," ")
-    .replace(/\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b/gu," ")
-    .replace(/[₦$€£]/gu," ")
-    .replace(/\b(?:under|from|for|to)\b(?=\s*$)/giu," ")
-    .replace(/\bper\s+\p{L}+\b/giu," ")
+    .replace(priceToken,(token,...args)=>{
+      const fields=args.at(-1) as PriceToken;
+      const source=args.at(-2) as string,offset=args.at(-3) as number;
+      return isPrice(fields,source.slice(offset+token.length))?" ":token;
+    })
+    .replace(/\p{Sc}/gu," ")
     .replace(/\s+/gu," ").trim();
+}
+// A job is optional. If it describes a price, omit the whole phrase so
+// searches don't inherit a fragment like "Order a cake for" or "Meals under".
+export function publicResearchJob(job:string){
+  const text=job.normalize("NFKC").replace(/\s+/gu," ").trim();
+  return withoutPublicPrices(text)===text?text:"";
 }
 export function validPublicTerm(key:string,raw:string) {
   const s=publicTerm(key,raw);
@@ -125,28 +129,40 @@ export function matchesLaunchMarket(market:string,suggested:string,notes?:readon
 }
 const marketAlias:Record<string,string>={uk:"united kingdom","u k":"united kingdom",usa:"united states",us:"united states","u s":"united states","u s a":"united states",uae:"united arab emirates"};
 function marketText(value:string){
-  return value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").replace(/\s+/gu," ").trim();
+  return value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu," ").replace(/\s+/gu," ").trim();
 }
 function marketPart(value:string){
   const text=marketText(value);
-  return marketAlias[text]??text;
+  return Object.hasOwn(marketAlias,text)?marketAlias[text]:text;
 }
-function marketParts(value:string){
-  return value.split(",").map(marketPart).filter(Boolean);
+// A comma can introduce a country qualifier or a second (possibly future)
+// market. Only accept the former. Use ICU's region names, not the much
+// smaller set of markets for which we support a local domain registry.
+let countries:Set<string>|undefined;
+function isCountry(value:string){
+  if(!countries){
+    countries=new Set();
+    const labels=new Intl.DisplayNames(["en"],{type:"region",fallback:"none"});
+    const letters="ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    for(const a of letters)for(const b of letters){
+      const region=labels.of(a+b);
+      if(region) countries.add(marketText(region));
+    }
+  }
+  return countries.has(value);
 }
 export function sameLaunchMarket(market:string,expected:string){
-  const left=marketPart(market),right=marketPart(expected);
-  if(left&&left===right)return true;
-  const a=marketParts(market),b=marketParts(expected);
-  if(!a.length||!b.length)return false;
-  if(a.length>1&&b.length>1)return a[0]===b[0]&&a[a.length-1]===b[b.length-1];
-  if(a.length===1&&b.length>1)return a[0]===b[0]||a[0]===b[b.length-1];
-  if(b.length===1&&a.length>1)return b[0]===a[0]||b[0]===a[a.length-1];
-  return false;
+  const a=market.split(",").map(marketPart),b=expected.split(",").map(marketPart);
+  if(a.includes("")||b.includes(""))return false;
+  const [shorter,longer]=a.length<=b.length?[a,b]:[b,a];
+  if(!shorter.every((place,index)=>place===longer[index]))return false;
+  if(shorter.length===longer.length)return true;
+  // Don't accept a second country, a second city or a swapped state.
+  return longer.length===shorter.length+1 && !isCountry(shorter.at(-1)!) && isCountry(longer.at(-1)!);
 }
 export function publicResearchPrice(price:string){
   const text=price.trim();
-  if(!text||/\d/.test(text)||withoutPublicPrices(text)!==text)return "";
+  if(!text||/\p{N}/u.test(text)||withoutPublicPrices(text)!==text)return "";
   return text;
 }
 export function publicSearchQuery(query:string){

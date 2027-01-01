@@ -6,7 +6,7 @@ import {namingPlan} from "./plan";
 import type { Model } from "./editor";
 import { MAX_AVA_COST_USD } from "../ava-supervisor";
 import {AIProviderError,resolveAIProvider,providerChatBody,type AIRole,type AISelection} from "../ai-provider";
-import {estimateUsageCost,providerUsage,usageFetch} from "../ai-usage";
+import {estimateUsageCost,pricedModelId,providerUsage,usageFetch} from "../ai-usage";
 import { openRouterProviderPolicy } from "../llm";
 
 export const openaiEndpoint="https://api.openai.com/v1/chat/completions";
@@ -28,7 +28,7 @@ type Completion = {
   usage?:{prompt_tokens?:unknown;completion_tokens?:unknown;cost?:unknown};
   choices?:{finish_reason?:unknown;message?:{content?:unknown;refusal?:unknown}}[];
 };
-export type NamingModelAttempt={started:boolean};
+export type NamingModelAttempt={started:boolean;model?:string};
 export const namingModelAttempt=new AsyncLocalStorage<NamingModelAttempt>();
 function check(ok:unknown,code:string):asserts ok {
   if(!ok)throw new NamingModelError(code);
@@ -40,8 +40,12 @@ function statusCode(status:number){
   return Number.isInteger(status)&&status>=100&&status<=599?String(status):"error";
 }
 export function openaiNamingModel(){ return "gpt-4.1"; }
-export async function estimateOpenAICost(promptTokens:number,completionTokens:number,model="gpt-4.1",cachedInputTokens=0){
-  return estimateUsageCost({provider:"openai",model,units:{inputTokens:promptTokens,outputTokens:completionTokens,...(cachedInputTokens?{cachedInputTokens}:{})}});
+// Price the same measured units and snapshot as the admin ledger. The budget
+// also reads this receipt, even when the generated content cannot be used.
+export async function estimateOpenAIReceipt(reply:{model?:unknown;usage?:unknown},requested:string){
+  const measured=providerUsage(reply,requested);
+  return estimateUsageCost({provider:"openai",model:pricedModelId(requested,reply.model),
+    units:measured.units,usageKnown:measured.known});
 }
 export async function namingModelPrices(selected:AISelection){
   const [prompt,completion]=await Promise.all([
@@ -75,20 +79,22 @@ async function completion(res:Response,prefix:"naming_provider_error"|"naming_op
   catch{throw new NamingModelError("invalid_naming_result");}
 }
 
-function readResult(reply:Completion,opts:{
-  testing:boolean;key:string;started:number;signal:AbortSignal;timeout:AbortSignal;expectModel:string;openai:boolean;prices:{prompt:number;completion:number};outputLimit:number;
-}):{value:unknown;costUSD:number;usage:Receipt}{
+async function readResult(reply:Completion,opts:{
+  testing:boolean;key:string;started:number;signal:AbortSignal;timeout:AbortSignal;expectModel:string;openai:boolean;prices?:{prompt:number;completion:number};outputLimit:number;
+}){
   const inputTokens=reply?.usage?.prompt_tokens,outputTokens=reply?.usage?.completion_tokens;
-  const reported=reply?.usage?.cost;
-  const costUSD=opts.openai
-    ?(typeof reported==="number"&&Number.isFinite(reported)&&reported>=0?reported:
-      count(inputTokens)&&count(outputTokens)?(opts.prices.prompt*inputTokens+opts.prices.completion*outputTokens)/1_000_000:NaN)
-    :reported;
   const modelOk=opts.openai
     ?typeof reply?.model==="string"&&(reply.model===opts.expectModel||reply.model.startsWith(opts.expectModel+"-"))
     :reply?.model===opts.expectModel&&(reply.provider===undefined||!opts.expectModel.startsWith("openai/")||reply.provider==="OpenAI");
   check(modelOk,"provider_mismatch");
-  check(count(inputTokens)&&count(outputTokens)&&typeof costUSD==="number"&&Number.isFinite(costUSD)&&costUSD>=0,"unverified_usage");
+  check(count(inputTokens)&&count(outputTokens),"unverified_usage");
+  let costUSD=reply.usage?.cost;
+  if(opts.openai&&!(typeof costUSD==="number"&&Number.isFinite(costUSD)&&costUSD>=0)){
+    costUSD=await estimateOpenAIReceipt(reply,opts.expectModel);
+    // Custom pricing adapters may supply rates for models outside the table.
+    if(costUSD===null&&opts.prices)costUSD=(opts.prices.prompt*inputTokens+opts.prices.completion*outputTokens)/1_000_000;
+  }
+  check(typeof costUSD==="number"&&Number.isFinite(costUSD)&&costUSD>=0,"unverified_usage");
   const usage={inputTokens,outputTokens,costUSD,latencyMs:Math.max(0,Date.now()-opts.started)};
   const reject=(code:string):never=>{throw new NamingModelError(code,usage);};
   if(!(inputTokens<=maxBytes&&outputTokens<=opts.outputLimit&&(opts.testing||costUSD<=maxCost)))reject("spend_limit");
@@ -139,6 +145,7 @@ export function namingModel({send=fetch,resolve=resolveAIProvider,prices=namingM
         process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED==="1","provider_disabled");
       check(job&&Object.hasOwn(roleMap,job.role)&&typeof job.system==="string"&&job.system.trim(),"invalid_naming_job");
       const selected=await resolve(roleMap[job.role]);
+      attempt.model=selected.model;
       check(selected.key.length>0&&!/[^\x21-\x7e]/.test(selected.key),"ai_provider_key_missing");
       if(selected.provider==="openrouter")check(process.env.IMPRINT_OPENROUTER_RETENTION==="approved_safety_retention","provider_disabled");
       let data:string;
@@ -163,14 +170,8 @@ export function namingModel({send=fetch,resolve=resolveAIProvider,prices=namingM
       const measuredSend=usageFetch({step:steps[job.role],provider:selected.provider,model:selected.model},send);
       const reply=await dispatch({url:selected.baseUrl+"/chat/completions",key:selected.key,body,send:measuredSend,signal,timeout,
         prefix:selected.provider==="openai"?"naming_openai_error":"naming_provider_error"});
-      const result=readResult(reply,{testing,key:selected.key,started,signal,timeout,expectModel:selected.model,openai:selected.provider==="openai",prices:rates,outputLimit});
-      const reported=reply?.usage?.cost;
-      if(selected.provider==="openai"&&!(typeof reported==="number"&&Number.isFinite(reported)&&reported>=0)){
-        const model=typeof reply.model==="string"?reply.model:selected.model;
-        const measured=providerUsage(reply,model);
-        const shared=await estimateUsageCost({provider:"openai",model,units:measured.units,usageKnown:measured.known});
-        if(shared!==null){result.costUSD=shared;result.usage.costUSD=shared;}
-      }
+      const result=await readResult(reply,{testing,key:selected.key,started,signal,timeout,expectModel:selected.model,
+        openai:selected.provider==="openai",prices:prices===namingModelPrices?undefined:rates,outputLimit});
       usage=result.usage;
       return {value:result.value,costUSD:result.costUSD};
     };
