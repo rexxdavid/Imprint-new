@@ -113,6 +113,22 @@ fragments, explicit copy-writing requests and technical photo-direction
 clusters. Classification handles ordinary punctuation, line breaks and obvious
 quote/bold wrappers without changing the displayed text.
 
+Production labels are recognized at the start of a line, followed by a colon;
+the wording after Caption, Headline, Copy, Body, CTA, Note, Prompt, Voice or a
+numbered Option/Version/Variant does not need to match a canned example. Whole
+unfinished markers, generic template wrappers and noun-here slots are checked
+separately. Numbered editorial references, dated stamps and the approved brand
+name remain usable. Paired comparisons such as “A < B & B > C.” use operators,
+not template slots; a genuine slot elsewhere in the same line still rejects.
+TODO/TBD checks recognize unfinished tasks/fields while
+allowing wordplay such as “TODO: nothing.” and “Less TODO. More done.”.
+
+Assistant framing uses punctuation and grammatical patterns: acknowledgements,
+“As an AI” preambles, offered versions/drafts/copy with arbitrary descriptors,
+and assistant-style closings. “Certainly!” can be the approved brand name;
+“Certainly! Here's a revised draft:” still contains a production introduction.
+“Insert yourself here.” and “Here's to a better version of you.” remain copy.
+
 There are no bare bans on brief, prompt, placeholder, layers, camera, lens,
 write or create. “Write your own story.”, “Create a ritual.”, “Prompt delivery”
 and “Use your voice.” pass. Editorial brackets such as “THE EDIT [01]” are
@@ -123,6 +139,8 @@ Runtime context comes from the approved name/category/public story, never
 generated essays or page text. Camera and lighting businesses can describe
 their own products and benefits. Context cannot waive an explicit setup or
 injection instruction. It is not serialized into the publication document.
+An imported document title cannot establish this approval for itself: absent
+caller-supplied context, validation uses no approved-name exception.
 Repeated planning, export, archive, review and correction checks use the same
 public-copy decision, rather than falling through to older broad filters.
 Private shot/revision instructions retain their own privacy/evidence checks.
@@ -170,6 +188,7 @@ node --import tsx scripts/studio-publication/replay-reference.ts \
 
 node --import tsx --test \
   tests/studio-publication-copy-gate.test.ts \
+  tests/studio-publication-copy-patterns.test.ts \
   tests/studio-publication-copy-context.test.ts \
   tests/studio-planner-repair.test.ts \
   tests/studio-publication-native-render.test.ts \

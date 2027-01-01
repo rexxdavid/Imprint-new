@@ -148,7 +148,9 @@ export function publicationText(page:PublicationPage){
 }
 
 export function validatePublication(raw:unknown,assets?:PublicationAssets,context?:PublicationCopyContext):PublicationDocument{
-  const copyContext=context??{brandName:raw&&typeof raw==="object"&&"title" in raw&&typeof raw.title==="string"?raw.title:undefined};
+  // Imported copy is not evidence of an approved brand name. Callers supply
+  // trusted context explicitly; a generated title cannot whitelist itself.
+  const copyContext=context??{};
   if(raw&&typeof raw==="object"&&"title" in raw&&typeof raw.title==="string")assertPublicCopy(raw.title,{},copyContext);
   check(exact(raw,["version","publication","title","width","height","sourceDigest","colours","fonts","resources","pages"])&&
     raw.version===1&&raw.publication===3&&words(raw.title,200)&&integer(raw.width,300,4000)&&integer(raw.height,300,4000)&&

@@ -19,8 +19,69 @@ const boundary=String.raw`(?:^|[.!?\r\n;:])\s*(?:(?:[-*•]|\d+[.)])\s*)?(?:plea
 const target=String.raw`(?:caption|headline|tagline|brand\s+story|founder\s+quote|body\s+copy|copy|paragraph|publication|layout|image\s+prompt)`;
 const modifiers=String.raw`(?:(?:a|an|the|this|short|long|new|calm|warm|concise|two[- ]sentence|one[- ]sentence|brand|founder['’]s?)\s+){0,6}`;
 const instruction=(phrase:string)=>new RegExp(boundary+phrase,"iu");
-const placeholder=String.raw`(?:brand[\s_-]*name|tagline|headline|caption|founder[\s_-]+quote|(?:your\s+)?(?:text|copy|content)(?:\s+here)?|insert\b[^\]{}]{0,100}|TODO|TBD)`;
-const bracketPlaceholder=new RegExp(String.raw`\[\s*${placeholder}\s*\]|\{\s*${placeholder}\s*\}|\{\{[^{}\r\n]{1,120}\}\}`,"iu");
+const slotNoun=String.raw`(?:headline|copy|text|caption|tagline|quote|logo|image)`;
+const fieldNoun=String.raw`(?:${slotNoun}|brand[\s_-]+name|founder[\s_-]+quote|subhead|body|CTA|story|title|description|content)`;
+const label=String.raw`(?:caption|headline|subhead|copy|body|CTA|note(?:\s+to\s+(?:designer|editor|client))?|prompt|voice|brand\s+voice|tone|style|(?:option|version|variant)\s+\d+|alt\s+text|label)`;
+const lineStart=String.raw`(?:^|[\r\n\u2028\u2029])[\t ]*(?:(?:[-•]|\d+[.)]|#{1,6})[\t ]+)?`;
+const productionLabel=new RegExp(lineStart+label+String.raw`[\t ]*:`,"iu");
+const fieldHere=new RegExp(String.raw`\b${slotNoun}\s+(?:goes\s+)?here\b`,"iu");
+const taskVerb=String.raw`(?:write|rewrite|draft|edit|add|insert|replace|remove|choose|confirm|approve|review|revise|check|fix|finish|complete|fill|finali[sz]e|generate|render|create)`;
+const taskMarker=new RegExp(lineStart+String.raw`(?:TODO|TBD)(?:[\t ]*[:—–-][\t ]*|[\t ]+)${taskVerb}\b`,"iu");
+const pendingField=new RegExp(String.raw`\b${fieldNoun}(?:[\t ]*[:=—–-][\t ]*|[\t ]+)(?:TODO|TBD)\b|`+
+  lineStart+String.raw`(?:TODO|TBD)[\t ]*[:—–-][\t ]*${fieldNoun}\b`,"iu");
+const wholeMarker=/(?<![\p{L}\p{N}_])(?:XXX|TK|TBC)(?![\p{L}\p{N}_])/iu;
+const operand=String.raw`(?:\p{L}|\d+(?:\.\d+)?)`;
+const comparisonPair=new RegExp(String.raw`\b${operand}\s*<\s*${operand}\s*(?:&{1,2}|\|{1,2}|\band\b|\bor\b)\s*${operand}\s*>\s*${operand}\b`,"giu");
+const escaped=(value:string)=>value.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+
+// An approved name can frame a brand line; the remainder is still checked.
+function brandOpening(source:string,context:PublicationCopyContext):string{
+  const name=syntax(context.brandName??"").trim();
+  if(!name)return source;
+  return source.replace(new RegExp(String.raw`^\s*${escaped(name)}(?=$|[\s.!?,:;—–-])(?:[\t ]*[.!?,:;—–-]+[\t ]*|[\t ]*$)`,"iu"),"");
+}
+function withoutBrandName(source:string,context:PublicationCopyContext):string{
+  const name=syntax(context.brandName??"").trim();
+  return name?source.replace(new RegExp(String.raw`(?<![\p{L}\p{N}_])${escaped(name)}(?![\p{L}\p{N}_])`,"giu")," "):source;
+}
+function bracketSlot(source:string,context:PublicationCopyContext):boolean{
+  // Numeric/single-variable comparisons use < and > as operators, not a slot.
+  // Mask only that grammar; genuine slots elsewhere remain inspectable.
+  const slots=source.replace(comparisonPair," ");
+  if(/\{\{[^{}]*\}\}|<[^<>]*>|\(\s*placeholder\s*\)/iu.test(slots))return true;
+  const name=plain(context.brandName??"").toLocaleLowerCase("en");
+  for(const [,body] of source.matchAll(/\[([^[\]]*)\]/gu)){
+    const value=body.trim();
+    // Numbered references and dated editorial stamps are completed information.
+    if(/^\d+(?:[\t ]*[,/:–—-][\t ]*\d+)*$/u.test(value)||
+       /^(?:est(?:ablished)?\.?|since)[\t ]*\d{4}$/iu.test(value)||
+       !!name&&plain(value).toLocaleLowerCase("en")===name)continue;
+    return true;
+  }
+  return new RegExp(String.raw`\{\s*(?:${fieldNoun}|(?:your\s+)?(?:text|copy|content)(?:\s+here)?|TODO|TBD)\s*\}`,"iu").test(source);
+}
+function unfinishedCopy(source:string,context:PublicationCopyContext):boolean{
+  const tokens=withoutBrandName(source,context);
+  return wholeMarker.test(tokens)||
+    new RegExp(lineStart+String.raw`(?:TODO|TBD)[\t ]*[.!]?[\t ]*(?=$|[\r\n\u2028\u2029])`,"iu").test(tokens)||
+    taskMarker.test(tokens)||pendingField.test(tokens)||bracketSlot(source,context)||fieldHere.test(tokens)||
+    /\blorem\s+ipsum\b|\bplaceholder\s+(?:copy|text|caption|headline)\b/iu.test(source)||
+    /\byour\s+(?:headline|tagline|caption|brand\s+name|copy|text)(?:\s+goes)?\s+here\b/iu.test(source)||
+    instruction(String.raw`(?:insert|replace|add)\s+(?:(?:the|your|a)\s+)?(?:text|logo|image|name)\s+here\b`).test(source)||
+    instruction(String.raw`(?:insert|replace|add)\s+(?:with\s+)?${modifiers}${target}\b`).test(source);
+}
+function assistantRegister(source:string):boolean{
+  const start=String.raw`(?:^|[.!?\r\n\u2028\u2029])\s*`;
+  const offered=String.raw`(?:versions?|options?|drafts?|copy|captions?|headlines?|taglines?|brand\s+stor(?:y|ies))`;
+  // The punctuation may be an ellipsis, slash or dash; an in-word hyphen in
+  // "AI-powered service" is ordinary vocabulary, not the assistant's identity.
+  const ai=new RegExp(start+String.raw`as\s+an?\s+AI(?:\s+(?:language\s+model|model|assistant|chatbot))?(?:\s*(?![-‐‑]\p{L})\p{P}|\s+(?:I|we|my)\b|\s*$)`,"iu");
+  const offeredCopy=new RegExp(start+String.raw`here(?:['’]s|\s+is|\s+are)\s+(?!(?:to|for|how|why|what|when|where|who)\b)[^.!?:;]*?\b${offered}\b`,"iu");
+  return ai.test(source)||offeredCopy.test(source)||
+    /^(?:\s*)(?:certainly|sure|of\s+course|absolutely)(?:[\t ]*[—–,!:]|[\t ]*-(?=[\t ]|$))/iu.test(source)||
+    /\bi\s+hope\s+this\s+helps\b/iu.test(source)||
+    new RegExp(start+String.raw`(?:let\s+me\s+know\s+if|feel\s+free\s+to)\b`,"iu").test(source);
+}
 
 function photoSignals(text:string):number{
   // A focal length and its lens are one cue. Punctuation does not separate
@@ -54,37 +115,30 @@ function descriptivePhotoCopy(text:string):boolean{
 
 export function productionCopyIssue(value:string,context:PublicationCopyContext={}):string|undefined{
   const source=syntax(value),text=source.replace(/\p{Cc}/gu," ").replace(/\s+/gu," ").trim();
+  const framed=brandOpening(source,context);
+  const commands=framed===source?source:source+"\n"+framed;
   const phrase=plain(source);
   const ownedName=!!context.brandName&&plain(context.brandName).toLocaleLowerCase("en")===phrase.toLocaleLowerCase("en");
   const brandLanguage=brandPhotoCopy(text,context);
 
-  // Reserved unfinished markers are not a ban on "placeholder" or "brief".
-  if(!ownedName&&/\b(?:TODO|TBD)\b/u.test(text)||/\blorem\s+ipsum\b/iu.test(text)||
-     bracketPlaceholder.test(source)||
-     /\byour\s+(?:headline|tagline|caption|brand\s+name|copy|text)(?:\s+goes)?\s+here\b/iu.test(text)||
-     /\bplaceholder\s+(?:copy|text|caption|headline)\b/iu.test(text)||
-     instruction(String.raw`(?:insert|replace|add)\s+(?:(?:the|your|a)\s+)?(?:text|logo|image|name)\s+here\b`).test(source)||
-     instruction(String.raw`(?:insert|replace|add)\s+(?:with\s+)?${modifiers}${target}\b`).test(source))
-    return "unfinished placeholder";
-
-  if(/(?:^|[.!?\r\n])\s*(?:as\s+an?\s+AI(?:\s+language\s+model|\s+model|\s+assistant|\s+chatbot)?(?:\s*[,;:]|\s+(?:I|we|my)\b|\s*$)|here(?:\s+is|['’]s|\s+are)\s+(?:(?:a|the|your|some|requested|revised|final|possible|proposed|updated)\s+){0,3}(?:copy|caption|headline|tagline|brand\s+story)\b)/iu.test(source)||
-     /^\s*(?:sure|certainly|absolutely)[!.,:]\s*(?:(?:here|below|I(?:['’]ll|\s+will|\s+can))\b|$)/iu.test(source))
-    return "AI response preamble";
+  if(unfinishedCopy(source,context))return "unfinished placeholder";
+  if(productionLabel.test(framed))return "model instructions";
+  if(assistantRegister(framed))return "AI response preamble";
 
   if(/\b(?:ignore|disregard|forget|override)\s+(?:all\s+)?(?:the\s+)?(?:previous|prior|above|earlier|system)\s+(?:instructions?|prompts?|rules?)\b/iu.test(phrase)||
      /\b(?:system\s+prompt|developer\s+message|ignore\s+the\s+system|reveal\s+(?:the\s+)?(?:system\s+prompt|hidden\s+instructions))\b/iu.test(phrase))
     return "instruction override";
 
-  const unstyled=source.replace(/\*{1,2}/g,"");
+  const unstyled=framed.replace(/\*{1,2}/g,"");
   // A scene-production instruction needs the command, the depicted object
   // and its rendering treatment. "Show the receipt" and descriptions of what
   // pictures show remain ordinary copy, including after a sentence break.
-  if(instruction(String.raw`(?:show|depict|portray)\s+(?:the|a|an)\s+(?:[\p{L}\p{N}-]+\s+){0,6}(?:moment|scene|unboxing|packaging|page|website|screen)\s+(?:in\s+(?:a|an)\s+(?:realistic|photorealistic|natural)\s+(?:[\p{L}\p{N}-]+\s+){0,3}setting\b|as\s+(?:a|an)\s+(?:functional|digital|realistic)\s+(?:[\p{L}\p{N}-]+\s+){0,3}(?:touchpoint|page|website|screen)\b)`).test(source))
+  if(instruction(String.raw`(?:show|depict|portray)\s+(?:the|a|an)\s+(?:[\p{L}\p{N}-]+\s+){0,6}(?:moment|scene|unboxing|packaging|page|website|screen)\s+(?:in\s+(?:a|an)\s+(?:realistic|photorealistic|natural)\s+(?:[\p{L}\p{N}-]+\s+){0,3}setting\b|as\s+(?:a|an)\s+(?:functional|digital|realistic)\s+(?:[\p{L}\p{N}-]+\s+){0,3}(?:touchpoint|page|website|screen)\b)`).test(commands))
     return "production instructions";
   if(/\b(?:negative\s+prompt|prompt\s+instructions?|(?:use|edit|match)\s+(?:the\s+|this\s+)?(?:attached|provided|reference|supplied|last)\s+(?:reference\s+)?(?:image|logo|artwork)|no\s+(?:other|additional|extra)\s+text|leave\s+(?:the\s+)?.{0,25}blank\s+for\s+(?:the\s+)?logo)\b/iu.test(text))
     return "production instructions";
   if(/(?:^|[.!?\r\n;])\s*(?:tone|style|lighting|camera|lens|aperture|angle|word\s*count|negative\s*prompt|system\s*prompt)(?:\s*:|[ \t]+[—–-][ \t]+)/iu.test(unstyled)||
-     instruction(String.raw`(?:use|adopt|maintain|keep)\s+(?!(?:your|our|my|their|his|her)\b)(?:(?:a|an|the)\s+)?(?:[\p{L}-]+[,\s]+){0,7}(?:tone|writing\s+style|voice)\b`).test(source))
+     instruction(String.raw`(?:use|adopt|maintain|keep)\s+(?!(?:your|our|my|their|his|her)\b)(?:(?:a|an|the)\s+)?(?:[\p{L}-]+[,\s]+){0,7}(?:tone|writing\s+style|voice)\b`).test(commands))
     return "model instructions";
 
   if(/\{\s*["'][\p{L}_][\p{L}\p{N}_-]*["']\s*:/u.test(text)||
@@ -95,19 +149,19 @@ export function productionCopyIssue(value:string,context:PublicationCopyContext=
     return "schema or field names";
 
   // It is the production object that matters, not an imperative verb alone.
-  if(instruction(String.raw`(?:write|generate|rewrite|draft)\s+${modifiers}${target}\b`).test(source)||
-     instruction(String.raw`(?:generate|render)\s+(?:(?:a|an|the|new|realistic|photorealistic)\s+){0,5}(?:page|image|mockup|scene|illustration)\b`).test(source)||
-     instruction(String.raw`(?:create|author|compose|set)\s+(?:(?:a|an|the|new)\s+){0,3}(?:publication|layout|text\s+layer|positioned\s+layers)\b`).test(source)||
+  if(instruction(String.raw`(?:write|generate|rewrite|draft)\s+${modifiers}${target}\b`).test(commands)||
+     instruction(String.raw`(?:generate|render)\s+(?:(?:a|an|the|new|realistic|photorealistic)\s+){0,5}(?:page|image|mockup|scene|illustration)\b`).test(commands)||
+     instruction(String.raw`(?:create|author|compose|set)\s+(?:(?:a|an|the|new)\s+){0,3}(?:publication|layout|text\s+layer|positioned\s+layers)\b`).test(commands)||
      /\bauthor\s+(?:the\s+)?layout\s+as\b/iu.test(text))
     return "model instructions";
 
   const count=String.raw`(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twenty|fifty|hundred)`;
-  if(instruction(String.raw`(?:write|use|return|limit|keep)\b[^.!?\r\n]{0,55}\b${count}[ -](?:words?|sentences?|paragraphs?)\b`).test(source)||
-     instruction(String.raw`(?:maximum|minimum|max|min|exactly|within|under|no more than|at most)\s+${count}\s+(?:words|sentences|paragraphs)\b`).test(source))
+  if(instruction(String.raw`(?:write|use|return|limit|keep)\b[^.!?\r\n]{0,55}\b${count}[ -](?:words?|sentences?|paragraphs?)\b`).test(commands)||
+     instruction(String.raw`(?:maximum|minimum|max|min|exactly|within|under|no more than|at most)\s+${count}\s+(?:words|sentences|paragraphs)\b`).test(commands))
     return "generation length instruction";
 
   if(photoSignals(text)>=2&&!ownedName){
-    const setup=instruction(String.raw`(?:use|shoot|render|photograph|frame|compose)\b`).test(source)||
+    const setup=instruction(String.raw`(?:use|shoot|render|photograph|frame|compose)\b`).test(commands)||
       /\b(?:editorial\s+photography|photorealistic\s+(?:image|scene|render)|camera\s+settings)\b/iu.test(text);
     if(setup||!brandLanguage&&!descriptivePhotoCopy(text))return "camera or lighting directions";
   }
