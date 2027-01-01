@@ -2,7 +2,7 @@
 import {useEffect,useState,type FormEvent} from "react";
 import type {PriceRule,UsageEvent,UsageTotal} from "../src/lib/ai-usage";
 type Event=UsageEvent&{estimate:{usd:number|null;knownUsd:number;missing:string[]}};
-type Report={sessions:UsageTotal[];runs:UsageTotal[];engines:UsageTotal[];days:UsageTotal[];months:UsageTotal[];prices:PriceRule[];events?:Event[];recording:string};
+type Report={sessions:UsageTotal[];runs:UsageTotal[];engines:UsageTotal[];days:UsageTotal[];months:UsageTotal[];steps:UsageTotal[];prices:PriceRule[];events?:Event[];recording:string};
 const usd=(v:number)=>v.toLocaleString("en-US",{style:"currency",currency:"USD",minimumFractionDigits:4,maximumFractionDigits:6});
 const duration=(ms:number)=>ms<1000?ms+" ms":(ms/1000).toFixed(1)+" s";
 const initial:PriceRule={provider:"openai",model:"gpt-4.1",unit:"inputTokens",variant:"",per:1000000,usd:2};
@@ -32,6 +32,7 @@ export function AdminCosts(){
       <label>Engine<select value={filters.engine} onChange={e=>setFilters({...filters,engine:e.target.value})}><option value="">All engines</option>{["ava","naming","logo","core","studio","foundation"].map(e=><option key={e}>{e}</option>)}</select></label>
       <button className="studio-action" disabled={busy}>Apply</button>
       <a className="studio-action" href={"/api/admin/costs"+query+(query?"&":"?")+"format=csv"}>Export CSV</a>
+      <a className="studio-action" href={"/api/admin/costs"+query+(query?"&":"?")+"format=csv&view=steps"}>Export steps CSV</a>
     </form>
     {report&&<>
       <p className="studio-note">{report.recording} Failed requests and retries remain in the totals. Usage status describes recorded calls; delivery approval and job access are checked separately. Duration is elapsed run time; individual steps show active request time.</p>
@@ -42,8 +43,9 @@ export function AdminCosts(){
       {detail&&<section className="studio-card"><div className="studio-card-head"><h2>Session detail · {detail.sessions[0]?.brandName||session}</h2><button className="studio-action" onClick={()=>{setDetail(undefined);setSession("");}}>Close</button></div>
         {detail.engines.map(engine=><section key={engine.key}><h3>{engine.key} · <Cost row={engine}/></h3><p>{engine.calls} calls · {engine.failures} failures · {engine.retries} retries · {engine.holds} repair holds</p><div className="studio-table-wrap"><table className="studio-table"><thead><tr><th>Step / time</th><th>Provider / model</th><th>Usage</th><th>Status / attempt</th><th>Time</th><th>Estimated USD</th></tr></thead><tbody>{detail.events?.filter(e=>e.engine===engine.key).map(e=><tr key={e.id}><th>{e.step}<small>{new Date(e.startedAt).toLocaleString()} · {e.runId}</small></th><td>{e.provider}<small>{e.model}{e.imageSize?" · "+e.imageSize:""}</small></td><td>{Object.entries(e.units).map(([k,v])=><small key={k}>{k}: {v}</small>)}{!e.usageKnown&&"Usage unavailable"}</td><td>{e.status} · attempt {e.attempt}{e.errorCode&&<small>{e.errorCode}</small>}</td><td>{duration(e.durationMs)}</td><td>{e.estimate.usd===null?"Incomplete estimate":usd(e.estimate.usd)}</td></tr>)}</tbody></table></div></section>)}
       </section>}
-      {totals("All sessions by engine",report.engines)}{totals("By day (UTC)",report.days)}{totals("By month (UTC)",report.months)}
+      {totals("All sessions by engine",report.engines)}{totals("By step",report.steps??[])}{totals("By day (UTC)",report.days)}{totals("By month (UTC)",report.months)}
       <details className="studio-card"><summary>Edit price table</summary><p>USD rates per unit. Set Firecrawl to your account’s price per credit. Set image rates for each size/quality used. Missing rates stay unpriced. Changes are audited and recalculate estimates; they do not alter usage.</p>
+        {!report.prices.some(p=>p.provider==="firecrawl"&&p.model==="search"&&p.unit==="searchCredits")&&<p className="studio-note">Firecrawl credit price is unset. Enter the account USD rate per credit; missing rates stay unpriced.</p>}
         <div className="studio-table-wrap"><table className="studio-table"><thead><tr><th>Provider</th><th>Model</th><th>Unit / size</th><th>USD per units</th><th/></tr></thead><tbody>{report.prices.map(p=><tr key={[p.provider,p.model,p.unit,p.variant].join(":")}><td>{p.provider}</td><td>{p.model}</td><td>{p.unit}{p.variant?" / "+p.variant:""}</td><td>{usd(p.usd)} / {p.per.toLocaleString()}</td><td><button className="studio-action" onClick={()=>setRule(p)}>Edit</button></td></tr>)}</tbody></table></div>
         <form className="studio-toolbar" onSubmit={save}>
           <label>Provider<input required value={rule.provider} onChange={e=>setRule({...rule,provider:e.target.value})}/></label>

@@ -9,6 +9,7 @@ import SectionTransition, {useSectionOpening} from "./SectionTransition";
 import type {ClientAccess} from "./ClientLogoBrief";
 import s from "./client-logo.module.css";
 import {StudioProgressStatus} from "../StudioProgressStatus";
+import {clientLogoAccess} from "../../src/lib/identity-engine/client-logo-access";
 
 type Props={token?:string;back?:()=>void};
 type Issue="interview"|"resume"|"name"|"kept"|"privacy"|"retry";
@@ -58,10 +59,7 @@ export default function ClientLogo({token,back}:Props){
             response.status===401||response.status===404?(credential?"resume":"interview"):"retry");
           return;
         }
-        const {project,ready,message,archiveScope}=payload;
-        if(!project?.brief?.name || !Array.isArray(project.sources) || !/^[a-f0-9]{64}$/.test(project.sourceRevision) ||
-          !/^[a-f0-9]{64}$/.test(archiveScope)||"sessionId" in project)throw Error();
-        setState({token:credential,providerLabel:payload.providerLabel,providerScope:payload.providerScope,testing:payload.testing===true,project,ready:ready===true,message,archiveScope});
+        setState(clientLogoAccess(payload,credential));
       }catch{if(!controller.signal.aborted)setState("retry")}
     })();
     return ()=>controller.abort();

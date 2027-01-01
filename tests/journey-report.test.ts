@@ -56,6 +56,7 @@ test("Private Markdown traces a consented run from interview and search to chose
     const search=firecrawlSearch("fixture",async()=>Response.json({success:true,data:{web:[
       {title:"Retail reference",url:"https://example.org/research?utm_source=private",description:"A web result"}]}}));
     await search("body care retail",new AbortController().signal);
+    await search("body care retail NGN 14500 to NGN 24000",new AbortController().signal);
   });
   // Reverse-sorted request IDs and one transaction exercise ordering even
   // when two saves share a database clock tick.
@@ -78,7 +79,7 @@ test("Private Markdown traces a consented run from interview and search to chose
   assert.match(download.headers.get("cache-control")!,/no-store/);
   const md=await download.text();
   for(const word of ["Quiet mornings","A calmer start","We simplify","body care retail","Retail reference","synthesis","small sachet","8/10"])assert.ok(md.includes(word),word);
-  for(const word of ["password=secret","key=private","utm_source=private","<script>","![bad]",s.token,login.token,"owner@example.invalid"])assert.ok(!md.includes(word),word);
+  for(const word of ["password=secret","key=private","utm_source=private","<script>","![bad]",s.token,login.token,"owner@example.invalid","NGN 14500","24000"])assert.ok(!md.includes(word),word);
   await sql("update sessions set semantic_consent=false where id=$1",[id]);
   assert.equal((await get()).status,403);
   await sql("delete from sessions where id=$1",[id]);

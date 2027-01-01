@@ -2,7 +2,7 @@ import {testingLogo} from "./logo-meter";
 import sharp from "sharp";
 import {inspectPixels} from "./logo-vision";
 import {resolveAIProvider,providerImageRequest,providerFailureMessage,type AISelection} from "../ai-provider";
-import {usageFetch,estimateUsageCost,providerUsage} from "../ai-usage";
+import {usageFetch,estimateUsageCost,pricedModelId,providerUsage} from "../ai-usage";
 import {DEVICE_FREE_ARTWORK_INSTRUCTION,artworkInspectionBrief,artworkInspectionSchema,assertArtworkInspection} from "../artwork-guards";
 // Server-only transport for one commissioned, original sketch. The caller
 // authorises the owner, checks the live-sketch gate and reserves the complete
@@ -470,7 +470,8 @@ async function requestImage(_key:string,prompt:string,crop?:string,_selected:Dra
     (reply.output_format===undefined||reply.output_format==="png")&&(reply.size===undefined||reply.size===size),"invalid_sketch_response");
   if(selected.provider==="openai")validateImageUsage(reply.usage,!!crop);
   const measured=providerUsage(reply,selected.model);
-  const costUSD=await estimateUsageCost({provider:selected.provider,model:selected.model,units:{...measured.units,images:1},imageSize,usageKnown:measured.known});
+  const costUSD=await estimateUsageCost({provider:selected.provider,model:pricedModelId(selected.model,reply.model),
+    units:{...measured.units,images:1},imageSize,usageKnown:measured.known});
   requireValid(typeof costUSD==="number"&&Number.isFinite(costUSD)&&costUSD>=0,"unverified_sketch_cost");
   requireValid(testingLogo()||costUSD<=LOGO_IMAGE_RESERVATION_USD,"sketch_spend_limit");
   requireValid(Array.isArray(reply.data)&&reply.data.length===1&&(reply.data[0]?.media_type===undefined||reply.data[0]?.media_type==="image/png"),"invalid_sketch_response");

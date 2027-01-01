@@ -21,6 +21,7 @@ import { CaseJournal } from "./CaseJournal";
 import s from "./paid-logo.module.css";
 import clientStyle from "./client-logo.module.css";
 import {ClientLogoBrief,type ClientAccess} from "./ClientLogoBrief";
+import {logoResearchRequest} from "../../src/lib/identity-engine/client-logo-access";
 import {StudioIdentityHeader as LogoHeader} from "../motion/StudioInk";
 import LogoSelected from "./LogoSelected";
 import LogoTypeTransition from "./LogoTypeTransition";
@@ -38,7 +39,8 @@ type Stage = { index:number; message:string } | { index:-1; phase:"research" };
 type Field = Exclude<keyof LogoBrief,"preference"|"format"|"secondary"|"initials">;
 type Cost = {remainingCents?:number; heldCents?:number};
 type SketchReply=Omit<Sketch,"at"> & Cost & Partial<Draft> & {continuation?:string};
-type Recovery={research:Research;index:number;feedback?:string;id:string;rough?:SketchReply;ready?:boolean;caseId:string};
+type Recovery={research:Research;index:number;feedback?:string;id:string;rough?:SketchReply;ready?:boolean;caseId:string;
+  retry?:boolean;retryOf?:string};
 
 // Tab-only checkpoint for an interrupted redraw. Keep it outside the study,
 // exported files and persistent storage. Never retain the archive key. A
@@ -64,10 +66,10 @@ function contextFor(record:CaseRecord){
   return new TextEncoder().encode(JSON.stringify([slot(record.id),record.source?.sourceRevision,record.created]));
 }
 async function saveRedraw(record:CaseRecord,pending:Recovery,client?:ClientAccess){
-  const {id,index,feedback,rough,ready}=pending;
+  const {id,index,feedback,rough,ready,retry,retryOf}=pending;
   const signed=rough?.continuation??pending.research.ticket;
   const iv=crypto.getRandomValues(new Uint8Array(12));
-  const data=new TextEncoder().encode(JSON.stringify({id,index,feedback,signed,ready,
+  const data=new TextEncoder().encode(JSON.stringify({id,index,feedback,signed,ready,retry,retryOf,
     draftAt:rough?record.drafts?.[index]?.at:undefined,versions:record.book[index]?.length??0}));
   const sealed=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:contextFor(record)},await recoveryKey(client),data);
   sessionStorage.setItem(slot(record.id),JSON.stringify({iv:[...iv],bytes:[...new Uint8Array(sealed)],until:Date.now()+7200000}));
@@ -80,11 +82,11 @@ async function readRedraw(record:CaseRecord,client?:ClientAccess):Promise<Recove
   if(!Number.isFinite(until)||until<=Date.now()){forgetRedraw(record.id);return;}
   const data=await crypto.subtle.decrypt({name:"AES-GCM",iv:new Uint8Array(iv),additionalData:contextFor(record)},
     await recoveryKey(client),new Uint8Array(bytes));
-  const {id,index,feedback,signed,ready,draftAt,versions}=JSON.parse(new TextDecoder().decode(data));
+  const {id,index,feedback,signed,ready,retry,retryOf,draftAt,versions}=JSON.parse(new TextDecoder().decode(data));
   if(!signed||!record.study.directions[index]||(record.book[index]?.length??0)!==versions)return;
   const draft=record.drafts?.[index];
   if(draftAt&&(!draft||draft.at!==draftAt||draft.chosen==="neither"))return;
-  return {caseId:record.id,research:{study:record.study,ticket:signed},id,index,feedback,ready,
+  return {caseId:record.id,research:{study:record.study,ticket:signed},id,index,feedback,ready,retry,retryOf,
     rough:draftAt&&draft?{...draft,image:"",model:"",continuation:signed}:undefined};
 }
 const endpoint = "/api/identity/logo/test";
@@ -118,7 +120,8 @@ function messageFor(error:unknown) {
   return error instanceof Error ? error.message : "The request failed. Check your access before trying again.";
 }
 class RequestError extends Error {
-  constructor(message:string, readonly status:number, readonly remainingCents?:number, readonly heldCents?:number) { super(message); }
+  constructor(message:string, readonly status:number, readonly remainingCents?:number, readonly heldCents?:number,
+    readonly code?:string) { super(message); }
 }
 
 async function request<T>(payload?:Record<string,unknown>, signal?:AbortSignal, client?:ClientAccess,checkSunburst=false):Promise<T> {
@@ -142,7 +145,7 @@ async function request<T>(payload?:Record<string,unknown>, signal?:AbortSignal, 
       response.status === 401 ? (client?"Reopen your interview to continue.":"Sign in as an administrator, then check access again.") :
       response.status === 429 ? "Please wait a moment before trying again." :
       "The service couldn’t complete this request. Your saved work is still available.";
-    throw new RequestError(message,response.status,data?.remainingCents,data?.heldCents);
+    throw new RequestError(message,response.status,data?.remainingCents,data?.heldCents,data?.error);
   }
   return data as T;
 }
@@ -610,19 +613,32 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   async function sketch(research:Research,index:number,feedback?:string,resume?:Recovery) {
     if(!research.ticket || !research.study.directions[index])throw new Error("Choose a logo from this set.");
     setStage(client && research.study.references?.length ? {index,message:"Sketching two alternatives and comparing them · "+(index+1)+" of 3…"} : feedback ? {index,message:"Redrawing direction "+serial(index+1)+"…"} : stageFor(index,research.study.directions.length));
-    if(resume)setStage({index,message:resume.ready?"Developing the saved rough…":feedback?"Checking the original redraw…":"Checking the original drawing…"});
+    if(resume)setStage({index,message:resume.retry?"Retrying logo "+serial(index+1)+"…":resume.ready?"Developing the saved rough…":feedback?"Checking the original redraw…":"Checking the original drawing…"});
     if(!resume&&!await archive.change({},feedback?"Refinement requested":"Drawing requested","Logo "+(index+1)+(feedback?" · "+feedback:"")))
       throw Error("The study couldn’t be saved. No drawing was requested.");
     if(stop.current)throw Error("Drawing stopped before the next request.");
     const caseId=archive.current.current!.id;
-    const id=resume?.id??crypto.randomUUID();
-    // Save the same request ID and signed ticket before the first drawing too.
-    // A lookup can restore its reply, never commission a replacement.
-    if(!resume&&(feedback||archive.current.current!.source?.sourceRevision))
-      await checkpoint({caseId,research,index,feedback,id});
-    if(stop.current)throw Error("Drawing stopped before the next request.");
-    const drawing=resume?.rough??await request<SketchReply>({action:feedback?"refine":"draw",ticket:research.ticket,index,
-      requestId:id,recoverOnly:resume?true:undefined,...(feedback?{feedback}:{})},undefined,client);
+    const id=resume&&!resume.retry?resume.id:crypto.randomUUID();
+    async function submit<T>(attempt:Recovery,body:Record<string,unknown>){
+      const lookup=!!resume&&!resume.ready&&!resume.retry;
+      const retryOf=resume?.retry?resume.id:undefined;
+      // Save the new ID before dispatch. On a dropped connection we can
+      // only look up that exact attempt, never issue a second replacement.
+      if(!lookup&&(attempt.rough||feedback||archive.current.current!.source?.sourceRevision))
+        await checkpoint({...attempt,retryOf});
+      if(stop.current)throw Error("Drawing stopped before the next request.");
+      try{
+        return await request<T>({...body,index,requestId:attempt.id,recoverOnly:lookup||undefined,retryOf},undefined,client);
+      }catch(e){
+        if(e instanceof RequestError&&e.code==="redraw_retry_available")
+          await checkpoint({...attempt,retry:true});
+        else if(e instanceof RequestError&&e.code==="redraw_not_found"&&resume?.retryOf)
+          await checkpoint({...attempt,id:resume.retryOf,retry:true});
+        throw e;
+      }
+    }
+    const drawing=resume?.rough??await submit<SketchReply>({caseId,research,index,feedback,id},
+      {action:feedback?"refine":"draw",ticket:research.ticket,...(feedback?{feedback}:{})});
     let receipt:Omit<Sketch,"at"> & Cost=drawing;
     let drafts=archive.current.current!.drafts;
     if(client && research.study.references?.length){
@@ -640,7 +656,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       // failure. Never ink either rough, retry it, or stop the other directions.
       if(draft.chosen==="neither"){dismissRecovery();return {remainingCents:drawing.remainingCents};}
       if(!drawing.continuation)throw Error("The pencil studies are saved. Permission to make the ink drawing is missing.");
-      const inkId=resume?.rough?resume.id:crypto.randomUUID();
+      const inkId=resume?.rough?id:crypto.randomUUID();
       const ink={caseId,research,index,feedback,id:inkId,rough:drawing};
       // Looking up the rough must never start the separately metered ink phase.
       if(resume&&!resume.rough){
@@ -649,10 +665,8 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       }
       if(stop.current)throw Error("Pencil studies saved. Stopped before the ink drawing.");
       setStage({index,message:"Developing the selected sketch and checking it against the original · "+(index+1)+" of 3…"});
-      if(!resume||resume.ready)await checkpoint(ink);
-      if(stop.current)throw Error("Pencil studies saved. Stopped before the ink drawing.");
-      const art=await request<{image:string;model:string;costUSD:number}&Pick<Development,"fidelity"|"creative"|"critique"|"feature"|"verdict">>(
-        {action:"develop",index,ticket:drawing.continuation,requestId:inkId,recoverOnly:resume&&!resume.ready?true:undefined},undefined,client);
+      const art=await submit<{image:string;model:string;costUSD:number}&Pick<Development,"fidelity"|"creative"|"critique"|"feature"|"verdict">>(
+        ink,{action:"develop",ticket:drawing.continuation});
       if(!art.image || !art.critique || !art.feature || !["ready","rework"].includes(art.verdict) ||
           (art.fidelity!=="pass"&&art.fidelity!=="rework") || (art.creative!=="pass"&&art.creative!=="rework"))
         throw Error("The final review is missing. Your pencil studies are saved.");
@@ -702,7 +716,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       if(!await archive.begin(brief,topic,client?.project??project))throw Error("Couldn’t save this brief. No paid request was sent.");
       if(stop.current){await archive.change({},"Stopped before research");return;}
       setStage({index:-1,phase:"research"});focus(status);
-      const fresh=await request<Research>({action:"research",brief,publicTopic:topic,providerScope:client?.providerScope??access?.providerScope,
+      const fresh=await request<Research>({action:"research",brief,publicTopic:topic,providerScope:logoResearchRequest(client,access??undefined),
         ...(automatic?{researchMode:"auto"}:{}),
         ...(useSunburst?{imageModel:sunburstModel}:{}),
         ...(client?{visualConsent:true,...(scopeConfirmed?{scopeConfirmed:client.project.sourceRevision}:{}),sourceRevision:client.project.sourceRevision,designEvidence:client.project.designEvidence}:project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})},undefined,client);
@@ -866,7 +880,9 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     {recovery&&recovery.caseId===archive.record?.id&&!busy&&!stale&&<div className={s.row}>
       {recovery.ready&&<p className={s.note}>Logo {serial(recovery.index+1)} · Your original pencil studies are saved. Developing the selected rough starts inking and review.</p>}
       <button className={s.secondary} type="button" data-testid="recover-redraw" disabled={archive.saving||!!archive.failure}
-        onClick={()=>void checkRedraw()}>{recovery.ready?(client?"Develop saved rough":"Develop saved rough · up to $0.45"):recovery.feedback?"Check original redraw · no charge":"Check original drawing · no charge"}</button>
+        onClick={()=>void checkRedraw()}>{recovery.retry?
+          (recovery.rough?"Retry ink drawing":recovery.feedback?"Retry refinement":"Retry sketch")+" · Logo "+serial(recovery.index+1):
+          recovery.ready?(client?"Develop saved rough":"Develop saved rough · up to $0.45"):recovery.feedback?"Check original redraw · no charge":"Check original drawing · no charge"}</button>
       <button className={s.link} type="button" onClick={dismissRecovery}>Dismiss recovery</button>
     </div>}
     {error && <p className={s.warn} role="alert">{error} No automatic retry was made.</p>}

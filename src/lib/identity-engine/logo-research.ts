@@ -582,7 +582,7 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
         !isLowSignalSource(row) && publicEvidence(row,key));
     }));
     const {usage}=budget;
-    const searchEstimate=await estimateUsageCost({provider:"firecrawl",model:"search",units:{searchCredits:usage.queries},usageKnown:true});
+    const searchEstimate=await estimateUsageCost({provider:"firecrawl",model:"search",units:{searchCredits:usage.searchCredits},usageKnown:true});
     // A successful search reports credits, not a USD invoice. Keep the existing
     // full reservation when the admin has not priced Firecrawl. This is a hold,
     // not verified billed spend; the admin usage ledger remains unpriced.
@@ -591,7 +591,7 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
     overrun=!testing&&searchBudgetUSD>0.06;
     const groups=rows.filter((group):group is Source[]=>group!==null);
     check(groups.length===2,unavailable);
-    check(usage.queries===2 && usage.unverified===0 && searchBudgetUSD>0 && !overrun,cost);
+    check(usage.queries===2 && usage.unverified===0 && searchBudgetUSD>=0 && !overrun,cost);
     verified=2;posts=2;
     verifiedUSD=searchBudgetUSD;
     check(groups.every(row=>row.length>0),insufficient);

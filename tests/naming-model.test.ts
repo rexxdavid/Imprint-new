@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test,type TestContext } from "node:test";
 import { namingModel,NamingModelError } from "../src/lib/naming-engine/model";
 import {providerFixture,priceFixture} from "./naming-provider-fixture";
+import {createBudget} from "../src/lib/naming-engine/budget";
+import {estimateUsage,listUsageEvents,priceRules,savePriceRule,withUsageContext} from "../src/lib/ai-usage";
+import {sql} from "../src/lib/db";
 import type { Job } from "../src/lib/naming-engine/editor";
 
 const key="mock-only-naming-transport-credential";
@@ -142,6 +145,33 @@ test("Selecting direct OpenAI uses its configured model without consulting the l
   }});
   assert.deepEqual(await model(job,signal),{value:{scores:[7,8]},costUSD:(2*123+10*456)/1_000_000});
   assert.deepEqual(urls,["https://api.openai.com/v1/chat/completions"]);
+});
+
+test("Naming prices cached snapshot usage before rejecting invalid content or over-budget output",async t=>{
+  cleared(t);
+  const model="gpt-4.1-2025-04-14";
+  const rule={provider:"openai",model,variant:"",per:1_000_000};
+  t.after(async()=>{await sql("delete from imprint_usage_prices where model=$1",[model]);});
+  await savePriceRule({...rule,unit:"inputTokens",usd:4},"test");
+  await savePriceRule({...rule,unit:"outputTokens",usd:16},"test");
+  for(const [code,expected] of [["invalid_naming_result",0.006016],["spend_limit",0.104416]] as const){
+    if(code==="spend_limit")await savePriceRule({...rule,unit:"outputTokens",usd:1000},"test");
+    const budget=createBudget(async()=>Response.json({model,
+      usage:{prompt_tokens:2000,completion_tokens:100,prompt_tokens_details:{cached_tokens:1024}},
+      choices:[{finish_reason:"stop",message:{content:code==="spend_limit"?'{"ok":true}':"invalid private JSON"}}]}));
+    assert.ok(await budget.reserve("model",10));
+    const run=namingModel({resolve:providerFixture("openai","gpt-4.1",openaiKey),send:budget.modelSend});
+    await assert.rejects(withUsageContext({engine:"naming",runId:code},()=>run(job,signal)),(error:unknown)=>{
+      assert.ok(error instanceof NamingModelError);
+      assert.equal(error.code,code);
+      assert.equal(error.usage?.costUSD,expected);
+      assert.doesNotMatch(JSON.stringify(error),/private/);
+      return true;
+    });
+    assert.equal(budget.usage.modelUSD,expected);
+    const [event]=(await listUsageEvents({engine:"naming"})).filter(e=>e.runId===code);
+    assert.equal(estimateUsage(event,await priceRules()).usd,expected);
+  }
 });
 
 test("The selected OpenAI provider exposes a named status error without storing diagnostics",async t=>{

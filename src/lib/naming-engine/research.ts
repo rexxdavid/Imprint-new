@@ -1,6 +1,6 @@
 import {clientTesting} from "../client-testing";
 import {journal,publicSource,reportText} from "../journey-log";
-import {currentUsageContext,usageFetch} from "../ai-usage";
+import {currentUsageContext,markRdapWarning,usageFetch} from "../ai-usage";
 import {namingPlan} from "./plan";
 import {unsafePublicContact} from "../ava-privacy";
 // Server-side port of palette-and-persona 8ad1fae0, naming-research.ts and
@@ -9,8 +9,8 @@ import {unsafePublicContact} from "../ava-privacy";
 // a search. Snippets are untrusted observations, never evidence of word origin.
 import {allowedRegistryInput, encodedDomain, marketDomains} from "./domain-market";
 import { AsyncLocalStorage } from "node:async_hooks";
-import {priceCharacters} from "../naming-terms";
-import { createHash } from "node:crypto";
+import {priceCharacters,publicResearchJob,publicResearchPrice,publicSearchQuery,withoutPublicPrices} from "../naming-terms";
+import { createHash, randomUUID } from "node:crypto";
 
 export type ResearchScope = {
   subcategory: string; market: string; language?: string; job: string; price: string; industry?: string;
@@ -80,10 +80,10 @@ export function publicLanguage(language?:string){
 function scopeFor(s:ResearchScope):ResearchScope {
   const language=publicLanguage(s.language);
   return {subcategory:keyword(s.subcategory),market:s.market===""?"":keyword(s.market),
-    job:s.job===""?"":keyword(s.job),price:s.price===""?"":keyword(s.price,60,true),
+    job:s.job===""?"":publicResearchJob(keyword(s.job)),price:s.price===""?"":keyword(s.price,60,true),
     ...(s.industry?{industry:keyword(s.industry)}:{}),...(language?{language:keyword(language,48)}:{})};
 }
-const searchTerms=(...parts:(string|undefined)[])=>parts.filter(Boolean).join(" ");
+const searchTerms=(...parts:(string|undefined)[])=>parts.map(part=>withoutPublicPrices(part??"")).filter(Boolean).join(" ");
 // Accept public HTTPS result links for human review only. Never fetch them.
 export function cleanHit(raw:unknown):Hit|undefined {
   if(!object(raw)||typeof raw.url!=="string"||raw.url.length>620) return;
@@ -104,6 +104,49 @@ function cleanHits(raw:unknown[]):Hit[] {
     if(hit) results.set(hit.url,hit);
   }
   return [...results.values()];
+}
+// Use the same response contract in the adapter and the cost ledger.
+// A valid empty result is different from an entirely unusable response.
+export function firecrawlResults(raw:unknown){
+  if(!object(raw)||raw.success!==true)return "invalid_response";
+  const rows=object(raw.data)?raw.data.web:raw.data;
+  if(!Array.isArray(rows))return "invalid_response";
+  const results=cleanHits(rows);
+  return rows.length&&!results.length?"unusable_results":results;
+}
+async function readRdap404(res:Response):Promise<"available"|"unknown"|"unconfirmed">{
+  const limit=262144,declared=Number(res.headers.get("content-length"));
+  if(Number.isFinite(declared)&&declared>limit){await res.body?.cancel();return "unconfirmed";}
+  const reader=res.body?.getReader();
+  if(!reader)return "available";
+  const chunks:Uint8Array[]=[];
+  let size=0;
+  try{
+    while(true){
+      const part=await reader.read();
+      if(part.done)break;
+      size+=part.value.length;
+      if(size>limit){await reader.cancel();return "unconfirmed";}
+      chunks.push(part.value);
+    }
+  }catch{
+    await reader.cancel().catch(()=>{});
+    return "unconfirmed";
+  }
+  const text=Buffer.concat(chunks).toString("utf8").trim();
+  // Only an empty body is a genuine bare 404 from the pinned server.
+  if(!text)return "available";
+  const type=res.headers.get("content-type")??"";
+  if(!/\b(?:application\/rdap\+json|application\/json)\b/i.test(type))return "unconfirmed";
+  if(text.startsWith("{")||text.startsWith("[")){
+    try{
+      const body:unknown=JSON.parse(text);
+      if(object(body)&&body.errorCode===404)return "available";
+      if(object(body))return "unknown";
+      return "unconfirmed";
+    }catch{return "unconfirmed";}
+  }
+  return "unconfirmed";
 }
 export async function readJson(res:Response) {
   const reader=res.body?.getReader();
@@ -225,6 +268,9 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
     slotWaiters.shift()?.();
   };
   const run=async(query:string,signal:AbortSignal)=>{
+    const operation=randomUUID().replace(/-/g,"").slice(0,20);
+    query=publicSearchQuery(query);
+    if(!query||/"\s*"/.test(query))return firecrawlFailure("invalid_query");
     if(!token)return firecrawlFailure("missing_key","unavailable");
     if(creditsExhausted)return firecrawlFailure("http_402");
     let rateRetries=0,transientRetries=0,held=false,attempt=0;
@@ -238,7 +284,8 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
         await acquire(signal);
         held=true;
         try {
-          const res=await usageFetch({step:researchPurpose.getStore()??"research-search",provider:"firecrawl",model:"search",units:{searchCredits:1},attempt:++attempt},send)(firecrawlEndpoint,{
+          const res=await usageFetch({step:researchPurpose.getStore()??"research-search",provider:"firecrawl",model:"search",attempt:++attempt,operation},
+            send,raw=>Array.isArray(firecrawlResults(raw)))(firecrawlEndpoint,{
             method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
             body:JSON.stringify({query,limit:4,sources:["web"]}),redirect:"error",cache:"no-store",
             signal:AbortSignal.any([signal,AbortSignal.timeout(firecrawlTimeoutMs)]),
@@ -271,11 +318,8 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
             }
             return firecrawlFailure("http_"+res.status);
           }
-          const data=await readJson(res);
-          const rows=object(data.data)?data.data.web:data.data;
-          if(data.success!==true || !Array.isArray(rows)) return firecrawlFailure("invalid_response");
-          const results=cleanHits(rows);
-          if(rows.length&&!results.length) return firecrawlFailure("unusable_results");
+          const results=firecrawlResults(await readJson(res));
+          if(typeof results==="string")return firecrawlFailure(results);
           return {status:"completed" as const,results};
         } catch(error) {
           if(signal.aborted) {
@@ -302,8 +346,9 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
       firecrawlAttempt.run({started:false,counted:false},()=>run(query,signal)));
     const ctx=currentUsageContext();
     if(ctx?.sessionId&&clientTesting()){
+      // The journey log stores the same price-free query that was searched.
       await journal(ctx.sessionId,{kind:"research",engine:ctx.engine,run:ctx.runId,purpose:researchPurpose.getStore()??"public search",
-        query:reportText(query),result:result.status,sources:result.results.map(r=>({title:reportText(r.title),url:publicSource(r.url)}))});
+        query:reportText(publicSearchQuery(query)),result:result.status,sources:result.results.map(r=>({title:reportText(r.title),url:publicSource(r.url)}))});
     }
     return result;
   };
@@ -361,9 +406,16 @@ export function registryRdap(send:typeof fetch=fetch):Rdap {
       const res=await usageFetch({step:"domain-registration-check",provider:"registry",model:"rdap",nonBillable:true,acceptedStatuses:[404]},send)(url,{headers:{accept:"application/rdap+json, application/json"},
         signal:AbortSignal.any([signal,AbortSignal.timeout(4800)]),redirect:"error",cache:"no-store"});
       if(![200,404].includes(res.status)){await res.body?.cancel();return unknown();}
+      if(res.status===404){
+        // Available only for JSON errorCode 404, or a genuinely bare 404 from
+        // the pinned RDAP server. Malformed, oversized, or unreadable bodies
+        // stay unconfirmed and are logged as a warning.
+        const verdict=await readRdap404(res);
+        if(verdict==="available")return {status:"not_found",url};
+        if(verdict==="unconfirmed")await markRdapWarning(res);
+        return unknown();
+      }
       const body=await readJson(res);
-      // A valid RFC 7480 "not found" result is not a promise of availability.
-      if(res.status===404 && body.errorCode===404)return {status:"not_found",url};
       if(res.status===200 && body.objectClassName==="domain"&&typeof body.ldhName==="string"&&body.ldhName.toLowerCase()===domain)
         return {status:"taken",url};
     }catch { /* timeout, rate limit, unavailable registry or invalid JSON */ }
@@ -390,18 +442,20 @@ function analogueSectors(scope:ResearchScope) {
   return [...new Set([...nearby,...sectors])].filter(c=>!subject.includes(c.replace(/s$/,"")));
 }
 function marketQueries(scope:ResearchScope):[Purpose,string][] {
-  const {subcategory,market,price,job}=scope;
+  const {subcategory,market,job,price}=scope;
   const analogues=analogueSectors(scope).slice(0,2);
+  // #98 includes the approved price band. Numeric prices are stripped before
+  // the query is searched, stored, or written to the journey log.
   return [["category",searchTerms(subcategory,market,"competing brands")],
-    [market?"market":"category",searchTerms(subcategory,market,price,job,"products companies")],
-    ...analogues.map((c):[Purpose,string]=>["analogue",searchTerms(c,price,job,"brand identity case study")])];
+    [market?"market":"category",searchTerms(subcategory,market,publicResearchPrice(price),job,"products companies")],
+    ...analogues.map((c):[Purpose,string]=>["analogue",searchTerms(c,publicResearchPrice(price),job,"brand identity case study")])];
 }
 function fallbackQueries(scope:ResearchScope):[Purpose,string][] {
-  const {subcategory,market,price,job}=scope;
+  const {subcategory,market,job,price}=scope;
   const extra=analogueSectors(scope).slice(2,4);
   return [["category",searchTerms(subcategory,market,"brands")],
     [market?"market":"category",searchTerms(subcategory,market,"companies")],
-    ...extra.map((c):[Purpose,string]=>["analogue",searchTerms(c,price,"brand design cultural reference")]),
+    ...extra.map((c):[Purpose,string]=>["analogue",searchTerms(c,publicResearchPrice(price),"brand design cultural reference")]),
     ["analogue",searchTerms(analogueSectors(scope)[0],job,"brand identity case study")]];
 }
 // A market describes the audience. Only the customer's chosen tradition
@@ -542,7 +596,7 @@ function mentionsCategory(context:string,scope:ResearchScope,words:string[]){
   return phrase(cleaned,scope.subcategory)||(words.length>0&&words.every(w=>phrase(cleaned,w)));
 }
 const commercial=/\b(?:brand|brands|company|companies|shop|shops|store|stores|cafe|cafes|restaurant|restaurants|bakery|bakeries|product|products|ltd|limited|llc|inc|official|menu|founded|startup|kiosk|kiosks|outlet|outlets|foods|kitchen|roaster|roasters|sold|selling|sells)\b/i;
-const listicleTitle=/(?:^(?:\d+[\).\s]|top\b|best\b|home\b|official\b)|\b(?:companies|brands|competitors|directory|review|list|guide|ranking|coffee shops|shops in)\b)/i;
+const listicleTitle=/(?:^(?:\d+[.)]|top\b|best\b|home\b|official\b)|\b(?:companies|brands|competitors|directory|review|list|guide|ranking|coffee shops|shops in)\b)/i;
 const giftGoods=/\b(?:mugs?|tumblers?|t-?shirts?|hoodies?|gifts?|souvenirs?)\b/i;
 function hostOf(url:string){
   try{return new URL(url).hostname;}catch{return "";}
@@ -566,18 +620,18 @@ function socialPost(hit:Hit){
     return true;
   return /\b(?:tweet(?:ed)?|instagram post|facebook post|reddit thread|tiktok|youtube video)\b/i.test(blob);
 }
-function brandTitle(hit:Hit,name:string){
-  return phrase(hit.title,name)&&!listicleTitle.test(hit.title)&&!marketplaceGift(hit)&&!socialPost(hit);
-}
 function titleLead(title:string){
   return title.split(/\s*[|:–—]\s*|\s+-\s+/u)[0].trim();
 }
 // same_category needs the candidate as the brand itself, not a loosely similar
 // phrase or a social mention that happens to sit next to a category word.
 function primaryBrandTitle(hit:Hit,name:string){
-  if(!brandTitle(hit,name))return false;
+  if(!phrase(hit.title,name)||marketplaceGift(hit)||socialPost(hit))return false;
   const lead=normal(titleLead(hit.title)),key=normal(name);
   if(!lead||!key)return false;
+  // A number can be part of the actual brand, e.g. "24 Seven Bakery".
+  if(listicleTitle.test(hit.title))return false;
+  if(/^\d+\s/u.test(hit.title)&&!(lead===key||lead.startsWith(key+" ")))return false;
   return lead===key||lead.startsWith(key+" ")||lead.endsWith(" "+key);
 }
 function checkConflict(scope:ResearchScope,name:string,checks:Query[]):Screen["conflict"] {
@@ -623,10 +677,13 @@ export function createResearch(options:Options={}) {
   const cache=options.cache;
   async function lookup([purpose,query]:[Purpose,string]):Promise<Query>{
     signal.throwIfAborted();
+    // Store and search the same price-free query. The founder range stays in the brief.
+    query=publicSearchQuery(query);
     const key=createHash("sha256").update("imprint-public-study-v1\n"+purpose+"\n"+query).digest("hex");
     const reusable=cache&&(purpose==="category"||purpose==="market"||purpose==="analogue"||purpose==="cultural");
     const answer=(status:Status,hits:Hit[]=[],checkedAt=stamp(),error?:string):Query=>({purpose,query,status,checkedAt,
       results:hits.map(r=>({...r,checkedAt})),...(error?{error}:{})});
+    if(!query||/"\s*"/.test(query))return answer("unavailable",[],stamp(),"search_unavailable");
     if(reusable) {
       try {
         const data=await cache.get(key,access(purpose,key));
@@ -721,7 +778,7 @@ export function createResearch(options:Options={}) {
       // Keep all four checks and their cost without claiming local coverage
       // when the founder has only approved a category.
       const checks=namingPlan.checks.map((purpose):[Purpose,string]=>purpose==="name-market"&&!scope.market
-        ?["name-exact",quoted]:[purpose,searchTerms(quoted,terms[purpose])]);
+        ?["name-exact",quoted]:[purpose,quoted+" "+withoutPublicPrices(terms[purpose]??"")]);
       const queries=await limited(checks,2,lookup);
       const conflict=checkConflict(scope,name,queries);
       const meaning=checkMeaning(scope,name,queries.find(q=>q.purpose==="meaning")!);

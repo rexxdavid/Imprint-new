@@ -6,11 +6,13 @@ import {sql,transaction} from "./db";
 
 export type UsageEngine="ava"|"naming"|"logo"|"core"|"studio"|"foundation";
 export type UsageUnits={inputTokens?:number;outputTokens?:number;cachedInputTokens?:number;inputAudioTokens?:number;outputAudioTokens?:number;inputImageTokens?:number;outputImageTokens?:number;cachedAudioTokens?:number;cachedImageTokens?:number;images?:number;searchCredits?:number;audioSeconds?:number};
-export type UsageContext={sessionId?:string;runId?:string;brandName?:string;engine:UsageEngine};
-export type UsageCall={engine?:UsageEngine;step:string;provider:string;model:string;units?:UsageUnits;imageSize?:string;attempt?:number;nonBillable?:true;acceptedStatuses?:readonly number[]};
+// Each request owns a fresh tracker. Only the opaque operation ID is stored.
+export type UsageOperation={id:string;attempt:number;lastStatus?:UsageEvent["status"]};
+export type UsageContext={sessionId?:string;runId?:string;brandName?:string;engine:UsageEngine;operation?:UsageOperation};
+export type UsageCall={engine?:UsageEngine;step:string;provider:string;model:string;units?:UsageUnits;imageSize?:string;operation?:string;attempt?:number;nonBillable?:true;acceptedStatuses?:readonly number[]};
 export type UsageEvent={id:string;sessionId:string|null;runId:string;brandName:string;engine:UsageEngine;step:string;provider:string;model:string;
   status:"running"|"succeeded"|"failed"|"held";startedAt:string;endedAt:string|null;durationMs:number;attempt:number;units:UsageUnits;
-  imageSize:string;usageKnown:boolean;errorCode:string|null};
+  imageSize:string;usageKnown:boolean;errorCode:string|null;operation?:string};
 export type PriceRule={provider:string;model:string;unit:keyof UsageUnits;variant:string;per:number;usd:number};
 type Sink=(event:UsageEvent)=>Promise<void>;
 const contextStore=new AsyncLocalStorage<UsageContext>();
@@ -36,27 +38,33 @@ async function persist(e:UsageEvent){
     (id,session_id,run_id,brand_name,engine,step,provider,model,status,started_at,ended_at,duration_ms,attempt,units,image_size,usage_known,error_code)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17)
     on conflict(id) do update set status=excluded.status,ended_at=excluded.ended_at,duration_ms=excluded.duration_ms,
-      units=excluded.units,usage_known=excluded.usage_known,error_code=excluded.error_code`,
-    [e.id,e.sessionId,e.runId,e.brandName,e.engine,e.step,e.provider,e.model,e.status,e.startedAt,e.endedAt,e.durationMs,e.attempt,JSON.stringify(e.units),e.imageSize,e.usageKnown,e.errorCode]);
+      units=excluded.units,usage_known=excluded.usage_known,error_code=excluded.error_code,model=excluded.model`,
+    [e.id,e.sessionId,e.runId,e.brandName,e.engine,e.step,e.provider,e.model,e.status,e.startedAt,e.endedAt,e.durationMs,e.attempt,JSON.stringify(e.operation?{...e.units,operation:e.operation}:e.units),e.imageSize,e.usageKnown,e.errorCode]);
 }
 async function write(e:UsageEvent){try{await(sinkStore.getStore()??persist)(e);}catch{throw Error("usage_log_unavailable");}}
 export async function beginUsage(meta:UsageCall){
   const context=contextStore.getStore(),engine=meta.engine??context?.engine??"foundation";
   requireUsage(engines.includes(engine)&&label(meta.step,96)&&label(meta.provider,48)&&label(meta.model,160));
-  requireUsage(meta.attempt===undefined||Number.isInteger(meta.attempt)&&meta.attempt>=1&&meta.attempt<=10000);
-  const started=Date.now();
+  // Count the founder's explicit retry once, on its first call. A following
+  // vision review belongs to the same operation but isn't another retry.
+  const attempt=meta.attempt??(context?.operation&&!context.operation.lastStatus?context.operation.attempt:1);
+  requireUsage(Number.isInteger(attempt)&&attempt>=1&&attempt<=10000);
+  const started=Date.now(),operation=meta.operation??context?.operation?.id;
   const event:UsageEvent={id:randomUUID(),sessionId:context?.sessionId??null,runId:context?.runId??randomUUID(),
     brandName:context?.brandName&&label(context.brandName,160)?context.brandName:"",engine,step:meta.step,provider:meta.provider,model:meta.model,
-    status:"running",startedAt:new Date(started).toISOString(),endedAt:null,durationMs:0,attempt:meta.attempt??1,units:{},
-    imageSize:meta.imageSize&&/^[\w:.-]{1,48}$/.test(meta.imageSize)?meta.imageSize:"",usageKnown:false,errorCode:null};
+    status:"running",startedAt:new Date(started).toISOString(),endedAt:null,durationMs:0,attempt,units:{},
+    imageSize:meta.imageSize&&/^[\w:.-]{1,48}$/.test(meta.imageSize)&&!meta.imageSize.startsWith("op.")?meta.imageSize:"",usageKnown:false,errorCode:null,
+    ...(operation&&/^[a-f0-9]{8,32}$/.test(operation)?{operation}:{})};
   await write(event);
   let finished=false;
-  return {id:event.id,async finish(result:{status?:"succeeded"|"failed"|"held";units?:UsageUnits;usageKnown?:boolean;errorCode?:string}={}){
+  return {id:event.id,async finish(result:{status?:"succeeded"|"failed"|"held";units?:UsageUnits;usageKnown?:boolean;errorCode?:string;model?:string}={}){
     if(finished)return;
-    const final:UsageEvent={...event,status:result.status??"succeeded",endedAt:new Date().toISOString(),durationMs:Math.max(0,Date.now()-started),
+    const final:UsageEvent={...event,model:result.model&&label(result.model,160)?result.model:event.model,status:result.status??"succeeded",endedAt:new Date().toISOString(),durationMs:Math.max(0,Date.now()-started),
       units:safeUnits(result.units),usageKnown:result.usageKnown??meta.provider==="local",
       errorCode:result.errorCode&&/^[a-z][a-z0-9_]{0,79}$/.test(result.errorCode)?result.errorCode:null};
     await write(final);finished=true;
+    if(context?.operation&&context.operation.id===operation)context.operation.lastStatus=final.status;
+    return final;
   }};
 }
 export function providerUsage(raw:unknown,model=""):{units:UsageUnits;known:boolean}{
@@ -92,7 +100,14 @@ function failedAIEnvelope(raw:Record<string,unknown>|undefined,provider:string):
     ["message","code","type"].some(key=>{const value=(error as Record<string,unknown>)[key];return typeof value==="string"&&!!value.trim()||typeof value==="number";});
   return explicitError||raw.object==="response"&&raw.status==="failed";
 }
-export function usageFetch(meta:UsageCall,send:typeof fetch=fetch):typeof fetch{
+export function reportedSearchCredits(raw:unknown){
+  if(!raw||typeof raw!=="object")return;
+  const r=raw as Record<string,unknown>,credits=r.creditsUsed??r.credits_used;
+  return typeof credits==="number"&&Number.isFinite(credits)&&credits>=0&&credits<=1e12?credits:undefined;
+}
+// One standard web search is the fallback estimate only for a successful reply.
+export function firecrawlCredits(raw:unknown){return reportedSearchCredits(raw)??1;}
+export function usageFetch(meta:UsageCall,send:typeof fetch=fetch,acceptReply?:(raw:unknown)=>boolean):typeof fetch{
   // The public registry lookups are genuinely free. Keep their actual provider,
   // timing and failures, without presenting absent billing receipts as a gap.
   // This cannot be used to waive an AI or search provider's missing receipt.
@@ -112,20 +127,23 @@ export function usageFetch(meta:UsageCall,send:typeof fetch=fetch):typeof fetch{
       raw=await response.clone().json().catch(()=>undefined);
     const measured=providerUsage(raw,meta.model);
     const returned=raw&&typeof raw==="object"?raw as Record<string,unknown>:undefined;
-    const failedEnvelope=failedAIEnvelope(returned,meta.provider);
-    const succeeded=response.ok&&!failedEnvelope||!!(meta.acceptedStatuses?.includes(response.status)&&returned?.errorCode===404);
+    const failedEnvelope=failedAIEnvelope(returned,meta.provider)||
+      (meta.provider==="firecrawl"&&returned?.success!==true)||
+      (response.ok&&acceptReply!==undefined&&!acceptReply(raw));
+    const succeeded=response.ok&&!failedEnvelope||!!meta.acceptedStatuses?.includes(response.status);
     if(freeRdap){
-      await call.finish({status:succeeded?"succeeded":"failed",units:{},usageKnown:true,
+      const recorded=await call.finish({status:succeeded?"succeeded":"failed",units:{},usageKnown:true,
         ...(!succeeded?{errorCode:"http_"+response.status}:{})});
+      if(recorded)rdapResponses.set(response,recorded);
       return response;
     }
-    if(response.ok&&!measured.known&&meta.provider==="firecrawl"){
-      const credits=returned?.creditsUsed??returned?.credits_used;
-      measured.units=safeUnits({searchCredits:typeof credits==="number"?credits:meta.units?.searchCredits});
+    if(meta.provider==="firecrawl"){
+      measured.units=safeUnits({searchCredits:succeeded?firecrawlCredits(raw):reportedSearchCredits(raw)});
       measured.known=Object.keys(measured.units).length>0;
     }
     if(succeeded&&meta.units){measured.units={...safeUnits(meta.units),...measured.units};measured.known=Object.keys(measured.units).length>0;}
     await call.finish({status:response.ok&&!failedEnvelope?"succeeded":"failed",units:measured.units,usageKnown:measured.known,
+      model:pricedModelId(meta.model,returned?.model),
       ...(!response.ok?{errorCode:"http_"+response.status}:failedEnvelope?{errorCode:"provider_error"}:{})});
     return response;
   }) as typeof fetch;
@@ -136,11 +154,44 @@ export async function recordUsageStep<T>(meta:UsageCall,work:()=>Promise<T>):Pro
   catch(error){await call.finish({status:"failed",errorCode:"step_failed",usageKnown:meta.provider==="local"});throw error;}
 }
 export async function recordUsageHold(meta:UsageCall){const call=await beginUsage(meta);await call.finish({status:"held",errorCode:"repair_hold",usageKnown:true});}
+export async function recordUsageFailure(meta:UsageCall&{errorCode?:string}){
+  const call=await beginUsage(meta);
+  const code=meta.errorCode&&/^[a-z][a-z0-9_]{0,79}$/.test(meta.errorCode)?meta.errorCode:"generation_failed";
+  await call.finish({status:"failed",errorCode:code,usageKnown:true});
+}
+const rdapResponses=new WeakMap<Response,UsageEvent>();
+export async function markRdapWarning(response:Response,errorCode="rdap_unconfirmed"){
+  const event=rdapResponses.get(response);
+  if(!event)return;
+  // warning is derived from this error code. The status column stays within the existing check.
+  const warning:UsageEvent={...event,status:"succeeded",errorCode:/^[a-z][a-z0-9_]{0,79}$/.test(errorCode)?errorCode:"rdap_unconfirmed"};
+  await write(warning);
+  rdapResponses.set(response,warning);
+}
+export function baseModelId(model:string){
+  return model.replace(/-\d{4}-\d{2}-\d{2}$/,"");
+}
+// Budget estimates and recorded costs must price the same model id.
+// A dated snapshot returned by the provider wins when it belongs to the requested model.
+export function pricedModelId(requested:string,returned:unknown){
+  if(typeof returned!=="string"||!returned||returned.length>160)return requested;
+  if(returned===requested||baseModelId(returned)===baseModelId(requested))return returned;
+  return requested;
+}
+function priceRulesFor(event:Pick<UsageEvent,"provider"|"model">,rules:PriceRule[]){
+  const exact=rules.filter(r=>r.provider===event.provider&&r.model===event.model);
+  const base=baseModelId(event.model);
+  const fallback=base===event.model?[]:rules.filter(r=>r.provider===event.provider&&r.model===base);
+  // Snapshot rates win per unit. A missing snapshot unit falls back to the base model.
+  return {exact,fallback};
+}
 export function estimateUsage(event:Pick<UsageEvent,"provider"|"model"|"units"|"usageKnown"|"imageSize">,rules:PriceRule[]){
   if(!event.usageKnown)return {usd:null,knownUsd:0,missing:["usage"]};
   if(event.provider==="local")return {usd:0,knownUsd:0,missing:[] as string[]};
-  const rates=rules.filter(r=>r.provider===event.provider&&r.model===event.model);
-  const findRate=(key:keyof UsageUnits)=>rates.find(r=>r.unit===key&&r.variant===event.imageSize)??rates.find(r=>r.unit===key&&r.variant==="");
+  const rates=priceRulesFor(event,rules);
+  const findRate=(key:keyof UsageUnits)=>
+    rates.exact.find(r=>r.unit===key&&r.variant===event.imageSize)??rates.exact.find(r=>r.unit===key&&r.variant==="")
+    ??rates.fallback.find(r=>r.unit===key&&r.variant===event.imageSize)??rates.fallback.find(r=>r.unit===key&&r.variant==="");
   // A configured flat per-image/second estimate is an alternative billing
   // basis. Counts remain visible alongside tokens but are never charged twice.
   const flat=event.units.images&&findRate("images")?"images":event.units.audioSeconds&&findRate("audioSeconds")?"audioSeconds":null;
@@ -163,11 +214,47 @@ export function estimateUsage(event:Pick<UsageEvent,"provider"|"model"|"units"|"
   return {usd:missing.length?null:knownUsd,knownUsd,missing};
 }
 export type UsageTotal={key:string;brandName:string;calls:number;failures:number;retries:number;holds:number;durationMs:number;elapsedMs:number;estimatedUsd:number;unpricedCalls:number;providers:string[];engines:string[];status:string;date:string;end:string;noUsage?:boolean};
+const optionalLookup=(event:UsageEvent)=>event.model==="rdap"&&(event.step==="domain-registration-check"||event.step==="domain-bootstrap");
+function latestBy(events:UsageEvent[],id:(event:UsageEvent)=>string){
+  const latest=new Map<string,UsageEvent>();
+  for(const event of events){
+    const key=id(event),previous=latest.get(key);
+    if(!previous||event.startedAt>=previous.startedAt)latest.set(key,event);
+  }
+  return [...latest.values()];
+}
+function groupStatus(events:UsageEvent[],kind:"run"|"session"|"group"){
+  if(events.some(event=>event.status==="running"))return "running";
+  const material=events.filter(event=>!optionalLookup(event));
+  const operation=(event:UsageEvent)=>event.operation||event.step;
+  const unrecovered=latestBy(material,event=>event.runId+"\0"+operation(event)).some(event=>event.status==="failed");
+  const materialFailures=material.filter(event=>event.status==="failed");
+  const optionalFailures=events.some(event=>optionalLookup(event)&&event.status==="failed");
+  const warnings=events.some(event=>event.errorCode==="rdap_unconfirmed");
+  const runOk=(runId:string)=>!latestBy(material.filter(event=>event.runId===runId),event=>operation(event)).some(event=>event.status==="failed");
+  if(kind==="session"){
+    // Recover by stage (engine), not by the failure's step label. A later
+    // successful logo research run must leave the session partial.
+    const recoveredLater=unrecovered&&materialFailures.every(failed=>material.some(event=>
+      event.engine===failed.engine&&event.status==="succeeded"&&event.runId!==failed.runId&&event.startedAt>failed.startedAt&&runOk(event.runId)));
+    if(unrecovered&&!recoveredLater)return "failed";
+    // A later successful run must not hide an earlier failed run.
+    if(materialFailures.length)return "partial";
+    if(optionalFailures||warnings)return "warning";
+  }else if(kind==="group"){
+    if(materialFailures.length)return unrecovered&&!material.some(event=>event.status==="succeeded")?"failed":"partial";
+    if(optionalFailures||warnings)return "warning";
+  }else{
+    if(unrecovered)return "failed";
+    if((optionalFailures||warnings)&&!materialFailures.length)return "warning";
+  }
+  const latest=latestBy(events,()=> "group")[0];
+  return latest?.status??"succeeded";
+}
 export function summarizeUsage(events:UsageEvent[],rules:PriceRule[]){
-  const collect=(key:(e:UsageEvent)=>string)=>{
+  const collect=(key:(e:UsageEvent)=>string,kind:"run"|"session"|"group")=>{
     const groups=new Map<string,UsageTotal>();
-    const latest=new Map<string,string>();
-    const running=new Set<string>();
+    const members=new Map<string,UsageEvent[]>();
     for(const event of events){
       const id=key(event),price=estimateUsage(event,rules);
       const row=groups.get(id)??{key:id,brandName:event.brandName,calls:0,failures:0,retries:0,holds:0,durationMs:0,elapsedMs:0,estimatedUsd:0,unpricedCalls:0,providers:[],engines:[],status:"succeeded",date:event.startedAt,end:event.endedAt??event.startedAt};
@@ -175,23 +262,30 @@ export function summarizeUsage(events:UsageEvent[],rules:PriceRule[]){
       row.estimatedUsd=Math.round((row.estimatedUsd+price.knownUsd)*1e10)/1e10;row.unpricedCalls+=Number(price.usd===null);
       if(!row.providers.includes(event.provider))row.providers.push(event.provider);
       if(!row.engines.includes(event.engine)){row.engines.push(event.engine);row.engines.sort();}
-      if(!latest.has(id)||event.startedAt>=latest.get(id)!){row.status=event.status;latest.set(id,event.startedAt);}
-      if(event.status==="running")running.add(id);
       if(event.startedAt<row.date)row.date=event.startedAt;
       if((event.endedAt??event.startedAt)>row.end)row.end=event.endedAt??event.startedAt;
       row.elapsedMs=Math.max(0,Date.parse(row.end)-Date.parse(row.date));
       if(!row.brandName)row.brandName=event.brandName;
       groups.set(id,row);
+      members.set(id,[...(members.get(id)??[]),event]);
     }
-    return [...groups.values()].map(row=>running.has(row.key)?{...row,status:"running"}:row);
+    return [...groups.values()].map(row=>({...row,status:groupStatus(members.get(row.key)??[],kind)}));
   };
-  return {sessions:collect(e=>e.sessionId??"unassigned"),runs:collect(e=>e.runId),engines:collect(e=>e.engine),
-    days:collect(e=>e.startedAt.slice(0,10)),months:collect(e=>e.startedAt.slice(0,7))};
+  return {sessions:collect(e=>e.sessionId??"unassigned","session"),runs:collect(e=>e.runId,"run"),engines:collect(e=>e.engine,"group"),
+    days:collect(e=>e.startedAt.slice(0,10),"group"),months:collect(e=>e.startedAt.slice(0,7),"group"),
+    steps:collect(e=>e.engine+" · "+e.step,"group")};
 }
 export function usageCsv(events:UsageEvent[],rules:PriceRule[]){
   const cell=(value:unknown)=>{let s=String(value??"");if(/^[=+@\-\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
   const header=["session_id","run_id","brand","date","engine","step","provider","model","status","attempt","duration_ms",...unitKeys,"image_size","estimated_usd","estimate_status"];
   const rows=events.map(e=>{const price=estimateUsage(e,rules);return[e.sessionId,e.runId,e.brandName,e.startedAt,e.engine,e.step,e.provider,e.model,e.status,e.attempt,e.durationMs,...unitKeys.map(k=>e.units[k]),e.imageSize,price.usd,price.usd===null?"incomplete estimate":"estimate"];});
+  return [header,...rows].map(row=>row.map(cell).join(",")).join("\r\n")+"\r\n";
+}
+export function usageStepsCsv(events:UsageEvent[],rules:PriceRule[]){
+  const cell=(value:unknown)=>{let s=String(value??"");if(/^[=+@\-\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
+  const steps=summarizeUsage(events,rules).steps;
+  const header=["step","calls","failed","estimated_usd","unpriced_calls"];
+  const rows=steps.map(row=>[row.key,row.calls,row.failures,row.estimatedUsd,row.unpricedCalls]);
   return [header,...rows].map(row=>row.map(cell).join(",")).join("\r\n")+"\r\n";
 }
 export async function priceRules():Promise<PriceRule[]>{
@@ -223,7 +317,12 @@ export async function listUsageEvents(filters:{sessionId?:string;from?:string;to
       and ($3::timestamptz is null or started_at<$3) and ($4::text is null or resolved_brand ilike $4 escape '\\')
       and ($5::text is null or engine=$5) order by started_at desc,id limit $6`,
     [filters.sessionId??null,filters.from??null,filters.to??null,filters.brand?"%"+filters.brand.replace(/[\\%_]/g,"\\$&")+"%":null,filters.engine??null,filters.limit===undefined?null:Math.min(50000,Math.max(1,filters.limit))]);
-  return rows.map(r=>({...r,startedAt:new Date(r.startedAt).toISOString(),endedAt:r.endedAt?new Date(r.endedAt).toISOString():null}));
+  return rows.map(r=>{
+    const raw=r.units as UsageUnits&{operation?:unknown};
+    const operation=typeof raw?.operation==="string"&&/^[a-f0-9]{8,32}$/.test(raw.operation)?raw.operation:undefined;
+    const units={...raw};delete (units as {operation?:unknown}).operation;
+    return {...r,units,startedAt:new Date(r.startedAt).toISOString(),endedAt:r.endedAt?new Date(r.endedAt).toISOString():null,...(operation?{operation}:{})};
+  });
 }
 export async function includeUnrecordedSessions(totals:UsageTotal[],filters:{sessionId?:string;from?:string;to?:string;brand?:string;engine?:string}):Promise<UsageTotal[]>{
   // Include founders who have not made a call yet, without importing interview

@@ -69,7 +69,7 @@ test("Each paid POST needs a single-use reservation of its own kind, including u
   const attempts=await Promise.allSettled([b.searchSend(url,post),b.searchSend(url,post)]);
   assert.equal(attempts.filter(a=>a.status==="fulfilled").length,1);
   assert.equal(sent,1);
-  assert.deepEqual({...b.usage},{reservedCents:1,modelUSD:0,searchUSD:.01,models:0,queries:1,unverified:0});
+  assert.deepEqual({...b.usage},{reservedCents:1,modelUSD:0,searchUSD:.01,models:0,queries:1,searchCredits:0,unverified:0});
 });
 
 test("Selected models and Firecrawl read original bodies; search reservations stay held without an invoice",async t=>{
@@ -103,7 +103,7 @@ test("Selected models and Firecrawl read original bodies; search reservations st
   await assert.rejects(b.searchSend(meta,get),/spend_limit/);
   await assert.rejects(b.searchSend(meta.replace("gen-test","gen-model"),get),/spend_limit/);
   assert.deepEqual(calls,[url,"https://api.firecrawl.dev/v2/search"]);
-  assert.deepEqual({...b.usage},{reservedCents:4,modelUSD:.0049,searchUSD:0,models:1,queries:1,unverified:0});
+  assert.deepEqual({...b.usage},{reservedCents:4,modelUSD:.0049,searchUSD:0,models:1,queries:1,searchCredits:1,unverified:0});
   assert.ok(!JSON.stringify(b.usage).includes(key));
 });
 
@@ -126,7 +126,7 @@ test("Missing and invalid receipts remain unverified with no automatic retry, re
   }
   assert.equal(await b.reserve("model",10),true);
   assert.equal(count,6);
-  assert.deepEqual({...b.usage},{reservedCents:70,modelUSD:0,searchUSD:0,models:6,queries:0,unverified:6});
+  assert.deepEqual({...b.usage},{reservedCents:70,modelUSD:0,searchUSD:0,models:6,queries:0,searchCredits:0,unverified:6});
   assert.ok(!JSON.stringify(b.usage).includes("secret"));
 });
 
@@ -161,6 +161,25 @@ test("Firecrawl searchSend accepts the Firecrawl URL after a search reservation 
   await assert.rejects(b.searchSend(url,post),/spend_limit/);
 });
 
+test("Firecrawl credits follow provider receipts, with one reservation per logical search",async()=>{
+  const replies=[
+    Response.json({success:false,creditsUsed:2},{status:503}),
+    Response.json({success:true,credits_used:3,data:{web:[]}}),
+    Response.json({success:true,data:{web:"invalid"}}),
+    Response.json({success:true,creditsUsed:0,data:{web:[]}}),
+  ];
+  const budget=createBudget(async()=>replies.shift()!);
+  const search=firecrawlSearch("offline-key",budget.searchSend,{sleep:async()=>{}});
+  for(const status of ["completed","failed","completed"]){
+    assert.ok(await budget.reserve("search",1));
+    assert.equal((await search("skincare Nigeria",new AbortController().signal)).status,status);
+    assert.equal(budget.usage.searchCredits,5);
+  }
+  assert.equal(budget.usage.queries,3);
+  assert.equal(budget.usage.reservedCents,9);
+  assert.equal(budget.usage.unverified,1);
+});
+
 test("Selected OpenAI uses one reservation and token estimates do not release funds",async t=>{
   const flags={IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_REALTIME_SEMANTIC:"1",IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",
     IMPRINT_OPENROUTER_MODELS:"openai/gpt-6.2-sol",IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention",
@@ -180,7 +199,7 @@ test("Selected OpenAI uses one reservation and token estimates do not release fu
   const job=namingModel({prices:priceFixture,resolve:providerFixture("openai","gpt-4.1","openai-fixture-key"),send:b.modelSend});
   const result=await job({role:"director",system:"Judge a name.",data:{name:"Test"}},new AbortController().signal);
   assert.deepEqual(result.value,{ok:true});
-  assert.equal(result.costUSD,(2*100+10*50)/1_000_000);
+  assert.equal(result.costUSD,b.usage.modelUSD);
   assert.equal(b.usage.models,1);
   assert.equal(b.usage.modelUSD,(2*100+8*50)/1_000_000);
   assert.equal(b.usage.reservedCents,10);

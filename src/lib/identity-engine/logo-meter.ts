@@ -49,7 +49,7 @@ export async function remainingLogoCents() {
   return Math.max(0,LOGO_TEST_CENTS-await spentCents());
 }
 
-export async function reserveLogoCall(input:{requestId:string; cents:number; run:string; action:"research"|"symbol"|"draw"|"refine"|"develop"; index?:number},testing=false) {
+export async function reserveLogoCall(input:{requestId:string; cents:number; run:string; action:"research"|"symbol"|"draw"|"refine"|"develop"; index?:number},testing=false,claimRetry?:()=>Promise<number>) {
   const {requestId,cents,run,action,index} = input;
   ensure(Number.isSafeInteger(cents) && cents>0 && cents<=LOGO_TEST_CENTS,"Invalid cost.");
   const key = hold+sha256(requestId);
@@ -68,9 +68,12 @@ export async function reserveLogoCall(input:{requestId:string; cents:number; run
       ensure(inserted.length,"This action was already requested. It will not be billed again.","duplicate_request",409);
     };
     await once(key,cents);
-    if (action==="draw") await once(prefix+"draw:"+sha256(run+"."+index),1);
-    // A continuation is bound to a unique signed rough, including for revisions.
-    if (action==="develop") await once(prefix+"develop:"+sha256(run),1);
+    // Preserve the old debit and direction lock. A confirmed replacement
+    // consumes the failed attempt instead, atomically with the new debit.
+    let attempt=1;
+    if (claimRetry) attempt=await claimRetry();
+    else if (action==="draw") await once(prefix+"draw:"+sha256(run+"."+index),1);
+    else if (action==="develop") await once(prefix+"develop:"+sha256(run),1);
     if (!testing&&action==="refine") {
       const refinements = await sql(
         "insert into request_limits(bucket,hits,window_start) values($1,1,now()) " +
@@ -78,7 +81,7 @@ export async function reserveLogoCall(input:{requestId:string; cents:number; run
         [prefix+"refine:"+sha256(run)]);
       ensure(refinements.length,"Both redraws have been used for this test.","refinement_limit",409);
     }
-    return {key,cents,testing};
+    return {key,cents,testing,attempt};
   });
 }
 

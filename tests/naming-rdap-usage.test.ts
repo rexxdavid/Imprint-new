@@ -27,13 +27,13 @@ test("Pinned free RDAP calls have known zero cost, and a valid not-found result 
   assert.doesNotMatch(JSON.stringify(rows),/fictional-test-name|verisign|data\.iana/);
 });
 
-test("Failed or invalid free RDAP lookups remain failures and unknown availability, without unpriced bills",async()=>{
-  for(const mode of ["network","http","invalid-404"] as const){
+test("Failed free RDAP lookups remain failures and unknown availability, without unpriced bills",async()=>{
+  for(const mode of ["network","http"] as const){
     const events=new Map<string,UsageEvent>();
     const lookup=registryRdap(async input=>{
       if(String(input)===bootstrap)return services();
       if(mode==="network")throw Error("private upstream details");
-      return mode==="http"?Response.json({error:"private upstream details"},{status:503}):Response.json({errorCode:500},{status:404});
+      return Response.json({error:"private upstream details"},{status:503});
     });
     const result=await withUsageSink(async event=>{events.set(event.id,event);},()=>lookup("fictional-test-name.com",signal()));
     assert.deepEqual(result,{status:"unknown",url:null});
@@ -42,6 +42,57 @@ test("Failed or invalid free RDAP lookups remain failures and unknown availabili
     assert.equal(estimateUsage(last,[]).usd,0);assert.ok(last.durationMs>=0);
     assert.doesNotMatch(JSON.stringify(rows),/private upstream details/);
   }
+});
+
+test("An empty bare RDAP 404 is an available domain and a successful lookup",async()=>{
+  const events=new Map<string,UsageEvent>();
+  const lookup=registryRdap(async input=>String(input)===bootstrap?services():new Response(null,{status:404}));
+  const result=await withUsageSink(async event=>{events.set(event.id,event);},()=>lookup("fictional-test-name.com",signal()));
+  assert.equal(result.status,"not_found");
+  const last=[...events.values()].at(-1)!;
+  assert.equal(last.status,"succeeded");assert.equal(last.usageKnown,true);
+});
+
+test("HTML and non-JSON RDAP 404 bodies stay unconfirmed and are logged as warnings",async()=>{
+  for(const response of [
+    new Response("<html>not found</html>",{status:404,headers:{"content-type":"text/html"}}),
+    new Response("not found",{status:404,headers:{"content-type":"text/plain"}}),
+  ]){
+    const events=new Map<string,UsageEvent>();
+    const lookup=registryRdap(async input=>String(input)===bootstrap?services():response.clone());
+    const result=await withUsageSink(async event=>{events.set(event.id,event);},()=>lookup("fictional-test-name.com",signal()));
+    assert.equal(result.status,"unknown");
+    const last=[...events.values()].at(-1)!;
+    assert.equal(last.status,"succeeded");
+    assert.equal(last.errorCode,"rdap_unconfirmed");
+  }
+});
+
+test("Malformed, oversized, and unreadable RDAP 404 bodies stay unconfirmed and are logged as warnings",async()=>{
+  const cases:Array<()=>Response>=[
+    ()=>new Response("{not-json",{status:404}),
+    ()=>new Response("x".repeat(270000),{status:404,headers:{"content-length":"270000"}}),
+    ()=>new Response(new ReadableStream({start(controller){controller.error(Error("read failed"));}}),{status:404}),
+  ];
+  for(const response of cases){
+    const events=new Map<string,UsageEvent>();
+    const lookup=registryRdap(async input=>String(input)===bootstrap?services():response());
+    const result=await withUsageSink(async event=>{events.set(event.id,event);},()=>lookup("fictional-test-name.com",signal()));
+    assert.equal(result.status,"unknown");
+    const last=[...events.values()].at(-1)!;
+    assert.equal(last.status,"succeeded");
+    assert.equal(last.errorCode,"rdap_unconfirmed");
+    assert.equal(summarizeUsage([...events.values()],[]).sessions[0]?.status,"warning");
+  }
+});
+
+test("A JSON RDAP 404 without errorCode 404 stays unknown and the lookup is still logged as successful",async()=>{
+  const events=new Map<string,UsageEvent>();
+  const lookup=registryRdap(async input=>String(input)===bootstrap?services():Response.json({title:"missing"},{status:404}));
+  const result=await withUsageSink(async event=>{events.set(event.id,event);},()=>lookup("fictional-test-name.com",signal()));
+  assert.equal(result.status,"unknown");
+  const last=[...events.values()].at(-1)!;
+  assert.equal(last.status,"succeeded");assert.equal(last.usageKnown,true);
 });
 
 test("Only the pinned RDAP usage contracts may be labelled non-billable or accept not-found responses",async()=>{
