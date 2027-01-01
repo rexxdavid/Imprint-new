@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import sharp from "sharp";
-import {directFromBrief,boardContext,socialDecision} from "../src/lib/studio-live/board-strategy";
+import {directFromBrief,boardContext,boardStartingPoints,socialDecision} from "../src/lib/studio-live/board-strategy";
 import {boardCopy,checkRoutes,readBoardArt} from "../src/lib/studio-live/moodboard";
 import {autonomousBoards,boardCommissions,createStudioDirector,type StudioBrief} from "../src/lib/studio-live/studio-director";
 import {openStudio,type Asset} from "../src/lib/studio-live/studio-flow";
@@ -92,7 +92,8 @@ test("The standalone director keeps three complete artworks byte for byte with n
     assert.deepEqual(request,commissions[n]);
     assert.match(request.prompt,/Overshirts/);
     assert.match(request.prompt,/finished landscape/);
-    assert.match(request.prompt,/triptych/);
+    assert.match(request.prompt,/three independent/i);
+    assert.doesNotMatch(request.prompt,/triptych|shared baseline|avatar|single panoramic/i);
     assert.doesNotMatch(request.prompt,/Manchester|Duffel|Glow|secret/i);
     assert.equal(request.references.length,1);
     assert.equal(request.continuityFrom,undefined);
@@ -186,14 +187,25 @@ test("Studio rejects duplicates before success and rechecks decoded pixels on re
         }
         return Response.json({data:[{b64_json:(await photo(repeat?1:i)).toString("base64")}]});
       }
-      let text="Tailoring",annotations:unknown[]=[];
+      let text="Tailoring uses the cuff to draw attention to the hand.",annotations:unknown[]=[];
       if(req.tools){
         assert.doesNotMatch(req.input,/Parallel|Glow/);
         annotations=["first","second"].map(host=>({type:"url_citation",url:"https://"+host+".example/tailoring",title:"Tailoring"}));
       }else{
         const data=JSON.parse(req.input[0].content[0].text);
-        assert.deepEqual(data.direction,directFromBrief(b));
-        text=JSON.stringify(data.direction);
+        assert.deepEqual(data.startingPoints,boardStartingPoints(b));
+        assert.ok(!data.direction);
+        assert.doesNotMatch(JSON.stringify(data),/Manchester|Duffel/);
+        const seed=directFromBrief(b);
+        text=JSON.stringify({...seed,concepts:seed.concepts.map((c,i)=>({...c,presentation:{
+          finding:0,observation:"uses the cuff to draw attention",relevance:"Riders turn to signal.",
+          decision:"Frame the turn of a cuff.",premise:c.purpose,medium:"Contact print",
+          reason:"A shirt changes when the cyclist signals.",photography:c.art.light,colour:"Pale text on dark cloth",
+          material:"Stiff fold",application:"Lookbook",placement:["foreground","side","centre"][i],
+          arrangement:c.title,gesture:["turn","fold","stop"][i],typography:"A scale shift with the seam",
+          social:"Independent details",coherence:"The cuff folds repeat throughout.",
+          specificity:c.purpose,comparison:"The shift of a seam relates to a cyclist turning."
+        }}))});
       }
       return Response.json({status:"completed",output:[{type:"web_search_call",status:"completed"},
         {type:"message",role:"assistant",content:[{type:"output_text",text,annotations}]}]});
@@ -218,13 +230,65 @@ test("Studio rejects duplicates before success and rechecks decoded pixels on re
   assert.deepEqual(calls,["boards:search","boards:direction","board-1","board-2","board-2","board-3"]);
 });
 
-test("Public material and origin copy uses whole founder sentences and respects a withdrawal",async()=>{
+test("The public origin is a private source for decisions, never a customer caption",async()=>{
   const b=brief(await logo());
   const origin="My family tradition of working together inspired this shop.";
   const from={...b,boardContext:{origin},story:JSON.stringify({offer:"We make overshirts and trousers.",
     audience:"Cyclists who want room to move on the commute.",difference:"We reinforce the cotton seam with silk."})};
-  const {concepts}=directFromBrief(from);
-  assert.ok(concepts.some(c=>c.art.support===origin));
-  assert.ok(concepts.some(c=>c.art.support==="We reinforce the cotton seam with silk."));
+  const {concepts,opening,developedCore}=directFromBrief(from);
+  assert.ok(concepts.some(c=>c.art.evidence.includes("My family")));
+  const visible=concepts.map(({title,purpose,feeling,art})=>
+    [title,purpose,feeling,art.headline,art.support,...art.posts.map(p=>p.line)]);
+  assert.doesNotMatch(JSON.stringify([visible,opening,developedCore]),/My family|inspired this|We reinforce/i);
   assert.ok(!JSON.stringify(directFromBrief({...from,boardContext:{}})).includes("My family"));
+  assert.ok(!JSON.stringify(boardStartingPoints({...from,boardContext:{}})).includes("My family"));
+  const replay=directFromBrief({...from,boardRendering:"press"});
+  assert.ok(replay.concepts.some(c=>c.art.support===origin));
+  assert.ok(replay.concepts.some(c=>c.art.support==="We reinforce the cotton seam with silk."));
+});
+
+test("A brand can suggest a relationship, the customer's conditions, and a contrast in use without prescribing staging",async()=>{
+  const b={...brief(await logo()),name:"Ìlérí",story:JSON.stringify({
+    offer:"We make body oil and shea-baobab balm.",audience:"People who want light body care in humid weather.",
+    difference:"We wrap amber glass in raw linen."}),
+    boardContext:{origin:"My family taught me to care for my skin.",channels:["Instagram"]},
+    photoEvidence:{facts:[],range:{heroes:["Body oil","Shea-baobab balm"],proposals:[]}}};
+  const points=boardStartingPoints(b);
+  assert.deepEqual(points,boardStartingPoints({...b,name:"New name"}));
+  assert.equal(new Set(points.map(p=>p.question)).size,3);
+  assert.ok(points.some(p=>p.evidence.includes("humid weather")&&/conditions/.test(p.question)));
+  assert.ok(points.some(p=>p.evidence.includes("family")&&/relationship/.test(p.question)));
+  assert.ok(points.some(p=>p.evidence.includes("body oil")&&/differ in use/.test(p.question)));
+  assert.doesNotMatch(JSON.stringify(points),/window light|gesture|typeface|triptych|breeze|drop\.|dab\.|like this|6:12/i);
+  for(const p of points)assert.deepEqual(Object.keys(p).sort(),["evidence","question"]);
+  const coffee=boardStartingPoints({...b,story:JSON.stringify({offer:"Whole beans and drip bags.",
+    audience:"Commuters who want coffee without a machine.",difference:"A stripe marks each roast level."}),
+    photoEvidence:{facts:[],range:{heroes:["Whole beans","Drip bags"],proposals:[]}},
+    boardContext:{origin:"I brewed coffee with my sister before the first bus."}});
+  assert.ok(coffee.some(p=>p.evidence.includes("stripe")&&/choose/.test(p.question)));
+  assert.equal(coffee.filter(p=>p.evidence.includes("machine")).length,1);
+  assert.doesNotMatch(JSON.stringify(coffee),/humid|balm|skin|body oil/);
+});
+
+test("Confirmed and corrected direction signals outrank guesses, excluding withdrawn and unrelated answers",async()=>{
+  const source=brief(await logo());
+  const decisions={signals:[
+    {field:"need",status:"confirmed",value:"A long journey"},
+    {field:"need",status:"corrected",value:"One quick errand"},
+    {field:"feeling",status:"confirmed",value:"Composure under pressure"},
+    {field:"values",status:"corrected",value:"Repair instead of replacement"},
+    {field:"personality",status:"planned",value:"A voice for next year"},
+    {field:"founder",status:"confirmed",value:"Someone from the old school"}]};
+  const b={...source,planning:{decisions} as StudioBrief["planning"]};
+  const points=boardStartingPoints(b);
+  assert.deepEqual(points.map(p=>p.evidence),["One quick errand","Composure under pressure","Repair instead of replacement"]);
+  decisions.signals[1].value="Private answer";
+  decisions.signals[3].value="Duffel bag";
+  assert.doesNotMatch(JSON.stringify(boardStartingPoints(b)),/long journey|private|duffel|next year|old school/i);
+  decisions.signals.splice(0,decisions.signals.length,
+    {field:"difference",status:"corrected",value:"A second seam. This is private."},
+    {field:"personality",status:"confirmed",value:"Curious and candid"});
+  const corrected=boardStartingPoints(b);
+  assert.ok(corrected.some(p=>p.evidence==="Curious and candid"&&/character/.test(p.question)));
+  assert.doesNotMatch(JSON.stringify(corrected),/cotton seam|second seam|private/i);
 });

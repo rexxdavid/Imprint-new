@@ -26,7 +26,7 @@ import {sha256Svg} from "../src/lib/identity-engine/production-validator";
 import {promoteReconstruction,reconstructLogo} from "../src/lib/identity-engine/reconstruction";
 import {persistPhase3Records} from "../src/lib/identity-engine/phase3-persist";
 import {persistPhase7Records} from "../src/lib/identity-engine/phase7-persist";
-import {approvedProject} from "../src/lib/studio-live/project";
+import {approvedProject,projectScreen} from "../src/lib/studio-live/project";
 import {buildStudioHandoffV1} from "../src/lib/identity-engine/studio-handoff";
 import {createIdentityStore,IDENTITY_ROW_BUDGET,freshIdentityState,type IdentityDb} from "../src/lib/identity-engine/store";
 import {GATE4_VERSION,type IdentityState} from "../src/lib/identity-engine/types";
@@ -267,6 +267,58 @@ test("public topics can describe phone repairs without allowing contact details"
 // Keep one in-memory Postgres instance for the paired HTTP fixtures.
 before(resetLocalDbForTests);
 after(resetLocalDbForTests);
+test("A campaign snapshots only recent selected presentation hashes from this approved identity",async t=>{
+  const other="other-session",db={sql,transaction};
+  t.after(async()=>{await sql("delete from sessions where id in ($1,$2)",[sessionId,other]);});
+  for(const owner of [sessionId,other]){
+    await sql("insert into sessions(id,resume_token_hash,semantic_consent,semantic_consent_revision) values($1,$2,true,1)",
+      [owner,sha256(randomUUID())]);
+  }
+  const state=await createIdentityStore(sessionId,db).writeState(0,approved());
+  const pins=await provisionStudio(db,"inspect",{sessionId},env);
+  const parent=pins.identityDigest;
+  const grant=(campaignId:string)=>provisionStudio(db,"campaign",{sessionId,...pins,campaignId,
+    publicTopic,calls:8,expiresAt,title:"Opening spread",brief:"Follow how a reader opens the book."},env);
+  const habits=(n:number)=>({placement:sha256("place"+n),arrangement:sha256("arrange"+n),
+    gesture:sha256("move"+n),typography:sha256("type"+n),social:sha256("social"+n)});
+  const snapshot=async(id:string)=>(await sql("select payload from imprint_studio_runs where session_id=$1 and campaign_id=$2",
+    [sessionId,id]))[0].payload;
+  async function edition(n:number,campaign?:string,chosen:unknown=habits(n),owner=sessionId,root=parent,stage="revealed"){
+    const payload={files:{},state:{stage,selectedBoardId:"chosen",boards:[
+      {id:"unselected",boardCampaign:{habits:habits(0)}},
+      {id:"chosen",direction:"Never inherit this sentence.",boardCampaign:{habits:chosen}}]},
+      deliveryApproval:{checkedAt:new Date(1700000000000+n*1000).toISOString()}};
+    await sql(`insert into imprint_studio_runs(session_id,identity_digest,public_topic,expires_at,
+      parent_digest,campaign_id,campaign_title,campaign_brief,payload)
+      values($1,$2,$3,now()+interval '1 hour',$4,$5,$6,$7,$8)`,
+      [owner,editionDigest(root,campaign),publicTopic,campaign?root:null,campaign??null,
+       campaign?"Old title":null,campaign?"Unrelated message":null,JSON.stringify(payload)]);
+  }
+  await assert.rejects(grant("missing-parent"),/not_created/);
+  await edition(1,undefined,null);
+  await grant("no-history");
+  assert.deepEqual(await snapshot("no-history"),{});
+  await sql(`update imprint_studio_runs set payload=jsonb_set(payload,'{state,boards,1,boardCampaign,habits}',$3::jsonb)
+    where session_id=$1 and identity_digest=$2`,[sessionId,parent,JSON.stringify({...habits(1),copy:"Do not inherit"})]);
+  await edition(9,undefined,habits(9),other);
+  await edition(10,undefined,habits(10),sessionId,sha256("different identity"));
+  await edition(11,"unfinished",habits(11),sessionId,parent,"review");
+  await edition(12,"invalid",{...habits(12),social:"draft words"});
+  await edition(13,"legacy",null);
+  await grant("first");
+  assert.deepEqual(await snapshot("first"),{boardHistory:[habits(1)]});
+  for(let i=2;i<=8;i++)await edition(i,"edition-"+i);
+  await grant("latest");
+  const latest=await snapshot("latest");
+  assert.deepEqual(latest,{boardHistory:[8,7,6,5,4,3].map(habits)});
+  const screen=projectScreen(approvedProject(state,sessionId),{revision:0,worker_id:null,proof_digest:null,
+    stopped:false,expired:false,public_topic:publicTopic,payload:latest});
+  assert.ok(!JSON.stringify(screen).includes(habits(8).gesture));
+  assert.equal(Object.hasOwn(screen,"boardHistory"),false);
+  await assert.rejects(grant("first"),/not_created/);
+  assert.deepEqual(await snapshot("first"),{boardHistory:[habits(1)]});
+});
+
 for(const [stage,revision,amount] of [["boards:direction",1,2],["case:search",8,1]] as const){
   test(`Studio · a received invalid ${stage}/${revision} restores one call and preserves approved work`,async t=>{
     assert.equal(process.env.NODE_ENV,"production");

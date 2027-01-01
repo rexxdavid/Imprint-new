@@ -226,7 +226,7 @@ function ReadingView({spread,s,selected,art,logo,storyArt}:{spread:MobileSpread;
 export function StudioJourney({initial,token,close}:{initial:Screen;token?:string;close:(s:Screen,completed?:boolean)=>void}){
   const [s,setScreen]=useState(initial),[page,setPage]=useState<Panel>(resting(initial));
   const [motion,setMotion]=useState<Motion>(projectOpening(initial));
-  const [tab,setTab]=useState(Math.max(0,s.boards.findIndex(b=>b.id===s.selected)));
+  const [tab,setTab]=useState(Math.max(0,s.boards.findIndex(b=>b.id===(s.selected??s.heldBoard))));
   const [focus,setFocus]=useState(0),[slide,setSlide]=useState(0);
   const [layout,setLayout]=useState(false);
   // Only a new board receipt opens the preview. Resuming ready artwork
@@ -560,10 +560,12 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   else if(page==="board"&&board){
     nav=<Tabs numbered labels={s.boards.map(b=>b.title)} index={tab} choose={setTab}/>;
     content=<section className="choice" key={tab}>{art(board.image,board.title,"composition")}
-      <div className="explain"><h1>{board.title}</h1><p>{board.copy}{board.feeling&&<> {board.feeling}</>}</p>{topUp}{s.exhausted&&<p role="status">0 calls left. Ask your reviewer for a top-up before choosing another board.
+      <div className="explain"><h1>{board.title}</h1>{s.heldBoard===board.id?
+        <p role="status">We couldn’t verify this moodboard against your brief. Choose another direction or check this one again.</p>:
+        <p>{board.copy}{board.feeling&&<> {board.feeling}</>}</p>}{topUp}{s.exhausted&&<p role="status">0 calls left. Ask your reviewer for a top-up before choosing another board.
         {" "}<button className="under" onClick={()=>void act()}>Check balance</button></p>}</div></section>;
     foot=<><button className="under" onClick={()=>setDialog("element")}>Core element</button>
-      {next(board.id===s.selected?"Continue":"Use this moodboard",()=>board.id===s.selected?setPage("set"):
+      {next(board.id===s.selected?"Continue":s.heldBoard===board.id?"Check again":"Use this moodboard",()=>board.id===s.selected?setPage("set"):
         selected?setDialog("replace"):select(),!images[board.image]||!!((pending.length||s.exhausted)&&board.id!==s.selected))}</>;
   }else if((page==="set"||page==="item")&&item){
     const all=page==="set";

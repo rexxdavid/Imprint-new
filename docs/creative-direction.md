@@ -2,19 +2,35 @@
 
 ## How Studio builds the three moodboards
 
-Studio starts with one approved identity. The server reads the current offer, audience, difference, selected public origin and confirmed channels. It ranks possible encounters using evidence such as a customer constraint, a material, movement or a relationship. A shared source counts once before the planner considers another interpretation of the same fact. Each direction needs a traceable phrase, a customer encounter, light, composition and a detail someone could recognise with the mark covered. Withheld answers, unselected rounds and earlier boards cannot supply a direction.
+### Start with Ava
 
-The local planner uses explicit rules and English language cues. It has no text model and performs no web research. In configured Studio runs the research and text stages receive the ranked directions for refinement. Both paths validate the plan against its sources. The artist receives approved visual inputs and one scene at a time. When packaging needs continuity, the first completed board also serves as a construction reference for later options. The channel rationale, private notes and research dossier stay with Studio.
+The registered story carries the reviewed business, offer, audience and difference. The shared brief adds the selected need, personality, values, intended feeling, current channels and any public origin the founder chose to share. The director checks the source field, status and selected evidence before using an origin or a channel. A correction supersedes earlier wording. A withheld answer, raw transcript, later market or proposed extension cannot anchor a new campaign. Keep the original evidence in its private checkpoint.
 
-A moment records a subject, a customer need and a visible use of the recurring detail. A single photograph can serve several moments. A bakery can show the same check on a bag closure and an awning. A clothing collection might carry recognition through fit, a seam and a label without any extra ornament. A service can show the work, the setting and a result. The planner sets the scale and reading order for each direction.
+The same name, master, approved type cuts, colour roles, materials, confirmed range and core decisions govern all three boards. Strategy and naming observations inform the work. Only the approved facts establish what the business offers. The public search receives the server-approved category and market, never the founder’s story or artwork.
 
-Where the approved channels support social, the artist composes one photograph and one line of copy across three posts. Each post carries a beat of that sentence. Otherwise leave that set empty. Use real headlines and practical copy to demonstrate the typography. Protect the confirmed offers. A clearly labelled proposal can appear in supporting text. Only established offers belong in the shoot.
+### Decide how to present this brand
 
-Before the first image request, Studio checks all three plans, prompt sizes, font cuts, glyphs, logo contrast and glyph coverage. Repeated compositions, recycled sets of subjects, incomplete social sets and unsupported source phrases stop the run. Excluded terms from a shareable, reviewed naming round stay out of public board copy. Earlier signed decisions that contain only a digest remain readable.
+Studio prepares three questions from the current evidence. They invite different readings of the brief. They prescribe no campaign, panel count, camera angle or casting. An offline commission uses those questions directly and asks its renderer to develop original copy. It performs no external research. Explicit `boardRendering: "press"` retains the older separate photograph and typesetting workflow for replay.
 
-With a structured identity, the default commission is a finished image. The artist writes new public copy and designs the photograph, type, colour samples, physical application and any social work together. The photographer can use a family relationship as a subject without printing the interview. The confirmed products and approved material determine whether there is a box, an individual pack or an experience. Studio keeps the returned image intact. It rejects duplicates using decoded pixels, including on cached replies. The earlier separate photograph and typesetting path remains available for historical replay through `boardRendering: "press"`.
+With a structured identity, the configured director uses the existing research request and the planning request to develop three original campaigns. Each private plan records the following.
 
-Review the rendered work at full size. Check which details survive when the name is covered, the actual master lettering, colour chips, typography, the products or service and each planned use. Confirm a flat profile and three finished pieces whenever social was planned. Passing a plan and the local image checks alone cannot establish that every requested element appears in the pixels.
+- An excerpt from the founder evidence, a premise, a medium and why the medium expresses this quality.
+- A written finding, its relevance and the visible decision it informed. Store citation indices only for lines with matching offsets. A pooled observation stays unattributed. Written search results cannot establish that anyone inspected an image.
+- Roles for imagery, typography, colour, material and the actual customer encounter. One object can demonstrate several choices. A service may need no physical object at all.
+- Two separate questions with the mark covered. What holds the work together? What makes it specific to this brief?
+- A comparison with the other directions. Before a later campaign, the server snapshots up to six previously selected, released directions for this session and identity. It carries only hashes of normalised wording for focal placement, application arrangement, gesture, type treatment and social treatment. An overlap prompts scrutiny in the selected review. This comparison detects matching descriptions and can miss paraphrases or visually similar images.
+
+The preflight checks all three plans before reserving an image. It validates source phrases, research excerpts, identity restrictions, approved glyphs, prompt size and duplicate treatments. The artist receives one direction, the approved visual inputs, the campaign wording and the visible decisions. Where packaging needs continuity, board one supplies a construction reference only. Earlier or neighbouring campaign copy has no authority. The complete returned PNG is retained and its decoded pixels checked for duplicates, including during replay.
+
+Show the palette through contrast, surfaces and composition. Use type at a scale and rhythm that carries the message. Keep the technical specifications in the guide. When the founder’s channels support social discovery, develop three pieces each with a message, job and visual that works independently. They may live on physical applications or in a different medium. The campaign has no required panorama, profile mockup or grid.
+
+### Check the selected artwork
+
+The existing application planning request inspects the selected board alongside the master at high detail. It assesses coherence and specificity separately, plus marks, actual offers, typography, palette, material, integration and each planned social piece. A failed or incomplete assessment returns to the existing moodboard choices before any application image is commissioned. A founder can choose a different board or explicitly request another check. No automatic generation retry occurs.
+
+Only the selected campaign reaches the application brief. Its approved words and reference pixels travel together. Revalidate the recorded visual review before producing applications. Earlier editions remain readable under their original checks. Model judgement cannot establish pixel-perfect marks, font files or ink values. The delivery checks still apply.
+
+Run the offline regressions from the repository root with `NODE_ENV=production node --import tsx --test tests/studio-board*.test.ts tests/studio-moodboard.test.ts`. The simulated provider in the tests uses sample campaign concepts. No production code selects a campaign by brand name.
 
 ### Replaying a saved identity locally
 

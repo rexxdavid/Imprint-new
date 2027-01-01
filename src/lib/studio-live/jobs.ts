@@ -36,8 +36,9 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
   const mark=project.mark?(data.mark??await artwork(project.mark)):undefined;
   const director=createStudioDirector(config,io);
   const brief={lock,logo,name,story,core,identity,designEvidence:project.designEvidence,planning:project.planning,photoEvidence:photoEvidence(project),
+    ...(!state&&data.boardHistory?.length?{boardHistory:data.boardHistory}:{}),
     ...(!state&&project.boardPaper?{boardPaper:project.boardPaper}:{}),
-    ...(!state&&project.shared?{boardContext:boardContext(project.shared)}:{}),
+    ...((!state||state.stage==="planning")&&project.shared?{boardContext:boardContext(project.shared)}:{}),
     ...(project.shared?.naming?.excludedWords?.length?{excludedWords:project.shared.naming.excludedWords}:{}),
     ...(data.coreLead||data.developedCore?{approvedContext:project.core}:{}),
     ...(!state&&!data.coreLead&&project.coreOptions?.length?{availableElements:project.coreOptions}:{}),
@@ -64,7 +65,17 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
     return {...data,features:{photos,inspection}};
   }
   switch(state.stage){
-    case "planning":return {...data,edition:undefined,photography:undefined,features:undefined,media:[],files:undefined,state:step({type:"plan",plan:await director.plan(brief,state)})};
+    case "planning":{
+      try{
+        return {...data,edition:undefined,photography:undefined,features:undefined,media:[],files:undefined,
+          state:step({type:"plan",plan:await director.plan(brief,state)})};
+      }catch(error){
+        // Never regenerate or retry automatically. Keep all three artworks
+        // available so the founder can choose a different direction.
+        if(!(error instanceof Error)||error.message!=="board_review_required")throw error;
+        return {...data,state:step({type:"review_board"})};
+      }
+    }
     case "applications":return {...data,state:step({type:"applications",applications:await director.applications(brief,state)})};
     case "changes":return {...data,state:step({type:"revise",application:await director.revise(brief,state,state.changes[0].applicationId)})};
     case "building":{

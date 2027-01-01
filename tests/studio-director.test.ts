@@ -610,7 +610,7 @@ test("Each board gets its own composition and only the chosen visual decisions r
   assert.match(instructions,/recognise with the logo covered/);
   for(const [i,c] of directions.concepts.entries()){
     const prompt=String(calls[2+i].body.prompt);
-    assert.match(prompt,/flat profile/);
+    assert.match(prompt,/three independent/i);
     assert.match(prompt,/Tea/);
     assert.doesNotMatch(prompt,/Unverified study|Flask/);
     assert.doesNotMatch(prompt,/left 50%|top 75%|top.left square|a familiar face at the counter/i);

@@ -46,7 +46,7 @@ export type Screen = {
   coreElements?:CoreLead[];
   version:string; revision:number; stage:Stage; name:string; core:string; logo?:string; proof?:string;
   colours:{name:string;role:string;hex:string;proportion?:number}[]; fonts:{family:string;role:string;weight?:number}[];
-  boards:Picture[]; selected?:string; applications:Picture[];
+  boards:Picture[]; selected?:string; heldBoard?:string; applications:Picture[];
   notes?:Record<string,string>; pendingReceipt?:boolean;deliveryReview?:"blocked"|"pending";
   storyDraft?:string;
   reviewChecks?:string[]; reviewConflicts?:string[];

@@ -29,9 +29,9 @@ export const boardArtSchema=record({
 
 export const planBoards=[
   "Compare three genuinely different readings of this customer's world. Keep one identity.",
-  "For each art.evidence quote a short exact phrase from story, core or planning.decisions (example or confirmed signal). Choose a specific phrase, never a filler word or a research quote.",
+  "For each art.evidence quote a short exact phrase from foundation when supplied, otherwise use the approved story or selected decisions. Choose a specific phrase, never a filler word or a research quote.",
   "Translate that phrase into a signature someone can recognise with the logo covered. Use only approved means. Without graphics, use behaviour, casting, framing, light, material or type.",
-  "Make scene the defining customer encounter. Specify light and a composition whose hierarchy, movement and negative space come from this encounter. Change the encounter and composition across routes.",
+  "Let the idea dictate the scene. Describe the defining encounter, whether seen in a person, an action, an object or the work itself. Specify light and a composition whose hierarchy, movement and negative space come from this encounter. Change the encounter and composition across routes.",
   "Plan three to six connected moments at different scales, each with a different customer job, subject and visible use of the signature (cue). Use at least three distinct view values, including detail and either action or application. Give each cue a different job. Moments can share one picture.",
   "Choose relevant contexts. Clothing might turn from silhouette to seam, a service from a decision to a result. No default packaging, portrait, merchandise or store.",
   "Write headline and support as finished words a customer could encounter, in two approved type roles. Keep public lines short, truthful and free of stage directions.",
@@ -44,8 +44,8 @@ export const drawBoard=[
   "Let a decisive encounter dominate. Change scale, distance and rhythm as the eye travels. Combine related moments rather than making one box for each. Show the same signature doing different work across uses.",
   "Treat all moments as one production: consistent people, subjects, construction, light, materials and voice. Use the approved medium. Photographic scenes need authentic behaviour, tactile detail, coherent lenses and real shadows.",
   "Keep the standalone approved master clear. Show every confirmed hero prominently. No invented products, decorative devices, claims or headlines.",
-  "Make headline and support work inside real applications. Demonstrate type hierarchy. Integrate compact, legible family names and roles and named, flat swatches with exact HEX labels in the composition. Colour in a photograph is not a swatch.",
-  "Use the planned channel. For three posts show a flat profile and those three individually designed pieces. For zero omit social. No phones, screens or device props. Present digital work flat.",
+  "Make headline and support work inside real applications. Demonstrate type hierarchy. Use colour for scale, contrast and focus. Keep technical credits, specifications and labels for the guide.",
+  "Use the planned channel. Where approved, show three independent campaign pieces with different messages and visual roles. Each should also work by itself. For zero omit social. No phones, screens or device props. Present digital work flat.",
   "Print only approved identity details, product names and the supplied customer lines. Never print the planning, title, purpose, scene, job, cue or art direction."
 ].join(" ");
 
@@ -71,7 +71,7 @@ function approvedSources(b:StudioBrief){
   try{story=JSON.parse(b.story);}catch{story=b.story;}
   const choice=b.planning?.decisions;
   return [b.core,b.approvedContext,b.boardContext?.origin,...(b.photoEvidence?.range.heroes??[]),...(row(story)?Object.values(story).flat():[story]),choice?.direction?.example,
-    ...(choice?.signals.filter(s=>s.status!=="planned").map(s=>s.value)??[])]
+    ...(choice?.signals.filter(s=>s.status==="confirmed"||s.status==="corrected").map(s=>s.value)??[])]
     .filter((s):s is string=>typeof s==="string").map(normalize);
 }
 function excluded(value:string,b:StudioBrief){

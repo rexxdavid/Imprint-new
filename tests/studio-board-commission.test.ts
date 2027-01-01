@@ -65,7 +65,7 @@ test("A family bakery retains its own story and selected channels",()=>{
   const text=prompt(b,origin);
   assert.match(facts(text).relationship,/family kneads rye dough before sunrise/);
   assert.doesNotMatch(text,/Care passing|between generations|\bmy\b/i);
-  assert.match(text,/triptych/);
+  assert.match(text,/three independent/i);
   const offline=prompt({...b,boardContext:{origin,channels:["No social media"]}});
   assert.equal(facts(offline).social,false);
   assert.doesNotMatch(offline,/triptych|avatar/);

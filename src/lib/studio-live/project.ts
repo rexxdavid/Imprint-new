@@ -10,6 +10,7 @@ import type {IdentityState} from "../identity-engine/types";
 import type {Asset, StudioLock, StudioState} from "./studio-flow";
 import {revealedPdf} from "./studio-flow";
 import {validCoreDesign,type Screen,type MobileSpread,type CoreLead,type CoreOption,type CoreDesign} from "./contract";
+import type {BoardHabits} from "./board-presentation";
 import type {CaseDirection} from "./studio-director";
 import {checkedFacts,draftStory} from "./story";
 import {assertStudioMaster} from "./master";
@@ -216,6 +217,8 @@ export function guideRules(project:Project,design?:CoreDesign){
   return {smallSizeUse:project.smallSizeUse,...(project.markUse?{markUse:project.markUse}:{}),graphics:design?.graphics??[]};
 }
 export type RunData={
+  /** Private snapshot from completed editions. Never a source of creative content. */
+  boardHistory?:readonly BoardHabits[];
   corrections?:import("./case-correction").CopyCorrection[];
   photography?:import("./photography").Photography;
   features?:{photos:Asset[];inspection?:Asset};
@@ -233,7 +236,7 @@ export function projectScreen(p:Project,r:Run):Screen {
     stage:r.stopped||r.expired?"paused":state?.stage??(r.worker_id?"research":"ready"),
     name,core,colours,fonts,...(r.payload.developedCore?{coreElements:r.payload.developedCore.elements}:{}),...(p.namingCulture?{namingCulture:p.namingCulture}:{}),proof:r.proof_digest??undefined,logo:logo?.digest,
     boards:state?.boards.map(b=>({id:b.id,title:b.title,copy:b.story,image:b.asset.digest,...(b.opening?{opening:b.opening}:{}),...(b===state.boards[0]&&r.payload.openingArt?{openingImage:r.payload.openingArt.digest}:{}),...(b.feeling?{feeling:b.feeling}:{})}))??[],
-    selected:state?.selectedBoardId,
+    selected:state?.selectedBoardId,...(state?.heldBoardId?{heldBoard:state.heldBoardId}:{}),
     applications:state?.applications?.map(a=>({id:a.id,title:a.title,copy:a.purpose,image:a.asset.digest}))??[]};
   if(state?.stage==="failed"&&state.failure?.resume==="verifying"&&state.pdf)
     screen.deliveryReview=state.failure.reason==="delivery_hold"?"blocked":"pending";
