@@ -665,3 +665,73 @@ export async function buildCollectionProof(input:StudioExportInput,
   check(JSON.stringify(checked.spreads)===JSON.stringify(out.spreads),"invalid_mobile_edition");
   return {...out,release:false as const};
 }
+
+// A private proof accepts finished artwork, never a manuscript or a delivery
+// record. There is no redraw, publication grant, ZIP or signature on this path.
+async function proofPng(bytes:Bytes,master=false){
+  check(bytes instanceof Uint8Array&&bytes.length>0&&bytes.length<=16*1024*1024,"invalid_artwork_png");
+  const image=raster(bytes);
+  const meta=await image.metadata();
+  check(meta.format==="png"&&(!meta.pages||meta.pages===1)&&(!meta.orientation||meta.orientation===1)&&
+    meta.depth==="uchar"&&(master?meta.hasAlpha:meta.width===1536&&meta.height===1024),"invalid_artwork_png");
+  // Some decoders expose only the first frame of an animated PNG.
+  const file=buffer(bytes);
+  for(let pos=8;pos+8<=file.length;pos+=12+file.readUInt32BE(pos)){
+    const tag=file.toString("latin1",pos+4,pos+8);
+    check(tag!=="acTL","invalid_artwork_png");
+    if(tag==="IDAT")break;
+  }
+  return image.toColourspace("srgb").ensureAlpha().raw().toBuffer({resolveWithObject:true});
+}
+
+async function signaturePage(logo:Bytes,paper:string){
+  const {data,info:{width,height}}=await proofPng(logo,true);
+  let x0=width,y0=height,x1=-1,y1=-1,clear=false;
+  // Tight alpha bounds preserve disconnected accents and ignore hidden RGB.
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    if(!data[(y*width+x)*4+3]){clear=true;continue;}
+    x0=Math.min(x,x0);x1=Math.max(x,x1);
+    y0=Math.min(y,y0);y1=Math.max(y,y1);
+  }
+  check(clear&&x1>=x0&&y1>=y0,"invalid_artwork_master");
+  const {data:mark,info}=await sharp(data,{raw:{width,height,channels:4}})
+    .extract({left:x0,top:y0,width:x1-x0+1,height:y1-y0+1})
+    .resize(W*.40,H*.48,{fit:"inside"}).png().toBuffer({resolveWithObject:true});
+  // Assess the actual impression on the approved paper, including opacity.
+  // A faint black mark must not pass on the strength of its source RGB alone.
+  const ink=await raster(mark).flatten({background:paper}).raw().toBuffer();
+  const alpha=await raster(mark).extractChannel("alpha").raw().toBuffer();
+  const ground=light(paper);
+  let mass=0,visible=0;
+  for(let i=0;i<alpha.length;i++){
+    if(!alpha[i])continue;
+    const value=light("#"+ink.subarray(i*3,i*3+3).toString("hex"));
+    mass+=alpha[i];
+    if((Math.max(value,ground)+.05)/(Math.min(value,ground)+.05)>=3)visible+=alpha[i];
+  }
+  check(mass>0&&visible>=mass*.5,"studio_invisible_master");
+  const closing=new Spread(paper,{heading:undefined,copy:undefined});
+  closing.layers.push({input:mark,left:Math.floor((W-info.width)/2),top:Math.floor((H-info.height)/2)});
+  return closing.jpeg();
+}
+
+export async function proofFromArtwork(input:{pages:readonly Uint8Array[];logo:Uint8Array;paper:string}){
+  check(Array.isArray(input.pages)&&input.pages.length===11,"invalid_artwork_count");
+  check(typeof input.paper==="string"&&/^#[\da-f]{6}$/i.test(input.paper),"invalid_artwork_paper");
+  const plates=[...input.pages],closing=await signaturePage(input.logo,input.paper);
+  const seen=new Set<string>(),pages:Buffer[]=[];
+  // Decode one plate at a time. Normalize RGB and opaque RGBA to the same
+  // pixels so a different compression level or metadata cannot hide a repeat.
+  for(const plate of plates){
+    const {data,info:{width,height}}=await proofPng(plate);
+    for(let i=3;i<data.length;i+=4)if(data[i]!==255)throw Error("transparent_artwork_plate");
+    const hash=createHash("sha256").update(data).digest("hex");
+    check(!seen.has(hash),"duplicate_artwork_plate");
+    seen.add(hash);
+    pages.push(await sharp(data,{raw:{width,height,channels:4}}).removeAlpha().resize(W,H,{fit:"inside"})
+      .jpeg({quality:94,chromaSubsampling:"4:4:4"}).toBuffer());
+  }
+  pages.push(closing);
+  check(new Set(pages.map(page=>createHash("sha256").update(page).digest("hex"))).size===12,"duplicate_artwork_plate");
+  return {pdf:await checked(pages),pages,release:false as const};
+}

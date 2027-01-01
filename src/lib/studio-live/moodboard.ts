@@ -70,7 +70,7 @@ function approvedSources(b:StudioBrief){
   let story:unknown;
   try{story=JSON.parse(b.story);}catch{story=b.story;}
   const choice=b.planning?.decisions;
-  return [b.core,b.boardContext?.origin,...(b.photoEvidence?.range.heroes??[]),...(row(story)?Object.values(story).flat():[story]),choice?.direction?.example,
+  return [b.core,b.approvedContext,b.boardContext?.origin,...(b.photoEvidence?.range.heroes??[]),...(row(story)?Object.values(story).flat():[story]),choice?.direction?.example,
     ...(choice?.signals.filter(s=>s.status!=="planned").map(s=>s.value)??[])]
     .filter((s):s is string=>typeof s==="string").map(normalize);
 }

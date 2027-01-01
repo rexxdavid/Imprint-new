@@ -61,6 +61,19 @@ async function identity(b:StudioBrief,art:BoardArt,master:Uint8Array){
 }
 type Identity=Awaited<ReturnType<typeof identity>>;
 
+// Integrated artwork still requires an approved master, the actual font cuts
+// and printable words. None of these checks should impose a press layout.
+export async function prepareBoardIdentity(b:StudioBrief,art:BoardArt,master:Uint8Array){
+  const {title,copy,roles,colours}=await identity(b,art,master);
+  function glyphs(face:Face,lines:string[]){
+    for(const char of new Set(lines.join("").normalize("NFC"))){
+      need(face.some(font=>font.hasGlyphForCodePoint(char.codePointAt(0)!)),"studio_missing_glyph");
+    }
+  }
+  glyphs(title,[art.headline,roles[0].family,...art.posts.map(p=>p.line)]);
+  glyphs(copy,[art.support,roles[1].family,...colours.flatMap(c=>[c.name,c.hex])]);
+}
+
 // Pack the negative space around an uncropped 3:2 picture. Search both axes,
 // split lengths and groupings. A tall mark, longer headline, extra swatches or
 // a profile change the optimum instead of shrinking text into preset slots.

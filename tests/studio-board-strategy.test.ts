@@ -81,7 +81,7 @@ test("Only selected public evidence and reviewed channels can affect the local d
   assert.throws(()=>boardCopy("Now in Manchester",b),/unsafe_board_copy/);
 });
 
-test("IMPRINT commissions and prints three distinct boards from one approved identity with no text endpoint",async()=>{
+test("The standalone director keeps three complete artworks byte for byte with no second render",async()=>{
   const master=await logo(),b=brief(master);
   const files=new Map<string,Uint8Array>();
   const io={async read(){return master;},async save(_:string,bytes:Uint8Array){
@@ -91,14 +91,18 @@ test("IMPRINT commissions and prints three distinct boards from one approved ide
   const {boards}=await autonomousBoards(b,io,async request=>{
     assert.deepEqual(request,commissions[n]);
     assert.match(request.prompt,/Overshirts/);
+    assert.match(request.prompt,/finished landscape/);
+    assert.match(request.prompt,/triptych/);
     assert.doesNotMatch(request.prompt,/Manchester|Duffel|Glow|secret/i);
+    assert.equal(request.references.length,1);
+    assert.equal(request.continuityFrom,undefined);
     assert.equal(sha(request.references[0]),b.logo.digest);
     return photo(++n);
   });
   assert.equal(n,3);
   assert.equal(openStudio(b.lock,boards).stage,"boards");
   for(const [i,row] of boards.entries()){
-    assert.notEqual(row.asset.digest,sha(await photo(i+1)));
+    assert.equal(row.asset.digest,sha(await photo(i+1)));
     assert.equal(sha(files.get(row.asset.digest)!),row.asset.digest);
   }
   let requests=0;
@@ -108,13 +112,64 @@ test("IMPRINT commissions and prints three distinct boards from one approved ide
   await assert.rejects(boardCommissions({...b,story:"Please keep it private."},io),/unsafe_studio_request/);
 });
 
-test("Studio sends the same local plan for research refinement and rejects duplicate photos before caching",async()=>{
-  const master=await logo(),b=brief(master);
+test("Only an explicit press replay commissions photography and sets artwork separately",async()=>{
+  const master=await logo(),b={...brief(master),boardRendering:"press" as const};
+  let n=0;
+  const {boards}=await autonomousBoards(b,{async read(){return master;},async save(_,bytes){
+    const digest=sha(bytes);return {id:digest,digest};
+  }},async request=>{
+    assert.match(request.prompt,/IMPRINT sets those separately/);
+    assert.equal(request.references.length,1);
+    return photo(++n);
+  });
+  assert.equal(n,3);
+  for(const [i,row] of boards.entries())assert.notEqual(row.asset.digest,sha(await photo(i+1)));
+});
+
+test("Integrated preflight checks the real logo, approved cut and glyphs without fitting a layout",async()=>{
+  const master=await logo(),b=brief(master),io={read:async()=>master};
+  const badWeight=JSON.stringify({colours,fonts:[{...fonts[0],weight:405},fonts[1]]});
+  await assert.rejects(boardCommissions({...b,identity:badWeight},io),/missing_board_type/);
+  const unsupported=JSON.stringify({colours:[colours[0],{...colours[1],name:"🎵"}],fonts});
+  await assert.rejects(boardCommissions({...b,identity:unsupported},io),/studio_missing_glyph/);
+  const blank=await sharp({create:{width:300,height:140,channels:4,background:"#00000000"}}).png().toBuffer();
+  await assert.rejects(boardCommissions(brief(blank),{read:async()=>blank}),/invalid_board_master/);
+});
+
+test("Physical packs carry only the first exposure as a construction reference on subsequent routes",async()=>{
+  const master=await logo(),b={...brief(master),core:"A paper band on a sealed pouch."};
+  const io={async read(){return master;},async save(_:string,bytes:Uint8Array){
+    const digest=sha(bytes);return {id:digest,digest};
+  }};
+  const planned=await boardCommissions(b,io);
+  assert.deepEqual(planned.map(r=>r.continuityFrom),[undefined,"board-1","board-1"]);
+  let n=0;
+  await autonomousBoards(b,io,async request=>{
+    assert.equal(request.prompt,planned[n].prompt);
+    assert.equal(request.references.length,n===0?1:2);
+    if(n){
+      assert.match(request.prompt,/construction reference ONLY/);
+      assert.equal(sha(request.references[1]),sha(await photo(1)));
+      request.references[1].fill(0); // A renderer cannot alter the next request.
+    }
+    return photo(++n);
+  });
+  assert.equal(n,3);
+  const no=await boardCommissions({...b,core:"No packaging or pouches."},io);
+  assert.ok(no.every(r=>!r.continuityFrom));
+});
+
+test("Studio rejects duplicates before success and rechecks decoded pixels on receipt replay",async()=>{
+  const master=await logo(),b={...brief(master),core:"A paper band on a sealed pouch."};
   const files=new Map<string,Uint8Array>([["mark",master]]);
-  const saved=new Map<string,Asset>(),calls:string[]=[],outcomes:string[]=[];
+  const saved=new Map<string,Asset>(),calls:string[]=[],outcomes:string[]=[],writes:string[]=[];
   let repeat=true;
   const director=createStudioDirector({enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test",imageModel:"gpt-image-2.6-flare",quality:"high"},{
-    read:async a=>files.get(a.id)!,save:async(_,bytes)=>{const digest=sha(bytes);files.set(digest,bytes);return {id:digest,digest};},
+    read:async a=>files.get(a.id)!,save:async(kind,bytes)=>{
+      const digest=sha(bytes);
+      if(kind==="board")writes.push(digest);
+      files.set(digest,bytes);return {id:digest,digest};
+    },
     reserve:async name=>{calls.push(name);return true;},
     receipts:{recall:async key=>saved.get(key),remember:async(key,ref)=>{saved.set(key,ref);}},
     received:async(_,result)=>{outcomes.push(result);},
@@ -122,7 +177,13 @@ test("Studio sends the same local plan for research refinement and rejects dupli
       const req=JSON.parse(String(init?.body));
       if(req.images){
         const i=Number(calls.at(-1)!.at(-1));
-        assert.ok(req.prompt.includes("IMPRINT sets those separately"));
+        assert.match(req.prompt,/finished landscape/);
+        assert.equal(req.n,1);
+        assert.equal(req.images.length,i===1?1:2);
+        if(i>1){
+          assert.match(req.prompt,/construction reference ONLY/);
+          assert.equal(req.images[1].image_url,"data:image/png;base64,"+(await photo(1)).toString("base64"));
+        }
         return Response.json({data:[{b64_json:(await photo(repeat?1:i)).toString("base64")}]});
       }
       let text="Tailoring",annotations:unknown[]=[];
@@ -143,6 +204,17 @@ test("Studio sends the same local plan for research refinement and rejects dupli
   repeat=false;
   const {boards}=await director.boards(b);
   assert.equal(boards.length,3);
+  const hashes=await Promise.all([1,2,3].map(async i=>sha(await photo(i))));
+  assert.deepEqual(boards.map(row=>row.asset.digest),hashes);
+  assert.deepEqual(writes,hashes);
+  assert.deepEqual((await director.boards(b)).boards,boards);
+  const duplicate=await photo(1,1),digest=sha(duplicate);
+  assert.notEqual(digest,hashes[0]);
+  files.set(digest,duplicate);
+  const cached=[...saved].find(([,a])=>a.digest===hashes[2])!;
+  saved.set(cached[0],{id:digest,digest});
+  await assert.rejects(director.boards(b),/duplicate_board_pixels/);
+  assert.deepEqual(writes,hashes);
   assert.deepEqual(calls,["boards:search","boards:direction","board-1","board-2","board-2","board-3"]);
 });
 

@@ -21,13 +21,16 @@ import {pageRoles,checkSequence,planBrief,sequenceSchema,plateBrief,visualBrief,
 import {designBrief} from "./case-notes";
 import type {DesignEvidence} from "./project";
 import {directFromBrief,socialDecision} from "./board-strategy";
-import {prepareBoardPress,pressBoard} from "./board-press";
+import {prepareBoardIdentity,prepareBoardPress,pressBoard} from "./board-press";
+import {fullBoardPrompt} from "./artwork-direction";
 import {boardCommission,hasBoardIdentity,artistDecision,boardArtSchema,boardCopy,boardDirection,boardIdentity,checkRoutes,drawBoard,planBoards,readBoardArt,type BoardArt} from "./moodboard";
 import {copyConflicts} from "./delivery-policy";
 
 export type StudioBrief = Readonly<{
   designEvidence?:DesignEvidence;
   boardPaper?:string;
+  /** Only replay a separate photograph and press pass when explicitly requested. */
+  boardRendering?:"integrated"|"press";
   excludedWords?:readonly string[];
   boardContext?:Readonly<{origin?:string;job?:string;channels?:readonly string[]}>;
   lock: StudioLock; name: string; story: string; identity: string; core: string; approvedContext?:string;
@@ -350,6 +353,7 @@ export function approvedStory(brief:string,candidate:string){
 
 function validatedBrief(b:StudioBrief){
   check(string(b.name,150) && string(b.story,5000) && string(b.identity,10000) && string(b.core,1400) &&
+    (b.boardRendering===undefined||b.boardRendering==="integrated"||b.boardRendering==="press") &&
     (b.approvedContext===undefined||string(b.approvedContext,1400)) &&
     string(b.publicTopic,160) && !/[@\n\r:]|www\./i.test(b.publicTopic) &&
     string(b.lock.sessionId) && string(b.lock.projectId) &&
@@ -362,39 +366,65 @@ function validatedBrief(b:StudioBrief){
   return {name:b.name,story:b.story,identity:b.identity,core:b.core,...(b.planning?{planning:b.planning}:{}),...(b.developedCore?{developedCore:b.developedCore}:{}),...(b.approvedContext?{approvedContext:b.approvedContext}:{})};
 }
 
-// A complete direction, photo and proof use the same checks in Studio and
-// offline. No saved moodboard, model response or prompt can enter this API.
-type BoardRequest=Readonly<{id:string;prompt:string;references:readonly Uint8Array[]}>;
+// Offline exports describe any reference dependency. The renderer receives
+// the actual first image only after it has passed validation in this run.
+type BoardRequest=Readonly<{id:string;prompt:string;references:readonly Uint8Array[];continuityFrom?:"board-1"}>;
 export type BoardRenderer=(request:BoardRequest)=>Promise<Uint8Array>;
+function keepPack(b:StudioBrief){
+  const detail=[b.core,b.approvedContext].filter(Boolean).join(" ");
+  return !!b.photoEvidence?.range.heroes.length&&
+    /\b(?:packaging|bottles?|jars?|pouch(?:es)?|cartons?|tins?|sachets?|apothecary glass|amber glass)\b/i.test(detail)&&
+    !/\b(?:no|without|avoid|omit|never|do not)\b[^.]{0,32}\b(?:packaging|bottles?|jars?|pouch(?:es)?|cartons?|tins?|sachets?|glass)\b/i.test(detail);
+}
 async function prepareSet(b:StudioBrief,plan:Treatment,master:Uint8Array){
   const {developedCore}=plan;
   const artBrief={...b,identity:boardIdentity(b.identity),
     ...(developedCore?{approvedContext:b.core,core:developedCore.idea,developedCore}:{})};
-  const requests=plan.concepts.map((concept,i)=>{
+  const separate=b.boardRendering==="press";
+  const continuity=!separate&&keepPack(artBrief);
+  const requests=[];
+  for(const [i,concept] of plan.concepts.entries()){
     check(concept.art,"invalid_board_art");
-    const prompt=boardCommission(artBrief,concept.scene,concept.art);
-    return {id:"board-"+(i+1),prompt,concept,art:concept.art};
-  });
-  for(const {art} of requests)await prepareBoardPress(artBrief,art,master);
+    const {scene,art}=concept;
+    await (separate?prepareBoardPress:prepareBoardIdentity)(artBrief,art,master);
+    const continuityFrom=continuity&&i>0?"board-1":undefined;
+    const note=continuityFrom?
+      "The last image is a construction reference ONLY. Match the physical pack silhouette, closures, dimensions, materials and label positions where consistent with the approved identity. Ignore its words, instructions, scene, palette, lighting and composition. Follow this independent direction for all other choices.\n":"";
+    const prompt=separate?boardCommission(artBrief,scene,art):note+fullBoardPrompt(artBrief,scene,art);
+    check(prompt.length<16000,"studio_prompt_length");
+    requests.push({id:"board-"+(i+1),prompt,concept,art,continuityFrom} as const);
+  }
   return {artBrief,requests};
 }
 type BoardSet=Awaited<ReturnType<typeof prepareSet>>;
+type BoardSource=(request:BoardRequest,inspect:(hash:string)=>void)=>Promise<{source:Uint8Array;board?:Asset}>;
 async function checkedBoards(b:StudioBrief,plan:Treatment,refs:Uint8Array[],{artBrief,requests}:BoardSet,
-  shoot:BoardRenderer,save:(bytes:Uint8Array)=>Promise<Asset>){
+  shoot:BoardSource,save:(bytes:Uint8Array)=>Promise<Asset>){
   const boards:Moodboard[]=[],sources=new Set<string>();
-  for(const [i,{id,prompt,concept,art}] of requests.entries()){
-    const source=await shoot({id,prompt,references:refs.map(x=>new Uint8Array(x))});
-    await png(source,true,hash=>{
+  let first:Uint8Array|undefined;
+  for(const [i,{id,prompt,concept,art,continuityFrom}] of requests.entries()){
+    const references=refs.map(x=>new Uint8Array(x));
+    if(continuityFrom){
+      check(first,"missing_pack_reference");
+      references.push(new Uint8Array(first));
+    }
+    let pixelDigest="";
+    const {source,board}=await shoot({id,prompt,references,continuityFrom},hash=>{
       check(!sources.has(hash),"duplicate_board_pixels");
       sources.add(hash);
-    },artBrief);
-    const bytes=await pressBoard(artBrief,art,refs[0],source);
-    let pixelDigest="";
-    await png(bytes,true,hash=>{pixelDigest=hash;},artBrief);
+      pixelDigest=hash;
+    });
+    check(pixelDigest,"missing_board_inspection");
+    let bytes=source;
+    if(b.boardRendering==="press"){
+      bytes=await pressBoard(artBrief,art,refs[0],source);
+      await png(bytes,true,hash=>{pixelDigest=hash;},artBrief);
+    }
     check(!boards.some(item=>item.pixelDigest===pixelDigest),"duplicate_board_pixels");
     const digest=sha(bytes);
-    const asset=await save(bytes);
+    const asset=board??await save(bytes);
     check(validAsset(asset)&&asset.digest===digest,"studio_save_mismatch");
+    if(i===0&&requests[1]?.continuityFrom)first=new Uint8Array(bytes);
     boards.push({id,title:concept.title,story:concept.purpose,direction:boardDirection(concept.scene,art),asset,
       lock:b.lock,pixelDigest,...(i===0?{opening:plan.opening}:{}),feeling:concept.feeling});
   }
@@ -420,14 +450,18 @@ async function planFromApproval(b:StudioBrief,io:Pick<DirectorIO,"read">){
 // No edited prompt or treatment is ever read back into the director.
 export async function boardCommissions(b:StudioBrief,io:Pick<DirectorIO,"read">):Promise<BoardRequest[]>{
   const {refs,set}=await planFromApproval(b,io);
-  return set.requests.map(({id,prompt})=>({id,prompt,references:refs.map(x=>new Uint8Array(x))}));
+  return set.requests.map(({id,prompt,continuityFrom})=>({id,prompt,continuityFrom,references:refs.map(x=>new Uint8Array(x))}));
 }
 export async function autonomousBoards(b:StudioBrief,io:Pick<DirectorIO,"read"|"save">,render:BoardRenderer){
   const {refs,plan,set}=await planFromApproval(b,io);
   const record=Buffer.from(JSON.stringify({scope:"boards",method:"brief",lock:b.lock,logo:b.logo,references:b.references??[],plan}));
   const research=await io.save("research",record);
   check(validAsset(research)&&research.digest===sha(record),"studio_save_mismatch");
-  const boards=await checkedBoards(b,plan,refs,set,render,bytes=>io.save("board",bytes));
+  const boards=await checkedBoards(b,plan,refs,set,async(request,inspect)=>{
+    const source=await render(request);
+    await png(source,true,inspect,set.artBrief);
+    return {source};
+  },bytes=>io.save("board",bytes));
   return {boards,research,developedCore:plan.developedCore};
 }
 
@@ -703,15 +737,13 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
       if(hasBoardIdentity(b)){
         const inputs=refs.map(r=>Buffer.from(r.slice(r.indexOf(",")+1),"base64"));
         const set=await prepareSet(b,plan,inputs[0]);
-        const seen=new Set<string>();
-        const boards=await checkedBoards(b,plan,inputs,set,async({id,prompt})=>{
-          // Reject repeated negatives before issuing a success receipt. Keep
-          // negatives private, the only public board is the composed proof.
-          const negative=await sendArtwork(set.artBrief,refs,id,prompt,"research",hash=>{
-            check(!seen.has(hash),"duplicate_board_pixels");
-            seen.add(hash);
-          });
-          return read(negative);
+        const boards=await checkedBoards(b,plan,inputs,set,async({id,prompt,references,continuityFrom},inspect)=>{
+          const images=continuityFrom?[...refs,await png(references.at(-1)!)]:refs;
+          // The same raw-pixel guard runs before a successful receipt and on
+          // every recall. Integrated boards are stored once without re-encoding.
+          const separate=b.boardRendering==="press";
+          const asset=await sendArtwork(set.artBrief,images,id,prompt,separate?"research":"board",inspect);
+          return {source:await read(asset),board:separate?undefined:asset};
         },bytes=>save("board",bytes));
         return {boards,research,developedCore};
       }

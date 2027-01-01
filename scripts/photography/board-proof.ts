@@ -13,7 +13,9 @@ async function run(){
   const [, ,key,mode]=process.argv;
   assert((key==="ileri"||key==="dawnfold")&&(mode==="plan"||mode==="proof"),
     "Expected a saved trial name and plan or proof");
-  const {brief,master}=await boardInput(key);
+  const {brief:approved,master}=await boardInput(key);
+  // Preserve the historical negative-only requests and their receipt hashes.
+  const brief={...approved,boardRendering:"press" as const};
   const read=async()=>master;
   const requests=await boardCommissions(brief,{read});
   const jobs=requests.map(({id,prompt,references})=>{
