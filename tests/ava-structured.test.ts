@@ -117,7 +117,7 @@ test("Unambiguous qualitative pricing survives without a number or currency",asy
     assert.equal(selected,price);
     const research=createResearch();
     const study=await research.market({market:"Accra",subcategory:"Shoes",job:"Walk comfortably",price:selected});
-    assert.ok(study.queries.every(q=>!q.query.includes(price)));
+    assert.ok(study.queries.some(q=>q.query.includes(price)));
     assert.ok(study.queries.every(q=>!/[\d\p{Sc}]/u.test(q.query)));
     assert.equal(research.usage.searches,0);
   }

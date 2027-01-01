@@ -50,7 +50,7 @@ export function omittedNamingDetail(raw:string,key?:string) {
 export function publicTerm(key:string,raw:string) {
   return key==="price" ? publicPrice(raw) : cleanTerm(raw);
 }
-const priceCurrencies="NGN|USD|GBP|EUR|CAD|AUD|NZD|JPY|CNY|INR|GHS|KES|ZAR|XOF|XAF|AED|SAR|CHF|naira|dollars?|pounds?|euros?";
+const priceCurrencies="NGN|USD|GBP|EUR|CAD|AUD|NZD|JPY|CNY|INR|GHS|KES|ZAR|XOF|XAF|AED|SAR|CHF|BRL|HKD|SGD|MXN|KRW|TRY|PHP|VND|THB|naira|dollars?|pounds?|euros?";
 // A k/m/b/bn suffix counts only when it is not the start of the next word.
 const priceAmount=String.raw`\d[\d,]*(?:\.\d+)?(?:\s*(?:bn|[kmb])(?![\p{L}\p{M}]))?`;
 const nairaMark=String.raw`(?:₦|\bN)`;
