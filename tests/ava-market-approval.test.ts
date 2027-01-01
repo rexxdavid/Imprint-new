@@ -56,7 +56,9 @@ test("QA-22 | Foundation checks the saved correction before scheduling public re
   await setGrant(id,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
   // db.ts is already using isolated in-memory PGlite. These environment
   // markers exercise only the existing strategy eligibility check.
-  process.env={...env,IMPRINT_AVA_QA:"1",IMPRINT_STRATEGY_ENABLED:"1",IMPRINT_STRATEGY_OPENAI_KEY:"sk-"+"x".repeat(30),
+  // Strategy is off in the synthetic HTTP journey. Model a fictional QA
+  // runtime here without inheriting CI flags or provider credentials.
+  process.env={NODE_ENV:"production",IMPRINT_AVA_QA:"1",IMPRINT_STRATEGY_ENABLED:"1",IMPRINT_STRATEGY_OPENAI_KEY:"sk-"+"x".repeat(30),
     IMPRINT_STRATEGY_MODEL:"fixture",IMPRINT_STRATEGY_SESSION_ID:id,
     DATABASE_URL:"postgresql://imprint-qa-db/imprint_qa",DATABASE_URL_UNPOOLED:"postgresql://imprint-qa-db/imprint_qa"};
   const origin="https://example.invalid";
