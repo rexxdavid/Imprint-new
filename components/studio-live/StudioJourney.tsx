@@ -517,10 +517,10 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       foot=<>{prev("Identity",back)}{next("Retry the held step",()=>void act({type:"retry"}))}</>;
     }else if(s.deliveryReview){
       content=<section className="middle"><h1>{s.deliveryReview==="blocked"?"Your files need a correction.":"Your files are ready for review."}</h1>
-        <p>Your approved work is saved. Your reviewer will check the complete kit before you can download it.</p></section>;
+        <p>Your approved work is saved. {s.testing?"The automated file checks haven’t passed yet. This version can’t be downloaded.":"Your reviewer will check the complete kit before you can download it."}</p></section>;
       foot=<>{prev("Identity",back)}{next("Check review status",()=>void act())}</>;
     }else if(s.pendingReceipt){
-      content=<section className="middle"><h1>We’re checking the last request.</h1><p>The receipt is still pending. Your work is saved and we won’t repeat the request. Please contact your reviewer if this continues.</p></section>;
+      content=<section className="middle"><h1>We’re checking the last request.</h1><p>The receipt is still pending. Your work is saved and we won’t repeat the request. You can return here to check the status.</p></section>;
       foot=<>{prev("Identity",back)}{next("Check saved version",()=>void act())}</>;
     }else if(s.repairOnly){
       content=<section className="middle"><h1>Rebuild your files.</h1><p>We’ll use the approved artwork you already have. No new generation is needed.</p></section>;

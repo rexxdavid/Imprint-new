@@ -269,7 +269,7 @@ function Transcript({ session, expanded }: { session: Session; expanded: boolean
         ))}
       </ol>
       {!!session.memory.topUp?.length && <section data-testid="ava-topup-notes">
-        <h3>Additional answers for consultant review</h3>
+        <h3>Additional answers</h3>
         <p>These notes were added after the interview.</p>
         {session.memory.topUp.map(row=><div key={row.field}>
           <b>{row.question}</b><p>{row.answer}</p>
@@ -497,7 +497,7 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
     for (const row of spellings) if (row.value)
       lines.push("Confirmed spelling · Answer " + row.turn, "“" + row.heard + "” → " + row.value, "");
     if (session.memory.topUp?.length) {
-      lines.push("Additional answers for consultant review", "These notes were added after the interview.", "");
+      lines.push("Additional answers", "These notes were added after the interview.", "");
       for (const row of session.memory.topUp) lines.push(row.question, row.answer, "");
     }
     try {
@@ -648,9 +648,9 @@ function BrandDNA({ memory }: { memory: AvaMemory }) {
   return (
     <section className={styles.dna} data-testid="ava-dna">
       <h2>Brand DNA</h2>
-      <p>We explored {explored} of {total} discovery areas in the interview. Each quote points to an answer in your transcript. These proposals still need your consultant’s review.</p>
+      <p>We explored {explored} of {total} discovery areas in the interview. Each quote points to an answer in your transcript. Review the proposals and decide what fits your brand.</p>
       {!!conditional.size && <p>We only explore naming preferences if you need a new name.</p>}
-      {!!memory.topUp?.length && <p>Your additional answers are saved separately for your strategist to review.</p>}
+      {!!memory.topUp?.length && <p>We’ve kept your additional answers alongside the original interview.</p>}
       {memory.materials && <SavedMaterials value={memory.materials} dna={dna} />}
       {!!dna.voiceChecks?.length && <details open data-testid="ava-voice-clarifications">
         <summary>Voice clarifications <span>{dna.voiceChecks.length}</span></summary>

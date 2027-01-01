@@ -264,7 +264,7 @@ export function projectScreen(p:Project,r:Run):Screen {
   const {name,colours,fonts,lock}=p;
   const proposed=coreToReview(p,r.payload);
   const core=proposed?.idea??coreForRun(p,r.payload.coreLead,r.payload.developedCore);
-  const screen:Screen={version:lock.identityDigest,revision:r.revision,
+  const screen:Screen={...(clientTesting()?{testing:true as const}:{}),version:lock.identityDigest,revision:r.revision,
     stage:r.stopped||r.expired?"paused":r.worker_id&&!state?"research":
       proposed&&!coreApproved(p,r.payload)&&(!state||state.stage==="boards")?"core":state?.stage??"ready",
     name,core,colours,fonts,...(r.payload.developedCore?{coreElements:r.payload.developedCore.elements}:{}),...(p.namingCulture?{namingCulture:p.namingCulture}:{}),proof:r.proof_digest??undefined,logo:logo?.digest,

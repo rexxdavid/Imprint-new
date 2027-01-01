@@ -118,7 +118,7 @@ function Journey(props:Props){
     return <>{header}<section className={ui.stage} role="status">
       <h1>{stale?"This brief has changed.":"Your "+asset+" is protected."}</h1>
       <p>{stale?"This sketch belongs to an earlier brief. Return to your logos to review the saved study.":
-        "We need a reviewer to verify the original "+asset+" before continuing. Please share the exact font family or original swatches with your reviewer."}</p>
+        "We couldn’t verify your original "+asset+". Check the exact font family or original colour values in your brief. We’ll keep your original intact."}</p>
       <button onClick={back}>Return to your saved logos</button>
     </section></>;
   }
@@ -214,7 +214,7 @@ function StudyReview({studioToken,project,openSaved,record,choice,saving,failure
         </div>
         <button type="button" onClick={toLogoColour} disabled={saving||!!failure}>Change finish <NextArrow/></button>
         <div className={spread.note} role="status" aria-atomic="true">
-          {failure||(saving?"Saving…":approved?"Your identity choices are saved.":"Approval saves your choices to your project. You can then send them for review.")}
+          {failure||(saving?"Saving…":approved?"Your identity choices are saved.":"Approve these choices to save them and check your artwork.")}
         </div>
       </>}
       {record.clientStudy&&<TestingFeedback token={studioToken??""} stage="identity"

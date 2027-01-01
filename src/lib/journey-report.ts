@@ -194,7 +194,7 @@ async function build(id:string,epoch:number){
     final(title,ed.stage,ed.stopped?"stopped":ed.working?"working":"",ed.delivery.status);
     final("Core elements","idea" in ed.choices.core?ed.choices.core.idea:"",ed.choices.core.elements.join(", "),readable(ed.choices.core.approval));
     final("Moodboard",board&&"title" in board?board.title:ed.choices.selectedBoard??"No current selection");
-    if(ed.choices.approvedRevision!=null){
+    if(ed.choices.approvedRevision){
       final("Applications approved",ed.choices.approvedRevision);
       for(const app of ed.outputs.applications??[])final("Application","title" in app?app.title:"",app.image);
       if(ed.choices.story)final("Approved story",ed.choices.story);
