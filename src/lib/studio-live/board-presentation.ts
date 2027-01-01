@@ -111,7 +111,7 @@ export function readPresentation(raw:unknown,findings:BoardFinding[],b:StudioBri
     boardFoundation(b).some(r=>(" "+key(r.value)+" ").includes(" "+evidence+" ")),"unverified_founder_evidence");
   requirePlan((key(p.social)==="omitted")===!art.posts.length,"incomplete_board_social");
   requirePlan(new Set([p.coherence,p.specificity,p.reason,p.comparison].map(key)).size===4&&
-    [p.coherence,p.specificity,p.reason,p.comparison].every(s=>key(s).length>=12),"incomplete_board_rationale");
+    [p.coherence,p.specificity,p.reason,p.comparison].every(s=>key(s).length>=2),"incomplete_board_rationale");
   const visible=Object.values(presentationForArtist(p)).join(". ");
   requirePlan(!b.excludedWords?.some(s=>key(s)&&(" "+key(visible)+" ").includes(" "+key(s)+" ")),"excluded_board_word");
   requirePlan(!b.photoEvidence?.range.proposals.some(p=>mentionsOffer(visible,p.name)),"unapproved_board_subject");

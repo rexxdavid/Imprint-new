@@ -259,8 +259,8 @@ function readObservations(value:unknown,images:{source:number;digest:string}[]){
     const item=object(raw,visualFailure);
     const match=images.find(i=>i.source===item.source);
     check(match && !refs.some(r=>r.source===item.source),visualFailure);
-    const observation=text(item.observation,320,visualFailure,12);
-    const avoid=text(item.avoid,280,visualFailure,10);
+    const observation=softText(item.observation,320,2)||text(item.observation,320,visualFailure,2);
+    const avoid=softText(item.avoid,280,2)||text(item.avoid,280,visualFailure,2);
     check(norm(observation)!==norm(avoid),visualFailure);
     refs.push({source:match.source,digest:match.digest,observation,avoid});
   }

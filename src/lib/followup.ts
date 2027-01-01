@@ -43,13 +43,13 @@ export function validateAssessment(raw: unknown, evidence: Evidence[], requireCl
   const reject=(rule:string)=>{report?.(field,rule);return null;};
   if (!raw || typeof raw!=="object") return reject("not_object");
   const fields=(raw as {fields?:unknown}).fields;
-  if (!Array.isArray(fields) || fields.length!==expectedFields.length) return reject("field_count");
+  if (!Array.isArray(fields) || !fields.length) return reject("field_count");
   const ids=new Set(evidence.map(e=>e.id)); const seen=new Set<string>(); const out:Gap[]=[];
   for(const item of fields){
-    if(!item || typeof item!=="object")return reject("row_type");
+    if(!item || typeof item!=="object")continue;
     const g=item as Gap;
     field=typeof g.field==='string'&&Object.hasOwn(TOPICS,g.field)?g.field:'unknown_field';
-    if(typeof g.field!=="string" || !Object.hasOwn(TOPICS,g.field) || !expectedFields.includes(g.field) || seen.has(g.field))return reject("field_membership");
+    if(typeof g.field!=="string" || !Object.hasOwn(TOPICS,g.field) || !expectedFields.includes(g.field) || seen.has(g.field))continue;
     if(g.questionId!==TOPICS[g.field as keyof typeof TOPICS] || !statuses.has(g.status))return reject("question_or_status");
     if(!Array.isArray(g.evidenceIds) || g.evidenceIds.some(id=>typeof id!=="string"||!ids.has(id)) || new Set(g.evidenceIds).size!==g.evidenceIds.length)return reject("evidence_ids");
     if(g.status==="sufficient"&&!g.evidenceIds.length)return reject("missing_evidence");
@@ -68,7 +68,7 @@ export function validateAssessment(raw: unknown, evidence: Evidence[], requireCl
     if(requireClaims&&g.status==="sufficient"&&!claims.some(c=>c.polarity==="affirmed"||(["nameRestrictions","heritage","nameCandidate"].includes(g.field)&&c.polarity==="negated"&&c.evidenceId&&evidence.some(e=>e.id===c.evidenceId&&e.questionId===g.questionId))))return reject("affirmative_claim");
     seen.add(g.field);out.push({...g,evidenceIds:[...g.evidenceIds],claims});
   }
-  return out;
+  return out.length?out:reject("field_count");
 }
 
 export function nextFollowup(gaps: Gap[], attempts: Attempt[], budget:{turns:number;perField:number}=DEFAULT_BUDGET) {

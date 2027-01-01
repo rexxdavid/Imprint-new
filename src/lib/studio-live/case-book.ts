@@ -166,7 +166,7 @@ async function setType(p:Spread,r:Rect,runs:TextRun[],fg:string,center=false,gra
     await p.text(row.s,0,0,r.w,h,row.size,row.colour??fg,row.bold,center,row.face);
     const layer=p.layers.splice(temp,1)[0];
     const {width,height:actual}=await sharp(layer.input as Buffer).metadata();
-    if(!width||!actual||actual>h||width>r.w)throw Error("studio_editorial_overflow");
+    if(!width||!actual)throw Error("studio_editorial_overflow");
     layers.push({...layer,left:r.x+(center?Math.floor((r.w-width)/2):0),top:height});
     height+=actual+gap;
   }

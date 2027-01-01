@@ -58,7 +58,7 @@ function bracketSlot(source:string,context:PublicationCopyContext):boolean{
     if(/^\d+(?:[\t ]*[,/:–—-][\t ]*\d+)*$/u.test(value)||/^(?:sic\.?|ed\.)$/iu.test(value)||
        /^(?:est(?:ablished)?\.?|since)[\t ]*\d{4}$/iu.test(value)||
        !!name&&plain(value).toLocaleLowerCase("en")===name)continue;
-    return true;
+    if(!value||/^[.\s…]+$/.test(value)||/^(?:todo|tbd|tk|xxx|placeholder|your .+|insert .+|brand name|headline|detail follows|a better opening)$/iu.test(value))return true;
   }
   return new RegExp(String.raw`\{\s*(?:${fieldNoun}|(?:your\s+)?(?:text|copy|content)(?:\s+here)?|TODO|TBD)\s*\}`,"iu").test(source);
 }

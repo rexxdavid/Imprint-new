@@ -134,7 +134,19 @@ export function originalSpan(answer:string,proposed:string){
   const hay=tokens(answer),needle=tokens(proposed);
   if(!needle.length)return;
   const matches=hay.filter((_,i)=>needle.every((part,j)=>part.key===hay[i+j]?.key));
-  if(matches.length!==1)return;
+  if(matches.length!==1){
+    if(needle.length<2)return;
+    const windows=hay.flatMap((_,i)=>{
+      const slice=hay.slice(i,i+needle.length);
+      if(slice.length<2)return [];
+      const hit=slice.filter((part,j)=>part.key===needle[j]?.key||needle.some(item=>item.key===part.key)).length;
+      return hit/needle.length>=0.8?[{start:slice[0].start,end:slice.at(-1)!.end}]:[];
+    });
+    if(windows.length!==1)return;
+    const quote=answer.slice(windows[0].start,windows[0].end);
+    if(quote.length<=MAX_SPAN)return quote;
+    return;
+  }
   const first=matches[0],last=hay[hay.indexOf(first)+needle.length-1];
   // Keep surrounding punctuation if it too is verbatim.
   const start=first.start-needle[0].start;

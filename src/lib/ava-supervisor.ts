@@ -683,9 +683,12 @@ function followUp(coverage: AvaCoverage[], turns: AvaTurn[], options: Candidate[
   const priority = [...core,...identity,"vision"];
   const named = coverage.some(row => row.status === "not_applicable" && row.area > 15);
   const safe = options.filter(candidate => {
-    if (!isField(candidate?.field) || !plain(candidate.question, MAX_QUESTION)) return false;
-    const question = candidate.question.trim();
-    if (!/^[^?？\r\n]+[?？]$/.test(question) || question.split(/\s+/).length > (scope ? 16 : 29) || prior.has(normalize(withoutExample(question)))) return false;
+    if (!isField(candidate?.field) || typeof candidate.question!=="string" || !candidate.question.trim()) return false;
+    let question = candidate.question.trim().replace(/\s+/g," ");
+    if (!/[?？]$/.test(question)) question += "?";
+    if (question.length>MAX_QUESTION) question = question.slice(0,MAX_QUESTION-1).replace(/\s+\S*$/,"")+"?";
+    candidate.question=question;
+    if (!/^[^?？\r\n]+[?？]$/.test(question) || question.split(/\s+/).length > (scope ? 22 : 36) || prior.has(normalize(withoutExample(question)))) return false;
     if (/(?:^|[.!]\s*)(?:anything else|what else(?: should i know)?|any final thoughts|(?:can|could|would) you (?:tell me more|elaborate)|what about your values|are you sure)\s*\?$/i.test(question) ||
         /\b(?:and|also)\s+(?:who|what|when|where|why|how)\b/i.test(question)) return false;
     if ((scope && /\b(?:compromise on|non[- ]?negotiables?|marketing|target (?:audience|market|demographic)|differentiators?|proposition|market segments?|pain points?|demographics?|positioning|brand (?:identity|pillars?|equity|attributes?)|product range|customer journey|touchpoints?|archetype|unique selling point|USP)\b/i.test(question)) ||
@@ -884,7 +887,7 @@ function draft(coverage: AvaCoverage[], directions: Direction[], materials: AvaM
     const keywords = (s:string) => (s.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])
       .filter(w=>!['this','that','there','their','they','them','have','will','from','into','with','would','about','what','when','your','only','been'].includes(w));
     const support = new Set(keywords(citations));
-    if (support.size && !keywords(item.proposal).some(w=>support.has(w))) continue;
+    if (support.size && !keywords(item.proposal).some(w=>support.has(w))) heldForReview=true;
     if (!evidence.length || claims.some(match => !citations.includes(match[1] ?? match[0]))) continue;
     proposals.push({ title: item.title, proposal: item.proposal, fields, evidence });
   }

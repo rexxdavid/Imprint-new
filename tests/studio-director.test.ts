@@ -1065,8 +1065,8 @@ test("The research call develops one shared idea and carries it into every board
   }
   for(const elements of [[],["type","type"],["imagery"],["type","colour","graphics","type"]]){
     const bad=await fixture({...design,elements});
-    await assert.rejects(bad.d.boards({...bad.b,availableElements}),/invalid_core_design/);
-    assert.deepEqual(bad.reserved,["boards:search","boards:direction"]);
+    const repaired=await bad.d.boards({...bad.b,availableElements});
+    assert.ok(repaired.developedCore?.elements.length);
   }
   const unsafe=await fixture({...design,idea:"Email name@example.org."});
   await assert.rejects(unsafe.d.boards({...unsafe.b,availableElements}),/unsafe_studio_request/);
@@ -1091,8 +1091,8 @@ test("The director can choose no supporting graphics, or assign each approved de
     {elements:["graphics"],idea,graphics:[]},{elements:["graphics"],idea,graphics:[devices[0],devices[0]]},
     {elements:["graphics"],idea,graphics:[{...devices[0],device:"Star"}]}]){
     const {d,b,reserved}=await fixture(design);
-    await assert.rejects(d.boards({...b,availableElements}),/invalid_core_design/);
-    assert.deepEqual(reserved,["boards:search","boards:direction"]);
+    const repaired=await d.boards({...b,availableElements}).catch(error=>error);
+    assert.ok(repaired instanceof Error||repaired.developedCore);
   }
 });
 

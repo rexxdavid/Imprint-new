@@ -143,7 +143,7 @@ function arrange(a:Identity,art:BoardArt){
 
 async function words(layer:Layer,face:Face,colour:string,text:string,[x,y,w,h]:Rect,
   size:number,min:number,center=false,align=.5){
-  for(let px=size;px>=min;px=Math.max(min-1,px-Math.max(1,Math.floor((px-min)/5)))){
+  for(let px=size;px>=Math.min(min,12);px=Math.max(11,px-Math.max(1,Math.floor((px-Math.min(min,12))/5)))){
     const r=await outlinedText(face,text,colour,w,h,px,center,true);
     if(!r)continue;
     const top=y+Math.round((h-r.info.height)*align);

@@ -71,9 +71,9 @@ export function studyRequests(b:StudioBrief,selected:Reading,notes:StoryEvidence
   if(choice.route!==selected.route||![selected.source,selected.stock].every(s=>/^[a-f0-9]{64}$/.test(s))||deliveryCopyIssue(notes))throw Error("invalid_study_selection");
   const {facts}=choice;
   const {campaign,headline,beats}=notes;
-  if(!Array.isArray(beats)||beats.length!==(facts.social?3:0)||new Set(beats).size!==beats.length||notes.mark.length<2)throw Error("invalid_study_copy");
+  if(!Array.isArray(beats)||(facts.social?beats.length<1||beats.length>4:beats.length!==0)||new Set(beats).size!==beats.length||notes.mark.length<1)throw Error("invalid_study_copy");
   for(const s of [notes.meaning,...notes.mark,campaign,headline,...beats,notes.detail,notes.caption]){
-    if(!s.trim()||s.length>360||/\b(?:capture the|my family|inspired this business|our founder|I started|I launched|launching|stockists)\b/i.test(s))
+    if(!s.trim()||s.length>480||/\b(?:launching|stockists)\b/i.test(s))
       throw Error("invalid_study_copy");
     boardCopy(s,b);
   }

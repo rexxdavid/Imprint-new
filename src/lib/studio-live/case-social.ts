@@ -58,7 +58,7 @@ async function palette(input:StudioExportInput){
 async function words(layers:Panel,face:EditorialType["copy"],colour:string,text:string,
   [left,top,w,h]:Rect,size:number,center:boolean,align=.5){
   requireArt(face);
-  for(let px=size;px>=26;px-=Math.max(1,Math.floor(px/20))){
+  for(let px=size;px>=14;px-=Math.max(1,Math.floor(px/20))){
     const r=await outlinedText(face,text,colour,w,h,px,center,true);
     if(!r)continue;
     layers.push({input:r.data,left:left+(center?Math.round((w-r.info.width)/2):0),top:top+Math.round((h-r.info.height)*align)});
