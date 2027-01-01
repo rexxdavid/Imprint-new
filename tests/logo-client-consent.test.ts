@@ -7,9 +7,10 @@ const project={brief:{name:"Folio"},sources:[],sourceRevision:"a".repeat(64)};
 const archiveScope="b".repeat(64);
 
 test("The logo brief keeps the server providerScope and the research request sends it",()=>{
-  const access=clientLogoAccess({project,ready:true,message:"",archiveScope,providerScope:"ai:openai:r0",providerLabel:"OpenAI"},"token");
+  const access=clientLogoAccess({project,ready:true,message:"",archiveScope,providerScope:"ai:openai:r0",providerLabel:"OpenAI",testing:true},"token");
   assert.equal(access.providerScope,"ai:openai:r0");
   assert.equal(access.providerLabel,"OpenAI");
+  assert.equal(access.testing,true);
   assert.equal(logoResearchRequest(access,undefined),"ai:openai:r0");
   const source=readFileSync(new URL("../components/identity/ClientLogo.tsx",import.meta.url),"utf8");
   assert.match(source,/clientLogoAccess\(payload,credential\)/);

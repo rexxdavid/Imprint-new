@@ -1,6 +1,8 @@
 // A story photograph shows the customer's world, never a new product proof.
 // Use only confirmed, selected material. Do not pass founder copy, contact
 // details, prices, future markets, likenesses or outside artwork to the camera.
+import {resolveLaunch} from "../ava-current";
+import {omittedNamingDetail} from "../naming-terms";
 import {canonicalJson} from "../identity-engine/digest";
 import {privateStudioCopy} from "./publication";
 import type {Editorial} from "./editorial";
@@ -12,7 +14,12 @@ function check(ok:unknown):asserts ok{if(!ok)throw Error("invalid_story_shoot");
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
 
 export function storyContext(b:StudioBrief,selected:Moodboard,plan:Editorial,storyboard?:CaseStoryboard){
-  const facts=b.photoEvidence?.facts.filter(s=>/^(?:offer|audience|launch) · /.test(s))??[];
+  const facts=b.photoEvidence?.facts.flatMap(s=>{
+    if(/^(?:offer|audience) · /.test(s))return [s];
+    if(!s.startsWith("launch · "))return [];
+    const place=resolveLaunch(s.slice("launch · ".length))?.place;
+    return place&&!omittedNamingDetail(place,"market")?["launch · "+place]:[];
+  })??[];
   const heroes=b.photoEvidence?.range.heroes??[];
   check(heroes.length&&facts.length);
   // Restrict the camera to a confirmed lead, the selected audience and the
@@ -30,17 +37,22 @@ export function storyContext(b:StudioBrief,selected:Moodboard,plan:Editorial,sto
   return context;
 }
 
+const hasLaunchPlace=(context:ReturnType<typeof storyContext>)=>context.facts.some(s=>
+  /^launch · (?!online(?: only)?$|worldwide$|global(?:ly)?$)\S/i.test(s));
+
 export function commissionedScene(context:ReturnType<typeof storyContext>,index:0|1){
   check(index===0||index===1);
   if(context.experience){
     const {phase}=context.experience;
     const situation=[
-      "Use the selected audience, ordinary occasion and launch setting to identify a specific everyday action associated with the confirmed offer.",
+      hasLaunchPlace(context)
+        ?"Use the selected audience, ordinary occasion and launch setting to identify a specific everyday action associated with the confirmed offer."
+        :"Use the selected audience and ordinary occasion to identify a specific everyday action associated with the confirmed offer. Keep the setting geographically neutral.",
       "Interpret pace from 0 contemplative to 100 urgent and intimacy from 0 environmental to 100 personal. Let these guide movement and distance. Keep all reference text off camera.",
       "Use only the offer identified by experience.lead. Keep its commercial packaging out of frame."
     ].join(" ");
     return (index===0
-      ?"A candid environmental portrait of one fictional adult "+phase+" the customer experience. Pick a real place, an unposed action and a characteristic detail that could only belong to this situation. "
+      ?"A candid environmental portrait of one fictional adult "+phase+" the customer experience. Pick "+(hasLaunchPlace(context)?"a real place":"an everyday setting")+", an unposed action and a characteristic detail that could only belong to this situation. "
       :"Show the physical instant of use in close-up. Find one unmistakable gesture or sensory detail, distinct from the portrait in scale and viewpoint. Show a trace of the benefit without displaying merchandise. ")+situation;
   }
   // Exact request reproduction for old journals without a storyboard.
@@ -64,7 +76,8 @@ export function commissionedScene(context:ReturnType<typeof storyContext>,index:
 export function storyDirection(context:ReturnType<typeof storyContext>,index:0|1){
   return [
     "Create a single, genuine looking editorial photograph, edge to edge in landscape 3:2. The only supplied image is an abstract light and colour study. Use it for grade alone. Create a new photographic scene with real depth, skin tones and natural shadows.",
-    "Use the actual launch market and audience as context. Cast a fictional adult appropriate to that setting. No identifiable founder or public figure, reenacted biography, stereotypes, glamour retouching, nudity or clinical claims.",
+    (hasLaunchPlace(context)?"Use the actual launch market and audience as context.":"Use the audience and occasion as context. Do not infer a city or region or include identifiable landmarks.")+
+      " Cast a fictional adult appropriate to that setting. No identifiable founder or public figure, reenacted biography, stereotypes, glamour retouching, nudity or clinical claims.",
     "No visible products for sale, retail packaging, logos, graphics, lettering, numbers, signs, labels, screens, captions, watermarks or frames anywhere. Exclude reflections of these things too. Ordinary unbranded objects or traces of use are allowed.",
     index===0?"A cinematic environmental portrait with a 50 mm perspective. Keep the face and key gesture inside the central half of the frame for a vertical crop. Let the sides fall softly out of focus."
       :"A different moment, full-bleed landscape with an intimate 90 mm perspective. A single decisive action, convincing anatomy, texture, directional light, restrained grain and room to breathe. Keep the action away from the outer edges.",

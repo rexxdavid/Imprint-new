@@ -43,10 +43,14 @@ test("A successful interview, a high score and surprise mode cannot confer namin
     fromReport(report,{...choices,avoid:["Beans"]},7),fromReport(report,{...choices,aesthetics:["Bold"]},7)])
     assert.throws(()=>approved(next,receipt),/approval_required/);
   const d={...refinedBrief(report.memory)!,score:100};
-  for(const drop of [["brand","offer"],["audience"],["need","difference"],["price"],["launch"],["channels"],["values"]]){
+  for(const drop of [["brand","offer"],["audience"],["need","difference"]]){
     const include=choices.include.filter(i=>!drop.includes(i.field));
     assert.throws(()=>fromRefinement(d,{...choices,include},7),/incomplete_dna/);
   }
+  const essential=choices.include.filter(i=>!["price","launch","channels","values"].includes(i.field));
+  const minimal=fromRefinement(d,{...choices,include:essential,price:"",priceUnset:true,market:"",job:"",businessModel:""},7);
+  assert.deepEqual(minimal.publicScope,{subcategory:choices.subcategory,market:"",price:"",job:""});
+  assert.throws(()=>approved(minimal,receipt),/approval_required/);
   assert.throws(()=>fromReport({memory:{...report.memory,done:false}},choices,7),/finish_discovery/);
   assert.throws(()=>fromReport({memory:{...report.memory,turns:[]}},choices,7),/finish_discovery/);
   assert.throws(()=>fromReport(report,choices,-1),/invalid_revision/);
@@ -163,7 +167,7 @@ test("A short bakery interview needs approval of missing details without modifyi
   assert.throws(()=>fromReport(report,{...c,supplement:undefined},7),/incomplete_dna/);
   assert.throws(()=>fromReport(report,{...c,include:[choices.include[2]]},7),/incomplete_dna/);
   for(const k of ["audience","channels","character"] as const){
-    for(const bad of ["", "  ", "not sure","not-sure","n/a"])
+    for(const bad of [...(k==="audience"?["","  "]:[]),"not sure","not-sure","n/a"])
       assert.throws(()=>fromReport(report,{...c,supplement:{...c.supplement!,[k]:bad}},7),/incomplete_dna/);
     assert.throws(()=>fromReport(report,{...c,supplement:{...c.supplement!,[k]:"staff@example.org"}},7),/unsafe_field/);
     assert.throws(()=>approved(fromReport(report,{...c,supplement:{...c.supplement!,[k]:"A different value"}},7),approval(brief)),/approval_required/);

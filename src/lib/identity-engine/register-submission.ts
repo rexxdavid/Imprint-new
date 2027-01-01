@@ -1,8 +1,10 @@
-// Convert a single, explicitly inspected submission into a server-side master.
+// Build the selected identity under the session lock. A test proof stays a
+// draft. Only the explicit review route can issue a production master.
 // The client supplies neither approval records nor the technical gate results.
+import {clientTesting} from "../client-testing";
 import {reviewedBriefDigest} from "./reviewed-brief";
 import type {LogoProject} from "./logo-contract";
-import {readReview,reviewSelection,reviewDecision,reviewStatus} from "./review-submission";
+import {readReview,reviewSelection,reviewDecision,reviewStatus,writeReview,testProofReceipt} from "./review-submission";
 import {reviewProduction} from "./production-recovery";
 import {createIdentityStore,IdentityStoreError,type IdentityDb} from "./store";
 import {digestOf,versionRef} from "./digest";
@@ -23,7 +25,7 @@ import {runSupervisorGate4} from "./supervisor-gate4";
 import {developTypographySystem} from "./typography-engine";
 import {developColourArchitecture} from "./colour-engine";
 import {advanceRegistryStatus,emptyAssetRegistry,registerVersionedAsset,registryToIdentityAssets} from "./asset-registry";
-import {RECONSTRUCTION_VERSION,type IdentityState,type LogoConcept,type NameInfluenceTrace} from "./types";
+import {RECONSTRUCTION_VERSION,type IdentityState,type ReconstructionResult,type LogoConcept,type NameInfluenceTrace} from "./types";
 
 type Env=Record<string,string|undefined>;
 type Decision=Record<string,unknown>;
@@ -53,7 +55,12 @@ export function previewRegistration(project:LogoProject,selection:Selection){
 
 export function prepareRegistration(project:LogoProject,state:IdentityState,selection:Selection,
   decision:Decision,env:Env,at=new Date().toISOString()){
+  return prepare(project,state,selection,decision,env,at,false);
+}
+
+function prepare(project:LogoProject,state:IdentityState,selection:Selection,decision:Decision,env:Env,at:string,testProof:boolean){
   const {brief,sessionId}=project;
+  if(testProof)requireReview(clientTesting(),"testing_unavailable");
   requireReview(state.revision===decision.revision,"stale_revision");
   const original=project.keptMaster;
   const same=original&&state.reconstruction?.svg===original.svg&&state.reconstruction.status==="production_ready"&&
@@ -65,15 +72,18 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   requireReview(selection.draft&&selection.revision===decision.reviewRevision&&selection.draft.proof===decision.proof,"review_changed");
   const draft=selection.draft;
   const {name}=draft;
-  requireReview(decision.inspected===true&&decision.fontsChecked===true&&decision.action==="register","inspection_required");
-  const by=checkedText(decision.actor,100),notes=checkedText(decision.notes,500);
-  const research=checkedText(decision.research,400);
-  const ocr=checkOcrSpelling({approved_name:name,detected_text:checkedText(decision.lettering,200),exactCase:true});
-  requireReview(!ocr.blocked,"check_logo_spelling");
+  if(!testProof)requireReview(decision.inspected===true&&decision.fontsChecked===true&&decision.action==="register","inspection_required");
+  const by=testProof?"":checkedText(decision.actor,100);
+  const notes=testProof?"Selected artwork for client testing. No manual inspection.":checkedText(decision.notes,500);
+  const research=testProof?(brief.research||brief.positioning||brief.business||name):checkedText(decision.research,400);
+  // The normal lettering field is a human transcription. No transcription
+  // can be inferred from vector paths or from the requested name alone.
+  const ocr=testProof?undefined:checkOcrSpelling({approved_name:name,detected_text:checkedText(decision.lettering,200),exactCase:true});
+  requireReview(!ocr?.blocked,"check_logo_spelling");
   const recovery=previewRegistration(project,selection);
   if(recovery.status==="blocked")throw new IdentityStoreError(recovery.blockers[0].code);
   const repair=recovery.status==="adjusted"?recovery:undefined;
-  if(repair)requireReview(decision.repairInspected===true&&decision.repairDigest===repair.receipt.digest,
+  if(repair&&!testProof)requireReview(decision.repairInspected===true&&decision.repairDigest===repair.receipt.digest,
     "repair_review_required");
   else requireReview(!decision.repairDigest&&!decision.repairInspected,"review_changed");
   const {display,body,weight,bodyWeight,paper,colours}=draft;
@@ -94,12 +104,13 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
     return suite;
   });
   const smallSizeProofs=smallSizeGuidance(compactProofSummary(proofSuites[0]),proofSuites[1]?.status);
-  const inspection={by,at,approved:true,notes};
-  const reconstruction=inspectTrackC({
+  const inspection=testProof?undefined:{by,at,approved:true,notes};
+  const artwork:ReconstructionResult={
     schema:RECONSTRUCTION_VERSION,track:"C",blueprint:{track:"C",risks:[]},
     svg:logo,status:"reconstructed_draft",spelling:name,live_text:false,
-    hygiene:validateSvg(logo,"production",name),fidelity_notes:repair?.artwork.logo?"Reviewer compared the submitted vector with its production adjustment.":"Client vector checked against the submitted proof."
-  },inspection);
+    hygiene:validateSvg(logo,"production",name),fidelity_notes:testProof?notes:repair?.artwork.logo?"Reviewer compared the submitted vector with its production adjustment.":"Client vector checked against the submitted proof."
+  };
+  const reconstruction=inspection?inspectTrackC(artwork,inspection):artwork;
   const selected_logo=versionRef("logo-primary",1,{svg:logo});
   const initial=buildSharedIdentityContext({session_id:sessionId,supplied_name:name,buying:project.buying,
     launch:project.launch,character_notes:project.character_notes,
@@ -114,8 +125,8 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   const privateFields=project.buying?project:base;
   const briefLock=reviewedBriefDigest({...privateFields,namingCulture:project.namingCulture},draft.sourceRevision);
   const receipt={at,by,notes,research,...(draft.productionCount===undefined?{}:{productionCount:draft.productionCount}),...(project.sharedSource?{brief:project.sharedSource}:{}),reviewedBriefDigest:briefLock,...culture,...(repair?{repair:repair.receipt}:{}),...(project.storyFacts?{storyFacts:project.storyFacts}:{}),...(original?{originalDigest:original.digest}:{}),proof:draft.proof,paper,sourceRevision:draft.sourceRevision,
-    reviewRevision:selection.revision,selectionDigest:digestOf(draft),lettering:ocr.detected_text,
-    fontsChecked:true,inspected:true,smallSizeProofs,studioStyleVersion:1 as const,...(draft.markUse?{markUse:draft.markUse}:{})};
+    reviewRevision:selection.revision,selectionDigest:digestOf(draft),lettering:ocr?.detected_text??"",
+    ...(testProof?{testProof:true as const}:{}),fontsChecked:!!inspection,inspected:!!inspection,smallSizeProofs,studioStyleVersion:1 as const,...(draft.markUse?{markUse:draft.markUse}:{})};
   // A previously prepared context may predate the latest closing review.
   // Replace its private snapshot as a unit, including fields since deselected.
   const refreshed=state.context&&project.buying?{
@@ -130,7 +141,7 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   function trace(engine:"logo"|"research",decision:string):NameInfluenceTrace{
     return {...emptyInfluenceTrace(engine,profile),used:[
       {dimension:"d01_literal_and_implied_meaning",insight:brief.meaning||name,decision},
-      {dimension:"d05_letterform_opportunities",insight:ocr.detected_text,decision},
+      {dimension:"d05_letterform_opportunities",insight:ocr?.detected_text??name,decision},
       {dimension:"d10_literal_traps_to_avoid",insight:brief.avoid,decision},
       {dimension:"d11_influence",insight:brief.personality,decision},
     ]};
@@ -139,8 +150,8 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
   const concept:LogoConcept={id:selected_logo.id,name,story:notes,territory_id:draft.proof,territory:"conceptual",
     approach:"other",name_profile_links:[profile.profile.id],dna_links:[context.dna.id],reconstruction_track:"C",disposition:"exploring"};
   const log=recordExploration(emptyExperimentationLog(profile,influence),{id:draft.proof,concept});
-  const gate2=runSupervisorGate2({context,profile,concepts:[concept],sketches:[],log,ocr:[ocr],critiques:[],influence,
-    reconstructed_svg:logo,asset_status:reconstruction.status,env});
+  const gate2=runSupervisorGate2({context,profile,concepts:[concept],sketches:[],log,ocr:ocr?[ocr]:[],critiques:[],influence,
+    ...(testProof?{testProofName:name}:{}),reconstructed_svg:logo,asset_status:reconstruction.status,env});
   requirePass(gate2);
   const common={context,profile,selected_logo,env};
   const typography=developTypographySystem({...common,proposed_families:{display,body},
@@ -155,7 +166,7 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
     role.role===colours[i].role&&role.usage_proportion_pct===colours[i].proportion),"colour_changed");
   const gate3=runSupervisorGate3({...common,typography,colour});
   requirePass(gate3);
-  const gate4=runSupervisorGate4({...common,paper,typography,colour,reconstruction,influence_traces,
+  const gate4=runSupervisorGate4({...common,testProof,paper,typography,colour,reconstruction,influence_traces,
     visual_language:context.visual_language,approvals:state.approvals,require_customer_approval:false,
     production_logos:masters.map(svg=>({...reconstruction,svg}))});
   requirePass(gate4);
@@ -170,7 +181,7 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
     requireReview(!registry.assets.some(asset=>asset.asset_id===item.asset_id),"existing_identity");
     registry=registerVersionedAsset(registry,{...item,status:"reconstructed_draft",at,env,
       track:item.kind==="logo_variant"?"C":undefined,payload_ref:"identity:v1:client-review:"+selection.revision});
-    for(const to of ["reviewed","production_ready"] as const)
+    if(inspection)for(const to of ["reviewed","production_ready"] as const)
       registry=advanceRegistryStatus(registry,{asset_id:item.asset_id,to,human_inspection_passed:inspection.approved,at,env});
   }
   const next:IdentityState={...state,context,name_profile:profile,visual_language:context.visual_language,
@@ -178,6 +189,24 @@ export function prepareRegistration(project:LogoProject,state:IdentityState,sele
     approved_icon:mark?{asset_id:"logo-icon",version:1,svg:mark}:undefined,
     assets:registryToIdentityAssets(registry),asset_registry:registry,registration:receipt};
   return {next,receipt};
+}
+
+// Called only within withIdentityConsent. The same automated gates run for
+// either path. Only the tester can subsequently approve the actual artwork.
+export async function submitSelection(db:IdentityDb,project:LogoProject,body:Decision,env:Env){
+  const result=await writeReview(db,project,body);
+  if(!clientTesting()||result.status!=="queued")return result;
+  if(result.proofCheck?.status!=="blocked"){
+    const store=createIdentityStore(project.sessionId,db);
+    const state=await store.readState(true);
+    const selection=await readReview(db,project.sessionId);
+    const reference={revision:state.revision,reviewRevision:result.revision,proof:result.proof};
+    const {next,receipt}=prepare(project,state,selection,reference,env,new Date().toISOString(),true);
+    await requireReviewFontCoverage(project,selection.draft!,next.context);
+    requireReview((await store.putSnapshot("registration",selection.revision,receipt)).inserted,"already_registered");
+    await store.writeState(state.revision,next);
+  }
+  return testProofReceipt(db,project,result);
 }
 
 // The caller already holds the authenticated session lock. Keep the review

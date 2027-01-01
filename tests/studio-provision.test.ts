@@ -1,11 +1,12 @@
+import {clientTestingEnv} from "./helpers/client-testing";
 import {briefPointer,commitBrief,readSharedBrief,studioBrief} from "../src/lib/shared-brief-store";
 import {produce,type JobIO} from "../src/lib/studio-live/jobs";
 import type {Inspection} from "../src/lib/studio-live/delivery-policy";
 import {readFile} from "node:fs/promises";
 import {randomUUID,createHash} from "node:crypto";
 import sharp from "sharp";
-import {restoreDispatch} from "../src/lib/studio-live/allowance";
-import {handleStudio} from "../src/lib/studio-live/service";
+import {restoreDispatch,studioAllowance} from "../src/lib/studio-live/allowance";
+import {apply,handleStudio,localAssembly} from "../src/lib/studio-live/service";
 import {campaignProject,editionDigest} from "../src/lib/studio-live/campaign";
 import {editorialVersion,validateEditorial} from "../src/lib/studio-live/editorial";
 import {photoEvidence} from "../src/lib/studio-live/editorial-job";
@@ -329,6 +330,73 @@ test("A campaign snapshots only recent selected presentation hashes from this ap
   assert.deepEqual(await snapshot("first"),{boardHistory:[habits(1)]});
 });
 
+test("Client testing · uncapped Studio requests keep receipts and usage without paid grants or credits",async t=>{
+  const saved=process.env,token=randomUUID();
+  process.env=clientTestingEnv({IMPRINT_ENABLE_IDENTITY_SYSTEM:"1",IMPRINT_STUDIO_ENABLED:"1",
+    OPENAI_API_KEY:"sk-"+"x".repeat(32),FIRECRAWL_API_KEY:"test-firecrawl"});
+  t.after(()=>{process.env=saved;});
+  t.after(async()=>{await sql("delete from sessions where id=$1 and resume_token_hash=$2",[sessionId,sha256(token)]);});
+  let calls=0,lose=false;
+  t.mock.method(globalThis,"fetch",async(url:Parameters<typeof fetch>[0])=>{
+    calls++;
+    if(lose)throw Error("connection lost");
+    assert.match(String(url),/firecrawl\.dev/);
+    return Response.json({success:false});
+  });
+  const db={sql,transaction};
+  await sql("insert into sessions(id,resume_token_hash,semantic_consent,semantic_consent_revision) values($1,$2,true,1)",[sessionId,sha256(token)]);
+  await sql("insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload) values($1,'ava:v1:state',1,$2)",
+    [sessionId,JSON.stringify({consent_revision:1})]);
+  await createIdentityStore(sessionId,db).writeState(0,approved());
+  // Seed an edition with no credit or active grant to exercise the existing-run path.
+  const pins=await provisionStudio(db,"inspect",{sessionId}),version=pins.identityDigest;
+  assert.deepEqual(await provisionStudio(db,"grant",{sessionId,...pins,publicTopic}),{...pins,unlimited:true});
+  await sql("update imprint_studio_runs set expires_at=now()-interval '5 days',payload=$2::jsonb where session_id=$1",
+    [sessionId,JSON.stringify({coreLead:"colour"})]);
+  const jobs:Array<()=>Promise<void>>=[];
+  const studio=(revision?:number,auth=token)=>{
+    const body=JSON.stringify({version,revision,event:{type:revision===0?"start":"retry"}});
+    return handleStudio(new Request("https://example.invalid/api/studio",{method:revision===undefined?"GET":"POST",
+      headers:{authorization:"Bearer "+auth,"sec-fetch-site":"same-origin","content-type":"application/json","content-length":String(body.length)},
+      body:revision===undefined?undefined:body}),job=>jobs.push(job));
+  };
+  assert.equal((await studio(undefined,randomUUID())).status,401);
+  for(let i=0;i<15;i++){
+    const view=await (await studio()).json();
+    assert.equal(view.stage,i===0?"ready":"paused");
+    for(const k of ["remainingCalls","exhausted","topUp","restored","pendingReceipt"])assert.equal(view[k],undefined);
+    assert.equal((await studio(view.revision)).status,202);
+    assert.equal((await studio(view.revision)).status,409,"stale revisions cannot double-dispatch");
+    assert.equal(jobs.length,1);
+    lose=i===14;
+    await jobs.shift()!();
+    assert.equal(calls,i+1);
+  }
+  const pending=await (await studio()).json();
+  assert.equal(pending.pendingReceipt,true);
+  assert.equal((await studio(pending.revision)).status,409);
+  const run=(await studioAllowance(sql,sessionId,version)).runs![0];
+  assert.equal(run.unlimited,true);
+  assert.equal(run.eligible,false);
+  assert.equal(run.balance,0);
+  assert.equal(run.stages.length,1);
+  assert.equal(run.stages[0].attempts,15);
+  assert.doesNotMatch(run.stages[0].stage,/pending|closed|client-testing/);
+  await assert.rejects(studioAllowance(sql,sessionId,version,{body:{version,revision:pending.revision,requestId:randomUUID(),amount:5},actor:"test"}));
+  assert.equal((await sql("select 1 from imprint_studio_dispatch where received_at is not null and provider_usage is not null")).length,14);
+  assert.deepEqual(await sql("select 1 from imprint_studio_payments"),[]);
+  assert.deepEqual(await sql("select 1 from imprint_studio_adjustments"),[]);
+  process.env.IMPRINT_CLIENT_TESTING="0";
+  assert.equal((await studio()).status,402);
+  const [last]=await sql<{revision:number;key:string}>("select revision,split_part(operation,':',2) as key from imprint_studio_dispatch where received_at is null");
+  assert.equal(await transaction(()=>restoreDispatch(sql,[sessionId,version],last.revision,last.key,"unfulfilled")),true);
+  assert.deepEqual(await sql("select 1 from imprint_studio_adjustments"),[],"late reconciliation must not mint credit");
+  process.env.IMPRINT_CLIENT_TESTING="1";
+  await sql("update sessions set semantic_consent=false where id=$1",[sessionId]);
+  assert.equal((await studio()).status,401);
+  assert.equal(jobs.length,0);
+});
+
 for(const [stage,revision,amount] of [["boards:direction",1,2],["case:search",8,1]] as const){
   test(`Studio · a received invalid ${stage}/${revision} restores one call and preserves approved work`,async t=>{
     assert.equal(process.env.NODE_ENV,"production");
@@ -522,6 +590,20 @@ test("Studio · signed delivery review releases one exact local kit, with no ret
     publicTopic,cfg,io);
   const review=await produce(project,built,publicTopic,cfg,io);
   assert.equal(review.state?.failure?.reason,"delivery_review",JSON.stringify(review.deliveryIssues));
+  const savedEnv=process.env;
+  process.env=clientTestingEnv();
+  try{
+    const run={payload:review,repairOnly:localAssembly(review),revision:12,stopped:false,expired:false,
+      worker_id:null,proof_digest:null,public_topic:publicTopic};
+    const ctx={run,project,identityRevision:state.revision};
+    assert.equal(run.repairOnly,true);
+    assert.equal(projectScreen(project,run).deliveryReview,undefined);
+    assert.equal(apply(ctx,{type:"retry"}).state?.stage,"verifying");
+    assert.throws(()=>apply({...ctx,run:{...run,payload:{...review,deliveryIssues:["blocked"]}}},{type:"retry"}));
+    process.env.IMPRINT_CLIENT_TESTING="0";
+    assert.equal(projectScreen(project,run).deliveryReview,"pending");
+    assert.throws(()=>apply(ctx,{type:"retry"}));
+  }finally{process.env=savedEnv;}
   const admin=await loginAdmin(settings.IMPRINT_ADMIN_KEY);
   assert.ok(admin.ok);
   const route=(action:string,body?:object,signed=true,query="")=>handleIdentityApi(

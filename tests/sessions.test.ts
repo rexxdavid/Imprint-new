@@ -160,7 +160,7 @@ test("live starts ignore old session quotas while bursts, single-use invitations
       IMPRINT_ENABLE_CLIENT_AI:"1", IMPRINT_REALTIME_SEMANTIC:"1", IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",
       IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention", IMPRINT_OPENROUTER_MODELS:"openai/gpt-6.2-sol",
       IMPRINT_ENABLE_FOLLOWUP:"0", IMPRINT_REALTIME_LOCAL:"0", IMPRINT_AVA_CLIENT:"1",
-      IMPRINT_AVA_CLIENT_CAP_USD:"10", IMPRINT_AVA_CLIENT_KEY:"sk-or-v1-"+"0".repeat(64),
+      IMPRINT_CLIENT_TESTING:"0", IMPRINT_AVA_CLIENT_CAP_USD:"10", IMPRINT_AVA_CLIENT_KEY:"sk-or-v1-"+"0".repeat(64),
     };
     await mockProviderSettings("openrouter");
     assert.equal(await createSession({...start,publicAva:false}),null);

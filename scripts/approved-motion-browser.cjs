@@ -136,7 +136,9 @@ async function exercise(browser,source,width,height,reducedMotion){
             assert.deepEqual(actual.labels,["100%","60%","30%"]);
           }else assert.deepEqual(actual.colours,[f.ink,...f.extras]);
         }
-        await frame.getByRole("button",{name:"Skip"}).click();
+        assert.equal(await frame.getByRole("button").count(),0,"Openings have no visible playback controls");
+        // Cover both the automatic ending and the keyboard shortcut.
+        if(i!==0)await page.keyboard.press("Escape");
       }
       await page.waitForFunction(n=>window.completed.length>=n,expected.length);
       await frame.waitFor({state:"detached"});

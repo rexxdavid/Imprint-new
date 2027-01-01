@@ -1,3 +1,4 @@
+import {clientTesting} from "../client-testing";
 import {validMarkUse} from "../studio-live/publication";
 import {productionPaths} from "../studio-live/production-artwork";
 import {privateAvaText} from "../ava-privacy";
@@ -94,7 +95,8 @@ export function reviewSelection(project:Project,body:Record<string,unknown>){
 export type ReviewSelection=ReturnType<typeof reviewSelection>;
 export type ReviewReceipt={
   revision:number;proof?:string;proofCheck?:ProofCheck;
-  status?:"queued"|"changes_requested"|"approved";
+  status?:"queued"|"changes_requested"|"approved"|"test_proof"|"test_blocked";
+  testing?:true;
   submittedAt?:string;nextUpdateAt?:string;feedback?:string;followUpAt?:string;superseded?:boolean;
 };
 type Summary=ReviewReceipt & {hash?:string;parts?:number;sourceRevision?:string;versioned?:boolean};
@@ -135,7 +137,7 @@ export async function writeReview(db:IdentityDb,project:Project,body:Record<stri
       throw new IdentityStoreError("new_proof_required");
     return receipt(current);
   }
-  if(current.revision!==body.revision || current.status==="approved")throw new IdentityStoreError("review_changed");
+  if(current.revision!==body.revision || current.status==="approved" || current.status==="test_proof")throw new IdentityStoreError("review_changed");
   // A caller cannot clear requested changes by relabelling identical artwork
   // with a different client-supplied digest.
   if(current.status==="changes_requested"&&current.hash===sha256Hex(JSON.stringify({...selection,proof:current.proof})))
@@ -158,6 +160,16 @@ export async function writeReview(db:IdentityDb,project:Project,body:Record<stri
   const rows=Array.from({length:parts},(_,i)=>({k:key+":part:"+revision+":"+i,
     v:{data:bytes.subarray(i*block,(i+1)*block).toString("base64")}}));
   return record(db,sessionId,next,[...rows,{k:versionKey(revision),v:next}]);
+}
+
+// Record an automated test outcome separately from any human decision.
+export async function testProofReceipt(db:IdentityDb,project:Project,submission:ReviewReceipt){
+  const current=await summary(db,project.sessionId);
+  if(!clientTesting()||current.status!=="queued"||current.revision!==submission.revision||
+    current.proof!==submission.proof||current.sourceRevision!==project.sourceRevision)
+    throw new IdentityStoreError("review_changed");
+  return record(db,project.sessionId,{...current,nextUpdateAt:undefined,
+    status:current.proofCheck?.status==="blocked"?"test_blocked":"test_proof"},[]);
 }
 
 // Track C is a human decision on the exact selection. The public receipt

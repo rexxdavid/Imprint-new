@@ -1,4 +1,5 @@
 import {advanceStudio} from "./studio-flow";
+import {clientTesting} from "../client-testing";
 import {validProductRange,type ProductRange} from "../product-range";
 import {deliveryCopyIssue,privateStudioText} from "./publication";
 import type {PublicationCopyContext} from "./publication-copy";
@@ -173,6 +174,32 @@ export function copyConflicts(text:string,proof:Pick<Inspection,"range"|"facts">
        /\b(?:now in stores|currently available|now available|available (?:now|in|from)|shop now|buy now|on sale|contains|clinically proven|in stock)\b/i.test(text)||amounts(text).length)
       return "an extension must be labelled as a proposal without unsupported claims";
   }
+}
+
+export function isTestingDelivery(data:RunData):boolean{
+  return data.deliveryApproval?.mode==="client-testing";
+}
+
+// Only the verification worker supplies this inspection, after reading the
+// actual files and running OCR. An admin preview skips OCR and cannot release.
+// Record what the machine checked without attesting a human visual decision.
+export function finalizeTestingDelivery(project:Project,data:RunData,proof:Inspection):RunData|undefined{
+  if(!clientTesting()||proof.issues.length)return;
+  const s=data.state;
+  if(s?.stage!=="verifying"||!s.pdf||!data.files||data.repairHold||data.plannerRepair||
+    !s.approvalRevision||s.pdf.approvalRevision!==s.approvalRevision||!s.selectedBoardId||
+    s.applications?.length!==3||s.changes.length||s.applications.some(a=>a.reviewConflict)||
+    proof.version!==deliveryVersion(project,data)||adaptive(data)!==!!proof.creative||
+    !validProductRange(proof.range)||!project.shared?.range||digestOf(proof.range)!==digestOf(project.shared.range)||
+    !proof.paths.length||new Set(proof.paths).size!==proof.paths.length||
+    !proof.assets.some(a=>a.role==="cover")||!proof.assets.some(a=>a.role==="reveal")||
+    !proof.assets.some(a=>a.kind==="kit")||!proof.assets.some(a=>a.kind==="pdf"))
+    throw Error("invalid_testing_delivery");
+  const state=advanceStudio(s,project.lock,s.revision,
+    {type:"pdf_checked",digest:s.pdf.asset.digest,pages:data.files.pages.length,verified:true});
+  if(state.stage!=="revealed")throw Error("invalid_testing_delivery");
+  return {...data,state,deliveryIssues:[],deliveryApproval:{mode:"client-testing",version:proof.version,
+    verifiedPaths:[...proof.paths],manifestDigest:digestOf(proof.paths),checkedAt:new Date().toISOString()}};
 }
 
 // Only the authenticated reviewer endpoint calls this transition, after rereading

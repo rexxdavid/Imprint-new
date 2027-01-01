@@ -17,8 +17,6 @@
 #introRoot .introHead,#introRoot .introFoot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-shrink:0}
 #introRoot .introHead{min-height:clamp(64px,9vh,93px);border-bottom:1px solid var(--line)}
 #introRoot .introFoot{min-height:56px;border-top:1px solid var(--line);color:var(--sub);font-size:13px}
-#introRoot .introHead button{display:flex;align-items:center;gap:8px;font-size:14px;min-height:44px;background:none;color:var(--ink);padding:0}
-#introRoot .introHead svg{width:18px;height:18px}
 #introRoot .introMain{flex:1;display:flex;flex-direction:column;text-align:center;justify-content:center;align-items:center;padding:clamp(22px,4dvh,72px) 0}
 #introRoot h1,#introRoot h2{font-family:Newsreader,Georgia,serif;font-weight:460;letter-spacing:-.064em;line-height:.96;margin:0;color:inherit;text-wrap:balance}
 #introRoot h1{font-size:clamp(56px,min(9.8vw,13.6dvh),172px);margin-bottom:18px}
@@ -36,7 +34,8 @@
 #introRoot .introVeil{position:fixed;inset:0;z-index:2;overflow:hidden;isolation:isolate;pointer-events:auto}
 #introRoot .imStock{position:absolute;inset:0;background:var(--paper)}
 #introRoot .imOrbit{position:absolute;left:50%;top:50%;translate:-50% -50%;width:min(85vw,62dvh,700px);aspect-ratio:1;isolation:isolate;pointer-events:none}
-#introRoot .imSun{position:absolute;inset:13%;border-radius:100%;background:radial-gradient(ellipse at 37% 23%,#f0ffaa 0%,var(--lemon) 43%,#cce95e 79%,#98b632 116%);box-shadow:inset -0.35vw -0.7vw 1.9vw #80972430}
+/* Match playOpening at t=0 even while the client bundle is loading. */
+#introRoot .imSun{transform:scale(4);position:absolute;inset:13%;border-radius:100%;background:radial-gradient(ellipse at 37% 23%,#f0ffaa 0%,var(--lemon) 43%,#cce95e 79%,#98b632 116%);box-shadow:inset -0.35vw -0.7vw 1.9vw #80972430}
 #introRoot .imOrbit canvas{position:absolute;left:50%;top:50%;translate:-50% -50%;width:100vw;height:100dvh;overflow:visible}
 #introRoot .imOrbit .finger{position:absolute;top:50%;left:50%;width:100%;transform:translate(-50%,-50%);color:var(--ink);opacity:0}
 #introRoot .imOrbit .print{display:block;width:100%;height:auto;overflow:visible}
@@ -47,11 +46,6 @@
 #introRoot .imLock b{position:relative;z-index:2;flex-shrink:0}
 #introRoot .imLock .imType{display:block;overflow:hidden;padding:.11em .09em .17em .03em;margin:-.11em -.09em -.17em -.03em}
 #introRoot .imType span{display:block;transform-origin:left center}
-#introRoot .imSkip{position:absolute;right:var(--pad);top:max(env(safe-area-inset-top),clamp(10px,4.5dvh - 22px,24px));display:flex;align-items:center;gap:9px;color:var(--ink);font-size:14px;font-weight:520;line-height:1.2;background:none;min-height:44px;padding:0}
-#introRoot .imSkip svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.4}
-#introRoot .imSkip:focus:not(:focus-visible){outline:none}
-#introRoot .imSkip circle{stroke-width:1.25}
-#introRoot .imSkip circle+circle{stroke-dasharray:100;transform:rotate(-90deg);transform-origin:50% 50%}
 #introRoot .introMain{will-change:transform,opacity}
 @media(max-width:640px){
  #introRoot .introMain h1{font-size:clamp(41px,min(12vw,9.8dvh),72px)}
@@ -62,7 +56,7 @@
  #introRoot .imOrbit{width:min(91vw,55dvh)}
 }
 @media(max-height:480px){#introRoot .introFolio{display:none}#introRoot .introFoot{display:none}#introRoot .introMain h1{font-size:40px}#introRoot .introHead{min-height:49px}#introRoot .introMain .primary{min-height:44px;margin-top:15px}}
-@media(prefers-reduced-motion:reduce){#introRoot *{animation:none!important}}
+@media(prefers-reduced-motion:reduce){#introRoot *{animation:none!important}#introRoot .introVeil{display:none}}
 
 /* E399: full-width discovery, no split layout or decorative side panel. */
 .interview-shell.client-entry-shell{max-width:none;padding:0}
@@ -90,7 +84,3 @@
 }
 @media(max-width:370px){.client-entry-shell .client-modes{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){.imprint-entry *,.client-entry-shell *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
-
-/* E402: neutral bootstrap avoids replaying intro while restoring an authenticated screen. */
-.client-restoring{min-height:100svh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:var(--paper);color:var(--muted);text-align:center}
-.client-restoring p{font-size:14px}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { researchStage } from "../../src/lib/naming-progress";
 import styles from "./naming-art.module.css";
 
@@ -34,8 +34,8 @@ export function ImprintFingerprint({paused=false,testId}:{paused?:boolean;testId
 
 // One persistent print, outside the conditional research/results subtree.
 // Its position is relative to Studio so a scroll never detaches it from the page.
-export function ResearchTransfer({research,run,paused,step}:{
-  research:boolean;run?:string;paused:boolean;step?:number
+export function ResearchTransfer({research,run,step}:{
+  research:boolean;run?:string;step?:number
 }) {
   const node=useRef<HTMLDivElement>(null);
   const last=useRef<{run?:string;pose:string}|null>(null);
@@ -71,7 +71,7 @@ export function ResearchTransfer({research,run,paused,step}:{
     const reduce=window.matchMedia("(prefers-reduced-motion: reduce)");
     // Opening a saved round, cancelling or returning to a previous result
     // never masquerades as a successful research event.
-    if(!from||!run||from.run===run||!target||paused||reduce.matches||!print.animate){
+    if(!from||!run||from.run===run||!target||reduce.matches||!print.animate){
       idle();return;
     }
     root.dataset.motion="revealing";
@@ -107,30 +107,19 @@ export function ResearchTransfer({research,run,paused,step}:{
     window.addEventListener("resize",retarget);
     reduce.addEventListener("change",settle,{once:true});
     return settle;
-  },[research,run,paused,step]);
+  },[research,run,step]);
   return <div hidden ref={node} aria-hidden="true" data-testid="naming-fingerprint" className={styles.flight}>
-    <ImprintFingerprint paused={paused}/>
+    <ImprintFingerprint/>
   </div>;
 }
 
-export function ResearchReplay({title,onSkip}:{title:string;onSkip:()=>void}) {
-  return <section className={styles.stage} data-testid="naming-replay">
-    <div aria-hidden="true" className={styles.slot} data-print-slot=""/>
-    <h1 tabIndex={-1}>{title}</h1>
-    <p>From your direction to a name.</p>
-    <div className={styles.caption}>Replay · Saved round</div>
-    <button type="button" className={styles.motionControl} onClick={onSkip}>Skip animation</button>
-  </section>;
-}
-
 type ResearchProps =
-  | {step:number; paused?:boolean; shared?:boolean; children?:ReactNode}
+  | {step:number; shared?:boolean; children?:ReactNode}
   | {context:string; caption:string; title:string; detail:string; children?:ReactNode};
 
 // Naming supplies real worker checkpoints. A single research request only
 // supplies its subject and actions, so it never displays invented progress.
 export function ImprintResearchStage(props:ResearchProps) {
-  const [paused,setPaused]=useState(false);
   if("step" in props){
     const stage=researchStage(props.step);
     // Keep the print and the live region mounted between worker checkpoints.
@@ -138,7 +127,7 @@ export function ImprintResearchStage(props:ResearchProps) {
     return <>
       <section className={styles.stage} data-testid="naming-research">
         {props.shared?<div aria-hidden="true" className={styles.slot} data-print-slot=""/>:
-          <ImprintFingerprint paused={props.paused} testId="naming-fingerprint"/>}
+          <ImprintFingerprint testId="naming-fingerprint"/>}
         <div className={styles.researchStatus} data-research-status="">
           <h1 tabIndex={-1}>Researching names</h1>
           <p role="status" aria-live="polite" aria-atomic="true">{stage.title}. {stage.detail}</p>
@@ -148,17 +137,13 @@ export function ImprintResearchStage(props:ResearchProps) {
     </>;
   }
   return <section className={styles.stage} data-testid={props.context+"-research"} data-indeterminate>
-    <ImprintFingerprint paused={paused} testId={props.context+"-fingerprint"}/>
+    <ImprintFingerprint testId={props.context+"-fingerprint"}/>
     <div className={styles.beat}>
       <div className={styles.caption}>{props.caption}</div>
       <h1 tabIndex={-1}>{props.title}</h1>
       <p role="status" aria-live="polite">{props.detail}</p>
     </div>
-    <div className={styles.researchControls}>
-      <button type="button" className={styles.motionControl} data-testid={props.context+"-pause-motion"}
-        onClick={()=>setPaused(value=>!value)}>{paused?"Resume motion":"Pause motion"}</button>
-      {props.children}
-    </div>
+    {props.children&&<div className={styles.researchControls}>{props.children}</div>}
   </section>;
 }
 

@@ -1,3 +1,4 @@
+import {clientTestingEnv} from "./helpers/client-testing";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {resetLocalDbForTests,sql} from "../src/lib/db";
@@ -25,6 +26,22 @@ test("Studio setup needs current Track C and founder approvals and cannot refill
   assert.equal(await ensureStudioAccess(sql,p,state,"21"),false);
   assert.equal(await ensureStudioAccess(sql,p,state,""),false);
   assert.equal(await ensureStudioAccess(sql,p,state,"15"),false,"unpaid identity stays out of Studio");
+  const saved=process.env;
+  process.env=clientTestingEnv();
+  try{
+    const tester={...p,lock:{...p.lock,identityDigest:"f".repeat(64)}};
+    assert.equal(await ensureStudioAccess(sql,tester,{...state,approvals:undefined},""),false);
+    assert.equal(await ensureStudioAccess(sql,tester,{...state,registration:{...state.registration!,inspected:false}},""),false);
+    assert.equal(await ensureStudioAccess(sql,tester,state,""),true,"no payment, preset allowance or manual grant");
+    assert.equal(await ensureStudioAccess(sql,tester,state,"13"),false);
+    assert.deepEqual(await sql("select remaining_calls,expires_at<=now() as no_grant from imprint_studio_runs where session_id=$1",[id]),
+      [{remaining_calls:0,no_grant:true}]);
+    assert.deepEqual(await sql("select 1 from imprint_studio_payments where session_id=$1",[id]),[]);
+    await sql("update sessions set semantic_consent_revision=2 where id=$1",[id]);
+    assert.equal(await ensureStudioAccess(sql,p,state,""),false);
+    await sql("update sessions set semantic_consent_revision=1 where id=$1",[id]);
+    await sql("delete from imprint_studio_runs where session_id=$1 and identity_digest=$2",[id,tester.lock.identityDigest]);
+  }finally{process.env=saved;}
   await sql("insert into imprint_studio_payments(session_id,status,reference,confirmed_by) values($1,'confirmed','test-ileri-payment','admin-session:test')",[id]);
   const withheld={...b,naming:{...b.naming!,selection:[]}};
   assert.equal(await ensureStudioAccess(sql,{...p,shared:withheld},{...state,registration:{...state.registration!,brief:briefPointer(withheld)}},"15"),false);

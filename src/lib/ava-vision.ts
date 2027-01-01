@@ -1,3 +1,4 @@
+import {clientTesting} from "./client-testing";
 import {resolveAIProvider,providerChatBody,type AISelection} from "./ai-provider";
 import {usageFetch,estimateUsage,priceRules,providerUsage} from "./ai-usage";
 import { avaRouteEnabled, approvedClientRuntime } from "./ava-runtime";
@@ -153,7 +154,7 @@ export async function reviewAsset(input: Input): Promise<Review> {
     signal.throwIfAborted();
     if (result.model!==selected.model && !(typeof result.model==="string"&&result.model.startsWith(selected.model+"-")&&/^\d{4}-\d{2}-\d{2}$/.test(result.model.slice(selected.model.length+1))) || (selected.provider==="openrouter"&&result.provider!=="OpenAI")) throw new AvaVisionError("provider_mismatch");
     if (usage.costUSD === null || !usage.inputTokens || !usage.outputTokens) throw new AvaVisionError("unverified_usage");
-    if (usage.costUSD > MAX_VISION_COST_USD || usage.inputTokens > MAX_INPUT || usage.outputTokens > MAX_OUTPUT) {
+    if ((!clientTesting() && usage.costUSD > MAX_VISION_COST_USD) || usage.inputTokens > MAX_INPUT || usage.outputTokens > MAX_OUTPUT) {
       throw new AvaVisionError("spend_limit");
     }
     const choice = result.choices?.[0];

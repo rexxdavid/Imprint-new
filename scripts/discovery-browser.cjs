@@ -188,6 +188,7 @@ async function exercise(browser,width,height,reducedMotion){
     await click("Edit Brand name");assert.equal(await page.getByPlaceholder("Your brand name").inputValue(),"Àmì");
     await click("Close");await click("Meet Ava");
     await page.getByTestId("ava-start").waitFor();await fit("welcome");
+    assert.deepEqual(await page.evaluate(require("./ava-welcome-layout.cjs")),[], "Ava welcome at "+width+"×"+height);
     assert.deepEqual(errors,[]);assert.deepEqual(posts,[]);
     await page.goto(origin+"/directions");
     await click("Use my answers");

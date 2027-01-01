@@ -38,4 +38,6 @@ test("Stored research queries keep the sanitized search text",async()=>{
   assert.ok(study.queries.every(item=>item.query===withoutPublicPrices(item.query)));
   assert.doesNotMatch(study.queries.map(item=>item.query).join(" "),/N14,500|14500|24000|NGN/);
   assert.deepEqual(sent,study.queries.map(item=>item.query));
+  assert.equal(withoutPublicPrices("hospitality NGN 14500 to NGN 24000 quick comfort brand identity case study"),
+    "hospitality quick comfort brand identity case study");
 });

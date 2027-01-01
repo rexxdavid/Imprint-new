@@ -1,5 +1,7 @@
 "use client";
 
+import {TestingFeedback} from "../TestingFeedback";
+
 import {useCallback,useEffect,useRef,useState,type ReactNode} from "react";
 import {sameChoice,selectableSketch,type CaseRecord,type Choice,type Sketch,type SketchBook,type Study} from "../../src/lib/identity-engine/logo-case";
 import {detectCrop} from "../../src/lib/identity-engine/logo-proof";
@@ -15,7 +17,7 @@ import {IdentitySpread,PreviewPicks,numberLabel} from "./IdentitySpread";
 import spread from "./identity-spread.module.css";
 
 type Props = {
-  name:string; study:Study; book:SketchBook;
+  token?:string; name:string; study:Study; book:SketchBook;
   record:CaseRecord|null; choice:Choice|null;
   stageIndex?:number; locked:boolean; saving:boolean;
   select:(choice:Choice)=>void;
@@ -100,7 +102,7 @@ function Thumbnail({sketch,label,mode,blind,index,report}:{
   </span></>;
 }
 
-export default function WordmarkComparison({name,study,book,record,choice,stageIndex,locked,saving,
+export default function WordmarkComparison({token,name,study,book,record,choice,stageIndex,locked,saving,
   select,openMark,showTypography,details}:Props){
   const [index,setIndex]=useState(choice?.index??0);
   const [revisions,setRevisions]=useState<Record<number,number|undefined>>(
@@ -244,6 +246,8 @@ export default function WordmarkComparison({name,study,book,record,choice,stageI
         </div>
         {!blind&&concept.strategy&&<details className={spread.detail}><summary>About this logo</summary>
           <p>{concept.strategy.why}</p><p>{concept.strategy.feature}</p></details>}
+        {record?.clientStudy&&sketch&&!blind&&<TestingFeedback token={token??""} stage="logo"
+          item={"Logo "+numberLabel(index)+" · "+concept.title} version={[record.id,index,version].join("-")}/>}
         {record&&<dialog className={s.dialog} ref={briefDialog} aria-label="Your brief">
           <button type="button" onClick={()=>briefDialog.current?.close()}>Close ×</button>
           <h2>{record.brief.name}</h2><p>{record.brief.business}</p><p>{record.brief.audience}</p><p>{record.brief.personality}</p>

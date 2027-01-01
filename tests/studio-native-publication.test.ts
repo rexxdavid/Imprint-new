@@ -13,9 +13,10 @@ import {pageTranscript,publicationReading} from "../src/lib/studio-live/contract
 import {buildStudioExport,inspectKit,readStudioKit,reprintNativeCopy,safeStudioKit,type StudioExportInput} from "../src/lib/studio-live/studio-export";
 import {buildNativeCase} from "../src/lib/studio-live/case-publication";
 import {produce,type JobIO} from "../src/lib/studio-live/jobs";
-import type {Project,RunData} from "../src/lib/studio-live/project";
+import {projectScreen,visibleAsset,type Project,type RunData} from "../src/lib/studio-live/project";
 import type {CaseStoryboard} from "../src/lib/studio-live/case-storyboard";
-import {deliveryVersion,type Inspection} from "../src/lib/studio-live/delivery-policy";
+import {deliveryVersion,isTestingDelivery,type Inspection} from "../src/lib/studio-live/delivery-policy";
+import {clientTestingEnv} from "./helpers/client-testing";
 import {checkedArtwork,offlineResearch,testProvider} from "./helpers/artwork-inspection";
 
 const hash=(bytes:Uint8Array|string)=>createHash("sha256").update(bytes).digest("hex");
@@ -313,7 +314,7 @@ test("Native corrections retain archived font bytes absent from the catalogue an
     assert(afterAgain.files.get(path)?.equals(bytes),path);
 });
 
-test("A worker uses its persisted model layout for native files and holds the exact edition for visual review",async()=>{
+test("A worker uses its persisted model layout and releases only the verified test edition without visual sign-off",async t=>{
   const input=await service(),files=new Map<string,Uint8Array>(),reserved:string[]=[],calls:string[]=[];
   const lock={sessionId:"native-worker",projectId:"native-case",identityDigest:"a".repeat(64),coreDigest:"b".repeat(64)};
   const storyboard:CaseStoryboard={design:input.design,alternative:"Begin with the entrance. The invitation leads because it gives a guest a reason to arrive.",
@@ -381,6 +382,9 @@ test("A worker uses its persisted model layout for native files and holds the ex
   assert(built.files.spreads?.every(page=>page.edition===3));
   assert.equal(archive.native.pages.length,built.state.pdf.pages);
   const version=deliveryVersion(project,built),saved=files.size;
+  const savedEnv=process.env;
+  t.after(()=>{process.env=savedEnv;});
+  process.env=clientTestingEnv({IMPRINT_CLIENT_TESTING:"0"});
   const held=await produce(project,structuredClone(built),"Community workshop print design",offline,io);
   assert.equal(held.state?.stage,"failed");
   assert.equal(held.state?.failure?.reason,"delivery_review",JSON.stringify(held.deliveryIssues));
@@ -390,6 +394,31 @@ test("A worker uses its persisted model layout for native files and holds the ex
   assert.deepEqual(held.files,built.files);
   assert.equal(held.state.pdf?.asset.digest,built.state.pdf.asset.digest);
   assert.equal(deliveryVersion(project,held),version);
+
+  process.env.IMPRINT_CLIENT_TESTING="1";
+  const released=await produce(project,structuredClone(built),"Community workshop print design",offline,io);
+  assert.equal(released.state?.stage,"revealed",JSON.stringify(released.deliveryIssues));
+  assert(isTestingDelivery(released));
+  assert.equal(released.deliveryApproval?.version,version);
+  assert.equal(deliveryVersion(project,released),version);
+  assert.notEqual(deliveryVersion(project,{...released,reviewedStory:"Another edition"}),version);
+  assert.deepEqual(released.deliveryApproval?.verifiedPaths,[...archive.files.keys()]);
+  for(const field of ["reviewer","actor","creative","scenes","promised"])assert.equal(released.deliveryApproval?.[field],undefined);
+  assert.deepEqual(released.files,built.files);
+  const view=projectScreen(project,{payload:released,revision:8,stopped:false,expired:false,
+    worker_id:null,proof_digest:null,public_topic:"Community workshop print design"});
+  assert.equal(view.delivery?.kitFileCount,archive.files.size);
+  assert.equal(visibleAsset(view,built.files.kit.digest)?.mime,"application/zip");
+  assert.equal(visibleAsset(view,built.state.pdf.asset.digest)?.mime,"application/pdf");
+  assert.doesNotMatch(JSON.stringify(view),/verifiedPaths|client-testing|deliveryApproval/);
+
+  const conflict=await produce(project,structuredClone(built),"Community workshop print design",offline,
+    {...io,readText:async()=>"Tickets $5000"});
+  assert.equal(conflict.state?.failure?.reason,"delivery_hold");
+  assert(conflict.deliveryIssues?.some(issue=>issue.includes("unsupported price")));
+  assert.equal(conflict.deliveryApproval,undefined);
+  await assert.rejects(produce(project,structuredClone(built),"Community workshop print design",offline,
+    {...io,readText:async()=>{throw Error("missing OCR");}}),/studio_text_reader_failed/);
   assert.equal(files.size,saved);
   assert.deepEqual(calls,["research","manuscript"]);
   assert.deepEqual(reserved,["case:search","case:edit"]);

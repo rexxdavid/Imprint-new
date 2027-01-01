@@ -6,7 +6,8 @@ import { proofSvg } from "../src/lib/identity-engine/production-formats";
 import { randomUUID } from "node:crypto";
 import { handleIdentityApi } from "../src/lib/identity-engine/identity-api";
 import { handleClientLogo } from "../src/lib/identity-engine/logo-test-api";
-import { remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "../src/lib/identity-engine/logo-meter";
+import {clientTestingEnv} from "./helpers/client-testing";
+import { testingLogo, remainingLogoCents, reserveLogoCall, settleLogoCall, unsettledLogoCents } from "../src/lib/identity-engine/logo-meter";
 import type { LogoBrief, SymbolInput, SymbolStudy } from "../src/lib/identity-engine/logo-contract";
 import { ensureState, setGrant } from "../src/lib/ava-store";
 import { resetLocalDbForTests, sql, transaction } from "../src/lib/db";
@@ -341,6 +342,25 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal((await (await call()).json()).ready,false);
   assert.equal((await call({...body,requestId:randomUUID()})).status,402);
   assert.equal(studies,0);
+  // The same authenticated session can use free testing without borrowing
+  // from a depleted trial. A higher full receipt still settles exactly once.
+  const testBody={...body,requestId:randomUUID()};
+  const testCall=()=>handleClientLogo(request(session.token,testBody),clientTestingEnv(env),{
+    ...api,imageCheck:async()=>"",research:async(...args)=>{
+      assert.equal(testingLogo(),true);
+      const result=await api.research(args[0],args[1],args[2]);
+      return {...result,costUSD:12.3401};
+    }});
+  const tested=await testCall();
+  assert.equal(tested.status,200,await tested.clone().text());
+  assert((await tested.json()).ticket);
+  assert.equal(testingLogo(),false);
+  assert.equal((await testCall()).status,409);
+  assert.equal(await remainingLogoCents(),295);
+  assert.equal(await unsettledLogoCents(),tight.cents);
+  const costs=await sql("select 1 from request_limits where bucket like 'identity:paid-logo:1:hold:%' and hits=-1235");
+  assert.equal(costs.length,1);
+  assert.equal(studies,1);studies=0;
   await settleLogoCall(tight,0);
   assert.equal((await call({...body,designEvidence:["Invented story"]})).status,409);
   for(const key of ["IMPRINT_ENABLE_IDENTITY_LIVE_SKETCHES","IMPRINT_ENABLE_CLIENT_AI","IMPRINT_ENABLE_ADMIN_LOGO_TEST"]){

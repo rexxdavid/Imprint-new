@@ -46,3 +46,30 @@ test("E399 discovery has no side panel and Get started remains required with sav
   assert.doesNotMatch(source, /className="client-welcome-hero client-entry-hero"/);
   assert.match(source, /onStart=\{enterDiscovery\}/);
 });
+
+test("First HTML is the real opening with no loading screen, replay or skip buttons", () => {
+  // Node's TSX loader uses classic JSX and lacks Next's stylesheet loader.
+  const host = globalThis as typeof globalThis & { React?: typeof import("react") };
+  const previousReact = host.React;
+  host.React = require("react");
+  const previous = require.extensions[".css"];
+  require.extensions[".css"] = module => { module.exports = {}; };
+  try {
+    const { Interview } = require("../components/Interview") as typeof import("../components/Interview");
+    const { createElement } = require("react") as typeof import("react");
+    const { renderToStaticMarkup } = require("react-dom/server") as typeof import("react-dom/server");
+    const html = renderToStaticMarkup(createElement(Interview, { avaInvitation: true }));
+    assert.match(html, /^<main id="introRoot"[^>]*data-intro-phase="intro"/);
+    assert.match(html, /class="imOrbit".*<canvas/);
+    assert.equal(html.match(/class="trace"/g)?.length, 9);
+    assert.doesNotMatch(html, /Loading your page|Replay intro|Skip intro|ava-welcome|ava-intake/i);
+    assert.equal(html.match(/<button\b/g)?.length, 1);
+    assert.match(html, /<button[^>]*disabled[^>]*data-testid="intro-start"/);
+    assert.match(readFileSync("components/ClientIntro.tsx", "utf8"), /event.key === "Escape"/);
+  } finally {
+    if (previousReact) host.React = previousReact;
+    else Reflect.deleteProperty(host, "React");
+    if (previous) require.extensions[".css"] = previous;
+    else Reflect.deleteProperty(require.extensions, ".css");
+  }
+});

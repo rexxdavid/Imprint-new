@@ -1,8 +1,17 @@
+import {AsyncLocalStorage} from "node:async_hooks";
 import { sql, transaction } from "../db";
 import { sha256 } from "../http";
 import { ensure } from "./logo-engine";
 
-// One shared trial for all admins and clients. This is not a daily, per-tab
+// The authenticated route binds its server decision to this one request.
+// An admin operation on the same process never inherits a client exemption.
+const logoScope=new AsyncLocalStorage<boolean>();
+export const testingLogo=()=>logoScope.getStore()===true;
+export function withLogoScope<T>(testing:boolean,work:()=>Promise<T>){
+  return logoScope.run(testing,work);
+}
+
+// One shared trial outside client testing. This is not a daily, per-tab
 // or per-login allowance. Store opaque event ids and integer cents only.
 export const LOGO_TEST_CENTS = 1000;
 const originalLimit = 500;
@@ -10,7 +19,7 @@ const prefix = "identity:paid-logo:1:";
 const total = prefix+"budget";
 const extension = prefix+"extension";
 const hold = prefix+"hold:";
-type Hold = {key:string; cents:number};
+type Hold = {key:string; cents:number; testing?:boolean};
 
 // Keep the original row, its historical spend, all holds, and the >500
 // emergency stop intact. Store only the overflow in the existing limits table.
@@ -40,18 +49,18 @@ export async function remainingLogoCents() {
   return Math.max(0,LOGO_TEST_CENTS-await spentCents());
 }
 
-export async function reserveLogoCall(input:{requestId:string; cents:number; run:string; action:"research"|"symbol"|"draw"|"refine"|"develop"; index?:number}) {
+export async function reserveLogoCall(input:{requestId:string; cents:number; run:string; action:"research"|"symbol"|"draw"|"refine"|"develop"; index?:number},testing=false) {
   const {requestId,cents,run,action,index} = input;
   ensure(Number.isSafeInteger(cents) && cents>0 && cents<=LOGO_TEST_CENTS,"Invalid cost.");
   const key = hold+sha256(requestId);
   return transaction(async()=>{
     // PostgreSQL serializes all competing spends on this single row. Keep
     // the debit if a process exits after dispatch or a receipt is missing.
-    const spent=await spentCents(true);
+    const spent=testing?0:await spentCents(true);
     const existing=await sql("select hits from request_limits where bucket=$1",[key]);
     ensure(!existing.length,"This action was already requested. No new charge was made.","duplicate_request",409);
     ensure(spent+cents<=LOGO_TEST_CENTS,"The remaining test allowance is too small for this step.","budget_exhausted",402);
-    await writeSpent(spent+cents);
+    if(!testing)await writeSpent(spent+cents);
     const once = async (bucket:string,amount:number) => {
       const inserted = await sql(
         "insert into request_limits(bucket,hits,window_start) values($1,$2,now()) on conflict(bucket) do nothing returning hits",
@@ -62,14 +71,14 @@ export async function reserveLogoCall(input:{requestId:string; cents:number; run
     if (action==="draw") await once(prefix+"draw:"+sha256(run+"."+index),1);
     // A continuation is bound to a unique signed rough, including for revisions.
     if (action==="develop") await once(prefix+"develop:"+sha256(run),1);
-    if (action==="refine") {
+    if (!testing&&action==="refine") {
       const refinements = await sql(
         "insert into request_limits(bucket,hits,window_start) values($1,1,now()) " +
         "on conflict(bucket) do update set hits=request_limits.hits+1 where request_limits.hits<2 returning hits",
         [prefix+"refine:"+sha256(run)]);
       ensure(refinements.length,"Both redraws have been used for this test.","refinement_limit",409);
     }
-    return {key,cents};
+    return {key,cents,testing};
   });
 }
 
@@ -82,8 +91,10 @@ export async function unsettledLogoCents() {
 // Use only a validated provider receipt. A failure before dispatch costs zero.
 // A missing/uncertain receipt is never passed to this function.
 // Converting decimal digits first avoids debiting 8 cents for a 0.07 receipt.
-export function receiptCents(usd:number) {
-  ensure(Number.isFinite(usd)&&usd>=0&&usd<=LOGO_TEST_CENTS/100,"Missing provider receipt.","cost_unverified",502);
+export function receiptCents(usd:number,testing=false) {
+  // request_limits.hits is a PostgreSQL signed integer. Never truncate a
+  // receipt to the reservation or silently overflow its storage type.
+  ensure(Number.isFinite(usd)&&usd>=0&&usd<=(testing?2_147_483_647:LOGO_TEST_CENTS)/100,"Missing provider receipt.","cost_unverified",502);
   const [coefficient,exp="0"]=String(usd).split("e");
   const [whole,fraction=""]=coefficient.split(".");
   const digits=BigInt(whole+fraction);
@@ -93,13 +104,14 @@ export function receiptCents(usd:number) {
   return Number((digits+divisor-1n)/divisor);
 }
 export async function settleLogoCall(reservation:Hold, usd:number) {
-  ensure(Number.isFinite(usd) && usd>=0 && usd<=reservation.cents/100,"Missing provider receipt.","cost_unverified",502);
-  const charged = Math.min(reservation.cents,receiptCents(usd));
+  ensure(Number.isFinite(usd) && usd>=0 && (reservation.testing||usd<=reservation.cents/100),"Missing provider receipt.","cost_unverified",502);
+  const charged=receiptCents(usd,reservation.testing);
   return transaction(async()=>{
-    const spent=await spentCents(true);
+    const spent=reservation.testing?0:await spentCents(true);
     const updated = await sql("update request_limits set hits=$3 where bucket=$1 and hits=$2 returning hits",
       [reservation.key,reservation.cents,-charged]);
     ensure(updated.length,"This action was already settled.","duplicate_request",409);
+    if (reservation.testing)return 0;
     if (spent<=LOGO_TEST_CENTS) await writeSpent(spent-reservation.cents+charged);
     return remainingLogoCents();
   });

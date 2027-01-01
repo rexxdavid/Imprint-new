@@ -11,7 +11,8 @@ export function clientLogoAccess(payload:Record<string,unknown>|null|undefined,t
     typeof archiveScope!=="string"||!/^[a-f0-9]{64}$/.test(archiveScope)||"sessionId" in project)throw Error("invalid_logo_access");
   return {token,project,ready:payload.ready===true,message:typeof payload.message==="string"?payload.message:"",archiveScope,
     ...(typeof payload.providerScope==="string"?{providerScope:payload.providerScope}:{}),
-    ...(typeof payload.providerLabel==="string"?{providerLabel:payload.providerLabel}:{})};
+    ...(typeof payload.providerLabel==="string"?{providerLabel:payload.providerLabel}:{}),
+    ...(payload.testing===true?{testing:true}:{})};
 }
 
 export function logoResearchRequest(client:Pick<ClientAccess,"providerScope">|undefined,access:{providerScope?:string}|undefined){

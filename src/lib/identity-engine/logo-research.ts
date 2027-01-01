@@ -1,3 +1,4 @@
+import {testingLogo} from "./logo-meter";
 import {unsafePublicContact} from "../ava-privacy";
 // Server-only Engine 21. The route admits a consented owner, checks identity
 // flags, and durably reserves $0.16 before calling. Never retry a failed stage.
@@ -547,6 +548,7 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
   if(visual && (brief as ClientBrief).logoIntent){
     (brand as ClientBrief).logoIntent=readLogoIntent((brief as ClientBrief).logoIntent,brief);
   }
+  const testing=testingLogo();
   const signal = AbortSignal.timeout(105_000);
   let phase = unavailable;
   let posts=0, verified=0, verifiedUSD=0, overrun=false;
@@ -563,7 +565,7 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
       const limit=search?262_144:131_072;
       return completedReply(await fetch(input,init),limit,init.signal??signal);
     };
-    const budget = createBudget(onlyRouter);
+    const budget = createBudget(onlyRouter,testing);
     const queries = symbol?[topic+" customer rituals and product experience competing brands",topic+" symbol and visual conventions brand identity case study"]:visual?
       [topic+" logo applications and visual identities competing brands",culture?
         topic+" "+culture+" cultural visual traditions typography and contemporary brand identity case study":
@@ -586,7 +588,7 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
     // not verified billed spend; the admin usage ledger remains unpriced.
     costBasis=searchEstimate===null?"conservative_hold":"estimated";
     searchBudgetUSD=searchEstimate??usage.queries*0.03;
-    overrun=searchBudgetUSD>0.06;
+    overrun=!testing&&searchBudgetUSD>0.06;
     const groups=rows.filter((group):group is Source[]=>group!==null);
     check(groups.length===2,unavailable);
     check(usage.queries===2 && usage.unverified===0 && searchBudgetUSD>0 && !overrun,cost);
@@ -609,11 +611,11 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
         verifiedUSD=usage.modelUSD+searchBudgetUSD;
         references=readObservations(response.value,images);
       }catch(e){
-        if(e instanceof NamingModelError && e.usage && e.usage.costUSD>0.10)overrun=true;
+        if(!testing && e instanceof NamingModelError && e.usage && e.usage.costUSD>0.10)overrun=true;
         throw e;
       }
     }
-    const model=namingModel({key,send:budget.modelSend,resolve:async()=>selected});
+    const model=namingModel({key,testing,send:budget.modelSend,resolve:async()=>selected});
     async function generate(data:unknown) {
       stage="concepts";
       check(await budget.reserve("model",10),cost);
@@ -627,7 +629,7 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
         return reply.value;
       } catch (err) {
         if (err instanceof StudyError) throw err;
-        if (err instanceof NamingModelError && err.usage && err.usage.costUSD>0.10) overrun=true;
+        if (!testing && err instanceof NamingModelError && err.usage && err.usage.costUSD>0.10) overrun=true;
         if(limit.aborted || signal.aborted)throw new StudyError(timeout);
         if(err instanceof Error && err.message==="provider_disabled")throw new StudyError(disabled);
         if(err instanceof Error && ["unverified_usage","spend_limit"].includes(err.message))throw new StudyError(cost);
@@ -655,7 +657,7 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
     const {findings,directions,exploration}=parse(response,sources,brand,references);
     const charged = usage.modelUSD+searchBudgetUSD;
     check(posts===(visual?4:3) && usage.models===(visual?2:1) && usage.unverified===0 && Number.isFinite(charged) &&
-      charged<=(visual?VISUAL_RESEARCH_CENTS:LOGO_RESEARCH_CENTS)/100,cost);
+      (testing||charged<=(visual?VISUAL_RESEARCH_CENTS:LOGO_RESEARCH_CENTS)/100),cost);
     if(references && plan){
       return {sources,references,findings:references.map(r=>"[Source "+r.source+"] "+r.observation+" "+r.avoid),
         explored:directions.length,directions,costUSD:Number(charged.toFixed(9)),costBasis};
@@ -671,7 +673,7 @@ async function runStudy<T>(brief:LogoBrief,publicTopic:string,
     failure.overrun=overrun;
     if (!signal.aborted && !overrun && verified===posts && posts>=2 &&
         [insufficient,creative,visualFailure].includes(failure.message) &&
-        Number.isFinite(verifiedUSD) && verifiedUSD>0 && verifiedUSD<=(visual?VISUAL_RESEARCH_CENTS:LOGO_RESEARCH_CENTS)/100) {
+        Number.isFinite(verifiedUSD) && verifiedUSD>0 && (testing||verifiedUSD<=(visual?VISUAL_RESEARCH_CENTS:LOGO_RESEARCH_CENTS)/100)) {
       failure.verifiedCostUSD=Number(verifiedUSD.toFixed(9));
     }
     throw failure;

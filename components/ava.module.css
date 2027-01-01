@@ -151,13 +151,14 @@
 .welcome button { display: inline-flex; gap: 36px; align-items: center; padding: 16px 25px; background: var(--accent); border-color: transparent; font-weight: 660; font-size: 17px; }
 .welcome button span { font-size: 22px; line-height: 1; }
 .welcome .contactForm { margin-top: 6px; gap: 14px; }
-.welcome .contactForm button { gap: 18px; min-height: 52px; }
+.welcomeDetails { display: contents; }
+.welcome .welcomeStart { gap: 18px; min-height: 52px; }
 .welcome .contactFields input { min-height: 48px; padding: 12px 16px; border-radius: 8px; }
 .welcome .contactFields input:focus-visible { outline-offset: 2px; }
 .welcome .contactFields input::placeholder { color: #76786e; }
 .welcome .contactForm small { max-width: 52ch; }
 .welcome button:hover:enabled { background: #cfea60; }
-.welcome > button:global(.client-resume-link) {
+.welcome button:global(.client-resume-link) {
   margin: 0;
   padding: 8px 0;
   color: var(--muted);
@@ -166,7 +167,7 @@
   text-decoration: underline;
   text-underline-offset: 4px;
 }
-.welcome > button:global(.client-resume-link):hover:enabled { color: var(--ink); background: transparent; border-color: transparent; }
+.welcome button:global(.client-resume-link):hover:enabled { color: var(--ink); background: transparent; border-color: transparent; }
 .privacy { gap: 18px; }
 .privacy label { display: flex; align-items: flex-start; gap: 12px; font-size: 15px; cursor: pointer; }
 .privacy input { flex: none; width: 19px; height: 19px; margin: 2px 0; accent-color: var(--ink); cursor: pointer; }
@@ -673,7 +674,10 @@
 }
 .page[data-stage="welcome"] .welcome{max-width:495px;gap:0}
 .page .welcome .contactForm{margin-top:20px}
-.page .welcome .boundary,.page .welcome>button{margin-top:13px}
+.page .welcome .boundary,.page .welcome button:global(.client-resume-link){margin-top:13px}
+.page .welcome .welcomeStart {margin-top:14px}
+.welcomeDetails > :is(button,.notice) {order:1}
+.welcome > :is(.previous,.boundary) {order:2}
 .page:is([data-stage="interview"],[data-stage="welcome"]) .orbit::before{
  inset:13%;opacity:1;background:var(--lemon);box-shadow:inset -4px -9px 25px #99b4472b
 }
@@ -685,7 +689,7 @@
 @keyframes avaPulse{50%{transform:scale(1.045)}}
 .page .welcome h1{font-size:clamp(60px,6.7vw,105px);line-height:1;letter-spacing:-.057em}
 .page .welcome .avaRole{font-size:clamp(19px,1.65vw,25px);font-weight:570;letter-spacing:-.024em;color:var(--ink);margin:4px 0 25px;line-height:1.2}
-.page .welcome .avaRole+p{max-width:425px;font-size:clamp(18px,1.4vw,22px);line-height:1.45}
+.page .welcome .avaRole + .welcomeDetails > p{max-width:425px;font-size:clamp(18px,1.4vw,22px);line-height:1.45}
 .page .layout[data-files="yes"] .presence{display:none}
 .page .layout[data-files="yes"]{display:block;max-width:840px;margin:0 auto;padding-block:clamp(24px,4.1vh,55px)}
 .page .layout[data-files="yes"] .conversation{width:100%;max-width:none}
@@ -715,7 +719,7 @@
  .page .arrival{width:min(69vw,33dvh,310px)}
  .page .welcome h1{font-size:clamp(48px,12vw,67px)}
  .page .welcome .avaRole{margin-bottom:15px;font-size:18px}
- .page .welcome .avaRole+p{font-size:17px;max-width:370px}
+ .page .welcome .avaRole + .welcomeDetails > p{font-size:17px;max-width:370px}
  .page .sessionBar{min-height:62px}
  .page[data-stage="interview"] .question{font-size:clamp(33px,8.4vw,42px);line-height:1.05}
  .page[data-stage="interview"][data-writing] .question{font-size:clamp(30px,7.5vw,37px)}
@@ -728,6 +732,75 @@
  .page .arrival{width:min(62vw,28dvh)}
  .page .welcome h1{font-size:44px}
  .page[data-stage="welcome"] .layout{gap:13px}
+}
+/* The mobile greeting and action frame the only scrolling region. */
+@media (max-width:760px), (max-height:510px) and (max-width:960px) and (pointer:coarse) {
+  .page[data-stage="welcome"] {
+    display:grid;
+    grid-template-rows:auto minmax(0,1fr);
+    min-height:0;
+    height:100vh;
+    height:min(100dvh,var(--welcome-height,100dvh));
+    overflow:hidden;
+    padding-bottom:max(16px,env(safe-area-inset-bottom));
+    container-type:size;
+  }
+  .page[data-stage="welcome"] .layout {
+    display:grid;
+    grid-template: auto minmax(0,1fr) / minmax(0,1fr);
+    gap:clamp(10px,2.2cqh,22px);
+    min-height:0;
+    padding:clamp(8px,2cqh,20px) 0 0;
+    justify-items:center;
+    align-items:stretch;
+  }
+  .page[data-stage="welcome"] .presence {margin:0;position:static}
+  .page[data-stage="welcome"] .arrival {width:min(69vw,32cqh,310px)}
+  .page[data-stage="welcome"] .welcome {
+    width:100%;
+    min-height:0;
+    display:flex;
+    flex-direction:column;
+    text-align:center;
+  }
+  .page .welcome > * {flex:none}
+  .page .welcome .avaRole {margin:4px 0 clamp(10px,1.8cqh,16px)}
+  .page .welcome .welcomeDetails {
+    display:block;
+    flex:1 1 auto;
+    min-height:0;
+    overflow-y:auto;
+    overscroll-behavior:contain;
+    padding:2px 5px 6px;
+    margin-inline:-5px;
+    scroll-padding-block:6px;
+  }
+  .page .welcome .welcomeDetails > p {margin-inline:auto}
+  .page .welcome .welcomeDetails :is(input,button) {scroll-margin-block:4px}
+  .page .welcome .contactForm {margin-top:16px}
+  .page .welcome .welcomeStart {
+    width:100%;
+    justify-content:center;
+    margin-top:12px;
+    padding-block:14px;
+  }
+  .page .welcome :is(.previous,.boundary) {display:none}
+  @container (height < 715px) {
+    .page[data-stage="welcome"] .arrival {width:min(62vw,27cqh)}
+    .page .welcome .avaRole + .welcomeDetails > p {font-size:16px}
+  }
+  @container (height < 510px) {
+    .page[data-stage="welcome"] .layout {gap:6px;padding-top:4px}
+    .page[data-stage="welcome"] .arrival {width:19cqh}
+    .page .welcome h1 {font-size:clamp(26px,8cqh,40px)}
+    .page .welcome .avaRole {font-size:16px;margin:2px 0 7px}
+    .page .welcome .welcomeStart {margin-top:6px;min-height:44px;padding-block:10px}
+    .page[data-stage="welcome"] .sessionBar {min-height:44px;padding-block:0}
+  }
+  @container (min-width:480px) and (max-height:510px) {
+    .page[data-stage="welcome"] .layout {grid-template:minmax(0,1fr) / 1fr 1.5fr;gap:20px}
+    .page[data-stage="welcome"] .arrival {width:min(100%,56cqh)}
+  }
 }
 @media(max-height:660px){.page[data-stage="interview"] .presence .orbit{width:16dvh}}
 @media(prefers-reduced-motion:reduce){.page .arrival *,.page .welcome,.page .conversation{animation:none!important}}

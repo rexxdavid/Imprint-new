@@ -1,3 +1,4 @@
+import {clientTesting} from "./client-testing";
 import {resolveAIProvider} from "./ai-provider";
 import {namingPlan} from "./naming-engine/plan";
 import * as store from "./ava-store";
@@ -165,7 +166,7 @@ export async function clientBudget(extra = 0) {
   // Direct OpenAI has no equivalent per-key prepaid balance endpoint. Existing
   // durable action reservations remain authoritative; a provider refusal is
   // surfaced as a failure, never retried through another gateway.
-  if(selected.provider==="openai")return true;
+  if(selected.provider==="openai"||clientTesting())return true;
   try {
     const response = await fetch("https://openrouter.ai/api/v1/key", {
       headers: { Authorization: "Bearer " + key }, redirect: "error", cache: "no-store",

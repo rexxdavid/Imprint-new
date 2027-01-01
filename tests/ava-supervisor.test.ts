@@ -900,6 +900,31 @@ test("only a continuing native turn may omit optional strategy and trim excess s
   assert.equal(calls.length,2);
 });
 
+test("Client testing · verified turns survive pilot pricing, including answer recovery",async t=>{
+  const {reply,calls}=gateway(t,true);
+  process.env.IMPRINT_CLIENT_TESTING="1";
+  const usage={prompt_tokens:170,completion_tokens:80,cost:0.45};
+  const answer={updates:[update("brand",brand)],questions:[audience]};
+  reply(answer,{usage});
+  const memory=initialMemory(),spoken=spokenChoices(memory)[0].question;
+  const next=await supervise(memory,brand,"write");
+  assert.equal(next.turns[0].answer,brand);
+  assert.equal(next.usage[0].costUSD,0.45);
+  reply({},{usage,choices:[{finish_reason:"stop",message:{content:"{"}}]});
+  const failed=await supervise(memory,brand,"voice").then(()=>assert.fail("invalid assessment accepted"),e=>e);
+  assert.ok(failed instanceof AvaSupervisorError&&failed.code==="invalid_assessment");
+  assert.equal(retainUnassessed(memory,brand,spoken,failed)?.turns[0].answer,brand);
+  assert.equal(retainUnverifiedAnswer(memory,brand,"write",failed)?.turns[0].answer,brand);
+  reply(answer,{usage:{...usage,cost:null}});
+  await assert.rejects(supervise(memory,brand,"write"),fault("unverified_usage"));
+  process.env.IMPRINT_CLIENT_TESTING="0";
+  assert.equal(retainUnassessed(memory,brand,spoken,failed),undefined);
+  assert.equal(retainUnverifiedAnswer(memory,brand,"write",failed),undefined);
+  reply(answer,{usage});
+  await assert.rejects(supervise(memory,brand,"write"),fault("spend_limit"));
+  assert.equal(calls.length,4);
+});
+
 test("a paid but malformed assessment cannot erase a verified exchange or create evidence",async t=>{
   const {reply,calls}=gateway(t);
   const memory=initialMemory();

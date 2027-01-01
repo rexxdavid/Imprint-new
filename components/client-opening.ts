@@ -39,7 +39,6 @@ function surface() {
 export function playOpening(root: HTMLElement, reduced: boolean, onDock: () => void, onEnd: () => void) {
   const q = (s: string) => root.querySelector<HTMLElement>(s)!;
   const veil = q(".introVeil"),
-    skip = q(".imSkip"),
     orbit = q(".imOrbit"),
     canvas = root.querySelector("canvas")!;
   const context = canvas.getContext("2d");
@@ -55,7 +54,6 @@ export function playOpening(root: HTMLElement, reduced: boolean, onDock: () => v
     lock = q(".imLock"),
     dot = q(".imLock b"),
     type = q(".imType span"),
-    meter = root.querySelector<SVGCircleElement>(".imSkip circle+circle")!,
     stock = q(".imStock"),
     content = q(".introMain"),
     folio = Array.from(root.querySelectorAll<HTMLElement>(".introFolio i"));
@@ -220,8 +218,6 @@ export function playOpening(root: HTMLElement, reduced: boolean, onDock: () => v
     type.style.opacity = String(smooth(beat(2430, 2700)));
     home.style.opacity = "0";
     stock.style.opacity = String(1 - smooth(beat(INTRO_HOLD_MS, 4310)));
-    skip.style.opacity = String(1 - smooth(beat(3480, 3870)));
-    meter.style.strokeDashoffset = String(100 - clamp(ms / 3680) * 100);
     content.style.transform = "translateY(" + (1 - open) * 40 + "px)";
     content.style.opacity = String(open);
     folio.forEach((card, j) => {

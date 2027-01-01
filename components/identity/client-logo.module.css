@@ -209,12 +209,6 @@
 }
 .briefCaption{display:flex;justify-content:space-between;align-items:center;margin-top:5px;gap:8px}
 .page .briefCaption button{font-size:14px}
-.page .briefCaption button:last-child{display:none}
-@media(max-width:760px){
- .page button.replay{display:none}
- .page button.replay+button{width:100%}
- .page .briefCaption button:last-child{display:inline-flex}
-}
 
 .page .feelings.reviewSheet{width:min(94vw,580px);max-width:580px;overscroll-behavior:contain}
 .reviewHeading{display:flex;align-items:baseline;gap:12px;justify-content:space-between;flex-wrap:wrap}

@@ -1,0 +1,19 @@
+.block.block {display:block;min-width:0;max-width:100%;width:100%;margin:16px 0 2px;color:#23271d;text-align:left;letter-spacing:-.015em;font:500 15px/1.4 "Instrument Sans",Arial,sans-serif;box-sizing:border-box;background:#f4f2e9;border-radius:18px;overflow:hidden}
+.block.block * {box-sizing:border-box}
+.block.block button {margin:0;min-width:0;min-height:0;padding:0;border:0;background:none;box-shadow:none;display:flex;justify-content:center;align-items:center;font:inherit;letter-spacing:inherit;color:inherit;cursor:pointer;text-transform:none}
+.block.block button:focus-visible {outline:2px solid #526034;outline-offset:-3px}
+.block.block .toggle {width:100%;padding:13px 16px;gap:9px;font-weight:600;justify-content:flex-start;text-align:left;border-radius:18px}
+.block.block .toggle span {flex:1}
+.block.block small,.block.block .scale {color:#646758;font:450 12px/1.4 "Instrument Sans",Arial,sans-serif}
+.block.block svg {flex:none}
+.block.block .panel {padding:0 16px 16px}
+.block.block .scores {display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px}
+.block.block .scores button {width:100%;min-height:40px;border:1px solid #dcded2;background:#fffcf6;border-radius:10px;font-size:14px}
+.block.block .scores button[aria-pressed=true] {background:#272b20;color:#e1fa81;font-weight:650;border-color:#272b20}
+.block.block .scale,.block.block .saveRow {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:6px}
+.block.block label {display:block;margin:14px 0 10px;font:550 14px/1.3 "Instrument Sans",Arial,sans-serif;color:#23271d}
+.block.block textarea {display:block;resize:vertical;min-height:64px;width:100%;max-width:100%;margin:7px 0 0;padding:10px 12px;font:400 16px/1.32 "Instrument Sans",Arial,sans-serif;border-radius:10px;border:1px solid #dcded2;background:#fffcf6;color:#23271d}
+.block.block .saveRow button {background:#272b20;color:white;min-height:40px;font-weight:550;border-radius:22px;font-size:14px;padding:9px 16px;flex:none}
+.block.block .saveRow button:disabled {opacity:.55;cursor:default}
+@container (max-width:305px){.block.block .scores{grid-template-columns:repeat(5,minmax(0,1fr))}}
+.block.block {container-type:inline-size}
