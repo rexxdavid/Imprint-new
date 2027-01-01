@@ -112,7 +112,7 @@ export function usageFetch(meta:UsageCall,send:typeof fetch=fetch):typeof fetch{
     const measured=providerUsage(raw,meta.model);
     const returned=raw&&typeof raw==="object"?raw as Record<string,unknown>:undefined;
     const failedEnvelope=failedAIEnvelope(returned,meta.provider);
-    const succeeded=response.ok&&!failedEnvelope||!!(meta.acceptedStatuses?.includes(response.status)&&returned?.errorCode===404);
+    const succeeded=response.ok&&!failedEnvelope||!!meta.acceptedStatuses?.includes(response.status);
     if(freeRdap){
       await call.finish({status:succeeded?"succeeded":"failed",units:{},usageKnown:true,
         ...(!succeeded?{errorCode:"http_"+response.status}:{})});
@@ -135,10 +135,19 @@ export async function recordUsageStep<T>(meta:UsageCall,work:()=>Promise<T>):Pro
   catch(error){await call.finish({status:"failed",errorCode:"step_failed",usageKnown:meta.provider==="local"});throw error;}
 }
 export async function recordUsageHold(meta:UsageCall){const call=await beginUsage(meta);await call.finish({status:"held",errorCode:"repair_hold",usageKnown:true});}
+export function baseModelId(model:string){
+  return model.replace(/-\d{4}-\d{2}-\d{2}$/,"");
+}
+function priceRulesFor(event:Pick<UsageEvent,"provider"|"model">,rules:PriceRule[]){
+  const exact=rules.filter(r=>r.provider===event.provider&&r.model===event.model);
+  if(exact.length)return exact;
+  const base=baseModelId(event.model);
+  return base===event.model?[]:rules.filter(r=>r.provider===event.provider&&r.model===base);
+}
 export function estimateUsage(event:Pick<UsageEvent,"provider"|"model"|"units"|"usageKnown"|"imageSize">,rules:PriceRule[]){
   if(!event.usageKnown)return {usd:null,knownUsd:0,missing:["usage"]};
   if(event.provider==="local")return {usd:0,knownUsd:0,missing:[] as string[]};
-  const rates=rules.filter(r=>r.provider===event.provider&&r.model===event.model);
+  const rates=priceRulesFor(event,rules);
   const findRate=(key:keyof UsageUnits)=>rates.find(r=>r.unit===key&&r.variant===event.imageSize)??rates.find(r=>r.unit===key&&r.variant==="");
   // A configured flat per-image/second estimate is an alternative billing
   // basis. Counts remain visible alongside tokens but are never charged twice.
@@ -175,6 +184,8 @@ export function summarizeUsage(events:UsageEvent[],rules:PriceRule[]){
       if(!row.providers.includes(event.provider))row.providers.push(event.provider);
       if(!row.engines.includes(event.engine)){row.engines.push(event.engine);row.engines.sort();}
       if(!latest.has(id)||event.startedAt>=latest.get(id)!){row.status=event.status;latest.set(id,event.startedAt);}
+      const stepKey=id+"\0"+event.step,previous=latest.get(stepKey);
+      if(!previous||event.startedAt>=previous)latest.set(stepKey,event.startedAt);
       if(event.status==="running")running.add(id);
       if(event.startedAt<row.date)row.date=event.startedAt;
       if((event.endedAt??event.startedAt)>row.end)row.end=event.endedAt??event.startedAt;
@@ -182,16 +193,29 @@ export function summarizeUsage(events:UsageEvent[],rules:PriceRule[]){
       if(!row.brandName)row.brandName=event.brandName;
       groups.set(id,row);
     }
-    return [...groups.values()].map(row=>running.has(row.key)?{...row,status:"running"}:row);
+    return [...groups.values()].map(row=>{
+      if(running.has(row.key))return {...row,status:"running"};
+      const failedStep=[...latest.entries()].some(([entry,started])=>{
+        if(!entry.startsWith(row.key+"\0"))return false;
+        const step=entry.slice(row.key.length+1);
+        return events.some(event=>key(event)===row.key&&event.step===step&&event.startedAt===started&&event.status==="failed");
+      });
+      return failedStep?{...row,status:"failed"}:row;
+    });
   };
   return {sessions:collect(e=>e.sessionId??"unassigned"),runs:collect(e=>e.runId),engines:collect(e=>e.engine),
-    days:collect(e=>e.startedAt.slice(0,10)),months:collect(e=>e.startedAt.slice(0,7))};
+    days:collect(e=>e.startedAt.slice(0,10)),months:collect(e=>e.startedAt.slice(0,7)),
+    steps:collect(e=>e.engine+" · "+e.step)};
 }
 export function usageCsv(events:UsageEvent[],rules:PriceRule[]){
   const cell=(value:unknown)=>{let s=String(value??"");if(/^[=+@\-\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
   const header=["session_id","run_id","brand","date","engine","step","provider","model","status","attempt","duration_ms",...unitKeys,"image_size","estimated_usd","estimate_status"];
   const rows=events.map(e=>{const price=estimateUsage(e,rules);return[e.sessionId,e.runId,e.brandName,e.startedAt,e.engine,e.step,e.provider,e.model,e.status,e.attempt,e.durationMs,...unitKeys.map(k=>e.units[k]),e.imageSize,price.usd,price.usd===null?"incomplete estimate":"estimate"];});
-  return [header,...rows].map(row=>row.map(cell).join(",")).join("\r\n")+"\r\n";
+  const steps=summarizeUsage(events,rules).steps;
+  const stepHeader=["step","calls","failed","estimated_usd","unpriced_calls"];
+  const stepRows=steps.map(row=>[row.key,row.calls,row.failures,row.estimatedUsd,row.unpricedCalls]);
+  return [header,...rows].map(row=>row.map(cell).join(",")).join("\r\n")+"\r\n\r\n"+
+    [stepHeader,...stepRows].map(row=>row.map(cell).join(",")).join("\r\n")+"\r\n";
 }
 export async function priceRules():Promise<PriceRule[]>{
   const rows=await sql<PriceRule>("select provider,model,unit,variant,per::float8,usd::float8 from imprint_usage_prices order by provider,model,unit,variant");return rows;

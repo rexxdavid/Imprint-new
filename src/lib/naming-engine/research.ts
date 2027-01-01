@@ -7,7 +7,7 @@ import {unsafePublicContact} from "../ava-privacy";
 // a search. Snippets are untrusted observations, never evidence of word origin.
 import {allowedRegistryInput, encodedDomain, marketDomains} from "./domain-market";
 import { AsyncLocalStorage } from "node:async_hooks";
-import {priceCharacters} from "../naming-terms";
+import {priceCharacters,withoutPublicPrices} from "../naming-terms";
 import { createHash } from "node:crypto";
 
 export type ResearchScope = {
@@ -221,6 +221,8 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
     slotWaiters.shift()?.();
   };
   const run=async(query:string,signal:AbortSignal)=>{
+    query=withoutPublicPrices(query);
+    if(!query)return firecrawlFailure("invalid_query");
     if(!token)return firecrawlFailure("missing_key","unavailable");
     if(creditsExhausted)return firecrawlFailure("http_402");
     let rateRetries=0,transientRetries=0,held=false,attempt=0;
@@ -351,9 +353,9 @@ export function registryRdap(send:typeof fetch=fetch):Rdap {
       const res=await usageFetch({step:"domain-registration-check",provider:"registry",model:"rdap",nonBillable:true,acceptedStatuses:[404]},send)(url,{headers:{accept:"application/rdap+json, application/json"},
         signal:AbortSignal.any([signal,AbortSignal.timeout(4800)]),redirect:"error",cache:"no-store"});
       if(![200,404].includes(res.status)){await res.body?.cancel();return unknown();}
+      // RDAP 404 means the domain is available. The lookup itself succeeded.
+      if(res.status===404){await res.body?.cancel();return {status:"not_found",url};}
       const body=await readJson(res);
-      // A valid RFC 7480 "not found" result is not a promise of availability.
-      if(res.status===404 && body.errorCode===404)return {status:"not_found",url};
       if(res.status===200 && body.objectClassName==="domain"&&typeof body.ldhName==="string"&&body.ldhName.toLowerCase()===domain)
         return {status:"taken",url};
     }catch { /* timeout, rate limit, unavailable registry or invalid JSON */ }
@@ -380,18 +382,18 @@ function analogueSectors(scope:ResearchScope) {
   return [...new Set([...nearby,...sectors])].filter(c=>!subject.includes(c.replace(/s$/,"")));
 }
 function marketQueries(scope:ResearchScope):[Purpose,string][] {
-  const {subcategory,market,price,job}=scope;
+  const {subcategory,market,job}=scope;
   const analogues=analogueSectors(scope).slice(0,2);
   return [["category",subcategory+" "+market+" competing brands"],
-    ["market",subcategory+" "+market+" "+price+" "+job+" products companies"],
-    ...analogues.map((c):[Purpose,string]=>["analogue",c+" "+price+" "+job+" brand identity case study"])];
+    ["market",subcategory+" "+market+" "+job+" products companies"],
+    ...analogues.map((c):[Purpose,string]=>["analogue",c+" "+job+" brand identity case study"])];
 }
 function fallbackQueries(scope:ResearchScope):[Purpose,string][] {
-  const {subcategory,market,price,job}=scope;
+  const {subcategory,market,job}=scope;
   const extra=analogueSectors(scope).slice(2,4);
   return [["category",subcategory+" "+market+" brands"],
     ["market",subcategory+" "+market+" companies"],
-    ...extra.map((c):[Purpose,string]=>["analogue",c+" "+price+" brand design cultural reference"]),
+    ...extra.map((c):[Purpose,string]=>["analogue",c+" brand design cultural reference"]),
     ["analogue",analogueSectors(scope)[0]+" "+job+" brand identity case study"]];
 }
 // A market describes the audience. Only the customer's chosen tradition

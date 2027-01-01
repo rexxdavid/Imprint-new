@@ -21,6 +21,7 @@ import { CaseJournal } from "./CaseJournal";
 import s from "./paid-logo.module.css";
 import clientStyle from "./client-logo.module.css";
 import {ClientLogoBrief,type ClientAccess} from "./ClientLogoBrief";
+import {logoResearchRequest} from "../../src/lib/identity-engine/client-logo-access";
 import {StudioIdentityHeader as LogoHeader} from "../motion/StudioInk";
 import LogoSelected from "./LogoSelected";
 import LogoTypeTransition from "./LogoTypeTransition";
@@ -702,7 +703,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       if(!await archive.begin(brief,topic,client?.project??project))throw Error("Couldn’t save this brief. No paid request was sent.");
       if(stop.current){await archive.change({},"Stopped before research");return;}
       setStage({index:-1,phase:"research"});focus(status);
-      const fresh=await request<Research>({action:"research",brief,publicTopic:topic,providerScope:client?.providerScope??access?.providerScope,
+      const fresh=await request<Research>({action:"research",brief,publicTopic:topic,providerScope:logoResearchRequest(client,access??undefined),
         ...(automatic?{researchMode:"auto"}:{}),
         ...(useSunburst?{imageModel:sunburstModel}:{}),
         ...(client?{visualConsent:true,...(scopeConfirmed?{scopeConfirmed:client.project.sourceRevision}:{}),sourceRevision:client.project.sourceRevision,designEvidence:client.project.designEvidence}:project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})},undefined,client);
