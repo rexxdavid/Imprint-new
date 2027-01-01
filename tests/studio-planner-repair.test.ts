@@ -10,9 +10,11 @@ import type {CaseStoryboard} from "../src/lib/studio-live/case-storyboard";
 import type {DirectorConfig} from "../src/lib/studio-live/studio-director";
 import type {Asset} from "../src/lib/studio-live/studio-flow";
 import type {LayoutNode} from "../src/lib/studio-live/publication-plan";
+import {checkedArtwork,offlineResearch,testProvider} from "./helpers/artwork-inspection";
+import type {UsageEvent} from "../src/lib/ai-usage";
 
 const hash=(bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex");
-const config:DirectorConfig={enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test-model",
+const config:DirectorConfig={...testProvider("test-model"),enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test-model",
   imageModel:"gpt-image-2.6-flare",quality:"high",photography:"protected"};
 const badCopy="Camera 50mm f/1.8, soft afternoon light.";
 
@@ -38,6 +40,7 @@ function storyboard():CaseStoryboard{
 
 async function fixture(){
   const bytes=new Map<string,Uint8Array>(),events:string[]=[];
+  const usageEvents=new Map<string,UsageEvent>();
   const put=(id:string,data:Uint8Array):Asset=>{bytes.set(id,data);return {id,digest:hash(data)};};
   const images=await Promise.all([0,1,2,3,4].map(i=>sharp({create:{width:1536,height:1024,channels:3,
     background:{r:40+i*20,g:25,b:55}}}).composite([{input:{create:{width:700,height:320,channels:3,
@@ -55,7 +58,8 @@ async function fixture(){
     applications:[0,1,2].map(i=>({...source,id:"app-"+i,title:"Use "+i,purpose:"A visit "+i,asset:put("app-"+i,images[i+2])})),
     plan:{...source,research:board,media:[]}}};
   const proposal=storyboard();
-  const io:JobIO={
+  const io:JobIO={...checkedArtwork,...offlineResearch,
+    async usageSink(event){usageEvents.set(event.id,event);},
     async read(ref){events.push("read");return bytes.get(ref.id)!;},
     async save(kind,data){events.push("save:"+kind);return put(kind+"-"+bytes.size,data);},
     async reserve(op){events.push("reserve:"+op);return true;},
@@ -69,14 +73,14 @@ async function fixture(){
         story:"A welcome at the counter.",applicationOrder:[0,1,2],mediaOrder:[],shoot:{shots:[]},storyboard:proposal})}]}]});
     },
   };
-  return {project,data,events,io,proposal,board};
+  return {project,data,events,io,proposal,board,usageEvents};
 }
 
 const run=(payload:RunData):Run=>({revision:8,stopped:false,expired:false,worker_id:null,remaining_calls:10,
   proof_digest:null,public_topic:"Retail identity in West Africa",payload});
 
-test("A persisted rejected caption returns a private planner hold before any I/O and cannot retry itself",async()=>{
-  const {project,data,events,io,proposal,board}=await fixture();
+test("A persisted rejected caption records one metadata-only planner hold before asset/provider I/O and cannot retry itself",async()=>{
+  const {project,data,events,io,proposal,board,usageEvents}=await fixture();
   proposal.design!.essays[0].title=badCopy;
   const original:RunData={...data,edition:{research:board,boardDigest:board.digest,approvalRevision:5,
     applicationOrder:[0,1,2],mediaOrder:[],story:"A welcome at the counter.",storyboard:proposal},
@@ -99,6 +103,13 @@ test("A persisted rejected caption returns a private planner hold before any I/O
   assert.throws(()=>apply({project,run:run(held),identityRevision:1},{type:"retry"}),/unavailable/);
   assert.equal(await produce(project,held,"Retail identity in West Africa",config,io),held);
   assert.deepEqual(events,[]);
+  assert.equal(usageEvents.size,1,"reopening a held edition must not record a new attempt");
+  const [usage]=usageEvents.values();
+  assert.equal(usage.status,"held");assert.equal(usage.step,"publication_copy_rejected");
+  assert.equal(usage.engine,"studio");assert.equal(usage.provider,"local");assert.equal(usage.model,"publication");
+  assert.equal(usage.sessionId,project.lock.sessionId);assert.equal(usage.runId,project.lock.identityDigest);
+  assert.equal(usage.brandName,project.name);assert.equal(usage.usageKnown,true);
+  assert.doesNotMatch(JSON.stringify(usage),/50mm|afternoon|essay-0-title/);
 });
 
 test("A fresh mocked planner rejection retains the named reason and dispatches no follow-up work",async t=>{

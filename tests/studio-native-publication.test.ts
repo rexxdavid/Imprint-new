@@ -16,6 +16,7 @@ import {produce,type JobIO} from "../src/lib/studio-live/jobs";
 import type {Project,RunData} from "../src/lib/studio-live/project";
 import type {CaseStoryboard} from "../src/lib/studio-live/case-storyboard";
 import {deliveryVersion,type Inspection} from "../src/lib/studio-live/delivery-policy";
+import {checkedArtwork,offlineResearch,testProvider} from "./helpers/artwork-inspection";
 
 const hash=(bytes:Uint8Array|string)=>createHash("sha256").update(bytes).digest("hex");
 const manifestPath="Identity/Identity.json";
@@ -324,6 +325,7 @@ test("A worker uses its persisted model layout for native files and holds the ex
       transition:"Move from the invitation into the complete printed piece",core:index===1,
       anchor:30+index*25,focusX:50,focusY:50,weight:70,contrast:60}))};
   const io:JobIO={
+    ...checkedArtwork,...offlineResearch,
     async read(ref){const bytes=files.get(ref.id);assert(bytes);return bytes;},
     async save(kind,bytes){const id=kind+"-"+files.size;files.set(id,bytes);return {id,digest:hash(bytes)};},
     async reserve(operation){reserved.push(operation);return true;},
@@ -357,7 +359,7 @@ test("A worker uses its persisted model layout for native files and holds the ex
     selectedBoardId:"chosen",approvalRevision:5,applications,
     plan:{...source,research:board,media:[]},
     boards:[{id:"chosen",lock,asset:board,title:input.board.title,story:input.board.story,pixelDigest:board.digest}]}};
-  const config={enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test-model",imageModel:"gpt-image-2.6-flare",quality:"high" as const};
+  const config={...testProvider("test-model"),enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test-model",imageModel:"gpt-image-2.6-flare",quality:"high" as const};
   const planned=await produce(project,data,"Community workshop print design",config,io);
   assert.equal(planned.state?.stage,"building");
   assert.equal(planned.files,undefined);

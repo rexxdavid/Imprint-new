@@ -10,6 +10,7 @@ import {produce,type JobIO} from "../src/lib/studio-live/jobs";
 import type {DirectorConfig} from "../src/lib/studio-live/studio-director";
 import type {CaseStoryboard} from "../src/lib/studio-live/case-storyboard";
 import type {Project,RunData} from "../src/lib/studio-live/project";
+import type {UsageEvent} from "../src/lib/ai-usage";
 
 const prices=["₦18,000","$25","£40","from ₦…","N18,000","18k naira","Eighteen thousand naira","Price: 18,000"];
 const location={pageId:"page-02",layerId:"caption"};
@@ -164,13 +165,16 @@ function workerFixture(price:string){
 
 test("A persisted case-study price enters the planner repair hold before I/O and cannot retry itself",async()=>{
   const calls:string[]=[];
+  const usageEvents=new Map<string,UsageEvent>();
   const unexpected=(kind:string):never=>{calls.push(kind);throw Error("unexpected "+kind);};
-  const io:JobIO={async read(){return unexpected("read");},async save(){return unexpected("save");},
+  const io:JobIO={async usageSink(event){usageEvents.set(event.id,event);},
+    async read(){return unexpected("read");},async save(){return unexpected("save");},
     async reserve(){return unexpected("reserve");},async received(){return unexpected("received");},
     async fetch(){return unexpected("fetch");}};
   const config:DirectorConfig={enabled:true,apiKey:"unused-test-key",textModel:"test-model",
     imageModel:"gpt-image-2.6-flare",quality:"high",photography:"protected"};
   for(const price of prices){
+    usageEvents.clear();
     const {project,data}=workerFixture(price);
     const held=await produce(project,data,"Everyday clothing",config,io);
     assert.deepEqual(calls,[]);
@@ -182,5 +186,13 @@ test("A persisted case-study price enters the planner repair hold before I/O and
     assert.equal(project.story,JSON.stringify({narrative:cleanCopy,positioning:brief}));
     assert.equal(await produce(project,held,"Everyday clothing",config,io),held);
     assert.deepEqual(calls,[]);
+    assert.equal(usageEvents.size,1,"reopening a priced edition must not record a new attempt");
+    const [usage]=usageEvents.values();
+    assert.equal(usage.status,"held");assert.equal(usage.step,"publication_copy_rejected");
+    assert.equal(usage.engine,"studio");assert.equal(usage.provider,"local");assert.equal(usage.model,"publication");
+    assert.equal(usage.sessionId,project.lock.sessionId);assert.equal(usage.runId,project.lock.identityDigest);
+    assert.equal(usage.brandName,project.name);assert.equal(usage.usageKnown,true);
+    assert.ok(!JSON.stringify(usage).includes(price),"cost metadata must not contain the rejected price");
+    assert.doesNotMatch(JSON.stringify(usage),/essay-0-body|page-02|layer-1/);
   }
 });
