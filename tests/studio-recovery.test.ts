@@ -41,6 +41,18 @@ test("an unresolved receipt blocks retry and a spent grant cannot loop after clo
   assert.equal(apply(context({...run,remaining_calls:1}),{type:"retry"}),run.payload);
 });
 
+test("an explicit provider retry clears its error and preserves the founder's Core approval",()=>{
+  const developedCore={elements:["none" as const],idea:"The identity stands on its own.",graphics:[]};
+  const coreApproval={identityDigest:lock.identityDigest,designDigest:"f".repeat(64),by:"founder" as const,at:"2026-01-01T00:00:00.000Z"};
+  const payload={developedCore,coreApproval,operationIssue:{code:"ai_provider_key_missing",message:"Missing selected provider key."}};
+  const current={...run,remaining_calls:2,payload};
+  const next=apply(context(current),{type:"retry"});
+  assert.equal(next.operationIssue,undefined);
+  assert.equal(next.developedCore,developedCore);assert.equal(next.coreApproval,coreApproval);
+  assert.equal(next.state,undefined);assert.equal(current.payload,payload);
+  assert.throws(()=>apply(context({...current,pendingReceipt:true}),{type:"retry"}));
+});
+
 test("only a complete approved edition can retry without generation",()=>{
   const b=asset("b");
   const source={lock,boardId:"one",boardDigest:b.digest};

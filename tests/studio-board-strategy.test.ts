@@ -1,3 +1,4 @@
+import {checkedArtwork,offlineResearch,testProvider} from "./helpers/artwork-inspection";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
@@ -84,7 +85,7 @@ test("Only selected public evidence and reviewed channels can affect the local d
 test("The standalone director keeps three complete artworks byte for byte with no second render",async()=>{
   const master=await logo(),b=brief(master);
   const files=new Map<string,Uint8Array>();
-  const io={async read(){return master;},async save(_:string,bytes:Uint8Array){
+  const io={...checkedArtwork,...offlineResearch,async read(){return master;},async save(_:string,bytes:Uint8Array){
     const digest=sha(bytes);files.set(digest,bytes);return {id:digest,digest};}};
   const commissions=await boardCommissions(b,io);
   let n=0;
@@ -113,10 +114,32 @@ test("The standalone director keeps three complete artworks byte for byte with n
   await assert.rejects(boardCommissions({...b,story:"Please keep it private."},io),/unsafe_studio_request/);
 });
 
+test("PR92: all boards are inspected before selection, including devices on board 03",async()=>{
+  const master=await logo(),b=brief(master);
+  const inspected:string[]=[];
+  const io={...checkedArtwork,...offlineResearch,async read(){return master;},async save(_:string,bytes:Uint8Array){return {id:sha(bytes),digest:sha(bytes)};},
+    async inspectArtwork(_:Uint8Array,context:{operation:string}){
+      inspected.push(context.operation);
+      return {inspected:true,devices:{phone:false,laptop:context.operation==="board-3",tablet:false,screen_frame:false},visibleText:[]};
+    }};
+  let rendered=0;
+  await assert.rejects(autonomousBoards(b,io,async()=>photo(++rendered)),/studio_device_detected/);
+  assert.deepEqual(inspected,["board-1","board-2","board-3"]);
+});
+
+test("PR92: generated commissions all explicitly exclude phones, laptops, tablets and screen frames",async()=>{
+  const master=await logo();
+  for(const request of await boardCommissions(brief(master),{read:async()=>master})){
+    assert.match(request.prompt,/phones, smartphones, laptops, tablets/);
+    assert.match(request.prompt,/screen frames anywhere/);
+    assert.match(request.prompt,/unselected directions/);
+  }
+});
+
 test("Only an explicit press replay commissions photography and sets artwork separately",async()=>{
   const master=await logo(),b={...brief(master),boardRendering:"press" as const};
   let n=0;
-  const {boards}=await autonomousBoards(b,{async read(){return master;},async save(_,bytes){
+  const {boards}=await autonomousBoards(b,{...checkedArtwork,...offlineResearch,async read(){return master;},async save(_,bytes){
     const digest=sha(bytes);return {id:digest,digest};
   }},async request=>{
     assert.match(request.prompt,/IMPRINT sets those separately/);
@@ -139,7 +162,7 @@ test("Integrated preflight checks the real logo, approved cut and glyphs without
 
 test("Physical packs carry only the first exposure as a construction reference on subsequent routes",async()=>{
   const master=await logo(),b={...brief(master),core:"A paper band on a sealed pouch."};
-  const io={async read(){return master;},async save(_:string,bytes:Uint8Array){
+  const io={...checkedArtwork,...offlineResearch,async read(){return master;},async save(_:string,bytes:Uint8Array){
     const digest=sha(bytes);return {id:digest,digest};
   }};
   const planned=await boardCommissions(b,io);
@@ -165,7 +188,7 @@ test("Studio rejects duplicates before success and rechecks decoded pixels on re
   const files=new Map<string,Uint8Array>([["mark",master]]);
   const saved=new Map<string,Asset>(),calls:string[]=[],outcomes:string[]=[],writes:string[]=[];
   let repeat=true;
-  const director=createStudioDirector({enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test",imageModel:"gpt-image-2.6-flare",quality:"high"},{
+  const director=createStudioDirector({...testProvider(),enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test",imageModel:"gpt-image-2.6-flare",quality:"high"},{...checkedArtwork,...offlineResearch,
     read:async a=>files.get(a.id)!,save:async(kind,bytes)=>{
       const digest=sha(bytes);
       if(kind==="board")writes.push(digest);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test,type TestContext } from "node:test";
 import { namingModel,NamingModelError } from "../src/lib/naming-engine/model";
+import {providerFixture,priceFixture} from "./naming-provider-fixture";
 import type { Job } from "../src/lib/naming-engine/editor";
 
 const key="mock-only-naming-transport-credential";
@@ -30,7 +31,7 @@ const valid={
 test("Each independent naming role makes one bounded request using only the supplied key and current job",async (t:TestContext)=>{
   cleared(t);
   const calls:{url:string;init:RequestInit}[]=[];
-  const model=namingModel({key,send:async (url,init)=>{
+  const model=namingModel({prices:priceFixture,key,resolve:providerFixture("openrouter",valid.model,key),send:async (url,init)=>{
     calls.push({url:String(url),init:init!});return Response.json(valid);
   }});
   for(const role of ["generator","director","writer"] as const){
@@ -57,13 +58,13 @@ test("No request before all clearances, no ambient key fallback, no hidden large
   cleared(t);
   let sent=0;
   const send:typeof fetch=async()=>{sent++;return Response.json(valid)};
-  const model=namingModel({key,send});
-  for(const [name,value] of Object.entries(flags)){
+  const model=namingModel({prices:priceFixture,key,resolve:providerFixture("openrouter",valid.model,key),send});
+  for(const [name,value] of Object.entries(flags).filter(([name])=>name!=="IMPRINT_OPENROUTER_MODELS")){
     delete process.env[name];
     await assert.rejects(model(job,signal),/provider_disabled/);
     process.env[name]=value;
   }
-  await assert.rejects(namingModel({key:"",send})(job,signal),/provider_disabled/);
+  await assert.rejects(namingModel({prices:priceFixture,resolve:providerFixture("openrouter",valid.model,""),send})(job,signal),/ai_provider_key_missing/);
   await assert.rejects(model(job,AbortSignal.abort()),/cancelled/);
   for (const data of [{name:key},undefined,"é".repeat(14000),{bad:BigInt(3)}])
     await assert.rejects(model({...job,data},signal),/invalid_naming_job/);
@@ -92,7 +93,7 @@ test("Malformed, misrouted and over-budget completions fail closed with no retry
   ];
   for(const [result,code,charged] of cases){
     let sent=0;
-    const model=namingModel({key,send:async()=>{sent++;return result();}});
+    const model=namingModel({prices:priceFixture,key,resolve:providerFixture("openrouter",valid.model,key),send:async()=>{sent++;return result();}});
     await assert.rejects(model(job,signal),(error:unknown)=>{
       if(!(error instanceof NamingModelError))return false;
       assert.equal(error.code,code);assert.equal(!!error.usage,!!charged);
@@ -106,7 +107,7 @@ test("Malformed, misrouted and over-budget completions fail closed with no retry
 test("A cancelled response keeps metered usage and discards the output",async (t:TestContext)=>{
   cleared(t);
   const controller=new AbortController();
-  const model=namingModel({key,send:async()=>{controller.abort();return Response.json(valid);}});
+  const model=namingModel({prices:priceFixture,key,resolve:providerFixture("openrouter",valid.model,key),send:async()=>{controller.abort();return Response.json(valid);}});
   await assert.rejects(model(job,controller.signal),(error:unknown)=>error instanceof NamingModelError &&
     error.code==="cancelled" && error.usage?.costUSD===usage.cost);
 });
@@ -118,61 +119,42 @@ const openaiValid={
   choices:[{finish_reason:"stop",message:{content:'{"scores":[7,8]}'}}],
 };
 
-test("OpenRouter 402, 429, 5xx and network failures fall back to direct OpenAI without leaking bodies or keys",async (t:TestContext)=>{
-  cleared(t);
-  process.env.OPENAI_API_KEY=openaiKey;
-  for(const fail of [
-    ()=>new Response("private diagnostics "+openaiKey,{status:402}),
-    ()=>new Response("private diagnostics "+openaiKey,{status:429}),
-    ()=>new Response("private diagnostics "+openaiKey,{status:503}),
-    ()=>{throw Error("offline "+openaiKey);},
-  ]){
+test("OpenRouter failures never fall back even when a direct OpenAI key exists",async t=>{
+  cleared(t);process.env.OPENAI_API_KEY=openaiKey;
+  for(const fail of [()=>new Response("private body",{status:402}),()=>new Response("private body",{status:429}),
+    ()=>new Response("private body",{status:503}),()=>{throw Error("private network body");}]){
     const urls:string[]=[];
-    const model=namingModel({key,send:async(url,init)=>{
-      urls.push(String(url));
-      if(String(url)==="https://openrouter.ai/api/v1/chat/completions")return fail();
-      assert.equal(String(url),"https://api.openai.com/v1/chat/completions");
-      assert.equal(new Headers(init?.headers).get("Authorization"),"Bearer "+openaiKey);
-      const body=JSON.parse(String(init?.body));
-      assert.equal(body.model,"gpt-6.2-sol");
-      assert.equal(body.response_format.type,"json_object");
-      assert.equal(body.max_tokens,4096);
-      assert.equal(body.provider,undefined);
-      return Response.json(openaiValid);
-    }});
-    const result=await model(job,signal);
-    assert.deepEqual(result.value,{scores:[7,8]});
-    assert.equal(result.costUSD,(2*123+10*456)/1_000_000);
-    assert.deepEqual(urls,["https://openrouter.ai/api/v1/chat/completions","https://api.openai.com/v1/chat/completions"]);
+    const model=namingModel({prices:priceFixture,key,resolve:providerFixture("openrouter",valid.model,key),send:async url=>{urls.push(String(url));return fail();}});
+    await assert.rejects(model(job,signal),/naming_(?:provider_error_(?:402|429|503)|unavailable)/);
+    assert.deepEqual(urls,["https://openrouter.ai/api/v1/chat/completions"]);
   }
 });
 
-test("Missing OpenRouter key uses OpenAI when OPENAI_API_KEY is set, and IMPRINT_OPENAI_NAMING_MODEL can override the stripped id",async (t:TestContext)=>{
+test("Selecting direct OpenAI uses its configured model without consulting the legacy router key",async t=>{
   cleared(t);
-  process.env.OPENAI_API_KEY=openaiKey;
-  process.env.IMPRINT_OPENAI_NAMING_MODEL="gpt-6.2-sol";
   const urls:string[]=[];
-  const model=namingModel({key:"",send:async(url,init)=>{
+  const model=namingModel({prices:priceFixture,key:"legacy-router-key",resolve:providerFixture("openai",openaiValid.model,openaiKey),send:async(url,init)=>{
     urls.push(String(url));
-    assert.equal(JSON.parse(String(init?.body)).model,"gpt-6.2-sol");
+    const body=JSON.parse(String(init?.body));
+    assert.equal(body.model,openaiValid.model);assert.equal(body.provider,undefined);
+    assert.equal(new Headers(init?.headers).get("authorization"),"Bearer "+openaiKey);
     return Response.json(openaiValid);
   }});
   assert.deepEqual(await model(job,signal),{value:{scores:[7,8]},costUSD:(2*123+10*456)/1_000_000});
   assert.deepEqual(urls,["https://api.openai.com/v1/chat/completions"]);
 });
 
-test("OpenAI backup records HTTP status in the error code and never stores the response body",async (t:TestContext)=>{
+test("The selected OpenAI provider exposes a named status error without storing diagnostics",async t=>{
   cleared(t);
-  process.env.OPENAI_API_KEY=openaiKey;
-  const model=namingModel({key,send:async url=>{
-    if(String(url)==="https://openrouter.ai/api/v1/chat/completions")
-      return new Response("secret openrouter body",{status:402});
-    return new Response("secret openai body "+openaiKey,{status:429});
+  let requests=0;
+  const model=namingModel({prices:priceFixture,resolve:providerFixture("openai",openaiValid.model,openaiKey),send:async()=>{
+    requests++;return new Response("secret body "+openaiKey,{status:429});
   }});
   await assert.rejects(model(job,signal),(error:unknown)=>{
-    if(!(error instanceof NamingModelError))return false;
+    assert.ok(error instanceof NamingModelError);
     assert.equal(error.code,"naming_openai_error_429");
-    assert.ok(!JSON.stringify(error).includes(openaiKey)&&!JSON.stringify(error).includes("secret"));
+    assert.doesNotMatch(JSON.stringify(error),/secret/);
     return true;
   });
+  assert.equal(requests,1);
 });

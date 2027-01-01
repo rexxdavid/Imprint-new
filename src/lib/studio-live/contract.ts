@@ -1,5 +1,5 @@
 import type {StudioClientEvent, StudioState} from "./studio-flow";
-export type Stage = StudioState["stage"] | "ready" | "research" | "paused";
+export type Stage = StudioState["stage"] | "ready" | "core" | "research" | "paused";
 export type CoreLead = "colour"|"imagery"|"graphics"|"type"|"none";
 export type CoreOption={id:CoreLead;title:string;detail:string;devices?:readonly string[]};
 export type GraphicUse={device:string;role:string;variation:string;limit:string};
@@ -44,6 +44,9 @@ export type MobileSpread = {
 export type Screen = {
   namingCulture?:string;
   coreElements?:CoreLead[];
+  coreApproval?:{approved:boolean;canChooseNone:boolean};
+  repairHold?:string;
+  operationIssue?:{code:string;message:string};
   version:string; revision:number; stage:Stage; name:string; core:string; logo?:string; proof?:string;
   colours:{name:string;role:string;hex:string;proportion?:number}[]; fonts:{family:string;role:string;weight?:number}[];
   boards:Picture[]; selected?:string; heldBoard?:string; applications:Picture[];
@@ -84,7 +87,8 @@ export function pageTranscript(spread:MobileSpread){
   return {title,body,caption:caption!==title&&caption!==body?caption:undefined};
 }
 export type NoteEvent={type:"keep_note";applicationId:string;image:string;note:string};
-export type Choice = (StudioClientEvent & {story?:string}) | NoteEvent | {type:"start"} | {type:"retry"};
+export type Choice = (StudioClientEvent & {story?:string}) | NoteEvent | {type:"start"} | {type:"retry"} |
+  {type:"approve_core";choice:"proposed"|"none"};
 export function readChoice(body:unknown): {revision:number;version:string;event:Choice}|null {
   if(!body || typeof body!=="object" || Array.isArray(body))return null;
   const {revision,version,event}=body as Record<string,unknown>;
@@ -92,6 +96,11 @@ export function readChoice(body:unknown): {revision:number;version:string;event:
      typeof version!=="string"||!/^[a-f0-9]{64}$/.test(version)||
      !event||typeof event!=="object"||Array.isArray(event))return null;
   const {type,boardId,applicationId,note}=event as Record<string,unknown>;
+  if(type==="approve_core"){
+    const choice=(event as Record<string,unknown>).choice;
+    return Object.keys(event).length===2&&(choice==="proposed"||choice==="none")?
+      {revision,version,event:{type,choice}}:null;
+  }
   if(type==="keep_note"&&typeof applicationId==="string"&&applicationId.length<=128&&typeof note==="string"&&note.length<=2000){
     const image=(event as Record<string,unknown>).image;
     if(typeof image==="string"&&/^[a-f0-9]{64}$/.test(image))return {revision,version,event:{type,applicationId,image,note:note.trim()}};

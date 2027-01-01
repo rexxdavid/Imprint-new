@@ -1,6 +1,7 @@
 "use client";
 
 import {journeyTabs} from "../journey-tabs";
+import {StudioProgressStatus} from "../StudioProgressStatus";
 
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {createPortal} from "react-dom";
@@ -8,7 +9,7 @@ import {StudioCountdown,StudioOpening,StudioResearch,StudioUnveil,type StudioSta
 import {processing,publicationReading,pageTranscript,type Screen,type Choice,type MobileSpread,type Picture} from "../../src/lib/studio-live/contract";
 import {families} from "../../src/lib/studio-live/sequence-legacy";
 import "../identity/specimen-fonts";
-import {matchesEntry,type Entry,type ApprovedScreen} from "../../src/lib/studio-live/entry";
+import {matchesEntry,operationRecovery,type Entry,type ApprovedScreen} from "../../src/lib/studio-live/entry";
 import {privateStudioText} from "../../src/lib/studio-live/publication";
 import {storyIssue,storyLimit,storyText} from "../../src/lib/studio-live/story";
 import {projectOpening} from "../motion/project-motion";
@@ -17,6 +18,7 @@ import "./studio-live.css";
 const num=(i:number)=>String(i+1).padStart(2,"0");
 function Arrow(){return <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17M13 5l7 7-7 7"/></svg>;}
 const endpoint="/api/studio";
+class StudioRequestError extends Error {}
 function headers(token?:string){return new Headers(token?{Authorization:"Bearer "+token}:{});}
 async function status(token?:string,signal?:AbortSignal,current?:Screen,event?:Choice,campaign=current?.campaign){
   const h=headers(token);
@@ -24,7 +26,10 @@ async function status(token?:string,signal?:AbortSignal,current?:Screen,event?:C
   const response=await fetch(endpoint+(campaign?"?campaign="+encodeURIComponent(campaign):""),{signal,method:event?"POST":"GET",headers:h,cache:"no-store",redirect:"error",
     credentials:"same-origin",body:event?JSON.stringify({revision:current?.revision,version:current?.version,event}):undefined});
   if(!response.ok){
-    if(response.status===409&&!event&& !campaign&&(await response.json().catch(()=>null))?.error==="studio_setup_pending")
+    const problem=await response.json().catch(()=>null);
+    if(response.status===402&&problem?.error==="payment_required")throw new StudioRequestError("Studio opens after your payment is confirmed. Your approved identity is saved.");
+    if(/^ai_provider_|^ai_settings_/.test(problem?.error??"")&&typeof problem?.message==="string")throw new StudioRequestError(problem.message);
+    if(response.status===409&&!event&& !campaign&&problem?.error==="studio_setup_pending")
       throw Error("setup_pending");
     throw Error("unavailable");
   }
@@ -47,10 +52,11 @@ export function StudioEntry({token,name,proof,surface,identityRevision,className
   const [available,setAvailable]=useState<ApprovedScreen>();
   const [edition,setEdition]=useState("");
   const [open,setOpen]=useState(false),[checking,setChecking]=useState(false),[issue,setIssue]=useState(false);
+  const [availabilityIssue,setAvailabilityIssue]=useState("");
   const request=useRef<AbortController|null>(null);
   useEffect(()=>{
     const ctl=new AbortController();
-    setEdition("");setAvailable(undefined);setLoaded(false);setOpen(false);setChecking(false);setIssue(false);
+    setEdition("");setAvailable(undefined);setLoaded(false);setOpen(false);setChecking(false);setIssue(false);setAvailabilityIssue("");
     void status(token,ctl.signal).catch(async error=>{
       if(ctl.signal.aborted||error.message!=="setup_pending"||identityRevision===undefined)throw error;
       const h=headers(token);
@@ -64,17 +70,18 @@ export function StudioEntry({token,name,proof,surface,identityRevision,className
         setAvailable(s);
         if(autoOpen&&s.stage==="ready")setOpen(true);
       }
-    }).catch(()=>{/* Keep the review available. */}).finally(()=>{if(!ctl.signal.aborted)setLoaded(true);});
+    }).catch(error=>{if(!ctl.signal.aborted&&error instanceof StudioRequestError)setAvailabilityIssue(error.message);})
+      .finally(()=>{if(!ctl.signal.aborted)setLoaded(true);});
     return ()=>{ctl.abort();request.current?.abort();request.current=null;};
   },[token,name,proof,surface,identityRevision,attempt,autoOpen]);
   if(!available||!matchesEntry(available,expected)){
     // Retire the old submission in the click render. An immediate miss can
     // otherwise batch both effect updates and leave its queued receipt mounted.
     const refresh=()=>{setLoaded(false);setAttempt(a=>a+1);};
-    if(loaded&&unavailable)return <>{unavailable(refresh)}</>;
-    return pending?<div role="status" className="studio-availability">
-    <p>{loaded?pending:"Checking your saved identity…"}</p>
-    {loaded&&<button type="button" onClick={refresh}>Check again</button>}</div>:null;
+    if(loaded&&unavailable)return <>{availabilityIssue&&<p role="status">{availabilityIssue}</p>}{unavailable(refresh)}<StudioProgressStatus token={token} revision={identityRevision}/></>;
+    return <>{(pending||availabilityIssue)&&<div role="status" className="studio-availability">
+    <p>{availabilityIssue||(loaded?pending:"Checking your saved identity…")}</p>
+    {loaded&&<button type="button" onClick={refresh}>Check again</button>}</div>}<StudioProgressStatus token={token} revision={identityRevision}/></>;
   }
   async function resume(){
     if(!available||request.current)return;
@@ -97,6 +104,7 @@ export function StudioEntry({token,name,proof,surface,identityRevision,className
     <button type="button" className={className} data-testid="open-studio" disabled={checking}
     onClick={()=>void resume()}>{checking?"Checking your work…":edition?"Open campaign":available.campaign?"Open original edition":available.stage==="ready"?"Continue to Core elements":"Open your brand"}</button>
     {issue&&<p role="alert">We couldn’t verify this identity. Refresh your saved work and try again.</p>}
+    <StudioProgressStatus token={token} revision={available.revision}/>
     {open&&createPortal(<StudioJourney initial={available} token={token} close={s=>{setAvailable(s);setOpen(false);}}/>,document.body)}</>;
 }
 
@@ -344,7 +352,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
         // A status refresh never repeats a chargeable request.
         if(!event)setRefresh(n=>n+1);
       }
-    }catch{if(!ctl.signal.aborted){setMotion(null);setError("We couldn’t confirm the latest step. Check the saved version before trying again.");}}
+    }catch(error){if(!ctl.signal.aborted){setMotion(null);setError(error instanceof StudioRequestError?error.message:"We couldn’t confirm the latest step. Check the saved version before trying again.");}}
     finally{if(!ctl.signal.aborted){controller.current=null;setSending(null);}}
   },[accept,s,token,item]);
   useEffect(()=>{
@@ -484,7 +492,17 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       <StudioOpening stage={motion} brandName={s.name} colours={s.colours} logoUrl={logo}
         onComplete={()=>setMotion(null)}/>;
   }else if(!busy&&(s.stage==="paused"||s.stage==="failed"||s.stage==="ready"&&s.exhausted)){
-    if(s.deliveryReview){
+    if(s.operationIssue){
+      const recovery=operationRecovery(s);
+      content=<section className="middle"><h1>This step is paused.</h1><p role="alert">{s.operationIssue.message}</p></section>;
+      foot=<>{prev("Identity",back)}{next(recovery.label,()=>void act(recovery.event))}</>;
+    }else if(s.repairHold){
+      const text=s.repairHold==="studio_device_detected"?"A device or screen frame appeared in the artwork.":
+        s.repairHold==="studio_avoid_word_detected"?"The artwork contains a word from your avoid list.":
+        "We couldn’t complete the text or visual check on the artwork.";
+      content=<section className="middle"><h1>This artwork needs a check.</h1><p role="status">{text} Your approved work is saved. This version is held for repair and cannot be published.</p></section>;
+      foot=<>{prev("Identity",back)}{next("Retry the held step",()=>void act({type:"retry"}))}</>;
+    }else if(s.deliveryReview){
       content=<section className="middle"><h1>{s.deliveryReview==="blocked"?"Your files need a correction.":"Your files are ready for review."}</h1>
         <p>Your approved work is saved. Your reviewer will check the complete kit before you can download it.</p></section>;
       foot=<>{prev("Identity",back)}{next("Check review status",()=>void act())}</>;
@@ -544,6 +562,24 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       </div>
     </section>;
     foot=<>{prev("Identity",back)}{next("Develop core elements",()=>void act({type:"start"}),!!s.exhausted)}</>;
+  }
+  else if(s.stage==="core"){
+    const none=s.coreElements?.includes("none");
+    content=<section className="pair coreIntro coreStart">
+      <div className="coreSignature" style={{background:canvasColour,color:contrastingInk(canvasColour)}}>
+        {logo?<img src={logo} alt={s.name}/>:<strong>{s.name}</strong>}
+        <div aria-hidden="true">{s.colours.slice(0,6).map((c,i)=><i key={i} style={{backgroundColor:c.hex}}/>)}</div>
+      </div>
+      <div className="words"><small><bdi>{s.name}</bdi> · Core elements</small>
+        <h1>{none?"The identity is enough.":"What holds it together."}</h1>
+        <p className="coreIdea">{s.core}</p>
+        <p>{none?"This direction uses no supporting graphics. Approve it to carry your logo, colour, typography and imagery into the moodboards.":
+          "Review this direction before we make the moodboards. Supporting graphics are optional."}</p>
+      </div>
+    </section>;
+    foot=<>{!none&&s.coreApproval?.canChooseNone?<button className="under" onClick={()=>void act({type:"approve_core",choice:"none"})}>
+      Approve no supporting graphics</button>:prev("Identity",back)}
+      {next(none?"Approve without supporting graphics":"Approve core elements",()=>void act({type:"approve_core",choice:"proposed"}),!!s.exhausted)}</>;
   }
   else if(page==="board"&&board&&preview){
     content=<section className="pair coreIntro">

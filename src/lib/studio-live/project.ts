@@ -217,6 +217,10 @@ export function guideRules(project:Project,design?:CoreDesign){
   return {smallSizeUse:project.smallSizeUse,...(project.markUse?{markUse:project.markUse}:{}),graphics:design?.graphics??[]};
 }
 export type RunData={
+  coreApprovalRequired?:true;
+  coreApproval?:{identityDigest:string;designDigest:string;by:"founder";at:string};
+  repairHold?:{code:string;at:string};
+  operationIssue?:{code:string;message:string};
   /** Private snapshot from completed editions. Never a source of creative content. */
   boardHistory?:readonly BoardHabits[];
   corrections?:import("./case-correction").CopyCorrection[];
@@ -225,19 +229,38 @@ export type RunData={
   deliveryApproval?:{version:string;[key:string]:unknown};deliveryIssues?:string[];
   developedCore?:CoreDesign;coreLead?:CoreLead;reviewedStory?:string;notes?:Record<string,string>;logo?:Asset;mark?:Asset;state?:StudioState;openingArt?:Asset;boardResearch?:Asset;edition?:CaseDirection;
   media?:Asset[];files?:{guide:Asset;kit:Asset;pages:Asset[];spreads?:MobileSpread[]}};
+export function coreApproved(project:Pick<Project,"lock"|"coreOptions">,data:RunData){
+  const approval=data.coreApproval,design=data.developedCore;
+  return !!design&&validCoreDesign(design,project.coreOptions??[])&&approval?.by==="founder"&&
+    approval.identityDigest===project.lock.identityDigest&&approval.designDigest===digestOf(design)&&
+    Number.isFinite(Date.parse(approval.at));
+}
+export function coreToReview(project:Pick<Project,"coreOptions">,data:RunData):CoreDesign|undefined{
+  if(data.developedCore)return data.developedCore;
+  // Older pending boards may predate the explicit Core checkpoint. They must
+  // still let the founder approve a complete outcome without hidden graphics.
+  if(data.state?.stage!=="boards")return;
+  const option=project.coreOptions?.find(o=>o.id===data.coreLead&&o.id!=="graphics")??project.coreOptions?.find(o=>o.id==="none");
+  return option?{elements:[option.id],idea:option.detail,graphics:[]}:undefined;
+}
 export type Run={adjustment?:import("./allowance").Adjustment;remaining_calls?:number;repairOnly?:boolean;campaign_id?:string;
   campaigns?:Screen["campaigns"];pendingReceipt?:boolean;revision:number; stopped:boolean; expired:boolean; worker_id:string|null;
   proof_digest:string|null;public_topic:string;payload:RunData};
 export function projectScreen(p:Project,r:Run):Screen {
   const {state,logo,files}=r.payload;
   const {name,colours,fonts,lock}=p;
-  const core=coreForRun(p,r.payload.coreLead,r.payload.developedCore);
+  const proposed=coreToReview(p,r.payload);
+  const core=proposed?.idea??coreForRun(p,r.payload.coreLead,r.payload.developedCore);
   const screen:Screen={version:lock.identityDigest,revision:r.revision,
-    stage:r.stopped||r.expired?"paused":state?.stage??(r.worker_id?"research":"ready"),
+    stage:r.stopped||r.expired?"paused":r.worker_id&&!state?"research":
+      proposed&&!coreApproved(p,r.payload)&&(!state||state.stage==="boards")?"core":state?.stage??"ready",
     name,core,colours,fonts,...(r.payload.developedCore?{coreElements:r.payload.developedCore.elements}:{}),...(p.namingCulture?{namingCulture:p.namingCulture}:{}),proof:r.proof_digest??undefined,logo:logo?.digest,
     boards:state?.boards.map(b=>({id:b.id,title:b.title,copy:b.story,image:b.asset.digest,...(b.opening?{opening:b.opening}:{}),...(b===state.boards[0]&&r.payload.openingArt?{openingImage:r.payload.openingArt.digest}:{}),...(b.feeling?{feeling:b.feeling}:{})}))??[],
     selected:state?.selectedBoardId,...(state?.heldBoardId?{heldBoard:state.heldBoardId}:{}),
     applications:state?.applications?.map(a=>({id:a.id,title:a.title,copy:a.purpose,image:a.asset.digest}))??[]};
+  if(proposed){screen.coreElements=proposed.elements;screen.coreApproval={approved:coreApproved(p,r.payload),canChooseNone:!!p.coreOptions?.some(o=>o.id==="none")};}
+  if(r.payload.repairHold)screen.repairHold=r.payload.repairHold.code;
+  if(r.payload.operationIssue)screen.operationIssue=r.payload.operationIssue;
   if(state?.stage==="failed"&&state.failure?.resume==="verifying"&&state.pdf)
     screen.deliveryReview=state.failure.reason==="delivery_hold"?"blocked":"pending";
   if(state?.stage==="failed"&&state.failure?.reason==="photo_review_required")screen.deliveryReview="blocked";

@@ -1,3 +1,5 @@
+import {withUsageContext} from "./ai-usage";
+import {AIProviderError,providerFailureMessage} from "./ai-provider";
 import * as store from "./ava-store";
 import { randomUUID } from "node:crypto";
 import { sql, transaction } from "./db";
@@ -10,9 +12,9 @@ import { initialMemory, type AvaUsage } from "./ava-supervisor";
 import { materialEvidence } from "./ava-materials";
 import { AvaVisionError, reviewAsset } from "./ava-vision";
 
-const scope = "openrouter-file-v1";
+
 type Review = Awaited<ReturnType<typeof reviewAsset>>;
-type Selection = { index:number; revision:number };
+type Selection = { index:number; revision:number; scope:string };
 type Reservation = Selection & { id:string; session:string; fileId:string; epoch:number };
 
 async function intent(request: Request): Promise<Selection> {
@@ -22,11 +24,11 @@ async function intent(request: Request): Promise<Selection> {
   let body;
   try { body = JSON.parse(bytes.toString("utf8")); }
   catch { return bad("invalid_review",400); }
-  if (body?.reviewConsent !== scope) return bad("file_consent_required",403);
+  if (typeof body?.reviewConsent!=="string"||body.reviewConsent.length>100) return bad("file_consent_required",403);
   if (!Number.isSafeInteger(body.revision) || body.revision < 0 || !Number.isSafeInteger(body.index) ||
       body.index < 0 || body.index >= 3 ||
       Object.keys(body).some(k => !["revision","index","reviewConsent"].includes(k))) return bad("invalid_review",400);
-  return { index:body.index, revision:body.revision };
+  return { index:body.index, revision:body.revision,scope:body.reviewConsent };
 }
 
 // No client-supplied filename, source URL, file bytes or arbitrary file identifier.
@@ -35,6 +37,7 @@ async function reserve(token:string, selected:Selection, visitor:Visitor): Promi
   return transaction(async () => {
     const s = await snapshot(token,true);
     const { row, owner } = s;
+    if(selected.scope!==s.ai?.reviewScope)return bad("file_consent_required",403);
     if (!consented(s) || !cleared()) return bad("consent_required",403);
     if (row.busy || row.revision !== selected.revision) return bad(row.busy ? "busy" : "stale_revision");
     if (row.memory.done || row.attempts || row.memory.turns.length) return bad("intake_closed");
@@ -49,7 +52,7 @@ async function reserve(token:string, selected:Selection, visitor:Visitor): Promi
     if (row.lease) await store.endReceipt(owner.id,row.lease,"interrupted");
     const id=randomUUID();
     const epoch=owner.semantic_consent_revision;
-    if (!await store.beginReceipt(owner.id,id,row.revision,slot,[{scope,epoch,index:selected.index}])) return bad("duplicate");
+    if (!await store.beginReceipt(owner.id,id,row.revision,slot,[{scope:selected.scope,epoch,index:selected.index}])) return bad("duplicate");
     await store.lease(owner.id,id,"file");
     return { ...selected,id,session:owner.id,epoch,fileId:file.id };
   });
@@ -63,7 +66,7 @@ async function active(token:string, a:Reservation, lock=false) {
   return { materials, row:s.row, live:s.owner.live_ava };
 }
 
-async function settle(token:string, a:Reservation, review:Review | null, cause?:AvaVisionError) {
+async function settle(token:string, a:Reservation, review:Review | null, cause?:AvaVisionError|AIProviderError) {
   return transaction(async () => {
     const { materials, row } = await active(token,a,true);
     const entry=materials.uploads[a.index];
@@ -78,13 +81,14 @@ async function settle(token:string, a:Reservation, review:Review | null, cause?:
     }
     if (!review) entry.reviewFailed=true;
     const outcome=review ? "complete" : (cause?.code ?? "asset_unreadable");
-    const usage:AvaUsage | null=review?.usage ?? cause?.usage ?? null;
+    const usage:AvaUsage | null=review?.usage ?? (cause instanceof AvaVisionError ? cause.usage : null);
     const memory=initialMemory(materials,review ? a.index : undefined,row.memory.startingFromScratch);
     if (!await store.releaseLease(a.session,a.id,memory)) return bad("cancelled");
-    await store.endReceipt(a.session,a.id,outcome,[{scope,epoch:a.epoch,index:a.index,...(usage ?? {})}]);
+    await store.endReceipt(a.session,a.id,outcome,[{scope:a.scope,epoch:a.epoch,index:a.index,...(usage ?? {})}]);
     await sql("update sessions set updated_at=now() where id=$1",[a.session]);
     const saved=await state(await snapshot(token));
-    return review ? json({state:saved}) : json({error:outcome,state:saved},502);
+    return review ? json({state:saved}) : json({error:outcome,state:saved,
+      ...(cause instanceof AIProviderError?{provider:cause.provider,message:providerFailureMessage(cause)}:{})},502);
   });
 }
 
@@ -106,11 +110,11 @@ export async function handleReview(request:Request, token:string, visitor:Visito
         const { row, live }=await active(token,a);
         if (!live && Date.now()>=deadline(row)) throw new AvaVisionError("time_limit");
         signal.throwIfAborted();
-        review=await reviewAsset({mime:file.mime,base64:file.data,kind:materials.uploads[a.index].kind,signal});
+        review=await withUsageContext({engine:"ava",sessionId:a.session,runId:a.id},()=>reviewAsset({mime:file.mime,base64:file.data,kind:materials.uploads[a.index].kind,signal}));
         signal.throwIfAborted();
       } catch (error) {
         if (error instanceof Problem) throw error;
-        return await settle(token,a,null,error instanceof AvaVisionError ? error : new AvaVisionError("review_interrupted"));
+        return await settle(token,a,null,error instanceof AvaVisionError||error instanceof AIProviderError ? error : new AvaVisionError("review_interrupted"));
       }
       return await settle(token,a,review);
     } finally {
@@ -118,6 +122,7 @@ export async function handleReview(request:Request, token:string, visitor:Visito
       if (avaJobs.get(a.session)===cancel) avaJobs.delete(a.session);
     }
   } catch (error) {
-    return error instanceof Problem ? json({error:error.code},error.status) : json({error:"review_unavailable"},503);
+    return error instanceof Problem ? json({error:error.code},error.status) : error instanceof AIProviderError
+      ?json({error:error.code,provider:error.provider,message:providerFailureMessage(error)},503):json({error:"review_unavailable"},503);
   }
 }

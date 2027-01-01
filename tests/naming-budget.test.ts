@@ -1,9 +1,9 @@
+import {providerFixture,priceFixture} from "./naming-provider-fixture";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createBudget } from "../src/lib/naming-engine/budget";
 import { namingModel } from "../src/lib/naming-engine/model";
 import { firecrawlSearch } from "../src/lib/naming-engine/research";
-import { routerSearch } from "../src/lib/naming-engine/router-search";
 
 const url="https://openrouter.ai/api/v1/chat/completions";
 const meta="https://openrouter.ai/api/v1/generation?id=gen-test";
@@ -72,7 +72,7 @@ test("Each paid POST needs a single-use reservation of its own kind, including u
   assert.deepEqual({...b.usage},{reservedCents:1,modelUSD:0,searchUSD:.01,models:0,queries:1,unverified:0});
 });
 
-test("Real model and Exa adapters read original bodies, bill the search total once and verify zero hits for free",async t=>{
+test("Selected models and Firecrawl read original bodies; search reservations stay held without an invoice",async t=>{
   const model="openai/gpt-6.2-sol",key="test-only-meter-key",signal=new AbortController().signal;
   const flags={IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_REALTIME_SEMANTIC:"1",IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",
     IMPRINT_OPENROUTER_MODELS:model,IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention"};
@@ -82,26 +82,28 @@ test("Real model and Exa adapters read original bodies, bill the search total on
   const calls:string[]=[];
   const b=createBudget(async(input,init)=>{
     calls.push(String(input));
-    if(init?.method==="GET")return Response.json({data:{id:"gen-test",model,provider_name:"OpenAI",
-      cancelled:false,finish_reason:"stop",web_search_engine:"exa",num_search_results:0}});
-    const search=!!JSON.parse(String(init?.body)).tools;
-    return Response.json({model,provider:"OpenAI",id:search?"gen-test":"gen-model",
-      usage:{cost:search ? .008 : .0049,prompt_tokens:140,completion_tokens:20,
-        server_tool_use_details:{web_search_requests:1,tool_calls_requested:1,tool_calls_executed:1}},
+    if(String(input)==="https://api.firecrawl.dev/v2/search"){
+      assert.equal(init?.method,"POST");
+      assert.equal(JSON.parse(String(init?.body)).query,'"Test" Bristol');
+      return Response.json({success:true,data:{web:[]}});
+    }
+    assert.equal(String(input),url);
+    return Response.json({model,provider:"OpenAI",id:"gen-model",
+      usage:{cost:.0049,prompt_tokens:140,completion_tokens:20},
       choices:[{finish_reason:"stop",message:{content:'{"result":"ok"}',annotations:[]}}]});
   });
-  const search=routerSearch({key,approvedExa:true,send:b.searchSend,reserve:b.approveSearch});
-  const job=namingModel({key,send:b.modelSend});
+  const search=firecrawlSearch(key,b.searchSend);
+  const job=namingModel({prices:priceFixture,key,resolve:providerFixture("openrouter",model,key),send:b.modelSend});
   assert.ok(await b.reserve("model",10));
   const result=await job({role:"director",system:"Judge a name.",data:{name:"Test"}},signal);
   assert.equal(result.costUSD,.0049);
   assert.deepEqual(result.value,{result:"ok"});
   assert.ok(await b.reserve("search",1));
-  assert.deepEqual(await search('"Test" Bristol',signal),{status:"completed",results:[],zeroResults:"exa_receipt"});
+  assert.deepEqual(await search('"Test" Bristol',signal),{status:"completed",results:[]});
   await assert.rejects(b.searchSend(meta,get),/spend_limit/);
   await assert.rejects(b.searchSend(meta.replace("gen-test","gen-model"),get),/spend_limit/);
-  assert.deepEqual(calls,[url,url,meta]);
-  assert.deepEqual({...b.usage},{reservedCents:2,modelUSD:.0049,searchUSD:.008,models:1,queries:1,unverified:0});
+  assert.deepEqual(calls,[url,"https://api.firecrawl.dev/v2/search"]);
+  assert.deepEqual({...b.usage},{reservedCents:4,modelUSD:.0049,searchUSD:0,models:1,queries:1,unverified:0});
   assert.ok(!JSON.stringify(b.usage).includes(key));
 });
 
@@ -159,7 +161,7 @@ test("Firecrawl searchSend accepts the Firecrawl URL after a search reservation 
   await assert.rejects(b.searchSend(url,post),/spend_limit/);
 });
 
-test("OpenAI fallback gets a separate hold and token estimates do not release funds",async t=>{
+test("Selected OpenAI uses one reservation and token estimates do not release funds",async t=>{
   const flags={IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_REALTIME_SEMANTIC:"1",IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",
     IMPRINT_OPENROUTER_MODELS:"openai/gpt-6.2-sol",IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention",
     OPENAI_API_KEY:"openai-fixture-key"};
@@ -170,19 +172,19 @@ test("OpenAI fallback gets a separate hold and token estimates do not release fu
   const b=createBudget(async(input)=>{
     if(String(input)===url)return new Response("no credit",{status:402});
     assert.equal(String(input),openai);
-    return Response.json({model:"gpt-6.2-sol",usage:{prompt_tokens:100,completion_tokens:50},
+    return Response.json({model:"gpt-4.1",usage:{prompt_tokens:100,completion_tokens:50},
       choices:[{finish_reason:"stop",message:{content:'{"ok":true}'}}]});
   });
   await assert.rejects(b.modelSend(openai,post),/spend_limit/);
   assert.ok(await b.reserve("model",10));
-  const job=namingModel({key:"openrouter-fixture",send:b.modelSend});
+  const job=namingModel({prices:priceFixture,resolve:providerFixture("openai","gpt-4.1","openai-fixture-key"),send:b.modelSend});
   const result=await job({role:"director",system:"Judge a name.",data:{name:"Test"}},new AbortController().signal);
   assert.deepEqual(result.value,{ok:true});
   assert.equal(result.costUSD,(2*100+10*50)/1_000_000);
   assert.equal(b.usage.models,1);
-  assert.equal(b.usage.modelUSD,(2*100+10*50)/1_000_000);
-  assert.equal(b.usage.reservedCents,20);
-  assert.equal(b.usage.unverified,1);
+  assert.equal(b.usage.modelUSD,(2*100+8*50)/1_000_000);
+  assert.equal(b.usage.reservedCents,10);
+  assert.equal(b.usage.unverified,0);
 });
 
 test("Unpriced and missing receipts cannot release the allowance for another dispatch",async()=>{

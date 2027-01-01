@@ -1,14 +1,17 @@
+import {mockProviderSettings} from "./provider-fixture";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createSession, saveStatus, saveAnswer, setSemanticConsent } from "../src/lib/sessions";
 import { resetLocalDbForTests } from "../src/lib/db";
 
 test("semantic requests require all permissions; legacy path cannot send; withdrawal works while disabled", async () => {
-  const keys = ["IMPRINT_REALTIME_SEMANTIC","IMPRINT_ENABLE_CLIENT_AI","IMPRINT_SEMANTIC_PROVIDER_CLEARED","IMPRINT_REALTIME_LOCAL","IMPRINT_GEMINI_API_KEY","IMPRINT_LLM_API_KEY","IMPRINT_OPENROUTER_API_KEY","IMPRINT_LLM_BASE_URL","IMPRINT_LLM_MODEL"];
+  const keys = ["OPENAI_API_KEY","IMPRINT_REALTIME_SEMANTIC","IMPRINT_ENABLE_CLIENT_AI","IMPRINT_SEMANTIC_PROVIDER_CLEARED","IMPRINT_REALTIME_LOCAL","IMPRINT_GEMINI_API_KEY","IMPRINT_LLM_API_KEY","IMPRINT_OPENROUTER_API_KEY","IMPRINT_LLM_BASE_URL","IMPRINT_LLM_MODEL"];
   const previous = keys.map(k=>process.env[k]);
   const originalFetch = globalThis.fetch;
   let calls = 0;
   try {
+    process.env.OPENAI_API_KEY = "synthetic-not-a-real-key";
+    await mockProviderSettings("openai",false);
     process.env.IMPRINT_GEMINI_API_KEY = "synthetic-not-a-real-key";
     delete process.env.IMPRINT_LLM_API_KEY;
     delete process.env.IMPRINT_OPENROUTER_API_KEY;

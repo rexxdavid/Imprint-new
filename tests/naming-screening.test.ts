@@ -142,6 +142,11 @@ test("A naming run sends needs_review and adjacent survivors to the critic with 
   };
   const names=["Headroom","E Kaaro","Count Me In","Stirwell","Before the First Call",
     ...namingSamples.filter(n=>!["Headroom","E Kaaro","Count Me In","Stirwell","Before the First Call","Basket","Ticket","Undated"].includes(n))].slice(0,20);
+  // Pools interleave five creative territories. Put each edge case at the
+  // front of a territory so a bounded first batch still exercises all five.
+  for(const [i,name] of ["Headroom","E Kaaro","Count Me In","Stirwell","Before the First Call"].entries()){
+    const at=names.indexOf(name);[names[i*4],names[at]]=[names[at],names[i*4]];
+  }
   const ctx:RunContext={
     refill:true,
     run:"relaxed-screening",ledger,signal:new AbortController().signal,

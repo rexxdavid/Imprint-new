@@ -83,11 +83,12 @@ test("Studio passes only separately approved, registered icon artwork to the dir
 });
 
 function fixture() {
-  const row={consent:true,state:approved()};
+  const row={consent:true,paid:true,state:approved()};
   const writes:unknown[][]=[];
   const db:IdentityDb={
     transaction: work=>work(),
     async sql<T>(query:string,params:unknown[]=[]):Promise<T[]> {
+      if(query.includes("from imprint_studio_payments"))return row.paid?[{confirmed:true} as T]:[];
       if (query.startsWith("select id from sessions")) {
         assert.match(query,/semantic_consent is true for update/);
         return row.consent && params[0]===sessionId ? [{id:sessionId} as T] : [];
@@ -121,6 +122,13 @@ test("inspection is read-only and a grant cannot refill an existing run",async()
   assert.deepEqual(writes,[[sessionId,pins.identityDigest,publicTopic,12,expiresAt]]);
   await assert.rejects(grant({...request,calls:20}),/not_created/);
   assert.equal(writes.length,1);
+});
+
+test("A real approved identity and unused allowance still require confirmed payment",async()=>{
+ const {inspect,grant,writes,row}=fixture();const pins=await inspect();row.paid=false;
+ await assert.rejects(grant({sessionId,...pins,publicTopic,calls:12,expiresAt}),/studio_provision_payment_required/);
+ assert.equal(writes.length,0);
+ row.paid=true;await grant({sessionId,...pins,publicTopic,calls:12,expiresAt});assert.equal(writes.length,1);
 });
 
 test("the server rechecks approval, consent and both pins, without accepting a browser proof",async()=>{
@@ -273,6 +281,7 @@ test("A campaign snapshots only recent selected presentation hashes from this ap
   for(const owner of [sessionId,other]){
     await sql("insert into sessions(id,resume_token_hash,semantic_consent,semantic_consent_revision) values($1,$2,true,1)",
       [owner,sha256(randomUUID())]);
+    await sql("insert into imprint_studio_payments(session_id,status,reference,confirmed_by) values($1,'confirmed',$2,'test-admin')",[owner,"receipt-"+owner]);
   }
   const state=await createIdentityStore(sessionId,db).writeState(0,approved());
   const pins=await provisionStudio(db,"inspect",{sessionId},env);
@@ -323,14 +332,14 @@ for(const [stage,revision,amount] of [["boards:direction",1,2],["case:search",8,
   test(`Studio · a received invalid ${stage}/${revision} restores one call and preserves approved work`,async t=>{
     assert.equal(process.env.NODE_ENV,"production");
     await sql("select 1");
-    const settings={...env,IMPRINT_ADMIN_KEY:randomUUID(),IMPRINT_STUDIO_OPENAI_KEY:"sk-"+"x".repeat(32),
-      IMPRINT_STUDIO_IMAGE_MODEL:"gpt-image-2.6-flare",IMPRINT_STUDIO_TEXT_MODEL:"fixture"};
+    const settings={...env,IMPRINT_ADMIN_KEY:randomUUID(),OPENAI_API_KEY:"sk-"+"x".repeat(32),FIRECRAWL_API_KEY:"test-firecrawl"};
     const saved=Object.keys(settings).map(k=>[k,process.env[k]] as const);
     Object.assign(process.env,settings);
     t.after(()=>{for(const [k,v] of saved){if(v===undefined)delete process.env[k];else process.env[k]=v;}});
     const token=randomUUID();
     t.after(async()=>{await sql("delete from sessions where id=$1 and resume_token_hash=$2",[sessionId,sha256(token)]);});
     await sql("insert into sessions(id,resume_token_hash,semantic_consent,semantic_consent_revision) values($1,$2,true,1)",[sessionId,sha256(token)]);
+    await sql("insert into imprint_studio_payments(session_id,status,reference,confirmed_by) values($1,'confirmed',$2,'test-admin')",[sessionId,"receipt-"+sessionId]);
     await sql("insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload) values($1,'ava:v1:state',1,$2)",
       [sessionId,JSON.stringify({consent_revision:1})]);
     const state=await createIdentityStore(sessionId,{sql,transaction}).writeState(0,approved());
@@ -352,19 +361,21 @@ for(const [stage,revision,amount] of [["boards:direction",1,2],["case:search",8,
         headers:{authorization:"Bearer "+token,"sec-fetch-site":"same-origin","content-type":"application/json","content-length":String(body.length)},
         body:rev===undefined?undefined:body}),job=>jobs.push(job));};
     let calls=0,loseResponse=false;
-    t.mock.method(globalThis,"fetch",async()=>{
+    t.mock.method(globalThis,"fetch",async(url:Parameters<typeof fetch>[0])=>{
       calls++;
       if(loseResponse)throw Error("connection lost");
-      const valid=!caseStudy&&calls===1;
-      return Response.json({status:"completed",usage:{input_tokens:100,output_tokens:20,cost:0.02},output:valid?[
-        {type:"web_search_call",status:"completed"},{type:"message",role:"assistant",content:[{type:"output_text",
-          text:"Bookbinding in Lagos",annotations:["alpha","beta"].map(site=>({type:"url_citation",title:"Lagos bookbinding",url:"https://"+site+".example/art"}))}]}]:[]});
+      if(String(url).includes("firecrawl.dev"))return Response.json(caseStudy?{success:false}:{success:true,data:{web:["alpha","beta"].map(site=>({
+        title:"Lagos bookbinding",url:"https://"+site+".example/art",description:"A bookbinding studio combines material texture with expressive type."}))}});
+      assert.equal(String(url),"https://api.openai.com/v1/responses");
+      return Response.json({status:"completed",usage:{input_tokens:100,output_tokens:20,cost:0.02},output:[]});
     });
     assert.equal((await studio(revision-1)).status,202);
     await jobs.shift()!();
-    assert.equal(calls,amount);
-    const [run]=await sql("select remaining_calls,stopped,payload from imprint_studio_runs");
-    assert.deepEqual(run.payload,payload);
+    const initialCalls=caseStudy?1:3;
+    assert.equal(calls,initialCalls);
+    const [run]=await sql<{remaining_calls:number;stopped:boolean;payload:Record<string,unknown>&{operationIssue?:{code:string}}}>("select remaining_calls,stopped,payload from imprint_studio_runs");
+    assert.deepEqual({...run.payload,operationIssue:undefined},{...payload,operationIssue:undefined});
+    if(caseStudy)assert.equal(run.payload.operationIssue?.code,"studio_firecrawl_unavailable");
     const [last]=await sql<{operation:string}>("select operation from imprint_studio_dispatch where revision=$1 and operation like $2",[revision,"%:"+stage]);
     assert.ok(last);
     const paused=await (await studio()).json();
@@ -375,7 +386,8 @@ for(const [stage,revision,amount] of [["boards:direction",1,2],["case:search",8,
     const requestDigest=last.operation.split(":")[2];
     assert.equal(await transaction(()=>restoreDispatch(sql,pair,revision,requestDigest,"invalid")),false);
     const [cost]=await sql("select provider_usage,provider_cost_usd::text as cost from imprint_studio_dispatch where operation=$1",[last.operation]);
-    assert.deepEqual(cost,{provider_usage:{model:"fixture",inputTokens:100,outputTokens:20,searches:0},cost:"0.02"});
+    assert.deepEqual(cost,caseStudy?{provider_usage:{provider:"firecrawl",model:"search",searches:1},cost:null}:
+      {provider_usage:{provider:"openai",model:"gpt-5.4",inputTokens:100,outputTokens:20,searches:0},cost:"0.02"});
     assert.deepEqual(await sql("select amount,balance,kind from imprint_studio_adjustments"),[{amount:1,balance:1,kind:"invalid"}]);
     assert.equal((await studio(paused.revision)).status,202);
     assert.equal((await studio(paused.revision)).status,409);
@@ -385,7 +397,7 @@ for(const [stage,revision,amount] of [["boards:direction",1,2],["case:search",8,
     assert.equal(waiting.pendingReceipt,true);
     assert.equal(waiting.remainingCalls,0);
     assert.equal((await studio(waiting.revision)).status,409);
-    assert.equal(calls,amount+1);
+    assert.equal(calls,initialCalls+1);
     assert.equal((await sql("select 1 from imprint_studio_adjustments")).length,1);
     assert.equal((await sql("select 1 from imprint_studio_receipts")).length,amount-1);
 
@@ -405,7 +417,7 @@ for(const [stage,revision,amount] of [["boards:direction",1,2],["case:search",8,
     assert.equal(pending.eligible,false);
     const attempt={version,revision:waiting.revision,amount:4,requestId:randomUUID()};
     assert.equal((await route(attempt)).status,409);
-    assert.deepEqual(pending.stages.find((i:{stage:string})=>i.stage===stage),{stage,attempts:2,reportedUsd:"0.02",unpriced:1});
+    assert.deepEqual(pending.stages.find((i:{stage:string})=>i.stage===stage),{stage,attempts:2,reportedUsd:caseStudy?null:"0.02",unpriced:caseStudy?2:1});
 
     // Separate exhausted fixture with the same approved master. A genuine
     // provider receipt, never an allowance adjustment, clears a held result.
@@ -436,7 +448,7 @@ for(const [stage,revision,amount] of [["boards:direction",1,2],["case:search",8,
     await (await dbLocal).exec(migration);
     assert.equal((await sql("select 1 from imprint_studio_adjustments")).length,2);
     assert.equal((await view()).balance,4);
-    assert.equal(calls,amount+1);
+    assert.equal(calls,initialCalls+1);
     assert.equal(jobs.length,0);
     await sql("update sessions set semantic_consent=false where id=$1",[sessionId]);
     assert.equal((await route(attempt)).status,403);
@@ -453,6 +465,7 @@ test("Studio · signed delivery review releases one exact local kit, with no ret
   let sends=0,scheduled=0;
   t.mock.method(globalThis,"fetch",async()=>{sends++;throw Error("unexpected provider request");});
   await sql("insert into sessions(id,resume_token_hash,semantic_consent,semantic_consent_revision) values($1,$2,true,1)",[sessionId,sha256(token)]);
+  await sql("insert into imprint_studio_payments(session_id,status,reference,confirmed_by) values($1,'confirmed',$2,'test-admin')",[sessionId,"receipt-"+sessionId]);
   await sql("insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload) values($1,'ava:v1:state',1,$2)",
     [sessionId,JSON.stringify({consent_revision:1})]);
   const brief=await commitBrief(sql,{sessionId,version:1,revision:0,epoch:1,interview:1,

@@ -1,3 +1,4 @@
+import {runtimeAvaConsentScopes} from "../src/lib/ava-provider-consent";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {GET,POST} from "../app/api/identity/logo/studies/route";
@@ -25,7 +26,7 @@ async function founder(label:string){
     assets:[{kind:"name",note:"Ìlérí",disposition:"keep"}],uploads:[]};
   await ensureState(id,memory);
   await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[id]);
-  await setGrant(id,1,false,true,null,true);
+  await setGrant(id,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
   return {id,client:{token,archiveScope:sha256("imprint/client-logo/archive-scope/v1\0"+id)}};
 }
 test("logo study migrations and founder recovery use isolated Postgres",async t=>{

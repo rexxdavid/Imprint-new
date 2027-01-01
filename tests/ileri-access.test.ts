@@ -24,6 +24,8 @@ test("Studio setup needs current Track C and founder approvals and cannot refill
   assert.equal(await ensureStudioAccess(sql,p,{...state,approvals:undefined},"15"),false);
   assert.equal(await ensureStudioAccess(sql,p,state,"21"),false);
   assert.equal(await ensureStudioAccess(sql,p,state,""),false);
+  assert.equal(await ensureStudioAccess(sql,p,state,"15"),false,"unpaid identity stays out of Studio");
+  await sql("insert into imprint_studio_payments(session_id,status,reference,confirmed_by) values($1,'confirmed','test-ileri-payment','admin-session:test')",[id]);
   const withheld={...b,naming:{...b.naming!,selection:[]}};
   assert.equal(await ensureStudioAccess(sql,{...p,shared:withheld},{...state,registration:{...state.registration!,brief:briefPointer(withheld)}},"15"),false);
   const attempts=await Promise.all([ensureStudioAccess(sql,p,state,"15"),ensureStudioAccess(sql,p,state,"15")]);

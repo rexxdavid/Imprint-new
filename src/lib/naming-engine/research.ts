@@ -1,3 +1,4 @@
+import {usageFetch} from "../ai-usage";
 import {namingPlan} from "./plan";
 import {unsafePublicContact} from "../ava-privacy";
 // Server-side port of palette-and-persona 8ad1fae0, naming-research.ts and
@@ -126,6 +127,7 @@ export const firecrawlEndpoint="https://api.firecrawl.dev/v2/search";
 // same reservation.
 export type FirecrawlAttempt={started:boolean;counted:boolean};
 export const firecrawlAttempt=new AsyncLocalStorage<FirecrawlAttempt>();
+export const researchPurpose=new AsyncLocalStorage<string>();
 export type FirecrawlClock={
   now?:()=>number;
   sleep?:(ms:number,signal:AbortSignal)=>Promise<void>;
@@ -218,7 +220,7 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
   const run=async(query:string,signal:AbortSignal)=>{
     if(!token)return firecrawlFailure("missing_key","unavailable");
     if(creditsExhausted)return firecrawlFailure("http_402");
-    let rateRetries=0,transientRetries=0,held=false;
+    let rateRetries=0,transientRetries=0,held=false,attempt=0;
     const drop=()=>{if(held){held=false;release();}};
     try{
       for(;;){
@@ -229,15 +231,15 @@ export function firecrawlSearch(key:string|undefined,send:typeof fetch=fetch,clo
         await acquire(signal);
         held=true;
         try {
-          const res=await send(firecrawlEndpoint,{
+          const res=await usageFetch({step:researchPurpose.getStore()??"research-search",provider:"firecrawl",model:"search",units:{searchCredits:1},attempt:++attempt},send)(firecrawlEndpoint,{
             method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
             body:JSON.stringify({query,limit:4,sources:["web"]}),redirect:"error",cache:"no-store",
             signal:AbortSignal.any([signal,AbortSignal.timeout(firecrawlTimeoutMs)]),
           });
           if(res.status===429){
             // Stay on Firecrawl. Wait out this rate-limit window, then retry.
-            // A naming screen needs ~80 searches, so a 10/min plan must be able
-            // to continue across as many windows as the run timeout allows.
+            // All candidates share a finite run budget, and a 10/min plan
+            // may require several windows to complete those checks.
             const wait=firecrawlRetryAfterMs(res.headers.get("retry-after"),now());
             await res.body?.cancel();
             rateRetries++;
@@ -331,7 +333,7 @@ export function registryRdap(send:typeof fetch=fetch):Rdap {
       if(!services || Date.now()>=expires) {
         expires=Date.now()+86400000;
         services=(async()=>{
-          const response=await send(registry,{signal:AbortSignal.any([signal,AbortSignal.timeout(4500)]),redirect:"error",cache:"no-store"});
+          const response=await usageFetch({step:"domain-bootstrap",provider:"iana",model:"rdap",nonBillable:true},send)(registry,{signal:AbortSignal.any([signal,AbortSignal.timeout(4500)]),redirect:"error",cache:"no-store"});
           if(!response.ok){await response.body?.cancel();throw Error("bad_bootstrap");}
           const body=await readJson(response);
           if(!Array.isArray(body.services))throw Error("bad_bootstrap");
@@ -343,7 +345,7 @@ export function registryRdap(send:typeof fetch=fetch):Rdap {
         item[0].includes(tld)&&Array.isArray(item[1])&&item[1].includes(allowed)));
       if(!base)return unknown();
       const url=base+"domain/"+domain;
-      const res=await send(url,{headers:{accept:"application/rdap+json, application/json"},
+      const res=await usageFetch({step:"domain-registration-check",provider:"registry",model:"rdap",nonBillable:true,acceptedStatuses:[404]},send)(url,{headers:{accept:"application/rdap+json, application/json"},
         signal:AbortSignal.any([signal,AbortSignal.timeout(4800)]),redirect:"error",cache:"no-store"});
       if(![200,404].includes(res.status)){await res.body?.cancel();return unknown();}
       const body=await readJson(res);
@@ -629,7 +631,7 @@ export function createResearch(options:Options={}) {
     if(!options.search||usage.searches>=max)return answer("unavailable",[],stamp(),"search_unavailable");
     usage.searches++;
     try {
-      const raw=await options.search(query,signal);
+      const raw=await researchPurpose.run(purpose,()=>options.search!(query,signal));
       signal.throwIfAborted();
       if(raw.status!=="completed")return answer(raw.status==="unavailable"?"unavailable":"failed",[],stamp(),
         raw.error||(raw.status==="unavailable"?"search_unavailable":"search_failed"));

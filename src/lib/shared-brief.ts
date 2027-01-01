@@ -5,7 +5,7 @@ import type {AvaMemory} from "./ava-supervisor";
 import {closingMemory} from "./ava-closing-review";
 import {namingInputs,confirmedExistingName,type NamingState} from "./naming-state";
 import {chosen,selectedStrategy,type Study} from "./strategy";
-import {privateNamingNote,withholdStrategy} from "./ava-publication";
+import {privateNamingNote,restrictedUse,withholdStrategy} from "./ava-publication";
 import {privateAvaText} from "./ava-privacy";
 import {validCulture} from "./naming-culture";
 import {publicTerm,validPublicTerm} from "./naming-terms";
@@ -26,6 +26,40 @@ export function sharedInputs(b:SharedBrief|undefined,m:AvaMemory,epoch:number,in
   const {market,...facts}=b.foundation;
   return {...current,...facts,fill:{...current.fill,market}};
 }
+
+// The interview's limits field also contains visual guidance. Only an explicit
+// list of words/phrases becomes an exact visible-copy exclusion. Do not turn
+// "no circles", research traps or inferred preferences into forbidden copy.
+function explicitWordExclusions(value:string):string[]{
+  if(privateAvaText(value)||restrictedUse(value)||/\b(?:private|confidential|withdrawn)\b/i.test(value))return [];
+  const list=value.normalize("NFC").trim().match(/^(?:(?:words?|terms?|phrases?)\s+to\s+avoid|(?:avoid|do not use|don['’]t use|never use)\s+(?:the\s+)?(?:words?|terms?|phrases?))\s*:?\s+(.+?)[.!]?$/iu)?.[1];
+  if(!list)return [];
+  const quoted=/^(?:"[^"]+"|“[^”]+”|‘[^’]+’|'[^']+')$/u;
+  const words=list.split(/\s*[,;]\s*/u).flatMap(part=>quoted.test(part.trim())?[part]:part.split(/\s+(?:and|or)\s+/iu))
+    .map(part=>{const text=part.trim();return quoted.test(text)?text.slice(1,-1):text;});
+  if(!words.length||words.length>16||words.some(word=>!word||word.length>64||!validPublicTerm("avoid",word)||privateNamingNote(word)))return [];
+  return [...new Set(words)];
+}
+
+function retainedNameExclusions(m:AvaMemory):string[]{
+  const row=m.coverage.find(item=>item.field==="limits");
+  if(!m.done||!row||["declined","not_applicable","contradiction","research"].includes(row.status))return [];
+  const notes=m.topUp?.filter(note=>note.field==="limits")??[];
+  if(notes.length)return notes.length===1&&notes[0].reviewed?explicitWordExclusions(notes[0].answer):[];
+  if(!["confirmed","corrected"].includes(row.status))return [];
+  const latest=Math.max(...row.evidence.map(source=>source.turn));
+  const sources=row.evidence.filter(source=>source.turn===latest);
+  if(sources.length!==1)return [];
+  const source=sources[0],turn=m.turns.find(item=>item.id===source.turn);
+  if(!turn||turn.reviewRequired||!turn.answer.includes(source.quote)||
+    m.turns.some(item=>item.id>turn.id&&item.focus==="limits")||
+    m.voiceChecks?.some(check=>check.turn===turn.id||check.replyTurn===turn.id&&check.status!=="clarified"))return [];
+  // A model excerpt cannot discard the complete answer's privacy boundary or
+  // qualifier. Both the approved quote and its source must be the same list.
+  const complete=explicitWordExclusions(turn.answer),quoted=explicitWordExclusions(source.quote);
+  return complete.length&&JSON.stringify(complete)===JSON.stringify(quoted)?complete:[];
+}
+
 function decision(m:AvaMemory,s:Names|null,inputs:Inputs,epoch:number,interview:number,hasStrategy=false):NameDecision|undefined{
   if(s?.pending)return;
   const pick=s?.finalist,round=pick?s?.rounds[pick.mode]:undefined;
@@ -35,7 +69,10 @@ function decision(m:AvaMemory,s:Names|null,inputs:Inputs,epoch:number,interview:
   const selection=round?round.evidence.map(e=>inputs.evidence.indexOf(e)):inputs.evidence.map((_,i)=>i);
   sameBrief(selection.every(i=>i>=0)&&new Set(selection).size===selection.length);
   const review=privateReviewEvidence(inputs,round?.evidence);
-  if(!round)return {name,route:"kept",culture:null,selection,review};
+  if(!round){
+    const excludedWords=retainedNameExclusions(m);
+    return {name,route:"kept",culture:null,selection,review,...(excludedWords.length?{excludedWords}:{})};
+  }
   const {scope,mode,language}=round;
   sameBrief(mode===pick?.mode&&(mode!=="cultural"||validCulture(language)));
   // Price not set overrides previously selected evidence for this handover.
@@ -58,7 +95,7 @@ function decision(m:AvaMemory,s:Names|null,inputs:Inputs,epoch:number,interview:
 // Earlier signed decisions bound the entire scope by digest only. Compare
 // those records in their original format without rewriting their grants.
 function sameDecision(saved?:NameDecision,next?:NameDecision){
-  if(saved?.scopeDigest&&!saved.excludedWords&&next?.excludedWords){
+  if((saved?.scopeDigest||saved?.route==="kept")&&!saved.excludedWords&&next?.excludedWords){
     const {excludedWords,...legacy}=next;
     return digestOf(saved)===digestOf(legacy);
   }

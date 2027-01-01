@@ -1,3 +1,4 @@
+import {checkedArtwork,offlineResearch,testProvider} from "./helpers/artwork-inspection";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
@@ -108,7 +109,7 @@ test("Three independent briefs, a single selected direction, and review before a
   let pass=false;
   const photo=async (i:number)=>sharp({create:{width:1536,height:1024,channels:3,background:"#1D1916"}})
     .composite([{input:{create:{width:600,height:490,channels:3,background:"#F8F7F6"}},left:i*30,top:190}]).png().toBuffer();
-  const io:JobIO={read:async a=>files.get(a.id)!,save:async(_,bytes)=>{
+  const io:JobIO={...checkedArtwork,...offlineResearch,read:async a=>files.get(a.id)!,save:async(_,bytes)=>{
     const digest=sha(bytes);files.set(digest,bytes);return {id:digest,digest};
   },reserve:async op=>{calls.push(op);return true;},fetch:async(_,init)=>{
     const req=JSON.parse(String(init!.body));
@@ -140,7 +141,7 @@ test("Three independent briefs, a single selected direction, and review before a
   }};
   const master=await sharp(Buffer.from('<svg width="300" height="160"><path fill="#1D1916" d="M10 10H210V100H10Z"/></svg>')).png().toBuffer();
   const b={...brief,logo:await io.save("logo",master)};
-  const cfg={enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test",imageModel:"gpt-image-2.6-flare",quality:"high" as const};
+  const cfg={...testProvider(),enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test",imageModel:"gpt-image-2.6-flare",quality:"high" as const};
   const director=createStudioDirector(cfg,io);
   const {boards,research}=await director.boards(b);
   assert.deepEqual(calls,["boards:search","boards:direction","board-1","board-2","board-3"]);

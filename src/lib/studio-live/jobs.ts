@@ -9,13 +9,15 @@ import {inspectDelivery} from "./inspect-delivery";
 import {buildStudioExport} from "./studio-export";
 import {bookDirection} from "./case-direction";
 import {readStoryboard} from "./case-storyboard";
-import {coreForRun,guideRules} from "./project";
+import {coreForRun,coreApproved,guideRules} from "./project";
 import {checkFrames,checkedShoot,photoBinding,RejectedPhoto,sourceOf,type Photography} from "./photography";
 import {verifyPhoto} from "./photo-plate";
 import {digestOf} from "../identity-engine/digest";
 import {editorialStep,photoEvidence,verifyEditorialReceipt} from "./editorial-job";
 import {verifyStoryShoot} from "./story-shoot";
 import type {Project, RunData} from "./project";
+import {ArtworkRepairHold} from "../artwork-guards";
+import {withUsageContext,withUsageSink,recordUsageStep} from "../ai-usage";
 
 export type JobIO=Omit<DirectorIO,"save">&{
   save(kind:"logo"|"research"|"board"|"application"|"pdf"|"page"|"guide"|"kit",bytes:Uint8Array,requestDigest?:string):Promise<Asset>;
@@ -23,7 +25,13 @@ export type JobIO=Omit<DirectorIO,"save">&{
 // A job only computes one transition. Its output is installed with a compare-and-swap.
 // Validate against the same master again at reservation, commit and download.
 export async function produce(project:Project,data:RunData,publicTopic:string,config:DirectorConfig,io:JobIO):Promise<RunData>{
+  const run=()=>withUsageContext({sessionId:project.lock.sessionId,runId:project.lock.identityDigest,brandName:project.name,
+    engine:!data.state&&!data.coreApproval?"core":"studio"},()=>produceCurrent(project,data,publicTopic,config,io));
+  return io.usageSink?withUsageSink(io.usageSink,run):run();
+}
+async function produceCurrent(project:Project,data:RunData,publicTopic:string,config:DirectorConfig,io:JobIO):Promise<RunData>{
   if(unsafeStudioEdition(project,data))throw Error("unsafe_studio_copy");
+  if(data.coreApprovalRequired&&data.state&&!coreApproved(project,data))throw Error("core_approval_required");
   const {lock,name,story,svg,fonts,colours}=project;
   const core=coreForRun(project,data.coreLead,data.developedCore);
   const {identity}=project;
@@ -41,10 +49,15 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
     ...((!state||state.stage==="planning")&&project.shared?{boardContext:boardContext(project.shared)}:{}),
     ...(project.shared?.naming?.excludedWords?.length?{excludedWords:project.shared.naming.excludedWords}:{}),
     ...(data.coreLead||data.developedCore?{approvedContext:project.core}:{}),
-    ...(!state&&!data.coreLead&&project.coreOptions?.length?{availableElements:project.coreOptions}:{}),
+    ...(!state&&project.coreOptions?.length?{availableElements:project.coreOptions}:{}),
     ...(data.developedCore?{developedCore:data.developedCore}:{}),publicTopic,references:mark?[mark]:[]};
   if(!state){
-    const {boards,research,developedCore}=await director.boards(brief);
+    if(project.coreOptions?.length&&!data.developedCore){
+      const {research,developedCore}=await director.prepareCore(brief);
+      return {...data,logo,mark,coreLead:undefined,developedCore,coreApprovalRequired:true,boardResearch:research};
+    }
+    if(project.coreOptions?.length&&!coreApproved(project,data))throw Error("core_approval_required");
+    const {boards,research,developedCore}=await director.boards(brief,data.boardResearch);
     // New directions can use the entire canvas. A saved, independent opening
     // still works for earlier projects, but never carry it into a new set.
     return {...data,logo,mark,openingArt:undefined,...(developedCore?{developedCore}:{}),boardResearch:research,state:openStudio(lock,boards)};
@@ -179,15 +192,17 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
       // prompt or let an editor replace it during assembly, retries or repairs.
       if(data.reviewedStory!==undefined&&storyIssue(data.reviewedStory))throw Error("invalid_reviewed_story");
       const storyText=data.reviewedStory??approvedStory(story,edition.story);
-      const applications=[];
+      const applications:{title:string;purpose:string;layout:number;image:Uint8Array}[]=[];
       for(const index of edition.applicationOrder){
         const a=state.applications[index];
         applications.push({title:a.title,purpose:a.purpose,layout:index,image:await verified(a.asset)});
       }
       if(mark)await verified(mark);
-      const out=await buildStudioExport({name,story:storyText,core,guideRules:guideRules(project,data.developedCore),namingCulture:project.namingCulture,logo:await verified(logo),svg,mark:project.mark,productionCount:project.productionCount,colours,fonts,
-        board:{title:board.title,story:board.story,image:await verified(board.asset)},applications,media,
-        publication:2,design:edition.storyboard?.design,direction:bookDirection(project,data),...(edition.editorial?{casePhotos:true as const}:{})});
+      const master=await verified(logo);
+      const approvedBoard=await verified(board.asset);
+      const out=await recordUsageStep({engine:"studio",step:"publication_render",provider:"local",model:"publication"},()=>buildStudioExport({name,story:storyText,core,guideRules:guideRules(project,data.developedCore),namingCulture:project.namingCulture,logo:master,svg,mark:project.mark,productionCount:project.productionCount,colours,fonts,
+        board:{title:board.title,story:board.story,image:approvedBoard},applications,media,
+        publication:2,design:edition.storyboard?.design,direction:bookDirection(project,data),...(edition.editorial?{casePhotos:true as const}:{})}));
       const pages:Asset[]=[];
       const save=async(kind:"guide"|"kit"|"pdf"|"page",bytes:Uint8Array)=>{
         const digest=createHash("sha256").update(bytes).digest("hex");
@@ -204,11 +219,13 @@ export async function produce(project:Project,data:RunData,publicTopic:string,co
     case "verifying":{
       if(!data.files||!state.pdf)throw Error("missing_export");
       try{
-        const {proof}=await inspectDelivery(project,data,ref=>io.read(ref));
+        const {proof}=await recordUsageStep({engine:"studio",step:"publication_checks",provider:"local",model:"publication"},
+          ()=>inspectDelivery(project,data,ref=>io.read(ref),io.readText));
         // A machine pass alone cannot verify marks, typography, packaging or hero prominence.
         return {...data,deliveryIssues:proof.issues,state:step({type:"fail",
           reason:proof.issues.length?"delivery_hold":"delivery_review"})};
-      }catch{
+      }catch(error){
+        if(error instanceof ArtworkRepairHold)throw error;
         // A damaged export can be assembled again from the approved inputs.
         return {...data,deliveryIssues:["Rebuild the damaged files."],state:step({type:"pdf_checked",
           pages:0,digest:state.pdf.asset.digest,verified:false})};

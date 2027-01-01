@@ -7,8 +7,9 @@ import {checkSequence,fullStudy,inspectRead,pageRoles,plateBrief,readField,
 import {commissionPages,editionBinding,reviewedCollection,type Commission} from "../src/lib/studio-live/case-edition";
 import type {DirectorConfig,DirectorIO} from "../src/lib/studio-live/studio-director";
 import type {Asset} from "../src/lib/studio-live/studio-flow";
+import {checkedArtwork,testProvider} from "./helpers/artwork-inspection";
 
-const config:DirectorConfig={enabled:true,apiKey:"sk-"+"0".repeat(24),quality:"high",
+const config:DirectorConfig={...testProvider("offline-text"),enabled:true,apiKey:"sk-"+"0".repeat(24),quality:"high",
   textModel:"offline-text",imageModel:"gpt-image-2.6-flare"};
 const digest=(bytes:Uint8Array|string)=>createHash("sha256").update(bytes).digest("hex");
 const ref=(id:string)=>({id,digest:digest(id)});
@@ -165,7 +166,7 @@ async function worker(repeat=false){
   c.photos=await Promise.all(c.photos.map((_,i)=>source(30+i*10)));
   c.applications=await Promise.all(c.applications.map((_,i)=>source(130+i*10)));
   const plans:string[][]=[];
-  const io:DirectorIO={
+  const io:DirectorIO={...checkedArtwork,
     read:async a=>saved.get(a.id)!,
     save:async (_,b)=>asset(b),
     reserve:async op=>{operations.push(op);return true;},

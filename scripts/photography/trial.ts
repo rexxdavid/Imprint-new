@@ -4,6 +4,7 @@
 // Reuse their signed test kits and inject all external responses. No database,
 // credentials, user session, live model or automatic release is involved.
 import assert from "node:assert/strict";
+import {testProvider,offlineResearch} from "../../tests/helpers/artwork-inspection";
 import {createHash} from "node:crypto";
 import {mkdir,readFile,writeFile} from "node:fs/promises";
 import sharp from "sharp";
@@ -16,7 +17,7 @@ import {hasProofReader} from "../../src/lib/studio-live/proof-inspection";
 import type {DirectorConfig} from "../../src/lib/studio-live/studio-director";
 
 const hash=(value:string|Uint8Array)=>createHash("sha256").update(value).digest("hex");
-const config:DirectorConfig={enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"local-only",
+const config:DirectorConfig={...testProvider("local-only"),enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"local-only",
   imageModel:"gpt-image-2.6-flare",quality:"high"};
 const rgb=(image:Uint8Array)=>sharp(image).removeAlpha().toColourspace("srgb").raw().toBuffer();
 type Artwork={id:string;title:string;copy:string;image:string};
@@ -148,7 +149,7 @@ async function trial(key:"ileri"|"dawnfold"){
   assert.ok(!references.includes(first[1].asset.digest));
   const calls:string[]=[],images:string[][]=[],replies:Buffer[]=[],prompts:string[]=[];
   const sent=({image_url}: {image_url:string})=>hash(Buffer.from(image_url.split(",")[1],"base64"));
-  const io:JobIO={save,read,async reserve(operation){calls.push(operation);return true;},
+  const io:JobIO={...offlineResearch,save,read,async reserve(operation){calls.push(operation);return true;},
     async fetch(_url,init){
       const body=JSON.parse(String(init?.body));
       assert.equal(body.store,false);

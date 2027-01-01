@@ -13,7 +13,7 @@ node --import tsx scripts/photography/live.ts --check ileri
 node --import tsx scripts/photography/live.ts --check dawnfold
 ```
 
-Only run the following with authorization for paid calls, a local OCR worker and the three Studio settings supplied privately to the process. These are `IMPRINT_STUDIO_OPENAI_KEY`, `IMPRINT_STUDIO_TEXT_MODEL` and `IMPRINT_STUDIO_IMAGE_MODEL`. Keep all credentials outside the repository.
+Only run the following with authorization for paid calls, a local OCR worker and the admin-selected provider configuration and its server key, plus `FIRECRAWL_API_KEY`. The command reads the same server-side provider/model settings as the app; there is no alternate provider or search fallback. Keep all credentials outside the repository.
 
 ```sh
 node --import tsx scripts/photography/live.ts --live ileri

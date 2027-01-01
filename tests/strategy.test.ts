@@ -1,3 +1,6 @@
+import {before} from "node:test";
+import {mockProviderSettings} from "./provider-fixture";
+before(async()=>{process.env.OPENAI_API_KEY="fixture-openai";process.env.FIRECRAWL_API_KEY="fixture-firecrawl";await mockProviderSettings("openai",false);});
 import test from "node:test";
 import assert from "node:assert/strict";
 import {advance,chosen,createDirections,directions,expired,researchMarket,strategyReady,submitted,topic,viewStudy,type Study} from "../src/lib/strategy";
@@ -38,23 +41,24 @@ test("Duplicate, incomplete and unsafe directions are rejected",()=>{
 });
 test("Research sees only the public topic, private synthesis has no web tool, and independent citations are required",async()=>{
   const cfg={apiKey:"test-only", model:"test"};
-  let count=0;
-  const send:typeof fetch=async(_,init)=>{
-    const body=JSON.parse(String(init?.body));
-    count++;
-    if(body.tools){
-      assert.equal(body.input,base.scope);
-      const annotations=["www.example.com",count===1?"example.com":"other.org"].map(host=>({type:"url_citation",url:"https://"+host}));
-      return Response.json({status:"completed",output:[{type:"web_search_call",status:"completed"},{type:"message",content:[{type:"output_text",text:"market study",annotations}]}]});
+  let count=0,queries=0;
+  const send:typeof fetch=async(url,init)=>{
+    const body=JSON.parse(String(init?.body));count++;
+    if(String(url)==="https://api.firecrawl.dev/v2/search"){
+      assert.equal(body.query,base.scope);queries++;
+      return Response.json({success:true,data:{web:["www.example.com",queries===1?"example.com":"other.org"].map(host=>({url:"https://"+host,title:host,description:"A public category observation."}))}});
     }
-    assert.equal(body.tools,undefined);
-    assert.deepEqual(JSON.parse(body.input).reviewedNotes,["private note"]);
+    assert.equal(String(url),"https://api.openai.com/v1/responses");
+    assert.equal(body.tools,undefined);assert.equal(body.model,"gpt-5.4");
+    const input=JSON.parse(body.input);
+    if(input.sources)return Response.json({status:"completed",output:[message(JSON.stringify({findings:input.sources.map((source:{id:number})=>({source:source.id,observed:"An observed shelf detail.",interpretation:"A possible design inference.",decision:"Test the contrast.",avoid:"Do not copy lettering."}))}))]});
+    assert.deepEqual(input.reviewedNotes,["private note"]);
     return Response.json(result(rows));
   };
   await assert.rejects(()=>researchMarket(cfg,base.scope,send));
   const findings=await researchMarket(cfg,base.scope,send);
   assert.deepEqual(await createDirections(cfg,{...base,status:"creating",findings},["private note"],send),rows);
-  assert.equal(count,3);
+  assert.equal(count,4);
 });
 
 import {answerDirections,blocked} from "../src/lib/strategy";

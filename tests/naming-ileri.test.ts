@@ -15,6 +15,7 @@ test("Ìlérí can start ten-name Firecrawl research without increasing the appr
 });
 
 import {namingEstimate} from "../src/lib/naming-engine/plan";
+import {defaultAISettings} from "../src/lib/ai-settings";
 import {namingProviders} from "../src/lib/naming-engine/providers";
 import {checkNamingProviders} from "../src/lib/naming-api";
 import {readDraft,keepDraft} from "../components/naming/draft";
@@ -31,35 +32,20 @@ test("The same estimate covers either side of the limit and exact equality",()=>
   for(const n of [0,-1,1.1,Infinity,NaN])assert.equal(namingEstimate(n).fits,false);
 });
 
-test("Changing the actual model, routing or research provider requires fresh permission",t=>{
-  const keys=["IMPRINT_AVA_QA","IMPRINT_OPENROUTER_API_KEY","FIRECRAWL_API_KEY","OPENAI_API_KEY","IMPRINT_OPENAI_NAMING_MODEL"];
-  const before=keys.map(key=>process.env[key]);
-  t.after(()=>keys.forEach((key,i)=>{if(before[i]===undefined)delete process.env[key];else process.env[key]=before[i];}));
-  keys.forEach(key=>{delete process.env[key];});
-  process.env.IMPRINT_AVA_QA="1";process.env.IMPRINT_OPENROUTER_API_KEY="fixture-secret";
-  const exa=namingProviders();
-  assert.match(exa.model,/OpenAI.*OpenRouter/);
-  assert.match(exa.search,/Exa/);
-  assert.match(exa.domains,/RDAP/);
-  assert.throws(()=>checkNamingProviders(undefined),/providers_changed/);
-  assert.doesNotThrow(()=>checkNamingProviders(exa.grant));
-  process.env.FIRECRAWL_API_KEY="firecrawl-secret";
-  const fire=namingProviders();
-  assert.equal(fire.search,"Firecrawl");
-  assert.throws(()=>checkNamingProviders(exa.grant),/providers_changed/);
-  process.env.OPENAI_API_KEY="backup-secret";
-  const backup=namingProviders();
-  assert.match(backup.model,/directly.*backup/);
-  assert.throws(()=>checkNamingProviders(fire.grant),/providers_changed/);
-  process.env.IMPRINT_OPENAI_NAMING_MODEL="example";
-  assert.throws(()=>checkNamingProviders(backup.grant),/providers_changed/);
-  delete process.env.IMPRINT_OPENROUTER_API_KEY;
-  assert.match(namingProviders().model,/OpenAI directly \(example\)/);
-  assert.doesNotMatch(JSON.stringify([exa,fire,backup]),/secret/);
-  for(const mistaken of ["sk-example-secret","backup-secret","firecrawl-secret"]){
-    process.env.IMPRINT_OPENAI_NAMING_MODEL=mistaken;
-    assert.doesNotMatch(JSON.stringify(namingProviders()),/secret/);
-  }
+test("Changing the server provider or role model requires fresh permission; keys never choose a fallback",()=>{
+  const settings=defaultAISettings();
+  const direct=namingProviders(settings);
+  assert.equal(direct.provider,"openai");assert.equal(direct.search,"Firecrawl");
+  assert.match(direct.model,/gpt-4.1/);assert.match(direct.model,/gpt-5.4/);
+  assert.throws(()=>checkNamingProviders(undefined,settings),/providers_changed/);
+  assert.doesNotThrow(()=>checkNamingProviders(direct.grant,settings));
+  settings.activeProvider="openrouter";settings.revision++;
+  const routed=namingProviders(settings);
+  assert.equal(routed.provider,"openrouter");assert.equal(routed.search,"Firecrawl");
+  assert.throws(()=>checkNamingProviders(direct.grant,settings),/providers_changed/);
+  settings.models.openrouter.critic="openai/example";settings.revision++;
+  assert.throws(()=>checkNamingProviders(routed.grant,settings),/providers_changed/);
+  assert.doesNotMatch(JSON.stringify([direct,routed]),/secret|backup|Exa/);
 });
 
 test("A failed start can reload the exact tab draft without reusing approval, consent or a different project",()=>{

@@ -1,3 +1,6 @@
+import {before} from "node:test";
+import {mockProviderSettings} from "./provider-fixture";
+before(()=>mockProviderSettings("openrouter"));
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { groupQuestions, invitedFields, withoutExample, sampleText } from "../src/lib/ava-examples";
@@ -180,7 +183,7 @@ test("separate speculative expansion, launch plans, research and unknowns from B
   assert.deepEqual(dna?.proposals.map(p => p.title), ["Position"]);
 });
 
-test("no provider when disabled, cancelled, closed, invalid or a different model is configured", async t => {
+test("no provider when disabled, cancelled, closed or invalid; runtime mapping is authoritative", async t => {
   const { calls } = gateway(t);
   const initial = initialMemory();
   for (const value of ["", " ", "a".repeat(1201)]) {
@@ -190,13 +193,12 @@ test("no provider when disabled, cancelled, closed, invalid or a different model
   await assert.rejects(supervise(initial, brand, "voice", false, AbortSignal.abort()), fault("cancelled"));
   await assert.rejects(supervise({ ...initial, done: true }, brand, "write"), fault("session_closed"));
   for (const [k, v] of Object.entries(env)) {
-    if (k === "IMPRINT_OPENROUTER_RETENTION") continue;
+    if (["IMPRINT_OPENROUTER_RETENTION","IMPRINT_OPENROUTER_MODELS"].includes(k)) continue;
     delete process.env[k];
-    await assert.rejects(supervise(initial, brand, "write"), fault("provider_disabled"));
+    await assert.rejects(supervise(initial, brand, "write"), k==="IMPRINT_OPENROUTER_API_KEY"?{code:"ai_provider_key_missing"}:fault("provider_disabled"));
     process.env[k] = v;
   }
-  process.env.IMPRINT_OPENROUTER_MODELS += ",another/provider";
-  await assert.rejects(supervise(initial, brand, "voice"), fault("provider_disabled"));
+
   assert.equal(calls.length, 0);
 });
 

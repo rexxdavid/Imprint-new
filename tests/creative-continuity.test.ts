@@ -1,3 +1,6 @@
+import {before} from "node:test";
+import {mockProviderSettings} from "./provider-fixture";
+before(async()=>{process.env.OPENAI_API_KEY="fixture-openai";process.env.FIRECRAWL_API_KEY="fixture-firecrawl";await mockProviderSettings("openai",false);});
 import assert from "node:assert/strict";
 import test from "node:test";
 import {initialMemory} from "../src/lib/ava-supervisor";
@@ -53,11 +56,10 @@ test("Ava → selected strategy stays intact for private creative use and respec
 test("Foundation keeps attributed observations separate from hypotheses and pooled market notes",async()=>{
   const rows=["Small sachets hang beside tills. | Quick selection matters. | Show the tab at arm’s length. | Avoid copying the rack.",
     "Customers compare roast dates. | Freshness matters. | Test the date at label size. | Avoid the reference seal."];
-  const text=rows.map((s,i)=>s+" ["+i+"]").join("\n");
-  const annotations=rows.map((_,i)=>({type:"url_citation",url:"https://publisher"+i+".com/item?q=hidden",title:"Store "+i,
-    start_index:text.indexOf("["+i+"]"),end_index:text.indexOf("["+i+"]")+3}));
-  const findings=await researchMarket({apiKey:"fake",model:"mock"},study.scope,async()=>Response.json({status:"completed",
-    output:[{type:"web_search_call",status:"completed"},{type:"message",content:[{type:"output_text",text,annotations}]}]}));
+  const findings=await researchMarket({apiKey:"fake",model:"mock"},study.scope,async(url)=>{
+    if(String(url)==="https://api.firecrawl.dev/v2/search")return Response.json({success:true,data:{web:rows.map((description,i)=>({url:"https://publisher"+i+".com/item?q=hidden",title:"Store "+i,description}))}});
+    return Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify({findings:rows.map((line,i)=>{const [observed,interpretation,decision,avoid]=line.split(" | ");return {source:i+1,observed,interpretation,decision,avoid};})})}]}]});
+  });
   const source={...study,model:"mock",consentAt:1,findings};
   const dossier=foundationDossier(source)!;
   assert.deepEqual(dossier.sources.map(s=>s.finding),["Small sachets hang beside tills.","Customers compare roast dates."]);

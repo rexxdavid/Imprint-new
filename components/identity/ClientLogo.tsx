@@ -8,6 +8,7 @@ import {LogoHeader,LogoIntro,NextArrow} from "./LogoIntroduction";
 import SectionTransition, {useSectionOpening} from "./SectionTransition";
 import type {ClientAccess} from "./ClientLogoBrief";
 import s from "./client-logo.module.css";
+import {StudioProgressStatus} from "../StudioProgressStatus";
 
 type Props={token?:string;back?:()=>void};
 type Issue="interview"|"resume"|"name"|"kept"|"privacy"|"retry";
@@ -67,13 +68,13 @@ export default function ClientLogo({token,back}:Props){
   },[token,attempt,embedded]);
   const retry=()=>setAttempt(n=>n+1);
   const opening=useSectionOpening("logo",!!state&&typeof state==="object"&&state.ready&&attempt===0);
-  if(state==="kept")return <SavedIdentity key={token??"direct"} token={token??publicInterview()} back={back}/>;
+  if(state==="kept")return <><SavedIdentity key={token??"direct"} token={token??publicInterview()} back={back}/><StudioProgressStatus token={token??publicInterview()}/></>;
   if(state==="admin")return <PaidLogoLab/>;
   if(opening.pending&&state&&typeof state==="object")return <div className={s.page} data-testid="client-logo">
     <StudioIdentityHeader stage="logos" back={back}/>
     {opening.show&&<SectionTransition to="logo" name={state.project.brief.name} onComplete={opening.complete}/>}
   </div>;
-  if(state&&typeof state==="object")return <PaidLogoLab key={state.archiveScope} client={state} back={back} reload={retry}/>;
+  if(state&&typeof state==="object")return <><PaidLogoLab key={state.archiveScope} client={state} back={back} reload={retry}/><StudioProgressStatus token={state.token}/></>;
   const copy=state?guidance[state]:null;
   return <div className={s.page} data-testid="client-logo">
     <LogoHeader back={back}/>

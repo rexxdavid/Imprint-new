@@ -1,3 +1,4 @@
+import {runtimeAvaConsentScopes} from "../src/lib/ava-provider-consent";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {saveClosingAnswers} from "../src/lib/ava-closing-review";
@@ -52,7 +53,7 @@ test("QA-22 | Foundation checks the saved correction before scheduling public re
   const {after}=marketFixture();
   await ensureState(id,after);
   await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[id]);
-  await setGrant(id,1,false,true,null,true);
+  await setGrant(id,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
   // db.ts is already using isolated in-memory PGlite. These environment
   // markers exercise only the existing strategy eligibility check.
   process.env={...env,IMPRINT_AVA_QA:"1",IMPRINT_STRATEGY_ENABLED:"1",IMPRINT_STRATEGY_OPENAI_KEY:"sk-"+"x".repeat(30),

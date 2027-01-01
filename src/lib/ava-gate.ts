@@ -1,3 +1,4 @@
+import {resolveAIProvider} from "./ai-provider";
 import {namingPlan} from "./naming-engine/plan";
 import * as store from "./ava-store";
 import { reportText, type AvaReport } from "./ava-report";
@@ -158,8 +159,13 @@ export function withinClientLimit(data: unknown, required: number) {
 // installed during rollout, account for all concurrent reservations.
 export async function clientBudget(extra = 0) {
   if (qaEnabled()) return true;
-  const key = avaProviderKey("text");
-  if (!key || !approvedClientRuntime()) return false;
+  if(!approvedClientRuntime())return false;
+  const selected=await resolveAIProvider("ava");
+  const key=selected.key;
+  // Direct OpenAI has no equivalent per-key prepaid balance endpoint. Existing
+  // durable action reservations remain authoritative; a provider refusal is
+  // surfaced as a failure, never retried through another gateway.
+  if(selected.provider==="openai")return true;
   try {
     const response = await fetch("https://openrouter.ai/api/v1/key", {
       headers: { Authorization: "Bearer " + key }, redirect: "error", cache: "no-store",

@@ -12,6 +12,7 @@ import {rangeMatchesOffers} from "../product-range";
 import {checkFrames} from "./photography";
 import {verifyPhoto} from "./photo-plate";
 import {verifyStoryShoot} from "./story-shoot";
+import {ArtworkRepairHold,assertVisibleArtworkText} from "../artwork-guards";
 
 type Read=(ref:Asset)=>Promise<Uint8Array>;
 const hash=(bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex");
@@ -195,6 +196,7 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
     }
   }
   const check=(path:string,text:string)=>{
+    assertVisibleArtworkText(text,p.shared?.naming?.excludedWords);
     const issue=copyConflicts(text,{range,facts});
     if(issue)issues.add(path+" · "+issue);
   };
@@ -240,7 +242,13 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
     // approved paths byte-for-byte. Review their images, OCR the master once.
     if(a.path.startsWith("Production/"))continue;
     const bytes=inventory.get(a.id)!,key=hash(bytes);
-    if(!readings.has(key))readings.set(key,await recognize(bytes));
+    if(!readings.has(key)){
+      let text:string;
+      try{text=await recognize(bytes);}
+      catch(error){throw error instanceof ArtworkRepairHold?error:new ArtworkRepairHold("studio_text_reader_failed");}
+      if(typeof text!=="string")throw new ArtworkRepairHold("studio_text_reader_failed");
+      readings.set(key,text);
+    }
     const observed=readings.get(key)!;
     const edit=data.corrections?.at(-1);
     if(edit&&a.path==="Pages/"+n(edit.page)+".jpg"&&key===edit.result){

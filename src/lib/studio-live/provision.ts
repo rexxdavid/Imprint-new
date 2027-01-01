@@ -13,6 +13,7 @@ import {studioBrief} from "../shared-brief-store";
 import {restoreDispatch} from "./allowance";
 import {habitFields} from "./board-presentation";
 import {approvedProject} from "./project";
+import {hasConfirmedStudioPayment} from "../studio-payment";
 
 // Limit a pilot to one day and at most twenty individual provider dispatches.
 // This is a call limit, not a price estimate or a periodic credit refill.
@@ -92,6 +93,7 @@ export async function provisionStudio(db:IdentityDb, mode:string, raw:unknown, e
     const [owner]=await db.sql<{id:string}>(
       "select id from sessions where id=$1 and semantic_consent is true for update",[sessionId]);
     requireGrant(owner?.id===sessionId, "unavailable");
+    if(mode==="grant"||mode==="campaign")requireGrant(await hasConfirmedStudioPayment(sessionId,db.sql),"payment_required");
     const state=await createIdentityStore(sessionId,db).readState(true);
     requireGrant(state.schema===IDENTITY_SCHEMA_VERSION && !state.context?.stale_decisions.length,
       "stale_identity");

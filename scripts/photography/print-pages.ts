@@ -8,6 +8,8 @@ import {openPageJournal} from "./page-journal";
 import {privateFolder,sha} from "./live-store";
 import {commissionPages,editionBinding,reviewedCollection} from "../../src/lib/studio-live/case-edition";
 import {createStudioDirector} from "../../src/lib/studio-live/studio-director";
+import {runtimeDirectorConfig} from "../../src/lib/studio-live/runtime-config";
+import {withUsageContext} from "../../src/lib/ai-usage";
 import {buildCollectionProof,checkStudioExport} from "../../src/lib/studio-live/studio-export";
 import type {RegistrationSet} from "../../src/lib/studio-live/case-press";
 
@@ -22,7 +24,7 @@ async function main(){
   try{
     assert(summary().length>=13,"incomplete_page_run");
     const offline={...io,async reserve(){return false;},async fetch():Promise<never>{throw Error("offline");}};
-    const record=await commissionPages(c,{...models,enabled:true,apiKey:"sk-"+"0".repeat(24)},
+    const record=await commissionPages(c,{...models,enabled:true,replayOnly:true,apiKey:""},
       offline,c.roles.length-1,undefined,combined);
     const negatives=await Promise.all(record.plates.map(a=>io.read(a)));
     const reg:RegistrationSet=path?JSON.parse(await readFile(path,"utf8")):{};
@@ -51,14 +53,12 @@ async function main(){
       profile:sha(social.profile)})));
     let issues:number|undefined;
     if(mode==="--review"){
-      const {IMPRINT_STUDIO_OPENAI_KEY:apiKey,IMPRINT_STUDIO_TEXT_MODEL,IMPRINT_STUDIO_IMAGE_MODEL}=process.env;
-      assert(apiKey&&IMPRINT_STUDIO_TEXT_MODEL===models.textModel&&IMPRINT_STUDIO_IMAGE_MODEL===models.imageModel);
-      const check=await fetch("https://api.openai.com/v1/models",{method:"HEAD",redirect:"error",signal:AbortSignal.timeout(20000)});
-      assert(check.status===401,"studio_connection_required");
-      const director=createStudioDirector({...models,apiKey,enabled:true},{...io,
+      const config=await runtimeDirectorConfig();
+      const director=createStudioDirector(config,{...io,
         async reserve(op,digest){return op==="case:pages:review"&&io.reserve(op,digest);}});
       const refs=await Promise.all(pages.map(b=>io.save("application",b)));
-      const review=await director.inspectCollection(c.brief,c.roles,record.plan,c.applications,refs,"review",c.board);
+      const review=await withUsageContext({engine:"studio",sessionId:c.brief.lock.sessionId,runId:binding,brandName:c.brief.name},
+        ()=>director.inspectCollection(c.brief,c.roles,record.plan,c.applications,refs,"review",c.board));
       await keep("review.json",Buffer.from(JSON.stringify(reviewedCollection(binding,record.plan,refs,signature,review))));
       issues=review.pages.filter(p=>!p.sound).length;
     }

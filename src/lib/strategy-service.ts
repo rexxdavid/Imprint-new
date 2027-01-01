@@ -1,3 +1,4 @@
+import {withUsageContext} from "./ai-usage";
 import {bounded,consented,snapshot,Problem} from "./ava-api";
 import {closingMemory} from "./ava-closing-review";
 import {transaction,sql} from "./db";
@@ -49,7 +50,7 @@ async function perform(token:string,run:string,phase:"research"|"creating") {
     if(phase==="research"){
       const first=await transaction(active);
       ensure(first.study.status==="research"&&!hasProtectedTerm(first.study.scope,first.memory));
-      const findings=await researchMarket(first.cfg,first.study.scope);
+      const findings=await withUsageContext({engine:"foundation",sessionId:first.id,runId:run},()=>researchMarket(first.cfg,first.study.scope));
       const pause=await transaction(async()=>{
         const ctx=await active();
         ensure(ctx.study.status==="research");
@@ -65,7 +66,7 @@ async function perform(token:string,run:string,phase:"research"|"creating") {
     // No second web search or follow-up round is authorised.
     const second=await transaction(active);
     ensure(second.study.status==="creating");
-    const directions=await createDirections(second.cfg,second.study,second.facts);
+    const directions=await withUsageContext({engine:"foundation",sessionId:second.id,runId:run},()=>createDirections(second.cfg,second.study,second.facts));
     await transaction(async()=>{
       const {id,study}=await active();
       ensure(study.status==="creating");

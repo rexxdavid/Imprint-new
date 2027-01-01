@@ -11,6 +11,9 @@ import {selectedRange} from "../../src/lib/product-range";
 import {produce,type JobIO} from "../../src/lib/studio-live/jobs";
 import {independentPrintReview,requestReshoot,requestRetouch,verifyEditorialReceipt} from "../../src/lib/studio-live/editorial-job";
 import {createStudioDirector} from "../../src/lib/studio-live/studio-director";
+import {runtimeDirectorConfig} from "../../src/lib/studio-live/runtime-config";
+import type {DirectorConfig} from "../../src/lib/studio-live/studio-director";
+import {withUsageContext} from "../../src/lib/ai-usage";
 import {projectScreen,visibleAsset,type Project,type RunData} from "../../src/lib/studio-live/project";
 import {unsafeStudioEdition} from "../../src/lib/studio-live/publication";
 import {hasProofReader} from "../../src/lib/studio-live/proof-inspection";
@@ -160,15 +163,15 @@ async function run(key:Brand,mode:string){
   try{
     const {project,data:initial,topic}=await handoff(key,io);
     if(!live){console.log(project.name+" inputs verified, no provider requests.");return;}
-    const {IMPRINT_STUDIO_OPENAI_KEY:apiKey,IMPRINT_STUDIO_IMAGE_MODEL:imageModel,
-      IMPRINT_STUDIO_TEXT_MODEL:textModel}=process.env;
-    delete process.env.IMPRINT_STUDIO_OPENAI_KEY;
-    if((!apiKey&&!assemble)||!textModel||!imageModel)throw Error("studio_configuration_missing");
     if(!hasProofReader())throw Error("studio_local_ocr_missing");
-    const config={enabled:!assemble,apiKey:assemble?"":apiKey!,textModel,imageModel,quality:"high",photography:"editorial",
-      ...(storyOnly||fitOnly?{storyPhotos:true as const}:{})} as const;
+    const config:DirectorConfig=assemble?{enabled:false,replayOnly:true,apiKey:"",
+      textModel:process.env.IMPRINT_STUDIO_TEXT_MODEL??"",imageModel:process.env.IMPRINT_STUDIO_IMAGE_MODEL??"",quality:"high",photography:"editorial"}:
+      {...await runtimeDirectorConfig(),photography:"editorial",...(storyOnly||fitOnly?{storyPhotos:true}:{})};
+    const {textModel,imageModel}=config;
+    if(!textModel||!imageModel)throw Error("studio_archived_models_missing");
     const maxCalls=assemble?0:Number(process.env.IMPRINT_LOCAL_CASE_CALLS??(fitOnly?"29":reviewOnly||storyOnly?"28":reshoot?"24":"10"));
     const binding=journalBinding(project,initial,topic,imageModel,textModel);
+    const metered=<T>(work:()=>Promise<T>)=>withUsageContext({engine:"studio",sessionId:project.lock.sessionId,runId:binding,brandName:project.name},work);
     let data=journal.resume(binding,maxCalls,initial,assemble?"offline":fitOnly?"fit":reviewOnly?"review":storyOnly?"story":reshoot?"reshoot":retouchOnly);
     if(fitOnly){
       const {state,logo,edition,features}=data;
@@ -176,14 +179,14 @@ async function run(key:Brand,mode:string){
       const prior=await journal.sceneSource(data,textModel);
       const {photoEvidence}=await import("../../src/lib/studio-live/editorial-job");
       const brief={...project,logo,photoEvidence:photoEvidence(project),publicTopic:topic,references:data.mark?[data.mark]:[]};
-      const inspection=await createStudioDirector(config,io).inspectStory(brief,state,edition,features.photos,prior);
+      const inspection=await metered(()=>createStudioDirector(config,io).inspectStory(brief,state,edition,features.photos,prior));
       journal.persist({...data,features:{...features,inspection}});
       console.log(project.name+" story scenes checked against their commission.");
       return;
     }
     if(reviewOnly){
       const source=await journal.reviewSource(data,textModel);
-      data=await independentPrintReview(project,data,topic,source,io.read,createStudioDirector(config,io));
+      data=await metered(()=>independentPrintReview(project,data,topic,source,io.read,createStudioDirector(config,io)));
       journal.persist(data);
       await verifyEditorialReceipt(project,data,io.read);
       console.log(project.name+" photographic print check complete. Release remains private.");

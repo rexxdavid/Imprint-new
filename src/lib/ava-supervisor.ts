@@ -1,9 +1,11 @@
+import {resolveAIProvider,providerChatBody,AIProviderError,type AIProvider} from "./ai-provider";
+import {usageFetch,estimateUsage,priceRules,providerUsage} from "./ai-usage";
 import {refinedBrief} from "./ava-refinement";
 import {originalSpan, assessmentFormat, cultureSource, extractionInstructions, supportedValue, validExtractionShape, type AvaExtraction, type ExtractionIntent} from "./ava-extraction";
 import { privateAvaText } from "./ava-privacy";
 import {reconcileLaunch,launchCorrection,launchExcerpt,reviewLaunch,vagueAnswer} from "./ava-current";
 import {restrictedFields,restrictedUse} from "./ava-publication";
-import { approvedClientRuntime, avaProviderKey } from "./ava-runtime";
+import { approvedClientRuntime, avaProviderKey, avaRouteEnabled } from "./ava-runtime";
 import { materialEvidence, type AvaDisposition, type AvaMaterials } from "./ava-materials";
 import { openRouterProviderPolicy } from "./llm";
 import { knownLanguage, languageSpan, namingLanguage, fixedName, namingDetailsOpen, groupQuestions, quickBuyingQuestion, paired, invitedFields, withoutExample, withExample, exampleEcho, exampleClaim } from "./ava-examples";
@@ -50,7 +52,7 @@ export type AvaUsage = {
   validation?: AvaValidationDiagnostic;
   rejectedFields?: AvaValidationDiagnostic[];
   formatIssue?: "invalid_json" | "updates" | "questions" | "strategy" | "array_limit";
-  provider: "openrouter"; model: string; latencyMs: number;
+  provider: AIProvider; model: string; latencyMs: number;
   inputTokens: number | null; outputTokens: number | null; costUSD: number | null;
 };
 // Keep the original transcript immutable. Any clarification has its own source
@@ -809,7 +811,7 @@ export function retainUnassessed(memory:AvaMemory,answer:string,spoken:string,fa
   const usage=failure.usage;
   const selected=spokenChoices(memory).find(c=>c.question===spoken);
   if (!selected || failure.code!=="invalid_assessment" || !usage?.formatIssue || failure.validation ||
-      usage.provider!=="openrouter" || usage.model!==AVA_MODEL || usage.costUSD===null ||
+      !["openai","openrouter"].includes(usage.provider) || !usage.model || usage.costUSD===null ||
       !Number.isFinite(usage.costUSD) || usage.costUSD<0 || usage.costUSD>MAX_AVA_COST_USD ||
       !usage.inputTokens || !usage.outputTokens || usage.outputTokens>MAX_COMPLETION ||
       memory.turns.some(t=>t.reviewRequired) || !ordinarySpeech(memory,answer)) return;
@@ -832,7 +834,7 @@ export function retainUnverifiedAnswer(
   if (!key || memory.done || (!live && id > MAX_AVA_TURNS) ||
       !["voice","write"].includes(mode) || !plain(answer,MAX_AVA_ANSWER) ||
       unsafe(answer) || attachment.test(answer) || answer.includes(key) ||
-      !usage || usage.provider !== "openrouter" || usage.model !== AVA_MODEL ||
+      !usage || !["openai","openrouter"].includes(usage.provider) || !usage.model ||
       usage.costUSD === null || !Number.isFinite(usage.costUSD) || usage.costUSD < 0 || usage.costUSD > MAX_AVA_COST_USD ||
       !usage.inputTokens || !usage.outputTokens || usage.outputTokens > MAX_COMPLETION ||
       !Number.isSafeInteger(usage.inputTokens) || !Number.isSafeInteger(usage.outputTokens) ||
@@ -1390,12 +1392,14 @@ export async function supervise(
   }
   // Screen before local navigation, review-only retention or any provider request.
   if (privateAvaText(answer)) throw new AvaSupervisorError("private_answer");
-  const key = avaProviderKey("text");
   if (process.env.IMPRINT_REALTIME_SEMANTIC !== "1" ||
       process.env.IMPRINT_ENABLE_CLIENT_AI !== "1" || process.env.IMPRINT_SEMANTIC_PROVIDER_CLEARED !== "1" ||
-      process.env.IMPRINT_OPENROUTER_MODELS?.trim() !== AVA_MODEL || !key) {
+      !avaRouteEnabled("text")) {
     throw new AvaSupervisorError("provider_disabled");
   }
+  const closing=finish || (!live && memory.turns.length+1===MAX_AVA_TURNS) || stop.test(answer.trim());
+  const selected=await resolveAIProvider(closing?"summary":"ava");
+  const key=selected.key;
   if (directive.test(answer) || answer.includes(key) || /sk-(?:or-v1|proj)-[\w-]+/i.test(answer)) {
     throw new AvaSupervisorError("unsafe_answer");
   }
@@ -1403,7 +1407,6 @@ export async function supervise(
     id: memory.turns.length + 1, focus: memory.focus, mode, question: memory.question, answer, assessment: [],
     timestamp: new Date().toISOString(),
   } : undefined;
-  const closing = finish || (!live && turn?.id === MAX_AVA_TURNS) || stop.test(answer.trim());
   const request = turn && navigation(answer);
   if (signal?.aborted) throw new AvaSupervisorError("cancelled");
   // Neither a greeting nor a privacy boundary authorises extracting facts.
@@ -1432,31 +1435,32 @@ export async function supervise(
   if (memory.materials && (attachment.test(messages[1].content) || messages[1].content.includes(key))) {
     throw new AvaSupervisorError("unsafe_answer");
   }
-  const body = JSON.stringify({
-    model: AVA_MODEL, messages, max_tokens: MAX_COMPLETION, response_format: assessmentFormat(Object.keys(FIELD_LABELS),statuses),
+  const body = JSON.stringify(providerChatBody(selected,{
+    model: selected.model, messages, max_tokens: MAX_COMPLETION, response_format: assessmentFormat(Object.keys(FIELD_LABELS),statuses),
     provider: { ...openRouterProviderPolicy(), only: ["OpenAI"], allow_fallbacks: false,
-      max_price: { prompt: 2, completion: 10, request: 0 } },
+      max_price: { prompt: closing?2.5:2, completion: closing?15:10, request: 0 } },
     prompt_cache_options: { mode: "explicit" }, usage: { include: true },
-  });
+  }));
   const timeout = AbortSignal.timeout(30000);
   const started = Date.now();
   let usage: AvaUsage | null = null;
   try {
-    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    const response = await usageFetch({engine:"ava",step:closing?"brief_summary":"interview_turn",provider:selected.provider,model:selected.model})(selected.baseUrl+"/chat/completions", {
       method: "POST", redirect: "error", cache: "no-store", body,
-      headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+      headers: selected.headers,
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (!response.ok) throw new AvaSupervisorError("provider_http_" + response.status);
     const result: Result = await response.json();
-    const cost = result?.usage?.cost;
+    const measured=providerUsage(result);
+    const cost = selected.provider==="openrouter"?result?.usage?.cost:estimateUsage({provider:selected.provider,model:selected.model,units:measured.units,usageKnown:measured.known,imageSize:""},await priceRules()).usd;
     usage = {
-      provider: "openrouter", model: typeof result?.model === "string" && /^[\w.-]+\/[\w.:-]{1,80}$/.test(result.model) ? result.model : "",
+      provider: selected.provider, model: selected.model,
       latencyMs: Math.max(0, Date.now() - started), inputTokens: count(result?.usage?.prompt_tokens),
       outputTokens: count(result?.usage?.completion_tokens),
       costUSD: typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null,
     };
-    if (usage.model !== AVA_MODEL || (result?.provider !== undefined && result.provider !== "OpenAI")) {
+    if (result.model!==selected.model && !(typeof result.model==="string"&&result.model.startsWith(selected.model+"-")&&/^\d{4}-\d{2}-\d{2}$/.test(result.model.slice(selected.model.length+1))) || (selected.provider==="openrouter"&&result?.provider !== undefined && result.provider !== "OpenAI")) {
       throw new AvaSupervisorError("provider_mismatch");
     }
     if (usage.costUSD === null || !usage.inputTokens || !usage.outputTokens) throw new AvaSupervisorError("unverified_usage");

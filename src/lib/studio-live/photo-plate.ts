@@ -3,6 +3,7 @@
 // Use only the generator's outer set. Keep the entire proof at native scale.
 import sharp from "sharp";
 import {readProofText} from "./proof-inspection";
+import {ArtworkRepairHold} from "../artwork-guards";
 
 type Reader=(bytes:Uint8Array)=>Promise<string>;
 type Size={width:number;height:number};
@@ -115,6 +116,7 @@ export async function composePhoto(approved:Uint8Array,surround:Uint8Array,recog
     await inspect(frame,output,recognize);
     return output;
   }catch(error){
+    if(error instanceof ArtworkRepairHold)throw error;
     if(error instanceof Error&&error.message.startsWith("studio_photo_"))throw error;
     throw Error("studio_photo_invalid");
   }
@@ -124,6 +126,7 @@ export async function verifyPhoto(approved:Uint8Array,composite:Uint8Array,recog
   try{
     await inspect(await decode(approved),composite,recognize);
   }catch(error){
+    if(error instanceof ArtworkRepairHold)throw error;
     if(error instanceof Error&&error.message.startsWith("studio_photo_"))throw error;
     throw Error("studio_photo_invalid");
   }

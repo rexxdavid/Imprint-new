@@ -1,21 +1,18 @@
 import {createHash} from "node:crypto";
-import {avaProviderKey} from "../ava-runtime";
-import {AVA_MODEL} from "../ava-supervisor";
-import {openaiNamingModel} from "./model";
+import {defaultAISettings,type AISettings} from "../ai-settings";
 import {namingPlan} from "./plan";
 
-// Do not include credentials in the consent snapshot. Bind the exact recipients,
-// approved research purposes, model and spending policy, even across restarts.
-export function namingProviders(){
-  const routed=Boolean(avaProviderKey("text"));
-  const direct=!!process.env.OPENAI_API_KEY?.trim();
-  const router="OpenAI ("+AVA_MODEL+") through OpenRouter";
-  const backup="OpenAI directly ("+openaiNamingModel()+")";
-  const model=routed?router+(direct?", with "+backup+" as backup":""):direct?backup:"Unavailable";
-  const search=process.env.FIRECRAWL_API_KEY?.trim()?"Firecrawl" as const:"OpenRouter and Exa" as const;
+// The async request loads server settings once for its consent snapshot. Keys
+// and key presence never select a recipient or create an undisclosed fallback.
+export function namingProviders(settings:AISettings=defaultAISettings()){
+  const provider=settings.activeProvider;
+  const models=settings.models[provider];
+  const name=provider==="openai"?"OpenAI directly":"OpenRouter";
+  const model=name+" (names: "+models.naming+"; critic: "+models.critic+"; copy: "+models.copy+")";
+  const search="Firecrawl" as const;
   const domains=process.env.IMPRINT_ACCEPTANCE_SYNTHETIC==="1"?"":"IANA and domain registries (RDAP)";
   const grant=createHash("sha256").update(JSON.stringify([
-    "foundation-market-and-naming-v2",model,search,domains,namingPlan,
+    "foundation-market-and-naming-v3",settings.revision,provider,models.naming,models.critic,models.copy,model,search,domains,namingPlan,
   ])).digest("hex");
-  return {model,search,domains,grant};
+  return {provider,model,search,domains,grant};
 }

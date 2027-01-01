@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {liveDecisionGap,interviewEvidence,interviewPrompt} from "../src/lib/interview-intelligence";
 import {assessLiveDecision} from "../src/lib/llm";
+import {mockProviderSettings} from "./provider-fixture";
 import type {SavedAnswer} from "../src/lib/adapt";
 const answer=(questionId:number,answer:string):SavedAnswer=>({questionId,subKey:"",answer,source:"typed",presentedAsk:"Tell me more.",presentedLead:""});
 test("live contradiction is actionable immediately but attributed to the earlier target field",()=>{
@@ -27,11 +28,13 @@ test("latest followup evidence is required; refusals, repeats and invented IDs r
  assert.equal(liveDecisionGap({gap:{...raw.gap,evidenceIds:["follow:0","invented"]}},e,a[0],h2,"follow:0"),null);
 });
 test("compact request preserves evidence and privacy routing",async()=>{
- const keys=["IMPRINT_OPENROUTER_API_KEY","IMPRINT_OPENROUTER_MODELS"];
+ await mockProviderSettings("openrouter");
+ const keys=["IMPRINT_OPENROUTER_API_KEY","IMPRINT_OPENROUTER_MODELS","IMPRINT_AVA_CLIENT_KEY"];
  const old=keys.map(k=>process.env[k]);
  try {
   process.env.IMPRINT_OPENROUTER_API_KEY="test-key";
   process.env.IMPRINT_OPENROUTER_MODELS="openai/gpt-6.2-sol";
+  delete process.env.IMPRINT_AVA_CLIENT_KEY;
   const e=interviewEvidence([answer(1,"We sell candles. Contact test@example.invalid"),answer(6,"Everyone")],[]);
   const result=await assessLiveDecision(e,"answer:6:",[],async(url,init)=>{
    assert.match(url,/openrouter/);
@@ -39,6 +42,8 @@ test("compact request preserves evidence and privacy routing",async()=>{
    assert.equal(body.max_tokens,512);
    assert.equal(body.provider.zdr,true);
    assert.equal(body.provider.data_collection,"deny");
+   assert.equal(body.provider.allow_fallbacks,false);
+   assert.equal(body.model,"openai/gpt-6.2-sol");
    assert.ok(!init.body.includes("test@example.invalid"));
    assert.ok(init.body.includes("We sell candles"));
    return new Response(JSON.stringify({choices:[{message:{content:'{"gap":null}'}}]}));
@@ -47,12 +52,14 @@ test("compact request preserves evidence and privacy routing",async()=>{
  }finally{keys.forEach((k,i)=>{if(old[i]===undefined)delete process.env[k];else process.env[k]=old[i]})}
 });
 
-test("E330 invalid primary decision falls back; valid no-gap stays distinct from unavailable",async()=>{
- const keys=["IMPRINT_OPENROUTER_API_KEY","IMPRINT_OPENROUTER_MODELS"];
+test("E330 invalid selected-provider decisions stay unavailable without fallback; valid no-gap stays distinct",async()=>{
+ await mockProviderSettings("openrouter");
+ const keys=["IMPRINT_OPENROUTER_API_KEY","IMPRINT_OPENROUTER_MODELS","IMPRINT_AVA_CLIENT_KEY"];
  const old=keys.map(k=>process.env[k]);
  try{
  process.env.IMPRINT_OPENROUTER_API_KEY="test-key";
  process.env.IMPRINT_OPENROUTER_MODELS="openai/primary,openai/secondary";
+ delete process.env.IMPRINT_AVA_CLIENT_KEY;
  const e=interviewEvidence([answer(6,"Everyone")],[]);
  const reply=(x:unknown)=>new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(x)}}]}));
  const valid={gap:{field:"audience",status:"partial",evidenceIds:["answer:6:"],question:"Who is most likely to buy first?"}};
@@ -60,23 +67,30 @@ test("E330 invalid primary decision falls back; valid no-gap stays distinct from
  for(const invalid of invalids){
  let calls=0;
  const result=await assessLiveDecision(e,"answer:6:",["Tell me more."],async()=>reply(++calls===1?invalid:valid));
- assert.equal(calls,2);assert.deepEqual(result.decision,valid);
+ assert.equal(calls,1);assert.equal(result.decision,null);assert.equal(result.provider,"unavailable");
  }
  let calls=0;
  const none=await assessLiveDecision(e,"answer:6:",[],async()=>{calls++;return reply({gap:null})});
  assert.equal(calls,1);assert.deepEqual(none.decision,{gap:null});
+ assert.equal(none.provider,"openrouter");
+ const validResult=await assessLiveDecision(e,"answer:6:",[],async()=>reply(valid));
+ assert.deepEqual(validResult.decision,valid);assert.equal(validResult.provider,"openrouter");
  const unavailable=await assessLiveDecision(e,"answer:6:",[],async()=>reply({gap:42}));
  assert.equal(unavailable.decision,null);assert.equal(unavailable.provider,"unavailable");
  let rejected=0;
  const policy=await assessLiveDecision(e,"answer:6:",[],async()=>reply(valid),()=>++rejected>1);
- assert.equal(rejected,2);assert.deepEqual(policy.decision,valid);
+ assert.equal(rejected,1);assert.equal(policy.decision,null);assert.equal(policy.provider,"unavailable");
+ const accepted=await assessLiveDecision(e,"answer:6:",[],async()=>reply(valid),()=>true);
+ assert.deepEqual(accepted.decision,valid);
  }finally{keys.forEach((k,i)=>{if(old[i]===undefined)delete process.env[k];else process.env[k]=old[i]})}
 });
 test("E330 pricing response cannot silently substitute for channel clarification",async()=>{
- const keys=["IMPRINT_OPENROUTER_API_KEY","IMPRINT_OPENROUTER_MODELS"];
+ await mockProviderSettings("openrouter");
+ const keys=["IMPRINT_OPENROUTER_API_KEY","IMPRINT_OPENROUTER_MODELS","IMPRINT_AVA_CLIENT_KEY"];
  const old=keys.map(k=>process.env[k]);
  try{
  process.env.IMPRINT_OPENROUTER_API_KEY="test-key";process.env.IMPRINT_OPENROUTER_MODELS="openai/primary";
+ delete process.env.IMPRINT_AVA_CLIENT_KEY;
  const e=interviewEvidence([{...answer(10,"Mid-range"),subKey:"price"}],[]);
  const result=await assessLiveDecision(e,"answer:10:price",[],async()=>new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({gap:{field:"channels",status:"partial",evidenceIds:["answer:10:price"],question:"Where will people buy?"}})}}]})));
  assert.equal(result.decision,null);

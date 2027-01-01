@@ -1,3 +1,6 @@
+import {before} from "node:test";
+import {mockProviderSettings} from "./provider-fixture";
+before(()=>mockProviderSettings("openrouter"));
 import {test,type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import {AVA_MODEL,initialMemory,supervise,type AvaMemory} from "../src/lib/ava-supervisor";

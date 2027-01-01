@@ -126,6 +126,7 @@ export function AvaWelcome({ intake, resume, busy, notice, onStart, sample, cont
 }
 
 type Session = {
+  aiProvider?:"openai"|"openrouter"; aiProviderLabel?:string; aiModels?:{ava:string;realtime:string;transcription:string}; providerScope?:string; audioScope?:string; reviewScope?:string;
   revision: number;
   mode: AvaMode;
   semantic: boolean;
@@ -151,14 +152,14 @@ type Session = {
 type ExtraAnswer = {field:string; answer:string};
 type ExtraDraft = { values:Record<string,string>; status:"editing"|"skipped"|"submitted"|"invalid"|"saved"; edit?:string };
 type Intent =
-  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?: "openrouter-azure-mai-v2" | "openrouter-azure-mai-continuous-client-v2" | "openrouter-azure-mai-continuous-qa-v2"; prepare?: true; startingFromScratch?: true }
+  | { action: "consent"; semantic: boolean; audio: boolean; audioScope?:string;providerScope?:string; prepare?: true; startingFromScratch?: true }
   | { action: "begin" }
   | { action: "spellings"; values: string[] }
   | { action: "range"; range: ProductRange|null; confirm:true }
   | { action: "topup"; answers: ExtraAnswer[]; confirm:true }
   | { action: "mode"; mode: AvaMode }
   | { action: "materials"; context: AvaMaterialContext; uploads: Upload[] }
-  | { action: "review"; index: number; reviewConsent: "openrouter-file-v1" }
+  | { action: "review"; index: number; reviewConsent:string }
   | { action: "answer" | "finish"; text: string; id: string };
 type Panel = "privacy" | "voice" | "review" | "materials" | null;
 const phaseLabels = { idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking" };
@@ -232,7 +233,7 @@ function Transcript({ session, expanded }: { session: Session; expanded: boolean
   return (
     <details className={styles.transcript} data-testid="ava-transcript" open={expanded}>
       <summary>Transcript <span>{turns.length} {turns.length === 1 ? "answer" : "answers"}</span></summary>
-      {!session.memory.done && session.memory.materials && <SavedMaterials value={session.memory.materials} />}
+      {!session.memory.done && session.memory.materials && <SavedMaterials providerLabel={session.aiProviderLabel} value={session.memory.materials} />}
       <ol>
         {turns.map((turn, i) => (
           <li key={turn.id}>
@@ -402,7 +403,7 @@ function ConfirmExistingName({token,session,open}:{token:string;session:Session;
     finally{setBusy(false)}
   }
   return <>
-    <button id="ava-next-title" type="button" data-testid="ava-keep-name" onClick={()=>dialog.current?.showModal()}>Confirm my existing name →</button>
+    <button type="button" data-testid="ava-keep-name" onClick={()=>dialog.current?.showModal()}>Keep my existing name →</button>
     <dialog className={styles.confirmBrand} ref={dialog} aria-labelledby="confirm-brand-title"
       onCancel={event=>{event.stopPropagation();if(busy)event.preventDefault()}}>
       <form className={styles.contactForm} onSubmit={event=>{event.preventDefault();void confirm()}}>
@@ -596,7 +597,6 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
               onClick={onOpenNaming}>Continue to naming →</button>
           </>}
           <LogoAccess token={token} disabled={waiting||savingExtra} open={onOpenLogo}
-            missingName={canConfirmExistingName(session.memory)?<ConfirmExistingName token={token} session={session} open={onOpenLogo}/>:undefined}
             fallback={<>
           <span className={styles.overline}>Visual identity</span>
           <h2 id="ava-next-title">Logo, typography and colour</h2>
@@ -605,6 +605,9 @@ function ClosingPage({ token, session, unsentText, interrupted, unheard, save, w
         </>}
         {entry==="requested"&&<LogoAccess token={token} disabled={waiting||savingExtra} open={onOpenLogo}/>}
       </section></Strategy>}
+      {done&&canConfirmExistingName(session.memory)&&<section className={styles.nextPhase}>
+        <ConfirmExistingName token={token} session={session} open={onOpenLogo}/>
+      </section>}
     </section>
   );
 }
@@ -679,7 +682,8 @@ function Consent({ session, voice, disabled, save, close }: {
     save({
       action: "consent", semantic, audio: semantic && audio,
       ...(offerNaming && semantic && needsName ? {startingFromScratch:true as const} : {}),
-      audioScope: semantic && audio ? (session.streamExercise ? (session.voiceCheck ? "openrouter-azure-mai-continuous-qa-v2" : "openrouter-azure-mai-continuous-client-v2") : "openrouter-azure-mai-v2") : undefined,
+      providerScope:session.providerScope,
+      audioScope: semantic && audio ? session.audioScope : undefined,
       prepare: prepare || (session.semantic && !session.expiresAt) ? true : undefined,
     }, prepare);
   }
@@ -688,7 +692,7 @@ function Consent({ session, voice, disabled, save, close }: {
   if (voice && session.semantic && !session.audio) return (
     <section className={styles.permission} aria-labelledby="voice-title">
       <h1 id="voice-title">Speak with Ava</h1>
-      <p id="voice-terms">{session.streamExercise && <>Your microphone stays on while Ava speaks. You can interrupt her. Your device listens for speech and briefly holds the start of your answer. When it detects speech, it streams your answer, including interruptions, pauses and possible background voices or speaker audio. Use headphones and a quiet room. </>}Enabling voice sends your audio through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. Providers may retain data for safety.</p>
+      <p id="voice-terms">{session.streamExercise && <>Your microphone stays on while Ava speaks. You can interrupt her. Your device listens for speech and briefly holds the start of your answer. When it detects speech, it streams your answer, including interruptions, pauses and possible background voices or speaker audio. Use headphones and a quiet room. </>}Enabling voice sends your audio to {session.aiProviderLabel} using {session.aiModels?.realtime} for voice replies and {session.aiModels?.transcription} for transcription. Providers may retain data for safety.</p>
       <p>{needsGreeting(session) ? "Ava will introduce herself first." : "Start when you’re ready to answer."} {session.streamExercise ? (session.voiceCheck ? "Start once for a greeting and two listening windows. Pause or type to stop the microphone." : "Take your time before answering. Speak in short turns and pause for two seconds when you’re done. Pause, type or leave to stop your microphone.") : "Your microphone opens after each reply. Ava replies when you pause, with a little more time for longer answers."} Each spoken answer has a {AUDIO_LIMIT_SECONDS}-second limit. For a longer answer, switch to text.</p>
       <small>Turn voice off anytime in Privacy. You can always use text.</small>
       <footer className={styles.voiceFooter} data-testid="ava-voice-footer">
@@ -705,7 +709,7 @@ function Consent({ session, voice, disabled, save, close }: {
         <details>
           <summary>Privacy details</summary>
           <p>You can skip any topic. Leave out personal details, confidential information and client files. Exact retention terms are still under review.</p>
-          <p>Voice is optional and needs separate permission. Audio goes through OpenRouter to Microsoft Azure for OpenAI’s voice replies and Microsoft’s MAI-Transcribe 2.5 transcript. You can withdraw permission in Privacy for future turns.</p>
+          <p>Voice is optional and needs separate permission. Audio goes to {session.aiProviderLabel} using {session.aiModels?.realtime} for voice replies and {session.aiModels?.transcription} for transcription. You can withdraw permission in Privacy for future turns.</p>
         </details>
       </div>
       <p id="privacy-terms">IMPRINT saves transcripts and analysis. Providers may retain data for safety.</p>
@@ -721,7 +725,7 @@ function Consent({ session, voice, disabled, save, close }: {
       <label>
         <input type="checkbox" data-testid="ava-semantic-consent" aria-describedby="privacy-terms"
           checked={semantic} disabled={disabled} onChange={event => setSemantic(event.target.checked)} />
-        <span>I agree to send answers and brand notes to OpenAI via OpenRouter for analysis and follow-ups.</span>
+        <span>I agree to send answers and brand notes to {session.aiProviderLabel} using {session.aiModels?.ava} for analysis and follow-ups.</span>
       </label>
       {session.audio && semantic && (
         <button data-testid="ava-revoke-voice" disabled={disabled} onClick={() => submit(false)}>Turn off voice</button>
@@ -881,7 +885,11 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
       retryIndex.current = 0;
       setOffline(null);
       if (failure && !next.memory.done) {
-        if (intent?.action === "review") {
+        if (/^ai_provider_|^ai_settings_|^provider_http_/.test(failure)) {
+          setNotice((next.aiProviderLabel||"The selected AI provider")+(failure==="ai_provider_key_missing"?" is selected, but its server key is missing. Ask the administrator to configure it or change the provider.":" could not complete the request. No alternative provider was used. Your answers are saved."));
+        } else if(failure==="provider_consent_required") {
+          setNotice("The AI provider settings changed. Review the updated provider and renew permission before continuing.");
+        } else if (intent?.action === "review") {
           setNotice("Your file is saved. I couldn’t confirm the visual review. We can continue with your notes alone.");
         } else if (intent?.action === "materials") {
           const guidance: Record<string, string> = {
@@ -1343,9 +1351,9 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
               <p>{session.memory.materials.uploads.length
                 ? "Choose each file you’d like Ava to review. You can also begin with your notes alone. Nothing is sent for visual review without your permission."
                 : "Check your notes before we start. You can still add a file or reference."}</p>
-              <SavedMaterials key={session.revision} value={session.memory.materials} preparing
+              <SavedMaterials providerLabel={session.aiProviderLabel} key={session.revision} value={session.memory.materials} preparing
                 disabled={!canStart} receipts={session.receipts}
-                onReview={index => void sync({ action: "review", index, reviewConsent: "openrouter-file-v1" }, session.revision)} />
+                onReview={index => void sync({ action: "review", index, reviewConsent:session.reviewScope??"" }, session.revision)} />
               {operation === "review" && <p role="status">Ava is reviewing your selected file…</p>}
               {left <= 60000 && <p role="status" className={styles.notice}>
                 {expired ? "This session has ended. Your materials are saved." : "Less than a minute remains in this session."}
@@ -1513,7 +1521,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                               <input type="checkbox" data-testid="ava-spelling-optin"
                                 checked={shareSpellings} disabled={!validSpelling || !canStart}
                                 onChange={event => setShareSpellings(event.target.checked)} />
-                              Send these spellings to Microsoft through OpenRouter with each voice answer, to help transcribe names.
+                              Send these spellings to {session.aiProviderLabel} with each voice answer, to help transcribe names.
                             </label>
                           </div>
                         </details>
@@ -1527,7 +1535,7 @@ export default function AvaConsultation({ token, onExit }: { token: string; onEx
                         Existing brand &amp; references
                         <span>{session.memory.materials ? "Edit" : "Optional"} ↗</span>
                       </button>
-                      {session.memory.materials && <SavedMaterials value={session.memory.materials} />}
+                      {session.memory.materials && <SavedMaterials providerLabel={session.aiProviderLabel} value={session.memory.materials} />}
                     </>
                   )}
                   {turns > 0 && !session.voiceCheck && !writing && (

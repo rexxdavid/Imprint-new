@@ -1,3 +1,6 @@
+import {before} from "node:test";
+import {mockProviderSettings} from "./provider-fixture";
+before(()=>mockProviderSettings("openrouter"));
 import assert from "node:assert/strict";
 import test from "node:test";
 import { privateAvaText } from "../src/lib/ava-privacy";

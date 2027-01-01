@@ -2,10 +2,11 @@ import {execFile} from "node:child_process";
 import {existsSync} from "node:fs";
 import {isAbsolute,join} from "node:path";
 import type {Application} from "./studio-flow";
+import {ArtworkRepairHold,assertVisibleArtworkText} from "../artwork-guards";
 
 type Description=Pick<Application,"title"|"purpose">;
 type Inspection=Pick<Application,"reviewCheck"|"reviewConflict">;
-type Identity={name:string;core:string;identity:string};
+type Identity={name:string;core:string;identity:string;excludedWords?:readonly string[]};
 const normalize=(s:string)=>s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
 const measure=/(?<![\p{L}\p{N}.,])(\d+(?:[.,]\d+)?)\s*(kg|mg|g|ml|cl|l|oz|lb)\b/giu;
 const facts=(s:string)=>Array.from(s.matchAll(measure),m=>({
@@ -101,19 +102,28 @@ export function hasProofReader(){return !!ocrWorker();}
 // for the explicit visual confirmation required from the reviewer.
 export function readProofText(bytes:Uint8Array):Promise<string>{
   const worker=ocrWorker();
-  if(!worker||!bytes.length)return Promise.resolve("");
-  return new Promise(resolve=>{
+  if(!worker)return Promise.reject(new ArtworkRepairHold("studio_text_reader_unavailable"));
+  if(!bytes.length)return Promise.reject(new ArtworkRepairHold("studio_text_reader_failed"));
+  return new Promise((resolve,reject)=>{
     const child=execFile(worker.executable,worker.args,
       {timeout:8000,maxBuffer:32768,env:{NODE_ENV:"production",OMP_THREAD_LIMIT:"1",LC_ALL:"C",
         IMPRINT_LOCAL_OCR_MODULES:worker.modules}},
-      (error,stdout)=>resolve(error?"":stdout.trim()));
-    child.stdin?.on("error",()=>resolve(""));
+      (error,stdout)=>error?reject(new ArtworkRepairHold("studio_text_reader_failed")):resolve(stdout.trim()));
+    child.stdin?.on("error",()=>reject(new ArtworkRepairHold("studio_text_reader_failed")));
     child.stdin?.end(bytes);
   });
 }
 
 export async function inspectProof(b:Identity,item:Description,bytes:Uint8Array,
   recognize=readProofText):Promise<Inspection>{
+  // Every generated image is inspected, not only signs and quantity labels.
+  // A successful blank reading is valid for text-free photography. Unavailable
+  // readers and execution errors are distinguishable and always hold delivery.
+  let visible:string;
+  try{visible=await recognize(bytes);}
+  catch(error){throw error instanceof ArtworkRepairHold?error:new ArtworkRepairHold("studio_text_reader_failed");}
+  if(typeof visible!=="string")throw new ArtworkRepairHold("studio_text_reader_failed");
+  assertVisibleArtworkText(visible,b.excludedWords);
   const {title,purpose}=item;
   const label=title+" "+purpose;
   const weights=sizes(label);
@@ -130,7 +140,6 @@ export async function inspectProof(b:Identity,item:Description,bytes:Uint8Array,
   if(!attention.length){
     return limits(b)?{reviewCheck:"Check that the board and all three proofs use the approved inks and respect the design exclusions."}:{};
   }
-  const visible=await recognize(bytes);
   const fail=(reason:string):Inspection=>({reviewConflict:title+" — "+reason+" Request a corrected proof."});
   if(weights.length&&contradictsAmount(visible,weights))
     return fail("The printed amount disagrees with the caption.");

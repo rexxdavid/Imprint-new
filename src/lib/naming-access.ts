@@ -4,10 +4,9 @@ import { fixedName, namingDetailsOpen, namingInScope } from "./ava-examples";
 // An explicit existing-name confirmation is separate from permission to
 // research alternatives. Neither a transcript nor a spelling check is approval.
 export function canConfirmExistingName(memory:AvaMemory) {
-  const m=memory.materials;
-  return memory.done&&!!memory.turns.length&&namingEntry(memory)==="closed"&&
-    !memory.coverage.some(row=>row.field==="naming"&&row.status==="contradiction")&&
-    ![...(m?.assets??[]),...(m?.uploads??[])].some(a=>a.kind==="name"||(a.kind==="logo"&&a.disposition==="keep"));
+  // An earlier wish to explore alternatives is not a permanent commitment.
+  // The explicit, current-version keep form is the final naming decision.
+  return memory.done&&!!memory.turns.length;
 }
 
 export type NamingEntry = "requested" | "optional" | "closed";

@@ -17,7 +17,7 @@ const flags={
   IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention",
 };
 
-test("naming-api uses firecrawlSearch when FIRECRAWL_API_KEY is set and falls back to routerSearch when unset",async t=>{
+test("naming-api uses Firecrawl only and has a clear missing-key error",async t=>{
   const previous=process.env.FIRECRAWL_API_KEY;
   const oldFlags=Object.fromEntries(Object.keys(flags).map(k=>[k,process.env[k]]));
   t.after(()=>{
@@ -46,11 +46,9 @@ test("naming-api uses firecrawlSearch when FIRECRAWL_API_KEY is set and falls ba
   assert.equal(budget.usage.queries,1);
 
   delete process.env.FIRECRAWL_API_KEY;
-  const openrouter=namingSearch(budget,"openrouter-fixture");
-  assert.ok(await budget.reserve("search",1));
-  assert.equal((await openrouter("packaged snacks Lagos competing brands",signal)).status,"completed");
-  assert.equal(urls.at(-1),"https://openrouter.ai/api/v1/chat/completions");
-  assert.equal(budget.usage.queries,2);
+  assert.throws(()=>namingSearch(budget,"openrouter-fixture"),/firecrawl_key_missing/);
+  assert.deepEqual(urls,["https://api.firecrawl.dev/v2/search"]);
+  assert.equal(budget.usage.queries,1);
 });
 
 function openRouterHit(){
@@ -141,14 +139,14 @@ test("A Firecrawl network failure stays failed and does not fall back to routerS
   assert.equal(budget.usage.searchUSD,0);
 });
 
-test("Ten-name preflight can start with either approved search route",t=>{
+test("Ten-name preflight requires the Firecrawl search key",t=>{
   const previous=process.env.FIRECRAWL_API_KEY;
   t.after(()=>{if(previous===undefined)delete process.env.FIRECRAWL_API_KEY;else process.env.FIRECRAWL_API_KEY=previous});
   process.env.FIRECRAWL_API_KEY="fixture-only";
   assert.doesNotThrow(checkNamingResearchBudget);
   assert.equal(process.env.FIRECRAWL_API_KEY,"fixture-only");
   delete process.env.FIRECRAWL_API_KEY;
-  assert.doesNotThrow(checkNamingResearchBudget);
+  assert.throws(checkNamingResearchBudget,/firecrawl_key_missing/);
 });
 
 test("The metered Firecrawl path reserves writing room and delivers ten names within the cap",async()=>{
@@ -199,8 +197,8 @@ test("The metered Firecrawl path reserves writing room and delivers ten names wi
   const result=await runNaming(ctx);
   assert.equal(result.status,"ready");
   assert.equal(result.collections.flat().length,10);
-  assert.equal(result.stats.screened,13);
-  assert.equal(budget.usage.reservedCents,208);
+  assert.equal(result.stats.screened,12);
+  assert.equal(budget.usage.reservedCents,196);
   assert.ok(budget.usage.queries>=4);
   assert.equal(budget.usage.queries,n);
   assert.ok(budget.usage.reservedCents<=216);

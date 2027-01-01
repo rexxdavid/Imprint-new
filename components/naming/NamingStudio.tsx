@@ -18,6 +18,7 @@ import {directionIllustration} from "../../src/lib/direction-illustration";
 import { directArt, localIllustration } from "../../src/lib/naming-art-direction";
 import { accentFor } from "./NamingArt";
 import ToyTrain from "./ToyTrain";
+import KeepExistingName from "./KeepExistingName";
 import {namingNoteOptions} from "./note-suggestions";
 import {savedResearchPlan,isLocalToyTrain} from "./saved-research";
 import type { IllustrationPlan } from "../../src/lib/naming-illustration";
@@ -878,6 +879,13 @@ function Start({mode,view,send,busy,intent,switchMode,error}:{error:string;mode:
 }
 
 const messages:Record<string,string>={
+  firecrawl_key_missing:"Naming research needs the Firecrawl server key. No alternative search provider was used. You can keep your existing name or try again once the key is configured.",
+  ai_provider_key_missing:"The selected AI provider’s server key is missing. Ask the admin to configure it or select a provider. No alternative provider was used.",
+  ai_settings_unavailable:"The saved AI provider settings could not be read. Your work is saved; try again when they are available.",
+  model_price_unavailable:"This model’s spending limit could not be verified. Ask the admin to check the selected model’s settings before trying again.",
+  naming_openai_unavailable:"OpenAI could not complete the request. Your earlier work is saved. No alternative provider was used.",
+  naming_unavailable:"The selected AI provider could not complete the request. Your earlier work is saved. No alternative provider was used.",
+  provider_timeout:"The selected AI provider timed out. No alternative provider was used. Your earlier work is saved.",
   research_incomplete:"We couldn’t verify enough sources to finish this round. Your interview and earlier names are saved.",
   providers_changed:"The research or model provider changed. Review the updated providers and give permission again before retrying.",
   insufficient_survivors:"Fewer than "+namingPlan.target+" names passed our checks. We’ve kept your earlier work. You can review the brief before trying a new round.",
@@ -905,10 +913,16 @@ const messages:Record<string,string>={
   unavailable:"Naming is currently unavailable for this interview.",
   generation_failed:"We couldn’t complete this research step. Check your progress before trying again.",
   research_budget_unverified:"We couldn’t confirm the budget for the name checks. Research hasn’t started. Review your brief and try again.",
-  spend_limit:"The naming allowance has been reached. You can still review completed collections.",
+  spend_limit:"The naming allowance has been reached. Your completed collections and recoverable candidates are saved below.",
+  search_budget_exhausted:"This round used its search allowance. The strongest candidates so far are saved below with their remaining checks.",
   invalid_review:"Check your selection and try again.",
   interview_changed:"The interview changed. Close the studio and reopen it to see the current details."
 };
+function namingIssueMessage(code:string){
+  const provider=/^naming_(openai|provider)_error_(\d{3})$/.exec(code);
+  if(provider)return (provider[1]==="openai"?"OpenAI":"OpenRouter")+" rejected the request (HTTP "+provider[2]+"). No alternative provider was used. Your earlier work is saved.";
+  return messages[code]??messages.generation_failed;
+}
 
 function Studio({endpoint,onClose,initial,startingView,previewResult,token,readOnly=false,adminLogoBriefHref,onLogo,standalone,sessionActions,suspended=false}:Props) {
   const studio=useRef<HTMLElement>(null);
@@ -1118,7 +1132,18 @@ function Studio({endpoint,onClose,initial,startingView,previewResult,token,readO
         {view.costs.map((cost,i)=><p key={i}>{cost.status} · GPT jobs {cost.models} · ${cost.modelUSD.toFixed(5)} · Search {cost.queries} · ${cost.searchUSD.toFixed(5)} · Reported total ${(cost.modelUSD+cost.searchUSD).toFixed(5)}
           {cost.unverified>0&&<strong> · {cost.unverified} unverified receipts. Actual spend may be higher.</strong>}</p>)}
       </section>}
-      {!!view?.issue&&<div role="status" data-testid="naming-issue" className={s.issue}>{messages[view.issue]??messages.generation_failed}</div>}
+      {!!view?.issue&&<div role="status" data-testid="naming-issue" className={s.issue}>{namingIssueMessage(view.issue)}</div>}
+      {!!view?.recovery?.candidates.length&&<section className={s.issue} data-testid="naming-recovered-candidates" aria-label="Saved candidates">
+        <h2>The strongest candidates so far</h2>
+        <p>This round is unfinished. These candidates are saved for review; they have not been published as a completed collection or cleared for trademark use.</p>
+        <ol>{view.recovery.candidates.map(candidate=><li key={candidate.name}>
+          <strong>{candidate.name}</strong>{" — "}
+          {candidate.stage==="reviewed"?"Critic "+candidate.critic?.mean.toFixed(1)+"/10; story and publication unfinished.":
+            candidate.stage==="critic_pending"?"Preliminary searches completed; independent critic pending.":
+              candidate.checksCompleted+" of "+candidate.checksRequired+" preliminary searches completed; checks pending."}
+        </li>)}</ol>
+      </section>}
+      {!readOnly&&!initial&&!previewResult&&!view?.progress&&<KeepExistingName token={token} existingName={view?.existingName} onConfirmed={onLogo}/>}
       {!!view?.conflicts.length&&<div className={s.issue} role="alert">{messages.resolve_conflicts} {view.conflicts.join(" · ")}</div>}
       {!view?busy&&<p role="status" className={s.blank}>Opening your naming studio…</p>:
         complete?<section className={s.finished} data-testid="naming-complete">

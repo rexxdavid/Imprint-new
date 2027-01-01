@@ -1,3 +1,4 @@
+import {runtimeAvaConsentScopes} from "../src/lib/ava-provider-consent";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {handleAva} from "../src/lib/ava-api";
@@ -29,7 +30,7 @@ test("Ìlérí • repeated Closing Review saves use current consent, reject sta
   add(m,"launch","confirmed","Port Harcourt");
   await ensureState(id,m);
   await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[id]);
-  await setGrant(id,1,false,true,null,true);
+  await setGrant(id,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
   const call=async(revision?:number,values?:Record<string,string>,range?:unknown)=>{
     const request=new Request("https://example.invalid/api/sessions/current/ava",values||range?{
       method:"POST",headers:{"content-type":"application/json"},

@@ -8,7 +8,13 @@ import {approvedClientRuntime,approvedQaRuntime} from "../ava-runtime";
 import {identitySystemEnabled} from "../identity-engine/flag";
 import {createIdentityStore} from "../identity-engine/store";
 import {advanceStudio as recordStudioStep,studioBrief,type BriefPointer} from "../shared-brief-store";
-import {approvedProject,projectScreen,visibleAsset,type Project,type Run,type RunData} from "./project";
+import {approvedProject,projectScreen,visibleAsset,coreApproved,coreToReview,type Project,type Run,type RunData} from "./project";
+import {digestOf} from "../identity-engine/digest";
+import {ArtworkRepairHold} from "../artwork-guards";
+import {hasConfirmedStudioPayment} from "../studio-payment";
+import {AIProviderError,providerFailureMessage} from "../ai-provider";
+import {runtimeDirectorConfig} from "./runtime-config";
+import {withUsageContext,recordUsageHold} from "../ai-usage";
 import {campaignProject,editionDigest,validCampaignId} from "./campaign";
 import {processing,readChoice,type Choice} from "./contract";
 import {advanceStudio,type Asset} from "./studio-flow";
@@ -36,17 +42,13 @@ export function studioReadsEnabled(env=process.env){
 export function deliveryReadable(run:Pick<Run,"payload"|"stopped"|"worker_id">){
   return run.payload.state?.stage==="revealed"&&!!run.payload.files&&!run.stopped&&!run.worker_id;
 }
-function config():DirectorConfig|null {
+async function config():Promise<DirectorConfig|null> {
   const env=process.env;
   if(!identitySystemEnabled()||env.IMPRINT_STUDIO_ENABLED!=="1"||
-     !(approvedClientRuntime()||approvedQaRuntime())||!env.IMPRINT_STUDIO_OPENAI_KEY||
-     !env.IMPRINT_STUDIO_TEXT_MODEL||!env.IMPRINT_STUDIO_IMAGE_MODEL)return null;
-  return {enabled:true,apiKey:env.IMPRINT_STUDIO_OPENAI_KEY,textModel:env.IMPRINT_STUDIO_TEXT_MODEL,
-    imageModel:env.IMPRINT_STUDIO_IMAGE_MODEL,quality:"high",
-    photography:env.IMPRINT_STUDIO_PHOTOGRAPHY==="protected"?"protected":"editorial",
-    storyPhotos:env.IMPRINT_STUDIO_STORY_PHOTOS==="1"};
+     !(approvedClientRuntime()||approvedQaRuntime()))return null;
+  return runtimeDirectorConfig(env);
 }
-class Denied extends Error{constructor(readonly status:number){super("unavailable");}}
+class Denied extends Error{constructor(readonly status:number,readonly code="unavailable"){super(code);}}
 // An approved edition can be assembled again solely from its recorded inputs.
 // A missing plan, unapproved revision, or missing media must never reopen generation.
 export function localAssembly(data:RunData){
@@ -64,6 +66,7 @@ export function localAssembly(data:RunData){
 async function resolve(tokenHash:string,reading=false,campaign?:string,setupRevision?:number):Promise<Context>{
   const [owner]=await sql<{id:string}>("select id from sessions where resume_token_hash=$1 and semantic_consent is true for update",[tokenHash]);
   if(!owner)throw new Denied(401);
+  if(!await hasConfirmedStudioPayment(owner.id,sql))throw new Denied(402,"payment_required");
   const store=createIdentityStore(owner.id,{sql,transaction});
   const state=await store.readState(true);
   if(state.registration?.brief&&!state.research&&state.context?.research?.version)
@@ -72,7 +75,7 @@ async function resolve(tokenHash:string,reading=false,campaign?:string,setupRevi
   try{const shared=await studioBrief(sql,owner.id,state);project=approvedProject(state,owner.id,shared);}catch{throw new Denied(409);}
   if(setupRevision!==undefined){
     if(campaign || state.revision!==setupRevision)throw new Denied(409);
-    if(config())await ensureStudioAccess(sql,project,state);
+    if(await config())await ensureStudioAccess(sql,project,state);
   }
   const parent=project.lock.identityDigest;
   const edition=editionDigest(parent,campaign);
@@ -125,8 +128,8 @@ async function readBytes(p:Project,digest:string){
   if(!row||hash(row.body)!==digest)throw new Denied(409);
   return row.body;
 }
-function assertJob(old:Context,current:Context){
-  if((old.run.repairOnly?!current.run.repairOnly:!config())||old.project.lock.identityDigest!==current.project.lock.identityDigest||
+async function assertJob(old:Context,current:Context){
+  if((old.run.repairOnly?!current.run.repairOnly:!await config())||old.project.lock.identityDigest!==current.project.lock.identityDigest||
      old.project.lock.sessionId!==current.project.lock.sessionId||
      old.run.public_topic!==current.run.public_topic||current.run.expired||!old.run.worker_id||
      old.run.worker_id!==current.run.worker_id||old.run.revision!==current.run.revision)
@@ -136,10 +139,15 @@ function jobStore(ctx:Context,tokenHash:string):JobIO{
   const {project:p,run:r}=ctx;
   return {
     read:(asset:Asset)=>readBytes(p,asset.digest),
+    async attempt(operation){
+      const [row]=await sql<{count:number}>("select count(*)::int as count from imprint_studio_dispatch where "+where+
+        " and regexp_replace(operation,'^(closed-(invalid|unfulfilled):)?pending:[0-9a-f]{64}:','')=$3",[...pair(p),operation]);
+      return Math.max(1,row?.count??1);
+    },
     receipts:{
       async recall(requestDigest){
         return transaction(async()=>{
-          assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
+          await assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
           const [row]=await sql<{digest:string}>("select digest from imprint_studio_receipts where "+where+
             " and request_digest=$3",[...pair(p),requestDigest]);
           return row?{id:row.digest,digest:row.digest}:undefined;
@@ -147,7 +155,7 @@ function jobStore(ctx:Context,tokenHash:string):JobIO{
       },
       async remember(requestDigest,asset){
         await transaction(async()=>{
-          assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
+          await assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
           await sql("insert into imprint_studio_receipts(session_id,identity_digest,request_digest,digest) values($1,$2,$3,$4)",
             [...pair(p),requestDigest,asset.digest]);
         });
@@ -156,7 +164,7 @@ function jobStore(ctx:Context,tokenHash:string):JobIO{
     async save(kind,bytes,requestDigest){
       const digest=hash(bytes);
       await transaction(async()=>{
-        assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
+        await assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
         await sql("insert into imprint_studio_blobs(session_id,identity_digest,digest,kind,body) values($1,$2,$3,$4,$5) on conflict do nothing",
           [...pair(p),digest,kind,Buffer.from(bytes)]);
         if(requestDigest){
@@ -172,7 +180,7 @@ function jobStore(ctx:Context,tokenHash:string):JobIO{
     },
     async received(requestDigest,outcome,usage,costUsd){
       await transaction(async()=>{
-        assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
+        await assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
         const result=await sql("update imprint_studio_dispatch set received_at=clock_timestamp(),"+
           "provider_usage=$5::jsonb,provider_cost_usd=$6 where "+where+
           " and revision=$3 and operation like 'pending:%' and split_part(operation,':',2)=$4 "+
@@ -187,7 +195,7 @@ function jobStore(ctx:Context,tokenHash:string):JobIO{
     async reserve(operation,requestDigest?:string){
       if(r.repairOnly||p.shared&&!selectedRange(p.shared))return false;
       return transaction(async()=>{
-        assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
+        await assertJob(ctx,await resolve(tokenHash,false,r.campaign_id??undefined));
         const rows=await sql("update imprint_studio_runs set remaining_calls=remaining_calls-1,lease_until="+lease+
           " where "+where+" and remaining_calls>0 and not stopped returning revision",pair(p));
         if(!rows.length)return false;
@@ -216,11 +224,27 @@ async function perform(initial:Context,tokenHash:string,cfg:DirectorConfig){
     while(ctx.run.worker_id){
       const result=await produce(ctx.project,ctx.run.payload,ctx.run.public_topic,cfg,jobStore(ctx,tokenHash));
       ctx=await transaction(async()=>{
-        assertJob(ctx,await resolve(tokenHash,false,ctx.run.campaign_id??undefined));
+        await assertJob(ctx,await resolve(tokenHash,false,ctx.run.campaign_id??undefined));
         return persist(ctx,result,result.state&&processing(result.state.stage)?ctx.run.worker_id:null);
       });
     }
-  }catch{
+  }catch(error){
+    if(error instanceof AIProviderError||error instanceof Error&&/^(?:firecrawl_key_missing|studio_firecrawl_unavailable)$/.test(error.message)){
+      const issue=error instanceof AIProviderError?{code:error.code,message:providerFailureMessage(error)}:
+        {code:error.message,message:error.message==="firecrawl_key_missing"?"Firecrawl is required for research, but its server key is missing. No alternative search provider was used.":
+          "Firecrawl could not complete the research. Your approved work is saved. No alternative search provider was used."};
+      await sql("update imprint_studio_runs set payload=jsonb_set(payload,'{operationIssue}',$5::jsonb),stopped=true,worker_id=null,lease_until=null,revision=revision+1 "+
+        "where "+where+" and worker_id=$3 and revision=$4",[...pair(ctx.project),ctx.run.worker_id,ctx.run.revision,JSON.stringify(issue)]);
+      return;
+    }
+    if(error instanceof ArtworkRepairHold){
+      await withUsageContext({sessionId:ctx.project.lock.sessionId,runId:ctx.project.lock.identityDigest,brandName:ctx.project.name,engine:"studio"},
+        ()=>recordUsageHold({step:error.code,provider:"local",model:"artwork-review"}));
+      await sql("update imprint_studio_runs set payload=jsonb_set(payload,'{repairHold}',$5::jsonb),stopped=true,worker_id=null,lease_until=null,revision=revision+1 "+
+        "where "+where+" and worker_id=$3 and revision=$4",[...pair(ctx.project),ctx.run.worker_id,ctx.run.revision,
+          JSON.stringify({code:error.code,at:new Date().toISOString()})]);
+      return;
+    }
     await sql("update imprint_studio_runs set stopped=true,worker_id=null,lease_until=null,revision=revision+1 "+
       "where "+where+" and worker_id=$3 and revision=$4",[...pair(ctx.project),ctx.run.worker_id,ctx.run.revision]);
   }
@@ -232,12 +256,25 @@ export function apply(ctx:Context,event:Choice):RunData{
   if(!run.repairOnly&&project.shared&&!selectedRange(project.shared))throw new Denied(409);
   if(run.pendingReceipt||run.repairOnly&&event.type!=="retry")throw new Denied(409);
   if(!run.repairOnly&&run.remaining_calls===0&&event.type!=="keep_note")throw new Denied(409);
-  if(event.type==="retry"&&(run.expired||run.stopped)&&data.state?.stage!=="failed")return data;
+  if(event.type==="retry"&&(run.expired||run.stopped)&&data.state?.stage!=="failed")return data.repairHold||data.operationIssue?
+    {...data,repairHold:undefined,operationIssue:undefined}:data;
   if(run.worker_id||run.stopped)throw new Denied(409);
   if(!data.state && event.type==="start"){
-    if(Object.keys(event).length!==1)throw new Denied(409);
+    if(Object.keys(event).length!==1||data.developedCore)throw new Denied(409);
     return data;
   }
+  if(event.type==="approve_core"){
+    const proposed=coreToReview(project,data);
+    if(!proposed||data.state&&data.state.stage!=="boards")throw new Denied(409,"core_review_required");
+    const none=project.coreOptions?.find(option=>option.id==="none");
+    if(event.choice==="none"&&!none)throw new Denied(409,"invalid_core_design");
+    const design=event.choice==="none"?{elements:["none" as const],idea:none!.detail,graphics:[]}:proposed;
+    const changed=digestOf(design)!==digestOf(data.developedCore??null);
+    return {...data,developedCore:design,coreApprovalRequired:true,coreApproval:{by:"founder",at:new Date().toISOString(),
+      identityDigest:project.lock.identityDigest,designDigest:digestOf(design)},
+      ...(changed?{state:undefined,boardResearch:undefined,openingArt:undefined,coreLead:undefined}:{}),repairHold:undefined};
+  }
+  if(event.type==="select"&&project.coreOptions?.length&&!coreApproved(project,data))throw new Denied(409,"core_approval_required");
   if(!data.state||event.type==="start")throw new Denied(409);
   if((event.type==="keep_note"||event.type==="request_change")&&privateStudioText(event.note))throw new Denied(409);
   const notes={...data.notes};
@@ -265,7 +302,6 @@ export function apply(ctx:Context,event:Choice):RunData{
   catch{throw new Denied(409);}
 }
 export async function handleStudio(request:Request,schedule:Schedule){
-  const cfg=config();
   if(!studioReadsEnabled())return json({error:"not_available"},404);
   try{
     const token=clientToken(request);
@@ -290,6 +326,7 @@ export async function handleStudio(request:Request,schedule:Schedule){
           "content-disposition":(info.mime.startsWith("image/")?"inline":"attachment")+'; filename="'+info.name+'"'}});
       });
     }
+    let cfg:DirectorConfig|null=null;
 
     const error=assertSameOrigin(request);
     if(error)return error;
@@ -304,10 +341,10 @@ export async function handleStudio(request:Request,schedule:Schedule){
     if(!input)throw new Denied(400);
     const ctx=await transaction(async()=>{
       const current=await resolve(owner,false,campaign);
-      if(!cfg&&!current.run.repairOnly)throw new Denied(404);
       if(current.run.revision!==input.revision||current.project.lock.identityDigest!==input.version)
         throw new Denied(409);
       const next=apply(current,input.event);
+      if(!current.run.repairOnly){cfg=await config();if(!cfg)throw new Denied(404);}
       if(input.event.type==="select"){
         next.edition=undefined;
         next.photography=undefined;
@@ -315,7 +352,8 @@ export async function handleStudio(request:Request,schedule:Schedule){
         next.media=undefined;
         next.files=undefined;
       }
-      return persist(current,next,input.event.type==="keep_note"?null:randomUUID());
+      const local=input.event.type==="keep_note"||input.event.type==="approve_core"&&!!next.state;
+      return persist(current,next,local?null:randomUUID());
     });
     if(ctx.run.worker_id){
       const offline:DirectorConfig={enabled:false,apiKey:"",textModel:"",imageModel:"",quality:"high"};
@@ -324,6 +362,7 @@ export async function handleStudio(request:Request,schedule:Schedule){
     return json(clientScreen(ctx),202);
   }catch(error){
     if(error instanceof Denied&&error.status===425)return json({error:"studio_setup_pending"},409);
-    return json({error:"studio_unavailable"},error instanceof Denied?error.status:503);
+    if(error instanceof AIProviderError)return json({error:error.code,message:providerFailureMessage(error)},503);
+    return json({error:error instanceof Denied&&error.code!=="unavailable"?error.code:"studio_unavailable"},error instanceof Denied?error.status:503);
   }
 }

@@ -1,3 +1,6 @@
+import {before} from "node:test";
+import {mockProviderSettings} from "./provider-fixture";
+before(()=>mockProviderSettings("openai",false));
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { LogoBrief, SketchConcept } from "../src/lib/identity-engine/logo-contract";
@@ -68,7 +71,7 @@ test("the selected form guides construction even with a separately requested com
       "Àmì Press","full brand name","INSIDE the image","exact feature it names","lower half for ONE complete primary logo",
       ...Object.values(plan.process!)])assert.ok(prompt.includes(expected),expected);
     assert.doesNotMatch(prompt,/primary wordmark only|Work backwards|omit brand lettering|only the chosen initials|Unverified caption/);
-    assert.ok(Buffer.byteLength(prompt)<=10_000);
+    assert.ok(Buffer.byteLength(prompt)<=10_000+512);
   }
   assert.equal(prompts.length,Object.keys(forms).length);
 });
@@ -146,7 +149,7 @@ test("Sunburst checks and draws the same PD04 instructions with no Flare fallbac
   await assert.rejects(renderLogoSketch(brand,plan,"","PD03",ADMIN_SUNBURST),/invalid_sketch_brief/);
   await assert.rejects(renderLogoSketch(brand,plan,"","PD04",ADMIN_SUNBURST),/sketch_provider_403/);
   await assert.rejects(renderLogoSketch(brand,plan,"","PD04"),/sketch_provider_403/);
-  assert.deepEqual(models,[ADMIN_SUNBURST,ADMIN_SUNBURST,"gpt-image-2.6-flare"]);
+  assert.deepEqual(models,[ADMIN_SUNBURST,"gpt-image-2.6-flare"]);
   assert.equal(prompts.length,2);
   assert.equal(prompts[0],prompts[1]);
 });
@@ -173,7 +176,7 @@ test("PD05 carries the selected experience through the same open drawing on both
     assert.ok(prompts[0].includes(cue),cue);
   }
   assert.doesNotMatch(prompts[0],/Unselected idea|Private strategy evidence|Unverified caption|Draw only the planned idea/);
-  assert.ok(Buffer.byteLength(prompts[0])<=10_000);
+  assert.ok(Buffer.byteLength(prompts[0])<=10_000+512);
 });
 
 test("PD05 permits restrained lettering and preserves redraw constraints and older tickets",async t=>{

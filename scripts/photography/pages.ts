@@ -13,7 +13,8 @@ import {digestOf} from "../../src/lib/identity-engine/digest";
 import {photoEvidence} from "../../src/lib/studio-live/editorial-job";
 import {fullStudy} from "../../src/lib/studio-live/case-commission";
 import {commissionPages,editionBinding,type Commission} from "../../src/lib/studio-live/case-edition";
-import type {DirectorConfig} from "../../src/lib/studio-live/studio-director";
+import {runtimeDirectorConfig} from "../../src/lib/studio-live/runtime-config";
+import {withUsageContext} from "../../src/lib/ai-usage";
 type Brand="ileri"|"dawnfold";
 export async function sources(key:Brand){
   assert(key==="ileri"||key==="dawnfold");
@@ -73,25 +74,23 @@ async function run(){
   const {commission:c,raw,folder,models}=await sources(key);
   const binding=editionBinding(c,models);
   if(mode==="--check"){console.log(key,c.roles.length,raw.size,binding.slice(0,10));return;}
-  const {IMPRINT_STUDIO_OPENAI_KEY:apiKey,IMPRINT_STUDIO_TEXT_MODEL,IMPRINT_STUDIO_IMAGE_MODEL}=process.env;
-  assert(apiKey&&IMPRINT_STUDIO_TEXT_MODEL===models.textModel&&IMPRINT_STUDIO_IMAGE_MODEL===models.imageModel);
-  const config:DirectorConfig={...models,enabled:true,apiKey};
   const dir=join(folder,"pages-v2");privateFolder(dir);
   if(mode==="--reconcile-plan"){
     assert(stop&&/^[a-f0-9]{64}$/.test(stop));
     openPageJournal(dir,binding,stop).close();
     return;
   }
-  // Exercise the configured transport with no credentials or billable call.
-  const check=await fetch("https://api.openai.com/v1/models",{method:"HEAD",redirect:"error",signal:AbortSignal.timeout(20000)});
-  assert(check.status===401,"studio_connection_required");
+  const config=await runtimeDirectorConfig();
+  // Historical source bindings may be replayed; new calls always obey the
+  // current admin model map. Never silently resume a pinned shoot on new models.
+  assert(config.textModel===models.textModel&&config.imageModel===models.imageModel,"studio_model_mapping_changed");
   const {io,close,summary,combined}=openPageJournal(dir,binding);
   try{
     for(const [id,bytes] of raw)assert.equal((await io.save("application",bytes)).digest,id);
-    await commissionPages(c,config,io,Number(stop),async(stage,value)=>{
+    await withUsageContext({engine:"studio",sessionId:c.brief.lock.sessionId,runId:binding,brandName:c.brief.name},()=>commissionPages(c,config,io,Number(stop),async(stage,value)=>{
       await keep(dir,stage,value);
       console.log(key,stage,summary().length);
-    },combined);
+    },combined));
   }finally{close();}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)

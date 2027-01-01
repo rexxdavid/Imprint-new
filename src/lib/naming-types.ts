@@ -13,13 +13,18 @@ export type NamingBrief = {protectedSpellings?:string[];scope:NamingScope;prefer
 export type NamingRound = NamingBrief & {run:string;rejected?:number[];reasons?:Record<string,string>;plan:NamingPlan; ideas:NamingIdea[]; saved:number[]; ratings:Record<string,number>};
 export type NamingChoice = {mode:NamingMode; index:number};
 export type NamingCost={at:number;modelUSD:number;searchUSD:number;unverified:number;queries:number;models:number;status:string};
+export type NamingRecoveryCandidate={name:string;stage:"reviewed"|"critic_pending"|"research_pending";
+  checksCompleted:number;checksRequired:number;critic?:{mean:number;scores:number[]}};
+export type NamingRecovery={run:string;mode:NamingMode;reason:string;candidates:NamingRecoveryCandidate[]};
 export type NamingFillProposal = { title:string; proposal:string; fields:string[]; quotes:string[] };
 export type NamingView = {
   unanswered?:("price"|"channels"|"launch")[];
   direction?:string;
   draftScope?:string;
   providers?:ReturnType<typeof import("./naming-engine/providers").namingProviders>;
-  searchProvider?:"Firecrawl"|"OpenRouter and Exa";
+  searchProvider?:"Firecrawl";
+  existingName?:{interviewRevision:number;name:string;confirmed:boolean};
+  recovery?:NamingRecovery;
   spellingOptions?:{value:string;index:number}[];
   costs?:NamingCost[];
   revision:number; canGenerate:boolean;fields:string[];conflicts:string[];suggested:NamingScope;issue?:string; evidence:string[]; language:string;

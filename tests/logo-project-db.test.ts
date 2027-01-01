@@ -1,3 +1,4 @@
+import {runtimeAvaConsentScopes} from "../src/lib/ava-provider-consent";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loginAdmin, signAdminSession } from "../src/lib/auth";
@@ -73,7 +74,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
 
   await assert.rejects(loadLogoProject(id),rejected("consent_required"));
   await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[id]);
-  await setGrant(id,1,false,true,null,true);
+  await setGrant(id,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
   delete process.env.IMPRINT_AVA_QA;
   await assert.rejects(loadLogoProject(id),rejected("project_unavailable"));
   process.env.IMPRINT_AVA_QA="1";
@@ -194,7 +195,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   add(keptMemory,"naming","confirmed","We are keeping the name Harbour Oats.");
   await ensureState(keptId,keptMemory);
   await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[keptId]);
-  await setGrant(keptId,1,false,true,null,true);
+  await setGrant(keptId,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
   const [{revision}]=await sql<{revision:number}>("select (payload->>'revision')::int as revision from discovery_assessment_groups where session_id=$1 and evidence_key='ava:v1:state'",[keptId]);
   const confirmName=(name:string,flags:Record<string,string> = env)=>
     handleIdentityApi(request(kept.token,{action:"keep",name,approval:true,revision}),["confirm-name"],flags);
@@ -217,7 +218,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   const [{id:otherId}]=await sql<{id:string}>("select id from sessions where resume_token_hash=$1",[sha256(other.token)]);
   await ensureState(otherId,memory);
   await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[otherId]);
-  await setGrant(otherId,1,false,true,null,true);
+  await setGrant(otherId,1,false,true,null,true,(await runtimeAvaConsentScopes()).providerScope);
   assert.equal((await (await call(undefined,"",other.token)).json()).error,"name_required");
   await sql("insert into discovery_assessment_groups(session_id,evidence_key,group_no,payload) "+
     "values ($1,'naming:v1:studio',3,$2::jsonb)",[otherId,JSON.stringify(naming)]);
@@ -329,7 +330,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal((await store.readState()).revision,1);
   assert.deepEqual(await loadLogoProject(id),updated);
   assert.equal(network.mock.callCount(),0);
-  const body={action:"research",visualConsent:true,confirmed:true,requestId:randomUUID(),brief:updated.brief,
+  const body={providerScope:"ai:openai:r0",action:"research",visualConsent:true,confirmed:true,requestId:randomUUID(),brief:updated.brief,
     publicTopic:"coffee Ilorin",sourceRevision:updated.sourceRevision,designEvidence:view.project.designEvidence};
   assert.ok(body.designEvidence.length);
   for(const visualConsent of [false,undefined]){
@@ -560,7 +561,7 @@ test("loadLogoProject reads a completed interview and current finalist in PGlite
   assert.equal((await symbolCall({...symbolBrief,sessionId:otherId})).status,400);
   assert.equal((await symbolCall({...symbolBrief,sourceRevision:initial.sourceRevision})).status,409);
   assert.equal((await handleClientLogo(request(session.token,symbolBrief,"","cross-site"),env,symbolApi)).status,403);
-  const symbol={...symbolBrief,action:"symbol",preview:preview.preview,confirmed:true,requestId:randomUUID(),
+  const symbol={providerScope:"ai:openai:r0",...symbolBrief,action:"symbol",preview:preview.preview,confirmed:true,requestId:randomUUID(),
     focus:"Show the shared break between shifts."};
   const paused={...env,IMPRINT_ENABLE_CLIENT_AI:"0"};
   assert.equal((await (await handleClientLogo(request(session.token,symbolBrief),paused,symbolApi)).json()).ready,false);

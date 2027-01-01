@@ -9,8 +9,10 @@ import {BriefArtwork} from "./IdentityApplication";
 import {IdentitySpread,Preference} from "./IdentitySpread";
 import ui from "./identity-spread.module.css";
 import s from "./client-logo.module.css";
+import {revealLogoValidation} from "../../src/lib/logo-form-validation";
 
 export type ClientAccess={
+  providerLabel?:string;providerScope?:string;
   token:string; project:Omit<LogoProject,"sessionId">; archiveScope:string; ready:boolean; message:string;
 };
 type Fields=Exclude<keyof LogoBrief,"preference"|"format"|"secondary"|"initials">;
@@ -175,6 +177,7 @@ function BriefSheet({brief,notes,save,close}:{brief:ClientBrief;notes:boolean;sa
 export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,confirm,canStart,busy,start,progress,
   saved,restore,warning,reload,page,onPage}:Props){
   const [replaying,setReplaying]=useState(false);
+  const [validationError,setValidationError]=useState("");
   const [local,setLocal]=useState<BriefPage>("brief");
   const [sheet,setSheet]=useState<"facts"|"notes"|"feeling">();
   const step=page??local;
@@ -259,7 +262,9 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
       {brief.avoid&&<div><dt>What to avoid</dt><dd>{brief.avoid}</dd></div>}
     </dl>
     {project.namingCulture&&<p className={s.hint} data-testid="logo-culture">Cultural direction · <bdi>{project.namingCulture}</bdi>. We’ll include this in visual research. To change it, return to Naming.</p>}
-    <form onSubmit={start} data-testid="client-logo-brief">
+    <form onSubmit={start} data-testid="client-logo-brief" aria-describedby={validationError?"logo-validation-error":undefined}
+      onInputCapture={()=>setValidationError("")} onInvalidCapture={event=>{event.preventDefault();setReview(true);setValidationError(revealLogoValidation(event.currentTarget));}}>
+      {validationError&&<p id="logo-validation-error" role="alert">{validationError}</p>}
       <fieldset disabled={busy}>
         {scope?.decision==="refine"&&<div className={s.hint}>
           <strong>Refine your existing logo</strong>
@@ -313,7 +318,7 @@ export function ClientLogoBrief({client,brief,setBrief,topic,setTopic,consent,co
         {ready&&<p className={s.hint}>This study uses up to $2.96 from the shared generation budget. An independent AI review checks the pencil sketches before inking and the finished logo before selection. You’ll see any direction that needs more work.</p>}
         {ready?<><label className={s.consent}>
           <input data-testid="paid-consent" type="checkbox" required checked={consent} disabled={!canStart||incompatible} onChange={e=>confirm(e.target.checked)}/>
-          <span>I agree to share the reviewed brief, Brand DNA, visual references and drawings with OpenAI via OpenRouter for research and critique. IMPRINT will search Exa using public keywords, visit public image sources anonymously and send drawing instructions and sketches directly to OpenAI for drawing and editing.</span>
+          <span>I agree to share the reviewed brief, Brand DNA, visual references and drawings with {client.providerLabel??"the provider shown in this project"} for planning, drawing and critique. IMPRINT will use Firecrawl for the public search keywords shown above and visit public image sources anonymously.</span>
         </label>
         <button type="submit" data-testid="paid-start" className={s.primary} disabled={!canStart||!consent||incompatible||!!scope?.missingDetail}>
           {busy?"Creating your logos…":"Generate 3 logos"} <NextArrow/>

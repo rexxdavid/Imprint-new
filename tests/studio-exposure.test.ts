@@ -1,3 +1,4 @@
+import {checkedArtwork,offlineResearch,testProvider} from "./helpers/artwork-inspection";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import test from "node:test";
@@ -29,7 +30,7 @@ test("A new application exposure keeps the selected board separate from the sign
   const reads:string[]=[],operations:string[]=[];
   const primary=await sharp({create:{width:160,height:100,channels:3,background:"#f00"}})
     .composite([{input:{create:{width:80,height:100,channels:3,background:"#00f"}},left:80,top:0}]).png().toBuffer();
-  const io:DirectorIO={
+  const io:DirectorIO={...checkedArtwork,...offlineResearch,
     async read(ref){reads.push(ref.id);return files.get(ref.id)!;},
     async save(kind,b){
       const id=kind+"-"+files.size;
@@ -75,7 +76,7 @@ test("A new application exposure keeps the selected board separate from the sign
   assert.notEqual(rule("Lid only"),rule("Band only"));
   assert.notEqual(rule("Lid only"),edition.binding);
   assert.notEqual(edition.binding,photoBinding({...brief,developedCore:{elements:["none"],idea:brief.core}},state,edition));
-  const director=createStudioDirector({enabled:true,imageModel:"gpt-image-2.6-flare",apiKey:"sk-"+"0".repeat(24),
+  const director=createStudioDirector({...testProvider(),enabled:true,imageModel:"gpt-image-2.6-flare",apiKey:"sk-"+"0".repeat(24),
     textModel:"test",quality:"high"},io);
   const prior=Array(5).fill({id:"prior",digest:"c".repeat(64)});
   const expose=(note:string,retouch=false)=>director.photograph(brief,state,edition,2,prior,note,retouch,true);
@@ -93,7 +94,7 @@ test("A private story shoot uses no founder copy, identity artwork, prices or fu
     unbranded:true,noLettering:true,noMerchandise:true,composition:true}))};
   const art=(n:number)=>sharp({create:{width:1536,height:1024,channels:3,background:"#ddd"}})
     .composite([{input:{create:{width:600,height:400,channels:3,background:"#111"}},left:100+n*10,top:200}]).png().toBuffer();
-  const io:DirectorIO={
+  const io:DirectorIO={...checkedArtwork,...offlineResearch,
     async read(a){return files.get(a.id)!;},
     async save(kind,b){
       const id=kind+"-"+files.size;
@@ -138,7 +139,7 @@ test("A private story shoot uses no founder copy, identity artwork, prices or fu
     applicationOrder:[2,1,0],mediaOrder:[0,1,2,3,4],editorial:{lighting:"Side",lens:"70 mm",setting:"Table",
       palette:"Ink",benchmarks:[{source:0,lesson:"Shape",avoid:"Repetition"}],shots:Array(5).fill(shot)}};
   e.binding=photoBinding(b,state,e);
-  const config={enabled:true,imageModel:"gpt-image-2.6-flare",apiKey:"sk-"+"0".repeat(24),textModel:"test",quality:"high"} as const;
+  const config={...testProvider(),enabled:true,imageModel:"gpt-image-2.6-flare",apiKey:"sk-"+"0".repeat(24),textModel:"test",quality:"high"} as const;
   const products=Array(5).fill(logo);
   await assert.rejects(createStudioDirector(config,io).storyPhotograph(b,state,e,0,products),/invalid_story_shoot/);
   const director=createStudioDirector({...config,storyPhotos:true},io);

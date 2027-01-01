@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {randomUUID} from "node:crypto";
 import {initialMemory,AVA_MODEL} from "../src/lib/ava-supervisor";
+import {avaConsentScopes} from "../src/lib/ava-provider-consent";
+import {defaultAISettings} from "../src/lib/ai-settings";
 import {ensureState,setGrant} from "../src/lib/ava-store";
 import {resetLocalDbForTests,sql} from "../src/lib/db";
 import {sha256} from "../src/lib/http";
@@ -23,7 +25,7 @@ test("Ìlérí · a fresh grant reopens Naming, publishes ten researched candida
   t.after(()=>resetLocalDbForTests());
   const markers={
     IMPRINT_ADMIN_KEY:randomUUID(),IMPRINT_AVA_QA:"1",IMPRINT_ACCEPTANCE_SYNTHETIC:"1",GITHUB_ACTIONS:"true",
-    IMPRINT_OPENROUTER_API_KEY:"e441-fixture-only",IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_REALTIME_SEMANTIC:"1",
+    IMPRINT_OPENROUTER_API_KEY:"e441-fixture-only",OPENAI_API_KEY:"openai-fixture-only",IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_REALTIME_SEMANTIC:"1",
     IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",IMPRINT_OPENROUTER_MODELS:AVA_MODEL,
     IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention",FIRECRAWL_API_KEY:"fixture-only",
     DATABASE_URL:"postgresql://127.0.0.1/ava_qa",DATABASE_URL_UNPOOLED:"postgresql://127.0.0.1/ava_qa",
@@ -40,7 +42,7 @@ test("Ìlérí · a fresh grant reopens Naming, publishes ten researched candida
         description:"A local skincare brand in Lagos."}];
       return Response.json({success:true,data:{web}});
     }
-    assert.equal(String(url),"https://openrouter.ai/api/v1/chat/completions");
+    assert.equal(String(url),"https://api.openai.com/v1/chat/completions");
     const system=body.messages[0].content;
     const data=JSON.parse(body.messages[1].content);
     const names:{name:string}[]=data.names;
@@ -54,7 +56,8 @@ test("Ìlérí · a fresh grant reopens Naming, publishes ten researched candida
       {cards:names.map(({name})=>({name,pronunciation:name,origin:"A creative proposal",meaning:"An association",
         idea:"A fresh start",story:"Imagine someone mentioning "+name+" to a friend.",why:"Easy to say at the counter.",
         tagline:"Begin here",sentence:"Please bring "+name+".",risk:"Check local meanings."}))};
-    return Response.json({model:AVA_MODEL,provider:"OpenAI",usage:{cost:.02,prompt_tokens:180,completion_tokens:200},
+    assert.equal(body.model,role==="director"?"gpt-5.4":"gpt-4.1");
+    return Response.json({model:body.model,provider:"OpenAI",usage:{cost:.02,prompt_tokens:180,completion_tokens:200},
       choices:[{finish_reason:"stop",message:{content:JSON.stringify(value)}}]});
   });
   const link=await createLink("E441 fictional naming");
@@ -72,7 +75,7 @@ test("Ìlérí · a fresh grant reopens Naming, publishes ten researched candida
   add(memory,"naming","confirmed","Please find a new name with Yorùbá roots.");
   await ensureState(id,memory);
   await sql("update sessions set semantic_consent=true,semantic_consent_revision=1 where id=$1",[id]);
-  await setGrant(id,1,false,true,null,true);
+  await setGrant(id,1,false,true,null,true,avaConsentScopes(defaultAISettings()).providerScope);
   async function request(body?:object){
     const response=await handleNaming(new Request("https://example.invalid/api/sessions/current/ava/naming",body?
       {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}:{}),token,{trusted:true,id:"fixture"});
@@ -86,7 +89,7 @@ test("Ìlérí · a fresh grant reopens Naming, publishes ten researched candida
     scope:{...blank(),subcategory:"Skincare",businessModel:"Direct sales",market:"Lagos",price:"Premium",job:"Daily body care",
       channels:"Boutiques",character:"Warm",avoid:"Glow"}};
   delete process.env.FIRECRAWL_API_KEY;
-  assert.equal((await request(start)).view.error,"providers_changed");
+  assert.equal((await request(start)).view.error,"firecrawl_key_missing");
   assert.equal(queries.length+jobs.length,0);
   process.env.FIRECRAWL_API_KEY=markers.FIRECRAWL_API_KEY;
   const partial={...start,include:start.include.filter(i=>i!==view.fields.lastIndexOf("offer"))};

@@ -40,13 +40,14 @@ function AssetNote({ item, decision }: { item: Asset & { type?: string }; decisi
 }
 
 type ReviewProps = {
+  providerLabel?:string;
   preparing?: boolean;
   disabled?: boolean;
   receipts?: { mode: string; outcome: string }[];
   onReview?: (index: number) => void;
 };
 
-function FileReview({ item, index, more, question, preparing, disabled, receipts, onReview }: ReviewProps & {
+function FileReview({ item, index, more, question, preparing, disabled, receipts, onReview,providerLabel }: ReviewProps & {
   item: AvaMaterials["uploads"][number]; index: number; more: boolean; question?: string | null;
 }) {
   const [consent, setConsent] = useState(false);
@@ -69,7 +70,7 @@ function FileReview({ item, index, more, question, preparing, disabled, receipts
       <label>
         <input type="checkbox" data-testid={`ava-review-consent-${index}`} checked={consent} disabled={disabled}
           onChange={event => setConsent(event.target.checked)} />
-        I agree to send this file to OpenAI through OpenRouter for visual review. Providers may retain data for safety.
+        I agree to send this file to {providerLabel||"the selected AI provider"} for visual review. Providers may retain data for safety.
       </label>
       <div className={styles.actions}>
         <button type="button" disabled={disabled || !consent} data-testid={`ava-review-file-${index}`}
@@ -169,7 +170,7 @@ export function MaterialsEditor({ initial, busy, cancel, save }: Props) {
     <form className={styles.materials} autoComplete="off" onSubmit={event => { event.preventDefault(); void submit(); }}>
       <div className={styles.overline}>Optional · Brand discovery</div>
       <h1>{intake && !initial ? "A little about your business" : "Existing brand & references"}</h1>
-      <p>Give me a little context before we talk. I’ll use your descriptions. IMPRINT saves links without visiting them or sending them to Ava. Files are sent to OpenAI through OpenRouter only when you separately authorise a visual review.</p>
+      <p>Give me a little context before we talk. I’ll use your descriptions. IMPRINT saves links without visiting them or sending them to Ava. Files are sent to the provider named in the review permission only when you separately authorise a visual review.</p>
       <fieldset disabled={busy}>
         <label>Brand stage
           <select required data-testid="ava-stage" value={stage} onChange={event => setStage(event.target.value as typeof stage)}>

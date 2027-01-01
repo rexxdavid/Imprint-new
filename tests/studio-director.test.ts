@@ -1,3 +1,4 @@
+import {checkedArtwork,offlineResearch,testProvider} from "./helpers/artwork-inspection";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -19,7 +20,7 @@ test("Missing founder evidence cannot publish a generic substitute or the editor
   assert.equal(approvedStory('{"audience":"Local choirs."}',"Invent something."),"Local choirs.");
 });
 
-const config: DirectorConfig={enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test-model",
+const config: DirectorConfig={...testProvider("test-model"),enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test-model",
   imageModel:"gpt-image-2.6-flare",quality:"high"};
 const digest=(b:Uint8Array)=>createHash("sha256").update(b).digest("hex");
 const image=(n:number,level=6)=>sharp({create:{width:1536,height:1024,channels:3,
@@ -76,7 +77,7 @@ async function fixture(developedCore?:unknown) {
   const calls:{url:string;body:Record<string,unknown>}[]=[];
   const reserved:string[]=[];
   const edit={story:narrative,applicationOrder:[2,0,1],mediaOrder:[] as number[]};
-  const io:JobIO={
+  const io:JobIO={...checkedArtwork,...offlineResearch,
     async read(a){return files.get(a.id)!;},
     async save(kind,bytes){const id=kind+"-"+files.size;files.set(id,bytes);return {id,digest:digest(bytes)};},
     async reserve(op){reserved.push(op);return true;},
@@ -594,7 +595,7 @@ test("Unknown, unavailable and unbudgeted photos neither auto-retry nor create a
       if(reason==="network")throw Error("connection lost");
       return Response.json({status:"queued"});
     };
-    await assert.rejects(step(planned),/studio_(provider_error|pending|budget_denied)/);
+    await assert.rejects(step(planned),/ai_provider_unavailable|studio_(pending|budget_denied)/);
     assert.equal(sent,reason==="allowance"?0:1);
     assert.ok(!reserved.includes("media:0:repair"));
     assert.ok(![...files.keys()].some(k=>k.startsWith("pdf-")));
@@ -711,7 +712,7 @@ test("an interrupted run reuses validated outputs only, including the first comp
   io.receipts={async recall(key){return receipts.get(key);},async remember(key,a){receipts.set(key,a);}};
   const send=io.fetch!;
   io.fetch=async(url,init)=>reserved.length===4?new Response(null,{status:503}):send(url,init);
-  await assert.rejects(d.boards(b),/studio_http_503/);
+  await assert.rejects(d.boards(b),{message:"ai_provider_http_error",status:503});
   assert.equal(receipts.size,3);
   const result=await d.boards(b);
   assert.deepEqual(reserved,["boards:search","boards:direction","board-1","board-2","board-2","board-3"]);
@@ -935,7 +936,7 @@ test("the authorized selection drives private planning, complete scenes, one rev
   assert.equal(reserved.length,calls.length);
   assert.equal(calls.filter(c=>c.body.tools).length,2);
   for(const c of calls.filter(c=>c.body.tools)){
-    assert.equal(c.url,"https://api.openai.com/v1/responses");
+    assert.equal(c.url,"https://offline.invalid/research");
     assert.ok(JSON.stringify(c.body).includes(b.publicTopic));
     assert.ok(!JSON.stringify(c.body).includes("Private"));
     assert.equal(c.body.max_tool_calls,2);
@@ -1090,6 +1091,6 @@ test("Studio keeps optional image, text and cache counts without manufacturing a
     input_tokens_details:{image_tokens:70,text_tokens:20,cached_tokens:12,untrusted:"ignore"}},
     output:[]});
   await assert.rejects(d.boards(b));
-  assert.deepEqual(receipts,[["invalid",{model:"test-model",inputTokens:90,outputTokens:15,
+  assert.deepEqual(receipts,[["invalid",{provider:"openai",model:"test-model",inputTokens:90,outputTokens:15,
     searches:0,inputImageTokens:70,inputTextTokens:20,cachedInputTokens:12},undefined]]);
 });

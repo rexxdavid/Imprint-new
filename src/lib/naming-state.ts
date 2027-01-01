@@ -11,7 +11,7 @@ import {refinedBrief} from "./ava-refinement";
 import {launchMarket,matchesLaunchMarket} from "./naming-terms";
 import {FIELD_LABELS} from "./questions";
 import {fromReport,digest,version,field,type Approval,type Choices} from "./naming-engine/brief";
-import type {NamingAction,NamingBrief,NamingChoice,NamingScope,NamingCost,NamingMode,NamingRound,NamingView} from "./naming-types";
+import type {NamingAction,NamingBrief,NamingChoice,NamingScope,NamingCost,NamingMode,NamingRound,NamingView,NamingRecovery} from "./naming-types";
 
 export type Work={run:string;brief:NamingBrief;step:number;epoch:number;interview:number;at:number;
   choices:Choices;receipt:Approval;lease:{until:number};grant:string};
@@ -19,6 +19,7 @@ export type NamingState={revision:number;sharedSource?:string;rounds:Partial<Rec
   // Keep the evidence for restored rounds too. Excluded from project().
   studies?:{run:string;dossier:Dossier}[];
   keptName?:{name:string;approval:true;interview:number;epoch:number};
+  recovery?:NamingRecovery;
   pending?:Work;previous:NamingRound[];costs:NamingCost[];issue?:string};
 export function confirmedExistingName(s:Pick<NamingState,"keptName"|"rounds"|"finalist"|"pending">,m:AvaMemory,epoch:number,interview:number) {
   const kept=s.keptName;
@@ -175,7 +176,7 @@ export function project(s:NamingState,inputs:ReturnType<typeof namingInputs>,can
   const {fields,conflicts,suggested,evidence,language,fill}=inputs;
   const job=s.pending;
   return {fields,conflicts,suggested,evidence,language,fill,unanswered:inputs.unanswered,spellingOptions:inputs.spellingOptions,issue:s.issue,revision:revision*1000000+s.revision,
-    canGenerate,history:s.previous,rounds:s.rounds,finalist:s.finalist,
+    canGenerate,history:s.previous,rounds:s.rounds,finalist:s.finalist,recovery:s.recovery,
     progress:job?{mode:job.brief.mode,language:job.brief.language,step:job.step,total:6,busy:true,evidence:job.brief.evidence}:null};
 }
 function validateScope(v:NamingScope){
