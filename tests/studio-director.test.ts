@@ -14,6 +14,7 @@ import {checkedShoot} from "../src/lib/studio-live/photography";
 import {bookDirection} from "../src/lib/studio-live/case-direction";
 import type {CaseStoryboard} from "../src/lib/studio-live/case-storyboard";
 import {independentPrintReview,requestReshoot,requestRetouch,verifyEditorialReceipt} from "../src/lib/studio-live/editorial-job";
+import type {LayoutNode,LayoutPage} from "../src/lib/studio-live/publication-plan";
 
 test("Missing founder evidence cannot publish a generic substitute or the editor's proposal",()=>{
   assert.throws(()=>approvedStory("{}","Copy the model made up."),/missing_approved_story/);
@@ -225,6 +226,82 @@ test("New commissions require page direction and a selected graphic before a con
     graphics:[{device:"Arch",role:"Identify the door",variation:"Widen for the counter",limit:"One per scene"}]};
   assert.deepEqual((await step(data)).edition?.storyboard?.design,manuscript);
   assert.ok(reserved.every(s=>s==="case:search"||s==="case:edit"));
+});
+
+async function publicationEditorialFixture(){
+  const fixture=await editorialFixture();
+  const {decision,project}=fixture;
+  project.identity=JSON.stringify({fonts:[{family:"Fraunces",weight:700,role:"display"},
+    {family:"Atkinson Hyperlegible",weight:400,role:"body"}],colours:[{hex:"#331100"},{hex:"#FFFFE2"}]});
+  const old=decision.storyboard.design!;
+  const text=(source:string,x=60,y=60,width=850,height=150):LayoutNode=>({type:"text",source,x,y,width,height,
+    font:0,size:55,lineHeight:70,colour:0,align:"left"});
+  const picture=(source:string,x=0,y=0,width=1000,height=1000):LayoutNode=>({type:"image",source,x,y,width,height,
+    fit:"contain",focusX:500,focusY:500});
+  const roles=["cover","core","application","application","application"] as const;
+  const titles=["headline","essay-4-title","essay-7-title","essay-5-title","essay-6-title"];
+  const pages:LayoutPage[]=roles.map((kind,i)=>({kind,title:titles[i],background:1,subject:`visual-${i}`,full:true,
+    nodes:[picture(`visual-${i}`),text(titles[i],i%2?480:60,i%2?710:60,i%2?460:850,180)]}));
+  pages[0].nodes.push(picture("master",60,780,220,150));
+  for(const [i,kind] of ["story","logo","colour","type"].entries()){
+    pages.push({kind:kind as LayoutPage["kind"],title:`essay-${i}-title`,background:i%2,subject:"",full:false,
+      nodes:[text(`essay-${i}-title`),text(`essay-${i}-body`,60,330,810,220),...(kind==="logo"?[picture("master",450,660,450,260)]:[])]});
+  }
+  decision.storyboard.design={version:2,headline:old.headline,close:old.close,
+    essays:old.essays.map(({composition,...essay})=>essay),
+    art:{subject:old.art!.subject,specimen:old.art!.specimen,lenses:[],contour:[]},layout:{version:1,pages}};
+  return {...fixture,pages};
+}
+
+test("The live case planner accepts free page layers and rejects nonexistent content before commissioning photos",async()=>{
+  const {step,data,reserved,calls,pages}=await publicationEditorialFixture();
+  const planned=await step(data);
+  assert.equal(planned.edition?.storyboard?.design?.version,2);
+  assert.deepEqual(planned.edition?.storyboard?.design?.layout,{version:1,pages});
+  assert.match(JSON.stringify(calls.at(-1)!.body),/positioned layers/);
+  assert.doesNotMatch(JSON.stringify(planned.edition!.storyboard!.design),/"edge"|"opening"|"composition"/);
+  const source=pages[0].nodes[1];assert.equal(source.type,"text");
+  if(source.type!=="text")throw Error("fixture");
+  for(const invalid of ["essay-99-title","application-19-purpose","new-invented-caption"]){
+    source.source=invalid;
+    await assert.rejects(step(data),/invalid_publication_layout/);
+  }
+  source.source="headline";
+  const visual=pages[0].nodes[0];assert.equal(visual.type,"image");
+  if(visual.type!=="image")throw Error("fixture");
+  visual.source="visual-99";
+  await assert.rejects(step(data),/invalid_publication_layout/);
+  visual.source="visual-0";
+  pages[2].kind="story";
+  await assert.rejects(step(data),/missing_publication_view/);
+  assert(reserved.every(operation=>operation==="case:search"||operation==="case:edit"));
+});
+
+test("The live case planner rejects a missing master before issuing a photographic commission",async()=>{
+  const {step,data,reserved,calls,pages}=await publicationEditorialFixture();
+  for(const page of pages)page.nodes=page.nodes.filter(node=>node.type!=="image"||node.source!=="master");
+  await assert.rejects(step(data),/native_master_missing/);
+  assert.deepEqual(reserved,["case:search","case:edit"]);
+  assert.equal(calls.length,2);
+  assert(calls[0].body.tools);
+  assert.equal((calls[1].body.text as {format:{name:string}}).format.name,"studio_editorial");
+  assert(calls.every(call=>!call.body.images));
+});
+
+test("The live case planner rejects omitted system copy before issuing a photographic commission",async()=>{
+  const {step,data,reserved,calls,pages}=await publicationEditorialFixture();
+  // The required mark essay still exists in the manuscript, but none of its
+  // title or body is placed. All replacement tokens and photographs are valid.
+  for(const page of pages){
+    if(page.title==="essay-1-title")page.title="headline";
+    for(const node of page.nodes)if(node.type==="text"&&["essay-1-title","essay-1-body"].includes(node.source))node.source="headline";
+  }
+  await assert.rejects(step(data),/native_system_coverage/);
+  assert.deepEqual(reserved,["case:search","case:edit"]);
+  assert.equal(calls.length,2);
+  assert(calls[0].body.tools);
+  assert.equal((calls[1].body.text as {format:{name:string}}).format.name,"studio_editorial");
+  assert(calls.every(call=>!call.body.images));
 });
 test("Existing photography follows approved audience evidence without a new plan or a brand-name lookup",async()=>{
   const {data,project,reserved,editorial}=await editorialFixture();

@@ -202,7 +202,8 @@ async function produceCurrent(project:Project,data:RunData,publicTopic:string,co
       const approvedBoard=await verified(board.asset);
       const out=await recordUsageStep({engine:"studio",step:"publication_render",provider:"local",model:"publication"},()=>buildStudioExport({name,story:storyText,core,guideRules:guideRules(project,data.developedCore),namingCulture:project.namingCulture,logo:master,svg,mark:project.mark,productionCount:project.productionCount,colours,fonts,
         board:{title:board.title,story:board.story,image:approvedBoard},applications,media,
-        publication:2,design:edition.storyboard?.design,direction:bookDirection(project,data),...(edition.editorial?{casePhotos:true as const}:{})}));
+        publication:edition.storyboard?.design?.version===2?3:2,design:edition.storyboard?.design,
+        direction:bookDirection(project,data),...(edition.editorial?{casePhotos:true as const}:{})}));
       const pages:Asset[]=[];
       const save=async(kind:"guide"|"kit"|"pdf"|"page",bytes:Uint8Array)=>{
         const digest=createHash("sha256").update(bytes).digest("hex");

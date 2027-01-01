@@ -25,11 +25,12 @@ export function validCoreDesign(design:CoreDesign,options:readonly CoreOption[])
 export type Picture = {opening?:string;openingImage?:string;feeling?:string;id:string; title:string; copy:string; image:string};
 // A reading view for the same verified page. Older deliveries without this
 // metadata continue to show the full PDF artwork.
-// An adaptive reading is bound to the JPEG embedded in the PDF. `image`
+// An adaptive reading is bound to its reviewed page preview. V3 derives the
+// native PDF and this preview from the same canonical document. `image`
 // identifies source art for review, never a substitute for the composition.
 // `full` distinguishes the main placement from incidental crops.
 export type MobileSpread = {
-  publication?:true; edition?:2; page?:string; full?:boolean;
+  publication?:true; edition?:2|3; page?:string; full?:boolean;
   /** Digest of an unbranded action shown alongside its approved application. */
   companion?:string;
   title?:string; copy?:string; ground?:string;
@@ -59,12 +60,14 @@ export type Screen = {
   buildPhase?:"research"|"assembly";
   delivery?:{guideRules?:GuideRules;pages:string[]; spreads?:MobileSpread[]; guide:string; kit:string; kitFileCount?:number; pdf:string; story:string};
 };
+export const isComposedEdition=(spread:Pick<MobileSpread,"edition">|undefined):spread is Pick<MobileSpread,"edition">&{edition:2|3}=>
+  spread?.edition===2||spread?.edition===3;
 // Optional reading assets never replace the actual PDF page with a board,
 // an application proof or a photograph from another spread.
 export function publicationReading(spread:MobileSpread,screen:Pick<Screen,"boards"|"applications"|"logo">,
   unavailable:ReadonlySet<string>,page?:string){
   if(spread.kind==="board")return;
-  if(spread.edition===2){
+  if(isComposedEdition(spread)){
     if(!spread.publication||!page||!/^[a-f0-9]{64}$/.test(page)||page!==spread.page||unavailable.has(page))return;
     return spread;
   }
@@ -79,7 +82,7 @@ export function publicationReading(spread:MobileSpread,screen:Pick<Screen,"board
 // Only words belonging to this page may accompany it. Do not substitute
 // source descriptions, project-wide type samples or internal photo notes.
 export function pageTranscript(spread:MobileSpread){
-  if(spread.edition!==2)return;
+  if(!isComposedEdition(spread))return;
   const title=spread.title?.trim();
   const body=spread.copy?.trim();
   const caption=spread.kind==="core"?spread.caption?.trim():undefined;

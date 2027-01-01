@@ -13,6 +13,7 @@ import {checkFrames} from "./photography";
 import {verifyPhoto} from "./photo-plate";
 import {verifyStoryShoot} from "./story-shoot";
 import {ArtworkRepairHold,assertVisibleArtworkText} from "../artwork-guards";
+import {isComposedEdition} from "./contract";
 
 type Read=(ref:Asset)=>Promise<Uint8Array>;
 const hash=(bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex");
@@ -33,13 +34,17 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
   };
   const pages=await Promise.all(files.pages.map(verified));
   const pdf=await verified(s.pdf.asset),guide=await verified(files.guide),kit=await verified(files.kit);
-  if(!await checkStudioExport(pdf,pages))throw Error("invalid_pdf");
-  const {files:archive,guidePages,fontProof,spreads}=await inspectKit(kit,pdf,guide,p.svg,p.mark,pages,p.fonts,p.name,p.productionCount);
+  // The exact native PDF is checked by replaying its canonical document in
+  // inspectKit. The legacy byte format remains independently checked here.
+  const stored=readStudioKit(kit,p.svg,p.mark);
+  if(stored.input.publication!==3&&!await checkStudioExport(pdf,pages))throw Error("invalid_pdf");
+  const {files:archive,guidePages,fontProof,spreads,native}=await inspectKit(kit,pdf,guide,p.svg,p.mark,pages,p.fonts,p.name,p.productionCount);
   const manifest=JSON.parse(archive.get("Identity/Identity.json")!.toString());
   const selection=data.photography?.selection;
   if(selection&&!edition.editorial)throw Error("invalid_photo_selection");
   const published=selection??edition.mediaOrder;
-  const adaptive=manifest.publication===2;
+  const adaptive=manifest.publication===2||manifest.publication===3;
+  if(manifest.publication===3&&!native)throw Error("invalid_native_edition");
   if(digestOf(manifest.design??null)!==digestOf(currentDesign(data)??null))
     throw Error("invalid_case_manuscript");
   const publication=manifest.publication===1||adaptive&&manifest.casePhotos===true;
@@ -52,9 +57,9 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
     // its exact location in this edition. This also protects books made
     // entirely from approved artwork, without a photographic receipt.
     if(digestOf(files.spreads)!==digestOf(spreads)||spreads.length!==pages.length||
-       spreads.some((page,i)=>!page.publication||page.edition!==2||page.page!==files.pages[i].digest))
+       spreads.some((page,i)=>!page.publication||page.edition!==manifest.publication||page.page!==files.pages[i].digest))
       throw Error("invalid_mobile_edition");
-  }else if(files.spreads.some(s=>s.edition===2))throw Error("invalid_mobile_edition");
+  }else if(files.spreads.some(isComposedEdition))throw Error("invalid_mobile_edition");
   if(edition.editorial){
     if(!edition.binding||edition.shoot||edition.editorial.shots.length!==5||
        digestOf(edition.mediaOrder)!==digestOf([0,1,2,3,4])||digestOf(files.spreads)!==digestOf(spreads))
@@ -210,7 +215,9 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
     if(typeof value==="string")check(path,value);
     else if(value&&typeof value==="object")for(const v of Object.values(value))examine(path,v);
   };
-  examine("Customer copy",manifest);
+  // Native source filenames include font byte digests. Their exact inventory
+  // is validated separately; they are not copy printed for the customer.
+  examine("Customer copy",manifest.publication===3?{...manifest,native:undefined}:manifest);
   // Image and page hashes can contain long sequences of digits. Scan the
   // actual reading copy, never those byte-level identifiers.
   examine("Reading view",files.spreads.map(s=>Object.fromEntries(
@@ -218,7 +225,7 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
   for(const [path,bytes] of archive){
     // inspectKit has verified every Production/ name and byte against the
     // approved artwork. A hex ink followed by a size can resemble a phone number.
-    if(!path.startsWith("Production/")&&deliveryCopyIssue(path))issues.add("Unsafe archive filename.");
+    if(!path.startsWith("Production/")&&!(native&&path.startsWith("Publication/"))&&deliveryCopyIssue(path))issues.add("Unsafe archive filename.");
     if(path.startsWith("Production/")&&path.endsWith(".pdf"))add(path,bytes,"pdf","reference");
     if(!/\.(png|jpg|webp)$/i.test(path))continue;
     const role=path==="Pages/01.jpg"?"cover":path.startsWith("Direction/Moodboard.")?"reveal":
@@ -280,7 +287,7 @@ export async function inspectDelivery(p:Project,data:RunData,read:Read,recognize
     }).sort((a,b)=>ids.indexOf(a.id)-ids.indexOf(b.id));
     const selected=assets.find(a=>a.role==="reveal"&&a.kind==="image");
     if(!selected)throw Error("missing_selected_board");
-    proof.creative={pages:ids,applications,core:manifest.core,
+    proof.creative={...(manifest.publication===3?{publication:3 as const}:{}),pages:ids,applications,core:manifest.core,
       moodboard:{id:selected.id,title:board.title,story:board.story},
       ...(manifest.design?{copyFields:copyFields(manifest.design)}:{}),
       ...(data.corrections?.length?{changedPages:[...new Set(data.corrections.map(e=>e.page+1))]}:{}),

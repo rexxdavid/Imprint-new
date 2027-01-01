@@ -7,11 +7,12 @@ import type {GuideRules,MobileSpread} from "./contract";
 import sharp, { type OverlayOptions } from "sharp";
 import { caseZip } from "../identity-engine/logo-case-zip";
 import {renderProduction,verifyProduction} from "./production-artwork";
-import {validStyleDetails,validGuideRules,readKitArchive,layoutNote,editionProof,distinctPhotographs,validLayouts} from "./studio-kit";
+import {validStyleDetails,validGuideRules,readKitArchive,layoutNote,editionProof,distinctPhotographs,validLayouts,nativePublicationRecord} from "./studio-kit";
 import {validateDirection,type CaseDirection} from "./case-sequence";
 import {readDesignNotes,type DesignNotes} from "./case-notes";
 import {deliveryCopyIssue,privateStudioCopy} from "./publication";
 import { assertStudioMaster } from "./master";
+import {publicationBytes,type RenderedPublication,type PublicationDocument,type PublicationFontAssets} from "./publication-document";
 
 type Bytes = Uint8Array;
 type Image = { image: Bytes };
@@ -33,7 +34,7 @@ export type StudioExportInput = {
   /** Cover, material detail and one photo per application in editorial order. */
   casePhotos?:true;
   /** Keep earlier approved books reproducible with their original renderer. */
-  publication?:1|2;
+  publication?:1|2|3;
   /** Only the public choices required to recompose an adaptive publication. */
   direction?:CaseDirection;
   /** Validated public design decisions. Absent in previously signed editions. */
@@ -155,7 +156,11 @@ function light(hex:string){
 
 export function readStudioKit(kit:Bytes,svg:string,mark?:string){
   const archive=readKitArchive(kit,svg,mark,passages);
-  check(samePdf(archive.pdf,archive.pages));
+  // Native documents are independently recompiled in inspectKit. Their PDF
+  // cannot be checked by the historical one-JPEG-per-page representation.
+  check(archive.input.publication===3?
+    archive.pdf.subarray(0,8).toString("latin1").startsWith("%PDF-1.")&&/%%EOF\s*$/.test(archive.pdf.subarray(-32).toString("latin1")):
+    samePdf(archive.pdf,archive.pages));
   return {...archive,guidePages:readGuide(archive.guide,archive.guideCount)};
 }
 
@@ -302,15 +307,55 @@ export async function buildStudioExport(input:StudioExportInput){
   return {pdf,guide,kit,pages,spreads};
 }
 
+// A local copy correction preserves the inspected guide, proofs and exact
+// font files. Only the native case document and its derived outputs change.
+export async function reprintNativeCopy(kit:Bytes,svg:string,mark:string|undefined,design:DesignNotes){
+  const archive=readStudioKit(kit,svg,mark),input={...archive.input,design};
+  check(input.publication===3&&archive.native&&design.version===2,"invalid_publication_version");
+  const {compileNativeCase,buildNativeCase}=await import("./case-publication");
+  const compiled=await compileNativeCase(input);
+  const fonts=archive.native.fonts;
+  check(publicationBytes({...compiled.document,fonts:fonts.map(({sources,...font})=>font)})
+    .equals(publicationBytes(compiled.document)),"native_font_identity_changed");
+  const replay={document:{...compiled.document,fonts},fontAssets:archivedFontAssets(archive.files)};
+  const {rendered,spreads}=await buildNativeCase(input,replay);
+  check(rendered.pages.length===archive.pages.length,"unexpected_page_change");
+  const files=new Map(archive.files);
+  const {edition,...source}=JSON.parse(files.get("Identity/Identity.json")!.toString("utf8"));
+  const native=nativePublicationRecord(rendered);
+  check(JSON.stringify(native.sources.map(s=>s.name))===JSON.stringify(source.native.sources.map((s:{name:string})=>s.name)),
+    "native_source_inventory_changed");
+  files.set("Publication/Document.json",publicationBytes(rendered.document));
+  for(const item of rendered.sources){
+    const path="Publication/"+item.name,bytes=typeof item.data==="string"?Buffer.from(item.data):buffer(item.data);
+    if(item.name.startsWith("Fonts/"))check(files.get(path)?.equals(bytes),"native_font_bytes_changed");
+    files.set(path,bytes);
+  }
+  const pdf=buffer(rendered.pdf);
+  files.set("Case study.pdf",pdf);
+  rendered.pages.forEach((bytes,i)=>files.set("Pages/"+number(i+1)+".jpg",buffer(bytes)));
+  source.design=readDesignNotes(design,input);source.native=native;
+  files.set("Identity/Identity.json",Buffer.from(JSON.stringify({...source,edition:editionProof(source,rendered.pages.length,files)},null,2)));
+  const updated=new Uint8Array(await caseZip([...files].map(([name,data])=>({name,data}))).arrayBuffer());
+  return {pdf,guide:archive.guide,kit:updated,pages:rendered.pages,spreads};
+}
+
+function archivedFontAssets(files:ReadonlyMap<string,Buffer>):PublicationFontAssets{
+  return new Map([...files].filter(([path])=>path.startsWith("Publication/Fonts/")&&/\.(?:woff2|ttf|otf)$/.test(path))
+    .map(([,bytes])=>[createHash("sha256").update(bytes).digest("hex"),bytes]));
+}
+
 async function assembleEdition(input:StudioExportInput,art?:CommissionArt){
   if(input.namingCulture!==undefined&&!validCulture(input.namingCulture))throw Error("unsafe_studio_request");
   const {name,story,core,logo,svg,colours,fonts,board,media}=input;
   const valid=(v:string,n:number)=>typeof v==="string"&&!!compact(v)&&v.length<=n;
   check(valid(name,150)&&valid(story,5000)&&valid(core,1400)&&valid(board.title,100)&&valid(board.story,500));
   check(input.applications.length===3&&input.applications.every(a=>valid(a.title,100)&&valid(a.purpose,500)));
-  const adaptive=input.publication===2;
+  const native=input.publication===3;
+  const adaptive=input.publication===2||native;
   check(adaptive||input.publication===undefined||input.publication===1&&input.casePhotos===true);
   check(adaptive||(input.direction===undefined&&input.design===undefined));
+  check(native?input.design?.version===2&&!art:input.design?.version!==2,"invalid_publication_version");
   if(input.design!==undefined){
     const ordered=input.applications.map((a,i)=>({...a,layout:a.layout===undefined?i:a.layout}));
     check(validLayouts(ordered),"invalid_layout");
@@ -328,7 +373,7 @@ async function assembleEdition(input:StudioExportInput,art?:CommissionArt){
   // visuals, before rendering or packaging any part of a delivery.
   const copy=[name,story,core,input.namingCulture,colours,fonts,board,applications,media,input.direction,input.design];
   check(!(adaptive?deliveryCopyIssue(copy):privateStudioCopy(copy)),"unsafe_studio_copy");
-  if(adaptive)input={...input,direction:validateDirection(input)};
+  if(adaptive)input={...input,direction:validateDirection(native?{...input,publication:2}:input)};
   if(input.design!==undefined)input={...input,design:readDesignNotes(input.design,input)};
   // Only archive the worker's static vector proof. Do not parse it as a scene
   // or embed it in the markup passed to the text renderer.
@@ -362,9 +407,13 @@ async function assembleEdition(input:StudioExportInput,art?:CommissionArt){
     const layoutSketch=await include(path+" Layout sketch",await sketch(a,i,logo,colours,palette.ground,type));
     views.push({title:a.title,purpose:a.purpose,inUse,layoutSketch,...(input.design===undefined?{}:{layout:a.layout})});
   }
-  const {pages,guidePages,spreads,social}=await renderPages(input,palette,type,art);
-  const pdf=await checked(pages);
+  const {pages,guidePages,spreads,social,native:publication}=await renderPages(input,palette,type,art);
+  const pdf=publication?buffer(publication.pdf):await checked(pages);
   const guide=await checked(guidePages);
+  if(publication){
+    files.push({name:"Publication/Document.json",data:publicationBytes(publication.document)},
+      ...publication.sources.map(({name,data})=>({name:"Publication/"+name,data})));
+  }
   const manifest={name,story,core,
     colours:adaptive?colours.map(({name,role,hex,proportion})=>({name,role,hex,...(proportion===undefined?{}:{proportion})})):colours,
     fonts:adaptive?fonts.map(({family,role,weight})=>({family,role,...(weight===undefined?{}:{weight})})):fonts,
@@ -375,6 +424,7 @@ async function assembleEdition(input:StudioExportInput,art?:CommissionArt){
     applications:views,layoutNote,
     casePhotos:input.casePhotos,publication:input.publication,caseDirection:input.direction,
     design:input.design,
+    ...(publication?{native:nativePublicationRecord(publication)}:{}),
     visuals:media.map(({purpose})=>({purpose}))};
   files.push({name:"Case study.pdf",data:pdf},{name:"Brand guide.pdf",data:guide});
   const previews=pages.map((data,i)=>({name:"Pages/"+number(i+1)+".jpg",data}));
@@ -392,7 +442,8 @@ async function studioPalette(logo:Bytes,colours:StudioExportInput["colours"]){
   return {order,paper,ink,ground};
 }
 
-async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awaited<ReturnType<typeof studioPalette>>,type:EditorialType,art?:CommissionArt){
+type NativeReplay={document:PublicationDocument;fontAssets:PublicationFontAssets};
+async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awaited<ReturnType<typeof studioPalette>>,type:EditorialType,art?:CommissionArt,replay?:NativeReplay){
   const {name,story,core,logo,colours,fonts,board,applications,media}=input;
   const strip=ground===paper?ink:paper;
   const accent=order[Math.floor(order.length/2)];
@@ -509,7 +560,9 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
         else await p.text("Specimen unavailable",548,baseline,1154,Math.floor(step*.34),31,on(ink));
         p.block(on(ink),74,top+step-12,W-148,1);
       }
-      if(guide)await p.text("Use the named families for the roles shown. Check your licence before installing or sharing font files. Fonts are not included.",77,1040,1555,117,32);
+      if(guide)await p.text(input.publication===3?
+        "Use the named families for the roles shown. The editable case study includes its used font files and licences. Check the licence before sharing.":
+        "Use the named families for the roles shown. Check your licence before installing or sharing font files. Fonts are not included.",77,1040,1555,117,32);
       await save(p,{kind:"type",start});
     }
     for(const [index,paragraph] of passages(core).entries()){
@@ -524,7 +577,15 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
     }
   }
   let social:Awaited<ReturnType<typeof import("./case-press").printCollection>>["social"];
-  if(art){
+  let native:RenderedPublication|undefined;
+  if(input.publication===3){
+    check(!art&&input.design?.version===2,"invalid_publication_version");
+    const {buildNativeCase}=await import("./case-publication");
+    const book=await buildNativeCase(input,replay);
+    check(book.rendered.pages.length===book.spreads.length&&book.rendered.pages.length>0,"studio_render_mismatch");
+    native=book.rendered;
+    pages.push(...native.pages);spreads.push(...book.spreads);
+  }else if(art){
     check(input.publication===2&&art.plan.route,"missing_creative_route");
     const {printCollection}=await import("./case-press");
     const book=await printCollection(input,art.commission,art.plan,art.plates,{paper,ink,ground},art.register,art.proof);
@@ -592,7 +653,7 @@ async function renderPages(input:StudioExportInput,{order,paper,ink,ground}:Awai
     await usage.text(a.purpose,x,846,512,290,29);
   }
   guidePages.push(await usage.jpeg());
-  return {pages,guidePages,spreads,fontProof,social};
+  return {pages,guidePages,spreads,fontProof,social,native};
 }
 
 async function compareLogo(logo:Bytes,svg:string){
@@ -642,11 +703,23 @@ export async function inspectKit(kit:Bytes,pdf:Bytes,guide:Bytes,svg:string,mark
   }
   // Independently render from the archived inputs. This catches stale artwork,
   // relabelled specimens and substituted guide pages even with recomputed CRCs.
-  const rendered=await renderPages(input,palette,type,art);
+  const replay=archive.native?{document:archive.native,fontAssets:archivedFontAssets(files)}:undefined;
+  const rendered=await renderPages(input,palette,type,art,replay);
   check(archive.pages.length===rendered.pages.length&&guidePages.length===rendered.guidePages.length&&
     archive.pages.every((page,i)=>page.equals(rendered.pages[i]))&&
     guidePages.every((page,i)=>page.equals(rendered.guidePages[i])),"studio_render_mismatch");
-  return {files,guidePages,fontProof:rendered.fontProof,spreads:rendered.spreads};
+  if(input.publication===3){
+    const native=rendered.native;
+    check(native&&archive.native&&buffer(native.pdf).equals(archive.pdf)&&
+      publicationBytes(native.document).equals(files.get("Publication/Document.json")!),"studio_native_mismatch");
+    const manifest=JSON.parse(files.get("Identity/Identity.json")!.toString("utf8"));
+    check(JSON.stringify(nativePublicationRecord(native))===JSON.stringify(manifest.native),"studio_native_mismatch");
+    for(const source of native.sources){
+      const bytes=typeof source.data==="string"?Buffer.from(source.data):buffer(source.data);
+      check(files.get("Publication/"+source.name)?.equals(bytes),"studio_native_source_mismatch");
+    }
+  }
+  return {files,guidePages,fontProof:rendered.fontProof,spreads:rendered.spreads,native:rendered.native};
 }
 
 // A private collection uses the very same master comparison, type drawing,

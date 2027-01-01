@@ -8,6 +8,7 @@ import type {StudioExportInput} from "./studio-export";
 import {caseLength} from "./sequence-legacy";
 import {validateDirection} from "./case-sequence";
 import {readDesignNotes} from "./case-notes";
+import {publicationBytes,publicationDigest,validatePublication,type PublicationDocument,type RenderedPublication} from "./publication-document";
 
 const number=(n:number)=>String(n).padStart(2,"0");
 const decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
@@ -53,7 +54,39 @@ type Manifest=Pick<StudioExportInput,"name"|"story"|"core"|"fonts"|"colours"|"gu
   visuals:{purpose:string}[];
   layoutNote:string;
   productionCount?:number;
+  native?:NativePublicationRecord;
 };
+
+// Native editions retain a portable source inventory. Hash bytes remain an
+// array in the public manifest, just like the existing edition proof.
+export type NativePublicationRecord={
+  version:1;document:number[];
+  sources:{name:string;digest:number[]}[];
+  fonts:{id:string;family:string;weight:number;embedded:true;files:{name:string;digest:number[]}[]}[];
+};
+const hashBytes=(bytes:Uint8Array|string)=>Array.from(createHash("sha256").update(bytes).digest());
+const hashArray=(value:unknown):value is number[]=>Array.isArray(value)&&value.length===32&&
+  value.every(n=>Number.isInteger(n)&&n>=0&&n<=255);
+const sameHash=(bytes:Uint8Array|string,expected:number[])=>hashBytes(bytes).every((n,i)=>n===expected[i]);
+const sourcePath=(name:string)=>name.length<220&&/^(?:Pages\/\d{2}-[a-z][a-z0-9-]{0,79}\.svg|Fonts\/[a-z0-9-]+\/(?:[a-z0-9-]+-\d{3,4}-[a-f0-9]{16}\.(?:woff2|ttf|otf)|LICENSE\.txt))$/.test(name);
+export function nativePublicationRecord(rendered:RenderedPublication):NativePublicationRecord{
+  check(rendered.digest===publicationDigest(rendered.document));
+  return {version:1,document:hashBytes(publicationBytes(rendered.document)),
+    sources:rendered.sources.map(({name,data})=>({name,digest:hashBytes(data)})),
+    fonts:rendered.fonts.map(({id,family,weight,embedded,files})=>({id,family,weight,embedded,
+      files:files.map(({name,digest})=>({name,digest:Array.from(Buffer.from(digest,"hex"))}))}))};
+}
+function validNativeRecord(record:NativePublicationRecord|undefined){
+  return !!record&&keys(record,["version","document","sources","fonts"])&&record.version===1&&hashArray(record.document)&&
+    Array.isArray(record.sources)&&record.sources.length>0&&record.sources.length<=128&&
+    record.sources.every(s=>s&&keys(s,["name","digest"])&&typeof s.name==="string"&&sourcePath(s.name)&&hashArray(s.digest))&&
+    new Set(record.sources.map(s=>s.name)).size===record.sources.length&&
+    Array.isArray(record.fonts)&&record.fonts.length<=8&&record.fonts.every(f=>f&&keys(f,["id","family","weight","embedded","files"])&&
+      text(f.id,80)&&text(f.family,150)&&Number.isInteger(f.weight)&&f.weight>=100&&f.weight<=1000&&f.embedded===true&&
+      Array.isArray(f.files)&&f.files.length>0&&f.files.length<=8&&f.files.every(s=>s&&keys(s,["name","digest"])&&
+        typeof s.name==="string"&&sourcePath(s.name)&&/\.(?:woff2|ttf|otf)$/.test(s.name)&&hashArray(s.digest)))&&
+    new Set(record.fonts.map(f=>f.id)).size===record.fonts.length;
+}
 
 // Adaptive editions have no fixed page formula. Bind the page inventory to
 // the public decisions, approved artwork and actual rendered files. Keep the
@@ -66,14 +99,14 @@ export function editionProof(manifest:Omit<Manifest,"edition">,count:number,
   for(const [name,bytes] of files){
     if(name!=="Identity/Identity.json")parts.push([name,createHash("sha256").update(bytes).digest("hex")]);
   }
-  const digest=createHash("sha256").update(JSON.stringify(["studio-book-v2",manifest,count,parts])).digest();
+  const digest=createHash("sha256").update(JSON.stringify([manifest.publication===3?"studio-book-v3":"studio-book-v2",manifest,count,parts])).digest();
   return {count,digest:Array.from(digest)};
 }
 
 export function distinctPhotographs({media,logo,applications,board,publication}:StudioExportInput){
   const hash=(bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex");
   const hashes=new Set(media.map(m=>hash(m.image)));
-  return hashes.size===media.length&&(publication!==2||!hashes.has(hash(logo)))&&
+  return hashes.size===media.length&&((publication!==2&&publication!==3)||!hashes.has(hash(logo)))&&
     ![...applications,board].some(a=>hashes.has(hash(a.image)));
 }
 
@@ -109,11 +142,11 @@ function parseManifest(bytes:Buffer){
   const m=JSON.parse(source) as Manifest;
   // The writer always emits pretty-printed UTF-8. Reject duplicate JSON keys,
   // extra fields and malformed values before deriving the expected inventory.
-  check(JSON.stringify(m,null,2)===source&&!privateStudioCopy(m)&&
+  check(JSON.stringify(m,null,2)===source&&!privateStudioCopy(m.publication===3?{...m,native:undefined}:m)&&
     keys(m,["name","story","core","fonts","colours","direction","applications","layoutNote","visuals",
       ...(m.casePhotos===true?["casePhotos"]:[]),...(m.guideRules===undefined?[]:["guideRules"]),
-      ...(m.publication===2?["publication","edition",...(m.caseDirection===undefined?[]:["caseDirection"]),
-        ...(m.design===undefined?[]:["design"])]:
+      ...((m.publication===2||m.publication===3)?["publication","edition",...(m.caseDirection===undefined?[]:["caseDirection"]),
+        ...(m.design===undefined?[]:["design"]),...(m.publication===3?["native"]:[])]:
         m.publication===1&&m.casePhotos?["publication"]:[]),
       ...(m.namingCulture===undefined?[]:["namingCulture"]),...(m.productionCount===undefined?[]:["productionCount"])])&&
     (m.productionCount===undefined||Number.isSafeInteger(m.productionCount)&&m.productionCount>7)&&
@@ -126,16 +159,17 @@ function parseManifest(bytes:Buffer){
     validStyleDetails(m.fonts,m.colours)&&Array.isArray(m.applications)&&m.applications.length===3&&m.applications.every(a=>
       keys(a,["title","purpose","inUse","layoutSketch",...(m.design===undefined?[]:["layout"])])&&
       text(a.title,100)&&text(a.purpose,500))&&
-    Array.isArray(m.visuals)&&(!m.casePhotos||(m.publication===2?m.visuals.length>=5:
+    Array.isArray(m.visuals)&&(!m.casePhotos||((m.publication===2||m.publication===3)?m.visuals.length>=5:
       m.visuals.length===5||m.publication===1&&m.visuals.length===7))&&
     m.visuals.every(v=>keys(v,["purpose"])&&text(v.purpose,500)));
-  if(m.publication===2){
+  if(m.publication===2||m.publication===3){
     if(m.design!==undefined)check(validLayouts(m.applications));
     const {edition}=m;
     check(edition&&keys(edition,["count","digest"])&&Number.isSafeInteger(edition.count)&&edition.count>0&&
       Array.isArray(edition.digest)&&edition.digest.length===32&&
-      edition.digest.every(n=>Number.isInteger(n)&&n>=0&&n<=255)&&!deliveryCopyIssue(m));
+       edition.digest.every(n=>Number.isInteger(n)&&n>=0&&n<=255)&&!deliveryCopyIssue(m.publication===3?{...m,native:undefined}:m));
   }
+  if(m.publication===3)check(m.design?.version===2&&validNativeRecord(m.native));
   return m;
 }
 
@@ -175,11 +209,34 @@ export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,p
   });
   const identityPages=1+Math.ceil(m.colours.length/6)+Math.ceil(m.fonts.length/4)+passages(m.core).length;
   const extraPages=m.casePhotos?0:Math.max(media.length-2,0);
-  const count=m.publication===2?m.edition!.count:m.publication===1?caseLength(m,passages):
+  const count=m.publication===2||m.publication===3?m.edition!.count:m.publication===1?caseLength(m,passages):
     2+passages(m.story).length+identityPages+applications.length+extraPages;
   check(count<files.size);
   const pages=Array.from({length:count},(_,i)=>file("Pages/"+number(i+1)+".jpg"));
   const pdf=file("Case study.pdf"),guide=file("Brand guide.pdf");
+  let native:PublicationDocument|undefined;
+  if(m.publication===3){
+    const record=m.native!,bytes=file("Publication/Document.json");
+    native=validatePublication(JSON.parse(decoder.decode(bytes)));
+    check(publicationBytes(native).equals(bytes)&&sameHash(bytes,record.document)&&native.pages.length===count);
+    const pageNames=native.pages.map((p,i)=>"Pages/"+number(i+1)+"-"+p.id+".svg");
+    check(pageNames.every((name,i)=>record.sources[i]?.name===name)&&
+      record.sources.filter(s=>s.name.startsWith("Pages/")).length===count);
+    for(const source of record.sources)check(sameHash(file("Publication/"+source.name),source.digest));
+    const fontFiles=record.sources.filter(s=>/\.(?:woff2|ttf|otf)$/.test(s.name));
+    const pinned=new Set(native.fonts.flatMap(f=>(f.sources??[]).map(s=>s.digest)));
+    check(native.fonts.every(f=>f.sources?.length)&&pinned.size===new Set(fontFiles.map(f=>Buffer.from(f.digest).toString("hex"))).size&&
+      fontFiles.every(f=>pinned.has(Buffer.from(f.digest).toString("hex"))));
+    const used=new Set<string>();
+    const visit=(nodes:PublicationDocument["pages"][number]["nodes"])=>{for(const node of nodes){
+      if(node.type==="text")used.add(node.font);else if(node.type==="group")visit(node.children);
+    }};
+    for(const page of native.pages)visit(page.nodes);
+    check(used.size===record.fonts.length&&record.fonts.every(f=>used.has(f.id)&&
+      native!.fonts.some(font=>font.id===f.id&&font.family===f.family&&font.weight===f.weight)&&
+      f.files.every(part=>record.sources.some(source=>source.name===part.name&&
+        source.digest.every((n,i)=>n===part.digest[i])))));
+  }
   // Derive every path independently of the received file listing.
   const plan=productionPaths({svg,mark,colours:m.colours,productionCount:m.productionCount});
   check(plan.length===(m.productionCount??0));
@@ -190,11 +247,11 @@ export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,p
     ...(m.publication?{publication:m.publication}:{}),
     ...(m.caseDirection===undefined?{}:{direction:m.caseDirection}),
     colours:m.colours,fonts:m.fonts,svg,mark,logo,board,applications,media,productionCount:m.productionCount};
-  if(m.publication===2){
+  if(m.publication===2||m.publication===3){
     const {edition,...source}=m;
     const expected=editionProof(source,count,files).digest;
     check(edition!.digest.every((n,i)=>n===expected[i])&&(!m.casePhotos||distinctPhotographs(input)));
-    check(JSON.stringify(validateDirection(input))===JSON.stringify(m.caseDirection));
+    check(JSON.stringify(validateDirection(m.publication===3?{...input,publication:2}:input))===JSON.stringify(m.caseDirection));
     if(m.design!==undefined){
       // Revalidate against these exact assets even for a re-packed archive
       // with freshly calculated CRCs and a new edition digest.
@@ -202,5 +259,5 @@ export function readKitArchive(kit:Uint8Array,svg:string,mark:string|undefined,p
       check(JSON.stringify(input.design)===JSON.stringify(m.design));
     }
   }
-  return {files,input,pages,pdf,guide,guideCount:identityPages+1+Math.ceil((m.guideRules?.graphics.length??0)/3)};
+  return {files,input,pages,pdf,guide,native,guideCount:identityPages+1+Math.ceil((m.guideRules?.graphics.length??0)/3)};
 }

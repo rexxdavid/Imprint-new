@@ -6,7 +6,7 @@ import {StudioProgressStatus} from "../StudioProgressStatus";
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {createPortal} from "react-dom";
 import {StudioCountdown,StudioOpening,StudioResearch,StudioUnveil,type StudioStage} from "../motion/StudioMotion";
-import {processing,publicationReading,pageTranscript,type Screen,type Choice,type MobileSpread,type Picture} from "../../src/lib/studio-live/contract";
+import {processing,publicationReading,pageTranscript,isComposedEdition,type Screen,type Choice,type MobileSpread,type Picture} from "../../src/lib/studio-live/contract";
 import {families} from "../../src/lib/studio-live/sequence-legacy";
 import "../identity/specimen-fonts";
 import {matchesEntry,operationRecovery,type Entry,type ApprovedScreen} from "../../src/lib/studio-live/entry";
@@ -170,7 +170,7 @@ function Transcript({spread,s,ground}:{spread:MobileSpread;s:Screen;ground:strin
   if(!words)return null;
   const display=s.fonts.find(f=>/^(display|heading|headline|title)$/i.test(f.role))??s.fonts[0];
   const body=s.fonts.find(f=>/^body$/i.test(f.role))??s.fonts.at(-1);
-  return <article className="mobileView" data-kind={spread.kind} data-publication data-edition="2"
+  return <article className="mobileView" data-kind={spread.kind} data-publication data-edition={spread.edition}
     style={{backgroundColor:ground,color:readingInk(ground,s.colours),fontFamily:family(body?.family),fontWeight:body?.weight}}>
     <div dir="auto">
       {words.title&&<h1 style={{fontFamily:family(display?.family),fontWeight:display?.weight}}>{words.title}</h1>}
@@ -305,9 +305,9 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   const reading=files?.spreads?.[slide];
   const published=files?.spreads?.[0]?.publication===true;
   const readingBook=published&&page==="case";
-  const spread=reading?.publication||reading?.edition===2?publicationReading(reading,s,unavailable,files?.pages[slide]):
+  const spread=reading?.publication||isComposedEdition(reading)?publicationReading(reading,s,unavailable,files?.pages[slide]):
     compact&&reading&&"image" in reading&&reading.image&&fallback===reading.image?undefined:reading;
-  const readingImage=compact&&spread&&spread.edition!==2&&"image" in spread?spread.image:undefined;
+  const readingImage=compact&&spread&&!isComposedEdition(spread)&&"image" in spread?spread.image:undefined;
   const accept=useCallback((next:Screen)=>{
     if(next.name!==initial.name||(s.logo&&next.logo!==s.logo)||next.campaign!==initial.campaign||next.version!==initial.version||next.proof!==initial.proof||next.revision<s.revision)throw Error("changed");
     setScreen(next);
@@ -388,7 +388,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
   },[s.stage,s.revision,s.buildPhase,token,accept,busy,error,refresh,motion]);
   const cover=files?.spreads?.find(spread=>spread.kind==="cover");
   const showingStory=page==="story"||page==="case"&&compact&&spread?.kind==="story"&&!published;
-  const storyImage=showingStory&&cover?.kind==="cover"&&cover.edition!==2&&(!published||publicationReading(cover,s,unavailable))?cover.image:undefined;
+  const storyImage=showingStory&&cover?.kind==="cover"&&!isComposedEdition(cover)&&(!published||publicationReading(cover,s,unavailable))?cover.image:undefined;
   const coreImage=page==="board"?board?.openingImage:undefined;
   const detailImage=coreImage&&coreImage!==fallback?coreImage:board?.image;
   // The publication already contains the final photographs. Do not fetch
@@ -531,7 +531,7 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       title={beats[beat][0]} status={beats[beat][1]}/>;
     foot=<>{replaying?prev("Skip",()=>setReplaying(false)):prev("Identity",back)}{next("Next",advanceBeat)}</>;
   }else if(wait||files&&page==="case"&&(
-    !images[files.pages[slide]]||compact&&spread&&spread.edition!==2&&(
+    !images[files.pages[slide]]||compact&&spread&&!isComposedEdition(spread)&&(
       !!readingImage&&!images[readingImage]||
       !spread.publication&&(spread.kind==="story"||spread.kind==="board"||spread.kind==="core"&&!spread.image)&&!images[selected!.image]||
       (spread.kind==="cover"||spread.kind==="logo"||!spread.publication&&spread.kind==="type")&&!!s.logo&&!logo
@@ -643,9 +643,9 @@ export function StudioJourney({initial,token,close}:{initial:Screen;token?:strin
       const pageKey=files.pages[slide];
       const ground=spread?.publication&&"ground" in spread&&spread.ground&&/^#[0-9a-f]{6}$/i.test(spread.ground)?
         spread.ground:canvasColour;
-      content=<StudioUnveil><div className="caseWrap" data-reflow={!!spread&&spread.edition!==2}>
+      content=<StudioUnveil><div className="caseWrap" data-reflow={!!spread&&!isComposedEdition(spread)}>
         {art(pageKey,"Case study · Page "+(slide+1),"fullpage")}
-        {spread?.edition===2?<Transcript spread={spread} s={s} ground={ground}/>:spread&&<><article className="mobileView" data-kind={spread.kind} data-publication={spread.publication} key={pageKey}
+        {isComposedEdition(spread)?<Transcript spread={spread} s={s} ground={ground}/>:spread&&<><article className="mobileView" data-kind={spread.kind} data-publication={spread.publication} key={pageKey}
           style={{backgroundColor:ground,color:contrastingInk(ground),
             fontFamily:spread.publication?family(s.fonts.find(f=>/^body$/i.test(f.role))?.family):undefined,
             fontWeight:spread.publication?s.fonts.find(f=>/^body$/i.test(f.role))?.weight:undefined}}>

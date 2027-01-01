@@ -57,8 +57,10 @@ function EditorialReview({book,endpoint,version,verdict,onVerdict}:{
   book:CreativeInspection;endpoint:string;version:string;verdict:string;onVerdict:(v:string)=>void;
 }){
   const [social,setSocial]=useState("");
-  const pageChoice=(name:string)=><select name={name} required defaultValue="">
-    <option value="">Choose a page</option>
+  const [postCount,setPostCount]=useState("");
+  const native=book.publication===3;
+  const pageChoice=(name:string,required=true)=><select name={name} required={required} defaultValue="">
+    <option value="">{required?"Choose a page":"No profile shown"}</option>
     {book.pages.map((id,i)=><option key={id} value={id}>Page {i+1}</option>)}
   </select>;
   return <fieldset style={{minWidth:0}}>
@@ -103,12 +105,20 @@ function EditorialReview({book,endpoint,version,verdict,onVerdict}:{
         <input name="social-reason" required maxLength={320}/>
       </label>}
       {social==="included"&&<>
-        <label>Flat profile{pageChoice("social-profile")}</label>
-        {[0,1,2].map(i=><div key={i}>
+        {native&&<label>How many independent social pieces are shown?
+          <select name="social-count" required value={postCount} onChange={event=>setPostCount(event.target.value)}>
+            <option value="">Count the pieces in this edition</option>
+            {Array.from({length:24},(_,i)=><option key={i} value={i+1}>{i+1}</option>)}
+          </select>
+        </label>}
+        <label>{native?"Flat profile, if one appears":"Flat profile"}{pageChoice("social-profile",!native)}</label>
+        {Array.from({length:native?Number(postCount):3},(_,i)=><div key={i}>
           <label>Post {i+1}{pageChoice("social-page-"+i)}</label>
           <label>What does this post do?<input required name={"social-job-"+i} maxLength={320}/></label>
         </div>)}
-        <label><input type="checkbox" name="social-flat" required/>I see exactly one flat profile and three individually designed flat posts, free of devices and mockup frames.</label>
+        <label><input type="checkbox" name="social-flat" required/>{native?
+          "I checked every listed social piece and any profile shown. Each piece works independently, serves a distinct purpose and is free of devices and mockup frames.":
+          "I see exactly one flat profile and three individually designed flat posts, free of devices and mockup frames."}</label>
       </>}
       <label>Editorial verdict
         <select required name="verdict" value={verdict} onChange={e=>onVerdict(e.target.value)}>
