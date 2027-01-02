@@ -67,26 +67,38 @@ export function AvaWelcome({ intake, resume, busy, notice, onStart, sample, cont
 }) {
   const level = useRef(0);
   const page = useRef<HTMLElement>(null);
-  // A phone keyboard can shrink the visual viewport without changing dvh.
+  const details = useRef<HTMLDivElement>(null);
+  // A phone keyboard can both shrink and pan the viewport without changing
+  // dvh. Keep the frame in view and move only the optional fields inside it.
   useEffect(() => {
     const viewport = window.visualViewport;
-    if (!viewport) return;
+    const root = page.current, pane = details.current;
+    if (!viewport || !root || !pane) return;
     const fit = () => {
-      const root = page.current;
-      if (!root) return;
-      if (viewport.scale !== 1 || viewport.height >= window.innerHeight - 1) {
+      if (viewport.scale !== 1 || !viewport.height) {
         root.style.removeProperty("--welcome-height");
+        root.style.removeProperty("--welcome-top");
         return;
       }
       root.style.setProperty("--welcome-height", viewport.height + "px");
+      root.style.setProperty("--welcome-top", Math.max(0, viewport.offsetTop) + "px");
       const field = document.activeElement;
-      if (field instanceof HTMLInputElement && root.contains(field)) {
-        field.scrollIntoView({ block: "nearest" });
+      if (field instanceof HTMLInputElement && pane.contains(field) && pane.clientHeight) {
+        const area = pane.getBoundingClientRect(), input = field.getBoundingClientRect();
+        const gap = Math.min(6, Math.max(0, (area.height - input.height) / 2));
+        if (input.bottom > area.bottom - gap) pane.scrollTop += input.bottom - area.bottom + gap;
+        else if (input.top < area.top + gap) pane.scrollTop += input.top - area.top - gap;
       }
     };
     fit();
     viewport.addEventListener("resize", fit);
-    return () => viewport.removeEventListener("resize", fit);
+    viewport.addEventListener("scroll", fit);
+    pane.addEventListener("focusin", fit);
+    return () => {
+      viewport.removeEventListener("resize", fit);
+      viewport.removeEventListener("scroll", fit);
+      pane.removeEventListener("focusin", fit);
+    };
   }, []);
   return <main ref={page} className={styles.page} data-stage="welcome" data-testid="ava-welcome">
     <div className={`${styles.bar} ${styles.sessionBar}`}>
@@ -112,7 +124,7 @@ export function AvaWelcome({ intake, resume, busy, notice, onStart, sample, cont
         onSubmit={event => { event.preventDefault(); if (!busy) onStart(); }}>
         <h1 id="ava-title">{resume ? "Welcome back." : "Hi, I’m Ava."}</h1>
         {!resume && <p className={styles.avaRole}>Your AI brand strategist</p>}
-        <div className={styles.welcomeDetails} data-testid="ava-welcome-details">
+        <div ref={details} className={styles.welcomeDetails} data-testid="ava-welcome-details">
           <p>{resume ? "Pick up where you left off with Ava. If you’ve finished, you can review your transcript and fill in any remaining details." :
             "One sentence is enough to start. You can bring a name, a logo or just an idea. I’ll help you tell its story."}</p>
           {!resume && <div className={styles.contactForm}>
@@ -633,6 +645,9 @@ export default function AvaConsultation({ token, onExit, onMaterialsHandled }: {
   const [heard, setHeard] = useState("");
   const [reply, setReply] = useState("");
   const [opening, setOpening] = useState(false);
+  // The server saves the opening when audio is queued. The first listening
+  // window is the signal that Ava has actually handed over to the founder.
+  const [awaitingFirstListen, setAwaitingFirstListen] = useState(false);
   const [audioPhase, setAudioPhase] = useState<AudioPhase>("idle");
   const [now, setNow] = useState(Date.now());
   const [recordUntil, setRecordUntil] = useState(0);
@@ -688,6 +703,7 @@ export default function AvaConsultation({ token, onExit, onMaterialsHandled }: {
     continuation.current?.abort();
     continuation.current = null;
     window.clearTimeout(restart.current);
+    setAwaitingFirstListen(false);
     setHandsFree(false);
     setLocalCapture(false);
     setContinuing(false);
@@ -950,6 +966,7 @@ export default function AvaConsultation({ token, onExit, onMaterialsHandled }: {
     // first use. Request the list during the microphone gesture, without text.
     try { window.speechSynthesis?.getVoices(); } catch { /* Captions still work. */ }
     continuation.current = new AbortController();
+    setAwaitingFirstListen(needsGreeting(current));
     setHandsFree(true);
     const playback = new ConversationAudio();
     continuation.current.signal.addEventListener("abort", () => playback.close(), { once: true });
@@ -1037,6 +1054,7 @@ export default function AvaConsultation({ token, onExit, onMaterialsHandled }: {
         setLocalCapture(!current.streamExercise && next==="listening" && played);
         setAudioPhase(next);
         if (next === "listening") {
+          setAwaitingFirstListen(false);
           setNow(Date.now());
           if (!current.streamExercise) setRecordUntil(Date.now() + AUDIO_LIMIT_SECONDS * 1000);
         }
@@ -1154,7 +1172,9 @@ export default function AvaConsultation({ token, onExit, onMaterialsHandled }: {
   const reconnecting = !!offline && operation === "restore";
   const qaEnded = !!session?.voiceCheck && expired && !activeAudio && !offline;
   const writing = !completed && session?.mode === "write" && (typing || !session.voiceAvailable || capped);
-  const currentLine=session ? deviceLine || reply || questionAt(session,turns) || "" : "";
+  const beforeQuestion = !writing && !turns && !!session?.voiceAvailable &&
+    (needsGreeting(session) || awaitingFirstListen);
+  const currentLine=session && !beforeQuestion ? deviceLine || reply || questionAt(session,turns) || "" : "";
   const guide=answerGuide(session?.memory.focus??"", currentLine, turns===0);
   const alternate=writing && reworded;
   // Keep the complete approved prompt available to assistive technology,
@@ -1176,6 +1196,7 @@ export default function AvaConsultation({ token, onExit, onMaterialsHandled }: {
   const showCountdown=recording && !localCapture && secondsLeft<=5 && secondsLeft>0;
   const label = reconnecting ? "Reconnecting…" : offline === "access" ? "Unavailable" : offline ? "Offline"
     : voiceProblem || recognitionFailed ? "Voice paused" : qaEnded ? "Session ended" : localCapture ? phaseLabels.listening : continuing ? "Getting ready" : opening ? "Waiting for microphone" : phase === "idle" && !session ? "Connecting"
+    : beforeQuestion && phase === "thinking" ? "Getting ready"
     : phase === "idle" && completed ? "Complete" : phaseLabels[phase];
   const showTalk=session && !closing && !privacy && !editing && !preparing && !completed &&
     !qaEnded && !(session.voiceCheck && capped && !activeAudio);
@@ -1212,6 +1233,7 @@ export default function AvaConsultation({ token, onExit, onMaterialsHandled }: {
   if(logo&&closing&&session)return <main><ClientLogo token={token} back={()=>setLogo(false)}/></main>;
   return (
     <main className={styles.page} data-testid="ava-consultation"
+      data-before-question={showTalk && beforeQuestion || undefined}
       data-writing={writing || undefined} data-recap={closing&&!inNaming||undefined}
       data-stage={naming && closing ? "naming" : closing ? "complete" : privacy ? "privacy" : editing || preparing || completed ? "review" : "interview"}
       data-hands-free={String(handsFree)} data-mode={session?.mode} data-revision={session?.revision}>
@@ -1343,12 +1365,12 @@ export default function AvaConsultation({ token, onExit, onMaterialsHandled }: {
               ) : (qaEnded || (session.voiceCheck && capped && !activeAudio)) ? null : (
                 <>
                   {heard && <p className={styles.heard}>You · {heard}</p>}
-                  <div key={turns} className={styles.turnPrompt}>
+                  {!beforeQuestion && <div key={turns} className={styles.turnPrompt}>
                     <h1 className={styles.question} data-testid="ava-question" aria-live="polite" aria-busy={submittingAudio}
                       aria-label={!alternate && currentLine!==prompt ? currentLine : undefined}>{prompt}</h1>
                     {currentLine && !reply && phase!=="speaking" && <p data-testid="ava-question-context"
                       aria-hidden={!alternate && !!sampleText(currentLine) || undefined}>{alternate ? guide.hint : guide.context}</p>}
-                  </div>
+                  </div>}
                   {writing ? (
                     <>
                       <div className={styles.composer}>
@@ -1408,6 +1430,7 @@ export default function AvaConsultation({ token, onExit, onMaterialsHandled }: {
                       )}
                       {!capped && !attemptsUsed && !expired && (
                         <p id="ava-conversation" aria-live="polite">{opening ? "Waiting for microphone permission…"
+                          : beforeQuestion && handsFree ? (audioPhase === "speaking" ? "" : "Ava will greet you first.")
                           : deviceLine ? "Your microphone is off while I speak."
                           : showCountdown ? "You can add more when we review your answers."
                           : hesitating && recording ? "Still listening. Keep going if there’s more."

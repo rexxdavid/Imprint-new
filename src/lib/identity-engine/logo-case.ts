@@ -346,7 +346,8 @@ export async function casePackage(record:CaseRecord,renderColour?:ColourRenderer
     narrative.push("",(i+1)+" / "+d.title,d.idea,d.rationale,d.construction,
       ...(d.strategy?["Logo type — "+logoFormLabel(d.strategy.form)+" · "+techniques[d.strategy.technique],
         "Why this form — "+d.strategy.why,"Feature to look for — "+d.strategy.feature,
-        ...(d.strategy.insight?["Visual contrast — "+d.strategy.insight]:[]),"Brief evidence — "+d.strategy.basis,"Public source "+d.source]:[]),
+        ...(d.strategy.insight?["Visual contrast — "+d.strategy.insight]:[]),
+        ...(d.strategy.basis?["Brief evidence — "+d.strategy.basis]:[]),...(d.source?["Public source "+d.source]:[])]:[]),
       ...(d.strategy?.studies?["Proposed pencil alternatives","A — "+d.strategy.studies.left,"B — "+d.strategy.studies.right]:[]),
       ...(d.process?["Proposed working drawings",d.process.source,d.process.extraction,d.process.application]:[]),
       ...(d.notes?["Design intent",...Object.values(d.notes).filter(Boolean)]:[]),d.mark?.story??"");

@@ -1,8 +1,8 @@
 "use client";
 
-import {isLogoTrio} from "../../src/lib/identity-engine/logo-trio";
+import {distinct,isLogoTrio} from "../../src/lib/identity-engine/logo-trio";
 import {completeLogoSet} from "../../src/lib/identity-engine/client-logo-set";
-import {saveLogoGrant,readLogoGrant,clearLogoGrant,type LogoGrant} from "../../src/lib/identity-engine/logo-progress";
+import {saveLogoGrant,readLogoGrant,clearLogoGrant,setLogoStudyOpen,readLogoWork,saveLogoWork,type LogoGrant} from "../../src/lib/identity-engine/logo-progress";
 import {offerTopic,marketQueries} from "../../src/lib/identity-engine/logo-market";
 import {logoColourPng} from "./LogoColourArt";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -45,12 +45,10 @@ type SketchReply=Omit<Sketch,"at"> & Cost & Partial<Draft> & {continuation?:stri
 type Recovery={research:Research;index:number;feedback?:string;id:string;rough?:SketchReply;ready?:boolean;caseId:string;
   retry?:boolean;retryOf?:string};
 
-// Tab-only checkpoint for an interrupted redraw. Keep it outside the study,
-// exported files and persistent storage. Never retain the archive key. A
-// fresh archive unlock and an unchanged project are required on each read.
-const slot=(id:string)=>"imprint:pending-redraw:v1:"+id;
-function forgetRedraw(id:string){
-  try{sessionStorage.removeItem(slot(id));}catch{/* Tab storage disabled. */}
+// Recovery stores only the encrypted lookup and grant. The images stay in
+// the authenticated study. Reloading never issues a drawing or retry.
+function forgetRedraw(id:string,client?:ClientAccess){
+  clearLogoGrant(id,client?.archiveScope,"pending-redraw");
 }
 async function recoveryKey(client?:ClientAccess){
   const reply=await fetch((client?"/api/identity/logo/client":endpoint)+"?archive=unlock",{
@@ -65,27 +63,21 @@ async function recoveryKey(client?:ClientAccess){
   try{return await crypto.subtle.importKey("raw",raw,"AES-GCM",false,["encrypt","decrypt"]);}
   finally{raw.fill(0);}
 }
-function contextFor(record:CaseRecord){
-  return new TextEncoder().encode(JSON.stringify([slot(record.id),record.source?.sourceRevision,record.created]));
-}
+type PendingDrawing=Pick<Recovery,"id"|"index"|"feedback"|"ready"|"retry"|"retryOf">&{
+  signed?:string;draftAt?:string;versions:number;
+};
 async function saveRedraw(record:CaseRecord,pending:Recovery,client?:ClientAccess){
   const {id,index,feedback,rough,ready,retry,retryOf}=pending;
   const signed=rough?.continuation??pending.research.ticket;
-  const iv=crypto.getRandomValues(new Uint8Array(12));
-  const data=new TextEncoder().encode(JSON.stringify({id,index,feedback,signed,ready,retry,retryOf,
-    draftAt:rough?record.drafts?.[index]?.at:undefined,versions:record.book[index]?.length??0}));
-  const sealed=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:contextFor(record)},await recoveryKey(client),data);
-  sessionStorage.setItem(slot(record.id),JSON.stringify({iv:[...iv],bytes:[...new Uint8Array(sealed)],until:Date.now()+7200000}));
+  const data:PendingDrawing={id,index,feedback,signed,ready,retry,retryOf,
+    draftAt:rough?record.drafts?.[index]?.at:undefined,versions:record.book[index]?.length??0};
+  await saveLogoWork("pending-redraw",record,client?.providerScope,client?.archiveScope??"",data,()=>recoveryKey(client));
 }
 async function readRedraw(record:CaseRecord,client?:ClientAccess):Promise<Recovery|undefined>{
   if(!record.study||client&&client.project.sourceRevision!==record.source?.sourceRevision)return;
-  const raw=sessionStorage.getItem(slot(record.id));
-  if(!raw)return;
-  const {iv,bytes,until}=JSON.parse(raw);
-  if(!Number.isFinite(until)||until<=Date.now()){forgetRedraw(record.id);return;}
-  const data=await crypto.subtle.decrypt({name:"AES-GCM",iv:new Uint8Array(iv),additionalData:contextFor(record)},
-    await recoveryKey(client),new Uint8Array(bytes));
-  const {id,index,feedback,signed,ready,retry,retryOf,draftAt,versions}=JSON.parse(new TextDecoder().decode(data));
+  const pending=await readLogoWork<PendingDrawing>("pending-redraw",record,client?.providerScope,client?.archiveScope??"",()=>recoveryKey(client));
+  if(!pending)return;
+  const {id,index,feedback,signed,ready,retry,retryOf,draftAt,versions}=pending;
   if(!signed||!record.study.directions[index]||(record.book[index]?.length??0)!==versions)return;
   const draft=record.drafts?.[index];
   if(draftAt&&(!draft||draft.at!==draftAt||draft.chosen==="neither"))return;
@@ -491,11 +483,11 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     const record=archive.current.current;
     if(!record||record.id!==next.caseId)throw Error("Reopen your original study.");
     try{await saveRedraw(record,next,client);setRecoveryWarning("");}
-    catch{forgetRedraw(record.id);setRecoveryWarning("Keep this tab open. Recovery after refresh is unavailable.");}
+    catch{forgetRedraw(record.id,client);setRecoveryWarning("Keep this tab open. Recovery after refresh is unavailable.");}
   }
   function dismissRecovery(){
     const id=archive.current.current?.id;
-    if(id)forgetRedraw(id);
+    if(id)forgetRedraw(id,client);
     setRecovery(undefined);setRecoveryWarning("");
   }
   const [choice,choose]=useState<Choice|null>(null);
@@ -524,7 +516,8 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const study=result?.study;
   const versions=Object.values(book);
   const hasTrio=!!study && isLogoTrio(study.directions) && (!!result?.ticket || !result?.message);
-  const canDraw=!!result?.ticket && hasTrio;
+  const partial=!!client&&!!study?.directions.length&&study.directions.length<3&&distinct(study.directions);
+  const canDraw=!!result?.ticket && (hasTrio||partial);
   // A rejected pencil request still used a refinement. Conversely, an ink
   // version following two rejected roughs can be the very first saved ink.
   const visualAttempts=[...versions.flat(),...Object.values(archive.record?.drafts??{}),
@@ -697,14 +690,20 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       "Logo "+(index+1)+" · v"+next[index].length))
       throw Error("The drawing is on this page. Download a ZIP before leaving. Further drawing has stopped.");
     dismissRecovery();
-    if(client&&completeLogoSet(research.study,next))clearLogoGrant(caseId);
+    if(client&&completeLogoSet(research.study,next))clearLogoGrant(caseId,client.archiveScope);
     return receipt;
   }
   async function developStudy(fresh:Research){
     updateBudget(fresh);
-    if (!Array.isArray(fresh.study?.directions) || fresh.study.directions.length>3 ||
-        (fresh.ticket && (!isLogoTrio(fresh.study.directions)||fresh.completionTicket)) ||
-        (fresh.completionTicket && fresh.study.directions.length>=3) ||
+    const directions=fresh.study?.directions;
+    const savedBefore=archive.current.current;
+    const prior=savedBefore?.study?.directions??[];
+    const partialGrant=!!client&&!!fresh.completionTicket&&Array.isArray(directions)&&directions.length<3;
+    if (!Array.isArray(directions) || directions.length>3 ||
+        (fresh.ticket && !(partialGrant?directions.length>0&&distinct(directions):isLogoTrio(directions))) ||
+        (fresh.completionTicket && !partialGrant) ||
+        prior.some((d,i)=>d.title!==directions[i]?.title||d.idea!==directions[i]?.idea||
+          d.construction!==directions[i]?.construction||d.strategy?.feature!==directions[i]?.strategy?.feature) ||
         !Array.isArray(fresh.study.findings) || !fresh.study.sources?.length) {
       throw new Error("The research was incomplete. No drawings were requested.");
     }
@@ -712,36 +711,43 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     setResult(fresh);
     focus(status);
     const saved=archive.change({study:fresh.study,marks:client?{}:markVersions(fresh.study),message:fresh.message},
-      fresh.ticket?"Research completed":"Research saved",fresh.message??fresh.study.directions.map(d=>d.title).join(" · "));
+      fresh.ticket&&!fresh.completionTicket?"Research completed":"Research saved",fresh.message??fresh.study.directions.map(d=>d.title).join(" · "));
     const record=archive.current.current;
     if(client&&record){
-      try{await saveLogoGrant(record,client.providerScope,fresh,()=>recoveryKey(client));}
+      try{await saveLogoGrant(record,client.providerScope,fresh,()=>recoveryKey(client),client.archiveScope);}
       catch{setRecoveryWarning("Keep this tab open to finish your logos. We couldn’t save a shortcut for refreshing.");}
     }
     if(!await saved || !fresh.ticket)return;
     let remaining=fresh.remainingCents;
-    for(let i=0;i<fresh.study.directions.length;i++){
+    // Finish only commissions the appended directions. A legacy completion-only
+    // grant never allowed any drawing, so that first upgrade can draw the set.
+    const from=result?.ticket?prior.length:0;
+    for(let i=from;i<fresh.study.directions.length;i++){
       if (stop.current) break;
+      if(savedBefore?.book[i]?.length||savedBefore?.drafts?.[i]||savedBefore?.events.some(event=>
+        event.action==="Drawing requested"&&event.detail==="Logo "+(i+1)))continue;
       if (!client && (remaining===undefined||remaining<minimum)) throw new Error("There are insufficient funds for the next sketch. Earlier results remain available.");
       remaining=(await sketch(fresh,i)).remainingCents;
     }
     if(stop.current)await archive.change({},"Generation stopped");
   }
-  // A short round never commissions drawings or triggers a paid retry.
   // Only this explicit click can ask for the missing concepts.
   async function finishSet(){
     if(!client || !result?.completionTicket || hasTrio || pending.current || !canStart || locked)return;
     pending.current=true;stop.current=false;setError("");setStopping(false);
     setStage({index:-1,message:"Finishing the three logo ideas…"});
+    let received=false;
     try{
       if(!await archive.change({},"Missing logo ideas requested"))return;
       if(stop.current)return;
       const fresh=await request<Research>({action:"research",completionTicket:result.completionTicket,
         visualConsent:true,providerScope:client.providerScope},undefined,client);
+      received=true;
       await developStudy(fresh);
     }catch(e){
-      if(e instanceof RequestError && ["expired_ticket","provider_consent_required","invalid_ticket","duplicate_request","generation_failed"].includes(e.code??"")){
-        if(archive.current.current)clearLogoGrant(archive.current.current.id);
+      // A later drawing error must not discard newly saved ideas and grants.
+      if(!received&&e instanceof RequestError && ["expired_ticket","provider_consent_required","invalid_ticket","duplicate_request","generation_failed"].includes(e.code??"")){
+        if(archive.current.current)clearLogoGrant(archive.current.current.id,client.archiveScope);
         setResult({...result,completionTicket:undefined});
       }
       report(e);
@@ -776,7 +782,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     finally { pending.current=false; setStage(null);setStopping(false); }
   }
   async function draw(index:number,feedback?:string) {
-    if (!result?.ticket || !canDraw || pending.current || !canStart || (feedback && !refinements)) return false;
+    if (!result?.ticket || !canDraw || pending.current || !canStart || (feedback && (!hasTrio||!refinements))) return false;
     pending.current=true;stop.current=false;setError("");
     try { await sketch(result,index,feedback);return true; }
     catch(e) { report(e);void archive.change({},"Drawing interrupted","Logo "+(index+1));return false; }
@@ -794,34 +800,48 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
     if (pending.current) return;
     setRecovery(undefined);setRecoveryWarning("");
     choose(null);setBook({});setResult(null);setConsent(false);setResetting(false);setError("");
-    if(client){reload?.();return;}
+    if(client){
+      if(archive.current.current)setLogoStudyOpen(archive.current.current.id,client.archiveScope,false);
+      reload?.();return;
+    }
     if (historical) {setBrief(blank);setTopic("");}
     archive.reset();void archive.reload();void checkAccess(useSunburst);focus(top);
   }
-  async function restore(id:string) {
+  async function restore(id:string,automatic=false) {
     if(linked||pending.current||archive.reading||(!client&&!access?.authorized))return;
     pending.current=true;
     try{
       const saved=await archive.reopen(id,client?.project);
       if(!saved)return;
       setRecoveryWarning("");
-      try{setRecovery(await readRedraw(saved,client));}
-      catch{setRecovery(undefined);setRecoveryWarning("We couldn’t unlock redraw recovery. Reopen this study before ordering another drawing.");}
+      let recovered:Recovery|undefined;
+      try{recovered=await readRedraw(saved,client);}
+      catch{setRecoveryWarning("We couldn’t unlock redraw recovery. Reopen this study before ordering another drawing.");}
       if(client&&!saved.study){archive.reset();setError("This study ended before any results were saved. Your current brief is ready to review.");return;}
+      let grant:LogoGrant={};
+      if(client&&saved.study&&!completeLogoSet(saved.study,saved.book)){
+        try{grant=await readLogoGrant(saved,client.project.sourceRevision,client.providerScope,()=>recoveryKey(client),client.archiveScope);}
+        catch{setRecoveryWarning("We couldn’t reopen drawing access. Your saved work is still here.");}
+      }
+      if(client&&completeLogoSet(saved.study,saved.book))clearLogoGrant(id,client.archiveScope);
+      if(automatic&&!grant.ticket&&!grant.completionTicket&&!recovered){archive.reset();return;}
+      if(client)setLogoStudyOpen(id,client.archiveScope,true);
+      setRecovery(recovered);
       setSunburst((saved.study as (Study & {imageModel?:string})|undefined)?.imageModel===sunburstModel);
       setAutoResearch(saved.study?.researchMode==="auto");
       setBrief(saved.brief);setTopic(saved.publicTopic);setBook(saved.book);choose(saved.choice);
-      let grant:LogoGrant={};
-      if(client&&saved.study&&!completeLogoSet(saved.study,saved.book)){
-        try{grant=await readLogoGrant(saved,client.project.sourceRevision,client.providerScope,()=>recoveryKey(client));}
-        catch{setRecoveryWarning("We couldn’t reopen drawing access. Your saved work is still here.");}
-      }
       setResult(saved.study?{study:saved.study,message:saved.message,remainingCents:access?.remainingCents,...grant}:null);
       setConsent(false);setResetting(false);
       setError(saved.study?"":"Only the brief was recovered. Starting a new test requires fresh consent.");
       focus(top);
     } finally {pending.current=false;}
   }
+  const attemptedRestore=useRef(false);
+  useEffect(()=>{
+    if(!client||attemptedRestore.current||archive.reading||archive.record||pending.current||briefPage!=="brief"||!archive.resumeId)return;
+    attemptedRestore.current=true;
+    void restore(archive.resumeId,true);
+  },[client,archive.resumeId,archive.reading,archive.record,briefPage]);
   async function exportStudy(){
     if(!archive.record||packing)return;
     setPacking(true);
@@ -961,6 +981,9 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   </div>;
   const clientHeader=client&&<LogoHeader stage="logos" markLabel={brief.secondary==="monogram"?"Monogram":"Symbol"} includeMark={wantsMark||!!archive.record?.core} back={back} disabled={pendingChange}
     onMark={eligible&&!locked?openMark:undefined} onType={eligible&&!locked?showTypography:undefined}/>;
+  const finishAction=client&&!hasTrio&&result?.completionTicket&&!stale?
+    <button type="button" data-testid="complete-logo-trio" className={s.primary}
+      disabled={!canStart||locked} onClick={()=>void finishSet()}>Finish my 3 logos</button>:null;
   const lab=<div className={s.lab+(client?" "+s.client:"")} data-testid="paid-logo-lab">
     <div className={s.wrap} tabIndex={-1} ref={top}>
       {!client&&<div className={s.top}>
@@ -1099,14 +1122,16 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       </div> : <div data-testid="paid-results">
         {client?<>{progress}
           {stale&&<p className={s.warn} role="alert">Your brief has changed. You can still view and download this earlier study.</p>}
-          {hasTrio?<WordmarkComparison key={archive.record?.id} name={brief.name} token={client.token}
+          {hasTrio||partial?<WordmarkComparison key={archive.record?.id} name={brief.name} token={client.token}
+            finishAction={finishAction}
             study={study} book={book} record={archive.record} choice={choice}
             stageIndex={stage?.index} saving={selecting} locked={locked} select={select}
             openMark={openMark} showTypography={showTypography}
             details={(index,version,latest)=><Drawing index={index} name={brief.name} concept={study.directions[index]}
               versions={book[index]??[]} review={{version,latest}} record={archive.record} change={archive.change}
               locked={locked} active={stage?.index===index} queued={!!stage&&stage.index<index&&!book[stage.index]}
-              choice={choice} choose={select} frame={frame} draw={draw} canDraw={canDraw} price=""
+              choice={choice} choose={select} frame={frame} draw={draw}
+              canDraw={canDraw&&(hasTrio||(!book[index]?.length&&!archive.record?.drafts?.[index]))} price=""
               canPay={canStart&&canDraw&&!locked} refinements={refinements}/>}
           />:<div className={s.resultHead}><h1>Research for {brief.name}</h1></div>}
         </>:<div className={s.resultHead}>
@@ -1131,12 +1156,12 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
           </div>}
         </div>}
         {!client&&progress}
-        {!hasTrio && <p role="alert" className={s.warn}>{result?.message || "A full set of three logos was unavailable. No image requests were sent."}</p>}
-        {client&&!hasTrio&&result?.completionTicket&&!stale&&<div className={s.draft}>
-          <p>We’ll keep the research and ask {client.providerLabel||"the same provider"} for the missing ideas.
-            Once we have three, we’ll draw all three.{!client.testing&&" This uses up to $2.80 from the shared budget."}</p>
-          <button type="button" data-testid="complete-logo-trio" className={s.primary}
-            disabled={!canStart||locked} onClick={()=>void finishSet()}>Finish my 3 logos</button>
+        {!hasTrio&&!partial && <p role="alert" className={s.warn}>{result?.message || "A full set of three logos was unavailable. No image requests were sent."}</p>}
+        {client&&finishAction&&<div className={s.draft}>
+          {partial&&result?.message&&<p role="status">{result.message}</p>}
+          <p>We’ll keep your research and saved drawings and ask {client.providerLabel||"the same provider"} only for what’s missing.
+            {!client.testing&&" This uses up to $2.80 from the shared budget."}</p>
+          {!partial&&finishAction}
         </div>}
         {client&&!busy&&!stale&&!canDraw&&!result?.completionTicket&&!completeLogoSet(study,book)&&!recovery&&
           <p className={s.note}>Return to the brief to start a new set. Your saved work stays here.</p>}

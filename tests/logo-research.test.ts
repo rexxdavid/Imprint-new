@@ -708,13 +708,20 @@ test("the visual planner uses reserves, preserves requested forms and never inve
   const art=make("Turn","pictorial","custom illustration");
   const b={...brief,logoIntent:{kinds:["picture","illustration","wordmark"] as ["picture","illustration","wordmark"],feelings:[],essential:false}};
   const bad=make("Wrong","pictorial","direct");
-  for(const fault of [{source:99},{source:1},{source:0},{source:"2"},{strategy:{...bad.strategy,basis:99}},
-    {strategy:{...bad.strategy,basis:0}},{strategy:{...bad.strategy,why:""}},{strategy:{...bad.strategy,insight:""}},
+  for(const fault of [{strategy:{...bad.strategy,basis:99}},{strategy:{...bad.strategy,basis:"01"}},
+    {strategy:{...bad.strategy,basis:0}},{strategy:{...bad.strategy,why:""}},{source:1,idea:"Trace reference 1 exactly."},
     {strategy:{...bad.strategy,form:"not-a-form"}},{strategy:{...bad.strategy,technique:"unknown"}},
     {rationale:"A reason. ".repeat(60)+"private@example.org"}]){
     const rows=designFromObservations({concepts:[{...bad,...fault},word,art]},plan,refs,b);
     assert.deepEqual(rows.map(r=>r.title),["Turn","Spine"]);
     assert.equal(isLogoTrio(rows),false);
+  }
+  for(const fault of [{source:99},{source:1},{source:0},{source:"2.0"},{strategy:{...bad.strategy,insight:""}}]){
+    const rows=designFromObservations({concepts:[{...bad,...fault},word,art]},plan,refs,b);
+    assert.equal(isLogoTrio(rows),true);
+    assert.equal(rows[0].strategy?.basis,"Offer — "+brief.business);
+    assert.equal(rows[0].source,undefined);
+    assert.equal(rows[0].strategy?.insight,undefined);
   }
   const rows=designFromObservations({concepts:[word,word,make("Extra","abstract","direct"),art,picture]},plan,refs,b);
   assert.deepEqual(rows.map(r=>r.title),["Fold","Turn","Spine"]);
@@ -788,4 +795,54 @@ test("Client logo research records a high verified receipt without changing inde
   const result=await withLogoScope(true,()=>researchLogo(brief,topic));
   assert(result.costUSD>=1);assert.equal(calls.length,3);assert.equal(result.directions.length,3);
   await assert.rejects(researchLogo(brief,topic),/logo_research_cost_unverified/);
+});
+const founderIntent={kinds:["wordmark","badge","combo"] as ["wordmark","badge","combo"],feelings:[],essential:false};
+const visualProposals=[
+  {title:"The first stroke",source:1,idea:"A trace of the pump repeats in the lettering.",rationale:"It can travel from a small label to a large box.",construction:"Shape the top of the l into the short outstretched neck of a pump.",
+    strategy:{basis:1,why:"The exact name leads on small labels.",form:"wordmark",technique:"direct",feature:"The l extends to the right.",insight:"Copy the rejected visual."}},
+  {title:"Woven edge",source:5,idea:"The edge of a linen wrap encloses the name.",rationale:"The badge can be printed on a folded card.",construction:"Work the last two strokes of the name into a single woven edge.",
+    strategy:{basis:2,why:"The approved linen band becomes a seal.",form:"emblem",technique:"direct",feature:"A woven turn forms the border.",insight:"Keep the edge broken instead of adding a second band."}},
+  {title:"Shared gesture",source:3,idea:"A hollow in a palm receives the oil.",rationale:"One gesture links both products.",construction:"Use an open palm in profile and align its hollow with the dot of the final letter.",
+    strategy:{basis:3,why:"The shape can identify a small jar.",form:"combination",technique:"negative-space",feature:"A drop defined by the palm.",insight:"As shown in the rejected visual."}},
+];
+const bodycare={...brief,name:"Ìlérí",business:"Body oil and shea–baobab balm",positioning:"Amber glass and a raw linen wrap",audience:"People who share daily care",use:"A linen label",logoIntent:founderIntent};
+const singleRef=[{source:5,digest:"a".repeat(64),observation:"An unbroken band.",avoid:"Avoid a second band."}];
+test("with only source five, keep three independent brief-led designs and remove unverified citations",()=>{
+  const plan=planLogo(bodycare,[]);
+  const rows=designFromObservations({concepts:visualProposals},plan,singleRef,bodycare);
+  assert.deepEqual(rows.map(d=>d.strategy?.form),["wordmark","emblem","combination"]);
+  assert.deepEqual(rows.map(d=>d.source),[undefined,5,undefined]);
+  assert.deepEqual(rows.map(d=>d.strategy?.presentation),["name","lockup","lockup"]);
+  assert.equal(rows[0].strategy?.basis,"Offer — "+bodycare.business);
+  assert.doesNotMatch(JSON.stringify(rows),/rejected visual/);
+  assert.ok(isLogoTrio(rows));
+});
+test("the actual three labels and string IDs work, without treating a source index as a citation",()=>{
+  const concepts=visualProposals.map((p,i)=>({...p,source:"5",strategy:{...p.strategy,form:["Wordmark","Badge","Icon + name"][i],basis:String(i+1)}}));
+  const plan=planLogo(bodycare,[]);
+  const rows=designFromObservations({concepts},plan,singleRef,bodycare);
+  assert.deepEqual(rows.map(d=>d.strategy?.form),["wordmark","emblem","combination"]);
+  assert.ok(rows.every(d=>d.source===5));
+  const held=[rows[1]];
+  const done=designFromObservations({concepts},plan,singleRef,bodycare,held);
+  assert.deepEqual(done,[held[0],rows[0],rows[2]],"any earlier drawings must keep their original index");
+});
+test("a completion briefs just the two requested missing forms and permits reuse of a single approved image",async t=>{
+  const calls=setup(t,undefined,{concepts:[visualProposals[0],visualProposals[2]]});
+  const prior={directions:designFromObservations({concepts:[visualProposals[1]]},planLogo(bodycare,[]),singleRef,bodycare),
+    costUSD:0.094,explored:1,findings:["An unbroken band."],references:singleRef,
+    sources:Array.from({length:5},(_,i)=>({title:"Source "+i,url:"https://source"+i+".example"}))};
+  const done=await researchLogo(bodycare,"body care","visual",[],async()=>{throw Error("unnecessary search")},prior);
+  assert.equal(calls.length,1);
+  const prompt=JSON.parse(calls[0].body).messages[0].content;
+  assert.match(prompt,/only allowed visual source IDs: 5/i);
+  assert.match(prompt,/reuse/i);
+  assert.doesNotMatch(prompt,/"source":1\b|No type quota/);
+  const data=JSON.parse(JSON.parse(calls[0].body).messages[1].content);
+  assert.deepEqual(data.plan.requestedSlots.map((s:{form:string})=>s.form),["wordmark","combination"]);
+  assert.deepEqual(data.plan.available,["wordmark","combination"]);
+  assert.deepEqual(data.completion.retained[0].form,"emblem");
+  assert.equal(data.completion.count,2);
+  assert.deepEqual(done.directions.map(d=>d.strategy?.form),["emblem","wordmark","combination"]);
+  assert.deepEqual(done.directions[0],prior.directions[0]);
 });

@@ -5,7 +5,10 @@ import {withAISettings,AIProviderError,providerFailureMessage} from "../ai-provi
 import {recordUsageFailure,recordUsageWarning,withUsageContext,type UsageOperation} from "../ai-usage";
 import {takeRepairs} from "../repair-log";
 import {withoutPublicPrices} from "../naming-terms";
-import { readLogoIntent, matchesRequestedSlots, type ClientBrief } from "./logo-intent";
+import { assignLogoSlots, readLogoIntent, matchesRequestedSlots, type ClientBrief } from "./logo-intent";
+import {planLogo} from "./logo-strategy";
+import {distinct} from "./logo-trio";
+import {withLogoDiagnostics,finishLogoDiagnostics} from "./logo-diagnostics";
 import { offerTopic, marketQueries } from "./logo-market";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -31,8 +34,8 @@ import { LIVE_SKETCH_FLAG } from "./sketchbook-adapter";
 const studyCents=LOGO_RESEARCH_CENTS, sketchCents=Math.ceil(LOGO_SKETCH_RESERVATION_USD*100);
 type Env=Record<string,string|undefined>;
 const fullStudy=VISUAL_RESEARCH_CENTS+6*PHASE_CENTS;
-type Ticket={providerScope?:string;imageModel?:typeof ADMIN_SUNBURST;planner?:DrawingPlanner;visual?:true;next?:(Continuation & {index:number;nonce:string});project?:LogoProjectRef;sourceRevision?:string;expires:number;run:string;brief:LogoBrief;directions:LogoStudy["directions"]};
-type Completion={providerScope:string;sourceRevision:string;expires:number;brief:ClientBrief;topic:string;reviewed:string[];study:LogoStudy};
+type Ticket={providerScope?:string;imageModel?:typeof ADMIN_SUNBURST;planner?:DrawingPlanner;visual?:true;partial?:true;next?:(Continuation & {index:number;nonce:string});project?:LogoProjectRef;sourceRevision?:string;expires:number;run:string;brief:LogoBrief;directions:LogoStudy["directions"]};
+type Completion={providerScope:string;sourceRevision:string;expires:number;brief:ClientBrief;topic:string;reviewed:string[];study:LogoStudy;drawRun?:string};
 const blocked="Paid logo tests are disabled on this server.";
 const invalidTicket="Reopen the current research result in the same session.";
 
@@ -67,9 +70,8 @@ function open(value:unknown,session:string):Ticket {
   return ticket;
 }
 
-// A partial study grants authority for one design pass only. Keep project
-// evidence private even in browser storage. A completion is never a drawing
-// ticket and a ticket for another session cannot be used here.
+// The completion grant buys one design pass only. A separate drawing ticket
+// covers only directions that have actually passed review.
 function completionKey(session:string){
   return createHmac("sha256",session).update("imprint/logo-completion/v1").digest();
 }
@@ -449,26 +451,43 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
         const result=prior?await api.research(drawingBrief,topic,"visual",reviewed,undefined,prior):
           adaptive ? await api.research(drawingBrief,topic,client?"visual":"experience",reviewed) : await api.research(drawingBrief,topic);
         const evidence=prior??result;
-        const verified=result.directions.map(primaryOnly).filter(d=>d.strategy?.presentation &&
-          evidence.references?.some(r=>r.source===d.source && !!evidence.sources[r.source-1]) && validDevelopmentBrief(drawingBrief,d,""));
+        const facts=new Set(planLogo(drawingBrief,reviewed).anchors.map(a=>a.label+" — "+a.value));
+        if(namingCulture)facts.add("Approved cultural direction — "+namingCulture);
+        const hasEvidence=(d:LogoStudy["directions"][number])=>d.source===undefined
+          ? !!d.strategy?.basis && facts.has(d.strategy.basis) && !d.strategy.insight
+          : evidence.references?.some(r=>r.source===d.source && !!evidence.sources[r.source-1]);
+        const verified=client?result.directions.map(primaryOnly).filter(d=>d.strategy?.presentation &&
+          hasEvidence(d) && validDevelopmentBrief(drawingBrief,d,"")):[];
         const chosen=client?selectLogoDirections(verified,drawingBrief.logoIntent,prior?.directions):[];
         const study=client ? {...evidence,directions:chosen,explored:chosen.length,
           costUSD:Number(((prior?.costUSD??0)+result.costUSD).toFixed(9))} : planner ? {...result,planner,...variant,
           ...(automatic?{researchMode:"auto",queries:marketQueries(topic).map(query=>withoutPublicPrices(query)).filter(Boolean)}:{})} : result;
+        if(client)finishLogoDiagnostics(study.directions);
+        // A completion is a new research operation, but retained drawings must
+        // keep their original one-use run/index even across repeated finishes.
+        const drawRun=completion?.drawRun??run;
+        const expires=Date.now()+7200000;
         if(client&&!isLogoTrio(study.directions)&&study.references?.length&&study.references.every(r=>study.sources[r.source-1])){
           const completionTicket=sealCompletion({providerScope:ai.providerScope,sourceRevision:sourceRevision!,
-            brief:drawingBrief,topic,reviewed,study,expires:Date.now()+7200000},session);
+            brief:drawingBrief,topic,reviewed,study,expires,drawRun},session);
           const count=study.directions.length;
-          const message=count===0?"We saved the research. We still need three distinct logo ideas.":
-            count===1?"We saved one logo idea. We still need two more.":"We saved two logo ideas. We still need one more.";
-          return {costUSD:result.costUSD,result:{completionTicket,study,message}};
+          const missing=assignLogoSlots(drawingBrief.logoIntent,study.directions).missing.map(slot=>slot.kind);
+          const needed=missing.length===3-count?new Intl.ListFormat("en").format(missing):
+            count===0?"three distinct logo ideas":count===1?"two more":"one more";
+          const saved=prior?.directions.length===count?"This pass added no new ideas. Your work is saved.":
+            count===0?"We saved the research.":count===1?"We saved one logo idea.":"We saved two logo ideas.";
+          const message=saved+" We still need "+needed+".";
+          const partial=count>0 && count<3 && distinct(study.directions) &&
+            study.directions.every(d=>d.strategy?.presentation && hasEvidence(d) && validDevelopmentBrief(drawingBrief,d,""));
+          const ticket=partial?seal({providerScope:ai.providerScope,run:drawRun,brief:drawingBrief,sourceRevision,
+            visual:true,partial:true,directions:study.directions,expires},session):undefined;
+          return {costUSD:result.costUSD,result:{completionTicket,ticket,study,message}};
         }
-        // Check all three prompts before authorizing the first image. A
-        // partial set still returns the research and settles its cost once.
+        // Admin comparisons and completed founder studies still require three.
         if(planner && result.exploration?.issue && !study.directions.length){
           return {costUSD:result.costUSD,result:{study,message:result.exploration.issue+" No drawings were requested."}};
         }
-        if (!isLogoTrio(study.directions) || (client && (!study.references?.length || study.directions.some(d=>!d.strategy?.presentation || !study.references?.some(r=>r.source===d.source))))) {
+        if (!isLogoTrio(study.directions) || (client && (!study.references?.length || study.directions.some(d=>!d.strategy?.presentation || !hasEvidence(d))))) {
           return {costUSD:result.costUSD,result:{study,message:errors.logo_concepts_incomplete}};
         }
         if(client && drawingBrief.logoIntent && !matchesRequestedSlots(drawingBrief.logoIntent,study.directions)){
@@ -485,8 +504,8 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
           !exploration.selected.every((id,i)=>exploration.candidates.find(c=>c.id===id)?.hook===study.directions[i].strategy?.feature))){
           return {costUSD:result.costUSD,result:{study,message:errors.logo_concepts_incomplete}};
         }
-        const ticket=seal({providerScope:ai.providerScope,run,planner,...variant,brief:drawingBrief,...(client?{sourceRevision,visual:true as const}:project?{project}:{}),
-          directions:study.directions,expires:Date.now()+7200000},session);
+        const ticket=seal({providerScope:ai.providerScope,run:drawRun,planner,...variant,brief:drawingBrief,...(client?{sourceRevision,visual:true as const}:project?{project}:{}),
+          directions:study.directions,expires},session);
         return {costUSD:result.costUSD,result:{ticket,study}};
       };
     } else {
@@ -499,7 +518,11 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       }
       // Draw and refinement use the signed source, never a replacement in the request.
       visual=client && ticket.visual===true;
-      if(visual&&!ticket.next)ensure(isLogoTrio(ticket.directions),invalidTicket,"invalid_ticket",403);
+      if(visual&&!ticket.next){
+        const valid=ticket.partial? action==="draw" && ticket.directions.length>0 &&
+          ticket.directions.length<3 && distinct(ticket.directions) : isLogoTrio(ticket.directions);
+        ensure(valid,invalidTicket,"invalid_ticket",403);
+      }
       ensure(!ticket.next? action!=="develop":visual && action==="develop" && body.index===ticket.next.index,
         invalidTicket,"invalid_ticket",403);
       project=ticket.project;
@@ -577,7 +600,8 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     const pending=await unsettledLogoCents();
     // The provider check is free and precedes the durable action lock. Check
     // enough headroom for a complete round before initiating research.
-    const required=completion?cents+6*PHASE_CENTS:visual?(action==="research"?fullStudy:action==="develop"?cents:2*cents):action==="research"?cents+3*sketchCents:cents;
+    const remainingDirections=completion?.drawRun ? 3-completion.study.directions.length : 3;
+    const required=completion?cents+2*remainingDirections*PHASE_CENTS:visual?(action==="research"?fullStudy:action==="develop"?cents:2*cents):action==="research"?cents+3*sketchCents:cents;
     ensure(testing||await remainingLogoCents()>=required,"The remaining test allowance is too small for this step.","budget_exhausted",402);
     ensure((isStudy?body.providerScope:ticketProviderScope)===ai.providerScope,
       "The AI provider settings changed, or this study has an older permission. Reload the brief and approve the current provider before starting a new study.","provider_consent_required",403);
@@ -606,7 +630,9 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
     const usage={engine:"logo" as const,sessionId:usageSessionId,runId:run,brandName:name,operation};
     try {
       const {costUSD,result}=await withAISettings(providerSettings,()=>withUsageContext(usage,async()=>{
-        const outcome=await withLogoScope(testing,execute);
+        const outcome=await withLogoScope(testing,()=>withLogoDiagnostics({
+          enabled:testing&&action==="research",sessionId:usageSessionId,runId:run,completion:!!completion,checkProject,
+        },execute));
         const study=outcome.result.study as {directions?:unknown[]}|undefined;
         const incomplete=action==="research"&&(typeof outcome.result.message==="string"||!Array.isArray(study?.directions)||study.directions.length!==3);
         const missingFinal=(action==="draw"||action==="refine"||action==="develop")
@@ -642,7 +668,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
       if(operation?.lastStatus!=="failed"){
         try{
           const step=action==="research"?"research-search":action==="refine"?"logo_refinement":"logo_generation";
-          await withUsageContext(usage,()=>recordUsageFailure({step,provider:"local",model:"logo-policy",errorCode:code}));
+          await withUsageContext(usage,()=>recordUsageFailure({step,provider:"local",model:"logo-policy",errorCode:error instanceof ReviewError?error.inspectionCode??code:code}));
         }catch{/* keep the generation error */}
       }
       const studyError=isStudy && error instanceof StudyError ? error : undefined;

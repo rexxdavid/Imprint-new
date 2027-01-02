@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {capture,initialCase,type CaseRecord,type Sketch,type Study} from "../src/lib/identity-engine/logo-case";
 import {encodeCase} from "../src/lib/identity-engine/logo-case-store";
 import {completeLogoSet} from "../src/lib/identity-engine/client-logo-set";
-import {saveLogoGrant,readLogoGrant,clearLogoGrant} from "../src/lib/identity-engine/logo-progress";
+import {saveLogoGrant,readLogoGrant,clearLogoGrant,activeLogoStudy,setLogoStudyOpen,saveLogoWork,readLogoWork} from "../src/lib/identity-engine/logo-progress";
 
 const brief={name:"Field",business:"Printing",audience:"Writers",positioning:"Stitched by hand",meaning:"Open pages",
   personality:"Curious",use:"Spines",avoid:"",research:"",preference:"open" as const,format:"open" as const};
@@ -49,7 +49,7 @@ test("A founder must have three usable concepts and three distinct drawings to c
   assert.equal(completeLogoSet(study,book),false);
 });
 
-test("An unfinished study can be reopened only in its tab, with a fresh unlock and unchanged study",async t=>{
+test("Tab fallback still requires a fresh unlock and an unchanged study",async t=>{
   const store=new Map<string,string>();
   const old=Object.getOwnPropertyDescriptor(globalThis,"sessionStorage");
   Object.defineProperty(globalThis,"sessionStorage",{configurable:true,value:{
@@ -80,4 +80,76 @@ test("An unfinished study can be reopened only in its tab, with a fresh unlock a
     assert.equal(store.size,0);
   }
   assert.equal(unlocks,16);
+});
+
+function browser(t:import("node:test").TestContext){
+  const storage=(name:"localStorage"|"sessionStorage")=>{
+    const original=Object.getOwnPropertyDescriptor(globalThis,name),values=new Map<string,string>();
+    Object.defineProperty(globalThis,name,{configurable:true,value:{
+      get length(){return values.size;},key:(index:number)=>[...values.keys()][index]??null,
+      getItem:(id:string)=>values.get(id)??null,setItem:(id:string,value:string)=>values.set(id,value),
+      removeItem:(id:string)=>values.delete(id),
+    }});
+    t.after(()=>{if(original)Object.defineProperty(globalThis,name,original);else Reflect.deleteProperty(globalThis,name);});
+    return values;
+  };
+  return {device:storage("localStorage"),tab:storage("sessionStorage")};
+}
+const makeKey=()=>crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+test("Both permissions survive a fresh tab but cannot move to another project, provider or study",async t=>{
+  const {device,tab}=browser(t),record=fixture(1);
+  const key=await makeKey(),unlock=async()=>key;
+  const rev=record.source!.sourceRevision,scope="e".repeat(64);
+  const grant={ticket:"drawing-only",completionTicket:"finish-only"};
+  await saveLogoGrant(record,"provider",grant,unlock,scope);
+  assert.equal(device.size,1);
+  assert.equal(tab.size,0);
+  const [[id,value]]=device;
+  assert.doesNotMatch(value,/drawing-only|finish-only|Field|Fold|Printing/);
+  assert.equal(activeLogoStudy(scope,[record]),record.id);
+  setLogoStudyOpen(record.id,scope,false);
+  assert.equal(activeLogoStudy(scope,[record]),undefined);
+  setLogoStudyOpen(record.id,scope,true);
+  assert.equal(activeLogoStudy(scope,[{id:"new"},record]),undefined);
+  const reordered=JSON.parse(JSON.stringify(record,(_,v)=>v&&typeof v==="object"&&!Array.isArray(v)?
+    Object.fromEntries(Object.entries(v).reverse()):v));
+  assert.deepEqual(await readLogoGrant(reordered,rev,"provider",unlock,scope),grant);
+  assert.deepEqual(await readLogoGrant(record,rev,"provider",unlock,"other"),{});
+  await assert.rejects(readLogoGrant(record,rev,"provider",makeKey,scope));
+  await assert.rejects(readLogoGrant(record,rev,"other",unlock,scope));
+  const changed=structuredClone(record);
+  changed.study!.directions[0].rationale="An unrelated story";
+  await assert.rejects(readLogoGrant(changed,rev,"provider",unlock,scope));
+  device.set(id,JSON.stringify({...JSON.parse(value),until:Date.now()+5000}));
+  await assert.rejects(readLogoGrant(record,rev,"provider",unlock,scope));
+  device.set(id,value);
+  await saveLogoWork("pending-redraw",record,"provider",scope,{signed:"ink-1",id:"attempt-123"},unlock);
+  assert.equal(device.size,2);
+  assert.doesNotMatch([...device.values()].join(""),/ink-1|attempt-123/);
+  assert.deepEqual(await readLogoWork("pending-redraw",record,"provider",scope,unlock),{signed:"ink-1",id:"attempt-123"});
+  activeLogoStudy("other",[]);
+  assert.equal(device.size,2);
+  activeLogoStudy(scope,[]);
+  assert.equal(device.size,0);
+});
+
+test("A legacy encrypted completion pass migrates on unlock without a new expiry",async t=>{
+  const {device,tab}=browser(t),record=fixture(1),scope="f".repeat(64);
+  const key=await makeKey(),unlock=async()=>key,revision=record.source!.sourceRevision;
+  const id="imprint:logo-work:v1:"+record.id,until=Date.now()+300000;
+  const iv=crypto.getRandomValues(new Uint8Array(12)),study=record.study!;
+  const aad=new TextEncoder().encode(JSON.stringify([id,record.created,revision,"provider",until,study.costUSD,
+    study.references?.map(r=>r.digest),study.directions.map(d=>[d.title,d.idea,d.construction,d.strategy?.feature])]));
+  const bytes=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:aad},key,new TextEncoder().encode("previous-pass"));
+  tab.set(id,JSON.stringify({iv:[...iv],bytes:[...new Uint8Array(bytes)],until}));
+  assert.equal(activeLogoStudy(scope,[record]),record.id);
+  assert.deepEqual(await readLogoGrant(record,revision,"provider",unlock,scope),{completionTicket:"previous-pass"});
+  assert.equal(tab.size,0);
+  const [[name,encrypted]]=device;
+  assert.equal(JSON.parse(encrypted).until,until);
+  assert.doesNotMatch(encrypted,/previous-pass/);
+  assert.deepEqual(await readLogoGrant(record,revision,"provider",unlock,scope),{completionTicket:"previous-pass"});
+  device.set(name,JSON.stringify({...JSON.parse(encrypted),until:Date.now()-1}));
+  assert.deepEqual(await readLogoGrant(record,revision,"provider",unlock,scope),{});
+  assert.equal(device.size,0);
 });
