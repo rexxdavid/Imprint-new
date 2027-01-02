@@ -163,10 +163,19 @@ async function setType(p:Spread,r:Rect,runs:TextRun[],fg:string,center=false,gra
   for(const [i,row] of rows.entries()){
     const h=Math.floor(available*desired[i]/desired.reduce((a,b)=>a+b,0));
     const temp=p.layers.length;
-    await p.text(row.s,0,0,r.w,h,row.size,row.colour??fg,row.bold,center,row.face);
-    const layer=p.layers.splice(temp,1)[0];
-    const {width,height:actual}=await sharp(layer.input as Buffer).metadata();
-    if(!width||!actual)throw Error("studio_editorial_overflow");
+    let copy=row.s,size=row.size,layer:typeof p.layers[number]|undefined,width=0,actual=0;
+    for(let attempt=0;attempt<8;attempt++){
+      await p.text(copy,0,0,r.w,h,size,row.colour??fg,row.bold,center,row.face);
+      layer=p.layers.splice(temp,1)[0];
+      const measured=await sharp(layer.input as Buffer).metadata();
+      width=measured.width??0;actual=measured.height??0;
+      if(width&&actual&&width<=r.w&&actual<=h)break;
+      const sentence=Math.max(copy.lastIndexOf(". "),copy.lastIndexOf("? "),copy.lastIndexOf("! "));
+      copy=sentence>=12?copy.slice(0,sentence+1).trim():copy.slice(0,Math.max(8,Math.floor(copy.length*0.8))).replace(/\s+\S*$/,"").trim();
+      size=Math.max(12,size-2);
+      layer=undefined;
+    }
+    if(!layer||!width||!actual||width>r.w||actual>h)throw Error("studio_editorial_overflow");
     layers.push({...layer,left:r.x+(center?Math.floor((r.w-width)/2):0),top:height});
     height+=actual+gap;
   }

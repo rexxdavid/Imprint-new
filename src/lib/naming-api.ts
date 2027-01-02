@@ -1,6 +1,7 @@
 import {journal} from "./journey-log";
 import {clientTesting} from "./client-testing";
-import {withUsageContext,recordUsageFailure,recordUsageHold} from "./ai-usage";
+import {withUsageContext,recordUsageFailure,recordUsageHold,recordUsageWarning} from "./ai-usage";
+import {takeRepairs} from "./repair-log";
 import {rangeMatchesOffers} from "./product-range";
 import {generationReady} from "./generation-readiness";
 import {directionText,namingDossier,researchContext} from "./brief-research";
@@ -315,7 +316,7 @@ async function performWork(token:string,id:string,job:Work) {
       ledger:{...ledger,
         async event(r,stage,payload){
           await ledger.event(r,stage,payload);
-          if(stage==="research")market=payload as MarketStudy;
+          if(stage==="research"&&payload&&typeof payload==="object"&&Array.isArray((payload as MarketStudy).queries))market=payload as MarketStudy;
           if(stage==="pool")pool=payload as Pool;
           if(stage==="stories")ready={...(payload as Omit<Ready,"status">),status:"ready"};
           if(steps[stage]===undefined)return;
@@ -368,6 +369,7 @@ async function performWork(token:string,id:string,job:Work) {
     if(pulse)clearInterval(pulse);
     if(avaJobs.get(id)===controller)avaJobs.delete(id);
   }
+  for(const repair of takeRepairs())await recordUsageWarning({step:repair.step,provider:"local",model:"naming-repair",errorCode:"repaired_output"});
   if(!delivered){
     if(["generation_failed","research_budget_unverified","naming_transport_failed"].includes(issue))
       await recordUsageFailure({step:"name-generation",provider:"local",model:"naming-policy",errorCode:issue});

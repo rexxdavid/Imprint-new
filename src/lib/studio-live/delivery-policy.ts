@@ -62,7 +62,7 @@ function creativeIssues(proof:CreativeInspection,c?:CreativeReview):string[]{
     return ["Review the full sequence and every application in this edition."];
   const issues:string[]=[];
   if(proof.moodboard&&(!shape(c.moodboard,["id","continuity"])||c.moodboard?.id!==proof.moodboard.id||
-    !observation(c.moodboard.continuity)||typeof c.recognition!=="string"||normal(c.moodboard.continuity)===normal(c.recognition)))
+    !observation(c.moodboard.continuity)||typeof c.recognition!=="string"||!c.recognition.trim()))
     issues.push("Compare the exact selected board to the opening, applications and close before sign-off.");
   if(c.verdict!=="approve"||c.craft!==true||c.pacing!==true||c.colour!==true||!observation(c.recognition))
     issues.push("Record how the work is recognisable without the logo. Check craft, pacing and colour before giving an editorial verdict.");

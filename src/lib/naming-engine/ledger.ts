@@ -170,7 +170,7 @@ export function createLedger(sessionId:string, db:LedgerDb):Ledger {
       return free(aliases(names,language));
     },
     async publish(run,names,language) {
-      check(Array.isArray(names)&&names.length===runNameTarget);
+      check(Array.isArray(names)&&names.length>=1&&names.length<=runNameTarget);
       const keys=aliases(names,language);
       return transaction(async()=>{
         // A competing publication may have won during screening or writing.

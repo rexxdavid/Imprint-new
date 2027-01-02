@@ -1,6 +1,7 @@
 import {runtimeAvaConsentScopes} from "./ava-provider-consent";
 import {resolveAIProvider,AIProviderError} from "./ai-provider";
-import {withUsageContext} from "./ai-usage";
+import {withUsageContext,recordUsageWarning} from "./ai-usage";
+import {takeRepairs} from "./repair-log";
 import {currentOffers, rangeMatchesOffers} from "./product-range";
 import { privateAvaText } from "./ava-privacy";
 import {strategyEnabled} from "./strategy-store";
@@ -544,6 +545,7 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
               throw error;
             }
           }
+          for (const repair of takeRepairs()) await recordUsageWarning({step:repair.step,provider:"local",model:"ava-repair",errorCode:"repaired_output"});
           // Use the remaining server time *after* analysis, including provider
           // latency. Direct speech already selected a question before analysis
           // and is only enabled in the opening minutes.

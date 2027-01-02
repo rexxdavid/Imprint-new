@@ -38,7 +38,12 @@ const positive=(status:string)=>["confirmed","corrected","planned"].includes(sta
 const blocked=(s:string)=>privateAvaText(s)||restrictedUse(s)||/\b(?:private|confidential)\b/i.test(s);
 const word=/[\p{L}\p{M}\p{N}]/u;
 function span(answer:string,quote:string,value:string){
-  if (!value || value!==value.trim() || !quote.includes(value))return;
+  if (!value || value!==value.trim())return;
+  if(!quote.includes(value)){
+    const found=originalSpan(quote,value);
+    if(!found)return;
+    value=found;
+  }
   const start=answer.indexOf(quote)+quote.indexOf(value);
   const end=start+value.length;
   const before=answer.slice(0,start),after=answer.slice(end);

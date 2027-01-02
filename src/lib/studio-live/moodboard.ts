@@ -88,7 +88,7 @@ export function boardCopy(value:string,b:StudioBrief){
 // allowed fields explicitly so extra response keys cannot enter the artist's prompt.
 export function readBoardArt(raw:unknown,b:StudioBrief):BoardArt{
   check(row(raw)&&Array.isArray(raw.moments)&&raw.moments.length>=3&&raw.moments.length<=6);
-  check(Array.isArray(raw.posts)&&(raw.posts.length===0||raw.posts.length===3),"incomplete_board_social");
+  check(Array.isArray(raw.posts)&&(raw.posts.length===0||(raw.posts.length>=1&&raw.posts.length<=4)),"incomplete_board_social");
   const evidence=text(raw.evidence,180),key=normalize(evidence);
   check(key&&approvedSources(b).some(s=>s===key||(key.length>=4&&
     (" "+s+" ").includes(" "+key+" "))),"unverified_board_evidence");

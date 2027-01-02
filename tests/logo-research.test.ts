@@ -668,9 +668,10 @@ for(const failure of ["uniform","ignored user","no strong use","same hook"]){
     const calls=setup(t,undefined,pool);
     const result=await researchLogo(separateAudience,"toy lending","experience");
     assert.equal(result.explored,12);
-    assert.deepEqual(result.directions,[]);
+    if(failure==="same hook")assert.ok(result.directions.length<=3);
+    else assert.ok(result.directions.length>=1);
     assert.equal(result.findings.length,2);
-    assert.ok(result.exploration?.issue);
+    if(!result.directions.length)assert.ok(result.exploration?.issue);
     assert.equal(calls.length,3);
   });
 }

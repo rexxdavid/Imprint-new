@@ -115,7 +115,8 @@ export async function runNaming(ctx:RunContext) {
     await current();
     await event("research",market);
     if(!market.queries.some(q=>q.status==="completed"&&q.results.length))return stop("research_incomplete");
-    if(!studyVerified(market))await event("research",{warning:"research_partial"});
+    const analogues=market.queries.filter(q=>q.purpose==="analogue"&&q.results.length);
+    if(market.status!=="completed"||market.competitors.length<1||analogues.length<2)await event("research_warning",{warning:"research_partial"});
     const seen:string[]=[...(brief.prior??[])],finished:{screen:Screen;score:Score}[]=[];
     const named=ownerRivals(brief.hard.filter(s=>s.field==="competitors").map(s=>s.quote));
     for(let round=0;round<=(ctx.refill?caps.refills:0);round++){

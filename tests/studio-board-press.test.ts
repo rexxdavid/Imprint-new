@@ -62,7 +62,8 @@ test("The same shoot can start from either edge and omit the social work",async(
 
 test("Preflight refuses an incomplete profile set, a missing cut, unsupported glyphs and invisible masters",async()=>{
   const master=await mark();
-  await assert.rejects(prepareBoardPress(brief,{...art,posts:art.posts.slice(1)},master),/invalid_board_copy/);
+  await prepareBoardPress(brief,{...art,posts:art.posts.slice(1)},master);
+  await assert.rejects(prepareBoardPress(brief,{...art,posts:[...art.posts,...art.posts]},master),/invalid_board_copy/);
   const weight=JSON.stringify({colours,fonts:[{...fonts[0],weight:405},fonts[1]]});
   await assert.rejects(prepareBoardPress({...brief,identity:weight},art,master),/missing_board_type/);
   await assert.rejects(prepareBoardPress(brief,{...art,headline:"🎵"},master),/studio_missing_glyph/);

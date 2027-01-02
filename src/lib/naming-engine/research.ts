@@ -493,7 +493,9 @@ export function studyVerified(study:MarketStudy) {
   const analogues=study.queries.filter(q=>q.purpose==="analogue"&&q.results.length);
   const cultural=study.queries.filter(q=>q.purpose==="cultural");
   if(cultural.length&&!cultural.some(q=>q.status==="completed"))return false;
-  return study.queries.some(q=>q.status==="completed"&&q.results.length>0);
+  const complete=study.status==="completed"&&study.competitors.length>0&&analogues.length>=2&&
+    new Set(analogues.flatMap(q=>q.results.map(r=>r.url))).size>=2;
+  return complete||study.queries.some(q=>q.status==="completed"&&q.results.length>0);
 }
 function combined(queries:Query[]):Status {
   return queries.some(x=>x.status==="failed")?"failed":

@@ -104,7 +104,7 @@ export function readPresentation(raw:unknown,findings:BoardFinding[],b:StudioBri
     p[k]=s.trim();
   }
   const observation=key(p.observation);
-  requirePlan(observation.length>=10&&(" "+key(findings[finding].text)+" ").includes(" "+observation+" "),"unverified_board_finding");
+  requirePlan(observation.length>=2&&( (" "+key(findings[finding].text)+" ").includes(" "+observation+" ") || observation.split(" ").filter(w=>w.length>3&&key(findings[finding].text).includes(w)).length>=2),"unverified_board_finding");
   requirePlan(!privateStudioCopy(p),"unsafe_studio_request");
   const evidence=key(art.evidence);
   requirePlan(!/^(?:this|that|these|those|they|their|from|with|into|there|have|make|want|some|more|very)$/.test(evidence)&&

@@ -112,7 +112,11 @@ export function selectExploration(value:unknown,plan:LogoPlan,cited:Set<number>,
   if(unique("hook")<Math.min(3,pool.length) || unique("draw")<Math.min(3,pool.length))issue="The exploration repeated a drawing or visual idea.";
   else if(!pool.some(p=>p.lens==="use") || (separate && (!pool.some(p=>p.lens==="choice") || pool.filter(p=>p.lens==="use").length<2)))
     issue="The exploration did not cover the people choosing and using this brand.";
-  const best=issue?[]:choose(pool);
+  let best=issue?[]:choose(pool);
+  if(!best.length){
+    best=pool.filter(p=>p.fit>=3).sort((a,b)=>b.fit-a.fit).filter((p,i,all)=>all.findIndex(other=>normal(other.hook)===normal(p.hook))===i).slice(0,3);
+    if(best.length)issue=undefined;
+  }
   if(!best.length && !issue)issue="No three sufficiently different proposals included a strong idea from the user’s point of view.";
   const candidates=pool.map(p=>{
     let decision="Other proposals gave the set a stronger mix of fit and visual contrast.";

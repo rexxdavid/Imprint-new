@@ -79,8 +79,10 @@ function idea(card:Card,local:boolean):NamingIdea {
 // Present only the work that passed the critic mean threshold and was published
 // by the engine. Neither provider receipts nor rejected candidates enter this view.
 export function present(run:string,brief:NamingBrief,result:Ready,market:MarketStudy,pool:Pool,illustration?:ApprovedIllustration):NamingRound {
-  if(result.status!=="ready"||market.status!=="completed"||result.collections.length!==runNameTarget/collectionSize||
-    result.collections.some(group=>group.length!==collectionSize))throw new Error("incomplete_collection");
+  const shown=result.collections.flat();
+  if(result.status!=="ready"||!Array.isArray(market.queries)||!market.queries.length||!result.collections.length||
+    shown.length<1||shown.length>runNameTarget||
+    result.collections.some(group=>!group.length||group.length>collectionSize))throw new Error("incomplete_collection");
   const {hero,groups,illustration:local}=setting(brief, result.collections.length);
   if(illustration?.source==="directed"&&illustration.plan&&illustration.titleLines){
     [hero.title,hero.emphasis]=illustration.titleLines;

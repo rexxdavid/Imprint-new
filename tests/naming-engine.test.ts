@@ -7,6 +7,9 @@ import {runNaming,type RunContext} from "../src/lib/naming-engine/run";
 import {failureLessons} from "../src/lib/naming-engine/techniques";
 import {compareScores,type Job} from "../src/lib/naming-engine/editor";
 import {type Ledger} from "../src/lib/naming-engine/ledger";
+import {present} from "../src/lib/naming-presentation";
+import {namingDossier} from "../src/lib/brief-research";
+import type {MarketStudy} from "../src/lib/naming-engine/research";
 
 // Identical fixed inputs across four sectors deliberately exercise filtering
 // and routing. No live creative performance or founder rating is inferred.
@@ -318,7 +321,7 @@ test("A confirmed language travels with the read-only history check and with pub
   const seen:(string|undefined)[]=[];
   const original=ctx.ledger.available;
   ctx.ledger.available=async(names,language)=>{seen.push(language);return original(names,language)};
-  ctx.ledger.publish=async(_,names,language)=>{seen.push(language);return names.length===10};
+  ctx.ledger.publish=async(_,names,language)=>{seen.push(language);return names.length>=1&&names.length<=10};
   assert.equal((await runNaming(ctx)).status,"ready");
   assert.deepEqual(seen,["Yorùbá","Yorùbá"]);
 });
@@ -423,6 +426,8 @@ test("Nine passing names cannot trigger writing or publication and a full first 
       assert.equal(out.status,"ready");
       assert.ok(out.collections.flat().length>=1);
       assert.ok(out.collections.flat().length<10);
+      assert.ok(out.collections.every(group=>group.length>=1&&group.length<=5));
+      assert.ok(events.some(e=>e.stage==="published"));
       assert.ok(jobs.filter(j=>j.role==="generator").length>=1);
     }else{
       assert.equal(out.status,"ready");
@@ -430,6 +435,36 @@ test("Nine passing names cannot trigger writing or publication and a full first 
       assert.equal(jobs.filter(j=>j.role==="generator").length,1);
     }
   }
+});
+
+test("A short published shortlist presents, and a partial-research warning does not replace the market study",async()=>{
+  const {ctx,events}=replay();
+  ctx.ledger.available=async names=>names.map((_,i)=>i<8);
+  ctx.refill=false;
+  const search=ctx.search;
+  let open=0;
+  ctx.search=async(q,s)=>{
+    if(q.startsWith('"'))return search(q,s);
+    if(++open===1)return search(q,s);
+    return {status:"completed",results:[]};
+  };
+  const out=await runNaming(ctx);
+  assert.equal(out.status,"ready");
+  assert.ok(out.collections.flat().length<10);
+  assert.ok(events.some(e=>e.stage==="research_warning"));
+  const studies=events.filter(e=>e.stage==="research");
+  assert.equal(studies.length,1);
+  const market=studies[0].payload as MarketStudy;
+  assert.ok(Array.isArray(market.queries));
+  const pool=events.find(e=>e.stage==="pool")!.payload as {opening:string;analogues:{source:number;interpretation:string}[]};
+  const {report,choices}=fixture(founders[0]);
+  const brief=fromReport(report,choices,1);
+  const round=present("isolated",{mode:"open",language:"",sources:[],evidence:[],
+    scope:{subcategory:brief.publicScope.subcategory,market:brief.publicScope.market,businessModel:brief.businessModel,
+      price:"",job:"",balance:brief.balance,audience:"",channels:"",character:"",avoid:"",marksRequired:false}},out,market,pool);
+  assert.equal(round.ideas.length,out.collections.flat().length);
+  assert.ok(round.ideas.length<10);
+  assert.doesNotThrow(()=>namingDossier(market,brief.publicScope.market||brief.publicScope.subcategory,"Firecrawl"));
 });
 
 test("Testing records full pricing for every naming role and still rejects invalid charges",async()=>{

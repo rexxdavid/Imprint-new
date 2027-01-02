@@ -28,6 +28,7 @@ import {boardReviewBrief,boardReviewSchema,readBoardReview} from "./board-review
 import {boardFindings,boardFoundation,checkCampaignWords,comparePresentations,habits,presentationBrief,
   presentationForArtist,presentationSchema,readPresentation,type BoardFinding,type BoardHabits,type Presentation} from "./board-presentation";
 import {boardStartingPoints,directFromBrief,socialDecision} from "./board-strategy";
+import {noteRepair} from "../repair-log";
 import {prepareBoardIdentity,prepareBoardPress,pressBoard} from "./board-press";
 import {fullBoardPrompt} from "./artwork-direction";
 import {boardCommission,hasBoardIdentity,artistDecision,boardArtSchema,boardCopy,boardDirection,boardIdentity,checkRoutes,drawBoard,planBoards,readBoardArt,type BoardArt} from "./moodboard";
