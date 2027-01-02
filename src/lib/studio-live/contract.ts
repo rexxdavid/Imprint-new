@@ -9,7 +9,9 @@ export type CoreDesign={elements:CoreLead[];idea:string;graphics?:GraphicUse[]};
 // The server selects a direction from the inspected identity. Recheck the
 // complete selection after reload, including the individual graphic rules.
 export function validCoreDesign(design:CoreDesign,options:readonly CoreOption[]){
-  const {elements,idea,graphics}=design;
+  const {elements,graphics}=design;
+  let idea=design.idea;
+  if(typeof idea==="string"&&idea.length>240)idea=idea.slice(0,240).trim();
   if(typeof idea!=="string"||!idea.trim()||idea.length>240||!Array.isArray(elements)||
     elements.length<1||elements.length>3||new Set(elements).size!==elements.length||
     elements.some(id=>!options.some(o=>o.id===id))||(elements.includes("none")&&elements.length!==1))return false;

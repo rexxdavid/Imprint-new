@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import {boardContext} from "./board-strategy";
+import {BoardReviewRequired} from "./board-review";
 import {assertPublicCopy,PublicationCopyRejected,unsafeStudioEdition} from "./publication";
 import {storyIssue} from "./story";
 import {advanceStudio, openStudio, type Asset} from "./studio-flow";
@@ -19,7 +20,8 @@ import {editorialStep,photoEvidence,verifyEditorialReceipt} from "./editorial-jo
 import {verifyStoryShoot} from "./story-shoot";
 import type {Project, RunData} from "./project";
 import {ArtworkRepairHold} from "../artwork-guards";
-import {withUsageContext,withUsageSink,recordUsageStep,recordUsageHold} from "../ai-usage";
+import {withUsageContext,withUsageSink,recordUsageStep,recordUsageHold,recordUsageWarning} from "../ai-usage";
+import {takeRepairs} from "../repair-log";
 
 export type JobIO=Omit<DirectorIO,"save">&{
   save(kind:"logo"|"research"|"board"|"application"|"pdf"|"page"|"guide"|"kit",bytes:Uint8Array,requestDigest?:string):Promise<Asset>;
@@ -60,7 +62,11 @@ async function produceCurrent(project:Project,data:RunData,publicTopic:string,co
     if(data.state?.stage==="failed"&&data.state.failure?.reason==="publication_copy_rejected")return data;
     throw Error("planner_repair_required");
   }
-  try{return await produceStep(project,data,publicTopic,config,io);}
+  try{
+    const result=await produceStep(project,data,publicTopic,config,io);
+    for(const repair of takeRepairs())await recordUsageWarning({step:repair.step,provider:"local",model:"studio-repair",errorCode:"repaired_output"});
+    return result;
+  }
   catch(error){
     if(error instanceof PublicationCopyRejected){
       const held=publicationRepairHold(project,data,error);
@@ -138,7 +144,8 @@ async function produceStep(project:Project,data:RunData,publicTopic:string,confi
         // Never regenerate or retry automatically. Keep all three artworks
         // available so the founder can choose a different direction.
         if(!(error instanceof Error)||error.message!=="board_review_required")throw error;
-        return {...data,state:step({type:"review_board"})};
+        return {...data,state:step({type:"review_board",
+          ...(brief.planning?.brandMemory?.length&&error instanceof BoardReviewRequired?{issues:error.issues}:{})})};
       }
     }
     case "applications":return {...data,state:step({type:"applications",applications:await director.applications(brief,state)})};

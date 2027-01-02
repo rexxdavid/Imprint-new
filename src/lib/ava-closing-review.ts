@@ -56,13 +56,14 @@ export function closingReadiness(m:AvaMemory) {
 // Only offer a correction for a current detail or an unresolved essential.
 // The original turn and any previous approved brief revisions remain intact.
 const corrections:Record<string,string>={
-  naming:"Would you like a new name or will you keep your current one?",
-  offer:"What products or services do you offer?",
-  audience:"Who are your intended customers?",
-  difference:"What makes your offer different?",
-  launch:"Where will you serve customers first?",
-  price:"What is your price or price position?",
-  channels:"Where can customers buy?",
+  naming:"Do you want to keep your name or find a new one?",
+  offer:"What can people buy or book with you?",
+  audience:"Who would buy from you?",
+  need:"What do they find hard about buying something like this?",
+  difference:"Why would they choose you?",
+  launch:"Where will you start selling?",
+  price:"How would you describe your prices?",
+  channels:"How can people order from you?",
 };
 export function closingCorrections(m:AvaMemory) {
   if(!m.done || !m.turns.length)return [];
@@ -71,6 +72,7 @@ export function closingCorrections(m:AvaMemory) {
   return m.coverage.flatMap(row=>{
     const {field,status}=row;
     if(field==="naming" && namingEntry(m)!=="optional")return [];
+    if(field==="need"&&!m.topUp?.some(n=>n.field==="need"))return [];
     if(!Object.hasOwn(corrections,field) || ["declined","not_applicable"].includes(status) ||
         pending.some(q=>q.field===field))return [];
     const note=m.topUp?.find(n=>n.field===field);

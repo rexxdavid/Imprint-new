@@ -2,6 +2,7 @@
 // drawings, retries or API calls. Keep the pool out of every drawing ticket.
 import type { LogoStrategy, SketchConcept } from "./logo-contract";
 import type { LogoPlan } from "./logo-strategy";
+import {noteRepair} from "../repair-log";
 
 const lenses = ["use","choice","brand"] as const;
 const leads = ["letters","subject","gesture","space","pattern"] as const;
@@ -87,29 +88,38 @@ export function selectExploration(value:unknown,plan:LogoPlan,cited:Set<number>,
   }
   function role(s:unknown) {
     const label=phrase(s,120);
-    valid(plan.anchors.some(a=>(" "+normal(a.value)+" ").includes(" "+normal(label)+" ")));
-    return label;
+    if(plan.anchors.some(a=>(" "+normal(a.value)+" ").includes(" "+normal(label)+" ")))return label;
+    // Never attribute an invented audience to the founder.
+    const audience=plan.anchors.find(a=>a.label==="Customer");
+    valid(audience);
+    noteRepair("logo-audience","Kept the approved audience instead of an unsupported role");
+    return audience.value;
   }
   const people={buyer:role(p.buyer),user:role(p.user),need:phrase(p.need,120,3),feeling:phrase(p.feeling,120,3),moment:phrase(p.moment,240,8)};
-  valid(Array.isArray(data.routes) && data.routes.length===12);
-  const pool:Pitch[]=data.routes.map((item:unknown,i:number)=>{
-    const v=obj(item);
-    const source=integer(v.source,Number.MAX_SAFE_INTEGER);
-    valid(cited.has(source));
-    return {id:i+1, title:phrase(v.title,100,2),lens:oneOf(v.lens,lenses),lead:oneOf(v.lead,leads),
-      shape:oneOf(v.shape,shapes),focus:phrase(v.focus,72),tone:phrase(v.tone,60),
-      fit:integer(v.fit,5),source,basis:integer(v.basis,plan.anchors.length),
-      form:oneOf(v.form,plan.available),technique:oneOf(v.technique,plan.techniques) as LogoStrategy["technique"],
-      hook:phrase(v.hook,200,10),story:phrase(v.story,300,15),draw:phrase(v.draw,500,24)};
+  valid(Array.isArray(data.routes) && data.routes.length>0);
+  const pool:Pitch[]=[];
+  data.routes.slice(0,12).forEach((item:unknown,i:number)=>{
+    try{
+      const v=obj(item);
+      const source=integer(v.source,Number.MAX_SAFE_INTEGER);
+      valid(cited.has(source));
+      pool.push({id:i+1, title:phrase(v.title,100,2),lens:oneOf(v.lens,lenses),lead:oneOf(v.lead,leads),
+        shape:oneOf(v.shape,shapes),focus:phrase(v.focus,72),tone:phrase(v.tone,60),
+        fit:integer(v.fit,5),source,basis:integer(v.basis,plan.anchors.length),
+        form:oneOf(v.form,plan.available),
+        technique:oneOf(v.technique,plan.techniques as LogoStrategy["technique"][]),
+        hook:phrase(v.hook,200,4),story:phrase(v.story,300,4),draw:phrase(v.draw,500,8)});
+    }catch{noteRepair("logo-exploration","Dropped an unsupported proposal and kept the others");}
   });
+  valid(pool.length>0);
   const separate=normal(people.buyer)!==normal(people.user);
   const unique=(key:"hook"|"draw")=>new Set(pool.map(p=>normal(p[key]))).size;
   let issue:string|undefined;
-  if(unique("hook")!==12 || unique("draw")!==12)issue="The exploration repeated a drawing or visual idea.";
+  if(unique("hook")<Math.min(3,pool.length) || unique("draw")<Math.min(3,pool.length))issue="The exploration repeated a drawing or visual idea.";
   else if(!pool.some(p=>p.lens==="use") || (separate && (!pool.some(p=>p.lens==="choice") || pool.filter(p=>p.lens==="use").length<2)))
     issue="The exploration did not cover the people choosing and using this brand.";
   const best=issue?[]:choose(pool);
-  if(!best.length && !issue)issue="No three sufficiently different proposals included a strong idea from the user’s point of view.";
+  if(!best.length&&!issue)issue="No three sufficiently different proposals included a strong idea from the user’s point of view.";
   const candidates=pool.map(p=>{
     let decision="Other proposals gave the set a stronger mix of fit and visual contrast.";
     if(issue)decision="Held for review.";

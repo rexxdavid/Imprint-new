@@ -15,6 +15,7 @@ export type Foundation=Pick<Inputs,"evidence"|"fields"|"refs"|"language"|"unansw
 };
 export type NameDecision={
   strategyApproved?:true;
+  narrowed?:true;
   name:string; route:"open"|"cultural"|"kept"; culture:string|null;
   selection:number[]; review:PrivateReviewEvidence;
   search?:{market:string;price:string|null;category:string;job:string};
@@ -24,6 +25,7 @@ export type NameDecision={
 export type BriefPointer={source:string;epoch:number;interview:number};
 export type SharedBrief={
   version:1;sessionId:string;revision:number;epoch:number;interview:number;
+  memory?:import("./brand-memory").BrandIndex;
   provenance?:{field:string;turn?:number;note?:number;original:string;value:string;status:string}[];
   range?:ProductRange;
   research?:Dossier[];
@@ -40,7 +42,7 @@ export function sameBrief(ok:unknown):asserts ok {if(!ok)throw new BriefChanged(
 export function briefPointer(b:SharedBrief):BriefPointer{
   const {sessionId,epoch,interview,foundation,direction,naming}=b;
   return {epoch,interview,source:digestOf({sessionId,epoch,interview,foundation,direction,naming,
-    ...(b.range?{range:b.range}:{}),...(b.research?{research:b.research}:{}),...(b.provenance?{provenance:b.provenance}:{})})};
+    ...(b.memory?{memory:b.memory}:{}),...(b.range?{range:b.range}:{}),...(b.research?{research:b.research}:{}),...(b.provenance?{provenance:b.provenance}:{})})};
 }
 // Session deletion removes every version. All client reads are routed through authenticated session handlers.
 export async function readSharedBrief(sql:BriefSql,id:string,lock=false){

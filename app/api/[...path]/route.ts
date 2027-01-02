@@ -1,4 +1,6 @@
 import {feedback} from "../../../src/lib/journey-feedback";
+import {readBrandMemory} from "../../../src/lib/brand-memory-api";
+import {testingInsights} from "../../../src/lib/testing-insights";
 import {journeyResponse} from "../../../src/lib/journey-report";
 import { clientCode, validClientContact } from "../../../src/lib/ava-gate";
 import {AIProviderError,providerFailureMessage} from "../../../src/lib/ai-provider";
@@ -107,6 +109,7 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
     const token = clientToken(request);
     if (!token) return json({ error: "This interview link isn't open on this device yet." }, 401);
     if (key === "sessions/current/feedback") return feedback(request,token);
+    if (key === "sessions/current/memory") return readBrandMemory(request,token);
     if (key === "sessions/current/ava/naming") return handleNaming(request,token,visitor);
     if (key === "sessions/current/ava/review") return handleReview(request, token, visitor);
     if (key === "sessions/current/ava" || key === "sessions/current/ava/audio" || key === "sessions/current/ava/material") {
@@ -196,6 +199,7 @@ async function dispatch(request: Request, path: string[]): Promise<Response> {
   if (key.startsWith("admin/")) {
     const admin = openAdminSession(readCookie(request, "imprint_admin")) ?? "";
     if (!(await adminSessionValid(admin))) return json({ error: "Sign in required." }, 401);
+    if (request.method==="GET"&&key==="admin/testing-insights")return testingInsights();
     if (request.method === "GET" && key === "admin/diagnostic") return json(await latestExtraction());
     if (request.method === "GET" && key === "admin/config") {
       const {activeProvider}=await readAISettings();

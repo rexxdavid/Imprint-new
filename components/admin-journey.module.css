@@ -27,6 +27,8 @@
 .journey details .lines{margin:0 0 16px}
 .journey .issue{margin-top:12px;color:#83321d}
 .journey .empty{margin:10px 0}
+.search{display:grid;gap:6px;margin:18px 0 12px;font-size:14px;font-weight:600}
+.search input{font:inherit;font-size:16px;font-weight:400;min-width:0;width:100%;padding:10px 12px;border:1px solid var(--rule);border-radius:10px}
 .gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(236px,100%),1fr));gap:16px}
 .gallery figure{margin:0;min-width:0}
 .gallery img{display:block;width:100%;aspect-ratio:4/3;background:#f6f6f0;border-radius:12px;object-fit:contain}

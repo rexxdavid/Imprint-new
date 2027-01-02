@@ -8,7 +8,7 @@ export type Dossier={
   stage:"foundation"|"naming";provider:string;scope:string;at:string;
   status:"unavailable"|"failed"|"completed";
   sources:{url:string;title:string;finding:string;purpose:string;checkedAt:string;
-    interpretation?:string;decision?:string;avoid?:string}[];
+    interpretation?:string;decision?:string;avoid?:string;selectedBasis?:true}[];
   summary?:string;
   uncertainty:string;
 };
@@ -27,9 +27,12 @@ function publicLink(value:string){
 export function foundationDossier(study:Study):Dossier|undefined{
   if(!study.consentAt||!study.model||!study.scope)return;
   const at=new Date(study.consentAt).toISOString();
-  const sources=(study.findings?.sources??[]).map(s=>{
+  const basis=study.status==="selected"&&study.index!==undefined?
+    study.basis?.find(r=>r.option===study.index!+1):undefined;
+  const sources=(study.findings?.sources??[]).map((s,i)=>{
     const [finding="",interpretation,decision,avoid]=(s.attributedLine??"").split("|").map(v=>safe(v,200));
     return {url:publicLink(s.url),title:safe(s.title,100),purpose:"market comparison",finding,
+      ...(finding&&basis?.source===i+1?{selectedBasis:true as const}:{}),
       ...(finding&&interpretation?{interpretation}:{}),...(finding&&decision?{decision}:{}),
       ...(finding&&avoid?{avoid}:{}),checkedAt:study.checkedAt??at};
   }).filter(s=>s.url&&s.title);

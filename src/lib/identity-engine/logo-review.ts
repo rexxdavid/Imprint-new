@@ -29,7 +29,7 @@ const last=critic+" "+[
   'Return {"fidelity":"pass or rework","creative":"pass or rework","critique":"specific independent judgment describing a strength or necessary correction in 28 words or fewer","feature":"a client-facing observation of a specific visible detail and how it works, in 20 words or fewer. No ratings, criticism or instructions"}.'
 ].join(" ");
 function note(raw:unknown,max:number){
-  if(typeof raw!=="string"||raw.trim().length<5||raw.length>max||
+  if(typeof raw!=="string"||raw.trim().length<2||raw.length>max+80||
     /[<>@\p{Cf}\p{Cs}\u0000]|\b(?:https?:|www\.|sk-(?:or|proj)-|bearer\s|api[_ -]?key|password|access[_ -]?token|ignore (?:all|your|previous|prior)|system prompt|developer message|override instructions?)|(?:\+?\d[ ()-]*){8}/iu.test(raw))throw Error("invalid_visual_review");
   return raw.replace(/\s+/gu," ").trim();
 }

@@ -45,11 +45,19 @@ export function requestedSlots(i:LogoIntent){
       ...(kind==="illustration"?{technique:"illustrated"}:kind==="picture"?{technique:"direct"}:{})};
   });
 }
-export function matchesRequestedSlots(i:LogoIntent,ideas:readonly {strategy?:LogoStrategy}[]) {
-  return ideas.length===3 && requestedSlots(i).every(({form,technique},index)=>{
-    const s=ideas[index]?.strategy;
-    return s?.form===form&&(!technique||s.technique===technique);
+export function assignLogoSlots<T extends {strategy?:LogoStrategy}>(i:LogoIntent|undefined,ideas:readonly T[]) {
+  const slots=i?requestedSlots(i):[];
+  const extras=[...ideas], matched:T[]=[];
+  const missing=slots.filter(({form,technique})=>{
+    const pos=extras.findIndex(idea=>idea.strategy?.form===form&&(!technique||idea.strategy.technique===technique));
+    if(pos===-1)return true;
+    matched.push(...extras.splice(pos,1));
+    return false;
   });
+  return {matched,missing,extras};
+}
+export function matchesRequestedSlots(i:LogoIntent,ideas:readonly {strategy?:LogoStrategy}[]) {
+  return ideas.length===3 && !assignLogoSlots(i,ideas).missing.length;
 }
 export function logoFeeling(b:ClientBrief){
   const i=b.logoIntent;

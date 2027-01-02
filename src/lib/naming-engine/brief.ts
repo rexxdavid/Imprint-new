@@ -145,10 +145,16 @@ export function fromRefinement(d:AvaRefinement,c:Choices,revision:number,spellin
   // rewrites a plan as a fact. Surprise mode uses exactly the same checks.
   requireValue(selected.some(s=>s.field==="brand"||s.field==="offer"),"incomplete_dna");
   const extra=guidance(c,selected);
-  requireValue(["business","product","service","collection"].includes(c.target)&&
-    ["regional","balanced","global"].includes(c.balance)&&["close","inspired","surprise"].includes(c.freedom),"invalid_choices");
-  const styles=shortList(c.aesthetics,3);
-  requireValue(styles.every(s=>aesthetics.includes(s)),"invalid_style");
+  const pick=(value:unknown,choices:readonly string[],fallback:string)=>{
+    if(typeof value!=="string")return fallback;
+    const key=value.trim().toLowerCase();
+    return choices.find(choice=>choice.toLowerCase()===key||choice.toLowerCase().startsWith(key)||key.startsWith(choice.toLowerCase()))??fallback;
+  };
+  c.target=pick(c.target,["business","product","service","collection"],"business") as Choices["target"];
+  c.balance=pick(c.balance,["regional","balanced","global"],"balanced") as Choices["balance"];
+  c.freedom=pick(c.freedom,["close","inspired","surprise"],"inspired") as Choices["freedom"];
+  const styles=shortList(Array.isArray(c.aesthetics)?c.aesthetics:[],3).map(style=>pick(style,aesthetics,"Contemporary"));
+  c.aesthetics=styles;
   const lang=c.language;
   requireValue(!lang||lang.status==="owner_confirmed"&&typeof lang.marksRequired==="boolean","confirm_language");
   requireValue(lang||!styles.includes("Cultural")&&!selected.some(s=>s.field==="roots"),"confirm_language");

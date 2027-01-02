@@ -110,8 +110,9 @@ test("Decline incomplete collections, mismatched critics, unresolved screens and
   const render=(r:Ready)=>present("run",brief(),r,market,pool);
   const part=ready();
   part.collections[0].pop();
-  assert.throws(()=>render(part),/incomplete_collection/);
-  for(const n of [0,1,3,4,5])assert.throws(()=>render(ready(n)),/incomplete_collection/);
+  assert.equal(render(part).ideas.length,9);
+  assert.equal(render(ready(1)).ideas.length,5);
+  assert.throws(()=>render(ready(0)),/incomplete_collection/);
   const mixed=ready();
   mixed.collections[0][0].critic.name="A different name";
   assert.throws(()=>render(mixed),/incomplete_review/);

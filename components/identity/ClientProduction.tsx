@@ -152,6 +152,7 @@ function Production({record,choice,saving,failure,onSelect,onContinue,onReady}:P
           <i aria-hidden="true" style={{backgroundColor:c.paper,color:c.ink}}/>{c.title}</button>)}
       </div>
       {preview.smallWarning&&<div className={s.warning}>Fine details may disappear at 16 px. Check the smallest version before you continue.</div>}
+      {preview.overlapWarning&&<div className={s.warning}>The traced outline differs from the source artwork. Check the edges before you continue.</div>}
       {applied?<p role="status" data-testid="production-selected">Visual check saved to your project.</p>:
         <label className={s.check}>
           <input data-testid="production-check" type="checkbox" checked={checked} disabled={!ready}

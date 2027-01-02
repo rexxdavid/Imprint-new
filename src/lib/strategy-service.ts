@@ -7,7 +7,8 @@ import {sharedInputs} from "./shared-brief";
 import {readSharedBrief} from "./shared-brief-store";
 import {refinedBrief} from "./ava-refinement";
 import {readStrategy,saveStrategy,strategyConfig,strategyEnabled} from "./strategy-store";
-import {selectedPurpose,canBuildFromAnswers,answerDirections,ensure,expired,createDirections,researchMarket,strategyReady,submitted,topic,viewStudy,type Study} from "./strategy";
+import {selectedPurpose,canBuildFromAnswers,answerDirections,ensure,expired,buildStrategy,researchMarket,strategyReady,submitted,topic,viewStudy,type Study} from "./strategy";
+import {planResearch,brandMemoryContext} from "./brand-memory";
 import {collectNotes,compareFromNotes,interviewQuestions,marketQuestions} from "./strategy-questions";
 import {matchesLaunchMarket} from "./naming-terms";
 import {hasProtectedTerm,publicQuery} from "./strategy-topic";
@@ -35,7 +36,7 @@ async function read(token:string) {
   const prior=await sql("select 1 from discovery_assessment_groups where session_id=$1 and group_no=3 and evidence_key in ('naming:v1:studio','identity:v1:state','identity:v1:logo-review') limit 1",[id]);
   if(prior.length&&!["selected","skipped"].includes(study.status))return;
   const canReopen=study.status==="selected"&&!prior.length;
-  return {cfg,study,evidence,id,answers,memory,questions,suggested,canReopen,
+  return {cfg,study,evidence,id,answers,memory,questions,suggested,canReopen,brief,
     facts:[...evidence,...(study.notes??[])]};
 }
 
@@ -49,7 +50,7 @@ async function perform(token:string,run:string,phase:"research"|"creating") {
     if(phase==="research"){
       const first=await transaction(active);
       ensure(first.study.status==="research"&&!hasProtectedTerm(first.study.scope,first.memory));
-      const findings=await withUsageContext({engine:"foundation",sessionId:first.id,runId:run},()=>researchMarket(first.cfg,first.study.scope));
+      const findings=await withUsageContext({engine:"foundation",sessionId:first.id,runId:run},()=>researchMarket(first.cfg,first.study.scope,fetch,first.study.plan));
       const pause=await transaction(async()=>{
         const ctx=await active();
         ensure(ctx.study.status==="research");
@@ -65,11 +66,12 @@ async function perform(token:string,run:string,phase:"research"|"creating") {
     // No second web search or follow-up round is authorised.
     const second=await transaction(active);
     ensure(second.study.status==="creating");
-    const directions=await withUsageContext({engine:"foundation",sessionId:second.id,runId:run},()=>createDirections(second.cfg,second.study,second.facts));
+    const context=second.brief?brandMemoryContext(second.brief,"strategy"):[];
+    const proposal=await withUsageContext({engine:"foundation",sessionId:second.id,runId:run},()=>buildStrategy(second.cfg,second.study,second.facts,fetch,context));
     await transaction(async()=>{
       const {id,study}=await active();
       ensure(study.status==="creating");
-      await saveStrategy(id,{...study,revision:study.revision+1,directions,status:"review"});
+      await saveStrategy(id,{...study,revision:study.revision+1,...proposal,status:"review"});
     });
   }catch{
     await transaction(async()=>{
@@ -139,6 +141,7 @@ export async function handleStrategy(req:Request,schedule:(work:()=>Promise<void
         if(next.status==="research"){
           ensure(cfg);
           next.model=cfg.model;
+          if(ctx.brief?.memory)next.plan=planResearch(ctx.brief);
         }
       }
       await saveStrategy(id,next);

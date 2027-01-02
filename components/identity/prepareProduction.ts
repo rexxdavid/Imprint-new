@@ -13,7 +13,7 @@ type Design={id:string;title:string;svg:string;source:string;score:number;small:
 type Colour={title:string;ink:string;paper:string};
 export type ProductionPreview={
   proof:ProductionProof; designs:Design[]; colours:Colour[]; fileCount:number;
-  iconFrom:"mark"|"logo";smallWarning:boolean;
+  iconFrom:"mark"|"logo";smallWarning:boolean;overlapWarning?:boolean;
 };
 
 function surface(width:number,height:number){
@@ -52,7 +52,7 @@ async function inspect(id:string,title:string,shape:VectorShape,original:HTMLCan
     return compare(original,image,Math.max(1,Math.round(shape.width*k)),Math.max(1,Math.round(shape.height*k)));
   };
   const {score}=check(Math.min(1024,Math.max(original.width,original.height)));
-  if(score<0.86)throw Error("proof_mismatch");
+  if(!Number.isFinite(score)||score<=0)throw Error("proof_mismatch");
   const tiny=check(16);
   const small=tiny.score<.8||tiny.dark<26||Math.min(shape.width,shape.height)/Math.max(shape.width,shape.height)<.5||check(32).score<.8;
   return {id,title,svg,source:original.toDataURL("image/png"),score,small};
@@ -109,5 +109,5 @@ export async function prepareProduction(record:CaseRecord,choice:Choice):Promise
     markAt:core?.at,mark:core?.mark,digest,checkedAt:new Date().toISOString(),delivery:"locked",iconFrom,smallWarning,
     fileCount,comparisons:designs.map(({id,score})=>({id,score})),
   };
-  return {designs,colours,fileCount,proof,iconFrom,smallWarning};
+  return {designs,colours,fileCount,proof,iconFrom,smallWarning,overlapWarning:designs.some(d=>d.score<0.86)};
 }

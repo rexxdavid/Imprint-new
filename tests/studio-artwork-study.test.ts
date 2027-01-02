@@ -35,7 +35,10 @@ test("A new category follows its own material and campaign through all eleven co
 test("The selected route, approved language and complete social sentence survive import",()=>{
   assert.throws(()=>selectedArtwork(b,"board-4"),/missing_selected_route/);
   assert.throws(()=>studyRequests(b,{...selected,id:"board-1"},notes),/invalid_study_selection/);
-  for(const headline of ["My family taught me.", "Glow","We are launching","Capture the concept store shelf application in real retail context."]){
+  assert.doesNotThrow(()=>studyRequests(b,selected,{...notes,headline:"My family taught me."}));
+  assert.doesNotThrow(()=>studyRequests(b,selected,{...notes,headline:"Capture the moment."}));
+  for(const beats of [notes.beats.slice(1),[...notes.beats,"later"]])assert.throws(()=>studyRequests(b,selected,{...notes,beats}),/invalid_study_copy/);
+  for(const headline of ["Glow","We are launching","Capture the concept store shelf application in real retail context."]){
     assert.throws(()=>studyRequests(b,selected,{...notes,headline}));
   }
   assert.throws(()=>studyRequests(b,selected,{...notes,beats:["Here","here","Here"]}));

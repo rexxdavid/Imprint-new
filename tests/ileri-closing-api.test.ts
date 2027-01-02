@@ -8,6 +8,7 @@ import {resetLocalDbForTests,sql} from "../src/lib/db";
 import {sha256} from "../src/lib/http";
 import {createLink,createSession} from "../src/lib/sessions";
 import {readSharedBrief} from "../src/lib/shared-brief-store";
+import {closingReadiness} from "../src/lib/ava-closing-review";
 import {add} from "./naming-fixtures";
 
 test("Ìlérí • repeated Closing Review saves use current consent, reject stale tabs and preserve prior answers",async t=>{
@@ -45,7 +46,7 @@ test("Ìlérí • repeated Closing Review saves use current consent, reject sta
   const first=await call(start.revision,{offer:"Body oils and shea-baobab balms",audience:"contact@example.invalid"});
   assert.equal(first.status,200,first.error);
   assert.equal(first.state.memory.topUp.length,1);
-  assert.ok(first.state.closing.missing.includes("audience"));
+  assert.ok(closingReadiness(first.state.memory).missing.includes("audience"));
   assert.ok(!JSON.stringify(first).includes("contact@"));
   assert.equal((await call(start.revision,{launch:"Calabar"})).error,"stale_revision");
   const second=await call(first.state.revision,{audience:"Women with dry skin",difference:"We use amber glass and raw linen."});
@@ -54,8 +55,10 @@ test("Ìlérí • repeated Closing Review saves use current consent, reject sta
   assert.equal(third.status,200,third.error);
   const {state:restored}=await call();
   assert.equal(restored.revision,start.revision+3);
-  assert.deepEqual(restored.closing.missing,[]);
-  t.diagnostic(JSON.stringify({fixture:"Ileri",before:restored.closing.before,after:restored.closing.after,missing:restored.closing.missing}));
+  assert.equal(restored.closing,undefined);
+  const metrics=closingReadiness(restored.memory);
+  assert.deepEqual(metrics.missing,[]);
+  t.diagnostic(JSON.stringify({fixture:"Ileri",before:metrics.before,after:metrics.after,missing:metrics.missing}));
   assert.deepEqual(restored.memory.turns,start.memory.turns);
   assert.deepEqual(restored.receipts,[]);
   assert.equal(restored.memory.pacing.remainingSeconds,0);

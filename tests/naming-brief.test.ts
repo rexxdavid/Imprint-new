@@ -175,10 +175,11 @@ test("A short bakery interview needs approval of missing details without modifyi
   assert.doesNotThrow(()=>fromReport(report,{...choices,supplement:{audience:"",channels:"",character:""}},7));
   for(const patch of [{notes:"We prefer sharper words"},{feedback:["Earlier · 8/10"]},{prior:["Changed"]}])
     assert.throws(()=>approved(fromReport(report,{...c,...patch},7),approval(brief)),/approval_required/);
-  for(const patch of [{notes:"x".repeat(221)},{notes:"See www.example.org"},{notes:"Visit example.com"},
-    {prior:["x".repeat(49)]},{feedback:["x".repeat(256)]},{feedback:Array(21).fill("More")},
+  for(const patch of [{notes:"See www.example.org"},{notes:"Visit example.com"},
+    {feedback:["x".repeat(256)]},{feedback:Array(21).fill("More")},
     {prior:Array(121).fill("More")},{feedback:["Call 080 555 1234"]}])
     assert.throws(()=>fromReport(report,{...c,...patch},7),/invalid_choices|unsafe_field/);
+  assert.throws(()=>fromReport(report,{...c,notes:"x".repeat(221)},7),/unsafe_field/);
   memory.coverage.find(c=>c.field==="price")!.status="contradiction";
   assert.throws(()=>fromReport(report,c,7),/resolve_conflicts/);
 });

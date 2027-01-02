@@ -43,32 +43,32 @@ export function validateAssessment(raw: unknown, evidence: Evidence[], requireCl
   const reject=(rule:string)=>{report?.(field,rule);return null;};
   if (!raw || typeof raw!=="object") return reject("not_object");
   const fields=(raw as {fields?:unknown}).fields;
-  if (!Array.isArray(fields) || fields.length!==expectedFields.length) return reject("field_count");
+  if (!Array.isArray(fields) || !fields.length) return reject("field_count");
   const ids=new Set(evidence.map(e=>e.id)); const seen=new Set<string>(); const out:Gap[]=[];
   for(const item of fields){
-    if(!item || typeof item!=="object")return reject("row_type");
+    if(!item || typeof item!=="object"){report?.("unknown_field","row_type");continue;}
     const g=item as Gap;
     field=typeof g.field==='string'&&Object.hasOwn(TOPICS,g.field)?g.field:'unknown_field';
-    if(typeof g.field!=="string" || !Object.hasOwn(TOPICS,g.field) || !expectedFields.includes(g.field) || seen.has(g.field))return reject("field_membership");
-    if(g.questionId!==TOPICS[g.field as keyof typeof TOPICS] || !statuses.has(g.status))return reject("question_or_status");
-    if(!Array.isArray(g.evidenceIds) || g.evidenceIds.some(id=>typeof id!=="string"||!ids.has(id)) || new Set(g.evidenceIds).size!==g.evidenceIds.length)return reject("evidence_ids");
-    if(g.status==="sufficient"&&!g.evidenceIds.length)return reject("missing_evidence");
-    if(g.status==="contradictory"&&g.evidenceIds.length<2)return reject("contradiction_ids");
-    if(typeof g.reason!=="string"||!g.reason.trim()||g.reason.length>600||![1,2,3].includes(g.priority)||typeof g.blocking!=="boolean")return reject("reason_priority_blocking");
+    if(typeof g.field!=="string" || !Object.hasOwn(TOPICS,g.field) || !expectedFields.includes(g.field) || seen.has(g.field)){report?.(field,"field_membership");continue;}
+    if(g.questionId!==TOPICS[g.field as keyof typeof TOPICS] || !statuses.has(g.status)){report?.(field,"question_or_status");continue;}
+    if(!Array.isArray(g.evidenceIds) || g.evidenceIds.some(id=>typeof id!=="string"||!ids.has(id)) || new Set(g.evidenceIds).size!==g.evidenceIds.length){report?.(field,"evidence_ids");continue;}
+    if(g.status==="sufficient"&&!g.evidenceIds.length){report?.(field,"missing_evidence");continue;}
+    if(g.status==="contradictory"&&g.evidenceIds.length<2){report?.(field,"contradiction_ids");continue;}
+    if(typeof g.reason!=="string"||!g.reason.trim()||g.reason.length>600||![1,2,3].includes(g.priority)||typeof g.blocking!=="boolean"){report?.(field,"reason_priority_blocking");continue;}
     const needsClient=actionable.has(g.status)&&g.owner==="client";
-    if(!["client","research","none"].includes(g.owner))return reject("owner");
-    if(g.status==="researchable"&&g.owner!=="research")return reject("research_owner");
-    if((g.status==="sufficient"||g.status==="not_applicable")&&(g.owner!=="none"||g.blocking))return reject("nonblocking_owner");
-    if(needsClient?(typeof g.question!=="string"||!g.question.trim()||g.question.length>450):g.question!==null)return reject("question");
-    if(g.blocking&&g.owner!=="client")return reject("blocking_owner");
-    if(g.field==="competitors"&&g.owner==="client")return reject("competitor_owner");
+    if(!["client","research","none"].includes(g.owner)){report?.(field,"owner");continue;}
+    if(g.status==="researchable"&&g.owner!=="research"){report?.(field,"research_owner");continue;}
+    if((g.status==="sufficient"||g.status==="not_applicable")&&(g.owner!=="none"||g.blocking)){report?.(field,"nonblocking_owner");continue;}
+    if(needsClient?(typeof g.question!=="string"||!g.question.trim()||g.question.length>450):g.question!==null){report?.(field,"question");continue;}
+    if(g.blocking&&g.owner!=="client"){report?.(field,"blocking_owner");continue;}
+    if(g.field==="competitors"&&g.owner==="client"){report?.(field,"competitor_owner");continue;}
     const claims=g.claims===undefined&&!requireClaims?[]:validateClaimSpans(g.claims,evidence,g.evidenceIds);
-    if(!claims||(requireClaims&&g.evidenceIds.length>0&&claims.length===0))return reject("claim_spans");
-    if(requireClaims&&g.status==="contradictory"&&new Set(claims.map(c=>c.evidenceId)).size<2)return reject("contradiction_claims");
-    if(requireClaims&&g.status==="sufficient"&&!claims.some(c=>c.polarity==="affirmed"||(["nameRestrictions","heritage","nameCandidate"].includes(g.field)&&c.polarity==="negated"&&c.evidenceId&&evidence.some(e=>e.id===c.evidenceId&&e.questionId===g.questionId))))return reject("affirmative_claim");
+    if(!claims||(requireClaims&&g.evidenceIds.length>0&&claims.length===0)){report?.(field,"claim_spans");continue;}
+    if(requireClaims&&g.status==="contradictory"&&new Set(claims.map(c=>c.evidenceId)).size<2){report?.(field,"contradiction_claims");continue;}
+    if(requireClaims&&g.status==="sufficient"&&!claims.some(c=>c.polarity==="affirmed"||(["nameRestrictions","heritage","nameCandidate"].includes(g.field)&&c.polarity==="negated"&&c.evidenceId&&evidence.some(e=>e.id===c.evidenceId&&e.questionId===g.questionId)))){report?.(field,"affirmative_claim");continue;}
     seen.add(g.field);out.push({...g,evidenceIds:[...g.evidenceIds],claims});
   }
-  return out;
+  return out.length?out:reject("field_count");
 }
 
 export function nextFollowup(gaps: Gap[], attempts: Attempt[], budget:{turns:number;perField:number}=DEFAULT_BUDGET) {

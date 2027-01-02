@@ -13,6 +13,8 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { makeSpeechOnset, makeQuietCue, makeVoiceGate, PAUSE_SECONDS, transcriptionNotice } from "../components/ava-audio";
 import { closeConversation, realtimeOpening as rawRealtimeOpening, realtimeTurn as rawRealtimeTurn, type RealtimeInput } from "../src/lib/ava-realtime";
+import { AUDIO_LIMIT_SECONDS, AVA_CLOSING_LINE } from "../src/lib/ava-voice-policy";
+import { runtimeAvaConsentScopes } from "../src/lib/ava-provider-consent";
 
 const realtimeOpening=(...args:Parameters<typeof rawRealtimeOpening>)=>withUsageSink(async()=>{},()=>rawRealtimeOpening(...args));
 const realtimeTurn=(...args:Parameters<typeof rawRealtimeTurn>)=>withUsageSink(async()=>{},()=>rawRealtimeTurn(...args));
@@ -163,8 +165,9 @@ function fixture(t: TestContext, client=false, provider:"openai"|"openrouter"="o
     emit({ type: "response.output_audio_transcript.delta", response_id: "r1", delta: reply });
     emit({ type: "response.output_audio_transcript.done", response_id: "r1", transcript: reply });
   }
-  return { usageEvents, admitted:async(pending?:Promise<unknown>)=>{await Promise.race([admission,pending?.then(()=>{},()=>{})??admission]);await new Promise<void>(r=>setImmediate(r));}, start, open, sent, emit, commit, respond, speak, audio, text, posted, keyterms, reviews, controller,
-    closeCount:()=>closeCount, closed: () => closed, connected: () => !!socket, disconnect: () => socket.close() };
+  return { usageEvents, setTranscript:(text:string)=>{stt={...transcript,text};},
+    admitted:async(pending?:Promise<unknown>)=>{await Promise.race([admission,pending?.then(()=>{},()=>{})??admission]);await new Promise<void>(r=>setImmediate(r));}, start, open, sent, emit, commit, respond, speak, audio, text, posted, keyterms, reviews, controller,
+    closeCount:()=>closeCount, closed: () => closed, connected: () => socket?.readyState===1, disconnect: () => socket.close() };
 }
 
 for (const matches of [true, false]) {
@@ -193,7 +196,7 @@ for (const matches of [true, false]) {
   });
 }
 
-test("native audio remains in the supervised turn, with a measured Marin response", async t => {
+test("supervision receives the native audio but narration receives only the approved line", async t => {
   const f = fixture(t);
   const result = f.start({ audio: (async function* () { yield pcm.subarray(0, 3); yield pcm.subarray(3); })() });
   void result.catch(()=>{}); await f.admitted(result);
@@ -212,7 +215,7 @@ test("native audio remains in the supervised turn, with a measured Marin respons
   assert.equal(wav.readUInt32LE(40), pcm.length);
   assert.deepEqual(wav.subarray(44), pcm);
   assert.deepEqual(update.session.audio.output, { voice: "marin", format: { type: "audio/pcm", rate: 24_000 } });
-  assert.equal(update.session.max_output_tokens, 384);
+  assert.equal(update.session.max_output_tokens, 768);
   assert.deepEqual(rest.map(e => e.type), [
     "input_audio_buffer.append", "input_audio_buffer.append", "input_audio_buffer.append",
     "input_audio_buffer.commit", "response.create",
@@ -220,12 +223,14 @@ test("native audio remains in the supervised turn, with a measured Marin respons
   assert.deepEqual(Buffer.concat(rest.slice(0, 3).map(e => Buffer.from(e.audio, "base64"))), pcm);
   assert.deepEqual(f.reviews, [answer]);
   assert.equal(JSON.parse(rest.at(-1).response.instructions.split("\n").at(-1)), line);
-  assert.equal(rest.at(-1).response.input, undefined);
+  assert.deepEqual(rest.at(-1).response.input, []);
   f.speak();
-  assert.deepEqual(f.audio, [audioDelta.delta]);
-  assert.deepEqual(f.text, [line]);
+  assert.deepEqual(f.audio, []);
+  assert.deepEqual(f.text, []);
   f.emit(done);
   const r = await result;
+  assert.deepEqual(f.audio, [audioDelta.delta]);
+  assert.deepEqual(f.text, [line]);
   assert.equal(f.closed(), true);
   assert.equal(r.transcript, answer);
   assert.equal(r.reply, line);
@@ -335,7 +340,7 @@ test("approved spellings are frozen for STT only and the live receipt tracks cum
   f.speak();
   f.emit(done);
   const {usage} = await result;
-  assert.deepEqual([usage.sessionReadyMs,usage.transcriptMs,usage.firstAudioMs,usage.latencyMs],[100,250,450,500]);
+  assert.deepEqual([usage.sessionReadyMs,usage.transcriptMs,usage.firstPacketMs,usage.firstAudioMs,usage.latencyMs],[100,250,450,500,500]);
   for (const name of [...initial,...names]) assert.ok(!JSON.stringify([f.sent(),usage]).includes(name));
 });
 
@@ -402,6 +407,9 @@ test("spoken drift and separately reported transcription tokens stay visible", a
   const r = await result;
   assert.notEqual(r.reply, line);
   assert.equal(r.usage.matchedScript, false);
+  assert.equal(r.usage.firstAudioMs,undefined);
+  assert.deepEqual(f.audio,[]);
+  assert.deepEqual(f.text,[]);
   assert.equal(r.usage.transcriptionTokens, 12);
   assert.equal(r.usage.transcriptionSeconds, pcm.length / 48_000);
 });
@@ -417,7 +425,7 @@ test("QA flag, key, bounded PCM16 and an active signal precede any connection", 
   delete process.env.IMPRINT_OPENROUTER_RETENTION;
   await assert.rejects(f.start(), /realtime_unavailable/);
   process.env.IMPRINT_OPENROUTER_RETENTION = "approved_safety_retention";
-  for (const size of [0, 4_799, 5_001, 1_200_002]) {
+  for (const size of [0, 4_799, 5_001, AUDIO_LIMIT_SECONDS*48_000+2]) {
     await assert.rejects(f.start({ audio: Buffer.alloc(size) }), /invalid_realtime_audio/);
   }
   f.controller.abort();
@@ -450,7 +458,7 @@ test("unsafe model, voice, VAD or token cap fails before upload", async t => {
 
 test("oversized streaming input cannot be committed", async t => {
   const f = fixture(t);
-  const result = f.start({ audio: (async function* () { yield pcm; yield Buffer.alloc(1_200_000); })() });
+  const result = f.start({ audio: (async function* () { yield pcm; yield Buffer.alloc(AUDIO_LIMIT_SECONDS*48_000); })() });
   void result.catch(()=>{}); await f.admitted(result);
   f.emit({ type: "session.updated", session: f.open() });
   await assert.rejects(result, /realtime_upload/);
@@ -523,7 +531,7 @@ test("STT rejects model, provider, spend and malformed responses without retry",
   const cases = [new Response("sensitive details", {status: 403}), { text: " " },
     { ...transcript, model: "other" }, { ...transcript, provider: "OpenAI" },
     { ...transcript, provider: "Azure", provider_slug: "openai" },
-    { ...transcript, usage: { cost: 1 } }, { ...transcript, usage: { seconds: 26 } },
+    { ...transcript, usage: { cost: 1 } }, { ...transcript, usage: { seconds: AUDIO_LIMIT_SECONDS+1 } },
     { text: "a".repeat(17000) }];
   for (const bad of cases) {
     const pending = f.start();
@@ -617,7 +625,7 @@ for (const problem of ["unsolicited", "wrong-response", "bad-audio", "partial", 
         else f.speak();
         const response = structuredClone(done.response);
         if (problem === "partial") response.status = "incomplete";
-        if (problem === "excess") response.usage.output_tokens = 385;
+        if (problem === "excess") response.usage.output_tokens = 769;
         f.emit({ type: "response.done", response: { ...response, usage: problem === "no-usage" ? null : response.usage } });
       }
     }
@@ -763,9 +771,44 @@ test("incomplete native output keeps validated usage and the safe cause without 
   await assert.rejects(turn, /invalid_realtime_event/);
   assert.equal(reading.incomplete, true);
   assert.equal(reading.reason, "max_output_tokens");
+  assert.deepEqual(f.audio,[]);
+  assert.deepEqual(f.text,[]);
   assert.equal(reading.outputTokens, 22);
   assert.ok(!JSON.stringify(reading).includes("sensitive"));
   assert.equal(f.sent().filter(m=>m.type==="response.create").length,1);
+});
+
+test("a 45 second answer and a completed 520-token final line survive both old cutoffs with no retry",async t=>{
+  const f=fixture(t);
+  const answerBytes=Buffer.alloc(45*48_000,1);
+  const pending=f.start({audio:answerBytes,supervise:async()=>AVA_CLOSING_LINE});
+  void pending.catch(()=>{}); await f.admitted(pending);
+  f.emit({type:"session.updated",session:f.open()});
+  for(let wait=0;wait<100 && f.sent().at(-1)?.type!=="input_audio_buffer.commit";wait++)
+    await new Promise<void>(resolve=>setImmediate(resolve));
+  assert.equal(f.sent().at(-1).type,"input_audio_buffer.commit");
+  f.emit({type:"input_audio_buffer.committed",item_id:"i1"});
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  assert.equal(f.posted[0].length,answerBytes.length+44);
+  const requests=f.sent().filter(m=>m.type==="response.create");
+  assert.equal(requests.length,1);
+  assert.deepEqual(requests[0].response.input,[]);
+  assert.equal(JSON.parse(requests[0].response.instructions.split("\n").at(-1)),AVA_CLOSING_LINE);
+  f.emit({type:"response.created",response:{id:"r1"}});
+  f.speak(AVA_CLOSING_LINE.replaceAll("’","'"));
+  const completed=structuredClone(done);
+  const {usage}=completed.response;
+  usage.input_token_details.audio_tokens=usage.input_token_details.cached_tokens_details.audio_tokens=0;
+  usage.input_token_details.text_tokens=usage.input_tokens;
+  usage.output_tokens=520;
+  usage.output_token_details.audio_tokens=518;
+  f.emit(completed);
+  const result=await pending;
+  assert.equal(result.usage.matchedScript,true);
+  assert.equal(result.usage.outputTokens,520);
+  assert.equal(result.reply,AVA_CLOSING_LINE);
+  assert.deepEqual(f.text,[AVA_CLOSING_LINE]);
+  assert.deepEqual(f.audio,[audioDelta.delta]);
 });
 
 test("a longer answer leaves room for a breath", () => {
@@ -1157,6 +1200,9 @@ test("the active OpenAI voice route records audio modalities and one scoped run 
  const pending=withUsageContext({engine:"ava",sessionId,runId},()=>f.start({binding:{session:sessionId,revision:1}}));
  void pending.catch(()=>{});await f.admitted(pending);
  await f.respond({text:answer,usage:{input_tokens:120,output_tokens:20,input_token_details:{text_tokens:20,audio_tokens:100}}});
+ assert.equal(f.sent()[0].session.max_output_tokens,768);
+ assert.deepEqual(f.sent().at(-1).response.input,[]);
+ assert.equal(JSON.parse(f.sent().at(-1).response.instructions.split("\n").at(-1)),line);
  f.speak();f.emit(done);const result=await pending;
  assert.equal(result.usage.provider,"openai");assert.equal(result.usage.model,"gpt-realtime");
  assert.equal(result.usage.transport,"realtime");
@@ -1178,4 +1224,132 @@ test("an interrupted response retains its validated consumed usage in the failed
  const failed=f.usageEvents.find(e=>e.step==="voice_turn"&&e.status==="failed")!;
  assert.equal(failed.usageKnown,true);assert.equal(failed.units.inputAudioTokens,10);assert.equal(failed.units.outputAudioTokens,20);
  assert.equal(failed.provider,"openrouter");assert.equal(failed.model,"openai/gpt-realtime-2.1");
+});
+
+// Exercise the real consent, lease, supervisor, persistence and frame routes
+// against the in-memory database. Only the external wire is simulated.
+for (const scenario of [
+  {brand:"Ìlérí",answer:"Ìlérí makes body oil and shea–baobab balm.",offset:-1_000,outcome:"complete"},
+  {brand:"Dawnfold",answer:"Dawnfold makes coffee in drip bags.",offset:1_000,outcome:"speech_drift",crossDuringPlayback:true},
+  {brand:"Dawnfold",answer:"Dawnfold makes coffee in drip bags.",offset:1_000,outcome:"audio_interrupted"},
+  {brand:"Ìlérí",answer:"",offset:20_000,outcome:"time_limit"},
+]) test("last voice answer at seven minutes: "+scenario.brand+" / "+scenario.outcome,async t=>{
+  const {POST,GET}=await import("../app/api/[...path]/route");
+  const {AVA_MODEL}=await import("../src/lib/ava-supervisor");
+  const f=fixture(t,true);
+  const wire=globalThis.fetch;
+  f.setTranscript(scenario.answer);
+  const assessments:{finish:boolean;latestAnswer:{answer:string}}[]=[];
+  globalThis.fetch=async(url,init)=>{
+    if(url==="https://openrouter.ai/api/v1/key")return Response.json({data:{limit:10,limit_reset:null,is_management_key:false,limit_remaining:10,usage:0}});
+    if(url==="https://openrouter.ai/api/v1/chat/completions"){
+      assessments.push(JSON.parse(JSON.parse(String(init!.body)).messages[1].content));
+      return Response.json({model:AVA_MODEL,provider:"OpenAI",usage:{prompt_tokens:84,completion_tokens:32,cost:.001},
+        choices:[{finish_reason:"stop",message:{content:JSON.stringify({
+          updates:[{field:"offer",quote:scenario.answer,status:"confirmed"}],questions:[],strategy:[],
+        })}}]});
+    }
+    return wire(url,init);
+  };
+  const route=(body?:unknown,token="",frame?:string,headers:Record<string,string>={})=>{
+    const path=["sessions",...(token?["current","ava"]:[]),...(frame?["audio"]:[])];
+    const req=new Request("https://example.invalid/api/"+path.join("/"),{
+      method:body===undefined?"GET":"POST",
+      headers:{"sec-fetch-site":"same-origin","x-real-ip":"127.0.0.1",
+        "content-type":frame?"application/octet-stream":"application/json",
+        ...(token?{authorization:"Bearer "+token}:{}),...(frame?{"x-ava-stream":frame}:{}),...headers},
+      body:frame?body as Uint8Array<ArrayBuffer>:JSON.stringify(body),
+    });
+    return (body===undefined ? GET : POST)(req,{params:Promise.resolve({path})});
+  };
+  const response=await route({publicAva:true,mode:"voice"});
+  assert.equal(response.status,200);
+  const {token,view}=await response.json();
+  t.after(()=>closeConversation(view.id));
+  const scopes=await runtimeAvaConsentScopes();
+  const post=async(body:unknown)=>{
+    const result=await route(body,token);
+    const data=await result.json();
+    assert.equal(result.status,200,data.error);
+    return data.state;
+  };
+  let state=await post({action:"consent",revision:0,semantic:true,audio:true,providerScope:scopes.providerScope,audioScope:scopes.clientStreamScope});
+  state=await post({action:"mode",revision:state.revision,mode:"voice"});
+  const end=Date.parse(state.hardEndsAt);
+  assert.equal(end-Date.parse(state.expiresAt),120_000);
+  assert.equal(state.finalAnswerUntil,null);
+  const wait=async(ready:()=>boolean)=>{
+    for(let i=0;i<1000 && !ready();i++)await new Promise<void>(resolve=>setTimeout(resolve,2));
+    assert.ok(ready(),"expected socket event, got "+f.sent().map(item=>item.type));
+  };
+  t.mock.timers.enable({apis:["Date"],now:end-5_000});
+  const opening=post({action:"opening",revision:state.revision,id:crypto.randomUUID()});
+  await wait(f.connected);
+  f.emit({type:"session.updated",session:f.open()});
+  const requests=()=>f.sent().filter(item=>item.type==="response.create");
+  await wait(()=>requests().length===1);
+  const script=()=>JSON.parse(requests().at(-1).response.instructions.split("\n").at(-1));
+  // One offered question is still being narrated when the clock hits zero.
+  if(scenario.crossDuringPlayback)t.mock.timers.tick(5_000+scenario.offset);
+  f.emit({type:"response.created",response:{id:"r1"}});
+  f.speak(script());
+  const intro=structuredClone(done);
+  const input=intro.response.usage.input_token_details;
+  input.audio_tokens=input.cached_tokens_details.audio_tokens=0;
+  f.emit(intro);
+  state=await opening;
+  closeConversation(view.id);
+  assert.equal(Date.parse(state.finalAnswerUntil),Math.max(end,Date.parse(state.receipts.at(-1).ended_at))+20_000);
+  if(!scenario.crossDuringPlayback)t.mock.timers.tick(5_000+scenario.offset);
+  // A refresh while Ava is finishing the question must not extend the window.
+  const fresh=await (await route(undefined,token)).json();
+  assert.equal(fresh.state.finalAnswerUntil,state.finalAnswerUntil);
+  const headers={"x-ava-id":crypto.randomUUID(),"x-ava-revision":String(state.revision)};
+  const frame=(index:string,data=new Uint8Array(),h=headers)=>route(data,token,index,h);
+  const stream=await frame("open");
+  if(scenario.outcome==="time_limit"){
+    assert.equal(stream.status,409);
+    assert.equal((await stream.json()).error,"time_limit");
+    assert.equal(requests().length,1);
+    assert.equal(f.posted.length,0);
+    assert.equal(assessments.length,0);
+    return;
+  }
+  assert.equal(stream.status,200);
+  const events=stream.text();
+  await wait(f.connected);
+  f.emit({type:"session.updated",session:f.open()});
+  assert.equal((await frame("0",new Uint8Array(4800))).status,200);
+  await wait(()=>f.sent().some(item=>item.type==="input_audio_buffer.append"));
+  f.emit({type:"input_audio_buffer.speech_started",item_id:"v1"});
+  // The opportunity to start has passed, but a founder already talking
+  // still owns their one reservation, including the tail of their answer.
+  t.mock.timers.tick(35_000);
+  assert.equal((await frame("1",new Uint8Array(4800))).status,200);
+  await wait(()=>f.sent().filter(item=>item.type==="input_audio_buffer.append").length>=2);
+  f.emit({type:"input_audio_buffer.speech_stopped",item_id:"v1"});
+  f.emit({type:"input_audio_buffer.committed",item_id:"v1"});
+  await wait(()=>requests().length===2);
+  assert.equal(script(),AVA_CLOSING_LINE);
+  f.emit({type:"response.created",response:{id:"r1"}});
+  f.speak(scenario.outcome==="speech_drift"?"What would you like to add?":AVA_CLOSING_LINE);
+  if(scenario.outcome==="audio_interrupted")f.emit({...done,response:{...done.response,status:"incomplete",status_details:{reason:"max_output_tokens"}}});
+  else f.emit(done);
+  const messages=(await events).trim().split("\n").map(s=>JSON.parse(s));
+  assert.deepEqual(messages.map(e=>e.type),["ready","started","stopped","heard",...(scenario.outcome==="complete"?["text","audio"]:[]),"done"]);
+  assert.equal(assessments.length,1);
+  assert.equal(assessments[0].finish,true);
+  assert.equal(assessments[0].latestAnswer.answer,scenario.answer);
+  const result=messages.at(-1).state;
+  assert.equal(result.memory.done,true);
+  assert.equal(result.memory.question,"");
+  assert.equal(result.memory.turns.at(-1).answer,scenario.answer);
+  assert.equal(result.receipts.at(-1).outcome,scenario.outcome);
+  if(scenario.outcome==="audio_interrupted")
+    assert.equal(result.receipts.at(-1).usage.at(-1).reason,"max_output_tokens");
+  assert.equal(result.finalAnswerUntil,null);
+  assert.equal(result.spoken[1],scenario.outcome==="complete"?AVA_CLOSING_LINE:undefined);
+  assert.equal((await frame("open",new Uint8Array(),{"x-ava-id":crypto.randomUUID(),"x-ava-revision":String(result.revision)})).status,409);
+  assert.equal(requests().length,2);
+  assert.equal(f.posted.length,1);
 });

@@ -26,9 +26,9 @@ export function assessmentFormat(fields:string[],statuses:readonly string[]) {
 }
 
 export const extractionInstructions=[
-  "Classify the meaning of each answer, even if indirect, in any English style. In each update, quote a supporting clause including qualifications, and copy the smallest complete positive value exactly from that quote. Preserve punctuation inside amounts, currency, precision, spelling and accents. Never translate, complete, or invent the value.",
+  "Classify each distinct fact in the answer, even in informal speech. For every update copy an exact supporting quote including qualifications. For ordinary fields use intent other and value the empty string. Only launch, price, channels and roots can use a nonempty value. For these four, copy the smallest complete positive value exactly from the quote. Preserve punctuation inside amounts, currency, precision, spelling and accents. Never translate, complete, or invent the value.",
   "Use launch with intent place for the first or current market, or online_only for a stated exclusively online launch without a city. A shop website alone is not a launch. Choose the actual launch over a home, supplier, later goal or unrelated place. For price and channels use the matching intent with separate values. For an explicit naming language, community or cultural tradition use field roots, intent culture and the exact preferred label. Never infer a preference from a founder's identity, family, location or language spoken.",
-  "Mark explicit replacements corrected and select only the new value. A withdrawal without replacement, refusal, unknown, contradiction or unresolved alternative has intent uncertain and empty value. A background mention alone has intent unrelated and empty value. For other topics use intent other with an empty value and exact quote as before.",
+  "Mark explicit replacements corrected and select only the new value. A withdrawal without replacement, refusal, unknown, contradiction or unresolved alternative has intent uncertain and empty value. A background mention alone has intent unrelated and empty value.",
 ].join("\n");
 
 const target:Record<string,readonly ExtractionIntent[]>={
@@ -47,8 +47,8 @@ function span(answer:string,quote:string,value:string){
   return {before,after};
 }
 
-// Structural malformed output rejects the assessment. An unsupported meaning
-// instead holds just that field and does not discard a valid sibling answer.
+// Unsupported structured values hold just that field. A malformed sibling
+// must never discard an independently supported quote.
 export function validExtractionShape(u:Input,answer:string) {
   if(u.intent===undefined && u.value===undefined)return true; // pre-v2 assessments
   if(!u.intent||!intents.includes(u.intent)||typeof u.value!=="string")return false;

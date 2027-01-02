@@ -37,12 +37,14 @@ test("A selected board needs distinct visual observations and no exact font-weig
   assert.deepEqual(boardReviewSchema(true).required,Object.keys(raw));
 });
 
-test("A coherent but interchangeable identity fails independently of all other checks",()=>{
+test("Creative criticism stays visible while failed identity checks hold the selected board",()=>{
   const raw=review();
-  rejects({...raw,specificity:{pass:false,seen:"Any skincare label could use these anonymous plain jars."}});
+  assert.equal(readBoardReview({...raw,colour:finding("Graphite ink")},true).colour.seen,"Graphite ink");
   for(const [key,value] of Object.entries(raw)){
     if(key==="posts")continue;
-    rejects({...raw,[key]:{...value,pass:false}});
+    const failed={...raw,[key]:{...value,pass:false}};
+    if(key==="coherence"||key==="specificity")assert.equal(readBoardReview(failed,true)[key].pass,false);
+    else rejects(failed);
     rejects({...raw,[key]:{...value,pass:"true"}});
     rejects({...raw,[key]:undefined});
   }

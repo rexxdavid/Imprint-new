@@ -4,13 +4,13 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { INTRO_RIDGES, INTRO_SEEN_KEY, nextIntroPhase, type IntroPhase } from "../src/lib/client-intro";
 import { playOpening } from "./client-opening";
 
-type IntroProps = { invitation?: boolean; restoring?: boolean; publicEntry?: boolean } & (
+type IntroProps = { invitation?: boolean; restoring?: boolean; publicEntry?: boolean; suspended?: boolean; onEnter?: () => void } & (
   | { onStart: () => void; children?: never }
   | { children: React.ReactElement; onStart?: never }
 );
 
 /** The landing button only reveals the existing intake. Session creation remains in Interview. */
-export function ClientIntro({ onStart, invitation = false, children, restoring = false, publicEntry = false }: IntroProps) {
+export function ClientIntro({ onStart, onEnter, invitation = false, children, restoring = false, publicEntry = false, suspended = false }: IntroProps) {
   const root = useRef<HTMLElement>(null);
   const landing = useRef<HTMLDivElement>(null);
   const start = useRef<HTMLButtonElement>(null);
@@ -32,7 +32,7 @@ export function ClientIntro({ onStart, invitation = false, children, restoring =
   // A resume lookup can settle mid-animation. Keep this effect independent
   // of its result so the opening continues from the frame already on screen.
   useEffect(() => {
-    if (!playing || !root.current) return;
+    if (suspended || !playing || !root.current) return;
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
     let seen = false;
     try { seen = !publicEntry && sessionStorage.getItem(INTRO_SEEN_KEY) === "1"; } catch { /* Continue without storage. */ }
@@ -54,11 +54,11 @@ export function ClientIntro({ onStart, invitation = false, children, restoring =
       preference.removeEventListener("change", changed);
       window.removeEventListener("keydown", key);
     };
-  }, [playing, embedded, finish, publicEntry]);
+  }, [playing, embedded, finish, publicEntry, suspended]);
 
   if (entered && children && !restoring) return <div ref={landing}>{children}</div>;
   return (
-    <main ref={root} id="introRoot" className="imprint-entry" data-intro-phase={phase}
+    <main ref={root} id="introRoot" className="imprint-entry" data-intro-phase={phase} data-restoring={restoring || undefined}
       aria-label={invitation ? "Your invitation to IMPRINT" : "Welcome to IMPRINT"}>
       <div className="introHead" inert={phase !== "ready"}>
         <div className="brand"><b aria-hidden="true">i.</b>imprint.</div>
@@ -72,7 +72,7 @@ export function ClientIntro({ onStart, invitation = false, children, restoring =
         <h1>Let’s talk about<br/>your brand.</h1>
         <p>Bring what you have, even if it’s just an idea. Ava will help you build from there.</p>
         <button ref={start} type="button" disabled={restoring} data-testid="intro-start" className="primary"
-          onClick={children ? () => setEntered(true) : onStart}>
+          onClick={children ? () => { setEntered(true); onEnter?.(); } : onStart}>
           Start using IMPRINT
           <svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7"><path d="M4 12h16M13 5l7 7-7 7"/></svg>
         </button>

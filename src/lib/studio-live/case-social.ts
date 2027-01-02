@@ -27,7 +27,7 @@ function checkedCopy(input:StudioExportInput,copy:SocialCopy){
     shots.add(createHash("sha256").update(input.media[p.source].image).digest("hex"));
     jobs.add(p.headline.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu,""));
   }
-  requireArt(shots.size===3&&jobs.size===3&&!jobs.has(""));
+  requireArt(shots.size===copy.posts.length&&jobs.size===copy.posts.length&&!jobs.has(""));
   const context={brandName:input.name,brief:input.story,purpose:"case-study" as const};
   assertPublicCopy(copy.bio,{source:"social-bio"},context);
   for(const [index,post] of copy.posts.entries())for(const field of ["headline","line"] as const)
@@ -58,7 +58,7 @@ async function palette(input:StudioExportInput){
 async function words(layers:Panel,face:EditorialType["copy"],colour:string,text:string,
   [left,top,w,h]:Rect,size:number,center:boolean,align=.5){
   requireArt(face);
-  for(let px=size;px>=26;px-=Math.max(1,Math.floor(px/20))){
+  for(let px=size;px>=14;px-=Math.max(1,Math.floor(px/20))){
     const r=await outlinedText(face,text,colour,w,h,px,center,true);
     if(!r)continue;
     layers.push({input:r.data,left:left+(center?Math.round((w-r.info.width)/2):0),top:top+Math.round((h-r.info.height)*align)});

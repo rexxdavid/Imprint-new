@@ -13,3 +13,12 @@ test("live source spans are retained and fabricated spans rejected",()=>{
  assert.equal(validateLiveDecisionShape(fake,ev,ev[0].id,[]),false);
  assert.equal(liveDecisionGap(fake,ev,a,[],ev[0].id),null);
 });
+
+test("repair only a missing question mark, never ask multiple or clipped questions",()=>{
+ for(const [question,ok] of [["Who usually buys first",true],["Who buys? What do they like?",false],
+   ["Who buys？ What else",false],["Who buys "+"very ".repeat(40)+"often?",false]] as const){
+   const value={gap:{...raw.gap,question}};
+   assert.equal(validateLiveDecisionShape(value,ev,ev[0].id,[]),ok);
+   assert.equal(liveDecisionGap(value,ev,a,[],ev[0].id)?.question,ok?"Who usually buys first?":undefined);
+ }
+});

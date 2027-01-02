@@ -12,6 +12,7 @@ import { ImprintMark } from "./ImprintMark";
 import { publicClientLink } from "../src/lib/public-client-links";
 import {AdminAISettings} from "./AdminAISettings";
 import {AdminCosts} from "./AdminCosts";
+import {AdminTestingInsights} from "./AdminTestingInsights";
 import {AdminStudioPayment} from "./AdminStudioPayment";
 
 type SessionRow = { ava?:AvaSummary; id:string; name:string; email:string; startedAt:string; updatedAt?:string; completedAt:string|null; phase:string; progress:number; total?:number; linkLabel:string; extractionSource?:string; llmError?:string };
@@ -181,6 +182,7 @@ export function AdminApp({logoBriefEnabled=false,sessionVerified=false}:{logoBri
           <Metric label="In progress" value={active} icon="clock" selected={filter==="active"} onClick={()=>setFilter(filter==="active"?"all":"active")}/>
           <Metric label="Discovery finished" value={finished} icon="check" selected={filter==="done"} onClick={()=>setFilter(filter==="done"?"all":"done")}/>
         </div>
+        <AdminTestingInsights busy={busy}/>
         <div className="studio-card">
           <div className="studio-card-head">
             <div><h2>{filter==="all"&&!search.trim()?"All interviews":"Filtered interviews"}</h2></div>

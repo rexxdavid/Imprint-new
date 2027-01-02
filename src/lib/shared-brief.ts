@@ -1,4 +1,5 @@
 import {foundationDossier,type Dossier} from "./brief-research";
+import {attachBrandMemory} from "./brand-memory";
 // Only server-side, reviewed projections cross the session boundary.
 // The complete Ava transcript stays in its own record.
 import type {AvaMemory} from "./ava-supervisor";
@@ -85,6 +86,7 @@ function decision(m:AvaMemory,s:Names|null,inputs:Inputs,epoch:number,interview:
       !/\b(?:private|confidential|withdrawn)\b/i.test(avoid)
     ?avoid.split(",").map(s=>s.trim().normalize("NFC")).filter(s=>s.length<=64&&validPublicTerm("avoid",s)):[];
   return {name,route:mode,selection,review,culture:mode==="cultural"?language:null,
+    ...(!shareable?{narrowed:true as const}:{}),
     ...(excludedWords.length?{excludedWords}:{}),
     ...(hasStrategy&&shareable?{strategyApproved:true as const}:{}),
     scopeDigest:digestOf({scope,run:round.run,preferences:round.preferences,selected:round.ideas[pick.index]}),
@@ -95,6 +97,11 @@ function decision(m:AvaMemory,s:Names|null,inputs:Inputs,epoch:number,interview:
 // Earlier signed decisions bound the entire scope by digest only. Compare
 // those records in their original format without rewriting their grants.
 function sameDecision(saved?:NameDecision,next?:NameDecision){
+  if(saved&&!saved.narrowed&&next?.narrowed&&saved.scopeDigest===next.scopeDigest){
+    // Before the memory index the same restriction was bound by scopeDigest.
+    const {narrowed,...legacy}=next;
+    return digestOf(saved)===digestOf(legacy);
+  }
   if((saved?.scopeDigest||saved?.route==="kept")&&!saved.excludedWords&&next?.excludedWords){
     const {excludedWords,...legacy}=next;
     return digestOf(saved)===digestOf(legacy);
@@ -131,8 +138,8 @@ export async function saveFoundation(sql:BriefSql,id:string,m:AvaMemory,epoch:nu
   });
   // Updating a foundation invalidates downstream references. Never mutate
   // the corresponding approved files or reuse an old consent decision.
-  return commitBrief(sql,{version:1,sessionId:id,epoch,interview,revision:prior?.revision??0,
-    foundation:facts,provenance,...(m.range?{range:m.range}:{}),naming:decision(m,null,inputs,epoch,interview)});
+  return commitBrief(sql,attachBrandMemory({version:1,sessionId:id,epoch,interview,revision:prior?.revision??0,
+    foundation:facts,provenance,...(m.range?{range:m.range}:{}),naming:decision(m,null,inputs,epoch,interview)},m.materials));
 }
 export async function saveDirection(sql:BriefSql,id:string,study:Study){
   const b=await readSharedBrief(sql,id,true);

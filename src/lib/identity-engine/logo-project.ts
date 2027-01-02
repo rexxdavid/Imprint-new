@@ -1,4 +1,5 @@
-import {creativeEvidence,researchContext,directionText} from "../brief-research";
+import {creativeEvidence,directionText} from "../brief-research";
+import {brandMemoryContext,rankedResearch} from "../brand-memory";
 import {selectedRange} from "../product-range";
 import {generationReady} from "../generation-readiness";
 import {sharedInputs,selectedBrief} from "../shared-brief";
@@ -119,7 +120,7 @@ function preference(answer?:VisualDiscoveryAnswer){
   return {preferred:[value,row.note,row.preferred,row.picks].flat(),avoid:[row.avoid].flat(),
     disposition:answer?.source_ref==="intake:keep" ? "keep" : row.disposition};
 }
-function styleEvidence(records:Records,resolved:ReturnType<typeof resolveLogoSource>):LogoStyleEvidence {
+function styleEvidence(records:Records,resolved:ReturnType<typeof resolveLogoSource>,memory:string[],references:string):LogoStyleEvidence {
   const {identity,interview:{memory:{materials}}}=records;
   const {intelligence,discovery,research,source}=resolved;
   const intake=[...(materials?.assets??[]),...(materials?.uploads??[])];
@@ -149,13 +150,17 @@ function styleEvidence(records:Records,resolved:ReturnType<typeof resolveLogoSou
     f.weights.includes(400)&&f.weights.includes(700))?.family);
   const rawColours=exact("colours").flatMap(t=>t.split(/[ ,;]+/));
   const preservedColours=[...new Set(rawColours.map(t=>t.toUpperCase()))];
+  // A material (amber glass, for example) is not an ink instruction. Limit
+  // the direct influence on type and colour to reviewed character cues.
+  const characterNotes=memory.filter(line=>/^(personality|feeling|values) \((confirmed|corrected)\)/i.test(line));
+  const observations=memory.filter(line=>/^(difference|need|personality|feeling|values) \((confirmed|corrected)\)/i.test(line));
   return {typeLock:lock("typography"),colourLock:lock("colours"),
     ...(preservedType.length>0&&preservedType.length<=2&&preservedType.every(Boolean)?{preservedType:preservedType as string[]}:{}),
     ...(preservedColours.length>0&&preservedColours.length<=4&&preservedColours.every(c=>/^#[A-F0-9]{6}$/.test(c))?{preservedColours}:{}),
-    typeSignals:signals(typeCues,[...type.preferred,...notes("typography"),...(influence?.typography??[])],[...type.avoid,...avoid]),
-    colourSignals:signals(colourCues,[...colour.preferred,...notes("colours"),...(influence?.colour??[])],[...colour.avoid,...avoid]),
+    typeSignals:signals(typeCues,[...type.preferred,...notes("typography"),...(influence?.typography??[]),...characterNotes],[...type.avoid,...avoid]),
+    colourSignals:signals(colourCues,[...colour.preferred,...notes("colours"),...(influence?.colour??[]),...characterNotes],[...colour.avoid,...avoid]),
     research:signals(researchCues,[...source.research.split(" · "),...(research?.whitespace_opportunities??[]),
-      ...(influence?.art_direction??[])])};
+      ...(influence?.art_direction??[]),...observations,references])};
 }
 
 export function projectLogoBrief(sessionId:string, records:Records, client=false, forSymbol=false, keptMaster?:LogoProject["keptMaster"]):LogoProject {
@@ -200,7 +205,8 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   const evidence = chosen ? memory : confirmedMemory(memory,inputs);
   const activeRound=chosen?naming?.rounds[chosen.mode]:undefined;
   const narrowed=!!activeRound&&withholdStrategy(inputs.evidence.length,activeRound.evidence.length,activeRound.preferences?.notes);
-  const guidance=!narrowed&&shared?creativeEvidence(shared):undefined;
+  const reviewed=narrowed?undefined:shared;
+  const guidance=reviewed&&creativeEvidence(reviewed);
   const selectedDirection=guidance?.direction;
   const direction=narrowed?undefined:shared?.direction?.selected?directionText(selectedDirection):
     shared?.direction?shared.direction.choice:records.direction;
@@ -248,12 +254,14 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
   const language = safe(approved?.culture??round?.language);
   if(round?.mode==="cultural")ensure(validCulture(language),"Confirm your naming direction again.","stale_naming",409);
   const culture=round?.mode==="cultural"?{namingCulture:language}:{};
+  const ranked=reviewed&&rankedResearch(reviewed,"logo");
   brief.research = excerpts(800,longDirection?[selectedDirection.title,selectedDirection.idea,
       "Example — "+selectedDirection.example].join(" · "):direction,language && "Naming language — "+language,
     say && "Pronunciation from Naming — "+say,
+    reviewed?.memory&&ranked,
     ...(guidance?.observations.flatMap(o=>o.decision?["Design hypothesis — "+o.decision]:[])??[]),
     ...(intelligence?.d06_visual_metaphors.value ?? []),source.research,
-    !narrowed&&researchContext(shared?.research),
+    !reviewed?.memory&&ranked,
     ...(intelligence?.d07_narrative_opportunities.value ?? []),
     ...(intelligence?.d09_unexpected_interpretations.value ?? []));
   brief.avoid = excerpts(320,source.avoid);
@@ -277,7 +285,8 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     if(decision==="refine")sources.push("Existing logo and preservation notes");
     if(resolve.length)sources.push("Decision needed for "+resolve.join(", "));
   }
-  const styles=styleEvidence(records,resolved);
+  const styles=styleEvidence(records,resolved,reviewed?brandMemoryContext(reviewed,"identity"):[],
+    reviewed?.memory?rankedResearch(reviewed,"identity"):"");
   if(selectedDirection){
     const selectedCues=signals(researchCues,[selectedDirection.idea,selectedDirection.example,selectedDirection.difference],
       [source.avoid]);
@@ -332,6 +341,17 @@ export function projectLogoBrief(sessionId:string, records:Records, client=false
     add("Creative opportunities",...(research?.whitespace_opportunities??[]),...(research?.differentiation_opportunities??[]));
     add("Cross-industry principles",...(research?.cross_industry_references??[]).map(r=>r.principle_borrowed));
     add("Creative boundaries",source.avoid);
+    // The client reviews these same anchors and the server checks them again
+    // before planning. A selected anchor reaches the drawing as strategy.basis.
+    // Keep five slots for the editable symbol fields within its 42-fact limit.
+    if(reviewed?.memory){
+      const anchors=brandMemoryContext(reviewed,"logo").map(safe).filter(Boolean)
+        .slice(0,Math.max(0,37-symbolEvidence.length));
+      const detail=(line:string)=>line.slice(line.indexOf(" — ")+3);
+      const seen=new Set(anchors.map(detail));
+      const other=symbolEvidence.filter(line=>!seen.has(detail(line)));
+      symbolEvidence.splice(0,symbolEvidence.length,...anchors,...other);
+    }
   }
   return {sessionId,sourceRevision,nameSource,...culture,brief,publicTopic,sources,storyFacts,...(keptMaster?{keptMaster}:{}),
     ...(records.review?(approved?.review??privateReviewEvidence(inputs,round?.evidence)):{}),

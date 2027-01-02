@@ -68,13 +68,33 @@ test("automatic wrap retains unconfirmed speech and separate written slots for p
 function established() {
   const m=fixture("A bakery for shift workers.",6);
   for(const row of m.coverage) {
-    if(!["brand","offer","audience","need","difference"].includes(row.field))continue;
+    if(!["brand","offer","audience","need","difference","origin","vision"].includes(row.field))continue;
     row.status="confirmed";
     row.evidence=[{turn:1,quote:m.turns[0].answer}];
     m.turns[0].assessment.push(row);
   }
   return m;
 }
+
+test("43 seconds left can still fit one short question about an unresolved objective",()=>{
+  for(const mode of ["voice","write"] as const) {
+    const m=established();
+    for (const turn of m.turns) turn.mode=mode;
+    m.focus="price";
+    m.question="How would you describe your prices?";
+    const goal=m.coverage.find(r=>r.field==="vision")!;
+    goal.status="missing";
+    goal.evidence=[];
+    const next=paceInterview(m,43_000);
+    assert.equal(next.focus,"vision");
+    assert.ok(!next.done && next.question.length<75 && next.question.endsWith("?"));
+    const deadline=paceInterview(next,0);
+    assert.equal(deadline.done,true);
+    assert.equal(deadline.question,"");
+    assert.equal(deadline.pacing?.reason,"deadline");
+    assert.deepEqual(deadline.coverage,m.coverage);
+  }
+});
 
 test("the last 90 seconds protect both buying decisions, never presuming two answers",()=>{
   const m=established(),copy=structuredClone(m);

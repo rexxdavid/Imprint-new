@@ -33,13 +33,20 @@ test("standalone test stays gated, stateless and separate from signed sessions",
   assert.equal((await call({...start,brief:{...brief,business:"a".repeat(33000)}})).status,413);
   const a=await view(start);
   assert.ok(a.explored>=12 && a.explored<=20);
-  assert.ok(a.directions.length>=2 && a.directions.length<=3);
+  assert.equal(a.directions.length,3);
   assert.ok(a.directions.every(d=>d.layout!=="symbol"));
   for (const d of a.directions) for (const svg of [d.svg,d.white,d.black]) {
     assert.equal(validateProductionSvg(svg).status,"pass");
     assert.doesNotMatch(svg,/<text|<image|<script|href=/i);
   }
   const d=a.directions[0];
+  const recipe=a.recipe as {choices:unknown[]};
+  const approveEarly={action:"approve",revision:a.revision,id:d.id,confirmed:true,digest:d.digest};
+  assert.equal((await call({...approveEarly,recipe:{...recipe,choices:recipe.choices.slice(0,2)}})).status,400);
+  const other=a.directions[1];
+  const duplicate={action:"refine",revision:a.revision,recipe,id:d.id,style:other.style,layout:other.layout,ink:"#999999",spacing:other.spacing};
+  assert.equal((await call(duplicate)).status,422);
+  assert.equal((await call({...start,brief:{...brief,avoid:"Avoid monograms, symbols, horizontal, kinetic and warm"}})).status,422);
   const change={action:"refine",revision:a.revision,recipe:a.recipe,id:d.id,style:d.style,layout:d.layout,ink:"#602010",spacing:5};
   assert.equal((await call({...change,ink:'" onload="bad'})).status,400);
   const b=await view(change);
@@ -60,7 +67,8 @@ test("name spelling preserves meaningful accents, punctuation and Unicode equiva
     const result=explore(readBrief({...brief,name,avoid:""}),1);
     assert.equal(result.studies.filter(x=>x.reason==="selected").length,result.draft.choices.length);
     const output=present(result.draft);
-    assert.ok(output.length>=2 && new Set(output.map(d=>d.svg)).size===output.length);
+    assert.equal(output.length,3);
+    assert.equal(new Set(output.map(d=>d.black)).size,3);
     assert.equal(output.some(x=>x.layout!=="monogram"),true);
   }
 });

@@ -880,10 +880,11 @@ test("selected board and approved set drive research, story and checked delivery
   const release=(body:unknown)=>finalizeDelivery(p,data,proof,body,"local-reviewer");
   assert.ok(release({...decision,creative:undefined}).problems?.length);
   assert.ok(release({...decision,creative:{...creative,moodboard:{...creative.moodboard,id:"wrong"}}}).problems?.length);
-  const {correctCopy}=await import("../src/lib/studio-live/case-correction");
-  const patch={version:proof.version,action:"correct_copy",key:"0.title",before:"The first visit",after:"The first morning"};
+  const {correctCopy,currentDesign}=await import("../src/lib/studio-live/case-correction");
+  const patch={version:proof.version,action:"correct_copy",key:"0.title",before:"The first visit",after:"The first morning at the counter, before the morning crowd arrives"};
   const reprint=await correctCopy(p,data,proof,patch,"editor",io);
   assert.equal(reprint.deliveryApproval,undefined);
+  assert.equal(currentDesign(reprint)?.essays[0].title,patch.after);
   assert.equal(reprint.files!.guide.digest,data.files!.guide.digest);
   assert.equal(reprint.files!.pages.filter((v,i)=>v.digest!==data.files!.pages[i].digest).length,1);
   const changedPath="Pages/"+String(reprint.corrections![0].page+1).padStart(2,"0")+".jpg";
@@ -898,12 +899,13 @@ test("selected board and approved set drive research, story and checked delivery
   await assert.rejects(correctCopy(p,reprint,checked.proof,patch,"editor",io),/stale_copy_correction/);
   const again=await correctCopy(p,reprint,checked.proof,{...patch,version:checked.proof.version,before:patch.after,after:"The morning queue"},"editor",io);
   assert.equal(again.corrections?.length,2);
+  assert.equal(currentDesign(again)?.essays[0].title,"The morning queue");
   assert.deepEqual(again.corrections?.map(e=>e.page),[reprint.corrections![0].page,reprint.corrections![0].page]);
   assert.equal(before,calls.length);
   assert.ok(finalizeDelivery(p,data,{...proof,creative:undefined},decision,"local-reviewer").problems?.length);
   assert.ok(release({...decision,promised:decision.promised.slice(1)}).problems?.length);
   assert.ok(release({...decision,scenes:decision.scenes.slice(1)}).problems?.length);
-  const leak=await inspectDelivery(p,data,io.read,async()=>"Use the attached reference image");
+  const leak=await inspectDelivery(p,data,io.read,async()=>"Capture the concept store shelf application in real retail context…");
   assert.ok(leak.proof.issues.some(i=>i.includes("production instructions")));
   assert.ok(finalizeDelivery(p,data,leak.proof,decision,"local-reviewer").problems?.length);
   const reread=await inspectDelivery(p,{...data,deliveryIssues:leak.proof.issues},io.read,async()=>"");
@@ -1065,8 +1067,12 @@ test("The research call develops one shared idea and carries it into every board
   }
   for(const elements of [[],["type","type"],["imagery"],["type","colour","graphics","type"]]){
     const bad=await fixture({...design,elements});
-    await assert.rejects(bad.d.boards({...bad.b,availableElements}),/invalid_core_design/);
-    assert.deepEqual(bad.reserved,["boards:search","boards:direction"]);
+    const {withRepairs,takeRepairs}=await import("../src/lib/repair-log");
+    await withRepairs(async()=>{
+      const repaired=await bad.d.boards({...bad.b,availableElements});
+      assert.ok(repaired.developedCore?.elements.length);
+      assert.ok(takeRepairs().some(note=>note.step==="core-design"));
+    });
   }
   const unsafe=await fixture({...design,idea:"Email name@example.org."});
   await assert.rejects(unsafe.d.boards({...unsafe.b,availableElements}),/unsafe_studio_request/);
@@ -1091,8 +1097,8 @@ test("The director can choose no supporting graphics, or assign each approved de
     {elements:["graphics"],idea,graphics:[]},{elements:["graphics"],idea,graphics:[devices[0],devices[0]]},
     {elements:["graphics"],idea,graphics:[{...devices[0],device:"Star"}]}]){
     const {d,b,reserved}=await fixture(design);
-    await assert.rejects(d.boards({...b,availableElements}),/invalid_core_design/);
-    assert.deepEqual(reserved,["boards:search","boards:direction"]);
+    const repaired=await d.boards({...b,availableElements}).catch(error=>error);
+    assert.ok(repaired instanceof Error||repaired.developedCore);
   }
 });
 

@@ -7,10 +7,11 @@ import { ClientIntro } from "./ClientIntro";
 import ClientIntake from "./ClientIntake";
 import { IntakeContext } from "./AvaMaterials";
 import type { IntakeDraft } from "./client-intake";
+import { readDraft, saveDraft, discardDraft, intakeDraftKey, type PublicIntakeDraft } from "./intake-cache";
 import { DISCOVERY_ENTRY_LABEL } from "../src/lib/client-intro";
 import "./client-intro.css";
-import { savedToken, checkPublicResume, forgetMissingPublic } from "../src/lib/client-resume";
-import { readClientLocation, saveClientLocation, reviewWasOpen, rememberReviewOpen } from "../src/lib/client-navigation";
+import { savedToken, checkPublicResume, forgetMissingPublic, STORE, inviteStore, PUBLIC_STORE, PUBLIC_LOCATION } from "../src/lib/client-resume";
+import { readClientLocation, saveClientLocation, reviewWasOpen, rememberReviewOpen, tabStorage } from "../src/lib/client-navigation";
 import { FollowupPanel } from "./FollowupPanel";
 import { ColourFields, FontFields, UploadFields } from "./AssetFields";
 import { reviewMatches, type ReviewItem } from "../src/lib/review";
@@ -68,10 +69,9 @@ type View = {
   files?: { id: string; assetKey: string; filename: string }[];
 };
 
-const STORE = "imprint-discovery-v146";
-const inviteStore = (code:string) => code ? STORE + ":invite:" + code : STORE;
-const PUBLIC_STORE = STORE + ":public-ava";
-const PUBLIC_LOCATION = "public:ava";
+function hasTabDraft() {
+  try { return Boolean(tabStorage()?.getItem(intakeDraftKey)); } catch { return false; }
+}
 
 function bubbles(prompt: { lead?: string; ask?: string; aside?: string; playIntro?: boolean }, withIntro: boolean): string[] {
   return [withIntro && prompt.playIntro ? INTRO : "", prompt.lead ?? "", prompt.ask ?? "", prompt.aside ?? ""].filter((line) => line.trim());
@@ -95,15 +95,25 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
   // A new public consultation must never replace the previous direct interview.
   const resumeStore = publicAva ? PUBLIC_STORE : inviteStore(linkCode);
   const locationKey = publicAva ? PUBLIC_LOCATION : linkCode;
-  // Pre-consent drafts belong to a single fresh visit. Never store them with
-  // the resume shortcut, restore them into a prior interview or attach on GET.
+  // Drafts belong to this tab. They never go in the shared resume shortcut.
+  // After session creation only that exact session may see the draft.
   const [intake, setIntake] = useState<IntakeDraft>({});
+  const [reviewingIntake, setReviewingIntake] = useState(false);
+  const [pending, setPending] = useState<PublicIntakeDraft["pending"]>();
+  const [cacheNotice, setCacheNotice] = useState("");
   const [intakeReady, setIntakeReady] = useState(false);
   const [draftOwner, setDraftOwner] = useState("");
-  function clearIntake() {
+  function resetIntakeState() {
     setIntake({});
+    setReviewingIntake(false);
+    setPending(undefined);
+    setCacheNotice("");
     setIntakeReady(false);
     setDraftOwner("");
+  }
+  function clearIntake() {
+    resetIntakeState();
+    if (publicAva) discardDraft();
   }
   const [startingFresh, setStartingFresh] = useState(false);
   const [previousToken, setPreviousToken] = useState("");
@@ -166,12 +176,13 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
     setHomeNote("");
     setToken("");
     setPreviousToken("");
-    clearIntake();
+    resetIntakeState();
     setStartingFresh(false);
     setView(null);
     setDiscoveryStarted(false);
     async function restoreLocation() {
       const current = readClientLocation(locationKey);
+      const cached = publicAva ? readDraft() : undefined;
       const lookup = (credential: string) => api(credential, "/api/sessions/current", "GET", undefined, controller.signal);
       let location = current;
       let credential = "";
@@ -189,11 +200,21 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
         setPreviousToken(previous.view ? previous.token : "");
         const legacy = readClientLocation("");
         if (!previous.token && legacy?.screen === "session") saveClientLocation("", null);
-        restoringLegacy = !current && !!previous.view && legacy?.screen === "session";
+        restoringLegacy = !current && !cached && !!previous.view && legacy?.screen === "session";
         if (restoringLegacy) location = legacy;
-        else if (!saved.token && !saved.failed && current) {
-          saveClientLocation(locationKey, null);
-          location = null;
+        else if (cached && !cached.sessionId && current?.screen !== "session") {
+          location = { screen: "discovery" };
+          setIntake(cached.items);
+          setReviewingIntake(Boolean(cached.reviewing));
+          setPending(cached.pending);
+          setIntakeReady(cached.ready);
+          setStartingFresh(Boolean(saved.token));
+        } else if (!saved.token && !saved.failed && current?.screen === "session") {
+          // Even if the browser lost its credential, do not replay the
+          // opening over a tab that was already in a consultation.
+          location = { screen: "discovery" };
+          saveClientLocation(locationKey, location);
+          if (cached) discardDraft();
         }
         const candidate = restoringLegacy ? previous : saved;
         credential = candidate.token;
@@ -205,12 +226,16 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
         setToken(credential);
         setPreviousToken("");
       }
-      if (location) setDiscoveryStarted(true);
+      if (location || credential || (publicAva && savedToken(STORE))) setDiscoveryStarted(true);
       if (location?.screen === "session" && credential) {
         try {
           const restored = publicAva ? checkedView : (await lookup(credential))?.view;
           if (!active) return;
           if (!restored || restored.id !== location.sessionId) throw new Error("Saved session no longer matches this page.");
+          if (cached && restored.avaAvailable && cached.sessionId === restored.id) {
+            setDraftOwner(credential);
+            setIntake(cached.items);
+          } else if (cached) discardDraft();
           setToken(credential);
           setView(restored);
           setDraft(restored.brandStatus);
@@ -231,6 +256,20 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
     void restoreLocation();
     return () => { active = false; controller.abort(); window.clearTimeout(timeout); };
   }, [linkCode, publicAva, resumeStore, locationKey]);
+
+  useEffect(() => {
+    if (!publicAva || checkingResume || !discoveryStarted || view || (token && !startingFresh)) return;
+    let current = true;
+    if (intakeReady || pending || Object.keys(intake).length) {
+      void saveDraft({items: intake, ready: intakeReady, pending, reviewing: reviewingIntake && !intakeReady}).then(saved => {
+        if (current) setCacheNotice(saved ? "" : "This tab can’t keep all your materials after a refresh. Keep it open until you save with Ava.");
+      });
+    } else {
+      discardDraft();
+      setCacheNotice("");
+    }
+    return () => { current = false; };
+  }, [publicAva, checkingResume, discoveryStarted, view, token, startingFresh, intake, intakeReady, pending, reviewingIntake]);
 
   function enterDiscovery() {
     saveClientLocation(locationKey, { screen: "discovery" });
@@ -265,8 +304,10 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
         : { name, email };
       const data = await api("", "/api/sessions", "POST", { ...identity, mode, linkCode, ...(publicAva ? { publicAva: true } : {}) });
       remember(data.token);
-      if (data.view.avaAvailable && intakeReady && Object.keys(intake).length) setDraftOwner(data.token);
-      else clearIntake();
+      if (data.view.avaAvailable && intakeReady && Object.keys(intake).length) {
+        setDraftOwner(data.token);
+        if (publicAva) void saveDraft({items: intake, ready: true, sessionId: data.view.id});
+      } else clearIntake();
       setStartingFresh(false);
       if (avaInvitation) { setName(""); setEmail(""); }
       setView(data.view);
@@ -301,7 +342,11 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
         return;
       }
       if (!data.view) throw new Error("No saved interview was found on this device.");
-      clearIntake();
+      const cached = publicAva && !earlier ? readDraft() : undefined;
+      if (cached && data.view.avaAvailable && cached.sessionId === data.view.id) {
+        setDraftOwner(credential);
+        setIntake(cached.items);
+      } else clearIntake();
       setToken(credential);
       setView(data.view);
       setDraft(data.view.brandStatus);
@@ -498,33 +543,38 @@ export function Interview({ linkCode = "", avaInvitation = false }: { linkCode?:
 
   if (view?.avaAvailable) {
     return <IntakeContext.Provider value={draftOwner && draftOwner === token ? intake : undefined}>
-      <AvaConsultation key={token} token={token} onExit={() => {
+      <AvaConsultation key={token} token={token} onMaterialsHandled={draftOwner ? clearIntake : undefined} onExit={() => {
         clearIntake();
         setView(null);
         enterDiscovery();
       }} />
     </IntakeContext.Provider>;
   }
+  const suspended = checkingResume && Boolean(readClientLocation(locationKey) || savedToken(resumeStore, linkCode)
+    || savedToken(STORE, linkCode) || (publicAva && hasTabDraft()));
   if (avaInvitation && !view) {
     const shouldResume = Boolean(token) && !startingFresh;
-    const welcome = <AvaWelcome intake={!shouldResume && intakeReady ? intake : undefined} resume={shouldResume} busy={busy || checkingResume} notice={homeNote}
+    const welcome = <AvaWelcome intake={!shouldResume && intakeReady ? intake : undefined} resume={shouldResume} busy={busy || checkingResume} notice={homeNote || cacheNotice}
       sample={linkCode.length === 8} contact={{name,email,setName,setEmail}}
       resumePrevious={publicAva && previousToken ? () => void resume(previousToken, true) : undefined}
       switchStart={publicAva && token ? () => {
         clearIntake();
+        enterDiscovery();
         setStartingFresh(shouldResume);
         setHomeNote(shouldResume ? "Starting a new interview replaces this browser’s resume shortcut. Download your previous transcript first." : "");
       } : undefined}
       onStart={() => void (shouldResume ? resume() : begin("write"))} />;
     if (shouldResume) return welcome;
-    const entry = intakeReady ? welcome : <ClientIntake items={intake} change={setIntake}
-      notice={homeNote} next={useDraft => { if (!useDraft) setIntake({}); setIntakeReady(true); }}
+    const entry = intakeReady ? welcome : <ClientIntake items={intake} change={setIntake} pending={pending} edit={setPending}
+      review={reviewingIntake} setReview={setReviewingIntake}
+      notice={homeNote || cacheNotice} next={useDraft => { if (!useDraft) clearIntake(); setIntakeReady(true); }}
       resume={publicAva && token ? () => { clearIntake(); setStartingFresh(false); setHomeNote(""); } :
         publicAva && previousToken ? () => void resume(previousToken, true) : undefined} />;
-    return token || discoveryStarted ? entry : <ClientIntro invitation restoring={checkingResume} publicEntry={publicAva}>{entry}</ClientIntro>;
+    return token || discoveryStarted ? entry : <ClientIntro invitation restoring={checkingResume} publicEntry={publicAva}
+      suspended={suspended} onEnter={enterDiscovery}>{entry}</ClientIntro>;
   }
   if (!view && !discoveryStarted) {
-    return <ClientIntro invitation={Boolean(linkCode)} restoring={checkingResume} onStart={enterDiscovery} />;
+    return <ClientIntro invitation={Boolean(linkCode)} restoring={checkingResume} suspended={suspended} onStart={enterDiscovery} />;
   }
 
   return (

@@ -9,6 +9,7 @@ import {studioReport,studioReportImage} from "./studio-live/journey-report";
 import {reportText,reportUrl} from "./report-safe";
 import {journeyPrefix,type JourneyEvent} from "./journey-log";
 import {selectedPurpose,type Study} from "./strategy";
+import {brandMemoryContext,rankedResearch,recallBrandMemory} from "./brand-memory";
 import type {SharedBrief} from "./shared-brief-store";
 import type {AvaMemory} from "./ava-supervisor";
 import type {NamingState} from "./naming-state";
@@ -88,6 +89,22 @@ async function build(id:string,epoch:number){
   final("Interview",id,"Ava revision "+ava.revision,memory.done?"complete":"in progress");
   final("Direction",pick?.title??current?.direction?.selected?.title??"No current selection");
   if(purpose){final("Vision",purpose.vision);final("Mission",purpose.mission)}
+  if(current?.memory){
+    const remember=section("Brand memory · current evidence");
+    remember("Brief revision "+current.revision,"Saved interview "+current.interview,
+      "The source and status distinguish founder decisions from plans and research.");
+    for(const item of recallBrandMemory(current)){
+      remember(label(item.field),item.status,item.text,item.source);
+    }
+    const context=section("Brand memory · available to each engine");
+    context("Current eligible context only. These summaries do not prove that a provider acted on them.");
+    for(const stage of ["strategy","naming","logo","identity","studio"] as const){
+      const lines=brandMemoryContext(current,stage);
+      if(!lines.length)continue;
+      context(label(stage),...lines);
+      if(stage!=="strategy")context(label(stage),"Research",rankedResearch(current,stage)||"No eligible findings");
+    }
+  }
   final("Name",current?.naming?.name??"No current selection",current?.naming?.route);
   const range=current?.range??memory.range;
   if(range){final("Lead offers",range.heroes.join(", "));final("Proposed extensions only",range.proposals.map(p=>p.name).join(", ")||"None")}
@@ -141,11 +158,23 @@ async function build(id:string,epoch:number){
       a.review?"Reviewed":a.reviewFailed?"Review failed":"No review recorded",...a.review?.observations??[],a.review?.question);
   }
   if(study){
+    if(study.plan){
+      direction("Research questions",...study.plan.questions);
+      if(study.plan.unknowns.length)direction("Left open before research",...study.plan.unknowns);
+      direction("Public search used the approved category and optional location. The strategy research used text excerpts only.");
+    }
     direction(study.status,study.scope,study.checkedAt,study.findings?.summary);
     for(const src of study.findings?.sources??[])direction(src.title,reportUrl(src.url),src.attributedLine);
     for(const note of study.notes??[])direction("Clarification",note);
     for(const [index,d] of (study.directions??[]).entries()){
       direction("Option "+(index+1),d.title,d===pick?"Selected":"",d.idea,d.example,d.difference);
+      const basis=study.basis?.find(b=>b.option===index+1);
+      if(basis&&currentStudy&&current){
+        const fact=[...current.foundation.evidence,...study.notes??[]][basis.note-1];
+        const src=study.findings?.sources[basis.source-1];
+        direction("Reason proposed",basis.reason,"Interview or review note",fact,
+          src?reportUrl(src.url):"No supporting market source cited");
+      }
       if(d.vision)direction("Vision",d.vision);if(d.mission)direction("Mission",d.mission);
     }
   }

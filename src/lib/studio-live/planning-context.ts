@@ -1,4 +1,5 @@
 import {creativeEvidence} from "../brief-research";
+import {brandMemoryContext,wholeScope} from "../brand-memory";
 import {sameRef} from "../identity-engine/digest";
 import type {IdentityState} from "../identity-engine/types";
 import type {SharedBrief} from "../shared-brief-store";
@@ -24,16 +25,27 @@ export function planningContext(state:IdentityState,brief:SharedBrief){
     return [[key,{value,provenance,confidence}]];
   }));
   if(Object.keys(dimensions).length!==12)throw Error("incomplete_name_profile");
-  const research=state.research;
+  // A comparison or rejected direction can indirectly disclose an answer
+  // removed in Naming. Retain only the remaining direct facts in that case.
+  const narrowed=!!brief.memory&&!wholeScope(brief);
+  const research=narrowed?undefined:state.research;
   const current=research&&research.approved_name===profile.name.value&&sameRef(ctx.research,research.dossier)&&
     sameRef(ctx.dna,research.context_inputs.dna)&&sameRef(profile.profile,research.context_inputs.name_profile)&&
     sameRef(ctx.visual_discovery,research.context_inputs.visual_discovery)?research:undefined;
-  const decisions=currentRules?creativeEvidence(brief):undefined;
+  const decisions=currentRules?creativeEvidence(narrowed?{...brief,direction:undefined,research:undefined}:brief):undefined;
+  // The Brand DNA record can include draft mission and vision statements.
+  // Only the selected design direction is commissioned for publication.
+  if(brief.memory&&decisions?.direction){
+    const {title,idea,example,difference}=decisions.direction;
+    decisions.direction={title,idea,example,difference};
+  }
+  const brandMemory=currentRules?brandMemoryContext(brief,"studio").filter(line=>!privateStudioCopy(line)):[];
   const context={
+    ...(brandMemory.length?{brandMemory}:{}),
     ...(decisions&&(decisions.direction||decisions.signals.length||decisions.observations.length)?{decisions}:{}),
     nameIntelligence:{name:profile.name.value,source:profile.name_source,dimensions,
       territories:profile.conceptual_territories.map(({territory,why_rich})=>({territory,why_rich})),gaps},
-    research:(brief.research??[]).map(({stage,status,uncertainty,sources,summary})=>({stage,status,uncertainty,
+    research:(narrowed?[]:brief.research??[]).map(({stage,status,uncertainty,sources,summary})=>({stage,status,uncertainty,
       ...(currentRules&&summary?{pooledSummary:summary}:{}),
       findings:[...new Set(sources.map(s=>s.finding).filter(f=>!currentRules||!!f))]})),
     references:current?{
@@ -41,7 +53,7 @@ export function planningContext(state:IdentityState,brief:SharedBrief){
       comparisons:current.cross_industry_references.map(({reference,principle_borrowed,not_to_copy})=>({reference,principle_borrowed,not_to_copy})),
       gaps:current.research_truthfulness.gaps
     }:{status:"unavailable"},
-    rejected:state.handoff?.session_id===brief.sessionId&&state.handoff.identity_system.digest===state.production_handoff?.identity_system.digest
+    rejected:!narrowed&&state.handoff?.session_id===brief.sessionId&&state.handoff.identity_system.digest===state.production_handoff?.identity_system.digest
       ?state.handoff.design_rationale.rejected_directions:[],
   };
   if(privateStudioCopy(context))throw Error("unsafe_planning_evidence");

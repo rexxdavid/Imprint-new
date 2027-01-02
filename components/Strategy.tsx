@@ -17,7 +17,7 @@ import {AvaSphere} from "./AvaSphere";
 import s from "./strategy.module.css";
 
 type Props={token:string;interview:number;waiting:boolean;unfinished:boolean;children:ReactNode;
-  notes?:string[];next?:"requested"|"optional"|"closed"};
+  onReview?:()=>void;notes?:string[];next?:"requested"|"optional"|"closed"};
 export function Strategy({enabled,...props}:Props&{enabled?:boolean}){
   return enabled?<Pilot {...props}/>:<>{props.children}</>;
 }
@@ -75,16 +75,16 @@ function highlights(lines:string[]){
 }
 
 const promptsByField:Record<keyof Answers,[string,string,string]>={
-  offer:["What will someone walk away with?","A product, a service or what’s included is enough.","They get one main product and help choosing the right one."],
-  audience:["Who would choose this, and who would use it?","Sometimes the person paying is buying for somebody else.","The person buying it is also the one who will use it."],
+  offer:["What can I buy or book with you?","Just tell me what’s included.","They get one main product and help choosing the right one."],
+  audience:["Who are you making this for?","Sometimes people buy for someone else. Tell me who buys it and who uses it.","The person buying it is also the one who will use it."],
   channels:["How would someone get it from you?","Tell me where they would place an order or find you.","They can order directly from us on our website."],
   need:["What feels like hard work for them now?","Think about the last time someone needed your help.","It takes too long to compare the options and decide."],
   difference:["What would make someone come back to you?","A little detail about the experience can say a lot.","We help them choose and follow up after their first order."],
-  launch:["Where can your first customers find you?","A city or online only is enough.","We’re starting online only."],
+  launch:["Where can your first customers find you?","You can name a country, a town or just say online.","We’re starting online only."],
   feeling:["How would you like people to feel afterwards?","Imagine what they would say to a friend.","I want them to feel understood and confident about their choice."],
 };
 
-function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
+function Pilot({token,interview,waiting,unfinished,children,notes,next,onReview}:Props){
   const [view,setView]=useState<StrategyView>();
   const [category,setCategory]=useState(""),[region,setRegion]=useState("");
   const [answers,setAnswers]=useState<Answers>({});
@@ -120,7 +120,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
       if(r.status===400){
         const {error:reason}=await r.json();
         if(c.signal.aborted)return;
-        if(reason==="launch_market_changed"){setNotice("Leave the location blank or use your confirmed launch market. You can change it in Closing Review.");return;}
+        if(reason==="launch_market_changed"){setNotice("Leave the location blank or use your confirmed launch market. You can change it in your answers.");return;}
         if(reason==="private_topic"){setNotice("Keep names and private details out of your search. A general product or service is enough.");return;}
         if(reason==="invalid_notes"){setNotice("Check that each answer adds a different detail. Leave out names, links and private information.");return;}
       }
@@ -184,7 +184,11 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
   const selected=stage==="selected";
   const active=selected?view.index!:index;
   const item=view.directions[active];
-  const leave=()=>{setSheet(null);setReturned(true);};
+  const leave=()=>{
+    setSheet(null);
+    if(onReview&&stage==="ready"){onReview();return;}
+    setReturned(true);
+  };
   if(!show)return <section className={s.wrap}>
     {unfinished&&stage==="ready"?<p>Finish or skip the questions above to see three ways to tell your story.</p>:
     <button type="button" onClick={()=>setReturned(false)}>{selected?"View your direction":work?"Check research":"Continue to directions"} <Arrow/></button>}
@@ -301,10 +305,14 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
             prompts.length?"Tell me a little more so I can compare three directions using just your answers.":
             "I’ll use your answers to show you three ways to tell your story."}</p>
           {!research&&notice&&<p role="alert">{notice}</p>}
+        </div>
+        <div className={s.notes}>
+          {view.canResearch&&<h2>How should I research?</h2>}
           {view.canResearch&&<label className={s.toggle}>
             <input type="checkbox" checked={market} disabled={blocked} onChange={e=>{setNotice("");setMarket(e.target.checked)}}/>
             Use public market research
           </label>}
+          {!view.canResearch&&<><h2>From your answers</h2>{notesList}</>}
           {research&&<>
             <label className={s.field}>Product or service<input value={category} maxLength={55} autoComplete="off" placeholder="e.g. Tent repair"
               onChange={e=>{setNotice("");setCategory(e.target.value)}} disabled={blocked}/></label>
@@ -316,7 +324,7 @@ function Pilot({token,interview,waiting,unfinished,children,notes,next}:Props){
             <p className={s.note}>Leave out names and private details. Firecrawl searches only the terms shown here. The selected AI provider uses your notes and the findings to develop three directions.</p>
           </>}
         </div>
-        <div className={s.notes}><h2>What I heard</h2>{notesList}</div>
+
       </section>:
       selected?<section className={s.result}>{picture(active)}
         <div><h1>Your direction is set.</h1>

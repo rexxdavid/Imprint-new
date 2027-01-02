@@ -2,7 +2,7 @@ import {clientTesting} from "../client-testing";
 import {planningContext} from "./planning-context";
 import {selectedRange} from "../product-range";
 import type {SharedBrief} from "../shared-brief-store";
-import {researchContext} from "../brief-research";
+import {rankedResearch} from "../brand-memory";
 import {privateAvaText} from "../ava-privacy";
 import {privateNamingNote,restrictedUse} from "../ava-publication";
 import {digestOf,sameRef,sha256Hex} from "../identity-engine/digest";
@@ -188,7 +188,7 @@ export function approvedProject(state:IdentityState, sessionId:string, shared?:S
   const range=selectedRange(shared);
   const decision=shared?{facts:factsForScenes,heroes:range?.heroes,
     conceptsOnly:range?.proposals,
-    unverifiedResearch:researchContext(shared.research),
+    unverifiedResearch:rankedResearch(shared,"studio"),
     nameDirection:state.name_profile?.d06_visual_metaphors.value.slice(0,3)}:undefined;
   const designEvidence=selectedDesign(state);
   return {lock,...production,...(approval.markUse?{markUse:approval.markUse}:{}),...(precise&&approval.small_size_use?{smallSizeUse:approval.small_size_use}:{}),name:dna.approved_name,...(designEvidence?{designEvidence}:{}),...(shared?{shared,planning:planningContext(state,shared)}:{}),...culture,...review,...(coreOptions.length?{coreOptions}:{}),svg,...(mark?{mark}:{}),core,colours,fonts,story,identity:JSON.stringify({

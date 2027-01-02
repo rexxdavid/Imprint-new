@@ -64,14 +64,17 @@ export const designBrief=[
 function ok(condition:unknown):asserts condition{if(!condition)throw Error("invalid_design_notes");}
 const exact=(value:unknown,keys:string[]):value is Record<string,unknown>=>!!value&&typeof value==="object"&&
   !Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(k=>Object.hasOwn(value,k));
-function copy(t:unknown,n:number,lineBreaks=false,location?:PublicationCopyLocation,context:PublicationCopyContext={}){
+// The planner has shorter field targets. A revised manuscript and its
+// correction history must carry the same complete wording through reprints.
+export const manuscriptFieldLimit=500;
+function copy(t:unknown,lineBreaks=false,location?:PublicationCopyLocation,context:PublicationCopyContext={}){
   if(typeof t==="string")assertPublicCopy(t,location,context);
-  ok(typeof t==="string"&&t.trim().length>0&&t.length<=n);
+  ok(typeof t==="string"&&t.trim().length>0&&t.length<=manuscriptFieldLimit);
   // A V2 text layer owns its line breaks. Preserve LF while applying the
   // same control-character and public-copy checks to everything else.
   const checked=lineBreaks?t.replace(/\n/g," "):t;
   ok(!/[\p{Cc}\p{Cf}]|https?:|www\.|[#][a-f\d]{6}/iu.test(checked));
-  ok(!/\b(?:launch(?:ed|es|ing)?\s+(?:in|at|on|from|across)|future reach|stockists?|expan(?:d|ding|sion)\s+(?:to|in|into)|we (?:will|plan|intend) to|our next market|the approved|the selected|as an ai|moodboard|our benchmark|AI[- ]generated|rejected|retry|proofing|mock[- ]?up|award[- ]winning|logo option|brand reveal|page \d+|colour palette \d+)\b/iu.test(t));
+  ok(!/\b(?:launch(?:ed|es|ing)?\s+(?:in|at|on|from|across)|future reach|stockists?|expan(?:d|ding|sion)\s+(?:to|in|into)|we (?:will|plan|intend) to|our next market|as an ai|AI[- ]generated|award[- ]winning)\b/iu.test(t));
   return t.trim();
 }
 function pcValue(x:unknown){
@@ -83,12 +86,12 @@ export function readManuscript(v:unknown,applications:number[],context:Publicati
   const modern=!!v&&typeof v==="object"&&"version" in v&&v.version===2;
   ok(exact(v,["version","headline","close","essays",...(v&&typeof v==="object"&&"art" in v?["art"]:[]),...(modern?["layout"]:[])])&&(v.version===1||modern));
   const layout=modern?readPublicationLayout(v.layout):undefined;
-  const publicCopy=(value:unknown,max:number,source:string)=>{
+  const publicCopy=(value:unknown,source:string)=>{
     const page=layout?.pages.findIndex(p=>p.nodes.some(n=>n.type==="text"&&n.source===source))??-1;
     const layer=page>=0?layout!.pages[page].nodes.findIndex(n=>n.type==="text"&&n.source===source):-1;
-    return copy(value,max,modern,{source,...(page>=0?{pageId:`page-${String(page+1).padStart(2,"0")}`,layerId:`layer-${layer+1}`}:{})},context);
+    return copy(value,modern,{source,...(page>=0?{pageId:`page-${String(page+1).padStart(2,"0")}`,layerId:`layer-${layer+1}`}:{})},context);
   };
-  const headline=publicCopy(v.headline,65,"headline"),close=publicCopy(v.close,100,"close");
+  const headline=publicCopy(v.headline,"headline"),close=publicCopy(v.close,"close");
   ok(Array.isArray(v.essays)&&v.essays.length<=14);
   const required=new Set(["brief","mark","type","colour","core",...applications.map(i=>"use"+i)]);
   const seen=new Set<string>();
@@ -103,7 +106,7 @@ export function readManuscript(v:unknown,applications:number[],context:Publicati
     ok(!seen.has(key)||kind==="variation");
     required.delete(key);seen.add(key);
     ok(Array.isArray(item.details)&&item.details.length<=3);
-    return {kind,index,title:publicCopy(item.title,60,`essay-${i}-title`),body:publicCopy(item.body,350,`essay-${i}-body`),details:item.details.map((s,j)=>publicCopy(s,155,`essay-${i}-detail-${j}`)),
+    return {kind,index,title:publicCopy(item.title,`essay-${i}-title`),body:publicCopy(item.body,`essay-${i}-body`),details:item.details.map((s,j)=>publicCopy(s,`essay-${i}-detail-${j}`)),
       ...(directed?{composition:readComposition(item.composition)}:{})};
   });
   ok(!required.size&&new Set(essays.map(e=>e.title.toLowerCase())).size===essays.length);
@@ -116,7 +119,7 @@ export function readManuscript(v:unknown,applications:number[],context:Publicati
        a.specimen.length<=3&&Array.isArray(a.lenses)&&a.lenses.length<=essays.find(e=>e.kind==="mark")!.details.length&&
        Array.isArray(a.contour)&&(!a.contour.length||a.contour.length>=4&&a.contour.length<=9));
     if(modern)ok(!a.lenses.length&&!a.contour.length&&!framed);
-    result.art={subject:publicCopy(a.subject,46,"subject"),specimen:a.specimen.map((s,i)=>publicCopy(s,60,`specimen-${i}`)),
+    result.art={subject:publicCopy(a.subject,"subject"),specimen:a.specimen.map((s,i)=>publicCopy(s,`specimen-${i}`)),
       lenses:a.lenses.map(r=>{
         ok(exact(r,["x","y","span"]));
         const span=pcValue(r.span);ok(span>=5);

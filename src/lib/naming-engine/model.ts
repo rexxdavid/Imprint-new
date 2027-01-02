@@ -6,7 +6,7 @@ import {namingPlan} from "./plan";
 import type { Model } from "./editor";
 import { MAX_AVA_COST_USD } from "../ava-supervisor";
 import {AIProviderError,resolveAIProvider,providerChatBody,type AIRole,type AISelection} from "../ai-provider";
-import {estimateUsageCost,pricedModelId,providerUsage,usageFetch} from "../ai-usage";
+import {currentUsageContext,estimateUsageCost,pricedModelId,providerUsage,usageFetch} from "../ai-usage";
 import { openRouterProviderPolicy } from "../llm";
 
 export const openaiEndpoint="https://api.openai.com/v1/chat/completions";
@@ -167,7 +167,8 @@ export function namingModel({send=fetch,resolve=resolveAIProvider,prices=namingM
         prompt_cache_options:{mode:"explicit"},usage:{include:true},
       }));
       const steps:Record<JobRole,string>={generator:"name-generation",director:"critic-pass",writer:"copywriting",artDirector:"art-direction",visualReview:"visual-review"};
-      const measuredSend=usageFetch({step:steps[job.role],provider:selected.provider,model:selected.model},send);
+      const step=currentUsageContext()?.engine==="logo"&&job.role==="generator"?"logo-concepts":steps[job.role];
+      const measuredSend=usageFetch({step,provider:selected.provider,model:selected.model},send);
       const reply=await dispatch({url:selected.baseUrl+"/chat/completions",key:selected.key,body,send:measuredSend,signal,timeout,
         prefix:selected.provider==="openai"?"naming_openai_error":"naming_provider_error"});
       const result=await readResult(reply,{testing,key:selected.key,started,signal,timeout,expectModel:selected.model,

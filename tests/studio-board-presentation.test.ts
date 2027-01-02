@@ -126,11 +126,13 @@ test("Three independent briefs, a single selected direction, and review before a
       const schema=req.text.format.schema.properties;
       if(schema.opening){
         assert.ok(schema.concepts.items.required.includes("presentation"));
+        const posts=schema.concepts.items.properties.art.properties.posts;
+        assert.deepEqual([posts.minItems,posts.maxItems],[3,3]);
         text=JSON.stringify(answer);
       }else{
         assert.equal(content.at(-1).detail,"high");
         const checks=Object.keys(schema.boardReview.properties).filter(s=>s!=="posts");
-        const report:Record<string,unknown>=Object.fromEntries(checks.map(field=>[field,{pass:field!=="specificity"||pass,seen:"Visible linen detail for "+field}]));
+        const report:Record<string,unknown>=Object.fromEntries(checks.map(field=>[field,{pass:!["mark","offer"].includes(field)||pass,seen:"Visible linen detail for "+field}]));
         report.posts=["oil","balm","pair"].map(subject=>({pass:true,seen:"A single composition for the "+subject}));
         text=JSON.stringify({boardReview:report,media:[],concepts:["Shelf","Counter","Campaign"].map(title=>({title,purpose:"Experience "+title,scene:"Observe "+title}))});
       }
@@ -143,6 +145,13 @@ test("Three independent briefs, a single selected direction, and review before a
   const b={...brief,logo:await io.save("logo",master)};
   const cfg={...testProvider(),enabled:true,apiKey:"sk-"+"0".repeat(24),textModel:"test",imageModel:"gpt-image-2.6-flare",quality:"high" as const};
   const director=createStudioDirector(cfg,io);
+  const posts=answer.concepts[2].art.posts;
+  const last=posts.pop()!;
+  await assert.rejects(director.boards(b),/incomplete_board_social/);
+  assert.deepEqual(calls,["boards:search","boards:direction"]);
+  assert.equal(prompts.length,0);
+  calls.length=plans.length=0;
+  posts.push(last);
   const {boards,research}=await director.boards(b);
   assert.deepEqual(calls,["boards:search","boards:direction","board-1","board-2","board-3"]);
   assert.doesNotMatch(plans[0],/Ìlérí|family|Glow|Calabar/);
@@ -161,6 +170,14 @@ test("Three independent briefs, a single selected direction, and review before a
   }
   const selected=advanceStudio(openStudio(b.lock,boards),b.lock,1,{type:"select",boardId:"board-3"});
   const project={...b,svg:"",fonts:[],colours:[]};
+  const direction=JSON.parse(selected.boards[2].direction!);
+  direction.posts.pop();
+  const incomplete={...selected,boards:selected.boards.map((board,i)=>i===2?{...board,direction:JSON.stringify(direction)}:board)};
+  const before=calls.length;
+  const blocked=await produce(project,{state:incomplete,logo:b.logo},b.publicTopic,cfg,io);
+  assert.equal(blocked.state?.stage,"boards");
+  assert.equal(blocked.state?.heldBoardId,"board-3");
+  assert.equal(calls.length,before);
   const held=await produce(project,{state:selected,logo:b.logo},b.publicTopic,cfg,io);
   assert.equal(held.state?.stage,"boards");
   assert.equal(held.state?.heldBoardId,"board-3");

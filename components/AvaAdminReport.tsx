@@ -211,7 +211,10 @@ export function AvaAdminReport({sessionId,logoBriefEnabled=false,report,name,con
       {m.turns.map(t=><article key={t.id} ref={selected===t.id?target:null} tabIndex={-1} data-testid={"ava-report-turn-"+t.id}
         className={s.turn} data-selected={selected===t.id}>
         <small>ANSWER {t.id} &nbsp; / &nbsp; {t.mode==="voice"?"VOICE":"TEXT"} &nbsp; {time(t.timestamp)}</small>
-        <h3>{t.question}</h3><blockquote>{t.answer}</blockquote>
+        <h3>{t.question}</h3>
+        {m.review?.previous.filter(e=>e.turn===t.id).map((e,i)=><details key={i}>
+          <summary>Earlier answer {i+1}</summary><blockquote>{e.answer}</blockquote></details>)}
+        <blockquote>{t.answer}</blockquote>
         {!!t.assessment.length&&<div className={s.tags}>{t.assessment.map(a=><span className={s.tag} key={a.field}>{fieldName(a.field)} · {readingLabel(a.status)}</span>)}</div>}
         {m.spellings?.map((row,i)=>row.turn===t.id && row.value &&
           <p key={i}>Confirmed spelling · “{row.heard}” → <b>{row.value}</b></p>)}

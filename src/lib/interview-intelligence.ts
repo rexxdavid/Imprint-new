@@ -52,6 +52,13 @@ export function localInterviewClarification(current:SavedAnswer,answers:SavedAns
 
 
 // Validate a compact live decision independently of the comprehensive report.
+function oneQuestion(value:unknown) {
+ if(typeof value!=="string" || !value.trim() || /[\r\n]/.test(value))return null;
+ const clean=value.trim();
+ const question=/[?？]$/.test(clean)?clean:clean+"?";
+ return question.length<=220 && question.split(/\s+/).length<=25 && /^[^?？]+[?？]$/.test(question) ? question : null;
+}
+
 export function liveDecisionGap(raw:unknown,evidence:Evidence[],current:SavedAnswer,history:Followup[],currentId:string):Gap|null{
  if(!raw||typeof raw!=="object"||current.source==="deferred")return null;
  const latest=evidence.find(e=>e.id===currentId);
@@ -70,10 +77,11 @@ export function liveDecisionGap(raw:unknown,evidence:Evidence[],current:SavedAns
  if(q===10&&current.questionId===10&&status!=="contradictory"&&current.subKey!==fieldPart(field))return null;
  if(q!==current.questionId&&(status!=="contradictory"||!evidence.some(e=>e.questionId===q&&e.id!==currentId)))return null;
  if(evidence.some(e=>samePart(q,fieldPart(field),e.questionId,e.subKey)&&declined(e.text))||history.filter(f=>samePart(q,fieldPart(field),f.questionId,f.subKey)).length>=2||history.some(f=>(samePart(q,fieldPart(field),f.questionId,f.subKey)||samePart(current.questionId,current.subKey,f.questionId,f.subKey))&&(f.source==="deferred"||declined(f.answer))))return null;
- if(typeof question!=="string"||!question.trim()||question.length>220||question.trim().split(/\s+/).length>25||!question.trim().endsWith("?")||(question.match(/\?/g)||[]).length!==1)return null;
- if([current.presentedAsk,...history.map(f=>f.prompt)].some(p=>normalize(p)===normalize(question)))return null;
+ const asked=oneQuestion(question);
+ if(!asked)return null;
+ if([current.presentedAsk,...history.map(f=>f.prompt)].some(p=>normalize(p)===normalize(asked)))return null;
  // Attribute clarification to the actual field, not the question that triggered it.
- return {field,questionId:q,status,evidenceIds:[...evidenceIds],claims:spans,reason:"Live clarification proposal",owner:"client",priority:1,blocking:status==="contradictory",question:question.trim()};
+ return {field,questionId:q,status,evidenceIds:[...evidenceIds],claims:spans,reason:"Live clarification proposal",owner:"client",priority:1,blocking:status==="contradictory",question:asked};
 }
 
 // Validate every provider attempt before allowing fallback to stop. This verifies
@@ -94,6 +102,6 @@ export function validateLiveDecisionShape(raw:unknown,evidence:Evidence[],curren
  if(status==="contradictory"&&!evidenceIds.some(id=>id!==currentId&&evidence.some(e=>e.id===id&&samePart(q,fieldPart(field),e.questionId,e.subKey))))return false;
  if(q!==latest.questionId&&status!=="contradictory")return false;
  if(q===10&&latest.questionId===10&&status!=="contradictory"&&latest.subKey!==(field==="price"?"price":"channel"))return false;
- if(typeof question!=="string"||!question.trim()||question.length>220||question.trim().split(/\s+/).length>25||!question.trim().endsWith("?")||(question.match(/\?/g)||[]).length!==1)return false;
- return !asked.some(p=>normalize(p)===normalize(question));
+ const single=oneQuestion(question);
+ return !!single && !asked.some(p=>normalize(p)===normalize(single));
 }

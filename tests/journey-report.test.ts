@@ -48,6 +48,9 @@ test("Private Markdown traces a consented run from interview and search to chose
   await transaction(async()=>{
     await saveFoundation(sql,id,memory,1,revision);
     await saveStrategy(id,{interview:revision,epoch:1,revision:1,status:"selected",index:0,scope:"skin care",
+      plan:{questions:["What can someone use on a busy morning?"],fields:["need"],unknowns:["channels"]},
+      findings:{summary:"Routine",sources:[{url:"https://example.org/mornings",title:"Short routines"}]},
+      basis:[{option:1,note:1,source:1,reason:"The small sachet fits a busy morning."}],
       directions:[{title:"Quiet mornings",idea:"Everyday",example:"An example",difference:"distinct",
         vision:"A calmer start to each day.",mission:"We simplify a busy morning."}]});
   });
@@ -78,6 +81,9 @@ test("Private Markdown traces a consented run from interview and search to chose
   assert.match(download.headers.get("content-disposition")!,/attachment;.*md/);
   assert.match(download.headers.get("cache-control")!,/no-store/);
   const md=await download.text();
+  for(const text of ["Brand memory · current evidence","Brand memory · available to each engine",
+    "What can someone use on a busy morning?","The small sachet fits a busy morning.","https://example.org/mornings"])
+    assert.ok(md.includes(text),text);
   for(const word of ["Quiet mornings","A calmer start","We simplify","body care retail","Retail reference","synthesis","small sachet","8/10"])assert.ok(md.includes(word),word);
   for(const word of ["password=secret","key=private","utm_source=private","<script>","![bad]",s.token,login.token,"owner@example.invalid","NGN 14500","24000"])assert.ok(!md.includes(word),word);
   await sql("update sessions set semantic_consent=false where id=$1",[id]);

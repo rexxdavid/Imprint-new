@@ -24,7 +24,7 @@ globalThis.WebSocket = class SyntheticSocket {
   timer = null;
 
   constructor(url, options) {
-    if (String(url) !== 'wss://openrouter.ai/api/alpha/realtime?model=openai/' + model + '&provider=' + routing ||
+    if (String(url) !== 'wss://openrouter.ai/api/alpha/realtime?model=' + encodeURIComponent('openai/' + model) + '&provider=' + routing ||
         options?.headers?.Authorization !== 'Bearer e441-fixture-only') {
       throw new Error('Unexpected WebSocket request in acceptance test');
     }
@@ -51,7 +51,7 @@ globalThis.WebSocket = class SyntheticSocket {
         vad.create_response===false && vad.interrupt_response===false;
       if ((!this.streaming && vad!==null) || audio.input.transcription !== null ||
           !pcm(audio.input.format) || !pcm(audio.output.format) || audio.output.voice !== 'marin' ||
-          output_modalities?.[0] !== 'audio' || max_output_tokens !== 384) {
+          output_modalities?.[0] !== 'audio' || max_output_tokens !== 768) {
         throw new Error('Invalid acceptance session configuration');
       }
       this.phase = 'upload';
@@ -61,7 +61,7 @@ globalThis.WebSocket = class SyntheticSocket {
     if (this.phase === 'upload' && event.type === 'input_audio_buffer.append') {
       const pcm = Buffer.from(event.audio, 'base64');
       this.bytes += pcm.length;
-      if (!pcm.length || pcm.length % 2 || this.bytes > 1200000 || pcm.toString('base64') !== event.audio) {
+      if (!pcm.length || pcm.length % 2 || this.bytes > 60 * 48000 || pcm.toString('base64') !== event.audio) {
         throw new Error('Invalid acceptance audio frame');
       }
       if (this.streaming && this.bytes===38400) {
@@ -86,8 +86,11 @@ globalThis.WebSocket = class SyntheticSocket {
     if ((intro || this.phase === 'supervise') && event.type === 'response.create') {
       const proposal = JSON.parse(event.response.instructions.split('\n').at(-1));
       const line = Array.isArray(proposal) ? proposal[0] : proposal;
-      if (typeof line !== 'string' || !line.trim() || Object.keys(event.response).join() !== 'instructions') {
-        throw new Error('Expected a supervised reply to the existing audio item');
+      const direct = Array.isArray(proposal);
+      const expected = direct ? 'instructions' : 'input,instructions';
+      if (typeof line !== 'string' || !line.trim() || Object.keys(event.response).sort().join() !== expected ||
+          (!direct && (!Array.isArray(event.response.input) || event.response.input.length))) {
+        throw new Error('Expected the approved narration or the isolated QA question list');
       }
       this.phase = 'responding';
       const id = 'fixture-' + randomUUID();
@@ -107,7 +110,7 @@ globalThis.WebSocket = class SyntheticSocket {
         // Simulated accounting fields exercise the parser only.
         this.emit('response.done', { response: { id, status: 'completed', usage: {
           input_tokens: 20, output_tokens: 22,
-          input_token_details: { text_tokens: intro ? 20 : 10, audio_tokens: intro ? 0 : 10, cached_tokens: 0 },
+          input_token_details: { text_tokens: direct ? 10 : 20, audio_tokens: direct ? 10 : 0, cached_tokens: 0 },
           output_token_details: { text_tokens: 2, audio_tokens: 20 },
         } } });
       };

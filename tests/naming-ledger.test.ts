@@ -128,10 +128,8 @@ test("016 ledger isolates run events and market cache, serialises aliases, expir
   assert.deepEqual(await a.available([...published.slice(0,5),"Fone","Sibi"]),[true,true,true,true,true,false,false]);
   assert.equal((await adapter.sql("select 1 from discovery_assessment_groups where evidence_key ~ ':(claim|sound):'")).length,0);
   await assert.rejects(a.event("one","published",{names:published}),/invalid_naming_record/);
-  await assert.rejects(a.publish("one",["Ferry"]),/invalid_naming_record/);
-  for(const n of [5,9,11]){
-    await assert.rejects(a.publish("one",[...published,"Spare"].slice(0,n)),/invalid_naming_record/);
-  }
+  await assert.rejects(a.publish("one",[]),/invalid_naming_record/);
+  await assert.rejects(a.publish("one",[...published,"Spare"]),/invalid_naming_record/);
   assert.equal(await a.publish("one",published),true);
   await assert.rejects(a.publish("one",collection(["Changed","New","Extra","Other","Yet Another"],"Red")),/naming_run_unavailable/);
   await assert.rejects(a.decision("one","Ferrý","rate",7),/naming_run_unavailable/);

@@ -79,8 +79,10 @@ function idea(card:Card,local:boolean):NamingIdea {
 // Present only the work that passed the critic mean threshold and was published
 // by the engine. Neither provider receipts nor rejected candidates enter this view.
 export function present(run:string,brief:NamingBrief,result:Ready,market:MarketStudy,pool:Pool,illustration?:ApprovedIllustration):NamingRound {
-  if(result.status!=="ready"||market.status!=="completed"||result.collections.length!==runNameTarget/collectionSize||
-    result.collections.some(group=>group.length!==collectionSize))throw new Error("incomplete_collection");
+  const shown=result.collections.flat();
+  if(result.status!=="ready"||!Array.isArray(market.queries)||!market.queries.length||!result.collections.length||
+    shown.length<1||shown.length>runNameTarget||
+    result.collections.some(group=>!group.length||group.length>collectionSize))throw new Error("incomplete_collection");
   const {hero,groups,illustration:local}=setting(brief, result.collections.length);
   if(illustration?.source==="directed"&&illustration.plan&&illustration.titleLines){
     [hero.title,hero.emphasis]=illustration.titleLines;
@@ -90,7 +92,7 @@ export function present(run:string,brief:NamingBrief,result:Ready,market:MarketS
     ...(brief.protectedSpellings?.length?{protectedSpellings:brief.protectedSpellings}:{}),
     run,mode:brief.mode,scope:brief.scope,preferences:brief.preferences,language:brief.language,evidence:brief.evidence,
     sources:sources(market,pool),ideas:result.collections.flat().map(card=>idea(card,!!brief.scope.market&&!/^online(?:[ -]only)?$/i.test(brief.scope.market))),
-    plan:{hero,groups:groups.slice(0,result.collections.length),insight:pool.opening,
+    plan:{hero,groups:groups.slice(0,result.collections.length),collectionSizes:result.collections.map(group=>group.length),insight:pool.opening,
       crossover:"The following ideas are IMPRINT’s reading of the research. Each story imagines how your brand could use a name.",
       illustration:illustration??local},
     saved:[],ratings:{},rejected:[],reasons:{}

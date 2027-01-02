@@ -3,6 +3,7 @@
 import {AsyncLocalStorage} from "node:async_hooks";
 import {randomUUID} from "node:crypto";
 import {sql,transaction} from "./db";
+import {withRepairs} from "./repair-log";
 
 export type UsageEngine="ava"|"naming"|"logo"|"core"|"studio"|"foundation";
 export type UsageUnits={inputTokens?:number;outputTokens?:number;cachedInputTokens?:number;inputAudioTokens?:number;outputAudioTokens?:number;inputImageTokens?:number;outputImageTokens?:number;cachedAudioTokens?:number;cachedImageTokens?:number;images?:number;searchCredits?:number;audioSeconds?:number};
@@ -24,7 +25,7 @@ const label=(value:string,max=120)=>typeof value==="string"&&value.length>0&&val
 function requireUsage(ok:unknown):asserts ok{if(!ok)throw Error("invalid_usage_metadata");}
 export function withUsageContext<T>(context:UsageContext,work:()=>Promise<T>):Promise<T>{
   requireUsage(engines.includes(context.engine)&&(!context.sessionId||label(context.sessionId))&&(!context.runId||label(context.runId,220)));
-  return contextStore.run({...contextStore.getStore(),...context,runId:context.runId??contextStore.getStore()?.runId??randomUUID()},work);
+  return contextStore.run({...contextStore.getStore(),...context,runId:context.runId??contextStore.getStore()?.runId??randomUUID()},()=>withRepairs(work));
 }
 export function currentUsageContext(){return contextStore.getStore()}
 export function withUsageSink<T>(sink:Sink,work:()=>Promise<T>):Promise<T>{return sinkStore.run(sink,work);}
@@ -154,6 +155,11 @@ export async function recordUsageStep<T>(meta:UsageCall,work:()=>Promise<T>):Pro
   catch(error){await call.finish({status:"failed",errorCode:"step_failed",usageKnown:meta.provider==="local"});throw error;}
 }
 export async function recordUsageHold(meta:UsageCall){const call=await beginUsage(meta);await call.finish({status:"held",errorCode:"repair_hold",usageKnown:true});}
+export async function recordUsageWarning(meta:UsageCall&{errorCode?:string}){
+  const call=await beginUsage(meta);
+  const code=meta.errorCode&&/^repaired_[a-z0-9_]{1,70}$/.test(meta.errorCode)?meta.errorCode:"repaired_output";
+  await call.finish({status:"succeeded",errorCode:code,usageKnown:true});
+}
 export async function recordUsageFailure(meta:UsageCall&{errorCode?:string}){
   const call=await beginUsage(meta);
   const code=meta.errorCode&&/^[a-z][a-z0-9_]{0,79}$/.test(meta.errorCode)?meta.errorCode:"generation_failed";
@@ -230,7 +236,7 @@ function groupStatus(events:UsageEvent[],kind:"run"|"session"|"group"){
   const unrecovered=latestBy(material,event=>event.runId+"\0"+operation(event)).some(event=>event.status==="failed");
   const materialFailures=material.filter(event=>event.status==="failed");
   const optionalFailures=events.some(event=>optionalLookup(event)&&event.status==="failed");
-  const warnings=events.some(event=>event.errorCode==="rdap_unconfirmed");
+  const warnings=events.some(event=>event.errorCode==="rdap_unconfirmed"||!!event.errorCode?.startsWith("repaired_"));
   const runOk=(runId:string)=>!latestBy(material.filter(event=>event.runId===runId),event=>operation(event)).some(event=>event.status==="failed");
   if(kind==="session"){
     // Recover by stage (engine), not by the failure's step label. A later

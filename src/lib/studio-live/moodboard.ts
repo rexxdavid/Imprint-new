@@ -13,7 +13,7 @@ export type BoardArt={
 };
 
 const line=(maxLength:number)=>({type:"string",maxLength});
-const record=(properties:Record<string,unknown>)=>({
+const record=<T extends Record<string,unknown>>(properties:T)=>({
   type:"object",additionalProperties:false,required:Object.keys(properties),properties
 });
 export const boardArtSchema=record({
@@ -80,7 +80,8 @@ function excluded(value:string,b:StudioBrief){
 }
 export function boardCopy(value:string,b:StudioBrief){
   check(!excluded(value,b),"excluded_board_word");
-  check(!deliveryCopyIssue(value)&&!(b.photoEvidence&&copyConflicts(value,b.photoEvidence)),"unsafe_board_copy");
+  const context={brandName:b.name,brief:b.story};
+  check(!(b.photoEvidence?copyConflicts(value,b.photoEvidence,context):deliveryCopyIssue(value,true,context)),"unsafe_board_copy");
   return value;
 }
 

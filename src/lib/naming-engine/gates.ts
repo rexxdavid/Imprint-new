@@ -4,7 +4,8 @@ import { studyNames } from "./studies";
 export type GateOptions = {
   competitors:string[]; history:string[];
   language?:string; marksRequired?:boolean; lockedSpellings?:string[]; avoid?:string[];
-  offer?:string; allowInvented?:boolean;
+  // An unspecified preference leaves questionable coinage for the critic.
+  offer?:string; allowInvented?:boolean; coinedCandidates?:Set<string>;
 };
 export type GateResult = {name:string; reasons:string[]; warnings:string[]};
 
@@ -238,7 +239,7 @@ function diversity(results:GateResult[]) {
     const cap=Math.max(1,Math.floor(active.length*0.3));
     const kept=active.filter(r=>{
       const parts=affixes(r.name);
-      if(parts.some(p=>(counts.get(p)??0)>=cap)){r.reasons.push("repeated_stem_or_suffix");return false;}
+      if(parts.some(p=>(counts.get(p)??0)>=cap)){r.warnings.push("repeated_stem_or_suffix");}
       for(const p of parts)counts.set(p,(counts.get(p)??0)+1);
       return true;
     });
@@ -247,11 +248,16 @@ function diversity(results:GateResult[]) {
   }
 }
 
+export function excludesCoinage(avoid:string[]=[],instructions:string[]=[]) {
+  return avoid.some(term=>/\b(?:invented|coined|made[- ]up|coinages?)\b/i.test(term))||
+    instructions.some(text=>/\b(?:(?:no|avoid|without|exclude|never use|do not (?:use|want)|don['’]t (?:use|want)) (?:any )?(?:invented|coined|made[- ]up) (?:names?|words?)|real words only|only real words)\b/i.test(text));
+}
 export function gateNames(names:string[],opts:GateOptions):GateResult[] {
   const past=opts.history.map(compare).filter(x=>x.key);
   const rivals=opts.competitors.map(compare).filter(x=>x.key);
   const latinSound=!opts.language||/^english(?:\b|$)/i.test(opts.language);
   const avoids=(opts.avoid??[]).map(words).filter(Boolean);
+  const noCoinage=opts.allowInvented===false||excludesCoinage(opts.avoid);
   const accepted:Comparison[]=[];
   const results:GateResult[]=names.map(name=>{
     const reasons:string[]=[],warnings:string[]=[];
@@ -263,11 +269,13 @@ export function gateNames(names:string[],opts:GateOptions):GateResult[] {
       return {name,reasons,warnings};
     }
     if(isGenericName(name))fail("generic");
-    if(!opts.allowInvented&&isEmptyCoinage(name))fail("empty_coinage");
+    const emptyCoinage=isEmptyCoinage(name);
+    if(noCoinage&&(emptyCoinage||opts.coinedCandidates?.has(name)))fail("owner_exclusion");
+    else if(!opts.allowInvented&&emptyCoinage)warnings.push("empty_coinage");
     if(isOffCategoryFiller(name,opts.offer??""))fail("off_category_filler");
     if(campaign(name))fail("campaign_phrase");
-    if(isRoutineCaption(name))fail("routine_caption");
-    if(isAbstractMashup(name))fail("abstract_mashup");
+    if(isRoutineCaption(name))warnings.push("routine_caption");
+    if(isAbstractMashup(name))warnings.push("abstract_mashup");
     if(studies.has(item.key)||appearedInExperiments(item.key))fail("research_reuse");
     // Preserve case boundaries before folding accents. "HarborFern" has
     // two words, while "Harborage" remains an unrelated complete token.

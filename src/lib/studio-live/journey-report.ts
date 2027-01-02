@@ -4,6 +4,7 @@ import {createHash} from "node:crypto";
 import {sql,transaction} from "../db";
 import {reportText,reportUrl as publicUrl} from "../report-safe";
 import {dispatchStageSql} from "./allowance";
+import {boardIssues} from "./board-review";
 import {isTestingDelivery} from "./delivery-policy";
 import type {RunData} from "./project";
 import type {Asset} from "./studio-flow";
@@ -119,6 +120,7 @@ function edition(row:StudioRow,files:FileMeta[],evidence:ResearchRow[],activity:
     logo:label(d.logo,"Logo"),mark:label(d.mark,"Mark"),opening:label(d.openingArt,"Opening artwork"),
     boards:s?.boards.map((b,i)=>({...pick(b,"id title story opening feeling"),selected:b.id===s.selectedBoardId,
       image:label(b.asset,"Moodboard "+(i+1)),presentation:pick(b.boardCampaign?.habits,presentation),
+      ...(Array.isArray(s.boardFeedback)?{priorReviewIssues:boardIssues(s.boardFeedback.find(f=>f?.boardId===b.id)?.issues)}:{}),
       sharedChoices:strings(b.boardCampaign?.overlaps)})),
     applications:s?.applications?.map((a,i)=>({...pick(a,"id title purpose reviewCheck reviewConflict"),image:label(a.asset,"Application "+(i+1))})),
     media:d.media?.map((a,i)=>label(a,"Visual "+(i+1))),features:d.features?.photos.map((a,i)=>label(a,"Story photograph "+(i+1))),

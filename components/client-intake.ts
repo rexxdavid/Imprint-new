@@ -38,7 +38,7 @@ export function referenceLink(text: string) {
   } catch { return null; }
 }
 
-// Material drafts stay in memory. The existing editor owns the explicit save,
+// Drafts remain in the browser. The existing editor owns the explicit save,
 // multipart requests and per-file consent. A filename must never become a note.
 export function editorDraft(input:IntakeDraft) {
   const rows:(AvaMaterialContext["assets"][number] & {file?:File})[]=[];

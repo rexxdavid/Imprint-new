@@ -213,7 +213,7 @@ export class Spread {
     // A missing or restricted face may produce a legible private review,
     // but its unavailable specimen still prevents release.
     const markup='<span foreground="'+colour+'">'+label+'</span>';
-    for(let pixels=size;pixels>=19;pixels-=Math.max(1,Math.floor(pixels/12))){
+    for(let pixels=size;pixels>=12;pixels-=Math.max(1,Math.floor(pixels/12))){
       const result=face?await outlinedText(face,paragraphs(s),colour,width,height,pixels,center,this.publication&&pixels>19):
         await sharp({text:{text:markup,font:(bold?"Sans Bold ":"Sans ")+pixels,
           width,wrap:"word-char",align:center?"centre":"left",spacing:Math.floor(pixels*.12),rgba:true}})

@@ -55,6 +55,16 @@ test("Placeholder families cover whole markers, generic brackets and noun-here f
   }
 });
 
+test("Scene directions and unfinished labels stay private while real campaign language survives",()=>{
+  for(const line of ["Capture the concept store shelf application in real retail context…",
+    "A daily ritual.\nCapture the counter card application in its natural setting.",
+    "Photograph the packaging in a real store environment.","[Founder quote]","Use [product name] every morning.","[Add logo]"])
+    rejected(line);
+  for(const line of ["Capture the moment.","Capture the light in your home.","Closer [together].","A fresh perspective on packaging."])
+    assert.doesNotThrow(()=>assertPublicCopy(line),line);
+  assert.doesNotThrow(()=>assertPublicCopy("Image: The everyday camera.",{}, {brandName:"Image"}));
+});
+
 test("Assistant preambles and closings survive punctuation and arbitrary descriptive wording",()=>{
   for(const opener of ["Sure","Certainly","Absolutely","Of course"])
     for(const punctuation of [" —",",","!",":"])assert.doesNotThrow(()=>assertPublicCopy(opener+punctuation));

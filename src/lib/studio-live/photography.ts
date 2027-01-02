@@ -102,6 +102,7 @@ export function photoBinding(b:StudioBrief,s:StudioState,edit:Pick<CaseDirection
     // change a use or forbid a motif without changing that sentence.
     ...(b.developedCore?.graphics!==undefined||b.developedCore?.elements.includes("none")?{coreRules:b.developedCore}:{}),
     evidence:b.photoEvidence,plan:s.plan,applicationOrder:edit.applicationOrder,mediaOrder:edit.mediaOrder,shoot:edit.shoot,
+    ...(!edit.editorial&&b.planning?.brandMemory?.length?{brandMemory:b.planning.brandMemory}:{}),
     ...(edit.storyboard?{storyboard:edit.storyboard}:{}),
     ...(edit.storyboard?.design&&b.designEvidence?{designEvidence:b.designEvidence}:{}),
     ...(edit.editorial?{editorial:edit.editorial,planning:b.planning}:{})});

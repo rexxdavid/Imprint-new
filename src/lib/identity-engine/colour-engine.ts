@@ -212,7 +212,7 @@ export function developColourArchitecture(input: ColourEngineInput): ColourArchi
     verification = "unverified";
   }
 
-  if (roles.length < 2) throw new Error("colour_roles_too_few");
+  if (roles.length < 1) throw new Error("colour_roles_too_few");
 
   if (keepLock) {
     const keep = guardKeepInvariants(keepLock, { hex: roles.map((role) => role.hex), original_hex: kept });

@@ -6,13 +6,13 @@ import type {Direction} from "./strategy";
 // These notes belong to the strategy decision, never to the original
 // transcript. Only a known question can contribute a labelled answer.
 const prompts={
-  offer:"What does a customer actually get?",
-  audience:"Who is most likely to choose it?",
-  need:"What is difficult for them today?",
-  difference:"What could make them choose you over another option?",
-  channels:"Where would they normally find or order it?",
-  launch:"Which places can you serve at launch?",
-  feeling:"How should the experience leave them feeling?",
+  offer:"What do people get when they buy from you?",
+  audience:"Who would buy from you?",
+  need:"What do they find hard right now?",
+  difference:"Why would they pick you?",
+  channels:"How can they order from you?",
+  launch:"Where will you start selling?",
+  feeling:"How do you want them to feel?",
 } as const;
 type Key=keyof typeof prompts;
 export type StrategyQuestion={field:Key;question:string};
@@ -21,7 +21,7 @@ const asked=(key:Key):StrategyQuestion=>({field:key,question:prompts[key]});
 const label=(key:Key)=>key==="offer"?"Offer":FIELD_LABELS[key];
 const available=(m:AvaMemory,key:Key,roles=false)=>{
   const row=m.coverage.find(r=>r.field===key);
-  return row&&(["missing","partial","research","assumption"].includes(row.status)||
+  return row&&!m.review?.passed.includes(key)&&(["missing","partial","research","assumption"].includes(row.status)||
     roles&&["confirmed","corrected","planned"].includes(row.status))&&
     !m.turns.some(t=>t.focus===key&&(restrictedUse(t.answer)||/^(?:skip|pass|no comment|prefer not to answer)\b/i.test(t.answer)))&&
     !m.topUp?.some(t=>t.field===key);
@@ -62,13 +62,16 @@ export function marketQuestions(summary:string,memory:AvaMemory,facts:string[]):
     const askRoles=key==="audience"&&splitRoles&&!roles(excerpt(facts,key));
     if((!triggers[key].test(summary)&&!askRoles)||!available(memory,key,askRoles))continue;
     if(askRoles){
-      result.push({field:key,question:"Who chooses or pays, and who receives or uses what you offer?"});
+      result.push({field:key,question:"Who are your customers buying it for?"});
       continue;
     }
     if(key==="channels"&&splitRoles&&!/\b(?:channels?|online|retail|delivery|shops?|wholesale)\b/i.test(summary))continue;
     if(!excerpt(facts,key))result.push(asked(key));
   }
-  return result;
+  // One short round across transcript and market review. A founder who
+  // has already declined or answered a topic never owes us that answer.
+  const used=memory.review ? memory.review.passed.length+(memory.topUp?.filter(n=>essentials.includes(n.field as Key)).length??0):0;
+  return result.slice(0,Math.max(0,4-used));
 }
 
 export function safeNote(value:string){
