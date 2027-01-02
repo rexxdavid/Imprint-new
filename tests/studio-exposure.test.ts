@@ -165,8 +165,14 @@ test("A private story shoot uses no founder copy, identity artwork, prices or fu
   await assert.rejects(checkFit(revised),/invalid_story_shoot/);
   assert.throws(()=>verifyStoryShoot(value,e.binding!,[...outputs].reverse()),/invalid_story_shoot/);
   assert.throws(()=>verifyStoryShoot(value,lock.coreDigest,outputs),/invalid_story_shoot/);
-  value.report.frames[1].noLettering=false;
-  assert.throws(()=>verifyStoryShoot(value,e.binding!,outputs),/story_review_required/);
+  for(const field of ["photographic","fitsOccasion","natural","unbranded","noLettering","noMerchandise","composition"]){
+    for(const failed of [false,undefined]){
+      const invalid=structuredClone(value);
+      invalid.report.frames[1][field]=failed;
+      assert.throws(()=>verifyStoryShoot(invalid,e.binding!,outputs),/story_review_required/,field);
+    }
+  }
+  assert.throws(()=>verifyStoryShoot({...value,report:{...value.report,distinct:false}},e.binding!,outputs),/story_review_required/);
   assert.equal(state.stage,"failed");
   assert.deepEqual(ops,["case:story:0","case:story:1","case:story-review","case:story-fit"]);
 });

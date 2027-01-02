@@ -21,12 +21,13 @@ const target=String.raw`(?:caption|headline|tagline|brand\s+story|founder\s+quot
 const modifiers=String.raw`(?:(?:a|an|the|this|short|long|new|calm|warm|concise|two[- ]sentence|one[- ]sentence|brand|founder['’]s?)\s+){0,6}`;
 const instruction=(phrase:string)=>new RegExp(boundary+phrase,"iu");
 const slotNoun=String.raw`(?:headline|copy|text|caption|tagline|quote|logo|image)`;
-const fieldNoun=String.raw`(?:${slotNoun}|brand[\s_-]+name|founder[\s_-]+quote|subhead|body|CTA|story|title|description|content)`;
-const label=String.raw`(?:prompt|alt(?:\s+text)?|brand\s+voice|tone|note\s+to\s+(?:designer|editor|client))`;
+const fieldNoun=String.raw`(?:${slotNoun}|(?:brand|product)[\s_-]+name|founder[\s_-]+quote|subhead|body|CTA|story|title|description|content)`;
+const label=String.raw`(?:caption|headline|subhead|CTA|image|prompt|alt(?:\s+text)?|brand\s+voice|tone|note\s+to\s+(?:designer|editor|client))`;
 const lineStart=String.raw`(?:^|[\r\n\u2028\u2029])[\t ]*(?:(?:[-•]|\d+[.)]|#{1,6})[\t ]+)?`;
 const productionLabel=new RegExp(lineStart+label+String.raw`[\t ]*:`,"iu");
 const fieldHere=new RegExp(String.raw`\b${slotNoun}\s+(?:goes\s+)?here\b`,"iu");
 const taskVerb=String.raw`(?:write|rewrite|draft|edit|add|insert|replace|remove|choose|confirm|approve|review|revise|check|fix|finish|complete|fill|finali[sz]e|generate|render|create)`;
+const bracketField=new RegExp(String.raw`^(?:${fieldNoun}(?:\s+here)?|${taskVerb}\s+.+)$`,"iu");
 const taskMarker=new RegExp(lineStart+String.raw`(?:TODO|TBD)(?:[\t ]*[:—–-][\t ]*|[\t ]+)${taskVerb}\b`,"iu");
 const pendingField=new RegExp(String.raw`\b${fieldNoun}(?:[\t ]*[:=—–-][\t ]*|[\t ]+)(?:TODO|TBD)\b|`+
   lineStart+String.raw`(?:TODO|TBD)[\t ]*[:—–-][\t ]*${fieldNoun}\b`,"iu");
@@ -58,7 +59,8 @@ function bracketSlot(source:string,context:PublicationCopyContext):boolean{
     if(/^\d+(?:[\t ]*[,/:–—-][\t ]*\d+)*$/u.test(value)||/^(?:sic\.?|ed\.)$/iu.test(value)||
        /^(?:est(?:ablished)?\.?|since)[\t ]*\d{4}$/iu.test(value)||
        !!name&&plain(value).toLocaleLowerCase("en")===name)continue;
-    if(!value||/^[.\s…]+$/.test(value)||/^(?:todo|tbd|tk|xxx|placeholder|your .+|insert .+|brand name|headline|detail follows|a better opening)$/iu.test(value))return true;
+    if(!value||/^[.\s…]+$/.test(value)||bracketField.test(value)||
+       /^(?:todo|tbd|tk|xxx|placeholder|your .+|detail follows|a better opening)$/iu.test(value))return true;
   }
   return new RegExp(String.raw`\{\s*(?:${fieldNoun}|(?:your\s+)?(?:text|copy|content)(?:\s+here)?|TODO|TBD)\s*\}`,"iu").test(source);
 }
@@ -136,7 +138,8 @@ export function productionCopyIssue(value:string,context:PublicationCopyContext=
   // A scene-production instruction needs the command, the depicted object
   // and its rendering treatment. "Show the receipt" and descriptions of what
   // pictures show remain ordinary copy, including after a sentence break.
-  if(instruction(String.raw`(?:show|depict|portray)\s+(?:the|a|an)\s+(?:[\p{L}\p{N}-]+\s+){0,6}(?:moment|scene|unboxing|packaging|page|website|screen)\s+(?:in\s+(?:a|an)\s+(?:realistic|photorealistic|natural)\s+(?:[\p{L}\p{N}-]+\s+){0,3}setting\b|as\s+(?:a|an)\s+(?:functional|digital|realistic)\s+(?:[\p{L}\p{N}-]+\s+){0,3}(?:touchpoint|page|website|screen)\b)`).test(commands))
+  if(instruction(String.raw`(?:capture|photograph|shoot|frame)\s+(?:[\p{L}\p{N}’'-]+\s+){0,10}(?:application|packaging|mock[- ]?up|shelf|display|touchpoint)\s+in\s+(?:(?:a|an|the|its|real|actual|natural|realistic|physical|retail|store|real[- ]world)\s+){0,6}(?:context|setting|environment|use)\b`).test(commands)||
+     instruction(String.raw`(?:show|depict|portray)\s+(?:the|a|an)\s+(?:[\p{L}\p{N}-]+\s+){0,6}(?:moment|scene|unboxing|packaging|page|website|screen)\s+(?:in\s+(?:a|an)\s+(?:realistic|photorealistic|natural)\s+(?:[\p{L}\p{N}-]+\s+){0,3}setting\b|as\s+(?:a|an)\s+(?:functional|digital|realistic)\s+(?:[\p{L}\p{N}-]+\s+){0,3}(?:touchpoint|page|website|screen)\b)`).test(commands))
     return "production instructions";
   if(/\b(?:negative\s+prompt|prompt\s+instructions?|(?:use|edit|match)\s+(?:the\s+|this\s+)?(?:attached|provided|reference|supplied|last)\s+(?:reference\s+)?(?:image|logo|artwork)|no\s+(?:other|additional|extra)\s+text|leave\s+(?:the\s+)?.{0,25}blank\s+for\s+(?:the\s+)?logo)\b/iu.test(text))
     return "production instructions";

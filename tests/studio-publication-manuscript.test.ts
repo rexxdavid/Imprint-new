@@ -25,6 +25,16 @@ test("Native manuscripts preserve intended line breaks without accepting hidden 
     assert.throws(()=>readManuscript({...source,headline:invalid},[]),PublicationCopyRejected);
 });
 
+test("A long line survives publication intact or is refused without silently dropping words",()=>{
+  const source=manuscript();
+  source.headline="The delicate raw-linen detail ties the dark packaging to its amber bottles.";
+  source.essays[0].body="The amber bottle rests on pale paper. ".repeat(10)+"Its warm edge catches the light.";
+  assert.deepEqual(readManuscript(source,[]),source);
+  assert.throws(()=>readManuscript({...source,headline:"A".repeat(501)},[]),/invalid_design_notes/);
+  for(const headline of ["Capture the concept store shelf application in real retail context…","[Founder quote]","[Add logo]"])
+    assert.throws(()=>readManuscript({...source,headline},[]),PublicationCopyRejected);
+});
+
 test("Legacy manuscript control-character handling stays unchanged",()=>{
   const source=manuscript();
   source.version=1;delete source.layout;

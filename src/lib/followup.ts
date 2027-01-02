@@ -46,10 +46,10 @@ export function validateAssessment(raw: unknown, evidence: Evidence[], requireCl
   if (!Array.isArray(fields) || !fields.length) return reject("field_count");
   const ids=new Set(evidence.map(e=>e.id)); const seen=new Set<string>(); const out:Gap[]=[];
   for(const item of fields){
-    if(!item || typeof item!=="object")continue;
+    if(!item || typeof item!=="object"){report?.("unknown_field","row_type");continue;}
     const g=item as Gap;
     field=typeof g.field==='string'&&Object.hasOwn(TOPICS,g.field)?g.field:'unknown_field';
-    if(typeof g.field!=="string" || !Object.hasOwn(TOPICS,g.field) || !expectedFields.includes(g.field) || seen.has(g.field))continue;
+    if(typeof g.field!=="string" || !Object.hasOwn(TOPICS,g.field) || !expectedFields.includes(g.field) || seen.has(g.field)){report?.(field,"field_membership");continue;}
     if(g.questionId!==TOPICS[g.field as keyof typeof TOPICS] || !statuses.has(g.status)){report?.(field,"question_or_status");continue;}
     if(!Array.isArray(g.evidenceIds) || g.evidenceIds.some(id=>typeof id!=="string"||!ids.has(id)) || new Set(g.evidenceIds).size!==g.evidenceIds.length){report?.(field,"evidence_ids");continue;}
     if(g.status==="sufficient"&&!g.evidenceIds.length){report?.(field,"missing_evidence");continue;}

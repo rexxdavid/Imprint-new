@@ -532,8 +532,12 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
           await recheck(a);
           try {
             const now = Date.now();
-            next = await withUsageContext({engine:"ava",sessionId:a.session,runId:a.id},()=>supervise(memory,answer,voice?"voice":"write",finish || now >= hardEnd,signal,
-              now >= softEnd - wrapWindow,now >= softEnd,direct,true));
+            next = await withUsageContext({engine:"ava",sessionId:a.session,runId:a.id},async()=>{
+              const assessed=await supervise(memory,answer,voice?"voice":"write",finish || now >= hardEnd,signal,
+                now >= softEnd - wrapWindow,now >= softEnd,direct,true);
+              for (const repair of takeRepairs()) await recordUsageWarning({step:repair.step,provider:"local",model:"ava-repair",errorCode:"repaired_output"});
+              return assessed;
+            });
           } catch (error) {
             if (!(error instanceof AvaSupervisorError)) throw error;
             // Keep the client's own words independently from the model's claims.
@@ -545,7 +549,6 @@ export async function handleAva(request:Request, token:string, visitor:Visitor, 
               throw error;
             }
           }
-          for (const repair of takeRepairs()) await recordUsageWarning({step:repair.step,provider:"local",model:"ava-repair",errorCode:"repaired_output"});
           // Use the remaining server time *after* analysis, including provider
           // latency. Direct speech already selected a question before analysis
           // and is only enabled in the opening minutes.

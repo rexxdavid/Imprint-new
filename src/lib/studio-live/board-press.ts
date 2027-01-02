@@ -28,7 +28,7 @@ async function identity(b:StudioBrief,art:BoardArt,master:Uint8Array){
   const {colours,fonts}=JSON.parse(b.identity) as Pick<Screen,"colours"|"fonts">;
   need(Array.isArray(colours)&&colours.length>=2&&colours.every(c=>c&&clean(c.name)&&/^#[\da-f]{6}$/i.test(c.hex)));
   need(Array.isArray(fonts)&&fonts.every(f=>f&&clean(f.role)&&clean(f.family)));
-  need(clean(b.name)&&clean(art.headline)&&clean(art.support)&&(art.posts.length===0||(art.posts.length>=1&&art.posts.length<=4))&&
+  need(clean(b.name)&&clean(art.headline)&&clean(art.support)&&(art.posts.length===0||art.posts.length===3)&&
     art.posts.every(p=>clean(p.line)),"invalid_board_copy");
   const heading=fonts.find(f=>/^(display|title|headline)$/i.test(f.role))??fonts.find(f=>/^heading$/i.test(f.role));
   const body=fonts.find(f=>/^body$/i.test(f.role))??fonts.find(f=>/^caption$/i.test(f.role));

@@ -304,11 +304,15 @@ function repeatsContext(text: string, notes: NonNullable<Notes>) {
 
 function validate(parsed: unknown, latest?: AvaTurn, direct=false): Assessment {
   let data = parsed as Assessment;
-  // In a continuing direct turn the optional strategy cannot supply evidence.
-  // An omitted or null draft carries no proposals. Never repair missing updates.
+  // Suggestions and drafts are never evidence. A malformed optional part
+  // must not discard independently grounded updates. Never invent updates.
   if (direct && data && data.strategy==null) data={...data,strategy:[]};
   if (direct && Array.isArray(data?.questions) && data.questions.length>5 && data.questions.length<=22) {
     data={...data,questions:data.questions.slice(0,5)};
+  }
+  if (Array.isArray(data?.updates) && data.updates.length) {
+    data={...data,questions:Array.isArray(data.questions)?data.questions.slice(0,5):[],
+      strategy:Array.isArray(data.strategy)?data.strategy.slice(0,5):[]};
   }
   if (!Array.isArray(data?.updates) || !Array.isArray(data.questions) || !Array.isArray(data.strategy) ||
       data.questions.length > 5 || data.strategy.length > 5 || data.updates.length > Object.keys(FIELD_LABELS).length) {
@@ -336,7 +340,18 @@ function validate(parsed: unknown, latest?: AvaTurn, direct=false): Assessment {
         /\b(?:not|never|no longer|rather than|instead of|don['’]t|do not)\s+(?:(?:for|our|the|sell|serve|make|target|include|aimed at)\s+)*$/i.test(prefix)) {
       reject("invalid_quote"); continue;
     }
-    const value=typeof item.value==="string"&&item.value ? originalSpan(quote,item.value) : item.value;
+    // A v2 schema can express (other, nonempty value) even though the
+    // value is meaningless on a quote-only field. Drop that auxiliary data,
+    // never the verified quote. A place, price, outlet or naming language
+    // still requires the right intent and an independently grounded span.
+    const quoteOnly=!["launch","price","channels","roots"].includes(item.field);
+    if (quoteOnly && item.intent==="other" && item.value) noteRepair("ava-quote","Used the verified quote and ignored an extra value");
+    const value=quoteOnly && item.intent==="other" ? "" :
+      typeof item.value==="string"&&item.value ? originalSpan(quote,item.value) : item.value;
+    if (quoteOnly && (item.intent==="unrelated" ||
+        item.intent==="uncertain" && ["confirmed","planned"].includes(item.status))) {
+      reject("invalid_quote"); continue;
+    }
     const update={field:item.field,status:item.status,quote,intent:item.intent,value};
     if (!validExtractionShape(update,latest.answer)) { reject("invalid_quote"); continue; }
     if (accepted.has(item.field)||repeated.has(item.field)) {
@@ -685,12 +700,12 @@ function followUp(coverage: AvaCoverage[], turns: AvaTurn[], options: Candidate[
   const priority = [...core,...identity,"vision"];
   const named = coverage.some(row => row.status === "not_applicable" && row.area > 15);
   const safe = options.filter(candidate => {
-    if (!isField(candidate?.field) || typeof candidate.question!=="string" || !candidate.question.trim()) return false;
+    if (!isField(candidate?.field) || !plain(candidate.question,MAX_QUESTION) || /[\r\n]/.test(candidate.question)) return false;
     let question = candidate.question.trim().replace(/\s+/g," ");
     if (!/[?？]$/.test(question)) question += "?";
-    if (question.length>MAX_QUESTION) question = question.slice(0,MAX_QUESTION-1).replace(/\s+\S*$/,"")+"?";
+    if (question.length>MAX_QUESTION) return false;
     candidate.question=question;
-    if (!/^[^?？\r\n]+[?？]$/.test(question) || question.split(/\s+/).length > (scope ? 22 : 36) || prior.has(normalize(withoutExample(question)))) return false;
+    if (!/^[^?？\r\n]+[?？]$/.test(question) || question.split(/\s+/).length > (scope ? 16 : 29) || prior.has(normalize(withoutExample(question)))) return false;
     if (/(?:^|[.!]\s*)(?:anything else|what else(?: should i know)?|any final thoughts|(?:can|could|would) you (?:tell me more|elaborate)|what about your values|are you sure)\s*\?$/i.test(question) ||
         /\b(?:and|also)\s+(?:who|what|when|where|why|how)\b/i.test(question)) return false;
     if ((scope && /\b(?:compromise on|non[- ]?negotiables?|marketing|target (?:audience|market|demographic)|differentiators?|proposition|market segments?|pain points?|demographics?|positioning|brand (?:identity|pillars?|equity|attributes?)|product range|customer journey|touchpoints?|archetype|unique selling point|USP)\b/i.test(question)) ||
@@ -889,7 +904,7 @@ function draft(coverage: AvaCoverage[], directions: Direction[], materials: AvaM
     const keywords = (s:string) => (s.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])
       .filter(w=>!['this','that','there','their','they','them','have','will','from','into','with','would','about','what','when','your','only','been'].includes(w));
     const support = new Set(keywords(citations));
-    if (support.size && !keywords(item.proposal).some(w=>support.has(w))) heldForReview=true;
+    if (support.size && !keywords(item.proposal).some(w=>support.has(w))) continue;
     if (!evidence.length || claims.some(match => !citations.includes(match[1] ?? match[0]))) continue;
     proposals.push({ title: item.title, proposal: item.proposal, fields, evidence });
   }
@@ -1412,7 +1427,7 @@ export async function supervise(
   if (directive.test(answer) || answer.includes(key) || /sk-(?:or-v1|proj)-[\w-]+/i.test(answer)) {
     throw new AvaSupervisorError("unsafe_answer");
   }
-  const turn = answer ? {
+  const turn:AvaTurn|undefined = answer ? {
     id: memory.turns.length + 1, focus: memory.focus, mode, question: memory.question, answer, assessment: [],
     timestamp: new Date().toISOString(),
   } : undefined;
@@ -1483,6 +1498,7 @@ export async function supervise(
     if(data.rejectedFields?.length) {
       usage.validation=data.rejectedFields[0];
       usage.rejectedFields=data.rejectedFields;
+      if (turn && !data.updates.length) turn.reviewRequired=true;
     }
     return applyAssessment(memory, turn, closing, data, usage, inExtension, live || keepAnswers || !!data.rejectedFields?.length);
   } catch (error) {

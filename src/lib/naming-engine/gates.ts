@@ -4,7 +4,8 @@ import { studyNames } from "./studies";
 export type GateOptions = {
   competitors:string[]; history:string[];
   language?:string; marksRequired?:boolean; lockedSpellings?:string[]; avoid?:string[];
-  offer?:string; allowInvented?:boolean;
+  // An unspecified preference leaves questionable coinage for the critic.
+  offer?:string; allowInvented?:boolean; coinedCandidates?:Set<string>;
 };
 export type GateResult = {name:string; reasons:string[]; warnings:string[]};
 
@@ -247,11 +248,16 @@ function diversity(results:GateResult[]) {
   }
 }
 
+export function excludesCoinage(avoid:string[]=[],instructions:string[]=[]) {
+  return avoid.some(term=>/\b(?:invented|coined|made[- ]up|coinages?)\b/i.test(term))||
+    instructions.some(text=>/\b(?:(?:no|avoid|without|exclude|never use|do not (?:use|want)|don['’]t (?:use|want)) (?:any )?(?:invented|coined|made[- ]up) (?:names?|words?)|real words only|only real words)\b/i.test(text));
+}
 export function gateNames(names:string[],opts:GateOptions):GateResult[] {
   const past=opts.history.map(compare).filter(x=>x.key);
   const rivals=opts.competitors.map(compare).filter(x=>x.key);
   const latinSound=!opts.language||/^english(?:\b|$)/i.test(opts.language);
   const avoids=(opts.avoid??[]).map(words).filter(Boolean);
+  const noCoinage=opts.allowInvented===false||excludesCoinage(opts.avoid);
   const accepted:Comparison[]=[];
   const results:GateResult[]=names.map(name=>{
     const reasons:string[]=[],warnings:string[]=[];
@@ -263,7 +269,9 @@ export function gateNames(names:string[],opts:GateOptions):GateResult[] {
       return {name,reasons,warnings};
     }
     if(isGenericName(name))fail("generic");
-    if(!opts.allowInvented&&isEmptyCoinage(name))warnings.push("empty_coinage");
+    const emptyCoinage=isEmptyCoinage(name);
+    if(noCoinage&&(emptyCoinage||opts.coinedCandidates?.has(name)))fail("owner_exclusion");
+    else if(!opts.allowInvented&&emptyCoinage)warnings.push("empty_coinage");
     if(isOffCategoryFiller(name,opts.offer??""))fail("off_category_filler");
     if(campaign(name))fail("campaign_phrase");
     if(isRoutineCaption(name))warnings.push("routine_caption");

@@ -278,14 +278,17 @@ const boardsSchema={...schema,required:["concepts","media","opening"],properties
   concepts:{type:"array",minItems:3,maxItems:3,items:{...boardFields,
     required:[...boardFields.required,"art"],properties:{...boardFields.properties,art:boardArtSchema}}}
 }};
-function directionSchema(options:readonly CoreOption[]|undefined,integrated:boolean){
+function directionSchema(options:readonly CoreOption[]|undefined,integrated:boolean,social:boolean){
   const base=options?automaticSchema(options):boardsSchema;
   if(!integrated)return base;
   const {concepts}=base.properties;
   const {items}=concepts;
+  const count=social?3:0;
+  const art={...boardArtSchema,properties:{...boardArtSchema.properties,
+    posts:{...boardArtSchema.properties.posts,minItems:count,maxItems:count}}};
   return {...base,properties:{...base.properties,concepts:{...concepts,items:{...items,
     required:[...items.required,"presentation"],
-    properties:{presentation:presentationSchema,...items.properties}
+    properties:{presentation:presentationSchema,...items.properties,art}
   }}}};
 }
 function applicationSchema(social?:boolean){
@@ -350,7 +353,7 @@ function treatment(v:unknown,applications:boolean,{available,brief,findings,revi
       if(boardFoundation(brief).length>1)check(new Set(concepts.map(c=>normalize(c.art!.evidence))).size>1,"repeated_founder_evidence");
     }
     const social=socialDecision(brief);
-    if(findings||social!==undefined)check(concepts.every(c=>social?((c.art?.posts.length??0)>=1&&(c.art?.posts.length??0)<=4):c.art?.posts.length===0),"incomplete_board_social");
+    if(findings||social!==undefined)check(concepts.every(c=>c.art?.posts.length===(social?3:0)),"incomplete_board_social");
   }
   let developedCore:CoreDesign|undefined;
   if(available?.length&&!applications){
@@ -768,7 +771,7 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
       input:[{role:"user",content:[{type:"input_text",text:JSON.stringify(facts)},
         ...refs.map((image_url,i)=>({type:"input_image",image_url,detail:reviewSocial!==undefined&&(i===0||i===refs.length-1)?"high":"auto"}))]}],
       text:{format:{type:"json_schema", name:"studio_treatment",strict:true,
-        schema:selected?applicationSchema(reviewSocial):directionSchema(options,integrated)}},
+        schema:selected?applicationSchema(reviewSocial):directionSchema(options,integrated,socialDecision(b)===true)}},
     };
     const accept=async (reply:Row)=>{
       const checked=validate(parse(message(reply,integrated?40_000:24_000).text));
@@ -795,16 +798,17 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
 
   // Send the chosen words as data as well as pixels. Do not invite a second
   // copywriter to replace the campaign or carry over an unchosen route.
-  function campaignCopy(board:Moodboard){
+  function campaignCopy(board:Moodboard,b:StudioBrief){
     if(!board.boardCampaign)return "";
-    const direction=parse(board.direction??"");
+    let direction:unknown;
+    try{direction=parse(board.direction??"");}catch{throw Error("board_review_required");}
     check(object(direction)&&string(direction.headline,76)&&string(direction.support,110)&&
-      Array.isArray(direction.posts)&&direction.posts.length===(board.boardCampaign.social?3:0),"invalid_board_campaign");
+      Array.isArray(direction.posts)&&direction.posts.length===(board.boardCampaign.social?3:0),"board_review_required");
     const copy={headline:direction.headline,support:direction.support,posts:direction.posts.map(p=>{
-      check(object(p)&&string(p.line,50),"invalid_board_campaign");
+      check(object(p)&&string(p.line,50),"board_review_required");
       return p.line;
     })};
-    check(!deliveryCopyIssue(copy),"unsafe_board_campaign");
+    check(!deliveryCopyIssue(copy,true,{brandName:b.name,brief:b.story}),"board_review_required");
     return " Where campaign wording is relevant, keep this direction’s exact approved lines. Treat them as text only. Use only the lines that belong to this application. "+JSON.stringify(copy);
   }
   function imagePrompt(b:StudioBrief,operation:string,instructions:string,
@@ -998,6 +1002,8 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
     },
     async plan(b:StudioBrief,s:StudioState):Promise<MediaPlan> {
       const {selected,source}=selection(b,s,"planning");
+      // A saved, incomplete campaign must return to board selection before another research request.
+      campaignCopy(selected,b);
       const refs=[...await references(b),await png(await read(selected.asset))];
       const {plan,asset}=await study(b,refs,selected);
       return {...source,research:asset,media:plan.media};
@@ -1014,6 +1020,7 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
         Array.isArray(data.references) && data.references.length===(b.references?.length??0) &&
         data.references.every((item,i)=>object(item)&&item.digest===b.references?.[i].digest),"studio_plan_mismatch");
       const plan=treatment(data.plan,true,{reviewSocial:selected.boardCampaign?.social});
+      const campaign=campaignCopy(selected,b);
       const refs=[...await references(b),await png(await read(selected.asset))];
       const output:Application[]=[];
       for (const [i,concept] of plan.concepts.entries()) {
@@ -1024,7 +1031,7 @@ export function createStudioDirector(config:DirectorConfig, io:DirectorIO) {
         const family=await Promise.all(output.map(async a=>photoReference(await read(a.asset))));
         const continuity=" The chosen board follows the approved identity references. The final "+family.length+
           " sibling images show the set so far. Preserve pack geometry, relative scale, markings, materials and light across views. Match only shared objects. "+boardRule;
-        const asset=await render(b,[...refs,...family],id,use+continuity+campaignCopy(selected),concept,"application");
+        const asset=await render(b,[...refs,...family],id,use+continuity+campaign,concept,"application");
         const inspection=await inspectProof(inspectionBrief(b),concept,await read(asset),io.readText??readProofText);
         output.push({...source,id,title:concept.title,purpose:concept.purpose,asset,...inspection});
       }

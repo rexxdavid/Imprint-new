@@ -106,7 +106,7 @@ test("signed logo route enforces consent, saves an approval, and restores its ex
   const explore = { action: "explore", sourceRevision, revision: 0, confirmed: true, brief };
   assert.equal((await handleIdentityApi(request(token, explore, "cross-site"), ["logo"], enabled)).status, 403);
   const first = await read(token, 1, explore);
-  assert.ok(first.directions.length >= 2);
+  assert.equal(first.directions.length,3);
   assert.equal((await logo(token, explore)).status, 409);
   const { id: selected, digest } = first.directions[0];
   const approve = { action: "approve", sourceRevision, confirmed: true, revision: 1, id: selected, digest };

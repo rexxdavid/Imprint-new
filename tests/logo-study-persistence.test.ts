@@ -129,6 +129,24 @@ test("logo study migrations and founder recovery use isolated Postgres",async t=
       assert.equal((await POST(new Request(url,{headers,method:"POST",body}))).status,400);
     }
   });
+  await t.test("the server accepts pending artwork but requires three different drawings for a new selection",async()=>{
+    const directions=["Corner","Fold","Spine"].map(title=>({title,source:1,idea:"A "+title,rationale:"Small print",construction:"Draw a "+title}));
+    const study={directions,findings:[],sources:[],costUSD:0,explored:3};
+    const sketch=(base64:string)=>({image:"data:image/png;base64,"+base64,model:"fixture",costUSD:0,at:first.updated});
+    const book={0:[sketch("YQ==")],1:[sketch("Yg==")]};
+    const draft=capture(start(),{study,book},"Pending");
+    const choice={index:1,version:0};
+    // Submit raw records to verify server checks independently of the browser.
+    const submit=(record:unknown)=>POST(new Request(url,{headers,method:"POST",
+      body:JSON.stringify({record,expected:0,importing:false})}));
+    const pending={...draft,revision:1};
+    assert.equal((await submit({...pending,choice})).status,400);
+    assert.equal((await submit({...pending,choice,book:{...book,2:book[0]}})).status,400);
+    assert.equal((await submit(pending)).status,200);
+    const filled=capture(pending,{choice,book:{...book,2:[sketch("Yw==")]}},"Selected");
+    assert.equal((await saveFounderStudy(filled,client)).revision,2);
+    assert.deepEqual((await loadFounderStudy(filled.id,client)).record.choice,choice);
+  });
   await t.test("withdrawn consent blocks reads and writes",async()=>{
     await sql("update sessions set semantic_consent=false where id=$1",[id]);
     await assert.rejects(listFounderStudies(client),/consent/);

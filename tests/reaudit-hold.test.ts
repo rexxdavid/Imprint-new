@@ -42,3 +42,37 @@ test("One bad follow-up row is dropped and the valid rows stay",()=>{
   assert.ok(!kept.some(row=>row.field===rows[0].field));
 });
 
+import {withUsageContext,withUsageSink,recordUsageWarning,type UsageEvent} from "../src/lib/ai-usage";
+
+test("repair warnings belong to their own session and run across concurrent work",async()=>{
+  const events:UsageEvent[]=[];
+  const warning=async()=>{
+    for(const note of takeRepairs())await recordUsageWarning({step:note.step,provider:"local",model:"repair",errorCode:"repaired_output"});
+  };
+  let release!:()=>void;
+  const interleave=new Promise<void>(done=>{release=done;});
+  await withUsageSink(async e=>{if(e.status==="succeeded")events.push(e);},async()=>{
+    const ava=withUsageContext({engine:"ava",sessionId:"first",runId:"interview"},async()=>{
+      noteRepair("ava-assessment","private detail");
+      await interleave;
+      await warning();
+      await warning();
+    });
+    await withUsageContext({engine:"studio",sessionId:"second",runId:"board"},async()=>{
+      noteRepair("studio-review","other detail");
+      await warning();
+    });
+    release();
+    await ava;
+    await assert.rejects(withUsageContext({engine:"logo",sessionId:"third"},async()=>{
+      noteRepair("aborted","aborted detail");
+      throw Error("synthetic");
+    }));
+    await withUsageContext({engine:"ava",sessionId:"fourth"},warning);
+  });
+  assert.deepEqual(events.map(e=>[e.engine,e.sessionId,e.runId,e.step]),[
+    ["studio","second","board","studio-review"],["ava","first","interview","ava-assessment"]
+  ]);
+  assert.ok(!JSON.stringify(events).includes("detail"));
+  assert.deepEqual(takeRepairs(),[]);
+});

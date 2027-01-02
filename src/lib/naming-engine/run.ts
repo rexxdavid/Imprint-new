@@ -1,11 +1,11 @@
 import {namingPlan} from "./plan";
 import {approved,fromReport,requireValue,type Approval,type Choices} from "./brief";
 import type {AvaReport} from "../ava-report";
-import {editorialVersion,generator,director,writer,grade,pool,cards,collectionSize,runNameTarget,compareScores,allowsEmptyCoinage,namingLanguage,type Model,type Job,type Score} from "./editor";
+import {editorialVersion,generator,director,writer,grade,pool,cards,collectionSize,runNameTarget,compareScores,allowsEmptyCoinage,wantsCoinedNames,namingLanguage,type Model,type Job,type Score} from "./editor";
 import {noteRepair} from "../repair-log";
 import {gateNames,identity,ownerRivals} from "./gates";
-import {lessonsFor} from "./techniques";
-import {createResearch,studyVerified,type Screen,type Search,type Rdap} from "./research";
+import {coinageRoute,lessonsFor} from "./techniques";
+import {analogueSourceIds,createResearch,studyVerified,type Screen,type Search,type Rdap} from "./research";
 import type {Ledger} from "./ledger";
 import { NamingModelError } from "./model";
 import type {NamingRecoveryCandidate} from "../naming-types";
@@ -115,20 +115,29 @@ export async function runNaming(ctx:RunContext) {
     const market=await research.market(scope);
     await current();
     await event("research",market);
-    if(!market.queries.some(q=>q.status==="completed"&&q.results.length))return stop("research_incomplete");
-    const analogues=market.queries.filter(q=>q.purpose==="analogue"&&q.results.length);
-    if(market.status!=="completed"||market.competitors.length<1||analogues.length<2)await event("research_warning",{warning:"research_partial"});
+    if(!studyVerified(market))return stop("research_incomplete");
+    if(market.status!=="completed"||market.competitors.length<1||analogueSourceIds(market).length<2)await event("research_warning",{warning:"research_partial"});
+    const allowInvented=wantsCoinedNames(brief)?allowsEmptyCoinage(brief)||undefined:false;
     const seen:string[]=[...(brief.prior??[])],finished:{screen:Screen;score:Score}[]=[];
     const named=ownerRivals(brief.hard.filter(s=>s.field==="competitors").map(s=>s.quote));
     for(let round=0;round<=(ctx.refill?caps.refills:0);round++){
-      if(searchLimit-research.usage.searches<namingPlan.checks.length)return stop("search_budget_exhausted");
-      if(ctx.screenCapacity&&ctx.screenCapacity(1)<1)return stop("spend_limit");
+      // A refill is optional. Only fully screened, critic-approved candidates
+      // can reach the writers, whose own reservations are still mandatory.
+      if(searchLimit-research.usage.searches<namingPlan.checks.length){
+        if(finished.length)break;
+        return stop("search_budget_exhausted");
+      }
+      if(ctx.screenCapacity&&ctx.screenCapacity(1)<1){
+        if(finished.length)break;
+        return stop("spend_limit");
+      }
       const batch=pool(await ask(generator(brief,market,lessons,seen)),brief,market);
       await event("pool",{round,...batch});
       const names=batch.candidates.map(c=>c.name);
       const gates=gateNames(names,{competitors:[...market.competitors,...named],history:seen,
         language:namingLanguage(brief),marksRequired:brief.marksRequired,lockedSpellings:brief.lockedSpellings,avoid:brief.avoid,
-        offer:scope.subcategory+" "+brief.businessModel,allowInvented:allowsEmptyCoinage(brief)});
+        offer:scope.subcategory+" "+brief.businessModel,allowInvented,
+        coinedCandidates:new Set(batch.candidates.filter(c=>coinageRoute(c.territory)).map(c=>c.name))});
       seen.push(...names);
       for(const r of gates)if(!/^[\p{L}\p{M}\p{N} &,’'+()-]+$/u.test(r.name)||!/\p{L}/u.test(r.name)||/(?:\d[ ()-]*){7}/.test(r.name))
         r.reasons.push("invalid_public_keyword");

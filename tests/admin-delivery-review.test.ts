@@ -122,8 +122,7 @@ test("A social application needs a flat profile and exactly three distinct post 
     form.delete(field);
     assert.throws(()=>deliveryDecision(p,form),field);
   }
-  assert.deepEqual(reviewIssues(p,{...decision,creative:{...c,social:{...c.social,posts:posts.slice(1)}}}),[]);
-  for(const change of [{flat:false},{profile:"unknown"},{posts:[...posts,posts[0]]},
+  for(const change of [{flat:false},{profile:"unknown"},{posts:posts.slice(1)},{posts:[...posts,posts[0]]},
     {posts:[...posts.slice(1),null]},{posts:[...posts.slice(1),{...posts[0],page:"unknown"}]},
     {posts:[...posts.slice(1),{...posts[0],job:"Show the ROUTINE!"}]},
     {profile:"cover",posts:posts.map(post=>({...post,page:"reveal"}))}])

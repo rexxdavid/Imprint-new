@@ -6,7 +6,7 @@ import type {Project,RunData} from "./project";
 import type {Asset} from "./studio-flow";
 import {copyConflicts,deliveryVersion,type Inspection} from "./delivery-policy";
 import {buildStudioExport,readStudioKit,reprintNativeCopy} from "./studio-export";
-import {readManuscript,type DesignNotes} from "./case-notes";
+import {manuscriptFieldLimit,readManuscript,type DesignNotes} from "./case-notes";
 import type {PublicationCopyContext} from "./publication-copy";
 import {assertPublicCopy} from "./publication";
 
@@ -68,7 +68,7 @@ export async function correctCopy(p:Project,data:RunData,proof:Inspection,
     data.deliveryApproval||proof.version!==deliveryVersion(p,data)||body.version!==proof.version||
     !proof.creative||!data.edition)throw Error("stale_copy_correction");
   const {key,before,after}=body;
-  if(typeof key!=="string"||typeof before!=="string"||typeof after!=="string"||after.length>500)throw Error("invalid_copy_correction");
+  if(typeof key!=="string"||typeof before!=="string"||typeof after!=="string"||after.length>manuscriptFieldLimit)throw Error("invalid_copy_correction");
   const correctionContext={brandName:p.name,brief:p.story,purpose:"case-study" as const};
   assertPublicCopy(after,{},correctionContext);
   if(copyConflicts(after,proof,correctionContext))throw Error("invalid_copy_correction");

@@ -26,9 +26,9 @@ export function assessmentFormat(fields:string[],statuses:readonly string[]) {
 }
 
 export const extractionInstructions=[
-  "Classify the meaning of each answer, even if indirect, in any English style. In each update, quote a supporting clause including qualifications, and copy the smallest complete positive value exactly from that quote. Preserve punctuation inside amounts, currency, precision, spelling and accents. Never translate, complete, or invent the value.",
+  "Classify each distinct fact in the answer, even in informal speech. For every update copy an exact supporting quote including qualifications. For ordinary fields use intent other and value the empty string. Only launch, price, channels and roots can use a nonempty value. For these four, copy the smallest complete positive value exactly from the quote. Preserve punctuation inside amounts, currency, precision, spelling and accents. Never translate, complete, or invent the value.",
   "Use launch with intent place for the first or current market, or online_only for a stated exclusively online launch without a city. A shop website alone is not a launch. Choose the actual launch over a home, supplier, later goal or unrelated place. For price and channels use the matching intent with separate values. For an explicit naming language, community or cultural tradition use field roots, intent culture and the exact preferred label. Never infer a preference from a founder's identity, family, location or language spoken.",
-  "Mark explicit replacements corrected and select only the new value. A withdrawal without replacement, refusal, unknown, contradiction or unresolved alternative has intent uncertain and empty value. A background mention alone has intent unrelated and empty value. For other topics use intent other with an empty value and exact quote as before.",
+  "Mark explicit replacements corrected and select only the new value. A withdrawal without replacement, refusal, unknown, contradiction or unresolved alternative has intent uncertain and empty value. A background mention alone has intent unrelated and empty value.",
 ].join("\n");
 
 const target:Record<string,readonly ExtractionIntent[]>={
@@ -38,12 +38,7 @@ const positive=(status:string)=>["confirmed","corrected","planned"].includes(sta
 const blocked=(s:string)=>privateAvaText(s)||restrictedUse(s)||/\b(?:private|confidential)\b/i.test(s);
 const word=/[\p{L}\p{M}\p{N}]/u;
 function span(answer:string,quote:string,value:string){
-  if (!value || value!==value.trim())return;
-  if(!quote.includes(value)){
-    const found=originalSpan(quote,value);
-    if(!found)return;
-    value=found;
-  }
+  if (!value || value!==value.trim() || !quote.includes(value))return;
   const start=answer.indexOf(quote)+quote.indexOf(value);
   const end=start+value.length;
   const before=answer.slice(0,start),after=answer.slice(end);
@@ -52,8 +47,8 @@ function span(answer:string,quote:string,value:string){
   return {before,after};
 }
 
-// Structural malformed output rejects the assessment. An unsupported meaning
-// instead holds just that field and does not discard a valid sibling answer.
+// Unsupported structured values hold just that field. A malformed sibling
+// must never discard an independently supported quote.
 export function validExtractionShape(u:Input,answer:string) {
   if(u.intent===undefined && u.value===undefined)return true; // pre-v2 assessments
   if(!u.intent||!intents.includes(u.intent)||typeof u.value!=="string")return false;
@@ -139,19 +134,7 @@ export function originalSpan(answer:string,proposed:string){
   const hay=tokens(answer),needle=tokens(proposed);
   if(!needle.length)return;
   const matches=hay.filter((_,i)=>needle.every((part,j)=>part.key===hay[i+j]?.key));
-  if(matches.length!==1){
-    if(needle.length<2)return;
-    const windows=hay.flatMap((_,i)=>{
-      const slice=hay.slice(i,i+needle.length);
-      if(slice.length<2)return [];
-      const hit=slice.filter((part,j)=>part.key===needle[j]?.key||needle.some(item=>item.key===part.key)).length;
-      return hit/needle.length>=0.8?[{start:slice[0].start,end:slice.at(-1)!.end}]:[];
-    });
-    if(windows.length!==1)return;
-    const quote=answer.slice(windows[0].start,windows[0].end);
-    if(quote.length<=MAX_SPAN)return quote;
-    return;
-  }
+  if(matches.length!==1)return;
   const first=matches[0],last=hay[hay.indexOf(first)+needle.length-1];
   // Keep surrounding punctuation if it too is verbatim.
   const start=first.start-needle[0].start;

@@ -1,5 +1,8 @@
 "use client";
 
+import {isLogoTrio} from "../../src/lib/identity-engine/logo-trio";
+import {completeLogoSet} from "../../src/lib/identity-engine/client-logo-set";
+import {saveLogoGrant,readLogoGrant,clearLogoGrant,type LogoGrant} from "../../src/lib/identity-engine/logo-progress";
 import {offerTopic,marketQueries} from "../../src/lib/identity-engine/logo-market";
 import {logoColourPng} from "./LogoColourArt";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -10,7 +13,7 @@ import type { LogoBrief, LogoProject, SketchConcept as Concept } from "../../src
 import { logoInitials } from "../../src/lib/identity-engine/logo-contract";
 import { clientSheetCopy, composeDevelopmentSheet } from "../../src/lib/identity-engine/logo-development-sheet";
 import type { Development, Draft } from "../../src/lib/identity-engine/logo-case";
-import { bytes, downloadFile, casePackage, filePart, markVersions, selectableSketch, type Study, type Choice, type CaseRecord, type Change, type SketchBook, type Sketch } from "../../src/lib/identity-engine/logo-case";
+import { bytes, downloadFile, casePackage, filePart, markVersions, type Study, type Choice, type CaseRecord, type Change, type SketchBook, type Sketch } from "../../src/lib/identity-engine/logo-case";
 import { useLogoCases } from "./useLogoCases";
 import { LogoMark, CoreMark } from "./LogoMark";
 import { ProofControls, useSketchProof } from "./SketchProof";
@@ -34,7 +37,7 @@ type Access = {
   authorized:boolean; ready:boolean; message:string; model:string;providerLabel?:string;providerScope?:string;
   heldCents?:number; remainingCents:number; studyCents:number; sketchCents:number;
 };
-type Research = { ticket?:string; message?:string; study:Study; remainingCents?:number };
+type Research = LogoGrant & { message?:string; study:Study; remainingCents?:number };
 type Stage = { index:number; message:string } | { index:-1; phase:"research" };
 type Field = Exclude<keyof LogoBrief,"preference"|"format"|"secondary"|"initials">;
 type Cost = {remainingCents?:number; heldCents?:number};
@@ -394,7 +397,7 @@ function Drawing({name,index,concept,versions,canPay,refinements,price,active,dr
       </div>
       {!review && sketch && <div className={s.row}>
         <button type="button" data-testid="paid-choose" className={s.choose}
-          disabled={record?.clientStudy&&locked} aria-pressed={selected} aria-label={"Choose "+concept.title+", version "+(version+1)}
+          disabled={locked || !record || (!selected&&!completeLogoSet(record.study,record.book,{index,version}))} aria-pressed={selected} aria-label={"Choose "+concept.title+", version "+(version+1)}
           onClick={()=>choose(selected?null:{index,version})}>
           {selected?"✓ Selected":"Choose this logo"}
         </button>
@@ -520,7 +523,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const researching=stage!==null && "phase" in stage && stage.phase==="research";
   const study=result?.study;
   const versions=Object.values(book);
-  const hasTrio=study?.directions.length===3 && (!!result?.ticket || !result?.message);
+  const hasTrio=!!study && isLogoTrio(study.directions) && (!!result?.ticket || !result?.message);
   const canDraw=!!result?.ticket && hasTrio;
   // A rejected pencil request still used a refinement. Conversely, an ink
   // version following two rejected roughs can be the very first saved ink.
@@ -694,7 +697,55 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       "Logo "+(index+1)+" · v"+next[index].length))
       throw Error("The drawing is on this page. Download a ZIP before leaving. Further drawing has stopped.");
     dismissRecovery();
+    if(client&&completeLogoSet(research.study,next))clearLogoGrant(caseId);
     return receipt;
+  }
+  async function developStudy(fresh:Research){
+    updateBudget(fresh);
+    if (!Array.isArray(fresh.study?.directions) || fresh.study.directions.length>3 ||
+        (fresh.ticket && (!isLogoTrio(fresh.study.directions)||fresh.completionTicket)) ||
+        (fresh.completionTicket && fresh.study.directions.length>=3) ||
+        !Array.isArray(fresh.study.findings) || !fresh.study.sources?.length) {
+      throw new Error("The research was incomplete. No drawings were requested.");
+    }
+    setStage({index:-1,message:"Saving the research…"});
+    setResult(fresh);
+    focus(status);
+    const saved=archive.change({study:fresh.study,marks:client?{}:markVersions(fresh.study),message:fresh.message},
+      fresh.ticket?"Research completed":"Research saved",fresh.message??fresh.study.directions.map(d=>d.title).join(" · "));
+    const record=archive.current.current;
+    if(client&&record){
+      try{await saveLogoGrant(record,client.providerScope,fresh,()=>recoveryKey(client));}
+      catch{setRecoveryWarning("Keep this tab open to finish your logos. We couldn’t save a shortcut for refreshing.");}
+    }
+    if(!await saved || !fresh.ticket)return;
+    let remaining=fresh.remainingCents;
+    for(let i=0;i<fresh.study.directions.length;i++){
+      if (stop.current) break;
+      if (!client && (remaining===undefined||remaining<minimum)) throw new Error("There are insufficient funds for the next sketch. Earlier results remain available.");
+      remaining=(await sketch(fresh,i)).remainingCents;
+    }
+    if(stop.current)await archive.change({},"Generation stopped");
+  }
+  // A short round never commissions drawings or triggers a paid retry.
+  // Only this explicit click can ask for the missing concepts.
+  async function finishSet(){
+    if(!client || !result?.completionTicket || hasTrio || pending.current || !canStart || locked)return;
+    pending.current=true;stop.current=false;setError("");setStopping(false);
+    setStage({index:-1,message:"Finishing the three logo ideas…"});
+    try{
+      if(!await archive.change({},"Missing logo ideas requested"))return;
+      if(stop.current)return;
+      const fresh=await request<Research>({action:"research",completionTicket:result.completionTicket,
+        visualConsent:true,providerScope:client.providerScope},undefined,client);
+      await developStudy(fresh);
+    }catch(e){
+      if(e instanceof RequestError && ["expired_ticket","provider_consent_required","invalid_ticket","duplicate_request","generation_failed"].includes(e.code??"")){
+        if(archive.current.current)clearLogoGrant(archive.current.current.id);
+        setResult({...result,completionTicket:undefined});
+      }
+      report(e);
+    }finally{pending.current=false;setStage(null);setStopping(false);}
   }
   async function start(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -720,24 +771,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
         ...(automatic?{researchMode:"auto"}:{}),
         ...(useSunburst?{imageModel:sunburstModel}:{}),
         ...(client?{visualConsent:true,...(scopeConfirmed?{scopeConfirmed:client.project.sourceRevision}:{}),sourceRevision:client.project.sourceRevision,designEvidence:client.project.designEvidence}:project?{project:{sessionId:project.sessionId,sourceRevision:project.sourceRevision}}:{})},undefined,client);
-      updateBudget(fresh);
-      if (!Array.isArray(fresh.study?.directions) || fresh.study.directions.length>3 ||
-          !Array.isArray(fresh.study.findings) || !fresh.study.sources?.length) {
-        throw new Error("The research was incomplete. No drawings were requested.");
-      }
-      setStage({index:-1,message:"Saving the research…"});
-      setResult(fresh);
-      focus(status);
-      if(!await archive.change({study:fresh.study,marks:client?{}:markVersions(fresh.study),message:fresh.message},
-        "Research completed",fresh.message??fresh.study.directions.map(d=>d.title).join(" · ")))return;
-      if(!fresh.ticket || fresh.study.directions.length!==3) return;
-      let remaining=fresh.remainingCents;
-      for(let i=0;i<fresh.study.directions.length;i++){
-        if (stop.current) break;
-        if (!client && (remaining===undefined||remaining<minimum)) throw new Error("There are insufficient funds for the next sketch. Earlier results remain available.");
-        remaining=(await sketch(fresh,i)).remainingCents;
-      }
-      if(stop.current)await archive.change({},"Generation stopped");
+      await developStudy(fresh);
     } catch(e) { report(e);setConsent(false);void archive.change({},"Generation interrupted"); }
     finally { pending.current=false; setStage(null);setStopping(false); }
   }
@@ -777,7 +811,12 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       setSunburst((saved.study as (Study & {imageModel?:string})|undefined)?.imageModel===sunburstModel);
       setAutoResearch(saved.study?.researchMode==="auto");
       setBrief(saved.brief);setTopic(saved.publicTopic);setBook(saved.book);choose(saved.choice);
-      setResult(saved.study?{study:saved.study,message:saved.message,remainingCents:access?.remainingCents}:null);
+      let grant:LogoGrant={};
+      if(client&&saved.study&&!completeLogoSet(saved.study,saved.book)){
+        try{grant=await readLogoGrant(saved,client.project.sourceRevision,client.providerScope,()=>recoveryKey(client));}
+        catch{setRecoveryWarning("We couldn’t reopen drawing access. Your saved work is still here.");}
+      }
+      setResult(saved.study?{study:saved.study,message:saved.message,remainingCents:access?.remainingCents,...grant}:null);
       setConsent(false);setResetting(false);
       setError(saved.study?"":"Only the brief was recovered. Starting a new test requires fresh consent.");
       focus(top);
@@ -801,7 +840,8 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
       "Logo "+(index+1)+" · v"+(version+1)+" · "+JSON.stringify({previous,crop}));
   }
   async function select(next:Choice|null){
-    if(client && (locked||!next||!selectableSketch(book[next.index]?.[next.version])))return;
+    if(client && (locked||!next))return;
+    if(next && (!hasTrio||!completeLogoSet(study,book,next)))return;
     const detail=next?study!.directions[next.index].title+" · v"+(next.version+1):"";
     if(!client){
       choose(next);
@@ -892,7 +932,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
   const pendingChange=busy||selecting||markBusy||archive.saving||packing;
   const locked=pendingChange||!!archive.failure||stale||!archive.record;
   // Share the same selection rule when resuming an earlier study.
-  const eligible=!!choice&&selectableSketch(book[choice.index]?.[choice.version]);
+  const eligible=!!choice&&hasTrio&&completeLogoSet(study,book,choice);
   if(client && screen!=="logos" && choice && eligible && archive.record && study){
     return <div className={clientStyle.page} data-testid="client-logo">
       {screen==="confirmed"?<>
@@ -1092,6 +1132,14 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
         </div>}
         {!client&&progress}
         {!hasTrio && <p role="alert" className={s.warn}>{result?.message || "A full set of three logos was unavailable. No image requests were sent."}</p>}
+        {client&&!hasTrio&&result?.completionTicket&&!stale&&<div className={s.draft}>
+          <p>We’ll keep the research and ask {client.providerLabel||"the same provider"} for the missing ideas.
+            Once we have three, we’ll draw all three.{!client.testing&&" This uses up to $2.80 from the shared budget."}</p>
+          <button type="button" data-testid="complete-logo-trio" className={s.primary}
+            disabled={!canStart||locked} onClick={()=>void finishSet()}>Finish my 3 logos</button>
+        </div>}
+        {client&&!busy&&!stale&&!canDraw&&!result?.completionTicket&&!completeLogoSet(study,book)&&!recovery&&
+          <p className={s.note}>Return to the brief to start a new set. Your saved work stays here.</p>}
         {!client && access?.authorized && hasTrio && archive.record && !archive.record.clientStudy &&
           <AdminTrioReview key={archive.record.id} book={book}/>}
         {!client && hasTrio && <section className={s.gallery} aria-label="Compare three logos">
@@ -1121,7 +1169,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
             <CaseJournal record={archive.record} change={archive.change} disabled={locked}/>
           </details>:<CaseJournal record={archive.record} change={archive.change} disabled={busy||!!archive.failure}/>}
         </>}
-        {!hasTrio && study.directions.map((d,index)=><div className={s.draft} key={index}>
+        {!client && !hasTrio && study.directions.map((d,index)=><div className={s.draft} key={index}>
           <h3>{d.title}</h3><p>{d.idea}</p><p>{d.rationale}</p>
         </div>)}
         {!client && access?.authorized && study.researchMode==="auto" && !archive.record?.clientStudy &&
@@ -1131,7 +1179,7 @@ export default function PaidLogoLab({client,back,reload}:{client?:ClientAccess;b
         {!client && access?.authorized && study.exploration && !archive.record?.clientStudy &&
           <AdminExploration plan={study.exploration}/>}
         <div className={s.research}>
-          <details open={client?!hasTrio:!canDraw}>
+          <details open={client?false:!canDraw}>
             <summary>Research and sources</summary>
             {study.references?.length?<div data-testid="visual-evidence">
               <h3>What we saw</h3>

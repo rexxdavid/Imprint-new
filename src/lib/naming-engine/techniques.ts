@@ -22,6 +22,10 @@ export const techniques = labels.map((label,i)=>({
   requiresCulture:i>=9&&i<18,
 }));
 
+// The stable technique IDs describe making up, modifying or blending words.
+// Real-word compounds (t37) remain available when a founder opts out.
+export const coinageRoute=(id:string)=>id==="t36"||id==="t38"||id==="t39";
+
 // The traps preserve the reason for the correction. Study names are indexed
 // separately so the generator does not receive past pitches to imitate.
 const labs = [
@@ -59,7 +63,7 @@ export function validTerritories(ids:string[],cultural:boolean):boolean {
 // A shortlist of routes to explore. Never select a particular language or a
 // founder's biography from the market. Exact target language is set elsewhere.
 // Interleave the routes when multiple categories describe this purchase.
-export function selectTechniques(offer:string,cultural:boolean,count=5) {
+export function selectTechniques(offer:string,cultural:boolean,count=5,coined=true) {
   if(!Number.isInteger(count)||count<4||count>6)throw new RangeError("territory_count");
   const matches=labs.filter(lab=>lab.match.test(offer)).map(lab=>lab.picks);
   if(/\b(?:coffee(?![- ]tables?\b)|tea|drink[s]?|cocoa|beverages?|espresso|caf[ée]|bakery|baker|bread|chocolate)(?!\p{L})/iu.test(offer))
@@ -75,6 +79,6 @@ export function selectTechniques(offer:string,cultural:boolean,count=5) {
   for(let i=0;i<6;i++)for(const match of matches)order.push(match[i]);
   // Split the pool across coined/blended, evocative, real-word compounds
   // and, in Cultural mode, place-rooted routes. Ritual captions stay unused.
-  order.push(39,36,29,37,30,31,38,27);
-  return Array.from(new Set(order)).slice(0,count).map(n=>techniques[n-1]);
+  order.push(39,36,29,37,30,31,38,27,26);
+  return Array.from(new Set(order)).filter(n=>coined||!coinageRoute(techniqueId(n))).slice(0,count).map(n=>techniques[n-1]);
 }

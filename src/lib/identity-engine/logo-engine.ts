@@ -101,8 +101,8 @@ export function previewDraft(raw: unknown): LogoDraft {
   const {brief:input,round,choices,explored} = object(raw);
   const brief = readBrief(input);
   ensure(typeof round === "number" && Number.isSafeInteger(round) && round > 0 && round <= 1000000
-    && typeof explored === "number" && Number.isInteger(explored) && explored >= 2 && explored <= 24
-    && Array.isArray(choices) && choices.length >= 2 && choices.length <= 3, "Start a new test brief.");
+    && typeof explored === "number" && Number.isInteger(explored) && explored >= 3 && explored <= 24
+    && Array.isArray(choices) && choices.length === 3, "Start a new test brief.");
   const safe = choices.map(item => {
     const data = object(item);
     const {seed,id} = data;
@@ -200,27 +200,25 @@ export function explore(brief: LogoBrief, round: number) {
       }
     }
   }
-  const picks: typeof pool = [];
-  while (picks.length < 3) {
+  // Rank candidates as before, but try the next combination if the first
+  // two leave no qualifying third option. Never relax the fit threshold or
+  // replace an excluded drawing simply to make up the count.
+  function select(picks:typeof pool):typeof pool|undefined {
+    if(picks.length===3)return picks.some(p=>p.drawing.layout!=="monogram")?picks:undefined;
     const rank = (x:typeof pool[number]) => x.score
       - (picks.some(p=>p.drawing.style === x.drawing.style) ? 20 : 0)
       - (picks.some(p=>p.drawing.layout === x.drawing.layout) ? 12 : 0);
-    const next = pool.filter(x=>!picks.some(p=>p.shape === x.shape ||
-      (p.drawing.layout === x.drawing.layout && p.drawing.style === x.drawing.style)))
-      .sort((a,b)=>rank(b)-rank(a) || a.drawing.id.localeCompare(b.drawing.id))[0];
-    if (!next || (picks.length === 2 && rank(next) < 22)) break;
-    next.study.reason = "selected";
-    picks.push(next);
+    const options=pool.filter(x=>rank(x)>=22 && !picks.some(p=>p.shape===x.shape ||
+      (p.drawing.layout===x.drawing.layout && p.drawing.style===x.drawing.style)))
+      .sort((a,b)=>rank(b)-rank(a) || a.drawing.id.localeCompare(b.drawing.id));
+    for(const next of options){
+      const complete=select([...picks,next]);
+      if(complete)return complete;
+    }
   }
-  ensure(picks.length >= 2, "We couldn't produce two distinct, clean drawings within these constraints. Review exclusions or request custom lettering.", "insufficient_directions",422);
-  // Always offer a full spelling alongside initials so the name can be reviewed.
-  if (picks.every(p=>p.drawing.layout === "monogram")) {
-    const word = pool.filter(p=>p.drawing.layout !== "monogram").sort((a,b)=>b.score-a.score)[0];
-    ensure(word, "A full-name drawing needs custom lettering. Review your exclusions.", "full_name_required",422);
-    picks.pop()!.study.reason = "full_name_needed";
-    word.study.reason = "selected";
-    picks.push(word);
-  }
+  const picks=select([]);
+  ensure(picks,"We couldn't produce three distinct, clean drawings within these constraints. Review exclusions or request custom lettering.", "insufficient_directions",422);
+  for(const p of picks)p.study.reason="selected";
   const draft: LogoDraft = {brief,round,choices:picks.map(x=>x.drawing),explored:studies.length,approvedId:null};
   return {draft,studies};
 }
@@ -261,9 +259,19 @@ export function present(draft: LogoDraft) {
   return draft.choices.map(d=>direction(draft.brief,d));
 }
 export function revise(draft:LogoDraft, data:Record<string,unknown>): LogoDraft {
+  // Historical approvals may still be read or restored. A new decision
+  // requires three genuinely different drawings, even for a browser recipe.
+  ensure(draft.choices.length===3,"Explore three directions before choosing.","insufficient_directions",422);
   const selected = draft.choices.find(x=>x.id === data.id);
   ensure(selected,"Select one of the current directions.");
+  function verifyTrio(choices:Drawing[]){
+    ensure(choices.some(c=>c.layout!=="monogram")&&
+      new Set(choices.map(c=>c.layout+"."+c.style)).size===3&&
+      new Set(choices.map(c=>draw(draft.brief,c,"#000000").svg)).size===3,
+      "Keep three different drawings and at least one with the full name.","insufficient_directions",422);
+  }
   if (data.action === "approve") {
+    verifyTrio(draft.choices);
     const proof = direction(draft.brief,selected);
     ensure(data.confirmed === true, "Confirm that you have reviewed the artwork.");
     ensure(data.digest === proof.digest, "Reload and review the latest artwork.", "stale_artwork",409);
@@ -272,6 +280,7 @@ export function revise(draft:LogoDraft, data:Record<string,unknown>): LogoDraft 
   ensure(data.action === "refine","Choose a valid action.");
   const updated = {...selected,...settings(data,draft.brief)};
   ensure(!excluded(draft.brief,updated),"This change conflicts with your exclusions. Edit your brief first.");
-  draw(draft.brief,updated);
-  return {...draft,approvedId:null,choices:draft.choices.map(x=>x === selected ? updated : x)};
+  const choices=draft.choices.map(x=>x===selected?updated:x);
+  verifyTrio(choices);
+  return {...draft,approvedId:null,choices};
 }

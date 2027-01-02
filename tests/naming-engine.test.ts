@@ -9,7 +9,7 @@ import {compareScores,type Job} from "../src/lib/naming-engine/editor";
 import {type Ledger} from "../src/lib/naming-engine/ledger";
 import {present} from "../src/lib/naming-presentation";
 import {namingDossier} from "../src/lib/brief-research";
-import {takeRepairs} from "../src/lib/repair-log";
+import {takeRepairs,withRepairs} from "../src/lib/repair-log";
 import type {MarketStudy} from "../src/lib/naming-engine/research";
 
 // Identical fixed inputs across four sectors deliberately exercise filtering
@@ -163,12 +163,13 @@ test("Only the generator sees approved ratings, prior names and notes. Reused na
   assert.ok(JSON.stringify(events.find(e=>e.stage==="gates")).includes("history_"));
 });
 
-test("One recycled outside source across both queries holds the run before paying for generation",async()=>{
-  const {ctx,jobs}=replay();
+test("One page reused by the market and both outside searches counts only once",async()=>{
+  const {ctx,jobs,events}=replay();
   ctx.search=async()=>({status:"completed",results:[{url:"https://example.org/story",title:"Mill Park",description:"Single page."}]});
   const output=await runNaming(ctx);
-  assert.ok(output.status==="held"||output.status==="ready");
-  assert.ok(jobs.length>=0);
+  assert.equal(output.status,"ready");
+  assert.deepEqual((jobs[0].data as {analogueSourceIds:number[]}).analogueSourceIds,[0]);
+  assert.ok(events.some(e=>e.stage==="research_warning"));
 });
 
 test("Only final names acquire claims, and a concurrent winner prevents any partial publication",async()=>{
@@ -224,7 +225,7 @@ function quotedName(query:string){
   const match=query.match(/^"([^"]+)"/);
   return match?.[1]??"";
 }
-test("Rejected candidates exhaust the shared search cap honestly; sufficient runs publish ten",async()=>{
+test("A search cap skips an optional refill and publishes only fully screened, approved names",async()=>{
   const screened:string[]=[];
   const short=replay();
   short.ctx.search=async q=>{
@@ -244,15 +245,16 @@ test("Rejected candidates exhaust the shared search cap honestly; sufficient run
     return {costUSD:.01,value:{reviews:rows.map(({name})=>({name,scores:[9,8,9,8,8],read:"A light sound",
       sentence:"I asked for "+name+" today.",tradeoff:"Check how listeners spell it."}))}};
   };
-  const held=await runNaming(short.ctx);
+  const result=await runNaming(short.ctx);
   assert.ok(screened.length>8, "expected remaining eligible names to be screened");
-  assert.ok(short.queries.filter(q=>q.startsWith('"')).length>32);
-  assert.equal(held.status,"held");
-  if(held.status!=="held")return;
-  assert.ok(held.partial.length>0);
-  assert.ok(held.partial.every(row=>!screened.slice(0,8).includes(row.name)));
-  assert.ok(held.stats.searches<=56);
-  assert.ok(!short.events.some(e=>e.stage==="published"));
+  assert.equal(result.status,"ready");
+  const cards=result.collections.flat();
+  assert.deepEqual(cards.map(card=>card.name).sort(),screened.slice(8).sort());
+  assert.ok(cards.every(card=>card.critic.pass&&card.screen.queries.length===4&&
+    card.screen.queries.every(q=>q.status==="completed")));
+  assert.equal(result.stats.searches,56);
+  assert.equal(short.jobs.filter(job=>job.role==="generator").length,1);
+  assert.ok(short.events.some(e=>e.stage==="published"));
   const enough=replay();
   const enoughOut=await runNaming(enough.ctx);
   assert.equal(enoughOut.status,"ready");
@@ -408,7 +410,7 @@ test("Passing names with mean 5 and above fill collections from the highest crit
     !shown.some(card=>card.name===weakFit.name));
 });
 
-test("Nine passing names cannot trigger writing or publication and a full first pool needs no refill",async()=>{
+test("A smaller passing shortlist can publish and a full first pool needs no refill",async()=>{
   for(const rejectOne of [true,false]){
     const {ctx,events,jobs}=replay();
     ctx.ledger.available=async names=>names.map((_,i)=>i<10);
@@ -438,7 +440,7 @@ test("Nine passing names cannot trigger writing or publication and a full first 
   }
 });
 
-test("A short published shortlist presents, and a partial-research warning does not replace the market study",async()=>{
+test("A short published shortlist presents, and a partial-research warning does not replace the market study",()=>withRepairs(async()=>{
   const {ctx,events}=replay();
   ctx.ledger.available=async names=>names.map((_,i)=>i<8);
   ctx.refill=false;
@@ -467,7 +469,7 @@ test("A short published shortlist presents, and a partial-research warning does 
   assert.equal(round.ideas.length,out.collections.flat().length);
   assert.ok(round.ideas.length<10);
   assert.doesNotThrow(()=>namingDossier(market,brief.publicScope.market||brief.publicScope.subcategory,"Firecrawl"));
-});
+}));
 
 test("Testing records full pricing for every naming role and still rejects invalid charges",async()=>{
   const {ctx,events}=replay();
@@ -483,4 +485,127 @@ test("Testing records full pricing for every naming role and still rejects inval
   invalid.ctx.testing=true;
   invalid.ctx.model=async()=>({value:{},costUSD:-1});
   await assert.rejects(runNaming(invalid.ctx),/invalid_cost/);
+});
+
+test("Cultural research needs a usable cultural source before generating names",async()=>{
+  for(const mode of ["failed","empty","filtered","recovered"] as const){
+    const {ctx,events,jobs}=replay(2);
+    const input=await ctx.read();
+    input.choices.language={value:"Yorùbá",status:"owner_confirmed",marksRequired:false,spellings:[]};
+    input.choices.aesthetics=["Cultural"];
+    input.receipt=approval(fromReport(input.report,input.choices,input.revision));
+    ctx.read=async()=>input;
+    const search=ctx.search;
+    let attempts=0;
+    ctx.search=async(q,s)=>{
+      if(!q.startsWith("Yorùbá"))return search(q,s);
+      attempts++;
+      if(mode==="recovered"&&attempts===4)return search(q,s);
+      if(mode==="filtered")return {status:"completed",results:[{
+        title:"Top 20 brand names",description:"Popular names",url:"https://example.com/list"
+      }]};
+      return {status:mode==="empty"?"completed":"failed",results:[]};
+    };
+    const out=await runNaming(ctx);
+    const market=events.find(e=>e.stage==="research")!.payload as MarketStudy;
+    assert.equal(attempts,5);
+    assert.equal(market.queries.filter(q=>q.purpose!=="cultural").length,4);
+    if(mode==="recovered"){
+      assert.equal(out.status,"ready");
+      assert.equal(market.queries.filter(q=>q.purpose==="cultural"&&q.results.length).length,1);
+      assert.equal(out.stats.searches,53);
+      assert.equal(out.collections.flat().length,9);
+      assert.equal(jobs.filter(job=>job.role==="generator").length,1);
+    }else{
+      assert.equal(out.status,"held");
+      assert.equal(out.reason,"research_incomplete");
+      assert.notEqual(market.status,"completed");
+      assert.equal(jobs.length,0);
+      assert.ok(!events.some(e=>e.stage==="published"));
+    }
+  }
+});
+
+test("The generator gives valid JSON and asks only for the outside sources actually found",async()=>{
+  for(const count of [0,1,2]){
+    const {ctx,events,jobs}=replay();
+    const search=ctx.search;
+    ctx.search=async(q,s)=>{
+      if(!q.includes("brand identity case study"))return search(q,s);
+      if(count===0)return {status:"failed",results:[]};
+      if(count===1)return {status:"completed",results:[{
+        title:"One reference",description:"A relevant example",url:"https://example.com/shared"
+      }]};
+      return search(q,s);
+    };
+    const out=await runNaming(ctx);
+    assert.equal(out.status,"ready");
+    const {system,data}=jobs[0];
+    const ids=(data as {analogueSourceIds:number[]}).analogueSourceIds;
+    assert.equal(ids.length,count);
+    const example=JSON.parse(system.match(/^Return (\{.*\})\. Opening under/m)![1]);
+    assert.deepEqual(example.analogues.map((a:{source:number})=>a.source),ids);
+    assert.match(system,[/empty analogues array/,/only the one outside-industry source/,/two distinct outside-industry sources/][count]);
+    if(count<2)assert.doesNotMatch(system,/two distinct|undefined/);
+    const pool=events.find(e=>e.stage==="pool")!.payload as {analogues:{source:number}[]};
+    assert.deepEqual(pool.analogues.map(a=>a.source),ids);
+    assert.equal(events.some(e=>e.stage==="research_warning"),count<2);
+  }
+});
+
+test("A founder's explicit coinage exclusion survives an off-brief generator response",async()=>{
+  for(const source of ["avoid","notes","interview"]){
+    const {ctx,events,jobs,queries}=replay(2);
+    const input=await ctx.read();
+    if(source==="avoid")input.choices.avoid=["Invented names"];
+    else if(source==="notes")input.choices.notes="Please avoid made-up words.";
+    else input.choices.include.push(add(input.report.memory,"limits","confirmed","I don't want coined names."));
+    input.receipt=approval(fromReport(input.report,input.choices,input.revision));
+    ctx.read=async()=>input;
+    const model=ctx.model;
+    ctx.refill=false;
+    ctx.model=async(job,s)=>{
+      const response=await model(job,s);
+      if(job.role==="generator"){
+        const buckets=generatorBuckets(["Nimoru",...samples.slice(1)]);
+        buckets[3]={id:"t36",candidates:[{name:"Crisparoo",hook:"A made-up word"}]};
+        return {...response,value:{...response.value as object,buckets}};
+      }
+      return response;
+    };
+    const out=await runNaming(ctx);
+    assert.equal(out.status,"ready");
+    const data=jobs[0].data as {recommended:string[];techniques:{id:string}[];coinedAllowed:boolean};
+    assert.equal(data.coinedAllowed,false);
+    assert.ok(data.recommended.length>=4);
+    assert.ok([...data.recommended,...data.techniques.map(t=>t.id)].every(id=>!["t36","t38","t39"].includes(id)));
+    assert.doesNotMatch(jobs[0].system,/coined or blended names/);
+    const gates=events.find(e=>e.stage==="gates")!.payload as {decisions:{name:string;reasons:string[]}[]};
+    for(const name of ["Nimoru","Crisparoo"]){
+      assert.ok(gates.decisions.find(x=>x.name===name)?.reasons.includes("owner_exclusion"));
+      assert.ok(!queries.some(q=>q.includes(name)));
+      assert.ok(!out.collections.flat().some(card=>card.name===name));
+    }
+  }
+});
+
+test("No room for another screening round never waives a required writer reservation",async()=>{
+  for(const affordWriters of [true,false]){
+    const {ctx,jobs,events}=replay();
+    ctx.ledger.available=async names=>names.map((_,i)=>i<10);
+    ctx.screenCapacity=extra=>extra&&jobs.length?0:10;
+    ctx.reserve=async kind=>kind!=="model"||affordWriters||!jobs.some(job=>job.role==="director");
+    const out=await runNaming(ctx);
+    assert.equal(jobs.filter(job=>job.role==="generator").length,1);
+    if(affordWriters){
+      assert.equal(out.status,"ready");
+      assert.ok(out.collections.flat().every(row=>row.critic.pass&&row.screen.status==="completed"));
+      assert.ok(out.collections.flat().length>0&&out.collections.flat().length<10);
+    }else{
+      assert.equal(out.status,"held");
+      assert.equal(out.reason,"spend_limit");
+      assert.ok(!jobs.some(job=>job.role==="writer"));
+      assert.ok(!events.some(e=>e.stage==="published"));
+    }
+  }
 });

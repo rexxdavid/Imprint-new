@@ -1,5 +1,6 @@
 "use client";
 
+import {completeLogoSet} from "../../src/lib/identity-engine/client-logo-set";
 import {TestingFeedback} from "../TestingFeedback";
 
 import {useCallback,useEffect,useRef,useState,type ReactNode} from "react";
@@ -145,8 +146,8 @@ export default function WordmarkComparison({token,name,study,book,record,choice,
   },[]);
   const title=(i:number)=>blind?"Direction "+(i+1):study.directions[i].title;
   const ready=study.directions.filter((_,i)=>book[i]?.some(row=>selectableSketch(row))).length;
-  const needsWork=study.directions.some((_,i)=>record?.drafts?.[i]?.chosen==="neither"||
-    book[i]?.some(row=>!selectableSketch(row)));
+  const complete=completeLogoSet(study,book);
+  const canSelect=complete&&completeLogoSet(study,book,{index,version});
   const showArt=!!record&&!!sketch?.development?.master&&!blocked&&!blind;
   const linked=record?.core&&sameChoice(record.core,{index,version})&&chosen?record.marks[index]?.[record.core.mark]:undefined;
   const icon=linked?.component?.png??separatePart(sketch?.development,"icon");
@@ -161,12 +162,12 @@ export default function WordmarkComparison({token,name,study,book,record,choice,
       }))
     }} actions={<>
       {record&&<button type="button" disabled={blind} onClick={()=>briefDialog.current?.showModal()}>Your brief <NextArrow/></button>}
-        {sketch&&(chosen&&!blocked?<>{openMark&&<button type="button" className={record?.core||!wantsMark?s.link:s.action}
+        {sketch&&(chosen&&!blocked&&canSelect?<>{openMark&&<button type="button" className={record?.core||!wantsMark?s.link:s.action}
           disabled={locked} data-testid="open-mark" onClick={openMark}>{record?.core?"Review your mark":wantsMark?"Develop your mark":"Take an icon from this logo"}</button>}
           <button type="button" className={wantsMark&&!record?.core?s.link:s.action}
             disabled={locked} data-testid="continue-typography" onClick={showTypography}>Continue to typography <NextArrow/></button>
-        </>:<button type="button" className={s.action} disabled={locked||blocked} data-testid="use-wordmark"
-          onClick={()=>select({index,version})}>{blocked?"Drawing on hold":saving?"Saving…":choice?"Switch "+noun:"Choose "+noun+" "+numberLabel(index)} {!blocked&&<NextArrow/>}</button>)}
+        </>:<button type="button" className={s.action} disabled={locked||blocked||!canSelect} data-testid="use-wordmark"
+          onClick={()=>select({index,version})}>{blocked?"Drawing on hold":!complete?"Waiting for all three logos":!canSelect?"Choose another version":saving?"Saving…":choice?"Switch "+noun:"Choose "+noun+" "+numberLabel(index)} {!blocked&&<NextArrow/>}</button>)}
       {!sketch&&<button type="button" disabled>Awaiting artwork</button>}
     </>}>
       <div className={spread.left}>
@@ -206,9 +207,10 @@ export default function WordmarkComparison({token,name,study,book,record,choice,
       <div className={spread.right} aria-live="polite">
         <div className={spread.kicker}>{name} · {chosen?"Saved":"Logo"} {numberLabel(index)}</div>
         <h1>{title(index)}.</h1>
-    {needsWork&&stageIndex===undefined&&ready<study.directions.length&&
+    {!complete&&stageIndex===undefined&&
       <p className={s.availability} role="status" data-testid="review-count">
-        {ready} of {study.directions.length} directions available to choose. You can still view and download the other sketches.
+        {ready===3?"Two directions use the same drawing. Refine one to complete your set.":
+          ready+" of 3 logos ready. Finish the remaining artwork to choose your logo."}
       </p>}
           {versions.length>1&&<div className={s.inline} role="group" aria-label="Sketch versions">
             {versions.map((_,i)=><button key={i} type="button" className={s.version}
@@ -220,7 +222,7 @@ export default function WordmarkComparison({token,name,study,book,record,choice,
           {practical&&<p className={spread.practical}>{practical}</p>}
         </>}
         {(blocked||rejectedOnly)&&<p className={s.warning} role="status">
-          {rejectedOnly?"This direction has pencil sketches only. Choose a finished logo to continue.":
+          {rejectedOnly?"This direction needs new sketches before it can be finished.":
             sketch?.development?.fidelity==="rework"?
               "The drawing may differ from the sketch or be hard to read at a small size. Choose another version to continue.":
               "This drawing’s artwork check is incomplete. Choose another version to continue."}

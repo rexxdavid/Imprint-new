@@ -2,6 +2,7 @@
 // drawings, retries or API calls. Keep the pool out of every drawing ticket.
 import type { LogoStrategy, SketchConcept } from "./logo-contract";
 import type { LogoPlan } from "./logo-strategy";
+import {noteRepair} from "../repair-log";
 
 const lenses = ["use","choice","brand"] as const;
 const leads = ["letters","subject","gesture","space","pattern"] as const;
@@ -87,7 +88,12 @@ export function selectExploration(value:unknown,plan:LogoPlan,cited:Set<number>,
   }
   function role(s:unknown) {
     const label=phrase(s,120);
-    return label;
+    if(plan.anchors.some(a=>(" "+normal(a.value)+" ").includes(" "+normal(label)+" ")))return label;
+    // Never attribute an invented audience to the founder.
+    const audience=plan.anchors.find(a=>a.label==="Customer");
+    valid(audience);
+    noteRepair("logo-audience","Kept the approved audience instead of an unsupported role");
+    return audience.value;
   }
   const people={buyer:role(p.buyer),user:role(p.user),need:phrase(p.need,120,3),feeling:phrase(p.feeling,120,3),moment:phrase(p.moment,240,8)};
   valid(Array.isArray(data.routes) && data.routes.length>0);
@@ -97,13 +103,13 @@ export function selectExploration(value:unknown,plan:LogoPlan,cited:Set<number>,
       const v=obj(item);
       const source=integer(v.source,Number.MAX_SAFE_INTEGER);
       valid(cited.has(source));
-      pool.push({id:i+1, title:phrase(v.title,100,2),lens:oneOf(typeof v.lens==="string"?v.lens:"use",lenses),lead:oneOf(typeof v.lead==="string"?v.lead:"letters",leads),
-        shape:oneOf(typeof v.shape==="string"?v.shape:"free",shapes),focus:phrase(v.focus,72),tone:phrase(v.tone,60),
-        fit:typeof v.fit==="number"?Math.min(5,Math.max(1,Math.round(v.fit))):3,source,basis:typeof v.basis==="number"?Math.min(plan.anchors.length,Math.max(1,Math.round(v.basis))):1,
-        form:plan.available.includes(v.form as LogoStrategy["form"])?v.form as LogoStrategy["form"]:plan.available[0],
-        technique:(plan.techniques.includes(String(v.technique))?String(v.technique):plan.techniques[0]) as LogoStrategy["technique"],
+      pool.push({id:i+1, title:phrase(v.title,100,2),lens:oneOf(v.lens,lenses),lead:oneOf(v.lead,leads),
+        shape:oneOf(v.shape,shapes),focus:phrase(v.focus,72),tone:phrase(v.tone,60),
+        fit:integer(v.fit,5),source,basis:integer(v.basis,plan.anchors.length),
+        form:oneOf(v.form,plan.available),
+        technique:oneOf(v.technique,plan.techniques as LogoStrategy["technique"][]),
         hook:phrase(v.hook,200,4),story:phrase(v.story,300,4),draw:phrase(v.draw,500,8)});
-    }catch{/* Keep the routes that can be drawn. */}
+    }catch{noteRepair("logo-exploration","Dropped an unsupported proposal and kept the others");}
   });
   valid(pool.length>0);
   const separate=normal(people.buyer)!==normal(people.user);
@@ -112,12 +118,8 @@ export function selectExploration(value:unknown,plan:LogoPlan,cited:Set<number>,
   if(unique("hook")<Math.min(3,pool.length) || unique("draw")<Math.min(3,pool.length))issue="The exploration repeated a drawing or visual idea.";
   else if(!pool.some(p=>p.lens==="use") || (separate && (!pool.some(p=>p.lens==="choice") || pool.filter(p=>p.lens==="use").length<2)))
     issue="The exploration did not cover the people choosing and using this brand.";
-  let best=issue?[]:choose(pool);
-  if(!best.length){
-    best=pool.filter(p=>p.fit>=3).sort((a,b)=>b.fit-a.fit).filter((p,i,all)=>all.findIndex(other=>normal(other.hook)===normal(p.hook))===i).slice(0,3);
-    if(best.length)issue=undefined;
-  }
-  if(!best.length && !issue)issue="No three sufficiently different proposals included a strong idea from the user’s point of view.";
+  const best=issue?[]:choose(pool);
+  if(!best.length&&!issue)issue="No three sufficiently different proposals included a strong idea from the user’s point of view.";
   const candidates=pool.map(p=>{
     let decision="Other proposals gave the set a stronger mix of fit and visual contrast.";
     if(issue)decision="Held for review.";

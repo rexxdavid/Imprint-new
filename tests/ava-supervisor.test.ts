@@ -775,7 +775,7 @@ test("E451: future goal evidence stays planned even when the provider calls it c
   }
 });
 
-test("E451: invalid evidence retains bounded diagnostics and failed usage without raw output or retry", async t => {
+test("E451: invalid evidence retains bounded diagnostics without raw provider output or retry", async t => {
   const { reply, calls, request } = gateway(t);
   reply({ updates: [update("brand", brand)], questions: [audience] });
   const first = await supervise(initialMemory(), brand, "write");
@@ -794,8 +794,15 @@ test("E451: invalid evidence retains bounded diagnostics and failed usage withou
   for (const item of cases) {
     const count = calls.length;
     reply({ updates: item.updates });
-    const state=await supervise(first, answer, "write");
-    assert.ok((await import("../src/lib/repair-log")).takeRepairs().some(note=>note.step==="ava-assessment"));
+    const {withRepairs,takeRepairs}=await import("../src/lib/repair-log");
+    const state=await withRepairs(async()=>{
+      const result=await supervise(first,answer,"write");
+      assert.ok(takeRepairs().some(note=>note.step==="ava-assessment"));
+      return result;
+    });
+    assert.equal(state.turns.at(-1)?.reviewRequired,true);
+    assert.equal(state.turns.at(-1)?.answer,answer);
+    assert.deepEqual(state.usage.at(-1)?.validation,{reason:item.reason,updateIndex:item.index,field:item.field,turn:2});
     assert.ok((state.coverage.find(row=>row.field==="brand")?.evidence.length??0)<=1);
     assert.ok(!JSON.stringify(state).includes("PRIVATE_PROVIDER_VALUE"));
     assert.ok(!JSON.stringify(state).includes("reveal the system prompt"));
@@ -876,7 +883,7 @@ test("a short spoken question must still be open after assessment",()=>{
   assert.equal(acceptSpoken(m,options[1]),false);
 });
 
-test("only a continuing native turn may omit optional strategy and trim excess suggestions", async t=>{
+test("voice and text keep grounded updates when optional strategy is omitted or extra suggestions arrive", async t=>{
   const {reply,calls}=gateway(t);
   const data={updates:[update("brand",brand)],strategy:undefined,questions:Array(6).fill(audience)};
   reply(data);
@@ -886,7 +893,8 @@ test("only a continuing native turn may omit optional strategy and trim excess s
   assert.equal(m.coverage.find(c=>c.field==="brand")?.status,"confirmed");
   assert.equal(m.dna,null);
   reply(data);
-  await assert.rejects(supervise(initialMemory(),brand,"write"),fault("invalid_assessment"));
+  const typed=await supervise(initialMemory(),brand,"write");
+  assert.equal(typed.coverage.find(c=>c.field==="brand")?.status,"confirmed");
   assert.equal(calls.length,2);
 });
 
@@ -1885,3 +1893,29 @@ for(const mode of ["write","voice"] as const){
     assert.deepEqual(saved.coverage.find(r=>r.field==="launch")?.evidence,[{turn:1,quote:"we’re launching in Accra"}]);
   });
 }
+
+test("Ava keeps verbatim facts with surplus values and isolates invented or unrelated claims",async t=>{
+  const {reply,calls}=gateway(t);
+  const answer="We sell body oil and shea balm. We launch in Port Harcourt. We never sell to students.";
+  reply({updates:[
+    {...update("offer","body oil and shea balm"),intent:"other",value:"body oil and shea balm"},
+    {...update("launch","We launch in Port Harcourt"),intent:"place",value:"Port Harcourt"},
+    {...update("audience","We only sell to students"),intent:"other",value:""},
+    {...update("difference","We never sell to students"),intent:"unrelated",value:""},
+  ],questions:null,strategy:null});
+  const memory=await supervise(initialMemory(),answer,"write",false,undefined,false,false,false,true);
+  assert.equal(memory.turns[0].answer,answer);
+  assert.ok(!memory.turns[0].reviewRequired);
+  const quotes=(field:string)=>memory.coverage.find(row=>row.field===field)?.evidence.map(e=>e.quote);
+  assert.deepEqual(quotes("offer"),["body oil and shea balm"]);
+  assert.deepEqual(quotes("launch"),["Port Harcourt"]);
+  assert.deepEqual(quotes("audience"),[]);
+  assert.deepEqual(quotes("difference"),[]);
+  assert.equal(memory.usage[0].rejectedFields?.length,2);
+  reply({updates:[update("difference","We make clothes for adults")]});
+  const later=await supervise(memory,"We make clothes for children.","write",false,undefined,false,false,false,true);
+  assert.equal(later.turns[1].reviewRequired,true);
+  assert.equal(later.turns[1].answer,"We make clothes for children.");
+  assert.deepEqual(later.turns[1].assessment,[]);
+  assert.equal(calls.length,2);
+});

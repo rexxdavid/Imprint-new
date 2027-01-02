@@ -73,7 +73,7 @@ function creativeIssues(proof:CreativeInspection,c?:CreativeReview):string[]{
       issues.push("Review the approved social work or explain why this edition has none.");
   }else if(social?.kind!=="included"||!shape(social,["kind","flat","profile","posts"])||
     social.flat!==true||!(native&&social.profile===""||proof.pages.includes(social.profile))||!Array.isArray(social.posts)||
-    (native?social.posts.length<1||social.posts.length>24:social.posts.length<1||social.posts.length>4)||
+    (native?social.posts.length<1||social.posts.length>24:social.posts.length!==3)||
     !Array.from(social.posts).every(p=>shape(p,["page","job"])&&proof.pages.includes(p.page)&&observation(p.job))||
     new Set(social.posts.map(p=>normal(p.job))).size!==social.posts.length||
     required.some(a=>a.id!==social.profile&&!social.posts.some(p=>p.page===a.id))){

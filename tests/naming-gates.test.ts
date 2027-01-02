@@ -100,13 +100,19 @@ test("All 45 working techniques keep their handover numbering and require permis
   assert.ok(!validTerritories(["t29","t30","t31"],true));
 });
 
-test("Reject empty invented coinages and off-category moodboard filler unless the brief allows them",()=>{
+test("Keep coinage as a warning unless explicitly excluded, and reject off-category moodboard filler",()=>{
   for(const name of ["Nimoru","Tavumi","Mavelo","Velumee","Nolavi"])
     assert.ok(isEmptyCoinage(name),name);
   for(const name of ["Redial","Daydot","Camera","Sevenish","Same Again","Banana"])
     assert.ok(!isEmptyCoinage(name),name);
   assert.ok(gateNames(["Nimoru"],base)[0].warnings.includes("empty_coinage"));
-  assert.ok(!gateNames(["Nimoru"],{...base,allowInvented:true})[0].reasons.includes("empty_coinage"));
+  assert.deepEqual(gateNames(["Nimoru"],base)[0].reasons,[]);
+  assert.deepEqual(gateNames(["Nimoru"],{...base,allowInvented:true})[0].warnings,[]);
+  for(const term of ["Invented names","made-up words","coined names"]){
+    const [coined,ordinary]=gateNames(["Nimoru","Camera"],{...base,avoid:[term]});
+    assert.deepEqual(coined.reasons,["owner_exclusion"]);
+    assert.deepEqual(ordinary.reasons,[]);
+  }
   assert.ok(isOffCategoryFiller("Linen Hour","instant coffee sachets"));
   assert.ok(isOffCategoryFiller("Cotton Fold","SME fintech"));
   assert.ok(!isOffCategoryFiller("Linen Hour","linen apparel"));

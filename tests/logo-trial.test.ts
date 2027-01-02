@@ -306,10 +306,8 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
     assert.equal(reply.study.costUSD,0.0762);
     assert.deepEqual(reply.study.findings,study.findings);
     assert.equal(reply.study.directions.length,incomplete.length);
-    if(!incomplete.length||new Set(incomplete.map(d=>d.title)).size!==incomplete.length||!reply.ticket){
-      assert.equal(reply.ticket,undefined);
-      assert.match(String(reply.message??""),/distinct|too long|private|incomplete|drawing/i);
-    }
+    assert.equal(reply.ticket,undefined);
+    assert.match(String(reply.message??""),/distinct|too long|private|incomplete|drawing/i);
     assert.equal(reply.remainingCents,before-8);
     assert.equal(reply.heldCents,61);
     assert.equal((await short()).status,409);
@@ -333,10 +331,11 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
     strategy:{form:"wordmark" as const,technique:"direct" as const,feature:d.construction,why:d.rationale}}));
   const exploration:Exploration={
     people:{buyer:"readers",user:"readers",need:"A quiet space",feeling:"Deep focus",moment:"Opening the first page."},
-    candidates:Array.from({length:12},(_,i)=>({id:i+1,fit:4,source:1,basis:1,lens:"use",lead:"letters",
+    // Discarded proposals leave holes in the original candidate IDs.
+    candidates:Array.from({length:10},(_,i)=>({id:i+3,fit:4,source:1,basis:1,lens:"use",lead:"letters",
       focus:"A crease",shape:"compact",tone:"quiet",form:"wordmark",technique:"direct",story:"Quietly opening a book",
       title:"Study "+i,draw:"A fold becomes a book spine",hook:finalists[i]?.construction??"Set aside "+i,decision:"Fixture"})),
-    selected:[1,2,3],
+    selected:[3,4,5],
   };
   const auto={...next,researchMode:"auto",publicTopic:"books"};
   for(const invalid of [{...auto,publicTopic:"different"}, {...auto,brief:{...auto.brief,business:""}},
@@ -350,7 +349,7 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
     assert.equal(_topic,"books");
     assert.equal(mode,"experience");
     researchCalls++;
-    return {...study,directions:finalists,explored:12,exploration};
+    return {...study,directions:finalists,explored:10,exploration};
   }});
   assert.equal(noTranscript.status,200);
   const approvedStudy=await noTranscript.json();
@@ -359,8 +358,9 @@ test("admin trial requires a live session and a scoped grant, verifies tickets a
   assert.equal(approvedStudy.study.queries.length,2);
   assert.ok(approvedStudy.study.queries.every((q:string)=>q.startsWith("books ")));
   assert.equal(approvedStudy.study.planner,"PD05");
-  assert.equal(approvedStudy.study.explored,12);
-  assert.equal(approvedStudy.study.exploration.candidates.length,12);
+  assert.equal(approvedStudy.study.explored,10);
+  assert.equal(approvedStudy.study.exploration.candidates.length,10);
+  assert.deepEqual(approvedStudy.study.exploration.selected,[3,4,5]);
   const payload=JSON.parse(Buffer.from(approvedStudy.ticket.split(".")[0],"base64url").toString());
   assert.equal(payload.planner,"PD05");
   assert.equal(payload.exploration,undefined);

@@ -2,6 +2,7 @@ import {runtimeAvaConsentScopes} from "../src/lib/ava-provider-consent";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {randomUUID} from "node:crypto";
+import type {researchLogo} from "../src/lib/identity-engine/logo-research";
 import {handleClientLogo} from "../src/lib/identity-engine/logo-test-api";
 import {clientTestingEnv} from "./helpers/client-testing";
 import type {LogoBrief} from "../src/lib/identity-engine/logo-contract";
@@ -171,4 +172,56 @@ test("Public client logo draw, develop and refine leave a successful admin cost 
   const after=await listUsageEvents({sessionId:id});
   assert.ok(after.some(event=>event.status==="failed"));
   assert.equal((await handleClientLogo(request({providerScope:"stale",action:"research",visualConsent:true,confirmed:true,requestId:randomUUID(),brief:project.brief,publicTopic:"coffee Ilorin",sourceRevision:project.sourceRevision,designEvidence:view.project.designEvidence}),env,api)).status,403);
+
+  // A founder keeps both valid ideas even through a second incomplete result.
+  // Every attempt needs a new explicit approval and a single-use credential.
+  const mock=await api.research(project.brief);
+  let passes=0;
+  const completing:typeof researchLogo=async(brief,topic,mode,reviewed,_collect,prior)=>{
+    passes++;
+    assert.equal(brief.name,project.brief.name);
+    assert.equal(topic,"coffee Ilorin");
+    assert.equal(mode,"visual");
+    assert.deepEqual(reviewed,view.project.designEvidence);
+    if(passes===1){
+      assert.equal(prior,undefined);
+      return {...mock,costUSD:0.094,directions:[...mock.directions.slice(0,2),mock.directions[0]]};
+    }
+    assert.deepEqual(prior?.directions,mock.directions.slice(0,2));
+    assert.deepEqual(prior?.references,mock.references);
+    return {...mock,costUSD:0.025,directions:passes===2?[]:mock.directions.slice(2)};
+  };
+  const approved={providerScope:view.providerScope,action:"research",visualConsent:true,confirmed:true};
+  const continueStudy=(fields:Record<string,unknown>)=>handleClientLogo(request({...approved,requestId:randomUUID(),...fields}),env,{...api,research:completing});
+  const firstPartial=await (await continueStudy({brief:project.brief,publicTopic:"coffee Ilorin",sourceRevision:project.sourceRevision,designEvidence:view.project.designEvidence})).json();
+  assert.equal(firstPartial.ticket,undefined);
+  assert.equal(firstPartial.study.directions.length,2);
+  assert.equal(firstPartial.study.costUSD,0.094);
+  assert.match(firstPartial.message,/one more/);
+  const completionTicket=firstPartial.completionTicket;
+  assert.match(completionTicket,/^[a-zA-Z0-9_-]+$/);
+  assert.ok(completionTicket.length<=62700);
+  assert.equal((await call({action:"draw",ticket:completionTicket,index:0,confirmed:true,requestId:randomUUID()})).status,403);
+  assert.equal((await continueStudy({completionTicket,confirmed:false})).status,403);
+  assert.equal((await continueStudy({completionTicket,visualConsent:false})).status,403);
+  assert.equal((await continueStudy({completionTicket,providerScope:"stale"})).status,403);
+  assert.equal((await continueStudy({completionTicket:completionTicket+"a"})).status,403);
+  assert.equal(passes,1);
+  const secondPartial=await (await continueStudy({completionTicket,brief:{name:"Other"},publicTopic:"Other"})).json();
+  assert.equal(secondPartial.ticket,undefined);
+  assert.equal(secondPartial.study.costUSD,0.119);
+  assert.deepEqual(secondPartial.study.directions,firstPartial.study.directions);
+  assert.notEqual(secondPartial.completionTicket,completionTicket);
+  assert.equal((await continueStudy({completionTicket})).status,409);
+  assert.equal(passes,2);
+  const full=await (await continueStudy({completionTicket:secondPartial.completionTicket})).json();
+  assert.equal(passes,3);
+  assert.equal(typeof full.ticket,"string");
+  assert.equal(full.completionTicket,undefined);
+  assert.deepEqual(full.study.directions,mock.directions);
+  assert.equal(full.study.costUSD,0.144);
+  assert.equal((await continueStudy({completionTicket:secondPartial.completionTicket})).status,409);
+  assert.equal(passes,3);
+  const failures=(await listUsageEvents({sessionId:id})).filter(e=>e.errorCode==="logo_concepts_incomplete");
+  assert.equal(failures.length,3);
 });

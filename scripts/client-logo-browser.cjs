@@ -395,9 +395,10 @@ async function exercise(browser,width){
       await find("refine").first().waitFor();
       await find("choose").nth(1).click();
       await page.getByTestId("use-wordmark").waitFor();
-      assert.equal(await page.getByTestId("use-wordmark").isEnabled(),true);
+      assert.equal(await page.getByTestId("use-wordmark").isEnabled(),false);
+      assert.match(await page.getByTestId("review-count").innerText(),/2 of 3 logos ready/);
       assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
-      console.log("Rejected pencil pair retained without authorising ink. Remaining two directions reviewed.");
+      console.log("Two finished logos cannot unlock selection while the third needs new sketches.");
       return;
     }
     await find("sketch").nth(2).waitFor({state:"attached"});

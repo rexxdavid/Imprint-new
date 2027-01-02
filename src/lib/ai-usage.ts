@@ -3,6 +3,7 @@
 import {AsyncLocalStorage} from "node:async_hooks";
 import {randomUUID} from "node:crypto";
 import {sql,transaction} from "./db";
+import {withRepairs} from "./repair-log";
 
 export type UsageEngine="ava"|"naming"|"logo"|"core"|"studio"|"foundation";
 export type UsageUnits={inputTokens?:number;outputTokens?:number;cachedInputTokens?:number;inputAudioTokens?:number;outputAudioTokens?:number;inputImageTokens?:number;outputImageTokens?:number;cachedAudioTokens?:number;cachedImageTokens?:number;images?:number;searchCredits?:number;audioSeconds?:number};
@@ -24,7 +25,7 @@ const label=(value:string,max=120)=>typeof value==="string"&&value.length>0&&val
 function requireUsage(ok:unknown):asserts ok{if(!ok)throw Error("invalid_usage_metadata");}
 export function withUsageContext<T>(context:UsageContext,work:()=>Promise<T>):Promise<T>{
   requireUsage(engines.includes(context.engine)&&(!context.sessionId||label(context.sessionId))&&(!context.runId||label(context.runId,220)));
-  return contextStore.run({...contextStore.getStore(),...context,runId:context.runId??contextStore.getStore()?.runId??randomUUID()},work);
+  return contextStore.run({...contextStore.getStore(),...context,runId:context.runId??contextStore.getStore()?.runId??randomUUID()},()=>withRepairs(work));
 }
 export function currentUsageContext(){return contextStore.getStore()}
 export function withUsageSink<T>(sink:Sink,work:()=>Promise<T>):Promise<T>{return sinkStore.run(sink,work);}

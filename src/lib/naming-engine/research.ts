@@ -489,13 +489,20 @@ export function isLowSignalSource(hit:{url:string;title:string;description:strin
   if(/\b(?:listicle|roundup of|clickbait)\b/i.test(blob))return true;
   return false;
 }
+const hasEvidence=(q:Query)=>q.status==="completed"&&q.results.length>0;
+function missingCulture(queries:Query[]) {
+  const cultural=queries.filter(q=>q.purpose==="cultural");
+  return cultural.length>0&&!cultural.some(hasEvidence);
+}
 export function studyVerified(study:MarketStudy) {
-  const analogues=study.queries.filter(q=>q.purpose==="analogue"&&q.results.length);
-  const cultural=study.queries.filter(q=>q.purpose==="cultural");
-  if(cultural.length&&!cultural.some(q=>q.status==="completed"))return false;
-  const complete=study.status==="completed"&&study.competitors.length>0&&analogues.length>=2&&
-    new Set(analogues.flatMap(q=>q.results.map(r=>r.url))).size>=2;
-  return complete||study.queries.some(q=>q.status==="completed"&&q.results.length>0);
+  // A partial market study can still be useful. A requested cultural direction
+  // also needs a surviving source of its own, after low-signal hits are removed.
+  return study.queries.some(hasEvidence)&&!missingCulture(study.queries);
+}
+export function analogueSourceIds(study:MarketStudy) {
+  const urls=new Set(study.queries.filter(q=>q.purpose==="analogue"&&hasEvidence(q))
+    .flatMap(q=>q.results.map(r=>r.url)));
+  return study.references.flatMap((r,i)=>urls.has(r.url)?[i]:[]);
 }
 function combined(queries:Query[]):Status {
   return queries.some(x=>x.status==="failed")?"failed":
@@ -537,7 +544,10 @@ function assessMarket(scope:ResearchScope,queries:Query[]):MarketStudy {
   }
   const crowded=[...counts].filter(([,n])=>n>=2).map(([motif])=>motif);
   const core=queries.filter(q=>q.purpose==="category"||q.purpose==="market"||q.purpose==="analogue");
-  return {status:combined(core.length?core:queries),queries,competitors,crowded,references};
+  const status=missingCulture(queries)
+    ?queries.some(q=>q.purpose==="cultural"&&q.status==="failed")?"failed":"unavailable"
+    :combined(core.length?core:queries);
+  return {status,queries,competitors,crowded,references};
 }
 // A lexical entry is evidence for the critic. It is neither a business use
 // nor proof of translation or cultural fit. Require an explicit definition,
@@ -740,7 +750,7 @@ export function createResearch(options:Options={}) {
     signal.throwIfAborted();
     let study=assessMarket(scope,queries);
     if(!studyVerified(study)){
-      queries.push(...await run(fallbackQueries(scope)));
+      if(!study.queries.some(hasEvidence))queries.push(...await run(fallbackQueries(scope)));
       if(cultural.length)queries.push(...await run(culturalFallbacks(scope)));
       signal.throwIfAborted();
       study=assessMarket(scope,queries);

@@ -51,8 +51,8 @@ test("A fashion collection can choose a different hierarchy and a full three-pos
   assert.deepEqual(send.confirmedHeroes,["Overshirt","Trousers"]);
   assert.deepEqual(send.posts,street.posts);
   assert.doesNotMatch(JSON.stringify(send),/Duffel bag/);
-  assert.equal(readBoardArt({...street,posts:street.posts.slice(1)},garments).posts.length,2);
-  assert.throws(()=>readBoardArt({...street,posts:[...street.posts,...street.posts]},garments),/incomplete_board_social/);
+  for(const posts of [street.posts.slice(1),street.posts.slice(2),[...street.posts,street.posts[0]]])
+    assert.throws(()=>readBoardArt({...street,posts},garments),/incomplete_board_social/);
   for(const key of ["job","line","visual"] as const){
     const copy=structuredClone(street);
     copy.posts[2][key]=copy.posts[0][key].toUpperCase()+"!";
@@ -60,7 +60,7 @@ test("A fashion collection can choose a different hierarchy and a full three-pos
   }
 });
 test("Future markets, proposal-only subjects and production notes cannot become campaign copy",()=>{
-  for(const headline of ["Now in Accra","Duffel bag in stock","Use the attached reference image."]){
+  for(const headline of ["Now in Accra","Duffel bag in stock","Use the attached reference image.","Image: woman applying oil","[Add logo]"]){
     assert.throws(()=>readBoardArt({...street,headline},garments),/unsafe_board_copy/);
   }
   const art=readBoardArt(street,garments);

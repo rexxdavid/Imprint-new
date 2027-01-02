@@ -1,16 +1,24 @@
 // Repair notes are warnings, never failures. They record an automatic correction
 // so admin and the journey log can show what was accepted.
+import {AsyncLocalStorage} from "node:async_hooks";
 export type RepairNote={step:string;detail:string};
-const notes:RepairNote[]=[];
+// Each run owns its queue, including across awaits. An aborted run must
+// never leave notes for a different session or a subsequent request.
+const queues=new AsyncLocalStorage<RepairNote[]>();
+export function withRepairs<T>(work:()=>T):T {
+  return queues.run([],work);
+}
 
 export function noteRepair(step:string,detail:string){
+  const notes=queues.getStore();
+  if(!notes)return;
   const clean=detail.replace(/\s+/gu," ").trim().slice(0,180);
   if(!step||!clean)return;
   notes.push({step:step.slice(0,48),detail:clean});
 }
 
 export function takeRepairs(){
-  return notes.splice(0,notes.length);
+  return queues.getStore()?.splice(0)??[];
 }
 
 export function trimText(value:string,max:number){

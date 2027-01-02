@@ -3,6 +3,7 @@ import {sql,transaction} from "../db";
 import {clientToken,isSameOriginRequest,json,sha256} from "../http";
 import {digestOf} from "./digest";
 import {identitySystemEnabled} from "./flag";
+import {completeLogoSet} from "./client-logo-set";
 import type {CaseRecord} from "./logo-case";
 import {encodeCase} from "./logo-case-store";
 import {loadClientLogoProject} from "./logo-project";
@@ -53,6 +54,13 @@ async function parse(request:Request){
   if(!object(data)||Object.keys(data).some(k=>!["record","expected","importing"].includes(k))||
      typeof data.importing!=="boolean"||!(data.expected===0||validRevision(data.expected)))throw bad();
   const record=checkedRecord(data.record);
+  // Keep unfinished drafts and historic imports readable, but never save
+  // a founder selection against an incomplete set of new artwork.
+  if(!data.importing && record.choice!=null){
+    try{
+      if(!completeLogoSet(record.study,record.book,record.choice))throw bad();
+    }catch{throw bad();}
+  }
   if(data.importing ? data.expected!==0 : data.expected!==record.revision-1)throw conflict();
   return {record,expected:data.expected,importing:data.importing,digest:digestOf(record)};
 }

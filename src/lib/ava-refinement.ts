@@ -4,7 +4,6 @@ import {restrictedUse} from "./ava-publication";
 import type { AvaMemory, AvaTurn } from "./ava-supervisor";
 import { exampleClaim, exampleEcho, namingDetailsOpen } from "./ava-examples";
 import { FIELD_LABELS } from "./questions";
-import {originalSpan} from "./ava-extraction";
 
 // Exactly the same nine decisions as interview readiness. This second lens
 // measures what's useful for a working draft. It never changes memory.
@@ -116,7 +115,7 @@ export function refinedBrief(m:AvaMemory) {
     if(!kind) continue;
     for(const e of row.evidence) {
       const t=turns.get(e.turn);
-      if(!t || t.reviewRequired || hidden.has(e.turn) || !(t.answer.includes(e.quote)||originalSpan(t.answer,e.quote)) ||
+      if(!t || t.reviewRequired || hidden.has(e.turn) || !t.answer.includes(e.quote) ||
         avoid(field,t,e.quote) || (status==="corrected" && e.turn!==Math.max(...row.evidence.map(x=>x.turn)))) continue;
       const value=field==="launch"?launchExcerpt(t.answer,e.quote,t):currentExcerpt(field,e.quote,status==="corrected");
       if (!value || !e.quote.includes(value) || !specific(field,value)) continue;
@@ -126,7 +125,7 @@ export function refinedBrief(m:AvaMemory) {
       const weak=vagueAnswer(field,value);
       // Unconfirmed buyers, prices and channels stay private until supplied
       // in the owner-approved naming form. Never turn it into a direction.
-      if ((field==="audience"||field==="price"||field==="channels") && weak) continue;
+      if ((field==="audience"||field==="price"||field==="channels") && (weak || kind==="Clue")) continue;
       if(!inputs.some(x=>x.field===field&&x.turn===e.turn&&x.quote===value))
         inputs.push({field,kind:weak?"Clue":kind,turn:e.turn,quote:value});
     }

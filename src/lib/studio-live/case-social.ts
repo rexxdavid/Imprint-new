@@ -19,7 +19,7 @@ function requireArt(ok:unknown):asserts ok{if(!ok)throw Error("invalid_social_ar
 function checkedCopy(input:StudioExportInput,copy:SocialCopy){
   const clean=(s:string,n:number)=>typeof s==="string"&&s.trim()===s&&s.length>0&&s.length<=n&&
     !/[\p{Cc}\p{Cf}]|\b(?:followers?|views|reviews|engagement|stockists?|launching|discounts?|promo code|sold out)\b|\d+\s*(?:%|[km]?\s*likes?\b)/iu.test(s);
-  requireArt(copy&&clean(copy.bio,75)&&!deliveryCopyIssue(copy)&&Array.isArray(copy.posts)&&copy.posts.length>=1&&copy.posts.length<=4);
+  requireArt(copy&&clean(copy.bio,75)&&!deliveryCopyIssue(copy)&&Array.isArray(copy.posts)&&copy.posts.length===3);
   const shots=new Set<string>(),jobs=new Set<string>();
   for(const p of copy.posts){
     requireArt(p&&clean(p.headline,35)&&(p.line===""||clean(p.line,55))&&Number.isInteger(p.source)&&

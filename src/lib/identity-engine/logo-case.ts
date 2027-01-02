@@ -1,3 +1,5 @@
+import {selectableSketch,completeLogoSet} from "./client-logo-set";
+export {selectableSketch} from "./client-logo-set";
 import {matchesType,matchesColours} from "./protected-style";
 import { logoFormLabel, techniques } from "./logo-strategy";
 import type { Exploration } from "./logo-exploration";
@@ -113,14 +115,6 @@ function reviewMatches({choice,typography,palette,logoColour,production,review}:
   return !!review && !!typography && !!palette && sameChoice(choice,review.logo) &&
     review.typeAt===typography.at && review.paletteAt===palette.at && review.logoColourAt===logoColour?.at && review.productionDigest===production?.digest;
 }
-// The combined verdict is historical review data. A critic's preference alone
-// cannot veto a usable drawing. Fail closed on partial or inconsistent records.
-export function selectableSketch(sketch?:Sketch):boolean {
-  if(!sketch)return false;
-  const d=sketch.development;
-  return !d || (d.fidelity==="pass" && ((d.creative==="pass" && d.verdict==="ready") ||
-    (d.creative==="rework" && d.verdict==="rework")));
-}
 export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:string,detail=""):CaseRecord {
   const updated=new Date().toISOString();
   const next={...current,...patch,updated,revision:current.revision+1};
@@ -128,6 +122,8 @@ export function capture(current:CaseRecord,patch:Parameters<Change>[0],action:st
   if(next.choice && (!sameChoice(current.choice,next.choice) || patch.choice || patch.core || patch.typography || patch.palette || patch.logoColour || patch.production || patch.review)
     && !selectableSketch(next.book[next.choice.index]?.[next.choice.version]))
     throw Error("Refine this logo before choosing it.");
+  if(next.clientStudy && patch.choice && !completeLogoSet(next.study,next.book,patch.choice))
+    throw Error("Finish all three logos before choosing one.");
   if("drafts" in patch){
     for(const [id,previous] of Object.entries(current.drafts??{})){
       const index=Number(id);
