@@ -1,4 +1,5 @@
 import {clientTesting} from "./client-testing";
+import {noteRepair} from "./repair-log";
 import {resolveAIProvider,providerChatBody,AIProviderError,type AIProvider} from "./ai-provider";
 import {usageFetch,estimateUsage,priceRules,providerUsage} from "./ai-usage";
 import {refinedBrief} from "./ava-refinement";
@@ -348,6 +349,7 @@ function validate(parsed: unknown, latest?: AvaTurn, direct=false): Assessment {
   }
   if (!accepted.size && rejectedFields.length && !latest)
     throw new AvaSupervisorError("unsupported_evidence",null,rejectedFields[0]);
+  if(rejectedFields.length)noteRepair("ava-assessment","Dropped an unsupported field and kept the answer");
   // Never persist arbitrary extra provider properties as diagnostics.
   return {updates:[...accepted.values()],questions:data.questions,strategy:data.strategy,
     clarification:data.clarification,rejectedFields};

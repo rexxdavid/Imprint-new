@@ -92,7 +92,7 @@ export function present(run:string,brief:NamingBrief,result:Ready,market:MarketS
     ...(brief.protectedSpellings?.length?{protectedSpellings:brief.protectedSpellings}:{}),
     run,mode:brief.mode,scope:brief.scope,preferences:brief.preferences,language:brief.language,evidence:brief.evidence,
     sources:sources(market,pool),ideas:result.collections.flat().map(card=>idea(card,!!brief.scope.market&&!/^online(?:[ -]only)?$/i.test(brief.scope.market))),
-    plan:{hero,groups:groups.slice(0,result.collections.length),insight:pool.opening,
+    plan:{hero,groups:groups.slice(0,result.collections.length),collectionSizes:result.collections.map(group=>group.length),insight:pool.opening,
       crossover:"The following ideas are IMPRINT’s reading of the research. Each story imagines how your brand could use a name.",
       illustration:illustration??local},
     saved:[],ratings:{},rejected:[],reasons:{}

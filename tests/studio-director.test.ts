@@ -1067,6 +1067,7 @@ test("The research call develops one shared idea and carries it into every board
     const bad=await fixture({...design,elements});
     const repaired=await bad.d.boards({...bad.b,availableElements});
     assert.ok(repaired.developedCore?.elements.length);
+    assert.ok((await import("../src/lib/repair-log")).takeRepairs().some(note=>note.step==="core-design"));
   }
   const unsafe=await fixture({...design,idea:"Email name@example.org."});
   await assert.rejects(unsafe.d.boards({...unsafe.b,availableElements}),/unsafe_studio_request/);

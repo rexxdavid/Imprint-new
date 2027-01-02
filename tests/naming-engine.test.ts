@@ -9,6 +9,7 @@ import {compareScores,type Job} from "../src/lib/naming-engine/editor";
 import {type Ledger} from "../src/lib/naming-engine/ledger";
 import {present} from "../src/lib/naming-presentation";
 import {namingDossier} from "../src/lib/brief-research";
+import {takeRepairs} from "../src/lib/repair-log";
 import type {MarketStudy} from "../src/lib/naming-engine/research";
 
 // Identical fixed inputs across four sectors deliberately exercise filtering
@@ -451,6 +452,7 @@ test("A short published shortlist presents, and a partial-research warning does 
   const out=await runNaming(ctx);
   assert.equal(out.status,"ready");
   assert.ok(out.collections.flat().length<10);
+  assert.ok(takeRepairs().some(note=>note.step==="naming-shortlist"));
   assert.ok(events.some(e=>e.stage==="research_warning"));
   const studies=events.filter(e=>e.stage==="research");
   assert.equal(studies.length,1);

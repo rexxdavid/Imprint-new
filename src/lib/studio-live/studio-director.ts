@@ -360,7 +360,9 @@ function treatment(v:unknown,applications:boolean,{available,brief,findings,revi
     const elements=[...new Set(d.elements.map(id=>ids.includes(id as CoreLead)?id as CoreLead:ids[0]))].slice(0,3);
     const graphics=Array.isArray(d.graphics)?d.graphics.filter((g):g is NonNullable<CoreDesign["graphics"]>[number]=>
       !!g&&typeof g==="object"&&typeof (g as {device?:unknown}).device==="string"):undefined;
-    developedCore={elements:elements.length?elements:[ids[0]],idea:d.idea.trim().slice(0,240),
+    const chosen=elements.length?elements:[ids[0]];
+    if(d.idea.trim().length>240||chosen.join()!==d.elements.join())noteRepair("core-design","Repaired the core idea or elements");
+    developedCore={elements:chosen,idea:d.idea.trim().slice(0,240),
       ...(graphics!==undefined?{graphics:graphics.slice(0,available.find(o=>o.id==="graphics")?.devices?.length??0)}:
         available.some(o=>o.id==="none")&&!elements.includes("graphics")?{graphics:[]}:{})};
     if(!elements.includes("graphics"))developedCore.graphics=developedCore.graphics?.length?[]:developedCore.graphics;

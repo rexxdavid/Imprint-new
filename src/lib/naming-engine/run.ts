@@ -2,6 +2,7 @@ import {namingPlan} from "./plan";
 import {approved,fromReport,requireValue,type Approval,type Choices} from "./brief";
 import type {AvaReport} from "../ava-report";
 import {editorialVersion,generator,director,writer,grade,pool,cards,collectionSize,runNameTarget,compareScores,allowsEmptyCoinage,namingLanguage,type Model,type Job,type Score} from "./editor";
+import {noteRepair} from "../repair-log";
 import {gateNames,identity,ownerRivals} from "./gates";
 import {lessonsFor} from "./techniques";
 import {createResearch,studyVerified,type Screen,type Search,type Rdap} from "./research";
@@ -175,6 +176,7 @@ export async function runNaming(ctx:RunContext) {
       if(finished.length>=caps.shown||incomplete)break;
     }
     if(finished.length<1)return stop("insufficient_survivors");
+    if(finished.length<caps.shown)noteRepair("naming-shortlist","Kept a shorter shortlist");
     // Brand-fit ranking so Collection 1 holds names that already belong to
     // this offer. Mean remains the overall pass floor, with a category-fit floor.
     finished.sort((a,b)=>compareScores(a.score,b.score));

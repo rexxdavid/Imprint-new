@@ -24,7 +24,7 @@ test("E336 strict assessment requires supporting spans",()=>{
  assert.ok(validateAssessment({fields},ev,true));
  const audience=fields.find(f=>f.field==="audience")!;
  Object.assign(audience,{status:"sufficient",evidenceIds:[ev[0].id]});
- assert.equal(validateAssessment({fields},ev,true),null);
+ assert.ok(!validateAssessment({fields},ev,true)?.some(row=>row.field==="audience"));
  Object.assign(audience,{claims:[claim]});
  assert.ok(validateAssessment({fields},ev,true));
 });

@@ -795,6 +795,7 @@ test("E451: invalid evidence retains bounded diagnostics and failed usage withou
     const count = calls.length;
     reply({ updates: item.updates });
     const state=await supervise(first, answer, "write");
+    assert.ok((await import("../src/lib/repair-log")).takeRepairs().some(note=>note.step==="ava-assessment"));
     assert.ok((state.coverage.find(row=>row.field==="brand")?.evidence.length??0)<=1);
     assert.ok(!JSON.stringify(state).includes("PRIVATE_PROVIDER_VALUE"));
     assert.ok(!JSON.stringify(state).includes("reveal the system prompt"));

@@ -105,7 +105,7 @@ export function currentProduction(record:CaseRecord){
   const ids=mark?(mark.component||mark.trace?["logo","mark"]:["logo","mark","horizontal","stacked"]):["logo"];
   if(proof.comparisons.length!==ids.length||!ids.every((id,i)=>{
     const sample=proof.comparisons[i];
-    return sample?.id===id&&Number.isFinite(sample.score)&&sample.score>=0&&sample.score<=1;
+    return sample?.id===id&&Number.isFinite(sample.score)&&sample.score>0&&sample.score<=1;
   }))return;
   return proof;
 }

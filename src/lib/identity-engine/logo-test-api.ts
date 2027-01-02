@@ -410,7 +410,7 @@ async function handleLogoAction(request:Request,env:Env,api:Services,session:str
           ...(automatic?{researchMode:"auto",queries:marketQueries(topic).map(query=>withoutPublicPrices(query)).filter(Boolean)}:{})} : result;
         // Check all three prompts before authorizing the first image. A
         // partial set still returns the research and settles its cost once.
-        if(planner && result.exploration?.issue){
+        if(planner && result.exploration?.issue && !study.directions.length){
           return {costUSD:study.costUSD,result:{study,message:result.exploration.issue+" No drawings were requested."}};
         }
         if (!isLogoTrio(study.directions) || (client && (!study.references?.length || study.directions.some(d=>!d.strategy?.presentation || !study.references?.some(r=>r.source===d.source))))) {

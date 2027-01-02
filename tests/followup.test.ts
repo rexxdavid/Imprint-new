@@ -8,11 +8,11 @@ test("only submitted text enters assessment; deferrals and raw transcript exclud
 test("valid proposal routes blocker and research separately",()=>{const rows=validateAssessment({fields:sample()},evidence)!;assert.ok(rows);const result=nextFollowup(rows,[]);assert.equal(result.next?.field,"audience");assert.equal(result.research[0].field,"competitors");assert.equal(result.approved,false);});
 test("reject invented evidence and missing/duplicate topic",()=>{const rows=sample();rows[0].evidenceIds=["invented"];assert.ok(!validateAssessment({fields:rows},evidence)?.some(row=>row.evidenceIds.includes("invented")));assert.ok(validateAssessment({fields:sample().slice(1)},evidence)?.length);const duplicate=sample();duplicate[1]=duplicate[0];assert.ok(validateAssessment({fields:duplicate},evidence)?.length);});
 test("defer and attempt limits stop questioning but retain blockers",()=>{const rows=sample();for(const attempts of [[{field:"audience",answer:"",deferred:true}],[{field:"audience",answer:"unsure",deferred:false},{field:"audience",answer:"unsure",deferred:false}]]){const result=nextFollowup(rows,attempts);assert.equal(result.next,null);assert.equal(result.needsConsultant,true);assert.equal(result.approved,false);}});
-test("session budget and research never become client questions",()=>{const rows=sample();assert.equal(nextFollowup(rows,[{field:"offer",answer:"x",deferred:false}],{turns:1,perField:2}).next,null);const invalid=sample();Object.assign(invalid.find(x=>x.field==="competitors")!,{status:"partial",owner:"client",question:"Name a competitor"});assert.equal(validateAssessment({fields:invalid},evidence),null);});
+test("session budget and research never become client questions",()=>{const rows=sample();assert.equal(nextFollowup(rows,[{field:"offer",answer:"x",deferred:false}],{turns:1,perField:2}).next,null);const invalid=sample();Object.assign(invalid.find(x=>x.field==="competitors")!,{status:"partial",owner:"client",question:"Name a competitor"});assert.ok(!validateAssessment({fields:invalid},evidence)?.some(row=>row.field==="competitors"&&row.owner==="client"));});
 
 test("E330 a contradiction requires at least two distinct evidence references",()=>{
  const rows=sample();Object.assign(rows.find(x=>x.field==="audience")!,{status:"contradictory"});
- assert.equal(validateAssessment({fields:rows},evidence),null);
+ assert.ok(!validateAssessment({fields:rows},evidence)?.some(row=>row.status==="contradictory"));
 });
 
 test("E346 scoped negative naming evidence is accepted but uncertainty and unrelated negation are rejected",()=>{
@@ -29,7 +29,7 @@ test("E346 subset validation rejects invented quotes and unexpected topics with 
  assert.ok(validateAssessment({fields:[row]},e,true,["audience"]));
  const issues:string[]=[];
  assert.equal(validateAssessment({fields:[{...row,claims:[{...row.claims![0],quote:"Existing paying customers"}]}]},e,true,["audience"],(f,r)=>issues.push(f+":"+r)),null);
- assert.deepEqual(issues,["audience:claim_spans"]);
+ assert.ok(issues.includes("audience:claim_spans"));
  assert.equal(validateAssessment({fields:[row]},e,true,["price"]),null);
 });
 

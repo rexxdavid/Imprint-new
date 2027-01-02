@@ -425,6 +425,7 @@ test("only a current checked production proof permits confirmation and history r
     assert.throws(()=>capture(coloured,{production:{...production,...patch}},"Invalid proof"),/production preview/);
   }
   assert.ok(currentProduction({...coloured,production:{...production,comparisons:[{id:"logo",score:.6}]}}));
+  assert.equal(currentProduction({...coloured,production:{...production,comparisons:[{id:"logo",score:0}]}}),undefined);
   const book={...reviewed.book,1:[...reviewed.book[1]]};
   book[1][1]=sketch("different ink");
   const replacement=capture(reviewed,{book},"Replaced source");

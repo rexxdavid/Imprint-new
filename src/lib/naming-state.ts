@@ -266,7 +266,7 @@ export function changeNaming(s:NamingState,a:NamingAction,m:AvaMemory,epoch:numb
     return;
   }
   const r=s.rounds[a.mode];
-  requireNaming(r&&[5,10,15,20].includes(r.ideas.length));
+  requireNaming(r&&r.ideas.length>=1&&r.ideas.length<=20);
   const n=r.ideas.length;
   if(a.action==="confirm"){
     requireNaming(index(a.index,n)&&!r.rejected?.includes(a.index));

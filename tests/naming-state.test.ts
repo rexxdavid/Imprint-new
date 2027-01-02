@@ -219,7 +219,7 @@ test("Invalid indices, ratings, reasons and incomplete collections fail atomical
   for(const bad of [{index:10},{index:-1},{mode:"cultural"}])
     assert.throws(()=>apply(s,{...confirm,...bad}),/invalid_review/);
   assert.deepEqual(s,before);
-  s.rounds.open.ideas.pop();
+  s.rounds.open.ideas=[];
   assert.throws(()=>apply(s,confirm),/invalid_review/);
 });
 

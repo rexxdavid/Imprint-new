@@ -3,6 +3,7 @@ import sharp from "sharp";
 import type {MobileSpread} from "./contract";
 import type {Spread,StudioExportInput} from "./studio-export";
 import {localFace} from "./studio-type";
+import {noteRepair} from "../repair-log";
 import {planCase,typeGroups,viewOf,type Plate,type Scene,type Survey} from "./case-sequence";
 
 const W=1800,H=1200;
@@ -170,9 +171,10 @@ async function setType(p:Spread,r:Rect,runs:TextRun[],fg:string,center=false,gra
       const measured=await sharp(layer.input as Buffer).metadata();
       width=measured.width??0;actual=measured.height??0;
       if(width&&actual&&width<=r.w&&actual<=h)break;
+      if(size>12){size=Math.max(12,size-2);layer=undefined;continue;}
       const sentence=Math.max(copy.lastIndexOf(". "),copy.lastIndexOf("? "),copy.lastIndexOf("! "));
-      copy=sentence>=12?copy.slice(0,sentence+1).trim():copy.slice(0,Math.max(8,Math.floor(copy.length*0.8))).replace(/\s+\S*$/,"").trim();
-      size=Math.max(12,size-2);
+      const next=sentence>=12?copy.slice(0,sentence+1).trim():copy.slice(0,Math.max(8,Math.floor(copy.length*0.8))).replace(/\s+\S*$/,"").trim();
+      if(next&&next!==copy){copy=next;noteRepair("case-book","Trimmed copy after type could not shrink further");}
       layer=undefined;
     }
     if(!layer||!width||!actual||width>r.w||actual>h)throw Error("studio_editorial_overflow");

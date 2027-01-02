@@ -18,6 +18,7 @@ import {privateNamingNote,namingPrivacyConflicts,withholdStrategy} from "../../s
 import {DirectionDrawing} from "../DirectionDrawing";
 import {directionIllustration} from "../../src/lib/direction-illustration";
 import { directArt, localIllustration } from "../../src/lib/naming-art-direction";
+import {collectionOf,collectionStarts} from "../../src/lib/naming-collections";
 import { accentFor } from "./NamingArt";
 import ToyTrain from "./ToyTrain";
 import KeepExistingName from "./KeepExistingName";
@@ -60,7 +61,7 @@ function download(view:NamingView,readOnly:boolean) {
     if(!r) continue;
     lines.push((n>=2?"Earlier round "+(n-1)+" · ":"")+words(r.mode,r.language),r.plan.insight,r.plan.crossover,"");
     r.ideas.forEach((d,i)=>{
-      if(i%5===0) lines.push(r.plan.groups[i/5].toUpperCase(),"");
+      if(collectionStarts(r).includes(i)) lines.push((r.plan.groups[collectionOf(r,i)]??"").toUpperCase(),"");
       if(!readOnly&&r.rejected?.includes(i))return;
       const critic=d.critic;
       lines.push(number(i)+"  "+d.name+(r.saved.includes(i)?" · Saved":"")+(r.ratings[i]?" · Personal rating "+r.ratings[i]+"/10":""),
@@ -138,7 +139,7 @@ function Round({r,direction,busy,send,locked,readOnly=false,onChoose,otherNames,
   const {hero,groups}=r.plan;
   const end=group===groups.length-1;
   const total=r.ideas.length;
-  const indices=r.ideas.map((_,i)=>i).filter(i=>(readOnly||!r.rejected?.includes(i))&&(onlySaved?r.saved.includes(i):Math.floor(i/5)===group));
+  const indices=r.ideas.map((_,i)=>i).filter(i=>(readOnly||!r.rejected?.includes(i))&&(onlySaved?r.saved.includes(i):collectionOf(r,i)===group));
   const all=indices.length>0 && indices.every(i=>expanded.includes(i));
   const go=(g:number,saved=false)=>{
     setGroup(g);setOnlySaved(saved);
