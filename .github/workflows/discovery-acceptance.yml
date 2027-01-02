@@ -1,0 +1,86 @@
+name: IMPRINT discovery acceptance
+on:
+  push:
+    branches: [feature/integrated-discovery-e229]
+    paths: ['.github/workflows/discovery-acceptance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --onnxruntime-node-install-cuda=skip
+      - run: npm test
+      - run: npm run build
+      - name: Start isolated native PostgreSQL 16 and current application
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16
+          sudo pg_ctlcluster 16 main start || sudo pg_ctlcluster 16 main status
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE imprint_acceptance LOGIN PASSWORD 'synthetic_only';"
+          sudo -u postgres createdb -O imprint_acceptance imprint_acceptance
+          export DATABASE_URL=postgresql://imprint_acceptance:synthetic_only@127.0.0.1:5432/imprint_acceptance
+          export DATABASE_URL_UNPOOLED="$DATABASE_URL"
+          export IMPRINT_ADMIN_KEY=synthetic_acceptance_key_only_123
+          export IMPRINT_REALTIME_LOCAL=1 IMPRINT_REALTIME_SEMANTIC=0 IMPRINT_ENABLE_CLIENT_AI=0 IMPRINT_SEMANTIC_PROVIDER_CLEARED=0 IMPRINT_REQUIRE_DATABASE=1
+          npm run db:migrate
+          nohup npm run start -- --hostname 127.0.0.1 > /tmp/imprint-acceptance.log 2>&1 &
+          for i in {1..60}; do curl -fsS http://127.0.0.1:3000/ >/dev/null && exit 0; sleep 2; done
+          exit 1
+      - name: Exercise actual HTTP interview lifecycle
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const base='http://127.0.0.1:3000/api/';
+          async function req(path,method='GET',body,auth={},expected=200){
+            const r=await fetch(base+path,{method,headers:{'sec-fetch-site':'same-origin','x-real-ip':'127.0.0.1','content-type':'application/json',...auth},body:body===undefined?undefined:JSON.stringify(body)});
+            assert.equal(r.status,expected,path+' '+method);
+            return {data:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};
+          }
+          await req('admin/sessions','GET',undefined,{},401);
+          const login=await req('admin/login','POST',{key:'synthetic_acceptance_key_only_123'});
+          const admin={cookie:login.cookie};
+          for(const mode of ['write','voice']){
+            const {data:{link}}=await req('admin/links','POST',{label:'Synthetic '+mode},admin);
+            const {data:created}=await req('sessions','POST',{name:'Synthetic Maison Bloom',email:'test@example.invalid',mode,linkCode:link.code});
+            const auth={authorization:'Bearer '+created.token};
+            await req('sessions','POST',{name:'Duplicate',mode,linkCode:link.code},{},409);
+            let {data:{view}}=await req('sessions/current/status','POST',{status:{startingFromScratch:true},continue:true},auth);
+            const answers={1:'Maison Bloom develops gentle skincare products.',2:'I wanted to build a business around a personal interest.',3:'I have worked in retail and customer service.',4:'We are developing our first range.',5:'We will launch in Lagos.',6:'Everyone',7:'A straightforward routine without confusion.',8:'Quality',9:'Not sure yet',11:'We want a recognizable business.',12:'Warm calm simple',13:'Confident and cared for',14:'Grow',15:'Maison Bloom is a working name.',16:'A short memorable name.',17:'English names are fine.',18:'Avoid confusing spellings.',19:'Simple and memorable',20:'No further requirements.'};
+            let count=0;const follow=new Set();
+            while(view.phase!=='review'&&count++<80){
+              const p=view.prompt;assert.ok(p);
+              const b={questionId:p.questionId,subKey:p.subKey,source:mode==='voice'?'voice':'typed'};
+              if(p.input==='choice') b.choice=p.choices[0];
+              else if(p.input==='split10') Object.assign(b,{price:'NGN 8000',channel:'Online store'});
+              else if(p.phase==='followup'){follow.add(p.questionId);b.text='Adults aged 25 to 40 who need a simple routine.';}
+              else if(p.questionId===10)b.text=p.subKey==='price'?'NGN 8000':'Online store';
+              else b.text=answers[p.questionId]||'Not sure yet';
+              const before=JSON.stringify(p);
+              const next=await req('sessions/current/answers','POST',b,auth);
+              view=next.data.view;
+              assert.notEqual(JSON.stringify(view.prompt),before,'Interview must advance');
+              const resumed=await req('sessions/current','GET',undefined,auth);
+              assert.deepEqual(resumed.data.view.prompt,view.prompt,'Resume preserves prompt');
+            }
+            assert.equal(view.phase,'review','Interview reaches review');
+            assert.ok(follow.has(6)||follow.has(8)||follow.has(14),'At least one targeted clarification');
+            await req('sessions/current/review','GET',undefined,auth);
+            const exported=await req('sessions/current/export','GET',undefined,auth);
+            assert.ok(exported.data.record.answers.length>0);
+            const repeat=await req('admin/sessions/'+view.id+'/repeat','POST',{label:'Synthetic repeat'},admin);
+            assert.ok(repeat.data.link.code);
+            console.log(mode+' completed; follow-up question IDs: '+[...follow].join(','));
+          }
+          JS
+      - name: Diagnostics on failure
+        if: failure()
+        run: cat /tmp/imprint-acceptance.log || true

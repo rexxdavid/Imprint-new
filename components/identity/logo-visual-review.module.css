@@ -1,0 +1,71 @@
+.controls {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:4px 20px;
+  margin:22px 0 -10px;
+}
+.modes {
+  display:flex;
+  gap:2px;
+  padding:3px;
+  border-radius:28px;
+  background:#eeede3;
+}
+.controls .modes button {
+  border-radius:24px;
+  padding:0 clamp(11px,1.5vw,20px);
+  text-align:center;
+}
+.controls .modes button[aria-pressed=true] {
+  background:var(--ink);
+  color:var(--paper);
+  outline-offset:2px;
+}
+.controls button:focus-visible {
+  outline:2px solid var(--green);
+  outline-offset:3px;
+}
+.controls + [role=group] button [data-proof-mode=small] {
+  background:white;
+  box-shadow:inset 0 0 0 1px var(--line);
+}
+.controls + [role=group] button [data-proof-mode=reverse] {
+  background:black;
+  color:white;
+}
+.controls + [role=group] [aria-pressed=true] [data-proof-mode=reverse] {
+  outline-color:var(--acid);
+}
+.proof {
+  width:64px;
+  height:64px;
+}
+[data-proof-mode=reverse] .proof {filter:invert(1)}
+.missing {font-size:13px;font-weight:500;text-align:center;padding:6px}
+.observations:not(:empty) {
+  display:grid;
+  gap:5px;
+  margin:-10px 0 22px;
+  font-size:14px;
+  line-height:1.45;
+}
+.reason {
+  display:grid;
+  margin-top:16px;
+  gap:10px;
+}
+.reason strong {
+  display:block;
+  color:var(--ink);
+  font-size:14px;
+  font-weight:620;
+}
+@media(max-width:760px){
+  .controls {margin-top:15px}
+  .controls .modes button {font-size:13px}
+}
+@media(forced-colors:active){
+  .controls .modes button[aria-pressed=true] {outline:2px solid ButtonText}
+}

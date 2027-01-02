@@ -13,30 +13,30 @@ import {
 } from "./questions";
 import { STATUS_HEADING, STATUS_SPOKEN, STATUS_SUB } from "./status";
 
-export const FREEDOM_LEAD = "One last thing about naming.";
-export const FREEDOM_ASK = "How much creative freedom should Imprint have with the name?";
-export const FOLLOW_LEAD = "One more, only if it's useful.";
+export const FREEDOM_LEAD = "A quick one about your name.";
+export const FREEDOM_ASK = "How free should we be with your name ideas?";
+export const FOLLOW_LEAD = "Just one more thing.";
 export const AUDIENCE_LEAD = "I love that you've already told me about the people you're building this for.";
 export const AUDIENCE_ASK = "What would make them fall in love with your brand?";
 export const RESEARCH_LINE = "We'll look into the other brands in this space ourselves, so you don't have to have that list ready.";
 export const FROM_SCRATCH = "We'll build this from the ground up.";
 export const KEEP_GENERIC = "Thanks. I'll keep in mind what you already have, and I won't treat it as finished unless you said you want to keep it.";
-export const Q6_MANY = "You might be speaking to more than one kind of customer. Who are they, and which matters most right now?";
-export const Q6_B2B = "Who is the ideal client for your brand? If you serve more than one kind of business or person, describe each.";
-export const Q15_NEW = "We'll create a new name. What should it cover: the whole business, one product, a collection, or something else?";
-export const Q15_KEEP = "We'll keep your brand name. Do you also need a name for a product, a collection, or anything else?";
-export const Q15_REFINE = "You'd like to refine the name you have. Are we working on the whole brand, a product, or a collection?";
-export const Q5_REACH = "How far would you eventually love it to reach?";
+export const Q6_MANY = "Who are your different customers, and who comes first?";
+export const Q6_B2B = "What kind of people or businesses do you want to work with?";
+export const Q15_NEW = "What are we naming: your business, a product, or something else?";
+export const Q15_KEEP = "We'll keep your brand name. Do you need any other names, perhaps for a product or collection?";
+export const Q15_REFINE = "You want to change your name a little. What are we naming?";
+export const Q5_REACH = "Where else would you love to sell one day?";
 export const Q5_START = "Where will your brand start?";
 export const Q5_START_ALT = "Where will the brand start?";
 
 const FOLLOW_UPS = [
-  "Any names, even rough ones? If you're not sure, say so and Imprint will research the field.",
-  "If you'd like, add a little relevant background. If you'd rather not, say so and we'll leave it.",
-  "That's completely fine. You might picture an age group, a neighbourhood, or a kind of business. Is there anyone you can see buying this? If not, we can leave it.",
-  "Before they buy, how do you want that experience to feel? A word or two is enough.",
-  "What do you sell or do, and who is it for? A rough answer is perfect.",
-  "Tell me a little more, even if it's rough. Or say not sure yet.",
+  "Any names come to mind? If not, we can look into it.",
+  "Is there anything else you'd like me to know about you?",
+  "Can you picture someone buying from you? It's fine if you're not sure.",
+  "How should people feel before they buy?",
+  "What do you sell or do, and who is it for?",
+  "Can you tell me a little more? It's fine if you're not sure.",
 ];
 
 export function fixedVoiceLines(): string[] {

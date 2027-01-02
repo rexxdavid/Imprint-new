@@ -1,0 +1,19 @@
+name: IMPRINT dependency audit
+on:
+  push:
+    branches: [feature/integrated-discovery-e229]
+    paths: ['package.json', 'package-lock.json', '.github/workflows/dependency-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Production dependency audit
+        run: npm audit --omit=dev --json

@@ -1,0 +1,48 @@
+test_backup_failure_does_not_stop_old (test_qa_automation.ActivationTests.test_backup_failure_does_not_stop_old) ... ok
+test_create_failure_restores_old (test_qa_automation.ActivationTests.test_create_failure_restores_old) ... ok
+test_health_failure_restores_old_and_keeps_failed (test_qa_automation.ActivationTests.test_health_failure_restores_old_and_keeps_failed) ... ok
+test_successful_activation_preserves_old (test_qa_automation.ActivationTests.test_successful_activation_preserves_old) ... ok
+test_bad_checksum (test_qa_automation.ArchiveTests.test_bad_checksum) ... ok
+test_multiple_tags_rejected (test_qa_automation.ArchiveTests.test_multiple_tags_rejected) ... ok
+test_other_image_tag_rejected (test_qa_automation.ArchiveTests.test_other_image_tag_rejected) ... ok
+test_single_expected_image (test_qa_automation.ArchiveTests.test_single_expected_image) ... ok
+test_tar_traversal_rejected (test_qa_automation.ArchiveTests.test_tar_traversal_rejected) ... ok
+test_valid_zip (test_qa_automation.ArchiveTests.test_valid_zip) ... ok
+test_zip_path_traversal (test_qa_automation.ArchiveTests.test_zip_path_traversal) ... ok
+test_zip_unexpected_files (test_qa_automation.ArchiveTests.test_zip_unexpected_files) ... ok
+test_absent_policy_is_disabled (test_qa_automation.PolicyTests.test_absent_policy_is_disabled) ... ok
+test_exact_policy_and_permission_check_required (test_qa_automation.PolicyTests.test_exact_policy_and_permission_check_required) ... ok
+test_file_exists_but_invalid_policy_is_disabled (test_qa_automation.PolicyTests.test_file_exists_but_invalid_policy_is_disabled) ... ok
+test_already_active_is_idempotent (test_qa_automation.ReleaseControlTests.test_already_active_is_idempotent) ... ok
+test_disabled_policy_never_reads_containers (test_qa_automation.ReleaseControlTests.test_disabled_policy_never_reads_containers) ... ok
+test_invalid_sha_never_reads_server (test_qa_automation.ReleaseControlTests.test_invalid_sha_never_reads_server) ... ok
+test_low_storage_never_downloads_or_activates (test_qa_automation.ReleaseControlTests.test_low_storage_never_downloads_or_activates) ... ok
+test_exact_release_verified (test_qa_automation.ReleaseVerificationTests.test_exact_release_verified) ... ok
+test_expired_artifact_blocked (test_qa_automation.ReleaseVerificationTests.test_expired_artifact_blocked) ... ok
+test_missing_digest_blocked (test_qa_automation.ReleaseVerificationTests.test_missing_digest_blocked) ... ok
+test_non_fast_forward_blocked (test_qa_automation.ReleaseVerificationTests.test_non_fast_forward_blocked) ... ok
+test_schema_change_blocked (test_qa_automation.ReleaseVerificationTests.test_schema_change_blocked) ... ok
+test_stale_head_blocked (test_qa_automation.ReleaseVerificationTests.test_stale_head_blocked) ... ok
+test_conflicting_namespace (test_qa_automation.ValidationTests.test_conflicting_namespace) ... ok
+test_database_query_host_override (test_qa_automation.ValidationTests.test_database_query_host_override) ... ok
+test_duplicate_environment (test_qa_automation.ValidationTests.test_duplicate_environment) ... ok
+test_fork_rejected (test_qa_automation.ValidationTests.test_fork_rejected) ... ok
+test_gate_rejects_untrusted_commands (test_qa_automation.ValidationTests.test_gate_rejects_untrusted_commands) ... ok
+test_in_progress_is_not_pass (test_qa_automation.ValidationTests.test_in_progress_is_not_pass) ... ok
+test_invalid_token_envelopes (test_qa_automation.ValidationTests.test_invalid_token_envelopes) ... ok
+test_later_failure_overrides_old_success (test_qa_automation.ValidationTests.test_later_failure_overrides_old_success) ... ok
+test_migration_fingerprint (test_qa_automation.ValidationTests.test_migration_fingerprint) ... ok
+test_newline_environment (test_qa_automation.ValidationTests.test_newline_environment) ... ok
+test_pr_event_rejected (test_qa_automation.ValidationTests.test_pr_event_rejected) ... ok
+test_shell_syntax (test_qa_automation.ValidationTests.test_shell_syntax) ... ok
+test_successful_trusted_run (test_qa_automation.ValidationTests.test_successful_trusted_run) ... ok
+test_truncated_tree_rejected (test_qa_automation.ValidationTests.test_truncated_tree_rejected) ... ok
+test_valid_environment (test_qa_automation.ValidationTests.test_valid_environment) ... ok
+test_wrong_database_host (test_qa_automation.ValidationTests.test_wrong_database_host) ... ok
+test_wrong_database_name (test_qa_automation.ValidationTests.test_wrong_database_name) ... ok
+test_wrong_workflow_rejected (test_qa_automation.ValidationTests.test_wrong_workflow_rejected) ... ok
+
+----------------------------------------------------------------------
+Ran 43 tests in 0.059s
+
+OK

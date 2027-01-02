@@ -1,0 +1,102 @@
+{
+  "brand": "SIDESTEP",
+  "provenance": [
+    "Reconstruction proof for The Flow. Not original approved artwork.",
+    "Original artwork: missing_original_artwork.",
+    "SIDESTEP fonts and colours remain unspecified. #111111 is a capability proof neutral, not a recovered SIDESTEP colour."
+  ],
+  "original_artwork": "missing_original_artwork",
+  "proofs": {
+    "schema": "render-proofs/v1",
+    "status": "warning",
+    "proofs": [
+      {
+        "kind": "px16",
+        "verdict": "warning",
+        "metrics": {
+          "width": 16,
+          "height": 16,
+          "ink_coverage": 0.025,
+          "bbox_fill_ratio": 1,
+          "edge_clipping": 0,
+          "contrast_ratio": 18.883,
+          "unique_ink_rows": 2,
+          "unique_ink_cols": 1
+        },
+        "defects": [
+          {
+            "id": "low_coverage",
+            "severity": "warning",
+            "detail": "ink_coverage=0.025"
+          },
+          {
+            "id": "small_size_illegible",
+            "severity": "warning",
+            "detail": "span=1x2"
+          }
+        ],
+        "raster_sha256": "9a267eca0215ec4abcf0608b60a097281e79cff70c22b4b89f4dceafdf97dadf"
+      },
+      {
+        "kind": "px32",
+        "verdict": "pass",
+        "metrics": {
+          "width": 32,
+          "height": 32,
+          "ink_coverage": 0.1806,
+          "bbox_fill_ratio": 0.2989,
+          "edge_clipping": 0,
+          "contrast_ratio": 18.883,
+          "unique_ink_rows": 6,
+          "unique_ink_cols": 21
+        },
+        "defects": [],
+        "raster_sha256": "b715d124b93248489013e3c19b06d3542c747cb6b7e04b4c8f9aef61a765b7d3"
+      },
+      {
+        "kind": "mono_black_on_white",
+        "verdict": "pass",
+        "metrics": {
+          "width": 32,
+          "height": 32,
+          "ink_coverage": 0.1806,
+          "bbox_fill_ratio": 0.2989,
+          "edge_clipping": 0,
+          "contrast_ratio": 21,
+          "unique_ink_rows": 6,
+          "unique_ink_cols": 21
+        },
+        "defects": [],
+        "raster_sha256": "50f0631b7c4c38574ff887b1bf33b202b52d12709a7bb223ee25cc81da4d4243"
+      },
+      {
+        "kind": "mono_white_on_black",
+        "verdict": "pass",
+        "metrics": {
+          "width": 32,
+          "height": 32,
+          "ink_coverage": 0.1806,
+          "bbox_fill_ratio": 0.2989,
+          "edge_clipping": 0,
+          "contrast_ratio": 21,
+          "unique_ink_rows": 6,
+          "unique_ink_cols": 21
+        },
+        "defects": [],
+        "raster_sha256": "ad2fdd729bb5924d6e52b10b383c5cc5bda2c4d77dfd051863025f84cf5a892c"
+      }
+    ],
+    "defects": [
+      {
+        "id": "px16:low_coverage",
+        "severity": "warning",
+        "detail": "ink_coverage=0.025"
+      },
+      {
+        "id": "px16:small_size_illegible",
+        "severity": "warning",
+        "detail": "span=1x2"
+      }
+    ]
+  }
+}

@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import {TOPICS,type Gap} from "../src/lib/followup";
+import {publicClientLink} from "../src/lib/public-client-links";
 type Q={field:string;question:string};
 type RecordView={questions:Q[];turns:(Q&{answer:string;deferred:boolean})[];claimed_at:string|null;expires_at:string;access_expires_at:string|null};
 type Assessment={gaps:Gap[]|null;provider:string;evidenceHash:string;approved:false};
@@ -26,7 +27,7 @@ export function AdminContinuation({id}:{id:string}){
  }
  function select(g:Gap){if(!g.question||g.owner!=="client")return;setQuestions(old=>old.some(q=>q.field===g.field)?old:old.length>=6?old:[...old,{field:g.field,question:g.question!}]);}
  function selectSuggested(){if(!assessment?.gaps)return;setQuestions(old=>{const merged=[...old];const ranked=assessment.gaps!.filter(g=>g.owner==="client"&&g.question&&!merged.some(q=>q.field===g.field)).sort((a,b)=>Number(b.blocking)-Number(a.blocking)||a.priority-b.priority||a.questionId-b.questionId);for(const g of ranked){if(merged.length>=6)break;merged.push({field:g.field,question:g.question!});}return merged;});}
- async function create(){const d=await request(endpoint,"POST",{questions,evidenceHash:assessment?.evidenceHash,adaptive:adaptive&&consent});setUrl(window.location.origin+d.link.path);await load();setNotice("Invitation created. Copy the link and share it privately with the intended client.");}
+ async function create(){const d=await request(endpoint,"POST",{questions,evidenceHash:assessment?.evidenceHash,adaptive:adaptive&&consent});setUrl(publicClientLink(d.link.path));await load();setNotice("Invitation created. Copy the link and share it privately with the intended client.");}
  async function revoke(){if(!window.confirm("Revoke this invitation and any active continuation access? Saved answers will be retained."))return;await request(endpoint,"DELETE");setUrl("");await load();setNotice("Continuation access revoked. Answers retained.");}
  const selected=questions.map(q=>q.field),valid=questions.length>0&&questions.length<=6&&questions.every(q=>q.question.trim())&&new Set(selected).size===questions.length;
  return <div className="studio-card"><div className="studio-card-head"><div><h2>Discovery follow-up</h2><p>Evidence-based clarification, consultant approval and client continuation.</p></div></div><div className="studio-card-body">

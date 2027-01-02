@@ -1,0 +1,98 @@
+.stage {
+  --highlight:var(--imprint-lime,#def67e);
+  display:grid;
+  align-content:center;
+  justify-items:center;
+  min-height:calc(100svh - var(--nav-top,0px) - var(--nav-row,var(--imprint-nav-height,68px)));
+  padding:18px 5vw;
+  color:var(--ink,#22241e);
+  background:var(--paper,#fffefa);
+  text-align:center;
+}
+.art {
+  width:min(100%,480px,70svh);
+  display:block;
+  margin-bottom:clamp(12px,3svh,36px);
+}
+.art > *, .art path, .cover, .sheet {
+  transform-box:fill-box;
+  transform-origin:center;
+  animation-duration:var(--sequence);
+  animation-fill-mode:both;
+  animation-timing-function:cubic-bezier(.35,.03,.15,1);
+}
+.copy {min-width:0;max-width:100%;overflow-wrap:anywhere}
+.copy p {font-size:clamp(14px,1.25vw,17px);color:var(--muted,#606458);margin:0}
+.copy bdi {font-weight:600;color:var(--ink,#22241e)}
+.stage .copy h1 {
+  font:560 clamp(30px,6.8vw,56px)/1.07 var(--imprint-ui,system-ui,-apple-system,sans-serif);
+  letter-spacing:-.056em;
+  margin:10px 0 0;
+  outline:0;
+}
+@media(max-width:760px){.stage[data-identity=true]{min-height:calc(100svh - 106px)}}
+@media(max-height:480px) and (min-width:560px) {
+  .stage {grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:3vw}
+  .art {margin:0;max-height:54svh}
+  .stage .copy h1 {font-size:clamp(26px,4.4vw,40px)}
+}
+@media(prefers-reduced-motion:reduce) {
+  .stage {display:none}
+  .stage * {animation:none}
+}
+
+/* Speech resolves into the first letter. */
+.voice {animation-name:resolve}
+.voice .level {transform-box:fill-box;transform-origin:center;animation:pulse .42s ease-in-out both}
+.letter {animation-name:letter}
+.letter .period {transform-box:fill-box;transform-origin:center;animation:stop .35s .86s both}
+@keyframes pulse {
+  50% {transform:scale(1.045)}
+}
+@keyframes resolve {
+  0%,26% {opacity:1}
+  48%,100% {opacity:0;transform:scale(.1,.32)}
+}
+@keyframes letter {
+  0%,33% {opacity:0;transform:scale(.18) rotate(12deg)}
+  64% {opacity:1;transform:scale(1.03) rotate(-3deg)}
+  79%,100% {opacity:1;transform:scale(1)}
+}
+@keyframes stop {
+  0% {transform:scale(0)}
+  72% {transform:scale(1.12)}
+  100% {transform:scale(1)}
+}
+
+/* Use the nib's motion path for the ink trace as well. */
+.handles {animation-name:handles}
+.art .stroke {stroke-dasharray:1;animation:trace 1s .15s linear both}
+.nib {animation:ink .23s both}
+@keyframes handles {0%{opacity:0} 15%,69%{opacity:.72} 89%,100%{opacity:.26}}
+@keyframes trace {from{stroke-dashoffset:1} to{stroke-dashoffset:0}}
+@keyframes ink {0%{stroke-dashoffset:100}50%,68%{stroke-dashoffset:0}100%{stroke-dashoffset:-100}}
+
+/* One pivot holds the colour strips. */
+.art .swatch {transform-box:view-box;transform-origin:240px 207px;animation-name:fan}
+@keyframes fan {
+  0%,10% {transform:rotate(0)}
+  62% {transform:rotate(calc(var(--angle) * 1.035))}
+  80%,100% {transform:rotate(var(--angle))}
+}
+
+/* Open around the spine, then print the swatches. */
+.art .cover,.art .sheet {transform-box:view-box;transform-origin:240px 130px;animation-name:open}
+.sheet .chip {transform-box:fill-box;transform-origin:center;animation:stamp 1.24s both}
+@keyframes open {
+  0% {opacity:0;transform:scale(.04,.86)}
+  48%,100% {opacity:1;transform:scale(1)}
+}
+@keyframes stamp {
+  0%,59% {transform:scale(0)}
+  88% {transform:scale(1.1)}
+  100% {transform:scale(1)}
+}
+
+/* Keep the display face and artwork spacing of the original transition. */
+.stage .copy h1{font-family:Newsreader,Georgia,serif;font-weight:460;letter-spacing:-.045em}
+.stage .art{margin:0}

@@ -1,0 +1,45 @@
+name: IMPRINT persist tested manifest
+on:
+  push:
+    branches: [feature/integrated-discovery-e229]
+    paths: ['.github/workflows/persist-tested-manifest.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  persist:
+    if: github.ref == 'refs/heads/feature/integrated-discovery-e229'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: security-candidate-manifest
+          run-id: 49883487561
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify exact manifest bytes
+        run: |
+          cd candidate
+          printf '%s\n' 'cbad5489e6a7783ee432c170390e2d979a0f0d33314c6a3fc3ed695e99284e27  package.json' 'd5616b5149607f88ca832c3d7a3f2d2dc1c82afd315a042f9ba3658bc62bfbfc  package-lock.json' | sha256sum -c -
+          cp package.json package-lock.json ..
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --onnxruntime-node-install-cuda=skip
+      - run: npm audit --omit=dev --audit-level=low
+      - run: npm test
+      - run: npx tsc --noEmit
+      - run: npm run build
+      - name: Commit only the two verified manifests
+        run: |
+          set -eu
+          printf '%s\n' 'cbad5489e6a7783ee432c170390e2d979a0f0d33314c6a3fc3ed695e99284e27  package.json' 'd5616b5149607f88ca832c3d7a3f2d2dc1c82afd315a042f9ba3658bc62bfbfc  package-lock.json' | sha256sum -c -
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- package.json package-lock.json
+          if git diff --cached --quiet; then echo 'Manifest already committed'; exit 0; fi
+          git commit -m 'E257: retain exact tested security dependency lock'
+          git push origin HEAD:refs/heads/feature/integrated-discovery-e229

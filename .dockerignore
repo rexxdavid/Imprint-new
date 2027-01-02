@@ -1,0 +1,12 @@
+.git
+.github
+node_modules
+.next
+.env*
+**/.env*
+.pglite
+**/.pglite
+*.pem
+*.key
+*.log
+coverage

@@ -1,0 +1,55 @@
+name: IMPRINT QA deployment preflight
+on:
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Exact tested release commit
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: imprint-qa-deployment
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_SHA: ${{ inputs.release_sha }}
+    steps:
+      - name: Verify exact release and successful workflows
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          for workflow in independent-ci.yml cloud-image.yml; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$RELEASE_SHA&branch=feature%2Fintegrated-discovery-e229&status=success&per_page=100" |
+              jq -e --arg sha "$RELEASE_SHA" 'any(.workflow_runs[]; .head_sha == $sha and .conclusion == "success")' >/dev/null
+          done
+          echo "Exact release passed both required workflows."
+  preflight:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: imprint-qa
+    timeout-minutes: 5
+    env:
+      QA_SSH_KEY: ${{ secrets.QA_SSH_KEY }}
+      QA_KNOWN_HOSTS: ${{ secrets.QA_KNOWN_HOSTS }}
+      QA_SSH_TARGET: ${{ vars.QA_SSH_TARGET }}
+    steps:
+      - name: Run restricted read-only server preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$QA_SSH_KEY"
+          test -n "$QA_KNOWN_HOSTS"
+          [[ "$QA_SSH_TARGET" =~ ^imprint-deploy@[a-zA-Z0-9.-]+$ ]]
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          printf '%s\n' "$QA_SSH_KEY" > "$dir/key"
+          printf '%s\n' "$QA_KNOWN_HOSTS" > "$dir/known_hosts"
+          ssh -T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20 -o ClearAllForwardings=yes "$QA_SSH_TARGET" preflight

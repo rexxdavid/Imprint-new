@@ -1,0 +1,91 @@
+name: Ava interview QA E440
+on:
+  push:
+    branches: [qa/ava-intelligence-e440]
+    paths: ['scripts/ava-e440/**', 'src/**', 'app/api/**', 'migrations/**', 'tests/**', '.github/workflows/ava-e440.yml']
+permissions:
+  contents: read
+jobs:
+  interview:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [baseline, candidate]
+    timeout-minutes: 14
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ava
+          POSTGRES_PASSWORD: synthetic
+          POSTGRES_DB: ava_qa
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U ava -d ava_qa" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ava:synthetic@127.0.0.1:5432/ava_qa
+      DATABASE_URL_UNPOOLED: postgresql://ava:synthetic@127.0.0.1:5432/ava_qa
+      E440_FIXTURE: '1'
+      TEST_BUILD: ${{ matrix.build }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exercise deployed sources separately from the candidate
+        if: matrix.build == 'baseline'
+        run: |
+          set -eu
+          base=ea5d460d592e4ce2397b8c415b8bf5e5ed9a62a0
+          git restore --source="$base" --worktree -- src/lib app/api migrations
+          test "$(git hash-object src/lib/adapt.ts)" = 964abfe870106c1644ecf8f49275c015f8d2aabe
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Check launcher, consent safeguards, negative oracles and bundle
+        run: |
+          set -eo pipefail
+          cd scripts/ava-e440
+          bash -n run.sh
+          bash run.sh --verify-only
+          python3 -I -B test_host.py -v
+          node --test *.test.mjs
+          python3 -B -c 'import host,sys; from pathlib import Path; sys.stdout.buffer.write(host.bundle(Path("."), lambda p, _: p.read_bytes()))' | node --input-type=module --check -
+      - run: npm ci --onnxruntime-node-install-cuda=skip
+      - name: Execute actual stdin bundle with no live credentials and require a closed gate
+        run: |
+          set -eo pipefail
+          python3 -B -c 'import sys; from pathlib import Path; d=Path("scripts/ava-e440"); sys.path.insert(0,str(d)); import host; sys.stdout.buffer.write(host.bundle(d,lambda p,_:p.read_bytes()))' | node --input-type=module - | python3 -c 'import sys,json; r=json.load(sys.stdin); assert r["status"]=="blocked" and r["failure"]=="qa_guard"; print("E440 bootstrap rejected non-QA process")'
+      - run: npm run db:migrate
+      - name: Reject silent local fallback after simulated 503s
+        run: node --import tsx scripts/ava-e440/routes.mjs --unavailable
+      - name: Full fictional API interviews using a scripted provider
+        run: node --import tsx scripts/ava-e440/routes.mjs
+      - name: Preserve synthetic reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ava-e440-disposable-${{ matrix.build }}
+          path: |
+            ava-disposable.json
+            ava-unavailable.json
+          if-no-files-found: warn
+          retention-days: 14
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: |
+          python3 -m unittest discover -s tests -p 'test_qa_automation.py'
+          python3 -m unittest discover -s tests -p 'test_client_release.py'
+      - run: npm ci --onnxruntime-node-install-cuda=skip
+      - run: npm test
+      - run: npx tsc --noEmit

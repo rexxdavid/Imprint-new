@@ -1,0 +1,80 @@
+{
+  "brand": "Early Club",
+  "provenance": [
+    "Reconstruction proof for First Rise. Not original approved artwork.",
+    "Original artwork: missing_original_artwork.",
+    "HEX #3B241A is proposed and unverified."
+  ],
+  "original_artwork": "missing_original_artwork",
+  "proofs": {
+    "schema": "render-proofs/v1",
+    "status": "pass",
+    "proofs": [
+      {
+        "kind": "px16",
+        "verdict": "pass",
+        "metrics": {
+          "width": 16,
+          "height": 16,
+          "ink_coverage": 0.1779,
+          "bbox_fill_ratio": 0.3162,
+          "edge_clipping": 0,
+          "contrast_ratio": 14.451,
+          "unique_ink_rows": 8,
+          "unique_ink_cols": 11
+        },
+        "defects": [],
+        "raster_sha256": "574d7ea8cc0374a021a38fd46bbe860820e63678fd8513a78f720cbdbadf645b"
+      },
+      {
+        "kind": "px32",
+        "verdict": "pass",
+        "metrics": {
+          "width": 32,
+          "height": 32,
+          "ink_coverage": 0.1538,
+          "bbox_fill_ratio": 0.2495,
+          "edge_clipping": 0,
+          "contrast_ratio": 14.451,
+          "unique_ink_rows": 16,
+          "unique_ink_cols": 23
+        },
+        "defects": [],
+        "raster_sha256": "511b8430ba4c5b9f8ba78c7efa9fd9f48b53528c521c66fc7785158ae906baf3"
+      },
+      {
+        "kind": "mono_black_on_white",
+        "verdict": "pass",
+        "metrics": {
+          "width": 32,
+          "height": 32,
+          "ink_coverage": 0.1538,
+          "bbox_fill_ratio": 0.2495,
+          "edge_clipping": 0,
+          "contrast_ratio": 21,
+          "unique_ink_rows": 16,
+          "unique_ink_cols": 23
+        },
+        "defects": [],
+        "raster_sha256": "31014b1abe0b330b08b61db262e3e74e2d15e2d00c3ce5e92f0f6a8671e70de5"
+      },
+      {
+        "kind": "mono_white_on_black",
+        "verdict": "pass",
+        "metrics": {
+          "width": 32,
+          "height": 32,
+          "ink_coverage": 0.1538,
+          "bbox_fill_ratio": 0.2495,
+          "edge_clipping": 0,
+          "contrast_ratio": 21,
+          "unique_ink_rows": 16,
+          "unique_ink_cols": 23
+        },
+        "defects": [],
+        "raster_sha256": "239be70e21da8b9f22327188f72dbe27b8c2e7bc02c741570dd552f67d29d799"
+      }
+    ],
+    "defects": []
+  }
+}

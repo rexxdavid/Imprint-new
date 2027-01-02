@@ -1,0 +1,5 @@
+# QA deployment automation — E355
+Status: preparation only; no server connection installed.
+Use a GitHub-hosted runner, private release artifact, and a dedicated SSH identity restricted to a root-owned QA deployment entrypoint. Do not reuse the personal root key, grant Docker group membership to a general-purpose runner, or install a repository-controlled self-hosted runner on the shared client host.
+Require successful CI and image workflow for the exact SHA, pinned server host key, checksum verification, serialized deployment, 5 GiB preflight, QA database backup and verified catalog, isolated QA network and database configuration, rollback on failed health check, and client health verification. No production deployment or broad prune.
+The server-side entrypoint must be reviewed and installed by an authenticated administrator; repository changes must not silently replace it. Secrets must be entered through GitHub settings or a secure administrator session, never chat. Start with read-only preflight; no automatic release switch until end-to-end validation.

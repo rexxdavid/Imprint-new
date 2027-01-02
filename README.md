@@ -6,6 +6,8 @@ The studio key is the `IMPRINT_ADMIN_KEY` environment variable. It is not stored
 
 Optional language models: Gemini is primary (`IMPRINT_GEMINI_API_KEY`, falling back to the existing `IMPRINT_LLM_API_KEY`) using `gemini-2.5-flash` then `gemini-2.0-flash`. OpenRouter is the backup (`IMPRINT_OPENROUTER_API_KEY` from https://openrouter.ai/keys) using `google/gemini-2.5-flash` then `openai/gpt-4o-mini`. Override the Gemini base and first model with `IMPRINT_LLM_BASE_URL` and `IMPRINT_LLM_MODEL`. If every call fails, Ava still adapts with the built-in rules.
 
+Naming research uses `FIRECRAWL_API_KEY` when it is set, and waits out Firecrawl 429 windows instead of switching search providers. Naming model calls stay on OpenRouter (`IMPRINT_AVA_CLIENT_KEY`) and fall back to the direct OpenAI API when `OPENAI_API_KEY` is set. Optional `IMPRINT_OPENAI_NAMING_MODEL` overrides the OpenAI model id.
+
 ```bash
 npm test
 npm run dev

@@ -3,26 +3,65 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "tsx --test tests/voices.test.ts && next build",
+    "build": "node --import tsx --test tests/voices.test.ts && next build",
     "db:migrate": "node scripts/migrate.mjs",
     "start": "next start",
-    "test": "env -u DATABASE_URL -u DATABASE_URL_UNPOOLED -u IMPRINT_DATABASE_URL -u IMPRINT_DATABASE_URL_UNPOOLED -u CURSOR_APP_ID -u VERCEL -u IMPRINT_REQUIRE_DATABASE NODE_ENV=production tsx --test tests/*.test.ts"
+    "test": "env -u DATABASE_URL -u DATABASE_URL_UNPOOLED -u IMPRINT_DATABASE_URL -u IMPRINT_DATABASE_URL_UNPOOLED -u CURSOR_APP_ID -u VERCEL -u IMPRINT_REQUIRE_DATABASE NODE_ENV=production node --import tsx --test tests/*.test.ts scripts/ileri/*.test.cjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.2.17",
+    "@fontsource/atkinson-hyperlegible": "6.0.0",
+    "@fontsource/bricolage-grotesque": "6.0.0",
+    "@fontsource/dm-sans": "6.0.0",
+    "@fontsource/figtree": "6.0.0",
+    "@fontsource/fraunces": "6.0.0",
+    "@fontsource/ibm-plex-sans": "6.0.0",
+    "@fontsource/ibm-plex-serif": "6.0.0",
+    "@fontsource/instrument-sans": "6.0.0",
+    "@fontsource/inter": "6.0.0",
+    "@fontsource/karla": "6.0.0",
+    "@fontsource/libre-franklin": "6.0.0",
+    "@fontsource/literata": "6.0.0",
+    "@fontsource/lora": "6.0.0",
+    "@fontsource/manrope": "6.0.0",
+    "@fontsource/merriweather": "6.0.0",
+    "@fontsource/newsreader": "6.0.0",
+    "@fontsource/noto-sans": "6.0.0",
+    "@fontsource/noto-serif": "6.0.0",
+    "@fontsource/nunito-sans": "6.0.0",
+    "@fontsource/outfit": "6.0.0",
+    "@fontsource/playfair-display": "6.0.0",
+    "@fontsource/plus-jakarta-sans": "6.0.0",
+    "@fontsource/recursive": "6.0.0",
+    "@fontsource/roboto": "6.0.0",
+    "@fontsource/source-sans-3": "6.0.0",
+    "@fontsource/source-serif-4": "6.0.0",
+    "@fontsource/space-grotesk": "6.0.0",
+    "@fontsource/work-sans": "6.0.0",
     "@huggingface/transformers": "^3.8.1",
+    "@pdf-lib/fontkit": "1.1.1",
+    "fontkit": "2.0.4",
     "kokoro-js": "^1.2.1",
     "next": "^15.5.29",
+    "pdf-lib": "1.17.1",
     "pg": "8.13.1",
     "react": "19.0.0",
-    "react-dom": "19.0.0"
+    "react-dom": "19.0.0",
+    "wawoff2": "2.0.1"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "0.1.100",
+    "@types/fontkit": "2.0.9",
     "@types/node": "22.10.5",
     "@types/pg": "8.11.10",
     "@types/react": "19.0.2",
     "@types/react-dom": "19.0.2",
     "tsx": "4.19.2",
     "typescript": "5.7.3"
+  },
+  "overrides": {
+    "postcss": "8.5.23",
+    "tar": "8.2.2",
+    "sharp": "0.35.6"
   }
 }

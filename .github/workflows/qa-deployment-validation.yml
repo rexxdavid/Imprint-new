@@ -1,0 +1,24 @@
+name: IMPRINT QA deployment script validation
+on:
+  push:
+    branches: [feature/integrated-discovery-e229]
+    paths: ['deploy/**', '.github/workflows/qa-deployment-validation.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax and forbidden command checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in deploy/*.sh; do bash -n "$file"; done
+          for command in '' 'id' 'preflight; id' 'stage invalid' 'stage ../../etc 123 1' 'activate'; do
+            if SSH_ORIGINAL_COMMAND="$command" bash deploy/qa-ssh-gate-v2.sh; then
+              echo 'Unexpected command accepted'
+              exit 1
+            fi
+          done
+          echo 'Syntax and six negative gate checks passed'

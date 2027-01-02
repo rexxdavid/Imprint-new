@@ -1,0 +1,23 @@
+.nextStage{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 6px}
+.nextStage h2{font:inherit;font-weight:600;margin:0}
+.nextStage h2::before{content:"·  "}
+.motionFrame{height:calc(100dvh - var(--imprint-nav-height,68px) - env(safe-area-inset-bottom,0px));display:grid;place-items:center;container-type:size;overflow:auto}
+.motionFrame>section{width:100%;min-height:100%;margin:auto;text-align:center}
+.motionFrame>section>svg{margin-inline:auto}
+.motionFrame>section>div{align-items:center;text-align:center}
+
+.submission{font-size:15px;line-height:1.4;width:100%;padding-block:10px;display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 18px;max-height:34dvh;overflow:auto}
+.submission [role=status]{max-width:65ch}
+.submission .reviewLinks{grid-column:1/-1}
+section.submission>button{padding:0 24px;background:var(--lemon);color:var(--ink);border-radius:38px;min-height:54px;margin:0}
+@media(max-width:760px){.submission{display:flex;flex-direction:column;align-items:stretch;padding-block:0;font-size:14px}.submission .reviewLinks{gap:0 12px;margin-top:0}}
+.submission p+p{margin-top:10px}
+.reviewLinks{display:flex;flex-wrap:wrap;gap:0 20px;margin-top:7px}
+.reviewLinks button{min-height:44px;padding:6px 0;border:0;background:none;color:var(--ink);font-size:14px;font-weight:570;text-decoration:underline;text-underline-offset:4px}
+.retain{max-width:680px;margin:0 auto;padding:clamp(32px,8vh,92px) 24px;line-height:1.55;overflow-wrap:anywhere}
+.retain h1{font-size:clamp(30px,5vw,64px);line-height:1.1;margin:22px 0;white-space:pre-wrap}
+.retain p{margin:12px 0}
+.retain button{display:inline-flex;align-items:center;gap:12px;border:0;background:#19201b;color:white;padding:16px 22px;min-height:48px;border-radius:32px;margin-top:20px;cursor:pointer}
+.retain button:disabled{opacity:.55}
+.swatches{display:grid;grid-template-columns:repeat(auto-fit,minmax(126px,1fr));gap:14px;font-size:13px}
+.swatches i{display:block;height:96px;border-radius:12px;border:1px solid #0002;margin-bottom:8px}

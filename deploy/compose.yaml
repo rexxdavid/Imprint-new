@@ -1,0 +1,25 @@
+services:
+  imprint:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    env_file:
+      - /etc/imprint/runtime.env
+    environment:
+      IMPRINT_REQUIRE_DATABASE: "1"
+      IMPRINT_ENABLE_CLIENT_AI: "0"
+      IMPRINT_REALTIME_SEMANTIC: "0"
+      IMPRINT_SEMANTIC_PROVIDER_CLEARED: "0"
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

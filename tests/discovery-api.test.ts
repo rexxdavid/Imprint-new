@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { GET, POST } from "../app/api/[...path]/route";
 import { resetLocalDbForTests, sql } from "../src/lib/db";
+import {mockProviderSettings} from "./provider-fixture";
 
 test("isolated discovery API: resume, session isolation, review save/readback, exports and admin access", async () => {
   await resetLocalDbForTests();
@@ -69,7 +70,8 @@ test("isolated discovery API: resume, session isolation, review save/readback, e
   assert.equal((await call("GET","sessions/current/review",undefined,otherCookie)).status,409);
   // Complete only this synthetic fixture in the isolated PGlite database.
   // No claim that this fixture tests every interactive question transition.
-  for (let q=2;q<=20;q++) await sql("insert into answers(id,session_id,question_id,sub_key,answer,source) values($1,$2,$3,$4,$5,$6)",[id+"-"+q,id,q,"","This is a sufficiently detailed fictional answer for question "+q+".","typed"]);
+  for (let q=2;q<=20;q++) if(q!==10) await sql("insert into answers(id,session_id,question_id,sub_key,answer,source) values($1,$2,$3,$4,$5,$6)",[id+"-"+q,id,q,"","This is a sufficiently detailed fictional answer for question "+q+".","typed"]);
+  for(const [part,value] of [["price","Mid-range"],["channel","Website"]]) await sql("insert into answers(id,session_id,question_id,sub_key,answer,source) values($1,$2,$3,$4,$5,$6)",[id+"-10-"+part,id,10,part,value,"typed"]);
   await sql("update sessions set creative_freedom=$2,phase='review' where id=$1",[id,"Surprise me"]);
   const reviewResponse = await call("GET","sessions/current/review",undefined,resume);
   assert.equal(reviewResponse.status,200);
@@ -94,9 +96,9 @@ test("isolated discovery API: resume, session isolation, review save/readback, e
   const login = await call("POST","admin/login",{key});
   assert.equal(login.status,200);
   const admin = cookieOf(login);
-  // Verify the admin status indicator recognizes either supported provider alias.
+  // Readiness follows the admin-selected recipient, never an unused key or Gemini.
   // These fixtures are set only after interview extraction and restored before returning.
-  const providerVars = ["IMPRINT_LLM_API_KEY", "IMPRINT_GEMINI_API_KEY", "IMPRINT_OPENROUTER_API_KEY"] as const;
+  const providerVars = ["OPENAI_API_KEY", "IMPRINT_AVA_CLIENT_KEY", "IMPRINT_LLM_API_KEY", "IMPRINT_GEMINI_API_KEY", "IMPRINT_OPENROUTER_API_KEY"] as const;
   const previous = providerVars.map(name => process.env[name]);
   try {
     for (const name of providerVars) delete process.env[name];
@@ -106,11 +108,17 @@ test("isolated discovery API: resume, session isolation, review save/readback, e
       return response.json();
     };
     assert.deepEqual(await readConfig(),{llm:false,adminConfigured:true});
-    for (const name of providerVars) {
-      process.env[name] = "isolated-test-placeholder";
-      assert.deepEqual(await readConfig(),{llm:true,adminConfigured:true});
-      delete process.env[name];
-    }
+    process.env.IMPRINT_GEMINI_API_KEY = "isolated-test-placeholder";
+    process.env.IMPRINT_OPENROUTER_API_KEY = "isolated-test-placeholder";
+    assert.deepEqual(await readConfig(),{llm:false,adminConfigured:true});
+    process.env.OPENAI_API_KEY = "isolated-test-placeholder";
+    assert.deepEqual(await readConfig(),{llm:true,adminConfigured:true});
+    await mockProviderSettings("openrouter",false);
+    delete process.env.IMPRINT_OPENROUTER_API_KEY;
+    assert.deepEqual(await readConfig(),{llm:false,adminConfigured:true});
+    process.env.IMPRINT_AVA_CLIENT_KEY = "isolated-test-placeholder";
+    assert.deepEqual(await readConfig(),{llm:true,adminConfigured:true});
+    await mockProviderSettings("openai",false);
     assert.equal((await call("GET","admin/config")).status,401);
   } finally {
     providerVars.forEach((name,index) => {

@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 import { resolveDatabaseConfig } from "./database-config.mjs";
 
@@ -8,10 +9,29 @@ const { runtimeUrl: databaseUrl } = resolveDatabaseConfig();
 const published = Boolean(process.env.CURSOR_APP_ID?.trim() || process.env.VERCEL === "1" || process.env.IMPRINT_REQUIRE_DATABASE === "1");
 const cache = globalThis as unknown as { dbPool?: pg.Pool; dbLocal?: Promise<PGlite> };
 
+type QueryExecutor = <T>(text:string,params:unknown[])=>Promise<T[]>;
+const activeTransaction = new AsyncLocalStorage<QueryExecutor>();
+
+export async function transaction<T>(work:()=>Promise<T>):Promise<T>{
+ if(activeTransaction.getStore())return work();
+ if(databaseUrl!==""){
+  cache.dbPool ??= new pg.Pool({connectionString:databaseUrl,max:5});
+  const client=await cache.dbPool.connect();
+  try{await client.query("begin");const result=await activeTransaction.run(async <R>(text:string,params:unknown[]) => (await client.query(text,params)).rows as R[],work);await client.query("commit");return result;}
+  catch(error){await client.query("rollback");throw error;}finally{client.release();}
+ }
+ const building=process.env.npm_lifecycle_event==="build"||process.env.NEXT_PHASE==="phase-production-build";
+ if(published&&!building)throw new Error("Persistent database required");
+ cache.dbLocal??=startLocal().catch((error:unknown)=>{cache.dbLocal=undefined;throw error;});
+ return (await cache.dbLocal).transaction(tx=>activeTransaction.run(async <R>(text:string,params:unknown[]) => (await tx.query<R>(text,params)).rows,work));
+}
+
 export async function sql<T = Record<string, unknown>>(
   text: string,
   params: unknown[] = [],
 ): Promise<T[]> {
+  const executor=activeTransaction.getStore();
+  if(executor)return executor<T>(text,params);
   if (databaseUrl !== "") {
     cache.dbPool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
     return (await cache.dbPool.query(text, params)).rows as T[];

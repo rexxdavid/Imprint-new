@@ -1,0 +1,111 @@
+.finger{width:min(59vw,260px,33svh);position:relative;display:grid;place-items:center;color:#22241e}
+.print{display:block;width:100%;height:auto;overflow:visible}
+.trace{stroke-dasharray:100;stroke-dashoffset:100;animation:ink 2.85s calc(var(--i)*80ms) infinite both}
+.print g:nth-child(3n) .trace{stroke:#8da837}
+.stamp{position:absolute;display:grid;place-items:center;width:22%;aspect-ratio:1;border-radius:50%;background:#22241e;color:#d6f36a;font-weight:830;font-size:clamp(18px,5vw,28px);letter-spacing:-.05em;animation:stamp 2.4s ease-in-out infinite}
+.finger[data-paused] .trace,.finger[data-paused] .stamp{animation-play-state:paused}
+.stage{min-height:65svh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:16px;padding:30px 0}
+.stage h1{font-size:clamp(32px,4vw,52px);font-weight:570;letter-spacing:-.055em;line-height:1.1}
+.stage p{max-width:38ch;color:#61645b}
+.caption{font-weight:680;color:#61645b;font-size:11px;letter-spacing:.14em;text-transform:uppercase}
+.researchStatus{
+  position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+  clip-path:inset(50%);white-space:nowrap;border:0;
+}
+.art{display:block;width:100%;height:auto;overflow:visible}
+.heroArt{animation:land .7s cubic-bezier(.23,.92,.25,1.15) both;transform-origin:center}
+.picture{position:relative;transform:rotate(-10deg);align-self:center;justify-self:center;width:100%;max-width:300px}
+/* The research print and its destination share the same 285 × 264 coordinates. */
+.slot{width:min(59vw,260px,33svh);aspect-ratio:285/264}
+.flight{position:absolute;z-index:3;left:0;top:0;width:285px;height:264px;pointer-events:none;transform-origin:center;will-change:transform,opacity}
+.flight .finger,.neutral .finger{width:100%}
+.flight .stamp{font-size:26px}
+.neutral{width:76%;margin:auto}
+.neutral .trace,.neutral .stamp{animation:none;stroke-dashoffset:0}
+.stamp::before{content:"";position:absolute;inset:1px;border-radius:50%;box-shadow:0 0 18px #bcdb4560;z-index:-1}
+/* A variable-length request can finish at the blank end of the ink loop. */
+[data-motion="revealing"] .flight .trace{animation:none;stroke-dashoffset:0}
+[data-motion="revealing"] .flight .stamp{animation:impress .52s .36s both}
+[data-motion="revealing"] .heroArt{animation-delay:.52s}
+.heroArt[data-illustration="cup"]{transform:rotate(-10deg)}
+.heroArt [data-layer]{transform-box:fill-box;transform-origin:center;animation:press .52s cubic-bezier(.18,.8,.22,1.09) both}
+.heroArt [data-layer="base"]{animation-delay:var(--drop,0s)}
+.heroArt [data-layer="subject"]{animation-delay:calc(var(--drop,0s) + .09s)}
+.heroArt [data-layer="detail"]{animation-delay:calc(var(--drop,0s) + .22s)}
+.heroArt [data-layer="accent"]{animation-delay:calc(var(--drop,0s) + .3s)}
+.heroArt [data-trace]{stroke-dasharray:1;animation:draw .72s calc(var(--drop,0s) + .36s) ease-out both}
+[data-motion="revealing"] .heroArt{--drop:.55s}
+@keyframes impress{to{transform:scale(.22);opacity:0}}
+@keyframes press{from{opacity:0;transform:translateY(5px) scale(.9)}to{opacity:1;transform:none}}
+@keyframes draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@media(max-width:650px){.slot{width:min(58vw,230px)}}
+@keyframes land{from{opacity:0;transform:translateY(11px) rotate(-22deg) scale(.88)}to{opacity:1}}
+@keyframes stamp{50%{transform:scale(.91)}}
+@keyframes ink{0%{stroke-dashoffset:100}50%,68%{stroke-dashoffset:0}100%{stroke-dashoffset:-100}}
+@media(max-width:650px){.finger{width:min(58vw,230px)}}
+@media(prefers-reduced-motion:reduce){
+  .trace,.stamp,.heroArt,.heroArt [data-layer],.art [data-trace]{animation:none!important}
+  .trace{stroke-dashoffset:0}
+  .heroArt [data-trace]{stroke-dashoffset:0}
+}
+
+/* Single-request research uses the same print without a numbered timeline. */
+.stage[data-indeterminate] {
+  min-height:calc(100svh - var(--imprint-nav-height,85px));
+  padding:clamp(20px,5svh,64px) 5vw;
+  gap:clamp(10px,2svh,18px);
+}
+.stage[data-indeterminate] .finger {width:min(56vw,260px,31svh)}
+.stage[data-indeterminate] h1 {
+  margin:0;max-width:min(100%,23ch);text-wrap:balance;overflow-wrap:anywhere;
+  font:460 clamp(36px,4vw,58px)/1.03 Newsreader,Georgia,serif;letter-spacing:-.042em;
+}
+.stage[data-indeterminate] p {margin:0;max-width:min(100%,42ch);text-wrap:pretty;color:#61645b;line-height:1.5}
+.researchControls {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 22px}
+.stage .researchControls button {
+  min-height:44px;padding:6px 0;border:0;background:none;font:560 14px/1.3 system-ui,sans-serif;
+  color:#35382e;text-align:center;text-decoration:underline;text-underline-offset:4px;
+}
+
+/* Reopening a saved selection should leave the original illustration still. */
+[data-motion="idle"] .heroArt,[data-motion="idle"] .heroArt [data-layer],
+[data-motion="idle"] .heroArt [data-trace]{animation:none;stroke-dashoffset:0}
+
+/* Use the same reference frame on research and reveal. */
+.flight{z-index:6}
+.flight .finger,.flight .print{width:100%;height:100%}
+.stage:not([data-indeterminate]){padding:22px 0;min-height:calc(100dvh - var(--nav-row,76px) - var(--nav-top,0px) - 163px);gap:14px}
+.stage:not([data-indeterminate]) h1{font:460 clamp(40px,3.85vw,62px)/1.03 "Newsreader",Georgia,serif;letter-spacing:-.042em;margin:0}
+.stage:not([data-indeterminate]) p{max-width:495px;font:450 17px/1.48 "Instrument Sans",Arial,sans-serif;color:#606358;margin:0}
+.stage .slot{flex:none}
+.stage .caption{font:450 14px/1.42 "Instrument Sans",Arial,sans-serif;letter-spacing:inherit;text-transform:none}
+@media(max-width:760px){
+ .stage:not([data-indeterminate]) h1{font-size:clamp(33px,8.4vw,42px)}
+ .stage:not([data-indeterminate]) p{font-size:16px}
+}
+
+.stage[data-indeterminate] .caption{order:3}
+.stage[data-indeterminate] .researchControls{order:4}
+.stage[data-indeterminate] p,.stage .researchControls button{font-family:"Instrument Sans",Arial,sans-serif}
+@media(max-width:760px){.stage[data-indeterminate] h1{font-size:clamp(36px,9vw,44px)}}
+
+.stage[data-testid="logo-research"]{padding-bottom:clamp(50px,12.5svh,130px)}
+
+@keyframes enterPage {from{opacity:.4;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.beat {display:flex;flex-direction:column;align-items:center;gap:inherit;max-width:100%}
+@media (prefers-reduced-motion:no-preference) {
+  .stage {animation:enterPage .28s cubic-bezier(.22,1,.36,1) both}
+  .stage .beat,.namingActions {animation:enterPage .3s cubic-bezier(.22,1,.36,1) both}
+}
+
+/* Preserve the approved subject while applying the demonstration's
+   slide, spin, line drawing and finishing accent to its separate layers. */
+.heroArt:has([data-reveal-subject]) {transform:rotate(-5deg)}
+@media (prefers-reduced-motion:no-preference) {
+  [data-motion="revealing"] .heroArt [data-reveal-subject] {animation:slideIn .79s .52s cubic-bezier(.18,.78,.3,1.05) both}
+  [data-motion="revealing"] .heroArt [data-petal] {transform-box:fill-box;transform-origin:center;animation:openPetal .79s .52s cubic-bezier(.18,.78,.3,1.05) both}
+  [data-motion="revealing"] .heroArt [data-reveal-subject] [data-layer=accent]>g {animation:glint .71s .88s ease-out both}
+}
+@keyframes slideIn {from{transform:translateX(-34px)}to{transform:none}}
+@keyframes openPetal {from{transform:rotate(-96deg)}to{transform:none}}
+@keyframes glint {from{transform:translate(12px,15px);opacity:0}to{transform:none}}
