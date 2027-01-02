@@ -21,11 +21,17 @@ async function boot() {
         export class ConversationAudio { close() {} }
         export class AvaAudio {
           constructor(hooks) { this.hooks=hooks; }
-          start(options) { window.starts.push(options); window.voice=this.hooks; this.hooks.onPhase("listening"); }
+          start(options) {
+            window.starts.push(options);
+            window.voice=this.hooks;
+            // The opening's microphone prompt, scheduled speech and actual
+            // listening window are separate events in both transports.
+            if (!options.greeting) this.hooks.onPhase("listening");
+          }
+          resumePlayback() { this.hooks.onPlaybackBlocked(false); }
           cancel() { window.stops++; this.hooks.onPhase("idle"); }
         }
       ` }));
-      b.onLoad({ filter: /\/AvaSphere\.tsx$/ }, () => ({ contents: "export function AvaSphere(){return null}" }));
       b.onLoad({ filter: /specimen-fonts\.ts$/ }, () => ({ contents: "" }));
       b.onResolve({ filter: /^(kokoro-js|@huggingface\/transformers)$/ }, a => ({ path: a.path, namespace: "disabled" }));
       b.onLoad({ filter: /.*/, namespace: "disabled" }, () => ({ contents:
@@ -46,6 +52,8 @@ function mountAva(t, mockFetch) {
   t.after(() => dom.window.close());
   const w = dom.window;
   const get = id => w.document.querySelector('[data-testid="ava-' + id + '"]');
+  // Render the real sphere element and phase changes without a graphics device.
+  w.HTMLCanvasElement.prototype.getContext = () => null;
   w.scrollTo = w.Element.prototype.scrollIntoView = () => {};
   const dialog=w.HTMLDialogElement.prototype;
   dialog.showModal??=function(){this.setAttribute("open","")};

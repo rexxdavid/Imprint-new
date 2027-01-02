@@ -9,6 +9,43 @@ const { initialMemory } = require("../../src/lib/ava-supervisor.ts");
 
 before(boot);
 
+function newInterview(t, name, streamExercise, changes = {}) {
+  const now = Date.now();
+  // Include an opening selected from a founder’s notes as well as a new start.
+  const notes = name === "Dawnfold" ? {
+    stage:"new", business:"Dawnfold roasts coffee.", keep:"", change:"", references:[], assets:[], uploads:[],
+  } : undefined;
+  const state = {
+    revision:1, mode:"write", semantic:true, audio:false, voiceAvailable:true, liveInterview:true, streamExercise,
+    expiresAt:new Date(now + 300000), hardEndsAt:new Date(now + 420000),
+    memory:initialMemory(notes), receipts:[], spoken:{}, busy:false, ...changes,
+  };
+  const writes = [];
+  const { w, get } = mountAva(t, async (url, req) => {
+    assert.equal(url, "/api/sessions/current/ava");
+    if (req.method === "POST") {
+      const { action, revision, mode, audio } = JSON.parse(req.body);
+      assert.equal(revision, state.revision);
+      writes.push(action);
+      if (action === "consent") state.audio = audio;
+      else if (action === "mode") state.mode = mode;
+      else assert.fail(action);
+      state.revision++;
+    }
+    return Response.json({state});
+  });
+  w.renderAva(1);
+  function waitingForAva() {
+    assert.ok(get("sphere"), "Ava’s sphere stays mounted");
+    assert.ok(!get("question"), "No first question until the greeting has played");
+    assert.ok(!get("question-context"), "No example before the greeting");
+    assert.doesNotMatch(w.document.body.innerHTML, /What are you building|a little shop|Who do you want to reach first|someone on a lunch break/);
+    assert.ok(!get("answer") && !get("send"));
+    assert.doesNotMatch(w.document.body.textContent, /I’m listening/);
+  }
+  return { w, get, state, writes, waitingForAva };
+}
+
 async function mount(t, name, streamExercise) {
   const { w, get } = mountAva(t);
   const hardEnd = Date.now() + 1000;
@@ -68,6 +105,98 @@ async function mount(t, name, streamExercise) {
 }
 
 for (const [name, stream] of [["Ìlérí", true], ["Dawnfold", false]]) {
+  const firstQuestion = name === "Dawnfold" ? /Who do you want to reach first/ : /What are you building/;
+  test(name + " waits for the greeting to play before showing the first voice question", async t => {
+    const { w, get, state, writes, waitingForAva } = newInterview(t, name, stream);
+    await until(() => get("mode-voice"));
+    waitingForAva();
+    get("mode-voice").click();
+    await until(() => get("audio-consent"));
+    waitingForAva();
+    get("audio-consent").click();
+    await until(() => get("mic") && !get("mic").disabled);
+    assert.deepEqual(writes, ["consent","mode"]);
+    assert.equal(w.starts.length, 0);
+    waitingForAva();
+    get("mic").click();
+    await until(() => get("stop"));
+    assert.equal(w.starts[0].greeting, true);
+    waitingForAva();
+    w.voice.onPhase("thinking");
+    await wait();
+    waitingForAva();
+    // Both transports commit the opening immediately after scheduling its
+    // audio. A saved receipt alone does not mean the founder heard Ava.
+    state.revision++;
+    state.receipts.push({ mode:"opening", outcome:"complete" });
+    state.spoken[0] = state.memory.question;
+    w.voice.onPlaybackBlocked(true);
+    w.voice.onEvent({ type:"done", state:structuredClone(state) });
+    await until(() => get("resume-sound"));
+    waitingForAva();
+    get("resume-sound").click();
+    w.voice.onPhase("speaking");
+    await until(() => get("sphere").dataset.state === "speaking");
+    waitingForAva();
+    if (stream) {
+      w.voice.onPhase("thinking");
+      await wait();
+      waitingForAva();
+      w.voice.onPhase("listening");
+    } else {
+      // Buffered capture opens a new turn after a fresh consent read.
+      w.voice.onPhase("idle");
+      await until(() => w.starts.length === 2);
+      assert.equal(w.starts[1].greeting, false);
+    }
+    await until(() => get("sphere").dataset.state === "listening" && get("question"));
+    assert.match(get("question").textContent, firstQuestion);
+    assert.ok(get("question-context"));
+    assert.ok(get("stop") && !get("stop").disabled);
+    assert.equal(w.starts.filter(start => start.greeting).length, 1);
+    assert.deepEqual(writes, ["consent","mode"]);
+    const starts = w.starts.length;
+    w.renderAva(2);
+    await until(() => get("mic") && get("question"));
+    assert.match(get("question").textContent, firstQuestion);
+    assert.equal(w.starts.length, starts, "A reload never reopens the microphone or replays the greeting");
+  });
+
+  test(name + " shows the first question as soon as the founder chooses text", async t => {
+    const { w, get, writes, waitingForAva } = newInterview(t, name, stream);
+    await until(() => get("mode-write"));
+    waitingForAva();
+    get("mode-write").click();
+    await until(() => get("answer") && !get("answer").disabled);
+    assert.match(get("question").textContent, firstQuestion);
+    assert.ok(get("send"));
+    assert.equal(w.starts.length, 0);
+    assert.deepEqual(writes, []);
+  });
+
+  test(name + " offers text immediately when voice is unavailable", async t => {
+    const { w, get } = newInterview(t, name, stream, {voiceAvailable:false});
+    await until(() => get("answer") && !get("answer").disabled);
+    assert.match(get("question").textContent, firstQuestion);
+    assert.equal(w.starts.length, 0);
+  });
+
+  test(name + " can switch to text after declining the microphone without a second voice attempt", async t => {
+    const { w, get, waitingForAva, writes } = newInterview(t, name, stream, { mode:"voice", audio:true });
+    await until(() => get("mic"));
+    get("mic").click();
+    await until(() => get("stop"));
+    w.voice.onPhase("idle");
+    w.voice.onError("Microphone access was denied.");
+    await until(() => w.document.body.textContent.includes("Microphone access was denied.") && get("mode-write") && !get("mode-write").disabled);
+    waitingForAva();
+    get("mode-write").click();
+    await until(() => get("answer") && !get("answer").disabled);
+    assert.match(get("question").textContent, firstQuestion);
+    assert.deepEqual(writes, ["mode"]);
+    assert.equal(w.starts.length, 1);
+  });
+
   test(name + " protects active speech past the deadline and drains the closing before review", async t => {
     const { w, get, lines, writes, advance, speakAnswer } = await mount(t, name, stream);
     if (stream) await advance(2000);

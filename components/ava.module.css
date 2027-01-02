@@ -734,14 +734,18 @@
  .page[data-stage="welcome"] .layout{gap:13px}
 }
 /* The mobile greeting and action frame the only scrolling region. */
-@media (max-width:760px), (max-height:510px) and (max-width:960px) and (pointer:coarse) {
+@media (max-width:760px), (max-height:510px) and (max-width:960px) {
   .page[data-stage="welcome"] {
+    position:fixed;
+    inset-inline:0;
+    top:var(--welcome-top,0px);
     display:grid;
     grid-template-rows:auto minmax(0,1fr);
     min-height:0;
     height:100vh;
-    height:min(100dvh,var(--welcome-height,100dvh));
+    height:var(--welcome-height,100dvh);
     overflow:hidden;
+    overflow:clip;
     padding-bottom:max(16px,env(safe-area-inset-bottom));
     container-type:size;
   }
@@ -800,6 +804,14 @@
   @container (min-width:480px) and (max-height:510px) {
     .page[data-stage="welcome"] .layout {grid-template:minmax(0,1fr) / 1fr 1.5fr;gap:20px}
     .page[data-stage="welcome"] .arrival {width:min(100%,56cqh)}
+  }
+  @container (height < 290px) {
+    .page[data-stage="welcome"] .sessionBar {display:none}
+    @container (width < 480px) {
+      .page[data-stage="welcome"] .arrival {width:17cqh}
+    }
+    .page .welcome h1 {font-size:24px}
+    .page .welcome .avaRole {font-size:15px;margin:2px 0 4px}
   }
 }
 @media(max-height:660px){.page[data-stage="interview"] .presence .orbit{width:16dvh}}
@@ -1011,6 +1023,9 @@
 }
 @media(prefers-reduced-motion:reduce) {
   .page .turnPrompt, .page[data-stage="interview"] .conversation { animation: none; }
+}
+.page[data-stage="interview"][data-before-question] .presence .orbit {
+  width:min(68vw,32dvh,310px);
 }
 
 /* The recap shares the interview paper and the same full-width action bar. */
