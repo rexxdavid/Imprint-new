@@ -26,7 +26,17 @@ The report is assembled from stored evidence. The search log lists public terms 
 
 Images stay in existing private stores. Markdown links require an active admin login and current session consent. Session deletion removes the underlying records. Treat downloaded reports as confidential copies. The journal cannot recover earlier actions that were never recorded. It does not collect passwords, audio, browser recordings, hidden reasoning or raw provider traffic.
 
+Under **Logo and identity · studies and decisions**, each new concept run and completion can show the requested logo types, the reference IDs that passed visual review, and up to twelve proposals before selection. Compare each proposal’s own source number and decision with the retained forms. A missing or removed citation is never proof that a reference was inspected. A malformed reply records a failure code only. The record excludes prompts, hidden reasoning, credentials, image data and provider response envelopes. It filters or truncates the design copy, so this is a diagnostic summary. It cannot reconstruct earlier runs or prove an image was drawn. The records belong to the consenting session and have the same access and deletion rules as the rest of its private report.
+
 In Admin, open Interviews and expand Testing feedback by stage. A stage appears after three consenting interviews have rated it. The latest rating for each item and version counts, and every interview has the same weight. A review flag means at least three interviews averaged below 7 out of 10 at that stage. Search issues appear when they affect at least three interviews, even if a later attempt succeeded. These defaults help the team decide what to check. They do not automatically train or change the engines.
+
+## Finishing a logo set
+
+The founder must have three distinct, usable drawings to choose a logo. If only one or two ideas pass review, IMPRINT can draw those first. One approved reference can inform several ideas. When a comparison cites an unavailable image, IMPRINT removes that comparison and keeps the idea only if it stands on verified details from the brief.
+
+**Finish my 3 logos** requests the missing ideas using the existing research. It can incur a new planning charge. It preserves earlier drawings and tells the founder when nothing new was added. Reloading does not send another generation request.
+
+During the two-hour permission window, the latest unfinished set can reopen in the same browser profile. The encrypted permissions are tied to the project, study and provider. If browser storage is restricted, keep the original tab open. Expired or lost permissions cannot be recovered from an export.
 
 ## Naming with open questions
 

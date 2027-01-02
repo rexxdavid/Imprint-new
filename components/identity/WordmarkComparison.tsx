@@ -20,7 +20,7 @@ import spread from "./identity-spread.module.css";
 type Props = {
   token?:string; name:string; study:Study; book:SketchBook;
   record:CaseRecord|null; choice:Choice|null;
-  stageIndex?:number; locked:boolean; saving:boolean;
+  stageIndex?:number; locked:boolean; saving:boolean; finishAction?:ReactNode;
   select:(choice:Choice)=>void;
   openMark?:()=>void; showTypography:()=>void;
   details:(index:number,version:number,latest:()=>void)=>ReactNode;
@@ -104,7 +104,7 @@ function Thumbnail({sketch,label,mode,blind,index,report}:{
 }
 
 export default function WordmarkComparison({token,name,study,book,record,choice,stageIndex,locked,saving,
-  select,openMark,showTypography,details}:Props){
+  select,openMark,showTypography,details,finishAction}:Props){
   const [index,setIndex]=useState(choice?.index??0);
   const [revisions,setRevisions]=useState<Record<number,number|undefined>>(
     ()=>choice?{[choice.index]:choice.version}:{});
@@ -162,13 +162,13 @@ export default function WordmarkComparison({token,name,study,book,record,choice,
       }))
     }} actions={<>
       {record&&<button type="button" disabled={blind} onClick={()=>briefDialog.current?.showModal()}>Your brief <NextArrow/></button>}
-        {sketch&&(chosen&&!blocked&&canSelect?<>{openMark&&<button type="button" className={record?.core||!wantsMark?s.link:s.action}
+        {finishAction||(sketch&&(chosen&&!blocked&&canSelect?<>{openMark&&<button type="button" className={record?.core||!wantsMark?s.link:s.action}
           disabled={locked} data-testid="open-mark" onClick={openMark}>{record?.core?"Review your mark":wantsMark?"Develop your mark":"Take an icon from this logo"}</button>}
           <button type="button" className={wantsMark&&!record?.core?s.link:s.action}
             disabled={locked} data-testid="continue-typography" onClick={showTypography}>Continue to typography <NextArrow/></button>
         </>:<button type="button" className={s.action} disabled={locked||blocked||!canSelect} data-testid="use-wordmark"
-          onClick={()=>select({index,version})}>{blocked?"Drawing on hold":!complete?"Waiting for all three logos":!canSelect?"Choose another version":saving?"Saving…":choice?"Switch "+noun:"Choose "+noun+" "+numberLabel(index)} {!blocked&&<NextArrow/>}</button>)}
-      {!sketch&&<button type="button" disabled>Awaiting artwork</button>}
+          onClick={()=>select({index,version})}>{blocked?"Drawing on hold":!complete?"Waiting for all three logos":!canSelect?"Choose another version":saving?"Saving…":choice?"Switch "+noun:"Choose "+noun+" "+numberLabel(index)} {!blocked&&<NextArrow/>}</button>))}
+      {!finishAction&&!sketch&&<button type="button" disabled>Awaiting artwork</button>}
     </>}>
       <div className={spread.left}>
         {part==="use"&&record&&<LogoInUse brief={record.brief} source={sketch.development!.master}/>}

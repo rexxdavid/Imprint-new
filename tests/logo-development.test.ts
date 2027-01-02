@@ -3,7 +3,8 @@ import {mockProviderSettings} from "./provider-fixture";
 before(()=>mockProviderSettings("openai",false));
 import sharp from "sharp";
 import { clientSheetCopy } from "../src/lib/identity-engine/logo-development-sheet";
-import { studyRoughs, finishStudy } from "../src/lib/identity-engine/logo-review";
+import { studyRoughs, finishStudy, ReviewError } from "../src/lib/identity-engine/logo-review";
+import { artworkInspectionSchema } from "../src/lib/artwork-guards";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
@@ -27,7 +28,7 @@ function cleared(t:TestContext) {
   const env:Record<string,string|undefined>={
     IMPRINT_AVA_QA:"1",IMPRINT_AVA_CLIENT:undefined,IMPRINT_AVA_CLIENT_KEY:undefined,
     OPENAI_API_KEY:key,IMPRINT_OPENROUTER_API_KEY:"sk-or-fixture-do-not-use",IMPRINT_ENABLE_IDENTITY_SYSTEM:"1",
-    IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",
+    IMPRINT_ENABLE_CLIENT_AI:"1",IMPRINT_SEMANTIC_PROVIDER_CLEARED:"1",IMPRINT_REALTIME_SEMANTIC:"1",
     IMPRINT_OPENROUTER_RETENTION:"approved_safety_retention",
   };
   function apply(values:Record<string,string|undefined>){
@@ -60,6 +61,10 @@ function fixture(width=1024){
   ]).toString("base64");
 }
 const original=fixture();
+async function roughSheet(){
+  return (await sharp({create:{width:1024,height:1024,channels:3,background:"white"}})
+    .composite([{input:Buffer.from('<svg width="1024" height="1024"><path d="M55 370H410V680Z M622 370V670H958Z"/></svg>')}]).png().toBuffer()).toString("base64");
+}
 const receipt={data:[{b64_json:original,media_type:"image/png"}],usage:{input_tokens:800,output_tokens:1756,total_tokens:2556,
   input_tokens_details:{text_tokens:800,image_tokens:0},output_tokens_details:{image_tokens:1756,text_tokens:0}}};
 
@@ -161,15 +166,11 @@ test("two independent visual reviews use actual pencil and ink pixels and catch 
   cleared(t);
   const model="gpt-4.1";
   const before=process.env.IMPRINT_OPENROUTER_MODELS;
-  const rt=process.env.IMPRINT_REALTIME_SEMANTIC;
   t.after(()=>{
     if(before)process.env.IMPRINT_OPENROUTER_MODELS=before;else delete process.env.IMPRINT_OPENROUTER_MODELS;
-    if(rt)process.env.IMPRINT_REALTIME_SEMANTIC=rt;else delete process.env.IMPRINT_REALTIME_SEMANTIC;
   });
   process.env.IMPRINT_OPENROUTER_MODELS=model;
-  process.env.IMPRINT_REALTIME_SEMANTIC="1";
-  const rough=(await sharp({create:{width:1024,height:1024,channels:3,background:"white"}})
-    .composite([{input:Buffer.from('<svg width="1024" height="1024"><path d="M55 370H410V680Z M622 370V670H958Z"/></svg>')}]).png().toBuffer()).toString("base64");
+  const rough=await roughSheet();
   const calls:string[]=[];
   t.mock.method(globalThis,"fetch",async(url:string,init:RequestInit)=>{
     calls.push(url);
@@ -215,6 +216,53 @@ test("two independent visual reviews use actual pencil and ink pixels and catch 
   assert.equal(other.fidelity,"pass");
   assert.equal(other.critique,"This feels like software.");
   assert.equal(calls.length,8);
+});
+
+test("rough and ink reviewers receive the complete inspection contract and account for rejected artwork",async t=>{
+  cleared(t);
+  const clean={...brief,research:""};
+  const image=await roughSheet();
+  const sample=(await sharp(Buffer.from(image,"base64")).resize(512,512).jpeg().toBuffer()).toString("base64");
+  const devices={phone:false,laptop:false,tablet:false,screen_frame:false};
+  const good={inspected:true,devices,visibleText:[]};
+  const cases=[
+    {report:{...good,devices:{phone:false,laptop:false,tablet:false}},reason:"studio_visual_check_unavailable"},
+    {report:{...good,devices:{...devices,laptop:true}},reason:"studio_device_detected"},
+    {report:{...good,visibleText:["Books"]},reason:"studio_avoid_word_detected"},
+    {report:undefined,reason:"studio_visual_check_unavailable"},
+  ];
+  const prompts:string[]=[];
+  let n=0;
+  const send=t.mock.method(globalThis,"fetch",async(url:string,init:RequestInit)=>{
+    if(url.endsWith("generations"))return Response.json({...receipt,data:[{b64_json:image}]});
+    if(url.endsWith("edits"))return Response.json(edited);
+    const body=JSON.parse(String(init.body));
+    prompts.push(body.messages[0].content);
+    const result=n%2===0?{chosen:"left",observation:"The cut is clear.",revision:"Retain the cut."}:
+      {fidelity:"pass",creative:"pass",critique:"The edge reads clearly.",feature:"The seam narrows."};
+    const artworkInspection=cases[n++]?.report;
+    return Response.json({model:"gpt-4.1",usage:n<=cases.length?{prompt_tokens:1100,completion_tokens:152}:undefined,
+      choices:[{finish_reason:"stop",message:{content:JSON.stringify({...result,artworkInspection})}}]});
+  });
+  for(const [index,{reason}] of cases.entries()){
+    const rough=index%2===0;
+    await assert.rejects(rough?studyRoughs(clean,concept,""):finishStudy(clean,concept,{sample,feedback:"",revision:"Retain the cut."}),
+      (e:unknown)=>{
+        assert.ok(e instanceof ReviewError);
+        assert.equal(e.message,"invalid_visual_review");
+        assert.equal(e.inspectionCode,reason);
+        assert.equal(e.settledUSD,rough ? 0.060096 : 0.060996);
+        return true;
+      });
+    assert.equal(send.mock.callCount(),2*(index+1),"a held review never buys a replacement");
+    const schema=JSON.parse(prompts[index].split("Review schema: ").pop()!);
+    assert.deepEqual(schema.properties.artworkInspection,artworkInspectionSchema);
+    assert.deepEqual(schema.required,rough?["chosen","observation","revision","artworkInspection"]:
+      ["fidelity","creative","critique","feature","artworkInspection"]);
+  }
+  // An unverified charge must stay on hold even if the report is also missing.
+  await assert.rejects(studyRoughs(clean,concept,""),/unverified_usage/);
+  assert.equal(send.mock.callCount(),10);
 });
 
 test("client presentation removes only the reserved stamp on old sheets and leaves clean PNGs byte-identical",async t=>{

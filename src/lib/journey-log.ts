@@ -5,6 +5,7 @@ import {clientTesting} from "./client-testing";
 export const journeyPrefix="journey:v1:";
 export type Rating={stage:string;item:string;version:string;score:number;comment:string};
 export type JourneyEvent=
+ | import("./identity-engine/logo-diagnostics").LogoReview
  | {kind:"rating";rating:Rating;revision:number}
  | {kind:"research";engine:string;run?:string;purpose:string;query:string;result:string;sources:{title:string;url:string}[]}
  | {kind:"directions";revision:number;status:string;scope:string;options?:string[];selection?:string}

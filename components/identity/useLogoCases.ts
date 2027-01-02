@@ -2,6 +2,7 @@ import {useCallback,useRef,useState} from "react";
 import type {LogoBrief,LogoProject} from "../../src/lib/identity-engine/logo-contract";
 import {capture, initialCase, type Change, type CaseRecord} from "../../src/lib/identity-engine/logo-case";
 import {saveCase, loadCase, listCases, type ClientArchive} from "../../src/lib/identity-engine/logo-case-store";
+import {activeLogoStudy} from "../../src/lib/identity-engine/logo-progress";
 import {listFounderStudies,loadFounderStudy,saveFounderStudy} from "../../src/lib/identity-engine/logo-study-client";
 
 function why(e:unknown){return e instanceof Error ? e.message : "The study could not be saved.";}
@@ -17,14 +18,16 @@ export function useLogoCases(client?:ClientArchive){
   const [failure,setFailure]=useState("");
   const [list,setList]=useState<Awaited<ReturnType<typeof listCases>>>([]);
   const [reading,setReading]=useState(false);
+  const [resumeId,setResumeId]=useState<string>();
   const [listError,setListError]=useState("");
   const reload=useCallback(async()=>{
     setReading(true);
     try{
       const {list,warning}=admin?{list:await listCases(),warning:""}:await listFounderStudies({token,archiveScope});
       setList(list);setListError(warning);
+      if(!admin)setResumeId(activeLogoStudy(archiveScope,list));
     }
-    catch(e){setList([]);setListError(why(e));}
+    catch(e){setResumeId(undefined);setList([]);setListError(why(e));}
     finally{setReading(false);}
   },[admin,token,archiveScope]);
   function reset(next:CaseRecord|null=null,saved=""){
@@ -87,5 +90,5 @@ export function useLogoCases(client?:ClientArchive){
     const detail=project ? "Imported from "+project.sources.join(" · ") : admin ? "Admin test" : "Project brief";
     return change({},"Brief confirmed",detail+" · research and three sketches requested");
   }
-  return {record,change,begin,reset,reopen,reload,list,listError,saving,failure,reading,current,savedAt,retry};
+  return {record,change,begin,reset,reopen,reload,list,resumeId,listError,saving,failure,reading,current,savedAt,retry};
 }

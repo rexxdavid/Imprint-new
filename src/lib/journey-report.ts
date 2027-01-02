@@ -119,7 +119,18 @@ async function build(id:string,epoch:number){
   const feedback=new Map<string,Entry>();
   const runs=new Set<string>();
   for(const {at,event:e} of events){
-    if(e.kind==="rating"){
+    if(e.kind==="logo_review"){
+      design(time(at),e.completion?"Logo completion":"Logo generation",e.run,
+        "Requested "+(e.requested.join(", ")||"unspecified"),"Reviewed references "+(e.references.join(", ")||"none recorded"),
+        e.returned+" proposed",e.selected?"Saved "+e.selected.length+" of 3 · "+e.selected.join(", "):"No selection recorded",
+        ...e.decisions.map(label));
+      for(const p of e.proposals){
+        design("Proposal "+p.index,p.title,p.form,p.technique,p.presentation,"Source "+p.source,
+          "Anchor "+p.basis,...p.decisions.map(label));
+        for(const key of ["idea","construction","rationale","feature","insight","why","left","right"] as const)
+          if(p[key])design("Proposal "+p.index,label(key),p[key]);
+      }
+    }else if(e.kind==="rating"){
       const r=e.rating;feedback.set(JSON.stringify([r.stage,r.item,r.version]),{at,event:e});
       trail(time(at),"Client feedback",r.stage,r.item,r.version,r.score+"/10",r.comment);
     }else if(e.kind==="research"){
